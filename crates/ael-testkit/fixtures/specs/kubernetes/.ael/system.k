@@ -1,0 +1,379 @@
+"""Kubernetes Control Plane — Intent, Architecture, Reconciliation Flows, and Reasoning."""
+import ael
+import ael.impl
+import ael.ref
+import ext
+import packs.security as security
+
+# --- Intent & Guarantees ---
+
+ael.Requirement("declarative_convergence") {
+    title = "Declarative convergence"
+    statement = "Cluster state continuously converges toward declared desired specs despite node failures and missed events."
+}
+
+ael.Requirement("pluggable_node_runtime") {
+    title = "Pluggable node runtime"
+    statement = "Nodes support interchangeable container runtimes and network plugins without modifying core kubelet logic."
+}
+
+ael.Requirement("multi_tenant_isolation") {
+    title = "Multi tenant isolation"
+    statement = "API requests are authenticated, authorized (RBAC), and validated before mutating cluster state; workloads run sandboxed."
+}
+
+ael.Constraint("apiserver_only_etcd_writer") {
+    category = "security"
+    title = "kube-apiserver only etcd writer"
+    statement = "Only kube-apiserver reads or writes etcd directly; all controllers, schedulers, and kubelets communicate solely through k8s_api."
+    scope = [ref.component("apiserver"), ref.component("etcd")]
+}
+
+ael.Constraint("level_triggered_reconcilers") {
+    category = "policy"
+    title = "Level triggered reconcilers"
+    statement = "Controllers reconcile observed state against current desired spec (level-triggered), never assuming every edge event is delivered."
+    scope = [ref.component("deployment_controller"), ref.component("scheduler"), ref.component("kubelet")]
+}
+
+ael.Invariant("optimistic_concurrency_rv") {
+    category = "consistency"
+    title = "Optimistic concurrency RV"
+    statement = "Conflicting writes carrying a stale resourceVersion are rejected with 409 Conflict rather than silently overwriting newer state."
+    scope = [ref.component("apiserver"), ref.component("apiserver").operation("resource_crud")]
+}
+
+ael.Invariant("watch_monotonic_rv") {
+    category = "consistency"
+    title = "Watch monotonic RV"
+    statement = "Watch streams deliver resource updates in strictly monotonic resourceVersion order with no silent gaps (410 Gone if compacted)."
+    scope = [ref.component("apiserver"), ref.component("controller_manager").state("informer_cache"), ref.component("apiserver").operation("list_watch")]
+    assumes = [ref.assumption("etcd_quorum_available")]
+}
+
+ael.Invariant("pod_sandbox_isolation") {
+    category = "security"
+    title = "Pod sandbox isolation"
+    statement = "Workloads run inside OS-isolated container sandboxes mediated by CRI; compromised pods cannot access host kubelet credentials."
+    scope = [ref.component("kubelet"), ref.component("container_runtime")]
+}
+
+# --- Components, Interfaces & State ---
+
+ael.Component("etcd") {
+    external = True
+    runtime = "distributed_raft_cluster"
+    title = "etcd"
+    statement = "External Raft-backed MVCC key-value store serving as the sole durable backing store for cluster objects."
+}
+
+ael.Component("container_runtime") {
+    external = True
+    runtime = "sandboxed_node_runtime"
+    title = "Container runtime"
+    statement = "External OCI/CRI runtime (e.g. containerd, CRI-O) executing untrusted workload containers."
+    implements = [ref.interface("cri")]
+}
+
+ael.Component("apiserver") {
+    title = "kube-apiserver"
+    statement = "Stateless REST/Watch front door enforcing AuthN, AuthZ (RBAC), admission, schema validation, and etcd persistence."
+    runtime = "control_plane_process"
+    uses = [ref.component("etcd")]
+    implements = [ref.interface("k8s_api")]
+    consumes = [ref.interface("admission_webhook")]
+    satisfies = [ref.requirement("multi_tenant_isolation")]
+    preserves = [ref.invariant("optimistic_concurrency_rv"), ref.invariant("watch_monotonic_rv")]
+}
+
+ael.Component("controller_manager") {
+    title = "kube-controller-manager"
+    statement = "Host binary running built-in control loops over shared informers."
+    runtime = "control_plane_process"
+    uses = [ref.component("apiserver")]
+    forbids = [ref.component("etcd")]
+    consumes = [ref.interface("k8s_api")]
+}
+
+ext.Controller("deployment_controller") {
+    parent = ref.component("controller_manager")
+    title = "Deployment controller"
+    statement = "Reconciles Deployment specs into ReplicaSets and Pods via level-triggered control loops."
+    runtime = "control_plane_goroutine"
+    uses = [ref.component("apiserver")]
+    forbids = [ref.component("etcd")]
+    watches = [ref.component("apiserver").state("deployments"), ref.component("apiserver").state("pods")]
+    owns_resources = [ref.component("apiserver").state("pods")]
+    satisfies = [ref.requirement("declarative_convergence")]
+}
+
+ext.Controller("scheduler") {
+    title = "Scheduler"
+    statement = "Assigns unscheduled Pods to feasible Nodes using Filter and Score plugins."
+    runtime = "control_plane_process"
+    uses = [ref.component("apiserver")]
+    forbids = [ref.component("etcd")]
+    watches = [ref.component("apiserver").state("pods")]
+    satisfies = [ref.requirement("declarative_convergence")]
+}
+
+ael.Component("kubelet") {
+    title = "kubelet"
+    statement = "Per-node agent reconciling assigned Pod specs into running containers via CRI and CNI."
+    runtime = "node_agent_process"
+    uses = [
+        ael.Use(ref.component("apiserver")) {
+            purpose = "Watches assigned Pod specs and posts Node/Pod status updates."
+            via = [ref.interface("k8s_api")]
+        }
+        ael.Use(ref.component("container_runtime")) {
+            purpose = "Creates sandboxes, pulls images, and runs containers on the node."
+            via = [ref.interface("cri")]
+        }
+    ]
+    forbids = [
+        ael.Forbid(ref.component("etcd")) {
+            reason = "Only apiserver talks to etcd; kubelet reconciles strictly via k8s_api."
+        }
+    ]
+    consumes = [ref.interface("cni")]
+    satisfies = [ref.requirement("declarative_convergence"), ref.requirement("pluggable_node_runtime")]
+    preserves = [ref.invariant("pod_sandbox_isolation")]
+}
+
+ael.Interface("k8s_api") {
+    mechanism = "api"
+    title = "Kubernetes API"
+    statement = "Versioned HTTP/Protobuf REST CRUD + chunked List-Watch streaming API keyed by Group/Version/Resource."
+    compatibility = "Strict API deprecation policy across minor releases; hub/spoke version conversion."
+    delivery = "monotonic resourceVersion watch stream; clients relist on 410 Gone"
+    preserves = [ref.invariant("optimistic_concurrency_rv"), ref.invariant("watch_monotonic_rv")]
+}
+
+ael.Interface("cri") {
+    mechanism = "plugin"
+    title = "Cri"
+    statement = "Container Runtime Interface (gRPC) decoupling kubelet from containerd/CRI-O."
+    compatibility = "Versioned v1 gRPC contract."
+    preserves = [ref.invariant("pod_sandbox_isolation")]
+}
+
+ael.Interface("cni") {
+    mechanism = "plugin"
+    title = "Cni"
+    statement = "Container Network Interface configuring per-pod network namespaces and IPAM."
+}
+
+ael.Interface("admission_webhook") {
+    mechanism = "api"
+    title = "Admission webhook"
+    statement = "External HTTP mutating and validating webhooks invoked inline during apiserver write pipeline."
+}
+
+ext.K8sResource(ref.component("apiserver"), "deployments") {
+    form = "store"
+    persistence = "replicated"
+    group_version = "apps/v1"
+    subresources = ["status", "scale"]
+    title = "Deployments"
+    statement = "Declarative desired replica count, pod template, and rollout strategy."
+}
+
+ext.K8sResource(ref.component("apiserver"), "pods") {
+    access = "shared_write"
+    form = "store"
+    persistence = "replicated"
+    group_version = "v1"
+    subresources = ["status", "binding", "eviction"]
+    title = "Pods"
+    statement = "Smallest schedulable unit of one or more co-located containers."
+    phases = ["Pending", "Running", "Succeeded", "Failed", "Unknown"]
+    transitions = [
+        ael.Transition { from = "Pending", to = "Running", via = [ref.component("scheduler").operation("bind_pod"), ref.component("apiserver").operation("resource_crud")], condition = "scheduled and containers started" }
+        ael.Transition { from = "Pending", to = "Failed", via = [ref.component("apiserver").operation("resource_crud")] }
+        ael.Transition { from = "Running", to = "Succeeded", via = [ref.component("apiserver").operation("resource_crud")] }
+        ael.Transition { from = "Running", to = "Failed", via = [ref.component("apiserver").operation("resource_crud")] }
+        ael.Transition { from = "Running", to = "Unknown", via = [ref.component("apiserver").operation("resource_crud")], condition = "node heartbeat lost" }
+    ]
+}
+
+ael.State(ref.component("controller_manager"), "informer_cache") {
+    access = "shared_read"
+    form = "cache"
+    persistence = "memory"
+    derived_from = ref.component("apiserver").state("pods")
+    invalidation = "Updated continuously by List-Watch; relists on 410 Gone or periodic resync."
+    consistency = "eventual"
+    title = "Informer cache"
+    statement = "Local in-memory Reflector/DeltaFIFO cache populated by List-Watch so controllers avoid hammering apiserver."
+    preserves = [ref.invariant("watch_monotonic_rv")]
+}
+
+ael.State(ref.component("kubelet"), "node_containers") {
+    form = "model"
+    persistence = "kernel"
+    derived_from = ref.component("apiserver").state("pods")
+    consistency = "eventual"
+    title = "Node containers"
+    statement = "Actual OS containers and sandboxes observed on a node via CRI."
+}
+
+# --- Operations, Flows, Config & Reasoning ---
+
+ael.Operation(ref.component("apiserver"), "resource_crud") {
+    interface = ref.interface("k8s_api")
+    title = "Resource crud"
+    statement = "Generic write pipeline shared across all Kubernetes GVR resources."
+    reads = [ref.component("apiserver").state("deployments"), ref.component("apiserver").state("pods")]
+    writes = [ref.component("apiserver").state("deployments"), ref.component("apiserver").state("pods")]
+    pre = ["AuthN succeeds", "RBAC AuthZ permits verb on GVR/namespace", "mutating & validating admission plugins pass"]
+    post = ["etcd CAS commits atomically and advances global resourceVersion"]
+    errors = {
+        "401" = "unauthenticated request rejected"
+        "403" = "RBAC or validating admission denied mutation"
+        "409" = "stale resourceVersion conflict (caller must re-read and retry)"
+    }
+    when = [ael.ConfigGate { config = ref.component("apiserver").config("admission_plugins"), any_of = ["default", "custom"] }]
+    preserves = [ref.invariant("optimistic_concurrency_rv")]
+}
+
+ael.Operation(ref.component("apiserver"), "list_watch") {
+    interface = ref.interface("k8s_api")
+    title = "List watch"
+    statement = "Consistent initial List snapshot followed by monotonic Watch event stream."
+    reads = [ref.component("apiserver").state("deployments"), ref.component("apiserver").state("pods")]
+    errors = {
+        "410" = "requested resourceVersion has been compacted in etcd; client must relist"
+    }
+    preserves = [ref.invariant("watch_monotonic_rv")]
+}
+
+ael.Operation(ref.component("scheduler"), "bind_pod") {
+    interface = ref.interface("k8s_api")
+    title = "Bind pod"
+    statement = "Assign an unscheduled Pod to a chosen Node by writing its binding subresource."
+    reads = [ref.component("controller_manager").state("informer_cache")]
+    writes = [ref.component("apiserver").state("pods")]
+    pre = ["pod.spec.nodeName is empty", "chosen node passes Filter & Score plugins"]
+    post = ["pod.spec.nodeName is set immutably in apiserver"]
+    errors = {
+        "409" = "pod already bound or deleted concurrently"
+    }
+    preserves = [ref.invariant("optimistic_concurrency_rv")]
+}
+
+ael.Flow("deployment_reconcile") {
+    mode = "reconcile"
+    title = "Deployment reconcile"
+    statement = "Level-triggered reconciliation loop converging Deployment desired state with observed Pods."
+    trigger = "watch: state.deployments | state.pods changes in state.informer_cache"
+    watches = [ref.component("apiserver").state("deployments"), ref.component("apiserver").state("pods")]
+    steps = [
+        "1. enqueue owning Deployment key on workqueue (deduplicated)"
+        "2. read desired Deployment spec and observed Pods from state.informer_cache"
+        "3. compute diff (scale up/down or rolling update surge/unavailable bounds)"
+        ref.component("apiserver").operation("resource_crud")
+    ]
+    preserves = [ref.invariant("optimistic_concurrency_rv")]
+}
+
+ael.Flow("kubelet_pod_sync") {
+    mode = "reconcile"
+    title = "kubelet pod sync"
+    statement = "Node-level reconciliation loop syncing assigned Pod specs with CRI containers and CNI networking."
+    trigger = "watch: Pods assigned to this node OR periodic housekeeping sync"
+    watches = [ref.component("apiserver").state("pods"), ref.component("kubelet").state("node_containers")]
+    steps = [
+        "1. compare desired Pod spec against observed state.node_containers via CRI"
+        "2. create/start pod sandbox (CRI + CNI) and containers as needed"
+        "3. run liveness/readiness probes and report observed Pod status back to apiserver"
+    ]
+    preserves = [ref.invariant("pod_sandbox_isolation")]
+}
+
+ael.Config(ref.component("apiserver"), "admission_plugins") {
+    values = ["default", "custom"]
+    default = "default"
+    title = "Admission plugins"
+    statement = "Ordered chain of built-in and webhook admission controllers gating every API write."
+}
+
+ael.Config(ref.component("apiserver"), "feature_gates") {
+    title = "Feature gates"
+    statement = "Alpha/Beta/GA flags enabling experimental behaviors across control plane and node agents."
+}
+
+ael.Decision("watch_cache_in_apiserver") {
+    title = "Watch cache in kube-apiserver"
+    statement = "Serve List-Watch streams from an in-memory watch cache in apiserver backed by a single etcd watch."
+    rationale = "Prevents hundreds of controllers and kubelets from overwhelming etcd with redundant watch streams."
+    rejected_alternatives = {
+        direct_etcd_watches = "Exhausts etcd memory and gRPC streams at >1,000 nodes."
+    }
+    governs = [ref.component("apiserver"), ref.component("apiserver").operation("list_watch"), ref.component("controller_manager").state("informer_cache")]
+    assumes = [ref.assumption("etcd_quorum_available"), ref.assumption("controllers_are_idempotent")]
+}
+
+ael.Assumption("etcd_quorum_available") {
+    title = "etcd quorum available"
+    statement = "A majority of etcd members (N/2 + 1) remain reachable for linearizable reads and writes."
+    if_broken = "Control plane becomes read-only/stalled; running node workloads continue unaffected."
+}
+
+ael.Assumption("controllers_are_idempotent") {
+    title = "Controllers are idempotent"
+    statement = "Every controller tolerates stale informer_cache reads, duplicate deliveries, and restarts without duplicating resources."
+    if_broken = "Controller restarts or 410 relists cause runaway pod creation or oscillation."
+}
+
+# --- Implementation Bindings ---
+
+impl.Bind(ref.invariant("optimistic_concurrency_rv")) {
+    verified_by = [impl.symbol("apply_test::TestOptimisticConcurrencyRV")]
+}
+
+impl.Bind(ref.invariant("watch_monotonic_rv")) {
+    verified_by = [impl.symbol("cacher_test::TestWatchMonotonicRV")]
+}
+
+impl.Bind(ref.invariant("pod_sandbox_isolation")) {
+    verified_by = [impl.symbol("security_context_test::TestPodSandboxIsolation")]
+}
+
+impl.Bind(ref.component("apiserver").operation("resource_crud")) {
+    code = [
+        impl.symbol("handlers::CreateResource")
+        impl.symbol("handlers::UpdateResource")
+        impl.symbol("handlers::PatchResource")
+        impl.symbol("handlers::DeleteResource")
+    ]
+}
+
+impl.Bind(ref.component("apiserver").operation("list_watch")) {
+    code = [
+        impl.symbol("cacher::Cacher::GetList")
+        impl.symbol("cacher::Cacher::Watch")
+    ]
+}
+
+impl.Bind(ref.component("scheduler").operation("bind_pod")) {
+    code = [impl.symbol("bind::Scheduler::bind")]
+}
+
+# --- Security Pack Bindings ---
+
+security.Bind(ref.component("etcd")) {
+    privilege = "privileged"
+}
+
+security.Bind(ref.component("container_runtime")) {
+    privilege = "untrusted"
+}
+
+security.Bind(ref.component("apiserver")) {
+    privilege = "privileged"
+}
+
+security.Bind(ref.component("kubelet")) {
+    privilege = "privileged"
+}
