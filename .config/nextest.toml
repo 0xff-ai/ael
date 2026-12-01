@@ -1,0 +1,16 @@
+# Repository configuration for `cargo-nextest` (`cargo nextest run --workspace`).
+
+[profile.default]
+test-threads = "num-cpus"
+fail-fast = false
+status-level = "pass"
+final-status-level = "flaky"
+slow-timeout = { period = "15s", terminate-after = 4 }
+
+[profile.ci]
+test-threads = "num-cpus"
+fail-fast = false
+retries = 0
+status-level = "fail"
+final-status-level = "slow"
+slow-timeout = { period = "30s", terminate-after = 2 }

@@ -1,0 +1,69 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/ael-model",
+    "crates/ael-ast",
+    "crates/ael-kcl",
+    "crates/ael-engine",
+    "crates/ael-mcp",
+    "crates/ael-cli",
+    "crates/ael-testkit",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.95"
+license = "Apache-2.0"
+
+[workspace.dependencies]
+ael-model = { path = "crates/ael-model" }
+ael-ast = { path = "crates/ael-ast" }
+ael-kcl = { path = "crates/ael-kcl" }
+ael-engine = { path = "crates/ael-engine" }
+ael-mcp = { path = "crates/ael-mcp" }
+ael-testkit = { path = "crates/ael-testkit" }
+
+anyhow = "1"
+askama = { version = "0.16", default-features = false, features = ["derive", "std"] }
+axum = "0.8"
+blake3 = "1.8"
+clap = { version = "4", features = ["derive"] }
+derive_more = { version = "2", features = ["as_ref", "deref", "display"] }
+gix = { version = "0.91", default-features = false, features = ["basic", "status", "sha1", "max-performance"] }
+globset = "0.4"
+http-body-util = "0.1"
+hyper = { version = "1", features = ["client", "http1"] }
+hyper-util = { version = "0.1", features = ["tokio"] }
+kcl-ast = { git = "https://github.com/kcl-lang/kcl.git", tag = "v0.13.3" }
+kcl-error = { git = "https://github.com/kcl-lang/kcl.git", tag = "v0.13.3" }
+kcl-parser = { git = "https://github.com/kcl-lang/kcl.git", tag = "v0.13.3" }
+kcl-runner = { git = "https://github.com/kcl-lang/kcl.git", tag = "v0.13.3" }
+rmcp = { version = "3.12", features = ["server", "macros", "transport-io"] }
+rustix = { version = "1.1", features = ["fs", "process"] }
+schemars = "1"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+strsim = "0.11"
+serde_with = "3"
+similar = "2"
+strum = { version = "0.28", features = ["derive"] }
+tempfile = "3"
+thiserror = "2"
+tokio = { version = "1", features = ["rt-multi-thread"] }
+toml = "0.8"
+tree-sitter = "0.25"
+tree-sitter-c = "0.24"
+tree-sitter-go = "0.25"
+tree-sitter-python = "0.25"
+tree-sitter-rust = "0.24"
+tree-sitter-typescript = "0.23"
+walkdir = "2"
+
+[workspace.lints.clippy]
+all = { level = "warn", priority = -1 }
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+strip = "symbols"

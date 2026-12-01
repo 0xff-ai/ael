@@ -1,0 +1,5 @@
+/target
+/dist/npm
+/.cache
+/.ael/.gen
+/crates/ael-testkit/fixtures/specs/*/.ael/.gen
