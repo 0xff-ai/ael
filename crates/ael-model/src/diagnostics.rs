@@ -1,0 +1,158 @@
+//! Diagnostic types, severities, source locations, and decision-backed agent diagnostics.
+
+use std::collections::BTreeMap;
+use std::path::PathBuf;
+
+use serde::{Deserialize, Serialize};
+
+use crate::entity::{Entity, EntityKey};
+use crate::rule::Rule;
+
+/// Two-tier diagnostic severity classification (`error`, `warning`).
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, strum::Display,
+)]
+#[serde(rename_all = "snake_case")]
+#[strum(serialize_all = "UPPERCASE")]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+pub enum Severity {
+    Error,
+    Warning,
+}
+
+/// Source file and 1-based line location of an entity declaration or diagnostic.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+pub struct SourceLoc {
+    pub file: PathBuf,
+    pub line: u64,
+}
+
+/// Summary of an active `Decision` governing an entity or its owning component hierarchy.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+pub struct GoverningDecision {
+    pub key: EntityKey,
+    pub title: String,
+    pub statement: String,
+    pub rationale: String,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub rejected_alternatives: BTreeMap<String, String>,
+}
+
+impl GoverningDecision {
+    /// Project an entity's decision details when it is a `Decision`.
+    #[must_use]
+    pub fn from_entity(entity: &Entity) -> Option<Self> {
+        let decision = entity.as_decision()?;
+        Some(Self {
+            key: entity.key.clone(),
+            title: entity.title.clone(),
+            statement: entity.statement.clone(),
+            rationale: entity.rationale.clone().unwrap_or_default(),
+            rejected_alternatives: decision.rejected_alternatives.clone(),
+        })
+    }
+}
+
+/// Validation, grounding, lock, or lint diagnostic.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+pub struct Diagnostic {
+    pub severity: Severity,
+    pub rule: Rule,
+    pub message: String,
+    pub entity: Option<EntityKey>,
+    pub loc: Option<SourceLoc>,
+}
+
+impl Diagnostic {
+    /// Create a diagnostic with `rule.default_severity()`.
+    #[must_use]
+    pub fn new(rule: Rule, message: impl Into<String>) -> Self {
+        Self::with_severity(rule.default_severity(), rule, message)
+    }
+
+    /// Create a diagnostic with an explicit [`Severity`].
+    #[must_use]
+    pub fn with_severity(severity: Severity, rule: Rule, message: impl Into<String>) -> Self {
+        Self {
+            severity,
+            rule,
+            message: message.into(),
+            entity: None,
+            loc: None,
+        }
+    }
+
+    /// Attach the primary entity key associated with this diagnostic.
+    #[must_use]
+    pub fn with_entity(mut self, entity: EntityKey) -> Self {
+        self.entity = Some(entity);
+        self
+    }
+
+    /// Attach a source location to this diagnostic.
+    #[must_use]
+    pub fn with_loc(mut self, loc: Option<SourceLoc>) -> Self {
+        self.loc = loc;
+        self
+    }
+
+    /// Enrich this diagnostic with governing decisions and actionable agent guidance.
+    #[must_use]
+    pub fn enrich(&self, governing_decisions: Vec<GoverningDecision>) -> AgentDiagnostic {
+        let (fix_in_code_str, escalate_hint_str) = self.rule.guidance();
+        let fix_in_code = fix_in_code_str.to_string();
+        let mut escalate_hint = escalate_hint_str.to_string();
+
+        let rejected_alternatives: Vec<&str> = governing_decisions
+            .iter()
+            .flat_map(|dec| dec.rejected_alternatives.keys().map(String::as_str))
+            .collect();
+        if !rejected_alternatives.is_empty() {
+            escalate_hint.push_str(&format!(
+                " Do not re-propose already-rejected alternatives: {}.",
+                rejected_alternatives.join(", ")
+            ));
+        }
+
+        AgentDiagnostic {
+            severity: self.severity,
+            rule: self.rule,
+            message: self.message.clone(),
+            entity: self.entity.clone(),
+            loc: self.loc.clone(),
+            governing_decisions,
+            fix_in_code,
+            escalate_hint,
+            doc: format!("ael doc {}", self.rule),
+        }
+    }
+
+    /// Enrich a slice of diagnostics without graph-level governing decisions.
+    #[must_use]
+    pub fn enrich_standalone(diags: &[Self]) -> Vec<AgentDiagnostic> {
+        diags.iter().map(|d| d.enrich(Vec::new())).collect()
+    }
+}
+
+/// Decision-backed diagnostic with actionable fix and escalation guidance for agents.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+pub struct AgentDiagnostic {
+    pub severity: Severity,
+    pub rule: Rule,
+    pub message: String,
+    pub entity: Option<EntityKey>,
+    pub loc: Option<SourceLoc>,
+    /// Decisions behind this diagnostic, usually those that govern its entity or that entity's
+    /// component. For `arch/forbidden-dep`, the decisions behind the `forbids` entry. For a
+    /// changed or unlocked anchor, also the decisions behind the invariants the entity preserves.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub governing_decisions: Vec<GoverningDecision>,
+    pub fix_in_code: String,
+    pub escalate_hint: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub doc: String,
+}
