@@ -2,6 +2,7 @@
 resolver = "2"
 members = [
     "crates/ael-model",
+    "crates/ael-ast",
     "crates/ael-testkit",
 ]
 
