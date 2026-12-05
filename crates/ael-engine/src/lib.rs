@@ -1,0 +1,73 @@
+//! Stateful, synchronous, in-process AEL query, check, drift, diff, and spec-mutation engine.
+//!
+//! Combines [`ael_model`], [`ael_ast`], and [`ael_kcl`] behind a single [`Engine`] session API
+//! with split spec/source/git cache invalidation, shared by the CLI and worktree daemon.
+
+mod anchor_recipe;
+pub mod bound;
+pub(crate) mod change;
+pub mod context;
+pub mod contract;
+pub mod diff;
+pub mod drift;
+pub mod error;
+pub mod git;
+pub mod guide;
+pub mod history;
+pub mod ignore;
+pub mod manifests;
+pub mod map;
+pub mod mermaid;
+pub mod reconcile;
+pub mod reference;
+pub mod render;
+pub mod sarif;
+pub mod scan;
+pub mod schema;
+pub mod session;
+pub mod spec_fs;
+
+pub use crate::bound::{AnchorResolution, BoundWorkspace, ImportPrecedence};
+pub use crate::context::{
+    AnchorLockKind, ContextEnvelope, ContextOptions, DEFAULT_MAX_TOKENS, SnippetOptions,
+    TokenBudget, UnresolvedAnchor,
+};
+pub use crate::contract::{EditContractBatch, EditContractItem};
+pub use crate::diff::{
+    BreakingChange, ContractTextChange, DiffReport, EntityChange, FieldChange, GraphDiff,
+};
+pub use crate::drift::{
+    CodeDriftComparer, DriftBase, LOCK_REL_PATH, LockedChange, LockedChangeKind,
+    LockedChangeStatus, effective_ignore_filter,
+};
+pub use crate::error::{EngineError, EngineResult};
+pub use crate::git::{
+    CoChangePair, DEFAULT_GIT_WINDOW, DiffTarget, GitBehaviorReport, GitHistoryStatus, GitRepo,
+    GitRev, GitState,
+};
+pub use crate::guide::GuideTopic;
+pub use crate::history::{
+    DEFAULT_HISTORY_COMMIT_LIMIT, HistoryBatch, HistoryGitProvenance, HistoryReport,
+    ProvenanceEvent,
+};
+pub use crate::manifests::{BuildUnit, CodeOwnerRule, ManifestFacts};
+pub use crate::map::MapReport;
+pub use crate::reconcile::{
+    DEFAULT_RECONCILE_LIMIT, PagedSection, ReconcileOptions, ReconcileReport,
+};
+pub use crate::reference::{
+    DocReport, DocSection, FieldDoc, FieldRequirement, FunctionDoc, InheritedFieldDoc, ModuleDoc,
+    OntologyReference, SchemaDoc, TypeAliasDoc, doc_reference, rules_reference,
+};
+pub use crate::ignore::{collect_auto_ignores, init_workspace_with_auto_ignores};
+pub use crate::scan::{
+    DEFAULT_SCAN_LIMIT, RepoScan, ScanGroupBy, ScanOptions, ScanSummary, render_scan_jsonl,
+    scan_summary,
+};
+pub use crate::session::{
+    CheckOptions, CheckOutcome, CheckReport, Engine, EngineConfig, EvaluatedCheck, FindingId,
+    KnownFindings, LockReport, ShowEntityDetail, ShowQuery, ShowReport, SourceSlice,
+};
+pub use crate::spec_fs::{SpecDir, SpecPath};
+pub use ael_ast::{EXCLUDED_DIRS, IgnoreFilter, RepoPath};
+pub use ael_kcl::{InitReport, KclError, init_workspace_with_ignores};

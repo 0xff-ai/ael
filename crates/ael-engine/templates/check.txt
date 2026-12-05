@@ -1,0 +1,47 @@
+ael check: {{ entities }} entities | {{ active_changes }} active changes | {{ error_count }} errors, {{ warning_count }} warnings
+{%- if !waived.is_empty() %}
+waived:    {{ waived.len() }} active waiver(s) applied
+{%- for w in waived %}
+  - [{{ w.change_id }}] {{ w.rule }}{% if let Some(entity) = w.entity %} on {{ entity }}{% endif %} ({{ w.reason }})
+{%- endfor %}
+{%- endif %}
+{%- if !unused_waivers.is_empty() %}
+unused waivers: {{ unused_waivers.len() }} (may be ready to expire)
+{%- for u in unused_waivers %}
+  - [{{ u.change_id }}] {{ u.rule }} on [{{ u.scope }}] ({{ u.reason }})
+{%- endfor %}
+{%- endif %}
+{%- if let Some(cov) = coverage_line %}
+coverage:  {{ cov }}
+{%- endif %}
+{%- if let Some(chk) = verifiers_line %}
+verified by: {{ chk }}
+{%- endif %}
+{%- for d in diagnostics %}
+  [{{ d.severity }}] {{ d.rule }}: {{ d.message }}{% if let Some(loc) = d.loc %} ({{ loc }}){% endif %}
+{%- if let Some(guidance) = d.binding_guidance %}
+    {{ guidance }}
+{%- endif %}
+{%- if let Some(witness) = d.witness %}
+    witness: {{ witness }}
+{%- endif %}
+{%- if let Some(hint) = d.hint %}
+    hint: {{ hint }}
+{%- endif %}
+{%- for dec in d.governing_decisions %}
+    decision {{ dec.key }}: {{ dec.statement }}
+      rationale: {{ dec.rationale }}
+{%- if let Some(rej) = dec.rejected %}
+      rejected_alternatives: {{ rej }}
+{%- endif %}
+{%- endfor %}
+{%- if !d.fix_in_code.is_empty() %}
+    fix_in_code: {{ d.fix_in_code }}
+{%- endif %}
+{%- if !d.escalate_hint.is_empty() %}
+    escalate_hint: {{ d.escalate_hint }}
+{%- endif %}
+{%- if !d.doc.is_empty() %}
+    doc: {{ d.doc }}
+{%- endif %}
+{%- endfor %}
