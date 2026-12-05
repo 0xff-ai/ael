@@ -1,0 +1,7 @@
+ael lock: wrote {{ path }} — {{ entities }} entities ({{ signatures }} signatures, {{ verifiers }} verifiers, {{ labels }} labels)
+{%- if let Some(delta_line) = delta_summary %}
+delta:     {{ delta_line }}
+{%- for item in items %}
+  - {{ item }}
+{%- endfor %}
+{%- endif %}
