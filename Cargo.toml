@@ -5,6 +5,7 @@ members = [
     "crates/ael-ast",
     "crates/ael-kcl",
     "crates/ael-engine",
+    "crates/ael-cli",
     "crates/ael-testkit",
 ]
 
