@@ -1,0 +1,5064 @@
+use std::fs;
+use std::io::Write as _;
+use std::path::Path;
+use std::process::{Command, Output, Stdio};
+
+use ael_testkit::TestRepo;
+use serde_json::{Value, json};
+
+const PORTABLE_SYSTEM_K: &str = r#"import ael
+import ael.impl
+import ael.ref
+
+ael.Component("fixture") {
+    title = "Fixture", statement = "Portable fixture."
+}
+
+ael.Operation(ref.component("fixture"), "tick") {
+    title = "Fixture", statement = "Run fixture tick."
+}
+
+impl.Bind(ref.component("fixture")) {
+    owns = [impl.glob("src/**")]
+}
+
+impl.Bind(ref.component("fixture").operation("tick")) {
+    code = [
+        impl.file("src/lib.rs")
+        impl.symbol("tick", file = "src/lib.rs")
+    ]
+}
+"#;
+
+fn ael_bin() -> &'static str {
+    env!("CARGO_BIN_EXE_ael")
+}
+
+/// `ael` in `root`, run in process with no inherited `AEL_BASE`.
+fn ael(root: &Path) -> Command {
+    let mut command = Command::new(ael_bin());
+    command
+        .current_dir(root)
+        .env("AEL_NO_DAEMON", "1")
+        .env_remove("AEL_BASE");
+    command
+}
+
+/// `ael` in `root`, allowed to start or reuse the worktree daemon, with no inherited `AEL_BASE`.
+fn ael_daemon(root: &Path) -> Command {
+    let mut command = Command::new(ael_bin());
+    command
+        .current_dir(root)
+        .env_remove("AEL_NO_DAEMON")
+        .env_remove("AEL_BASE");
+    command
+}
+
+fn run_ael(root: &Path, args: &[&str]) -> Output {
+    ael(root)
+        .env("GIT_CONFIG_GLOBAL", "/dev/null")
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .args(args)
+        .output()
+        .expect("spawn ael")
+}
+
+fn ael_stdout(root: &Path, args: &[&str]) -> String {
+    success_stdout(run_ael(root, args), args)
+}
+
+/// The stdout of `ael args`, which must have succeeded.
+fn success_stdout(output: Output, args: &[&str]) -> String {
+    assert!(
+        output.status.success(),
+        "{args:?} failed:\nstdout: {}\nstderr: {}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    String::from_utf8(output.stdout).expect("utf8 stdout")
+}
+
+fn portable_repo() -> TestRepo {
+    let mut repo = TestRepo::new();
+    repo.write(
+        "Cargo.toml",
+        "[package]\nname = \"portable_fixture\"\nversion = \"0.1.0\"\nedition = \"2024\"\n",
+    )
+    .write("src/lib.rs", "pub fn tick() {}\n")
+    .with_kcl_mod("portable_fixture", &[])
+    .spec("system.k", PORTABLE_SYSTEM_K);
+    let locked = run_ael(repo.root(), &["lock"]);
+    assert!(locked.status.success(), "{locked:?}");
+    repo.commit("feat: portable fixture");
+    repo
+}
+
+#[test]
+fn version_works_outside_a_workspace() {
+    let repo = TestRepo::non_git();
+    assert_eq!(
+        ael_stdout(repo.root(), &["--version"]),
+        concat!("ael ", env!("CARGO_PKG_VERSION"), "\n")
+    );
+}
+
+#[test]
+fn check_sarif_preserves_the_verdict_and_reports_diagnostics() {
+    let repo = portable_repo();
+    let root = repo.root();
+    let clean = ael_stdout(root, &["check", "--sarif"]);
+    assert_eq!(clean.lines().count(), 1);
+    let clean: Value = serde_json::from_str(&clean).unwrap();
+    assert_eq!(clean["version"], "2.1.0");
+    assert_eq!(clean["runs"][0]["tool"]["driver"]["name"], "ael");
+    assert_eq!(clean["runs"][0]["results"], json!([]));
+
+    repo.write("loose/one.rs", "pub fn one() {}\n");
+    let dirty = run_ael(root, &["check", "--sarif", "--pretty"]);
+    assert_eq!(dirty.status.code(), Some(1), "{dirty:?}");
+    assert!(dirty.stdout.starts_with(b"{\n"));
+    let dirty: Value = serde_json::from_slice(&dirty.stdout).unwrap();
+    assert_eq!(dirty["version"], "2.1.0");
+    let finding = &dirty["runs"][0]["results"][0];
+    assert_eq!(finding["ruleId"], "bind/unowned-file");
+    assert_eq!(
+        finding["locations"][0]["physicalLocation"]["artifactLocation"]["uri"],
+        "loose/one.rs"
+    );
+
+    repo.spec(
+        "system.k",
+        &PORTABLE_SYSTEM_K.replace("Portable fixture.", "Updated fixture."),
+    );
+    let blocked = run_ael(root, &["check", "--sarif"]);
+    assert_eq!(blocked.status.code(), Some(3), "{blocked:?}");
+    let blocked: Value = serde_json::from_slice(&blocked.stdout).unwrap();
+    assert_eq!(blocked["version"], "2.1.0");
+    let mut rules: Vec<_> = blocked["runs"][0]["results"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|finding| finding["ruleId"].as_str().unwrap())
+        .collect();
+    rules.sort_unstable();
+    assert_eq!(rules, ["bind/unowned-file", "model/readonly-spec"]);
+
+    for conflicting in ["--json", "--ndjson"] {
+        let out = run_ael(root, &["check", "--sarif", conflicting]);
+        assert_eq!(out.status.code(), Some(2), "{out:?}");
+    }
+    let out = run_ael(root, &["check", "--pretty"]);
+    assert_eq!(out.status.code(), Some(2), "{out:?}");
+    let out = run_ael(root, &["check", "--json", "--pretty"]);
+    assert_eq!(out.status.code(), Some(3), "{out:?}");
+    assert!(out.stdout.starts_with(b"{\n"));
+}
+
+#[test]
+fn diff_pr_comment_preserves_the_breaking_gate() {
+    let repo = portable_repo();
+    let root = repo.root();
+    let marker = "<!-- ael-pr-review -->";
+    assert!(ael_stdout(root, &["diff", "--base", "HEAD", "--pr-comment"]).starts_with(marker));
+    assert!(
+        ael_stdout(
+            root,
+            &[
+                "diff",
+                "--base",
+                "HEAD",
+                "--pr-comment",
+                "--fail-on-breaking"
+            ]
+        )
+        .starts_with(marker)
+    );
+
+    repo.spec(
+        "system.k",
+        r#"import ael
+import ael.impl
+import ael.ref
+ael.Component("fixture") { title = "Fixture", statement = "Portable fixture." }
+impl.Bind(ref.component("fixture")) { owns = [impl.glob("src/**")] }
+"#,
+    );
+    assert!(ael_stdout(root, &["diff", "--base", "HEAD", "--pr-comment"]).starts_with(marker));
+    let out = run_ael(
+        root,
+        &[
+            "diff",
+            "--base",
+            "HEAD",
+            "--pr-comment",
+            "--fail-on-breaking",
+        ],
+    );
+    assert_eq!(out.status.code(), Some(1), "{out:?}");
+    assert!(String::from_utf8_lossy(&out.stdout).starts_with(marker));
+    let out = run_ael(root, &["diff", "--base", "HEAD", "--pr-comment", "--json"]);
+    assert_eq!(out.status.code(), Some(2), "{out:?}");
+}
+
+#[test]
+fn doc_check_is_an_unknown_topic() {
+    let repo = TestRepo::non_git();
+    let out = run_ael(repo.root(), &["doc", "check"]);
+    assert_eq!(out.status.code(), Some(2), "{out:?}");
+    assert!(out.stdout.is_empty(), "{out:?}");
+    assert_eq!(
+        String::from_utf8_lossy(&out.stderr),
+        "error: unknown doc topic `check`; run 'ael doc' for available topics\n"
+    );
+}
+
+#[test]
+fn doc_commands_topic_renders_markdown_and_json() {
+    let repo = TestRepo::non_git();
+    let root = repo.root();
+
+    let markdown = ael_stdout(root, &["doc", "commands"]);
+    assert!(markdown.starts_with("# Commands\n"), "{markdown}");
+    assert!(markdown.contains("\n## `ael check`\n"), "{markdown}");
+    assert!(markdown.contains("\n## Exit codes\n"), "{markdown}");
+
+    let json: Value =
+        serde_json::from_str(&ael_stdout(root, &["doc", "commands", "--json"])).unwrap();
+    assert_eq!(json["topics"], json!(["commands"]));
+    assert_eq!(json["sections"][0]["topic"], "commands");
+    assert_eq!(json["sections"][0]["kind"], "commands");
+    assert_eq!(
+        json["sections"][0]["markdown"].as_str(),
+        Some(markdown.as_str())
+    );
+}
+
+#[test]
+fn doc_command_works_outside_git_in_markdown_and_json() {
+    let repo = TestRepo::non_git();
+    let root = repo.root();
+
+    let index_md = ael_stdout(root, &["doc"]);
+    assert!(!index_md.trim().is_empty());
+    assert!(
+        index_md.len() < 3072,
+        "compact `ael doc` index should be < 3 KB, got {} bytes:\n{index_md}",
+        index_md.len()
+    );
+    assert!(index_md.contains("authoring"), "{index_md}");
+    assert!(index_md.contains("schema"), "{index_md}");
+    assert!(index_md.contains("rules"), "{index_md}");
+
+    let authoring_md = ael_stdout(root, &["doc", "authoring"]);
+    assert!(!authoring_md.trim().is_empty());
+    assert_ne!(index_md, authoring_md);
+
+    let multi_md = ael_stdout(root, &["doc", "Component", "impl.Bind", "kcl.mod"]);
+    assert!(multi_md.contains("Component"), "{multi_md}");
+    assert!(multi_md.contains("Bind"), "{multi_md}");
+    assert!(multi_md.contains("kcl.mod"), "{multi_md}");
+
+    let rules_compact = ael_stdout(root, &["doc", "rules"]);
+    assert!(rules_compact.contains("security/taint"), "{rules_compact}");
+    assert!(
+        rules_compact.contains("drift/invariant-changed"),
+        "{rules_compact}"
+    );
+    let rules_full = ael_stdout(root, &["doc", "rules", "--full"]);
+    assert!(
+        rules_full.len() > rules_compact.len(),
+        "expected `--full` rules output to be longer than compact table"
+    );
+
+    let schema_compact = ael_stdout(root, &["doc", "schema"]);
+    assert!(schema_compact.contains("Component"), "{schema_compact}");
+    let schema_full = ael_stdout(root, &["doc", "schema", "--full"]);
+    assert!(
+        schema_full.len() > schema_compact.len(),
+        "expected `--full` schema output to be longer than compact index"
+    );
+
+    let doc_json: Value = serde_json::from_str(&ael_stdout(root, &["doc", "--json"])).unwrap();
+    assert!(
+        doc_json["sections"]
+            .as_array()
+            .is_some_and(|s| s.len() == 1),
+        "{doc_json}"
+    );
+    let multi_json: Value = serde_json::from_str(&ael_stdout(
+        root,
+        &["doc", "Component", "drift/invariant-changed", "--json"],
+    ))
+    .unwrap();
+    assert_eq!(
+        multi_json["topics"],
+        json!(["Component", "drift/invariant-changed"])
+    );
+    assert_eq!(multi_json["sections"].as_array().map(Vec::len), Some(2));
+
+    let bad_doc = run_ael(root, &["doc", "DoesNotExist"]);
+    assert_eq!(
+        bad_doc.status.code(),
+        Some(2),
+        "unknown doc topic should exit 2: {bad_doc:?}"
+    );
+    let bad_doc_stderr = String::from_utf8_lossy(&bad_doc.stderr);
+    assert!(
+        bad_doc_stderr
+            .contains("unknown doc topic `DoesNotExist`; run 'ael doc' for available topics"),
+        "{bad_doc_stderr}"
+    );
+
+    // Removed legacy subcommands are rejected at parse time (exit code 2).
+    for removed in ["guide", "rules", "show", "context", "why"] {
+        let out = run_ael(root, &[removed]);
+        assert_eq!(
+            out.status.code(),
+            Some(2),
+            "removed subcommand `{removed}` should fail with clap exit code 2: {out:?}"
+        );
+    }
+}
+
+#[test]
+fn schema_command_works_without_a_workspace() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let list = ael_stdout(root, &["schema", "--list"]);
+    assert!(list.contains("EditContractBatch"), "{list}");
+    let index: Value =
+        serde_json::from_str(&ael_stdout(root, &["schema", "--list", "--json"])).unwrap();
+    assert_eq!(
+        index["dialect"],
+        "https://json-schema.org/draft/2020-12/schema"
+    );
+    let compact = ael_stdout(root, &["schema", "EditContractBatch"]);
+    assert_eq!(compact.lines().count(), 1);
+    let schema: Value = serde_json::from_str(&compact).unwrap();
+    assert_eq!(schema["$schema"], index["dialect"]);
+    assert_eq!(schema["additionalProperties"], false);
+    assert!(schema["properties"]["items"].is_object());
+    let all: Value = serde_json::from_str(&ael_stdout(root, &["schema", "--all"])).unwrap();
+    assert_eq!(all["EditContractBatch"], schema);
+    assert_eq!(
+        all.as_object().unwrap().len(),
+        index["schemas"].as_array().unwrap().len()
+    );
+    let pretty = ael_stdout(root, &["schema", "EditContractBatch", "--pretty"]);
+    assert!(pretty.lines().count() > 1);
+    assert_eq!(serde_json::from_str::<Value>(&pretty).unwrap(), schema);
+    assert_eq!(run_ael(root, &["schema", "Unknown"]).status.code(), Some(2));
+}
+
+fn boundary_repo() -> TestRepo {
+    let mut repo = TestRepo::new();
+    repo.with_kcl_mod("fixture", &[])
+        .write("src/caller/index.ts", "export const caller = true;\n")
+        .write("src/legacy/index.ts", "export const legacy = true;\n")
+        .spec(
+            "system.k",
+            r#"import ael
+import ael.impl
+import ael.ref
+
+ael.Component("app") { title = "Fixture", statement = "Application." }
+ael.Component("legacy") { title = "Fixture", statement = "Legacy services." }
+ael.Component("caller") {
+    parent = ref.component("app")
+    title = "Fixture", statement = "Independent caller."
+    forbids = [ael.Forbid(ref.component("legacy")) {
+        per = [ref.constraint("standalone")]
+        reason = "Keep the caller independent."
+    }]
+}
+ael.Constraint("standalone") {
+    category = "platform"
+    title = "Fixture", statement = "Use standalone services."
+    scope = [ref.component("caller")]
+}
+impl.Bind(ref.component("caller")) { owns = [impl.glob("src/caller/**")] }
+impl.Bind(ref.component("legacy")) { owns = [impl.glob("src/legacy/**")] }
+"#,
+        );
+    repo.commit("initial architecture");
+    repo
+}
+
+#[test]
+fn map_accepts_repeated_global_no_daemon_flag() {
+    let repo = portable_repo();
+    for args in [
+        ["--no-daemon", "--no-daemon", "map"],
+        ["--no-daemon", "map", "--no-daemon"],
+    ] {
+        let out = run_ael(repo.root(), &args);
+        assert_eq!(out.status.code(), Some(0), "{out:?}");
+        assert!(out.stderr.is_empty(), "{out:?}");
+    }
+}
+
+#[test]
+fn inspect_mermaid_renders_full_and_focused_architecture() {
+    let repo = portable_repo();
+    let root = repo.root();
+    repo.spec(
+        "unrelated.k",
+        r#"import ael
+ael.Component("unrelated") { title = "Fixture", statement = "An unrelated component." }
+"#,
+    );
+    let full = ael_stdout(root, &["inspect", "--mermaid"]);
+    assert!(full.starts_with("flowchart LR\n"), "{full}");
+    assert!(full.contains("cmp_fixture[\"fixture\"]"), "{full}");
+    assert!(full.contains("cmp_unrelated[\"unrelated\"]"), "{full}");
+
+    let focused = ael_stdout(
+        root,
+        &["inspect", "component.fixture", "--mermaid", "--with-check"],
+    );
+    assert!(focused.starts_with("flowchart LR\n"), "{focused}");
+    assert!(focused.contains("cmp_fixture[\"fixture\"]"), "{focused}");
+    assert!(!focused.contains("cmp_unrelated"), "{focused}");
+
+    for args in [
+        &["inspect", "--with-check"][..],
+        &["inspect", "--mermaid", "--json"],
+        &["inspect", "component.unknown", "--mermaid"],
+        &["inspect", "operation.fixture::tick", "--mermaid"],
+    ] {
+        let out = run_ael(root, args);
+        assert_eq!(out.status.code(), Some(2), "{args:?}: {out:?}");
+        assert!(out.stdout.is_empty(), "{args:?}: {out:?}");
+    }
+}
+
+#[test]
+fn inspect_mermaid_with_check_highlights_forbidden_imports() {
+    let mut repo = boundary_repo();
+    with_forbidden_import(&mut repo);
+    let diagram = ael_stdout(repo.root(), &["inspect", "component.caller", "--mermaid"]);
+    assert!(
+        diagram.contains("cmp_caller -. \"forbids\" .-> cmp_legacy"),
+        "{diagram}"
+    );
+    assert!(!diagram.contains("VIOLATION"), "{diagram}");
+
+    let diagram = ael_stdout(
+        repo.root(),
+        &["inspect", "component.caller", "--mermaid", "--with-check"],
+    );
+    assert!(
+        diagram.contains("cmp_caller == \"VIOLATION\" ==> cmp_legacy"),
+        "{diagram}"
+    );
+}
+
+#[test]
+fn map_keeps_child_forbids_and_constraints() {
+    let repo = boundary_repo();
+    let root = repo.root();
+    let markdown = ael_stdout(root, &["map"]);
+    assert!(
+        markdown.contains("| caller | app | `src/caller/**` | legacy |"),
+        "{markdown}"
+    );
+    assert!(markdown.contains("Use standalone services."), "{markdown}");
+    let compact = ael_stdout(root, &["map", "--json"]);
+    assert_eq!(compact.lines().count(), 1);
+    let map: Value = serde_json::from_str(&compact).unwrap();
+    let caller = map["components"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|component| component["id"] == "caller")
+        .unwrap();
+    assert_eq!(caller["parent"], "app");
+    assert_eq!(caller["forbids"][0], "legacy");
+    let [standalone] = map["constraints"].as_array().unwrap().as_slice() else {
+        panic!("{map}");
+    };
+    assert_eq!(standalone["category"], "platform");
+    assert_eq!(standalone["statement"], "Use standalone services.");
+}
+
+fn with_forbidden_import(repo: &mut TestRepo) {
+    repo.write(
+        "src/caller/index.ts",
+        "import { legacy } from '../legacy/index';\nexport const caller = legacy;\n",
+    );
+}
+
+#[test]
+fn check_matches_external_packages_and_rejects_internal_package_bindings() {
+    let repo = boundary_repo();
+    repo.spec(
+        "external.k",
+        r#"import ael
+import ael.impl
+import ael.ref
+
+ael.Component("node_fs") {
+    title = "Node filesystem"
+    statement = "Node's filesystem module."
+    external = True
+}
+ael.Component("adapter") {
+    title = "Adapter"
+    statement = "Runs without filesystem access."
+    forbids = [ref.component("node_fs")]
+}
+impl.Bind(ref.component("node_fs")) { packages = ["node:fs", "fs"] }
+impl.Bind(ref.component("adapter")) { owns = [impl.glob("src/adapter/**")] }
+"#,
+    )
+    .write("src/adapter/index.ts", "import 'node:fs/promises';\n");
+    let result = run_ael(repo.root(), &["check", "--yes", "--strict", "--json"]);
+    assert_eq!(result.status.code(), Some(1));
+    let report: Value = serde_json::from_slice(&result.stdout).unwrap();
+    let [finding] = report["diagnostics"].as_array().unwrap().as_slice() else {
+        panic!("{report}");
+    };
+    assert_eq!(finding["rule"], "arch/forbidden-dep");
+    assert!(finding["message"].as_str().unwrap().contains("node_fs"));
+
+    repo.spec(
+        "invalid.k",
+        r#"import ael.impl
+import ael.ref
+
+impl.Bind(ref.component("adapter")) { packages = ["node:fs"] }
+impl.Bind(ref.constraint("standalone")) { packages = ["node:fs"] }
+"#,
+    );
+    let result = run_ael(repo.root(), &["check", "--yes", "--strict", "--json"]);
+    assert_eq!(result.status.code(), Some(1));
+    let report: Value = serde_json::from_slice(&result.stdout).unwrap();
+    let invalid_targets: Vec<_> = report["diagnostics"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|finding| finding["rule"] == "model/invalid-bind")
+        .map(|finding| finding["entity"]["id"].as_str().unwrap())
+        .collect();
+    assert_eq!(invalid_targets, ["adapter", "standalone"]);
+}
+
+#[test]
+fn check_warns_about_external_aliases_until_packages_are_bound() {
+    let repo = boundary_repo();
+    repo.spec(
+        "external.k",
+        r#"import ael
+
+ael.Component("node_fs") {
+    title = "Node filesystem"
+    statement = "Node's filesystem module."
+    external = True
+    aliases = ["filesystem"]
+}
+"#,
+    );
+    let output = ael_stdout(repo.root(), &["check", "--yes", "--json"]);
+    let report: Value = serde_json::from_str(&output).unwrap();
+    let [finding] = report["diagnostics"].as_array().unwrap().as_slice() else {
+        panic!("{report}");
+    };
+    assert_eq!(finding["rule"], "lint/external-aliases-without-packages");
+    assert_eq!(finding["severity"], "warning");
+    assert_eq!(finding["entity"]["id"], "node_fs");
+
+    repo.spec(
+        "packages.k",
+        r#"import ael.impl
+import ael.ref
+
+impl.Bind(ref.component("node_fs")) { packages = ["node:fs"] }
+"#,
+    );
+    let output = ael_stdout(repo.root(), &["check", "--yes", "--strict", "--json"]);
+    let report: Value = serde_json::from_str(&output).unwrap();
+    assert_eq!(report["diagnostics"], json!([]));
+}
+
+fn ael_with_stdin(root: &Path, args: &[&str], input: &[u8], state: Option<&Path>) -> Output {
+    let mut command = ael(root);
+    command.args(args);
+    if let Some(state) = state {
+        command.env("XDG_STATE_HOME", state);
+    }
+    pipe_ael(&mut command, input)
+}
+
+fn pipe_ael(command: &mut Command, input: &[u8]) -> Output {
+    let mut child = command
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    child.stdin.take().unwrap().write_all(input).unwrap();
+    child.wait_with_output().unwrap()
+}
+
+#[test]
+fn contracts_pipe_check_diagnostics_and_keep_siblings_of_errors() {
+    let mut repo = boundary_repo();
+    with_forbidden_import(&mut repo);
+    let root = repo.root();
+    let check = run_ael(root, &["check", "--ndjson"]);
+    assert_eq!(check.status.code(), Some(1), "{check:?}");
+    let diagnostics = String::from_utf8(check.stdout).unwrap();
+    assert!(diagnostics.contains("arch/forbidden-dep"), "{diagnostics}");
+
+    let mut producer = ael(root)
+        .args(["check", "--ndjson"])
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let piped = ael(root)
+        .args(["contract", "-", "--json"])
+        .stdin(producer.stdout.take().unwrap())
+        .output()
+        .unwrap();
+    assert_eq!(producer.wait().unwrap().code(), Some(1));
+    assert!(piped.status.success(), "{piped:?}");
+    let batch: Value = serde_json::from_slice(&piped.stdout).unwrap();
+    assert_eq!(batch["items"][0]["file"], "src/caller/index.ts");
+    assert_eq!(batch["items"][0]["status"], "ok");
+
+    let mixed = format!("{diagnostics}{{\"file\":\"/tmp/escape.ts\"}}\n");
+    let out = ael_with_stdin(root, &["contract", "-", "--json"], mixed.as_bytes(), None);
+    assert_eq!(out.status.code(), Some(4), "{out:?}");
+    assert_eq!(String::from_utf8_lossy(&out.stderr).lines().count(), 1);
+    let batch: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(batch["items"][0]["status"], "ok");
+    assert_eq!(batch["items"][1]["error"]["code"], "outside_repo");
+
+    let markdown = ael_with_stdin(
+        root,
+        &["contract", "-"],
+        b"src/caller/index.ts\n/tmp/escape.ts\n",
+        None,
+    );
+    assert_eq!(markdown.status.code(), Some(4), "{markdown:?}");
+    let markdown = String::from_utf8(markdown.stdout).unwrap();
+    assert!(markdown.contains("src/caller/index.ts"), "{markdown}");
+    assert!(
+        markdown.contains("# Edit contract: /tmp/escape.ts"),
+        "{markdown}"
+    );
+}
+
+#[test]
+fn contracts_accept_json_path_objects_and_strings() {
+    let repo = boundary_repo();
+    let args = ["contract", "-", "--stdin-format", "json", "--json"];
+    let out = ael_with_stdin(
+        repo.root(),
+        &args,
+        br#"[{"file":"src/caller/index.ts"}, "src/legacy/new file.ts", {"path":"src/legacy/index.ts"}]"#,
+        None,
+    );
+    assert!(out.status.success(), "{out:?}");
+    let batch: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(batch["items"][0]["file"], "src/caller/index.ts");
+    assert_eq!(batch["items"][1]["file"], "src/legacy/new file.ts");
+    assert_eq!(batch["items"][1]["contract"]["exists"], false);
+    assert_eq!(batch["items"][2]["file"], "src/legacy/index.ts");
+}
+
+#[test]
+fn empty_contract_batch_reports_actual_corpus_status() {
+    let repo = portable_repo();
+    let args = ["contract", "-", "--stdin-format", "json", "--json"];
+    let out = ael_with_stdin(repo.root(), &args, b"[]", None);
+    assert!(out.status.success(), "{out:?}");
+    assert_eq!(
+        out.stdout,
+        b"{\"corpus_status\":\"complete\",\"items\":[]}\n"
+    );
+
+    repo.spec(
+        "broken/bad.k",
+        "import ael\nael.Component(\"broken\") { invalid_field = True }\n",
+    );
+    let out = ael_with_stdin(repo.root(), &args, b"[]", None);
+    assert!(out.status.success(), "{out:?}");
+    assert_eq!(
+        out.stdout,
+        b"{\"corpus_status\":\"partial\",\"items\":[]}\n"
+    );
+
+    let missing = TestRepo::non_git();
+    let out = ael_with_stdin(missing.root(), &args, b"[]", None);
+    assert_eq!(out.status.code(), Some(2), "{out:?}");
+    assert!(out.stdout.is_empty(), "{out:?}");
+    assert!(
+        String::from_utf8_lossy(&out.stderr).contains(".ael/"),
+        "{out:?}"
+    );
+}
+
+#[test]
+fn contract_lines_trim_whitespace_and_decode_quoted_paths() {
+    let repo = portable_repo();
+    let out = ael_with_stdin(
+        repo.root(),
+        &["contract", "-", "--json"],
+        b" \n  src/lib.rs  \r\n \"src/new file.rs\" \n",
+        None,
+    );
+    assert!(out.status.success(), "{out:?}");
+    let batch: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(batch["items"][0]["file"], "src/lib.rs");
+    assert_eq!(batch["items"][0]["contract"]["exists"], true);
+    assert_eq!(batch["items"][1]["file"], "src/new file.rs");
+    assert_eq!(batch["items"].as_array().unwrap().len(), 2);
+}
+
+#[test]
+fn contract_batch_stderr_names_first_three_failures() {
+    let repo = portable_repo();
+    let out = ael_with_stdin(
+        repo.root(),
+        &["contract", "-", "--json"],
+        b"src/lib.rs\n../bad-a.rs\n../bad-b.rs\n../bad-c.rs\n../bad-d.rs\n",
+        None,
+    );
+    assert_eq!(out.status.code(), Some(4), "{out:?}");
+    assert_eq!(
+        String::from_utf8(out.stderr).unwrap(),
+        "ael contract: 4 of 5 edit contracts failed (../bad-a.rs, ../bad-b.rs, ../bad-c.rs, ...)\n"
+    );
+}
+
+#[test]
+fn inspect_unknown_target_suggests_symbol_and_contract_queries() {
+    let repo = portable_repo();
+    for args in [
+        &["inspect", "component.unknown"][..],
+        &["inspect", "component.unknown", "--json"][..],
+    ] {
+        let out = run_ael(repo.root(), args);
+        assert_eq!(out.status.code(), Some(2), "{out:?}");
+        let stderr = String::from_utf8(out.stderr).unwrap();
+        assert!(
+            stderr.contains("hint: run 'ael scan --symbols'"),
+            "{stderr}"
+        );
+        assert!(stderr.contains("'ael contract FILE'"), "{stderr}");
+    }
+}
+
+#[test]
+fn inspect_unknown_symbol_keeps_stdout_empty() {
+    let repo = portable_repo();
+    for args in [
+        &["inspect", "UnknownSymbol"][..],
+        &["inspect", "UnknownSymbol", "--json"][..],
+    ] {
+        let out = run_ael(repo.root(), args);
+        assert_eq!(out.status.code(), Some(2), "{out:?}");
+        assert!(out.stdout.is_empty(), "{out:?}");
+        assert!(String::from_utf8_lossy(&out.stderr).contains("hint: run 'ael scan --symbols'"));
+    }
+}
+
+#[test]
+fn history_batches_piped_targets() {
+    let repo = portable_repo();
+    let args = ["history", "-", "--json"];
+    let out = ael_with_stdin(
+        repo.root(),
+        &args,
+        b"\n{\"entity\":\"component.fixture\"}\n{\"entity\":{\"kind\":\"operation\",\"id\":\"fixture::tick\"}}\n",
+        None,
+    );
+    assert!(out.status.success(), "{out:?}");
+    let batch: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(
+        batch["items"][0]["history"]["entity"],
+        json!({"kind": "component", "id": "fixture"})
+    );
+    assert_eq!(
+        batch["items"][1]["history"]["entity"],
+        json!({"kind": "operation", "id": "fixture::tick"})
+    );
+
+    let out = ael_with_stdin(repo.root(), &args, b"\n", None);
+    assert!(out.status.success(), "{out:?}");
+    assert_eq!(out.stdout, b"{\"items\":[]}\n");
+}
+
+#[test]
+fn history_accepts_json_target_objects() {
+    let repo = portable_repo();
+    let out = ael_with_stdin(
+        repo.root(),
+        &["history", "-", "--stdin-format", "json", "--json"],
+        br#"[{"kind":"component","id":"fixture"},{"entity":"operation.fixture::tick"}]"#,
+        None,
+    );
+    assert!(out.status.success(), "{out:?}");
+    let batch: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(
+        batch["items"][0]["history"]["entity"],
+        json!({"kind": "component", "id": "fixture"})
+    );
+    assert_eq!(
+        batch["items"][1]["history"]["entity"],
+        json!({"kind": "operation", "id": "fixture::tick"})
+    );
+}
+
+#[test]
+fn history_batch_reports_partial_failure() {
+    let repo = portable_repo();
+    let out = ael_with_stdin(
+        repo.root(),
+        &["history", "-", "--json"],
+        b"component.fixture\ncomponent.unknown\n",
+        None,
+    );
+    assert_eq!(out.status.code(), Some(4), "{out:?}");
+    let batch: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(
+        batch["items"][0]["history"]["entity"],
+        json!({"kind": "component", "id": "fixture"})
+    );
+    assert_eq!(batch["items"][1]["error"]["code"], "unknown_target");
+    assert_eq!(
+        String::from_utf8(out.stderr).unwrap(),
+        "ael history: 1 of 2 history lookups failed (component.unknown)\n"
+    );
+}
+
+fn claude_hook(repo: &TestRepo, state: &Path, event: &str) -> Output {
+    let input = json!({"session_id": "shared-session", "cwd": repo.root()});
+    let out = ael_with_stdin(
+        repo.root(),
+        &["hook", "claude-code", event],
+        &serde_json::to_vec(&input).unwrap(),
+        Some(state),
+    );
+    assert!(out.status.success(), "{event}: {out:?}");
+    out
+}
+
+#[test]
+fn claude_hook_blocks_spec_edits_against_the_base() {
+    let mut repo = portable_repo();
+    repo.spec(
+        "system.k",
+        &PORTABLE_SYSTEM_K.replace("Portable fixture.", "Updated fixture."),
+    );
+    let state = tempfile::tempdir().unwrap();
+    let blocked = claude_hook(&repo, state.path(), "post-tool-use");
+    let blocked: Value = serde_json::from_slice(&blocked.stdout).unwrap();
+    assert_eq!(blocked["decision"], "block", "{blocked}");
+    assert!(
+        blocked["reason"]
+            .as_str()
+            .unwrap()
+            .contains("model/readonly-spec"),
+        "{blocked}"
+    );
+
+    repo.commit("accept the spec change");
+    for (session, base, blocks) in [("head", None, false), ("parent", Some("HEAD~1"), true)] {
+        let input = json!({"session_id": session, "cwd": repo.root()});
+        let mut command = ael(repo.root());
+        command
+            .env("XDG_STATE_HOME", state.path())
+            .args(["hook", "claude-code", "post-tool-use"]);
+        if let Some(base) = base {
+            command.env("AEL_BASE", base);
+        }
+        let out = pipe_ael(&mut command, &serde_json::to_vec(&input).unwrap());
+        assert!(out.status.success(), "{out:?}");
+        let stdout = String::from_utf8(out.stdout).unwrap();
+        assert_eq!(
+            stdout.contains("model/readonly-spec"),
+            blocks,
+            "{session}: {stdout}"
+        );
+    }
+}
+
+struct HookDaemon {
+    root: std::path::PathBuf,
+    dirs: tempfile::TempDir,
+}
+
+impl HookDaemon {
+    fn new(repo: &TestRepo) -> Self {
+        let dirs = tempfile::tempdir().unwrap();
+        fs::create_dir(dirs.path().join("runtime")).unwrap();
+        fs::create_dir(dirs.path().join("state")).unwrap();
+        Self {
+            root: repo.root().to_path_buf(),
+            dirs,
+        }
+    }
+
+    fn command(&self) -> Command {
+        self.command_from(Path::new(ael_bin()))
+    }
+
+    fn command_from(&self, binary: &Path) -> Command {
+        let mut command = Command::new(binary);
+        command
+            .current_dir(&self.root)
+            .env("XDG_RUNTIME_DIR", self.dirs.path().join("runtime"))
+            .env("XDG_STATE_HOME", self.dirs.path().join("state"))
+            .env_remove("AEL_NO_DAEMON")
+            .env_remove("AEL_BASE");
+        command
+    }
+
+    fn invoke(&self, command: Command, event: &str) -> Output {
+        self.invoke_at(command, event, &self.root)
+    }
+
+    fn invoke_at(&self, command: Command, event: &str, cwd: &Path) -> Output {
+        use tokio::io::AsyncWriteExt as _;
+
+        let input = serde_json::to_vec(&json!({"session_id": "daemon-hook", "cwd": cwd})).unwrap();
+        let mut command = tokio::process::Command::from(command);
+        command
+            .args(["hook", "claude-code", event])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .kill_on_drop(true);
+        let out = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap()
+            .block_on(async {
+                tokio::time::timeout(std::time::Duration::from_secs(15), async {
+                    let mut child = command.spawn()?;
+                    child.stdin.take().unwrap().write_all(&input).await?;
+                    child.wait_with_output().await
+                })
+                .await
+                .unwrap_or_else(|_| panic!("{event} did not close its output within 15 seconds"))
+                .unwrap()
+            });
+        assert!(
+            out.status.success() && out.stderr.is_empty(),
+            "{event}: {out:?}"
+        );
+        out
+    }
+
+    fn hook(&self, event: &str) -> Output {
+        self.invoke(self.command(), event)
+    }
+
+    fn status(&self, running: bool) -> Value {
+        let out = self
+            .command()
+            .args(["serve", "--status", "--json"])
+            .output()
+            .unwrap();
+        assert_eq!(out.status.code(), Some(i32::from(!running)), "{out:?}");
+        let status: Value = serde_json::from_slice(&out.stdout).unwrap();
+        assert_eq!(status["running"], running, "{status}");
+        status
+    }
+
+    fn assert_never_started(&self) {
+        self.status(false);
+        assert!(!self.dirs.path().join("runtime/ael").exists());
+    }
+}
+
+impl Drop for HookDaemon {
+    fn drop(&mut self) {
+        let _ = self.command().args(["serve", "--stop"]).output();
+    }
+}
+
+fn assert_boundary_hook_output(event: &str, out: &Output) {
+    let response: Value = serde_json::from_slice(&out.stdout).unwrap();
+    if event == "session-start" {
+        let context = &response["hookSpecificOutput"];
+        assert_eq!(context["hookEventName"], "SessionStart");
+        assert!(
+            context["additionalContext"]
+                .as_str()
+                .unwrap()
+                .contains("# System map: ")
+        );
+    } else {
+        assert_eq!(response["decision"], "block", "{event}: {response}");
+        assert!(
+            response["reason"]
+                .as_str()
+                .unwrap()
+                .contains("arch/forbidden-dep")
+        );
+    }
+}
+
+#[test]
+fn hook_ecosystem_install_and_uninstall_preserve_user_configuration() {
+    use std::os::unix::fs::PermissionsExt as _;
+
+    let repo = boundary_repo();
+    let root = repo.root();
+    let settings_path = root.join(".claude/settings.json");
+    let mcp_path = root.join(".mcp.json");
+    let pre_commit = root.join(".git/hooks/pre-commit");
+    let settings = json!({
+        "permissions": {"allow": ["Bash(make lint)"], "deny": ["Read(.env)"]},
+        "custom": {"enabled": true},
+        "hooks": {
+            "PostToolUse": [{"matcher": "Edit|Write|MultiEdit", "hooks": [
+                {"type": "command", "command": "make lint"}
+            ]}],
+            "PreToolUse": [{"hooks": [{"type": "command", "command": "true"}]}]
+        }
+    });
+    let mcp = json!({"mcpServers": {"custom": {"command": "other", "args": ["serve"]}}});
+    let user_script = "#!/bin/sh\nprintf '%s\\n' user-check\nexit 0";
+    fs::create_dir_all(settings_path.parent().unwrap()).unwrap();
+    fs::write(&settings_path, settings.to_string()).unwrap();
+    fs::set_permissions(&settings_path, fs::Permissions::from_mode(0o640)).unwrap();
+    fs::write(&mcp_path, mcp.to_string()).unwrap();
+    fs::create_dir_all(pre_commit.parent().unwrap()).unwrap();
+    fs::write(&pre_commit, user_script).unwrap();
+    fs::set_permissions(&pre_commit, fs::Permissions::from_mode(0o644)).unwrap();
+
+    let args = ["hook", "install", "claude-code", "--with-mcp", "--json"];
+    ael_stdout(root, &args);
+    let installed = [&settings_path, &mcp_path].map(|path| fs::read(path).unwrap());
+    ael_stdout(root, &args);
+    assert_eq!(
+        installed,
+        [&settings_path, &mcp_path].map(|path| fs::read(path).unwrap())
+    );
+    assert_eq!(
+        fs::metadata(&settings_path).unwrap().permissions().mode() & 0o777,
+        0o640
+    );
+    let installed_settings: Value = serde_json::from_slice(&installed[0]).unwrap();
+    assert_eq!(installed_settings["permissions"], settings["permissions"]);
+    assert_eq!(installed_settings["custom"], settings["custom"]);
+    assert_eq!(
+        installed_settings["hooks"]["PreToolUse"],
+        settings["hooks"]["PreToolUse"]
+    );
+    let post = installed_settings["hooks"]["PostToolUse"]
+        .as_array()
+        .unwrap();
+    assert_eq!(post[0], settings["hooks"]["PostToolUse"][0]);
+    assert_eq!(post[1]["matcher"], "Edit|Write|MultiEdit");
+    for (event, groups) in [("SessionStart", 1), ("PostToolUse", 2), ("Stop", 1)] {
+        let entries = installed_settings["hooks"][event].as_array().unwrap();
+        assert_eq!(entries.len(), groups, "{event}: {entries:?}");
+        assert_eq!(
+            entries.last().unwrap()["hooks"].as_array().unwrap().len(),
+            1
+        );
+    }
+    let installed_mcp: Value = serde_json::from_slice(&installed[1]).unwrap();
+    assert_eq!(
+        installed_mcp["mcpServers"]["custom"],
+        mcp["mcpServers"]["custom"]
+    );
+    assert_eq!(
+        installed_mcp["mcpServers"]["ael"],
+        json!({"command": "ael", "args": ["mcp"]})
+    );
+
+    let git_install = ["hook", "install", "git-pre-commit", "--bin", ael_bin()];
+    ael_stdout(root, &git_install);
+    let script = fs::read_to_string(&pre_commit).unwrap();
+    ael_stdout(root, &git_install);
+    assert_eq!(fs::read_to_string(&pre_commit).unwrap(), script);
+    assert!(script.contains(user_script.split_once('\n').unwrap().1));
+    assert_ne!(
+        fs::metadata(&pre_commit).unwrap().permissions().mode() & 0o100,
+        0
+    );
+
+    let status: Value =
+        serde_json::from_str(&ael_stdout(root, &["hook", "status", "--json"])).unwrap();
+    for target in ["claude_code", "mcp", "git_pre_commit"] {
+        assert_eq!(status[target]["state"], "installed", "{status}");
+    }
+    for event in ["SessionStart", "PostToolUse", "Stop"] {
+        assert_eq!(
+            status["claude_code"]["events"][event], "installed",
+            "{status}"
+        );
+    }
+
+    let mut repo = repo;
+    with_forbidden_import(&mut repo);
+    repo.git(&["add", "src/caller/index.ts"]);
+    let commit = |message| {
+        Command::new("git")
+            .current_dir(repo.root())
+            .env("AEL_NO_DAEMON", "1")
+            .env_remove("AEL_BASE")
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .env("GIT_CONFIG_GLOBAL", "/dev/null")
+            .args(["-c", "user.name=AEL Test", "-c", "user.email=test@ael.dev"])
+            .args(["commit", "-m", message])
+            .output()
+            .unwrap()
+    };
+    let bad = commit("forbidden import");
+    assert!(!bad.status.success(), "{bad:?}");
+    assert!(
+        String::from_utf8_lossy(&bad.stderr).contains("arch/forbidden-dep"),
+        "{bad:?}"
+    );
+    repo.git(&[
+        "restore",
+        "--source=HEAD",
+        "--staged",
+        "--worktree",
+        "src/caller/index.ts",
+    ]);
+    fs::write(
+        repo.root().join("src/caller/index.ts"),
+        "export const caller = false;\n",
+    )
+    .unwrap();
+    repo.git(&["add", "src/caller/index.ts"]);
+    let good = commit("clean edit");
+    assert!(good.status.success(), "{good:?}");
+    assert!(
+        String::from_utf8_lossy(&good.stderr).contains("user-check"),
+        "{good:?}"
+    );
+
+    ael_stdout(repo.root(), &["hook", "uninstall", "all", "--with-mcp"]);
+    assert_eq!(
+        serde_json::from_slice::<Value>(&fs::read(settings_path).unwrap()).unwrap(),
+        settings
+    );
+    assert_eq!(
+        serde_json::from_slice::<Value>(&fs::read(mcp_path).unwrap()).unwrap(),
+        mcp
+    );
+    assert_eq!(fs::read_to_string(pre_commit).unwrap(), user_script);
+}
+
+#[test]
+fn installed_claude_hook_commands_deliver_map_and_block_forbidden_import() {
+    let mut repo = boundary_repo();
+    let state = tempfile::tempdir().unwrap();
+    ael_stdout(
+        repo.root(),
+        &[
+            "hook",
+            "install",
+            "claude-code",
+            "--bin",
+            ael_bin(),
+            "--base",
+            "HEAD",
+        ],
+    );
+    let settings: Value =
+        serde_json::from_slice(&fs::read(repo.root().join(".claude/settings.json")).unwrap())
+            .unwrap();
+    let run = |repo: &TestRepo, event, details: Value| {
+        let command = settings["hooks"][event][0]["hooks"][0]["command"]
+            .as_str()
+            .unwrap();
+        let mut input = json!({
+            "session_id": "installed-hooks",
+            "cwd": repo.root(),
+            "hook_event_name": event,
+            "transcript_path": state.path().join("transcript.jsonl"),
+            "permission_mode": "default"
+        });
+        input
+            .as_object_mut()
+            .unwrap()
+            .extend(details.as_object().unwrap().clone());
+        let out = pipe_ael(
+            Command::new("sh")
+                .args(["-c", command])
+                .current_dir(repo.root())
+                .env("AEL_NO_DAEMON", "1")
+                .env("XDG_STATE_HOME", state.path())
+                .env_remove("AEL_BASE"),
+            &serde_json::to_vec(&input).unwrap(),
+        );
+        assert!(out.status.success(), "{out:?}");
+        out
+    };
+    assert_boundary_hook_output(
+        "session-start",
+        &run(&repo, "SessionStart", json!({"source": "startup"})),
+    );
+    with_forbidden_import(&mut repo);
+    let out = run(
+        &repo,
+        "PostToolUse",
+        json!({
+            "tool_name": "Edit",
+            "tool_input": {"file_path": repo.root().join("src/caller/index.ts")},
+            "tool_response": {"success": true}
+        }),
+    );
+    assert_boundary_hook_output("post-tool-use", &out);
+}
+
+#[test]
+fn hook_dry_run_does_not_create_directories_or_modify_files() {
+    let repo = boundary_repo();
+    let root = repo.root();
+    let files = [".claude", ".mcp.json", ".git/hooks/pre-commit"];
+    for operation in ["install", "uninstall"] {
+        ael_stdout(
+            root,
+            &[
+                "hook",
+                operation,
+                "all",
+                "--with-mcp",
+                "--dry-run",
+                "--json",
+            ],
+        );
+        assert!(files.iter().all(|file| !root.join(file).exists()));
+    }
+    ael_stdout(root, &["hook", "install", "all", "--with-mcp"]);
+    let files = [
+        ".claude/settings.json",
+        ".mcp.json",
+        ".git/hooks/pre-commit",
+    ];
+    let before = files.map(|file| fs::read(root.join(file)).unwrap());
+    ael_stdout(
+        root,
+        &["hook", "uninstall", "all", "--with-mcp", "--dry-run"],
+    );
+    assert_eq!(before, files.map(|file| fs::read(root.join(file)).unwrap()));
+}
+
+#[test]
+fn hook_status_tracks_global_partial_and_stale_settings() {
+    let repo = boundary_repo();
+    let home = tempfile::tempdir().unwrap();
+    let run = |args: &[&str]| {
+        let out = ael(repo.root())
+            .env("HOME", home.path())
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{out:?}");
+        out
+    };
+    let status = || -> Value {
+        serde_json::from_slice(&run(&["hook", "status", "--global", "--json"]).stdout).unwrap()
+    };
+    assert_eq!(status()["claude_code"]["state"], "missing");
+    // Both spaces and apostrophes must survive the shell hop.
+    let bin = home.path().join("AEL's binary");
+    std::os::unix::fs::symlink(ael_bin(), &bin).unwrap();
+    run(&[
+        "hook",
+        "install",
+        "claude-code",
+        "--global",
+        "--bin",
+        bin.to_str().unwrap(),
+    ]);
+    assert!(!repo.root().join(".claude").exists());
+    let path = home.path().join(".claude/settings.json");
+    let mut settings: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    let command = settings["hooks"]["SessionStart"][0]["hooks"][0]["command"]
+        .as_str()
+        .unwrap();
+    let out = pipe_ael(
+        Command::new("sh")
+            .env_remove("AEL_BASE")
+            .args(["-c", command])
+            .current_dir(repo.root())
+            .env("AEL_NO_DAEMON", "1"),
+        &serde_json::to_vec(&json!({"session_id": "global", "cwd": repo.root()})).unwrap(),
+    );
+    assert_boundary_hook_output("session-start", &out);
+    settings["hooks"].as_object_mut().unwrap().remove("Stop");
+    fs::write(&path, settings.to_string()).unwrap();
+    assert_eq!(status()["claude_code"]["state"], "partial");
+    settings["hooks"]["PostToolUse"][0]["matcher"] = json!("Write");
+    fs::write(&path, settings.to_string()).unwrap();
+    let stale = status();
+    assert_eq!(stale["claude_code"]["state"], "stale");
+    assert_eq!(stale["claude_code"]["events"]["PostToolUse"], "stale");
+    assert_eq!(stale["claude_code"]["events"]["Stop"], "missing");
+    run(&["hook", "uninstall", "claude-code", "--global"]);
+    assert_eq!(status()["claude_code"]["state"], "missing");
+}
+
+#[test]
+fn hook_install_rejects_ambiguous_json_before_writing_other_files() {
+    let repo = boundary_repo();
+    let root = repo.root();
+    let path = root.join(".mcp.json");
+    for contents in [
+        r#"{"mcpServers": {"custom": {}, "custom": {"command": "other"}}}"#,
+        r#"{"mcpServers": {}} // invalid JSON"#,
+        r#"{"mcpServers": []}"#,
+    ] {
+        fs::write(&path, contents).unwrap();
+        let out = run_ael(root, &["hook", "install", "all", "--with-mcp"]);
+        assert!(!out.status.success(), "{out:?}");
+        assert!(
+            String::from_utf8_lossy(&out.stderr).contains(".mcp.json"),
+            "{out:?}"
+        );
+        assert_eq!(fs::read_to_string(&path).unwrap(), contents);
+        assert!(!root.join(".claude").exists());
+        assert!(!root.join(".git/hooks/pre-commit").exists());
+    }
+}
+
+const SKILL_SOURCE: &str = include_str!("../../../skills/ael/SKILL.md");
+const SKILL_PATH: &str = ".claude/skills/ael/SKILL.md";
+
+fn hook_status(root: &Path) -> Value {
+    serde_json::from_str(&ael_stdout(root, &["hook", "status", "--json"])).unwrap()
+}
+
+#[test]
+fn claude_code_install_writes_the_embedded_skill() {
+    let repo = boundary_repo();
+    let root = repo.root();
+    assert_eq!(hook_status(root)["skill"]["state"], "missing");
+
+    let out = ael_stdout(root, &["hook", "install", "claude-code"]);
+    let skill = root.join(SKILL_PATH);
+    assert!(
+        out.contains(&format!("created {}", skill.display())),
+        "{out}"
+    );
+    let installed = fs::read_to_string(&skill).unwrap();
+    let (body, marker) = installed.split_at(SKILL_SOURCE.len());
+    assert_eq!(body, SKILL_SOURCE);
+    assert!(marker.starts_with("\n<!-- ael-managed-skill: "), "{marker}");
+
+    let status = hook_status(root);
+    assert_eq!(status["skill"]["state"], "installed", "{status}");
+    assert_eq!(status["skill"]["path"], skill.to_str().unwrap(), "{status}");
+    let text = ael_stdout(root, &["hook", "status"]);
+    assert!(
+        text.contains(&format!(
+            "Claude Code skill: installed ({})",
+            skill.display()
+        )),
+        "{text}"
+    );
+}
+
+#[test]
+fn reinstalling_claude_code_leaves_the_skill_unchanged() {
+    let repo = boundary_repo();
+    let root = repo.root();
+    ael_stdout(root, &["hook", "install", "claude-code"]);
+    let skill = root.join(SKILL_PATH);
+    let before = fs::read(&skill).unwrap();
+
+    let out = ael_stdout(root, &["hook", "install", "claude-code", "--json"]);
+    let report: Value = serde_json::from_str(&out).unwrap();
+    let change = report["changes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|change| change["path"] == skill.to_str().unwrap())
+        .unwrap_or_else(|| panic!("no skill change: {report}"));
+    assert_eq!(change["action"], "unchanged", "{report}");
+    assert_eq!(fs::read(&skill).unwrap(), before);
+}
+
+#[test]
+fn uninstalling_claude_code_removes_the_skill_and_its_directory() {
+    let repo = boundary_repo();
+    let root = repo.root();
+    ael_stdout(root, &["hook", "install", "claude-code"]);
+    let skill = root.join(SKILL_PATH);
+
+    let dry = ael_stdout(root, &["hook", "uninstall", "claude-code", "--dry-run"]);
+    assert!(
+        dry.contains(&format!("would remove {}", skill.display())),
+        "{dry}"
+    );
+    assert!(skill.exists());
+
+    let out = ael_stdout(root, &["hook", "uninstall", "claude-code"]);
+    assert!(
+        out.contains(&format!("removed {}", skill.display())),
+        "{out}"
+    );
+    assert!(!skill.parent().unwrap().exists());
+    assert_eq!(hook_status(root)["skill"]["state"], "missing");
+    let again = ael_stdout(root, &["hook", "uninstall", "claude-code"]);
+    assert!(
+        again.contains(&format!("unchanged {}", skill.display())),
+        "{again}"
+    );
+}
+
+#[test]
+fn hook_install_and_uninstall_leave_an_edited_skill_intact() {
+    let repo = boundary_repo();
+    let root = repo.root();
+    ael_stdout(root, &["hook", "install", "claude-code"]);
+    let skill = root.join(SKILL_PATH);
+    let mut edited = fs::read_to_string(&skill).unwrap();
+    edited.push_str("Also run the linter.\n");
+    fs::write(&skill, &edited).unwrap();
+    // A refused uninstall must not remove the hooks from the settings either.
+    let settings = root.join(".claude/settings.json");
+    let settings_before = fs::read(&settings).unwrap();
+
+    for operation in ["install", "uninstall"] {
+        let out = run_ael(root, &["hook", operation, "claude-code"]);
+        assert!(!out.status.success(), "{operation}: {out:?}");
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert!(
+            stderr.contains("is not the skill AEL wrote; leaving it intact"),
+            "{stderr}"
+        );
+        assert_eq!(fs::read_to_string(&skill).unwrap(), edited);
+        assert_eq!(fs::read(&settings).unwrap(), settings_before);
+    }
+    let status = hook_status(root);
+    assert_eq!(status["skill"]["state"], "stale", "{status}");
+    assert!(
+        status["skill"]["error"]
+            .as_str()
+            .unwrap()
+            .contains("leaving it intact"),
+        "{status}"
+    );
+}
+
+#[test]
+fn global_claude_code_install_writes_the_skill_under_home() {
+    let repo = boundary_repo();
+    let home = tempfile::tempdir().unwrap();
+    let run = |args: &[&str]| {
+        let out = ael(repo.root())
+            .env("HOME", home.path())
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{out:?}");
+        serde_json::from_slice::<Value>(&out.stdout).unwrap_or(Value::Null)
+    };
+    run(&["hook", "install", "claude-code", "--global"]);
+    let skill = home.path().join(SKILL_PATH);
+    assert!(
+        fs::read_to_string(&skill)
+            .unwrap()
+            .starts_with(SKILL_SOURCE)
+    );
+    assert!(!repo.root().join(".claude").exists());
+    let status = run(&["hook", "status", "--global", "--json"]);
+    assert_eq!(status["skill"]["state"], "installed", "{status}");
+    assert_eq!(status["skill"]["path"], skill.to_str().unwrap(), "{status}");
+
+    run(&["hook", "uninstall", "claude-code", "--global"]);
+    assert!(!skill.exists());
+    let status = run(&["hook", "status", "--global", "--json"]);
+    assert_eq!(status["skill"]["state"], "missing", "{status}");
+}
+
+#[test]
+fn claude_hook_from_second_binary_preserves_foreground_workbench() {
+    let mut repo = boundary_repo();
+    with_forbidden_import(&mut repo);
+    let daemon = HookDaemon::new(&repo);
+    let (mut workbench, addr) =
+        spawn_http_server_with(|| daemon.command(), &[std::ffi::OsStr::new("--api-only")]);
+    let original = daemon.status(true);
+    assert_eq!(original["pid"], workbench.child.id());
+    assert_eq!(http_request(&addr, "GET", "/api/workspaces").0, 200);
+
+    let binary = daemon.dirs.path().join("ael-copy");
+    fs::copy(ael_bin(), &binary).unwrap();
+    for event in ["session-start", "post-tool-use", "stop"] {
+        let out = daemon.invoke(daemon.command_from(&binary), event);
+        assert_boundary_hook_output(event, &out);
+        assert_eq!(workbench.child.try_wait().unwrap(), None, "{event}");
+        let current = daemon.status(true);
+        assert_eq!(current["pid"], original["pid"], "{event}");
+        assert_eq!(current["http_url"], original["http_url"], "{event}");
+        assert_eq!(http_request(&addr, "GET", "/api/workspaces").0, 200);
+    }
+}
+
+struct PausedHookDaemon<'a> {
+    daemon: &'a HookDaemon,
+    pid: rustix::process::Pid,
+}
+
+impl Drop for PausedHookDaemon<'_> {
+    fn drop(&mut self) {
+        use rustix::process::{Signal, kill_process};
+
+        let _ = kill_process(self.pid, Signal::CONT);
+        let _ = self.daemon.command().args(["serve", "--stop"]).output();
+    }
+}
+
+#[test]
+fn claude_hook_falls_back_promptly_on_held_startup_lock_and_paused_daemon() {
+    use std::os::unix::fs::MetadataExt as _;
+    use std::time::{Duration, Instant};
+
+    use rustix::fs::{FlockOperation, flock};
+    use rustix::process::{Pid, Signal, kill_process};
+
+    let mut repo = boundary_repo();
+    with_forbidden_import(&mut repo);
+    let assert_prompt_hooks = |daemon: &HookDaemon, scenario| {
+        for event in ["session-start", "post-tool-use"] {
+            let start = Instant::now();
+            let out = daemon.hook(event);
+            let elapsed = start.elapsed();
+            assert!(
+                elapsed < Duration::from_secs(4),
+                "{scenario}: {event} took {elapsed:?}"
+            );
+            assert_boundary_hook_output(event, &out);
+        }
+    };
+
+    let held = HookDaemon::new(&repo);
+    let canonical_root = repo.root().canonicalize().unwrap();
+    let hash = blake3::hash(canonical_root.as_os_str().as_encoded_bytes());
+    let run_dir = held
+        .dirs
+        .path()
+        .join("runtime/ael")
+        .join(&hash.to_hex()[..16]);
+    fs::create_dir_all(&run_dir).unwrap();
+    let lock = fs::File::create(run_dir.join("daemon.lock")).unwrap();
+    flock(&lock, FlockOperation::LockExclusive).unwrap();
+    assert_prompt_hooks(&held, "held startup lock");
+    held.status(false);
+    assert!(!run_dir.join("daemon.json").exists());
+    drop(lock);
+
+    let daemon = HookDaemon::new(&repo);
+    assert_boundary_hook_output("session-start", &daemon.hook("session-start"));
+    let info = daemon.status(true);
+    let pid = Pid::from_raw(i32::try_from(info["pid"].as_u64().unwrap()).unwrap()).unwrap();
+    let lock_path = Path::new(info["socket"].as_str().unwrap()).with_file_name("daemon.lock");
+    let lock = fs::File::open(&lock_path).unwrap();
+    let paused = PausedHookDaemon {
+        daemon: &daemon,
+        pid,
+    };
+    kill_process(pid, Signal::STOP).unwrap();
+    assert_prompt_hooks(&daemon, "paused daemon");
+    kill_process(pid, Signal::CONT).unwrap();
+    assert_eq!(daemon.status(true)["pid"], info["pid"]);
+    drop(paused);
+    daemon.status(false);
+    assert_eq!(
+        lock.metadata().unwrap().ino(),
+        fs::metadata(lock_path).unwrap().ino()
+    );
+}
+
+#[test]
+fn claude_hook_explicit_non_ael_cwd_does_not_fall_back_to_parent_repo() {
+    let repo = boundary_repo();
+    let daemon = HookDaemon::new(&repo);
+    let outside = tempfile::tempdir().unwrap();
+    for event in ["session-start", "post-tool-use", "stop"] {
+        let out = daemon.invoke_at(daemon.command(), event, outside.path());
+        assert!(out.stdout.is_empty(), "{event}: {out:?}");
+        daemon.assert_never_started();
+    }
+}
+
+#[test]
+fn claude_hook_session_start_autostarts_idle_daemon_and_reuses_it() {
+    let mut repo = boundary_repo();
+    let daemon = HookDaemon::new(&repo);
+
+    let start: Value = serde_json::from_slice(&daemon.hook("session-start").stdout).unwrap();
+    let context = &start["hookSpecificOutput"];
+    assert_eq!(context["hookEventName"], "SessionStart");
+    let map = context["additionalContext"].as_str().unwrap();
+    assert!(
+        map.contains("# System map: ") && map.contains("`ael contract <file>`"),
+        "{map}"
+    );
+    let status = daemon.status(true);
+    let pid = status["pid"].as_u64().unwrap();
+    // The auto-started UDS-only server uses the default idle timeout.
+    assert!(status["http_url"].is_null(), "{status}");
+    let socket = Path::new(status["socket"].as_str().unwrap());
+    assert!(
+        socket.starts_with(daemon.dirs.path()) && socket.exists(),
+        "{status}"
+    );
+
+    with_forbidden_import(&mut repo);
+    for event in ["post-tool-use", "stop"] {
+        let blocked: Value = serde_json::from_slice(&daemon.hook(event).stdout).unwrap();
+        assert_eq!(blocked["decision"], "block", "{event}: {blocked}");
+        assert!(
+            blocked["reason"]
+                .as_str()
+                .unwrap()
+                .contains("arch/forbidden-dep")
+        );
+        assert_eq!(daemon.status(true)["pid"], pid);
+    }
+
+    repo.write("src/caller/index.ts", "export const caller = true;\n");
+    let resolved: Value = serde_json::from_slice(&daemon.hook("post-tool-use").stdout).unwrap();
+    assert_eq!(
+        resolved["hookSpecificOutput"]["hookEventName"],
+        "PostToolUse"
+    );
+    assert!(
+        resolved["hookSpecificOutput"]["additionalContext"]
+            .as_str()
+            .unwrap()
+            .contains("resolved arch/forbidden-dep")
+    );
+    assert_eq!(daemon.status(true)["pid"], pid);
+    assert!(daemon.hook("stop").stdout.is_empty());
+    assert_eq!(daemon.status(true)["pid"], pid);
+}
+
+#[test]
+fn claude_hook_post_tool_use_autostarts_daemon_when_cold() {
+    let mut repo = boundary_repo();
+    with_forbidden_import(&mut repo);
+    let daemon = HookDaemon::new(&repo);
+
+    let blocked: Value = serde_json::from_slice(&daemon.hook("post-tool-use").stdout).unwrap();
+    assert_eq!(blocked["decision"], "block");
+    let pid = daemon.status(true)["pid"].as_u64().unwrap();
+    let blocked: Value = serde_json::from_slice(&daemon.hook("stop").stdout).unwrap();
+    assert_eq!(blocked["decision"], "block");
+    assert_eq!(daemon.status(true)["pid"], pid);
+}
+
+#[test]
+fn claude_hook_no_daemon_and_missing_corpus_never_spawn_daemon() {
+    let repo = boundary_repo();
+    let daemon = HookDaemon::new(&repo);
+    let mut empty = TestRepo::new();
+    empty.write("README.md", "No AEL here.\n");
+    empty.commit("initial commit");
+    let missing = HookDaemon::new(&empty);
+
+    for event in ["session-start", "post-tool-use", "stop"] {
+        let mut flag = daemon.command();
+        flag.arg("--no-daemon");
+        daemon.invoke(flag, event);
+        daemon.assert_never_started();
+
+        let mut env = daemon.command();
+        env.env("AEL_NO_DAEMON", "1");
+        daemon.invoke(env, event);
+        daemon.assert_never_started();
+
+        let out = missing.hook(event);
+        assert!(out.stdout.is_empty(), "{event}: {out:?}");
+        missing.assert_never_started();
+    }
+}
+
+#[test]
+fn claude_hook_session_start_is_silent_without_a_corpus() {
+    let mut repo = TestRepo::new();
+    repo.write("README.md", "No AEL here.\n");
+    repo.commit("initial commit");
+    let state = tempfile::tempdir().unwrap();
+    let out = claude_hook(&repo, state.path(), "session-start");
+    assert!(out.stdout.is_empty() && out.stderr.is_empty(), "{out:?}");
+}
+
+#[test]
+fn claude_hook_is_silent_without_a_corpus_when_head_is_unborn() {
+    let repo = TestRepo::new();
+    let state = tempfile::tempdir().unwrap();
+    for event in ["post-tool-use", "stop"] {
+        let out = claude_hook(&repo, state.path(), event);
+        assert!(out.stdout.is_empty() && out.stderr.is_empty(), "{out:?}");
+    }
+}
+
+#[test]
+fn claude_hook_checks_a_corpus_before_the_first_commit() {
+    let repo = TestRepo::new();
+    repo.write("src/lib.rs", "pub fn tick() {}\n")
+        .with_kcl_mod("fixture", &[])
+        .spec("system.k", PORTABLE_SYSTEM_K);
+    let state = tempfile::tempdir().unwrap();
+    let out = claude_hook(&repo, state.path(), "post-tool-use");
+    assert!(out.stdout.is_empty() && out.stderr.is_empty(), "{out:?}");
+
+    repo.write("loose/new.rs", "pub fn new() {}\n");
+    let out = claude_hook(&repo, state.path(), "post-tool-use");
+    let stdout = String::from_utf8(out.stdout).unwrap();
+    assert!(stdout.contains("bind/unowned-file"), "{stdout}");
+    assert!(!stdout.contains("model/readonly-spec"), "{stdout}");
+}
+
+#[test]
+fn claude_hook_reports_preexisting_spec_errors_that_skip_code_checks() {
+    let mut repo = boundary_repo();
+    let state = tempfile::tempdir().unwrap();
+    repo.spec("broken.k", "broken = (\n");
+    repo.commit("pre-existing KCL syntax error");
+    with_forbidden_import(&mut repo);
+
+    let out = run_ael(repo.root(), &["check", "--ndjson"]);
+    assert_eq!(out.status.code(), Some(1), "{out:?}");
+    let diagnostics = String::from_utf8(out.stdout).unwrap();
+    assert!(diagnostics.contains("model/schema"), "{diagnostics}");
+    assert!(!diagnostics.contains("arch/forbidden-dep"), "{diagnostics}");
+
+    let out = claude_hook(&repo, state.path(), "post-tool-use");
+    let response: Value = serde_json::from_slice(&out.stdout).unwrap_or_else(|_| panic!("{out:?}"));
+    let message = "AEL: base .ael/ spec has errors; code boundary checks could not run. Run `ael check` to inspect.";
+    assert_eq!(
+        response,
+        json!({"hookSpecificOutput": {
+            "hookEventName": "PostToolUse", "additionalContext": message
+        }})
+    );
+    let out = claude_hook(&repo, state.path(), "post-tool-use");
+    assert!(out.stdout.is_empty() && out.stderr.is_empty(), "{out:?}");
+    let out = claude_hook(&repo, state.path(), "stop");
+    let response: Value = serde_json::from_slice(&out.stdout).unwrap_or_else(|_| panic!("{out:?}"));
+    assert_eq!(response, json!({"systemMessage": message}));
+}
+
+#[test]
+fn claude_hook_groups_named_and_dynamic_import_repairs() {
+    let mut repo = boundary_repo();
+    let state = tempfile::tempdir().unwrap();
+    repo.spec(
+        "allowed.k",
+        r#"import ael
+import ael.impl
+import ael.ref
+
+ael.Component("allowed") { title = "Fixture", statement = "Permitted services." }
+impl.Bind(ref.component("allowed")) { owns = [impl.glob("src/allowed/**")] }
+"#,
+    )
+    .write("src/allowed/index.ts", "export const legacy = false;\n")
+    .write(
+        "src/caller/allowed.ts",
+        "import { legacy } from '../allowed/index';\nexport const allowed = legacy;\n",
+    );
+    repo.commit("add permitted import precedent");
+    repo.write(
+        "src/caller/index.ts",
+        "import { legacy } from '../legacy/index';\nexport const caller = import('../legacy/index');\n",
+    );
+
+    let out = claude_hook(&repo, state.path(), "post-tool-use");
+    let response: Value = serde_json::from_slice(&out.stdout).unwrap_or_else(|_| panic!("{out:?}"));
+    assert_eq!(response["decision"], "block");
+    let reason = response["reason"].as_str().unwrap();
+    assert!(reason.contains("src/caller/index.ts:1:"), "{reason}");
+    assert!(reason.contains("src/caller/index.ts:2:"), "{reason}");
+    let (fix, escalation) = ael_model::Rule::ArchForbiddenDep.guidance();
+    for advice in [fix, escalation, "precedent: src/caller/allowed.ts:1"] {
+        assert_eq!(reason.matches(advice).count(), 1, "{reason}");
+    }
+}
+
+#[test]
+fn claude_hook_blocks_added_identical_forbidden_import() {
+    let mut repo = boundary_repo();
+    let state = tempfile::tempdir().unwrap();
+    with_forbidden_import(&mut repo);
+    let out = claude_hook(&repo, state.path(), "post-tool-use");
+    let response: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(response["decision"], "block");
+
+    let source = fs::read_to_string(repo.root().join("src/caller/index.ts")).unwrap();
+    let import = source.lines().next().unwrap();
+    repo.write("src/caller/index.ts", &format!("\n{source}"));
+    let out = claude_hook(&repo, state.path(), "post-tool-use");
+    assert!(out.stdout.is_empty(), "{out:?}");
+
+    repo.write("src/caller/index.ts", &format!("{import}\n{source}"));
+    let out = claude_hook(&repo, state.path(), "post-tool-use");
+    let response: Value = serde_json::from_slice(&out.stdout).unwrap_or_else(|_| panic!("{out:?}"));
+    assert_eq!(response["decision"], "block");
+    assert!(response["reason"].as_str().unwrap().contains("1 new error"));
+}
+
+#[test]
+fn claude_hook_keeps_shared_session_id_independent_per_worktree() {
+    let state = tempfile::tempdir().unwrap();
+    let mut first = boundary_repo();
+    let mut second = boundary_repo();
+    for repo in [&mut first, &mut second] {
+        with_forbidden_import(repo);
+        let out = claude_hook(repo, state.path(), "post-tool-use");
+        let response: Value =
+            serde_json::from_slice(&out.stdout).unwrap_or_else(|_| panic!("{out:?}"));
+        assert_eq!(response["decision"], "block");
+    }
+    let files = fs::read_dir(state.path().join("ael/sessions"))
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .filter(|path| path.extension().is_some_and(|ext| ext == "json"))
+        .count();
+    assert_eq!(files, 2);
+}
+
+#[test]
+fn claude_hook_ignores_preexisting_head_errors_on_unrelated_edit() {
+    let mut repo = boundary_repo();
+    let state = tempfile::tempdir().unwrap();
+    with_forbidden_import(&mut repo);
+    repo.commit("pre-existing forbidden import");
+    repo.write("README.md", "# Unrelated edit\n");
+
+    for event in ["post-tool-use", "stop"] {
+        let out = claude_hook(&repo, state.path(), event);
+        assert!(out.stdout.is_empty(), "{event}: {out:?}");
+    }
+}
+
+#[test]
+fn claude_code_hook_reports_blocks_resolution_and_stop_loop_guard() {
+    let mut repo = boundary_repo();
+    let state = tempfile::tempdir().unwrap();
+    let invoke = |repo: &TestRepo, event, active| {
+        let input = json!({
+            "session_id": "cli-hook-test",
+            "cwd": repo.root().join("src/caller"),
+            "stop_hook_active": active,
+        });
+        let out = ael_with_stdin(
+            state.path(),
+            &["hook", "claude-code", event],
+            &serde_json::to_vec(&input).unwrap(),
+            Some(state.path()),
+        );
+        assert!(out.status.success(), "{event}: {out:?}");
+        serde_json::from_slice::<Value>(&out.stdout).unwrap()
+    };
+    let start = invoke(&repo, "session-start", false);
+    assert_eq!(start["hookSpecificOutput"]["hookEventName"], "SessionStart");
+    let map = start["hookSpecificOutput"]["additionalContext"]
+        .as_str()
+        .unwrap();
+    assert!(
+        map.contains("# System map: ") && map.contains("`ael contract <file>`"),
+        "{map}"
+    );
+
+    with_forbidden_import(&mut repo);
+    let blocked = invoke(&repo, "post-tool-use", false);
+    assert_eq!(blocked["decision"], "block");
+    assert!(
+        blocked["reason"]
+            .as_str()
+            .unwrap()
+            .contains("arch/forbidden-dep")
+    );
+    assert_eq!(invoke(&repo, "stop", false)["decision"], "block");
+    let guarded = invoke(&repo, "stop", true);
+    assert!(guarded["decision"].is_null());
+    assert!(
+        guarded["systemMessage"]
+            .as_str()
+            .unwrap()
+            .contains("not blocking again")
+    );
+
+    repo.write("src/caller/index.ts", "export const caller = true;\n");
+    let resolved = invoke(&repo, "post-tool-use", false);
+    assert!(
+        resolved["hookSpecificOutput"]["additionalContext"]
+            .as_str()
+            .unwrap()
+            .contains("resolved arch/forbidden-dep")
+    );
+}
+
+#[test]
+fn missing_ael_dir_hint_help_surface_and_quiet_broken_pipe_handling() {
+    let empty = TestRepo::new();
+    for (args, expected_code) in [
+        (&["check"][..], 1),
+        (&["map"][..], 2),
+        (&["contract", "src/lib.rs"][..], 2),
+        (&["inspect", "component.fixture"][..], 2),
+        (&["history", "component.fixture"][..], 2),
+        (&["diff"][..], 1),
+    ] {
+        let output = run_ael(empty.root(), args);
+        assert_eq!(
+            output.status.code(),
+            Some(expected_code),
+            "{args:?} should exit {expected_code} without .ael"
+        );
+        let stderr = String::from_utf8(output.stderr).unwrap();
+        assert!(stderr.contains("no `.ael/` here yet"), "{args:?}: {stderr}");
+    }
+
+    // Top-level `--help` lists the verbs in order of use, then exit codes and global options.
+    let root_help = ael_stdout(empty.root(), &["--help"]);
+    let listed: Vec<&str> = root_help
+        .lines()
+        .skip_while(|line| *line != "Commands:")
+        .skip(1)
+        .take_while(|line| !line.is_empty())
+        .filter_map(|line| line.split_whitespace().next())
+        .collect();
+    assert_eq!(
+        listed,
+        [
+            "map", "contract", "inspect", "history", "check", "diff", "watch", "lock", "scan",
+            "init", "doc", "schema", "hook", "mcp", "serve", "doctor", "help",
+        ],
+        "{root_help}"
+    );
+    assert!(
+        root_help.contains("Exit codes:"),
+        "missing exit code legend in --help:\n{root_help}"
+    );
+    let serve_help = ael_stdout(empty.root(), &["serve", "--help"]);
+    assert!(
+        serve_help.contains("--no-daemon"),
+        "`ael serve --help` should show the global `--no-daemon` option:\n{serve_help}"
+    );
+
+    let live = portable_repo();
+    for args in [
+        &["map"][..],
+        &["contract", "src/lib.rs"],
+        &["inspect", "component.fixture"],
+        &["history", "component.fixture"],
+        &["check", "--json"],
+        &["diff", "--base", "HEAD"],
+        &["doc", "authoring"],
+        &["scan", "--json"],
+        &["--help"],
+    ] {
+        let (reader, writer) = std::io::pipe().unwrap();
+        drop(reader);
+        let output = ael(live.root()).args(args).stdout(writer).output().unwrap();
+        assert_eq!(output.status.code(), Some(0), "{args:?}: {output:?}");
+        assert!(output.stderr.is_empty(), "{args:?}: {output:?}");
+    }
+
+    // BrokenPipe must preserve non-zero exit status when `ael check` fails.
+    live.write("src/lib.rs", "pub fn broken_rename() {}\n");
+    let (reader, writer) = std::io::pipe().unwrap();
+    drop(reader);
+    let broken_fail = ael(live.root())
+        .args(["check", "--json"])
+        .stdout(writer)
+        .output()
+        .unwrap();
+    assert_eq!(
+        broken_fail.status.code(),
+        Some(1),
+        "failing check piped to closed stdout must preserve exit code 1: {broken_fail:?}"
+    );
+    assert!(broken_fail.stderr.is_empty());
+
+    // Removed/conflicting CLI flags are rejected at parse time (exit code 2).
+    for invalid in [
+        &["check", "--format", "json"][..],
+        &["inspect"],
+        &["inspect", "component.fixture", "--kind", "component"],
+        &["inspect", "--all", "--kind", "component"],
+        &["inspect", "component.fixture", "--commits", "5"],
+        &["contract"],
+        &["history"],
+        &["map", "component.fixture"],
+    ] {
+        let out = run_ael(live.root(), invalid);
+        assert_eq!(
+            out.status.code(),
+            Some(2),
+            "{invalid:?} should fail with exit code 2: {out:?}"
+        );
+    }
+}
+
+#[test]
+fn inspect_takes_several_ids() {
+    let repo = portable_repo();
+    let markdown = ael_stdout(
+        repo.root(),
+        &["inspect", "component.fixture", "operation.fixture::tick"],
+    );
+    assert!(
+        markdown.starts_with("# Context: component.fixture, operation.fixture::tick\n"),
+        "{markdown}"
+    );
+}
+
+#[test]
+fn history_renders_each_id_with_one_template() {
+    let repo = portable_repo();
+    let markdown = ael_stdout(
+        repo.root(),
+        &["history", "component.fixture", "operation.fixture::tick"],
+    );
+    assert!(
+        markdown.starts_with("# History: `component.fixture`"),
+        "{markdown}"
+    );
+    assert!(
+        markdown.contains("\n\n---\n\n# History: `operation.fixture::tick`"),
+        "{markdown}"
+    );
+}
+
+#[test]
+fn map_ends_with_what_an_agent_runs_next() {
+    let repo = portable_repo();
+    let markdown = ael_stdout(repo.root(), &["map"]);
+    assert!(markdown.starts_with("# System map: "), "{markdown}");
+    assert!(
+        markdown.trim_end().ends_with(
+            "Before you edit a file, run `ael contract <file>`. To expand an id, run `ael inspect <id>`. Before you finish, run `ael check`."
+        ),
+        "{markdown}"
+    );
+}
+
+#[test]
+fn removed_inspect_flags_are_usage_errors() {
+    let live = portable_repo();
+    for removed in [
+        &["inspect", "--card"][..],
+        &["inspect", "--path", "src/lib.rs"],
+        &["inspect", "--path", "src/lib.rs", "--per-path"],
+        &["inspect", "--path", "src/lib.rs", "--expand"],
+        &["inspect", "--target", "component.fixture"],
+        &["inspect", "component.fixture", "--history"],
+        &["history", "component.fixture", "--commit-limit", "5"],
+    ] {
+        let out = run_ael(live.root(), removed);
+        assert_eq!(out.status.code(), Some(2), "{removed:?}: {out:?}");
+        assert!(out.stdout.is_empty(), "{removed:?}: {out:?}");
+    }
+}
+
+#[test]
+fn scan_cli_flags_smoke_test() {
+    let repo = portable_repo();
+    let root = repo.root();
+
+    let md = ael_stdout(root, &["scan"]);
+    assert!(md.contains("src"), "{md}");
+    let syms = ael_stdout(root, &["scan", "--symbols"]);
+    assert!(syms.contains("tick"), "{syms}");
+    let json_val: Value = serde_json::from_str(&ael_stdout(root, &["scan", "--json"])).unwrap();
+    assert!(
+        json_val["clusters"]
+            .as_array()
+            .is_some_and(|c| !c.is_empty()),
+        "{json_val}"
+    );
+}
+
+#[test]
+fn contract_surfaces_repo_local_extension_fields() {
+    let repo = portable_repo();
+    repo.spec(
+        "ext/worker.k",
+        r#"import ael
+
+schema WorkerOp[comp: ael.ComponentRef, slug: str](ael.Operation):
+    id = "${comp.id}::${slug}" if (comp and len(slug) > 0) else ""
+    executor: str = "io_threads"
+    durability_stage: str = "media"
+"#,
+    )
+    .spec(
+        "system.k",
+        &PORTABLE_SYSTEM_K
+            .replace("import ael.ref", "import ael.ref\nimport ext")
+            .replace("ael.Operation(", "ext.WorkerOp("),
+    );
+    let mut args = vec!["contract", "src/lib.rs"];
+    let text = ael_stdout(repo.root(), &args);
+    assert!(
+        text.contains("executor") && text.contains("\"io_threads\""),
+        "{text}"
+    );
+    assert!(
+        text.contains("durability_stage") && text.contains("\"media\""),
+        "{text}"
+    );
+    args.push("--json");
+    let json: Value = serde_json::from_str(&ael_stdout(repo.root(), &args)).unwrap();
+    assert_eq!(
+        json["items"][0]["contract"]["anchors"][0]["operation"]["extra"],
+        json!({"durability_stage": "media", "executor": "io_threads"})
+    );
+}
+
+#[test]
+fn scan_anchor_recipes_work_before_and_after_init() {
+    let repo = TestRepo::new();
+    repo.write("src/main.c", "void tick(void) {}\nvoid tock(void) {}\n")
+        .write("src/scenario.tcl", "puts {hello}\n");
+    let args = [
+        "scan",
+        "--anchors",
+        "--path",
+        "src/main.c",
+        "--match",
+        "tick",
+    ];
+    let before = ael_stdout(repo.root(), &args);
+    assert!(before.contains("owner: unavailable"), "{before}");
+    assert!(
+        before.contains(r#"impl.symbol("tick", file="src/main.c")"#),
+        "{before}"
+    );
+    assert!(!before.contains("tock"), "{before}");
+    let fallback = ael_stdout(
+        repo.root(),
+        &["scan", "--anchors", "--path", "src/scenario.tcl"],
+    );
+    assert!(
+        fallback.contains(r#"impl.file("src/scenario.tcl")"#),
+        "{fallback}"
+    );
+    assert!(fallback.contains("non-AST file"), "{fallback}");
+    ael_stdout(repo.root(), &["init", "--from-scan"]);
+    let after = ael_stdout(repo.root(), &args);
+    assert!(after.contains("owner: component."), "{after}");
+    assert!(
+        after.contains(r#"impl.symbol("tick", file="src/main.c")"#),
+        "{after}"
+    );
+}
+
+#[test]
+fn check_binding_suggestions_are_capped_and_respect_anchor_scope() {
+    let repo = portable_repo();
+    repo.write(
+        "src/lib.rs",
+        "pub fn tick_a() {}\npub fn tick_b() {}\npub fn tick_c() {}\n",
+    )
+    .write(
+        "other/verify.rs",
+        "pub fn ticks() {}\npub fn verifies() {}\n",
+    )
+    .write("tests/scenario.tcl", "puts {test}\n")
+    .spec(
+        "system.k",
+        &(PORTABLE_SYSTEM_K
+            .replace("impl.symbol(\"tick\",", "impl.symbol(\"ticks\",")
+            .replace(
+                "statement = \"Portable fixture.\"",
+                "statement = \"Portable fixture.\"\n    preserves = [ref.invariant(\"verified\")]",
+            )
+            + r#"
+ael.Component("other") { title = "Fixture", statement = "Other." }
+impl.Bind(ref.component("other")) { owns = [impl.glob("other/**")] }
+ael.Invariant("verified") {
+    title = "Fixture", statement = "Verified."
+    scope = [ref.component("fixture")]
+}
+impl.Bind(ref.invariant("verified")) {
+    verified_by = [
+        impl.symbol("verifys")
+        impl.symbol("scenario", file="tests/scenario.tcl")
+        impl.file("other/verfy.rs")
+    ]
+}
+"#),
+    );
+    let output = run_ael(repo.root(), &["check", "--yes", "--json"]);
+    assert_eq!(output.status.code(), Some(1), "{output:?}");
+    let json: Value = serde_json::from_slice(&output.stdout).unwrap();
+    let diagnostics = json["diagnostics"].as_array().unwrap();
+    let broken = diagnostics
+        .iter()
+        .find(|d| d["rule"] == "bind/broken-anchor")
+        .unwrap();
+    let broken = broken["message"].as_str().unwrap();
+    assert!(
+        broken.contains("tick_a") && broken.contains("tick_b"),
+        "{broken}"
+    );
+    assert!(
+        !broken.contains("tick_c") && !broken.contains("other/verify.rs"),
+        "{broken}"
+    );
+    assert!(broken.contains("fix: impl.symbol("), "{broken}");
+    let missing: Vec<_> = diagnostics
+        .iter()
+        .filter(|d| d["rule"] == "bind/missing-verifier")
+        .map(|d| d["message"].as_str().unwrap())
+        .collect();
+    assert_eq!(missing.len(), 3, "{missing:?}");
+    assert!(
+        missing
+            .iter()
+            .any(|d| d.contains(r#"fix: impl.symbol("verifies"#)),
+        "{missing:?}"
+    );
+    assert!(
+        missing
+            .iter()
+            .any(|d| d.contains(r#"fix: impl.file("tests/scenario.tcl")"#)),
+        "{missing:?}"
+    );
+    assert!(
+        missing
+            .iter()
+            .any(|d| d.contains(r#"fix: impl.file("other/verify.rs")"#)),
+        "{missing:?}"
+    );
+    let text = String::from_utf8(run_ael(repo.root(), &["check", "--yes"]).stdout).unwrap();
+    assert!(
+        text.lines()
+            .any(|line| line == r#"    fix: impl.symbol("tick_a")"#),
+        "{text}"
+    );
+}
+
+#[test]
+fn check_collapses_umbrella_routes_in_text_only() {
+    let repo = boundary_repo();
+    repo.write("src/caller/aof.c", "#include \"server.h\"\n")
+        .write("src/caller/rdb.c", "#include \"server.h\"\n")
+        .write("src/caller/direct.c", "#include \"../legacy/ae.h\"\n")
+        .write("src/caller/server.h", "#include \"../legacy/ae.h\"\n")
+        .write("src/legacy/ae.h", "void ae(void);\n");
+    let output = run_ael(repo.root(), &["check"]);
+    assert_eq!(output.status.code(), Some(1), "{output:?}");
+    let text = String::from_utf8(output.stdout).unwrap();
+    assert!(
+        text.contains("component.caller -> component.legacy (2 files via src/caller/server.h)"),
+        "{text}"
+    );
+    assert!(
+        text.contains("witness: src/caller/aof.c -> src/caller/server.h:1 -> src/legacy/ae.h"),
+        "{text}"
+    );
+    assert!(
+        text.contains("`src/caller/direct.c` (component.caller) imports"),
+        "{text}"
+    );
+    assert_eq!(
+        text.matches("[ERROR] arch/forbidden-dep:").count(),
+        3,
+        "{text}"
+    );
+    let json: Value =
+        serde_json::from_slice(&run_ael(repo.root(), &["check", "--json"]).stdout).unwrap();
+    let paths: std::collections::BTreeSet<_> = json["diagnostics"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|d| d["rule"] == "arch/forbidden-dep")
+        .map(|d| d["loc"]["file"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        paths,
+        [
+            "src/caller/aof.c",
+            "src/caller/direct.c",
+            "src/caller/rdb.c",
+            "src/caller/server.h"
+        ]
+        .into()
+    );
+    let ndjson = String::from_utf8(run_ael(repo.root(), &["check", "--ndjson"]).stdout).unwrap();
+    assert_eq!(
+        ndjson
+            .lines()
+            .map(|line| serde_json::from_str::<Value>(line).unwrap())
+            .collect::<Vec<_>>(),
+        *json["diagnostics"].as_array().unwrap()
+    );
+    let sarif: Value =
+        serde_json::from_slice(&run_ael(repo.root(), &["check", "--sarif"]).stdout).unwrap();
+    let sarif_paths: std::collections::BTreeSet<_> = sarif["runs"][0]["results"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|finding| finding["ruleId"] == "arch/forbidden-dep")
+        .map(|finding| {
+            finding["locations"][0]["physicalLocation"]["artifactLocation"]["uri"]
+                .as_str()
+                .unwrap()
+        })
+        .collect();
+    assert_eq!(sarif_paths, paths);
+}
+
+#[test]
+fn init_from_scan_omits_forbids_against_umbrella_dependencies() {
+    let repo = TestRepo::new();
+    repo.write("src/base/ae.h", "void ae(void);\n")
+        .write("src/base/service.c", "#include \"../app/app.h\"\n")
+        .write("src/app/app.h", "void app(void);\n")
+        .write("src/app/main.c", "#include \"../routing/server.h\"\n")
+        .write("src/routing/server.h", "#include \"../base/ae.h\"\n");
+    ael_stdout(repo.root(), &["init", "--from-scan"]);
+    let spec = fs::read_to_string(repo.root().join(".ael/system.k")).unwrap();
+    assert!(
+        !spec.contains("ael.Forbid(ref.component(\"base\"))"),
+        "{spec}"
+    );
+    ael_stdout(repo.root(), &["check", "--strict"]);
+}
+
+#[test]
+fn check_depth_is_opt_in_and_advisory_under_strict() {
+    let repo = portable_repo();
+    let mut spec = PORTABLE_SYSTEM_K.to_owned();
+    spec.push_str(r#"
+ael.State(ref.component("fixture"), "cold") {
+    title = "Fixture", statement = "Cold."
+    form = "model"
+    phases = ["idle"]
+}
+ael.State(ref.component("fixture"), "cycle") {
+    title = "Fixture", statement = "Cycle."
+    form = "model"
+    phases = ["idle", "active", "isolated"]
+    transitions = [ael.Transition { from = "idle", to = "active", via = [ref.component("fixture").operation("tick")] }]
+}
+"#);
+    repo.spec("system.k", &spec);
+    let default = ael_stdout(repo.root(), &["check", "--yes"]);
+    assert!(!default.contains("depth/"), "{default}");
+    let depth = ael_stdout(repo.root(), &["check", "--yes", "--strict", "--depth"]);
+    let lines: Vec<_> = depth
+        .lines()
+        .filter(|line| line.contains("depth/"))
+        .collect();
+    assert_eq!(
+        lines,
+        [
+            "  [advisory] depth/no-transitions: state.fixture::cold declares phases but has no transitions",
+            "  [advisory] depth/isolated-phase: state.fixture::cycle phase \"isolated\" has no incoming or outgoing transition",
+        ]
+    );
+    let json: Value = serde_json::from_str(&ael_stdout(
+        repo.root(),
+        &["check", "--yes", "--strict", "--depth", "--json"],
+    ))
+    .unwrap();
+    assert_eq!(json["depth"].as_array().unwrap().len(), 2);
+}
+
+#[test]
+fn check_depth_flags_catchall_root_component_and_allows_extensible_subsystems() {
+    let repo = portable_repo();
+    repo.write("src/lib.rs", "pub fn root_helper() {}\n")
+        .write("src/core.rs", "pub fn core_run() {}\n")
+        .write("src/plugins/mod.rs", "pub fn load_plugins() {}\n")
+        .write("src/plugins/auth.rs", "pub fn auth_plugin() {}\n")
+        .spec(
+            "system.k",
+            r#"import ael
+import ael.impl
+import ael.ref
+
+ael.Component("src_tree") {
+    title = "Source Tree"
+    statement = "Catch-all directory wrapper for src."
+}
+impl.Bind(ref.component("src_tree")) {
+    owns = [impl.glob("src/*")]
+}
+
+ael.Component("core") {
+    title = "Core"
+    parent = ref.component("src_tree")
+    statement = "Core subsystem."
+}
+impl.Bind(ref.component("core")) {
+    owns = [impl.glob("src/core.rs")]
+}
+
+ael.Component("plugins") {
+    title = "Plugins"
+    statement = "Extensible plugin registry."
+}
+impl.Bind(ref.component("plugins")) {
+    owns = [impl.glob("src/plugins/**")]
+}
+
+ael.Component("auth_plugin") {
+    title = "Auth Plugin"
+    parent = ref.component("plugins")
+    statement = "Authentication plugin."
+}
+impl.Bind(ref.component("auth_plugin")) {
+    owns = [impl.glob("src/plugins/auth.rs")]
+}
+"#,
+        );
+    ael_stdout(repo.root(), &["lock"]);
+
+    let depth = ael_stdout(repo.root(), &["check", "--yes", "--strict", "--depth"]);
+    let lines: Vec<_> = depth
+        .lines()
+        .filter(|line| line.contains("depth/"))
+        .collect();
+    assert_eq!(
+        lines,
+        [
+            "  [advisory] depth/catchall-component: component.src_tree owns top-level catch-all glob \"src/*\" while other components own narrower paths beneath it; split distinct concerns into separate components instead of wrapping a directory",
+        ]
+    );
+    let json: Value = serde_json::from_str(&ael_stdout(
+        repo.root(),
+        &["check", "--yes", "--strict", "--depth", "--json"],
+    ))
+    .unwrap();
+    let advisories = json["depth"].as_array().unwrap();
+    assert_eq!(advisories.len(), 1);
+    assert_eq!(advisories[0]["kind"], "catchall_component");
+    assert_eq!(advisories[0]["entity"]["kind"], "component");
+    assert_eq!(advisories[0]["entity"]["id"], "src_tree");
+    assert_eq!(advisories[0]["glob"], "src/*");
+}
+
+#[test]
+fn bind_anchor_purpose_surfaces_in_edit_contract_and_context() {
+    let repo = portable_repo();
+    repo.write(
+        "src/lib.rs",
+        "pub fn tick() {}\n// @ael-label tick_guard\npub fn assert_tick() {}\n#[test] fn checks_tick() {}\n",
+    )
+    .spec(
+        "system.k",
+        r#"import ael
+import ael.impl
+import ael.ref
+
+ael.Component("fixture") {
+    title = "Fixture"
+    statement = "Runs the core tick loop."
+}
+ael.Invariant("tick_sound") {
+    title = "Tick sound"
+    category = "safety"
+    statement = "Tick guard holds."
+    scope = [ref.component("fixture")]
+}
+ael.Operation(ref.component("fixture"), "tick") {
+    title = "Tick"
+    statement = "Advances one step."
+    preserves = [ref.invariant("tick_sound")]
+}
+impl.Bind(ref.component("fixture")) {
+    owns = [impl.glob("src/lib.rs", purpose = "Entrypoint and tick assertions.")]
+    code = [impl.symbol("assert_tick", "src/lib.rs", purpose = "Cross-checks tick state in debug builds.")]
+}
+impl.Bind(ref.component("fixture").operation("tick")) {
+    code = [impl.symbol("tick", "src/lib.rs", purpose = "Primary public tick entrypoint.")]
+}
+impl.Bind(ref.invariant("tick_sound")) {
+    verified_by = [impl.symbol("checks_tick", "src/lib.rs", purpose = "Regression test for tick safety.")]
+}
+"#,
+    );
+
+    ael_stdout(repo.root(), &["lock"]);
+    ael_stdout(repo.root(), &["check", "--yes", "--strict"]);
+    let text = ael_stdout(repo.root(), &["contract", "src/lib.rs"]);
+    assert!(
+        text.contains("Entrypoint and tick assertions."),
+        "missing glob purpose in contract text:\n{text}"
+    );
+    assert!(
+        text.contains("purpose: Cross-checks tick state in debug builds."),
+        "missing code anchor purpose in contract text:\n{text}"
+    );
+    assert!(
+        text.contains("Regression test for tick safety."),
+        "missing check purpose in contract text:\n{text}"
+    );
+
+    let json: Value = serde_json::from_str(&ael_stdout(
+        repo.root(),
+        &["contract", "src/lib.rs", "--json"],
+    ))
+    .unwrap();
+    let contract = &json["items"][0]["contract"];
+    assert_eq!(
+        contract["owners"][0]["purpose"],
+        "Entrypoint and tick assertions."
+    );
+    assert_eq!(
+        contract["verifiers"][0]["purpose"],
+        "Regression test for tick safety."
+    );
+
+    let ctx: Value = serde_json::from_str(&ael_stdout(
+        repo.root(),
+        &["inspect", "component.fixture", "--json"],
+    ))
+    .unwrap();
+    let purposes: Vec<_> = ctx["resolved_anchors"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|a| a["purpose"].as_str())
+        .collect();
+    assert!(
+        purposes.contains(&"Cross-checks tick state in debug builds."),
+        "missing resolved_anchor purpose: {purposes:?}"
+    );
+}
+
+#[test]
+fn check_spec_change_exit_codes_and_acceptance() {
+    let repo = portable_repo();
+    let root = repo.root();
+
+    let clean_text = ael_stdout(root, &["check"]);
+    assert!(clean_text.starts_with("ael check: "), "{clean_text}");
+    let clean_json: Value = serde_json::from_str(&ael_stdout(root, &["check", "--json"])).unwrap();
+    assert_eq!(clean_json["status"], "evaluated");
+    assert!(clean_json.get("role").is_none(), "{clean_json}");
+
+    // A signature change on a locked anchored symbol is an error: exit 1 with or without `--strict`.
+    repo.write("src/lib.rs", "pub fn tick(_x: i32) {}\n");
+    assert_eq!(run_ael(root, &["check"]).status.code(), Some(1));
+    assert_eq!(run_ael(root, &["check", "--strict"]).status.code(), Some(1));
+
+    // An uncommitted `.ael/` edit exits 3 without a terminal and points at `--yes`.
+    repo.write("src/lib.rs", "pub fn tick() {}\n").spec(
+        "extra.k",
+        "import ael\nael.Assumption(\"edit\") {\n    title = \"Fixture\", statement = \"s\"\n    if_broken = \"b\"\n}\n",
+    );
+    let refused = run_ael(root, &["check", "--strict"]);
+    assert_eq!(refused.status.code(), Some(3), "{refused:?}");
+    assert!(refused.stderr.is_empty(), "{refused:?}");
+    assert!(
+        String::from_utf8_lossy(&refused.stdout).contains("accept them with `ael check --yes`"),
+        "{refused:?}"
+    );
+    assert_eq!(
+        run_ael(root, &["check", "--base", "HEAD"]).status.code(),
+        Some(3)
+    );
+
+    let refused_json = run_ael(root, &["check", "--json"]);
+    assert_eq!(refused_json.status.code(), Some(3));
+    assert!(refused_json.stderr.is_empty(), "{refused_json:?}");
+    let refused_json: Value = serde_json::from_slice(&refused_json.stdout).unwrap();
+    assert!(
+        refused_json["diagnostics"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|d| d["rule"] == "model/readonly-spec"),
+        "{refused_json}"
+    );
+
+    for accept in ["--yes", "-y"] {
+        let accepted = run_ael(root, &["check", accept, "--json"]);
+        assert_eq!(accepted.status.code(), Some(0), "{accepted:?}");
+        let accepted: Value = serde_json::from_slice(&accepted.stdout).unwrap();
+        assert_eq!(accepted["diagnostics"], json!([]), "{accepted}");
+    }
+
+    for removed in [
+        &["--role", "coder", "check"][..],
+        &["check", "--readonly-spec"],
+        &["check", "--require-armed"],
+    ] {
+        assert_eq!(run_ael(root, removed).status.code(), Some(2), "{removed:?}");
+    }
+
+    // `init` and `lock` take no role.
+    let lock = run_ael(root, &["lock"]);
+    assert_eq!(lock.status.code(), Some(0), "{lock:?}");
+    assert!(repo.path(".ael/ael.lock").is_file());
+    let fresh = TestRepo::non_git();
+    let init = run_ael(fresh.root(), &["init"]);
+    assert_eq!(init.status.code(), Some(0), "{init:?}");
+    assert!(fresh.path(".ael").is_dir());
+}
+
+#[test]
+fn check_asks_to_accept_a_spec_change_at_a_terminal() {
+    use rustix::pty::{OpenptFlags, grantpt, openpt, ptsname, unlockpt};
+    use std::io::Read as _;
+
+    let repo = portable_repo();
+    repo.spec(
+        "extra.k",
+        "import ael\nael.Assumption(\"edit\") {\n    title = \"Fixture\", statement = \"s\"\n    if_broken = \"b\"\n}\n",
+    );
+    let at_terminal = |args: &[&str], answer: &str| {
+        let master = openpt(OpenptFlags::RDWR | OpenptFlags::NOCTTY).unwrap();
+        grantpt(&master).unwrap();
+        unlockpt(&master).unwrap();
+        let name = ptsname(&master, Vec::new()).unwrap();
+        let terminal = fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .open(name.to_str().unwrap())
+            .unwrap();
+        let mut master = fs::File::from(master);
+        master.write_all(answer.as_bytes()).unwrap();
+        let out = ael(repo.root())
+            .args(args)
+            .stdin(terminal.try_clone().unwrap())
+            .stderr(terminal)
+            .output()
+            .unwrap();
+        let mut shown = Vec::new();
+        // Reading the closed terminal ends with EIO after its buffered output.
+        let _ = master.read_to_end(&mut shown);
+        (out, String::from_utf8_lossy(&shown).into_owned())
+    };
+    for (answer, code) in [("y\n", 0), ("yes\n", 0), ("n\n", 3), ("\n", 3)] {
+        let (out, shown) = at_terminal(&["check"], answer);
+        assert_eq!(
+            out.status.code(),
+            Some(code),
+            "{answer:?}: {out:?}\n{shown}"
+        );
+        assert!(
+            shown.contains(".ael/extra.k") && shown.contains("Accept as architect? [y/N]"),
+            "{shown}"
+        );
+        let stdout = String::from_utf8_lossy(&out.stdout);
+        assert_eq!(
+            stdout.contains("model/readonly-spec"),
+            code == 3,
+            "{stdout}"
+        );
+    }
+    for machine in ["--json", "--ndjson", "--sarif"] {
+        let (out, shown) = at_terminal(&["check", machine], "y\n");
+        assert_eq!(out.status.code(), Some(3), "{machine}: {out:?}");
+        assert!(!shown.contains("Accept as architect"), "{machine}: {shown}");
+    }
+}
+
+#[test]
+fn check_base_comes_from_the_flag_or_ael_base() {
+    let mut repo = portable_repo();
+    repo.spec(
+        "system.k",
+        &PORTABLE_SYSTEM_K.replace("Portable fixture.", "Updated fixture."),
+    );
+    repo.commit("update the spec");
+    let root = repo.root();
+    let with_env = |base: &str| {
+        ael(root)
+            .env("AEL_BASE", base)
+            .args(["check", "--json"])
+            .output()
+            .unwrap()
+    };
+
+    assert_eq!(run_ael(root, &["check"]).status.code(), Some(0));
+    assert_eq!(
+        run_ael(root, &["check", "--base", "HEAD~1"]).status.code(),
+        Some(3)
+    );
+    assert_eq!(with_env("HEAD~1").status.code(), Some(3));
+    assert_eq!(with_env("HEAD").status.code(), Some(0));
+
+    let missing = run_ael(root, &["check", "--base", "no-such-rev"]);
+    assert_eq!(missing.status.code(), Some(2), "{missing:?}");
+    assert!(
+        String::from_utf8_lossy(&missing.stderr).contains("no-such-rev"),
+        "{missing:?}"
+    );
+}
+
+#[test]
+fn check_without_an_implicit_base_allows_spec_edits() {
+    let unborn = TestRepo::new();
+    unborn
+        .write("src/lib.rs", "pub fn tick() {}\n")
+        .with_kcl_mod("portable_fixture", &[])
+        .spec("system.k", PORTABLE_SYSTEM_K);
+    let plain = run_ael(unborn.root(), &["check"]);
+    assert_eq!(plain.status.code(), Some(0), "{plain:?}");
+    let explicit = run_ael(unborn.root(), &["check", "--base", "HEAD"]);
+    assert_eq!(explicit.status.code(), Some(2), "{explicit:?}");
+
+    let outside_git = TestRepo::non_git();
+    outside_git
+        .write("src/lib.rs", "pub fn tick() {}\n")
+        .with_kcl_mod("portable_fixture", &[])
+        .spec("system.k", PORTABLE_SYSTEM_K);
+    let plain = run_ael(outside_git.root(), &["check"]);
+    assert_eq!(plain.status.code(), Some(0), "{plain:?}");
+}
+
+/// A portable repo whose last commit adds `requirement.extra` to `.ael/`.
+fn repo_with_a_committed_spec_change() -> TestRepo {
+    let mut repo = portable_repo();
+    repo.spec(
+        "extra.k",
+        "import ael\n\nael.Requirement(\"extra\") { title = \"Extra\", statement = \"An extra requirement.\" }\n",
+    );
+    repo.commit("add a requirement");
+    repo
+}
+
+fn ael_with_base(root: &Path, base: &str, args: &[&str]) -> Output {
+    ael(root).env("AEL_BASE", base).args(args).output().unwrap()
+}
+
+#[test]
+fn diff_base_comes_from_the_flag_or_ael_base() {
+    let repo = repo_with_a_committed_spec_change();
+    let root = repo.root();
+    let changes = |output: Output| -> Value {
+        assert_eq!(output.status.code(), Some(0), "{output:?}");
+        serde_json::from_slice::<Value>(&output.stdout).unwrap()["changes"].clone()
+    };
+
+    let added = json!([{
+        "change": "added",
+        "key": { "kind": "requirement", "id": "extra" },
+        "title": "Extra",
+        "headline": "An extra requirement."
+    }]);
+    assert_eq!(changes(run_ael(root, &["diff", "--json"])), json!([]));
+    assert_eq!(
+        changes(run_ael(root, &["diff", "--base", "HEAD~1", "--json"])),
+        added
+    );
+    assert_eq!(
+        changes(ael_with_base(root, "HEAD~1", &["diff", "--json"])),
+        added
+    );
+    assert_eq!(
+        changes(ael_with_base(
+            root,
+            "HEAD~1",
+            &["diff", "--base", "HEAD", "--json"]
+        )),
+        json!([])
+    );
+    assert_eq!(
+        changes(run_ael(
+            root,
+            &["diff", "--base", "HEAD~1", "HEAD", "--json"]
+        )),
+        added
+    );
+
+    let two_heads = run_ael(root, &["diff", "HEAD~1", "HEAD"]);
+    assert_eq!(two_heads.status.code(), Some(2), "{two_heads:?}");
+}
+
+#[test]
+fn watch_base_comes_from_the_flag_or_ael_base() {
+    let repo = repo_with_a_committed_spec_change();
+    let root = repo.root();
+    let watch = ["watch", "--ndjson", "--max-events", "1"];
+    let first_event = |output: Output| -> Value {
+        assert!(output.status.success(), "{output:?}");
+        let line = String::from_utf8(output.stdout).unwrap();
+        serde_json::from_str(line.lines().next().expect("watch event")).unwrap()
+    };
+    let readonly = |event: &Value| {
+        event["diagnostics"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|d| d["rule"] == "model/readonly-spec")
+    };
+
+    let plain = first_event(run_ael(root, &watch));
+    assert_eq!(plain["status"], "clean", "{plain}");
+    let flag = first_event(run_ael(root, &[&watch[..], &["--base", "HEAD~1"]].concat()));
+    assert_eq!(flag["status"], "blocked", "{flag}");
+    assert!(readonly(&flag), "{flag}");
+    let env = first_event(ael_with_base(root, "HEAD~1", &watch));
+    assert!(readonly(&env), "{env}");
+}
+
+#[test]
+fn mcp_base_sets_the_default_base_for_checks_and_diffs() {
+    let repo = repo_with_a_committed_spec_change();
+    let root = repo.root();
+    let call = |extra_args: &[&str], base_env: Option<&str>, tool: &str| -> String {
+        let requests = [
+            json!({
+                "jsonrpc": "2.0",
+                "id": 1,
+                "method": "initialize",
+                "params": {
+                    "protocolVersion": "2025-03-26",
+                    "capabilities": {},
+                    "clientInfo": { "name": "base-test", "version": "0.1.0" }
+                }
+            }),
+            json!({ "jsonrpc": "2.0", "method": "notifications/initialized" }),
+            json!({
+                "jsonrpc": "2.0",
+                "id": 2,
+                "method": "tools/call",
+                "params": { "name": tool, "arguments": { "format": "json" } }
+            }),
+        ];
+        let mut command = Command::new(ael_bin());
+        command.env_remove("AEL_BASE");
+        if let Some(base) = base_env {
+            command.env("AEL_BASE", base);
+        }
+        let mut child = command
+            .env("AEL_NO_DAEMON", "1")
+            .arg("--root")
+            .arg(root)
+            .arg("mcp")
+            .args(extra_args)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .expect("spawn ael mcp");
+        {
+            let stdin = child.stdin.as_mut().unwrap();
+            for req in &requests {
+                writeln!(stdin, "{}", serde_json::to_string(req).unwrap()).unwrap();
+            }
+        }
+        let output = child.wait_with_output().unwrap();
+        assert!(output.status.success(), "{output:?}");
+        let resp: Value = String::from_utf8_lossy(&output.stdout)
+            .lines()
+            .filter(|l| !l.trim().is_empty())
+            .map(|l| serde_json::from_str::<Value>(l).unwrap())
+            .find(|v| v["id"] == 2)
+            .expect("mcp tool response");
+        resp["result"]["content"][0]["text"]
+            .as_str()
+            .unwrap()
+            .to_owned()
+    };
+
+    assert!(!call(&[], None, "ael_check").contains("model/readonly-spec"));
+    assert!(!call(&[], None, "ael_diff").contains("\"extra\""));
+    for (args, env) in [(&["--base", "HEAD~1"][..], None), (&[][..], Some("HEAD~1"))] {
+        let check = call(args, env, "ael_check");
+        assert!(
+            check.contains("model/readonly-spec"),
+            "{args:?} {env:?}: {check}"
+        );
+        let diff = call(args, env, "ael_diff");
+        assert!(diff.contains("\"extra\""), "{args:?} {env:?}: {diff}");
+    }
+
+    for removed in [
+        &["mcp", "--mode", "coder"][..],
+        &["mcp", "--base-rev", "HEAD"],
+    ] {
+        assert_eq!(run_ael(root, removed).status.code(), Some(2), "{removed:?}");
+    }
+}
+
+#[test]
+fn map_inspect_history_and_diff_cli_dispatch() {
+    let repo = portable_repo();
+    let root = repo.root();
+
+    // Exercise one hermetic real-`git` CLI interop commit so bidirectional gix <-> git CLI state stays covered.
+    repo.git(&["commit", "--allow-empty", "-qm", "chore: git cli interop"]);
+
+    // `map`, `inspect` (`--kind`, `--all`, `--snippets`, `--max-tokens`), and `history`
+    let map_json: Value = serde_json::from_str(&ael_stdout(root, &["map", "--json"])).unwrap();
+    assert_eq!(map_json["components"][0]["id"], "fixture");
+
+    let by_kind: Value = serde_json::from_str(&ael_stdout(
+        root,
+        &["inspect", "--kind", "component", "--json"],
+    ))
+    .unwrap();
+    assert_eq!(by_kind["view"], "by_kind");
+
+    let all_json: Value =
+        serde_json::from_str(&ael_stdout(root, &["inspect", "--all", "--json"])).unwrap();
+    assert_eq!(all_json["view"], "query");
+    assert_eq!(all_json["matches"].as_array().map(Vec::len), Some(2));
+
+    let ctx_md = ael_stdout(root, &["inspect", "operation.fixture::tick", "--snippets"]);
+    assert!(ctx_md.contains("component.fixture"), "{ctx_md}");
+    assert!(ctx_md.contains("pub fn tick"), "{ctx_md}");
+
+    let ctx_tight: Value = serde_json::from_str(&ael_stdout(
+        root,
+        &[
+            "inspect",
+            "operation.fixture::tick",
+            "--snippets",
+            "--max-tokens",
+            "20",
+            "--json",
+        ],
+    ))
+    .unwrap();
+    assert_eq!(ctx_tight["truncated"], true);
+
+    let history_json: Value = serde_json::from_str(&ael_stdout(
+        root,
+        &["history", "component.fixture", "--commits", "5", "--json"],
+    ))
+    .unwrap();
+    let history_json = &history_json["items"][0]["history"];
+    assert_eq!(
+        history_json["entity"],
+        json!({"kind": "component", "id": "fixture"})
+    );
+    assert_eq!(history_json["git"]["status"], "history");
+
+    // `diff`: non-breaking addition exits 0 with `**Gate:** PASS`; entity removal exits 1 with `**Gate:** FAIL`.
+    repo.spec(
+        "extra.k",
+        "import ael\nael.Assumption(\"a\") {\n    title = \"Fixture\", statement = \"s\"\n    if_broken = \"b\"\n}\n",
+    );
+    let pass_diff = run_ael(root, &["diff", "--base", "HEAD", "--fail-on-breaking"]);
+    assert!(pass_diff.status.success());
+    let pass_md = String::from_utf8_lossy(&pass_diff.stdout);
+    assert!(pass_md.contains("**Gate:** PASS"), "{pass_md}");
+
+    repo.remove(".ael/extra.k").spec(
+        "system.k",
+        "import ael\nimport ael.impl\nimport ael.ref\nael.Component(\"fixture\") { title = \"Fixture\", statement = \"Portable fixture.\" }\nimpl.Bind(ref.component(\"fixture\")) { owns = [impl.glob(\"src/**\")] }\n",
+    );
+    let fail_diff = run_ael(root, &["diff", "--base", "HEAD", "--fail-on-breaking"]);
+    assert_eq!(fail_diff.status.code(), Some(1));
+    let fail_md = String::from_utf8_lossy(&fail_diff.stdout);
+    assert!(fail_md.contains("**Gate:** FAIL"), "{fail_md}");
+
+    // Two-revision diff across the real-`git` commit
+    let two_rev: Value = serde_json::from_str(&ael_stdout(
+        root,
+        &["diff", "--base", "HEAD~1", "HEAD", "--json"],
+    ))
+    .unwrap();
+    assert_eq!(two_rev["base"], "HEAD~1");
+    assert_eq!(two_rev["head"]["kind"], "revision");
+    assert_eq!(two_rev["head"]["rev"], "HEAD");
+    assert_eq!(two_rev["changes"], json!([]));
+}
+
+/// Send `requests` to `ael mcp` over stdio and return its JSON-RPC responses.
+fn mcp_session(root: &Path, extra_args: &[&str], requests: &[Value]) -> Vec<Value> {
+    let mut child = Command::new(ael_bin())
+        .env_remove("AEL_BASE")
+        .args(["--root"])
+        .arg(root)
+        .arg("mcp")
+        .args(extra_args)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap_or_else(|e| panic!("spawn ael mcp {extra_args:?}: {e}"));
+
+    {
+        let stdin = child.stdin.as_mut().expect("child stdin");
+        for req in requests {
+            writeln!(stdin, "{}", serde_json::to_string(req).unwrap())
+                .expect("write json-rpc request");
+        }
+        stdin.flush().expect("flush stdin");
+    }
+
+    let output = child.wait_with_output().expect("wait ael mcp");
+    assert!(
+        output.status.success(),
+        "ael mcp {extra_args:?} failed:\nstdout: {}\nstderr: {}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    String::from_utf8_lossy(&output.stdout)
+        .lines()
+        .filter(|line| !line.trim().is_empty())
+        .map(|line| serde_json::from_str(line).expect("valid json-rpc response"))
+        .collect()
+}
+
+#[test]
+fn mcp_stdio_smoke_test_with_and_without_architect() {
+    let repo = portable_repo();
+    let root = repo.root();
+
+    let init_req = json!({
+        "jsonrpc": "2.0",
+        "id": 1,
+        "method": "initialize",
+        "params": {
+            "protocolVersion": "2025-03-26",
+            "capabilities": {},
+            "clientInfo": { "name": "ael-cli-e2e", "version": "0.1.0" }
+        }
+    });
+    let init_notif = json!({
+        "jsonrpc": "2.0",
+        "method": "notifications/initialized"
+    });
+    let list_req = json!({"jsonrpc": "2.0", "id": 2, "method": "tools/list", "params": {}});
+
+    let read_tools = [
+        "ael_check",
+        "ael_contract",
+        "ael_diff",
+        "ael_doc",
+        "ael_history",
+        "ael_inspect",
+        "ael_map",
+        "ael_scan",
+    ];
+    let architect_tools = [
+        "ael_check",
+        "ael_contract",
+        "ael_delete_spec",
+        "ael_diff",
+        "ael_doc",
+        "ael_history",
+        "ael_inspect",
+        "ael_lock",
+        "ael_map",
+        "ael_scan",
+        "ael_write_spec",
+    ];
+    for (extra_args, tools) in [
+        (&[][..], &read_tools[..]),
+        (&["--base", "HEAD"], &read_tools),
+        (&["--architect"], &architect_tools),
+    ] {
+        let responses = mcp_session(
+            root,
+            extra_args,
+            &[init_req.clone(), init_notif.clone(), list_req.clone()],
+        );
+        assert_eq!(
+            responses.len(),
+            2,
+            "responses for {extra_args:?}: {responses:?}"
+        );
+        let list_resp = responses.iter().find(|r| r["id"] == 2).unwrap();
+        let tool_names: Vec<&str> = list_resp["result"]["tools"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|t| t["name"].as_str())
+            .collect();
+        assert_eq!(
+            tool_names, tools,
+            "tools for {extra_args:?}: {tool_names:?}"
+        );
+    }
+}
+
+#[test]
+fn cli_init_scaffolds_workspace_with_packs_ignores_and_refuses_overwrite() {
+    let repo = TestRepo::non_git();
+    let root = repo.root();
+
+    assert!(
+        run_ael(
+            root,
+            &[
+                "init",
+                "--name",
+                "demo-app",
+                "--pack",
+                "security",
+                "--ignore",
+                "generated/**",
+            ],
+        )
+        .status
+        .success()
+    );
+    assert!(repo.path(".ael/kcl.mod").is_file());
+    let manifest = fs::read_to_string(repo.path(".ael/kcl.mod")).unwrap();
+    assert!(manifest.contains("name = \"demo_app\""), "{manifest}");
+    assert!(manifest.contains("packs = [\"security\"]"), "{manifest}");
+    assert!(
+        manifest.contains("ignore = [\"generated/**\"]"),
+        "{manifest}"
+    );
+
+    // Running `ael init` again must fail without overwriting.
+    assert!(!run_ael(root, &["init"]).status.success());
+}
+
+#[test]
+fn init_conflicts_are_usage_errors() {
+    let repo = portable_repo();
+    for args in [&["init"][..], &["init", "--from-scan"][..]] {
+        let output = run_ael(repo.root(), args);
+        assert_eq!(output.status.code(), Some(2), "{output:?}");
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(
+            stderr.contains("refusing to overwrite existing"),
+            "{stderr}"
+        );
+    }
+}
+
+#[test]
+fn readonly_spec_diagnostic_shows_how_to_accept_and_commit() {
+    let repo = portable_repo();
+    repo.spec("extra.k", "");
+    let output = run_ael(repo.root(), &["check"]);
+    assert_eq!(output.status.code(), Some(3), "{output:?}");
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(stdout.contains("model/readonly-spec"), "{stdout}");
+    assert!(stdout.contains("ael check --yes"), "{stdout}");
+    assert!(
+        stdout.contains("git -c ael.architect=true commit"),
+        "{stdout}"
+    );
+}
+
+#[test]
+fn cli_init_from_scan_derives_manifest_name_writes_ignores_and_compiles() {
+    let repo = TestRepo::non_git();
+    repo.write(
+        "Cargo.toml",
+        "[package]\nname = \"my-scanned-crate\"\nversion = \"0.1.0\"\nedition = \"2024\"\n",
+    )
+    .write("src/lib.rs", "pub fn boot() {}\n")
+    .write("scratch/tmp.rs", "pub fn scratch() {}\n");
+
+    let init_out = ael_stdout(
+        repo.root(),
+        &["init", "--from-scan", "--ignore", "scratch/**"],
+    );
+    assert!(init_out.contains("system.k"), "{init_out}");
+    assert!(init_out.contains("ael check && ael map"), "{init_out}");
+    assert!(repo.path(".ael/system.k").is_file());
+
+    let manifest = fs::read_to_string(repo.path(".ael/kcl.mod")).unwrap();
+    assert!(
+        manifest.contains("name = \"my_scanned_crate\""),
+        "{manifest}"
+    );
+    assert!(manifest.contains("scratch/**"), "{manifest}");
+
+    assert!(
+        run_ael(repo.root(), &["check", "--strict"])
+            .status
+            .success()
+    );
+    assert!(
+        !run_ael(repo.root(), &["init", "--from-scan"])
+            .status
+            .success()
+    );
+}
+
+#[test]
+fn refused_lock_exits_1_and_leaves_the_lock_alone() {
+    let repo = portable_repo();
+    let root = repo.root().to_path_buf();
+    let _guard = DaemonStopGuard { root: root.clone() };
+    let lock_before = fs::read(repo.path(".ael/ael.lock")).unwrap();
+    let assert_refused = |out: Output, why: &str| {
+        assert_eq!(out.status.code(), Some(1), "{why}: {out:?}");
+        assert!(
+            String::from_utf8_lossy(&out.stderr).contains("refusing to update `.ael/ael.lock`"),
+            "{why}: {out:?}"
+        );
+        assert_eq!(
+            fs::read(repo.path(".ael/ael.lock")).unwrap(),
+            lock_before,
+            "{why}"
+        );
+    };
+
+    repo.spec("broken.k", "this is not kcl\n");
+    assert_refused(run_ael(&root, &["lock"]), "spec does not compile");
+    assert_refused(
+        run_ael_with_daemon(&root, &["lock"]),
+        "spec does not compile, through the daemon",
+    );
+    fs::remove_file(repo.path(".ael/broken.k")).unwrap();
+
+    repo.write("src/lib.rs", "pub fn tock() {}\n");
+    assert_refused(run_ael(&root, &["lock"]), "unresolved anchor");
+}
+
+#[test]
+fn cli_lock_writes_signatures_not_bodies_and_check_reports_needs_lock() {
+    let repo = portable_repo();
+    let root = repo.root();
+
+    // Missing lockfile: plain `check` passes with a `drift/needs-lock` warning, `--strict` fails.
+    // Removing the committed lock is a `.ael/` change, so both checks accept it.
+    fs::remove_file(repo.path(".ael/ael.lock")).unwrap();
+    assert_eq!(run_ael(root, &["check", "--yes"]).status.code(), Some(0));
+    let missing = run_ael(root, &["check", "--yes", "--strict", "--json"]);
+    assert_eq!(missing.status.code(), Some(1));
+    let missing: Value = serde_json::from_slice(&missing.stdout).unwrap();
+    assert_eq!(missing["diagnostics"][0]["rule"], "drift/needs-lock");
+    assert!(!repo.path(".ael/ael.lock").exists());
+
+    // `lock` writes `.ael/ael.lock`; `--check` no longer exists.
+    let lock_text = ael_stdout(root, &["lock"]);
+    assert!(lock_text.contains(".ael/ael.lock"), "{lock_text}");
+    assert!(repo.path(".ael/ael.lock").is_file());
+    let lock_json: Value = serde_json::from_str(&ael_stdout(root, &["lock", "--json"])).unwrap();
+    assert_eq!(lock_json["path"], ".ael/ael.lock");
+    assert_eq!(lock_json["signatures"], 1);
+    assert_eq!(run_ael(root, &["lock", "--check"]).status.code(), Some(2));
+    assert_eq!(run_ael(root, &["check", "--strict"]).status.code(), Some(0));
+
+    // A body edit changes nothing the lock records: strict passes and relocking is a no-op.
+    let before_bytes = fs::read(repo.path(".ael/ael.lock")).unwrap();
+    repo.write("src/lib.rs", "pub fn tick() { let _x = 1; }\n");
+    assert_eq!(run_ael(root, &["check", "--strict"]).status.code(), Some(0));
+    assert!(ael_stdout(root, &["lock"]).contains("delta:     no changes"));
+    assert_eq!(fs::read(repo.path(".ael/ael.lock")).unwrap(), before_bytes);
+}
+
+#[test]
+fn doctor_fails_without_a_corpus_and_leaves_the_repo_untouched() {
+    let repo = TestRepo::new();
+    let out = run_doctor(&repo, &["--json"], 1);
+    let report: Value = serde_json::from_slice(&out).unwrap();
+    assert_eq!(report["ok"], false);
+    let corpus = doctor_check(&report, "corpus");
+    assert_eq!(corpus["status"], "fail");
+    assert_eq!(corpus["fix"], "ael init --from-scan");
+    assert_eq!(doctor_check(&report, "git")["status"], "warn");
+    assert!(!repo.path(".ael").exists());
+}
+
+#[test]
+fn doctor_verifies_an_initialized_locked_and_integrated_workspace() {
+    let repo = initialized_doctor_repo();
+    ael_stdout(repo.root(), &["lock"]);
+    ael_stdout(repo.root(), &["hook", "install", "all", "--with-mcp"]);
+    fs::remove_dir_all(repo.path(".ael/.gen")).unwrap();
+
+    let out = run_doctor(&repo, &["--json", "--pretty"], 0);
+    assert!(out.starts_with(b"{\n  \"ok\": true,"));
+    let report: Value = serde_json::from_slice(&out).unwrap();
+    assert_eq!(report["ok"], true);
+    for id in [
+        "kcl",
+        "git",
+        "corpus",
+        "lock",
+        "claude_code",
+        "mcp",
+        "git_pre_commit",
+        "daemon",
+    ] {
+        let check = doctor_check(&report, id);
+        assert_eq!(check["status"], "ok", "{check}");
+        assert!(check.get("fix").is_none(), "{check}");
+    }
+    assert_eq!(
+        doctor_check(&report, "corpus")["detail"],
+        "1 entity compiled"
+    );
+    assert!(
+        doctor_check(&report, "daemon")["detail"]
+            .as_str()
+            .unwrap()
+            .contains("idle/on-demand")
+    );
+}
+
+#[test]
+fn doctor_checks_the_claude_code_skill() {
+    let repo = initialized_doctor_repo();
+    ael_stdout(repo.root(), &["hook", "install", "claude-code"]);
+    let skill_check = || {
+        let report: Value = serde_json::from_slice(&run_doctor(&repo, &["--json"], 0)).unwrap();
+        doctor_check(&report, "skill").clone()
+    };
+    let check = skill_check();
+    assert_eq!(check["status"], "ok", "{check}");
+    assert_eq!(check["label"], "Claude skill", "{check}");
+    assert_eq!(check["detail"], "installed (project)", "{check}");
+
+    let skill = repo.path(SKILL_PATH);
+    fs::remove_file(&skill).unwrap();
+    let check = skill_check();
+    assert_eq!(check["status"], "warn", "{check}");
+    assert_eq!(
+        check["fix"], "ael hook install claude-code --with-mcp",
+        "{check}"
+    );
+
+    fs::write(&skill, "---\nname: ael\n---\nMy own notes.\n").unwrap();
+    let check = skill_check();
+    assert_eq!(check["status"], "warn", "{check}");
+    assert!(
+        check["detail"]
+            .as_str()
+            .unwrap()
+            .contains("leaving it intact"),
+        "{check}"
+    );
+    assert!(check.get("fix").is_none(), "{check}");
+}
+
+#[test]
+fn doctor_warns_about_uncommitted_spec_changes() {
+    let repo = initialized_doctor_repo();
+    repo.spec(
+        "extra.k",
+        "import ael\nael.Component(\"extra\") { title = \"Fixture\", statement = \"Untracked component.\" }\n",
+    );
+    let out = run_doctor(&repo, &[], 0);
+    let text = String::from_utf8(out).unwrap();
+    assert!(
+        text.lines().any(|line| line.starts_with("[WARN]")
+            && line.contains("uncommitted .ael/ changes (`ael check` asks to accept them)")
+            && line
+                .contains(r#"git add .ael && git commit -m "chore: add AEL architecture spec""#)),
+        "{text}"
+    );
+}
+
+#[test]
+fn doctor_warns_when_installed_hooks_cannot_find_ael() {
+    let repo = portable_repo();
+    // Only `git` is reachable: AEL embeds KCL, so doctor must not need a `kcl` binary.
+    let bin = path_with_only_git();
+    let doctor = || {
+        let out = ael(repo.root())
+            .env("HOME", bin.path())
+            .env("PATH", bin.path())
+            .arg("doctor")
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{out:?}");
+        String::from_utf8(out.stdout).unwrap()
+    };
+    for hook in ["claude-code", "git-pre-commit"] {
+        ael_stdout(repo.root(), &["hook", "install", hook, "--bin", ael_bin()]);
+        let text = doctor();
+        assert!(!text.contains("ael is not on PATH"), "{text}");
+
+        ael_stdout(repo.root(), &["hook", "install", hook]);
+        let text = doctor();
+        assert!(
+            text.lines()
+                .any(|line| line.starts_with("[WARN]") && line.contains("ael is not on PATH")),
+            "{text}"
+        );
+        ael_stdout(repo.root(), &["hook", "uninstall", hook]);
+    }
+}
+
+#[test]
+fn doctor_reports_broken_kcl_in_the_corpus() {
+    let repo = initialized_doctor_repo();
+    repo.spec("broken.k", "broken = [\n");
+
+    let out = run_doctor(&repo, &["--json"], 1);
+    let report: Value = serde_json::from_slice(&out).unwrap();
+    assert_eq!(report["ok"], false);
+    let corpus = doctor_check(&report, "corpus");
+    assert_eq!(corpus["status"], "fail");
+    let detail = corpus["detail"].as_str().unwrap();
+    assert!(
+        detail.contains("compile") && detail.contains("broken.k"),
+        "{detail}"
+    );
+}
+
+#[test]
+fn doctor_reports_a_disabled_daemon_without_failing() {
+    let repo = initialized_doctor_repo();
+
+    let out = run_doctor(&repo, &["--no-daemon"], 0);
+    let report = String::from_utf8(out).unwrap();
+    assert!(
+        report.contains("disabled") && report.contains("--no-daemon"),
+        "{report}"
+    );
+    assert!(
+        report
+            .lines()
+            .filter(|line| line.contains("[OK]"))
+            .all(|line| !line.contains("Next:"))
+    );
+}
+
+#[test]
+fn doctor_warns_when_the_lock_drifts() {
+    let repo = portable_repo();
+    ael_stdout(repo.root(), &["lock"]);
+    repo.write("src/lib.rs", "pub fn tick(_x: i32) {}\n");
+
+    let out = run_doctor(&repo, &["--json"], 0);
+    let report: Value = serde_json::from_slice(&out).unwrap();
+    let lock = doctor_check(&report, "lock");
+    assert_eq!(lock["status"], "warn");
+    assert_eq!(lock["fix"], "ael lock");
+}
+
+fn initialized_doctor_repo() -> TestRepo {
+    let mut repo = TestRepo::new();
+    repo.write("src/lib.rs", "pub fn tick() {}\n");
+    ael_stdout(repo.root(), &["init", "--from-scan"]);
+    repo.commit("initialize workspace");
+    repo
+}
+
+fn doctor_check<'a>(report: &'a Value, id: &str) -> &'a Value {
+    report["checks"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|check| check["id"] == id)
+        .unwrap_or_else(|| panic!("missing check {id}: {report}"))
+}
+
+fn run_doctor(repo: &TestRepo, args: &[&str], code: i32) -> Vec<u8> {
+    use std::collections::BTreeMap;
+    use std::path::PathBuf;
+
+    fn snapshot(dir: &Path, generated: &Path, files: &mut BTreeMap<PathBuf, Option<Vec<u8>>>) {
+        for entry in fs::read_dir(dir).unwrap() {
+            let entry = entry.unwrap();
+            let path = entry.path();
+            if path == generated {
+                continue;
+            }
+            if entry.file_type().unwrap().is_dir() {
+                snapshot(&path, generated, files);
+                files.insert(path, None);
+            } else {
+                files.insert(path.clone(), Some(fs::read(path).unwrap()));
+            }
+        }
+    }
+
+    let isolated = tempfile::tempdir().unwrap();
+    let generated = repo.path(".ael/.gen");
+    let mut before = BTreeMap::new();
+    snapshot(repo.root(), &generated, &mut before);
+    let out = Command::new(ael_bin())
+        .current_dir(repo.root())
+        .env("XDG_RUNTIME_DIR", isolated.path())
+        .env("HOME", isolated.path())
+        .env("TMPDIR", isolated.path())
+        .env("XDG_DATA_HOME", isolated.path())
+        .env_remove("KCL_PKG_PATH")
+        .env_remove("AEL_BASE")
+        // Exercise the default auto-start policy to catch daemon lifecycle regressions.
+        .env_remove("AEL_NO_DAEMON")
+        .arg("doctor")
+        .args(args)
+        .output()
+        .unwrap();
+    assert_eq!(
+        out.status.code(),
+        Some(code),
+        "stdout: {}\nstderr: {}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert!(
+        out.stderr.is_empty(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let mut after = BTreeMap::new();
+    snapshot(repo.root(), &generated, &mut after);
+    assert_eq!(after, before, "doctor changed the workspace");
+    let created: Vec<_> = fs::read_dir(isolated.path())
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name())
+        .collect();
+    assert!(
+        created.is_empty(),
+        "doctor created home or runtime entries: {created:?}"
+    );
+    out.stdout
+}
+
+fn run_ael_with_daemon(root: &Path, args: &[&str]) -> Output {
+    ael_daemon(root).args(args).output().expect("spawn ael")
+}
+
+fn ael_daemon_stdout(root: &Path, args: &[&str]) -> String {
+    success_stdout(run_ael_with_daemon(root, args), args)
+}
+
+struct DaemonStopGuard {
+    root: std::path::PathBuf,
+}
+
+impl Drop for DaemonStopGuard {
+    fn drop(&mut self) {
+        let _ = ael_daemon(&self.root).args(["serve", "--stop"]).output();
+    }
+}
+
+#[test]
+fn contract_large_repeated_path_batch_matches_local_over_uds() {
+    let repo = portable_repo();
+    let root = repo.root();
+    let _guard = DaemonStopGuard {
+        root: root.to_path_buf(),
+    };
+    ael_daemon_stdout(root, &["check", "--json"]);
+
+    let args = ["contract", "-", "--stdin-format", "json", "--json"];
+    let path = format!("{}src//lib.rs", "./".repeat(500));
+    let mut paths = vec![path; 2_200];
+    paths.extend(["src/new.rs".into(), "src\\lib.rs".into()]);
+    let input = serde_json::to_vec(&paths).unwrap();
+    assert!(input.len() > 2 * 1024 * 1024);
+    let local = ael_with_stdin(root, &args, br#"["src/lib.rs","src/new.rs"]"#, None);
+    assert!(local.status.success(), "{local:?}");
+    let daemon = pipe_ael(ael_daemon(root).args(args), &input);
+    assert!(daemon.status.success(), "{daemon:?}");
+    assert_eq!(daemon.stdout, local.stdout);
+}
+
+#[test]
+fn uds_accepts_json_bodies_above_the_default_axum_limit() {
+    use std::io::Read as _;
+    use std::os::unix::net::UnixStream;
+    use std::time::Duration;
+
+    let repo = portable_repo();
+    let root = repo.root();
+    let _guard = DaemonStopGuard {
+        root: root.to_path_buf(),
+    };
+    ael_daemon_stdout(root, &["check", "--json"]);
+    let status: Value =
+        serde_json::from_str(&ael_daemon_stdout(root, &["serve", "--status", "--json"])).unwrap();
+    let mut socket = UnixStream::connect(status["socket"].as_str().unwrap()).unwrap();
+    let timeout = Some(Duration::from_secs(5));
+    socket.set_read_timeout(timeout).unwrap();
+    socket.set_write_timeout(timeout).unwrap();
+
+    let body = format!(
+        "{{\"paths\":[\"src/lib.rs\"]}}{}",
+        " ".repeat(2 * 1024 * 1024)
+    );
+    write!(
+        socket,
+        "POST /_cli/contracts HTTP/1.1\r\nHost: localhost\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+        body.len()
+    ).unwrap();
+    // A server rejecting the length can reply before the client finishes writing.
+    let sent = socket.write_all(body.as_bytes());
+    let mut response = String::new();
+    socket.read_to_string(&mut response).unwrap();
+    assert!(response.starts_with("HTTP/1.1 200 OK\r\n"), "{response}");
+    sent.unwrap();
+    assert!(response.contains("\"file\":\"src/lib.rs\""), "{response}");
+}
+
+struct ServeChildGuard {
+    child: std::process::Child,
+    stop: Command,
+}
+
+impl Drop for ServeChildGuard {
+    fn drop(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+        let _ = self.stop.args(["serve", "--stop"]).output();
+    }
+}
+
+fn http_raw_request(addr: &str, method: &str, path: &str) -> (u16, String, String) {
+    http_raw_request_with_host(addr, method, path, addr)
+}
+
+fn http_raw_request_with_host(
+    addr: &str,
+    method: &str,
+    path: &str,
+    host: &str,
+) -> (u16, String, String) {
+    use std::io::Read as _;
+    use std::net::TcpStream;
+    use std::time::Duration;
+
+    let mut stream = TcpStream::connect(addr).expect("connect to ael serve HTTP listener");
+    stream
+        .set_read_timeout(Some(Duration::from_secs(5)))
+        .expect("set read timeout");
+    stream
+        .set_write_timeout(Some(Duration::from_secs(5)))
+        .expect("set write timeout");
+    let req = format!("{method} {path} HTTP/1.1\r\nHost: {host}\r\nConnection: close\r\n\r\n");
+    stream
+        .write_all(req.as_bytes())
+        .expect("write HTTP request");
+    stream.flush().expect("flush HTTP request");
+
+    let mut raw = String::new();
+    stream.read_to_string(&mut raw).expect("read HTTP response");
+    let (head, body) = raw
+        .split_once("\r\n\r\n")
+        .unwrap_or_else(|| panic!("malformed HTTP response for {method} {path}: {raw}"));
+    let status_line = head.lines().next().expect("HTTP status line");
+    let status: u16 = status_line
+        .split_whitespace()
+        .nth(1)
+        .and_then(|code| code.parse().ok())
+        .unwrap_or_else(|| panic!("invalid status line `{status_line}`"));
+    (status, head.to_string(), body.to_string())
+}
+
+fn http_request(addr: &str, method: &str, path: &str) -> (u16, String, Value) {
+    let (status, _head, body) = http_raw_request(addr, method, path);
+    let json: Value = serde_json::from_str(&body)
+        .unwrap_or_else(|err| panic!("invalid JSON for {method} {path} ({status}): {err}\n{body}"));
+    (status, body, json)
+}
+
+#[test]
+fn per_worktree_daemon_auto_starts_serves_cli_and_stops_cleanly() {
+    let repo = portable_repo();
+    let root = repo.root();
+    let _guard = DaemonStopGuard {
+        root: root.to_path_buf(),
+    };
+
+    let check_json: Value =
+        serde_json::from_str(&ael_daemon_stdout(root, &["check", "--json"])).unwrap();
+    assert_eq!(check_json["status"], "evaluated");
+    assert!(check_json.get("role").is_none(), "{check_json}");
+
+    let status_out = ael_daemon_stdout(root, &["serve", "--status"]);
+    assert!(status_out.contains("ael server running"), "{status_out}");
+
+    let status_json: Value =
+        serde_json::from_str(&ael_daemon_stdout(root, &["serve", "--status", "--json"])).unwrap();
+    assert!(status_json["pid"].as_u64().is_some());
+    assert!(
+        status_json["binary_id"]
+            .as_str()
+            .is_some_and(|s| !s.is_empty())
+    );
+    let socket_path = std::path::PathBuf::from(
+        status_json["socket"]
+            .as_str()
+            .expect("status socket string"),
+    );
+    assert!(socket_path.exists(), "server socket should exist");
+    let runtime_dir = socket_path.parent().expect("socket parent dir");
+    let daemon_json_path = runtime_dir.join("daemon.json");
+    assert!(
+        daemon_json_path.is_file(),
+        "daemon.json should live beside socket"
+    );
+    // `.ael/.gen/` stays strictly compiler-owned (no runtime socket or metadata files).
+    assert!(!repo.path(".ael/.gen/ael.sock").exists());
+    assert!(!repo.path(".ael/.gen/daemon.json").exists());
+    assert!(!repo.path(".ael/.gen/daemon.lock").exists());
+
+    let map_json: Value =
+        serde_json::from_str(&ael_daemon_stdout(root, &["map", "--json"])).unwrap();
+    assert_eq!(map_json["total_entities"], 2);
+
+    let all_json: Value =
+        serde_json::from_str(&ael_daemon_stdout(root, &["inspect", "--all", "--json"])).unwrap();
+    assert_eq!(all_json["view"], "query");
+    assert_eq!(all_json["matches"].as_array().map(Vec::len), Some(2));
+
+    let history_json: Value = serde_json::from_str(&ael_daemon_stdout(
+        root,
+        &["history", "component.fixture", "--json"],
+    ))
+    .unwrap();
+    let history_json = &history_json["items"][0]["history"];
+    assert_eq!(history_json["entity"]["kind"], "component");
+    assert_eq!(history_json["entity"]["id"], "fixture");
+
+    let context_json: Value = serde_json::from_str(&ael_daemon_stdout(
+        root,
+        &["inspect", "operation.fixture::tick", "--json"],
+    ))
+    .unwrap();
+    assert!(
+        context_json["entities"]
+            .as_array()
+            .is_some_and(|arr| !arr.is_empty()),
+        "{context_json}"
+    );
+
+    let diff_json: Value =
+        serde_json::from_str(&ael_daemon_stdout(root, &["diff", "--json"])).unwrap();
+    assert_eq!(diff_json["base"], "HEAD");
+    assert_eq!(diff_json["head"]["kind"], "worktree");
+
+    // Without a lockfile the daemon's accepted strict check fails on `drift/needs-lock`;
+    // `/_cli/lock` records the new signature, and the strict check passes once accepted.
+    fs::remove_file(repo.path(".ael/ael.lock")).unwrap();
+    let missing_lock = run_ael_with_daemon(root, &["check", "--yes", "--strict", "--json"]);
+    assert_eq!(missing_lock.status.code(), Some(1), "{missing_lock:?}");
+    let missing_json: Value = serde_json::from_slice(&missing_lock.stdout).unwrap();
+    assert_eq!(missing_json["diagnostics"][0]["rule"], "drift/needs-lock");
+
+    repo.write("src/lib.rs", "pub fn tick(_x: i32) {}\n");
+    let lock_json: Value =
+        serde_json::from_str(&ael_daemon_stdout(root, &["lock", "--json"])).unwrap();
+    assert_eq!(lock_json["path"], ".ael/ael.lock");
+
+    // Daemon `/_cli/check` enforces model/readonly-spec with exit code 3 until accepted.
+    let violation = run_ael_with_daemon(root, &["check", "--strict"]);
+    assert_eq!(
+        violation.status.code(),
+        Some(3),
+        "expected daemon check to exit 3 on uncommitted .ael/ael.lock: {violation:?}"
+    );
+    assert!(
+        String::from_utf8_lossy(&violation.stdout).contains("model/readonly-spec"),
+        "{}",
+        String::from_utf8_lossy(&violation.stdout)
+    );
+    let accepted = run_ael_with_daemon(root, &["check", "--strict", "--yes"]);
+    assert_eq!(accepted.status.code(), Some(0), "{accepted:?}");
+
+    let stop_out = ael_daemon_stdout(root, &["serve", "--stop"]);
+    assert!(stop_out.contains("Stopped ael server"), "{stop_out}");
+
+    let post_stop_status = run_ael_with_daemon(root, &["serve", "--status"]);
+    assert!(!post_stop_status.status.success());
+    assert!(!socket_path.exists(), "socket should be cleaned up");
+    assert!(
+        !daemon_json_path.exists(),
+        "daemon.json should be cleaned up"
+    );
+}
+
+#[test]
+fn serve_self_exits_when_worktree_is_deleted() {
+    use std::time::{Duration, Instant};
+
+    let repo = portable_repo();
+    let root = repo.root().to_path_buf();
+    let mut child = Command::new(ael_bin())
+        .env_remove("AEL_BASE")
+        .arg("--root")
+        .arg(&root)
+        .args(["serve", "--uds-only"])
+        .env_remove("AEL_NO_DAEMON")
+        .env("AEL_DAEMON_WATCHDOG_MS", "100")
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .expect("spawn ael serve --uds-only");
+
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        if run_ael_with_daemon(&root, &["serve", "--status"])
+            .status
+            .success()
+        {
+            break;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "timed out waiting for server startup"
+        );
+        std::thread::sleep(Duration::from_millis(25));
+    }
+
+    // Drop the temp repo (deleting the worktree and `.ael/`).
+    drop(repo);
+
+    let exit_deadline = Instant::now() + Duration::from_secs(3);
+    loop {
+        if let Some(status) = child.try_wait().expect("poll server exit") {
+            assert!(
+                status.success(),
+                "server should exit cleanly on deleted worktree: {status}"
+            );
+            break;
+        }
+        if Instant::now() >= exit_deadline {
+            let _ = child.kill();
+            let _ = child.wait();
+            panic!("server failed to self-exit after worktree deletion");
+        }
+        std::thread::sleep(Duration::from_millis(25));
+    }
+}
+
+fn spawn_http_server(root: &Path, extra_args: &[&std::ffi::OsStr]) -> (ServeChildGuard, String) {
+    spawn_http_server_with(
+        || {
+            let mut command = Command::new(ael_bin());
+            command.arg("--root").arg(root).env("AEL_NO_DAEMON", "1");
+            command
+        },
+        extra_args,
+    )
+}
+
+fn spawn_http_server_with(
+    command: impl Fn() -> Command,
+    extra_args: &[&std::ffi::OsStr],
+) -> (ServeChildGuard, String) {
+    use std::time::{Duration, Instant};
+
+    let mut cmd = command();
+    cmd.args(["serve", "--host", "127.0.0.1", "--port", "0"])
+        .args(extra_args)
+        .env("AEL_NO_DAEMON", "1")
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
+    let mut guard = ServeChildGuard {
+        child: cmd.spawn().expect("spawn ael serve"),
+        stop: command(),
+    };
+    let deadline = Instant::now() + Duration::from_secs(5);
+    let addr = loop {
+        if let Some(status) = guard.child.try_wait().expect("poll ael serve child") {
+            panic!("ael serve exited prematurely with {status}");
+        }
+        let status_res = command()
+            .args(["serve", "--status", "--json"])
+            .output()
+            .unwrap();
+        if status_res.status.success()
+            && let Ok(info) = serde_json::from_slice::<Value>(&status_res.stdout)
+            && let Some(url) = info["http_url"].as_str()
+        {
+            break url
+                .strip_prefix("http://")
+                .unwrap_or_else(|| panic!("unexpected http_url: {url}"))
+                .to_string();
+        }
+        assert!(Instant::now() < deadline, "timed out waiting for http_url");
+        std::thread::sleep(Duration::from_millis(25));
+    };
+    (guard, addr)
+}
+
+#[test]
+fn http_serve_rejects_untrusted_hosts() {
+    let repo = portable_repo();
+    let (_server, addr) = spawn_http_server(repo.root(), &[]);
+    let path = "/api/workspaces";
+    for host in [
+        "evil.example.com",
+        "localhost.evil.example.com",
+        "unconfigured.tailnet.ts.net",
+        "localhost:invalid",
+        "evil.example.com@localhost",
+    ] {
+        let (status, head, body) = http_raw_request_with_host(&addr, "GET", path, host);
+        assert_eq!(status, 403, "{host}: {head}\n{body}");
+    }
+    for host in [
+        "127.0.0.1:5273",
+        "localhost:5273",
+        "[::1]:5273",
+        "LOCALHOST",
+    ] {
+        let (status, head, body) = http_raw_request_with_host(&addr, "GET", path, host);
+        assert_eq!(status, 200, "{host}: {head}\n{body}");
+    }
+}
+
+#[test]
+fn ael_ui_http_api_serves_reports_relativizes_paths_and_enforces_boundaries() {
+    use std::fmt::Write as _;
+
+    let mut repo = portable_repo();
+    let mut big = String::new();
+    for i in 1..=1000 {
+        writeln!(big, "// {i}").unwrap();
+    }
+    repo.write("src/big.rs", &big);
+    repo.write("src/lib.rs", "pub fn tick() {}\npub fn tock() {}\n");
+    repo.write(".gitignore", "src/escape.txt\n");
+    repo.commit("feat: add big file and update lib");
+
+    let outside = tempfile::TempDir::new().unwrap();
+    let secret_path = outside.path().join("secret.txt");
+    fs::write(&secret_path, "top secret\n").unwrap();
+    std::os::unix::fs::symlink(&secret_path, repo.path("src/escape.txt")).unwrap();
+
+    let root = repo.root();
+    let (_guard, addr) = spawn_http_server(root, &[std::ffi::OsStr::new("--api-only")]);
+
+    let canonical_root = root.canonicalize().unwrap().to_string_lossy().into_owned();
+
+    let (status, _, body) = http_request(&addr, "GET", "/api/workspaces");
+    assert_eq!(status, 200);
+    assert_eq!(body["workspaces"], json!(["self"]));
+
+    let (status, raw, body) = http_request(&addr, "GET", "/api/w/self/graph");
+    assert_eq!(status, 200);
+    assert_eq!(body["view"], "query");
+    assert_eq!(body["matches"].as_array().map(Vec::len), Some(2));
+    assert!(
+        !raw.contains(&canonical_root),
+        "graph response leaked canonical root {canonical_root}: {raw}"
+    );
+
+    let (status, _, body) = http_request(&addr, "GET", "/api/w/self/map");
+    assert_eq!(status, 200);
+    assert_eq!(body["components"][0]["id"], "fixture");
+    assert_eq!(body["total_entities"], 2);
+
+    let (status, _, body) = http_request(&addr, "GET", "/api/w/self/check");
+    assert_eq!(status, 200);
+    assert_eq!(body["status"], "evaluated");
+
+    let (status, _, body) = http_request(&addr, "GET", "/api/w/self/history/component.fixture");
+    assert_eq!(status, 200);
+    assert_eq!(body["entity"]["kind"], "component");
+    assert_eq!(body["entity"]["id"], "fixture");
+
+    let (status, _, body) = http_request(&addr, "GET", "/api/w/self/history/operation.no_such");
+    assert_eq!(status, 404);
+    assert_eq!(body["error"]["code"], "entity_not_found");
+
+    let (status, _, body) = http_request(
+        &addr,
+        "GET",
+        "/api/w/self/context/operation.fixture%3A%3Atick?max_tokens=400",
+    );
+    assert_eq!(status, 200);
+    assert_eq!(body["budget"]["kind"], "max");
+    assert_eq!(body["budget"]["tokens"], 400);
+
+    let (status, _, body) = http_request(&addr, "GET", "/api/w/self/diff?a=HEAD~1&b=HEAD");
+    assert_eq!(status, 200);
+    assert_eq!(body["base"], "HEAD~1");
+    assert_eq!(body["head"]["kind"], "revision");
+
+    let (status, _, body) = http_request(
+        &addr,
+        "GET",
+        "/api/w/self/source?file=src%2Fbig.rs&start=10&end=5000",
+    );
+    assert_eq!(status, 200);
+    assert_eq!(body["start"], 10);
+    assert_eq!(body["end"], 409);
+    assert_eq!(body["lines"].as_array().map(Vec::len), Some(400));
+
+    let (status, _, body) = http_request(&addr, "GET", "/api/w/self/git");
+    assert_eq!(status, 200);
+    assert_eq!(body["dirty"], false);
+    assert!(body["head"].as_str().is_some_and(|s| !s.is_empty()));
+
+    let (status, _, body) = http_request(&addr, "GET", "/api/w/nope/graph");
+    assert_eq!(status, 404);
+    assert_eq!(body["error"]["code"], "unknown_workspace");
+
+    let (status, _, body) = http_request(&addr, "GET", "/api/w/self/history/operation.x%3Brm");
+    assert_eq!(status, 400);
+    assert_eq!(body["error"]["code"], "bad_request");
+
+    let (status, _, body) = http_request(
+        &addr,
+        "GET",
+        "/api/w/self/context/operation.fixture%3A%3Atick?max_tokens=-1",
+    );
+    assert_eq!(status, 400);
+    assert_eq!(body["error"]["code"], "bad_request");
+
+    let (status, _, body) = http_request(&addr, "GET", "/api/w/self/diff?a=-HEAD");
+    assert_eq!(status, 400);
+    assert_eq!(body["error"]["code"], "bad_request");
+
+    let (status, raw, body) = http_request(
+        &addr,
+        "GET",
+        "/api/w/self/source?file=src%2Fescape.txt&start=1&end=2",
+    );
+    assert_eq!(status, 400);
+    assert_eq!(body["error"]["code"], "invalid_input");
+    assert!(
+        !raw.contains("secret"),
+        "escape response leaked secret: {raw}"
+    );
+
+    let (status, _, body) = http_request(
+        &addr,
+        "GET",
+        "/api/w/self/source?file=.git%2Fconfig&start=1&end=2",
+    );
+    assert_eq!(status, 400);
+    assert_eq!(body["error"]["code"], "invalid_input");
+
+    let (status, _, body) = http_request(
+        &addr,
+        "GET",
+        "/api/w/self/source?file=src%2Fmissing.rs&start=1&end=2",
+    );
+    assert_eq!(status, 404);
+    assert_eq!(body["error"]["code"], "file_not_found");
+
+    let (status, _, body) = http_request(
+        &addr,
+        "GET",
+        "/api/w/self/source?file=src%2Fbig.rs&start=5&end=2",
+    );
+    assert_eq!(status, 400);
+    assert_eq!(body["error"]["code"], "bad_request");
+
+    let (status, _, body) = http_request(&addr, "GET", "/api/w/self/nope");
+    assert_eq!(status, 404);
+    assert_eq!(body["error"]["code"], "not_found");
+
+    let (status, _, body) = http_request(&addr, "POST", "/api/w/self/graph");
+    assert_eq!(status, 405);
+    assert_eq!(body["error"]["code"], "method_not_allowed");
+}
+
+#[test]
+#[cfg(ael_embedded_ui)]
+fn serve_uses_embedded_workbench_outside_the_checkout() {
+    let repo = portable_repo();
+    assert!(!repo.root().join("ui/dist").exists());
+    let (_guard, addr) = spawn_http_server(repo.root(), &[]);
+
+    let (status, head, index) = http_raw_request(&addr, "GET", "/");
+    assert_eq!(status, 200);
+    assert!(head.contains("text/html"), "{head}");
+    let (status, head, deep_link) = http_raw_request(&addr, "GET", "/w/self");
+    assert_eq!(status, 200);
+    assert!(head.contains("text/html"), "{head}");
+    assert_eq!(index, deep_link);
+
+    for (extension, mime) in [(".js", "application/javascript"), (".css", "text/css")] {
+        let asset = index
+            .split('"')
+            .find(|part| part.starts_with("/assets/") && part.ends_with(extension))
+            .unwrap();
+        let (status, head, body) = http_raw_request(&addr, "GET", asset);
+        assert_eq!(status, 200, "{asset}");
+        assert!(head.contains(mime), "{head}");
+        assert!(
+            head.contains("cache-control: public, max-age=31536000, immutable"),
+            "{head}"
+        );
+        assert!(!body.is_empty());
+    }
+}
+
+#[test]
+fn serve_static_serves_spa_assets_and_returns_404_for_missing_assets() {
+    let repo = portable_repo();
+    let root = repo.root();
+    let ui_dir = tempfile::TempDir::new().unwrap();
+    fs::write(
+        ui_dir.path().join("index.html"),
+        "<html><body>SPA</body></html>",
+    )
+    .unwrap();
+    fs::create_dir_all(ui_dir.path().join("assets")).unwrap();
+    fs::write(ui_dir.path().join("assets/app.js"), "console.log('ael');\n").unwrap();
+
+    let (_guard, addr) = spawn_http_server(
+        root,
+        &[std::ffi::OsStr::new("--ui-dir"), ui_dir.path().as_os_str()],
+    );
+
+    let (status, head, body) = http_raw_request(&addr, "GET", "/w/self");
+    assert_eq!(status, 200);
+    assert!(head.to_ascii_lowercase().contains("text/html"), "{head}");
+    assert!(body.contains("SPA"), "{body}");
+
+    // Dotted entity keys in SPA routes must still serve index.html.
+    let (status, head, body) = http_raw_request(&addr, "GET", "/w/self/component.engine");
+    assert_eq!(status, 200);
+    assert!(head.to_ascii_lowercase().contains("text/html"), "{head}");
+    assert!(body.contains("SPA"), "{body}");
+
+    let (status, head, body) = http_raw_request(&addr, "GET", "/assets/app.js");
+    assert_eq!(status, 200);
+    assert!(
+        head.to_ascii_lowercase().contains("application/javascript"),
+        "{head}"
+    );
+    assert!(body.contains("console.log('ael')"), "{body}");
+
+    let (status, _, _) = http_raw_request(&addr, "GET", "/assets/missing.js");
+    assert_eq!(status, 404);
+
+    let (status, _, _) = http_raw_request(&addr, "GET", "/favicon.ico");
+    assert_eq!(status, 404);
+}
+
+#[test]
+fn serve_tailscale_rejects_explicit_host_and_uds_only_refuses_duplicate_live_server() {
+    let conflict = Command::new(ael_bin())
+        .env_remove("AEL_BASE")
+        .args(["serve", "--host", "0.0.0.0", "--tailscale"])
+        .output()
+        .expect("run ael serve --host 0.0.0.0 --tailscale");
+    assert!(!conflict.status.success());
+    let stderr = String::from_utf8_lossy(&conflict.stderr);
+    assert!(
+        stderr.contains("--host") && stderr.contains("--tailscale"),
+        "expected clap conflict error, got: {stderr}"
+    );
+
+    let repo = portable_repo();
+    let root = repo.root();
+    let _guard = DaemonStopGuard {
+        root: root.to_path_buf(),
+    };
+    let _ = ael_daemon_stdout(root, &["check", "--json"]);
+
+    let duplicate = Command::new(ael_bin())
+        .env_remove("AEL_BASE")
+        .arg("--root")
+        .arg(root)
+        .args(["serve", "--uds-only"])
+        .env_remove("AEL_NO_DAEMON")
+        .output()
+        .expect("run duplicate ael serve --uds-only");
+    assert!(!duplicate.status.success());
+    let dup_stderr = String::from_utf8_lossy(&duplicate.stderr);
+    assert!(
+        dup_stderr.contains("already running"),
+        "expected duplicate server error, got: {dup_stderr}"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn runtime_dir_uses_uid_scoped_tmp_fallback_with_0700_permissions() {
+    use std::os::unix::fs::PermissionsExt as _;
+
+    let repo = portable_repo();
+    let root = repo.root();
+    let tmp_base = tempfile::TempDir::new().unwrap();
+    let _guard = DaemonStopGuard {
+        root: root.to_path_buf(),
+    };
+
+    let output = ael_daemon(root)
+        .env_remove("XDG_RUNTIME_DIR")
+        .env("TMPDIR", tmp_base.path())
+        .args(["check", "--json"])
+        .output()
+        .expect("run ael check without XDG_RUNTIME_DIR");
+    assert!(
+        output.status.success(),
+        "check failed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+
+    let status_out = ael_daemon(root)
+        .env_remove("XDG_RUNTIME_DIR")
+        .env("TMPDIR", tmp_base.path())
+        .args(["serve", "--status", "--json"])
+        .output()
+        .expect("run ael serve --status");
+    assert!(status_out.status.success());
+    let status_json: Value = serde_json::from_slice(&status_out.stdout).unwrap();
+    let sock_path = std::path::PathBuf::from(status_json["socket"].as_str().unwrap());
+    let worktree_dir = sock_path.parent().unwrap();
+    let uid_dir = worktree_dir.parent().unwrap();
+    let expected_prefix = format!("ael-{}", rustix::process::getuid().as_raw());
+    assert_eq!(
+        uid_dir.file_name().and_then(|n| n.to_str()),
+        Some(expected_prefix.as_str())
+    );
+    assert_eq!(
+        fs::metadata(uid_dir).unwrap().permissions().mode() & 0o777,
+        0o700
+    );
+    assert_eq!(
+        fs::metadata(worktree_dir).unwrap().permissions().mode() & 0o777,
+        0o700
+    );
+
+    let _ = ael_daemon(root)
+        .env_remove("XDG_RUNTIME_DIR")
+        .env("TMPDIR", tmp_base.path())
+        .args(["serve", "--stop"])
+        .output();
+}
+
+#[test]
+fn daemon_replaces_stale_binary_id_server_and_deduplicates_racing_auto_start() {
+    use std::sync::{Arc, Barrier};
+
+    // 1. Four concurrent cold CLI calls behind a barrier converge on one live daemon.
+    let repo = portable_repo();
+    let root = repo.root().to_path_buf();
+    let _guard = DaemonStopGuard { root: root.clone() };
+
+    let barrier = Arc::new(Barrier::new(4));
+    let handles: Vec<_> = (0..4)
+        .map(|_| {
+            let r = root.clone();
+            let b = Arc::clone(&barrier);
+            std::thread::spawn(move || {
+                b.wait();
+                let out = ael_daemon_stdout(&r, &["check", "--json"]);
+                let val: Value = serde_json::from_str(&out).unwrap();
+                assert_eq!(val["status"], "evaluated");
+            })
+        })
+        .collect();
+    for h in handles {
+        h.join().expect("racing CLI thread panicked");
+    }
+
+    let first_status: Value =
+        serde_json::from_str(&ael_daemon_stdout(&root, &["serve", "--status", "--json"])).unwrap();
+    let first_pid = first_status["pid"].as_u64().expect("initial daemon pid");
+    let copy_dir = tempfile::tempdir().unwrap();
+    let binary = copy_dir.path().join("ael-copy");
+    fs::copy(ael_bin(), &binary).unwrap();
+    let out = Command::new(&binary)
+        .current_dir(&root)
+        .env_remove("AEL_NO_DAEMON")
+        .env_remove("AEL_BASE")
+        .args(["check", "--json"])
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{out:?}");
+    let after_replace: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(after_replace["status"], "evaluated");
+
+    let second_status: Value =
+        serde_json::from_str(&ael_daemon_stdout(&root, &["serve", "--status", "--json"])).unwrap();
+    assert_ne!(
+        second_status["pid"].as_u64().unwrap(),
+        first_pid,
+        "stale binary_id server must be replaced with a fresh daemon PID"
+    );
+    assert!(
+        second_status["binary_id"]
+            .as_str()
+            .unwrap()
+            .contains(binary.canonicalize().unwrap().to_str().unwrap())
+    );
+}
+
+#[test]
+fn gate_script_fails_on_pr_errors_and_accepts_pr_spec_changes_with_a_summary() {
+    let mut repo = portable_repo();
+    let root = repo.root().to_path_buf();
+
+    // Lock baseline and commit as the trusted base.
+    assert!(run_ael(&root, &["lock"]).status.success());
+    let base_sha = repo.commit("base locked");
+
+    // 1. A PR that adds an unowned source file fails `scripts/gate.sh --spec-only`.
+    repo.write("extra/unowned.rs", "pub fn sneaky() {}\n");
+    repo.commit("pr adding an unowned file");
+
+    let gate_script = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../scripts/gate.sh")
+        .canonicalize()
+        .expect("locate scripts/gate.sh");
+    let summary_file = repo.path("step_summary.md");
+
+    let gate_fail = Command::new("bash")
+        .arg(&gate_script)
+        .arg("--spec-only")
+        .env("AEL_GATE_ROOT", &root)
+        .env("AEL_BIN", ael_bin())
+        .env("AEL_BASE", &base_sha)
+        .env("GITHUB_STEP_SUMMARY", &summary_file)
+        .output()
+        .expect("run gate.sh --spec-only");
+    assert!(
+        !gate_fail.status.success(),
+        "PR adding an unowned file must fail gate.sh:\nstdout: {}\nstderr: {}",
+        String::from_utf8_lossy(&gate_fail.stdout),
+        String::from_utf8_lossy(&gate_fail.stderr),
+    );
+
+    // 2. Remove the unowned file and reword an entity statement on the PR (review required).
+    //    `gate.sh --spec-only` accepts the `.ael/` change against `AEL_BASE` and passes while
+    //    writing `$GITHUB_STEP_SUMMARY` and `::warning::`.
+    fs::remove_file(repo.path("extra/unowned.rs")).unwrap();
+    let monotonic = r#"import ael
+import ael.impl
+import ael.ref
+
+ael.Component("fixture") {
+    title = "Fixture", statement = "Fixture component."
+    preserves = [ref.invariant("monotonic")]
+}
+ael.Operation(ref.component("fixture"), "tick") { title = "Fixture", statement = "Advance clock." }
+ael.Invariant("monotonic") {
+    category = "safety"
+    title = "Fixture", statement = "Clock strictly advances."
+    scope = [ref.component("fixture")]
+}
+impl.Bind(ref.component("fixture")) { owns = [impl.glob("src/**")] }
+impl.Bind(ref.component("fixture").operation("tick")) {
+    code = [impl.symbol("tick", file = "src/lib.rs")]
+}
+impl.Bind(ref.invariant("monotonic")) { verified_by = [impl.file("src/lib.rs")] }
+"#;
+    repo.spec("system.k", monotonic);
+    assert!(run_ael(&root, &["lock"]).status.success());
+    let base2 = repo.commit("add invariant");
+    repo.spec(
+        "system.k",
+        &monotonic.replace(
+            "Clock strictly advances.",
+            "Clock strictly advances on every tick.",
+        ),
+    );
+    repo.commit("reword invariant statement");
+
+    let gate_ok = Command::new("bash")
+        .arg(&gate_script)
+        .arg("--spec-only")
+        .env("AEL_GATE_ROOT", &root)
+        .env("AEL_BIN", ael_bin())
+        .env("AEL_BASE", &base2)
+        .env("GITHUB_STEP_SUMMARY", &summary_file)
+        .output()
+        .expect("run gate.sh --spec-only for statement edit");
+    let ok_stdout = String::from_utf8_lossy(&gate_ok.stdout);
+    assert!(
+        gate_ok.status.success(),
+        "statement edit should pass gate.sh:\nstdout: {ok_stdout}\nstderr: {}",
+        String::from_utf8_lossy(&gate_ok.stderr)
+    );
+    assert!(
+        ok_stdout.contains("::warning::AEL diff detected contract text changes (review required)"),
+        "expected GitHub warning annotation:\n{ok_stdout}"
+    );
+    let summary_text = fs::read_to_string(&summary_file).expect("read GITHUB_STEP_SUMMARY");
+    assert!(
+        summary_text.contains("Contract text changed — review required"),
+        "expected diff summary written to GITHUB_STEP_SUMMARY:\n{summary_text}"
+    );
+}
+
+#[test]
+fn serve_status_json_emits_structured_json_when_stopped_and_running() {
+    let repo = portable_repo();
+    let root = repo.root();
+    let _guard = DaemonStopGuard {
+        root: root.to_path_buf(),
+    };
+
+    // 1. Stopped daemon: `--status --json` emits valid JSON with running=false and exits 1.
+    let stopped = run_ael_with_daemon(root, &["serve", "--status", "--json"]);
+    assert_eq!(
+        stopped.status.code(),
+        Some(1),
+        "stopped serve --status --json must exit 1: {stopped:?}"
+    );
+    let stopped_json: Value = serde_json::from_slice(&stopped.stdout).unwrap_or_else(|e| {
+        panic!(
+            "stopped serve --status --json must emit valid JSON: {e}\nstdout: {}",
+            String::from_utf8_lossy(&stopped.stdout)
+        )
+    });
+    assert_eq!(stopped_json["running"], false);
+    assert!(stopped_json["root"].as_str().is_some());
+    assert!(stopped_json["socket"].is_null());
+    assert!(stopped_json["pid"].is_null());
+
+    // 2. Start daemon via normal check, then `--status --json` emits running=true and exits 0.
+    let _ = ael_daemon_stdout(root, &["check", "--json"]);
+    let running = run_ael_with_daemon(root, &["serve", "--status", "--json"]);
+    assert_eq!(
+        running.status.code(),
+        Some(0),
+        "running serve --status --json must exit 0: {running:?}"
+    );
+    let running_json: Value = serde_json::from_slice(&running.stdout).expect("running JSON");
+    assert_eq!(running_json["running"], true);
+    assert!(running_json["pid"].as_u64().is_some());
+    assert!(running_json["socket"].as_str().is_some());
+}
+
+#[test]
+fn cli_daemon_and_mcp_verdict_parity_with_and_without_acceptance() {
+    let mut repo = portable_repo();
+    let root = repo.root().to_path_buf();
+    let _guard = DaemonStopGuard { root: root.clone() };
+
+    // Lock so we can test clean, signature drift, and unauthorized `.ael/` edits.
+    assert!(run_ael(&root, &["lock"]).status.success());
+    repo.commit("lock");
+
+    let run_mcp_check = |accept: bool| -> (bool, Value) {
+        let requests = [
+            json!({
+                "jsonrpc": "2.0",
+                "id": 1,
+                "method": "initialize",
+                "params": {
+                    "protocolVersion": "2025-03-26",
+                    "capabilities": {},
+                    "clientInfo": { "name": "parity-test", "version": "0.1.0" }
+                }
+            }),
+            json!({ "jsonrpc": "2.0", "method": "notifications/initialized" }),
+            json!({
+                "jsonrpc": "2.0",
+                "id": 2,
+                "method": "tools/call",
+                "params": {
+                    "name": "ael_check",
+                    "arguments": { "strict": true, "format": "json" }
+                }
+            }),
+        ];
+        let architect: &[&str] = if accept { &["--architect"] } else { &[] };
+        let resp = mcp_session(&root, architect, &requests)
+            .into_iter()
+            .find(|v| v["id"] == 2)
+            .expect("mcp check response");
+        let is_err = resp["result"]["isError"].as_bool().unwrap_or(false);
+        let text = resp["result"]["content"][0]["text"].as_str().unwrap();
+        let body: Value = serde_json::from_str(text).expect("mcp check json body");
+        (!is_err, body)
+    };
+
+    let assert_parity = |label: &str, accept: bool, expect_pass: bool, expect_exit: i32| {
+        let args: &[&str] = if accept {
+            &["check", "--yes", "--strict", "--json"]
+        } else {
+            &["check", "--strict", "--json"]
+        };
+        let direct = run_ael(&root, args);
+        let daemon = run_ael_with_daemon(&root, args);
+        let (mcp_passed, mcp_json) = run_mcp_check(accept);
+        let acceptance = if accept { "accepted" } else { "default" };
+
+        assert_eq!(
+            direct.status.code(),
+            Some(expect_exit),
+            "{label} ({acceptance}) direct exit"
+        );
+        assert_eq!(
+            daemon.status.code(),
+            Some(expect_exit),
+            "{label} ({acceptance}) daemon exit"
+        );
+        assert_eq!(mcp_passed, expect_pass, "{label} ({acceptance}) mcp passed");
+
+        let direct_json: Value = serde_json::from_slice(&direct.stdout).unwrap();
+        let daemon_json: Value = serde_json::from_slice(&daemon.stdout).unwrap();
+        for (name, val) in [
+            ("direct", &direct_json),
+            ("daemon", &daemon_json),
+            ("mcp", &mcp_json),
+        ] {
+            assert!(val.get("role").is_none(), "{label} {name} role");
+            assert_eq!(
+                val["status"], direct_json["status"],
+                "{label} {name} status mismatch"
+            );
+            assert_eq!(
+                val["diagnostics"].as_array().map(Vec::len),
+                direct_json["diagnostics"].as_array().map(Vec::len),
+                "{label} {name} diagnostics count mismatch"
+            );
+        }
+    };
+
+    // Scenario A: clean repo passes either way across CLI, daemon, and MCP.
+    assert_parity("clean", true, true, 0);
+    assert_parity("clean", false, true, 0);
+
+    // Scenario B: a signature edit is `drift/signature-changed` (exit 1) either way.
+    repo.write("src/lib.rs", "pub fn tick(_x: i32) {}\n");
+    assert_parity("signature-drift", true, false, 1);
+    assert_parity("signature-drift", false, false, 1);
+
+    // Scenario C: an unaccepted `.ael/` edit exits 3 (`model/readonly-spec`), while an accepted
+    // one still fails with exit 1 on signature drift.
+    repo.spec(
+        "extra.k",
+        "import ael\nael.Assumption(\"tmp\") { title = \"Fixture\", statement = \"Temp.\" if_broken = \"Fix.\" }\n",
+    );
+    assert_parity("spec-edit", false, false, 3);
+    assert_parity("spec-edit", true, false, 1);
+}
+
+#[test]
+fn daemon_and_local_inspect_contract_and_scoped_scan_parity() {
+    let mut repo = TestRepo::new();
+    let _guard = DaemonStopGuard {
+        root: repo.root().to_path_buf(),
+    };
+    let checks_src: String = (0..12)
+        .map(|i| format!("#[test]\nfn chk_{i:02}() {{}}\n"))
+        .collect();
+    repo.with_kcl_mod("repo", &[])
+        .write(
+        "src/journal/writer.rs",
+        "pub fn append() {}\npub(crate) fn maintenance() {}\n#[cfg(test)]\nmod tests {\n    #[test]\n    fn journal_inline_test() {}\n}\n",
+    )
+    .write("src/other/mod.rs", "pub fn noop() {}\n")
+    .write("tests/suite.rs", &checks_src)
+    .spec(
+        "system.k",
+        r#"import ael
+import ael.impl
+import ael.ref
+
+ael.Component("journal") { title = "Fixture", statement = "WAL writer." }
+impl.Bind(ref.component("journal")) { owns = [impl.glob("src/journal/**")] }
+
+ael.Component("other") { title = "Fixture", statement = "Other." }
+impl.Bind(ref.component("other")) { owns = [impl.glob("src/other/**")] }
+
+ael.Operation(ref.component("journal"), "append") {
+    title = "Fixture", statement = "Appends a batch."
+    effects = ael.EffectSpec { forbids = ["unsafe"] }
+}
+impl.Bind(ref.component("journal").operation("append")) {
+    code = [impl.symbol("journal::writer::append")]
+    verified_by = [impl.symbol("tests::suite::chk_11")]
+}
+
+ael.Invariant("wal_durable") {
+    category = "safety"
+    scope = [ref.component("journal")]
+    title = "Fixture", statement = "Durable WAL ordering."
+}
+impl.Bind(ref.invariant("wal_durable")) {
+    verified_by = [
+        impl.symbol("tests::suite::chk_00"),
+        impl.symbol("tests::suite::chk_01"),
+        impl.symbol("tests::suite::chk_02"),
+        impl.symbol("tests::suite::chk_03"),
+        impl.symbol("tests::suite::chk_04"),
+        impl.symbol("tests::suite::chk_05"),
+        impl.symbol("tests::suite::chk_06"),
+        impl.symbol("tests::suite::chk_07"),
+        impl.symbol("tests::suite::chk_08"),
+        impl.symbol("tests::suite::chk_09"),
+        impl.symbol("tests::suite::chk_10"),
+    ]
+}
+
+ael.Flow("write_path") {
+    mode = "pipeline"
+    title = "Fixture", statement = "Main write pipeline."
+    steps = [ref.component("journal").operation("append")]
+    effects = ael.EffectSpec { forbids = ["io"] }
+}
+"#,
+    );
+    repo.commit("init");
+
+    let root = repo.root();
+    let inspect_args = ["inspect", "component.journal", "operation.journal::append"];
+    let local_inspect_md = ael_stdout(root, &inspect_args);
+    let daemon_inspect_md = ael_daemon_stdout(root, &inspect_args);
+    // Confirm the daemon actually started and served the request (not a silent local fallback).
+    let status: Value =
+        serde_json::from_str(&ael_daemon_stdout(root, &["serve", "--status", "--json"])).unwrap();
+    assert_eq!(status["running"], true, "expected live daemon: {status}");
+    assert_eq!(
+        daemon_inspect_md, local_inspect_md,
+        "daemon and local `inspect` Markdown must match byte-for-byte"
+    );
+    assert!(
+        daemon_inspect_md.contains("`operation.journal::append` forbids effects: [unsafe]"),
+        "daemon context must retain operation forbidden effects:\n{daemon_inspect_md}"
+    );
+    assert!(
+        daemon_inspect_md.contains("`flow.write_path` forbids effects: [io]"),
+        "daemon context must retain enforced flow forbidden effects:\n{daemon_inspect_md}"
+    );
+    assert!(
+        daemon_inspect_md.contains("chk_11"),
+        "daemon context must retain root operation check ahead of cap:\n{daemon_inspect_md}"
+    );
+
+    for args in [
+        &[
+            "inspect",
+            "component.journal",
+            "operation.journal::append",
+            "--json",
+        ][..],
+        &["map", "--json", "--pretty"],
+        &["contract", "src/journal/writer.rs"],
+        &["contract", "src/journal/writer.rs", "--json"],
+        &["history", "component.journal", "--json"],
+    ] {
+        assert_eq!(
+            ael_daemon_stdout(root, args),
+            ael_stdout(root, args),
+            "{args:?}"
+        );
+    }
+
+    let local_scan_md = ael_stdout(
+        root,
+        &["scan", "--symbols", "--path", "src/journal", "--internal"],
+    );
+    let daemon_scan_md = ael_daemon_stdout(
+        root,
+        &["scan", "--symbols", "--path", "src/journal", "--internal"],
+    );
+    assert_eq!(
+        daemon_scan_md, local_scan_md,
+        "daemon and local scoped `scan` Markdown must match byte-for-byte"
+    );
+    assert!(
+        daemon_scan_md.contains("journal_inline_test"),
+        "daemon scoped scan must retain inline tests:\n{daemon_scan_md}"
+    );
+    assert!(
+        daemon_scan_md.contains("pub(crate)") && daemon_scan_md.contains("maintenance"),
+        "daemon scoped scan must retain --internal symbols:\n{daemon_scan_md}"
+    );
+
+    let local_scan_json = ael_stdout(
+        root,
+        &[
+            "scan",
+            "--symbols",
+            "--path",
+            "src/journal",
+            "--internal",
+            "--json",
+        ],
+    );
+    let daemon_scan_json = ael_daemon_stdout(
+        root,
+        &[
+            "scan",
+            "--symbols",
+            "--path",
+            "src/journal",
+            "--internal",
+            "--json",
+        ],
+    );
+    assert_eq!(daemon_scan_json, local_scan_json);
+}
+
+#[tokio::test]
+async fn watch_streams_barrel_violation_and_resolution() {
+    use tokio::io::{AsyncBufReadExt as _, BufReader};
+
+    async fn read_event(
+        lines: &mut tokio::io::Lines<BufReader<tokio::process::ChildStdout>>,
+    ) -> Value {
+        let line = lines.next_line().await.unwrap().expect("watch event");
+        serde_json::from_str(&line).unwrap()
+    }
+
+    let mut repo = boundary_repo();
+    repo.write(
+        "src/gateway/index.ts",
+        "export { legacy } from '../legacy';\n",
+    )
+    .spec(
+        "gateway.k",
+        r#"import ael
+import ael.impl
+import ael.ref
+
+ael.Component("gateway") { title = "Fixture", statement = "Legacy gateway." }
+impl.Bind(ref.component("gateway")) { owns = [impl.glob("src/gateway/**")] }
+"#,
+    );
+    repo.commit("add a barrel owned by the gateway");
+
+    let mut child = tokio::process::Command::new(ael_bin())
+        .env_remove("AEL_BASE")
+        .env("AEL_NO_DAEMON", "1")
+        .arg("--root")
+        .arg(repo.root())
+        .args([
+            "--no-daemon",
+            "watch",
+            "--ndjson",
+            "--interval-ms",
+            "50",
+            "--max-events",
+            "3",
+        ])
+        .stdout(Stdio::piped())
+        .kill_on_drop(true)
+        .spawn()
+        .unwrap();
+    let mut lines = BufReader::new(child.stdout.take().unwrap()).lines();
+    let replace_caller = |source: &str| {
+        let mut edit = tempfile::NamedTempFile::new_in(repo.root().join(".git")).unwrap();
+        edit.write_all(source.as_bytes()).unwrap();
+        edit.persist(repo.root().join("src/caller/index.ts"))
+            .unwrap();
+    };
+
+    tokio::time::timeout(std::time::Duration::from_secs(10), async {
+        let initial = read_event(&mut lines).await;
+        assert_eq!(initial["event"], "initial");
+        assert_eq!(initial["status"], "clean");
+        assert_eq!(initial["error_count"], 0);
+
+        replace_caller("import { legacy } from '../gateway';\nexport const caller = legacy;\n");
+        let blocked = read_event(&mut lines).await;
+        assert_eq!(blocked["event"], "change");
+        assert_eq!(blocked["status"], "blocked");
+        assert_eq!(blocked["error_count"], 1);
+        assert_eq!(blocked["diagnostics"][0]["rule"], "arch/forbidden-dep");
+        assert!(
+            blocked["diagnostics"][0]["message"]
+                .as_str()
+                .unwrap()
+                .contains("re-exported at `src/gateway/index.ts:1`")
+        );
+
+        replace_caller("export const caller = true;\n");
+        let resolved = read_event(&mut lines).await;
+        assert_eq!(resolved["event"], "change");
+        assert_eq!(resolved["status"], "clean");
+        assert_eq!(resolved["error_count"], 0);
+        assert_eq!(resolved["resolved_rules"], json!(["arch/forbidden-dep"]));
+        assert!(lines.next_line().await.unwrap().is_none());
+        assert!(child.wait().await.unwrap().success());
+    })
+    .await
+    .expect("watch must stream three events and exit");
+}
+
+#[test]
+fn check_ndjson_emits_only_compact_diagnostic_lines() {
+    let repo = portable_repo();
+    let args = ["--no-daemon", "check", "--ndjson"];
+    assert_eq!(ael_stdout(repo.root(), &args), "");
+
+    repo.write("loose/one.rs", "pub fn one() {}\n")
+        .write("loose/two.rs", "pub fn two() {}\n");
+    let output = run_ael(repo.root(), &args);
+    assert_eq!(output.status.code(), Some(1), "{output:?}");
+    let stdout = String::from_utf8(output.stdout).unwrap();
+    let mut files = Vec::new();
+    for line in stdout.lines() {
+        let diagnostic: Value = serde_json::from_str(line).unwrap();
+        assert_eq!(diagnostic["rule"], "bind/unowned-file");
+        assert!(!line.contains("\": "), "{line}");
+        files.push(diagnostic["loc"]["file"].as_str().unwrap().to_owned());
+    }
+    files.sort();
+    assert_eq!(files, ["loose/one.rs", "loose/two.rs"]);
+}
+
+#[test]
+fn only_new_check_through_the_daemon_keeps_the_full_verdict_and_note() {
+    let mut repo = portable_repo();
+    repo.write("loose/old.rs", "pub fn old() {}\n");
+    repo.commit("pre-existing unowned source");
+    let root = repo.root();
+    let _guard = DaemonStopGuard {
+        root: root.to_path_buf(),
+    };
+
+    let args = ["check", "--only-new"];
+    let direct = run_ael(root, &args);
+    assert_eq!(direct.status.code(), Some(1), "{direct:?}");
+    let printed = String::from_utf8_lossy(&direct.stdout);
+    assert!(
+        printed
+            .ends_with("note: the full workspace check failed. Only new diagnostics are shown.\n"),
+        "{printed}"
+    );
+    let daemon = run_ael_with_daemon(root, &args);
+    assert_eq!(daemon.status.code(), direct.status.code(), "{daemon:?}");
+    assert_eq!(daemon.stdout, direct.stdout);
+}
+
+#[test]
+fn inspect_through_the_daemon_prints_what_the_in_process_run_prints() {
+    let mut repo = TestRepo::new();
+    repo.with_kcl_mod("fixture", &[])
+        .write("src/engine.rs", "pub fn tick() {}\n")
+        .spec(
+            "system.k",
+            r#"import ael
+import ael.impl
+import ael.ref
+
+ael.Component("engine") { title = "Fixture", statement = "Core loop engine." }
+impl.Bind(ref.component("engine")) { owns = [impl.glob("src/engine.rs")] }
+ael.Operation(ref.component("engine"), "tick") { title = "Fixture", statement = "One tick." }
+impl.Bind(ref.component("engine").operation("tick")) { code = [impl.symbol("engine::tick")] }
+ael.Invariant("tick_bounded") {
+    category = "safety"
+    title = "Fixture", statement = "A tick ends in bounded time."
+    scope = [ref.component("engine").operation("tick")]
+}
+ael.Invariant("engine_single") {
+    category = "safety"
+    title = "Fixture", statement = "One engine runs per process."
+    scope = [ref.component("engine")]
+}
+ael.Flow("hot_loop") {
+    mode = "loop"
+    title = "Fixture", statement = "Latency-critical main tick loop with a long explanation that a tight token budget sheds before anything it enforces."
+    steps = [ref.component("engine").operation("tick")]
+    effects = ael.EffectSpec { forbids = ["io"] }
+}
+"#,
+        );
+    repo.commit("fixture");
+    let root = repo.root();
+    let _guard = DaemonStopGuard {
+        root: root.to_path_buf(),
+    };
+
+    let args = [
+        "inspect",
+        "component.engine",
+        "operation.engine::tick",
+        "--max-tokens",
+        "120",
+    ];
+    let printed = success_stdout(run_ael(root, &args), &args);
+    // The budget sheds the flow, so its forbids line and the invariant order come from state
+    // that the JSON envelope does not carry.
+    assert!(!printed.contains("### Flows"), "{printed}");
+    for expected in [
+        "invariant.tick_bounded",
+        "invariant.engine_single",
+        "`flow.hot_loop` forbids effects: [io]",
+    ] {
+        assert!(printed.contains(expected), "{printed}");
+    }
+    assert_eq!(
+        success_stdout(run_ael_with_daemon(root, &args), &args),
+        printed
+    );
+}
+
+#[test]
+fn check_only_new_filters_output_and_preserves_full_verdict() {
+    let mut repo = portable_repo();
+    repo.write("loose/old.rs", "pub fn old() {}\n");
+    repo.commit("pre-existing unowned source");
+
+    let baseline_only = run_ael(
+        repo.root(),
+        &["--no-daemon", "check", "--only-new", "--json"],
+    );
+    assert_eq!(baseline_only.status.code(), Some(1), "{baseline_only:?}");
+    let report: Value = serde_json::from_slice(&baseline_only.stdout).unwrap();
+    assert_eq!(report["diagnostics"], json!([]));
+
+    repo.write("loose/new.rs", "pub fn new() {}\n");
+    let args = ["check", "--only-new", "--ndjson"];
+    let direct = run_ael(repo.root(), &args);
+    assert_eq!(direct.status.code(), Some(1), "{direct:?}");
+    let report: Value = serde_json::from_slice(&direct.stdout).unwrap();
+    assert_eq!(report["loc"]["file"], "loose/new.rs");
+
+    let _guard = DaemonStopGuard {
+        root: repo.root().to_path_buf(),
+    };
+    let daemon = run_ael_with_daemon(repo.root(), &args);
+    assert_eq!(daemon.status.code(), direct.status.code(), "{daemon:?}");
+    assert_eq!(daemon.stdout, direct.stdout);
+
+    let earlier = run_ael(
+        repo.root(),
+        &[
+            "--no-daemon",
+            "check",
+            "--only-new",
+            "--ndjson",
+            "--base",
+            "HEAD~1",
+        ],
+    );
+    assert_eq!(earlier.status.code(), Some(1), "{earlier:?}");
+    assert_eq!(
+        String::from_utf8(earlier.stdout).unwrap().lines().count(),
+        2
+    );
+}
+
+#[test]
+fn daemon_preserves_check_verdict_and_lookup_error_code() {
+    let mut repo = portable_repo();
+    assert!(run_ael(repo.root(), &["lock"]).status.success());
+    repo.commit("lock fixture");
+    repo.write("src/lib.rs", "pub fn tick(_x: i32) {}\n");
+    let root = repo.root();
+    let _guard = DaemonStopGuard {
+        root: root.to_path_buf(),
+    };
+
+    let args = ["check", "--strict", "--json"];
+    let direct = run_ael(root, &args);
+    let daemon = run_ael_with_daemon(root, &args);
+    assert_eq!(direct.status.code(), Some(1), "{direct:?}");
+    assert_eq!(daemon.status.code(), direct.status.code(), "{daemon:?}");
+    assert_eq!(daemon.stdout, direct.stdout);
+    let status: Value =
+        serde_json::from_str(&ael_daemon_stdout(root, &["serve", "--status", "--json"])).unwrap();
+    assert_eq!(status["running"], true);
+
+    let args = ["inspect", "component.does_not_exist", "--json"];
+    let direct = run_ael(root, &args);
+    let daemon = run_ael_with_daemon(root, &args);
+    assert_eq!(direct.status.code(), Some(2), "{direct:?}");
+    assert_eq!(daemon.status.code(), Some(2), "{daemon:?}");
+    assert_eq!(daemon.stderr, direct.stderr);
+
+    let args = ["check", "--base", "missing-ref"];
+    let direct = run_ael(root, &args);
+    let daemon = run_ael_with_daemon(root, &args);
+    assert_eq!(direct.status.code(), Some(2), "{direct:?}");
+    assert_eq!(daemon.status.code(), Some(2), "{daemon:?}");
+    assert_eq!(daemon.stderr, direct.stderr);
+}
+
+#[test]
+fn check_internal_error_uses_software_exit_code() {
+    let repo = portable_repo();
+    let missing = repo.path("missing");
+    let output = run_ael(
+        repo.root(),
+        &["--no-daemon", "--root", missing.to_str().unwrap(), "check"],
+    );
+    assert_eq!(output.status.code(), Some(70), "{output:?}");
+    assert!(String::from_utf8_lossy(&output.stderr).contains("resolving root"));
+}
+
+fn path_with_only_git() -> tempfile::TempDir {
+    use std::os::unix::fs::symlink;
+
+    let bin = tempfile::tempdir().unwrap();
+    let output = Command::new("sh")
+        .args(["-c", "command -v \"$1\"", "sh", "git"])
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+    let git = String::from_utf8(output.stdout).unwrap();
+    symlink(git.trim_end(), bin.path().join("git")).unwrap();
+    bin
+}
+
+#[test]
+fn doctor_reports_embedded_kcl_without_an_external_binary() {
+    let repo = initialized_doctor_repo();
+    ael_stdout(repo.root(), &["lock"]);
+    let bin = path_with_only_git();
+    let out = ael(repo.root())
+        .env("HOME", bin.path())
+        .env("PATH", bin.path())
+        .args(["doctor", "--json"])
+        .output()
+        .unwrap();
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "stderr: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let report: Value = serde_json::from_slice(&out.stdout).unwrap();
+    let kcl = doctor_check(&report, "kcl");
+    assert_eq!(kcl["status"], "ok", "{kcl}");
+    assert!(
+        kcl["detail"]
+            .as_str()
+            .unwrap()
+            .contains("embedded in ael (no external kcl binary required)"),
+        "{kcl}"
+    );
+}
+
+#[test]
+fn hook_install_warns_when_bare_ael_is_not_on_path() {
+    let repo = portable_repo();
+    let bin = path_with_only_git();
+    let install = |args: &[&str]| {
+        let out = ael(repo.root())
+            .env("HOME", bin.path())
+            .env("PATH", bin.path())
+            .env("GIT_CONFIG_GLOBAL", "/dev/null")
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(
+            out.status.success(),
+            "{args:?} failed: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        String::from_utf8(out.stderr).unwrap()
+    };
+
+    let stderr = install(&["hook", "install", "git-pre-commit"]);
+    assert!(
+        stderr.contains("warning: AEL hooks invoke `ael` from PATH"),
+        "{stderr}"
+    );
+    assert!(
+        stderr.contains("npm install -g @0xff-ai/ael")
+            && stderr.contains("cargo install --path crates/ael-cli"),
+        "{stderr}"
+    );
+
+    // An explicit `--bin` pins an absolute path, so no PATH warning is warranted.
+    let stderr = install(&["hook", "install", "git-pre-commit", "--bin", ael_bin()]);
+    assert!(!stderr.contains("warning:"), "{stderr}");
+}
+
+#[test]
+fn serve_refuses_a_named_workspace_without_a_spec_before_listening() {
+    let repo = portable_repo();
+    let bare = TestRepo::non_git();
+    let runtime = TestRepo::non_git();
+    let workspace = format!("bare={}", bare.root().display());
+    let output = Command::new(ael_bin())
+        .current_dir(repo.root())
+        .env("XDG_RUNTIME_DIR", runtime.root())
+        .args([
+            "serve",
+            "--api-only",
+            "--port",
+            "0",
+            "--workspace",
+            &workspace,
+        ])
+        .output()
+        .expect("spawn ael");
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert_eq!(output.status.code(), Some(70), "{stderr}");
+    assert!(stderr.contains("workspace `bare`"), "{stderr}");
+    assert!(stderr.contains("has no .ael/ directory"), "{stderr}");
+    assert!(!stderr.contains("listening"), "{stderr}");
+
+    let output = run_ael(repo.root(), &["serve", "--workspace", "self=."]);
+    assert_eq!(output.status.code(), Some(2), "{output:?}");
+}

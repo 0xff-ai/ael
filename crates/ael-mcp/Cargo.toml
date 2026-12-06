@@ -1,0 +1,24 @@
+[package]
+name = "ael-mcp"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "MCP server for AEL built on rmcp"
+
+[dependencies]
+ael-engine.workspace = true
+ael-model.workspace = true
+anyhow.workspace = true
+rmcp.workspace = true
+schemars.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tokio.workspace = true
+
+[dev-dependencies]
+ael-testkit.workspace = true
+tempfile.workspace = true
+tokio = { workspace = true, features = ["macros", "io-util"] }
+
+[lints]
+workspace = true
