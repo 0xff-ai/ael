@@ -1,0 +1,97 @@
+/// <reference types="vitest/config" />
+import { writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
+import babel from '@rolldown/plugin-babel';
+import tailwindcss from '@tailwindcss/vite';
+import react, { reactCompilerPreset } from '@vitejs/plugin-react';
+import { defineConfig, type Plugin } from 'vite';
+
+// Extra allowed hosts for dev/preview (for example, `VITE_ALLOWED_HOSTS=.ts.net`).
+const allowedHosts = (process.env.VITE_ALLOWED_HOSTS ?? '')
+  .split(',')
+  .map((host) => host.trim())
+  .filter(Boolean);
+const apiTarget = process.env.AEL_API_URL ?? 'http://127.0.0.1:5274';
+const proxy = { '/api': { target: apiTarget, changeOrigin: true } };
+const base = process.env.VITE_BASE_PATH ?? '/';
+const staticDemo = ['1', 'true'].includes(process.env.VITE_STATIC_DEMO ?? '');
+
+function pagesFallback(): Plugin {
+  const site = `${base.replace(/\/+$/, '')}/`;
+  const routes = /^w\//;
+  const routeParam = '__ael_route';
+  return {
+    name: 'ael-pages-fallback',
+    transformIndexHtml: {
+      order: 'pre',
+      handler: () => [
+        {
+          tag: 'script',
+          injectTo: 'head-prepend',
+          children: `{
+            const route = new URLSearchParams(location.search).get(${JSON.stringify(routeParam)});
+            if (route && ${routes}.test(route)) {
+              const next = new URL(${JSON.stringify(site)} + route, location.origin);
+              if (next.pathname.startsWith(${JSON.stringify(site)})) history.replaceState(null, '', next);
+            }
+          }`,
+        },
+      ],
+    },
+    async writeBundle({ dir }) {
+      if (dir === undefined) throw new Error('Pages build requires an output directory');
+      await writeFile(
+        join(dir, '404.html'),
+        `<!doctype html>
+<html lang="en"><meta charset="utf-8"><title>AEL Workbench</title>
+<script>
+const site = ${JSON.stringify(site)};
+const route = location.pathname.slice(site.length);
+if (location.pathname.startsWith(site) && ${routes}.test(route)) {
+  location.replace(site + '?' + new URLSearchParams({
+    ${routeParam}: route + location.search + location.hash
+  }));
+}
+</script>
+<a href="${site}">Open the AEL Workbench</a>
+</html>\n`,
+      );
+    },
+    configurePreviewServer(server) {
+      // Exercise the same redirect for dotted entity keys that Vite's fallback treats as files.
+      server.middlewares.use((request, _response, next) => {
+        const path = request.url ?? '';
+        if (
+          request.method === 'GET' &&
+          request.headers.accept?.includes('text/html') &&
+          path.startsWith(site) &&
+          routes.test(path.slice(site.length))
+        ) {
+          request.url = `${site}404.html`;
+        }
+        next();
+      });
+    },
+  };
+}
+
+export default defineConfig({
+  base,
+  publicDir: staticDemo ? 'public' : false,
+  // React Compiler runs as a Babel preset ahead of plugin-react.
+  plugins: [
+    babel({ presets: [reactCompilerPreset()] }),
+    react(),
+    tailwindcss(),
+    staticDemo && pagesFallback(),
+  ],
+  server: { allowedHosts, proxy: staticDemo ? undefined : proxy },
+  preview: { allowedHosts, proxy: staticDemo ? undefined : proxy },
+  test: {
+    include: ['src/**/*.test.ts'],
+    environment: 'node',
+    globalSetup: ['./src/testing/globalSetup.ts'],
+    hookTimeout: 60_000,
+    testTimeout: 30_000,
+  },
+});

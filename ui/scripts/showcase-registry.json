@@ -1,0 +1,25 @@
+{
+  "specSha": "1409b1b2a10f575a8d072539d7a5969f2df7f1a2",
+  "upstreams": {
+    "sqlite/sqlite": {
+      "upstreamSha": "65ceee7c97b1ec3db2c2e76a78f3c254abc1d473",
+      "overlay": { "owner": "0xff-ai", "repo": "ael-examples", "subdirectory": "sqlite/.ael" },
+      "showcaseId": "sqlite"
+    },
+    "tokio-rs/tokio": {
+      "upstreamSha": "553cc3b194df875cac8736473e1f01cf3e40a660",
+      "overlay": { "owner": "0xff-ai", "repo": "ael-examples", "subdirectory": "tokio/.ael" },
+      "showcaseId": "tokio"
+    },
+    "redis/redis": {
+      "upstreamSha": "e88f6acb94c77c9a5b81f0b2a8bd132b2a5c3d3c",
+      "overlay": { "owner": "0xff-ai", "repo": "ael-examples", "subdirectory": "redis/.ael" },
+      "showcaseId": "redis"
+    },
+    "preactjs/preact": {
+      "upstreamSha": "b17a932342bfdeeaf1dc0fbe4f436c83e258d6c8",
+      "overlay": { "owner": "0xff-ai", "repo": "ael-examples", "subdirectory": "preact/.ael" },
+      "showcaseId": "preact"
+    }
+  }
+}
