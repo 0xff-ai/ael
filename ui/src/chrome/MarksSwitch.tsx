@@ -1,0 +1,64 @@
+// The marks switch: annotations every subject can show. It sits in the top bar, or in the
+// Explorer where the top bar is compact.
+import { Toggle } from '@base-ui/react/toggle';
+import { ToggleGroup } from '@base-ui/react/toggle-group';
+import { GitDiffIcon, HeartbeatIcon, type Icon, LockSimpleIcon } from '@phosphor-icons/react';
+import { staticDemo } from '../ael/api';
+import { MARK_LABEL, MARKS, type Mark } from '../ael/search';
+import { SWITCH_NAME } from './controls';
+
+const availableMarks = staticDemo ? MARKS.filter((mark) => mark !== 'diff') : MARKS;
+
+const MARK_ICON: Record<Mark, Icon> = {
+  health: HeartbeatIcon,
+  diff: GitDiffIcon,
+  locked: LockSimpleIcon,
+};
+
+export interface MarksControl {
+  on: ReadonlySet<Mark>;
+  onToggle: (mark: Mark, on: boolean) => void;
+}
+
+export function MarksSwitch({
+  marks,
+  onBar = false,
+  stacked = false,
+}: {
+  marks: MarksControl;
+  onBar?: boolean;
+  /** The name on a line of its own above the segments (the Explorer's narrow column). */
+  stacked?: boolean;
+}) {
+  return (
+    <div className={`flex items-center ${stacked ? 'flex-col items-stretch gap-1' : ''}`}>
+      <span className={SWITCH_NAME}>Marks</span>
+      <ToggleGroup
+        aria-label="Marks"
+        multiple
+        value={availableMarks.filter((m) => marks.on.has(m))}
+        onValueChange={(value) => {
+          for (const m of availableMarks) {
+            const next = value.includes(m);
+            if (next !== marks.on.has(m)) marks.onToggle(m, next);
+          }
+        }}
+        className={`flex items-center gap-px border p-px ${onBar ? 'border-on-bar-secondary' : 'border-resting'}`}
+      >
+        {availableMarks.map((m) => {
+          const MarkIcon = MARK_ICON[m];
+          return (
+            <Toggle
+              key={m}
+              value={m}
+              className={`t-label inline-flex h-[22px] items-center gap-1 px-1.5 focus-inset data-pressed:bg-yellow data-pressed:text-bar pointer-coarse:h-9 pointer-coarse:px-2.5 ${stacked ? 'flex-auto justify-center' : ''} ${onBar ? 'hover:text-on-bar' : 'text-secondary hover:text-ink'}`}
+            >
+              <MarkIcon size={12} aria-hidden className="shrink-0" />
+              {MARK_LABEL[m]}
+            </Toggle>
+          );
+        })}
+      </ToggleGroup>
+    </div>
+  );
+}

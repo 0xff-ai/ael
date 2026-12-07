@@ -1,0 +1,43 @@
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { defineConfig, devices } from '@playwright/test';
+import { aelBin, fixtureWorkspaceArgs } from './scripts/engine.ts';
+
+// End-to-end runs against its own production build served directly by the real Rust `ael serve`
+// on its own port (never the dev server on 5273), pointed at the real repository.
+const ui = dirname(fileURLToPath(import.meta.url));
+const root = join(ui, '..');
+const bin = aelBin(root);
+const PORT = 5373;
+const OUT = 'e2e/artifacts/dist';
+const fixtures = fixtureWorkspaceArgs(root)
+  .map((arg) => `"${arg}"`)
+  .join(' ');
+
+export default defineConfig({
+  testDir: 'e2e',
+  testIgnore: '**/pages.spec.ts',
+  outputDir: 'e2e/artifacts/results',
+  reporter: [['list'], ['html', { outputFolder: 'e2e/artifacts/report', open: 'never' }]],
+  fullyParallel: true,
+  forbidOnly: true,
+  use: {
+    baseURL: `http://127.0.0.1:${PORT}`,
+    trace: 'on',
+    screenshot: 'on',
+  },
+  projects: [
+    {
+      name: 'chromium',
+      use: { ...devices['Desktop Chrome'], viewport: { width: 1440, height: 900 } },
+    },
+  ],
+  webServer: {
+    command: `vite build --outDir ${OUT} --emptyOutDir && "${bin}" --root "${root}" serve --host 127.0.0.1 --port ${PORT} --ui-dir "${join(ui, OUT)}" ${fixtures}`,
+    // Ready once the check has run: it holds the workspace while it does, so a cold one would
+    // keep every worker's first page reading the spec.
+    url: `http://127.0.0.1:${PORT}/api/w/self/check`,
+    reuseExistingServer: false,
+    timeout: 120_000,
+  },
+});

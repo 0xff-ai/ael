@@ -1,0 +1,233 @@
+// Pure GitHub repository URL/workspace-ID helpers and browser-side `.ael/` spec fetcher.
+// Uses one GitHub Git Trees API call to discover `.ael/` paths and fetches file contents from
+// `raw.githubusercontent.com` (CORS-enabled and outside the GitHub API rate limit).
+
+export interface GithubRepository {
+  owner: string;
+  repo: string;
+}
+
+export interface GithubCommit extends GithubRepository {
+  sha: string;
+}
+
+export const SHA_PATTERN = /^[a-f0-9]{40}$/;
+const OWNER_PATTERN = /^(?=.{1,39}$)[a-z0-9]+(?:-[a-z0-9]+)*$/i;
+const REPO_PATTERN = /^[a-z0-9_.-]{1,100}$/i;
+
+const MAX_SPEC_FILES = 200;
+const MAX_TOTAL_BYTES = 5 * 1024 * 1024;
+
+export function parseRepository(owner: string, repo: string): GithubRepository | undefined {
+  if (!OWNER_PATTERN.test(owner) || !REPO_PATTERN.test(repo) || /^\.+$/.test(repo)) {
+    return undefined;
+  }
+  return { owner: owner.toLowerCase(), repo: repo.toLowerCase() };
+}
+
+/** Encode a pinned GitHub commit into the Workbench's `/w/$ws` workspace ID format. */
+export function formatGithubWorkspace({ owner, repo, sha }: GithubCommit): string {
+  const escaped = repo.replaceAll('_', '__').replaceAll('.', '_d');
+  return `gh-${sha.toLowerCase()}-${owner.toLowerCase()}_${escaped}`;
+}
+
+/** Decode a `/w/$ws` GitHub workspace ID back to `{ owner, repo, sha }`, if valid. */
+export function parseGithubWorkspace(ws: string): GithubCommit | undefined {
+  const match = /^gh-([a-f0-9]{40})-([a-z0-9-]+)_([a-z0-9_-]+)$/.exec(ws);
+  if (!match) return undefined;
+  const sha = match[1];
+  const owner = match[2];
+  const encoded = match[3];
+  if (sha === undefined || owner === undefined || encoded === undefined) return undefined;
+  const repo = encoded.replace(/__|_d/g, (token) => (token === '__' ? '_' : '.'));
+  const parsed = parseRepository(owner, repo);
+  if (!parsed) return undefined;
+  const commit: GithubCommit = { ...parsed, sha };
+  return formatGithubWorkspace(commit) === ws ? commit : undefined;
+}
+
+export function isGithubWorkspace(ws: string): boolean {
+  return parseGithubWorkspace(ws) !== undefined;
+}
+
+/** Human-readable workspace label (`owner/repo` for GitHub workspaces, raw ID otherwise). */
+export function workspaceLabel(ws: string): string {
+  const commit = parseGithubWorkspace(ws);
+  return commit ? `${commit.owner}/${commit.repo}` : ws;
+}
+
+export class GithubFetchError extends Error {
+  readonly status: number;
+  readonly code: string;
+  constructor(status: number, code: string, message: string) {
+    super(message);
+    this.status = status;
+    this.code = code;
+  }
+}
+
+interface TreeEntry {
+  path?: string;
+  type?: string;
+  size?: number;
+}
+
+interface TreeResponse {
+  tree?: TreeEntry[];
+  truncated?: boolean;
+}
+
+/** Resolve a GitHub branch, tag, or `HEAD` ref to a 40-char commit SHA via the public API. */
+export async function resolveGithubRef(
+  owner: string,
+  repo: string,
+  ref = 'HEAD',
+): Promise<GithubCommit> {
+  const parsed = parseRepository(owner, repo);
+  if (!parsed) {
+    throw new GithubFetchError(400, 'invalid_repository', 'Invalid GitHub repository URL.');
+  }
+  const lower = ref.toLowerCase();
+  if (SHA_PATTERN.test(lower)) {
+    return { ...parsed, sha: lower };
+  }
+  const url = `https://api.github.com/repos/${parsed.owner}/${parsed.repo}/commits/${encodeURIComponent(ref)}`;
+  const res = await fetch(url, {
+    headers: { accept: 'application/vnd.github+json' },
+  }).catch((cause: unknown) => {
+    throw new GithubFetchError(
+      502,
+      'github_network',
+      `Could not reach GitHub: ${cause instanceof Error ? cause.message : String(cause)}`,
+    );
+  });
+  if (res.status === 404) {
+    throw new GithubFetchError(
+      404,
+      'github_not_found',
+      `Public repository ${parsed.owner}/${parsed.repo}@${ref} was not found.`,
+    );
+  }
+  if (res.status === 403 || res.status === 429) {
+    throw new GithubFetchError(
+      429,
+      'github_rate_limit',
+      'GitHub API rate limit reached for your browser IP. Try again later.',
+    );
+  }
+  if (!res.ok) {
+    throw new GithubFetchError(
+      res.status,
+      'github_error',
+      `GitHub returned ${res.status} while resolving ${parsed.owner}/${parsed.repo}@${ref}.`,
+    );
+  }
+  const body = (await res.json()) as { sha?: unknown };
+  if (typeof body.sha !== 'string' || !SHA_PATTERN.test(body.sha)) {
+    throw new GithubFetchError(502, 'github_error', 'GitHub returned an invalid commit SHA.');
+  }
+  return { ...parsed, sha: body.sha };
+}
+
+function isSpecInputPath(path: string): boolean {
+  if (!path.startsWith('.ael/')) return false;
+  const rel = path.slice('.ael/'.length);
+  if (rel === '' || rel.includes('..')) return false;
+  const segments = rel.split('/');
+  if (segments.some((seg) => seg === '' || seg.startsWith('.'))) return false;
+  if (rel === 'kcl.mod' || rel === 'kcl.mod.lock') return true;
+  if (rel.endsWith('.k')) return true;
+  // Local KCL packages under `.ael/` may also carry nested `kcl.mod` files.
+  const leaf = segments[segments.length - 1];
+  return leaf === 'kcl.mod' || leaf === 'kcl.mod.lock';
+}
+
+/**
+ * Fetch every `.ael/` specification file for a pinned public GitHub commit.
+ * Returns a map from repo-relative path (e.g. `.ael/kcl.mod`, `.ael/system.k`) to UTF-8 bytes.
+ */
+export async function fetchGithubSpecFiles(
+  commit: GithubCommit,
+): Promise<Record<string, Uint8Array>> {
+  const treeUrl = `https://api.github.com/repos/${commit.owner}/${commit.repo}/git/trees/${commit.sha}?recursive=1`;
+  const treeRes = await fetch(treeUrl, {
+    headers: { accept: 'application/vnd.github+json' },
+  }).catch((cause: unknown) => {
+    throw new GithubFetchError(
+      502,
+      'github_network',
+      `Could not reach GitHub: ${cause instanceof Error ? cause.message : String(cause)}`,
+    );
+  });
+  if (treeRes.status === 404) {
+    throw new GithubFetchError(
+      404,
+      'github_not_found',
+      `Public repository ${commit.owner}/${commit.repo} at ${commit.sha.slice(0, 7)} was not found.`,
+    );
+  }
+  if (treeRes.status === 403 || treeRes.status === 429) {
+    throw new GithubFetchError(
+      429,
+      'github_rate_limit',
+      'GitHub API rate limit reached for your browser IP. Try again later.',
+    );
+  }
+  if (!treeRes.ok) {
+    throw new GithubFetchError(
+      treeRes.status,
+      'github_error',
+      `GitHub returned ${treeRes.status} while listing ${commit.owner}/${commit.repo}.`,
+    );
+  }
+
+  const data = (await treeRes.json()) as TreeResponse;
+  const entries = (data.tree ?? []).filter(
+    (entry): entry is Required<Pick<TreeEntry, 'path'>> & TreeEntry =>
+      entry.type === 'blob' && typeof entry.path === 'string' && isSpecInputPath(entry.path),
+  );
+
+  if (!entries.some((entry) => entry.path === '.ael/kcl.mod')) {
+    throw new GithubFetchError(
+      404,
+      'missing_spec',
+      `${commit.owner}/${commit.repo}@${commit.sha.slice(0, 7)} does not contain an .ael/kcl.mod specification.`,
+    );
+  }
+  if (entries.length > MAX_SPEC_FILES) {
+    throw new GithubFetchError(
+      413,
+      'spec_too_large',
+      `Specification exceeds ${MAX_SPEC_FILES} files.`,
+    );
+  }
+
+  let totalBytes = 0;
+  const files: Record<string, Uint8Array> = {};
+  await Promise.all(
+    entries.map(async (entry) => {
+      const encodedPath = entry.path.split('/').map(encodeURIComponent).join('/');
+      const rawUrl = `https://raw.githubusercontent.com/${commit.owner}/${commit.repo}/${commit.sha}/${encodedPath}`;
+      const res = await fetch(rawUrl);
+      if (!res.ok) {
+        throw new GithubFetchError(
+          res.status,
+          'github_error',
+          `Failed to fetch ${entry.path} from GitHub (${res.status}).`,
+        );
+      }
+      const bytes = new Uint8Array(await res.arrayBuffer());
+      totalBytes += bytes.byteLength;
+      if (totalBytes > MAX_TOTAL_BYTES) {
+        throw new GithubFetchError(
+          413,
+          'spec_too_large',
+          'Specification files exceed the 5 MiB browser compilation limit.',
+        );
+      }
+      files[entry.path] = bytes;
+    }),
+  );
+
+  return files;
+}
