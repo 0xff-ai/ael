@@ -1,0 +1,116 @@
+/*
+ * Type roles. Each role is a complete utility (family, size/line, weight, colour where the
+ * role owns one), so markup names a role instead of composing type by hand. Inter runs with
+ * ss04 + tabular figures everywhere; caps labels add case-sensitive forms.
+ */
+
+@layer base {
+  body {
+    font-family: var(--font-sans);
+    font-feature-settings: "ss04", "tnum";
+    font-size: 13px;
+    line-height: 20px;
+    -webkit-font-smoothing: antialiased;
+  }
+}
+
+@utility t-title {
+  font-family: var(--font-serif);
+  font-size: 26px;
+  line-height: 32px;
+  font-weight: 500;
+}
+
+@utility t-subtitle {
+  font-family: var(--font-serif);
+  font-size: 20px;
+  line-height: 26px;
+  font-weight: 500;
+}
+
+/*
+ * The document's reading scope: prose in Geist Sans at 15/24, its labels and controls in the
+ * same face; headings keep Geist Serif, identifiers Geist Mono.
+ */
+@utility reading {
+  --font-sans: "Geist Sans", "Inter Variable", ui-sans-serif, system-ui, sans-serif;
+  --t-body-size: 15px;
+  --t-body-leading: 24px;
+  font-family: var(--font-sans);
+  font-feature-settings: normal;
+  font-size: 15px;
+  line-height: 24px;
+}
+
+@utility t-lead {
+  font-family: var(--font-sans);
+  font-size: 15px;
+  line-height: 22px;
+  font-weight: 400;
+}
+
+@utility t-body {
+  font-family: var(--font-sans);
+  font-size: var(--t-body-size, 13px);
+  line-height: var(--t-body-leading, 20px);
+  font-weight: 400;
+}
+
+@utility t-strong {
+  font-family: var(--font-sans);
+  font-size: 13px;
+  line-height: 20px;
+  font-weight: 500;
+}
+
+@utility t-label {
+  font-family: var(--font-sans);
+  font-size: 12px;
+  line-height: 20px;
+  font-weight: 400;
+  color: var(--ael-secondary);
+}
+
+/*
+ * A section or panel label: small, semibold, secondary, in sentence case whatever the source
+ * string's first letter (labels are often field names: "referenced by" reads "Referenced by").
+ */
+@utility t-caps {
+  display: inline-block;
+  font-family: var(--font-sans);
+  font-size: 11px;
+  line-height: 16px;
+  font-weight: 600;
+  letter-spacing: 0.01em;
+  font-feature-settings: "ss04", "tnum";
+  color: var(--ael-secondary);
+
+  &::first-letter {
+    text-transform: uppercase;
+  }
+}
+
+@utility t-note {
+  font-family: var(--font-sans);
+  font-size: 11px;
+  line-height: 16px;
+  font-weight: 400;
+  color: var(--ael-secondary);
+}
+
+@utility t-mono {
+  font-family: var(--font-mono);
+  font-size: 12px;
+  line-height: 20px;
+  font-weight: 400;
+  font-feature-settings: normal;
+}
+
+@utility t-mono-s {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  line-height: 16px;
+  font-weight: 400;
+  font-feature-settings: normal;
+  color: var(--ael-secondary);
+}

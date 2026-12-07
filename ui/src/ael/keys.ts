@@ -1,0 +1,53 @@
+import { type EntityKey, EntityKind } from './schema.generated';
+
+export type { EntityKey, EntityKind };
+
+export type Layer = 'intent' | 'architecture' | 'behavior' | 'reasoning';
+
+/** The ontology's kinds grouped by layer (intent, architecture, behavior, reasoning). */
+export const KIND_ORDER = EntityKind.options;
+
+const KIND_RANK = new Map<EntityKind, number>(KIND_ORDER.map((k, i) => [k, i]));
+
+/** Kind order, then id: the order the graph lists entities in. */
+export const byKey = (a: EntityKey, b: EntityKey): number =>
+  (KIND_RANK.get(a.kind) ?? 0) - (KIND_RANK.get(b.kind) ?? 0) ||
+  (a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
+
+export const LAYER_ORDER = [
+  'intent',
+  'architecture',
+  'behavior',
+  'reasoning',
+] as const satisfies readonly Layer[];
+
+const LAYER: Record<EntityKind, Layer> = {
+  requirement: 'intent',
+  constraint: 'intent',
+  invariant: 'intent',
+  measure: 'intent',
+  component: 'architecture',
+  interface: 'architecture',
+  state: 'architecture',
+  operation: 'behavior',
+  flow: 'behavior',
+  config: 'behavior',
+  decision: 'reasoning',
+  tradeoff: 'reasoning',
+  assumption: 'reasoning',
+};
+
+/** Canonical string form `<kind>.<id>`, the form maps keyed by entity use. */
+export const keyOf = (k: EntityKey): string => `${k.kind}.${k.id}`;
+
+const isEntityKind = (s: string): s is EntityKind => Object.hasOwn(LAYER, s);
+
+/** Parses `<kind>.<id>`; the id may itself contain dots. Null for anything else. */
+export const parseKey = (s: string): EntityKey | null => {
+  const dot = s.indexOf('.');
+  if (dot <= 0 || dot === s.length - 1) return null;
+  const kind = s.slice(0, dot);
+  return isEntityKind(kind) ? { kind, id: s.slice(dot + 1) } : null;
+};
+
+export const layerOf = (kind: EntityKind): Layer => LAYER[kind];

@@ -1,0 +1,145 @@
+// Code-based route tree. One shell, organised by subject: the path picks the workspace and the
+// subject (the system, an entity, a file, a change, the check); `shellSearch` carries the rest.
+//
+//   /w/$ws                 the system (`?view=read`: the whole spec as one document)
+//   /w/$ws/e/$key          an entity, first and in full
+//   /w/$ws/file/<path>     a file's edit contract and source
+//   /w/$ws/change          a change's review dossier (`ael diff`)
+//   /w/$ws/check           the check (`ael check`)
+import type { QueryClient } from '@tanstack/react-query';
+import {
+  createRootRouteWithContext,
+  createRoute,
+  createRouter,
+  Outlet,
+  redirect,
+  retainSearchParams,
+} from '@tanstack/react-router';
+import { graphQuery } from '../ael/api';
+import { shellSearch, themeSearch } from '../ael/search';
+import { ThemeSync } from '../theme/theme';
+import { queryClient } from './queryClient';
+import { Shell } from './Shell';
+import {
+  PageError,
+  PageNotFound,
+  PagePending,
+  PENDING_MS,
+  WorkspaceError,
+  WorkspacePending,
+} from './states';
+import { ChangeSubject } from './subjects/Change';
+import { CheckSubject } from './subjects/Check';
+import { EntitySubject } from './subjects/Entity';
+import { FileSubject } from './subjects/File';
+import { SystemSubject } from './subjects/System';
+
+const rootRoute = createRootRouteWithContext<{ queryClient: QueryClient }>()({
+  validateSearch: themeSearch,
+  // A pinned theme is a preference, not a location: it follows every navigation.
+  search: { middlewares: [retainSearchParams(['theme'])] },
+  component: () => (
+    <>
+      <ThemeSync />
+      <Outlet />
+    </>
+  ),
+});
+
+const indexRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: '/',
+  beforeLoad: () => {
+    throw redirect({ to: '/w/$ws', params: { ws: 'self' } });
+  },
+});
+
+const shellRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: 'w/$ws',
+  validateSearch: shellSearch,
+  // Marks annotate every subject: switching them on is a reading preference for the session.
+  search: { middlewares: [retainSearchParams(['marks'])] },
+  loader: ({ context, params }) => context.queryClient.ensureQueryData(graphQuery(params.ws)),
+  pendingComponent: WorkspacePending,
+  errorComponent: WorkspaceError,
+  component: function ShellRoute() {
+    const { ws } = shellRoute.useParams();
+    return <Shell ws={ws} search={shellRoute.useSearch()} />;
+  },
+});
+
+const systemRoute = createRoute({
+  getParentRoute: () => shellRoute,
+  path: '/',
+  pendingComponent: PagePending,
+  errorComponent: PageError,
+  component: function System() {
+    return <SystemSubject ws={systemRoute.useParams().ws} search={systemRoute.useSearch()} />;
+  },
+});
+
+const entityRoute = createRoute({
+  getParentRoute: () => shellRoute,
+  path: 'e/$key',
+  pendingComponent: PagePending,
+  errorComponent: PageError,
+  component: function Entity() {
+    const { ws, key } = entityRoute.useParams();
+    return <EntitySubject ws={ws} entityKey={key} search={entityRoute.useSearch()} />;
+  },
+});
+
+const fileRoute = createRoute({
+  getParentRoute: () => shellRoute,
+  path: 'file/$',
+  pendingComponent: PagePending,
+  errorComponent: PageError,
+  component: function File() {
+    const { ws, _splat } = fileRoute.useParams();
+    return <FileSubject ws={ws} path={_splat ?? ''} search={fileRoute.useSearch()} />;
+  },
+});
+
+const changeRoute = createRoute({
+  getParentRoute: () => shellRoute,
+  path: 'change',
+  pendingComponent: PagePending,
+  errorComponent: PageError,
+  component: function Change() {
+    return <ChangeSubject ws={changeRoute.useParams().ws} search={changeRoute.useSearch()} />;
+  },
+});
+
+const checkRoute = createRoute({
+  getParentRoute: () => shellRoute,
+  path: 'check',
+  pendingComponent: PagePending,
+  errorComponent: PageError,
+  component: function Check() {
+    return <CheckSubject ws={checkRoute.useParams().ws} search={checkRoute.useSearch()} />;
+  },
+});
+
+const routeTree = rootRoute.addChildren([
+  indexRoute,
+  shellRoute.addChildren([systemRoute, entityRoute, fileRoute, changeRoute, checkRoute]),
+]);
+
+export const router = createRouter({
+  routeTree,
+  basepath: import.meta.env.BASE_URL,
+  context: { queryClient },
+  defaultPreload: 'intent',
+  defaultPendingMs: PENDING_MS,
+  defaultNotFoundComponent: PageNotFound,
+  scrollRestoration: true,
+  // The workspace scrolls in its own column (the shell's), not the window.
+  scrollToTopSelectors: ['#page'],
+});
+
+declare module '@tanstack/react-router' {
+  interface Register {
+    router: typeof router;
+  }
+}

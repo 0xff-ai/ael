@@ -1,0 +1,70 @@
+import { describe, expect, it } from 'vitest';
+import { keyOf } from '../ael/keys';
+import { fixtureGraph } from '../testing/live';
+import { JUMP_LIMIT, type JumpItem, jumpResults } from './jumpMatch';
+
+const self = fixtureGraph('self');
+const redis = fixtureGraph('redis');
+
+const label = (item: JumpItem): string =>
+  item.type === 'entity'
+    ? item.key
+    : item.type === 'file'
+      ? `file:${item.path}`
+      : `rule:${item.rule}`;
+const labels = (graph: typeof self, query: string) => jumpResults(graph, query).map(label);
+
+describe('jumpResults', () => {
+  it('lists entities in outline order for an empty query, up to the limit', () => {
+    const all = self.all.map((d) => keyOf(d.entity.key));
+    expect(labels(self, '  ')).toEqual(all.slice(0, JUMP_LIMIT));
+  });
+
+  it('puts an exact title or id first, whatever the case or separator', () => {
+    expect(labels(self, 'run check')[0]).toBe('operation.ael_engine::run_check');
+    expect(labels(self, 'RUN_CHECK')[0]).toBe('operation.ael_engine::run_check');
+    expect(labels(redis, 'bgsave')[0]).toBe('operation.rdb::bgsave_cmd');
+  });
+
+  it('ranks a title prefix above a match inside a word', () => {
+    // `flow.check_pipeline` comes after both operations in outline order.
+    expect(labels(self, 'check').slice(0, 3)).toEqual([
+      'flow.check_pipeline',
+      'operation.ael_engine::run_check',
+      'operation.ael_model::build_and_check_graph',
+    ]);
+  });
+
+  it('finds an entity by a former name', () => {
+    expect(labels(self, 'check_drift')).toContain('operation.ael_engine::run_check');
+  });
+
+  it('lists a whole kind when the query names it', () => {
+    const operations = self.byKind('operation').map((d) => keyOf(d.entity.key));
+    expect(labels(self, 'operation').filter((k) => k.startsWith('operation.'))).toEqual(
+      operations.slice(0, JUMP_LIMIT),
+    );
+  });
+
+  it('matches rule codes after entities', () => {
+    const results = labels(self, 'forbidden');
+    expect(results).toContain('rule:arch/forbidden-dep');
+    expect(results).toContain('rule:arch/forbidden-effect');
+    const firstRule = results.findIndex((r) => r.startsWith('rule:'));
+    expect(results.slice(firstRule).every((r) => r.startsWith('rule:'))).toBe(true);
+  });
+
+  it('switches to files on a leading slash: the typed path first, then known spec files', () => {
+    expect(labels(self, '/crates/ael-engine/src/session/mod.rs')).toEqual([
+      'file:crates/ael-engine/src/session/mod.rs',
+    ]);
+    const spec = labels(self, '/engine.k');
+    expect(spec[0]).toBe('file:engine.k');
+    expect(spec).toContain('file:.ael/engine/engine.k');
+    expect(labels(self, '/')).toEqual([]);
+  });
+
+  it('returns nothing for a query nothing matches', () => {
+    expect(labels(self, 'zzzz qqqq')).toEqual([]);
+  });
+});

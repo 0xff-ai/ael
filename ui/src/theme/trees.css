@@ -1,0 +1,58 @@
+/*
+ * The File explorer's @pierre/trees skin. The tree renders in a shadow root whose stylesheet
+ * resolves each property `--trees-*-override`, then `--trees-theme-*` (the slots a VS Code
+ * theme fills), then its own default. Custom properties inherit through the shadow boundary,
+ * so the theme slots here name theme tokens and the tree follows `data-theme` with no script.
+ * (`themeToTreeStyles` resolves a concrete VS Code theme to fixed colours, so it would need a
+ * second skin per theme and could not follow the tokens.) The overrides cover what has no
+ * theme slot: geometry, type and spacing. `color-scheme` is pinned to the theme too: the
+ * tree's own fallbacks use `light-dark()`, which would otherwise follow the operating system.
+ */
+.ael-file-tree {
+  color-scheme: light;
+  /* Surface, text and rules. */
+  --trees-theme-sidebar-bg: var(--ael-panel);
+  --trees-theme-sidebar-fg: var(--ael-ink);
+  --trees-theme-sidebar-header-fg: var(--ael-secondary);
+  --trees-theme-sidebar-border: var(--ael-resting);
+  --trees-theme-list-hover-bg: color-mix(in oklab, var(--ael-selection) 55%, var(--ael-panel));
+  --trees-theme-list-active-selection-bg: var(--ael-selection);
+  --trees-theme-list-active-selection-fg: var(--ael-ink);
+  --trees-theme-focus-ring: var(--ael-accent);
+  --trees-theme-input-bg: var(--ael-ground);
+  --trees-theme-input-fg: var(--ael-ink);
+  --trees-theme-scrollbar-thumb: var(--ael-rail);
+  /* Status in the palette's own few colours: change in accent, removal in the forbid red. */
+  --trees-theme-git-modified-fg: var(--ael-accent);
+  --trees-theme-git-renamed-fg: var(--ael-accent);
+  --trees-theme-git-added-fg: var(--ael-layer-reasoning);
+  --trees-theme-git-untracked-fg: var(--ael-layer-reasoning);
+  --trees-theme-git-deleted-fg: var(--ael-forbid);
+  --trees-theme-git-ignored-fg: var(--ael-tertiary);
+  /* No theme slot: accent, guides, geometry, type, spacing. */
+  --trees-accent-override: var(--ael-accent);
+  --trees-input-bg-override: var(--ael-ground);
+  --trees-indent-guide-bg-override: var(--ael-resting);
+  --trees-search-font-weight-override: 600;
+  --trees-focus-ring-width-override: 1.5px;
+  --trees-focus-ring-offset-override: -1.5px;
+  --trees-border-radius-override: 0px;
+  --trees-font-family-override: "Inter Variable", ui-sans-serif, system-ui, sans-serif;
+  --trees-font-size-override: 13px;
+  --trees-font-weight-semibold-override: 600;
+  --trees-padding-inline-override: 6px;
+  --trees-item-padding-x-override: 6px;
+  --trees-item-margin-x-override: 0px;
+  --trees-level-gap-override: 6px;
+  --trees-item-row-gap-override: 6px;
+  --trees-icon-width-override: 14px;
+  --trees-git-lane-width-override: 14px;
+  display: block;
+  height: 100%;
+  min-height: 0;
+  background-color: var(--ael-panel);
+}
+
+[data-theme="dark"] .ael-file-tree {
+  color-scheme: dark;
+}
