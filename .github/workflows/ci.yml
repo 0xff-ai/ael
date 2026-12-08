@@ -1,0 +1,79 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  gate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Resolve trusted base revision (fail closed)
+        shell: bash
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          BASE_REF: ${{ github.base_ref }}
+          PUSH_BEFORE: ${{ github.event.before }}
+        run: |
+          set -euo pipefail
+          ZERO_SHA="0000000000000000000000000000000000000000"
+          if [[ "$EVENT_NAME" == "pull_request" ]]; then
+            if [[ -z "$BASE_REF" ]]; then
+              echo "::error::pull_request event missing github.base_ref; failing closed" >&2
+              exit 1
+            fi
+            TRUSTED_BASE="$(git merge-base "origin/${BASE_REF}" HEAD)" || {
+              echo "::error::failed to resolve merge-base with origin/${BASE_REF}; failing closed" >&2
+              exit 1
+            }
+          elif [[ "$EVENT_NAME" == "push" ]]; then
+            if [[ "$PUSH_BEFORE" == "$ZERO_SHA" ]]; then
+              TRUSTED_BASE="$(git rev-parse HEAD)"
+            else
+              if [[ -z "$PUSH_BEFORE" ]] || ! git cat-file -e "${PUSH_BEFORE}^{commit}" 2>/dev/null; then
+                echo "::error::push event.before (${PUSH_BEFORE:-<empty>}) is unreachable; failing closed" >&2
+                exit 1
+              fi
+              TRUSTED_BASE="$PUSH_BEFORE"
+            fi
+          else
+            echo "::error::unsupported event '$EVENT_NAME' without explicit trusted base; failing closed" >&2
+            exit 1
+          fi
+          echo "AEL_BASE=$TRUSTED_BASE" >> "$GITHUB_ENV"
+          echo "Resolved base: $TRUSTED_BASE"
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+
+      - uses: taiki-e/install-action@nextest
+
+      - uses: Swatinem/rust-cache@v2
+
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10.26.2
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+          cache-dependency-path: ui/pnpm-lock.yaml
+
+      - name: Install UI dependencies & Playwright Chromium
+        run: |
+          pnpm --dir ui install --frozen-lockfile
+          pnpm --dir ui exec playwright install --with-deps chromium
+
+      - name: Run full gate
+        run: ./scripts/gate.sh

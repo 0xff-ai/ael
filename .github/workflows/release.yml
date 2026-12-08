@@ -1,0 +1,164 @@
+name: Release AEL
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  AEL_NO_DAEMON: '1'
+
+concurrency:
+  group: ael-release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  ui:
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Require a version tag
+        id: version
+        run: |
+          if [[ "$GITHUB_REF_TYPE" != tag || "$GITHUB_REF_NAME" != v[0-9]* ]]; then
+            echo 'Select a v-prefixed release tag when running this workflow.'
+            exit 1
+          fi
+          VERSION=${GITHUB_REF_NAME#v}
+          manifest_version=$(python3 -c 'import tomllib; print(tomllib.load(open("Cargo.toml", "rb"))["workspace"]["package"]["version"])')
+          if [[ "${VERSION%%-*}" != "$manifest_version" ]]; then
+            echo "Release tag $GITHUB_REF_NAME does not match Cargo.toml workspace version $manifest_version." >&2
+            exit 1
+          fi
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10.26.2
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '24'
+          package-manager-cache: false
+      - run: |
+          pnpm --dir ui --config.pm-on-fail=ignore install --frozen-lockfile
+          pnpm --dir ui --config.pm-on-fail=ignore build
+          node npm/scripts/test-npm-wrapper.mjs
+      - uses: actions/upload-artifact@v6
+        with:
+          name: workbench
+          path: ui/dist/
+          if-no-files-found: error
+
+  binaries:
+    needs: ui
+    strategy:
+      matrix:
+        include:
+          - target: aarch64-apple-darwin
+            runner: macos-15
+          - target: x86_64-apple-darwin
+            runner: macos-15
+          - target: x86_64-unknown-linux-gnu
+            runner: ubuntu-22.04
+          - target: aarch64-unknown-linux-gnu
+            runner: ubuntu-22.04-arm
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v7
+        with:
+          name: workbench
+          path: ui/dist/
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+      - name: Build the release binary with the embedded Workbench
+        env:
+          TARGET: ${{ matrix.target }}
+          CARGO_PROFILE_RELEASE_STRIP: symbols
+        run: |
+          test -s ui/dist/index.html
+          cargo build --locked --release --target "$TARGET" --bin ael --features ael-cli/embed-ui
+      - uses: actions/upload-artifact@v6
+        with:
+          name: ${{ matrix.target }}
+          path: target/${{ matrix.target }}/release/ael
+          if-no-files-found: error
+
+  publish-npm:
+    if: github.repository == '0xff-ai/ael'
+    needs: [ui, binaries]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v7
+        with:
+          pattern: '*-*'
+          path: binaries/
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '24'
+          registry-url: https://registry.npmjs.org
+          package-manager-cache: false
+      - name: Stage and publish platform packages before the CLI
+        env:
+          VERSION: ${{ needs.ui.outputs.version }}
+          # A granular automation token bootstraps the first publish of brand-new
+          # `@0xff-ai/ael*` packages; remove it once trusting-publisher OIDC suffices.
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+        run: |
+          node npm/scripts/stage-packages.mjs --version "$VERSION" --binaries-dir binaries
+          tag=latest
+          if [[ "${VERSION%%+*}" == *-* ]]; then tag=next; fi
+          for package in dist/npm/ael-* dist/npm/ael; do
+            name=$(node -p "require('./$package/package.json').name")
+            if npm view "${name}@${VERSION}" version >/dev/null 2>&1; then
+              echo "Skipping ${name}@${VERSION} (already published)"
+              continue
+            fi
+            npm publish "./$package" --access public --provenance --tag "$tag"
+          done
+
+  github-release:
+    needs: [ui, binaries]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v7
+        with:
+          pattern: '*-*'
+          path: binaries/
+      - name: Archive binaries and publish checksums
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          VERSION: ${{ needs.ui.outputs.version }}
+        run: |
+          mkdir release
+          for target in binaries/*; do
+            chmod +x "$target/ael"
+            tar -C "$target" -czf "release/ael-${target##*/}.tar.gz" ael
+          done
+          cd release
+          sha256sum ./*.tar.gz > SHA256SUMS
+          flags=()
+          if [[ "${VERSION%%+*}" == *-* ]]; then flags+=(--prerelease); fi
+          if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
+            gh release upload "$GITHUB_REF_NAME" --clobber ./*.tar.gz SHA256SUMS
+          else
+            gh release create "$GITHUB_REF_NAME" --verify-tag --generate-notes "${flags[@]}" ./*.tar.gz SHA256SUMS
+          fi
