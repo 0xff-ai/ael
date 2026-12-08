@@ -1,0 +1,27 @@
+{
+  "name": "@0xff-ai/ael",
+  "version": "0.1.0",
+  "description": "AEL (Agentic Engineering Language) CLI and Workbench",
+  "license": "Apache-2.0",
+  "repository": "git+https://github.com/0xff-ai/ael.git",
+  "homepage": "https://ael.sh",
+  "bugs": { "url": "https://github.com/0xff-ai/ael/issues" },
+  "keywords": [
+    "architecture",
+    "kcl",
+    "tree-sitter",
+    "static-analysis",
+    "mcp",
+    "ai-agents"
+  ],
+  "type": "module",
+  "bin": { "ael": "bin/ael.js" },
+  "files": ["bin", "README.md", "LICENSE"],
+  "engines": { "node": ">=18" },
+  "optionalDependencies": {
+    "@0xff-ai/ael-darwin-arm64": "0.1.0",
+    "@0xff-ai/ael-darwin-x64": "0.1.0",
+    "@0xff-ai/ael-linux-x64-gnu": "0.1.0",
+    "@0xff-ai/ael-linux-arm64-gnu": "0.1.0"
+  }
+}
