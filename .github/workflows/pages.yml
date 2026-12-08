@@ -1,0 +1,63 @@
+name: Workbench on GitHub Pages
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: github-pages
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    if: github.repository == '0xff-ai/ael' && github.event.repository.has_pages
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/configure-pages@v5
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - uses: pnpm/action-setup@v4
+        with:
+          # There is no root package.json; pin the version from ui/package.json.
+          version: 10.26.2
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+          cache-dependency-path: ui/pnpm-lock.yaml
+      - name: Build AEL
+        run: cargo build --locked --release --bin ael
+      - name: Export pinned showcase workspaces
+        run: |
+          bash ui/scripts/hydrate-pages-demo.sh "$RUNNER_TEMP/ael-showcase"
+          AEL_BIN="$PWD/target/release/ael" node ui/scripts/export-static-demo.mjs \
+            --workspace "self=$PWD" \
+            --workspace "redis=$RUNNER_TEMP/ael-showcase/redis" \
+            --workspace "tokio=$RUNNER_TEMP/ael-showcase/tokio" \
+            --workspace "preact=$RUNNER_TEMP/ael-showcase/preact" \
+            --workspace "sqlite=$RUNNER_TEMP/ael-showcase/sqlite"
+      - name: Build and verify the static Workbench
+        env:
+          VITE_BASE_PATH: /ael/
+        run: |
+          pnpm --dir ui --config.pm-on-fail=ignore install --frozen-lockfile
+          pnpm --dir ui --config.pm-on-fail=ignore run build:pages
+          pnpm --dir ui --config.pm-on-fail=ignore exec playwright install --with-deps chromium
+          pnpm --dir ui --config.pm-on-fail=ignore exec playwright test -c playwright.pages.config.ts
+      - uses: actions/upload-pages-artifact@v4
+        with:
+          path: ui/dist-pages
+      - uses: actions/deploy-pages@v4
+        id: deployment

@@ -1,0 +1,7 @@
+# Architectural specs, the lockfile, and CI merge gates require Code Owner review.
+# Every advisory `review required` path in `ael diff` (re-locked signatures, verifiers and labels, removed/repointed verifiers,
+# and `.statement` edits) touches `/.ael/`, guaranteeing independent human approval when branch
+# protection requires Code Owner review + the AEL CI status check.
+/.ael/ @raulk
+/.github/ @raulk
+/scripts/gate.sh @raulk

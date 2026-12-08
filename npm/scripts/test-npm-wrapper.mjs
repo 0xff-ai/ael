@@ -1,0 +1,120 @@
+import assert from 'node:assert/strict';
+import { execFileSync, spawn, spawnSync } from 'node:child_process';
+import {
+  chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, statSync,
+  writeFileSync,
+} from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const root = mkdtempSync(join(tmpdir(), 'ael-npm-'));
+const binaries = join(root, 'binaries');
+const env = { ...process.env, AEL_NO_DAEMON: '1' };
+const platforms = [
+  ['aarch64-apple-darwin', 'darwin-arm64', 'darwin', 'arm64'],
+  ['x86_64-apple-darwin', 'darwin-x64', 'darwin', 'x64'],
+  ['x86_64-unknown-linux-gnu', 'linux-x64-gnu', 'linux', 'x64', 'glibc'],
+  ['aarch64-unknown-linux-gnu', 'linux-arm64-gnu', 'linux', 'arm64', 'glibc'],
+];
+
+const delay = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+async function waitForPid(path) {
+  for (let attempt = 0; attempt < 200; attempt++) {
+    if (existsSync(path)) {
+      const pid = Number(readFileSync(path, 'utf8').trim());
+      if (Number.isInteger(pid) && pid > 0) return pid;
+    }
+    await delay(25);
+  }
+  throw new Error(`timed out waiting for ${path}`);
+}
+
+function isAlive(pid) {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+try {
+  for (const [target, platform] of platforms) {
+    mkdirSync(join(binaries, target), { recursive: true });
+    writeFileSync(join(binaries, target, 'ael'), `#!/bin/sh
+printf '%s:%s\\n' '${platform}' "$1"
+exit "$2"
+`);
+  }
+  const stage = fileURLToPath(new URL('./stage-packages.mjs', import.meta.url));
+  const args = [stage, '--version', '2.3.4', '--binaries-dir', binaries];
+  execFileSync(process.execPath, args, { cwd: root, env });
+
+  const scope = join(root, 'node_modules', '@0xff-ai');
+  mkdirSync(join(root, 'node_modules'));
+  renameSync(join(root, 'dist', 'npm'), scope);
+  const manifest = (name) => JSON.parse(readFileSync(join(scope, name, 'package.json')));
+  const wrapper = manifest('ael');
+  assert.equal(wrapper.name, '@0xff-ai/ael');
+  assert.equal(wrapper.version, '2.3.4');
+  assert.deepEqual(wrapper.bin, { ael: 'bin/ael.js' });
+  assert.equal(wrapper.scripts?.postinstall, undefined);
+  assert.equal(Object.keys(wrapper.optionalDependencies).length, platforms.length);
+  for (const [, platform, os, cpu, libc] of platforms) {
+    const pkg = manifest(`ael-${platform}`);
+    assert.equal(pkg.name, `@0xff-ai/ael-${platform}`);
+    assert.equal(pkg.version, '2.3.4');
+    assert.equal(wrapper.optionalDependencies[pkg.name], pkg.version);
+    assert.deepEqual(pkg.os, [os]);
+    assert.deepEqual(pkg.cpu, [cpu]);
+    assert.deepEqual(pkg.libc, libc ? [libc] : undefined);
+  }
+
+  // (a) Every staged package ships the repo README and LICENSE and lists them for publishing.
+  const staged = ['ael', ...platforms.map(([, platform]) => `ael-${platform}`)];
+  for (const name of staged) {
+    for (const file of ['README.md', 'LICENSE']) {
+      assert.ok(statSync(join(scope, name, file)).isFile(), `${name} is missing ${file}`);
+      assert.ok(manifest(name).files.includes(file), `${name}/package.json files omits ${file}`);
+    }
+  }
+  assert.equal(manifest('ael').homepage, 'https://ael.sh');
+
+  const [, host] = platforms.find(([, , os, cpu]) => os === process.platform && cpu === process.arch);
+  const shim = join(scope, 'ael', wrapper.bin.ael);
+  for (const code of [0, 37]) {
+    const run = spawnSync(process.execPath, [shim, 'argument with spaces', String(code)], {
+      cwd: root, env, encoding: 'utf8',
+    });
+    assert.equal(run.status, code, run.stderr);
+    assert.equal(run.stdout, `${host}:argument with spaces\n`);
+  }
+
+  // (b) SIGTERM to the wrapper must reach the child and terminate both, orphaning nothing.
+  const pidfile = join(root, 'child.pid');
+  const hostBinary = join(scope, `ael-${host}`, 'bin', 'ael');
+  writeFileSync(hostBinary, `#!/bin/sh
+echo $$ > '${pidfile}'
+while :; do sleep 0.05; done
+`);
+  chmodSync(hostBinary, 0o755);
+  const wrapperProcess = spawn(process.execPath, [shim], { cwd: root, env, stdio: 'ignore' });
+  const exited = new Promise((resolve) => wrapperProcess.on('exit', (code, signal) => resolve({ code, signal })));
+  const childPid = await waitForPid(pidfile);
+  assert.ok(isAlive(childPid), 'child should be running before SIGTERM');
+  wrapperProcess.kill('SIGTERM');
+  const result = await exited;
+  assert.equal(result.signal, 'SIGTERM', `wrapper should die of SIGTERM, got ${JSON.stringify(result)}`);
+  await delay(100);
+  assert.ok(!isAlive(childPid), `wrapper SIGTERM orphaned child ${childPid}`);
+
+  rmSync(join(scope, `ael-${host}`), { recursive: true });
+  const missing = spawnSync(process.execPath, [shim, '--version'], { cwd: root, env, encoding: 'utf8' });
+  assert.equal(missing.status, 1);
+  assert.match(missing.stderr, new RegExp(`@0xff-ai/ael-${host}`));
+  console.log('npm staging, docs, binary resolution, argument forwarding, exit status, and signal forwarding passed');
+} finally {
+  rmSync(root, { recursive: true, force: true });
+}
