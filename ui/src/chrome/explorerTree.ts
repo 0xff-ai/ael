@@ -3,7 +3,7 @@
 // states, operations, configs) and its child components hang under it, and it never repeats as
 // a row of its own. Pure, so every order on every workspace can be checked to place each entity
 // exactly once, in the document's own sequence.
-import { keyOf } from '../ael/keys';
+import { keyOf, type Layer } from '../ael/keys';
 import type { ShowEntityDetail } from '../ael/schema';
 import type { Section } from '../reading/order';
 
@@ -13,6 +13,8 @@ interface ExplorerGroup {
   type: 'group';
   id: string;
   title: string;
+  /** Top-level facet groups carry their facet colour swatch as a living legend. */
+  layer?: Layer;
   /** A top-level group folds; a nested one is a caps heading over its rows. */
   nested: boolean;
   /** File order: the title is a path. */
@@ -44,6 +46,7 @@ function fromSection(s: Section, nested: boolean): ExplorerNode {
     type: 'group',
     id: s.id,
     title: s.title,
+    layer: !nested ? s.layer : undefined,
     nested,
     path: s.file !== undefined && s.file !== null,
     children,

@@ -4,6 +4,7 @@
 // base64, so no `.wasm` asset or bundler configuration is involved.
 import type { Language, RegisteredHighlighter, Theme, ThemedToken } from '@pierre/highlights/core';
 import { staticDemo } from '../ael/api';
+import { tokenizeAel } from './aelHighlight';
 
 const GRAMMARS = {
   rust: () => import('@pierre/highlights/langs/rust'),
@@ -12,10 +13,9 @@ const GRAMMARS = {
   tsx: () => import('@pierre/highlights/langs/tsx'),
   go: () => import('@pierre/highlights/langs/go'),
   python: () => import('@pierre/highlights/langs/python'),
-  cue: () => import('@pierre/highlights/langs/cue'),
 } satisfies Record<string, () => Promise<{ default: Language }>>;
 
-export type Grammar = keyof typeof GRAMMARS;
+export type Grammar = keyof typeof GRAMMARS | 'ael';
 
 const BY_EXTENSION: Record<string, Grammar> = {
   rs: 'rust',
@@ -28,7 +28,7 @@ const BY_EXTENSION: Record<string, Grammar> = {
   tsx: 'tsx',
   go: 'go',
   py: 'python',
-  k: 'cue',
+  k: 'ael',
 };
 
 /** The grammar for a file by extension; undefined means plain lines. */
@@ -64,9 +64,9 @@ const SNIPPET_THEME: Theme = {
   },
 };
 
-const highlighters = new Map<Grammar, Promise<RegisteredHighlighter>>();
+const highlighters = new Map<keyof typeof GRAMMARS, Promise<RegisteredHighlighter>>();
 
-function highlighter(grammar: Grammar): Promise<RegisteredHighlighter> {
+function highlighter(grammar: keyof typeof GRAMMARS): Promise<RegisteredHighlighter> {
   let pending = highlighters.get(grammar);
   if (pending === undefined) {
     pending = Promise.all([import('@pierre/highlights/core'), GRAMMARS[grammar]()])
@@ -84,6 +84,7 @@ function highlighter(grammar: Grammar): Promise<RegisteredHighlighter> {
 
 /** Tokens per line of `code`. */
 export async function tokenize(grammar: Grammar, code: string): Promise<ThemedToken[][]> {
+  if (grammar === 'ael') return tokenizeAel(code);
   const h = await highlighter(grammar);
   return h.codeToTokens(code, { lang: grammar, theme: SNIPPET_THEME.name }).tokens;
 }

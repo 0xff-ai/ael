@@ -12,9 +12,9 @@ import type { AtlasNode, Projection } from './projection';
 
 const CARD = {
   padX: 10,
-  padY: 5,
-  /** Both sides' 1.5px border. */
-  border: 3,
+  padY: 6,
+  /** Both sides' 1px hairline border. */
+  border: 2,
   icon: 14,
   gap: 6,
   /** A title or owner line. */
@@ -22,10 +22,24 @@ const CARD = {
   /** The facts line of a closed container. */
   facts: 16,
   /** A title wraps past this width, and its second line truncates there. */
-  text: 136,
+  text: 140,
   /** An expand, collapse or drill button. */
-  button: 28,
+  button: 26,
 } as const;
+
+/** Whether a projection mixes entity kinds (so cards show a kind icon to tell them apart). */
+export function hasMixedKinds(nodes: readonly AtlasNode[]): boolean {
+  let seen: string | undefined;
+  const walk = (list: readonly AtlasNode[]): boolean => {
+    for (const n of list) {
+      if (seen === undefined) seen = n.entity.kind;
+      else if (n.entity.kind !== seen) return true;
+      if (walk(n.members)) return true;
+    }
+    return false;
+  };
+  return walk(nodes);
+}
 
 /** A node's title as drawn: the entity's title, or its key when it is not in the graph. */
 export function nodeTitle(graph: Graph, key: string): { text: string; mono: boolean } {
@@ -59,22 +73,13 @@ function wrapTitle(text: string, role: TypeRole, measure: Measure, max: number):
   return rest === '' ? [first.trimEnd()] : [first.trimEnd(), rest];
 }
 
-/** A closed container's facts: how many components it holds, what it uses and forbids. */
+/** A closed container's facts: how many components it holds, set in proportional `t-note`. */
 export const partsText = (parts: number): string =>
   parts === 1 ? '1 component' : `${parts} components`;
 
-/** A rolled count's badge: the relation glyph and the number. */
-const BADGE = { glyph: 12, gap: 3, space: 10 } as const;
-
 function factsWidth(node: AtlasNode, measure: Measure): number {
   if (node.parts === undefined) return 0;
-  const badge = (n: number) =>
-    n > 0 ? BADGE.space + BADGE.glyph + BADGE.gap + measure(String(n), 'mono') : 0;
-  return (
-    measure(partsText(node.parts), 'mono') +
-    badge(node.rolled?.uses ?? 0) +
-    badge(node.rolled?.forbids ?? 0)
-  );
+  return measure(partsText(node.parts), 'note');
 }
 
 /**
@@ -96,7 +101,13 @@ function cardOf(graph: Graph, node: AtlasNode, measure: Measure): Card {
   };
 }
 
-function box(graph: Graph, node: AtlasNode, measure: Measure, cards: Map<string, Card>): LayoutBox {
+function box(
+  graph: Graph,
+  node: AtlasNode,
+  measure: Measure,
+  cards: Map<string, Card>,
+  showIcon: boolean,
+): LayoutBox {
   const card = cardOf(graph, node, measure);
   cards.set(node.key, card);
   const role: TypeRole = card.mono ? 'mono' : 'strong';
@@ -111,14 +122,15 @@ function box(graph: Graph, node: AtlasNode, measure: Measure, cards: Map<string,
     ),
     factsWidth(node, measure),
   );
-  const chrome = CARD.border + CARD.padX * 2 + CARD.icon + CARD.gap + buttonsOf(node) * CARD.button;
+  const iconRoom = showIcon ? CARD.icon + CARD.gap : 0;
+  const chrome = CARD.border + CARD.padX * 2 + iconRoom + buttonsOf(node) * CARD.button;
   if (node.open === true) {
     const title = measure(card.lines[0] ?? '', role);
     return {
       key: node.key,
       w: Math.ceil(chrome + title),
       h: HEADER,
-      members: node.members.map((m) => box(graph, m, measure, cards)),
+      members: node.members.map((m) => box(graph, m, measure, cards, showIcon)),
       side: node.stub,
     };
   }
@@ -146,7 +158,8 @@ export async function atlasDrawing(
   measure: Measure,
 ): Promise<AtlasDrawing> {
   const cards = new Map<string, Card>();
-  const nodes = p.nodes.map((n) => box(graph, n, measure, cards));
+  const showIcon = hasMixedKinds(p.nodes);
+  const nodes = p.nodes.map((n) => box(graph, n, measure, cards, showIcon));
   const geometry = await layoutAtlas({
     nodes,
     // The resting skeleton is laid out; the rest is drawn only while an end is lit.

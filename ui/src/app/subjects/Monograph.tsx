@@ -162,7 +162,8 @@ export function Monograph({ ws, search }: { ws: string; search: ShellSearch }) {
 
   const root = useRef<HTMLDivElement>(null);
   const width = useWidth(root);
-  const margin = !single && width >= MARGIN_AT;
+  const dockedSpec = !single && search.spec !== false;
+  const margin = !single && !dockedSpec && width >= MARGIN_AT;
   const spread = spreadOf(width, margin);
   const column = useRef<HTMLDivElement>(null);
   const pane = useRef<HTMLDivElement>(null);
@@ -197,7 +198,10 @@ export function Monograph({ ws, search }: { ws: string; search: ShellSearch }) {
     placedHere.current = key;
     void navigate({
       to: '.',
-      search: (prev) => atDocument(shellSearch.parse(prev), key),
+      search: (prev) => ({
+        ...atDocument(shellSearch.parse(prev), key),
+        ...(!single ? { spec: undefined } : {}),
+      }),
       replace: true,
       resetScroll: false,
     });
@@ -222,10 +226,11 @@ export function Monograph({ ws, search }: { ws: string; search: ShellSearch }) {
     timer.current = window.setTimeout(() => setHover(undefined), LEAVE_DELAY);
   };
   const pinAt = (key: string, el: HTMLElement | null) => {
-    if (!margin) {
+    if (single) {
       setSheet(key);
       return;
     }
+    if (!margin) return;
     // A second click on what is pinned lets it go.
     setPin((p) => (p?.key === key ? undefined : { key, el }));
   };

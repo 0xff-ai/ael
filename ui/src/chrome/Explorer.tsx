@@ -12,11 +12,12 @@ import { CaretRightIcon, LockSimpleIcon, XIcon } from '@phosphor-icons/react';
 import { Link } from '@tanstack/react-router';
 import { lazy, type ReactNode, Suspense, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { Graph } from '../ael/graph';
-import { atDocument, atMap, shellSearch } from '../ael/search';
+import { atDocument, atMap, atSpec, shellSearch } from '../ael/search';
 import { titleOf } from '../ael/title';
 import { DIFF_LETTER, type MarkData, marksOn } from '../app/marks';
 import { Glide, HazardSwatch, KindIcon, useScope } from '../atoms';
 import { ORDER_LABEL, ORDER_SHORT, ORDERS, type Order, orderDocument } from '../reading/order';
+import { TONE } from '../reading/tone';
 import { type ExplorerEntity, type ExplorerNode, explorerTree, openFor } from './explorerTree';
 import { type MarksControl, MarksSwitch } from './MarksSwitch';
 
@@ -26,14 +27,14 @@ const FileExplorer = lazy(() =>
 );
 
 export type Subject =
-  | { kind: 'system'; view: 'overview' | 'read' | 'graph' }
+  | { kind: 'system'; view: 'overview' | 'read' | 'graph' | 'spec' }
   | { kind: 'entity'; key: string }
   | { kind: 'file'; path: string }
   | { kind: 'change' }
   | { kind: 'check' };
 
-/** Where a row takes the reader: the System Map's selection, or the document's passage. */
-export type Place = 'map' | 'document';
+/** Where a row takes the reader: the System Map's selection, the `.ael` source, or the document's passage. */
+export type Place = 'map' | 'document' | 'spec';
 
 // ---------------------------------------------------------------- the Explorer panel
 
@@ -226,6 +227,9 @@ function Rows({
                 style={{ paddingLeft: indent(depth) }}
               >
                 <Twisty open={isOpen} />
+                {n.layer !== undefined && (
+                  <span aria-hidden className={`mr-1.5 size-2 shrink-0 ${TONE[n.layer].bg}`} />
+                )}
                 <span
                   className={`min-w-0 flex-1 truncate ${n.path ? 't-mono-s text-ink' : 't-strong'}`}
                 >
@@ -299,11 +303,12 @@ function EntityRows({
         <Link
           to="/w/$ws"
           params={{ ws }}
-          search={(prev) =>
-            ctx.place === 'map'
-              ? atMap(shellSearch.parse(prev), key)
-              : atDocument(shellSearch.parse(prev), key)
-          }
+          search={(prev) => {
+            const parsed = shellSearch.parse(prev);
+            if (ctx.place === 'map') return atMap(parsed, key);
+            if (ctx.place === 'spec') return atSpec(parsed, key);
+            return atDocument(parsed, key);
+          }}
           resetScroll={false}
           onClick={() => ctx.onFollow?.()}
           data-nav-key={key}

@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   atDocument,
   atMap,
+  atSpec,
   carried,
   marksOf,
   overlaysOf,
@@ -93,6 +94,19 @@ describe('carried', () => {
       view: 'read',
     });
     expect(carried(search)).toEqual({ theme: 'dark', marks: 'diff', order: 'file' });
+    expect(carried(shellSearch.parse({ theme: 'dark', spec: true }))).toEqual({
+      theme: 'dark',
+      spec: true,
+    });
+    expect(carried(shellSearch.parse({ theme: 'dark', spec: false }))).toEqual({
+      theme: 'dark',
+      spec: false,
+    });
+    expect(atSpec(shellSearch.parse({ theme: 'dark', view: 'read' }), 'component.vdbe')).toEqual({
+      theme: 'dark',
+      view: 'spec',
+      at: 'component.vdbe',
+    });
   });
 });
 

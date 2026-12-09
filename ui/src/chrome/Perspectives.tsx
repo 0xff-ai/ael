@@ -2,6 +2,7 @@
 // name. Document is the whole spec, or an entity's spec from its agent context; Document and System
 // map keep the reader's place between them; Agent context is what an agent is told about the
 // entity the reader is on. On a phone the row scrolls sideways on its own, never the window.
+import { CodeIcon } from '@phosphor-icons/react';
 import { Link } from '@tanstack/react-router';
 import { type ReactNode, useLayoutEffect, useRef } from 'react';
 import { staticDemo } from '../ael/api';
@@ -37,7 +38,7 @@ export function Perspectives({
   const { ws } = useScope();
   const keep = (prev: unknown) => carried(shellSearch.parse(prev));
   const row = useRef<HTMLDivElement>(null);
-  const system = (view: 'overview' | 'read' | 'graph') =>
+  const system = (view: 'overview' | 'read' | 'graph' | 'spec') =>
     subject.kind === 'system' && subject.view === view;
   const onEntity = subject.kind === 'entity';
 
@@ -133,7 +134,26 @@ export function Perspectives({
             className={className}
           >
             Health check
-            {findings !== undefined && findings > 0 && <span className="t-mono-s">{findings}</span>}
+            {findings !== undefined && findings > 0 && (
+              <span className="t-note tabular-nums">{findings}</span>
+            )}
+          </Link>
+        ))}
+        {item('.ael', system('spec'), (className) => (
+          <Link
+            activeOptions={EXACT}
+            to="/w/$ws"
+            params={{ ws }}
+            search={(prev) => ({
+              ...keep(prev),
+              view: 'spec' as const,
+              at: entity,
+            })}
+            aria-current={system('spec') ? 'page' : undefined}
+            className={className}
+          >
+            <CodeIcon size={14} aria-hidden />
+            .ael
           </Link>
         ))}
         {/* A snapshot has no Git history: the revision diff is a dead end there. */}

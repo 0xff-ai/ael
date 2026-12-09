@@ -6,11 +6,12 @@
 // follows the line it flags. The pane scrolls on its own, both ways, so the page never does.
 import type { ThemedToken } from '@pierre/highlights/core';
 import { useQuery } from '@tanstack/react-query';
-import { useRouter } from '@tanstack/react-router';
+import { useLocation, useNavigate, useRouter } from '@tanstack/react-router';
 import { useVirtualizer } from '@tanstack/react-virtual';
 import {
   type MouseEvent,
   type ReactNode,
+  useCallback,
   useEffect,
   useLayoutEffect,
   useMemo,
@@ -26,7 +27,10 @@ import {
   useCheckReport,
 } from '../ael/api';
 import { anchoredKeys } from '../ael/graph';
+import { layerOf, parseKey } from '../ael/keys';
+import { atDocument, atMap, atSpec, carried, shellSearch } from '../ael/search';
 import { Note, Ref, RuleMark, Stamp, useScope } from '../atoms';
+import { type AelLineMeta, type AelLink, analyzeAelLines } from './aelHighlight';
 import { grammarOf, tokenize } from './highlight';
 import { tokenStyle } from './SourceSnippet';
 import {
@@ -50,6 +54,17 @@ const LINE = 20;
 const GUTTER = 56;
 
 const KIND_LABEL = { code: 'Code', verifier: 'Verifier', label: 'Label' } as const;
+
+const capitalize = (s: string): string => s.charAt(0).toUpperCase() + s.slice(1);
+
+function aelLinkTitle(link: AelLink): string {
+  if (link.kind === 'file') return `Open ${link.path}`;
+  const parsed = parseKey(link.key);
+  if (parsed === null) return link.key;
+  const layer = capitalize(layerOf(parsed.kind));
+  const kind = capitalize(parsed.kind);
+  return `${kind} (${layer}) — ${parsed.id}`;
+}
 
 /** Tokens per line once the whole file has tokenized; stale results for other lines are dropped. */
 function useFileTokens(file: string, lines: readonly string[] | undefined) {
@@ -81,30 +96,53 @@ interface SourceViewerProps {
   range: LineRange | null;
   /** The reader picked lines: the URL's hash follows. */
   onRange: (range: LineRange) => void;
+  /** Fill a docked split pane without an outer border or fixed viewport calc height. */
+  embedded?: boolean;
 }
 
-export function SourceViewer({ ws, file, range, onRange }: SourceViewerProps) {
+export function SourceViewer({ ws, file, range, onRange, embedded = false }: SourceViewerProps) {
   const source = useQuery(fullSourceQuery(ws, file));
-  if (source.isPending) return <SourceFrame label={file} />;
+  if (source.isPending) return <SourceFrame label={file} embedded={embedded} />;
   if (source.isError) {
     const missing = source.error instanceof ApiError && source.error.code === NO_SNAPSHOT_SOURCE;
     return (
-      <SourceFrame label={file}>
+      <SourceFrame label={file} embedded={embedded}>
         <div className="p-5">
           <Note>{missing ? 'Source not in this snapshot.' : source.error.message}</Note>
         </div>
       </SourceFrame>
     );
   }
-  return <Loaded ws={ws} file={file} lines={source.data.lines} range={range} onRange={onRange} />;
+  return (
+    <Loaded
+      ws={ws}
+      file={file}
+      lines={source.data.lines}
+      range={range}
+      onRange={onRange}
+      embedded={embedded}
+    />
+  );
 }
 
 /** The pane's box, the same while it loads, fails and reads. */
-function SourceFrame({ label, children }: { label: string; children?: ReactNode }) {
+function SourceFrame({
+  label,
+  embedded = false,
+  children,
+}: {
+  label: string;
+  embedded?: boolean;
+  children?: ReactNode;
+}) {
   return (
     <section
       aria-label={`Source of ${label}`}
-      className="flex h-[max(360px,calc(100dvh-15rem))] min-w-0 flex-col border border-resting bg-ground"
+      className={
+        embedded
+          ? 'flex h-full min-h-0 flex-1 min-w-0 flex-col bg-ground'
+          : 'flex h-[max(360px,calc(100dvh-15rem))] min-w-0 flex-col border border-resting bg-ground'
+      }
     >
       {children}
     </section>
@@ -117,6 +155,7 @@ function Loaded({
   lines: all,
   range,
   onRange,
+  embedded = false,
 }: SourceViewerProps & { lines: readonly string[] }) {
   'use no memo';
   const { graph } = useScope();
@@ -140,6 +179,59 @@ function Loaded({
   const model = useMemo(
     () => sourceRows(lines.length, anchors, findings),
     [lines.length, anchors, findings],
+  );
+  const isAel = file.endsWith('.k');
+  const [wrap, setWrap] = useState(() => isAel);
+  useEffect(() => {
+    setWrap(isAel);
+  }, [isAel]);
+  const aelMeta = useMemo(() => (isAel ? analyzeAelLines(lines) : undefined), [isAel, lines]);
+  const navigate = useNavigate();
+  const view = useLocation({ select: (l) => shellSearch.parse(l.search).view });
+  const followLink = useCallback(
+    (link: AelLink) => {
+      if (link.kind === 'file') {
+        void navigate({
+          to: '/w/$ws/file/$',
+          params: { ws, _splat: link.path },
+          search: (prev: unknown) => ({
+            ...carried(shellSearch.parse(prev)),
+            tab: 'source' as const,
+          }),
+        });
+        return;
+      }
+      if (graph.get(link.key) === undefined) return;
+      if (view === 'graph') {
+        void navigate({
+          to: '/w/$ws',
+          params: { ws },
+          search: (prev: unknown) => atMap(shellSearch.parse(prev), link.key),
+          resetScroll: false,
+        });
+      } else if (view === 'read') {
+        void navigate({
+          to: '/w/$ws',
+          params: { ws },
+          search: (prev: unknown) => atDocument(shellSearch.parse(prev), link.key),
+          resetScroll: false,
+        });
+      } else if (view === 'spec') {
+        void navigate({
+          to: '/w/$ws',
+          params: { ws },
+          search: (prev: unknown) => atSpec(shellSearch.parse(prev), link.key),
+          resetScroll: false,
+        });
+      } else {
+        void navigate({
+          to: '/w/$ws/e/$key',
+          params: { ws, key: link.key },
+          search: (prev: unknown) => carried(shellSearch.parse(prev)),
+        });
+      }
+    },
+    [navigate, ws, graph, view],
   );
   const tokens = useFileTokens(file, lines);
   const selected = range === null ? null : clampRange(range, lines.length);
@@ -235,8 +327,14 @@ function Loaded({
   }, []);
   const items = virtualizer.getVirtualItems();
   return (
-    <SourceFrame label={file}>
-      <Toolbar file={file} lines={lines} selected={selected} />
+    <SourceFrame label={file} embedded={embedded}>
+      <Toolbar
+        file={file}
+        lines={lines}
+        selected={selected}
+        wrap={wrap}
+        onToggleWrap={() => setWrap((w) => !w)}
+      />
       <div
         ref={scroller}
         // biome-ignore lint/a11y/noNoninteractiveTabindex: the pane scrolls by keyboard
@@ -248,17 +346,22 @@ function Loaded({
           className="t-mono relative [tab-size:4]"
           style={{
             height: virtualizer.getTotalSize(),
-            width: `max(100%, calc(${columns}ch + ${GUTTER + 48}px))`,
+            width: wrap ? '100%' : `max(100%, calc(${columns}ch + ${GUTTER + 48}px))`,
           }}
         >
           {items.map((v) => {
             const row = model.rows[v.index];
             if (row === undefined) return null;
+            const meta = row.type === 'line' ? aelMeta?.[row.line - 1] : undefined;
             return (
               <div
                 key={v.key}
                 data-index={v.index}
-                ref={row.type === 'line' ? undefined : virtualizer.measureElement}
+                ref={
+                  wrap || row.type !== 'line' || meta?.blockStart
+                    ? virtualizer.measureElement
+                    : undefined
+                }
                 className="absolute top-0 left-0 w-full"
                 style={{ transform: `translateY(${v.start}px)` }}
               >
@@ -266,12 +369,15 @@ function Loaded({
                   row={row}
                   text={row.type === 'line' ? (lines[row.line - 1] ?? '') : ''}
                   tokens={row.type === 'line' ? tokens?.[row.line - 1] : undefined}
+                  meta={meta}
+                  wrap={wrap}
                   cover={model.cover[row.line] ?? 0}
                   selected={
                     selected !== null && row.line >= selected.start && row.line <= selected.end
                   }
                   paneWidth={paneWidth}
                   onPick={pick}
+                  onLink={followLink}
                 />
               </div>
             );
@@ -288,10 +394,14 @@ function Toolbar({
   file,
   lines,
   selected,
+  wrap,
+  onToggleWrap,
 }: {
   file: string;
   lines: readonly string[];
   selected: LineRange | null;
+  wrap: boolean;
+  onToggleWrap: () => void;
 }) {
   const [copied, setCopied] = useState<'link' | 'lines'>();
   useEffect(() => {
@@ -310,13 +420,21 @@ function Toolbar({
     );
   };
   const button =
-    't-label inline-flex h-[22px] items-center px-1.5 text-secondary focus-inset hover:text-ink pointer-coarse:h-9 pointer-coarse:px-2.5';
+    't-label inline-flex h-[22px] items-center px-1.5 text-secondary focus-inset hover:text-ink transition-transform duration-100 ease-out active:scale-[0.97] pointer-coarse:h-9 pointer-coarse:px-2.5';
   return (
     <div className="flex h-8 shrink-0 items-center justify-between gap-3 border-resting border-b pr-1 pl-3 pointer-coarse:h-11">
       <span className="t-mono-s min-w-0 truncate" title={file}>
         {selected === null ? '' : lineHash(selected)}
       </span>
       <span className="flex shrink-0 items-center gap-px">
+        <button
+          type="button"
+          aria-pressed={wrap}
+          className={`${button} ${wrap ? 'text-ink' : ''}`}
+          onClick={onToggleWrap}
+        >
+          Wrap
+        </button>
         <button type="button" className={button} onClick={() => copy('link')}>
           {copied === 'link' ? 'Copied' : 'Copy link'}
         </button>
@@ -334,33 +452,79 @@ interface RowProps {
   row: SourceRow;
   text: string;
   tokens: ThemedToken[] | undefined;
+  meta: AelLineMeta | undefined;
+  wrap: boolean;
   cover: number;
   selected: boolean;
   paneWidth: number;
   onPick: (line: number, event: MouseEvent) => void;
+  onLink: (link: AelLink) => void;
 }
 
-/** The extent rule beside the code: inside an anchor, accent; elsewhere, nothing. */
-function Rail({ on }: { on: boolean }) {
+/** The extent rule beside the code: inside an anchor, accent; on a Forbid line, coral. */
+function Rail({ on, forbid }: { on: boolean; forbid: boolean }) {
   return (
     <span
       aria-hidden
-      className={`absolute top-0 bottom-0 w-0.5 ${on ? 'bg-accent' : ''}`}
+      className={`absolute top-0 bottom-0 w-0.5 ${forbid ? 'bg-forbid' : on ? 'bg-accent' : ''}`}
       style={{ left: GUTTER + 6 }}
     />
   );
 }
 
-function Row({ row, text, tokens, cover, selected, paneWidth, onPick }: RowProps) {
+/** Leading space count of `text` (for clean hanging-indent soft wraps). */
+function leadingSpaces(text: string): number {
+  let n = 0;
+  while (n < text.length && text[n] === ' ') n++;
+  return n;
+}
+
+function Row({
+  row,
+  text,
+  tokens,
+  meta,
+  wrap,
+  cover,
+  selected,
+  paneWidth,
+  onPick,
+  onLink,
+}: RowProps) {
   if (row.type === 'band') return <Band anchors={row.anchors} paneWidth={paneWidth} />;
   if (row.type === 'finding')
     return <Findings findings={row.findings} paneWidth={paneWidth} cover={cover > 0} />;
   const bg = selected ? 'bg-selection' : 'bg-ground';
+  const indent = wrap ? Math.min(20, leadingSpaces(text)) : 0;
+  const links = meta?.links;
+  const content =
+    tokens?.map((t) => {
+      const link = links?.get(t.offset);
+      if (link !== undefined) {
+        return (
+          <button
+            key={t.offset}
+            type="button"
+            title={aelLinkTitle(link)}
+            onClick={() => onLink(link)}
+            style={tokenStyle(t)}
+            className="inline cursor-pointer p-0 font-inherit underline decoration-current/40 underline-offset-2 hover:decoration-current"
+          >
+            {t.content}
+          </button>
+        );
+      }
+      return (
+        <span key={t.offset} style={tokenStyle(t)}>
+          {t.content}
+        </span>
+      );
+    }) ?? text;
   return (
     <div
       data-line={row.line}
       data-selected={selected || undefined}
-      className={`relative flex h-5 ${selected ? 'bg-selection' : ''}`}
+      className={`relative flex ${wrap ? 'min-h-5' : 'h-5'} ${selected ? 'bg-selection' : ''} ${meta?.blockStart ? 'mt-1.5 border-resting/50 border-t pt-1.5' : ''}`}
     >
       <button
         type="button"
@@ -372,14 +536,19 @@ function Row({ row, text, tokens, cover, selected, paneWidth, onPick }: RowProps
       >
         {row.line}
       </button>
-      <Rail on={cover > 0} />
-      <span className="whitespace-pre pr-6 pl-4">
-        {tokens?.map((t) => (
-          <span key={t.offset} style={tokenStyle(t)}>
-            {t.content}
+      <Rail on={cover > 0} forbid={meta?.forbid === true} />
+      {wrap ? (
+        <span className="min-w-0 flex-1 pr-4 pl-4">
+          <span
+            className="block whitespace-pre-wrap break-words leading-5"
+            style={{ paddingLeft: `${indent + 2}ch`, textIndent: `-${indent + 2}ch` }}
+          >
+            {content}
           </span>
-        )) ?? text}
-      </span>
+        </span>
+      ) : (
+        <span className="whitespace-pre pr-6 pl-4">{content}</span>
+      )}
     </div>
   );
 }
@@ -388,7 +557,7 @@ function Row({ row, text, tokens, cover, selected, paneWidth, onPick }: RowProps
 function Band({ anchors, paneWidth }: { anchors: readonly SourceAnchor[]; paneWidth: number }) {
   return (
     <div className="relative border-resting border-t pt-2 pb-1">
-      <Rail on />
+      <Rail on forbid={false} />
       <ul
         className="sticky left-0 flex flex-col gap-1.5 pr-4"
         style={{ width: paneWidth > 0 ? paneWidth : undefined, paddingLeft: GUTTER + 16 }}
@@ -431,7 +600,7 @@ function Findings({
 }) {
   return (
     <div className="relative py-1">
-      <Rail on={cover} />
+      <Rail on={cover} forbid={false} />
       <ul
         className="sticky left-0 flex flex-col gap-1 pr-4"
         style={{ width: paneWidth > 0 ? paneWidth : undefined, paddingLeft: GUTTER + 16 }}

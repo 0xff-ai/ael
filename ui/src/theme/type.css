@@ -11,6 +11,7 @@
     font-size: 13px;
     line-height: 20px;
     -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
   }
 }
 
@@ -95,6 +96,7 @@
   font-size: 11px;
   line-height: 16px;
   font-weight: 400;
+  font-feature-settings: "ss04", "tnum";
   color: var(--ael-secondary);
 }
 

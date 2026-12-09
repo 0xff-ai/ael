@@ -22,6 +22,7 @@ export function useShellKeys({
   onPlace,
   openJump,
   toggleExplorer,
+  toggleSpec,
 }: {
   ws: string;
   /** Entity keys in the Explorer's order. */
@@ -35,6 +36,8 @@ export function useShellKeys({
   openJump: () => void;
   /** One column: the Explorer's drawer. */
   toggleExplorer?: () => void;
+  /** Toggle the docked `.ael` spec pane (`\`). */
+  toggleSpec?: () => void;
 }) {
   const navigate = useNavigate();
   useEffect(() => {
@@ -58,6 +61,11 @@ export function useShellKeys({
         return;
       }
       if (e.metaKey || e.ctrlKey || e.altKey) return;
+      if (e.key === '\\' && toggleSpec !== undefined) {
+        e.preventDefault();
+        toggleSpec();
+        return;
+      }
       if ((e.key === '[' || e.key === ']') && along !== undefined) {
         const at = current === undefined ? -1 : sequence.indexOf(current);
         const next =
@@ -86,7 +94,7 @@ export function useShellKeys({
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [ws, sequence, current, along, onPlace, openJump, toggleExplorer, navigate]);
+  }, [ws, sequence, current, along, onPlace, openJump, toggleExplorer, toggleSpec, navigate]);
 }
 
 function fromField(target: EventTarget | null): boolean {

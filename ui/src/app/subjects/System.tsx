@@ -6,6 +6,7 @@ import { Suspense, useState } from 'react';
 import { mapQuery, scanQuery, useCheckReport, useGraph } from '../../ael/api';
 import type { ShellSearch } from '../../ael/search';
 import { Overview } from '../../chrome/Overview';
+import { SpecPane } from '../../chrome/SpecPane';
 import { MapView } from '../../review/MapView';
 import { RepoScanView } from '../../review/RepoScanView';
 import { Document, DocumentRow, SubjectHeader } from '../document';
@@ -16,6 +17,7 @@ import { Monograph } from './Monograph';
 export function SystemSubject({ ws, search }: { ws: string; search: ShellSearch }) {
   if (search.view === 'read') return <Monograph ws={ws} search={search} />;
   if (search.view === 'graph') return <GraphView ws={ws} search={search} />;
+  if (search.view === 'spec') return <SpecView ws={ws} search={search} />;
   return (
     <Document label="System">
       <DocumentRow
@@ -29,6 +31,27 @@ export function SystemSubject({ ws, search }: { ws: string; search: ShellSearch 
         }
       />
     </Document>
+  );
+}
+
+function SpecView({ ws, search }: { ws: string; search: ShellSearch }) {
+  const graph = useGraph(ws);
+  return (
+    <main
+      aria-label=".ael source"
+      data-testid="spec-view"
+      className="flex h-full min-h-[420px] flex-col overflow-hidden"
+    >
+      <SpecPane
+        ws={ws}
+        graph={graph}
+        current={search.at}
+        mapView={false}
+        documentView={false}
+        fullPage
+        onClose={() => {}}
+      />
+    </main>
   );
 }
 

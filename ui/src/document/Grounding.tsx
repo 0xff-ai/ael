@@ -148,7 +148,7 @@ export function GroundingCard({
   detail: ShowEntityDetail;
   pinned: boolean;
   /** Pin this entity (true) or let the margin follow the reader again (false). */
-  onPin: (pin: boolean) => void;
+  onPin?: (pin: boolean) => void;
   /** In a sheet: a close control in place of the pin. */
   onClose?: () => void;
 }) {
@@ -188,7 +188,7 @@ export function GroundingCard({
           >
             <XIcon size={14} aria-hidden />
           </button>
-        ) : (
+        ) : onPin !== undefined ? (
           <button
             type="button"
             aria-pressed={pinned}
@@ -203,7 +203,7 @@ export function GroundingCard({
               <PushPinIcon size={14} aria-hidden />
             )}
           </button>
-        )}
+        ) : null}
       </header>
       {hasCode && binding !== undefined && (
         <Part label="Code">

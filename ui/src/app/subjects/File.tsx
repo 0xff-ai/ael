@@ -21,9 +21,9 @@ type Tab = 'contract' | 'source';
 const TAB_LABEL: Record<Tab, string> = { contract: 'Edit contract', source: 'Source' };
 const TABS: readonly Tab[] = ['contract', 'source'];
 
-/** The reading a file opens on: the one named, else the source when lines are. */
-const fileTab = (tab: Tab | undefined, range: LineRange | null): Tab =>
-  tab ?? (range === null ? 'contract' : 'source');
+/** The reading a file opens on: the one named, else source for `.ael/` spec files or `#L` ranges. */
+const fileTab = (tab: Tab | undefined, range: LineRange | null, path: string): Tab =>
+  tab ?? (range !== null || path.startsWith('.ael/') ? 'source' : 'contract');
 
 export function FileSubject({
   ws,
@@ -49,14 +49,14 @@ export function FileSubject({
   const item = contract.data?.items[0];
   const readable =
     item?.status === 'ok' && item.contract.exists && item.contract.kind !== 'directory';
-  const tab = readable ? fileTab(search.tab, range) : 'contract';
+  const tab = readable ? fileTab(search.tab, range, path) : 'contract';
   const choose = (next: Tab) =>
     void navigate({
       to: '.',
       // Leave the URL bare when the choice is what it would open on anyway.
       search: (prev: ShellSearch) => ({
         ...prev,
-        tab: next === fileTab(undefined, range) ? undefined : next,
+        tab: next === fileTab(undefined, range, path) ? undefined : next,
       }),
       hash: true,
       replace: true,

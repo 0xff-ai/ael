@@ -69,9 +69,9 @@ export const shellSearch = themeSearch.extend({
    */
   at: entityKey.optional().catch(undefined),
 
-  // System: `read` is the whole spec as one document, `graph` the atlas; entity: `context` is
-  // what `ael inspect` gives an agent.
-  view: z.enum(['read', 'context', 'graph']).optional().catch(undefined),
+  // System: `read` is the whole spec as one document, `graph` the atlas, `spec` the full-screen
+  // `.ael` source browser; entity: `context` is what `ael inspect` gives an agent.
+  view: z.enum(['read', 'context', 'graph', 'spec']).optional().catch(undefined),
   /** Monograph order. Absent: by layer. */
   order: z.enum(ORDERS).optional().catch(undefined),
   /** Monograph and graph scope: one component and what it owns. */
@@ -113,6 +113,8 @@ export const shellSearch = themeSearch.extend({
   snippets: flag,
   /** Show the Markdown the CLI prints instead of the rendered context or dossier. */
   raw: flag,
+  /** Docked `.ael` spec pane open beside the active view. */
+  spec: flag,
   /** File: the edit contract or the source. Absent: the source when a `#L` range is named. */
   tab: z.enum(['contract', 'source']).optional().catch(undefined),
 });
@@ -159,6 +161,7 @@ export const carried = (search: ShellSearch): ShellSearch => ({
   theme: search.theme,
   marks: search.marks,
   order: search.order,
+  ...(search.spec !== undefined ? { spec: search.spec } : {}),
 });
 
 /** The document at `key`: its passage scrolled to and marked. */
@@ -185,5 +188,12 @@ export const atMap = (search: ShellSearch, key: string | undefined): ShellSearch
       }
     : {}),
   view: 'graph',
+  at: key,
+});
+
+/** The `.ael` source view at `key`. */
+export const atSpec = (search: ShellSearch, key: string): ShellSearch => ({
+  ...carried(search),
+  view: 'spec',
   at: key,
 });

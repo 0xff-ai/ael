@@ -9,7 +9,6 @@
 // moment, every lit one labelled) and fades the rest. Emphasis only restyles what is drawn, so
 // nothing here moves a node.
 import {
-  ArrowRightIcon,
   ArrowsInSimpleIcon,
   ArrowsOutSimpleIcon,
   CaretRightIcon,
@@ -44,7 +43,7 @@ import { STROKE } from '../diagrams/geometry';
 import { type AtlasGeometry, elbow, FRAME_HEAD, type PlacedNode } from './elk';
 import type { Highlight, NodeMarks, SpotClass, Spotlight, TrustMark } from './focus';
 import { markWords, spotClass } from './focus';
-import { type AtlasDrawing, type Card, nodeTitle, partsText } from './geometry';
+import { type AtlasDrawing, type Card, hasMixedKinds, nodeTitle, partsText } from './geometry';
 import type { AtlasEdge, AtlasNode, AtlasRel } from './projection';
 import { type Area, clampK, fitView, initialView, MAX_K, MIN_K, type View } from './view';
 
@@ -303,6 +302,48 @@ export function Canvas(props: CanvasProps) {
   };
 
   const highlighting = props.highlight.keys.size > 0;
+  const [hovered, setHovered] = useState<string>();
+  const handleHover = useCallback(
+    (key: string | undefined) => {
+      setHovered(key);
+      props.onHover(key);
+    },
+    [props.onHover],
+  );
+  const anchor = hovered ?? props.selected;
+  const showIcon = useMemo(() => hasMixedKinds(projection.nodes), [projection.nodes]);
+  const { forbidsByNode, litKeys } = useMemo(() => {
+    const forbids = new Map<string, ForbidRole>();
+    if (!highlighting) return { forbidsByNode: forbids, litKeys: props.highlight.keys };
+    if (anchor === undefined) {
+      for (const e of projection.edges) {
+        if (e.rel === 'forbids' && props.highlight.edges.has(e.id)) {
+          forbids.set(e.dst, 'forbidden');
+        }
+      }
+      return { forbidsByNode: forbids, litKeys: props.highlight.keys };
+    }
+    const usedByAnchor = new Set<string>();
+    const activeKeys = new Set<string>([anchor]);
+    for (const e of projection.edges) {
+      if (!props.highlight.edges.has(e.id)) continue;
+      if (e.rel === 'forbids') {
+        if (e.src === anchor) activeKeys.add(e.dst);
+      } else {
+        activeKeys.add(e.src);
+        activeKeys.add(e.dst);
+        if (e.src === anchor) usedByAnchor.add(e.dst);
+      }
+    }
+    for (const e of projection.edges) {
+      if (e.rel !== 'forbids' || !props.highlight.edges.has(e.id)) continue;
+      if (e.src !== anchor) continue;
+      // If `anchor` actively uses this container and forbids a collapsed child inside it,
+      // mark it as `partial` so it stays a normal used card instead of contradicting its arrow.
+      forbids.set(e.dst, usedByAnchor.has(e.dst) ? 'partial' : 'forbidden');
+    }
+    return { forbidsByNode: forbids, litKeys: activeKeys };
+  }, [highlighting, projection.edges, props.highlight.edges, props.highlight.keys, anchor]);
   const frameTitle =
     projection.level.kind === 'scope'
       ? nodeTitle(props.graph, projection.level.component)
@@ -359,11 +400,11 @@ export function Canvas(props: CanvasProps) {
               <div
                 key={n.key}
                 aria-hidden
-                className={`pointer-events-none absolute border-[1.5px] bg-ground/60 ${LAYER_BORDER[layerOfNode(atlasNodes, n.key)]} ${frameDim(props, n.key, highlighting)}`}
+                className={`pointer-events-none absolute border border-resting bg-panel/35 ${frameDim(props, n.key, highlighting)}`}
                 style={place(n.box)}
               />
             ))}
-          <Edges {...props} placed={placed} highlighting={highlighting} />
+          <Edges {...props} placed={placed} highlighting={highlighting} anchor={anchor} />
           {g.frame !== undefined && frameTitle !== undefined && (
             // Over the edges: those entering from above pass under the title.
             <span
@@ -390,12 +431,17 @@ export function Canvas(props: CanvasProps) {
                 card={card}
                 canvas={props}
                 highlighting={highlighting}
+                litKeys={litKeys}
+                showIcon={showIcon}
+                isAnchor={anchor === n.key}
+                forbidRole={forbidsByNode.get(n.key)}
+                onHover={handleHover}
                 onKeyDown={onNodeKey(n.key)}
                 onFocus={() => reveal(clickBox(n))}
               />
             );
           })}
-          <EdgeLabels {...props} placed={placed} highlighting={highlighting} />
+          <EdgeLabels {...props} placed={placed} highlighting={highlighting} anchor={anchor} />
         </div>
       </section>
       <ZoomControls
@@ -438,29 +484,33 @@ const clickBox = (n: PlacedNode): Box => n.label ?? n.box;
 
 const place = (b: Box) => ({ left: b.x, top: b.y, width: b.w, height: b.h });
 
-const LAYER_BORDER: Record<Layer, string> = {
-  intent: 'border-layer-intent',
-  architecture: 'border-layer-architecture',
-  behavior: 'border-layer-behavior',
-  reasoning: 'border-layer-reasoning',
+const LAYER_LEFT_BORDER: Record<Layer, string> = {
+  intent: 'border-l-2 border-l-layer-intent',
+  architecture: 'border-l-2 border-l-layer-architecture',
+  behavior: 'border-l-2 border-l-layer-behavior',
+  reasoning: 'border-l-2 border-l-layer-reasoning',
 };
 
-const layerOfNode = (nodes: ReadonlyMap<string, AtlasNode>, key: string): Layer =>
-  layerOf(nodes.get(key)?.entity.kind ?? 'component');
+type ForbidRole = 'forbidden' | 'partial';
 
 const outOfSpot = (p: CanvasProps, key: string) =>
   p.spotlight !== undefined && spotClass(p.spotlight, key) === 'out';
 
-/** Faded hard: outside the focus while something is focused, or outside the spotlight. */
-function dim(p: CanvasProps, key: string, highlighting: boolean): string {
-  const outOfFocus = highlighting && !p.highlight.keys.has(key);
-  return outOfFocus || outOfSpot(p, key) ? 'opacity-15' : '';
+/** Faded softly: outside the focus while something is focused, or outside the spotlight. */
+function dim(
+  p: CanvasProps,
+  key: string,
+  highlighting: boolean,
+  litKeys: ReadonlySet<string>,
+): string {
+  const outOfFocus = highlighting && !litKeys.has(key);
+  return outOfFocus || outOfSpot(p, key) ? 'opacity-20' : '';
 }
 
 /** An open container's frame keeps its members' context: it fades less. */
 function frameDim(p: CanvasProps, key: string, highlighting: boolean): string {
   const outOfFocus = highlighting && !p.highlight.keys.has(key);
-  return outOfFocus || outOfSpot(p, key) ? 'opacity-40' : '';
+  return outOfFocus || outOfSpot(p, key) ? 'opacity-35' : '';
 }
 
 // ---------------------------------------------------------------- nodes
@@ -484,6 +534,11 @@ function NodeView({
   card,
   canvas: p,
   highlighting,
+  litKeys,
+  showIcon,
+  isAnchor,
+  forbidRole,
+  onHover,
   onKeyDown,
   onFocus,
 }: {
@@ -492,6 +547,11 @@ function NodeView({
   card: Card;
   canvas: CanvasProps;
   highlighting: boolean;
+  litKeys: ReadonlySet<string>;
+  showIcon: boolean;
+  isAnchor: boolean;
+  forbidRole: ForbidRole | undefined;
+  onHover: (key: string | undefined) => void;
   onKeyDown: (e: KeyboardEvent) => void;
   onFocus: () => void;
 }) {
@@ -508,28 +568,52 @@ function NodeView({
   const steps = p.steps ? p.highlight.steps.get(key) : undefined;
   const mandatory = p.spotlight?.mandatory.has(key) ?? false;
   const selected = p.selected === key;
+  const lit = highlighting && litKeys.has(key);
+  const forbidden = forbidRole === 'forbidden';
   const inverse = spot === 'root' || spot === 'kept';
 
   const border = container
     ? 'border-transparent'
-    : node.stub
-      ? 'border-dashed border-rail'
-      : spot === 'shed'
-        ? `border-dashed ${LAYER_BORDER[layerOf(kind)]}`
-        : LAYER_BORDER[layerOf(kind)];
+    : forbidden
+      ? 'border-[1.5px] border-dashed border-forbid'
+      : node.stub
+        ? 'border border-dashed border-rail'
+        : spot === 'shed'
+          ? 'border border-dashed border-rail'
+          : selected || isAnchor
+            ? 'border border-ink'
+            : lit
+              ? 'border border-rail'
+              : 'border border-resting';
+  const layerAccent =
+    !container && showIcon && !forbidden && spot === undefined
+      ? LAYER_LEFT_BORDER[layerOf(kind)]
+      : '';
   const fill =
-    spot === undefined
-      ? node.stub
-        ? 'bg-ground text-secondary'
-        : 'bg-ground text-ink'
-      : SPOT_FILL[spot];
-  const iconTone = spot === 'root' ? 'text-on-invert' : spot === 'kept' ? 'text-bar' : undefined;
+    spot !== undefined
+      ? SPOT_FILL[spot]
+      : container
+        ? 'bg-transparent text-secondary'
+        : forbidden
+          ? 'bg-forbid-tint text-ink'
+          : node.stub
+            ? 'bg-ground text-secondary'
+            : 'bg-raised text-ink';
+  const iconTone =
+    spot === 'root'
+      ? 'text-on-invert'
+      : spot === 'kept'
+        ? 'text-bar'
+        : container
+          ? 'text-tertiary'
+          : undefined;
 
   const words = [
     card.owner === undefined ? title : `${card.owner} / ${title}`,
     kind,
     node.stub ? 'outside' : undefined,
     node.parts === undefined ? undefined : partsText(node.parts),
+    forbidden ? 'forbidden' : forbidRole === 'partial' ? 'contains forbidden component' : undefined,
     spot === undefined || spot === 'out' ? undefined : spot === 'root' ? 'spotlight root' : spot,
     mandatory ? 'mandatory' : undefined,
     ...markWords(marks),
@@ -555,20 +639,29 @@ function NodeView({
     });
   };
 
-  const button = `touch-hit flex w-7 shrink-0 items-center justify-center border-l-[1.5px] ${container ? 'border-resting' : LAYER_BORDER[layerOf(kind)]} hover:bg-selection focus-visible:outline-2 focus-visible:outline-accent`;
+  const button =
+    'touch-hit flex w-[26px] shrink-0 items-center justify-center text-tertiary hover:bg-selection/70 hover:text-ink transition-transform duration-100 ease-out active:scale-[0.97] focus-visible:outline-2 focus-visible:outline-accent';
   const textTone = inverse ? '' : 'text-secondary';
+  const padClass = container
+    ? showIcon
+      ? 'items-center pl-2 pr-2.5'
+      : 'items-center px-2.5'
+    : showIcon
+      ? 'items-start pl-2 pr-2.5 py-[5px]'
+      : 'items-start px-2.5 py-[5px]';
   return (
     <div
-      className={`absolute flex items-stretch ${container ? '' : 'border-[1.5px]'} ${border} ${fill} ${dim(p, key, highlighting)} ${selected ? 'outline-[1.5px] outline-accent outline-offset-[3px]' : ''}`}
+      className={`absolute flex items-stretch ${border} ${layerAccent} ${fill} ${dim(p, key, highlighting, litKeys)} ${selected ? 'outline-[1.5px] outline-accent outline-offset-[2px]' : ''}`}
       style={place(box)}
       data-atlas-node
-      data-lit={highlighting ? (p.highlight.keys.has(key) ? 'lit' : 'faded') : undefined}
+      data-lit={highlighting ? (lit ? 'lit' : 'faded') : undefined}
+      data-forbid={forbidRole}
       // Hover is a mouse's: a touch screen focuses by tapping (the selection).
       onPointerEnter={(e) => {
-        if (e.pointerType !== 'touch') p.onHover(key);
+        if (e.pointerType !== 'touch') onHover(key);
       }}
       onPointerLeave={(e) => {
-        if (e.pointerType !== 'touch') p.onHover(undefined);
+        if (e.pointerType !== 'touch') onHover(undefined);
       }}
     >
       {marks !== undefined && marks.findings > 0 && (
@@ -583,23 +676,34 @@ function NodeView({
       {steps !== undefined && (
         <span
           aria-hidden
-          className="t-mono-s pointer-events-none absolute -top-2.5 -left-2 z-10 bg-invert px-1 text-on-invert"
+          className="t-note pointer-events-none absolute -top-2.5 -left-2 z-10 bg-invert px-1 font-medium text-on-invert"
         >
           {steps.join(', ')}
         </span>
       )}
-      <Corner marks={marks} trust={trust} />
+      {forbidden && !container && (
+        <span
+          aria-hidden
+          className="pointer-events-none absolute -top-2 -right-2 z-10 flex size-[18px] items-center justify-center border border-forbid bg-forbid-tint text-forbid"
+        >
+          <ProhibitIcon size={11} weight="bold" aria-hidden />
+        </span>
+      )}
+      {!forbidden && <Corner marks={marks} trust={trust} />}
       <Link
         to="/w/$ws"
         params={{ ws }}
-        search={(prev: unknown) => atMap(shellSearch.parse(prev), key)}
+        search={(prev: unknown) => ({
+          ...atMap(shellSearch.parse(prev), key),
+          spec: undefined,
+        })}
         resetScroll={false}
         onClick={onClick}
         onFocus={() => {
           onFocus();
-          p.onHover(key);
+          onHover(key);
         }}
-        onBlur={() => p.onHover(undefined)}
+        onBlur={() => onHover(undefined)}
         onKeyDown={onKeyDown}
         // A card drills into its interior on a double click (the map card has the button).
         onDoubleClick={(e) => {
@@ -611,16 +715,17 @@ function NodeView({
         data-atlas-key={key}
         aria-current={selected ? 'true' : undefined}
         aria-label={words.join(', ')}
-        title={title}
-        className={`flex min-w-0 flex-1 gap-1.5 outline-offset-2 focus-visible:outline-2 focus-visible:outline-accent ${container ? 'items-center px-2.5' : 'items-start px-2.5 py-[3.5px]'}`}
+        className={`flex min-w-0 flex-1 gap-1.5 outline-offset-2 focus-visible:outline-2 focus-visible:outline-accent ${padClass}`}
       >
-        <KindIcon
-          kind={kind}
-          className={`shrink-0 ${container ? '' : 'mt-0.5'} ${iconTone ?? ''}`}
-        />
+        {showIcon && (
+          <KindIcon
+            kind={kind}
+            className={`shrink-0 ${container ? '' : 'mt-0.5'} ${iconTone ?? ''}`}
+          />
+        )}
         <span className="flex min-w-0 flex-1 flex-col">
           {card.owner !== undefined && (
-            <span className={`t-body truncate leading-[18px] ${textTone}`}>{card.owner}</span>
+            <span className={`t-note truncate leading-[16px] ${textTone}`}>{card.owner}</span>
           )}
           {card.lines.map((line, i) => (
             <span
@@ -633,20 +738,11 @@ function NodeView({
           ))}
           {node.parts !== undefined && (
             <span
-              className={`t-mono flex items-center gap-2.5 whitespace-nowrap leading-4 ${textTone}`}
+              className={`t-note inline-flex items-center gap-1.5 whitespace-nowrap leading-4 ${textTone}`}
             >
               <span>{partsText(node.parts)}</span>
-              {(node.rolled?.uses ?? 0) > 0 && (
-                <span className="flex items-center gap-[3px]">
-                  <ArrowRightIcon size={12} aria-hidden />
-                  {node.rolled?.uses}
-                </span>
-              )}
-              {(node.rolled?.forbids ?? 0) > 0 && (
-                <span className={`flex items-center gap-[3px] ${inverse ? '' : 'text-forbid'}`}>
-                  <ProhibitIcon size={12} aria-hidden />
-                  {node.rolled?.forbids}
-                </span>
+              {forbidRole === 'partial' && (
+                <ProhibitIcon size={11} aria-hidden className={inverse ? '' : 'text-forbid'} />
               )}
             </span>
           )}
@@ -662,9 +758,9 @@ function NodeView({
           className={button}
         >
           {node.open === true ? (
-            <ArrowsInSimpleIcon size={14} aria-hidden />
+            <ArrowsInSimpleIcon size={13} aria-hidden />
           ) : (
-            <ArrowsOutSimpleIcon size={14} aria-hidden />
+            <ArrowsOutSimpleIcon size={13} aria-hidden />
           )}
         </button>
       )}
@@ -676,7 +772,7 @@ function NodeView({
           onClick={() => p.onDrill(key)}
           className={button}
         >
-          <CaretRightIcon size={14} aria-hidden />
+          <CaretRightIcon size={13} aria-hidden />
         </button>
       )}
     </div>
@@ -754,43 +850,137 @@ export const REL_LABEL: Record<AtlasRel, string> = {
 type EdgeLayerProps = CanvasProps & {
   placed: ReadonlyMap<string, PlacedNode>;
   highlighting: boolean;
+  anchor: string | undefined;
 };
 
 interface DrawnEdge {
   edge: AtlasEdge;
   points: readonly Point[];
+  /** Cubic Bezier control points when curving around intermediate boxes instead of orthogonal bends. */
+  curve?: { start: Point; c1: Point; c2: Point; end: Point };
   lit: boolean;
+  bypass: boolean;
+}
+
+/** Whether orthogonal polyline `pts` crosses the interior of any box in `obstacles`. */
+function hitsObstacle(pts: readonly Point[], obstacles: readonly Box[]): boolean {
+  for (let i = 1; i < pts.length; i++) {
+    const a = pts[i - 1] as Point;
+    const b = pts[i] as Point;
+    const minX = Math.min(a.x, b.x);
+    const maxX = Math.max(a.x, b.x);
+    const minY = Math.min(a.y, b.y);
+    const maxY = Math.max(a.y, b.y);
+    for (const o of obstacles) {
+      if (maxX > o.x + 2 && minX < o.x + o.w - 2 && maxY > o.y + 2 && minY < o.y + o.h - 2) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
+/** A gentle peripheral Bezier curve between `a` and `b` that bows clear of intermediate boxes. */
+function bypassCurve(
+  a: Box,
+  b: Box,
+  obstacles: readonly Box[],
+  preferSide?: 'left' | 'right',
+): { start: Point; c1: Point; c2: Point; end: Point } {
+  const minY = Math.min(a.y, b.y);
+  const maxY = Math.max(a.y + a.h, b.y + b.h);
+  const between = obstacles.filter((o) => o.y + o.h > minY && o.y < maxY);
+  const minLeft = between.reduce((m, o) => Math.min(m, o.x), Math.min(a.x, b.x));
+  const maxRight = between.reduce((m, o) => Math.max(m, o.x + o.w), Math.max(a.x + a.w, b.x + b.w));
+  const midX = (a.x + a.w / 2 + b.x + b.w / 2) / 2;
+  const goRight =
+    preferSide === 'right'
+      ? true
+      : preferSide === 'left'
+        ? false
+        : maxRight - midX <= midX - minLeft;
+  const start = { x: goRight ? a.x + a.w : a.x, y: a.y + a.h / 2 };
+  const end = { x: goRight ? b.x + b.w : b.x, y: b.y + b.h / 2 };
+  // Longer spans bow further out so nested arcs stay concentric instead of crossing.
+  const span = Math.abs(end.y - start.y);
+  const pad = 18 + Math.min(44, span * 0.09);
+  const gutterX = goRight ? maxRight + pad : minLeft - pad;
+  return {
+    start,
+    c1: { x: gutterX, y: start.y },
+    c2: { x: gutterX, y: end.y },
+    end,
+  };
 }
 
 /**
  * The edges on show: the resting skeleton the layout routed (those the overlays keep), and,
- * while a node is lit, every edge of its, routed for the moment if the layout left it out.
+ * while a node is lit, its own edges: `uses` routed orthogonally (or curved on the right flank
+ * when blocked), and outgoing pure `forbids` drawn as hatched coral curves on the left flank.
  */
 function drawnEdges(p: EdgeLayerProps): DrawnEdge[] {
   const routes = new Map(p.drawing.geometry.edges.map((e) => [e.id, e.points]));
   const resting = new Set(p.edges.map((e) => e.id));
+  const allLeafBoxes = p.drawing.geometry.nodes.filter((n) => n.label === undefined);
+  const usedByAnchor = new Set<string>();
+  if (p.anchor !== undefined) {
+    for (const e of p.drawing.projection.edges) {
+      if (e.rel !== 'forbids' && e.src === p.anchor && p.highlight.edges.has(e.id)) {
+        usedByAnchor.add(e.dst);
+      }
+    }
+  }
   const out: DrawnEdge[] = [];
   for (const e of p.drawing.projection.edges) {
     const lit = p.highlight.edges.has(e.id);
     const route = routes.get(e.id);
-    if (lit) {
+    if (e.rel === 'forbids') {
+      const showLitForbid =
+        lit && (p.anchor === undefined || (e.src === p.anchor && !usedByAnchor.has(e.dst)));
+      if (!showLitForbid && !resting.has(e.id)) continue;
       const a = p.placed.get(e.src);
       const b = p.placed.get(e.dst);
-      const points = route ?? (a && b ? elbow(clickBox(a), clickBox(b)) : undefined);
-      if (points !== undefined && points.length >= 2) out.push({ edge: e, points, lit });
+      if (a === undefined || b === undefined) continue;
+      const obstacles = allLeafBoxes
+        .filter((n) => n.key !== e.src && n.key !== e.dst)
+        .map((n) => n.box);
+      const curve = bypassCurve(clickBox(a), clickBox(b), obstacles, 'left');
+      out.push({
+        edge: e,
+        points: [curve.start, curve.end],
+        curve,
+        lit: showLitForbid,
+        bypass: true,
+      });
+      continue;
+    }
+    if (lit) {
+      if (route !== undefined && route.length >= 2) {
+        out.push({ edge: e, points: route, lit, bypass: false });
+      } else {
+        const a = p.placed.get(e.src);
+        const b = p.placed.get(e.dst);
+        if (a === undefined || b === undefined) continue;
+        const pts = elbow(clickBox(a), clickBox(b));
+        const obstacles = allLeafBoxes
+          .filter((n) => n.key !== e.src && n.key !== e.dst)
+          .map((n) => n.box);
+        if (hitsObstacle(pts, obstacles)) {
+          const curve = bypassCurve(clickBox(a), clickBox(b), obstacles, 'right');
+          out.push({ edge: e, points: [curve.start, curve.end], curve, lit, bypass: true });
+        } else if (pts.length >= 2) {
+          out.push({ edge: e, points: pts, lit, bypass: true });
+        }
+      }
     } else if (resting.has(e.id)) {
-      const points =
-        route ??
-        (e.rel === 'forbids' ? forbidRoute(p.placed.get(e.src), p.placed.get(e.dst)) : undefined);
-      if (points !== undefined && points.length >= 2) out.push({ edge: e, points, lit });
+      if (route !== undefined && route.length >= 2) {
+        out.push({ edge: e, points: route, lit, bypass: false });
+      }
     }
   }
   // Lit edges over the rest.
   return out.sort((a, b) => Number(a.lit) - Number(b.lit));
 }
-
-const forbidRoute = (a: PlacedNode | undefined, b: PlacedNode | undefined) =>
-  a === undefined || b === undefined ? undefined : elbow(clickBox(a), clickBox(b));
 
 function Edges(p: EdgeLayerProps) {
   const edges = drawnEdges(p);
@@ -801,25 +991,40 @@ function Edges(p: EdgeLayerProps) {
       height={p.drawing.geometry.height}
       className="pointer-events-none absolute top-0 left-0 overflow-visible"
     >
-      {edges.map(({ edge: e, points, lit }) => {
+      {edges.map(({ edge: e, points, curve, lit, bypass }) => {
         const crossing = p.trust?.crossings.has(e.id) ?? false;
         const faded =
           (p.highlighting && !lit) || outOfSpot(p, e.src) || outOfSpot(p, e.dst)
             ? 'opacity-15'
             : '';
-        // Forbids are red but quiet until their end is focused: the uses read first.
+        const outgoing = p.anchor !== undefined && e.src === p.anchor;
+        const incoming = p.anchor !== undefined && e.dst === p.anchor && !outgoing;
         const paint: EdgePaint =
           e.rel === 'forbids'
             ? lit || crossing
               ? 'forbid'
               : 'forbidQuiet'
-            : lit || crossing
+            : crossing
               ? 'ink'
-              : 'rail';
-        const width = crossing ? STROKE * 2 : lit ? STROKE * 1.5 : STROKE;
+              : lit
+                ? bypass
+                  ? 'inkSoft'
+                  : incoming
+                    ? 'inkMuted'
+                    : 'ink'
+                : 'railQuiet';
+        const width = crossing
+          ? STROKE * 2
+          : lit
+            ? bypass
+              ? STROKE * 1.1
+              : incoming
+                ? STROKE * 1.2
+                : STROKE * 1.5
+            : STROKE;
         return (
           <g key={e.id} className={faded} data-rel={e.rel} data-lit={lit ? '' : undefined}>
-            <EdgeLine points={points} rel={e.rel} paint={paint} width={width} />
+            <EdgeLine points={points} curve={curve} rel={e.rel} paint={paint} width={width} />
           </g>
         );
       })}
@@ -827,12 +1032,18 @@ function Edges(p: EdgeLayerProps) {
   );
 }
 
-const LABEL = { h: 16, char: 6.6, pad: 8 } as const;
+const LABEL = { h: 16, char: 6.2, pad: 8 } as const;
+/** Relations whose geometry already speaks for itself: no redundant text pills on the canvas. */
+const SELF_EVIDENT_RELS: ReadonlySet<AtlasRel> = new Set(['uses', 'forbids']);
 
-/** Labels on the lit edges, each on its longest run, nudged along it off the others. */
+/** Labels on non-obvious lit edges (scoped interiors), set in proportional `t-note` clear of nodes. */
 function EdgeLabels(p: EdgeLayerProps) {
   if (!p.highlighting) return null;
-  const lit = drawnEdges(p).filter((d) => d.lit);
+  const lit = drawnEdges(p).filter(
+    (d) => d.lit && d.curve === undefined && !SELF_EVIDENT_RELS.has(d.edge.rel),
+  );
+  if (lit.length === 0) return null;
+  const obstacles = p.drawing.geometry.nodes.map(clickBox);
   const taken: Box[] = [];
   const out: ReactNode[] = [];
   for (const { edge, points } of lit) {
@@ -842,11 +1053,11 @@ function EdgeLabels(p: EdgeLayerProps) {
     if (run === undefined) continue;
     const [a, b] = run;
     let spot: Box | undefined;
-    for (const t of [0.5, 0.3, 0.7, 0.15, 0.85]) {
+    for (const t of [0.5, 0.3, 0.7, 0.2, 0.8]) {
       const cx = a.x + (b.x - a.x) * t;
       const cy = a.y + (b.y - a.y) * t;
       const box = { x: cx - w / 2, y: cy - LABEL.h / 2, w, h: LABEL.h };
-      if (!taken.some((o) => overlaps(o, box))) {
+      if (!obstacles.some((o) => overlaps(o, box)) && !taken.some((o) => overlaps(o, box))) {
         spot = box;
         break;
       }
@@ -858,7 +1069,7 @@ function EdgeLabels(p: EdgeLayerProps) {
         key={edge.id}
         aria-hidden
         data-edge-label={edge.rel}
-        className={`t-mono-s pointer-events-none absolute z-20 bg-ground text-center ${edge.rel === 'forbids' ? 'text-forbid' : 'text-ink'}`}
+        className="t-note pointer-events-none absolute z-20 bg-ground/95 text-center text-ink"
         style={{ left: spot.x, top: spot.y, width: spot.w, lineHeight: `${LABEL.h}px` }}
       >
         {text}
@@ -886,32 +1097,100 @@ function longestRun(points: readonly Point[]): [Point, Point] | undefined {
   return best;
 }
 
+/** Converts an orthogonal polyline into a smooth SVG path with `radius` px rounded corners. */
+function roundedOrthoPath(points: readonly Point[], radius = 6): string {
+  const first = points[0];
+  if (first === undefined) return '';
+  if (points.length === 2) {
+    const second = points[1] as Point;
+    return `M ${first.x} ${first.y} L ${second.x} ${second.y}`;
+  }
+  let d = `M ${first.x} ${first.y}`;
+  for (let i = 1; i < points.length - 1; i++) {
+    const prev = points[i - 1] as Point;
+    const curr = points[i] as Point;
+    const next = points[i + 1] as Point;
+    const d1 = Math.hypot(curr.x - prev.x, curr.y - prev.y);
+    const d2 = Math.hypot(next.x - curr.x, next.y - curr.y);
+    const r = Math.min(radius, d1 / 2, d2 / 2);
+    if (r < 0.5) {
+      d += ` L ${curr.x} ${curr.y}`;
+      continue;
+    }
+    const bx = curr.x - ((curr.x - prev.x) / d1) * r;
+    const by = curr.y - ((curr.y - prev.y) / d1) * r;
+    const ax = curr.x + ((next.x - curr.x) / d2) * r;
+    const ay = curr.y + ((next.y - curr.y) / d2) * r;
+    d += ` L ${bx} ${by} Q ${curr.x} ${curr.y} ${ax} ${ay}`;
+  }
+  const last = points[points.length - 1] as Point;
+  d += ` L ${last.x} ${last.y}`;
+  return d;
+}
+
 const STROKE_CLASS = {
   ink: 'stroke-ink',
+  inkMuted: 'stroke-ink/60',
+  inkSoft: 'stroke-ink/40',
   rail: 'stroke-rail',
+  railQuiet: 'stroke-rail/55',
   forbid: 'stroke-forbid',
-  forbidQuiet: 'stroke-forbid/50',
+  forbidQuiet: 'stroke-forbid/40',
 };
 const FILL_CLASS = {
   ink: 'fill-ink',
+  inkMuted: 'fill-ink/60',
+  inkSoft: 'fill-ink/40',
   rail: 'fill-rail',
+  railQuiet: 'fill-rail/55',
   forbid: 'fill-forbid',
-  forbidQuiet: 'fill-forbid/50',
+  forbidQuiet: 'fill-forbid/40',
 };
 type EdgePaint = keyof typeof STROKE_CLASS;
 
 export function EdgeLine({
   points,
+  curve,
   rel,
   paint,
   width = STROKE,
 }: {
   points: readonly Point[];
+  curve?: { start: Point; c1: Point; c2: Point; end: Point };
   rel: AtlasRel;
   paint: EdgePaint;
   width?: number;
 }) {
   const [atSrc, atDst] = ENDS[rel];
+  const hatched = rel === 'forbids';
+  if (curve !== undefined) {
+    const d = `M ${curve.start.x} ${curve.start.y} C ${curve.c1.x} ${curve.c1.y} ${curve.c2.x} ${curve.c2.y} ${curve.end.x} ${curve.end.y}`;
+    return (
+      <>
+        <path
+          d={d}
+          className={`fill-none ${STROKE_CLASS[paint]}`}
+          strokeWidth={hatched ? Math.max(1, width * 0.85) : width}
+          strokeDasharray={hatched ? '4 3' : DASH[rel]}
+          strokeLinecap={hatched ? 'butt' : 'round'}
+        />
+        {hatched && (
+          <path
+            d={d}
+            className={`fill-none ${STROKE_CLASS[paint]}`}
+            strokeWidth={Math.max(5.5, width * 4.5)}
+            strokeDasharray="1.25 6.75"
+            strokeLinecap="butt"
+            opacity={0.75}
+          />
+        )}
+        {atSrc !== undefined && (
+          <End mark={atSrc} tip={curve.start} from={curve.c1} paint={paint} />
+        )}
+        {atDst !== undefined && <End mark={atDst} tip={curve.end} from={curve.c2} paint={paint} />}
+      </>
+    );
+  }
   const first = points[0];
   const second = points[1];
   const last = points[points.length - 1];
@@ -919,16 +1198,27 @@ export function EdgeLine({
   if (first === undefined || second === undefined || last === undefined || before === undefined) {
     return null;
   }
+  const d = roundedOrthoPath(points, 6);
   return (
     <>
-      <polyline
-        points={points.map((q) => `${q.x},${q.y}`).join(' ')}
+      <path
+        d={d}
         className={`fill-none ${STROKE_CLASS[paint]}`}
-        strokeWidth={width}
-        strokeDasharray={DASH[rel]}
-        strokeLinecap="square"
-        strokeLinejoin="miter"
+        strokeWidth={hatched ? Math.max(1, width * 0.85) : width}
+        strokeDasharray={hatched ? '4 3' : DASH[rel]}
+        strokeLinecap={hatched ? 'butt' : 'round'}
+        strokeLinejoin="round"
       />
+      {hatched && (
+        <path
+          d={d}
+          className={`fill-none ${STROKE_CLASS[paint]}`}
+          strokeWidth={Math.max(5.5, width * 4.5)}
+          strokeDasharray="1.25 6.75"
+          strokeLinecap="butt"
+          opacity={0.75}
+        />
+      )}
       {atSrc !== undefined && <End mark={atSrc} tip={first} from={second} paint={paint} />}
       {atDst !== undefined && <End mark={atDst} tip={last} from={before} paint={paint} />}
     </>
@@ -1019,12 +1309,12 @@ function ZoomControls({
   place: { top?: number; right?: number; bottom?: number | string; left?: number };
 }) {
   const button =
-    'touch-hit t-label flex h-7 min-w-7 items-center justify-center px-1.5 text-ink hover:bg-selection focus-visible:outline-2 focus-visible:outline-accent disabled:text-tertiary pointer-coarse:h-9 pointer-coarse:min-w-9';
+    'touch-hit t-label flex h-7 min-w-7 items-center justify-center px-1.5 text-ink hover:bg-selection transition-transform duration-100 ease-out active:scale-[0.97] disabled:active:scale-100 focus-visible:outline-2 focus-visible:outline-accent disabled:text-tertiary pointer-coarse:h-9 pointer-coarse:min-w-9';
   return (
     <div
       role="toolbar"
       aria-label="Zoom"
-      className="absolute flex items-center border border-resting bg-ground"
+      className="absolute flex items-center border border-resting bg-raised/95"
       style={place}
     >
       <button
@@ -1037,7 +1327,7 @@ function ZoomControls({
       >
         <MinusIcon size={14} aria-hidden />
       </button>
-      <span className="t-mono-s w-10 text-center" aria-live="polite">
+      <span className="t-note w-10 text-center tabular-nums" aria-live="polite">
         {Math.round(zoom * 100)}%
       </span>
       <button

@@ -156,9 +156,12 @@ export function GraphView({ ws, search }: { ws: string; search: ShellSearch }) {
   const toolbarH = useHeight(toolbar);
   const sheet = useRef<HTMLDivElement>(null);
   const sheetH = useHeight(sheet);
+  // When the docked `.ael` pane is open on desktop (default), it hosts the unified `.ael | Summary`
+  // panel so the System map never shows two competing right-hand sidebars.
+  const dockedSpec = !stacked && search.spec !== false;
   // The card stays for the selection; a hover only previews over it.
-  const cardKey = hovered ?? at;
-  const side = !stacked && (at !== undefined || railOpen);
+  const cardKey = dockedSpec ? undefined : (hovered ?? at);
+  const side = !stacked && ((!dockedSpec && at !== undefined) || railOpen);
   const inset = {
     top: toolbarH + GUTTER + 8,
     right: side ? SIDE_W + GUTTER * 2 : 0,
@@ -320,6 +323,7 @@ export function GraphView({ ws, search }: { ws: string; search: ShellSearch }) {
   const key = (
     <Key
       rels={[...new Set(edges.map((e) => e.rel))]}
+      hasForbids={shown.edges.some((e) => e.rel === 'forbids')}
       spotlight={spotlight.spotlight !== undefined}
       trust={trust === undefined ? [] : [...new Set([...trust.glyphs.values()].flat())]}
       crossings={trust !== undefined && trust.crossings.size > 0}
@@ -505,7 +509,7 @@ function MapCard({
               aria-label="Clear selection"
               title="Clear selection"
               onClick={onClose}
-              className="touch-hit flex size-6 shrink-0 items-center justify-center text-secondary hover:text-ink"
+              className="touch-hit flex size-6 shrink-0 items-center justify-center text-secondary hover:text-ink transition-transform duration-100 ease-out active:scale-[0.97]"
             >
               <XIcon size={14} aria-hidden />
             </button>
@@ -514,9 +518,7 @@ function MapCard({
         {d.entity.statement !== '' && (
           <p className="t-body line-clamp-4 text-pretty">{d.entity.statement}</p>
         )}
-        {node?.parts !== undefined && (
-          <p className="t-mono text-secondary">{partsText(node.parts)}</p>
-        )}
+        {node?.parts !== undefined && <p className="t-label">{partsText(node.parts)}</p>}
         {groups.map((g) => (
           <div key={g.label} className="flex flex-col gap-1">
             <span className={`t-label ${g.tone === 'forbid' ? 'text-forbid' : ''}`}>{g.label}</span>
@@ -744,7 +746,7 @@ function SpotlightBar({
         <>
           <div className="flex min-w-0 flex-1 items-center gap-3 sm:min-w-[260px]">
             <BudgetSlider budget={state.budget} onDraft={onDraft} onCommit={onBudget} />
-            <span className="t-mono shrink-0 text-right" aria-live="polite">
+            <span className="t-label shrink-0 text-right tabular-nums text-ink" aria-live="polite">
               {state.tokens === undefined ? '' : `${state.tokens.toLocaleString()} / `}
               {unlimited ? 'unlimited' : `${state.budget.toLocaleString()} tok`}
             </span>
@@ -779,12 +781,14 @@ const SPOT_LABEL: Record<Exclude<SpotClass, 'out'>, string> = {
 /** What the drawing's strokes and fills mean, for what is on screen. */
 function Key({
   rels,
+  hasForbids,
   spotlight,
   trust,
   crossings,
   findings,
 }: {
   rels: readonly AtlasRel[];
+  hasForbids: boolean;
   spotlight: boolean;
   trust: readonly TrustMark[];
   crossings: boolean;
@@ -804,6 +808,22 @@ function Key({
       </svg>
     </KeyItem>
   ));
+  if (hasForbids && !rels.includes('forbids')) {
+    items.push(
+      <KeyItem key="forbids-card" label="forbids" tone="forbid">
+        <svg aria-hidden width={32} height={12} className="overflow-visible">
+          <EdgeLine
+            points={[
+              { x: 1, y: 6 },
+              { x: 31, y: 6 },
+            ]}
+            rel="forbids"
+            paint="forbid"
+          />
+        </svg>
+      </KeyItem>,
+    );
+  }
   if (spotlight) {
     for (const cls of ['root', 'kept', 'shed'] as const) {
       items.push(

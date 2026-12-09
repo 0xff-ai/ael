@@ -23,10 +23,10 @@
   --ael-on-bar-secondary: #9b9794;
   --ael-invert: #120f0d;
   --ael-on-invert: #f3efec;
-  --ael-layer-intent: #3e3088;
-  --ael-layer-architecture: #1d4987;
-  --ael-layer-behavior: #007397;
-  --ael-layer-reasoning: #009393;
+  --ael-layer-intent: #69399d;
+  --ael-layer-architecture: #1d4f91;
+  --ael-layer-behavior: #0e6f56;
+  --ael-layer-reasoning: #8f5608;
   --ael-accent: #0c47f3;
   --ael-yellow: #edff00;
   --ael-selection: #dde3ff;
@@ -39,15 +39,15 @@
   --ael-forbid: oklch(0.5 0.16 27);
   --ael-forbid-tint: oklch(0.915 0.028 27);
   /* Layer tints (reading view chips): the layer hue as a pale fill under ink text. */
-  --ael-tint-intent: #e5e5fd;
-  --ael-tint-architecture: #dbe9fe;
-  --ael-tint-behavior: #d3edf9;
-  --ael-tint-reasoning: #d0efee;
+  --ael-tint-intent: #e9dff5;
+  --ael-tint-architecture: #dbe8f8;
+  --ael-tint-behavior: #d2ece3;
+  --ael-tint-reasoning: #f2e4cc;
   /* Layer colours that read on the invert fill: the other theme's layer colours. */
-  --ael-layer-intent-inv: #8b87d6;
-  --ael-layer-architecture-inv: #7dacf3;
-  --ael-layer-behavior-inv: #6ad3ff;
-  --ael-layer-reasoning-inv: #70f3f2;
+  --ael-layer-intent-inv: #c09cf5;
+  --ael-layer-architecture-inv: #7cb2f8;
+  --ael-layer-behavior-inv: #5cd4a6;
+  --ael-layer-reasoning-inv: #e6b35c;
   /* Popups: an offset ink shadow in light; an outline instead in dark. */
   --ael-popup-shadow: 4px 4px 0 rgb(18 15 13 / 0.12);
   --ael-popup-outline: transparent;
@@ -68,24 +68,24 @@
   --ael-on-bar-secondary: #9b9794;
   --ael-invert: #f3efec;
   --ael-on-invert: #120f0d;
-  --ael-layer-intent: #8b87d6;
-  --ael-layer-architecture: #7dacf3;
-  --ael-layer-behavior: #6ad3ff;
-  --ael-layer-reasoning: #70f3f2;
+  --ael-layer-intent: #c09cf5;
+  --ael-layer-architecture: #7cb2f8;
+  --ael-layer-behavior: #5cd4a6;
+  --ael-layer-reasoning: #e6b35c;
   --ael-accent: #cedeff;
   --ael-yellow: #edff00;
   --ael-selection: #2b2f45;
   --ael-forbid: oklch(0.72 0.13 24);
   --ael-forbid-tint: oklch(0.27 0.035 24);
   /* The layer colour at 20% over ground. */
-  --ael-tint-intent: #312e3c;
-  --ael-tint-architecture: #2e3641;
-  --ael-tint-behavior: #2a3d44;
-  --ael-tint-reasoning: #2b4441;
-  --ael-layer-intent-inv: #3e3088;
-  --ael-layer-architecture-inv: #1d4987;
-  --ael-layer-behavior-inv: #007397;
-  --ael-layer-reasoning-inv: #009393;
+  --ael-tint-intent: #332b40;
+  --ael-tint-architecture: #283342;
+  --ael-tint-behavior: #223831;
+  --ael-tint-reasoning: #3b3122;
+  --ael-layer-intent-inv: #69399d;
+  --ael-layer-architecture-inv: #1d4f91;
+  --ael-layer-behavior-inv: #0e6f56;
+  --ael-layer-reasoning-inv: #8f5608;
   --ael-popup-shadow: none;
   --ael-popup-outline: var(--ael-tertiary);
 }

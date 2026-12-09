@@ -3,12 +3,21 @@
 import { Link } from '@tanstack/react-router';
 import type { ReactNode } from 'react';
 import type { Graph } from '../ael/graph';
+import { keyOf, LAYER_ORDER, type Layer, layerOf } from '../ael/keys';
 import type { CheckReport, MapComponent, MapReport } from '../ael/schema';
-import { carried, shellSearch } from '../ael/search';
+import { atDocument, carried, shellSearch } from '../ael/search';
 import { CapsLabel, FileLink, useScope } from '../atoms';
 import { BoundaryMatrix } from '../diagrams';
+import { TONE } from '../reading/tone';
 import { CoverageMeter, StatusPlate } from '../review';
 import { StubRow } from './StubRow';
+
+const FACET_LABEL: Record<Layer, string> = {
+  intent: 'Intent',
+  architecture: 'Architecture',
+  behavior: 'Behavior',
+  reasoning: 'Reasoning',
+};
 
 export function Overview({
   graph,
@@ -49,9 +58,51 @@ export function Overview({
           )}
         </div>
       )}
+      <FacetLegend graph={graph} />
       {roots.length > 0 && <Group label="Root components">{stubs(roots)}</Group>}
       <BoundaryMatrix graph={graph} action={<GraphLink />} />
     </div>
+  );
+}
+
+/** The four facets with their counts and colour swatches: teaches the palette at a glance. */
+function FacetLegend({ graph }: { graph: Graph }) {
+  const { ws } = useScope();
+  const counts = new Map<Layer, { count: number; first?: string }>();
+  for (const layer of LAYER_ORDER) counts.set(layer, { count: 0 });
+  for (const d of graph.all) {
+    const layer = layerOf(d.entity.key.kind);
+    const entry = counts.get(layer);
+    if (entry === undefined) continue;
+    entry.count++;
+    if (entry.first === undefined) entry.first = keyOf(d.entity.key);
+  }
+  const active = LAYER_ORDER.map((layer) => ({
+    layer,
+    ...(counts.get(layer) ?? { count: 0 }),
+  })).filter((item) => item.count > 0);
+  if (active.length === 0) return null;
+  return (
+    <nav
+      aria-label="Spec facets"
+      className="flex flex-wrap items-center gap-x-5 gap-y-2 border-resting border-y py-2.5"
+    >
+      {active.map(({ layer, count, first }) =>
+        first !== undefined ? (
+          <Link
+            key={layer}
+            to="/w/$ws"
+            params={{ ws }}
+            search={(prev) => atDocument(shellSearch.parse(prev), first)}
+            className="inline-flex items-center gap-1.5 text-ink hover:underline hover:underline-offset-2"
+          >
+            <span aria-hidden className={`size-2 shrink-0 ${TONE[layer].bg}`} />
+            <span className="t-label text-ink">{FACET_LABEL[layer]}</span>
+            <span className="t-note tabular-nums text-secondary">{count}</span>
+          </Link>
+        ) : null,
+      )}
+    </nav>
   );
 }
 

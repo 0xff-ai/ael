@@ -1,0 +1,83 @@
+import { describe, expect, it } from 'vitest';
+import { analyzeAelLines, tokenizeAel } from './aelHighlight';
+
+describe('tokenizeAel', () => {
+  it('preserves every character verbatim with exact offsets', () => {
+    const sample = [
+      '"""VDBE spec"""',
+      'import ael',
+      '',
+      'ael.Component("vdbe") {',
+      '    uses = [ael.Use(ref.component("btree")) { purpose = "Cursors." }]',
+      '    forbids = [ael.Forbid(ref.component("wal")) { reason = "No direct WAL." }]',
+      '}',
+      'impl.Bind(ref.component("vdbe")) {',
+      '    owns = [impl.glob("src/vdbe.c", purpose = "Interpreter")]',
+      '}',
+    ].join('\n');
+    const tokenized = tokenizeAel(sample);
+    const reconstructed = tokenized.map((line) => line.map((t) => t.content).join('')).join('\n');
+    expect(reconstructed).toBe(sample);
+    for (const line of tokenized) {
+      let off = 0;
+      for (const tok of line) {
+        expect(tok.offset).toBe(off);
+        off += tok.content.length;
+      }
+    }
+  });
+
+  it('colors entity kinds and refs by layer, highlights fields, and marks Forbid in coral', () => {
+    const [comp, field, inv, chain, forbid] = tokenizeAel(
+      [
+        'ael.Component("vdbe") {',
+        '    title = "VDBE"',
+        'ael.Invariant("acid") {',
+        '    uses = [ael.Use(ref.component("pager").operation("get_page"))]',
+        '    ael.Forbid(ref.component("wal"))',
+      ].join('\n'),
+    );
+    expect(comp?.find((t) => t.content === 'Component')?.color).toBe(
+      'var(--ael-layer-architecture)',
+    );
+    const titleTok = field?.find((t) => t.content === 'title');
+    expect(titleTok?.color).toBe('var(--ael-ink)');
+    expect(titleTok?.fontStyle).toBe(2);
+    expect(inv?.find((t) => t.content === 'Invariant')?.color).toBe('var(--ael-layer-intent)');
+    expect(chain?.find((t) => t.content === '"pager"')?.color).toBe(
+      'var(--ael-layer-architecture)',
+    );
+    expect(chain?.find((t) => t.content === '"get_page"')?.color).toBe('var(--ael-layer-behavior)');
+    expect(forbid?.find((t) => t.content === 'Forbid')?.color).toBe('var(--ael-forbid)');
+    expect(forbid?.find((t) => t.content === 'ref.component')?.color).toBe('var(--ael-tertiary)');
+    const walTok = forbid?.find((t) => t.content === '"wal"');
+    expect(walTok?.color).toBe('var(--ael-layer-architecture)');
+    expect(walTok?.fontStyle).toBe(2);
+  });
+});
+
+describe('analyzeAelLines', () => {
+  it('detects block headers, forbid lines, and clickable entity and file links', () => {
+    const lines = [
+      'ael.Component("vdbe") {',
+      '    uses = [ael.Use(ref.component("pager").operation("get_page"))]',
+      '    forbids = [ael.Forbid(ref.component("wal"))]',
+      '}',
+      'impl.Bind(ref.component("vdbe")) {',
+      '    owns = [impl.glob("src/vdbe.c"), impl.glob("src/vdbe*.c")]',
+      '}',
+    ];
+    const meta = analyzeAelLines(lines);
+    expect(meta[0]?.blockStart).toBe(false);
+    expect(meta[4]?.blockStart).toBe(true);
+    expect(meta[2]?.forbid).toBe(true);
+    expect([...(meta[1]?.links.values() ?? [])]).toEqual([
+      { kind: 'entity', key: 'operation.pager::get_page' },
+    ]);
+    expect([...(meta[2]?.links.values() ?? [])]).toEqual([
+      { kind: 'entity', key: 'component.wal' },
+    ]);
+    // Concrete file links are clickable; wildcard globs are not.
+    expect([...(meta[5]?.links.values() ?? [])]).toEqual([{ kind: 'file', path: 'src/vdbe.c' }]);
+  });
+});

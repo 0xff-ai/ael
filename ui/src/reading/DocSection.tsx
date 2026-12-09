@@ -56,10 +56,11 @@ function Title({ section, className }: { section: Section; className: string }) 
 
 /** The dotted rule in the section's layer colour, with the caps tag (a layer name) at its end. */
 function Dots({ section, tag }: { section: Section; tag?: string }) {
+  const color = tone(section.layer).text;
   return (
     <span className="flex min-w-0 flex-1 items-baseline gap-2">
-      <span aria-hidden style={DOT_RULE} className={`min-w-4 flex-1 ${tone(section.layer).text}`} />
-      {tag !== undefined && <span className="t-caps shrink-0">{tag}</span>}
+      <span aria-hidden style={DOT_RULE} className={`min-w-4 flex-1 ${color}`} />
+      {tag !== undefined && <span className={`t-caps shrink-0 ${color}`}>{tag}</span>}
     </span>
   );
 }

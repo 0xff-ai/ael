@@ -682,12 +682,12 @@ test('the map: a hover lights a node’s ties, a click selects it, its card read
   );
   await engine.blur();
 
-  // A hover lights what it uses and forbids, labelled, the rest dimmed; its card previews it.
+  // A hover lights what it uses and forbids, the rest dimmed; its card previews it.
   await engine.hover();
   await expect(box('component.ael_engine')).toHaveAttribute('data-lit', 'lit');
   await expect(box('component.ael_ast')).toHaveAttribute('data-lit', 'lit');
   await expect(box('component.ontology')).toHaveAttribute('data-lit', 'faded');
-  await expect(canvas.locator('g[data-rel="forbids"][data-lit]').first()).toBeAttached();
+  await expect(canvas.locator('[data-forbid]').first()).toBeAttached();
   const card = graph.locator('[data-map-card="component.ael_engine"]');
   await expect(card).toBeVisible();
   await expect(card.getByRole('button', { name: 'Clear selection' })).toHaveCount(0);

@@ -25,6 +25,7 @@ import type { ShowEntityDetail } from '../ael/schema';
 import {
   atDocument,
   atMap,
+  atSpec,
   carried,
   type Mark,
   marksOf,
@@ -39,12 +40,13 @@ import { Jump } from '../chrome/Jump';
 import { PERSPECTIVES, Perspectives } from '../chrome/Perspectives';
 import { Sheet } from '../chrome/Sheet';
 import { Sidemap } from '../chrome/Sidemap';
+import { SpecPane } from '../chrome/SpecPane';
 import { TopBar } from '../chrome/TopBar';
 import { SectionsProvider, sections } from '../document';
 import { itemId } from '../reading/DocItem';
 import { entitiesOf, orderDocument, type Section } from '../reading/order';
 import { ShellLayoutProvider } from './document';
-import { EXPLORER, MAIN_WIDTH, oneColumn, SIDEMAP, shellLayout } from './frame';
+import { EXPLORER, MAIN_WIDTH, oneColumn, SIDEMAP, SPEC_PANE, shellLayout } from './frame';
 import { useEntitiesInView } from './inView';
 import { useShellKeys } from './keyboard';
 import { MarksProvider, useMarkData } from './marks';
@@ -86,6 +88,17 @@ const readExplorer = (): number => {
   }
 };
 
+/** The docked `.ael` spec pane's width as the reader last dragged it. */
+const SPEC_KEY = 'ael.shell.spec.width';
+const readSpecWidth = (): number => {
+  try {
+    const kept = Number(localStorage.getItem(SPEC_KEY));
+    return kept >= SPEC_PANE.min && kept <= SPEC_PANE.max ? kept : SPEC_PANE.preferred;
+  } catch {
+    return SPEC_PANE.preferred;
+  }
+};
+
 /** Sections flattened to their entity runs: the sidemap's rows and gaps. */
 function runsOf(sections: readonly Section[]): ShowEntityDetail[][] {
   return sections.flatMap((s) => {
@@ -106,7 +119,10 @@ function useSubject(ws: string, search: ShellSearch): Subject {
   if (rest === '/check') return { kind: 'check' };
   return {
     kind: 'system',
-    view: search.view === 'read' || search.view === 'graph' ? search.view : 'overview',
+    view:
+      search.view === 'read' || search.view === 'graph' || search.view === 'spec'
+        ? search.view
+        : 'overview',
   };
 }
 
@@ -121,7 +137,33 @@ export function Shell({ ws, search }: { ws: string; search: ShellSearch }) {
   const [jump, setJump] = useState<{ open: boolean; query?: string }>({ open: false });
   const openJump = useCallback(() => setJump({ open: true }), []);
   const [explorerWidth] = useState(readExplorer);
+  const [specWidth] = useState(readSpecWidth);
   const [drawer, setDrawer] = useState(false);
+  const toggleSpec = useCallback(
+    () =>
+      void navigate({
+        to: '.',
+        search: (prev) => {
+          const parsed = shellSearch.parse(prev);
+          return { ...parsed, spec: parsed.spec === false ? undefined : false };
+        },
+        hash: true,
+        hashScrollIntoView: false,
+        resetScroll: false,
+      }),
+    [navigate],
+  );
+  const closeSpec = useCallback(
+    () =>
+      void navigate({
+        to: '.',
+        search: (prev) => ({ ...shellSearch.parse(prev), spec: false }),
+        hash: true,
+        hashScrollIntoView: false,
+        resetScroll: false,
+      }),
+    [navigate],
+  );
   // The workspace's column, which scrolls it. In state: what watches it follows it as it remounts.
   const [scroller, setScroller] = useState<HTMLDivElement | null>(null);
   const inView = useEntitiesInView(scroller);
@@ -132,10 +174,12 @@ export function Shell({ ws, search }: { ws: string; search: ShellSearch }) {
   const pageKey = subject.kind === 'entity' ? subject.key : undefined;
   const mapView = subject.kind === 'system' && subject.view === 'graph';
   const documentView = subject.kind === 'system' && subject.view === 'read';
+  const specView = subject.kind === 'system' && subject.view === 'spec';
+  const specOpen = !single && !specView && subject.kind !== 'file' && search.spec !== false;
   /** Where the Explorer, the sidemap and Jump take the reader. */
-  const place: Place = mapView ? 'map' : 'document';
-  // The entity the reader is at: the page's, else the one the document or the map is at.
-  const current = pageKey ?? (mapView || documentView ? search.at : undefined);
+  const place: Place = mapView ? 'map' : specView ? 'spec' : 'document';
+  // The entity the reader is at: the page's, else the one the document, map, or `.ael` view is at.
+  const current = pageKey ?? (mapView || documentView || specView ? search.at : undefined);
   const [pageWidth, setPageWidth] = useState(0);
   const toggleExplorer = useCallback(() => setDrawer((d) => !d), []);
 
@@ -145,10 +189,12 @@ export function Shell({ ws, search }: { ws: string; search: ShellSearch }) {
       void navigate({
         to: '/w/$ws',
         params: { ws },
-        search: (prev) =>
-          place === 'map'
-            ? atMap(shellSearch.parse(prev), key)
-            : atDocument(shellSearch.parse(prev), key),
+        search: (prev) => {
+          const parsed = shellSearch.parse(prev);
+          if (place === 'map') return atMap(parsed, key);
+          if (place === 'spec') return atSpec(parsed, key);
+          return atDocument(parsed, key);
+        },
         resetScroll: false,
       }),
     [navigate, ws, place],
@@ -157,10 +203,12 @@ export function Shell({ ws, search }: { ws: string; search: ShellSearch }) {
     ws,
     sequence,
     current,
-    along: pageKey !== undefined ? 'page' : mapView || documentView ? 'place' : undefined,
+    along:
+      pageKey !== undefined ? 'page' : mapView || documentView || specView ? 'place' : undefined,
     onPlace: show,
     openJump,
     toggleExplorer: single ? toggleExplorer : undefined,
+    toggleSpec,
   });
 
   // Space and the page keys scroll the workspace, the window having nothing to scroll: wherever
@@ -368,10 +416,17 @@ export function Shell({ ws, search }: { ws: string; search: ShellSearch }) {
                   proportionalLayout={false}
                   onDragEnd={(sizes) => {
                     const width = (sizes[0] ?? 0) - SIDEMAP;
-                    if (width < EXPLORER.min) return;
-                    try {
-                      localStorage.setItem(EXPLORER_KEY, String(Math.round(width)));
-                    } catch {}
+                    if (width >= EXPLORER.min) {
+                      try {
+                        localStorage.setItem(EXPLORER_KEY, String(Math.round(width)));
+                      } catch {}
+                    }
+                    const specSize = sizes[2];
+                    if (specOpen && specSize !== undefined && specSize >= SPEC_PANE.min) {
+                      try {
+                        localStorage.setItem(SPEC_KEY, String(Math.round(specSize)));
+                      } catch {}
+                    }
                   }}
                 >
                   <Allotment.Pane
@@ -397,9 +452,27 @@ export function Shell({ ws, search }: { ws: string; search: ShellSearch }) {
                       </nav>
                     </div>
                   </Allotment.Pane>
-                  <Allotment.Pane priority={LayoutPriority.High}>
+                  <Allotment.Pane priority={LayoutPriority.High} minSize={320}>
                     <div className="flex h-full">{workspace}</div>
                   </Allotment.Pane>
+                  {specOpen && (
+                    <Allotment.Pane
+                      minSize={SPEC_PANE.min}
+                      maxSize={SPEC_PANE.max}
+                      preferredSize={specWidth}
+                    >
+                      <div className="flex h-full border-resting border-l">
+                        <SpecPane
+                          ws={ws}
+                          graph={graph}
+                          current={current}
+                          mapView={mapView}
+                          documentView={documentView}
+                          onClose={closeSpec}
+                        />
+                      </div>
+                    </Allotment.Pane>
+                  )}
                 </Allotment>
               )}
             </div>
