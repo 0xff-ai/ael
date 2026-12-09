@@ -268,6 +268,14 @@
           "signature_hash": "ff7bc7ad461ffb226567f7e8a6f9f74f0f4f85135a20c533f7467479a5c87a00"
         }
       }
+    },
+    "operation.ael_wasm::build_workbench_bundle": {
+      "signatures": {
+        "crates::ael-wasm::src::lib::build_workbench_bundle": {
+          "file": "crates/ael-wasm/src/lib.rs",
+          "signature_hash": "8a5ce5f0adc8b22946c2b8e8cdf458400fe243757b1655b01617b625bb115d03"
+        }
+      }
     }
   }
 }

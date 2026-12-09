@@ -90,6 +90,29 @@ ael.Operation(ref.component("ael_cli"), "serve_daemon") {
     satisfies = [ref.requirement("code_free_comprehension")]
 }
 
+ael.Interface("wasm_wasi") {
+    mechanism = "wire"
+    title = "WASM WASI"
+    statement = "Pure-Rust `wasm32-wasip1` command (`ael-wasm`) compiling `.ael/` inside an in-memory WASI filesystem and emitting a schema-compliant Workbench bundle JSON to stdout without native AST or Git dependencies."
+}
+
+ael.Component("ael_wasm") {
+    title = "AEL WASM"
+    statement  = "Browser-target WASI spec compiler depending only on `ael-model` and `ael-kcl`, projecting compiled `.ael/` specs into full Workbench bundles without pulling in `ael-ast`, `ael-engine`, Tree-sitter, or `gix`."
+    uses       = [ref.component("ael_model"), ref.component("ael_kcl")]
+    forbids    = [ref.component("ael_ast"), ref.component("ael_engine"), ref.component("ael_cli"), ref.component("ael_mcp"), ref.component("tree_sitter")]
+    implements = [ref.interface("wasm_wasi")]
+    satisfies  = [ref.requirement("code_free_comprehension")]
+}
+
+ael.Operation(ref.component("ael_wasm"), "build_workbench_bundle") {
+    interface = ref.interface("wasm_wasi")
+    title = "Build Workbench bundle"
+    statement = "Compile `.ael/` through `ael-kcl` and emit schema-validated graph, map, check, entity context/history, glob-matched edit contracts, and `.ael/*.k` source slices."
+    effects   = ["io"]
+    satisfies = [ref.requirement("code_free_comprehension")]
+}
+
 impl.Bind(ref.component("ael_mcp")) {
     owns = [impl.glob("crates/ael-mcp/src/**")]
     code = [impl.symbol("server::McpServer")]
@@ -112,4 +135,12 @@ impl.Bind(ref.component("ael_cli").operation("serve_daemon")) {
         impl.symbol("daemon::run_daemon_blocking")
         impl.symbol("daemon::router::build_http_router")
     ]
+}
+
+impl.Bind(ref.component("ael_wasm")) {
+    owns = [impl.glob("crates/ael-wasm/src/**")]
+}
+
+impl.Bind(ref.component("ael_wasm").operation("build_workbench_bundle")) {
+    code = [impl.symbol("build_workbench_bundle")]
 }

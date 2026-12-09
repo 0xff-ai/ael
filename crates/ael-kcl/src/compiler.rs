@@ -533,7 +533,8 @@ impl PreparedWorkspace {
             .collect();
         k_filename_list.push(collector_file.to_string_lossy().into_owned());
 
-        let external_pkgs = self
+        #[cfg_attr(not(target_arch = "wasm32"), expect(unused_mut))]
+        let mut external_pkgs: Vec<ExternalPkg> = self
             .deps
             .iter()
             .map(|(pkg_name, pkg_path)| ExternalPkg {
@@ -541,6 +542,18 @@ impl PreparedWorkspace {
                 pkg_path: pkg_path.to_string_lossy().into_owned(),
             })
             .collect();
+        #[cfg(target_arch = "wasm32")]
+        if !self.layout.ext_files.is_empty() && !self.deps.contains_key("ext") {
+            external_pkgs.push(ExternalPkg {
+                pkg_name: "ext".to_owned(),
+                pkg_path: self
+                    .layout
+                    .ael_dir
+                    .join("ext")
+                    .to_string_lossy()
+                    .into_owned(),
+            });
+        }
 
         let args = ExecProgramArgs {
             work_dir: Some(self.layout.ael_dir.to_string_lossy().into_owned()),

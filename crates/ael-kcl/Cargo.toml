@@ -13,13 +13,15 @@ kcl-ast.workspace = true
 kcl-error.workspace = true
 kcl-parser.workspace = true
 kcl-runner.workspace = true
-rustix.workspace = true
 serde.workspace = true
 serde_json = { workspace = true, features = ["float_roundtrip"] }
 strum.workspace = true
 tempfile.workspace = true
 toml.workspace = true
 walkdir.workspace = true
+
+[target.'cfg(unix)'.dependencies]
+rustix.workspace = true
 
 [dev-dependencies]
 ael-testkit.workspace = true

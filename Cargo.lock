@@ -138,6 +138,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "ael-wasm"
+version = "0.1.0"
+dependencies = [
+ "ael-engine",
+ "ael-kcl",
+ "ael-model",
+ "ael-testkit",
+ "anyhow",
+ "globset",
+ "serde",
+ "serde_json",
+ "walkdir",
+]
+
+[[package]]
 name = "aho-corasick"
 version = "1.1.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"

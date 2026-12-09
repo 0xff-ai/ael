@@ -1,6 +1,24 @@
 //! Persistent cache for portable KCL inputs. A miss evaluates a private copy of exactly the
 //! bytes used for its key, so edits during compilation cannot poison an entry.
 
+use crate::layout::WorkspaceLayout;
+
+pub(crate) struct Snapshot<'a> {
+    pub(crate) live: &'a WorkspaceLayout,
+    pub(crate) vendor_empty: bool,
+}
+
+#[cfg(target_arch = "wasm32")]
+pub(crate) fn load(ael_dir: &std::path::Path) -> anyhow::Result<ael_model::Workspace> {
+    WorkspaceLayout::discover(ael_dir)?.compile(None)
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) use native::load;
+
+#[cfg(not(target_arch = "wasm32"))]
+mod native {
+use super::Snapshot;
 use std::borrow::Cow;
 use std::collections::BTreeSet;
 use std::env;
@@ -22,11 +40,6 @@ use crate::layout::{KclManifest, WorkspaceLayout, reject_symlinks_under};
 
 // Bump whenever evaluation semantics or the private wire representation change.
 const FORMAT: &[u8] = b"ael-kcl-workspace-v2";
-
-pub(crate) struct Snapshot<'a> {
-    pub(crate) live: &'a WorkspaceLayout,
-    pub(crate) vendor_empty: bool,
-}
 
 pub(crate) fn load(ael_dir: &Path) -> anyhow::Result<Workspace> {
     if let Some(workspace) = load_portable(ael_dir) {
@@ -366,4 +379,5 @@ fn entry_digest(key: &str, payload: &[u8]) -> blake3::Hash {
     hasher.update(key.as_bytes());
     hasher.update(payload);
     hasher.finalize()
+}
 }

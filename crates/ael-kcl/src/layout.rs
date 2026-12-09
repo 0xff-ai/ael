@@ -3,7 +3,9 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
+#[cfg(unix)]
 use std::io::Write as _;
+#[cfg(unix)]
 use std::os::unix::fs::PermissionsExt as _;
 use std::path::{Component, Path, PathBuf};
 use std::str::FromStr;
@@ -180,8 +182,7 @@ impl WorkspaceLayout {
             );
         }
 
-        let ael_dir = ael_dir
-            .canonicalize()
+        let ael_dir = canonicalize_path(ael_dir)
             .with_context(|| format!("resolving AEL directory {}", ael_dir.display()))?;
         let manifest = KclManifest::load(&ael_dir)?;
 
@@ -220,8 +221,7 @@ impl WorkspaceLayout {
                 continue;
             }
 
-            let canonical_file = path
-                .canonicalize()
+            let canonical_file = canonicalize_path(path)
                 .with_context(|| format!("resolving KCL file {}", path.display()))?;
             if !canonical_file.starts_with(&ael_dir) {
                 bail!(
@@ -441,23 +441,55 @@ pub(crate) fn write_if_changed(path: &Path, content: &str) -> Result<()> {
     if fs::read_to_string(path).ok().as_deref() == Some(content) {
         return Ok(());
     }
-    let file_name = path
-        .file_name()
-        .and_then(|n| n.to_str())
-        .unwrap_or("generated");
+    #[cfg(not(unix))]
+    {
+        fs::write(path, content).with_context(|| format!("writing {}", path.display()))?;
+        Ok(())
+    }
+    #[cfg(unix)]
+    {
+        let file_name = path
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or("generated");
 
-    let mut staged = tempfile::Builder::new()
-        .prefix(&format!(".{file_name}.tmp.{}.", std::process::id()))
-        .permissions(fs::Permissions::from_mode(0o666))
-        .tempfile_in(parent)
-        .with_context(|| format!("creating a staging file in {}", parent.display()))?;
-    staged
-        .write_all(content.as_bytes())
-        .with_context(|| format!("writing {}", staged.path().display()))?;
-    staged
-        .persist(path)
-        .with_context(|| format!("renaming into {}", path.display()))?;
-    Ok(())
+        let mut staged = tempfile::Builder::new()
+            .prefix(&format!(".{file_name}.tmp.{}.", std::process::id()))
+            .permissions(fs::Permissions::from_mode(0o666))
+            .tempfile_in(parent)
+            .with_context(|| format!("creating a staging file in {}", parent.display()))?;
+        staged
+            .write_all(content.as_bytes())
+            .with_context(|| format!("writing {}", staged.path().display()))?;
+        staged
+            .persist(path)
+            .with_context(|| format!("renaming into {}", path.display()))?;
+        Ok(())
+    }
+}
+
+/// Resolve a path to a canonical form; WASI preview1 has no `realpath`, so on `wasm32`
+/// verify existence via `metadata` and lexically normalize `.`/`..` components.
+pub(crate) fn canonicalize_path(path: &Path) -> std::io::Result<PathBuf> {
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        path.canonicalize()
+    }
+    #[cfg(target_arch = "wasm32")]
+    {
+        fs::metadata(path)?;
+        let mut out = PathBuf::new();
+        for comp in path.components() {
+            match comp {
+                Component::CurDir => {}
+                Component::ParentDir => {
+                    out.pop();
+                }
+                other => out.push(other),
+            }
+        }
+        Ok(out)
+    }
 }
 
 #[cfg(test)]

@@ -297,9 +297,7 @@ impl WorkspaceLayout {
             return Ok(BTreeMap::new());
         }
 
-        let canonical_ael_dir = self
-            .ael_dir
-            .canonicalize()
+        let canonical_ael_dir = crate::layout::canonicalize_path(&self.ael_dir)
             .with_context(|| format!("resolving AEL directory {}", self.ael_dir.display()))?;
 
         if materialize_ael {
@@ -343,7 +341,7 @@ pub(crate) fn resolve_contained_dep_path(
     dep_path: &Path,
 ) -> Result<PathBuf> {
     let target = canonical_ael_dir.join(dep_path);
-    match target.canonicalize() {
+    match crate::layout::canonicalize_path(&target) {
         Ok(canonical_target) => {
             if !canonical_target.starts_with(canonical_ael_dir) {
                 bail!(
