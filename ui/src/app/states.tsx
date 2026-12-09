@@ -99,9 +99,15 @@ export function WorkspaceError({ error }: ErrorComponentProps) {
 }
 
 export function WorkspacePending() {
+  const path = useRouterState({ select: (s) => s.location.pathname });
+  const compilingInBrowser = path.startsWith('/w/gh-') || path.startsWith('/gh/');
   return (
     <FrameShell>
-      <ReadingNote />
+      {compilingInBrowser ? (
+        <p className="t-note">Compiling repository in browser…</p>
+      ) : (
+        <ReadingNote />
+      )}
     </FrameShell>
   );
 }

@@ -2,6 +2,7 @@
 // typed data. Query keys start with `['ael', ws]` so a workspace can be invalidated at once.
 import { queryOptions, useQuery, useSuspenseQuery } from '@tanstack/react-query';
 import { z } from 'zod';
+import { isGithubWorkspace } from './github';
 import { buildGraph, type Graph } from './graph';
 import { keyOf } from './keys';
 import {
@@ -21,6 +22,7 @@ import {
   SourceSlice,
   WorkspacesReport,
 } from './schema';
+import { loadGithubWasmBundle, resolveBundleEndpoint, WasmCompileError } from './wasm';
 
 const ErrorBody = z.strictObject({
   error: z.strictObject({ code: z.string(), message: z.string() }),
@@ -103,13 +105,50 @@ async function entitySnapshot(ws: string, key: string) {
   return EntitySnapshot.parse(await snapshot(`w/${ws}/entity/${index[key]}`));
 }
 
+async function githubWasmBundle(ws: string) {
+  try {
+    return await loadGithubWasmBundle(ws);
+  } catch (error: unknown) {
+    if (error instanceof WasmCompileError) {
+      throw new ApiError(error.status, error.code, error.message);
+    }
+    throw error;
+  }
+}
+
+function activeGithubWorkspace(): string | undefined {
+  const path = globalThis.location?.pathname;
+  if (!path) return undefined;
+  const match = /^\/w\/([^/]+)/.exec(path);
+  const ws = match?.[1];
+  return ws !== undefined && isGithubWorkspace(ws) ? ws : undefined;
+}
+
 async function staticResponse(path: string): Promise<unknown> {
-  if (path === '/api/workspaces') return snapshot('workspaces');
+  if (path === '/api/workspaces') {
+    const report = WorkspacesReport.parse(await snapshot('workspaces'));
+    const active = activeGithubWorkspace();
+    if (active !== undefined && !report.workspaces.includes(active)) {
+      return { workspaces: [...report.workspaces, active] };
+    }
+    return report;
+  }
   const url = new URL(path, 'https://snapshot.invalid');
   const match = /^\/api\/(w\/[a-z0-9][a-z0-9_-]*)\/([^/]+)(?:\/([^/]+))?$/.exec(url.pathname);
   if (!match?.[1]) throw unavailable();
   const [, workspace, endpoint, encodedKey] = match;
   const ws = workspace.slice(2);
+  if (isGithubWorkspace(ws)) {
+    const bundle = await githubWasmBundle(ws);
+    try {
+      return resolveBundleEndpoint(bundle, endpoint ?? '', encodedKey, url.searchParams);
+    } catch (error: unknown) {
+      if (error instanceof WasmCompileError) {
+        throw new ApiError(error.status, error.code, error.message);
+      }
+      throw error;
+    }
+  }
   const { workspaces } = WorkspacesReport.parse(await snapshot('workspaces'));
   if (!workspaces.includes(ws)) throw unavailable();
   const params = url.searchParams;
@@ -231,6 +270,13 @@ export const carriedQuery = (ws: string, key: string, maxTokens: number, snippet
     queryKey: ['ael', ws, 'carried', key, maxTokens, snippets],
     queryFn: async () => {
       if (staticDemo && maxTokens === 1) {
+        if (isGithubWorkspace(ws)) {
+          const bundle = await githubWasmBundle(ws);
+          const idx = bundle.index.entities[key];
+          const entry = idx === undefined ? undefined : bundle.entities[idx];
+          if (!entry) throw unavailable();
+          return { keys: entry.mandatory, tokens: 0, truncated: true };
+        }
         const { mandatory } = await entitySnapshot(ws, key);
         return { keys: mandatory, tokens: 0, truncated: true };
       }
@@ -281,6 +327,10 @@ export const anchorsQuery = (ws: string, keys: readonly string[]) =>
     queryKey: ['ael', ws, 'anchors', keys],
     queryFn: async () => {
       if (staticDemo) {
+        if (isGithubWorkspace(ws)) {
+          await githubWasmBundle(ws);
+          return { resolved: [], unresolved: [] };
+        }
         const anchors = z.array(ResolvedAnchor).parse(await snapshot(`w/${ws}/anchors`));
         const selected = new Set(keys);
         return {
@@ -411,6 +461,18 @@ export const fullSourceQuery = (ws: string, file: string) =>
     queryKey: ['ael', ws, 'source-full', file],
     queryFn: async (): Promise<FullSource> => {
       if (staticDemo) {
+        if (isGithubWorkspace(ws)) {
+          const bundle = await githubWasmBundle(ws);
+          const entry = bundle.index.files[file];
+          if (entry === undefined || !entry.hasSource) {
+            throw new ApiError(404, NO_SNAPSHOT_SOURCE, 'Source not in this snapshot.');
+          }
+          const lines = bundle.sources[String(entry.index)];
+          if (lines === undefined) {
+            throw new ApiError(404, NO_SNAPSHOT_SOURCE, 'Source not in this snapshot.');
+          }
+          return { file, lines };
+        }
         const files = (await snapshotIndex(ws)).files;
         const entry = Object.hasOwn(files, file) ? files[file] : undefined;
         if (entry === undefined || !entry.hasSource) {
@@ -429,7 +491,10 @@ export const fullSourceQuery = (ws: string, file: string) =>
 export const snapshotFilesQuery = (ws: string) =>
   queryOptions({
     queryKey: ['ael', ws, 'snapshot-files'],
-    queryFn: async () => Object.keys((await snapshotIndex(ws)).files),
+    queryFn: async () =>
+      isGithubWorkspace(ws)
+        ? Object.keys((await githubWasmBundle(ws)).index.files)
+        : Object.keys((await snapshotIndex(ws)).files),
     enabled: staticDemo,
   });
 

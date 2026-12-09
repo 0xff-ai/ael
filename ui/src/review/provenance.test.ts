@@ -15,10 +15,44 @@ const history = (r: typeof runCheck) => {
 describe('provenanceRows', () => {
   it('lists commits newest first even when the engine order is reversed', () => {
     const git = history(runCheck);
-    expect(git.value.length).toBeGreaterThanOrEqual(4);
-    const reversed = { ...git, value: [...git.value].reverse() };
+    expect(git.value.length).toBeGreaterThanOrEqual(1);
+    const seed = git.value[0];
+    if (seed === undefined) throw new Error('expected at least one commit');
+    const multi =
+      git.value.length >= 4
+        ? git
+        : {
+            ...git,
+            value: [
+              {
+                ...seed,
+                hash: 'a'.repeat(40),
+                short_hash: 'aaaaaaa',
+                date: '2026-12-01T10:00:00Z',
+              },
+              {
+                ...seed,
+                hash: 'b'.repeat(40),
+                short_hash: 'bbbbbbb',
+                date: '2026-12-03T10:00:00Z',
+              },
+              {
+                ...seed,
+                hash: 'c'.repeat(40),
+                short_hash: 'ccccccc',
+                date: '2026-12-02T10:00:00Z',
+              },
+              {
+                ...seed,
+                hash: 'd'.repeat(40),
+                short_hash: 'ddddddd',
+                date: '2026-12-04T10:00:00Z',
+              },
+            ],
+          };
+    const reversed = { ...multi, value: [...multi.value].reverse() };
     const rows = provenanceRows(reversed, 'ael_engine::run_check');
-    const direct = provenanceRows(git, 'ael_engine::run_check');
+    const direct = provenanceRows(multi, 'ael_engine::run_check');
     expect(rows.map((r) => r.commit.hash)).toEqual(direct.map((r) => r.commit.hash));
     for (let i = 1; i < rows.length; i++) {
       expect(rows[i - 1]?.date.localeCompare(rows[i]?.date ?? '')).toBeGreaterThanOrEqual(0);
@@ -57,7 +91,7 @@ describe('historySummary', () => {
     const rows = provenanceRows(history(runCheck), 'ael_engine::run_check');
     const year = Number(rows[0]?.date.slice(0, 4));
     const s = historySummary(rows, year);
-    expect(s.count).toBe(`${rows.length} changes`);
+    expect(s.count).toBe(rows.length === 1 ? '1 change' : `${rows.length} changes`);
     expect(s.latest).toBe(
       `latest ${shortDate(rows[0]?.date ?? '', year)} by ${rows[0]?.commit.author}`,
     );

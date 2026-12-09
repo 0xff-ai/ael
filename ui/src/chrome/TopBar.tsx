@@ -3,6 +3,7 @@
 // on-bar without knowing it sits there. Portalled popups (the workspace list) are outside it.
 import { Select } from '@base-ui/react/select';
 import { CaretDownIcon, GitBranchIcon, ListIcon, MagnifyingGlassIcon } from '@phosphor-icons/react';
+import { workspaceLabel } from '../ael/github';
 import type { CheckReport, GitState } from '../ael/schema';
 import { Glide } from '../atoms';
 import { StatusPlate } from '../review';
@@ -141,14 +142,14 @@ function WorkspaceSwitcher({
   return (
     <Select.Root
       value={ws}
-      items={workspaces.map((w) => ({ value: w, label: w }))}
+      items={workspaces.map((w) => ({ value: w, label: workspaceLabel(w) }))}
       onValueChange={(next) => {
         if (next !== null && next !== ws) onWorkspace(next);
       }}
     >
       <Select.Trigger
         aria-label="Workspace"
-        title={ws}
+        title={workspaceLabel(ws)}
         className="flex min-w-0 max-w-[260px] items-center gap-1 pointer-coarse:h-10"
       >
         <Select.Value className="t-strong truncate" />
@@ -173,7 +174,7 @@ function WorkspaceSwitcher({
                     value={w}
                     className="t-body flex h-7 cursor-default items-center px-3 data-selected:t-strong pointer-coarse:h-10"
                   >
-                    <Select.ItemText>{w}</Select.ItemText>
+                    <Select.ItemText>{workspaceLabel(w)}</Select.ItemText>
                   </Select.Item>
                 ))}
               </Select.List>

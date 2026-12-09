@@ -15,7 +15,8 @@ import {
   redirect,
   retainSearchParams,
 } from '@tanstack/react-router';
-import { graphQuery } from '../ael/api';
+import { ApiError, graphQuery } from '../ael/api';
+import { formatGithubWorkspace, GithubFetchError, resolveGithubRef } from '../ael/github';
 import { shellSearch, themeSearch } from '../ael/search';
 import { ThemeSync } from '../theme/theme';
 import { queryClient } from './queryClient';
@@ -121,8 +122,45 @@ const checkRoute = createRoute({
   },
 });
 
+async function redirectGithubRepo(owner: string, repo: string, splat?: string): Promise<never> {
+  let ref = 'HEAD';
+  if (splat !== undefined && splat !== '') {
+    if (!splat.startsWith('@')) {
+      throw new ApiError(400, 'invalid_repository', 'Invalid GitHub repository URL.');
+    }
+    ref = splat.slice(1);
+  }
+  try {
+    const commit = await resolveGithubRef(owner, repo, ref);
+    throw redirect({ to: '/w/$ws', params: { ws: formatGithubWorkspace(commit) }, replace: true });
+  } catch (error: unknown) {
+    if (error instanceof GithubFetchError) {
+      throw new ApiError(error.status, error.code, error.message);
+    }
+    throw error;
+  }
+}
+
+const githubRepoRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: 'gh/$owner/$repo',
+  loader: ({ params }) => redirectGithubRepo(params.owner, params.repo),
+  pendingComponent: WorkspacePending,
+  errorComponent: WorkspaceError,
+});
+
+const githubRepoRefRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: 'gh/$owner/$repo/$',
+  loader: ({ params }) => redirectGithubRepo(params.owner, params.repo, params._splat),
+  pendingComponent: WorkspacePending,
+  errorComponent: WorkspaceError,
+});
+
 const routeTree = rootRoute.addChildren([
   indexRoute,
+  githubRepoRoute,
+  githubRepoRefRoute,
   shellRoute.addChildren([systemRoute, entityRoute, fileRoute, changeRoute, checkRoute]),
 ]);
 
