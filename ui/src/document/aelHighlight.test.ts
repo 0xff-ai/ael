@@ -27,21 +27,23 @@ describe('tokenizeAel', () => {
     }
   });
 
-  it('colors entity kinds, ref class names, and ref targets by layer, highlights fields, and marks Forbid in coral', () => {
-    const [comp, field, inv, chain, forbid] = tokenizeAel(
+  it('colors entity kinds, ref class names, and ref targets by layer, highlights fields, impl bindings, and marks Forbid in coral', () => {
+    const [comp, field, inv, chain, forbid, bind, sym] = tokenizeAel(
       [
         'ael.Component("vdbe") {',
         '    title = "VDBE"',
         'ael.Invariant("acid") {',
         '    uses = [ael.Use(ref.component("pager").operation("get_page"))]',
         '    ael.Forbid(ref.component("wal"))',
+        'impl.Bind(ref.component("vdbe")) {',
+        '    code = [impl.symbol("sqlite3VdbeExec", file = "src/vdbe.c")]',
       ].join('\n'),
     );
     expect(comp?.find((t) => t.content === 'Component')?.color).toBe(
       'var(--ael-layer-architecture)',
     );
     const titleTok = field?.find((t) => t.content === 'title');
-    expect(titleTok?.color).toBe('var(--ael-secondary)');
+    expect(titleTok?.color).toBe('var(--ael-field)');
     expect(titleTok?.fontStyle).toBeUndefined();
     expect(inv?.find((t) => t.content === 'Invariant')?.color).toBe('var(--ael-layer-intent)');
     expect(chain?.find((t) => t.content === 'Use')?.color).toBe('var(--ael-layer-architecture)');
@@ -61,6 +63,12 @@ describe('tokenizeAel', () => {
     const walTok = forbid?.find((t) => t.content === '"wal"');
     expect(walTok?.color).toBe('var(--ael-layer-architecture)');
     expect(walTok?.fontStyle).toBe(2);
+    expect(bind?.find((t) => t.content === 'impl')?.color).toBe('var(--ael-binding)');
+    const bindTok = bind?.find((t) => t.content === 'Bind');
+    expect(bindTok?.color).toBe('var(--ael-binding)');
+    expect(bindTok?.fontStyle).toBe(2);
+    expect(sym?.find((t) => t.content === 'impl')?.color).toBe('var(--ael-binding)');
+    expect(sym?.find((t) => t.content === 'symbol')?.color).toBe('var(--ael-binding)');
   });
 });
 

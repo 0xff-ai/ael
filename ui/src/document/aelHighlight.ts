@@ -21,6 +21,8 @@ const C = {
   behavior: 'var(--ael-layer-behavior)',
   reasoning: 'var(--ael-layer-reasoning)',
   forbid: 'var(--ael-forbid)',
+  field: 'var(--ael-field)',
+  binding: 'var(--ael-binding)',
 } as const;
 
 const KIND_COLOR: Record<string, string> = {
@@ -315,14 +317,9 @@ function tokenizeCodeSlice(
       if (implMatch !== null) {
         const ns = implMatch[1] as string;
         const name = implMatch[3] as string;
-        push(ns, baseOffset + i, C.tertiary);
+        push(ns, baseOffset + i, C.binding);
         push('.', baseOffset + i + ns.length, C.tertiary);
-        push(
-          name,
-          baseOffset + i + ns.length + 1,
-          name === 'Bind' ? C.secondary : C.tertiary,
-          name === 'Bind' ? BOLD : undefined,
-        );
+        push(name, baseOffset + i + ns.length + 1, C.binding, name === 'Bind' ? BOLD : undefined);
         i += implMatch[0].length;
         continue;
       }
@@ -369,8 +366,8 @@ function tokenizeCodeSlice(
       } else if (word === 'forbids' && /^\s*=(?!=)/.test(after)) {
         push(word, baseOffset + i, C.forbid, BOLD);
       } else if (/^\s*=(?!=)/.test(after)) {
-        // Calm warm-secondary schema field names (`title`, `parent`, `statement`, `uses`, `purpose`, ...)
-        push(word, baseOffset + i, C.secondary);
+        // Dedicated schema field key color (`title`, `parent`, `statement`, `uses`, `purpose`, ...)
+        push(word, baseOffset + i, C.field);
       } else {
         push(word, baseOffset + i, C.secondary);
       }

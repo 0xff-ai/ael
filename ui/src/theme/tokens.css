@@ -38,6 +38,10 @@
    */
   --ael-forbid: oklch(0.5 0.16 27);
   --ael-forbid-tint: oklch(0.915 0.028 27);
+  /* Schema field names in .ael source: warm rose-plum, distinct from all four facets and coral. */
+  --ael-field: #844056;
+  /* Code-binding helpers (`impl.Bind`, `impl.symbol`, `impl.file`, `impl.glob`): crisp steel-cyan. */
+  --ael-binding: #0f6982;
   /* Layer tints (reading view chips): the layer hue as a pale fill under ink text. */
   --ael-tint-intent: #e9dff5;
   --ael-tint-architecture: #dbe8f8;
@@ -77,6 +81,8 @@
   --ael-selection: #2b2f45;
   --ael-forbid: oklch(0.72 0.13 24);
   --ael-forbid-tint: oklch(0.27 0.035 24);
+  --ael-field: #d89eb2;
+  --ael-binding: #68c8de;
   /* The layer colour at 20% over ground. */
   --ael-tint-intent: #332b40;
   --ael-tint-architecture: #283342;
@@ -121,6 +127,8 @@
   --color-selection: var(--ael-selection);
   --color-forbid: var(--ael-forbid);
   --color-forbid-tint: var(--ael-forbid-tint);
+  --color-field: var(--ael-field);
+  --color-binding: var(--ael-binding);
   --color-tint-intent: var(--ael-tint-intent);
   --color-tint-architecture: var(--ael-tint-architecture);
   --color-tint-behavior: var(--ael-tint-behavior);
@@ -182,10 +190,16 @@
   }
 }
 
-/* A pane's own scrollbar: thin, in the rail's tone, on a clear track. */
+/* A pane's own scrollbar: thin on desktop pointers, hidden cleanly on touch / mobile viewports. */
 @utility scroll-thin {
   scrollbar-width: thin;
   scrollbar-color: var(--ael-rail) transparent;
+  @media (pointer: coarse), (max-width: 64rem) {
+    scrollbar-width: none;
+    &::-webkit-scrollbar {
+      display: none;
+    }
+  }
 }
 
 /*
