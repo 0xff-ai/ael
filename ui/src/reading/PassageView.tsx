@@ -24,6 +24,8 @@ export interface PassageProps {
   selected: boolean;
   number?: string;
   lead?: 2 | 3 | 4;
+  /** True when the enclosing section does not already name this entity's kind. */
+  showKind?: boolean;
   /** Title clicked (target undefined) or a digest part clicked. */
   onOpen?: (target?: string) => void;
   /** Relation lines list what points at the entity too (no margin shows it). Default: yes. */
@@ -65,6 +67,7 @@ export function Passage({
   selected,
   number,
   lead,
+  showKind,
   onOpen,
   incoming = true,
 }: PassageProps) {
@@ -99,6 +102,7 @@ export function Passage({
         selected={selected}
         number={number}
         lead={lead}
+        showKind={showKind}
         onOpen={() => onOpen?.()}
         body={
           inline.length === 0 ? undefined : (

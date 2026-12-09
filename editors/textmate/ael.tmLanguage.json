@@ -94,10 +94,10 @@
       ]
     },
     "relations": {
-      "match": "\\b(ael)\\.(Use|Step|Side|Bound|Change)\\b",
+      "match": "\\b(ael)\\.(Use|Step|Side|Bound|Change|Transition|Effect|Gate)\\b",
       "captures": {
         "1": { "name": "support.namespace.ael" },
-        "2": { "name": "support.function.constructor.ael" }
+        "2": { "name": "entity.name.type.constructor.ael" }
       }
     },
     "refs": {
@@ -105,7 +105,7 @@
         {
           "match": "(?:\\bref)?\\.(requirement|constraint|invariant|measure)(\\()(\"[^\"]*\")(\\))",
           "captures": {
-            "1": { "name": "support.function.ref.ael" },
+            "1": { "name": "entity.name.type.ref.intent.ael" },
             "2": { "name": "punctuation.separator.ael" },
             "3": { "name": "variable.other.ref.intent.ael" },
             "4": { "name": "punctuation.separator.ael" }
@@ -114,7 +114,7 @@
         {
           "match": "(?:\\bref)?\\.(component|interface|state)(\\()(\"[^\"]*\")(\\))",
           "captures": {
-            "1": { "name": "support.function.ref.ael" },
+            "1": { "name": "entity.name.type.ref.architecture.ael" },
             "2": { "name": "punctuation.separator.ael" },
             "3": { "name": "variable.other.ref.architecture.ael" },
             "4": { "name": "punctuation.separator.ael" }
@@ -123,7 +123,7 @@
         {
           "match": "(?:\\bref)?\\.(operation|flow|config)(\\()(\"[^\"]*\")(\\))",
           "captures": {
-            "1": { "name": "support.function.ref.ael" },
+            "1": { "name": "entity.name.type.ref.behavior.ael" },
             "2": { "name": "punctuation.separator.ael" },
             "3": { "name": "variable.other.ref.behavior.ael" },
             "4": { "name": "punctuation.separator.ael" }
@@ -132,7 +132,7 @@
         {
           "match": "(?:\\bref)?\\.(decision|tradeoff|assumption)(\\()(\"[^\"]*\")(\\))",
           "captures": {
-            "1": { "name": "support.function.ref.ael" },
+            "1": { "name": "entity.name.type.ref.reasoning.ael" },
             "2": { "name": "punctuation.separator.ael" },
             "3": { "name": "variable.other.ref.reasoning.ael" },
             "4": { "name": "punctuation.separator.ael" }

@@ -3,8 +3,9 @@
 // states, operations, configs) and its child components hang under it, and it never repeats as
 // a row of its own. Pure, so every order on every workspace can be checked to place each entity
 // exactly once, in the document's own sequence.
-import { keyOf, type Layer } from '../ael/keys';
+import { type EntityKind, keyOf, type Layer } from '../ael/keys';
 import type { ShowEntityDetail } from '../ael/schema';
+import { kindLabel } from '../atoms';
 import type { Section } from '../reading/order';
 
 export type ExplorerNode = ExplorerGroup | ExplorerEntity;
@@ -37,9 +38,47 @@ const leaf = (d: ShowEntityDetail): ExplorerEntity => {
   return { type: 'entity', id: `e.${key}`, key, detail: d, children: [] };
 };
 
+/** Groups consecutive same-kind child nodes under quiet non-folding kind headings. */
+function groupByKind(parentId: string, nodes: ExplorerNode[]): ExplorerNode[] {
+  const out: ExplorerNode[] = [];
+  let runKind: EntityKind | undefined;
+  let run: ExplorerNode[] = [];
+  let runIndex = 0;
+  const flush = () => {
+    if (runKind === undefined || run.length === 0) return;
+    out.push({
+      type: 'group',
+      id: `${parentId}.kind.${runKind}.${runIndex++}`,
+      title: kindLabel(runKind, run.length),
+      layer: undefined,
+      nested: true,
+      path: false,
+      children: run,
+    });
+    run = [];
+    runKind = undefined;
+  };
+  for (const node of nodes) {
+    if (node.type !== 'entity') {
+      flush();
+      out.push(node);
+      continue;
+    }
+    const kind = node.detail.entity.key.kind;
+    if (kind !== runKind) {
+      flush();
+      runKind = kind;
+    }
+    run.push(node);
+  }
+  flush();
+  return out;
+}
+
 function fromSection(s: Section, nested: boolean): ExplorerNode {
-  const children = [...s.items.map(leaf), ...s.sections.map((sub) => fromSection(sub, true))];
+  const rawChildren = [...s.items.map(leaf), ...s.sections.map((sub) => fromSection(sub, true))];
   if (s.lead !== undefined) {
+    const children = rawChildren.length > 0 ? groupByKind(s.id, rawChildren) : rawChildren;
     return { type: 'entity', id: s.id, key: keyOf(s.lead.entity.key), detail: s.lead, children };
   }
   return {
@@ -49,7 +88,7 @@ function fromSection(s: Section, nested: boolean): ExplorerNode {
     layer: !nested ? s.layer : undefined,
     nested,
     path: s.file !== undefined && s.file !== null,
-    children,
+    children: rawChildren,
   };
 }
 

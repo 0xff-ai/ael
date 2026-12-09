@@ -141,7 +141,7 @@ function ContinueReading({
       <CapsLabel>Continue reading</CapsLabel>
       <div className="flex flex-col">
         {next.map((d) => (
-          <StubRow key={keyOf(d.entity.key)} detail={d} />
+          <StubRow key={keyOf(d.entity.key)} detail={d} showKind />
         ))}
       </div>
     </section>

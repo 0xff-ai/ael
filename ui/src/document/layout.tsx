@@ -1,9 +1,19 @@
 // The sheet's typographic structure: caps-labelled groups, the 96 label lane, wrapped refs and
 // 120-lane name/text rows. Structure comes from space and type only; nothing is boxed.
 import type { ReactNode } from 'react';
-import { type EntityKey, keyOf } from '../ael/keys';
+import { type EntityKey, type EntityKind, keyOf } from '../ael/keys';
 import type { EffectSpec } from '../ael/schema';
-import { CapsLabel, PAIR, PAIR_LABEL, PAIRS, Prose, Ref, Stamp } from '../atoms';
+import {
+  CapsLabel,
+  kindLabel,
+  layerText,
+  PAIR,
+  PAIR_LABEL,
+  PAIRS,
+  Prose,
+  Ref,
+  Stamp,
+} from '../atoms';
 
 /** A block under a caps label: 24 above the label, 6 below it. */
 export function Group({ label, children }: { label: string; children: ReactNode }) {
@@ -44,14 +54,48 @@ function keyed<T>(items: readonly T[], id: (item: T) => string): [string, T][] {
   });
 }
 
-/** References that wrap with 12 between them. */
-export function RefList({ keys, tone }: { keys: readonly EntityKey[]; tone?: 'forbid' }) {
+/** References that wrap with 12 between them, optionally grouped by kind with quiet labels. */
+export function RefList({
+  keys,
+  tone,
+  grouped = false,
+}: {
+  keys: readonly EntityKey[];
+  tone?: 'forbid';
+  grouped?: boolean;
+}) {
+  if (!grouped) {
+    return (
+      <span className="flex flex-wrap gap-x-3 gap-y-1">
+        {keyed(keys, keyOf).map(([key, k]) => (
+          <Ref key={key} entityKey={k} tone={tone} />
+        ))}
+      </span>
+    );
+  }
+  const by = new Map<EntityKind, EntityKey[]>();
+  for (const k of keys) {
+    const list = by.get(k.kind);
+    if (list === undefined) by.set(k.kind, [k]);
+    else list.push(k);
+  }
   return (
-    <span className="flex flex-wrap gap-x-3 gap-y-1">
-      {keyed(keys, keyOf).map(([key, k]) => (
-        <Ref key={key} entityKey={k} tone={tone} />
+    <div className="flex flex-col gap-1">
+      {[...by.entries()].map(([kind, list]) => (
+        <div key={kind} className="flex min-w-0 items-baseline gap-x-2">
+          <span
+            className={`t-note w-[78px] shrink-0 ${tone === 'forbid' ? 'text-forbid/85' : layerText(kind)}`}
+          >
+            {kindLabel(kind, list.length)}
+          </span>
+          <span className="flex min-w-0 flex-1 flex-wrap gap-x-3 gap-y-1">
+            {keyed(list, keyOf).map(([key, k]) => (
+              <Ref key={key} entityKey={k} tone={tone} />
+            ))}
+          </span>
+        </div>
       ))}
-    </span>
+    </div>
   );
 }
 

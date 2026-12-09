@@ -8,18 +8,26 @@ import { EntityStub } from '../document';
  * `data-entity-key` lets the workbench tell which entities are on screen. `children` sit in a
  * column of their own beside the stub, aligned down the list; below 640 they go under it.
  */
-export function StubRow({ detail, children }: { detail: ShowEntityDetail; children?: ReactNode }) {
+export function StubRow({
+  detail,
+  showKind = false,
+  children,
+}: {
+  detail: ShowEntityDetail;
+  showKind?: boolean;
+  children?: ReactNode;
+}) {
   return (
     <div
       data-entity-key={keyOf(detail.entity.key)}
       className={
         children
-          ? 'grid gap-x-4 pb-1 sm:grid-cols-[minmax(0,1fr)_minmax(0,15rem)] sm:items-center sm:pb-0'
-          : 'flex items-center gap-3'
+          ? 'grid gap-x-4 py-1 sm:grid-cols-[minmax(0,1fr)_minmax(0,15rem)] sm:items-center'
+          : 'flex items-center gap-3 py-0.5'
       }
     >
       <span className="block min-w-0">
-        <EntityStub detail={detail} />
+        <EntityStub detail={detail} showKind={showKind} />
       </span>
       {children}
     </div>

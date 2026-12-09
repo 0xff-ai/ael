@@ -228,7 +228,7 @@ function Rows({
               >
                 <Twisty open={isOpen} />
                 {n.layer !== undefined && (
-                  <span aria-hidden className={`mr-1.5 size-2 shrink-0 ${TONE[n.layer].bg}`} />
+                  <span aria-hidden className={`mr-1.5 size-[7px] shrink-0 ${TONE[n.layer].bg}`} />
                 )}
                 <span
                   className={`min-w-0 flex-1 truncate ${n.path ? 't-mono-s text-ink' : 't-strong'}`}

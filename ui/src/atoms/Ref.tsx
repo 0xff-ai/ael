@@ -1,13 +1,13 @@
 import { PreviewCard } from '@base-ui/react/preview-card';
 import { Link } from '@tanstack/react-router';
 import type { ComponentPropsWithRef, MouseEvent } from 'react';
-import { type EntityKey, keyOf } from '../ael/keys';
+import { type EntityKey, keyOf, layerOf } from '../ael/keys';
 import type { ShowEntityDetail } from '../ael/schema';
 import { carried, shellSearch } from '../ael/search';
 import { titleOf } from '../ael/title';
 import { useCoarse } from '../theme/media';
 import { KindIcon } from './KindIcon';
-import { layerDecoration } from './layer';
+import { kindLabel, layerDecoration, layerLabel, layerText } from './layer';
 import { Breakable } from './Path';
 import { PAIR, PAIR_LABEL, PAIRS } from './pair';
 import { peekFacts } from './peek';
@@ -95,6 +95,7 @@ function RefLink({
     </>
   );
   const className = `inline-flex items-center gap-[5px] text-ink align-bottom ${fit ? 'min-w-0 max-w-full' : ''}`;
+  const hint = `${kindLabel(entity.kind)} (${layerLabel(layerOf(entity.kind))}) — ${title.text}`;
   if (links === 'inert') {
     return (
       <a
@@ -102,6 +103,7 @@ function RefLink({
         role="link"
         tabIndex={0}
         aria-disabled="true"
+        title={hint}
         data-ref={key}
         className={className}
       >
@@ -122,6 +124,7 @@ function RefLink({
       search={(prev: unknown) => carried(shellSearch.parse(prev))}
       onClick={onClick}
       aria-expanded={handler.isOpen?.(key)}
+      title={hint}
       data-ref={key}
       className={className}
     >
@@ -136,11 +139,16 @@ function Peek({ detail }: { detail: ShowEntityDetail }) {
   const title = titleOf(entity);
   return (
     <div className={`${PAIRS} flex flex-col gap-1.5`}>
-      <div className="flex items-center gap-1.5">
-        <KindIcon kind={entity.key.kind} size={18} />
-        <span className={title.mono ? 't-mono' : 't-strong'}>{title.text}</span>
+      <div className="flex items-start gap-2">
+        <KindIcon kind={entity.key.kind} size={18} className="mt-[14px] shrink-0" />
+        <div className="flex min-w-0 flex-1 flex-col gap-0.5">
+          <span className={`t-note leading-none ${layerText(entity.key.kind)}`}>
+            {kindLabel(entity.key.kind)}
+          </span>
+          <span className={title.mono ? 't-mono' : 't-strong'}>{title.text}</span>
+          <span className="t-mono-s text-tertiary">{keyOf(entity.key)}</span>
+        </div>
       </div>
-      <span className="t-mono-s">{keyOf(entity.key)}</span>
       <p className="t-body line-clamp-3">{entity.statement}</p>
       {peekFacts(detail, graph).map((f) => (
         <div key={f.field} className={PAIR}>

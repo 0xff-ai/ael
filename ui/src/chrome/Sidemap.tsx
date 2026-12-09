@@ -20,7 +20,7 @@ import { keyOf, type Layer, layerOf } from '../ael/keys';
 import type { ShowEntityDetail } from '../ael/schema';
 import { titleOf } from '../ael/title';
 import type { MarkData } from '../app/marks';
-import { KindIcon } from '../atoms';
+import { KindIcon, kindLabel, layerText } from '../atoms';
 import {
   deviceRect,
   rowAt,
@@ -120,6 +120,9 @@ export function Sidemap({ groups, here, marks, width, onSelect }: SidemapProps) 
           style={{ left: rect.right + 6, top: hover.y - 11 }}
         >
           <KindIcon kind={hovered.entity.key.kind} />
+          <span className={`t-note ${layerText(hovered.entity.key.kind)}`}>
+            {kindLabel(hovered.entity.key.kind)}
+          </span>
           <span className={title.mono ? 't-mono' : 't-body'}>{title.text}</span>
         </div>
       )}

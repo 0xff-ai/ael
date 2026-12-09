@@ -6,6 +6,7 @@
 import { useEffect, useState } from 'react';
 import type { Graph } from '../ael/graph';
 import { titleOf } from '../ael/title';
+import { kindLabel } from '../atoms';
 import { type Measure, type TypeRole, useMeasure } from '../diagrams/measure';
 import { type AtlasGeometry, HEADER, type LayoutBox, layoutAtlas } from './elk';
 import type { AtlasNode, Projection } from './projection';
@@ -47,12 +48,14 @@ export function nodeTitle(graph: Graph, key: string): { text: string; mono: bool
   return d === undefined ? { text: key, mono: true } : titleOf(d.entity);
 }
 
-/** What a card shows, laid out: its title's lines and, in a scoped level, its owner. */
+/** What a card shows, laid out: its title's lines, optional owner, and kind label on mixed maps. */
 export interface Card {
   lines: string[];
   mono: boolean;
   /** Scoped level: the child component owning the node, above its title. */
   owner?: string;
+  /** Mixed-kind level (interior or Interfaces on): plain kind word above the title. */
+  kind?: string;
 }
 
 /**
@@ -89,15 +92,17 @@ function factsWidth(node: AtlasNode, measure: Measure): number {
 const buttonsOf = (node: AtlasNode): number =>
   node.open === true ? 1 + (node.interior ? 1 : 0) : node.parts !== undefined ? 1 : 0;
 
-function cardOf(graph: Graph, node: AtlasNode, measure: Measure): Card {
+function cardOf(graph: Graph, node: AtlasNode, measure: Measure, showIcon: boolean): Card {
   const title = nodeTitle(graph, node.key);
   const role: TypeRole = title.mono ? 'mono' : 'strong';
   const owner = node.owner === undefined ? undefined : nodeTitle(graph, node.owner).text;
+  const kind = showIcon && node.open !== true ? kindLabel(node.entity.kind) : undefined;
   return {
     // An open container's header has the room its members give it: one line.
     lines: node.open === true ? [title.text] : wrapTitle(title.text, role, measure, CARD.text),
     mono: title.mono,
     ...(owner === undefined ? {} : { owner }),
+    ...(kind === undefined ? {} : { kind }),
   };
 }
 
@@ -108,16 +113,20 @@ function box(
   cards: Map<string, Card>,
   showIcon: boolean,
 ): LayoutBox {
-  const card = cardOf(graph, node, measure);
+  const card = cardOf(graph, node, measure, showIcon);
   cards.set(node.key, card);
   const role: TypeRole = card.mono ? 'mono' : 'strong';
+  const kicker =
+    card.kind !== undefined && card.owner !== undefined
+      ? `${card.kind} / ${card.owner}`
+      : (card.kind ?? card.owner);
   // Titles and owners wrap or truncate at the cap; the facts line never does.
   const text = Math.max(
     Math.min(
       CARD.text,
       Math.max(
         ...card.lines.map((l) => measure(l, role)),
-        card.owner === undefined ? 0 : measure(card.owner, 'body'),
+        kicker === undefined ? 0 : measure(kicker, 'note'),
       ),
     ),
     factsWidth(node, measure),
@@ -134,7 +143,7 @@ function box(
       side: node.stub,
     };
   }
-  const lines = card.lines.length + (card.owner === undefined ? 0 : 1);
+  const lines = card.lines.length + (kicker === undefined ? 0 : 1);
   return {
     key: node.key,
     w: Math.ceil(chrome + text),

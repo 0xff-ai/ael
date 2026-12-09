@@ -119,6 +119,7 @@ export function ReadingDocument({
                       selected={key === selected}
                       number={ctx.number}
                       lead={ctx.lead}
+                      showKind={ctx.showKind}
                       onOpen={onOpen}
                       incoming={incoming}
                     />

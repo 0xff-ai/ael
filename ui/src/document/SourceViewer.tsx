@@ -30,7 +30,7 @@ import { anchoredKeys } from '../ael/graph';
 import { layerOf, parseKey } from '../ael/keys';
 import { atDocument, atMap, atSpec, carried, shellSearch } from '../ael/search';
 import { Note, Ref, RuleMark, Stamp, useScope } from '../atoms';
-import { type AelLineMeta, type AelLink, analyzeAelLines } from './aelHighlight';
+import { type AelLineMeta, type AelLink, analyzeAelLines, structuralBreaks } from './aelHighlight';
 import { grammarOf, tokenize } from './highlight';
 import { tokenStyle } from './SourceSnippet';
 import {
@@ -497,29 +497,79 @@ function Row({
   const bg = selected ? 'bg-selection' : 'bg-ground';
   const indent = wrap ? Math.min(20, leadingSpaces(text)) : 0;
   const links = meta?.links;
-  const content =
-    tokens?.map((t) => {
-      const link = links?.get(t.offset);
-      if (link !== undefined) {
-        return (
-          <button
-            key={t.offset}
-            type="button"
-            title={aelLinkTitle(link)}
-            onClick={() => onLink(link)}
-            style={tokenStyle(t)}
-            className="inline cursor-pointer p-0 font-inherit underline decoration-current/40 underline-offset-2 hover:decoration-current"
-          >
-            {t.content}
-          </button>
-        );
-      }
+  const breaks = wrap && meta !== undefined ? structuralBreaks(tokens, text) : undefined;
+  const renderToken = (t: ThemedToken) => {
+    const link = links?.get(t.offset);
+    if (link !== undefined) {
       return (
-        <span key={t.offset} style={tokenStyle(t)}>
+        <button
+          key={t.offset}
+          type="button"
+          title={aelLinkTitle(link)}
+          onClick={() => onLink(link)}
+          style={tokenStyle(t)}
+          className="inline cursor-pointer p-0 font-inherit underline decoration-current/40 underline-offset-2 hover:decoration-current"
+        >
           {t.content}
-        </span>
+        </button>
       );
-    }) ?? text;
+    }
+    return (
+      <span key={t.offset} style={tokenStyle(t)}>
+        {t.content}
+      </span>
+    );
+  };
+  let body: ReactNode;
+  if (wrap && breaks !== undefined && tokens !== undefined) {
+    // Group tokens into semantic sub-lines while keeping exact verbatim characters and line number.
+    const segments: { indent: number; items: ThemedToken[] }[] = [{ indent, items: [] }];
+    for (let i = 0; i < tokens.length; i++) {
+      const t = tokens[i] as ThemedToken;
+      const nextIndent = breaks.get(i);
+      if (nextIndent !== undefined) {
+        // Trim trailing whitespace-only token before the visual break.
+        const cur = segments.at(-1)?.items;
+        if (cur !== undefined && cur.length > 0 && /^\s+$/.test(cur.at(-1)?.content ?? '')) {
+          cur.pop();
+        }
+        segments.push({ indent: nextIndent, items: [t] });
+      } else {
+        segments.at(-1)?.items.push(t);
+      }
+    }
+    body = (
+      <span className="flex min-w-0 flex-1 flex-col pr-4 pl-4">
+        {segments.map((seg, idx) => (
+          <span
+            key={seg.items[0]?.offset ?? idx}
+            className="block whitespace-pre-wrap break-words leading-5"
+            style={
+              idx === 0
+                ? { paddingLeft: `${seg.indent + 2}ch`, textIndent: `-${seg.indent + 2}ch` }
+                : { paddingLeft: `${seg.indent + 2}ch`, textIndent: '-2ch' }
+            }
+          >
+            {seg.items.map(renderToken)}
+          </span>
+        ))}
+      </span>
+    );
+  } else {
+    const content = tokens?.map(renderToken) ?? text;
+    body = wrap ? (
+      <span className="min-w-0 flex-1 pr-4 pl-4">
+        <span
+          className="block whitespace-pre-wrap break-words leading-5"
+          style={{ paddingLeft: `${indent + 2}ch`, textIndent: `-${indent + 2}ch` }}
+        >
+          {content}
+        </span>
+      </span>
+    ) : (
+      <span className="whitespace-pre pr-6 pl-4">{content}</span>
+    );
+  }
   return (
     <div
       data-line={row.line}
@@ -537,18 +587,7 @@ function Row({
         {row.line}
       </button>
       <Rail on={cover > 0} forbid={meta?.forbid === true} />
-      {wrap ? (
-        <span className="min-w-0 flex-1 pr-4 pl-4">
-          <span
-            className="block whitespace-pre-wrap break-words leading-5"
-            style={{ paddingLeft: `${indent + 2}ch`, textIndent: `-${indent + 2}ch` }}
-          >
-            {content}
-          </span>
-        </span>
-      ) : (
-        <span className="whitespace-pre pr-6 pl-4">{content}</span>
-      )}
+      {body}
     </div>
   );
 }

@@ -133,7 +133,7 @@ export function estimateHeight(
   lead: boolean,
 ): number {
   const w = Math.max(240, width);
-  // Geist Sans at 15px runs about 7.4px a character; lines are 22px.
+  // Inter Variable at 15px runs about 7.4px a character; lines are 24px.
   const lines = (chars: number, room: number) => Math.max(1, Math.ceil((chars * 7.4) / room));
   let h = 12 + (lead ? 32 : 22) * lines(d.entity.title.length, w);
   if (d.entity.statement !== '') h += 6 + 22 * lines(d.entity.statement.length, w);

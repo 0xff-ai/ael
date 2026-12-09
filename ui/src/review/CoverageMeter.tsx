@@ -16,7 +16,7 @@ export function CoverageMeter({ coverage, label = 'public symbols modelled' }: C
   return (
     <div className="flex flex-col gap-1.5">
       <p className="flex items-baseline gap-2">
-        <span className="t-mono shrink-0 whitespace-nowrap">{m.text}</span>
+        <span className="t-strong shrink-0 whitespace-nowrap tabular-nums">{m.text}</span>
         <Prose text={label} className="t-label" />
       </p>
       <MeterBar fraction={m.fraction} />

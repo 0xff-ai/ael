@@ -6,6 +6,7 @@ export { Gate } from './Gate';
 export { Glide } from './Glide';
 export { HazardSwatch } from './HazardSwatch';
 export { KindIcon } from './KindIcon';
+export { kindLabel, layerLabel, layerText } from './layer';
 export { Breakable, Path } from './Path';
 export { Prose } from './Prose';
 export { PAIR, PAIR_LABEL, PAIRS } from './pair';

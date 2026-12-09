@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { analyzeAelLines, tokenizeAel } from './aelHighlight';
+import { analyzeAelLines, structuralBreaks, tokenizeAel } from './aelHighlight';
 
 describe('tokenizeAel', () => {
   it('preserves every character verbatim with exact offsets', () => {
@@ -27,7 +27,7 @@ describe('tokenizeAel', () => {
     }
   });
 
-  it('colors entity kinds and refs by layer, highlights fields, and marks Forbid in coral', () => {
+  it('colors entity kinds, ref class names, and ref targets by layer, highlights fields, and marks Forbid in coral', () => {
     const [comp, field, inv, chain, forbid] = tokenizeAel(
       [
         'ael.Component("vdbe") {',
@@ -41,15 +41,23 @@ describe('tokenizeAel', () => {
       'var(--ael-layer-architecture)',
     );
     const titleTok = field?.find((t) => t.content === 'title');
-    expect(titleTok?.color).toBe('var(--ael-ink)');
-    expect(titleTok?.fontStyle).toBe(2);
+    expect(titleTok?.color).toBe('var(--ael-secondary)');
+    expect(titleTok?.fontStyle).toBeUndefined();
     expect(inv?.find((t) => t.content === 'Invariant')?.color).toBe('var(--ael-layer-intent)');
+    expect(chain?.find((t) => t.content === 'Use')?.color).toBe('var(--ael-layer-architecture)');
+    expect(chain?.find((t) => t.content === 'component')?.color).toBe(
+      'var(--ael-layer-architecture)',
+    );
     expect(chain?.find((t) => t.content === '"pager"')?.color).toBe(
       'var(--ael-layer-architecture)',
     );
+    expect(chain?.find((t) => t.content === 'operation')?.color).toBe('var(--ael-layer-behavior)');
     expect(chain?.find((t) => t.content === '"get_page"')?.color).toBe('var(--ael-layer-behavior)');
     expect(forbid?.find((t) => t.content === 'Forbid')?.color).toBe('var(--ael-forbid)');
-    expect(forbid?.find((t) => t.content === 'ref.component')?.color).toBe('var(--ael-tertiary)');
+    expect(forbid?.find((t) => t.content === 'ref')?.color).toBe('var(--ael-tertiary)');
+    expect(forbid?.find((t) => t.content === 'component')?.color).toBe(
+      'var(--ael-layer-architecture)',
+    );
     const walTok = forbid?.find((t) => t.content === '"wal"');
     expect(walTok?.color).toBe('var(--ael-layer-architecture)');
     expect(walTok?.fontStyle).toBe(2);
@@ -57,7 +65,7 @@ describe('tokenizeAel', () => {
 });
 
 describe('analyzeAelLines', () => {
-  it('detects block headers, forbid lines, and clickable entity and file links', () => {
+  it('detects block headers, forbid lines, and clickable links for every segment of a ref chain', () => {
     const lines = [
       'ael.Component("vdbe") {',
       '    uses = [ael.Use(ref.component("pager").operation("get_page"))]',
@@ -72,6 +80,7 @@ describe('analyzeAelLines', () => {
     expect(meta[4]?.blockStart).toBe(true);
     expect(meta[2]?.forbid).toBe(true);
     expect([...(meta[1]?.links.values() ?? [])]).toEqual([
+      { kind: 'entity', key: 'component.pager' },
       { kind: 'entity', key: 'operation.pager::get_page' },
     ]);
     expect([...(meta[2]?.links.values() ?? [])]).toEqual([
@@ -79,5 +88,17 @@ describe('analyzeAelLines', () => {
     ]);
     // Concrete file links are clickable; wildcard globs are not.
     expect([...(meta[5]?.links.values() ?? [])]).toEqual([{ kind: 'file', path: 'src/vdbe.c' }]);
+  });
+});
+
+describe('structuralBreaks', () => {
+  it('breaks long inline Transition structs at semantic field clauses', () => {
+    const line =
+      '        ael.Transition { from = "VALID", to = "REQUIRESEEK", via = [ref.component("btree").operation("save_cursors")], condition = "another cursor modifies the tree" }';
+    const [tokens] = tokenizeAel(line);
+    const breaks = structuralBreaks(tokens, line);
+    expect(breaks).toBeDefined();
+    const brokenWords = [...(breaks?.keys() ?? [])].map((idx) => tokens?.[idx]?.content);
+    expect(brokenWords).toEqual(['from', 'via', 'condition', '}']);
   });
 });

@@ -1,6 +1,6 @@
 // `/w/$ws?view=read`: the Document. The whole spec as one continuous editorial document, in the
 // navigator's order, at a density (`passage` presets: headline, prose, full), optionally scoped
-// to one component and what it owns. Its prose sets in Geist Sans at a reading measure; a
+// to one component and what it owns. Its prose sets in Inter Variable at a reading measure; a
 // reference opens its entity in place, below (`reading/Inline`). Beside it, on a wide page, the
 // Tufte margin: quiet at rest, it shows the grounding of whatever entity, reference or anchor is
 // under the pointer or the focus, level with it; a title click, cmd/ctrl-click or the pin keeps
@@ -45,7 +45,7 @@ const DENSITY_LABEL: Record<Density, string> = {
   full: 'Full',
 };
 
-/** The reading measure of 15px Geist Sans: a generous 640, never under 504 beside the margin. */
+/** The reading measure of 15px Inter Variable: a generous 640, never under 504 beside the margin. */
 const TEXT = { min: 504, max: 640 };
 const MARGIN_W = { min: 280, max: 360 };
 /** Between the text and the margin: the gutter the connector runs down. */

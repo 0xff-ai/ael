@@ -53,7 +53,7 @@ import {
   project,
   systemView,
 } from '../../atlas/projection';
-import { HazardSwatch, KindIcon, Ref, RefHandlerProvider } from '../../atoms';
+import { HazardSwatch, KindIcon, kindLabel, layerText, Ref, RefHandlerProvider } from '../../atoms';
 import { SEGMENT, SEGMENTS, SWITCH, SWITCH_NAME } from '../../chrome/controls';
 import { kindPlural } from '../../reading/order';
 import { useShellLayout } from '../document';
@@ -498,10 +498,13 @@ function MapCard({
         className="flex flex-col gap-2.5"
       >
         <header className="flex items-start gap-2">
-          <KindIcon kind={d.entity.key.kind} size={18} className="mt-px shrink-0" />
-          <div className="flex min-w-0 flex-1 flex-col">
+          <KindIcon kind={d.entity.key.kind} size={18} className="mt-[14px] shrink-0" />
+          <div className="flex min-w-0 flex-1 flex-col gap-0.5">
+            <span className={`t-note leading-none ${layerText(d.entity.key.kind)}`}>
+              {kindLabel(d.entity.key.kind)}
+            </span>
             <h2 className={`${title.mono ? 't-mono' : 't-strong'} break-words`}>{title.text}</h2>
-            <span className="t-mono-s break-all">{entity}</span>
+            <span className="t-mono-s break-all text-tertiary">{entity}</span>
           </div>
           {pinned && (
             <button

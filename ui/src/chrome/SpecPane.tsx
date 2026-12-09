@@ -15,7 +15,7 @@ import { keyOf } from '../ael/keys';
 import type { ShowEntityDetail } from '../ael/schema';
 import { atDocument, atMap, carried, shellSearch } from '../ael/search';
 import { titleOf } from '../ael/title';
-import { Glide, KindIcon, Note, Ref, RefHandlerProvider } from '../atoms';
+import { Glide, KindIcon, kindLabel, layerText, Note, Ref, RefHandlerProvider } from '../atoms';
 import { GroundingCard } from '../document/Grounding';
 import { SourceViewer } from '../document/SourceViewer';
 import { type LineRange, lineHash } from '../document/sourceModel';
@@ -258,7 +258,7 @@ export function SpecPane({
           >
             {SPEC_KEY.map(({ label, swatch }) => (
               <span key={label} className="inline-flex items-center gap-1.5">
-                <span aria-hidden className={`size-2 shrink-0 ${swatch}`} />
+                <span aria-hidden className={`size-[7px] shrink-0 ${swatch}`} />
                 <span className="t-note text-secondary">{label}</span>
               </span>
             ))}
@@ -410,10 +410,13 @@ function EntitySummary({
     >
       <section aria-label={`${title.text} summary`} className="flex flex-col gap-3">
         <header className="flex items-start gap-2">
-          <KindIcon kind={d.entity.key.kind} size={18} className="mt-px shrink-0" />
-          <div className="flex min-w-0 flex-1 flex-col">
+          <KindIcon kind={d.entity.key.kind} size={18} className="mt-[14px] shrink-0" />
+          <div className="flex min-w-0 flex-1 flex-col gap-0.5">
+            <span className={`t-note leading-none ${layerText(d.entity.key.kind)}`}>
+              {kindLabel(d.entity.key.kind)}
+            </span>
             <h2 className={`${title.mono ? 't-mono' : 't-strong'} break-words`}>{title.text}</h2>
-            <span className="t-mono-s break-all">{entity}</span>
+            <span className="t-mono-s break-all text-tertiary">{entity}</span>
           </div>
         </header>
         {d.entity.statement !== '' && <p className="t-body text-pretty">{d.entity.statement}</p>}

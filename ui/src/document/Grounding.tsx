@@ -8,7 +8,16 @@ import type { ReactNode } from 'react';
 import { keyOf } from '../ael/keys';
 import type { CodeRef, MergedImplBinding, ShowEntityDetail, VerifierRef } from '../ael/schema';
 import { titleOf } from '../ael/title';
-import { Anchor, FileLink, ForbidIcon, KindIcon, Mono, useScope } from '../atoms';
+import {
+  Anchor,
+  FileLink,
+  ForbidIcon,
+  KindIcon,
+  kindLabel,
+  layerText,
+  Mono,
+  useScope,
+} from '../atoms';
 import { FieldValue } from './FieldValue';
 import { classifyFields, fieldLabel } from './fields';
 import { RefList } from './layout';
@@ -171,12 +180,15 @@ export function GroundingCard({
       className="flex flex-col gap-4"
     >
       <header className="flex items-start gap-2">
-        <KindIcon kind={entity.key.kind} size={18} className="shrink-0" />
-        <div className="flex min-w-0 flex-1 flex-col">
+        <KindIcon kind={entity.key.kind} size={18} className="mt-[14px] shrink-0" />
+        <div className="flex min-w-0 flex-1 flex-col gap-0.5">
+          <span className={`t-note leading-none ${layerText(entity.key.kind)}`}>
+            {kindLabel(entity.key.kind)}
+          </span>
           <h2 className={`${title.mono ? 't-mono font-medium' : 't-strong'} break-words`}>
             {title.text}
           </h2>
-          <span className="t-mono-s break-all">{key}</span>
+          <span className="t-mono-s break-all text-tertiary">{key}</span>
         </div>
         {onClose !== undefined ? (
           <button
@@ -240,7 +252,7 @@ export function GroundingCard({
             {incoming.map((g) => (
               <div key={g.rel} className="flex flex-col gap-0.5">
                 <span className="t-note">{g.phrase}</span>
-                <RefList keys={g.refs} tone={g.rel === 'forbids' ? 'forbid' : undefined} />
+                <RefList keys={g.refs} tone={g.rel === 'forbids' ? 'forbid' : undefined} grouped />
               </div>
             ))}
           </div>

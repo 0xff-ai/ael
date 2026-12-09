@@ -96,7 +96,7 @@ function FacetLegend({ graph }: { graph: Graph }) {
             search={(prev) => atDocument(shellSearch.parse(prev), first)}
             className="inline-flex items-center gap-1.5 text-ink hover:underline hover:underline-offset-2"
           >
-            <span aria-hidden className={`size-2 shrink-0 ${TONE[layer].bg}`} />
+            <span aria-hidden className={`size-[7px] shrink-0 ${TONE[layer].bg}`} />
             <span className="t-label text-ink">{FACET_LABEL[layer]}</span>
             <span className="t-note tabular-nums text-secondary">{count}</span>
           </Link>
@@ -127,7 +127,7 @@ function Group({ label, children }: { label: string; children: ReactNode }) {
       <h2>
         <CapsLabel>{label}</CapsLabel>
       </h2>
-      <div className="flex flex-col">{children}</div>
+      <div className="flex flex-col divide-y divide-resting/40">{children}</div>
     </section>
   );
 }

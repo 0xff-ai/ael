@@ -6,7 +6,7 @@ import type { ReactNode } from 'react';
 import { keyOf, layerOf } from '../ael/keys';
 import type { ShowEntityDetail } from '../ael/schema';
 import { titleOf } from '../ael/title';
-import { Breakable, KindIcon } from '../atoms';
+import { Breakable, KindIcon, kindLabel, layerText } from '../atoms';
 import type { ItemStyle, SelectionMark } from './options';
 import { ITEM_TITLE, ITEM_TITLE_MONO, tone } from './tone';
 
@@ -39,6 +39,8 @@ interface DocItemProps {
   number?: string;
   /** Heading level when the passage leads its section (component order). */
   lead?: 2 | 3 | 4;
+  /** Show a quiet facet-coloured kind label on the left above the title (mixed-kind sections). */
+  showKind?: boolean;
   onOpen?: () => void;
 }
 
@@ -85,6 +87,7 @@ export function DocItem({
   digest,
   number,
   lead,
+  showKind = false,
   onOpen,
 }: DocItemProps) {
   const { entity } = detail;
@@ -143,8 +146,14 @@ export function DocItem({
       className={inverted ? 'text-accent' : undefined}
     />
   );
+  const kindKicker = showKind ? (
+    <span className={`t-note leading-none ${layerText(entity.key.kind)}`}>
+      {kindLabel(entity.key.kind)}
+    </span>
+  ) : null;
   const stack = (
     <div className="flex min-w-0 flex-col gap-1">
+      {kindKicker}
       <div>{heading}</div>
       {bodyEl}
       {digestEl}
@@ -154,23 +163,35 @@ export function DocItem({
   let passage: ReactNode;
   switch (style) {
     case 'hang':
-      // The icon hangs in the gutter (14 + 8 left of the text edge), on the title's first line.
+      // The icon hangs in the gutter (14 + 8 left of the text edge), centred on the title's first line.
       passage = (
-        <div className="relative">
-          <span
-            className={`absolute top-0 right-full mr-2 flex items-center ${lead === undefined ? 'h-[22px]' : LEAD_LINE[lead]}`}
-          >
-            {icon}
-          </span>
-          {stack}
+        <div className="flex min-w-0 flex-col gap-1">
+          {kindKicker}
+          <div className="relative">
+            <span
+              className={`absolute top-0 right-full mr-2 flex items-center ${lead === undefined ? 'h-[22px]' : LEAD_LINE[lead]}`}
+            >
+              {icon}
+            </span>
+            {heading}
+          </div>
+          {bodyEl}
+          {digestEl}
         </div>
       );
       break;
     case 'bullet':
       passage = (
-        <div className="grid grid-cols-[22px_minmax(0,1fr)]">
-          <span className={`flex ${lead === 2 ? 'pt-[7px]' : 'pt-[4px]'}`}>{icon}</span>
-          {stack}
+        <div className="flex min-w-0 flex-col gap-1">
+          {kindKicker}
+          <div className="grid grid-cols-[22px_minmax(0,1fr)]">
+            <span className={`flex ${lead === 2 ? 'pt-[7px]' : 'pt-[4px]'}`}>{icon}</span>
+            <div className="flex min-w-0 flex-col gap-1">
+              <div>{heading}</div>
+              {bodyEl}
+              {digestEl}
+            </div>
+          </div>
         </div>
       );
       break;

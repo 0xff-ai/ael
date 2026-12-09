@@ -6,12 +6,14 @@
 import { XIcon } from '@phosphor-icons/react';
 import { createContext, type ReactNode, useContext, useState } from 'react';
 import type { Graph } from '../ael/graph';
-import { keyOf } from '../ael/keys';
+import { type EntityKey, type EntityKind, keyOf } from '../ael/keys';
 import { titleOf } from '../ael/title';
 import {
   ForbidIcon,
   isForbidRel,
   KindIcon,
+  kindLabel,
+  layerText,
   Prose,
   Ref,
   type RefHandler,
@@ -105,12 +107,17 @@ function InlineEntity({
       className="flex flex-col gap-1.5 border-resting border-l-[1.5px] pl-4"
     >
       <header className="flex items-start gap-1.5">
-        <KindIcon kind={d.entity.key.kind} className="mt-[3px] shrink-0" />
-        <span
-          className={`min-w-0 flex-1 break-words ${title.mono ? 't-mono font-medium' : 'font-medium'}`}
-        >
-          {title.text}
-        </span>
+        <KindIcon kind={d.entity.key.kind} className="mt-[18px] shrink-0" />
+        <div className="flex min-w-0 flex-1 flex-col gap-0.5">
+          <span className={`t-note leading-none ${layerText(d.entity.key.kind)}`}>
+            {kindLabel(d.entity.key.kind)}
+          </span>
+          <span
+            className={`min-w-0 break-words ${title.mono ? 't-mono font-medium' : 'font-medium'}`}
+          >
+            {title.text}
+          </span>
+        </div>
         <button
           type="button"
           aria-label={`Fold ${title.text}`}
@@ -146,10 +153,23 @@ export function RelationLines({ groups }: { groups: readonly RelGroup[] }) {
   );
 }
 
+/** Groups refs by entity kind in order of first appearance, so each kind is named once. */
+function groupRefsByKind(refs: readonly EntityKey[]): { kind: EntityKind; refs: EntityKey[] }[] {
+  const by = new Map<EntityKind, EntityKey[]>();
+  for (const k of refs) {
+    const list = by.get(k.kind);
+    if (list === undefined) by.set(k.kind, [k]);
+    else list.push(k);
+  }
+  return [...by.entries()].map(([kind, list]) => ({ kind, refs: list }));
+}
+
 function RelationLine({ group: g }: { group: RelGroup }) {
   const [all, setAll] = useState(false);
   const forbid = isForbidRel(g.rel);
   const shown = all ? g.refs : g.refs.slice(0, LINE_CAP);
+  const runs = groupRefsByKind(shown);
+  const hasMore = shown.length < g.refs.length;
   return (
     <div
       data-relation={g.id}
@@ -161,20 +181,31 @@ function RelationLine({ group: g }: { group: RelGroup }) {
         {forbid && <ForbidIcon size={12} />}
         {g.verb}
       </span>
-      <span className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-0.5">
-        {shown.map((k) => (
-          <Ref key={keyOf(k)} entityKey={k} tone={forbid ? 'forbid' : undefined} />
+      <div className="flex min-w-0 flex-col gap-1">
+        {runs.map((run, i) => (
+          <div key={run.kind} className="flex min-w-0 items-baseline gap-x-2.5">
+            <span
+              className={`t-note w-[84px] shrink-0 leading-6 ${forbid ? 'text-forbid/85' : layerText(run.kind)}`}
+            >
+              {kindLabel(run.kind, run.refs.length)}
+            </span>
+            <span className="flex min-w-0 flex-1 flex-wrap items-center gap-x-3 gap-y-0.5">
+              {run.refs.map((k) => (
+                <Ref key={keyOf(k)} entityKey={k} tone={forbid ? 'forbid' : undefined} />
+              ))}
+              {hasMore && i === runs.length - 1 && (
+                <button
+                  type="button"
+                  onClick={() => setAll(true)}
+                  className="t-label text-secondary hover:text-ink"
+                >
+                  more
+                </button>
+              )}
+            </span>
+          </div>
         ))}
-        {shown.length < g.refs.length && (
-          <button
-            type="button"
-            onClick={() => setAll(true)}
-            className="t-label text-secondary hover:text-ink"
-          >
-            more
-          </button>
-        )}
-      </span>
+      </div>
     </div>
   );
 }

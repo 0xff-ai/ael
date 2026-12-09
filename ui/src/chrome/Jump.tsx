@@ -13,7 +13,7 @@ import {
 import { type KeyboardEvent, useRef, useState } from 'react';
 import type { Graph } from '../ael/graph';
 import { titleOf } from '../ael/title';
-import { Glide, KindIcon } from '../atoms';
+import { Glide, KindIcon, kindLabel, layerText } from '../atoms';
 import { useCoarse } from '../theme/media';
 import { type JumpItem, jumpResults } from './jumpMatch';
 
@@ -153,11 +153,17 @@ function Row({ item }: { item: JumpItem }) {
   switch (item.type) {
     case 'entity': {
       const title = titleOf(item.detail.entity);
+      const { kind } = item.detail.entity.key;
       return (
         <>
-          <KindIcon kind={item.detail.entity.key.kind} />
-          <span className={`truncate ${title.mono ? 't-mono' : 't-body'}`}>{title.text}</span>
-          <span className="t-mono-s ml-auto shrink-0 pl-3 max-lg:hidden">{item.key}</span>
+          <KindIcon kind={kind} />
+          <span className={`t-note w-[80px] shrink-0 ${layerText(kind)}`}>{kindLabel(kind)}</span>
+          <span className={`min-w-0 truncate ${title.mono ? 't-mono' : 't-body'}`}>
+            {title.text}
+          </span>
+          <span className="t-mono-s ml-auto shrink-0 pl-3 text-tertiary max-lg:hidden">
+            {item.key}
+          </span>
         </>
       );
     }

@@ -37,7 +37,7 @@ import type { Graph } from '../ael/graph';
 import { type EntityKind, type Layer, layerOf } from '../ael/keys';
 import { atMap, carried, shellSearch } from '../ael/search';
 import { DIFF_LETTER } from '../app/marks';
-import { HazardSwatch, KindIcon, useScope } from '../atoms';
+import { HazardSwatch, KindIcon, layerText, useScope } from '../atoms';
 import type { Box, Point } from '../diagrams/geometry';
 import { STROKE } from '../diagrams/geometry';
 import { type AtlasGeometry, elbow, FRAME_HEAD, type PlacedNode } from './elk';
@@ -724,8 +724,16 @@ function NodeView({
           />
         )}
         <span className="flex min-w-0 flex-1 flex-col">
-          {card.owner !== undefined && (
-            <span className={`t-note truncate leading-[16px] ${textTone}`}>{card.owner}</span>
+          {(card.kind !== undefined || card.owner !== undefined) && (
+            <span className="t-note truncate leading-[16px]">
+              {card.kind !== undefined && (
+                <span className={inverse ? textTone : layerText(kind)}>{card.kind}</span>
+              )}
+              {card.kind !== undefined && card.owner !== undefined && (
+                <span className={textTone}> / </span>
+              )}
+              {card.owner !== undefined && <span className={textTone}>{card.owner}</span>}
+            </span>
           )}
           {card.lines.map((line, i) => (
             <span

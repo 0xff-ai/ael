@@ -15,6 +15,8 @@ interface ItemContext {
   number: string;
   /** Set when the entity leads its section: the heading level it takes. */
   lead?: 2 | 3 | 4;
+  /** True when the enclosing section does not already name this entity's kind. */
+  showKind: boolean;
 }
 
 interface DocSectionProps {
@@ -192,7 +194,12 @@ export function DocSection({
   const items = section.items.length > 0 && (
     <Glide fill="bg-panel" className={`flex flex-col ${itemGap}`}>
       {section.items.map((d, i) => (
-        <div key={keyOf(d.entity.key)}>{renderItem(d, { number: `${number}.${i + offset}` })}</div>
+        <div key={keyOf(d.entity.key)}>
+          {renderItem(d, {
+            number: `${number}.${i + offset}`,
+            showKind: section.kind !== d.entity.key.kind,
+          })}
+        </div>
       ))}
     </Glide>
   );
@@ -215,7 +222,7 @@ export function DocSection({
   ) : (
     <div className="flex flex-col gap-1">
       {style === 'chapter' && <span className="t-caps tabular-nums">{number}</span>}
-      {renderItem(section.lead, { number: `${number}.1`, lead: level(depth) })}
+      {renderItem(section.lead, { number: `${number}.1`, lead: level(depth), showKind: true })}
     </div>
   );
 
@@ -242,7 +249,11 @@ export function DocSection({
         </div>
         <div className="flex min-w-0 flex-col gap-5">
           {section.lead !== undefined &&
-            renderItem(section.lead, { number: `${number}.1`, lead: level(depth) })}
+            renderItem(section.lead, {
+              number: `${number}.1`,
+              lead: level(depth),
+              showKind: true,
+            })}
           {items}
           {subsections}
         </div>
