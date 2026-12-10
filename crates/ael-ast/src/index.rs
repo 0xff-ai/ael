@@ -5,6 +5,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 use anyhow::{Context, Result, ensure};
 
@@ -352,12 +353,61 @@ impl SymbolIndex {
     pub fn build(repo_root: &Path, ignore_paths: &[String]) -> Self {
         let mut index = Self::for_checkout(repo_root);
         let ignore_set = CompiledGlobSet::compile(ignore_paths);
-        for file in Self::source_inputs(repo_root) {
-            if let Ok(bytes) = fs::read(repo_root.join(&file)) {
-                index.insert_discovered_file(&file, &String::from_utf8_lossy(&bytes), &ignore_set);
+        let files = Self::source_inputs(repo_root);
+        let workers = worker_count(files.len());
+        if workers <= 1 {
+            for file in &files {
+                if let Ok(bytes) = fs::read(repo_root.join(file)) {
+                    index.insert_discovered_file(
+                        file,
+                        &String::from_utf8_lossy(&bytes),
+                        &ignore_set,
+                    );
+                }
             }
+            return index;
+        }
+        let prepared = parallel_map(&files, workers, |file| {
+            let bytes = fs::read(repo_root.join(file)).ok()?;
+            let source = String::from_utf8_lossy(&bytes);
+            prepare_discovered_file(file, &source, &ignore_set)
+        });
+        for item in prepared {
+            index.insert_prepared(item, false);
         }
         index
+    }
+
+    /// Parse a batch of `(path, bytes, production, replace)` file updates in parallel and insert
+    /// them deterministically in input order.
+    pub fn apply_batch(&mut self, updates: &[(String, Vec<u8>, bool, bool)]) {
+        let workers = worker_count(updates.len());
+        if workers <= 1 {
+            for (path, bytes, production, replace) in updates {
+                let source = String::from_utf8_lossy(bytes);
+                if *replace {
+                    self.replace_file(path, &source);
+                } else if *production {
+                    self.insert(path, &source);
+                } else {
+                    self.insert_verification_only(path, &source);
+                }
+            }
+            return;
+        }
+        let prepared = parallel_map(updates, workers, |(path, bytes, production, replace)| {
+            let source = String::from_utf8_lossy(bytes);
+            let effective_production = if *replace {
+                self.contains_file(path) || !self.verification.items.by_file.contains_key(path)
+            } else {
+                *production
+            };
+            prepare_with_scope(path, &source, effective_production)
+                .map(|item| (item, *replace))
+        });
+        for (item, replace) in prepared {
+            self.insert_prepared(item, replace);
+        }
     }
 
     fn for_checkout(repo_root: &Path) -> Self {
@@ -539,11 +589,26 @@ impl SymbolIndex {
         entries.sort_by(|a, b| a.1.cmp(&b.1));
 
         let ignore_set = CompiledGlobSet::compile(ignore_paths);
+        let mut blobs = Vec::with_capacity(entries.len());
         for (oid, file) in entries {
             let blob = repo
                 .find_blob(oid)
                 .with_context(|| format!("reading {file} blob at {rev}"))?;
-            index.insert_discovered_file(&file, &String::from_utf8_lossy(&blob.data), &ignore_set);
+            blobs.push((file, blob.data.clone()));
+        }
+        let workers = worker_count(blobs.len());
+        if workers <= 1 {
+            for (file, data) in &blobs {
+                index.insert_discovered_file(file, &String::from_utf8_lossy(data), &ignore_set);
+            }
+            return Ok(index);
+        }
+        let prepared = parallel_map(&blobs, workers, |(file, data)| {
+            let source = String::from_utf8_lossy(data);
+            prepare_discovered_file(file, &source, &ignore_set)
+        });
+        for item in prepared {
+            index.insert_prepared(item, false);
         }
         Ok(index)
     }
@@ -631,38 +696,60 @@ impl SymbolIndex {
         self.c_includes.remove(file);
     }
 
+    fn insert_prepared(&mut self, prepared: PreparedInput, replace: bool) {
+        match prepared {
+            PreparedInput::Manifest { file, source } => {
+                self.insert_manifest(&file, &source);
+            }
+            PreparedInput::Source(parsed) => {
+                if replace {
+                    self.remove_file(&parsed.file);
+                } else if parsed.production {
+                    if self.contains_file(&parsed.file) {
+                        return;
+                    }
+                    self.remove_file(&parsed.file);
+                } else if self.verification.items.by_file.contains_key(&parsed.file) {
+                    return;
+                }
+                self.insert_parsed_source(*parsed);
+            }
+        }
+    }
+
     fn index_source(&mut self, file: String, source: &str, production: bool) {
-        let path = Path::new(&file);
-        let language = LanguageId::from_path(path);
+        let parsed = parse_source_file(file, source, production);
+        self.insert_parsed_source(parsed);
+    }
+
+    fn insert_parsed_source(&mut self, parsed: ParsedSource) {
+        let ParsedSource {
+            file,
+            language,
+            production,
+            spans,
+            labels,
+            ts_module,
+            python_module,
+            rust_facts,
+            c_includes,
+        } = parsed;
         if let Some(language) = language {
             self.indexed_languages.insert(language);
             *self.language_counts.entry(language).or_default() += 1;
         }
-        let (spans, labels) = match language {
-            Some(LanguageId::TypeScript) => {
-                let (spans, labels, module) =
-                    TypeScriptLang::extract_indexed(&file, source, production);
-                self.ts_modules.insert(file.clone(), module);
-                (spans, labels)
-            }
-            Some(LanguageId::Python) => {
-                let (spans, labels, module) = python::PythonLang::extract_indexed(path, source);
-                self.python_modules.insert(file.clone(), module);
-                (spans, labels)
-            }
-            _ if production => extract_file(path, source),
-            _ => (extract_symbols(path, source), Vec::new()),
-        };
-        match language {
-            Some(LanguageId::Rust) => {
-                let facts = RustFileRouting::extract(&file, source, &spans, production);
-                self.rust.insert(&file, &facts);
-                self.rust_files.insert(file.clone(), facts);
-            }
-            Some(LanguageId::C) => {
-                self.c_includes.insert(file.clone(), c::includes(&spans));
-            }
-            _ => {}
+        if let Some(module) = ts_module {
+            self.ts_modules.insert(file.clone(), module);
+        }
+        if let Some(module) = python_module {
+            self.python_modules.insert(file.clone(), module);
+        }
+        if let Some(facts) = rust_facts {
+            self.rust.insert(&file, &facts);
+            self.rust_files.insert(file.clone(), facts);
+        }
+        if let Some(includes) = c_includes {
+            self.c_includes.insert(file.clone(), includes);
         }
         self.verification.insert_spans(&file, &spans, !production);
         if production {
@@ -1189,6 +1276,129 @@ fn span_names(span: &SymbolSpan) -> impl Iterator<Item = String> {
         .map(|key| canonicalize_dot_lookup_key(&key).into_owned())
 }
 
+enum PreparedInput {
+    Manifest { file: String, source: String },
+    Source(Box<ParsedSource>),
+}
+
+struct ParsedSource {
+    file: String,
+    language: Option<LanguageId>,
+    production: bool,
+    spans: Vec<SymbolSpan>,
+    labels: Vec<LabelSpan>,
+    ts_module: Option<TypeScriptModule>,
+    python_module: Option<python::PythonModule>,
+    rust_facts: Option<RustFileRouting>,
+    c_includes: Option<Vec<c::Include>>,
+}
+
+fn worker_count(items: usize) -> usize {
+    std::thread::available_parallelism()
+        .map(std::num::NonZeroUsize::get)
+        .unwrap_or(1)
+        .min(items)
+}
+
+fn parallel_map<T: Sync, R: Send>(
+    items: &[T],
+    workers: usize,
+    work: impl Fn(&T) -> Option<R> + Sync,
+) -> Vec<R> {
+    let cursor = AtomicUsize::new(0);
+    let mut batches: Vec<Vec<(usize, R)>> = std::thread::scope(|scope| {
+        let mut handles = Vec::with_capacity(workers);
+        for _ in 0..workers {
+            handles.push(scope.spawn(|| {
+                let mut local = Vec::new();
+                loop {
+                    let idx = cursor.fetch_add(1, Ordering::Relaxed);
+                    let Some(item) = items.get(idx) else {
+                        break;
+                    };
+                    if let Some(result) = work(item) {
+                        local.push((idx, result));
+                    }
+                }
+                local
+            }));
+        }
+        handles
+            .into_iter()
+            .map(|handle| handle.join().expect("AST indexing worker panicked"))
+            .collect()
+    });
+    let total: usize = batches.iter().map(Vec::len).sum();
+    let mut ordered = Vec::with_capacity(total);
+    for batch in &mut batches {
+        ordered.append(batch);
+    }
+    ordered.sort_unstable_by_key(|(idx, _)| *idx);
+    ordered.into_iter().map(|(_, result)| result).collect()
+}
+
+fn prepare_discovered_file(
+    file: &str,
+    source: &str,
+    ignore_set: &CompiledGlobSet,
+) -> Option<PreparedInput> {
+    prepare_with_scope(file, source, !ignore_set.is_match(file))
+}
+
+fn prepare_with_scope(file: &str, source: &str, production: bool) -> Option<PreparedInput> {
+    let norm = normalize_repo_path(file);
+    if manifest_name(norm.as_ref()).is_some() {
+        return Some(PreparedInput::Manifest {
+            file: norm.into_owned(),
+            source: source.to_owned(),
+        });
+    }
+    if !production && LanguageId::from_path(Path::new(norm.as_ref())).is_none() {
+        return None;
+    }
+    Some(PreparedInput::Source(Box::new(parse_source_file(
+        norm.into_owned(),
+        source,
+        production,
+    ))))
+}
+
+fn parse_source_file(file: String, source: &str, production: bool) -> ParsedSource {
+    let path = Path::new(&file);
+    let language = LanguageId::from_path(path);
+    let mut ts_module = None;
+    let mut python_module = None;
+    let (spans, labels) = match language {
+        Some(LanguageId::TypeScript) => {
+            let (spans, labels, module) =
+                TypeScriptLang::extract_indexed(&file, source, production);
+            ts_module = Some(module);
+            (spans, labels)
+        }
+        Some(LanguageId::Python) => {
+            let (spans, labels, module) = python::PythonLang::extract_indexed(path, source);
+            python_module = Some(module);
+            (spans, labels)
+        }
+        _ if production => extract_file(path, source),
+        _ => (extract_symbols(path, source), Vec::new()),
+    };
+    let rust_facts = (language == Some(LanguageId::Rust))
+        .then(|| RustFileRouting::extract(&file, source, &spans, production));
+    let c_includes = (language == Some(LanguageId::C)).then(|| c::includes(&spans));
+    ParsedSource {
+        file,
+        language,
+        production,
+        spans,
+        labels,
+        ts_module,
+        python_module,
+        rust_facts,
+        c_includes,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use std::fs;
@@ -1389,5 +1599,45 @@ mod tests {
             rev_idx.indexed_languages(),
             &BTreeSet::from([LanguageId::C])
         );
+    }
+
+    #[test]
+    fn parallel_build_matches_sequential_insertion_across_languages() {
+        let repo = TestRepo::new();
+        let files = [
+            ("src/lib.rs", "pub mod api;\npub fn boot() -> i32 { 1 }\n"),
+            ("src/api.rs", "use crate::boot;\npub fn serve() -> i32 { boot() }\n"),
+            ("web/package.json", r#"{"type": "module"}"#),
+            ("web/app.ts", "import { helper } from './util';\nexport function run() { return helper(); }\n"),
+            ("web/util.ts", "export function helper() { return 7; }\n"),
+            ("py/app.py", "def compute(x: int) -> int:\n    return x + 1\n"),
+            ("c/core.c", "#include \"core.h\"\nint core_init(void) { return 0; }\n"),
+            ("c/core.h", "int core_init(void);\n"),
+            ("tests/smoke.rs", "#[test]\nfn smoke_test() { assert_eq!(1, 1); }\n"),
+        ];
+        for (path, body) in files {
+            repo.write(path, body);
+        }
+        let ignores = vec!["tests/**".to_owned()];
+
+        let parallel = SymbolIndex::build(repo.root(), &ignores);
+        let mut sequential = SymbolIndex::for_checkout(repo.root());
+        let ignore_set = CompiledGlobSet::compile(&ignores);
+        for file in SymbolIndex::source_inputs(repo.root()) {
+            if let Ok(bytes) = fs::read(repo.root().join(&file)) {
+                sequential.insert_discovered_file(
+                    &file,
+                    &String::from_utf8_lossy(&bytes),
+                    &ignore_set,
+                );
+            }
+        }
+
+        assert_eq!(parallel.files().collect::<Vec<_>>(), sequential.files().collect::<Vec<_>>());
+        assert_eq!(parallel.indexed_languages(), sequential.indexed_languages());
+        assert_eq!(parallel.spans(), sequential.spans());
+        assert_eq!(parallel.verification.spans(), sequential.verification.spans());
+        assert!(parallel.has_same_ts_package_types(&sequential));
+        assert!(parallel.has_same_go_modules(&sequential));
     }
 }

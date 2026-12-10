@@ -25,15 +25,16 @@ use crate::{DEFAULT_SERVE_PORT, USAGE_OR_LOOKUP_EXIT_CODE, open_engine};
 
 const STARTER_SYSTEM_K: &str = "import ael\n\nael.Component(\"core\") {\n    title = \"Core\"\n    statement = \"Starter root component.\"\n}\n";
 
-/// 52x6 solid vertical-bar rendition of the AEL wordmark (`web/src/wordmark.json`).
+/// 54x6 flush solid vertical-bar rendition of the AEL wordmark (`web/src/wordmark.json`).
 const WORDMARK_ROWS: [&str; 6] = [
-    "            ▖▌▌▌▖    ▖▖▌▌▌▌▌▌▌▌▌▌▌▌▌ ▌▌▌▌▌          ",
-    "          ▖▌▌▌▌▌▌▌ ▖▌▌▌▌▌▌▌▘▘▘▘▘▘▘▘▘ ▌▌▌▌▌          ",
-    "         ▖▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌▖▖▖▖▖▖▖▖▖▖▖ ▌▌▌▌▌          ",
-    "       ▖▌▌▌▌▘▘▘▘▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌ ▌▌▌▌▌          ",
-    "     ▖▌▌▌▌▘      ▘▌▌▌▌▌▌▌▖▖▖▖▖▖▖▖▖▖▖ ▌▌▌▌▌▌▖▖▖▖▖▖▖▖▖",
-    "  ▖▖▌▌▌▌▘          ▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌ ▘▌▌▌▌▌▌▌▌▌▌▌▌▌▌",
+    "           ▖▌▌▌▖    ▖▖▌▌▌▌▌▌▌▌▌▌▌▌▌▌  ▌▌▌▌▌           ",
+    "         ▌▌▌▌▌▌▌▌▖ ▌▌▌▌▌▌▌▘▘▘▘▘▘▘▘▘▘  ▌▌▌▌▌           ",
+    "       ▖▌▌▌▌▌▌▌▌▌▌▖▌▌▌▌▌▌▖▖▖▖▖▖▖▖▖▖▖  ▌▌▌▌▌           ",
+    "     ▖▌▌▌▌▌▘▘▘▘▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌  ▌▌▌▌▌           ",
+    "    ▖▌▌▌▘       ▘▌▌▌▌▌▌▌▌▖▖▖▖▖▖▖▖▖▖▖▖ ▌▌▌▌▌▌▖▖▖▖▖▖▖▖▖▖",
+    "▖▖▌▌▌▌▘           ▘▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌ ▘▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌",
 ];
+const SECTION_RULE: &str = "──────────────────────────────────────────────────────";
 
 #[derive(Args)]
 pub(crate) struct SetupArgs {
@@ -212,6 +213,9 @@ fn run_wizard(root: &Path, args: SetupArgs) -> Result<ExitCode> {
         .with_context(|| format!("resolving {}", root.display()))?;
     let render = setup_render_config(styled_terminal(Stream::Stderr));
     print_splash(!args.yes)?;
+    if !args.yes {
+        print_step_heading(1, "Workspace")?;
+    }
     let started = Instant::now();
     let workspace = Workspace::inspect(&root)?;
     if let Workspace::Fresh(summary) = &workspace {
@@ -221,7 +225,7 @@ fn run_wizard(root: &Path, args: SetupArgs) -> Result<ExitCode> {
     let has_spec = plan.has_spec();
     let integrations = choose_integrations(&root, &args, render, has_spec)?;
     if !args.yes && !confirm_planned_changes(&root, &plan, &integrations, render)? {
-        eprintln!("Setup stopped. No files were written.");
+        eprintln!("\nSetup stopped. No files were written.");
         return Ok(ExitCode::SUCCESS);
     }
     let prompt = plan.agent_prompt();
@@ -370,15 +374,26 @@ fn write_ok(
     writeln!(out, "{ok} {subject} {metadata}")
 }
 
+fn print_step_heading(step: u8, title: &str) -> io::Result<()> {
+    let mut out = io::stdout().lock();
+    let rule = styled(SECTION_RULE, Style::new().dimmed(), Stream::Stdout);
+    let label = styled(
+        &format!("Step {step} · {title}"),
+        Style::new().bold(),
+        Stream::Stdout,
+    );
+    writeln!(out, "\n{rule}\n\n{label}\n")
+}
+
 fn print_splash(interactive: bool) -> io::Result<()> {
     let mut out = io::stdout().lock();
     let color = styled_terminal(Stream::Stdout);
     writeln!(out)?;
     for row in WORDMARK_ROWS {
         if color {
-            writeln!(out, "  {}", row.bold())?;
+            writeln!(out, "{}", row.bold())?;
         } else {
-            writeln!(out, "  {row}")?;
+            writeln!(out, "{row}")?;
         }
     }
     writeln!(out)?;
@@ -388,20 +403,21 @@ fn print_splash(interactive: bool) -> io::Result<()> {
         ("Behavior", (45, 179, 134)),
         ("Reasoning", (214, 152, 46)),
     ];
-    write!(out, "  ")?;
-    for (_, (r, g, b)) in facets {
-        let bar = "▌".repeat(13);
+    for (idx, (_, (r, g, b))) in facets.iter().enumerate() {
+        if idx > 0 {
+            write!(out, "  ")?;
+        }
+        let bar = "▌".repeat(12);
         if color {
-            write!(out, "{}", bar.truecolor(r, g, b))?;
+            write!(out, "{}", bar.truecolor(*r, *g, *b))?;
         } else {
             write!(out, "{bar}")?;
         }
     }
     writeln!(out)?;
-    write!(out, "  ")?;
     for (idx, (label, (r, g, b))) in facets.iter().enumerate() {
         let padded = if idx + 1 < facets.len() {
-            format!("{label:<13}")
+            format!("{label:<14}")
         } else {
             (*label).to_owned()
         };
@@ -423,70 +439,77 @@ fn print_splash(interactive: bool) -> io::Result<()> {
         Style::new().dimmed(),
         Stream::Stdout,
     );
-    writeln!(out, "  {title}  {version}")?;
+    let body = |line: &str| styled(line, Style::new().dimmed(), Stream::Stdout);
+    writeln!(out, "{title}  {version}\n")?;
     writeln!(
         out,
-        "  Coding agents write code faster than people can understand it."
+        "{}",
+        body("Coding agents write code faster than people can understand it.")
     )?;
     writeln!(
         out,
-        "  AEL is an open, machine-checked representation of a codebase's"
+        "{}",
+        body("AEL is an open, machine-checked representation of a codebase's")
     )?;
     writeln!(
         out,
-        "  intent, architecture, behavior, and reasoning, bound to source"
+        "{}",
+        body("intent, architecture, behavior, and reasoning, bound to source")
     )?;
     writeln!(
         out,
-        "  code so it stays readable and true as agents change the code."
+        "{}",
+        body("code so it stays readable and true as agents change the code.")
     )?;
 
     if interactive {
+        let rule = styled(SECTION_RULE, Style::new().dimmed(), Stream::Stdout);
         let heading = styled("What setup will do", Style::new().bold(), Stream::Stdout);
         let note = styled(
             "(nothing is written until you confirm)",
             Style::new().dimmed(),
             Stream::Stdout,
         );
-        writeln!(out, "\n  {heading} {note}")?;
+        writeln!(out, "\n{rule}\n")?;
+        writeln!(out, "{heading}  {note}\n")?;
         writeln!(
             out,
-            "  1. Inspect this repository and initialize `.ael/` if not already present"
+            "  1. Inspect this repository and initialize `.ael/` if needed"
         )?;
         writeln!(
             out,
-            "  2. Explain and let you choose which agent skill and hooks to install"
+            "  2. Explain and choose agent skill and hook integrations"
         )?;
         writeln!(
             out,
-            "  3. Show every file and hook snippet before writing, then print your agent prompt"
+            "  3. Preview every file change before writing anything"
         )?;
+    } else {
+        writeln!(out)?;
     }
-    writeln!(out)?;
     Ok(())
 }
 
 fn print_integration_guide(options: &[Integration]) -> io::Result<()> {
+    print_step_heading(2, "Integrations")?;
     let mut out = io::stdout().lock();
-    let heading = styled(
-        "Available integrations",
-        Style::new().bold(),
-        Stream::Stdout,
-    );
     let dim = |text: &str| styled(text, Style::new().dimmed(), Stream::Stdout);
-    writeln!(out, "\n{heading}")?;
-    for integration in options {
+    for (idx, integration) in options.iter().enumerate() {
+        if idx > 0 {
+            writeln!(out)?;
+        }
         match integration {
             Integration::Skill => {
                 let name = styled("Universal agent skill", Style::new().bold(), Stream::Stdout);
-                writeln!(out, "  • {name}  {}", dim(".agents/skills/ael/SKILL.md"))?;
+                writeln!(out, "  {name}")?;
+                writeln!(out, "    {}", dim("File   .agents/skills/ael/SKILL.md"))?;
                 writeln!(
                     out,
-                    "    Teaches coding agents (Codex, Cursor, OpenCode, Pi, etc.) to orient with"
+                    "    Teaches Codex, Cursor, OpenCode, and Pi to orient with `ael map`,"
                 )?;
                 writeln!(
                     out,
-                    "    `ael map`, check `ael contract <file>` before edits, and run `ael check`."
+                    "    read `ael contract <file>` before edits, and verify with `ael check`."
                 )?;
             }
             Integration::Claude => {
@@ -495,44 +518,41 @@ fn print_integration_guide(options: &[Integration]) -> io::Result<()> {
                     Style::new().bold(),
                     Stream::Stdout,
                 );
+                writeln!(out, "  {name}")?;
                 writeln!(
                     out,
-                    "  • {name}  {}",
-                    dim(".claude/settings.json, .claude/skills/ael/SKILL.md")
+                    "    {}",
+                    dim("Files  .claude/settings.json, .claude/skills/ael/SKILL.md")
                 )?;
                 writeln!(
                     out,
-                    "    Registers three Claude Code hooks (all no-ops until `.ael/**/*.k` is committed):"
+                    "    Hooks stay inactive until `.ael/**/*.k` is committed:"
                 )?;
                 writeln!(
                     out,
-                    "      - SessionStart: injects `ael map` when a session opens"
+                    "      {}  Injects `ael map` when a session opens",
+                    styled("SessionStart", Style::new().bold(), Stream::Stdout)
                 )?;
                 writeln!(
                     out,
-                    "      - PostToolUse (Edit|Write|MultiEdit): runs `ael check` after edits and"
+                    "      {}   Runs `ael check` after edits; guards committed `.ael/`",
+                    styled("PostToolUse", Style::new().bold(), Stream::Stdout)
                 )?;
                 writeln!(
                     out,
-                    "        blocks edits to committed `.ael/` unless `AEL_ARCHITECT=1`"
+                    "      {}          Blocks finishing while AEL errors remain open",
+                    styled("Stop", Style::new().bold(), Stream::Stdout)
                 )?;
-                writeln!(
-                    out,
-                    "      - Stop: blocks finishing while AEL errors remain open"
-                )?;
-                writeln!(out, "    Also installs the Claude Code skill file.")?;
             }
             Integration::Git => {
                 let name = styled("Git pre-commit hook", Style::new().bold(), Stream::Stdout);
-                writeln!(out, "  • {name}  {}", dim(".git/hooks/pre-commit"))?;
+                writeln!(out, "  {name}")?;
+                writeln!(out, "    {}", dim("File   .git/hooks/pre-commit"))?;
                 writeln!(
                     out,
-                    "    Checks staged snapshots with `ael check` once `.ael/**/*.k` exists, blocking"
+                    "    Runs `ael check` on staged snapshots once `.ael/**/*.k` exists"
                 )?;
-                writeln!(
-                    out,
-                    "    broken boundaries or unauthorized `.ael/` edits (preserves any existing hook)."
-                )?;
+                writeln!(out, "    while preserving any existing pre-commit hook.")?;
             }
         }
     }
@@ -568,21 +588,22 @@ fn confirm_planned_changes(
         return Ok(true);
     }
 
+    print_step_heading(3, "Planned changes")?;
     {
         let mut out = io::stdout().lock();
-        let heading = styled("Planned changes", Style::new().bold(), Stream::Stdout);
-        writeln!(out, "\n{heading}\n")?;
         for (path, content) in &ael_files {
             write_planned_header(&mut out, path, "create", false)?;
             if let Some(body) = content {
                 write_preview_block(&mut out, body)?;
             }
         }
+        if !ael_files.is_empty() && !previews.is_empty() {
+            writeln!(out)?;
+        }
         let mut shown_skill_path: Option<String> = None;
         for preview in &previews {
             write_integration_preview(&mut out, preview, &mut shown_skill_path)?;
         }
-        writeln!(out)?;
     }
 
     Ok(Confirm::new("Apply these changes?")
