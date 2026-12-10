@@ -158,12 +158,8 @@ impl GitRepo<'_> {
                         return true;
                     }
                     let name = e.file_name();
-                    if !e.file_type().is_symlink()
-                        && ((name == ".gen" && e.depth() == 1) || name == ".git")
-                    {
-                        return false;
-                    }
-                    true
+                    e.file_type().is_symlink()
+                        || !((name == ".gen" && e.depth() == 1) || name == ".git")
                 })
             {
                 let entry = entry.with_context(|| format!("walking `{}`", ael_dir.display()))?;
