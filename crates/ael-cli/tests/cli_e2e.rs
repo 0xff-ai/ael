@@ -1722,7 +1722,10 @@ fn claude_hook_enforces_readonly_spec_on_deleted_lock_deleted_k_and_supports_arc
     let start_out = claude_hook(&repo, state.path(), "session-start");
     assert!(start_out.status.success(), "{start_out:?}");
     let start_stdout = String::from_utf8(start_out.stdout).unwrap();
-    assert!(start_stdout.contains("model/readonly-spec"), "{start_stdout}");
+    assert!(
+        start_stdout.contains("model/readonly-spec"),
+        "{start_stdout}"
+    );
 
     // 3. Restoring `.ael/system.k`, editing it, and running with `AEL_ARCHITECT=1` accepts the change.
     repo.git(&["checkout", "HEAD", "--", ".ael"]);
@@ -2049,8 +2052,24 @@ fn missing_ael_dir_hint_help_surface_and_quiet_broken_pipe_handling() {
     assert_eq!(
         listed,
         [
-            "setup", "map", "contract", "inspect", "history", "check", "diff", "watch", "lock",
-            "scan", "reconcile", "init", "doc", "schema", "hook", "serve", "doctor", "help",
+            "setup",
+            "map",
+            "contract",
+            "inspect",
+            "history",
+            "check",
+            "diff",
+            "watch",
+            "lock",
+            "scan",
+            "reconcile",
+            "init",
+            "doc",
+            "schema",
+            "hook",
+            "serve",
+            "doctor",
+            "help",
         ],
         "{root_help}"
     );
@@ -2201,7 +2220,10 @@ fn scan_cli_flags_smoke_test() {
     let reconcile_md = ael_stdout(root, &["reconcile"]);
     assert!(reconcile_md.contains("# AEL reconcile"), "{reconcile_md}");
     let onboarding = ael_stdout(root, &["doc", "onboarding"]);
-    assert!(onboarding.contains("# Brownfield onboarding"), "{onboarding}");
+    assert!(
+        onboarding.contains("# Brownfield onboarding"),
+        "{onboarding}"
+    );
 }
 
 #[test]
@@ -3070,7 +3092,7 @@ fn setup_requires_a_terminal_or_yes() {
     let out = run_ael(repo.root(), &["setup"]);
     assert_eq!(out.status.code(), Some(2), "{out:?}");
     let error = String::from_utf8_lossy(&out.stderr);
-    for alternative in ["ael init", "ael hook install", "ael setup --yes"] {
+    for alternative in ["ael init", "ael setup --yes"] {
         assert!(error.contains(alternative), "{error}");
     }
     assert!(!repo.path(".ael").exists());
@@ -3103,10 +3125,10 @@ fn setup_yes_defaults_to_authoring_with_an_agent() {
         ".ael/kcl.mod",
         ".ael/.gitignore",
         ".agents/skills/ael/SKILL.md",
-        ".git/hooks/pre-commit",
     ] {
         assert!(repo.path(path).is_file(), "{path}");
     }
+    assert!(!repo.path(".git/hooks/pre-commit").exists());
     assert!(repo.path(".ael/.gen").is_dir());
     for path in [".ael/system.k", ".ael/ael.lock"] {
         assert!(!repo.path(path).exists(), "{path}");
@@ -3154,7 +3176,7 @@ fn setup_rejects_integrations_outside_the_repository() {
         symlink(&target, link).unwrap();
         let out = run_ael(
             repo.root(),
-            &["setup", "--yes", "--mode", "skip", "--hooks", "all"],
+            &["setup", "--yes", "--mode", "skip", "--skills", "all"],
         );
         assert!(!out.status.success(), "{path}: {out:?}");
         assert!(
@@ -3169,9 +3191,11 @@ fn setup_rejects_integrations_outside_the_repository() {
 #[test]
 fn setup_agent_mode_keeps_first_commit_available() {
     let repo = setup_brownfield_repo();
-    ael_stdout(repo.root(), &["setup", "--yes", "--mode", "agent"]);
-    // Git pre-commit hook is installed up front, and stays a no-op until `.ael/**/*.k` exists.
-    assert!(repo.path(".git/hooks/pre-commit").is_file());
+    let shown = ael_stdout(repo.root(), &["setup", "--yes", "--mode", "agent"]);
+    // Setup installs skills only; hooks are a separate `ael hook install`.
+    assert!(!repo.path(".git/hooks/pre-commit").exists());
+    assert!(!repo.path(".claude/settings.json").exists());
+    assert!(shown.contains("ael hook install git-pre-commit"), "{shown}");
     repo.git(&["add", "."]);
     let out = repo.git_raw(&[
         "-c",
@@ -3204,16 +3228,25 @@ fn setup_preserves_configured_agent_integrations() {
     let before = paths.map(|path| fs::read(repo.path(path)).unwrap());
     let shown = ael_stdout(repo.root(), &["setup", "--yes"]);
     for (path, expected) in paths.into_iter().zip(before) {
-        assert!(shown.contains(&format!("ok {path} (unchanged)")), "{shown}");
+        assert!(!shown.contains(&format!("ok {path}")), "{shown}");
         assert_eq!(fs::read(repo.path(path)).unwrap(), expected, "{path}");
     }
+    assert!(
+        shown.contains("ok .claude/skills/ael/SKILL.md (unchanged)"),
+        "{shown}"
+    );
+    assert!(
+        shown.contains("Claude Code installed, Git pre-commit installed"),
+        "{shown}"
+    );
+    assert!(!shown.contains("Run checks automatically"), "{shown}");
 }
 
 #[test]
 fn setup_can_initialize_an_empty_ael_directory() {
     let repo = TestRepo::non_git();
     fs::create_dir(repo.path(".ael")).unwrap();
-    ael_stdout(repo.root(), &["setup", "--yes", "--hooks", "none"]);
+    ael_stdout(repo.root(), &["setup", "--yes", "--skills", "none"]);
     assert!(repo.path(".ael/system.k").is_file());
     ael_stdout(repo.root(), &["check"]);
 }
@@ -3224,7 +3257,7 @@ fn setup_rolls_back_a_failed_check_and_can_be_retried() {
     fs::remove_dir_all(repo.path(".ael")).unwrap();
     let out = run_ael(
         repo.root(),
-        &["setup", "--yes", "--mode", "greenfield", "--hooks", "none"],
+        &["setup", "--yes", "--mode", "greenfield", "--skills", "none"],
     );
     assert_eq!(out.status.code(), Some(1), "{out:?}");
     assert!(
@@ -3234,7 +3267,7 @@ fn setup_rolls_back_a_failed_check_and_can_be_retried() {
     assert!(!repo.path(".ael").exists());
     ael_stdout(
         repo.root(),
-        &["setup", "--yes", "--mode", "agent", "--hooks", "none"],
+        &["setup", "--yes", "--mode", "agent", "--skills", "none"],
     );
     assert!(repo.path(".ael/kcl.mod").is_file());
 }
@@ -3243,7 +3276,7 @@ fn setup_rolls_back_a_failed_check_and_can_be_retried() {
 fn setup_rolls_back_init_writes_in_a_preexisting_directory() {
     let repo = TestRepo::non_git();
     repo.write(".ael/.gen", "existing file\n");
-    let args = ["setup", "--yes", "--hooks", "none"];
+    let args = ["setup", "--yes", "--skills", "none"];
     let out = run_ael(repo.root(), &args);
     assert!(!out.status.success(), "{out:?}");
     assert!(!repo.path(".ael/kcl.mod").exists());
@@ -3272,8 +3305,8 @@ fn setup_reuses_a_running_http_workbench() {
     );
     let shown = drive_setup_terminal(
         &repo,
-        &["--hooks", "none"],
-        &[("Open in Workbench", "y\r")],
+        &["--skills", "none"],
+        &[("Open in Workbench", "localhost\r")],
         false,
     );
     assert!(
@@ -3290,8 +3323,8 @@ fn setup_distinguishes_an_api_only_server_from_the_workbench() {
     let (mut server, addr) = spawn_http_server(repo.root(), &[std::ffi::OsStr::new("--api-only")]);
     let shown = drive_setup_terminal(
         &repo,
-        &["--hooks", "none"],
-        &[("Open in Workbench", "y\r")],
+        &["--skills", "none"],
+        &[("Open in Workbench", "localhost\r")],
         false,
     );
     assert!(
@@ -3306,6 +3339,7 @@ fn setup_distinguishes_an_api_only_server_from_the_workbench() {
 fn setup_hook_checks_staged_architecture_and_allows_it_to_be_unstaged() {
     let repo = setup_brownfield_repo();
     ael_stdout(repo.root(), &["setup", "--yes", "--mode", "agent"]);
+    ael_stdout(repo.root(), &["hook", "install", "git-pre-commit"]);
     let spec = r#"import ael
 import ael.impl
 import ael.ref
@@ -3372,7 +3406,7 @@ impl.Bind(ref.component("app")) { owns = [impl.glob("src/**")] }
 fn setup_yes_uses_plain_output_through_a_pipe() {
     let repo = setup_brownfield_repo();
     let output = ael(repo.root())
-        .args(["setup", "--yes", "--mode", "agent", "--hooks", "none"])
+        .args(["setup", "--yes", "--mode", "agent", "--skills", "none"])
         .env("TERM", "xterm-256color")
         .env("FORCE_COLOR", "1")
         .env_remove("NO_COLOR")
@@ -3392,7 +3426,7 @@ fn setup_yes_respects_no_color_at_a_terminal() {
     let repo = setup_brownfield_repo();
     let shown = setup_at_terminal(
         &repo,
-        &["--yes", "--mode", "agent", "--hooks", "none"],
+        &["--yes", "--mode", "agent", "--skills", "none"],
         &[],
         false,
     );
@@ -3403,14 +3437,17 @@ fn setup_yes_respects_no_color_at_a_terminal() {
 #[test]
 fn setup_styles_a_color_terminal() {
     let repo = setup_brownfield_repo();
-    let shown = setup_at_terminal(&repo, &["--no-serve"], &["\r", "\r", "\r"], true);
+    let shown = setup_at_terminal(&repo, &["--no-serve"], &["\r", "\r"], true);
     assert!(shown.contains("\x1b[32mok"), "{shown:?}");
     assert!(shown.contains("Scanning repository AST..."), "{shown:?}");
-    assert!(shown.contains("Agentic Engineering Language (AEL)"), "{shown:?}");
+    assert!(
+        shown.contains("Agentic Engineering Language (AEL)"),
+        "{shown:?}"
+    );
 }
 
 #[test]
-fn setup_cancels_integration_selection_before_writing() {
+fn setup_cancels_before_writing() {
     for cancel in ["\x03", "\x1b"] {
         let repo = setup_brownfield_repo();
         let shown = setup_at_terminal(&repo, &["--no-serve"], &["\r", cancel], false);
@@ -3428,7 +3465,7 @@ fn setup_cancels_integration_selection_before_writing() {
 fn setup_previews_integrations_and_declining_apply_writes_nothing() {
     let repo = setup_brownfield_repo();
     repo.write("CLAUDE.md", "Project instructions\n");
-    let shown = setup_at_terminal(&repo, &["--no-serve"], &["\r", "\r", "n\r"], false);
+    let shown = setup_at_terminal(&repo, &["--no-serve"], &["\r", "n\r"], false);
     for expected in [
         "Agentic Engineering Language (AEL)",
         "Intent",
@@ -3437,26 +3474,27 @@ fn setup_previews_integrations_and_declining_apply_writes_nothing() {
         "Reasoning",
         "Coding agents write code faster than people can understand it.",
         "What setup will do",
-        "Step 2 · Integrations",
-        "SessionStart",
-        "PostToolUse",
-        "Stop",
-        "Step 3 · Planned changes",
+        "Step 2: Planned changes",
         ".agents/skills/ael/SKILL.md",
-        ".claude/settings.json",
-        ".git/hooks/pre-commit",
-        "ael hook claude-code session-start",
-        "# >>> ael-pre-commit >>>",
+        ".claude/skills/ael/SKILL.md",
         "Setup stopped. No files were written.",
     ] {
-        assert!(shown.contains(expected), "missing {expected:?} in:\n{shown}");
+        assert!(
+            shown.contains(expected),
+            "missing {expected:?} in:\n{shown}"
+        );
     }
-    for path in [
-        ".ael",
-        ".agents",
-        ".claude",
+    for unexpected in [
+        ".claude/settings.json",
         ".git/hooks/pre-commit",
+        "SessionStart",
     ] {
+        assert!(
+            !shown.contains(unexpected),
+            "setup offered {unexpected:?}:\n{shown}"
+        );
+    }
+    for path in [".ael", ".agents", ".claude", ".git/hooks/pre-commit"] {
         assert!(
             !repo.path(path).exists(),
             "setup wrote {path} after declining apply\n{shown}"
@@ -3467,8 +3505,13 @@ fn setup_previews_integrations_and_declining_apply_writes_nothing() {
 #[test]
 fn setup_defaults_to_agent_authoring_at_a_terminal() {
     let repo = setup_brownfield_repo();
-    let shown = setup_at_terminal(&repo, &[], &["\r", "\r", "\r"], false);
+    let shown = setup_at_terminal(&repo, &[], &["\r", "\r"], false);
     assert!(shown.contains("X-ray"), "{shown}");
+    assert!(shown.contains("Findings"), "{shown}");
+    assert!(
+        shown.contains("Start your coding agent at the repository root and paste this prompt:"),
+        "{shown}"
+    );
     assert!(
         shown.contains("> Author with your agent (recommended)"),
         "{shown}"
@@ -3480,14 +3523,10 @@ fn setup_defaults_to_agent_authoring_at_a_terminal() {
 }
 
 fn setup_at_terminal(repo: &TestRepo, args: &[&str], keys: &[&str], color: bool) -> String {
-    let steps: Vec<_> = [
-        "How should AEL start?",
-        "Install agent integrations?",
-        "Apply these changes?",
-    ]
-    .into_iter()
-    .zip(keys.iter().copied())
-    .collect();
+    let steps: Vec<_> = ["How should AEL start?", "Apply these changes?"]
+        .into_iter()
+        .zip(keys.iter().copied())
+        .collect();
     drive_setup_terminal(repo, args, &steps, color)
 }
 

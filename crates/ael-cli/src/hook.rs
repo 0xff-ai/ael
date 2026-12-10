@@ -489,7 +489,11 @@ impl Edit {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Integration {
+    /// The universal skill at `.agents/skills/ael/SKILL.md`.
     Skill,
+    /// The Claude Code copy of the skill, without hooks.
+    ClaudeSkill,
+    /// Claude Code hooks and skill.
     Claude,
     Git,
 }
@@ -585,7 +589,7 @@ pub(crate) fn install_integrations(
     }
     if integrations
         .iter()
-        .any(|choice| *choice != Integration::Skill)
+        .any(|choice| matches!(choice, Integration::Claude | Integration::Git))
     {
         warn_if_ael_missing();
     }
@@ -720,6 +724,9 @@ fn plan_integrations(
                     claude_events(doc, Some(edit))?;
                     Ok(())
                 })?);
+                changes.push(plan_skill(claude_file(CLAUDE_SKILL, false)?, edit)?);
+            }
+            Integration::ClaudeSkill => {
                 changes.push(plan_skill(claude_file(CLAUDE_SKILL, false)?, edit)?);
             }
             Integration::Git => match git_hook_path(root)? {

@@ -234,9 +234,10 @@ impl From<CliScanGroupBy> for ScanGroupBy {
 enum Commands {
     /// Scan the repository and wire up an agent to author its architecture.
     ///
-    /// With existing source, creates a clean `.ael/kcl.mod` with auto-detected ignores and wires
-    /// selected skills and hooks for the agent to author `.ael/` via the reflexion workflow.
-    /// Use `--yes` for non-interactive setup.
+    /// With existing source, creates a clean `.ael/kcl.mod` with auto-detected ignores, installs
+    /// the `ael` agent skill, and ends with a summary of the repository and a prompt for the agent
+    /// to author `.ael/` via the reflexion workflow. Setup installs no hooks: see `ael hook
+    /// install`. Use `--yes` for non-interactive setup.
     Setup(setup::SetupArgs),
     /// Print the system map: each component's ownership, forbids and statement, then the rules
     /// that apply across the system.
@@ -592,15 +593,13 @@ fn dispatch(
             packs,
             ignores,
         } => {
-            let report =
-                init_workspace_with_auto_ignores(root, name.as_deref(), &packs, &ignores).map_err(
-                    |err| match err.downcast_ref::<KclError>() {
-                        Some(KclError::InitConflict(_)) => {
-                            EngineError::InvalidInput(err.to_string()).into()
-                        }
-                        _ => err,
-                    },
-                )?;
+            let report = init_workspace_with_auto_ignores(root, name.as_deref(), &packs, &ignores)
+                .map_err(|err| match err.downcast_ref::<KclError>() {
+                    Some(KclError::InitConflict(_)) => {
+                        EngineError::InvalidInput(err.to_string()).into()
+                    }
+                    _ => err,
+                })?;
             writeln!(
                 out,
                 "Initialized AEL workspace `{}` in {}",

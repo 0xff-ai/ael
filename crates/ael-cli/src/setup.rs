@@ -14,13 +14,15 @@ use anyhow::{Context, Result, ensure};
 use clap::{Args, ValueEnum};
 use indicatif::{ProgressBar, ProgressDrawTarget, ProgressStyle};
 use inquire::ui::{Attributes, Color, RenderConfig, StyleSheet, Styled};
-use inquire::{Confirm, InquireError, MultiSelect, Select};
+use inquire::{Confirm, InquireError, Select};
 use owo_colors::{OwoColorize, Stream, Style};
 use rustix::fs::{FlockOperation, flock};
 
 use crate::daemon::client::{DaemonClient, read_daemon_info};
 use crate::daemon::{DaemonRunConfig, block_on, router::has_embedded_ui, run_daemon_blocking};
-use crate::hook::{Integration, IntegrationPreview, install_integrations, preview_integrations};
+use crate::hook::{
+    Integration, IntegrationPreview, State, install_integrations, preview_integrations, statuses,
+};
 use crate::{DEFAULT_SERVE_PORT, USAGE_OR_LOOKUP_EXIT_CODE, open_engine};
 
 const STARTER_SYSTEM_K: &str = "import ael\n\nael.Component(\"core\") {\n    title = \"Core\"\n    statement = \"Starter root component.\"\n}\n";
@@ -44,9 +46,11 @@ pub(crate) struct SetupArgs {
     /// Choose how to initialize the architecture.
     #[arg(long, value_enum, default_value = "auto")]
     mode: InitMode,
-    /// Choose detected defaults, all available integrations, or none.
+    /// Install the agent skill for detected harnesses, for all supported harnesses, or not at all.
+    ///
+    /// Hooks are separate: see `ael hook install`.
     #[arg(long, value_enum, default_value = "auto")]
-    hooks: HookMode,
+    skills: SkillMode,
     /// Skip the Workbench prompt. Implied by --yes.
     #[arg(long)]
     no_serve: bool,
@@ -90,65 +94,71 @@ impl fmt::Display for InitMode {
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, ValueEnum)]
-enum HookMode {
+enum SkillMode {
     None,
     #[default]
     Auto,
     All,
 }
 
-impl HookMode {
-    fn available(root: &Path) -> Vec<Integration> {
-        use Integration::*;
-        let mut integrations = vec![Skill, Claude];
-        if root.join(".git").exists() {
-            integrations.push(Git);
-        }
-        integrations
-    }
-
-    fn defaults(self, root: &Path, _has_spec: bool) -> Vec<Integration> {
+impl SkillMode {
+    fn select(self, agents: &[Agent]) -> Vec<Integration> {
+        let claude = agents.iter().any(|agent| agent.name == CLAUDE_CODE);
         match self {
             Self::None => Vec::new(),
-            Self::All => Self::available(root),
-            Self::Auto => {
-                let claude = root.join(".claude").is_dir() || root.join("CLAUDE.md").is_file();
-                Self::available(root)
-                    .into_iter()
-                    .filter(|integration| match integration {
-                        Integration::Claude => claude,
-                        _ => true,
-                    })
-                    .collect()
-            }
+            Self::All => vec![Integration::Skill, Integration::ClaudeSkill],
+            Self::Auto if claude => vec![Integration::Skill, Integration::ClaudeSkill],
+            Self::Auto => vec![Integration::Skill],
         }
     }
 }
 
-impl fmt::Display for Integration {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(match self {
-            Self::Skill => "Universal agent skill",
-            Self::Claude => "Claude Code hooks and skill",
-            Self::Git => "Git pre-commit hook",
-        })
+const CLAUDE_CODE: &str = "Claude Code";
+
+/// Files that show a coding agent has been used in the repository, by agent.
+const AGENT_CUES: [(&str, &[&str]); 7] = [
+    (CLAUDE_CODE, &["CLAUDE.md", ".claude"]),
+    ("Codex", &[".codex"]),
+    ("Cursor", &[".cursor", ".cursorrules"]),
+    ("OpenCode", &["opencode.json", ".opencode"]),
+    ("Gemini CLI", &["GEMINI.md", ".gemini"]),
+    ("GitHub Copilot", &[".github/copilot-instructions.md"]),
+    ("AGENTS.md", &["AGENTS.md"]),
+];
+
+/// A coding agent detected in the repository, with the file that revealed it.
+struct Agent {
+    name: &'static str,
+    cue: &'static str,
+}
+
+impl Agent {
+    fn detect(root: &Path) -> Vec<Self> {
+        AGENT_CUES
+            .iter()
+            .filter_map(|(name, cues)| {
+                let cue = cues
+                    .iter()
+                    .find(|cue| metadata(&root.join(cue)).is_ok_and(|entry| entry.is_some()))?;
+                Some(Self { name, cue })
+            })
+            .collect()
     }
 }
 
 enum Workspace {
     Existing { has_spec: bool },
-    Fresh(ScanSummary),
+    Fresh,
 }
 
 impl Workspace {
-    fn inspect(root: &Path) -> Result<Self> {
-        if let Some(has_spec) = existing_workspace(&root.join(".ael"))? {
-            return Ok(Self::Existing { has_spec });
-        }
-        Ok(Self::Fresh(with_progress(
-            "Scanning repository AST...",
-            || scan_summary(root),
-        )))
+    fn inspect(root: &Path) -> Result<(Self, ScanSummary)> {
+        let workspace = match existing_workspace(&root.join(".ael"))? {
+            Some(has_spec) => Self::Existing { has_spec },
+            None => Self::Fresh,
+        };
+        let summary = with_progress("Scanning repository AST...", || scan_summary(root));
+        Ok((workspace, summary))
     }
 }
 
@@ -165,6 +175,16 @@ impl SetupPlan {
             self,
             Self::Existing { has_spec: true } | Self::Greenfield { starter: true }
         )
+    }
+
+    /// What `.ael/` will hold once this plan has run.
+    fn spec_status(&self, root: &Path) -> SpecStatus {
+        match self {
+            Self::Existing { .. } => SpecStatus::Existing(count_spec_files(&root.join(".ael"))),
+            Self::Agent | Self::Greenfield { starter: false } => SpecStatus::Initialized,
+            Self::Greenfield { starter: true } => SpecStatus::Starter,
+            Self::Skip => SpecStatus::Skipped,
+        }
     }
 
     fn agent_prompt(&self) -> &'static str {
@@ -187,9 +207,7 @@ impl SetupPlan {
 
 pub(crate) fn run(root: &Path, args: SetupArgs) -> Result<ExitCode> {
     if !args.yes && !io::stdin().is_terminal() {
-        print_error(
-            "ael setup needs a terminal. Run `ael setup --yes`, or use `ael init` and `ael hook install ...`.",
-        );
+        print_error("ael setup needs a terminal. Run `ael setup --yes`, or use `ael init`.");
         return Ok(ExitCode::from(USAGE_OR_LOOKUP_EXIT_CODE));
     }
 
@@ -217,17 +235,17 @@ fn run_wizard(root: &Path, args: SetupArgs) -> Result<ExitCode> {
         print_step_heading(1, "Workspace")?;
     }
     let started = Instant::now();
-    let workspace = Workspace::inspect(&root)?;
-    if let Workspace::Fresh(summary) = &workspace {
-        print_xray(summary, started.elapsed().as_millis());
-    }
-    let plan = choose_spec(workspace, &args, render)?;
+    let (workspace, summary) = Workspace::inspect(&root)?;
+    print_xray(&summary, started.elapsed().as_millis());
+    let agents = Agent::detect(&root);
+    let plan = choose_spec(workspace, &summary, &args, render)?;
     let has_spec = plan.has_spec();
-    let integrations = choose_integrations(&root, &args, render, has_spec)?;
-    if !args.yes && !confirm_planned_changes(&root, &plan, &integrations, render)? {
+    let skills = args.skills.select(&agents);
+    if !args.yes && !confirm_planned_changes(&root, &plan, &skills, render)? {
         eprintln!("\nSetup stopped. No files were written.");
         return Ok(ExitCode::SUCCESS);
     }
+    let spec = plan.spec_status(&root);
     let prompt = plan.agent_prompt();
     if !execute_setup(&root, plan)? {
         return Ok(ExitCode::from(1));
@@ -235,21 +253,26 @@ fn run_wizard(root: &Path, args: SetupArgs) -> Result<ExitCode> {
 
     {
         let mut out = io::stdout().lock();
-        install_integrations(&root, &integrations, |path, action| {
+        let mut skill_paths = Vec::new();
+        install_integrations(&root, &skills, |path, action| {
+            skill_paths.push(path.display().to_string());
             write_ok(&mut out, path.display(), action)
         })?;
-        let heading = styled("Next agent prompt", Style::new().bold(), Stream::Stdout);
-        writeln!(out, "\n{heading}\n\n{prompt}\n")?;
+        let report = Report {
+            summary: &summary,
+            spec,
+            agents: &agents,
+            skills: &skill_paths,
+            prompt,
+        };
+        report.write(&mut out, &root)?;
     }
 
-    if !args.yes
-        && !args.no_serve
-        && has_spec
-        && Confirm::new("Open in Workbench (ael serve)?")
-            .with_default(has_embedded_ui())
-            .with_render_config(render)
-            .prompt()?
-    {
+    if args.yes || args.no_serve || !has_spec {
+        return Ok(ExitCode::SUCCESS);
+    }
+    let serve = choose_serve(render)?;
+    if serve != Serve::No {
         if let Some((url, serves_ui)) = running_http_server(&root) {
             if serves_ui {
                 println!("Workbench is already running at {url}");
@@ -265,11 +288,255 @@ fn run_wizard(root: &Path, args: SetupArgs) -> Result<ExitCode> {
             ui_dir: None,
             api_only: false,
             idle_secs: 0,
-            tailscale: false,
+            tailscale: serve == Serve::Tailscale,
             foreground: true,
         })?;
     }
     Ok(ExitCode::SUCCESS)
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Serve {
+    Local,
+    Tailscale,
+    No,
+}
+
+impl fmt::Display for Serve {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Self::Local => "On this machine (localhost)",
+            Self::Tailscale => "Over Tailscale (HTTPS on your tailnet)",
+            Self::No => "Not now",
+        })
+    }
+}
+
+/// Ask whether to open the Workbench, offering Tailscale only when its CLI is installed.
+fn choose_serve(render: RenderConfig<'_>) -> Result<Serve> {
+    let mut options = vec![Serve::Local];
+    if crate::doctor::on_path("tailscale") {
+        options.push(Serve::Tailscale);
+    }
+    options.push(Serve::No);
+    let start = if has_embedded_ui() {
+        0
+    } else {
+        options.len() - 1
+    };
+    Ok(Select::new("Open in Workbench (ael serve)?", options)
+        .with_starting_cursor(start)
+        .with_help_message("Arrow keys to choose, Enter to continue")
+        .with_render_config(render)
+        .prompt()?)
+}
+
+enum SpecStatus {
+    Initialized,
+    Starter,
+    Existing(usize),
+    Skipped,
+}
+
+impl fmt::Display for SpecStatus {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Initialized => f.write_str(".ael/ initialized; your agent writes the first spec"),
+            Self::Starter => f.write_str("starter .ael/system.k, passing `ael check`"),
+            Self::Existing(0) => f.write_str(".ael/ present, with no spec files yet"),
+            Self::Existing(1) => f.write_str("1 spec file in .ael/"),
+            Self::Existing(count) => write!(f, "{count} spec files in .ael/"),
+            Self::Skipped => f.write_str("not initialized; run `ael init` when ready"),
+        }
+    }
+}
+
+fn count_spec_files(dir: &Path) -> usize {
+    let Ok(entries) = dir.read_dir() else {
+        return 0;
+    };
+    entries
+        .flatten()
+        .map(|entry| {
+            let path = entry.path();
+            match entry.file_type() {
+                Ok(kind) if kind.is_file() => {
+                    usize::from(path.extension().is_some_and(|ext| ext == "k"))
+                }
+                Ok(kind)
+                    if kind.is_dir()
+                        && !matches!(entry.file_name().to_str(), Some(".gen" | ".git")) =>
+                {
+                    count_spec_files(&path)
+                }
+                _ => 0,
+            }
+        })
+        .sum()
+}
+
+/// The closing summary: what setup found and wrote, and what to do next.
+struct Report<'a> {
+    summary: &'a ScanSummary,
+    spec: SpecStatus,
+    agents: &'a [Agent],
+    skills: &'a [String],
+    prompt: &'static str,
+}
+
+impl Report<'_> {
+    fn write(&self, out: &mut impl io::Write, root: &Path) -> io::Result<()> {
+        let bold = |text: &str| styled(text, Style::new().bold(), Stream::Stdout);
+        let dim = |text: &str| styled(text, Style::new().dimmed(), Stream::Stdout);
+        let rule = dim(SECTION_RULE);
+        let row = |out: &mut dyn io::Write, label: &str, value: &str| {
+            writeln!(out, "  {}  {value}", dim(&format!("{label:<6}")))
+        };
+
+        writeln!(out, "\n{rule}\n\n{}\n", bold("Findings"))?;
+        let summary = self.summary;
+        let mut code = format!(
+            "{}, {}, {}",
+            quantity(summary.file_count, "file", "files"),
+            quantity(summary.language_count, "language", "languages"),
+            quantity(summary.directory_count, "directory", "directories"),
+        );
+        if summary.edge_count > 0 {
+            code.push_str(", ");
+            code.push_str(&quantity(
+                summary.edge_count,
+                "cross-directory import",
+                "cross-directory imports",
+            ));
+        }
+        row(out, "Code", &code)?;
+        row(out, "Spec", &self.spec.to_string())?;
+        let agents = if self.agents.is_empty() {
+            "none detected".to_owned()
+        } else {
+            self.agents
+                .iter()
+                .map(|agent| {
+                    if agent.name == agent.cue {
+                        agent.name.to_owned()
+                    } else {
+                        format!("{} ({})", agent.name, agent.cue)
+                    }
+                })
+                .collect::<Vec<_>>()
+                .join(", ")
+        };
+        row(out, "Agents", &agents)?;
+        let skills = if self.skills.is_empty() {
+            "not installed (--skills none)".to_owned()
+        } else {
+            self.skills.join(", ")
+        };
+        row(out, "Skills", &skills)?;
+
+        let hooks = statuses(root, false);
+        let git = &hooks.git_pre_commit;
+        let claude = self.agents.iter().any(|agent| agent.name == CLAUDE_CODE)
+            || hooks.claude_code.state != State::Missing;
+        let git_repo = git.path.is_some() || git.error.is_some();
+        let mut hook_states = Vec::new();
+        if claude {
+            hook_states.push(format!(
+                "Claude Code {}",
+                hook_label(hooks.claude_code.state)
+            ));
+        }
+        if git.error.is_some() {
+            hook_states.push("Git pre-commit unavailable (see below)".to_owned());
+        } else if git_repo {
+            hook_states.push(format!("Git pre-commit {}", hook_label(git.state)));
+        }
+        if !hook_states.is_empty() {
+            row(out, "Hooks", &hook_states.join(", "))?;
+        }
+
+        writeln!(
+            out,
+            "\n{rule}\n\n{}\n",
+            bold("Start your coding agent at the repository root and paste this prompt:")
+        )?;
+        // One line: the terminal soft-wraps it, so a copy pastes without stray line breaks.
+        writeln!(out, "{}\n", self.prompt)?;
+
+        let mut commands = Vec::new();
+        if claude && hooks.claude_code.state != State::Installed {
+            commands.push((
+                "ael hook install claude-code",
+                "Check edits during Claude Code sessions",
+            ));
+        }
+        if git_repo && git.error.is_none() && git.state != State::Installed {
+            commands.push((
+                "ael hook install git-pre-commit",
+                "Check staged changes before each commit",
+            ));
+        }
+        if commands.is_empty() && git.error.is_none() {
+            return Ok(());
+        }
+        writeln!(
+            out,
+            "{rule}\n\n{}  {}\n",
+            bold("Run checks automatically"),
+            dim("(optional)")
+        )?;
+        for (command, purpose) in &commands {
+            writeln!(
+                out,
+                "  {}  {}",
+                bold(&format!("{command:<31}")),
+                dim(purpose)
+            )?;
+        }
+        if let Some(error) = &git.error {
+            if !commands.is_empty() {
+                writeln!(out)?;
+            }
+            writeln!(out, "  {}", dim("Git pre-commit can't be installed here:"))?;
+            for line in wrap(error, 68) {
+                writeln!(out, "  {}", dim(&line))?;
+            }
+        }
+        writeln!(out)
+    }
+}
+
+fn hook_label(state: State) -> &'static str {
+    match state {
+        State::Installed => "installed",
+        State::Partial => "partly installed",
+        State::Missing => "not installed",
+        State::Stale => "out of date",
+    }
+}
+
+fn quantity(count: usize, singular: &str, plural: &str) -> String {
+    let unit = if count == 1 { singular } else { plural };
+    format!("{count} {unit}")
+}
+
+/// Wrap `text` at word boundaries so no line exceeds `width` characters, unless one word does.
+fn wrap(text: &str, width: usize) -> Vec<String> {
+    let mut lines = Vec::new();
+    let mut line = String::new();
+    for word in text.split_whitespace() {
+        if !line.is_empty() && line.chars().count() + 1 + word.chars().count() > width {
+            lines.push(std::mem::take(&mut line));
+        }
+        if !line.is_empty() {
+            line.push(' ');
+        }
+        line.push_str(word);
+    }
+    if !line.is_empty() {
+        lines.push(line);
+    }
+    lines
 }
 
 fn running_http_server(root: &Path) -> Option<(String, bool)> {
@@ -378,7 +645,7 @@ fn print_step_heading(step: u8, title: &str) -> io::Result<()> {
     let mut out = io::stdout().lock();
     let rule = styled(SECTION_RULE, Style::new().dimmed(), Stream::Stdout);
     let label = styled(
-        &format!("Step {step} · {title}"),
+        &format!("Step {step}: {title}"),
         Style::new().bold(),
         Stream::Stdout,
     );
@@ -478,99 +745,15 @@ fn print_splash(interactive: bool) -> io::Result<()> {
         )?;
         writeln!(
             out,
-            "  2. Explain and choose agent skill and hook integrations"
+            "  2. Preview every file change, including the agent skill"
         )?;
         writeln!(
             out,
-            "  3. Preview every file change before writing anything"
+            "  3. Summarize what it found and hand off to your coding agent"
         )?;
     } else {
         writeln!(out)?;
     }
-    Ok(())
-}
-
-fn print_integration_guide(options: &[Integration]) -> io::Result<()> {
-    print_step_heading(2, "Integrations")?;
-    let mut out = io::stdout().lock();
-    let dim = |text: &str| styled(text, Style::new().dimmed(), Stream::Stdout);
-    let path = |text: &str| styled(text, Style::new().truecolor(77, 144, 232), Stream::Stdout);
-    for (idx, integration) in options.iter().enumerate() {
-        if idx > 0 {
-            writeln!(out)?;
-        }
-        match integration {
-            Integration::Skill => {
-                let name = styled("Universal agent skill", Style::new().bold(), Stream::Stdout);
-                writeln!(out, "  {name}")?;
-                writeln!(
-                    out,
-                    "    {}  {}",
-                    dim("File "),
-                    path(".agents/skills/ael/SKILL.md")
-                )?;
-                writeln!(
-                    out,
-                    "    Teaches Codex, Cursor, OpenCode, and Pi to orient with `ael map`,"
-                )?;
-                writeln!(
-                    out,
-                    "    read `ael contract <file>` before edits, and verify with `ael check`."
-                )?;
-            }
-            Integration::Claude => {
-                let name = styled(
-                    "Claude Code hooks and skill",
-                    Style::new().bold(),
-                    Stream::Stdout,
-                );
-                writeln!(out, "  {name}")?;
-                writeln!(
-                    out,
-                    "    {}  {}{}{}",
-                    dim("Files"),
-                    path(".claude/settings.json"),
-                    dim(", "),
-                    path(".claude/skills/ael/SKILL.md")
-                )?;
-                writeln!(
-                    out,
-                    "    Hooks stay inactive until `.ael/**/*.k` is committed:"
-                )?;
-                writeln!(
-                    out,
-                    "      {}  Injects `ael map` when a session opens",
-                    styled("SessionStart", Style::new().bold(), Stream::Stdout)
-                )?;
-                writeln!(
-                    out,
-                    "      {}   Runs `ael check` after edits; guards committed `.ael/`",
-                    styled("PostToolUse", Style::new().bold(), Stream::Stdout)
-                )?;
-                writeln!(
-                    out,
-                    "      {}          Blocks finishing while AEL errors remain open",
-                    styled("Stop", Style::new().bold(), Stream::Stdout)
-                )?;
-            }
-            Integration::Git => {
-                let name = styled("Git pre-commit hook", Style::new().bold(), Stream::Stdout);
-                writeln!(out, "  {name}")?;
-                writeln!(
-                    out,
-                    "    {}  {}",
-                    dim("File "),
-                    path(".git/hooks/pre-commit")
-                )?;
-                writeln!(
-                    out,
-                    "    Runs `ael check` on staged snapshots once `.ael/**/*.k` exists"
-                )?;
-                writeln!(out, "    while preserving any existing pre-commit hook.")?;
-            }
-        }
-    }
-    writeln!(out)?;
     Ok(())
 }
 
@@ -602,7 +785,7 @@ fn confirm_planned_changes(
         return Ok(true);
     }
 
-    print_step_heading(3, "Planned changes")?;
+    print_step_heading(2, "Planned changes")?;
     {
         let mut out = io::stdout().lock();
         for (path, content) in &ael_files {
@@ -644,11 +827,7 @@ fn write_planned_header(
         Stream::Stdout,
     );
     if is_fragment {
-        let note = styled(
-            "(entries to add)",
-            Style::new().dimmed(),
-            Stream::Stdout,
-        );
+        let note = styled("(entries to add)", Style::new().dimmed(), Stream::Stdout);
         writeln!(out, "  [{badge}] {subject} {note}")
     } else {
         writeln!(out, "  [{badge}] {subject}")
@@ -697,10 +876,6 @@ fn write_integration_preview(
 }
 
 fn print_xray(summary: &ScanSummary, elapsed_ms: u128) {
-    let quantity = |count, singular, plural| {
-        let unit = if count == 1 { singular } else { plural };
-        format!("{count} {unit}")
-    };
     let heading = styled("X-ray", Style::new().bold(), Stream::Stdout);
     let elapsed = format!("({elapsed_ms} ms)");
     let elapsed = styled(&elapsed, Style::new().dimmed(), Stream::Stdout);
@@ -730,16 +905,14 @@ fn print_xray(summary: &ScanSummary, elapsed_ms: u128) {
 
 fn choose_spec(
     workspace: Workspace,
+    summary: &ScanSummary,
     args: &SetupArgs,
     render: RenderConfig<'_>,
 ) -> Result<SetupPlan> {
-    let summary = match workspace {
-        Workspace::Existing { has_spec } => {
-            println!(".ael/ already present, skipping init.");
-            return Ok(SetupPlan::Existing { has_spec });
-        }
-        Workspace::Fresh(summary) => summary,
-    };
+    if let Workspace::Existing { has_spec } = workspace {
+        println!("\n.ael/ already present, skipping init.");
+        return Ok(SetupPlan::Existing { has_spec });
+    }
     let mode = if args.yes || args.mode != InitMode::Auto {
         args.mode.resolve(summary.file_count)
     } else {
@@ -802,30 +975,6 @@ fn contains_spec(dir: &Path) -> io::Result<bool> {
         }
     }
     Ok(false)
-}
-
-fn choose_integrations(
-    root: &Path,
-    args: &SetupArgs,
-    render: RenderConfig<'_>,
-    has_spec: bool,
-) -> Result<Vec<Integration>> {
-    let defaults = args.hooks.defaults(root, has_spec);
-    if args.yes || args.hooks != HookMode::Auto {
-        return Ok(defaults);
-    }
-    let options = HookMode::available(root);
-    print_integration_guide(&options)?;
-    let selected: Vec<_> = options
-        .iter()
-        .enumerate()
-        .filter_map(|(i, integration)| defaults.contains(integration).then_some(i))
-        .collect();
-    Ok(MultiSelect::new("Install agent integrations?", options)
-        .with_default(&selected)
-        .with_help_message("Space to toggle, Enter to preview changes")
-        .with_render_config(render)
-        .prompt()?)
 }
 
 fn execute_setup(root: &Path, plan: SetupPlan) -> Result<bool> {
@@ -974,23 +1123,31 @@ mod tests {
     }
 
     #[test]
-    fn integrations_follow_repository_cues() {
+    fn skills_follow_detected_agents() {
         use Integration::*;
         let repo = TestRepo::non_git();
-        assert_eq!(HookMode::Auto.defaults(repo.root(), true), [Skill]);
-        assert_eq!(HookMode::All.defaults(repo.root(), true), [Skill, Claude]);
-        assert!(HookMode::None.defaults(repo.root(), true).is_empty());
+        let agents = Agent::detect(repo.root());
+        assert!(agents.is_empty());
+        assert_eq!(SkillMode::Auto.select(&agents), [Skill]);
+        assert_eq!(SkillMode::All.select(&agents), [Skill, ClaudeSkill]);
+        assert!(SkillMode::None.select(&agents).is_empty());
 
-        let repo = TestRepo::new();
         repo.write("CLAUDE.md", "Project instructions\n");
+        repo.write("AGENTS.md", "Agent instructions\n");
+        let agents = Agent::detect(repo.root());
+        let found: Vec<_> = agents.iter().map(|agent| (agent.name, agent.cue)).collect();
         assert_eq!(
-            HookMode::Auto.defaults(repo.root(), true),
-            [Skill, Claude, Git]
+            found,
+            [("Claude Code", "CLAUDE.md"), ("AGENTS.md", "AGENTS.md")]
         );
-        assert_eq!(
-            HookMode::Auto.defaults(repo.root(), false),
-            [Skill, Claude, Git]
-        );
+        assert_eq!(SkillMode::Auto.select(&agents), [Skill, ClaudeSkill]);
+    }
+
+    #[test]
+    fn wrap_breaks_at_words() {
+        assert_eq!(wrap("aa bb cc", 5), ["aa bb", "cc"]);
+        assert_eq!(wrap("toolongword x", 4), ["toolongword", "x"]);
+        assert!(wrap("", 10).is_empty());
     }
 
     #[test]
@@ -998,7 +1155,7 @@ mod tests {
         let repo = TestRepo::non_git();
         repo.write(".ael/system.k", "An existing spec\n");
         assert!(matches!(
-            Workspace::inspect(repo.root()).unwrap(),
+            Workspace::inspect(repo.root()).unwrap().0,
             Workspace::Existing { has_spec: true }
         ));
     }

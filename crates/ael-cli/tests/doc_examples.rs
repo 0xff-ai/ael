@@ -231,7 +231,10 @@ fn readme_example_prints_what_the_readme_shows() {
     let repo = initialized_repo(&[
         ("src/ae.c", "int aeProcessEvents(void) { return 0; }\n"),
         ("src/connection.h", "void connClose(void);\n"),
-        ("src/networking.c", "#include \"connection.h\"\nvoid connClose(void) {}\n"),
+        (
+            "src/networking.c",
+            "#include \"connection.h\"\nvoid connClose(void) {}\n",
+        ),
     ]);
     let (files, commands) = assert_example(repo.root(), &section(README, "## Example"));
     assert_eq!(files, 2, "the spec and the edited source file");
@@ -300,21 +303,36 @@ impl.Bind(ref.component("storage").operation("append")) {
 
 fn run_quick_start(repo: &TestRepo) {
     let quick_start = section(README, "## Quick start");
-    assert!(!quick_start.contains("architect"), "no step declares a role");
-    for expected in ["ael setup", "ael reconcile", "ael check", "ael serve"] {
+    assert!(
+        !quick_start.contains("architect"),
+        "no step declares a role"
+    );
+    for expected in [
+        "ael setup",
+        "ael hook install",
+        "ael reconcile",
+        "ael check",
+        "ael serve",
+    ] {
         assert!(
             quick_start.contains(expected),
             "quick start should document `{expected}`"
         );
     }
-    let (setup_out, setup_status) = printed(repo.root(), "ael setup --yes --mode agent --hooks all");
+    let (setup_out, setup_status) = printed(
+        repo.root(),
+        "ael setup --yes --mode agent --skills all && ael hook install all",
+    );
     assert_eq!(setup_status, 0, "quick start setup failed:\n{setup_out}");
     repo.write(".ael/system.k", QUICK_START_SYSTEM_K);
     let (out, status) = printed(
         repo.root(),
         "ael reconcile && ael lock && ael check --strict && git add .ael && git commit -m 'Add AEL spec'",
     );
-    assert_eq!(status, 0, "quick start reconcile/lock/commit failed:\n{out}");
+    assert_eq!(
+        status, 0,
+        "quick start reconcile/lock/commit failed:\n{out}"
+    );
 }
 
 #[test]
