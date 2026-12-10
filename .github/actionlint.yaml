@@ -1,0 +1,4 @@
+self-hosted-runner:
+  # instabox runners (https://instabox.dev); see the workflows' runs-on.
+  labels:
+    - instabox-medium

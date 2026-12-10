@@ -21,7 +21,7 @@ jobs:
     outputs:
       version: ${{ steps.version.outputs.version }}
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - name: Require a version tag
@@ -38,10 +38,10 @@ jobs:
             exit 1
           fi
           echo "version=$VERSION" >> "$GITHUB_OUTPUT"
-      - uses: pnpm/action-setup@v6
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
         with:
-          version: 10.26.2
-      - uses: actions/setup-node@v7
+          package_json_file: ui/package.json
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: '24'
           cache: pnpm
@@ -50,7 +50,7 @@ jobs:
           pnpm --dir ui --config.pm-on-fail=ignore install --frozen-lockfile
           pnpm --dir ui --config.pm-on-fail=ignore build
           node npm/scripts/test-npm-wrapper.mjs
-      - uses: actions/upload-artifact@v6
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: workbench
           path: ui/dist/
@@ -71,17 +71,18 @@ jobs:
             runner: ubuntu-22.04-arm
     runs-on: ${{ matrix.runner }}
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/download-artifact@v7
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: workbench
           path: ui/dist/
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
         with:
+          toolchain: stable
           targets: ${{ matrix.target }}
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           key: release-${{ matrix.target }}
       - name: Build the release binary with the embedded Workbench
@@ -91,10 +92,39 @@ jobs:
         run: |
           test -s ui/dist/index.html
           cargo build --locked --release --target "$TARGET" --bin ael --features ael-cli/embed-ui
-      - uses: actions/upload-artifact@v6
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: ${{ matrix.target }}
           path: target/${{ matrix.target }}/release/ael
+          if-no-files-found: error
+
+  # The browser engine the hosted Workbench runs (ael.sh serves it), built like ael.sh's deploy
+  # used to build it from source. ael.sh now downloads it from the release.
+  wasm:
+    needs: ui
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+        with:
+          toolchain: stable
+          targets: wasm32-wasip1
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          key: release-wasm32-wasip1
+      - name: Build ael-wasm.wasm
+        env:
+          RUSTFLAGS: -Cpanic=abort -Cllvm-args=-wasm-use-legacy-eh=false
+        run: |
+          cargo build --locked --profile wasm-release --target wasm32-wasip1 -p ael-wasm --bin ael-wasm
+          cp target/wasm32-wasip1/wasm-release/ael-wasm.wasm ael-wasm.wasm
+          test -s ael-wasm.wasm
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: wasm
+          path: ael-wasm.wasm
           if-no-files-found: error
 
   publish-npm:
@@ -106,14 +136,14 @@ jobs:
       contents: read
       id-token: write
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/download-artifact@v7
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           pattern: '*-*'
           path: binaries/
-      - uses: actions/setup-node@v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: '24'
           registry-url: https://registry.npmjs.org
@@ -138,15 +168,19 @@ jobs:
           done
 
   github-release:
-    needs: [ui, binaries]
+    needs: [ui, binaries, wasm]
     runs-on: ubuntu-latest
     permissions:
       contents: write
     steps:
-      - uses: actions/download-artifact@v7
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           pattern: '*-*'
           path: binaries/
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: wasm
+          path: wasm/
       - name: Archive binaries and publish checksums
         env:
           GH_TOKEN: ${{ github.token }}
@@ -158,12 +192,13 @@ jobs:
             chmod +x "$target/ael"
             tar -C "$target" -czf "release/ael-${target##*/}.tar.gz" ael
           done
+          cp wasm/ael-wasm.wasm release/
           cd release
-          sha256sum ./*.tar.gz > SHA256SUMS
+          sha256sum ./*.tar.gz ael-wasm.wasm > SHA256SUMS
           flags=()
           if [[ "${VERSION%%+*}" == *-* ]]; then flags+=(--prerelease); fi
           if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
-            gh release upload "$GITHUB_REF_NAME" --clobber ./*.tar.gz SHA256SUMS
+            gh release upload "$GITHUB_REF_NAME" --clobber ./*.tar.gz ael-wasm.wasm SHA256SUMS
           else
-            gh release create "$GITHUB_REF_NAME" --verify-tag --generate-notes "${flags[@]}" ./*.tar.gz SHA256SUMS
+            gh release create "$GITHUB_REF_NAME" --verify-tag --generate-notes "${flags[@]}" ./*.tar.gz ael-wasm.wasm SHA256SUMS
           fi
