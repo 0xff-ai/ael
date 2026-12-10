@@ -20,9 +20,7 @@ use rustix::fs::{FlockOperation, flock};
 
 use crate::daemon::client::{DaemonClient, read_daemon_info};
 use crate::daemon::{DaemonRunConfig, block_on, router::has_embedded_ui, run_daemon_blocking};
-use crate::hook::{
-    Integration, IntegrationPreview, State, install_integrations, preview_integrations, statuses,
-};
+use crate::hook::{Integration, State, install_integrations, preview_integrations, statuses};
 use crate::{DEFAULT_SERVE_PORT, USAGE_OR_LOOKUP_EXIT_CODE, open_engine};
 
 const STARTER_SYSTEM_K: &str = "import ael\n\nael.Component(\"core\") {\n    title = \"Core\"\n    statement = \"Starter root component.\"\n}\n";
@@ -455,14 +453,6 @@ impl Report<'_> {
             row(out, "Hooks", &hook_states.join(", "))?;
         }
 
-        writeln!(
-            out,
-            "\n{rule}\n\n{}\n",
-            bold("Start your coding agent at the repository root and paste this prompt:")
-        )?;
-        // One line: the terminal soft-wraps it, so a copy pastes without stray line breaks.
-        writeln!(out, "{}\n", self.prompt)?;
-
         let mut commands = Vec::new();
         if claude && hooks.claude_code.state != State::Installed {
             commands.push((
@@ -476,34 +466,87 @@ impl Report<'_> {
                 "Check staged changes before each commit",
             ));
         }
-        if commands.is_empty() && git.error.is_none() {
-            return Ok(());
-        }
-        writeln!(
-            out,
-            "{rule}\n\n{}  {}\n",
-            bold("Run checks automatically"),
-            dim("(optional)")
-        )?;
-        for (command, purpose) in &commands {
+        if !commands.is_empty() || git.error.is_some() {
             writeln!(
                 out,
-                "  {}  {}",
-                bold(&format!("{command:<31}")),
-                dim(purpose)
+                "\n{rule}\n\n{}  {}\n",
+                bold("Run checks automatically"),
+                dim("(optional)")
             )?;
-        }
-        if let Some(error) = &git.error {
-            if !commands.is_empty() {
-                writeln!(out)?;
+            for (command, purpose) in &commands {
+                writeln!(
+                    out,
+                    "  {}  {}",
+                    bold(&format!("{command:<31}")),
+                    dim(purpose)
+                )?;
             }
-            writeln!(out, "  {}", dim("Git pre-commit can't be installed here:"))?;
-            for line in wrap(error, 68) {
-                writeln!(out, "  {}", dim(&line))?;
+            if let Some(error) = &git.error {
+                if !commands.is_empty() {
+                    writeln!(out)?;
+                }
+                writeln!(out, "  {}", dim("Git pre-commit can't be installed here:"))?;
+                for line in wrap(error, 68) {
+                    writeln!(out, "  {}", dim(&line))?;
+                }
             }
         }
-        writeln!(out)
+        write_handoff(out, self.prompt)
     }
+}
+
+/// The last thing setup prints: a celebratory hand-off with the prompt in color.
+fn write_handoff(out: &mut impl io::Write, prompt: &str) -> io::Result<()> {
+    writeln!(out)?;
+    write_facet_bar(out, styled_terminal(Stream::Stdout))?;
+    let done = styled(
+        "✓ AEL is set up.",
+        Style::new().green().bold(),
+        Stream::Stdout,
+    );
+    let next = styled(
+        "Your coding agent takes it from here.",
+        Style::new().bold(),
+        Stream::Stdout,
+    );
+    writeln!(out, "\n{done} {next}\n")?;
+    let how = styled(
+        "Start your coding agent at the repository root and paste this prompt:",
+        Style::new().dimmed(),
+        Stream::Stdout,
+    );
+    writeln!(out, "{how}\n")?;
+    // One line: the terminal soft-wraps it, so a copy pastes without stray line breaks.
+    let (_, (r, g, b)) = FACETS[0];
+    let prompt = styled(
+        prompt,
+        Style::new().truecolor(r, g, b).bold(),
+        Stream::Stdout,
+    );
+    writeln!(out, "{prompt}\n")
+}
+
+/// The four facets and their brand colors, as the splash and the hand-off draw them.
+const FACETS: [(&str, (u8, u8, u8)); 4] = [
+    ("Intent", (155, 114, 224)),
+    ("Architecture", (77, 144, 232)),
+    ("Behavior", (45, 179, 134)),
+    ("Reasoning", (214, 152, 46)),
+];
+
+fn write_facet_bar(out: &mut impl io::Write, color: bool) -> io::Result<()> {
+    for (idx, (_, (r, g, b))) in FACETS.iter().enumerate() {
+        if idx > 0 {
+            write!(out, "  ")?;
+        }
+        let bar = "▌".repeat(12);
+        if color {
+            write!(out, "{}", bar.truecolor(*r, *g, *b))?;
+        } else {
+            write!(out, "{bar}")?;
+        }
+    }
+    writeln!(out)
 }
 
 fn hook_label(state: State) -> &'static str {
@@ -517,7 +560,20 @@ fn hook_label(state: State) -> &'static str {
 
 fn quantity(count: usize, singular: &str, plural: &str) -> String {
     let unit = if count == 1 { singular } else { plural };
-    format!("{count} {unit}")
+    format!("{} {unit}", thousands(count))
+}
+
+/// `15505` as `15,505`.
+fn thousands(count: usize) -> String {
+    let digits = count.to_string();
+    let mut out = String::with_capacity(digits.len() + digits.len() / 3);
+    for (i, digit) in digits.chars().enumerate() {
+        if i > 0 && (digits.len() - i).is_multiple_of(3) {
+            out.push(',');
+        }
+        out.push(digit);
+    }
+    out
 }
 
 /// Wrap `text` at word boundaries so no line exceeds `width` characters, unless one word does.
@@ -664,26 +720,9 @@ fn print_splash(interactive: bool) -> io::Result<()> {
         }
     }
     writeln!(out)?;
-    let facets = [
-        ("Intent", (155, 114, 224)),
-        ("Architecture", (77, 144, 232)),
-        ("Behavior", (45, 179, 134)),
-        ("Reasoning", (214, 152, 46)),
-    ];
-    for (idx, (_, (r, g, b))) in facets.iter().enumerate() {
-        if idx > 0 {
-            write!(out, "  ")?;
-        }
-        let bar = "▌".repeat(12);
-        if color {
-            write!(out, "{}", bar.truecolor(*r, *g, *b))?;
-        } else {
-            write!(out, "{bar}")?;
-        }
-    }
-    writeln!(out)?;
-    for (idx, (label, (r, g, b))) in facets.iter().enumerate() {
-        let padded = if idx + 1 < facets.len() {
+    write_facet_bar(&mut out, color)?;
+    for (idx, (label, (r, g, b))) in FACETS.iter().enumerate() {
+        let padded = if idx + 1 < FACETS.len() {
             format!("{label:<14}")
         } else {
             (*label).to_owned()
@@ -763,44 +802,75 @@ fn confirm_planned_changes(
     integrations: &[Integration],
     render: RenderConfig<'_>,
 ) -> Result<bool> {
-    let previews = preview_integrations(root, integrations)?;
-    let mut ael_files: Vec<(&'static str, Option<&'static str>)> = Vec::new();
-    match plan {
+    let workspace: &[&str] = match plan {
         SetupPlan::Agent | SetupPlan::Greenfield { starter: false } => {
-            ael_files.push((".ael/kcl.mod", None));
-            ael_files.push((".ael/.gitignore", None));
-            ael_files.push((".ael/.gen/", None));
+            &[".ael/kcl.mod", ".ael/.gitignore", ".ael/.gen/"]
         }
-        SetupPlan::Greenfield { starter: true } => {
-            ael_files.push((".ael/kcl.mod", None));
-            ael_files.push((".ael/.gitignore", None));
-            ael_files.push((".ael/.gen/", None));
-            ael_files.push((".ael/system.k", Some(STARTER_SYSTEM_K)));
-        }
-        SetupPlan::Existing { .. } | SetupPlan::Skip => {}
-    }
-
-    let has_integration_writes = previews.iter().any(|p| p.action != "unchanged");
-    if ael_files.is_empty() && !has_integration_writes {
+        SetupPlan::Greenfield { starter: true } => &[
+            ".ael/kcl.mod",
+            ".ael/.gitignore",
+            ".ael/.gen/",
+            ".ael/system.k",
+        ],
+        SetupPlan::Existing { .. } | SetupPlan::Skip => &[],
+    };
+    let skills: Vec<(String, &'static str)> = preview_integrations(root, integrations)?
+        .into_iter()
+        .filter(|preview| preview.action != "unchanged")
+        .map(|preview| {
+            let action = if preview.action == "created" {
+                "create"
+            } else {
+                "update"
+            };
+            (preview.path.display().to_string(), action)
+        })
+        .collect();
+    if workspace.is_empty() && skills.is_empty() {
         return Ok(true);
     }
 
     print_step_heading(2, "Planned changes")?;
     {
         let mut out = io::stdout().lock();
-        for (path, content) in &ael_files {
-            write_planned_header(&mut out, path, "create", false)?;
-            if let Some(body) = content {
-                write_preview_block(&mut out, body)?;
+        let width = workspace
+            .iter()
+            .map(|path| path.len())
+            .chain(skills.iter().map(|(path, _)| path.chars().count()))
+            .max()
+            .unwrap_or(0);
+        if !workspace.is_empty() {
+            write_change_group(
+                &mut out,
+                "AEL workspace",
+                "Where the spec of this repository's intent, architecture, behavior, and reasoning lives.",
+            )?;
+            for path in workspace {
+                write_planned_change(&mut out, path, "create", width, planned_note(path))?;
+                if *path == ".ael/system.k" {
+                    write_preview_block(&mut out, STARTER_SYSTEM_K)?;
+                }
             }
         }
-        if !ael_files.is_empty() && !previews.is_empty() {
-            writeln!(out)?;
+        if !skills.is_empty() {
+            if !workspace.is_empty() {
+                writeln!(out)?;
+            }
+            write_change_group(
+                &mut out,
+                "Agent skill",
+                "Teaches your coding agent to read `ael contract <file>` before editing and run `ael check` after.",
+            )?;
+            for (path, action) in &skills {
+                write_planned_change(&mut out, path, action, width, planned_note(path))?;
+            }
         }
-        let mut shown_skill_path: Option<String> = None;
-        for preview in &previews {
-            write_integration_preview(&mut out, preview, &mut shown_skill_path)?;
-        }
+        let note = styled(
+            "No hooks are installed. Nothing is written until you confirm.",
+            Style::new().dimmed(),
+            Stream::Stdout,
+        );
+        writeln!(out, "\n  {note}\n")?;
     }
 
     Ok(Confirm::new("Apply these changes?")
@@ -810,97 +880,110 @@ fn confirm_planned_changes(
         .prompt()?)
 }
 
-fn write_planned_header(
+/// What a file setup writes is for, in a few words.
+fn planned_note(path: &str) -> &'static str {
+    match path {
+        ".ael/kcl.mod" => "package manifest, with ignores detected in this repository",
+        ".ael/.gitignore" => "keeps generated files out of Git",
+        ".ael/.gen/" => "generated files that AEL rebuilds",
+        ".ael/system.k" => "starter spec with one component",
+        path if path.starts_with(".claude/") => "the same skill, for Claude Code",
+        _ => "read by Codex, Cursor, OpenCode, Pi, and other agents",
+    }
+}
+
+fn write_change_group(out: &mut impl io::Write, title: &str, purpose: &str) -> io::Result<()> {
+    let title = styled(title, Style::new().bold(), Stream::Stdout);
+    let purpose = styled(purpose, Style::new().dimmed(), Stream::Stdout);
+    writeln!(out, "  {title}\n  {purpose}\n")
+}
+
+fn write_planned_change(
     out: &mut impl io::Write,
-    path: impl fmt::Display,
+    path: &str,
     action: &str,
-    is_fragment: bool,
+    width: usize,
+    note: &str,
 ) -> io::Result<()> {
     let badge = match action {
-        "create" | "created" => styled("create", Style::new().green(), Stream::Stdout),
-        "update" | "updated" => styled("update", Style::new().yellow(), Stream::Stdout),
-        other => styled(other, Style::new().dimmed(), Stream::Stdout),
+        "create" => styled("create", Style::new().green(), Stream::Stdout),
+        other => styled(other, Style::new().yellow(), Stream::Stdout),
     };
     let subject = styled(
-        &path.to_string(),
-        Style::new().truecolor(77, 144, 232).bold(),
+        &format!("{path:<width$}"),
+        Style::new().truecolor(77, 144, 232),
         Stream::Stdout,
     );
-    if is_fragment {
-        let note = styled("(entries to add)", Style::new().dimmed(), Stream::Stdout);
-        writeln!(out, "  [{badge}] {subject} {note}")
-    } else {
-        writeln!(out, "  [{badge}] {subject}")
-    }
+    let note = styled(note, Style::new().dimmed(), Stream::Stdout);
+    writeln!(out, "    [{badge}] {subject}  {note}")
 }
 
 fn write_preview_block(out: &mut impl io::Write, body: &str) -> io::Result<()> {
     let border = styled("│", Style::new().dimmed(), Stream::Stdout);
     for line in body.lines() {
         let text = styled(line, Style::new().dimmed(), Stream::Stdout);
-        writeln!(out, "    {border} {text}")?;
+        writeln!(out, "             {border} {text}")?;
     }
-    writeln!(out)?;
     Ok(())
 }
 
-fn write_integration_preview(
-    out: &mut impl io::Write,
-    preview: &IntegrationPreview,
-    shown_skill_path: &mut Option<String>,
-) -> io::Result<()> {
-    let display = preview.path.display().to_string();
-    let label = match preview.action {
-        "created" => "create",
-        "updated" => "update",
-        other => other,
-    };
-    write_planned_header(out, &display, label, preview.is_fragment)?;
-    let Some(content) = &preview.added_content else {
-        return Ok(());
-    };
-    let is_skill = display.ends_with("/SKILL.md");
-    if is_skill {
-        if let Some(first) = shown_skill_path.as_deref() {
-            let note = styled(
-                &format!("(same content as {first})"),
-                Style::new().dimmed(),
-                Stream::Stdout,
-            );
-            writeln!(out, "    {note}\n")?;
-            return Ok(());
-        }
-        *shown_skill_path = Some(display);
-    }
-    write_preview_block(out, content)
-}
-
 fn print_xray(summary: &ScanSummary, elapsed_ms: u128) {
+    let dim = |text: &str| styled(text, Style::new().dimmed(), Stream::Stdout);
     let heading = styled("X-ray", Style::new().bold(), Stream::Stdout);
-    let elapsed = format!("({elapsed_ms} ms)");
-    let elapsed = styled(&elapsed, Style::new().dimmed(), Stream::Stdout);
+    let elapsed = if elapsed_ms < 1000 {
+        format!("{elapsed_ms} ms")
+    } else {
+        format!("{:.1} s", elapsed_ms as f64 / 1000.0)
+    };
+    println!("{heading}  {}\n", dim(&format!("scanned in {elapsed}")));
     println!(
-        "{heading}  {}, {}, {}, {}, {} {elapsed}",
+        "  {} in {}, {}",
         quantity(summary.file_count, "file", "files"),
         quantity(summary.directory_count, "directory", "directories"),
         quantity(summary.language_count, "language", "languages"),
-        quantity(summary.symbol_count, "indexed symbol", "indexed symbols"),
+    );
+    println!(
+        "  {}, {}",
+        quantity(summary.symbol_count, "symbol", "symbols"),
         quantity(
             summary.edge_count,
-            "cross-directory import edge",
-            "cross-directory import edges"
+            "cross-directory import",
+            "cross-directory imports"
         ),
     );
     let remaining = summary.directory_count - summary.top_directories.len();
     if remaining > 0 {
-        for (dir, count) in &summary.top_directories {
-            let mut display = dir.chars().flat_map(char::escape_default);
-            let name: String = display.by_ref().take(48).collect();
-            let suffix = if display.next().is_some() { "..." } else { "" };
-            println!("  {name}{suffix} ({})", quantity(*count, "file", "files"));
+        println!("\n  {}", dim("Largest directories"));
+        let names: Vec<String> = summary
+            .top_directories
+            .iter()
+            .map(|(dir, _)| {
+                let mut display = dir.chars().flat_map(char::escape_default);
+                let name: String = display.by_ref().take(48).collect();
+                let suffix = if display.next().is_some() { "..." } else { "" };
+                format!("{name}{suffix}")
+            })
+            .collect();
+        let width = names
+            .iter()
+            .map(|name| name.chars().count())
+            .max()
+            .unwrap_or(0);
+        for (name, (_, count)) in names.iter().zip(&summary.top_directories) {
+            println!(
+                "    {name:<width$}  {}",
+                dim(&quantity(*count, "file", "files"))
+            );
         }
-        println!("  +{remaining} more directories. Run `ael scan` to inspect.");
+        println!(
+            "    {}",
+            dim(&format!(
+                "and {} (run `ael scan` to see them)",
+                quantity(remaining, "more directory", "more directories")
+            ))
+        );
     }
+    println!();
 }
 
 fn choose_spec(
@@ -910,7 +993,7 @@ fn choose_spec(
     render: RenderConfig<'_>,
 ) -> Result<SetupPlan> {
     if let Workspace::Existing { has_spec } = workspace {
-        println!("\n.ael/ already present, skipping init.");
+        println!(".ael/ already present, skipping init.");
         return Ok(SetupPlan::Existing { has_spec });
     }
     let mode = if args.yes || args.mode != InitMode::Auto {
@@ -1141,6 +1224,14 @@ mod tests {
             [("Claude Code", "CLAUDE.md"), ("AGENTS.md", "AGENTS.md")]
         );
         assert_eq!(SkillMode::Auto.select(&agents), [Skill, ClaudeSkill]);
+    }
+
+    #[test]
+    fn thousands_groups_digits() {
+        assert_eq!(thousands(0), "0");
+        assert_eq!(thousands(999), "999");
+        assert_eq!(thousands(15505), "15,505");
+        assert_eq!(thousands(1234567), "1,234,567");
     }
 
     #[test]

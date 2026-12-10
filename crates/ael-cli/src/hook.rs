@@ -501,8 +501,6 @@ pub(crate) enum Integration {
 pub(crate) struct IntegrationPreview {
     pub path: PathBuf,
     pub action: &'static str,
-    pub added_content: Option<String>,
-    pub is_fragment: bool,
 }
 
 pub(crate) fn preview_integrations(
@@ -524,51 +522,9 @@ pub(crate) fn preview_integrations(
             .strip_prefix(root)
             .unwrap_or(&change.file.path)
             .to_path_buf();
-        let (added_content, is_fragment) = if action == "unchanged" {
-            (None, false)
-        } else {
-            preview_content_for_change(&change, &edit)
-        };
-        previews.push(IntegrationPreview {
-            path: rel,
-            action,
-            added_content,
-            is_fragment,
-        });
+        previews.push(IntegrationPreview { path: rel, action });
     }
     Ok(previews)
-}
-
-fn preview_content_for_change(change: &Change, edit: &Edit) -> (Option<String>, bool) {
-    let Some(ConfigEntry::Regular(next)) = &change.next else {
-        return (None, false);
-    };
-    let full = String::from_utf8_lossy(&next.bytes).into_owned();
-    let updating = change.file.entry.is_some();
-    if !updating {
-        return (Some(full), false);
-    }
-    if change.file.path.ends_with(CLAUDE_SETTINGS) {
-        let mut added = Object::new();
-        if claude_events(&mut added, Some(edit)).is_ok()
-            && let Ok(pretty) = serde_json::to_string_pretty(&Value::Object(added))
-        {
-            return (Some(format!("{pretty}\n")), true);
-        }
-    }
-    if let (Some(start), Some(end)) = (
-        full.find(std::str::from_utf8(GIT_BEGIN).unwrap_or("")),
-        full.rfind(std::str::from_utf8(GIT_END).unwrap_or("")),
-    ) && end >= start
-    {
-        let block_end = end + GIT_END.len();
-        let mut fragment = full[start..block_end].to_owned();
-        if !fragment.ends_with('\n') {
-            fragment.push('\n');
-        }
-        return (Some(fragment), true);
-    }
-    (Some(full), false)
 }
 
 pub(crate) fn install_integrations(

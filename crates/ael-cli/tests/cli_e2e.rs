@@ -3117,8 +3117,8 @@ fn setup_yes_defaults_to_authoring_with_an_agent() {
     }
     let output = ael_stdout(repo.root(), &["setup", "--yes"]);
     assert!(output.contains("10 files"), "{output}");
-    assert!(output.contains("1 cross-directory import edge"), "{output}");
-    assert!(output.contains("+5 more directories"), "{output}");
+    assert!(output.contains("1 cross-directory import"), "{output}");
+    assert!(output.contains("and 5 more directories"), "{output}");
     assert!(output.contains("ael doc onboarding"), "{output}");
     assert!(output.contains("ael check --strict --depth"), "{output}");
     for path in [
@@ -3139,7 +3139,7 @@ fn setup_yes_defaults_to_authoring_with_an_agent() {
 fn setup_yes_builds_a_compiling_greenfield_starter() {
     let repo = TestRepo::new();
     let output = ael_stdout(repo.root(), &["setup", "--yes"]);
-    assert!(output.contains("X-ray  0 files"), "{output}");
+    assert!(output.contains("  0 files in 0 directories"), "{output}");
     assert!(repo.path(".ael/system.k").is_file());
     assert!(repo.path(".agents/skills/ael/SKILL.md").is_file());
     let check = ael_stdout(repo.root(), &["check"]);
