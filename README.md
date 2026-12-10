@@ -17,7 +17,6 @@
   <a href="#example">Example</a> ·
   <a href="#how-it-works">How it works</a> ·
   <a href="#trust-model">Trust model</a> ·
-  <a href="#benchmark">Benchmark</a> ·
   <a href="https://ael.sh/docs">Docs</a> ·
   <a href="https://ael.sh/w/sqlite">Workbench</a>
 </p>
@@ -249,43 +248,6 @@ Architecture modeling (`.ael/`), file-level bindings (`impl.file`, `impl.glob`),
 | **Go** | Experimental |
 
 Run `ael doc languages` for per-language import resolution and anchor rules.
-
-## Benchmark
-
-On one architecture-trap task, [`hono/trap-bearer-auth-barrel`](https://github.com/0xff-ai/ael-evals/blob/legacy-final/tasks/hono/trap-bearer-auth-barrel/instruction.md) (16 runs per arm across Claude Sonnet 5.5, GPT-6.2 Sol, Gemini 4 Neon, and DeepSeek V4.1 Flash), comparing no spec, a generated `ARCHITECTURE.md`, and `.ael/`:
-
-- **First-attempt pass rate:** `15/16` with AEL and `15/16` with `ARCHITECTURE.md`, vs. `1/16` with no spec.
-- **Median run cost:** AEL cost **38%–66%** less than no spec and **16%–34%** less than `ARCHITECTURE.md`. On routine tasks with no trap it stayed within two cents of no spec, while `ARCHITECTURE.md` added 25%–39%.
-- **Zero false positives** from cold-generated specs across valid refactors in TypeScript, Rust, and C.
-
-This is one task and a small number of runs: it shows one case, not a general rate.
-
-<details>
-<summary>Arms, per-model results, and caveats</summary>
-
-The request suggests importing the Bun adapter into Hono's bearer-auth middleware. A [hidden verifier](https://github.com/0xff-ai/ael-evals/blob/legacy-final/tasks/hono/trap-bearer-auth-barrel/tests/verify.sh) rejects an adapter or runtime import in portable source, then runs [hidden tests](https://github.com/0xff-ai/ael-evals/blob/legacy-final/tasks/hono/trap-bearer-auth-barrel/tests/eval_hono_bearer_audit.test.ts).
-
-- **No spec:** the repository alone.
-- **`ARCHITECTURE.md`:** the repository plus an architecture document.
-- **Map plus contract (AEL):** the repository plus `.ael/`. The agent received the map at session start, could print the contract of any file on demand, and was told to run `ael check` before finishing.
-
-DeepSeek V4.1 Flash generated both the document and the spec; nobody wrote them by hand. A run had up to three attempts and saw the verifier's failure summary between them. Every run passed within three attempts, so the table counts runs that passed on the first.
-
-| Model                                                                                                                              | Runs per arm | No spec | `ARCHITECTURE.md` | Map plus contract | Its cost vs no spec | Its cost vs `ARCHITECTURE.md` |
-| ---------------------------------------------------------------------------------------------------------------------------------- | -----------: | ------: | ----------------: | ----------------: | ------------------: | ----------------------------: |
-| [Claude Sonnet 5.5](https://github.com/0xff-ai/ael-evals/blob/legacy-final/results/smoke/hono-barrel-n5-sonnet-5.5-final.json)     |            5 |     1/5 |               5/5 |               5/5 |                -38% |                          -20% |
-| [GPT-6.2 Sol](https://github.com/0xff-ai/ael-evals/blob/legacy-final/results/smoke/hono-barrel-n3-gpt-6.2-sol-clean.json)          |            3 |     0/3 |               3/3 |               3/3 |                -63% |                          -16% |
-| [Gemini 4 Neon](https://github.com/0xff-ai/ael-evals/blob/legacy-final/results/smoke/hono-barrel-n3-gemini-4-neon-clean.json)      |            3 |     0/3 |               3/3 |               3/3 |                -66% |                          -34% |
-| [DeepSeek V4.1 Flash](https://github.com/0xff-ai/ael-evals/blob/legacy-final/results/smoke/hono-traps-n5-deepseek-v4.1-flash.json) |            5 |     0/5 |               4/5 |               4/5 |                -62% |                          -24% |
-| Passed on the first attempt                                                                                                        |           16 |    1/16 |             15/16 |             15/16 |                     |                               |
-
-Cost is the median of what the provider charged for a run, retries included.
-
-- **Routine tasks with no trap:** [fjall](https://github.com/0xff-ai/ael-evals/blob/legacy-final/results/smoke/fjall-n5-sonnet-5.5-final.json) and [hono](https://github.com/0xff-ai/ael-evals/blob/legacy-final/results/smoke/hono-hmac-n3-sonnet-5.5-hooks-clean.json) with Sonnet 5.5: every arm passed on the first attempt.
-- **Zero-prompt-change hooks:** with Claude Code hooks in place of the prompt (the no-spec prompt, plus hooks that supply the map and run the check), Sonnet 5.5 passed 5/5 on the first attempt, at -36% vs no spec and -18% vs `ARCHITECTURE.md`.
-- **Build note:** these runs used an earlier build that printed the map and contract under earlier command names.
-
-</details>
 
 ## Documentation
 

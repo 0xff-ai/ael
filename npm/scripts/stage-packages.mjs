@@ -28,6 +28,10 @@ const wrapper = JSON.parse(await readFile(new URL('package.json', wrapperDir), '
 // Repo-root docs shipped in every staged package so npm renders README and exposes the license.
 const repoRoot = new URL('../../', import.meta.url);
 const sharedFiles = ['README.md', 'LICENSE'];
+const rawAssetsBase = `https://raw.githubusercontent.com/0xff-ai/ael/v${version}/assets/`;
+const readme = (await readFile(new URL('README.md', repoRoot), 'utf8'))
+  .replaceAll(/(src(?:set)?=")assets\//g, `$1${rawAssetsBase}`)
+  .replaceAll('(LICENSE)', `(https://github.com/0xff-ai/ael/blob/v${version}/LICENSE)`);
 const output = join('dist', 'npm');
 const optionalDependencies = {};
 const binaries = platforms.map(([, target]) => join(binariesDir, target, 'ael'));
@@ -41,9 +45,8 @@ async function stage(dir, manifest, filename, source) {
   const binary = join(packageDir, 'bin', filename);
   await copyFile(source, binary);
   await chmod(binary, 0o755);
-  for (const file of sharedFiles) {
-    await copyFile(new URL(file, repoRoot), join(packageDir, file));
-  }
+  await writeFile(join(packageDir, 'README.md'), readme);
+  await copyFile(new URL('LICENSE', repoRoot), join(packageDir, 'LICENSE'));
   await writeFile(join(packageDir, 'package.json'), `${JSON.stringify(manifest, null, 2)}\n`);
 }
 

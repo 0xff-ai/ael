@@ -81,6 +81,12 @@ exit "$2"
     }
   }
   assert.equal(manifest('ael').homepage, 'https://ael.sh');
+  const stagedReadme = readFileSync(join(scope, 'ael', 'README.md'), 'utf8');
+  assert.ok(
+    stagedReadme.includes('https://raw.githubusercontent.com/0xff-ai/ael/v2.3.4/assets/og-light.png'),
+    'staged README should rewrite relative asset URLs to tag-pinned GitHub raw URLs',
+  );
+  assert.doesNotMatch(stagedReadme, /src(?:set)?="assets\//);
 
   const [, host] = platforms.find(([, , os, cpu]) => os === process.platform && cpu === process.arch);
   const shim = join(scope, 'ael', wrapper.bin.ael);
