@@ -60,6 +60,29 @@ fn section(markdown: &str, heading: &str) -> String {
     section
 }
 
+/// Extract a backticked repo-relative path from the prose line above a fence,
+/// preferring a path right before `:` and otherwise matching a backticked path with `/`.
+fn path_named_above(prose: &str) -> Option<String> {
+    if let Some(path) = prose
+        .strip_suffix("`:")
+        .and_then(|rest| rest.rsplit_once('`'))
+        .map(|(_, path)| path)
+    {
+        return Some(path.to_owned());
+    }
+    let mut rest = prose;
+    while let Some((_, after_open)) = rest.split_once('`') {
+        let Some((span, after_close)) = after_open.split_once('`') else {
+            break;
+        };
+        if span.contains('/') && !span.contains(' ') {
+            return Some(span.to_owned());
+        }
+        rest = after_close;
+    }
+    None
+}
+
 fn fenced_blocks(markdown: &str) -> Vec<Block> {
     let mut blocks = Vec::new();
     let mut open: Option<Block> = None;
@@ -79,10 +102,7 @@ fn fenced_blocks(markdown: &str) -> Vec<Block> {
                             .split_once("title=\"")
                             .and_then(|(_, rest)| rest.split_once('"'))
                             .map(|(title, _)| title.to_owned()),
-                        named_above: last_prose
-                            .strip_suffix("`:")
-                            .and_then(|prose| prose.rsplit_once('`'))
-                            .map(|(_, path)| path.to_owned()),
+                        named_above: path_named_above(last_prose),
                         body: String::new(),
                     });
                 } else if !line.trim().is_empty() {
@@ -207,20 +227,15 @@ fn initialized_repo(sources: &[(&str, &str)]) -> TestRepo {
 
 #[test]
 fn readme_example_prints_what_the_readme_shows() {
-    // The example edits `src/storage/wal.ts` and imports `src/http/routes.ts`; both exist first.
+    // The Redis example edits `src/ae.c` to include `connection.h` from `component.networking`.
     let repo = initialized_repo(&[
-        (
-            "src/http/routes.ts",
-            "export function currentUser(): string {\n  return \"anonymous\";\n}\n",
-        ),
-        (
-            "src/storage/wal.ts",
-            "export function append(entry: string): void {}\n",
-        ),
+        ("src/ae.c", "int aeProcessEvents(void) { return 0; }\n"),
+        ("src/connection.h", "void connClose(void);\n"),
+        ("src/networking.c", "#include \"connection.h\"\nvoid connClose(void) {}\n"),
     ]);
     let (files, commands) = assert_example(repo.root(), &section(README, "## Example"));
     assert_eq!(files, 2, "the spec and the edited source file");
-    assert_eq!(commands, 3, "the contract, the check and its exit status");
+    assert_eq!(commands, 3, "the check, its exit status, and the contract");
     assert!(repo.path(".ael/system.k").is_file());
 }
 
@@ -246,15 +261,6 @@ fn repo_with_committed_sources() -> TestRepo {
     }
     repo.commit("add sources");
     repo
-}
-
-fn quick_start_script() -> String {
-    let blocks = fenced_blocks(&section(README, "## Quick start"));
-    let [script] = blocks.as_slice() else {
-        panic!("the quick start is one block");
-    };
-    assert_eq!(script.lang, "sh");
-    script.body.clone()
 }
 
 const QUICK_START_SYSTEM_K: &str = r#"import ael
@@ -293,17 +299,22 @@ impl.Bind(ref.component("storage").operation("append")) {
 "#;
 
 fn run_quick_start(repo: &TestRepo) {
-    let script = quick_start_script();
-    assert!(!script.contains("architect"), "no step declares a role");
-    // Run `ael scan` and `ael init`, then author `.ael/system.k` before `ael reconcile` / `check`.
-    let (before_reconcile, rest) = script
-        .split_once("ael reconcile")
-        .expect("quick start contains ael reconcile");
-    let (out1, status1) = printed(repo.root(), before_reconcile);
-    assert_eq!(status1, 0, "quick start init failed:\n{out1}");
+    let quick_start = section(README, "## Quick start");
+    assert!(!quick_start.contains("architect"), "no step declares a role");
+    for expected in ["ael setup", "ael reconcile", "ael check", "ael serve"] {
+        assert!(
+            quick_start.contains(expected),
+            "quick start should document `{expected}`"
+        );
+    }
+    let (setup_out, setup_status) = printed(repo.root(), "ael setup --yes --mode agent --hooks all");
+    assert_eq!(setup_status, 0, "quick start setup failed:\n{setup_out}");
     repo.write(".ael/system.k", QUICK_START_SYSTEM_K);
-    let (out2, status2) = printed(repo.root(), &format!("ael reconcile{rest}"));
-    assert_eq!(status2, 0, "quick start check/commit failed:\n{out2}");
+    let (out, status) = printed(
+        repo.root(),
+        "ael reconcile && ael lock && ael check --strict && git add .ael && git commit -m 'Add AEL spec'",
+    );
+    assert_eq!(status, 0, "quick start reconcile/lock/commit failed:\n{out}");
 }
 
 #[test]
