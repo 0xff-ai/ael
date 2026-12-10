@@ -47,8 +47,8 @@ _Showing {{ report.divergences.offset + 1 }}–{{ report.divergences.offset + re
 None.
 {% else %}
 | From | To |{% if report.has_c_files %} Transitive |{% endif %} Purpose |
-| --- | --- |{% if report.has_c_files %} ---: |{% endif %} --- |{% for row in report.absences.items %}
-| `{{ row.from }}` | `{{ row.to }}` |{% if report.has_c_files %} {{ row.transitive }} |{% endif %} {% if let Some(p) = row.purpose %}{{ p }}{% else %}—{% endif %} |{% endfor %}
+| --- | --- |{% if report.has_c_files %} --- |{% endif %} --- |{% for row in report.absences.items %}
+| `{{ row.from }}` | `{{ row.to }}` |{% if report.has_c_files %} {% if row.transitive > 0 %}0 direct, {{ row.transitive }} transitive *(likely umbrella-header mediated)*{% else %}0{% endif %} |{% endif %} {% if let Some(p) = row.purpose %}{{ p }}{% else %}—{% endif %} |{% endfor %}
 {% if let Some(cmd) = report.absences.next_command %}
 _Showing {{ report.absences.offset + 1 }}–{{ report.absences.offset + report.absences.items.len() }} of {{ report.absences.total }}. Continue: `{{ cmd }}`_
 {% endif %}{% endif %}{% endif %}{% if show_forbids %}

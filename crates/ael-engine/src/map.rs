@@ -23,7 +23,8 @@ pub struct MapReport {
     pub external_components: Vec<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub constraints: Vec<MapRule>,
-    /// Invariants scoped to the whole system: unscoped, or scoped to a root component.
+    /// System-wide and cross-cutting invariants: unscoped, spanning multiple components, or scoped
+    /// to a single root component.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub invariants: Vec<MapRule>,
     /// How many invariants are scoped below the system and left out of `invariants`.
@@ -144,7 +145,8 @@ impl MapReport {
                 }
                 EntityBody::Invariant(spec) => {
                     if spec.scope.is_empty()
-                        || roots.iter().any(|root| spec.scope.contains(&root.key))
+                        || spec.scope.len() >= 2
+                        || (roots.len() == 1 && spec.scope.contains(&roots[0].key))
                     {
                         map.invariants.push(MapRule::from_entity(
                             entity,
@@ -615,5 +617,59 @@ mod tests {
         assert!(markdown.len() < 5_000, "{} Markdown bytes", markdown.len());
         assert!(json_bytes < 5_000, "{json_bytes} JSON bytes");
         assert!(tokens < 1_250, "{tokens} estimated tokens");
+    }
+
+    #[test]
+    fn multi_root_component_local_invariants_stay_out_of_map() {
+        let entities = vec![
+            entity(json!({
+                "kind": "component",
+                "id": "server",
+                "statement": "Main server"
+            })),
+            entity(json!({
+                "kind": "component",
+                "id": "acl",
+                "statement": "Access control"
+            })),
+            entity(json!({
+                "kind": "invariant",
+                "id": "global_rule",
+                "category": "safety",
+                "statement": "Applies everywhere."
+            })),
+            entity(json!({
+                "kind": "invariant",
+                "id": "cross_cutting_rule",
+                "category": "security",
+                "scope": [component_ref("server"), component_ref("acl")],
+                "statement": "Applies across server and ACL."
+            })),
+            entity(json!({
+                "kind": "invariant",
+                "id": "acl_only_rule",
+                "category": "security",
+                "scope": [component_ref("acl")],
+                "statement": "Applies only to ACL."
+            })),
+        ];
+        let ws = Workspace {
+            graph: Graph::build_with_overlays(
+                entities,
+                vec![],
+                vec![],
+                Default::default(),
+                vec![],
+            ),
+            ..Workspace::default()
+        };
+        let map = MapReport::from_workspace(&ws, MapLockStatus::Present);
+        let ids: Vec<&str> = map.invariants.iter().map(|r| r.entity.as_str()).collect();
+        assert_eq!(ids, ["invariant.cross_cutting_rule", "invariant.global_rule"]);
+        assert_eq!(map.local_invariants, 1);
+        let md = map.render_markdown();
+        assert!(md.contains("+1 component-local invariants"));
+        assert!(md.contains("cross_cutting_rule"));
+        assert!(!md.contains("acl_only_rule"));
     }
 }

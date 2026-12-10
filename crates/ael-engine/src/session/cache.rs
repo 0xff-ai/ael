@@ -148,6 +148,7 @@ impl LiveIndex {
         let mut previous = std::mem::take(&mut self.digests);
         let mut changed = false;
         let mut paths_changed = false;
+        let mut pending = Vec::new();
         for SourceInput {
             path,
             mut digest,
@@ -168,17 +169,18 @@ impl LiveIndex {
                         bytes
                     }
                 };
-                let source = String::from_utf8_lossy(&bytes);
-                if old.is_some() {
-                    self.index.replace_file(&path, &source);
-                } else if self.ignore.is_ignored(&path) {
-                    self.index.insert_verification_only(&path, &source);
-                } else {
-                    self.index.insert(&path, &source);
-                    paths_changed |= self.index.contains_file(&path);
-                }
+                let production = !self.ignore.is_ignored(&path);
+                pending.push((path.clone(), bytes, production, old.is_some()));
             }
             self.digests.insert(path, digest);
+        }
+        if !pending.is_empty() {
+            self.index.apply_batch(&pending);
+            for (path, _, production, is_replace) in &pending {
+                if !is_replace && *production {
+                    paths_changed |= self.index.contains_file(path);
+                }
+            }
         }
         changed |= !previous.is_empty();
         for path in previous.into_keys() {

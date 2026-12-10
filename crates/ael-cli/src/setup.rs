@@ -20,8 +20,21 @@ use rustix::fs::{FlockOperation, flock};
 
 use crate::daemon::client::{DaemonClient, read_daemon_info};
 use crate::daemon::{DaemonRunConfig, block_on, router::has_embedded_ui, run_daemon_blocking};
-use crate::hook::{Integration, install_integrations};
+use crate::hook::{Integration, IntegrationPreview, install_integrations, preview_integrations};
 use crate::{DEFAULT_SERVE_PORT, USAGE_OR_LOOKUP_EXIT_CODE, open_engine};
+
+const STARTER_SYSTEM_K: &str = "import ael\n\nael.Component(\"core\") {\n    title = \"Core\"\n    statement = \"Starter root component.\"\n}\n";
+
+/// 54x6 flush solid vertical-bar rendition of the AEL wordmark (`web/src/wordmark.json`).
+const WORDMARK_ROWS: [&str; 6] = [
+    "           ▖▌▌▌▖    ▖▖▌▌▌▌▌▌▌▌▌▌▌▌▌▌  ▌▌▌▌▌           ",
+    "         ▌▌▌▌▌▌▌▌▖ ▌▌▌▌▌▌▌▘▘▘▘▘▘▘▘▘▘  ▌▌▌▌▌           ",
+    "       ▖▌▌▌▌▌▌▌▌▌▌▖▌▌▌▌▌▌▖▖▖▖▖▖▖▖▖▖▖  ▌▌▌▌▌           ",
+    "     ▖▌▌▌▌▌▘▘▘▘▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌  ▌▌▌▌▌           ",
+    "    ▖▌▌▌▘       ▘▌▌▌▌▌▌▌▌▖▖▖▖▖▖▖▖▖▖▖▖ ▌▌▌▌▌▌▖▖▖▖▖▖▖▖▖▖",
+    "▖▖▌▌▌▌▘           ▘▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌ ▘▌▌▌▌▌▌▌▌▌▌▌▌▌▌▌",
+];
+const SECTION_RULE: &str = "──────────────────────────────────────────────────────";
 
 #[derive(Args)]
 pub(crate) struct SetupArgs {
@@ -199,6 +212,10 @@ fn run_wizard(root: &Path, args: SetupArgs) -> Result<ExitCode> {
         .canonicalize()
         .with_context(|| format!("resolving {}", root.display()))?;
     let render = setup_render_config(styled_terminal(Stream::Stderr));
+    print_splash(!args.yes)?;
+    if !args.yes {
+        print_step_heading(1, "Workspace")?;
+    }
     let started = Instant::now();
     let workspace = Workspace::inspect(&root)?;
     if let Workspace::Fresh(summary) = &workspace {
@@ -207,6 +224,10 @@ fn run_wizard(root: &Path, args: SetupArgs) -> Result<ExitCode> {
     let plan = choose_spec(workspace, &args, render)?;
     let has_spec = plan.has_spec();
     let integrations = choose_integrations(&root, &args, render, has_spec)?;
+    if !args.yes && !confirm_planned_changes(&root, &plan, &integrations, render)? {
+        eprintln!("\nSetup stopped. No files were written.");
+        return Ok(ExitCode::SUCCESS);
+    }
     let prompt = plan.agent_prompt();
     if !execute_setup(&root, plan)? {
         return Ok(ExitCode::from(1));
@@ -353,6 +374,328 @@ fn write_ok(
     writeln!(out, "{ok} {subject} {metadata}")
 }
 
+fn print_step_heading(step: u8, title: &str) -> io::Result<()> {
+    let mut out = io::stdout().lock();
+    let rule = styled(SECTION_RULE, Style::new().dimmed(), Stream::Stdout);
+    let label = styled(
+        &format!("Step {step} · {title}"),
+        Style::new().bold(),
+        Stream::Stdout,
+    );
+    writeln!(out, "\n{rule}\n\n{label}\n")
+}
+
+fn print_splash(interactive: bool) -> io::Result<()> {
+    let mut out = io::stdout().lock();
+    let color = styled_terminal(Stream::Stdout);
+    writeln!(out)?;
+    for row in WORDMARK_ROWS {
+        if color {
+            writeln!(out, "{}", row.bold())?;
+        } else {
+            writeln!(out, "{row}")?;
+        }
+    }
+    writeln!(out)?;
+    let facets = [
+        ("Intent", (155, 114, 224)),
+        ("Architecture", (77, 144, 232)),
+        ("Behavior", (45, 179, 134)),
+        ("Reasoning", (214, 152, 46)),
+    ];
+    for (idx, (_, (r, g, b))) in facets.iter().enumerate() {
+        if idx > 0 {
+            write!(out, "  ")?;
+        }
+        let bar = "▌".repeat(12);
+        if color {
+            write!(out, "{}", bar.truecolor(*r, *g, *b))?;
+        } else {
+            write!(out, "{bar}")?;
+        }
+    }
+    writeln!(out)?;
+    for (idx, (label, (r, g, b))) in facets.iter().enumerate() {
+        let padded = if idx + 1 < facets.len() {
+            format!("{label:<14}")
+        } else {
+            (*label).to_owned()
+        };
+        if color {
+            write!(out, "{}", padded.truecolor(*r, *g, *b).bold())?;
+        } else {
+            write!(out, "{padded}")?;
+        }
+    }
+    writeln!(out, "\n")?;
+
+    let title = styled(
+        "Agentic Engineering Language (AEL)",
+        Style::new().bold(),
+        Stream::Stdout,
+    );
+    let version = styled(
+        concat!("v", env!("CARGO_PKG_VERSION")),
+        Style::new().dimmed(),
+        Stream::Stdout,
+    );
+    let body = |line: &str| styled(line, Style::new().dimmed(), Stream::Stdout);
+    writeln!(out, "{title}  {version}\n")?;
+    writeln!(
+        out,
+        "{}",
+        body("Coding agents write code faster than people can understand it.")
+    )?;
+    writeln!(
+        out,
+        "{}",
+        body("AEL is an open, machine-checked representation of a codebase's")
+    )?;
+    writeln!(
+        out,
+        "{}",
+        body("intent, architecture, behavior, and reasoning, bound to source")
+    )?;
+    writeln!(
+        out,
+        "{}",
+        body("code so it stays readable and true as agents change the code.")
+    )?;
+
+    if interactive {
+        let rule = styled(SECTION_RULE, Style::new().dimmed(), Stream::Stdout);
+        let heading = styled("What setup will do", Style::new().bold(), Stream::Stdout);
+        let note = styled(
+            "(nothing is written until you confirm)",
+            Style::new().dimmed(),
+            Stream::Stdout,
+        );
+        writeln!(out, "\n{rule}\n")?;
+        writeln!(out, "{heading}  {note}\n")?;
+        writeln!(
+            out,
+            "  1. Inspect this repository and initialize `.ael/` if needed"
+        )?;
+        writeln!(
+            out,
+            "  2. Explain and choose agent skill and hook integrations"
+        )?;
+        writeln!(
+            out,
+            "  3. Preview every file change before writing anything"
+        )?;
+    } else {
+        writeln!(out)?;
+    }
+    Ok(())
+}
+
+fn print_integration_guide(options: &[Integration]) -> io::Result<()> {
+    print_step_heading(2, "Integrations")?;
+    let mut out = io::stdout().lock();
+    let dim = |text: &str| styled(text, Style::new().dimmed(), Stream::Stdout);
+    let path = |text: &str| styled(text, Style::new().truecolor(77, 144, 232), Stream::Stdout);
+    for (idx, integration) in options.iter().enumerate() {
+        if idx > 0 {
+            writeln!(out)?;
+        }
+        match integration {
+            Integration::Skill => {
+                let name = styled("Universal agent skill", Style::new().bold(), Stream::Stdout);
+                writeln!(out, "  {name}")?;
+                writeln!(
+                    out,
+                    "    {}  {}",
+                    dim("File "),
+                    path(".agents/skills/ael/SKILL.md")
+                )?;
+                writeln!(
+                    out,
+                    "    Teaches Codex, Cursor, OpenCode, and Pi to orient with `ael map`,"
+                )?;
+                writeln!(
+                    out,
+                    "    read `ael contract <file>` before edits, and verify with `ael check`."
+                )?;
+            }
+            Integration::Claude => {
+                let name = styled(
+                    "Claude Code hooks and skill",
+                    Style::new().bold(),
+                    Stream::Stdout,
+                );
+                writeln!(out, "  {name}")?;
+                writeln!(
+                    out,
+                    "    {}  {}{}{}",
+                    dim("Files"),
+                    path(".claude/settings.json"),
+                    dim(", "),
+                    path(".claude/skills/ael/SKILL.md")
+                )?;
+                writeln!(
+                    out,
+                    "    Hooks stay inactive until `.ael/**/*.k` is committed:"
+                )?;
+                writeln!(
+                    out,
+                    "      {}  Injects `ael map` when a session opens",
+                    styled("SessionStart", Style::new().bold(), Stream::Stdout)
+                )?;
+                writeln!(
+                    out,
+                    "      {}   Runs `ael check` after edits; guards committed `.ael/`",
+                    styled("PostToolUse", Style::new().bold(), Stream::Stdout)
+                )?;
+                writeln!(
+                    out,
+                    "      {}          Blocks finishing while AEL errors remain open",
+                    styled("Stop", Style::new().bold(), Stream::Stdout)
+                )?;
+            }
+            Integration::Git => {
+                let name = styled("Git pre-commit hook", Style::new().bold(), Stream::Stdout);
+                writeln!(out, "  {name}")?;
+                writeln!(
+                    out,
+                    "    {}  {}",
+                    dim("File "),
+                    path(".git/hooks/pre-commit")
+                )?;
+                writeln!(
+                    out,
+                    "    Runs `ael check` on staged snapshots once `.ael/**/*.k` exists"
+                )?;
+                writeln!(out, "    while preserving any existing pre-commit hook.")?;
+            }
+        }
+    }
+    writeln!(out)?;
+    Ok(())
+}
+
+fn confirm_planned_changes(
+    root: &Path,
+    plan: &SetupPlan,
+    integrations: &[Integration],
+    render: RenderConfig<'_>,
+) -> Result<bool> {
+    let previews = preview_integrations(root, integrations)?;
+    let mut ael_files: Vec<(&'static str, Option<&'static str>)> = Vec::new();
+    match plan {
+        SetupPlan::Agent | SetupPlan::Greenfield { starter: false } => {
+            ael_files.push((".ael/kcl.mod", None));
+            ael_files.push((".ael/.gitignore", None));
+            ael_files.push((".ael/.gen/", None));
+        }
+        SetupPlan::Greenfield { starter: true } => {
+            ael_files.push((".ael/kcl.mod", None));
+            ael_files.push((".ael/.gitignore", None));
+            ael_files.push((".ael/.gen/", None));
+            ael_files.push((".ael/system.k", Some(STARTER_SYSTEM_K)));
+        }
+        SetupPlan::Existing { .. } | SetupPlan::Skip => {}
+    }
+
+    let has_integration_writes = previews.iter().any(|p| p.action != "unchanged");
+    if ael_files.is_empty() && !has_integration_writes {
+        return Ok(true);
+    }
+
+    print_step_heading(3, "Planned changes")?;
+    {
+        let mut out = io::stdout().lock();
+        for (path, content) in &ael_files {
+            write_planned_header(&mut out, path, "create", false)?;
+            if let Some(body) = content {
+                write_preview_block(&mut out, body)?;
+            }
+        }
+        if !ael_files.is_empty() && !previews.is_empty() {
+            writeln!(out)?;
+        }
+        let mut shown_skill_path: Option<String> = None;
+        for preview in &previews {
+            write_integration_preview(&mut out, preview, &mut shown_skill_path)?;
+        }
+    }
+
+    Ok(Confirm::new("Apply these changes?")
+        .with_default(true)
+        .with_help_message("Press Enter to apply, or n / Esc to cancel without writing")
+        .with_render_config(render)
+        .prompt()?)
+}
+
+fn write_planned_header(
+    out: &mut impl io::Write,
+    path: impl fmt::Display,
+    action: &str,
+    is_fragment: bool,
+) -> io::Result<()> {
+    let badge = match action {
+        "create" | "created" => styled("create", Style::new().green(), Stream::Stdout),
+        "update" | "updated" => styled("update", Style::new().yellow(), Stream::Stdout),
+        other => styled(other, Style::new().dimmed(), Stream::Stdout),
+    };
+    let subject = styled(
+        &path.to_string(),
+        Style::new().truecolor(77, 144, 232).bold(),
+        Stream::Stdout,
+    );
+    if is_fragment {
+        let note = styled(
+            "(entries to add)",
+            Style::new().dimmed(),
+            Stream::Stdout,
+        );
+        writeln!(out, "  [{badge}] {subject} {note}")
+    } else {
+        writeln!(out, "  [{badge}] {subject}")
+    }
+}
+
+fn write_preview_block(out: &mut impl io::Write, body: &str) -> io::Result<()> {
+    let border = styled("│", Style::new().dimmed(), Stream::Stdout);
+    for line in body.lines() {
+        let text = styled(line, Style::new().dimmed(), Stream::Stdout);
+        writeln!(out, "    {border} {text}")?;
+    }
+    writeln!(out)?;
+    Ok(())
+}
+
+fn write_integration_preview(
+    out: &mut impl io::Write,
+    preview: &IntegrationPreview,
+    shown_skill_path: &mut Option<String>,
+) -> io::Result<()> {
+    let display = preview.path.display().to_string();
+    let label = match preview.action {
+        "created" => "create",
+        "updated" => "update",
+        other => other,
+    };
+    write_planned_header(out, &display, label, preview.is_fragment)?;
+    let Some(content) = &preview.added_content else {
+        return Ok(());
+    };
+    let is_skill = display.ends_with("/SKILL.md");
+    if is_skill {
+        if let Some(first) = shown_skill_path.as_deref() {
+            let note = styled(
+                &format!("(same content as {first})"),
+                Style::new().dimmed(),
+                Stream::Stdout,
+            );
+            writeln!(out, "    {note}\n")?;
+            return Ok(());
+        }
+        *shown_skill_path = Some(display);
+    }
+    write_preview_block(out, content)
+}
+
 fn print_xray(summary: &ScanSummary, elapsed_ms: u128) {
     let quantity = |count, singular, plural| {
         let unit = if count == 1 { singular } else { plural };
@@ -472,6 +815,7 @@ fn choose_integrations(
         return Ok(defaults);
     }
     let options = HookMode::available(root);
+    print_integration_guide(&options)?;
     let selected: Vec<_> = options
         .iter()
         .enumerate()
@@ -479,7 +823,7 @@ fn choose_integrations(
         .collect();
     Ok(MultiSelect::new("Install agent integrations?", options)
         .with_default(&selected)
-        .with_help_message("Space to toggle, Enter to continue")
+        .with_help_message("Space to toggle, Enter to preview changes")
         .with_render_config(render)
         .prompt()?)
 }
@@ -564,10 +908,7 @@ fn initialize_setup(root: &Path, plan: SetupPlan, out: &mut impl io::Write) -> R
     let greenfield_starter = matches!(plan, SetupPlan::Greenfield { starter: true });
     if greenfield_starter {
         let path = SpecPath::parse("system.k")?;
-        SpecDir::new(root).write_k(
-            &path,
-            "import ael\n\nael.Component(\"core\") {\n    title = \"Core\"\n    statement = \"Starter root component.\"\n}\n",
-        )?;
+        SpecDir::new(root).write_k(&path, STARTER_SYSTEM_K)?;
         report.created_files.push(root.join(path.display_path()));
     }
 

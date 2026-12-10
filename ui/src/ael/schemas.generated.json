@@ -5273,7 +5273,7 @@
         "type": "array"
       },
       "invariants": {
-        "description": "Invariants scoped to the whole system: unscoped, or scoped to a root component.",
+        "description": "System-wide and cross-cutting invariants: unscoped, spanning multiple components, or scoped\nto a single root component.",
         "items": {
           "$ref": "#/$defs/MapRule"
         },
