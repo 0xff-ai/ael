@@ -17,7 +17,7 @@ concurrency:
 
 jobs:
   ui:
-    runs-on: ubuntu-latest
+    runs-on: instabox-medium
     outputs:
       version: ${{ steps.version.outputs.version }}
     steps:
@@ -96,6 +96,7 @@ jobs:
   publish-npm:
     if: github.repository == '0xff-ai/ael'
     needs: [ui, binaries]
+    # npm provenance and trusted publishing require a GitHub-hosted runner, so this job stays off instabox.
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -134,7 +135,7 @@ jobs:
 
   github-release:
     needs: [ui, binaries]
-    runs-on: ubuntu-latest
+    runs-on: instabox-medium
     permissions:
       contents: write
     steps:
