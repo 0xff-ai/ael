@@ -1,4 +1,4 @@
-//! Live ontology schema and rule introspection shared by CLI and MCP surfaces.
+//! Live ontology schema and rule introspection for the CLI and the Workbench.
 
 use std::fmt::Write as _;
 

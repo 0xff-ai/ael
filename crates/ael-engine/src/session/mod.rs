@@ -39,12 +39,12 @@ use crate::scan::{
     RepoScan, ScanOptions, render_scan_jsonl, sibling_test_files, test_to_prod_import_links,
 };
 use crate::session::cache::{CheckInputs, GitRevCache, LiveCache};
-use crate::spec_fs::{SpecDir, SpecPath};
+use crate::spec_fs::SpecDir;
 
 pub use self::reports::{
     CheckOptions, CheckOutcome, CheckReport, DepthAdvisory, EngineConfig, EvaluatedCheck,
     FindingId, KnownFindings, LockDelta, LockReport, RefreshStatus, ShowEntityDetail, ShowQuery,
-    ShowReport, SourceSlice, SpecMutationOutcome,
+    ShowReport, SourceSlice,
 };
 
 const MAX_CHECK_BASELINES: usize = 8;
@@ -1179,39 +1179,6 @@ impl Engine {
         Ok(bound.compute_lock() == lock)
     }
 
-    /// Write or update `.ael/<path>` safely using dirfd containment.
-    ///
-    /// # Errors
-    /// Returns an error if symlink containment checks or I/O fail.
-    pub fn write_spec(
-        &mut self,
-        path: &SpecPath,
-        content: &str,
-    ) -> EngineResult<SpecMutationOutcome> {
-        SpecDir::new(&self.config.repo_root)
-            .write_k(path, content)
-            .map_err(EngineError::Io)?;
-        self.invalidate_and_try_refresh_spec();
-        Ok(SpecMutationOutcome::Written {
-            path: path.display_path(),
-            bytes: content.len(),
-        })
-    }
-
-    /// Delete `.ael/<path>` safely using dirfd containment.
-    ///
-    /// # Errors
-    /// Returns an error if symlink containment checks fail, the file is missing, or I/O fails.
-    pub fn delete_spec(&mut self, path: &SpecPath) -> EngineResult<SpecMutationOutcome> {
-        SpecDir::new(&self.config.repo_root)
-            .delete_k(path)
-            .map_err(EngineError::Io)?;
-        self.invalidate_and_try_refresh_spec();
-        Ok(SpecMutationOutcome::Deleted {
-            path: path.display_path(),
-        })
-    }
-
     /// Return compact Git branch, HEAD OID, and dirty state for this workspace.
     #[must_use]
     pub fn git_state(&self) -> crate::git::GitState {
@@ -1327,13 +1294,6 @@ impl Engine {
             total,
             lines,
         })
-    }
-
-    fn invalidate_and_try_refresh_spec(&mut self) {
-        self.live.invalidate_workspace();
-        let _ = self
-            .live
-            .refresh_spec(&self.config.repo_root, &self.ael_dir);
     }
 }
 

@@ -172,11 +172,6 @@ const ENTRIES: &[SchemaEntry] = &[
         generate: || json_schema_for::<crate::SourceSlice>(),
     },
     SchemaEntry {
-        name: "SpecMutationOutcome",
-        cli_command: "MCP ael_write_spec, ael_delete_spec",
-        generate: || json_schema_for::<crate::SpecMutationOutcome>(),
-    },
-    SchemaEntry {
         name: "WorkspacesReport",
         cli_command: "GET /api/workspaces",
         generate: || json_schema_for::<WorkspacesReport>(),
@@ -395,7 +390,6 @@ mod tests {
                 "SchemaIndex",
                 "ShowReport",
                 "SourceSlice",
-                "SpecMutationOutcome",
                 "WorkspacesReport",
             ]
         );
@@ -560,22 +554,6 @@ impl.Bind(ref.component("store")) {
                 "DocReport",
                 crate::doc_reference(&topics, true).expect("doc report"),
             );
-        }
-    }
-
-    #[test]
-    fn spec_mutation_outcome_schema_matches_every_status() {
-        use crate::SpecMutationOutcome;
-
-        let path = "storage/journal.k".to_owned();
-        for outcome in [
-            SpecMutationOutcome::Written {
-                path: path.clone(),
-                bytes: 12,
-            },
-            SpecMutationOutcome::Deleted { path },
-        ] {
-            assert_report_schema("SpecMutationOutcome", outcome);
         }
     }
 

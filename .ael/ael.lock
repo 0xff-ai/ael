@@ -174,13 +174,13 @@
     },
     "operation.ael_engine::mutate_spec": {
       "signatures": {
-        "crates::ael-engine::src::session::Engine::delete_spec": {
-          "file": "crates/ael-engine/src/session/mod.rs",
-          "signature_hash": "cf0e0811e14dd0b034fba5ee2ec365247dea2fe0c3c405bd3aceb18d8dca9294"
+        "crates::ael-engine::src::spec_fs::SpecDir::delete_k": {
+          "file": "crates/ael-engine/src/spec_fs.rs",
+          "signature_hash": "ffa190975dd6c7d68bb3200d14121217d065e1305a7a4e3d785694ab86fbeb92"
         },
-        "crates::ael-engine::src::session::Engine::write_spec": {
-          "file": "crates/ael-engine/src/session/mod.rs",
-          "signature_hash": "842df7e04918386a2e4ffff176dba3c9b01f9c671f736bc5e1859f13f93b7784"
+        "crates::ael-engine::src::spec_fs::SpecDir::write_k": {
+          "file": "crates/ael-engine/src/spec_fs.rs",
+          "signature_hash": "032e7bd16cea1550f796e5df3de27f4060061e174fc21c9cf669ac997b0bafef"
         }
       }
     },

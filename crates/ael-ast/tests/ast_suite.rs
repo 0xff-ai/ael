@@ -2389,7 +2389,7 @@ fn rust_reexports_resolve_aliases_transitive_chains_globs_ignored_barrels_and_mu
         "src/cycle_b.rs",
         "pub use crate::cycle_a::CycleA as CycleB;\n",
     );
-    // Ignored barrels (simulating `init --from-scan` / generated `kcl.mod` ignores).
+    // Ignored barrels (simulating generated `kcl.mod` ignores).
     index.insert_verification_only(
         "src/tx/mod.rs",
         "pub mod single_writer;\npub use single_writer::SingleWriterTxDatabase;\n",

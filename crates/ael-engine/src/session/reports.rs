@@ -425,7 +425,7 @@ impl CheckReport {
             .count()
     }
 
-    /// Render a concise, human-readable text report shared by CLI and MCP interfaces.
+    /// Render a concise, human-readable text report for the CLI.
     #[must_use]
     pub fn render_text(&self) -> String {
         let tpl = match &self.outcome {
@@ -954,23 +954,5 @@ impl LockReport {
             rendered.push('\n');
         }
         rendered
-    }
-}
-
-/// Result of `ael_write_spec` or `ael_delete_spec`: written or deleted.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(tag = "status", rename_all = "snake_case")]
-pub enum SpecMutationOutcome {
-    Written { path: String, bytes: usize },
-    Deleted { path: String },
-}
-
-impl SpecMutationOutcome {
-    /// Target display path (e.g. `".ael/system.k"`).
-    #[must_use]
-    pub fn path(&self) -> &str {
-        match self {
-            Self::Written { path, .. } | Self::Deleted { path } => path,
-        }
     }
 }

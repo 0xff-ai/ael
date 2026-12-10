@@ -2036,19 +2036,5 @@ export const SourceSlice = z.strictObject({
 });
 export type SourceSlice = z.infer<typeof SourceSlice>;
 
-export const SpecMutationOutcome = z.discriminatedUnion('status', [
-  z.strictObject({
-    bytes: z
-      .number()
-      .min(0)
-      .max(18446744073709552000)
-      .refine(Number.isInteger, 'Expected an integer'),
-    path: z.string(),
-    status: z.literal('written'),
-  }),
-  z.strictObject({ path: z.string(), status: z.literal('deleted') }),
-]);
-export type SpecMutationOutcome = z.infer<typeof SpecMutationOutcome>;
-
 export const WorkspacesReport = z.strictObject({ workspaces: z.array(z.string()) });
 export type WorkspacesReport = z.infer<typeof WorkspacesReport>;

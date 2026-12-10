@@ -67,7 +67,6 @@ pub use crate::scan::{
 pub use crate::session::{
     CheckOptions, CheckOutcome, CheckReport, Engine, EngineConfig, EvaluatedCheck, FindingId,
     KnownFindings, LockReport, ShowEntityDetail, ShowQuery, ShowReport, SourceSlice,
-    SpecMutationOutcome,
 };
 pub use crate::spec_fs::{SpecDir, SpecPath};
 pub use ael_ast::{EXCLUDED_DIRS, IgnoreFilter, RepoPath};

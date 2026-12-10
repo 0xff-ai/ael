@@ -11061,47 +11061,6 @@
     "title": "SourceSlice",
     "type": "object"
   },
-  "SpecMutationOutcome": {
-    "$schema": "https://json-schema.org/draft/2020-12/schema",
-    "description": "Result of `ael_write_spec` or `ael_delete_spec`: written or deleted.",
-    "oneOf": [
-      {
-        "additionalProperties": false,
-        "properties": {
-          "bytes": {
-            "format": "uint",
-            "maximum": 18446744073709551615,
-            "minimum": 0,
-            "type": "integer"
-          },
-          "path": {
-            "type": "string"
-          },
-          "status": {
-            "const": "written",
-            "type": "string"
-          }
-        },
-        "required": ["status", "path", "bytes"],
-        "type": "object"
-      },
-      {
-        "additionalProperties": false,
-        "properties": {
-          "path": {
-            "type": "string"
-          },
-          "status": {
-            "const": "deleted",
-            "type": "string"
-          }
-        },
-        "required": ["status", "path"],
-        "type": "object"
-      }
-    ],
-    "title": "SpecMutationOutcome"
-  },
   "WorkspacesReport": {
     "$schema": "https://json-schema.org/draft/2020-12/schema",
     "additionalProperties": false,

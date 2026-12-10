@@ -89,7 +89,6 @@ ael.Operation(ref.component("ael_engine"), "build_history") {
 ael.Operation(ref.component("ael_engine"), "mutate_spec") {
     title = "Mutate spec"
     statement = "Symlink-safe, path-confined `.ael/**/*.k` spec write/delete operations."
-    writes    = [ref.component("ael_engine").state("engine_session")]
     effects   = ["io"]
     satisfies = [ref.requirement("accepted_spec_changes")]
     preserves = [ref.invariant("readonly_spec")]
@@ -135,8 +134,8 @@ impl.Bind(ref.component("ael_engine").operation("build_history")) {
 
 impl.Bind(ref.component("ael_engine").operation("mutate_spec")) {
     code = [
-        impl.symbol("session::Engine::write_spec")
-        impl.symbol("session::Engine::delete_spec")
+        impl.symbol("spec_fs::SpecDir::write_k")
+        impl.symbol("spec_fs::SpecDir::delete_k")
     ]
 }
 

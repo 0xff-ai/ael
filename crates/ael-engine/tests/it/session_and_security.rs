@@ -4,7 +4,7 @@ use ael_ast::{SymbolIndex, SymbolKind};
 use ael_engine::{
     AnchorResolution, CheckOptions, CheckReport, ContextOptions, DEFAULT_HISTORY_COMMIT_LIMIT,
     DiffTarget, Engine, EngineConfig, EngineError, GitRepo, GitRev, GuideTopic, KnownFindings,
-    ShowQuery, ShowReport, SpecDir, SpecMutationOutcome, SpecPath,
+    ShowQuery, SpecDir, SpecPath,
 };
 use ael_model::{EntityKind, Rule, Severity, SymbolRef};
 use ael_testkit::TestRepo;
@@ -287,38 +287,6 @@ fn spec_fs_containment_and_spec_mutations() {
 
     let repo = TestRepo::non_git();
     write_minimal_workspace(&repo);
-
-    // 3. Spec writes update the cache, and deletes are safe.
-    let mut engine = Engine::new(EngineConfig::new(repo.root())).unwrap();
-    let asm_spec = "import ael\n\nael.Assumption(\"followup\") {\n    title = \"Fixture\", statement = \"Added via architect write_spec.\"\n    if_broken = \"Re-evaluate write path.\"\n}\n";
-    let followup_path = SpecPath::parse("assumptions/followup.k").unwrap();
-    assert_eq!(
-        engine.write_spec(&followup_path, asm_spec).unwrap(),
-        SpecMutationOutcome::Written {
-            path: ".ael/assumptions/followup.k".to_string(),
-            bytes: asm_spec.len(),
-        }
-    );
-    assert!(repo.path(".ael/assumptions/followup.k").exists());
-
-    match engine
-        .show(&ShowQuery::ByKind(EntityKind::Assumption))
-        .unwrap()
-    {
-        ShowReport::ByKind { entities, .. } => {
-            assert_eq!(entities.len(), 1);
-            assert_eq!(entities[0].key.id.as_str(), "followup");
-        }
-        other => panic!("expected ByKind report, got {other:?}"),
-    }
-
-    assert_eq!(
-        engine.delete_spec(&followup_path).unwrap(),
-        SpecMutationOutcome::Deleted {
-            path: ".ael/assumptions/followup.k".to_string(),
-        }
-    );
-    assert!(!repo.path(".ael/assumptions/followup.k").exists());
 
     // 5. Symlink escape containment on Unix.
     #[cfg(unix)]
