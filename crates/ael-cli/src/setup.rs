@@ -494,6 +494,7 @@ fn print_integration_guide(options: &[Integration]) -> io::Result<()> {
     print_step_heading(2, "Integrations")?;
     let mut out = io::stdout().lock();
     let dim = |text: &str| styled(text, Style::new().dimmed(), Stream::Stdout);
+    let path = |text: &str| styled(text, Style::new().truecolor(77, 144, 232), Stream::Stdout);
     for (idx, integration) in options.iter().enumerate() {
         if idx > 0 {
             writeln!(out)?;
@@ -502,7 +503,12 @@ fn print_integration_guide(options: &[Integration]) -> io::Result<()> {
             Integration::Skill => {
                 let name = styled("Universal agent skill", Style::new().bold(), Stream::Stdout);
                 writeln!(out, "  {name}")?;
-                writeln!(out, "    {}", dim("File   .agents/skills/ael/SKILL.md"))?;
+                writeln!(
+                    out,
+                    "    {}  {}",
+                    dim("File "),
+                    path(".agents/skills/ael/SKILL.md")
+                )?;
                 writeln!(
                     out,
                     "    Teaches Codex, Cursor, OpenCode, and Pi to orient with `ael map`,"
@@ -521,8 +527,11 @@ fn print_integration_guide(options: &[Integration]) -> io::Result<()> {
                 writeln!(out, "  {name}")?;
                 writeln!(
                     out,
-                    "    {}",
-                    dim("Files  .claude/settings.json, .claude/skills/ael/SKILL.md")
+                    "    {}  {}{}{}",
+                    dim("Files"),
+                    path(".claude/settings.json"),
+                    dim(", "),
+                    path(".claude/skills/ael/SKILL.md")
                 )?;
                 writeln!(
                     out,
@@ -547,7 +556,12 @@ fn print_integration_guide(options: &[Integration]) -> io::Result<()> {
             Integration::Git => {
                 let name = styled("Git pre-commit hook", Style::new().bold(), Stream::Stdout);
                 writeln!(out, "  {name}")?;
-                writeln!(out, "    {}", dim("File   .git/hooks/pre-commit"))?;
+                writeln!(
+                    out,
+                    "    {}  {}",
+                    dim("File "),
+                    path(".git/hooks/pre-commit")
+                )?;
                 writeln!(
                     out,
                     "    Runs `ael check` on staged snapshots once `.ael/**/*.k` exists"
@@ -624,7 +638,11 @@ fn write_planned_header(
         "update" | "updated" => styled("update", Style::new().yellow(), Stream::Stdout),
         other => styled(other, Style::new().dimmed(), Stream::Stdout),
     };
-    let subject = styled(&path.to_string(), Style::new().bold(), Stream::Stdout);
+    let subject = styled(
+        &path.to_string(),
+        Style::new().truecolor(77, 144, 232).bold(),
+        Stream::Stdout,
+    );
     if is_fragment {
         let note = styled(
             "(entries to add)",
