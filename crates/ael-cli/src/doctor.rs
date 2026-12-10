@@ -168,9 +168,14 @@ fn kcl_check() -> Check {
 
 /// True when a bare `ael` executable resolves on `PATH` (what installed hooks invoke).
 pub(crate) fn ael_on_path() -> bool {
+    on_path("ael")
+}
+
+/// Whether an executable named `name` is on `PATH`.
+pub(crate) fn on_path(name: &str) -> bool {
     std::env::var_os("PATH").is_some_and(|paths| {
         std::env::split_paths(&paths).any(|dir| {
-            let bin = dir.join("ael");
+            let bin = dir.join(name);
             bin.is_file() && access(&bin, Access::EXEC_OK).is_ok()
         })
     })

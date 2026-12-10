@@ -28,7 +28,7 @@ AEL is versioned alongside the code itself, living under `.ael/`. You can think 
 - **Clear system understanding:** Inspect how a codebase is put together—its system map, forbidden boundaries, health checks, and `.ael/` specs—side by side in a live, source-bound Workbench (`ael serve`), or read decision history (`ael history`) and structured contract diffs (`ael diff`).
 - **Automatic drift checks:** `ael check` verifies the spec directly against syntax trees with zero LLM calls. Whenever an edit breaks a boundary, changes a locked signature, drops an anchor, or touches a bound test, the check fails and tells you what broke and why—without letting an agent quietly edit `.ael/` to make the error go away.
 - **Per-file rules for coding agents:** Before editing, `ael contract <file>` prints the rules and prior decisions for that file, addressing the core problem with prose Markdown docs: drift, verbosity, and the fact that prose cannot fail a build.
-- **Drafted with your agent, not by hand:** `ael setup` wires the AEL skill and hooks to your coding harness, reconciles the draft against live imports and Git history, and hands it to you to review.
+- **Drafted with your agent, not by hand:** `ael setup` installs the AEL skill for your coding agent, reconciles the draft against live imports and Git history, and hands it to you to review.
 
 <p>
   <a href="https://ael.sh/w/self">
@@ -53,7 +53,7 @@ Browse real specs in the hosted Workbench with nothing installed: [SQLite](https
    ael setup
    ```
 
-   `ael setup` scans your repository, initializes `.ael/kcl.mod`, installs the agent skill and hooks (such as Claude Code and `git-pre-commit`), and prints a ready-to-paste prompt for your coding agent.
+   `ael setup` scans your repository, initializes `.ael/kcl.mod`, installs the agent skill, summarizes what it found, and prints a ready-to-paste prompt for your coding agent. To run `ael check` automatically, install hooks separately with `ael hook install claude-code` or `ael hook install git-pre-commit`.
 
 2. **Hand the prompt to your coding agent.** Your agent drafts `.ael/` from the codebase, reconciles it against live imports and Git history (`ael reconcile`), and checks it (`ael check`).
 
