@@ -9,6 +9,7 @@
 // moment, every lit one labelled) and fades the rest. Emphasis only restyles what is drawn, so
 // nothing here moves a node.
 import {
+  ArrowRightIcon,
   ArrowsInSimpleIcon,
   ArrowsOutSimpleIcon,
   CaretRightIcon,
@@ -43,7 +44,7 @@ import { STROKE } from '../diagrams/geometry';
 import { type AtlasGeometry, elbow, FRAME_HEAD, type PlacedNode } from './elk';
 import type { Highlight, NodeMarks, SpotClass, Spotlight, TrustMark } from './focus';
 import { markWords, spotClass } from './focus';
-import { type AtlasDrawing, type Card, hasMixedKinds, nodeTitle, partsText } from './geometry';
+import { type AtlasDrawing, type Card, nodeTitle, partsText } from './geometry';
 import type { AtlasEdge, AtlasNode, AtlasRel } from './projection';
 import { type Area, clampK, fitView, initialView, MAX_K, MIN_K, type View } from './view';
 
@@ -311,7 +312,6 @@ export function Canvas(props: CanvasProps) {
     [props.onHover],
   );
   const anchor = hovered ?? props.selected;
-  const showIcon = useMemo(() => hasMixedKinds(projection.nodes), [projection.nodes]);
   const { forbidsByNode, litKeys } = useMemo(() => {
     const forbids = new Map<string, ForbidRole>();
     if (!highlighting) return { forbidsByNode: forbids, litKeys: props.highlight.keys };
@@ -400,7 +400,7 @@ export function Canvas(props: CanvasProps) {
               <div
                 key={n.key}
                 aria-hidden
-                className={`pointer-events-none absolute border border-resting bg-panel/35 ${frameDim(props, n.key, highlighting)}`}
+                className={`pointer-events-none absolute border-[1.5px] bg-ground/60 ${LAYER_BORDER[layerOfNode(atlasNodes, n.key)]} ${frameDim(props, n.key, highlighting)}`}
                 style={place(n.box)}
               />
             ))}
@@ -432,8 +432,6 @@ export function Canvas(props: CanvasProps) {
                 canvas={props}
                 highlighting={highlighting}
                 litKeys={litKeys}
-                showIcon={showIcon}
-                isAnchor={anchor === n.key}
                 forbidRole={forbidsByNode.get(n.key)}
                 onHover={handleHover}
                 onKeyDown={onNodeKey(n.key)}
@@ -484,12 +482,15 @@ const clickBox = (n: PlacedNode): Box => n.label ?? n.box;
 
 const place = (b: Box) => ({ left: b.x, top: b.y, width: b.w, height: b.h });
 
-const LAYER_LEFT_BORDER: Record<Layer, string> = {
-  intent: 'border-l-2 border-l-layer-intent',
-  architecture: 'border-l-2 border-l-layer-architecture',
-  behavior: 'border-l-2 border-l-layer-behavior',
-  reasoning: 'border-l-2 border-l-layer-reasoning',
+const LAYER_BORDER: Record<Layer, string> = {
+  intent: 'border-layer-intent',
+  architecture: 'border-layer-architecture',
+  behavior: 'border-layer-behavior',
+  reasoning: 'border-layer-reasoning',
 };
+
+const layerOfNode = (nodes: ReadonlyMap<string, AtlasNode>, key: string): Layer =>
+  layerOf(nodes.get(key)?.entity.kind ?? 'component');
 
 type ForbidRole = 'forbidden' | 'partial';
 
@@ -535,8 +536,6 @@ function NodeView({
   canvas: p,
   highlighting,
   litKeys,
-  showIcon,
-  isAnchor,
   forbidRole,
   onHover,
   onKeyDown,
@@ -548,8 +547,6 @@ function NodeView({
   canvas: CanvasProps;
   highlighting: boolean;
   litKeys: ReadonlySet<string>;
-  showIcon: boolean;
-  isAnchor: boolean;
   forbidRole: ForbidRole | undefined;
   onHover: (key: string | undefined) => void;
   onKeyDown: (e: KeyboardEvent) => void;
@@ -575,38 +572,21 @@ function NodeView({
   const border = container
     ? 'border-transparent'
     : forbidden
-      ? 'border-[1.5px] border-dashed border-forbid'
+      ? 'border-dashed border-forbid'
       : node.stub
-        ? 'border border-dashed border-rail'
+        ? 'border-dashed border-rail'
         : spot === 'shed'
-          ? 'border border-dashed border-rail'
-          : selected || isAnchor
-            ? 'border border-ink'
-            : lit
-              ? 'border border-rail'
-              : 'border border-resting';
-  const layerAccent =
-    !container && showIcon && !forbidden && spot === undefined
-      ? LAYER_LEFT_BORDER[layerOf(kind)]
-      : '';
+          ? `border-dashed ${LAYER_BORDER[layerOf(kind)]}`
+          : LAYER_BORDER[layerOf(kind)];
   const fill =
     spot !== undefined
       ? SPOT_FILL[spot]
-      : container
-        ? 'bg-transparent text-secondary'
-        : forbidden
-          ? 'bg-forbid-tint text-ink'
-          : node.stub
-            ? 'bg-ground text-secondary'
-            : 'bg-raised text-ink';
-  const iconTone =
-    spot === 'root'
-      ? 'text-on-invert'
-      : spot === 'kept'
-        ? 'text-bar'
-        : container
-          ? 'text-tertiary'
-          : undefined;
+      : forbidden && !container
+        ? 'bg-forbid-tint text-ink'
+        : node.stub
+          ? 'bg-ground text-secondary'
+          : 'bg-ground text-ink';
+  const iconTone = spot === 'root' ? 'text-on-invert' : spot === 'kept' ? 'text-bar' : undefined;
 
   const words = [
     card.owner === undefined ? title : `${card.owner} / ${title}`,
@@ -639,19 +619,11 @@ function NodeView({
     });
   };
 
-  const button =
-    'touch-hit flex w-[26px] shrink-0 items-center justify-center text-tertiary hover:bg-selection/70 hover:text-ink transition-transform duration-100 ease-out active:scale-[0.97] focus-visible:outline-2 focus-visible:outline-accent';
+  const button = `touch-hit flex w-7 shrink-0 items-center justify-center border-l-[1.5px] ${container ? 'border-resting' : LAYER_BORDER[layerOf(kind)]} hover:bg-selection focus-visible:outline-2 focus-visible:outline-accent`;
   const textTone = inverse ? '' : 'text-secondary';
-  const padClass = container
-    ? showIcon
-      ? 'items-center pl-2 pr-2.5'
-      : 'items-center px-2.5'
-    : showIcon
-      ? 'items-start pl-2 pr-2.5 py-[5px]'
-      : 'items-start px-2.5 py-[5px]';
   return (
     <div
-      className={`absolute flex items-stretch ${border} ${layerAccent} ${fill} ${dim(p, key, highlighting, litKeys)} ${selected ? 'outline-[1.5px] outline-accent outline-offset-[2px]' : ''}`}
+      className={`absolute flex items-stretch ${container ? '' : 'border-[1.5px]'} ${border} ${fill} ${dim(p, key, highlighting, litKeys)} ${selected ? 'outline-[1.5px] outline-accent outline-offset-[3px]' : ''}`}
       style={place(box)}
       data-atlas-node
       data-lit={highlighting ? (lit ? 'lit' : 'faded') : undefined}
@@ -715,17 +687,16 @@ function NodeView({
         data-atlas-key={key}
         aria-current={selected ? 'true' : undefined}
         aria-label={words.join(', ')}
-        className={`flex min-w-0 flex-1 gap-1.5 outline-offset-2 focus-visible:outline-2 focus-visible:outline-accent ${padClass}`}
+        title={title}
+        className={`flex min-w-0 flex-1 gap-1.5 outline-offset-2 focus-visible:outline-2 focus-visible:outline-accent ${container ? 'items-center px-2.5' : 'items-start px-2.5 py-[3.5px]'}`}
       >
-        {showIcon && (
-          <KindIcon
-            kind={kind}
-            className={`shrink-0 ${container ? '' : 'mt-0.5'} ${iconTone ?? ''}`}
-          />
-        )}
+        <KindIcon
+          kind={kind}
+          className={`shrink-0 ${container ? '' : 'mt-0.5'} ${iconTone ?? ''}`}
+        />
         <span className="flex min-w-0 flex-1 flex-col">
           {(card.kind !== undefined || card.owner !== undefined) && (
-            <span className="t-note truncate leading-[16px]">
+            <span className="t-note truncate leading-[18px]">
               {card.kind !== undefined && (
                 <span className={inverse ? textTone : layerText(kind)}>{card.kind}</span>
               )}
@@ -746,11 +717,20 @@ function NodeView({
           ))}
           {node.parts !== undefined && (
             <span
-              className={`t-note inline-flex items-center gap-1.5 whitespace-nowrap leading-4 ${textTone}`}
+              className={`t-mono flex items-center gap-2.5 whitespace-nowrap leading-4 ${textTone}`}
             >
               <span>{partsText(node.parts)}</span>
-              {forbidRole === 'partial' && (
-                <ProhibitIcon size={11} aria-hidden className={inverse ? '' : 'text-forbid'} />
+              {(node.rolled?.uses ?? 0) > 0 && (
+                <span className="flex items-center gap-[3px]">
+                  <ArrowRightIcon size={12} aria-hidden />
+                  {node.rolled?.uses}
+                </span>
+              )}
+              {(node.rolled?.forbids ?? 0) > 0 && (
+                <span className={`flex items-center gap-[3px] ${inverse ? '' : 'text-forbid'}`}>
+                  <ProhibitIcon size={12} aria-hidden />
+                  {node.rolled?.forbids}
+                </span>
               )}
             </span>
           )}
@@ -766,9 +746,9 @@ function NodeView({
           className={button}
         >
           {node.open === true ? (
-            <ArrowsInSimpleIcon size={13} aria-hidden />
+            <ArrowsInSimpleIcon size={14} aria-hidden />
           ) : (
-            <ArrowsOutSimpleIcon size={13} aria-hidden />
+            <ArrowsOutSimpleIcon size={14} aria-hidden />
           )}
         </button>
       )}
@@ -780,7 +760,7 @@ function NodeView({
           onClick={() => p.onDrill(key)}
           className={button}
         >
-          <CaretRightIcon size={13} aria-hidden />
+          <CaretRightIcon size={14} aria-hidden />
         </button>
       )}
     </div>

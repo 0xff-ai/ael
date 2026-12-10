@@ -1,18 +1,15 @@
 /*
- * Type roles. Every sans surface uses Inter Variable with its native optical size axis (`opsz`)
- * and dynamic tracking per size: slightly open at 11px, tightened cleanly at 13–15px, proportional
- * figures in running prose (`tabular-nums` reserved for live metrics, counts and numeric columns).
- * Headings keep Geist Serif; code and identifiers keep Geist Mono.
+ * Type roles. Each role is a complete utility (family, size/line, weight, colour where the
+ * role owns one), so markup names a role instead of composing type by hand. Inter runs with
+ * ss04 + tabular figures everywhere; caps labels add case-sensitive forms.
  */
 
 @layer base {
   body {
     font-family: var(--font-sans);
-    font-optical-sizing: auto;
-    font-feature-settings: "ss04", "calt";
+    font-feature-settings: "ss04", "tnum";
     font-size: 13px;
     line-height: 20px;
-    letter-spacing: -0.003em;
     -webkit-font-smoothing: antialiased;
     -moz-osx-font-smoothing: grayscale;
   }
@@ -20,72 +17,58 @@
 
 @utility t-title {
   font-family: var(--font-serif);
-  font-optical-sizing: auto;
   font-size: 26px;
   line-height: 32px;
   font-weight: 500;
-  letter-spacing: -0.02em;
 }
 
 @utility t-subtitle {
   font-family: var(--font-serif);
-  font-optical-sizing: auto;
   font-size: 20px;
   line-height: 26px;
   font-weight: 500;
-  letter-spacing: -0.015em;
 }
 
 /*
- * The document's reading scope: Inter Variable at 15/24 with dynamic optical tracking (-0.009em);
- * headings keep Geist Serif, identifiers Geist Mono.
+ * The document's reading scope: prose in Geist Sans at 15/24, its labels and controls in the
+ * same face; headings keep Geist Serif, identifiers Geist Mono.
  */
 @utility reading {
+  --font-sans: "Geist Sans", "Inter Variable", ui-sans-serif, system-ui, sans-serif;
   --t-body-size: 15px;
   --t-body-leading: 24px;
-  --t-body-tracking: -0.009em;
   font-family: var(--font-sans);
-  font-optical-sizing: auto;
-  font-feature-settings: "ss04", "calt";
+  font-feature-settings: normal;
   font-size: 15px;
   line-height: 24px;
-  letter-spacing: -0.009em;
 }
 
 @utility t-lead {
   font-family: var(--font-sans);
-  font-optical-sizing: auto;
   font-size: 15px;
   line-height: 22px;
   font-weight: 400;
-  letter-spacing: -0.009em;
 }
 
 @utility t-body {
   font-family: var(--font-sans);
-  font-optical-sizing: auto;
   font-size: var(--t-body-size, 13px);
   line-height: var(--t-body-leading, 20px);
   font-weight: 400;
-  letter-spacing: var(--t-body-tracking, -0.003em);
 }
 
 @utility t-strong {
   font-family: var(--font-sans);
-  font-optical-sizing: auto;
   font-size: 13px;
   line-height: 20px;
   font-weight: 500;
-  letter-spacing: -0.006em;
 }
 
 @utility t-label {
   font-family: var(--font-sans);
-  font-optical-sizing: auto;
   font-size: 12px;
   line-height: 20px;
   font-weight: 400;
-  letter-spacing: 0;
   color: var(--ael-secondary);
 }
 
@@ -96,12 +79,11 @@
 @utility t-caps {
   display: inline-block;
   font-family: var(--font-sans);
-  font-optical-sizing: auto;
   font-size: 11px;
   line-height: 16px;
   font-weight: 600;
-  letter-spacing: 0.015em;
-  font-feature-settings: "ss04", "calt", "case";
+  letter-spacing: 0.01em;
+  font-feature-settings: "ss04", "tnum";
   color: var(--ael-secondary);
 
   &::first-letter {
@@ -111,12 +93,10 @@
 
 @utility t-note {
   font-family: var(--font-sans);
-  font-optical-sizing: auto;
   font-size: 11px;
   line-height: 16px;
   font-weight: 400;
-  letter-spacing: 0.005em;
-  font-feature-settings: "ss04", "calt";
+  font-feature-settings: "ss04", "tnum";
   color: var(--ael-secondary);
 }
 
@@ -125,7 +105,6 @@
   font-size: 12px;
   line-height: 20px;
   font-weight: 400;
-  letter-spacing: 0;
   font-feature-settings: normal;
 }
 
@@ -134,7 +113,6 @@
   font-size: 11px;
   line-height: 16px;
   font-weight: 400;
-  letter-spacing: 0;
   font-feature-settings: normal;
   color: var(--ael-secondary);
 }
