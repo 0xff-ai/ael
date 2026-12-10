@@ -96,9 +96,16 @@ function getWorker(): Worker {
   return worker;
 }
 
+/**
+ * Where the compiler lives. A host that publishes it under a content-hashed name (ael.sh serves
+ * `/assets/ael-wasm-<hash>.wasm`, cached for a year) passes that path as `VITE_AEL_WASM_URL` at
+ * build time; otherwise it sits beside the app.
+ */
 function defaultWasmUrl(): string {
   const base = import.meta.env.BASE_URL ?? '/';
-  return new URL(`${base}ael-wasm.wasm`, globalThis.location?.href ?? 'https://ael.sh/').href;
+  const pinned: string | undefined = import.meta.env.VITE_AEL_WASM_URL;
+  return new URL(pinned || `${base}ael-wasm.wasm`, globalThis.location?.href ?? 'https://ael.sh/')
+    .href;
 }
 
 /** Compile an in-memory `.ael/` file map in the background WASM worker. */
