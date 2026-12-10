@@ -4,9 +4,10 @@ use std::{fmt, path::PathBuf};
 
 use ael_engine::schema::RenderedContext;
 use ael_engine::{
-    CheckOptions, CheckReport, ContextOptions, DiffReport, DiffTarget, EditContractBatch, Engine,
-    EngineResult, GitRev, HistoryBatch, LockReport, MapReport, RepoScan, ShowQuery, ShowReport,
-    SnippetOptions, TokenBudget,
+    CheckOptions, CheckReport, ContextOptions, DEFAULT_GIT_WINDOW, DEFAULT_RECONCILE_LIMIT,
+    DiffReport, DiffTarget, EditContractBatch, Engine, EngineResult, GitRev, HistoryBatch,
+    LockReport, MapReport, ReconcileOptions, ReconcileReport, RepoScan, ScanOptions, ShowQuery,
+    ShowReport, SnippetOptions, TokenBudget,
 };
 use ael_model::EntityKind;
 use clap::Args;
@@ -227,13 +228,49 @@ impl CliRpc for CliContextRequest {
     }
 }
 
+/// Request body for `POST /_cli/reconcile`.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub(crate) struct CliReconcileRequest {
+    #[serde(default)]
+    pub(crate) components: Vec<String>,
+    #[serde(default)]
+    pub(crate) section: Option<String>,
+    #[serde(default)]
+    pub(crate) offset: usize,
+    #[serde(default = "default_reconcile_limit")]
+    pub(crate) limit: usize,
+    #[serde(default = "default_git_window")]
+    pub(crate) git_window: usize,
+}
+
+const fn default_reconcile_limit() -> usize {
+    DEFAULT_RECONCILE_LIMIT
+}
+
+const fn default_git_window() -> usize {
+    DEFAULT_GIT_WINDOW
+}
+
+impl CliRpc for CliReconcileRequest {
+    const PATH: &'static str = "/_cli/reconcile";
+    type Response = ReconcileReport;
+
+    fn evaluate(&self, engine: &mut Engine) -> EngineResult<ReconcileReport> {
+        engine.reconcile(&ReconcileOptions {
+            components: self.components.clone(),
+            section: self.section.clone(),
+            offset: self.offset,
+            limit: self.limit,
+            git_window: self.git_window,
+        })
+    }
+}
+
 /// Request body for `POST /_cli/scan`.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub(crate) struct CliScanRequest {
-    #[serde(default)]
-    pub(crate) path: ScanPath,
-    #[serde(default)]
-    pub(crate) internal: bool,
+    #[serde(flatten)]
+    pub(crate) options: ScanOptions,
 }
 
 impl CliRpc for CliScanRequest {
@@ -241,21 +278,37 @@ impl CliRpc for CliScanRequest {
     type Response = RepoScan;
 
     fn evaluate(&self, engine: &mut Engine) -> EngineResult<RepoScan> {
-        engine.scan_with_options(self.path.as_deref(), self.internal)
+        engine.scan_report(&self.options)
+    }
+}
+
+/// Request body for `POST /_cli/scan_jsonl`.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub(crate) struct CliScanJsonlRequest {
+    #[serde(flatten)]
+    pub(crate) options: ScanOptions,
+}
+
+impl CliRpc for CliScanJsonlRequest {
+    const PATH: &'static str = "/_cli/scan_jsonl";
+    type Response = String;
+
+    fn evaluate(&self, engine: &mut Engine) -> EngineResult<String> {
+        engine.scan_jsonl(&self.options)
     }
 }
 
 #[derive(Debug, Clone, Default, Args, Serialize, Deserialize)]
 #[serde(transparent)]
 pub(crate) struct ScanPath {
-    /// Limit output to files under this repo-relative prefix.
+    /// Scope to files under this repo-relative prefix.
     #[arg(long, value_name = "PREFIX")]
     path: Option<String>,
-    /// Print paste-ready bindings for the specific file given by --path.
-    #[arg(long, requires = "path", conflicts_with_all = ["symbols", "json"])]
+    /// Print exact paste-ready bindings for `--path` (file or small directory prefix).
+    #[arg(long, requires = "path", conflicts_with_all = ["symbols", "tests", "json", "jsonl"])]
     #[serde(skip)]
     anchors: bool,
-    /// Limit anchor recipes to declarations whose names contain NAME.
+    /// With `--anchors`, filter declarations/tests containing NAME.
     #[arg(long = "match", requires = "anchors", value_name = "NAME")]
     #[serde(skip)]
     anchor_match: Option<String>,
@@ -266,10 +319,16 @@ impl ScanPath {
         self.path.as_deref()
     }
 
-    pub(crate) fn anchor_request(&self) -> Option<CliAnchorScanRequest> {
+    pub(crate) fn anchor_request(
+        &self,
+        internal: bool,
+        git_window: usize,
+    ) -> Option<CliAnchorScanRequest> {
         self.anchors.then(|| CliAnchorScanRequest {
             file: self.path.clone().expect("--anchors requires --path"),
             name: self.anchor_match.clone(),
+            internal,
+            git_window,
         })
     }
 }
@@ -278,6 +337,10 @@ impl ScanPath {
 pub(crate) struct CliAnchorScanRequest {
     pub(crate) file: String,
     pub(crate) name: Option<String>,
+    #[serde(default)]
+    pub(crate) internal: bool,
+    #[serde(default = "default_git_window")]
+    pub(crate) git_window: usize,
 }
 
 impl CliRpc for CliAnchorScanRequest {
@@ -285,6 +348,11 @@ impl CliRpc for CliAnchorScanRequest {
     type Response = String;
 
     fn evaluate(&self, engine: &mut Engine) -> EngineResult<String> {
-        engine.scan_anchors(&self.file, self.name.as_deref())
+        engine.scan_anchors(
+            &self.file,
+            self.name.as_deref(),
+            self.internal,
+            self.git_window,
+        )
     }
 }

@@ -11,10 +11,8 @@ ael.Component("ael_kcl") {
     forbids   = [
         ref.component("ael_ast")
         ref.component("ael_engine")
-        ref.component("ael_mcp")
         ref.component("ael_cli")
         ref.component("tree_sitter")
-        ref.component("rmcp")
     ]
     satisfies = [ref.requirement("extensible_local_schemas")]
     preserves = [

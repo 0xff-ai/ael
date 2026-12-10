@@ -45,7 +45,7 @@ const rows = (layout: ChartLayout) =>
 describe('boundaryEdges', () => {
   it('reads every boundary of AEL model, its bans with their reasons', () => {
     const edges = boundaryEdges(specOf('self', 'component.ael_model'));
-    expect(edges.forbids).toHaveLength(9);
+    expect(edges.forbids).toHaveLength(7);
     expect(edges.forbids.every((e) => e.group === 'forbids')).toBe(true);
     expect(edges.forbids.some((e) => (e.notes?.per ?? []).length > 0)).toBe(true);
     expect(edges.satisfies.map((e) => e.key)).toContain('requirement.code_free_comprehension');
@@ -142,7 +142,7 @@ describe('boundaryLayout', () => {
     }
   }
 
-  it('folds AEL model’s nine bans to five and "+4 more", under Components', () => {
+  it('folds AEL model’s seven bans to five and "+2 more", under Components', () => {
     const layout = boundaryLayout(boundaryEdges(specOf('self', 'component.ael_model')));
     const forbids = layout.slots.filter((s) => s.group === 'forbids');
     expect(forbids.map((s) => s.type)).toEqual([
@@ -153,7 +153,7 @@ describe('boundaryLayout', () => {
       'target',
       'more',
     ]);
-    expect(forbids.at(-1)).toMatchObject({ type: 'more', more: 4 });
+    expect(forbids.at(-1)).toMatchObject({ type: 'more', more: 2 });
     expect(layout.headings.map((h) => h.kind)).toEqual(['component', 'requirement', 'invariant']);
   });
 

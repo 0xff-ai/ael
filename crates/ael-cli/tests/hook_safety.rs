@@ -221,13 +221,8 @@ fn first_commit_checks_staged_sources_and_cleans_up_an_empty_index() {
     let tmp = tempfile::tempdir().unwrap();
     install(&repo, tmp.path());
 
-    let empty = commit(&repo, tmp.path());
+    let empty = run(&repo, "git", &["commit", "-m", "fixture"], tmp.path());
     assert!(!empty.status.success(), "{}", diagnostics(&empty));
-    assert!(
-        diagnostics(&empty).contains("no `.ael/`"),
-        "{}",
-        diagnostics(&empty)
-    );
     assert_eq!(fs::read_dir(tmp.path()).unwrap().count(), 0);
 
     repo.write(CALLER, FORBIDDEN).git(&["add", "."]);
@@ -300,31 +295,6 @@ fn managing_a_shared_hook_preserves_the_other_repository() {
         let out = commit(repo, tmp.path());
         assert!(out.status.success(), "{}", diagnostics(&out));
         assert!(diagnostics(&out).contains("shared-user-hook"));
-    }
-}
-
-#[test]
-fn managing_mcp_refuses_to_edit_a_custom_ael_server() {
-    let repo = TestRepo::new();
-    let tmp = tempfile::tempdir().unwrap();
-    let custom = b"{ \"mcpServers\": { \"ael\": { \"command\": \"custom-ael\", \"args\": [\"mcp\"], \"env\": { \"MODE\": \"local\" } } } }\n";
-    repo.write_bytes(".mcp.json", custom);
-
-    for operation in ["install", "uninstall"] {
-        let out = run(
-            &repo,
-            AEL,
-            &["hook", operation, "all", "--with-mcp"],
-            tmp.path(),
-        );
-        assert!(!out.status.success(), "{}", diagnostics(&out));
-        assert!(
-            diagnostics(&out)
-                .contains("mcpServers.ael contains a custom configuration; leaving it intact"),
-            "{}",
-            diagnostics(&out)
-        );
-        assert_eq!(fs::read(repo.path(".mcp.json")).unwrap(), custom);
     }
 }
 

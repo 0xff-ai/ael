@@ -769,6 +769,34 @@ impl BoundWorkspace<'_> {
         }
     }
 
+    /// Return deduplicated, unwaived forbidden-import violations `(from_component, to_component, loc)`
+    /// using the exact same rules, transitive resolution, and active `Change` waivers as `ael check`.
+    #[must_use]
+    pub(crate) fn forbidden_import_violations(
+        &self,
+        ws: &ael_model::Workspace,
+    ) -> Vec<(String, String, SourceLoc)> {
+        let mut imports = ForbiddenImports::default();
+        let mut diagnostics = Vec::new();
+        self.check_forbidden_imports(&mut imports, &mut diagnostics, None);
+        let _ = ws.apply_waivers(&mut diagnostics);
+        imports.dedup(self.graph(), &mut diagnostics);
+        diagnostics
+            .iter()
+            .filter_map(|diag| {
+                let boundary = imports.boundary(diag)?;
+                let from = diag
+                    .entity
+                    .as_ref()
+                    .map(|k| k.id.as_str().to_owned())
+                    .unwrap_or_else(|| boundary.origin.declared_by.id.as_str().to_owned());
+                let to = boundary.origin.entry.target.key().id.as_str().to_owned();
+                let loc = diag.loc.clone()?;
+                Some((from, to, loc))
+            })
+            .collect()
+    }
+
     fn check_forbidden_imports(
         &self,
         imports: &mut ForbiddenImports,

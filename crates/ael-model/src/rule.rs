@@ -196,9 +196,9 @@ define_rules! {
     ModelReadonlySpec => {
         slug: "model/readonly-spec",
         category: Model,
-        statement: "Fires when a file under `.ael/` (outside `.ael/.gen/`) differs from a base that contains `.ael/`, or is untracked there, and the change was not accepted with `ael check --yes`, the pre-commit prompt, or `ael mcp --architect`.",
+        statement: "Fires when a file under `.ael/` (outside `.ael/.gen/`) differs from a base that contains `.ael/`, or is untracked there, and the change was not accepted with `ael check --yes`, the pre-commit prompt, or a human-launched Claude Code hook session with `AEL_ARCHITECT=1`.",
         fix: "Revert edits or untracked files under `.ael/**` (outside `.ael/.gen/**`). `.ael/` is read-only when the base contains it.",
-        escalate: "Ask an architect to review intentional `.ael/` changes. They accept them with `ael check --yes` and commit with `git -c ael.architect=true commit`.",
+        escalate: "Ask an architect to review intentional `.ael/` changes. They accept them with `ael check --yes`, `git -c ael.architect=true commit`, or by launching a Claude Code hook session with `AEL_ARCHITECT=1` (`ael check` itself does not read `AEL_ARCHITECT`).",
     },
     ArchVisibility => {
         slug: "arch/visibility",

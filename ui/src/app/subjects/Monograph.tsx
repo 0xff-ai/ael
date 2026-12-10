@@ -424,7 +424,7 @@ export function Monograph({ ws, search }: { ws: string; search: ShellSearch }) {
                 column's fade, and the connector carries the eye from the passage to it. */}
             <div
               ref={pane}
-              className="scroll-thin scroll-fade-y sticky top-12 max-h-[calc(100dvh-172px)] overflow-y-auto px-5 pb-6"
+              className="sticky top-12 max-h-[calc(100dvh-172px)] overflow-y-auto px-5 pb-6"
             >
               {shownDetail !== undefined && shown !== undefined && (
                 <RefHandlerProvider value={moveTo}>

@@ -132,11 +132,12 @@ impl ItemNames {
 #[derive(Debug, Clone, Default)]
 pub struct VerificationIndex {
     items: FileItems<SymbolSpan>,
+    imports: FileItems<SymbolSpan>,
     names: ItemNames,
 }
 
 impl VerificationIndex {
-    pub(crate) fn insert_spans(&mut self, file: &str, spans: &[SymbolSpan]) {
+    pub(crate) fn insert_spans(&mut self, file: &str, spans: &[SymbolSpan], store_imports: bool) {
         let norm = normalize_repo_path(file);
         if self.items.by_file.contains_key(norm.as_ref()) {
             return;
@@ -150,13 +151,24 @@ impl VerificationIndex {
             .cloned()
             .collect();
         self.names.insert_spans(norm.as_ref(), &callables);
-        self.items.insert(norm.into_owned(), callables);
+        self.items.insert(norm.as_ref().to_owned(), callables);
+        if store_imports {
+            let imports: Vec<_> = spans
+                .iter()
+                .filter(|span| span.is_import())
+                .cloned()
+                .collect();
+            if !imports.is_empty() {
+                self.imports.insert(norm.into_owned(), imports);
+            }
+        }
     }
 
     fn remove(&mut self, file: &str) {
         if let Some(spans) = self.items.remove(file) {
             self.names.remove_spans(file, &spans);
         }
+        self.imports.remove(file);
     }
 
     /// All repo-wide indexed verification callable spans in file order.
@@ -652,7 +664,7 @@ impl SymbolIndex {
             }
             _ => {}
         }
-        self.verification.insert_spans(&file, &spans);
+        self.verification.insert_spans(&file, &spans, !production);
         if production {
             self.by_name.insert_spans(&file, &spans);
             for (position, label) in labels.iter().enumerate() {
@@ -862,6 +874,15 @@ impl SymbolIndex {
     pub fn file_verification_spans(&self, path: &str) -> &[SymbolSpan] {
         self.verification
             .items
+            .file(normalize_repo_path(path).as_ref())
+    }
+
+    /// Import spans indexed for a verification-only (non-production) file, for discovering
+    /// test-to-production import links.
+    #[must_use]
+    pub fn file_verification_imports(&self, path: &str) -> &[SymbolSpan] {
+        self.verification
+            .imports
             .file(normalize_repo_path(path).as_ref())
     }
 

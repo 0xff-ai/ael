@@ -28,8 +28,8 @@ use tokio::sync::{Mutex, Notify};
 
 use super::protocol::{
     ApiErrorEnvelope, CliAnchorScanRequest, CliCheckRequest, CliContextRequest,
-    CliContractsRequest, CliDiffRequest, CliHistoryRequest, CliLockRequest, CliMapRequest, CliRpc,
-    CliScanRequest, CliShowRequest, DaemonInfo,
+    CliContractsRequest, CliDiffRequest, CliHistoryRequest, CliLockRequest, CliMapRequest,
+    CliReconcileRequest, CliRpc, CliScanJsonlRequest, CliScanRequest, CliShowRequest, DaemonInfo,
 };
 
 type EngineSlot = Arc<Mutex<Option<Engine>>>;
@@ -186,7 +186,15 @@ pub(crate) fn build_uds_router(state: Arc<DaemonState>) -> Router {
         )
         .route(CliContextRequest::PATH, post(cli_rpc::<CliContextRequest>))
         .route(CliHistoryRequest::PATH, post(cli_rpc::<CliHistoryRequest>))
+        .route(
+            CliReconcileRequest::PATH,
+            post(cli_rpc::<CliReconcileRequest>),
+        )
         .route(CliScanRequest::PATH, post(cli_rpc::<CliScanRequest>))
+        .route(
+            CliScanJsonlRequest::PATH,
+            post(cli_rpc::<CliScanJsonlRequest>),
+        )
         .route(
             CliAnchorScanRequest::PATH,
             post(cli_rpc::<CliAnchorScanRequest>),
@@ -1342,9 +1350,8 @@ mod tests {
         let (addr, server) = workspace_api(&repo).await;
         let scan: ael_engine::RepoScan = get_api_json(addr, "/api/w/self/scan", 200).await;
         assert!(
-            scan.modules
-                .iter()
-                .any(|module| module.file == "src/lib.rs")
+            scan.groups.items.iter().any(|group| group.group == "src"),
+            "{scan:?}"
         );
         server.abort();
     }

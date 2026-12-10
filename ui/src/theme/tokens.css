@@ -190,97 +190,152 @@
   }
 }
 
-/* A pane's own scrollbar: thin on desktop pointers, hidden cleanly on touch / mobile viewports. */
-@utility scroll-thin {
-  scrollbar-width: thin;
-  scrollbar-color: var(--ael-rail) transparent;
-  @media (pointer: coarse), (max-width: 64rem) {
-    scrollbar-width: none;
-    &::-webkit-scrollbar {
-      display: none;
-    }
-  }
-}
-
 /*
- * Edge-aware scroll fades: a pane's content fades out under an edge only while there is more
- * to scroll that way. The scroll position drives the fade lengths (a scroll-driven animation of
- * two registered lengths), so a pane at its top shows no top fade and one at its end no bottom
- * fade; without scroll timelines the far edge keeps a static fade. `--fade-offset` keeps a
- * sticky header at the pane's top clear of the mask: the fade starts under it.
+ * Craft Scroll Fades (https://craft.gustavofior.com/scroll-fades) built directly into Tailwind's
+ * scroll primitives (`overflow-y-auto`, `overflow-x-auto`, `overflow-auto`): every current and
+ * future scroll container hides noisy scrollbar chrome and fades only the edge that still has
+ * content to scroll. Non-overflowing boxes keep 0px fades (100% opaque). Use `scroll-fade-none`
+ * to opt out, or set `--fade-offset` to keep a sticky header clear of the top fade.
  */
-@property --fade-start {
+@property --fade-t {
   syntax: "<length>";
   inherits: false;
   initial-value: 0px;
 }
-@property --fade-end {
+@property --fade-b {
   syntax: "<length>";
   inherits: false;
   initial-value: 0px;
 }
-@keyframes scroll-fade-start {
+@property --fade-l {
+  syntax: "<length>";
+  inherits: false;
+  initial-value: 0px;
+}
+@property --fade-r {
+  syntax: "<length>";
+  inherits: false;
+  initial-value: 0px;
+}
+@keyframes scroll-fade-t {
   from {
-    --fade-start: 0px;
+    --fade-t: 0px;
   }
   to {
-    --fade-start: var(--fade-size, 3rem);
+    --fade-t: var(--fade-size, 2.5rem);
   }
 }
-@keyframes scroll-fade-end {
+@keyframes scroll-fade-b {
   from {
-    --fade-end: var(--fade-size, 3rem);
+    --fade-b: var(--fade-size, 2.5rem);
   }
   to {
-    --fade-end: 0px;
+    --fade-b: 0px;
   }
 }
-@utility scroll-fade-y {
-  --fade-direction: to bottom;
-  --fade-end: 1.5rem;
-  mask-image: linear-gradient(
-    var(--fade-direction),
-    black var(--fade-offset, 0px),
-    transparent var(--fade-offset, 0px),
-    black calc(var(--fade-offset, 0px) + var(--fade-start)),
-    black calc(100% - var(--fade-end)),
-    transparent
-  );
-  @supports (animation-timeline: scroll()) {
-    --fade-end: 0px;
-    animation:
-      scroll-fade-start linear both,
-      scroll-fade-end linear both;
-    animation-timeline: scroll(self y), scroll(self y);
-    animation-range:
-      0 var(--fade-size, 3rem),
-      calc(100% - var(--fade-size, 3rem)) 100%;
+@keyframes scroll-fade-l {
+  from {
+    --fade-l: 0px;
+  }
+  to {
+    --fade-l: var(--fade-size, 2.5rem);
   }
 }
-@utility scroll-fade-x {
-  --fade-direction: to right;
-  --fade-end: 1.5rem;
+@keyframes scroll-fade-r {
+  from {
+    --fade-r: var(--fade-size, 2.5rem);
+  }
+  to {
+    --fade-r: 0px;
+  }
+}
+@utility overflow-y-auto {
+  overflow-y: auto;
   scrollbar-width: none;
-  mask-image: linear-gradient(
-    var(--fade-direction),
-    transparent,
-    black var(--fade-start),
-    black calc(100% - var(--fade-end)),
-    transparent
-  );
   &::-webkit-scrollbar {
     display: none;
   }
   @supports (animation-timeline: scroll()) {
-    --fade-end: 0px;
+    mask-image: linear-gradient(
+      to bottom,
+      black var(--fade-offset, 0px),
+      transparent var(--fade-offset, 0px),
+      black calc(var(--fade-offset, 0px) + var(--fade-t)),
+      black calc(100% - var(--fade-b)),
+      transparent
+    );
     animation:
-      scroll-fade-start linear both,
-      scroll-fade-end linear both;
+      scroll-fade-t 1ms linear both,
+      scroll-fade-b 1ms linear both;
+    animation-timeline: scroll(self y), scroll(self y);
+    animation-range:
+      0 var(--fade-range, 3rem),
+      calc(100% - var(--fade-range, 3rem)) 100%;
+  }
+}
+@utility overflow-x-auto {
+  overflow-x: auto;
+  scrollbar-width: none;
+  &::-webkit-scrollbar {
+    display: none;
+  }
+  @supports (animation-timeline: scroll()) {
+    mask-image: linear-gradient(
+      to right,
+      transparent,
+      black var(--fade-l),
+      black calc(100% - var(--fade-r)),
+      transparent
+    );
+    animation:
+      scroll-fade-l 1ms linear both,
+      scroll-fade-r 1ms linear both;
     animation-timeline: scroll(self x), scroll(self x);
     animation-range:
-      0 var(--fade-size, 3rem),
-      calc(100% - var(--fade-size, 3rem)) 100%;
+      0 var(--fade-range, 3rem),
+      calc(100% - var(--fade-range, 3rem)) 100%;
   }
+}
+@utility overflow-auto {
+  overflow: auto;
+  scrollbar-width: none;
+  &::-webkit-scrollbar {
+    display: none;
+  }
+  @supports (animation-timeline: scroll()) {
+    mask-image:
+      linear-gradient(
+        to bottom,
+        black var(--fade-offset, 0px),
+        transparent var(--fade-offset, 0px),
+        black calc(var(--fade-offset, 0px) + var(--fade-t)),
+        black calc(100% - var(--fade-b)),
+        transparent
+      ),
+      linear-gradient(
+        to right,
+        transparent,
+        black var(--fade-l),
+        black calc(100% - var(--fade-r)),
+        transparent
+      );
+    mask-composite: intersect;
+    animation:
+      scroll-fade-t 1ms linear both,
+      scroll-fade-b 1ms linear both,
+      scroll-fade-l 1ms linear both,
+      scroll-fade-r 1ms linear both;
+    animation-timeline: scroll(self y), scroll(self y), scroll(self x), scroll(self x);
+    animation-range:
+      0 var(--fade-range, 3rem),
+      calc(100% - var(--fade-range, 3rem)) 100%,
+      0 var(--fade-range, 3rem),
+      calc(100% - var(--fade-range, 3rem)) 100%;
+  }
+}
+@utility scroll-fade-none {
+  mask-image: none;
+  animation: none;
 }
 
 /* Raised surface for peek, jump and other popups. */

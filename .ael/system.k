@@ -23,7 +23,7 @@ ael.Requirement("code_drift_grounding") {
 ael.Requirement("accepted_spec_changes") {
     aliases   = ["role_gated_agent_access"]
     title = "Accepted spec changes"
-    statement = "Every entry point treats `.ael/**` as read-only (`model/readonly-spec`, CLI exit code `3`) when the base contains `.ael/`. An architect accepts a spec change with `ael check --yes`, the pre-commit prompt or `git -c ael.architect=true commit`, or `ael mcp --architect`, which also unlocks path-confined `.ael/**/*.k` authoring."
+    statement = "Every entry point treats `.ael/**` as read-only (`model/readonly-spec`, CLI exit code `3`) when the base contains `.ael/`. An architect accepts a spec change with `ael check --yes`, the pre-commit prompt, `git -c ael.architect=true commit`, or a human-launched Claude Code hook session with `AEL_ARCHITECT=1` (`ael check` itself does not read `AEL_ARCHITECT`)."
 }
 
 ael.Constraint("zero_llm_engine") {
@@ -36,13 +36,12 @@ ael.Constraint("zero_llm_engine") {
 ael.Constraint("six_crate_layering") {
     category  = "platform"
     title = "Crate dependency order"
-    statement = "Maintain strict downward dependencies across the six production Rust crates (`ael-model`, `ael-ast`, `ael-kcl`, `ael-engine`, `ael-mcp`, `ael-cli`, plus dev-only `ael-testkit`) on Unix (`openat`/`O_NOFOLLOW`, UDS, `flock`) with direct in-process `kcl-lang` and Tree-sitter crates."
+    statement = "Maintain strict downward dependencies across the five production Rust crates (`ael-model`, `ael-ast`, `ael-kcl`, `ael-engine`, `ael-cli`, plus `ael-wasm` and dev-only `ael-testkit`) on Unix (`openat`/`O_NOFOLLOW`, UDS, `flock`) with direct in-process `kcl-lang` and Tree-sitter crates."
     scope     = [
         ref.component("ael_model")
         ref.component("ael_ast")
         ref.component("ael_kcl")
         ref.component("ael_engine")
-        ref.component("ael_mcp")
         ref.component("ael_cli")
     ]
 }
@@ -82,8 +81,8 @@ ael.Invariant("readonly_spec") {
     aliases   = ["coder_readonly_spec"]
     category  = "security"
     title = "Read-only spec"
-    statement = "When the base contains `.ael/`, any modified, deleted, or untracked file under `.ael/**` (excluding `.ael/.gen/**`) fails with `model/readonly-spec` (CLI exit code `3`) until an architect accepts it, and MCP spec write/delete/lock tools are blocked without `ael mcp --architect`. Accepting downgrades no other finding."
-    scope     = [ref.component("ael_engine"), ref.component("ael_mcp")]
+    statement = "When the base contains `.ael/`, any modified, deleted, or untracked file under `.ael/**` (excluding `.ael/.gen/**`) fails with `model/readonly-spec` (CLI exit code `3`) until an architect accepts it. Accepting downgrades no other finding."
+    scope     = [ref.component("ael_engine")]
 }
 
 ael.Measure("workspace_compile_latency") {
@@ -123,13 +122,6 @@ ael.Component("gix") {
 
 impl.Bind(ref.component("gix")) {
     packages = ["gix"]
-}
-
-ael.Component("rmcp") {
-    external  = True
-    runtime   = "in_process_rust_crate"
-    title = "rmcp"
-    statement = "Rust Model Context Protocol SDK (`rmcp`) providing stdio JSON-RPC 2.0 transport and tool/resource dispatch."
 }
 
 ael.Component("ontology") {
@@ -182,8 +174,8 @@ ael.Decision("in_memory_btreemap_graph") {
 }
 
 ael.Decision("six_crate_workspace") {
-    title = "Six-crate workspace"
-    statement = "Split AEL into six focused production crates (`ael-model`, `ael-ast`, `ael-kcl`, `ael-engine`, `ael-mcp`, `ael-cli`) plus a dev-only `ael-testkit` crate with strict downward dependencies."
+    title = "Layered crate workspace"
+    statement = "Split AEL into five core production crates (`ael-model`, `ael-ast`, `ael-kcl`, `ael-engine`, `ael-cli`, plus `ael-wasm` and dev-only `ael-testkit`) with strict downward dependencies."
     rationale = "Enforces `ael-model` KCL/IO isolation and `ael-ast` graph isolation at Cargo compile time, keeps CLI thin, and makes unit and integration testing fast and modular."
     rejected_alternatives = {
         single_monolithic_crate = "Made KCL and AST dependency leakage easy to introduce accidentally."
@@ -194,7 +186,6 @@ ael.Decision("six_crate_workspace") {
         ref.component("ael_ast")
         ref.component("ael_kcl")
         ref.component("ael_engine")
-        ref.component("ael_mcp")
         ref.component("ael_cli")
     ]
 }
@@ -270,7 +261,6 @@ impl.Bind(ref.invariant("ontology_model_parity")) {
 impl.Bind(ref.invariant("readonly_spec")) {
     verified_by = [
         impl.file("crates/ael-engine/tests/it/assertions.rs")
-        impl.symbol("mcp_server::default_server_hides_authoring_tools_and_enforces_readonly_spec")
         impl.symbol("session_and_security::spec_changes_against_a_base_with_ael_need_acceptance")
         impl.symbol("session_and_security::accepting_a_spec_change_downgrades_nothing_else")
     ]

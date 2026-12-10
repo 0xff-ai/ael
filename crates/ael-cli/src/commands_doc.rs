@@ -244,7 +244,10 @@ mod tests {
         );
         assert!(!markdown.contains("| `-h, --help` |"), "{markdown}");
         assert!(!markdown.contains("--max-events"), "{markdown}");
-        assert!(!markdown.contains("| `--mode <"), "{markdown}");
+        let (_, setup) = markdown.split_once("## `ael setup`\n").unwrap();
+        let (setup, _) = setup.split_once("\n## ").unwrap();
+        assert!(setup.contains("| `--mode <MODE>` |"), "{setup}");
+        assert_eq!(markdown.matches("| `--mode <").count(), 1, "{markdown}");
     }
 
     #[test]

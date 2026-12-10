@@ -167,7 +167,7 @@ function Tree({ nodes, current, marks, place, onFollow }: TreeProps) {
     <nav
       ref={scroller}
       aria-label="Entities"
-      className="scroll-fade-y min-h-0 flex-1 overflow-y-auto border-resting border-t pt-1.5 pb-6"
+      className="min-h-0 flex-1 overflow-y-auto border-resting border-t pt-1.5 pb-6"
     >
       <Glide fill="bg-selection">
         <Rows nodes={nodes} depth={0} ctx={ctx} />
@@ -313,7 +313,7 @@ function EntityRows({
           onClick={() => ctx.onFollow?.()}
           data-nav-key={key}
           aria-current={isCurrent ? 'page' : undefined}
-          title={words.length > 0 ? words.join(', ') : undefined}
+          title={words.length > 0 ? words.join(',') : undefined}
           style={{ paddingLeft: indent(depth) + TWISTY }}
           className={`flex h-6 items-center gap-1.5 whitespace-nowrap pr-3 focus-inset pointer-coarse:h-10 ${isCurrent ? 'bg-invert text-on-invert' : 'text-ink'}`}
         >

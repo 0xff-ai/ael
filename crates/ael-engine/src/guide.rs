@@ -1,4 +1,4 @@
-//! Built-in AEL documentation embedded once and shared by CLI and MCP interfaces.
+//! Built-in AEL documentation embedded once and served by the CLI.
 
 use std::str::FromStr;
 use std::sync::LazyLock;
@@ -10,9 +10,10 @@ use strum::VariantArray as _;
 use crate::drift::DEFAULT_PRODUCTION_IGNORES;
 use crate::error::{EngineError, EngineResult};
 use crate::render::code_list;
-use crate::scaffold::AUTO_IGNORE_DIRS;
+use crate::ignore::AUTO_IGNORE_DIRS;
 
 const GUIDE_OVERVIEW: &str = include_str!("../guides/overview.md");
+const GUIDE_ONBOARDING: &str = include_str!("../guides/onboarding.md");
 const GUIDE_AUTHORING: &str = include_str!("../guides/authoring.md");
 const GUIDE_WORKFLOW: &str = include_str!("../guides/workflow.md");
 /// `ael doc kcl.mod`, rendered on first use from the manifest `ael init` writes and from the
@@ -51,7 +52,7 @@ These globs are left out of production ownership but stay indexed repo-wide for 
 
 - Paths are repo-relative with `/` separators and no leading `./` or `/`.
 - `*` matches within one path segment (`src/*.rs` is non-recursive); `**` matches any depth. An `owns` glob matching zero files fails `bind/broken-anchor`.
-- Put vendored, fixture, or generated directories in `[ael] ignore`. `ael init --from-scan` adds each of these directories wherever it appears: {auto_ignores}. It also adds TypeScript `.d.ts` files and Vite, Vitest and ESLint config files. Keep pure re-export barrels (`src/lib.rs`, `mod.rs`, `index.ts`, `__init__.py`) and C umbrella headers owned when possible. Ignored pure barrels and headers still route imports for verification. See `ael doc languages` for language-specific routing.
+- Put vendored, fixture, or generated directories in `[ael] ignore`. `ael init` adds each of these directories wherever it appears: {auto_ignores}. It also adds TypeScript `.d.ts` files and Vite, Vitest and ESLint config files. Keep pure re-export barrels (`src/lib.rs`, `mod.rs`, `index.ts`, `__init__.py`) and C umbrella headers owned when possible. Ignored pure barrels and headers still route imports for verification. See `ael doc languages` for language-specific routing.
 "#
     )
 }
@@ -72,6 +73,7 @@ These globs are left out of production ownership but stay indexed repo-wide for 
 #[strum(serialize_all = "snake_case")]
 pub enum GuideTopic {
     Overview,
+    Onboarding,
     Authoring,
     Workflow,
     #[strum(serialize = "kcl.mod")]
@@ -98,14 +100,17 @@ impl GuideTopic {
             .replace('`', "")
     }
 
-    /// Short resource description for MCP discovery.
+    /// Short description for `ael doc` index discovery.
     #[must_use]
     pub const fn description(self) -> &'static str {
         match self {
             Self::Overview => {
                 "Why a typed spec, what binding means, the trust model, and what AEL does not prove"
             }
-            Self::Authoring => "How to write `.ael/`: procedure, depth by risk, and a worked slice",
+            Self::Onboarding => {
+                "Brownfield onboarding: meet-in-the-middle reflexion loop, architectural taste, effect lens, and triangulation"
+            }
+            Self::Authoring => "How to write `.ael/`: depth by risk (R0-R4), entity sizing, worked slice, and extensions",
             Self::Workflow => "Spec changes, locking, the CI gate, and multi-PR migrations",
             Self::KclMod => "Manifest: dependencies, packs, ignore globs, and barrel files",
         }
@@ -116,6 +121,7 @@ impl GuideTopic {
     pub fn markdown(self) -> &'static str {
         match self {
             Self::Overview => GUIDE_OVERVIEW,
+            Self::Onboarding => GUIDE_ONBOARDING,
             Self::Authoring => GUIDE_AUTHORING,
             Self::Workflow => GUIDE_WORKFLOW,
             Self::KclMod => GUIDE_KCL_MOD.as_str(),
@@ -129,12 +135,12 @@ impl FromStr for GuideTopic {
     fn from_str(s: &str) -> EngineResult<Self> {
         match s.trim().to_ascii_lowercase().as_str() {
             "" | "overview" => Ok(Self::Overview),
+            "onboarding" => Ok(Self::Onboarding),
             "authoring" => Ok(Self::Authoring),
             "workflow" => Ok(Self::Workflow),
             "kcl.mod" => Ok(Self::KclMod),
             "schema" => Err(EngineError::InvalidInput(
-                "schema docs are live-extracted from KCL; run `ael doc schema` (MCP: `ael://doc/schema`)"
-                    .to_owned(),
+                "schema docs are live-extracted from KCL; run `ael doc schema`".to_owned(),
             )),
             other => Err(EngineError::InvalidInput(format!(
                 "unknown guide topic `{other}` (available: {})",

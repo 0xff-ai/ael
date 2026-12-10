@@ -43,10 +43,10 @@ function graphFiles(details: readonly ShowEntityDetail[]): string[] {
 /** The files the scan read. */
 function scanFiles(scan: RepoScan): string[] {
   return [
-    ...(scan.modules ?? []).map((m) => m.file),
-    ...scan.clusters.flatMap((c) => c.files ?? []),
-    ...(scan.tests ?? []),
-    ...(scan.entrypoints ?? []).flatMap((e) => [e.file, ...(e.test ? [e.test.file] : [])]),
+    ...scan.hotspots.items.map((h) => h.file),
+    ...scan.one_way_edges.items.flatMap((e) => e.samples),
+    ...(scan.symbols?.items ?? []).map((s) => s.file),
+    ...(scan.tests?.items ?? []).flatMap((t) => [t.test_file, ...t.imports_prod]),
   ];
 }
 

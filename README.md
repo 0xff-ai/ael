@@ -107,15 +107,16 @@ cargo install --path crates/ael-cli
 In a Git repository that has code in it:
 
 ```sh
-ael scan                                  # print source clusters, their imports and candidate forbids
-ael init --from-scan                      # write .ael/ from the scan
-ael check && ael lock                     # check the spec, then lock what it binds in .ael/ael.lock
+ael scan                          # bounded repo facts: build units, imports, hotspots
+ael init                          # create .ael/kcl.mod with auto-detected ignores
+ael reconcile                     # compare your .ael/ draft against live imports and Git
+ael check && ael lock             # check the spec, then lock what it binds in .ael/ael.lock
 git add .ael && git commit -m "Add the AEL spec"
-ael hook install claude-code --with-mcp   # Claude Code hooks and the MCP server entry
-ael hook install git-pre-commit           # check every commit
+ael hook install claude-code      # Claude Code hooks and skill
+ael hook install git-pre-commit   # check every commit
 ```
 
-`ael init --from-scan` writes a starting point: a component for each source cluster, with the `forbids` that the current imports already satisfy. `ael doc authoring` explains how to turn that into a spec worth checking. `ael serve` opens the Workbench, a local UI for reading the spec.
+Run `ael setup` to auto-detect the repo, seed `.ael/kcl.mod`, install your selected skills and hooks, and print the onboarding prompt. Read `ael doc onboarding` for the full meet-in-the-middle reflexion workflow, and `ael doc authoring` for risk tiers (R0–R4) and entity sizing. `ael serve` opens the Workbench, a local UI for reading the spec.
 
 ## Who can change the spec
 
@@ -124,6 +125,20 @@ Once `.ael/` is committed it is read-only. A change under `.ael/` makes `ael che
 Tests that the spec binds are protected the same way. Editing one fails the check until `ael lock` records the new version, and the new lock is itself a change under `.ael/`.
 
 On your own machine that acceptance is self-declared. Anyone who can run the command can give it, a coding agent included. What enforces it is review: run `ael check --yes --strict` in CI against the merge base with the target branch, and put `.ael/` under `CODEOWNERS`. Then every change to the spec or the lock is a diff that an owner approves. `ael doc workflow` has the CI script.
+
+## Language support
+
+Built-in language support affects **enforcement only**: `ael check` import boundaries (`forbids`), symbol resolution, signature locking, and `ael reconcile` import edges. Architecture modeling (`.ael/`), file-level bindings (`impl.file`, `impl.glob`), `@ael-label` sections, and Git churn/co-change work on any repository regardless of language.
+
+| Language | Maturity | Enforcement notes |
+| --- | --- | --- |
+| **Rust** | Battle-tested | Cargo workspaces, `pub use` re-export chains, `#[cfg(test)]` isolation, by-value `mut` signature normalization. Macro-generated items may need `impl.file` or `@ael-label`. |
+| **TypeScript / JavaScript** | Battle-tested (ESM/TS) | `tsconfig` and barrel `index.ts` re-exports, Vitest/Jest/Deno test symbols. CommonJS `require`/`module.exports` and `#imports` subpath aliases are less tested. |
+| **C** | Usable (with header caveats) | Local `#include` chains, prototype-vs-definition disambiguation. Umbrella headers (such as `server.h`) resolve transitively on `forbids`; `ael reconcile` separates direct vs. transitive includes. |
+| **Python** | Experimental | Static relative/package imports, `__init__.py` re-exports, `pytest`/`unittest` tests. Dynamic imports, plugin registries, and namespace packages are not statically resolved. |
+| **Go** | Experimental | `go.mod` module roots, local `replace` directives, `Test*` functions. `go.work` multi-module workspaces and implicit interface satisfaction are not yet covered. |
+
+Files in other languages are skipped by `bind/unowned-file` and can still be anchored with `impl.file`. Run `ael doc languages` for per-language anchor rules.
 
 ## Benchmark
 

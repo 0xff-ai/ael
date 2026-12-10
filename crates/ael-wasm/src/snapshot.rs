@@ -167,12 +167,42 @@ struct CoverageSummary {
     total_public_symbols: usize,
 }
 
+#[derive(Debug, Default, Serialize)]
+struct EmptyPagedSection {
+    total: usize,
+    offset: usize,
+    limit: usize,
+    items: Vec<serde_json::Value>,
+}
+
+#[derive(Debug, Default, Serialize)]
+struct EmptyGitHistoryStatus {
+    git_available: bool,
+    disabled: bool,
+    shallow: bool,
+    commits_scanned: usize,
+}
+
+#[derive(Debug, Default, Serialize)]
+struct EmptyManifestFacts {}
+
 #[derive(Debug, Serialize)]
 pub struct RepoScan {
-    clusters: Vec<serde_json::Value>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    message: Option<String>,
-    unresolved_symbol_count: usize,
+    group_by: &'static str,
+    languages: Vec<String>,
+    file_count: usize,
+    total_lines: usize,
+    public_type_count: usize,
+    public_fn_count: usize,
+    has_c_files: bool,
+    git: EmptyGitHistoryStatus,
+    manifests: EmptyManifestFacts,
+    build_units: EmptyPagedSection,
+    groups: EmptyPagedSection,
+    one_way_edges: EmptyPagedSection,
+    external_imports: EmptyPagedSection,
+    hotspots: EmptyPagedSection,
+    cochanges: EmptyPagedSection,
 }
 
 #[derive(Debug, Default, Serialize)]
@@ -568,11 +598,21 @@ pub(crate) fn build_bundle(root: &Path, ws: &Workspace, git: GitMetadata) -> Wor
         map,
         check,
         scan: RepoScan {
-            clusters: Vec::new(),
-            message: Some(
-                "Source AST scanning runs locally with the AEL CLI (`ael scan`).".to_owned(),
-            ),
-            unresolved_symbol_count: 0,
+            group_by: "dir",
+            languages: Vec::new(),
+            file_count: 0,
+            total_lines: 0,
+            public_type_count: 0,
+            public_fn_count: 0,
+            has_c_files: false,
+            git: EmptyGitHistoryStatus::default(),
+            manifests: EmptyManifestFacts::default(),
+            build_units: EmptyPagedSection::default(),
+            groups: EmptyPagedSection::default(),
+            one_way_edges: EmptyPagedSection::default(),
+            external_imports: EmptyPagedSection::default(),
+            hotspots: EmptyPagedSection::default(),
+            cochanges: EmptyPagedSection::default(),
         },
         revisions: GitRevisions::default(),
         git: GitState {

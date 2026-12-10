@@ -1,9 +1,10 @@
-//! Thin CLI wrapper around the per-worktree AEL daemon, [`ael_engine::Engine`], and [`ael_mcp`].
+//! Thin CLI wrapper around the per-worktree AEL daemon and [`ael_engine::Engine`].
 
 mod commands_doc;
 mod daemon;
 mod doctor;
 mod hook;
+mod setup;
 mod watch;
 
 use std::collections::HashSet;
@@ -17,11 +18,11 @@ use ael_engine::mermaid::{MermaidOptions, render_architecture_mermaid};
 use ael_engine::sarif::render_check_sarif_string;
 use ael_engine::schema::{RenderedContext, SchemaIndex, schema_by_name, schema_registry};
 use ael_engine::{
-    CheckOptions, DEFAULT_HISTORY_COMMIT_LIMIT, DEFAULT_MAX_TOKENS, EditContractItem, Engine,
-    EngineConfig, EngineError, GitRev, HistoryBatch, KclError, MapReport, init_workspace_from_scan,
-    init_workspace_with_ignores,
+    CheckOptions, DEFAULT_GIT_WINDOW, DEFAULT_HISTORY_COMMIT_LIMIT, DEFAULT_MAX_TOKENS,
+    DEFAULT_RECONCILE_LIMIT, DEFAULT_SCAN_LIMIT, EditContractItem, Engine, EngineConfig,
+    EngineError, GitRepo, GitRev, HistoryBatch, KclError, MapReport, ScanGroupBy, ScanOptions,
+    init_workspace_with_auto_ignores,
 };
-use ael_mcp::serve_stdio_blocking;
 use ael_model::diff::render_change_rules_help;
 use ael_model::{EntityKey, EntityKind, PackId, Rule};
 use anyhow::{Context, Result};
@@ -32,8 +33,8 @@ use serde_json::Value;
 use crate::daemon::client::{ClientError, ensure_daemon, read_daemon_info, stop_existing_daemon};
 use crate::daemon::protocol::{
     ApiErrorDetail, CheckFlags, CliCheckRequest, CliContextRequest, CliContractsRequest,
-    CliDiffRequest, CliHistoryRequest, CliLockRequest, CliMapRequest, CliRpc, CliScanRequest,
-    CliShowRequest, ScanPath,
+    CliDiffRequest, CliHistoryRequest, CliLockRequest, CliMapRequest, CliReconcileRequest, CliRpc,
+    CliScanJsonlRequest, CliScanRequest, CliShowRequest, ScanPath,
 };
 use crate::daemon::{
     DEFAULT_IDLE_SECS, DaemonRunConfig, NamedWorkspace, block_on, run_daemon_blocking,
@@ -43,6 +44,7 @@ const USAGE_OR_LOOKUP_EXIT_CODE: u8 = 2;
 const SPEC_CHANGE_EXIT_CODE: u8 = 3;
 const PARTIAL_BATCH_EXIT_CODE: u8 = 4;
 const INTERNAL_ERROR_EXIT_CODE: u8 = 70;
+const DEFAULT_SERVE_PORT: u16 = 5273;
 
 /// Every exit code the binary returns. `ael --help` prints this table.
 const EXIT_CODES: &[(u8, &str)] = &[
@@ -211,8 +213,31 @@ enum ClaudeEvent {
     Stop,
 }
 
+#[derive(Clone, Copy, Debug, ValueEnum)]
+enum CliScanGroupBy {
+    Unit,
+    Dir,
+    File,
+}
+
+impl From<CliScanGroupBy> for ScanGroupBy {
+    fn from(value: CliScanGroupBy) -> Self {
+        match value {
+            CliScanGroupBy::Unit => Self::Unit,
+            CliScanGroupBy::Dir => Self::Dir,
+            CliScanGroupBy::File => Self::File,
+        }
+    }
+}
+
 #[derive(Subcommand)]
 enum Commands {
+    /// Scan the repository and wire up an agent to author its architecture.
+    ///
+    /// With existing source, creates a clean `.ael/kcl.mod` with auto-detected ignores and wires
+    /// selected skills and hooks for the agent to author `.ael/` via the reflexion workflow.
+    /// Use `--yes` for non-interactive setup.
+    Setup(setup::SetupArgs),
     /// Print the system map: each component's ownership, forbids and statement, then the rules
     /// that apply across the system.
     ///
@@ -310,21 +335,65 @@ enum Commands {
         #[arg(long)]
         json: bool,
     },
-    /// Map source clusters, imports, ownership, and detected tests (works without `.ael/`).
+    /// Bounded, neutral repository fact queries (works with or without `.ael/`).
     Scan {
-        /// List public source symbols and test anchors.
-        #[arg(long)]
-        symbols: bool,
+        /// Grouping level (`unit`, `dir`, or `file`; default: `unit` if multi-unit manifest exists, else `dir`).
+        #[arg(long = "group-by", value_enum)]
+        group_by: Option<CliScanGroupBy>,
         #[command(flatten)]
         path: ScanPath,
-        /// With --symbols, also include visibility-labeled internal declarations (e.g. Rust `pub(crate)`).
-        #[arg(long, requires = "symbols")]
-        internal: bool,
-        /// Print JSON instead of Markdown.
+        /// Restrict output to one section for paging (`units`, `groups`, `one-way`, `external`, `hotspots`, `cochange`, `symbols`, `tests`).
+        #[arg(long, value_name = "NAME")]
+        section: Option<String>,
+        /// Starting row offset within `--section`.
+        #[arg(long, default_value_t = 0, requires = "section", value_name = "N")]
+        offset: usize,
+        /// Max rows per ranked table (`0` = unlimited).
+        #[arg(long, default_value_t = DEFAULT_SCAN_LIMIT, value_name = "N")]
+        limit: usize,
+        /// Include ranked/paged public declarations (respects `--limit` / `--offset`).
         #[arg(long)]
+        symbols: bool,
+        /// With `--symbols` or `--anchors`, include visibility-labeled internal declarations.
+        #[arg(long)]
+        internal: bool,
+        /// Include detected tests and AST test-to-prod import links.
+        #[arg(long)]
+        tests: bool,
+        /// Max recent first-parent commits for churn/co-change (`0` = off).
+        #[arg(long, default_value_t = DEFAULT_GIT_WINDOW, value_name = "N")]
+        git_window: usize,
+        /// Print structured JSON report.
+        #[arg(long, conflicts_with = "jsonl")]
         json: bool,
+        /// Stream normalized relational rows as NDJSON (one JSON object per line).
+        #[arg(long, conflicts_with = "json")]
+        jsonl: bool,
     },
-    /// Create `.ael/` (`kcl.mod`, `.gitignore`, optional starter `system.k`).
+    /// Compare a compiling `.ael/` draft against live AST imports and Git co-change.
+    ///
+    /// Works on empty workspaces (zero `.k` files) and partial, ownership-only drafts without
+    /// aborting on `bind/unowned-file` or `arch/forbidden-dep`.
+    Reconcile {
+        /// Focus edges, cohesion, and co-change on the named component(s) and immediate neighbors (repeatable).
+        #[arg(long = "component", value_name = "ID")]
+        components: Vec<String>,
+        /// Page into one truncated section (`coverage`, `multi-owned`, `agreements`, `divergences`, `absences`, `failing-forbids`, `one-way`, `cochange`, `cohesion`).
+        #[arg(long, value_name = "NAME")]
+        section: Option<String>,
+        /// Starting row offset within `--section`.
+        #[arg(long, default_value_t = 0, requires = "section", value_name = "N")]
+        offset: usize,
+        /// Max rows per ranked section (`0` = unlimited).
+        #[arg(long, default_value_t = DEFAULT_RECONCILE_LIMIT, value_name = "N")]
+        limit: usize,
+        /// Max recent first-parent commits for cross-boundary co-change (`0` disables Git signals).
+        #[arg(long, default_value_t = DEFAULT_GIT_WINDOW, value_name = "N")]
+        git_window: usize,
+        #[command(flatten)]
+        output: OutputArgs,
+    },
+    /// Create `.ael/` (`kcl.mod`, `.gitignore`, `.gen/`) with auto-detected ignores.
     Init {
         /// KCL package name [default: from project manifest or directory name].
         #[arg(long)]
@@ -332,16 +401,13 @@ enum Commands {
         /// Enable a built-in pack such as `security` (repeatable).
         #[arg(long = "pack")]
         packs: Vec<PackId>,
-        /// Scaffold a compiling starter `system.k` from `ael scan`, with components for its source clusters and `forbids` that the current imports already satisfy. Fixture and generated directories go to `[ael] ignore`; re-export barrels stay owned.
-        #[arg(long)]
-        from_scan: bool,
         /// Add a repo-relative production ignore glob to `[ael] ignore` (repeatable).
         #[arg(long = "ignore", value_name = "GLOB")]
         ignores: Vec<String>,
     },
     /// Read guides, compact KCL templates, rules, and command reference offline.
     Doc {
-        /// Guides (`overview`, `workflow`, `authoring`, `kcl.mod`), `schema`, `rules`, `languages`, schema/rule names, or `commands`. Omit for index.
+        /// Guides (`overview`, `onboarding`, `authoring`, `workflow`, `kcl.mod`), `schema`, `rules`, `languages`, schema/rule names, or `commands`. Omit for index.
         topics: Vec<String>,
         /// Show full schema tables, examples, and unabridged rule guidance.
         #[arg(long)]
@@ -375,22 +441,13 @@ enum Commands {
         #[command(subcommand)]
         client: HookClient,
     },
-    /// Run the stdio MCP server. `.ael/` is read-only unless `--architect` is given.
-    Mcp {
-        /// Expose `ael_write_spec`, `ael_delete_spec` and `ael_lock`, and let `ael_check` accept `.ael/` changes.
-        #[arg(long)]
-        architect: bool,
-        /// Default base revision for checks and diffs [default: HEAD].
-        #[arg(long, env = "AEL_BASE", value_name = "REV")]
-        base: Option<GitRev>,
-    },
     /// Run or manage this worktree's background server and local workbench UI.
     Serve {
         /// HTTP bind address.
         #[arg(long, default_value = "127.0.0.1", conflicts_with_all = ["uds_only", "stop", "status"])]
         host: IpAddr,
         /// HTTP port (0 = pick a free port).
-        #[arg(long, default_value_t = 5273, conflicts_with_all = ["uds_only", "stop", "status"])]
+        #[arg(long, default_value_t = DEFAULT_SERVE_PORT, conflicts_with_all = ["uds_only", "stop", "status"])]
         port: u16,
         /// Listen on the worktree's Unix socket only; exit when idle.
         #[arg(long, conflicts_with_all = ["api_only", "tailscale", "stop", "status"])]
@@ -440,6 +497,13 @@ fn main() -> ExitCode {
     let use_daemon = !cli.no_daemon && !daemon_disabled_by_env();
 
     match cli.command {
+        Commands::Setup(args) => match setup::run(&cli.root, args) {
+            Ok(code) => code,
+            Err(err) => {
+                setup::print_error(format_args!("{err:#}"));
+                command_error_exit(&err, false, false)
+            }
+        },
         Commands::Watch(args) => match watch::run(&cli.root, args) {
             Ok(code) => code,
             Err(err) => {
@@ -447,16 +511,6 @@ fn main() -> ExitCode {
                 command_error_exit(&err, false, false)
             }
         },
-        Commands::Mcp { architect, base } => {
-            let cfg = EngineConfig::new(cli.root).with_base(base);
-            match serve_stdio_blocking(cfg, architect) {
-                Ok(()) => ExitCode::SUCCESS,
-                Err(err) => {
-                    eprintln!("error: {err:#}");
-                    ExitCode::from(INTERNAL_ERROR_EXIT_CODE)
-                }
-            }
-        }
         Commands::Serve {
             host,
             port,
@@ -496,9 +550,10 @@ fn main() -> ExitCode {
                     | Commands::Contract(_)
                     | Commands::Inspect(_)
                     | Commands::History(_)
+                    | Commands::Reconcile { .. }
             );
             let hook = matches!(other, Commands::Hook { .. });
-            let locking = matches!(other, Commands::Lock { .. });
+            let locking = matches!(other, Commands::Lock { .. } | Commands::Reconcile { .. });
             let mut output = Vec::new();
             let result = dispatch(&cli.root, other, use_daemon, &mut output).and_then(|code| {
                 let mut stdout = io::stdout().lock();
@@ -535,20 +590,17 @@ fn dispatch(
         Commands::Init {
             name,
             packs,
-            from_scan,
             ignores,
         } => {
-            let report = if from_scan {
-                init_workspace_from_scan(root, name.as_deref(), &packs, &ignores)
-            } else {
-                init_workspace_with_ignores(root, name.as_deref(), &packs, &ignores)
-            }
-            .map_err(|err| match err.downcast_ref::<KclError>() {
-                Some(KclError::InitConflict(_)) => {
-                    EngineError::InvalidInput(err.to_string()).into()
-                }
-                _ => err,
-            })?;
+            let report =
+                init_workspace_with_auto_ignores(root, name.as_deref(), &packs, &ignores).map_err(
+                    |err| match err.downcast_ref::<KclError>() {
+                        Some(KclError::InitConflict(_)) => {
+                            EngineError::InvalidInput(err.to_string()).into()
+                        }
+                        _ => err,
+                    },
+                )?;
             writeln!(
                 out,
                 "Initialized AEL workspace `{}` in {}",
@@ -561,12 +613,6 @@ fn dispatch(
             if !report.packs.is_empty() {
                 let names: Vec<&str> = report.packs.iter().map(AsRef::as_ref).collect();
                 writeln!(out, "  packs: {}", names.join(", "))?;
-            }
-            if from_scan {
-                writeln!(
-                    out,
-                    "  next: run `ael check && ael map` to check the spec and view its system map"
-                )?;
             }
             Ok(ExitCode::SUCCESS)
         }
@@ -624,8 +670,8 @@ fn dispatch(
             }
             Ok(ExitCode::FAILURE)
         }
-        Commands::Serve { .. } | Commands::Mcp { .. } | Commands::Watch(_) => {
-            unreachable!("main runs serve, mcp and watch directly")
+        Commands::Serve { .. } | Commands::Watch(_) | Commands::Setup(_) => {
+            unreachable!("main runs serve, watch and setup directly")
         }
         Commands::Doc { topics, full, json } => match commands_doc::doc_report(&topics, full) {
             Ok(report) => {
@@ -764,25 +810,63 @@ fn dispatch(
             command.run(root, out)?;
             Ok(ExitCode::SUCCESS)
         }
-        Commands::Scan {
-            symbols,
-            path,
-            internal,
-            json,
+        Commands::Reconcile {
+            components,
+            section,
+            offset,
+            limit,
+            git_window,
+            output,
         } => {
-            if let Some(request) = path.anchor_request() {
+            let request = CliReconcileRequest {
+                components,
+                section,
+                offset,
+                limit,
+                git_window,
+            };
+            let report = call_or_local(root, use_daemon, &request)?;
+            write_report(out, output.json, output.pretty, &report, || {
+                report.render_markdown()
+            })?;
+            Ok(ExitCode::SUCCESS)
+        }
+        Commands::Scan {
+            group_by,
+            path,
+            section,
+            offset,
+            limit,
+            symbols,
+            internal,
+            tests,
+            git_window,
+            json,
+            jsonl,
+        } => {
+            if let Some(request) = path.anchor_request(internal, git_window) {
                 write!(out, "{}", call_or_local(root, use_daemon, &request)?)?;
                 return Ok(ExitCode::SUCCESS);
             }
-            let request = CliScanRequest { path, internal };
-            let scan = call_or_local(root, use_daemon, &request)?;
-            if json && !symbols {
-                write_json(out, &scan.without_symbols(), false)?;
-            } else {
-                write_report(out, json, false, &scan, || {
-                    scan.render_markdown_scoped(symbols, request.path.as_deref())
-                })?;
+            let options = ScanOptions {
+                group_by: group_by.map_or(ScanGroupBy::Auto, Into::into),
+                path: path.as_deref().map(str::to_owned),
+                section,
+                offset,
+                limit,
+                symbols,
+                internal,
+                tests,
+                git_window,
+            };
+            if jsonl {
+                let request = CliScanJsonlRequest { options };
+                write!(out, "{}", call_or_local(root, use_daemon, &request)?)?;
+                return Ok(ExitCode::SUCCESS);
             }
+            let request = CliScanRequest { options };
+            let scan = call_or_local(root, use_daemon, &request)?;
+            write_report(out, json, false, &scan, || scan.render_markdown())?;
             Ok(ExitCode::SUCCESS)
         }
     }
@@ -1096,6 +1180,51 @@ fn write_mermaid(
     Ok(())
 }
 
+fn nearest_committed_spec_root(anchor: &Path, base: Option<&GitRev>) -> Result<Option<PathBuf>> {
+    let git_top = GitRepo::discover_worktree_root(anchor);
+    for dir in anchor.ancestors() {
+        if GitRepo::new(dir).base_has_spec_k_files(base)? {
+            return Ok(Some(dir.to_path_buf()));
+        }
+        if git_top.as_deref() == Some(dir) {
+            break;
+        }
+    }
+    Ok(None)
+}
+
+fn resolve_claude_hook_root(
+    cli_root: &Path,
+    input: &hook::ClaudeHookInput,
+    base: Option<&GitRev>,
+) -> Result<Option<PathBuf>> {
+    let cwd = input
+        .cwd
+        .as_deref()
+        .and_then(|cwd| Path::new(cwd).canonicalize().ok());
+    // Anchor on `CLAUDE_PROJECT_DIR` first so moving `cwd` into a nested `git init` subdir
+    // cannot escape or silence the session's repository hooks.
+    if let Some(project_dir) = std::env::var_os("CLAUDE_PROJECT_DIR")
+        .filter(|v| !v.is_empty())
+        .and_then(|v| PathBuf::from(v).canonicalize().ok())
+    {
+        if let Some(found) = nearest_committed_spec_root(&project_dir, base)? {
+            return Ok(Some(found));
+        }
+        if let Some(cwd) = cwd.as_deref().filter(|c| c.starts_with(&project_dir)) {
+            return nearest_committed_spec_root(cwd, base);
+        }
+        return Ok(None);
+    }
+    if let Some(cwd) = cwd.as_deref() {
+        return nearest_committed_spec_root(cwd, base);
+    }
+    let fallback = cli_root
+        .canonicalize()
+        .unwrap_or_else(|_| cli_root.to_path_buf());
+    nearest_committed_spec_root(&fallback, base)
+}
+
 fn run_claude_hook(
     root: &Path,
     event: ClaudeEvent,
@@ -1104,27 +1233,42 @@ fn run_claude_hook(
     out: &mut impl Write,
 ) -> Result<()> {
     let input = hook::ClaudeHookInput::read(io::stdin().lock())?;
-    let cwd = input
-        .cwd
-        .as_deref()
-        .and_then(|cwd| Path::new(cwd).canonicalize().ok());
-    let root = cwd
-        .as_deref()
-        .and_then(|cwd| {
-            cwd.ancestors()
-                .find(|dir| dir.join(".git").exists() || dir.join(".ael").is_dir())
-        })
-        .or(cwd.as_deref())
-        .unwrap_or(root);
+    // Gate all Claude Code hooks on whether the committed Git base has `.ael/**/*.k`,
+    // preferring the nearest committed spec root between the anchored dir and Git top-level.
+    let Some(resolved_root) = resolve_claude_hook_root(root, &input, base.as_ref())? else {
+        return Ok(());
+    };
+    let root = resolved_root.as_path();
+    let architect = architect_session_enabled();
     if matches!(event, ClaudeEvent::SessionStart) {
-        let map = system_map(root, use_daemon)?.render_markdown();
-        return hook::write_output(out, Some(hook::handle_session_start(&map)));
+        match system_map(root, use_daemon) {
+            Ok(map) => {
+                return hook::write_output(
+                    out,
+                    Some(hook::handle_session_start(&map.render_markdown())),
+                );
+            }
+            Err(err) => {
+                if !architect {
+                    let rev = base.unwrap_or_else(GitRev::head);
+                    if let Ok(diags) = GitRepo::new(root).check_readonly_spec(&rev)
+                        && !diags.is_empty()
+                    {
+                        let notice = format!(
+                            "AEL: `model/readonly-spec` — `.ael/` differs from `{rev}` ({} file(s)). Revert `.ael/` changes or restart the session with `AEL_ARCHITECT=1`.",
+                            diags.len()
+                        );
+                        return hook::write_output(out, Some(hook::handle_session_start(&notice)));
+                    }
+                }
+                return Err(err);
+            }
+        }
     }
-    // Claude Code hooks never accept `.ael/` changes.
     let request = CliCheckRequest {
         strict: CheckFlags::default(),
         base,
-        yes: false,
+        yes: architect,
         only_new: true,
     };
     let state_path = hook::session_state_path(root, &input.session_id)?;
@@ -1137,6 +1281,13 @@ fn run_claude_hook(
         })
     })?;
     hook::write_output(out, response)
+}
+
+fn architect_session_enabled() -> bool {
+    matches!(
+        std::env::var("AEL_ARCHITECT").ok().as_deref(),
+        Some("1" | "true" | "TRUE" | "yes" | "YES")
+    )
 }
 
 /// Dispatch a CLI request through the worktree's warm daemon over its per-worktree Unix domain

@@ -634,6 +634,30 @@ impl<'a> BoundWorkspace<'a> {
             .map(|key| self.graph_key(key))
             .collect()
     }
+
+    /// Most-specific (primary) component owner(s) for a repository-relative source file.
+    ///
+    /// Mirrors [`ImportPrecedence::Primary`]: when a parent owns `src/core/**` and a child owns
+    /// `src/core/sub/**`, only the child is returned. Multiple owners are returned only when two
+    /// components match at equal specificity.
+    #[must_use]
+    pub fn primary_file_components(&self, path: &str) -> BTreeSet<&'a EntityKey> {
+        let scopes = self.scopes_for_path(path);
+        let nearest = scopes
+            .values()
+            .filter_map(|scope| scope.module_specificity())
+            .max();
+        scopes
+            .iter()
+            .filter(|(_, scope)| {
+                scope.is_concrete()
+                    || scope
+                        .module_specificity()
+                        .is_some_and(|module| Some(module) == nearest)
+            })
+            .map(|(key, _)| self.graph_key(key))
+            .collect()
+    }
 }
 
 /// Re-export route explaining how an import reached its defining file via `pub use`.

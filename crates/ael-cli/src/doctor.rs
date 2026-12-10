@@ -26,7 +26,6 @@ enum Id {
     Lock,
     ClaudeCode,
     Skill,
-    Mcp,
     GitPreCommit,
     HookPath,
     Daemon,
@@ -42,7 +41,6 @@ impl Id {
             Self::Lock => "Lock",
             Self::ClaudeCode => "Claude Code",
             Self::Skill => "Claude skill",
-            Self::Mcp => "MCP",
             Self::GitPreCommit => "Git pre-commit",
             Self::HookPath => "Hook PATH",
             Self::Daemon => "Daemon",
@@ -274,7 +272,7 @@ fn inspect_corpus(root: &Path) -> std::result::Result<(Engine, usize), Check> {
                 Id::Corpus,
                 Status::Fail,
                 ".ael/ missing",
-                Some("ael init --from-scan"),
+                Some("ael init"),
             ));
         }
         Err(err) => return Err(compile_failure(format!("cannot inspect .ael/ ({err})"))),
@@ -363,7 +361,7 @@ impl HookStatus {
 }
 
 fn integration_checks(root: &Path) -> Vec<Check> {
-    const CLAUDE_FIX: &str = "ael hook install claude-code --with-mcp";
+    const CLAUDE_FIX: &str = "ael hook install claude-code";
     const GIT_FIX: &str = "ael hook install git-pre-commit";
 
     // Share the hook status command's checks for AEL ownership and stale configuration.
@@ -390,7 +388,6 @@ fn integration_checks(root: &Path) -> Vec<Check> {
     let mut results = vec![
         claude.claude_code.check(Id::ClaudeCode, scope, CLAUDE_FIX),
         skill,
-        local.mcp.check(Id::Mcp, "", CLAUDE_FIX),
         local.git_pre_commit.check(Id::GitPreCommit, "", GIT_FIX),
     ];
     if ael_missing

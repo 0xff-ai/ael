@@ -262,10 +262,10 @@ test('the boundary chart: the map link, +N more, a row lights, a click its page'
   await expect(chart.getByText('public', { exact: true })).toBeVisible();
   await expect(chart.getByText('external', { exact: true })).toHaveCount(0);
 
-  // Nine bans: five drawn, the rest folded until asked for.
-  await expect(chart.getByRole('link', { name: 'rmcp', exact: true })).toHaveCount(0);
-  await chart.getByRole('button', { name: '4 more: forbids' }).click();
-  await expect(chart.getByRole('link', { name: 'rmcp', exact: true })).toBeVisible();
+  // Seven bans: five drawn, the rest folded until asked for.
+  await expect(chart.getByRole('link', { name: 'Tree-sitter', exact: true })).toHaveCount(0);
+  await chart.getByRole('button', { name: '2 more: forbids' }).click();
+  await expect(chart.getByRole('link', { name: 'Tree-sitter', exact: true })).toBeVisible();
 
   // Bans sit under Components, named on their branch; hovering a row lights its branch alone.
   await expect(chart.getByRole('heading', { name: 'Components' })).toBeVisible();
@@ -1036,9 +1036,9 @@ test.describe('on a phone', () => {
     const boundaries = page.getByRole('region', { name: 'Boundaries of AEL Model' });
     await expect(boundaries.getByRole('link', { name: 'AEL AST', exact: true })).toBeVisible();
     await expect(boundaries.getByText('per', { exact: true }).first()).toBeVisible();
-    await expect(boundaries.getByRole('link', { name: 'rmcp', exact: true })).toHaveCount(0);
-    await boundaries.getByRole('button', { name: '4 more: forbids' }).tap();
-    await expect(boundaries.getByRole('link', { name: 'rmcp', exact: true })).toBeVisible();
+    await expect(boundaries.getByRole('link', { name: 'Tree-sitter', exact: true })).toHaveCount(0);
+    await boundaries.getByRole('button', { name: '2 more: forbids' }).tap();
+    await expect(boundaries.getByRole('link', { name: 'Tree-sitter', exact: true })).toBeVisible();
     await fits(page);
   });
 });

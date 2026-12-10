@@ -12,10 +12,8 @@ ael.Component("ael_ast") {
         ref.component("ael_model")
         ref.component("ael_kcl")
         ref.component("ael_engine")
-        ref.component("ael_mcp")
         ref.component("ael_cli")
         ref.component("kcl_runtime")
-        ref.component("rmcp")
     ]
     satisfies = [ref.requirement("code_drift_grounding")]
 }

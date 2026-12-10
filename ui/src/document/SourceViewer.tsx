@@ -340,7 +340,7 @@ function Loaded({
         // biome-ignore lint/a11y/noNoninteractiveTabindex: the pane scrolls by keyboard
         tabIndex={0}
         data-testid="source-pane"
-        className="scroll-thin relative min-h-0 flex-1 overflow-auto overscroll-contain focus-inset"
+        className="relative min-h-0 flex-1 overflow-auto overscroll-contain focus-inset"
       >
         <div
           className="t-mono relative [tab-size:4]"
@@ -475,7 +475,7 @@ function Rail({ on, forbid }: { on: boolean; forbid: boolean }) {
 /** Leading space count of `text` (for clean hanging-indent soft wraps). */
 function leadingSpaces(text: string): number {
   let n = 0;
-  while (n < text.length && text[n] === ' ') n++;
+  while (n < text.length && text[n] === '') n++;
   return n;
 }
 

@@ -218,7 +218,7 @@ export function GraphView({ ws, search }: { ws: string; search: ShellSearch }) {
   const containers = systemLevel ? containersOf(graph) : [];
   // A phone has no room for three rows of controls: they scroll sideways as one strip instead.
   const row = stacked
-    ? 'scroll-fade-x flex min-w-0 flex-nowrap items-center gap-x-3 overflow-x-auto'
+    ? 'flex min-w-0 flex-nowrap items-center gap-x-3 overflow-x-auto'
     : 'flex flex-wrap items-center gap-x-5 gap-y-2';
   const group = stacked ? 'flex shrink-0 flex-nowrap items-center' : 'flex items-center';
   const switches = stacked
@@ -396,7 +396,7 @@ export function GraphView({ ws, search }: { ws: string; search: ShellSearch }) {
               {rail !== false && (
                 <aside
                   aria-label="Cross-cutting"
-                  className="scroll-thin scroll-fade-y pointer-events-auto min-h-0 flex-1 overflow-y-auto border border-resting bg-ground px-4 py-3"
+                  className="pointer-events-auto min-h-0 flex-1 overflow-y-auto border border-resting bg-ground px-4 py-3"
                 >
                   {rail}
                 </aside>
@@ -980,7 +980,7 @@ function CrossCutting({
                       ...markWords(m),
                     ]
                       .filter((w) => w !== undefined)
-                      .join(', ')}
+                      .join(',')}
                     title={title.text}
                     className={`flex h-7 min-w-0 items-center gap-1.5 px-1.5 outline-offset-[-2px] focus-visible:outline-2 focus-visible:outline-accent pointer-coarse:h-10 ${fill} ${selected === key ? 'underline decoration-accent decoration-[1.5px] underline-offset-[3px]' : ''}`}
                   >

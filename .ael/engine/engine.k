@@ -1,4 +1,4 @@
-"""ael-engine — Stateful checking, code grounding & drift, GitOps diff, context, history, scan, scaffold, and spec_fs."""
+"""ael-engine — Stateful checking, code grounding & drift, GitOps diff, context, history, scan, reconcile, and spec_fs."""
 import ael
 import ael.impl
 import ael.ref
@@ -6,7 +6,7 @@ import ael.ref
 ael.Component("ael_engine") {
     aliases   = ["drift", "evolution"]
     title = "AEL Engine"
-    statement = "End-to-end check and query engine: warm session cache, code grounding, `.ael/ael.lock` BLAKE3 locking and lock comparison, semantic GitOps diff, `Change` deprecations/waivers, `model/readonly-spec`, `context`, `history`, `doc`, `scan`, `scaffold` (`ael init --from-scan`), and path-confined `spec_fs`."
+    statement = "End-to-end check and query engine: warm session cache, code grounding, `.ael/ael.lock` BLAKE3 locking and lock comparison, semantic GitOps diff, `Change` deprecations/waivers, `model/readonly-spec`, `context`, `history`, `doc`, bounded `scan`, `reconcile`, and path-confined `spec_fs`."
     uses      = [
         ael.Use(ref.component("ael_model")) {
             purpose = "Builds and checks semantic graphs, computes pure diffs, and models `.ael/ael.lock`."
@@ -31,9 +31,7 @@ ael.Component("ael_engine") {
         }
     ]
     forbids   = [
-        ref.component("ael_mcp")
         ref.component("ael_cli")
-        ref.component("rmcp")
     ]
     satisfies = [
         ref.requirement("code_free_comprehension")
@@ -90,7 +88,7 @@ ael.Operation(ref.component("ael_engine"), "build_history") {
 
 ael.Operation(ref.component("ael_engine"), "mutate_spec") {
     title = "Mutate spec"
-    statement = "Symlink-safe, path-confined `.ael/**/*.k` spec write/delete operations, exposed over MCP only by `ael mcp --architect`."
+    statement = "Symlink-safe, path-confined `.ael/**/*.k` spec write/delete operations."
     writes    = [ref.component("ael_engine").state("engine_session")]
     effects   = ["io"]
     satisfies = [ref.requirement("accepted_spec_changes")]
@@ -99,7 +97,7 @@ ael.Operation(ref.component("ael_engine"), "mutate_spec") {
 
 ael.Operation(ref.component("ael_engine"), "lock_grounding") {
     title = "Lock signatures, verifiers and labels"
-    statement = "Computation and atomic persistence of `.ael/ael.lock` (over MCP only under `ael mcp --architect`): BLAKE3 signature hashes of anchored code symbols, verifier signature, `body_hash` and file hashes, and label scope hashes. Code bodies and code files are not locked."
+    statement = "Computation and atomic persistence of `.ael/ael.lock`: BLAKE3 signature hashes of anchored code symbols, verifier signature, `body_hash` and file hashes, and label scope hashes. Code bodies and code files are not locked."
     reads     = [ref.component("ael_model").state("semantic_graph"), ref.component("ael_ast").state("symbol_index")]
     effects   = ["io"]
     satisfies = [ref.requirement("code_drift_grounding"), ref.requirement("accepted_spec_changes")]

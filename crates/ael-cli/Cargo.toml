@@ -19,7 +19,6 @@ path = "src/main.rs"
 
 [dependencies]
 ael-engine.workspace = true
-ael-mcp.workspace = true
 ael-model.workspace = true
 anyhow.workspace = true
 axum.workspace = true
@@ -28,6 +27,10 @@ clap = { workspace = true, features = ["env"] }
 http-body-util.workspace = true
 hyper.workspace = true
 hyper-util.workspace = true
+indicatif.workspace = true
+inquire.workspace = true
+owo-colors.workspace = true
+reqwest.workspace = true
 rustix.workspace = true
 serde.workspace = true
 serde_json.workspace = true

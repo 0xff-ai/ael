@@ -7,17 +7,17 @@ use ael_engine::{
     BoundWorkspace, ContextEnvelope, ContextOptions, DEFAULT_HISTORY_COMMIT_LIMIT,
     EditContractItem, HistoryGitProvenance, HistoryReport, ProvenanceEvent, RepoScan,
     SnippetOptions, TokenBudget, UnresolvedAnchor, effective_ignore_filter,
-    init_workspace_from_scan,
+    init_workspace_with_auto_ignores,
 };
 use ael_model::{
-    CodeRef, Confidentiality, DataIntegrity, EdgeRel, Effect, EntityKey, EntityKind, FileRef,
+    CodeRef, Confidentiality, DataIntegrity, Effect, EntityKey, EntityKind, FileRef,
     GlobRef, Graph, ImplBinding, InvariantRef, Privilege, Rule, SecurityBinding, Severity,
     VerifierRef, Workspace,
 };
 use ael_testkit::TestRepo;
 use serde_json::json;
 
-use crate::{empty_bind, entity, impl_bind, sym_ref};
+use crate::{empty_bind, entity, impl_bind};
 
 fn build_context(
     bound: &BoundWorkspace<'_>,
@@ -304,23 +304,17 @@ fn scan_escapes_globs_and_emits_file_anchors() {
 
     let glob_index = SymbolIndex::build(glob_repo.root(), &[]);
     let glob_scan = RepoScan::from_index(&glob_index);
-    let id_cluster = glob_scan
-        .clusters
-        .iter()
-        .find(|c| c.directory == "src/routes/[id]")
-        .unwrap();
-    assert_eq!(id_cluster.owns_globs, vec!["src/routes/[[]id[]]/**"]);
-    let routes_cluster = glob_scan
-        .clusters
-        .iter()
-        .find(|c| c.directory == "src/routes")
-        .unwrap();
-    assert_eq!(
-        routes_cluster.owns_globs,
-        vec!["src/routes/[[]id[]].ts", "src/routes/i.ts"]
+    assert!(
+        glob_scan
+            .groups
+            .items
+            .iter()
+            .any(|g| g.group == "src/routes/[id]"),
+        "{:?}",
+        glob_scan.groups.items
     );
 
-    let (c1, b1) = make_cmp("route_id_dir", &id_cluster.owns_globs);
+    let (c1, b1) = make_cmp("route_id_dir", &["src/routes/[[]id[]]/**".to_string()]);
     let (c2, b2) = make_cmp("route_id_file", &["src/routes/[[]id[]].ts".to_string()]);
     let graph = Graph::build_with_overlays(
         vec![c1, c2],
@@ -342,7 +336,7 @@ fn scan_escapes_globs_and_emits_file_anchors() {
     assert_eq!(owners_of("src/routes/[id].ts"), vec!["route_id_file"]);
     assert!(owners_of("src/routes/i.ts").is_empty());
 
-    // 2. Unconditional `module::symbol` anchors verify unambiguously under `src/store/**`.
+    // 2. `--symbols` toggle includes/omits per-declaration table cleanly.
     let anchor_repo = TestRepo::non_git();
     for rel in [
         "src/store/index.ts",
@@ -352,60 +346,20 @@ fn scan_escapes_globs_and_emits_file_anchors() {
     ] {
         anchor_repo.write(rel, "export function run() {}\n");
     }
-    let anchor_index = SymbolIndex::build(anchor_repo.root(), &[]);
-    let anchor_scan = RepoScan::from_index(&anchor_index);
-    let all_anchors: Vec<String> = anchor_scan
-        .modules
-        .iter()
-        .flat_map(|m| m.public_functions.iter().cloned())
-        .collect();
-    assert_eq!(
-        all_anchors,
-        vec![
-            "store::run",
-            "nested::read::run",
-            "store::read::run",
-            "write::run",
-        ]
-    );
-    let (store_c, store_b) = make_cmp("store", &["src/store/**".to_string()]);
-    let anchor_graph = Graph::build_with_overlays(
-        vec![
-            store_c,
-            entity(json!({
-                "kind": "operation",
-                "id": "store::store_ops",
-                "component": { "kind": "component", "id": "store" },
-                "statement": "Store operations."
-            })),
-        ],
-        vec![
-            store_b,
-            ImplBinding {
-                code: all_anchors
-                    .iter()
-                    .map(|s| CodeRef::Symbol(sym_ref(s)))
-                    .collect(),
-                ..empty_bind(EntityKind::Operation, "store::store_ops")
-            },
-        ],
-        Vec::new(),
-        BTreeSet::new(),
-        Vec::new(),
-    );
-    assert!(
-        BoundWorkspace::in_memory(&anchor_graph, &anchor_index)
-            .verify_anchors()
-            .is_empty()
-    );
+    let mut engine =
+        ael_engine::Engine::new(ael_engine::EngineConfig::new(anchor_repo.root())).unwrap();
+    let default_scan = engine.scan().unwrap();
+    assert!(default_scan.symbols.is_none());
+    assert!(!default_scan.render_markdown().contains("## Public declarations"));
 
-    // Markdown toggle includes/omits per-module symbols.
-    assert!(!anchor_scan.render_markdown().contains("store::run"));
-    assert!(
-        anchor_scan
-            .render_markdown_with_options(true)
-            .contains("store::run")
-    );
+    let sym_scan = engine
+        .scan_report(&ael_engine::ScanOptions {
+            symbols: true,
+            ..Default::default()
+        })
+        .unwrap();
+    assert_eq!(sym_scan.symbols.as_ref().unwrap().total, 4);
+    assert!(sym_scan.render_markdown().contains("## Public declarations"));
 }
 
 #[test]
@@ -1103,52 +1057,32 @@ fn history_handles_non_ascii_utf8_ael_filenames() {
 }
 
 #[test]
-fn init_workspace_from_scan_scaffolds_compiling_workspace_with_uses_and_owns() {
+fn init_workspace_with_auto_ignores_seeds_fixture_generated_and_extra_ignores() {
     let repo = TestRepo::non_git();
-    repo.write(
-        "src/api/handler.ts",
-        "import { save } from \"../storage/db\";\nexport function handle() { return save(); }\n",
+    repo.write("src/app.ts", "export function run() { return 1; }\n")
+        .write("fixtures/sample.ts", "export const x = 1;\n")
+        .write("src/types.d.ts", "export type T = string;\n")
+        .write("vite.config.ts", "export default {};\n");
+
+    let report = init_workspace_with_auto_ignores(
+        repo.root(),
+        Some("demo"),
+        &[],
+        &["scratch/**".to_owned()],
     )
-    .write(
-        "src/storage/db.ts",
-        "export function save() { return 1; }\n",
-    );
-
-    let report = init_workspace_from_scan(repo.root(), Some("demo"), &[], &[]).unwrap();
-    assert!(report.created_files.iter().any(|p| p.ends_with("system.k")));
+    .unwrap();
     assert!(repo.path(".ael/kcl.mod").is_file());
-    assert!(repo.path(".ael/system.k").is_file());
+    assert!(!repo.path(".ael/system.k").exists());
+    assert!(!report.created_files.iter().any(|p| p.ends_with("system.k")));
 
-    // Refuses cleanly to overwrite an existing `.ael/` workspace.
-    assert!(init_workspace_from_scan(repo.root(), Some("demo"), &[], &[]).is_err());
+    let manifest = std::fs::read_to_string(repo.path(".ael/kcl.mod")).unwrap();
+    assert!(manifest.contains("fixtures/**"), "{manifest}");
+    assert!(manifest.contains("src/types.d.ts"), "{manifest}");
+    assert!(manifest.contains("vite.config.ts"), "{manifest}");
+    assert!(manifest.contains("scratch/**"), "{manifest}");
 
-    let ws = ael_kcl::load_workspace(repo.root()).unwrap();
-    assert!(
-        !ws.graph.has_errors(),
-        "scaffolded workspace should compile without graph errors: {:?}",
-        ws.graph.diagnostics
-    );
-
-    let api_key = EntityKey::new(EntityKind::Component, "api");
-    let storage_key = EntityKey::new(EntityKind::Component, "storage");
-    assert!(
-        ws.graph
-            .outgoing(&api_key)
-            .iter()
-            .any(|e| e.rel == EdgeRel::Uses && e.dst == storage_key),
-        "expected inferred uses edge from api to storage, got: {:?}",
-        ws.graph.outgoing(&api_key)
-    );
-    assert_eq!(ws.graph.owned_globs(&api_key), &["src/api/**"]);
-    assert_eq!(ws.graph.owned_globs(&storage_key), &["src/storage/**"]);
-
-    let ignore = effective_ignore_filter(&[]);
-    let index = SymbolIndex::build(repo.root(), ignore.patterns());
-    let anchor_diags = BoundWorkspace::new(repo.root(), &ws.graph, &index).verify_anchors();
-    assert!(
-        anchor_diags.is_empty(),
-        "expected valid owns globs with zero anchor diagnostics, got: {anchor_diags:?}"
-    );
+    // Refuses cleanly to overwrite an existing `.ael/kcl.mod`.
+    assert!(init_workspace_with_auto_ignores(repo.root(), Some("demo"), &[], &[]).is_err());
 }
 
 #[test]
@@ -1779,45 +1713,6 @@ fn test_wal_before_balance() {
 }
 
 #[test]
-fn init_from_scan_handles_kcl_reserved_folders_and_over_24_clusters() {
-    let repo = TestRepo::non_git();
-    for reserved in ["schema", "import", "if", "lambda", "assert", "type"] {
-        repo.write(
-            &format!("src/{reserved}/mod.rs"),
-            &format!("pub fn run_{reserved}() {{}}\n"),
-        );
-    }
-    for i in 0..26 {
-        repo.write(
-            &format!("src/cluster_{i:02}/mod.rs"),
-            &format!("pub fn handle_{i:02}() {{}}\n"),
-        );
-    }
-
-    let _report = init_workspace_from_scan(repo.root(), Some("adversarial"), &[], &[])
-        .expect("init --from-scan must succeed on reserved folders and >24 clusters");
-
-    let mut engine = ael_engine::Engine::new(ael_engine::EngineConfig::new(repo.root())).unwrap();
-    let check = engine.check(&ael_engine::CheckOptions::default()).unwrap();
-    assert!(
-        check.passed(),
-        "scaffolded workspace must compile and pass `ael check`: {:?}",
-        check.diagnostics()
-    );
-    let ael_engine::ShowReport::ByKind { entities, .. } = engine
-        .show(&ael_engine::ShowQuery::ByKind(EntityKind::Component))
-        .unwrap()
-    else {
-        panic!("expected ByKind component report");
-    };
-    assert!(
-        (1..=24).contains(&entities.len()),
-        "expected <=24 scaffolded components, got {}",
-        entities.len()
-    );
-}
-
-#[test]
 fn inspect_scopes_snippets_caps_related_anchors_renders_extras_and_omitted_ledger() {
     let mut repo = TestRepo::new();
     repo.with_kcl_mod("repo", &[])
@@ -1969,33 +1864,41 @@ impl.Bind(ref.component("auth")) { owns = [impl.glob("src/auth/**")] }
     let scan = engine.scan().unwrap();
     let compact = scan.render_markdown();
     assert!(
-        compact.contains("| Cluster | Files / LOC | Public | Owner | Imports | Tests |"),
+        compact.contains("| Group | Files | LOC | Pub T/F | Ca | Ce | I | Cycle | Commits |"),
         "{compact}"
     );
-    assert!(compact.contains("component.auth"), "{compact}");
-    assert!(compact.contains("unowned"), "{compact}");
+    assert!(!compact.contains("Candidate forbids"), "{compact}");
     assert!(
         !compact.contains("impl.symbol(\"tests::auth_test::test_verify_token\")"),
         "bare scan must omit raw test dump:\n{compact}"
     );
 
-    let filtered = scan.render_markdown_filtered(true, Some("src/auth"));
+    let filtered = engine
+        .scan_report(&ael_engine::ScanOptions {
+            path: Some("src/auth".to_owned()),
+            symbols: true,
+            ..Default::default()
+        })
+        .unwrap()
+        .render_markdown();
     assert!(filtered.contains("verify_token"), "{filtered}");
     assert!(
         !filtered.contains("create_invoice"),
         "path filter must exclude src/billing:\n{filtered}"
     );
-    assert!(
-        !filtered.contains("crate imports"),
-        "imports label must be language-neutral:\n{filtered}"
-    );
 
-    // Broken `.ael/` must NOT fail `scan` — Owner falls back cleanly to `—`.
+    // Broken `.ael/` must NOT fail `scan` — owners fall back cleanly to empty.
     repo.spec("system.k", "not valid kcl {{{");
     let broken_scan = engine
         .scan()
         .expect("scan must succeed even with broken .ael/");
-    assert!(broken_scan.clusters.iter().all(|c| c.owner.is_none()));
+    assert!(
+        broken_scan
+            .groups
+            .items
+            .iter()
+            .all(|g| g.owners.is_empty())
+    );
 }
 
 #[test]
@@ -2213,64 +2116,84 @@ ael.Flow("hot_loop") {
 }
 
 #[test]
-fn scan_with_options_scopes_json_inline_tests_and_internal_rust_visibility() {
+fn scan_report_scopes_path_internal_symbols_tests_and_jsonl() {
     let repo = TestRepo::new();
     repo.write(
-        "src/journal/manager.rs",
+        "Cargo.toml",
+        "[workspace]\nmembers = [\"crates/*\"]\n",
+    )
+    .write(
+        "crates/journal/Cargo.toml",
+        "[package]\nname = \"journal\"\nversion = \"0.1.0\"\n",
+    )
+    .write(
+        "crates/journal/src/manager.rs",
         "pub struct Manager;\nimpl Manager { pub(crate) fn maintenance(&mut self) {} }\n#[cfg(test)]\nmod tests {\n    #[test]\n    fn journal_inline_test() {}\n}\n",
     )
-    .write("src/billing/invoice.rs", "pub fn create_invoice() {}\n");
+    .write(
+        "crates/billing/Cargo.toml",
+        "[package]\nname = \"billing\"\nversion = \"0.1.0\"\n",
+    )
+    .write(
+        "crates/billing/src/invoice.rs",
+        "pub fn create_invoice() {}\n",
+    );
 
     let mut engine = ael_engine::Engine::new(ael_engine::EngineConfig::new(repo.root())).unwrap();
-    let scoped = engine.scan_with_options(Some("src/journal"), true).unwrap();
-    assert_eq!(scoped.clusters.len(), 1);
-    assert_eq!(scoped.clusters[0].directory, "src/journal");
-    assert!(!scoped.modules.is_empty());
-    assert!(
-        scoped
-            .modules
-            .iter()
-            .all(|m| m.file == "src/journal/manager.rs"),
-        "expected only src/journal/manager.rs modules: {:?}",
-        scoped.modules
-    );
-    assert!(
-        scoped
-            .modules
-            .iter()
-            .flat_map(|m| &m.internal_symbols)
-            .any(|s| s.contains("pub(crate)") && s.contains("Manager::maintenance")),
-        "expected pub(crate) Manager::maintenance in internal_symbols: {:?}",
-        scoped.modules
-    );
-    assert!(
-        scoped
-            .tests
-            .iter()
-            .any(|t| t.contains("journal_inline_test")),
-        "expected inline test matched by file path: {:?}",
-        scoped.tests
-    );
-    assert_eq!(scoped.clusters[0].test_count, 1);
+    let scoped = engine
+        .scan_report(&ael_engine::ScanOptions {
+            path: Some("crates/journal".to_owned()),
+            symbols: true,
+            internal: true,
+            tests: true,
+            ..Default::default()
+        })
+        .unwrap();
+    assert_eq!(scoped.group_by, "unit");
+    assert_eq!(scoped.groups.items.len(), 1);
+    assert_eq!(scoped.groups.items[0].group, "crates/journal");
 
-    // Serializing and deserializing a scoped RepoScan (as the daemon protocol does) must render
-    // byte-for-byte identical Markdown without losing tests or cluster test counts.
+    let syms = scoped.symbols.as_ref().unwrap();
+    assert!(
+        syms.items
+            .iter()
+            .any(|s| s.symbol.contains("Manager::maintenance") && s.internal),
+        "expected pub(crate) Manager::maintenance: {:?}",
+        syms.items
+    );
+    let tests = scoped.tests.as_ref().unwrap();
+    assert!(
+        tests
+            .items
+            .iter()
+            .any(|t| t.sample_symbols.iter().any(|s| s.contains("journal_inline_test"))),
+        "expected inline test in --tests: {:?}",
+        tests.items
+    );
+
+    // Serde round-trip produces identical Markdown.
     let roundtripped: ael_engine::RepoScan =
         serde_json::from_str(&serde_json::to_string(&scoped).unwrap()).unwrap();
-    assert_eq!(
-        roundtripped.render_markdown_scoped(true, Some("src/journal")),
-        scoped.render_markdown_scoped(true, Some("src/journal")),
-        "scoped scan Markdown must match across serde round-trip"
-    );
-    assert!(
-        roundtripped
-            .render_markdown_scoped(true, Some("src/journal"))
-            .contains("journal_inline_test")
-    );
+    assert_eq!(roundtripped.render_markdown(), scoped.render_markdown());
+
+    // `--jsonl` streams normalized relational rows.
+    let jsonl = engine
+        .scan_jsonl(&ael_engine::ScanOptions {
+            internal: true,
+            ..Default::default()
+        })
+        .unwrap();
+    let types: BTreeSet<String> = jsonl
+        .lines()
+        .map(|l| serde_json::from_str::<serde_json::Value>(l).unwrap()["record_type"].as_str().unwrap().to_owned())
+        .collect();
+    assert!(types.contains("unit"), "{types:?}");
+    assert!(types.contains("file"), "{types:?}");
+    assert!(types.contains("symbol"), "{types:?}");
 }
 
 #[test]
-fn init_from_scan_owns_barrels_and_scaffolds_large_child_clusters() {
+fn init_auto_ignores_keep_barrels_owned_and_ignore_declarations_configs_and_fixtures() {
     let repo = TestRepo::non_git();
     repo.write(
         "src/api/handler.ts",
@@ -2279,10 +2202,7 @@ fn init_from_scan_owns_barrels_and_scaffolds_large_child_clusters() {
     .write("src/adapter/bun/index.ts", "export { run } from './run';\n")
     .write(
         "src/adapter/bun/run.ts",
-        &format!(
-            "{}export function run() {{ return 1; }}\n",
-            "// padding\n".repeat(500)
-        ),
+        "export function run() { return 1; }\n",
     )
     .write(
         "src/adapter/types.ts",
@@ -2296,7 +2216,7 @@ fn init_from_scan_owns_barrels_and_scaffolds_large_child_clusters() {
     .write("vite.config.ts", "export default {};\n")
     .write("src/adapter/fixtures/data.ts", "export const data = 1;\n");
 
-    init_workspace_from_scan(repo.root(), Some("barrel"), &[], &[]).unwrap();
+    init_workspace_with_auto_ignores(repo.root(), Some("barrel"), &[], &[]).unwrap();
 
     let ignores = ael_kcl::load_ignore_patterns(&repo.path(".ael")).unwrap();
     let filter = effective_ignore_filter(&ignores);
@@ -2311,107 +2231,88 @@ fn init_from_scan_owns_barrels_and_scaffolds_large_child_clusters() {
         filter.is_ignored("src/adapter/fixtures/data.ts"),
         "{ignores:?}"
     );
+}
 
-    let spec = std::fs::read_to_string(repo.path(".ael/system.k")).unwrap();
-    assert!(spec.contains("# Candidate forbids"), "{spec}");
-    assert!(
-        spec.contains("#     ael.Forbid(ref.component(\"api\"))"),
-        "{spec}"
-    );
-
-    let ws = ael_kcl::load_workspace(repo.root()).unwrap();
-    let adapter = EntityKey::new(EntityKind::Component, "adapter");
-    let bun = EntityKey::new(EntityKind::Component, "bun");
-    assert_eq!(
-        ws.graph.component_ancestors(&bun),
-        vec![bun.clone(), adapter.clone()]
-    );
-    assert_eq!(ws.graph.owned_globs(&adapter), ["src/adapter/**"]);
-    assert_eq!(ws.graph.owned_globs(&bun), ["src/adapter/bun/**"]);
-
-    let index = SymbolIndex::build(repo.root(), filter.patterns());
-    let bound = BoundWorkspace::in_memory(&ws.graph, &index);
-    assert!(
-        bound
-            .file_components("src/adapter/bun/index.ts")
-            .contains(&&bun)
-    );
+#[test]
+fn scan_does_not_self_pair_inline_rust_tests_and_discovers_importing_tests() {
+    let repo = TestRepo::non_git();
+    repo.write("src/lib.rs", "pub mod core;\n")
+        .write(
+            "src/core.rs",
+            "pub fn compute() -> i32 { 42 }\n#[cfg(test)]\nmod tests {\n    #[test]\n    fn inline_test() { assert_eq!(super::compute(), 42); }\n}\n",
+        )
+        .write(
+            "tests/integration.rs",
+            "use crate::core::compute;\n#[test]\nfn external_test() { assert_eq!(compute(), 42); }\n",
+        );
 
     let mut engine = ael_engine::Engine::new(ael_engine::EngineConfig::new(repo.root())).unwrap();
-    let check = engine.check(&ael_engine::CheckOptions::default()).unwrap();
-    assert!(check.passed(), "{:?}", check.diagnostics());
+    let anchors = engine
+        .scan_anchors("src/core.rs", None, false, 0)
+        .unwrap();
+    assert!(anchors.contains("# inline test symbols:"), "{anchors}");
+    assert!(anchors.contains("inline_test"), "{anchors}");
+    assert!(anchors.contains("# importing tests:"), "{anchors}");
+    assert!(anchors.contains("impl.file(\"tests/integration.rs\")"), "{anchors}");
+    assert!(
+        !anchors.contains("impl.file(\"src/core.rs\")"),
+        "must never emit whole-file self-binding for inline tests:\n{anchors}"
+    );
+
+    // A production file containing inline `#[cfg(test)]` that imports `src/core.rs` must NEVER be
+    // suggested as an `impl.file` verifier for `src/core.rs`!
+    repo.write(
+        "src/caller.rs",
+        "use crate::core::compute;\npub fn call() -> i32 { compute() }\n#[cfg(test)]\nmod tests { #[test] fn caller_test() {} }\n",
+    );
+    let anchors_after = engine
+        .scan_anchors("src/core.rs", None, false, 0)
+        .unwrap();
+    assert!(
+        !anchors_after.contains("src/caller.rs"),
+        "production file with inline #[cfg(test)] must not be suggested as a verifier:\n{anchors_after}"
+    );
 }
 
 #[test]
-fn scan_summary_json_keeps_counts_and_import_analysis_without_symbol_details() {
+fn scan_jsonl_deduplicates_grouped_imports_and_respects_git_window_zero() {
     let repo = TestRepo::non_git();
     repo.write(
-        "src/api/handler.ts",
-        "import { save } from '../storage/db';\nexport function handle() { return save(); }\n",
+        "src/lib.rs",
+        "pub mod util;\nuse crate::util::{alpha, beta};\npub fn run() { alpha(); beta(); }\n",
     )
-    .write(
-        "src/storage/db.ts",
-        "export function save() { return 1; }\n",
-    )
-    .write("tests/api.rs", "#[test]\nfn handles_requests() {}\n");
-    let scan = RepoScan::from_index(&SymbolIndex::build(repo.root(), &[]));
-    let full = serde_json::to_value(&scan).unwrap();
-    let summary = scan.without_symbols();
-    let compact = serde_json::to_value(&summary).unwrap();
+    .write("src/util.rs", "pub fn alpha() {}\npub fn beta() {}\n");
 
-    for field in ["modules", "tests"] {
-        assert!(!full[field].as_array().unwrap().is_empty(), "{field}");
-        assert!(compact.get(field).is_none(), "{field}");
-    }
-    for field in ["subsystem_edges", "hubs", "candidate_forbids"] {
-        assert!(!full[field].as_array().unwrap().is_empty(), "{field}");
-        assert_eq!(compact[field], full[field], "{field}");
-    }
-    let mut clusters = full["clusters"].as_array().unwrap().clone();
-    for cluster in &mut clusters {
-        assert!(cluster.as_object_mut().unwrap().remove("files").is_some());
-    }
-    assert_eq!(compact["clusters"], json!(clusters));
+    let mut engine = ael_engine::Engine::new(ael_engine::EngineConfig::new(repo.root())).unwrap();
+    let scan = engine
+        .scan_report(&ael_engine::ScanOptions {
+            git_window: 0,
+            ..Default::default()
+        })
+        .unwrap();
+    assert!(scan.git.disabled);
+    assert!(scan.render_markdown().contains("**Git:** disabled"));
+
+    let jsonl = engine
+        .scan_jsonl(&ael_engine::ScanOptions {
+            git_window: 0,
+            ..Default::default()
+        })
+        .unwrap();
+    let import_rows: Vec<serde_json::Value> = jsonl
+        .lines()
+        .map(|l| serde_json::from_str::<serde_json::Value>(l).unwrap())
+        .filter(|v| v["record_type"] == "import" && v["from"] == "src/lib.rs" && v["to"] == "src/util.rs")
+        .collect();
     assert_eq!(
-        serde_json::from_value::<RepoScan>(compact).unwrap(),
-        summary
+        import_rows.len(),
+        1,
+        "grouped `use` on the same line must emit one deduplicated import row: {import_rows:?}"
     );
 }
 
 #[test]
-fn scan_import_hubs_rank_distinct_importers_and_break_ties_by_path() {
-    let repo = TestRepo::non_git();
-    repo.write("src/base/alpha.ts", "export const alpha = 1;\n")
-        .write("src/base/beta.ts", "export const beta = 2;\n")
-        .write("src/base/common.ts", "export const one = 1, two = 2;\n")
-        .write(
-            "src/api/main.ts",
-            "import { alpha } from '../base/alpha';\nimport { beta } from '../base/beta';\n\
-             import { one } from '../base/common';\nimport { two } from '../base/common';\n",
-        )
-        .write("src/ui/view.ts", "import { one } from '../base/common';\n")
-        .write(
-            "generated/data.ts",
-            "import { alpha } from '../src/base/alpha';\n",
-        );
-    let scan = RepoScan::from_index(&SymbolIndex::build(repo.root(), &[]));
-
-    assert_eq!(
-        serde_json::to_value(&scan).unwrap()["hubs"],
-        json!([
-            {"file": "src/base/common.ts", "importer_count": 2},
-            {"file": "src/base/alpha.ts", "importer_count": 1},
-            {"file": "src/base/beta.ts", "importer_count": 1},
-        ])
-    );
-    assert!(
-        scan.render_markdown()
-            .contains("| `src/base/common.ts` | 2 |")
-    );
-}
-
-#[test]
-fn scan_candidate_forbids_reverse_one_way_edges_and_survive_path_scoping() {
+fn scan_detects_cycles_instability_neutral_one_way_edges_and_paging() {
     let repo = TestRepo::non_git();
     repo.write("src/api/main.ts", "import { base } from '../base/main';\n")
         .write(
@@ -2423,29 +2324,44 @@ fn scan_candidate_forbids_reverse_one_way_edges_and_survive_path_scoping() {
             "import { base } from '../base/main';\nexport const core = 1;\n",
         )
         .write("src/ui/main.ts", "import { core } from '../core/main';\n");
-    let scan = RepoScan::from_index(&SymbolIndex::build(repo.root(), &[]));
 
-    assert_eq!(
-        serde_json::to_value(&scan).unwrap()["candidate_forbids"],
-        json!([
-            {"from": "src/base", "to": "src/api"},
-            {"from": "src/core", "to": "src/ui"},
-        ])
+    let mut engine = ael_engine::Engine::new(ael_engine::EngineConfig::new(repo.root())).unwrap();
+    let scan = engine.scan().unwrap();
+    // `src/base` <-> `src/core` form a Tarjan SCC cycle!
+    assert_eq!(scan.cycles.len(), 1);
+    assert_eq!(scan.cycles[0].groups, vec!["src/base", "src/core"]);
+    // Neutral one-way edges (NOT reversed "candidate forbids").
+    assert!(
+        scan.one_way_edges
+            .items
+            .iter()
+            .any(|e| e.from == "src/api" && e.to == "src/base"),
+        "{:?}",
+        scan.one_way_edges.items
     );
+    assert!(
+        scan.one_way_edges
+            .items
+            .iter()
+            .any(|e| e.from == "src/ui" && e.to == "src/core"),
+        "{:?}",
+        scan.one_way_edges.items
+    );
+    assert!(scan.tests.is_none(), "default scan must omit test dump");
 
-    let scoped = scan.filtered_for_path("src/api/main.ts");
+    // Paging with --limit 2 emits exact continuation command.
+    let paged = engine
+        .scan_report(&ael_engine::ScanOptions {
+            section: Some("groups".to_owned()),
+            offset: 0,
+            limit: 2,
+            ..Default::default()
+        })
+        .unwrap();
+    assert_eq!(paged.groups.items.len(), 2);
+    assert_eq!(paged.groups.total, 4);
     assert_eq!(
-        serde_json::to_value(&scoped).unwrap()["candidate_forbids"],
-        json!([{"from": "src/base", "to": "src/api"}])
+        paged.groups.next_command.as_deref(),
+        Some("ael scan --section groups --offset 2 --limit 2")
     );
-    assert_eq!(
-        serde_json::to_value(&scoped).unwrap()["subsystem_edges"],
-        json!([
-            {"subsystem": "src/api", "imports": ["src/base"], "imported_by": []},
-            {"subsystem": "src/base", "imports": [], "imported_by": ["src/api"]},
-        ])
-    );
-    let markdown = scoped.render_markdown_scoped(false, Some("src/api/main.ts"));
-    assert!(markdown.contains("## Candidate forbids (reverse of one-way edges)"));
-    assert!(markdown.contains("- `src/base` forbids `src/api`"));
 }

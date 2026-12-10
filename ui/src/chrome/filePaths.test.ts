@@ -56,30 +56,57 @@ describe('workspaceFiles', () => {
   });
 
   it('adds what the scan read', () => {
+    const emptyPage = { items: [], limit: 15, offset: 0, total: 0 };
     const files = workspaceFiles([], {
-      clusters: [
-        {
-          directory: 'src',
-          external_dir_imports: [],
-          file_count: 1,
-          files: ['src/main.c'],
-          owns_globs: [],
-          public_functions_count: 0,
-        } as never,
-      ],
-      modules: [
-        {
-          crate_imports: [],
-          file: 'src/util.c',
-          lines: 10,
-          module: 'util',
-          owns_glob: 'src/util.c',
-          public_functions: [],
-          public_types: [],
-        },
-      ],
-      tests: ['test/util.test'],
-      unresolved_symbol_count: 0,
+      build_units: emptyPage,
+      cochanges: emptyPage,
+      external_imports: emptyPage,
+      file_count: 2,
+      git: { commits_scanned: 1, disabled: false, git_available: true, shallow: false },
+      group_by: 'dir',
+      groups: emptyPage,
+      has_c_files: false,
+      hotspots: {
+        items: [{ commits: 1, file: 'src/main.c', loc: 10, score: 10 }],
+        limit: 15,
+        offset: 0,
+        total: 1,
+      },
+      languages: ['C'],
+      manifests: {},
+      one_way_edges: emptyPage,
+      public_fn_count: 0,
+      public_type_count: 0,
+      symbols: {
+        items: [
+          {
+            file: 'src/util.c',
+            importer_count: 0,
+            internal: false,
+            kind: 'function',
+            line: 1,
+            precision: 'file-level',
+            symbol: 'util',
+          },
+        ],
+        limit: 15,
+        offset: 0,
+        total: 1,
+      },
+      tests: {
+        items: [
+          {
+            imports_prod: [],
+            sample_symbols: [],
+            test_file: 'test/util.test',
+            test_symbols: 1,
+          },
+        ],
+        limit: 15,
+        offset: 0,
+        total: 1,
+      },
+      total_lines: 20,
     });
     expect(files).toEqual(['src/main.c', 'src/util.c', 'test/util.test']);
   });

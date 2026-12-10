@@ -11,12 +11,10 @@ ael.Component("ael_model") {
         ael.Forbid(ref.component("ael_ast")) { per = [ref.constraint("six_crate_layering")] }
         ael.Forbid(ref.component("ael_kcl")) { per = [ref.constraint("six_crate_layering"), ref.invariant("model_zero_kcl_deps")] }
         ael.Forbid(ref.component("ael_engine")) { per = [ref.constraint("six_crate_layering")] }
-        ael.Forbid(ref.component("ael_mcp")) { per = [ref.constraint("six_crate_layering")] }
         ael.Forbid(ref.component("ael_cli")) { per = [ref.constraint("six_crate_layering")] }
         ael.Forbid(ref.component("kcl_runtime")) { per = [ref.invariant("model_zero_kcl_deps")] }
         ael.Forbid(ref.component("tree_sitter")) { per = [ref.invariant("model_zero_kcl_deps")] }
         ael.Forbid(ref.component("gix")) { per = [ref.invariant("model_zero_kcl_deps")] }
-        ael.Forbid(ref.component("rmcp")) { per = [ref.constraint("six_crate_layering")] }
     ]
     satisfies = [ref.requirement("code_free_comprehension")]
     preserves = [

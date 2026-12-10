@@ -1,1136 +1,368 @@
-//! Read-only inventory of indexed source clusters, ownership globs, scoped anchors, and tests.
+//! Neutral, bounded, section-paginated repository fact queries (`ael scan`) and `--jsonl` export.
 
 use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet};
+use std::path::Path;
 
 use ael_ast::model::{TypeScriptBindings, TypeScriptExports};
-use ael_ast::paths::{dir_of, escape_glob_path};
+use ael_ast::paths::dir_of;
 use ael_ast::{ImportRef, LanguageId, SymbolIndex, SymbolSpan, normalize_repo_path};
 use askama::Template;
 use serde::{Deserialize, Serialize};
+use serde_json::json;
 
-use crate::bound::{AnchorResolution, BoundWorkspace};
+use crate::bound::BoundWorkspace;
+use crate::drift::effective_ignore_filter;
+use crate::error::{EngineError, EngineResult};
+use crate::git::{DEFAULT_GIT_WINDOW, GitBehaviorReport, GitHistoryStatus};
+use crate::ignore::suggested_ignore_for_path;
+use crate::manifests::{BuildUnit, ManifestFacts};
+use crate::reconcile::{PagedSection, tarjan_sccs};
 use crate::render::code_list;
-use crate::scaffold::{subsystem_group_for_file, suggested_ignore_for_path};
 
-/// Coarse directed cross-subsystem import summary surfaced in full-repo `ael scan` to make
-/// one-way layers, leaf subsystems, and foundation layers immediately visible for `forbids`.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
-pub struct SubsystemEdgeSummary {
-    pub subsystem: String,
-    pub imports: BTreeSet<String>,
-    pub imported_by: BTreeSet<String>,
+const SUMMARY_DIRECTORY_LIMIT: usize = 5;
+
+/// Default row cap per ranked table in `ael scan`.
+pub const DEFAULT_SCAN_LIMIT: usize = 15;
+
+/// Valid `--section` values for `ael scan`.
+pub const SCAN_SECTIONS: &[&str] = &[
+    "units", "groups", "one-way", "external", "hotspots", "cochange", "symbols", "tests",
+];
+
+/// Grouping granularity for `ael scan`.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ScanGroupBy {
+    /// Use `unit` when a multi-unit manifest exists, otherwise `dir`.
+    #[default]
+    Auto,
+    Unit,
+    Dir,
+    File,
 }
 
-/// A resolved import target ranked by how many distinct production files import it.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
-pub struct ImportHub {
-    pub file: String,
-    pub importer_count: usize,
+impl ScanGroupBy {
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Auto => "auto",
+            Self::Unit => "unit",
+            Self::Dir => "dir",
+            Self::File => "file",
+        }
+    }
 }
 
-/// A proposed boundary in the reverse direction of an observed one-way import edge.
-#[derive(
-    Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, schemars::JsonSchema,
-)]
-pub struct CandidateForbid {
+/// Options controlling `Engine::scan_report`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ScanOptions {
+    #[serde(default)]
+    pub group_by: ScanGroupBy,
+    #[serde(default)]
+    pub path: Option<String>,
+    #[serde(default)]
+    pub section: Option<String>,
+    #[serde(default)]
+    pub offset: usize,
+    #[serde(default = "default_scan_limit")]
+    pub limit: usize,
+    #[serde(default)]
+    pub symbols: bool,
+    #[serde(default)]
+    pub internal: bool,
+    #[serde(default)]
+    pub tests: bool,
+    #[serde(default = "default_git_window")]
+    pub git_window: usize,
+}
+
+const fn default_scan_limit() -> usize {
+    DEFAULT_SCAN_LIMIT
+}
+
+const fn default_git_window() -> usize {
+    DEFAULT_GIT_WINDOW
+}
+
+impl Default for ScanOptions {
+    fn default() -> Self {
+        Self {
+            group_by: ScanGroupBy::Auto,
+            path: None,
+            section: None,
+            offset: 0,
+            limit: DEFAULT_SCAN_LIMIT,
+            symbols: false,
+            internal: false,
+            tests: false,
+            git_window: DEFAULT_GIT_WINDOW,
+        }
+    }
+}
+
+/// A bounded inventory of indexed production source, without inferred architecture.
+#[derive(Debug)]
+pub struct ScanSummary {
+    pub file_count: usize,
+    pub language_count: usize,
+    pub symbol_count: usize,
+    pub directory_count: usize,
+    /// Distinct directed pairs of directories connected by a resolved import.
+    pub edge_count: usize,
+    /// Up to five directories ordered by descending file count, then path.
+    pub top_directories: Vec<(String, usize)>,
+}
+
+/// Summarize the live AST index without compiling or writing a workspace.
+#[must_use]
+pub fn scan_summary(root: &Path) -> ScanSummary {
+    let filter = effective_ignore_filter(&[]);
+    let index = SymbolIndex::build(root, filter.patterns());
+    let mut directories = BTreeMap::<_, Vec<_>>::new();
+    let mut file_count = 0;
+    for file in index.files() {
+        directories.entry(dir_of(file)).or_default().push(file);
+        file_count += 1;
+    }
+    let mut edge_count = 0;
+    let mut destinations = BTreeSet::new();
+    for (&source, files) in &directories {
+        for span in files.iter().flat_map(|file| index.file_imports(file)) {
+            for target in index.resolve_import_targets_detailed(span) {
+                if LanguageId::from_path(Path::new(span.file.as_str())) == Some(LanguageId::C)
+                    && target.via_reexport.is_some()
+                {
+                    continue;
+                }
+                let target = normalize_repo_path(&target.file);
+                let destination = dir_of(&target);
+                if source != destination
+                    && let Some((&directory, _)) = directories.get_key_value(destination)
+                {
+                    destinations.insert(directory);
+                }
+            }
+        }
+        edge_count += destinations.len();
+        destinations.clear();
+    }
+    let symbol_count = index
+        .spans()
+        .iter()
+        .filter(|span| !span.is_import() && !span.is_module())
+        .count();
+    let directory_count = directories.len();
+    let mut top: Vec<_> = directories
+        .into_iter()
+        .map(|(dir, files)| (dir, files.len()))
+        .collect();
+    top.sort_unstable_by_key(|&(path, count)| (Reverse(count), path));
+    ScanSummary {
+        file_count,
+        language_count: index.indexed_languages().len(),
+        symbol_count,
+        directory_count,
+        edge_count,
+        top_directories: top
+            .into_iter()
+            .take(SUMMARY_DIRECTORY_LIMIT)
+            .map(|(path, count)| (path.to_owned(), count))
+            .collect(),
+    }
+}
+
+/// Normalize and validate `--section` for `ael scan`.
+pub fn normalize_scan_section(raw: &str) -> EngineResult<&'static str> {
+    match raw.trim().to_ascii_lowercase().as_str() {
+        "units" | "build-units" | "build_units" => Ok("units"),
+        "groups" => Ok("groups"),
+        "one-way" | "one_way" | "one-way-edges" => Ok("one-way"),
+        "external" | "external-imports" | "external_imports" => Ok("external"),
+        "hotspots" => Ok("hotspots"),
+        "cochange" | "co-change" => Ok("cochange"),
+        "symbols" => Ok("symbols"),
+        "tests" => Ok("tests"),
+        other => Err(EngineError::InvalidInput(format!(
+            "unknown --section `{other}`; expected one of: {}",
+            SCAN_SECTIONS.join(", ")
+        ))),
+    }
+}
+
+/// Metrics for one grouped slice (unit, directory, or file).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
+pub struct GroupScanRow {
+    pub group: String,
+    pub files: usize,
+    pub loc: usize,
+    pub public_types: usize,
+    pub public_fns: usize,
+    pub fan_in: usize,
+    pub fan_out: usize,
+    pub instability: f64,
+    pub in_cycle: bool,
+    pub commits: usize,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub owners: Vec<String>,
+}
+
+/// Strongly connected component (import cycle) of 2+ groups.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+pub struct GroupCycle {
+    pub groups: Vec<String>,
+    pub crossing_edges: usize,
+}
+
+/// Neutral one-way directed import edge between two groups.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+pub struct NeutralOneWayEdge {
     pub from: String,
     pub to: String,
+    pub importing_files: usize,
+    pub samples: Vec<String>,
+    pub precision: String,
 }
 
-/// A public declaration that is imported or re-exported directly, or a colocated test.
+/// Raw external package/module/header imports observed in a group.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
-pub struct ScanEntrypoint {
+pub struct GroupExternalImports {
+    pub group: String,
+    pub imports: Vec<String>,
+    #[serde(default)]
+    pub total_imports: usize,
+}
+
+/// Git churn hotspot ranked by `commits * loc`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+pub struct GitHotspotRow {
+    pub file: String,
+    pub loc: usize,
+    pub commits: usize,
+    pub score: usize,
+}
+
+/// Git co-change pair with `has_import` indicator (`false` listed first).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
+pub struct ScanCoChangeRow {
+    pub file_a: String,
+    pub file_b: String,
+    pub shared_commits: usize,
+    pub jaccard: f64,
+    pub has_import: bool,
+}
+
+/// Ranked public (or internal) declaration surfaced via `--symbols`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+pub struct ScanSymbolRow {
     pub file: String,
     pub symbol: String,
+    pub kind: String,
+    pub line: usize,
+    pub internal: bool,
     pub importer_count: usize,
+    pub precision: String,
+}
+
+/// Detected test file and its linked production targets surfaced via `--tests`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+pub struct ScanTestLinkRow {
+    pub test_file: String,
+    pub test_symbols: usize,
+    pub sample_symbols: Vec<String>,
+    pub imports_prod: Vec<String>,
+}
+
+/// Bounded, neutral repository scan report (`ael scan`).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
+pub struct RepoScan {
+    pub group_by: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub test: Option<ScanTestAnchor>,
-}
-
-/// A file-qualified verification target associated with an entrypoint.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
-pub struct ScanTestAnchor {
-    pub file: String,
-    pub symbol: String,
-}
-
-/// Cluster inventory for a directory.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
-pub struct ClusterScan {
-    pub directory: String,
-    pub owns_globs: Vec<String>,
+    pub path_prefix: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub selected_section: Option<String>,
+    pub languages: Vec<String>,
     pub file_count: usize,
     pub total_lines: usize,
-    pub public_types_count: usize,
-    pub public_functions_count: usize,
+    pub public_type_count: usize,
+    pub public_fn_count: usize,
+    pub has_c_files: bool,
+    pub git: GitHistoryStatus,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub files: Vec<String>,
-    pub external_dir_imports: BTreeSet<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub owner: Option<String>,
-    #[serde(default)]
-    pub test_count: usize,
-}
-
-/// Per-module symbol and import inventory row.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
-pub struct ModuleScan {
-    pub module: String,
-    pub file: String,
-    pub owns_glob: String,
-    pub lines: usize,
-    pub public_types: BTreeSet<String>,
-    pub public_functions: BTreeSet<String>,
-    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
-    pub internal_symbols: BTreeSet<String>,
-    pub crate_imports: BTreeSet<String>,
-}
-
-/// Inventory sorted by module and file, emitting escaped ownership globs and file-qualified anchors.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
-pub struct RepoScan {
-    pub clusters: Vec<ClusterScan>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub modules: Vec<ModuleScan>,
-    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
-    pub tests: BTreeSet<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub message: Option<String>,
-    pub unresolved_symbol_count: usize,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub languages: Vec<String>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub ignored_patterns: Vec<String>,
+    pub configured_ignores: Vec<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub suggested_ignores: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ignore_summary: Option<String>,
+    pub manifests: ManifestFacts,
+    pub build_units: PagedSection<BuildUnit>,
+    pub groups: PagedSection<GroupScanRow>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub subsystem_edges: Vec<SubsystemEdgeSummary>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub hubs: Vec<ImportHub>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub candidate_forbids: Vec<CandidateForbid>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub entrypoints: Vec<ScanEntrypoint>,
-    #[serde(skip)]
-    test_files: Vec<(String, String)>,
+    pub cycles: Vec<GroupCycle>,
+    pub one_way_edges: PagedSection<NeutralOneWayEdge>,
+    pub external_imports: PagedSection<GroupExternalImports>,
+    pub hotspots: PagedSection<GitHotspotRow>,
+    pub cochanges: PagedSection<ScanCoChangeRow>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub symbols: Option<PagedSection<ScanSymbolRow>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tests: Option<PagedSection<ScanTestLinkRow>>,
 }
 
-struct ClusterAcc {
-    files: BTreeMap<String, usize>,
-    public_types_count: usize,
-    public_functions_count: usize,
-    external_dir_imports: BTreeSet<String>,
-}
-
-impl RepoScan {
-    /// Build a language-agnostic repository scan using [`SymbolIndex::resolve_import_targets`],
-    /// [`SymbolIndex::file_line_counts`], [`escape_glob_path`], and shortest unique `::`-aligned
-    /// anchors (with `impl.symbol("<qualified>", file = "<file>")` fallback).
-    #[must_use]
-    pub fn from_index(index: &SymbolIndex) -> Self {
-        Self::from_index_with_options(index, false)
-    }
-
-    /// Build a repository scan, optionally surfacing visibility-labeled internal declarations
-    /// (such as Rust `pub(crate)` / `pub(super)` items) alongside public declarations.
-    #[must_use]
-    pub fn from_index_with_options(index: &SymbolIndex, include_internal: bool) -> Self {
-        let file_max_lines = index.file_line_counts();
-        let mut modules: BTreeMap<(&str, &str), ModuleScan> = BTreeMap::new();
-        let mut file_primary_module: BTreeMap<&str, &str> = BTreeMap::new();
-        let mut lang_set: BTreeSet<&'static str> = BTreeSet::new();
-        let mut suggested_ignores = BTreeSet::new();
-        let production_subsystems: BTreeMap<_, _> = index
-            .files()
-            .filter_map(|file| {
-                if let Some(ignore) = suggested_ignore_for_path(file) {
-                    suggested_ignores.insert(ignore);
-                    return None;
-                }
-                Some((file, subsystem_group_for_file(file)))
-            })
-            .collect();
-
-        for span in index.spans().iter().filter(|span| span.is_module()) {
-            let (module, file) = (span.module_path.as_str(), span.file.as_str());
-            if let Some(lang) = LanguageId::from_path(std::path::Path::new(file)) {
-                lang_set.insert(lang.display_name());
-            }
-            let lines = file_max_lines
-                .get(file)
-                .copied()
-                .unwrap_or_else(|| span.end_line().saturating_sub(span.start_line()) + 1);
-            file_primary_module
-                .entry(file)
-                .and_modify(|existing| {
-                    if module.len() < existing.len() {
-                        *existing = module;
-                    }
-                })
-                .or_insert(module);
-            modules.entry((module, file)).or_insert_with(|| ModuleScan {
-                module: module.to_string(),
-                file: file.to_string(),
-                owns_glob: suggested_owns_glob(file),
-                lines,
-                public_types: BTreeSet::new(),
-                public_functions: BTreeSet::new(),
-                internal_symbols: BTreeSet::new(),
-                crate_imports: BTreeSet::new(),
-            });
-        }
-
-        let mut tests = BTreeSet::new();
-        let mut test_files: Vec<(String, String)> = Vec::new();
-        let mut unresolved_symbol_count = 0;
-        let mut cluster_external_dirs: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
-        let mut sub_imports: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
-        let mut boundary_imports = BoundaryImports::new();
-        let mut importers: BTreeMap<String, BTreeSet<&str>> = BTreeMap::new();
-
-        for span in index.spans() {
-            let Some(module) = modules.get_mut(&(span.module_path.as_str(), span.file.as_str()))
-            else {
-                continue;
-            };
-            if span.is_import() {
-                let src_file = span.file.as_str();
-                let src_dir = dir_of(src_file);
-                let src_sub = production_subsystems.get(src_file).copied();
-                for target_file in index.resolve_import_targets(span) {
-                    let norm_target = normalize_repo_path(&target_file);
-                    if let Some(&target_mod) = file_primary_module.get(norm_target.as_ref())
-                        && target_mod != span.module_path
-                    {
-                        module.crate_imports.insert(target_mod.to_string());
-                    }
-                    let dst_dir = dir_of(norm_target.as_ref());
-                    if dst_dir != src_dir {
-                        cluster_external_dirs
-                            .entry(src_dir.to_string())
-                            .or_default()
-                            .insert(dst_dir.to_string());
-                    }
-                    if let (Some(src_sub), Some(&dst_sub)) =
-                        (src_sub, production_subsystems.get(norm_target.as_ref()))
-                    {
-                        if norm_target != src_file {
-                            importers
-                                .entry(norm_target.into_owned())
-                                .or_default()
-                                .insert(src_file);
-                        }
-                        if dst_sub != src_sub && src_sub != "." && dst_sub != "." {
-                            sub_imports
-                                .entry(src_sub.to_owned())
-                                .or_default()
-                                .insert(dst_sub.to_owned());
-                        }
-                        if src_sub != "." && dst_sub != "." {
-                            record_boundary_import(
-                                &mut boundary_imports,
-                                src_file,
-                                src_sub,
-                                dst_sub,
-                            );
-                            let src_cluster = child_cluster_for_file(src_file).unwrap_or(src_sub);
-                            let dst_cluster =
-                                child_cluster_for_file(&target_file).unwrap_or(dst_sub);
-                            if src_sub == dst_sub {
-                                if src_cluster != src_sub && dst_cluster != dst_sub {
-                                    record_boundary_import(
-                                        &mut boundary_imports,
-                                        src_file,
-                                        src_cluster,
-                                        dst_cluster,
-                                    );
-                                }
-                            } else {
-                                for (from, to) in [
-                                    (src_cluster, dst_sub),
-                                    (src_sub, dst_cluster),
-                                    (src_cluster, dst_cluster),
-                                ] {
-                                    record_boundary_import(
-                                        &mut boundary_imports,
-                                        src_file,
-                                        from,
-                                        to,
-                                    );
-                                }
-                            }
-                        }
-                    }
-                }
-                continue;
-            }
-            if !span.is_public_declaration() {
-                if include_internal
-                    && let Some(vis) = restricted_rust_visibility(span)
-                    && let Some(anchor) = scoped_declaration_anchor(index, span)
-                {
-                    module.internal_symbols.insert(format!("{vis} {anchor}"));
-                }
-                continue;
-            }
-            let Some(anchor) = scoped_declaration_anchor(index, span) else {
-                unresolved_symbol_count += 1;
-                continue;
-            };
-            if span.kind().is_type() {
-                module.public_types.insert(anchor);
-            } else {
-                module.public_functions.insert(anchor);
-            }
-        }
-
-        // Collect all repo-wide test targets (including tests under ignored production paths).
-        for span in index.verification_spans() {
-            if span.is_test() {
-                let canonical = span.canonical_name().into_owned();
-                if tests.insert(canonical.clone()) {
-                    test_files.push((span.file.as_str().to_string(), canonical));
-                }
-            }
-        }
-
-        let mut cluster_map: BTreeMap<String, ClusterAcc> = BTreeMap::new();
-        for m in modules.values() {
-            let dir = dir_of(&m.file).to_string();
-            let acc = cluster_map
-                .entry(dir.clone())
-                .or_insert_with(|| ClusterAcc {
-                    files: BTreeMap::new(),
-                    public_types_count: 0,
-                    public_functions_count: 0,
-                    external_dir_imports: cluster_external_dirs.remove(&dir).unwrap_or_default(),
-                });
-            let lines = file_max_lines
-                .get(m.file.as_str())
-                .copied()
-                .unwrap_or(m.lines);
-            acc.files.insert(m.file.clone(), lines);
-            acc.public_types_count += m.public_types.len();
-            acc.public_functions_count += m.public_functions.len();
-        }
-
-        let all_cluster_dirs: BTreeSet<String> = cluster_map.keys().cloned().collect();
-        let mut dir_has_child: BTreeSet<String> = BTreeSet::new();
-        for directory in &all_cluster_dirs {
-            let has_child = if directory == "." {
-                all_cluster_dirs.iter().any(|d| d != ".")
-            } else {
-                let prefix = format!("{directory}/");
-                all_cluster_dirs.iter().any(|d| d.starts_with(&prefix))
-            };
-            if has_child {
-                dir_has_child.insert(directory.clone());
-            }
-        }
-
-        // Attribute each detected test to the deepest matching cluster directory (or matching crate
-        // root `crates/<name>/...` when tests live in sibling `tests/` directories).
-        let mut cluster_test_counts: BTreeMap<String, usize> = BTreeMap::new();
-        for (test_file, _) in &test_files {
-            if let Some(cluster_dir) = attribute_test_to_cluster(test_file, &all_cluster_dirs) {
-                *cluster_test_counts.entry(cluster_dir).or_default() += 1;
-            }
-        }
-
-        let mut clusters = Vec::new();
-        for (directory, acc) in cluster_map {
-            let file_count = acc.files.len();
-            let total_lines = acc.files.values().copied().sum();
-            let files: Vec<String> = acc.files.into_keys().collect();
-
-            let has_child_cluster = dir_has_child.contains(&directory);
-            let owns_globs = if directory == "." || has_child_cluster {
-                files.iter().map(|f| escape_glob_path(f)).collect()
-            } else {
-                vec![format!("{}/**", escape_glob_path(&directory))]
-            };
-            let test_count = cluster_test_counts.remove(&directory).unwrap_or(0);
-
-            clusters.push(ClusterScan {
-                directory,
-                owns_globs,
-                file_count,
-                total_lines,
-                public_types_count: acc.public_types_count,
-                public_functions_count: acc.public_functions_count,
-                files,
-                external_dir_imports: acc.external_dir_imports,
-                owner: None,
-                test_count,
-            });
-        }
-
-        let mut module_list: Vec<ModuleScan> = modules.into_values().collect();
-        for m in &mut module_list {
-            let dir = dir_of(&m.file);
-            if dir == "." || dir_has_child.contains(dir) {
-                m.owns_glob = escape_glob_path(&m.file);
-            }
-        }
-
-        let mut candidate_forbids = reverse_one_way_edges(&boundary_imports);
-        let all_candidates: BTreeSet<_> = candidate_forbids.iter().cloned().collect();
-        candidate_forbids.retain(|edge| {
-            let from_path = format!("{}/_", edge.from);
-            let to_path = format!("{}/_", edge.to);
-            let from_root = subsystem_group_for_file(&from_path);
-            let to_root = subsystem_group_for_file(&to_path);
-            (from_root, to_root) == (edge.from.as_str(), edge.to.as_str())
-                || !all_candidates.contains(&CandidateForbid {
-                    from: from_root.to_owned(),
-                    to: to_root.to_owned(),
-                })
-        });
-        let mut sub_imported_by = BTreeMap::<String, BTreeSet<String>>::new();
-        for (src, targets) in &sub_imports {
-            for target in targets {
-                sub_imported_by
-                    .entry(target.clone())
-                    .or_default()
-                    .insert(src.clone());
-            }
-        }
-        let active_subsystems: BTreeSet<String> = sub_imports
-            .keys()
-            .chain(sub_imported_by.keys())
-            .cloned()
-            .collect();
-        let subsystem_edges: Vec<SubsystemEdgeSummary> = active_subsystems
-            .into_iter()
-            .map(|subsystem| SubsystemEdgeSummary {
-                imports: sub_imports.remove(&subsystem).unwrap_or_default(),
-                imported_by: sub_imported_by.remove(&subsystem).unwrap_or_default(),
-                subsystem,
-            })
-            .collect();
-        let mut hubs: Vec<_> = importers
-            .into_iter()
-            .map(|(file, sources)| ImportHub {
-                file,
-                importer_count: sources.len(),
-            })
-            .collect();
-        hubs.sort_by(|a, b| {
-            b.importer_count
-                .cmp(&a.importer_count)
-                .then_with(|| a.file.cmp(&b.file))
-        });
-
-        Self {
-            message: module_list
-                .is_empty()
-                .then(|| "No supported source files indexed.".to_string()),
-            clusters,
-            modules: module_list,
-            tests,
-            unresolved_symbol_count,
-            languages: lang_set.into_iter().map(str::to_owned).collect(),
-            ignored_patterns: Vec::new(),
-            suggested_ignores: suggested_ignores.into_iter().collect(),
-            subsystem_edges,
-            hubs,
-            candidate_forbids,
-            entrypoints: find_entrypoints(index, |file| production_subsystems.contains_key(file)),
-            test_files,
-        }
-    }
-
-    /// Return a path-scoped copy of this scan filtered to `path_prefix` (for both Markdown and
-    /// JSON callers), recomputing cluster counts and filtering inline/colocated tests by file path.
-    #[must_use]
-    pub fn filtered_for_path(&self, path_prefix: &str) -> Self {
-        let norm = normalize_repo_path(path_prefix.trim())
-            .trim_end_matches('/')
-            .to_string();
-        if norm.is_empty() {
-            return self.clone();
-        }
-        let modules: Vec<ModuleScan> = self
-            .modules
-            .iter()
-            .filter(|m| path_matches_prefix(&m.file, &norm))
-            .cloned()
-            .collect();
-        let matched_files: BTreeSet<&str> = modules.iter().map(|m| m.file.as_str()).collect();
-
-        let filtered_test_files: Vec<(String, String)> = self
-            .test_files
-            .iter()
-            .filter(|(file, _)| path_matches_prefix(file, &norm))
-            .cloned()
-            .collect();
-        let tests: BTreeSet<String> = if !self.test_files.is_empty() {
-            filtered_test_files
-                .iter()
-                .map(|(_, name)| name.clone())
-                .collect()
-        } else {
-            let colon_prefix = norm.replace('/', "::");
-            self.tests
-                .iter()
-                .filter(|name| name.starts_with(&colon_prefix))
-                .cloned()
-                .collect()
-        };
-
-        let mut mod_by_file: BTreeMap<&str, (usize, usize, usize)> = BTreeMap::new();
-        for m in &modules {
-            let entry = mod_by_file
-                .entry(m.file.as_str())
-                .or_insert((m.lines, 0, 0));
-            entry.0 = entry.0.max(m.lines);
-            entry.1 += m.public_types.len();
-            entry.2 += m.public_functions.len();
-        }
-
-        let surviving_dirs: BTreeSet<String> = self
-            .clusters
-            .iter()
-            .filter(|c| c.files.iter().any(|f| matched_files.contains(f.as_str())))
-            .map(|c| c.directory.clone())
-            .collect();
-        let mut cluster_test_counts: BTreeMap<String, usize> = BTreeMap::new();
-        for (tf, _) in &filtered_test_files {
-            if let Some(dir) = attribute_test_to_cluster(tf, &surviving_dirs) {
-                *cluster_test_counts.entry(dir).or_default() += 1;
-            }
-        }
-
-        let clusters: Vec<ClusterScan> = self
-            .clusters
-            .iter()
-            .filter_map(|c| {
-                let files: Vec<String> = c
-                    .files
-                    .iter()
-                    .filter(|f| matched_files.contains(f.as_str()))
-                    .cloned()
-                    .collect();
-                if files.is_empty() {
-                    return None;
-                }
-                let total_lines = files
-                    .iter()
-                    .filter_map(|f| mod_by_file.get(f.as_str()).map(|v| v.0))
-                    .sum();
-                let public_types_count = files
-                    .iter()
-                    .filter_map(|f| mod_by_file.get(f.as_str()).map(|v| v.1))
-                    .sum();
-                let public_functions_count = files
-                    .iter()
-                    .filter_map(|f| mod_by_file.get(f.as_str()).map(|v| v.2))
-                    .sum();
-                let test_count = cluster_test_counts.get(&c.directory).copied().unwrap_or(0);
-                Some(ClusterScan {
-                    directory: c.directory.clone(),
-                    owns_globs: c.owns_globs.clone(),
-                    file_count: files.len(),
-                    total_lines,
-                    public_types_count,
-                    public_functions_count,
-                    files,
-                    external_dir_imports: c.external_dir_imports.clone(),
-                    owner: c.owner.clone(),
-                    test_count,
-                })
-            })
-            .collect();
-
-        let mut lang_set: BTreeSet<&'static str> = BTreeSet::new();
-        for m in &modules {
-            if let Some(lang) = LanguageId::from_path(std::path::Path::new(&m.file)) {
-                lang_set.insert(lang.display_name());
-            }
-        }
-        let suggested_ignores: Vec<String> = self
-            .suggested_ignores
-            .iter()
-            .filter(|p| {
-                let base = p.trim_end_matches("/**");
-                path_matches_prefix(base, &norm)
-            })
-            .cloned()
-            .collect();
-
-        let touches_scope = |subsystem: &str| {
-            path_matches_prefix(subsystem, &norm) || path_matches_prefix(&norm, subsystem)
-        };
-        let subsystem_edges = self
-            .subsystem_edges
-            .iter()
-            .filter_map(|row| {
-                let keep = |peer: &&String| touches_scope(&row.subsystem) || touches_scope(peer);
-                let imports: BTreeSet<_> = row.imports.iter().filter(keep).cloned().collect();
-                let imported_by: BTreeSet<_> =
-                    row.imported_by.iter().filter(keep).cloned().collect();
-                (!imports.is_empty() || !imported_by.is_empty()).then(|| SubsystemEdgeSummary {
-                    subsystem: row.subsystem.clone(),
-                    imports,
-                    imported_by,
-                })
-            })
-            .collect();
-
-        Self {
-            clusters,
-            modules,
-            tests,
-            message: self.message.clone(),
-            unresolved_symbol_count: self.unresolved_symbol_count,
-            languages: lang_set.into_iter().map(str::to_owned).collect(),
-            ignored_patterns: self.ignored_patterns.clone(),
-            suggested_ignores,
-            subsystem_edges,
-            hubs: self
-                .hubs
-                .iter()
-                .filter(|hub| path_matches_prefix(&hub.file, &norm))
-                .cloned()
-                .collect(),
-            candidate_forbids: self
-                .candidate_forbids
-                .iter()
-                .filter(|edge| touches_scope(&edge.from) || touches_scope(&edge.to))
-                .cloned()
-                .collect(),
-            entrypoints: self
-                .entrypoints
-                .iter()
-                .filter(|entry| path_matches_prefix(&entry.file, &norm))
-                .cloned()
-                .collect(),
-            test_files: filtered_test_files,
-        }
-    }
-
-    /// Project the scan to cluster counts and import summaries for compact JSON.
-    /// Apply path filtering and ownership enrichment before projecting.
-    #[must_use]
-    pub fn without_symbols(&self) -> Self {
-        Self {
-            clusters: self
-                .clusters
-                .iter()
-                .map(|cluster| ClusterScan {
-                    files: Vec::new(),
-                    ..cluster.clone()
-                })
-                .collect(),
-            modules: Vec::new(),
-            tests: BTreeSet::new(),
-            message: self.message.clone(),
-            unresolved_symbol_count: self.unresolved_symbol_count,
-            languages: self.languages.clone(),
-            ignored_patterns: self.ignored_patterns.clone(),
-            suggested_ignores: self.suggested_ignores.clone(),
-            subsystem_edges: self.subsystem_edges.clone(),
-            hubs: self.hubs.clone(),
-            candidate_forbids: self.candidate_forbids.clone(),
-            entrypoints: representative_entrypoints(&self.entrypoints)
-                .cloned()
-                .collect(),
-            test_files: Vec::new(),
-        }
-    }
-
-    /// Attach configured `[ael] ignore` patterns from `.ael/kcl.mod`.
-    pub fn with_ignored_patterns(mut self, ignored: Vec<String>) -> Self {
-        self.ignored_patterns = ignored;
-        self
-    }
-
-    /// Best-effort enrichment of each cluster's `owner` column from a compiled [`BoundWorkspace`].
-    pub fn enrich_ownership(&mut self, bound: &BoundWorkspace<'_>) {
-        for cluster in &mut self.clusters {
-            let mut owners: BTreeSet<String> = BTreeSet::new();
-            let mut owned_files = 0usize;
-            for file in &cluster.files {
-                let cmps = bound.file_components(file);
-                if !cmps.is_empty() {
-                    owned_files += 1;
-                    for cmp in cmps {
-                        owners.insert(cmp.to_string());
-                    }
-                }
-            }
-            cluster.owner = Some(if owned_files == 0 {
-                "unowned".to_string()
-            } else if owned_files < cluster.files.len() {
-                "partial".to_string()
-            } else if owners.len() == 1 {
-                owners.into_iter().next().unwrap_or_else(|| "—".to_string())
-            } else {
-                "mixed".to_string()
-            });
-        }
-    }
-
-    /// Render the compact 1-screen cluster map as Markdown.
-    #[must_use]
-    pub fn render_markdown(&self) -> String {
-        self.render_markdown_filtered(false, None)
-    }
-
-    /// Render Markdown with optional per-symbol and test details.
-    #[must_use]
-    pub fn render_markdown_with_options(&self, include_symbols: bool) -> String {
-        self.render_markdown_filtered(include_symbols, None)
-    }
-
-    /// Render Markdown with optional per-symbol details and optional repo-relative `--path` prefix
-    /// filter (filters `self` by `path_prefix` first).
-    #[must_use]
-    pub fn render_markdown_filtered(
-        &self,
-        include_symbols: bool,
-        path_prefix: Option<&str>,
-    ) -> String {
-        let norm_prefix = path_prefix
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-            .map(|p| normalize_repo_path(p).trim_end_matches('/').to_string());
-        if let Some(prefix) = norm_prefix.as_deref() {
-            self.filtered_for_path(prefix)
-                .render_markdown_scoped(include_symbols, Some(prefix))
-        } else {
-            self.render_markdown_scoped(include_symbols, None)
-        }
-    }
-
-    /// Render Markdown for an already-scoped [`RepoScan`] without re-filtering (safe after
-    /// JSON/daemon deserialization where internal `test_files` metadata is skipped).
-    #[must_use]
-    pub fn render_markdown_scoped(
-        &self,
-        include_symbols: bool,
-        path_label: Option<&str>,
-    ) -> String {
-        let norm_prefix = path_label
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-            .map(|p| normalize_repo_path(p).trim_end_matches('/').to_string());
-        let view = self;
-
-        let file_count: usize = view.clusters.iter().map(|c| c.file_count).sum();
-        let total_lines: usize = view.clusters.iter().map(|c| c.total_lines).sum();
-        let total_types: usize = view.clusters.iter().map(|c| c.public_types_count).sum();
-        let total_fns: usize = view.clusters.iter().map(|c| c.public_functions_count).sum();
-        let languages = if view.languages.is_empty() {
-            "none".to_string()
-        } else {
-            view.languages.join(", ")
-        };
-
-        let ignore_summary = build_ignore_summary(&view.ignored_patterns, &view.suggested_ignores);
-
-        let compact = !include_symbols && view.clusters.len() > 12;
-        let mut displayed_clusters: Vec<_> = view.clusters.iter().collect();
-        if compact {
-            displayed_clusters
-                .sort_by_key(|cluster| (Reverse(cluster.file_count), &cluster.directory));
-            displayed_clusters.truncate(8);
-        }
-        let cluster_rows: Vec<ClusterRowView<'_>> = displayed_clusters
-            .into_iter()
-            .map(|c| ClusterRowView {
-                directory: &c.directory,
-                file_count: c.file_count,
-                total_lines: c.total_lines,
-                public_summary: format!(
-                    "{}t / {}f",
-                    c.public_types_count, c.public_functions_count
-                ),
-                owner: c.owner.as_deref().unwrap_or("—"),
-                imports: format_capped_list(&c.external_dir_imports, 3, "—"),
-                test_count: c.test_count,
-            })
-            .collect();
-
-        let modules: Vec<ModuleRowView<'_>> = if include_symbols {
-            view.modules
-                .iter()
-                .map(|m| ModuleRowView {
-                    module: &m.module,
-                    file: &m.file,
-                    lines: m.lines,
-                    owns_glob: &m.owns_glob,
-                    public_types: format_backtick_list(&m.public_types),
-                    public_functions: format_backtick_list(&m.public_functions),
-                    internal_symbols: format_backtick_list(&m.internal_symbols),
-                    imports: format_backtick_list(&m.crate_imports),
-                })
-                .collect()
-        } else {
-            Vec::new()
-        };
-
-        let filtered_tests: Vec<&str> = if include_symbols {
-            view.tests.iter().map(String::as_str).collect()
-        } else {
-            Vec::new()
-        };
-
-        let subsystem_edges = if norm_prefix.is_none() && !compact {
-            view.subsystem_edges
-                .iter()
-                .map(|edge| SubsystemEdgeRowView {
-                    subsystem: &edge.subsystem,
-                    imports: format_capped_list(&edge.imports, 6, "— (foundation)"),
-                    imported_by: format_capped_list(&edge.imported_by, 6, "— (leaf)"),
-                })
-                .collect()
-        } else {
-            Vec::new()
-        };
-        let limit = if compact {
-            10
-        } else {
-            view.candidate_forbids.len()
-        };
-        let candidate_forbids = view.candidate_forbids.iter().take(limit).collect();
-        let entrypoints = if include_symbols {
-            view.entrypoints.iter().collect()
-        } else if compact {
-            let mut shown_subsystems = BTreeSet::new();
-            let (subsystems, remaining): (Vec<_>, Vec<_>) =
-                representative_entrypoints(&view.entrypoints).partition(|entry| {
-                    shown_subsystems.insert(subsystem_group_for_file(&entry.file))
-                });
-            subsystems.into_iter().chain(remaining).take(11).collect()
-        } else {
-            representative_entrypoints(&view.entrypoints).collect()
-        };
-
-        let tpl = ScanTemplate {
-            cluster_count: view.clusters.len(),
-            file_count,
-            total_lines,
-            empty_message: view.message.as_deref(),
-            languages,
-            total_types,
-            total_fns,
-            total_tests: view.tests.len(),
-            ignore_summary,
-            omitted_clusters: view.clusters.len() - cluster_rows.len(),
-            clusters: cluster_rows,
-            subsystem_edges,
-            hubs: &view.hubs[..view.hubs.len().min(if compact { 3 } else { 10 })],
-            entrypoints,
-            candidate_forbids,
-            include_symbols,
-            path_prefix: norm_prefix.as_deref(),
-            modules,
-            filtered_tests,
-            unresolved_symbol_count: view.unresolved_symbol_count,
-        };
-        let mut rendered = tpl.render().expect("scan.md template rendering");
-        if !rendered.ends_with('\n') {
-            rendered.push('\n');
-        }
-        rendered
-    }
-}
-
-#[derive(Template)]
-#[template(path = "scan.md", escape = "none")]
-struct ScanTemplate<'a> {
-    cluster_count: usize,
-    file_count: usize,
-    total_lines: usize,
-    empty_message: Option<&'a str>,
-    languages: String,
-    total_types: usize,
-    total_fns: usize,
-    total_tests: usize,
-    ignore_summary: Option<String>,
-    clusters: Vec<ClusterRowView<'a>>,
-    subsystem_edges: Vec<SubsystemEdgeRowView<'a>>,
-    hubs: &'a [ImportHub],
-    candidate_forbids: Vec<&'a CandidateForbid>,
-    entrypoints: Vec<&'a ScanEntrypoint>,
-    omitted_clusters: usize,
-    include_symbols: bool,
-    path_prefix: Option<&'a str>,
-    modules: Vec<ModuleRowView<'a>>,
-    filtered_tests: Vec<&'a str>,
-    unresolved_symbol_count: usize,
-}
-
-struct ClusterRowView<'a> {
-    directory: &'a str,
-    file_count: usize,
-    total_lines: usize,
-    public_summary: String,
-    owner: &'a str,
-    imports: String,
-    test_count: usize,
-}
-
-struct SubsystemEdgeRowView<'a> {
-    subsystem: &'a str,
-    imports: String,
-    imported_by: String,
-}
-
-fn format_capped_list(items: &BTreeSet<String>, max_shown: usize, empty_label: &str) -> String {
-    if items.is_empty() {
-        return empty_label.to_string();
-    }
-    let shown = code_list(items.iter().take(max_shown));
-    if items.len() > max_shown {
-        format!("{shown} +{}", items.len() - max_shown)
-    } else {
-        shown
-    }
-}
-
-struct ModuleRowView<'a> {
-    module: &'a str,
-    file: &'a str,
-    lines: usize,
-    owns_glob: &'a str,
-    public_types: Option<String>,
-    public_functions: Option<String>,
-    internal_symbols: Option<String>,
-    imports: Option<String>,
-}
-
-/// Extract Rust restricted visibility (`pub(crate)`, `pub(super)`, `pub(in ...)`) from a
-/// non-public definition's normalized signature header.
-fn restricted_rust_visibility(span: &SymbolSpan) -> Option<&str> {
-    let decl = span.as_decl()?;
-    if decl.is_public || decl.is_test || !decl.is_definition {
-        return None;
-    }
-    let sig = decl.signature.as_deref()?;
-    if !sig.starts_with("pub(") {
-        return None;
-    }
-    let close = sig.find(')')?;
-    Some(&sig[..=close])
-}
-
-fn format_backtick_list(items: &BTreeSet<String>) -> Option<String> {
-    if items.is_empty() {
-        return None;
-    }
-    Some(code_list(items))
-}
-
-fn path_matches_prefix(file: &str, prefix: &str) -> bool {
+fn matches_prefix(file: &str, prefix: Option<&str>) -> bool {
+    let Some(prefix) = prefix.map(|p| p.trim_end_matches('/')).filter(|p| !p.is_empty()) else {
+        return true;
+    };
     file == prefix
         || file
             .strip_prefix(prefix)
             .is_some_and(|rest| rest.starts_with('/'))
 }
 
-pub(crate) type BoundaryImports<'a> = BTreeMap<String, BTreeMap<String, BTreeSet<&'a str>>>;
-
-pub(crate) fn record_boundary_import<'a>(
-    imports: &mut BoundaryImports<'a>,
-    file: &'a str,
-    from: &str,
-    to: &str,
-) {
-    if from != to {
-        imports
-            .entry(from.to_owned())
-            .or_default()
-            .entry(to.to_owned())
-            .or_default()
-            .insert(file);
-    }
-}
-
-pub(crate) fn reverse_one_way_edges(imports: &BoundaryImports<'_>) -> Vec<CandidateForbid> {
-    let mut forbids = Vec::new();
-    for (from, targets) in imports {
-        for (to, files) in targets {
-            if !imports
-                .get(to)
-                .is_some_and(|reverse| reverse.contains_key(from))
-            {
-                forbids.push((
-                    Reverse(files.len()),
-                    CandidateForbid {
-                        from: to.clone(),
-                        to: from.clone(),
-                    },
-                ));
-            }
-        }
-    }
-    forbids.sort_unstable();
-    forbids.into_iter().map(|(_, forbid)| forbid).collect()
-}
-
-fn child_cluster_for_file(file: &str) -> Option<&str> {
-    let root = subsystem_group_for_file(file);
-    let rest = file.strip_prefix(root)?.strip_prefix('/')?;
-    let (child, _) = rest.split_once('/')?;
-    Some(&file[..root.len() + 1 + child.len()])
-}
-
-pub(crate) fn find_entrypoints(
-    index: &SymbolIndex,
-    include_file: impl Fn(&str) -> bool,
-) -> Vec<ScanEntrypoint> {
-    let mut tests = BTreeMap::new();
-    for test in index
-        .verification_spans()
-        .iter()
-        .filter(|span| span.is_test())
-    {
-        let file = test.file.as_str();
-        let symbol = test.canonical_name();
-        if index
-            .resolve_verification_target_in(Some(file), &symbol)
-            .len()
-            == 1
-        {
-            tests.entry(file).or_insert_with(|| ScanTestAnchor {
-                file: file.to_owned(),
-                symbol: symbol.into_owned(),
-            });
-        }
-    }
-
-    let mut colocated = BTreeMap::new();
-    let mut declarations = BTreeMap::<&str, Vec<_>>::new();
-    for span in index.spans().iter().filter(|span| {
-        span.is_public_declaration() && !span.is_test() && span.qualified == span.name
-    }) {
-        let file = span.file.as_str();
-        if include_file(file) {
-            declarations.entry(file).or_default().push(span);
-        }
-    }
-    for file in index.files().filter(|file| include_file(file)) {
-        if let Some(test) = matching_test(file, &tests) {
-            colocated.insert(file, test);
-        }
-    }
-
-    let mut importers = BTreeMap::<_, BTreeSet<_>>::new();
-    let mut forwarded_tests = BTreeMap::new();
-    for file in index.files().filter(|file| include_file(file)) {
-        for import in index.file_imports(file) {
-            let reexport = import.import_binding().is_some_and(|b| b.is_reexport)
-                || matches!(
-                    import.import_ref(),
-                    Some(ImportRef::TypeScriptPath {
-                        bindings: Some(TypeScriptBindings::Reexport(_)),
-                        ..
-                    })
-                );
-            for target in index.resolve_import_targets(import) {
-                if target == file {
-                    continue;
-                }
-                for &decl in declarations.get(target.as_str()).into_iter().flatten() {
-                    if !import_mentions(import, &decl.name) {
-                        continue;
-                    }
-                    importers.entry(decl).or_default().insert(file);
-                    if reexport && let Some(test) = colocated.get(file) {
-                        forwarded_tests.entry(decl).or_insert(*test);
-                    }
-                }
-            }
-        }
-    }
-
-    let mut entries = Vec::new();
-    for (file, spans) in declarations {
-        for span in spans {
-            let importer_count = importers.get(span).map_or(0, BTreeSet::len);
-            let test = colocated.get(file).or_else(|| forwarded_tests.get(span));
-            if importer_count == 0 && test.is_none() {
-                continue;
-            }
-            if index.resolve_scoped_in(&BTreeSet::new(), Some(file), &span.qualified) == [span] {
-                entries.push((
-                    !span.kind().is_callable(),
-                    ScanEntrypoint {
-                        file: file.to_owned(),
-                        symbol: span.qualified.clone(),
-                        importer_count,
-                        test: test.map(|test| (*test).clone()),
-                    },
-                ));
-            }
-        }
-    }
-    entries.sort_by(|(a_type, a), (b_type, b)| {
-        (Reverse(a.importer_count), a_type, &a.file, &a.symbol).cmp(&(
-            Reverse(b.importer_count),
-            b_type,
-            &b.file,
-            &b.symbol,
-        ))
-    });
-    entries.into_iter().map(|(_, entry)| entry).collect()
-}
-
-fn representative_entrypoints(entries: &[ScanEntrypoint]) -> impl Iterator<Item = &ScanEntrypoint> {
-    let mut directories = BTreeSet::new();
-    let (paired, unpaired) = entries
-        .iter()
-        .partition::<Vec<_>, _>(|entry| entry.test.is_some());
-    paired
-        .into_iter()
-        .chain(unpaired)
-        .filter(move |entry| directories.insert(dir_of(&entry.file)))
-}
-
-fn matching_test<'a>(
+fn resolve_group_label(
     file: &str,
-    tests: &'a BTreeMap<&str, ScanTestAnchor>,
-) -> Option<&'a ScanTestAnchor> {
-    let (stem, ext) = file.rsplit_once('.')?;
-    let (dir, basename) = stem.rsplit_once('/').unwrap_or(("", stem));
-    let prefix = if dir.is_empty() {
-        String::new()
-    } else {
-        format!("{dir}/")
-    };
-    tests.get(file).or_else(|| {
-        [
-            format!("{stem}.test.{ext}"),
-            format!("{stem}.spec.{ext}"),
-            format!("{stem}_test.{ext}"),
-            format!("{prefix}test_{basename}.{ext}"),
-        ]
-        .iter()
-        .find_map(|test| tests.get(test.as_str()))
-    })
+    resolved_mode: ScanGroupBy,
+    manifests: &ManifestFacts,
+) -> String {
+    match resolved_mode {
+        ScanGroupBy::File => file.to_owned(),
+        ScanGroupBy::Unit => manifests
+            .unit_for_file(file)
+            .map(|u| {
+                if u.root == "." {
+                    dir_of(file).to_owned()
+                } else {
+                    u.root.clone()
+                }
+            })
+            .unwrap_or_else(|| dir_of(file).to_owned()),
+        ScanGroupBy::Dir | ScanGroupBy::Auto => dir_of(file).to_owned(),
+    }
 }
 
-fn import_mentions(import: &SymbolSpan, name: &str) -> bool {
-    match import.import_ref() {
-        Some(ImportRef::TypeScriptPath {
-            bindings: Some(bindings),
-            ..
-        }) => match bindings {
-            TypeScriptBindings::Import(names) => names.iter().any(|n| n == name || n == "*"),
-            TypeScriptBindings::Reexport(TypeScriptExports::Named(names)) => names
-                .iter()
-                .any(|n| n.source.as_deref().is_none_or(|source| source == name)),
-            TypeScriptBindings::Reexport(TypeScriptExports::Star) => true,
-        },
-        Some(ImportRef::RustPath(path)) => path
-            .rsplit("::")
-            .next()
-            .is_some_and(|last| last == name || last == "*"),
-        _ => true,
+fn format_scan_extra_flags(opts: &ScanOptions) -> String {
+    let mut out = String::new();
+    if opts.group_by != ScanGroupBy::Auto {
+        out.push_str(" --group-by ");
+        out.push_str(opts.group_by.as_str());
     }
+    if let Some(path) = opts.path.as_deref().filter(|p| !p.is_empty()) {
+        out.push_str(" --path ");
+        out.push_str(path);
+    }
+    if opts.symbols {
+        out.push_str(" --symbols");
+    }
+    if opts.internal {
+        out.push_str(" --internal");
+    }
+    if opts.tests {
+        out.push_str(" --tests");
+    }
+    if opts.git_window != DEFAULT_GIT_WINDOW {
+        out.push_str(&format!(" --git-window {}", opts.git_window));
+    }
+    out
 }
 
 fn build_ignore_summary(configured: &[String], suggested: &[String]) -> Option<String> {
@@ -1154,237 +386,856 @@ fn build_ignore_summary(configured: &[String], suggested: &[String]) -> Option<S
     (!parts.is_empty()).then(|| parts.join(" | "))
 }
 
-fn attribute_test_to_cluster(test_file: &str, clusters: &BTreeSet<String>) -> Option<String> {
-    let test_dir = dir_of(test_file);
-    // 1. Exact or ancestor cluster directory match.
-    let mut best: Option<&String> = None;
-    for dir in clusters {
-        let matches = if dir == "." {
-            test_dir == "."
-        } else {
-            test_dir == dir.as_str()
-                || test_dir
-                    .strip_prefix(dir.as_str())
-                    .is_some_and(|r| r.starts_with('/'))
-        };
-        if matches && best.is_none_or(|b| dir.len() > b.len()) {
-            best = Some(dir);
-        }
-    }
-    if let Some(dir) = best {
-        return Some(dir.clone());
-    }
-    // 2. Sibling `tests/` directory under the same package/crate root (e.g. `crates/foo/tests/...`
-    //    -> `crates/foo/src`).
-    if let Some((pkg_root, _)) = test_file.split_once("/tests/") {
-        let src_dir = format!("{pkg_root}/src");
-        if clusters.contains(&src_dir) {
-            return Some(src_dir);
-        }
-        let prefix = format!("{pkg_root}/");
-        if let Some(first) = clusters.iter().find(|d| d.starts_with(&prefix)) {
-            return Some(first.clone());
-        }
-    }
-    None
+fn is_restricted_internal(span: &SymbolSpan) -> bool {
+    span.as_decl().is_some_and(|d| {
+        !d.is_public
+            && d.kind.is_coverage_symbol()
+            && d.signature
+                .as_deref()
+                .is_some_and(|s| s.contains("pub(") || s.contains("internal "))
+    })
 }
 
-fn suggested_owns_glob(file: &str) -> String {
-    for lang in LanguageId::ALL {
-        for suffix in lang.dir_entry_suffixes() {
-            if let Some(dir) = file.strip_suffix(suffix) {
-                return format!("{}/**", escape_glob_path(dir));
+fn import_mentions(import: &SymbolSpan, name: &str) -> (bool, bool) {
+    // Returns (matches, is_symbol_level_precise)
+    match import.import_ref() {
+        Some(ImportRef::TypeScriptPath {
+            bindings: Some(bindings),
+            ..
+        }) => match bindings {
+            TypeScriptBindings::Import(names) => {
+                let is_glob = names.iter().any(|n| n == "*");
+                let matches = is_glob || names.iter().any(|n| n == name);
+                (matches, !is_glob)
+            }
+            TypeScriptBindings::Reexport(TypeScriptExports::Named(names)) => (
+                names
+                    .iter()
+                    .any(|n| n.source.as_deref().is_none_or(|source| source == name)),
+                true,
+            ),
+            TypeScriptBindings::Reexport(TypeScriptExports::Star) => (true, false),
+        },
+        Some(ImportRef::RustPath(path)) => match path.rsplit("::").next() {
+            Some("*") => (true, false),
+            Some(last) => (last == name, true),
+            None => (false, true),
+        },
+        _ => (true, false),
+    }
+}
+
+/// Discover verification-only test files that import a given production file (never self-pairing
+/// and never treating production files that happen to contain inline `#[cfg(test)]` as test files).
+pub(crate) fn test_to_prod_import_links(index: &SymbolIndex) -> BTreeMap<String, BTreeSet<String>> {
+    let mut by_test: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
+    for test_file in index.verification_files() {
+        // Production files with inline `#[cfg(test)]` are NOT external verifiers for other files.
+        if index.contains_file(test_file) {
+            continue;
+        }
+        let has_test = index
+            .file_verification_spans(test_file)
+            .iter()
+            .any(SymbolSpan::is_test);
+        if !has_test {
+            continue;
+        }
+        let imports = index.file_verification_imports(test_file);
+        for import in imports {
+            for target in index.resolve_import_targets_detailed(import) {
+                if LanguageId::from_path(Path::new(test_file)) == Some(LanguageId::C)
+                    && target.via_reexport.is_some()
+                {
+                    continue;
+                }
+                let prod_file = normalize_repo_path(&target.file);
+                if prod_file != test_file && index.contains_file(&prod_file) {
+                    by_test
+                        .entry(test_file.to_owned())
+                        .or_default()
+                        .insert(prod_file.into_owned());
+                }
             }
         }
     }
-    escape_glob_path(file)
+    by_test
 }
 
-/// Emit the shortest unique `::`-aligned module-qualified anchor (e.g. `wal::Wal::append` or
-/// `pager::flush`), falling back to `impl.symbol("<qualified>", file = "<file>")` when canonical
-/// names collide across files.
-fn scoped_declaration_anchor(index: &SymbolIndex, span: &SymbolSpan) -> Option<String> {
-    let min_len = span.qualified.len();
-    let suffixes = span.anchor_suffixes();
+/// Non-self sibling test filenames matching `file` (never returning `file` itself).
+pub(crate) fn sibling_test_files(index: &SymbolIndex, file: &str) -> Vec<String> {
+    let Some((stem, ext)) = file.rsplit_once('.') else {
+        return Vec::new();
+    };
+    let (dir, basename) = stem.rsplit_once('/').unwrap_or(("", stem));
+    let prefix = if dir.is_empty() {
+        String::new()
+    } else {
+        format!("{dir}/")
+    };
+    let candidates = [
+        format!("{stem}.test.{ext}"),
+        format!("{stem}.spec.{ext}"),
+        format!("{stem}_test.{ext}"),
+        format!("{prefix}test_{basename}.{ext}"),
+    ];
+    let verif_set: BTreeSet<&str> = index.verification_files().collect();
+    candidates
+        .into_iter()
+        .filter(|c| c != file && verif_set.contains(c.as_str()))
+        .collect()
+}
 
-    let empty_scope = BTreeSet::new();
-    for cand in suffixes
-        .iter()
-        .map(String::as_str)
-        .filter(|c| c.len() > min_len)
-        .chain(
-            suffixes
-                .iter()
-                .map(String::as_str)
-                .filter(|c| c.len() == min_len),
+impl RepoScan {
+    /// Simple convenience builder for unit tests without manifests/Git.
+    #[must_use]
+    pub fn from_index(index: &SymbolIndex) -> Self {
+        Self::build(
+            index,
+            &ManifestFacts::default(),
+            &GitBehaviorReport::default(),
+            None,
+            &[],
+            &ScanOptions::default(),
         )
-    {
-        let (resolution, _) = AnchorResolution::resolve_scoped(index, &empty_scope, cand);
-        if matches!(resolution, AnchorResolution::Unique(s) if s == span) {
-            return Some(cand.to_string());
+        .expect("default scan options are valid")
+    }
+
+    /// Build a bounded, neutral repository scan from the live index, manifests, Git behavior, and
+    /// optional compiled ownership.
+    pub fn build(
+        index: &SymbolIndex,
+        manifests: &ManifestFacts,
+        git: &GitBehaviorReport,
+        bound: Option<&BoundWorkspace<'_>>,
+        configured_ignores: &[String],
+        opts: &ScanOptions,
+    ) -> EngineResult<Self> {
+        let selected_section = opts
+            .section
+            .as_deref()
+            .map(normalize_scan_section)
+            .transpose()?
+            .map(str::to_owned);
+        let path_prefix = opts
+            .path
+            .as_deref()
+            .map(|p| normalize_repo_path(p).trim_end_matches('/').to_owned())
+            .filter(|p| !p.is_empty());
+
+        let resolved_mode = match opts.group_by {
+            ScanGroupBy::Auto => {
+                if manifests.units.len() > 1 {
+                    ScanGroupBy::Unit
+                } else {
+                    ScanGroupBy::Dir
+                }
+            }
+            explicit => explicit,
+        };
+
+        let line_counts = index.file_line_counts();
+        let scoped_files: Vec<&str> = index
+            .files()
+            .filter(|f| matches_prefix(f, path_prefix.as_deref()))
+            .collect();
+        let scoped_set: BTreeSet<&str> = scoped_files.iter().copied().collect();
+
+        let mut languages_set = BTreeSet::new();
+        let mut total_lines = 0usize;
+        let mut suggested_set = BTreeSet::new();
+        let mut file_to_group: BTreeMap<&str, String> = BTreeMap::new();
+        let mut group_files: BTreeMap<String, Vec<&str>> = BTreeMap::new();
+
+        for &file in &scoped_files {
+            if let Some(lang) = LanguageId::from_path(Path::new(file)) {
+                languages_set.insert(lang.display_name().to_owned());
+            }
+            total_lines += line_counts.get(file).copied().unwrap_or(0);
+            if let Some(glob) = suggested_ignore_for_path(file) {
+                suggested_set.insert(glob);
+            }
+            let grp = resolve_group_label(file, resolved_mode, manifests);
+            file_to_group.insert(file, grp.clone());
+            group_files.entry(grp).or_default().push(file);
+        }
+
+        let has_c_files = scoped_files
+            .iter()
+            .any(|f| LanguageId::from_path(Path::new(f)) == Some(LanguageId::C));
+        let edge_precision = if has_c_files {
+            "file-level (direct-include on C)".to_owned()
+        } else {
+            "file-level".to_owned()
+        };
+
+        // Public type & fn counts per group + overall.
+        let mut public_type_count = 0usize;
+        let mut public_fn_count = 0usize;
+        let mut group_types: BTreeMap<String, usize> = BTreeMap::new();
+        let mut group_fns: BTreeMap<String, usize> = BTreeMap::new();
+        for span in index.spans() {
+            if !scoped_set.contains(span.file.as_str())
+                || span.is_test()
+                || !span.is_public_declaration()
+            {
+                continue;
+            }
+            let grp = &file_to_group[span.file.as_str()];
+            if span.kind().is_callable() {
+                public_fn_count += 1;
+                *group_fns.entry(grp.clone()).or_insert(0) += 1;
+            } else {
+                public_type_count += 1;
+                *group_types.entry(grp.clone()).or_insert(0) += 1;
+            }
+        }
+
+        // Directed group-to-group imports (file-level; direct-include only on C),
+        // undirected direct file links for co-change `has_import`, and raw external imports per group.
+        let mut group_edges: BTreeMap<(String, String), (BTreeSet<String>, Vec<String>)> =
+            BTreeMap::new();
+        let mut direct_file_links: BTreeSet<(String, String)> = BTreeSet::new();
+        let mut group_externals: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
+
+        for &file in &scoped_files {
+            let is_c = LanguageId::from_path(Path::new(file)) == Some(LanguageId::C);
+            let src_grp = &file_to_group[file];
+            for span in index.file_imports(file) {
+                let res = index.resolve_import(span);
+                for ext in &res.external {
+                    if is_c && ext.via_reexport.is_some() {
+                        continue;
+                    }
+                    group_externals
+                        .entry(src_grp.clone())
+                        .or_default()
+                        .insert(ext.import.specifier().to_owned());
+                }
+                for target in &res.files {
+                    if is_c && target.via_reexport.is_some() {
+                        continue;
+                    }
+                    let target_file = normalize_repo_path(&target.file);
+                    if target_file == file {
+                        continue;
+                    }
+                    let pair = if file < target_file.as_ref() {
+                        (file.to_owned(), target_file.as_ref().to_owned())
+                    } else {
+                        (target_file.as_ref().to_owned(), file.to_owned())
+                    };
+                    direct_file_links.insert(pair);
+
+                    if let Some(dst_grp) = file_to_group.get(target_file.as_ref())
+                        && dst_grp != src_grp
+                    {
+                        let entry = group_edges
+                            .entry((src_grp.clone(), dst_grp.clone()))
+                            .or_default();
+                        entry.0.insert(file.to_owned());
+                        if entry.1.len() < 3 && !entry.1.contains(&file.to_owned()) {
+                            entry.1.push(file.to_owned());
+                        }
+                    }
+                }
+            }
+        }
+
+        // Adjacency, fan-in, fan-out, and Tarjan SCCs.
+        let all_groups: BTreeSet<String> = group_files.keys().cloned().collect();
+        let mut adj: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
+        let mut rev_adj: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
+        for (from, to) in group_edges.keys() {
+            adj.entry(from.clone()).or_default().insert(to.clone());
+            rev_adj.entry(to.clone()).or_default().insert(from.clone());
+        }
+        let raw_sccs = tarjan_sccs(&all_groups, &adj);
+        let mut cycle_members = BTreeSet::new();
+        let mut cycles = Vec::new();
+        for scc in raw_sccs {
+            let scc_set: BTreeSet<&str> = scc.iter().map(String::as_str).collect();
+            let crossing_edges = group_edges
+                .keys()
+                .filter(|(f, t)| scc_set.contains(f.as_str()) && scc_set.contains(t.as_str()))
+                .count();
+            for g in &scc {
+                cycle_members.insert(g.clone());
+            }
+            cycles.push(GroupCycle {
+                groups: scc,
+                crossing_edges,
+            });
+        }
+
+        // Group rows ranked by descending LOC, then files, then name.
+        let mut group_rows = Vec::new();
+        for (grp, files) in &group_files {
+            let loc: usize = files
+                .iter()
+                .map(|f| line_counts.get(f).copied().unwrap_or(0))
+                .sum();
+            let commits: usize = if git.status.has_usable_history() {
+                files
+                    .iter()
+                    .map(|f| git.file_commits.get(*f).copied().unwrap_or(0))
+                    .sum()
+            } else {
+                0
+            };
+            let fan_in = rev_adj.get(grp).map_or(0, BTreeSet::len);
+            let fan_out = adj.get(grp).map_or(0, BTreeSet::len);
+            let instability = if fan_in + fan_out == 0 {
+                0.0
+            } else {
+                (fan_out as f64 / (fan_in + fan_out) as f64 * 100.0).round() / 100.0
+            };
+            let mut owners_set = BTreeSet::new();
+            if let Some(bound) = bound {
+                for f in files {
+                    for owner in bound.file_components(f) {
+                        owners_set.insert(owner.id.as_str().to_owned());
+                    }
+                }
+            }
+            group_rows.push(GroupScanRow {
+                group: grp.clone(),
+                files: files.len(),
+                loc,
+                public_types: group_types.get(grp).copied().unwrap_or(0),
+                public_fns: group_fns.get(grp).copied().unwrap_or(0),
+                fan_in,
+                fan_out,
+                instability,
+                in_cycle: cycle_members.contains(grp),
+                commits,
+                owners: owners_set.into_iter().collect(),
+            });
+        }
+        group_rows.sort_by(|a, b| {
+            Reverse(a.loc)
+                .cmp(&Reverse(b.loc))
+                .then_with(|| Reverse(a.files).cmp(&Reverse(b.files)))
+                .then_with(|| a.group.cmp(&b.group))
+        });
+
+        // Neutral one-way edges.
+        let mut one_way = Vec::new();
+        for ((from, to), (files, samples)) in &group_edges {
+            if !group_edges.contains_key(&(to.clone(), from.clone())) {
+                one_way.push(NeutralOneWayEdge {
+                    from: from.clone(),
+                    to: to.clone(),
+                    importing_files: files.len(),
+                    samples: samples.clone(),
+                    precision: edge_precision.clone(),
+                });
+            }
+        }
+        one_way.sort_by(|a, b| {
+            Reverse(a.importing_files)
+                .cmp(&Reverse(b.importing_files))
+                .then_with(|| (&a.from, &a.to).cmp(&(&b.from, &b.to)))
+        });
+
+        // Raw external imports per group (capped to 8 displayed targets per row when bounded).
+        const MAX_EXTERNAL_TARGETS_PER_ROW: usize = 8;
+        let mut external_rows: Vec<GroupExternalImports> = group_externals
+            .into_iter()
+            .filter(|(_, imps)| !imps.is_empty())
+            .map(|(group, imps)| {
+                let total_imports = imps.len();
+                let imports = if opts.limit == 0 {
+                    imps.into_iter().collect()
+                } else {
+                    imps.into_iter().take(MAX_EXTERNAL_TARGETS_PER_ROW).collect()
+                };
+                GroupExternalImports {
+                    group,
+                    imports,
+                    total_imports,
+                }
+            })
+            .collect();
+        external_rows.sort_by(|a, b| {
+            Reverse(a.total_imports)
+                .cmp(&Reverse(b.total_imports))
+                .then_with(|| a.group.cmp(&b.group))
+        });
+
+        // Git hotspots & co-change (hidden coupling `has_import = false` first!).
+        let mut hotspots = Vec::new();
+        let mut cochanges = Vec::new();
+        if git.status.has_usable_history() {
+            for &file in &scoped_files {
+                let commits = git.file_commits.get(file).copied().unwrap_or(0);
+                if commits == 0 {
+                    continue;
+                }
+                let loc = line_counts.get(file).copied().unwrap_or(0);
+                hotspots.push(GitHotspotRow {
+                    file: file.to_owned(),
+                    loc,
+                    commits,
+                    score: commits.saturating_mul(loc.max(1)),
+                });
+            }
+            hotspots.sort_by(|a, b| {
+                Reverse(a.score)
+                    .cmp(&Reverse(b.score))
+                    .then_with(|| Reverse(a.commits).cmp(&Reverse(b.commits)))
+                    .then_with(|| a.file.cmp(&b.file))
+            });
+
+            for pair in &git.cochanges {
+                if !scoped_set.contains(pair.file_a.as_str())
+                    || !scoped_set.contains(pair.file_b.as_str())
+                {
+                    continue;
+                }
+                let key = if pair.file_a < pair.file_b {
+                    (pair.file_a.clone(), pair.file_b.clone())
+                } else {
+                    (pair.file_b.clone(), pair.file_a.clone())
+                };
+                let has_import = direct_file_links.contains(&key);
+                cochanges.push(ScanCoChangeRow {
+                    file_a: pair.file_a.clone(),
+                    file_b: pair.file_b.clone(),
+                    shared_commits: pair.shared_commits,
+                    jaccard: pair.jaccard,
+                    has_import,
+                });
+            }
+            cochanges.sort_by(|a, b| {
+                a.has_import
+                    .cmp(&b.has_import)
+                    .then_with(|| Reverse(a.shared_commits).cmp(&Reverse(b.shared_commits)))
+                    .then_with(|| b.jaccard.total_cmp(&a.jaccard))
+                    .then_with(|| (&a.file_a, &a.file_b).cmp(&(&b.file_a, &b.file_b)))
+            });
+        }
+
+        let extra = format_scan_extra_flags(opts);
+        let section_offset = |name: &str| -> usize {
+            if selected_section.as_deref() == Some(name) {
+                opts.offset
+            } else {
+                0
+            }
+        };
+
+        // Opt-in `--symbols`.
+        let symbols = if opts.symbols || selected_section.as_deref() == Some("symbols") {
+            let mut decls: BTreeMap<&str, Vec<&SymbolSpan>> = BTreeMap::new();
+            for span in index.spans() {
+                if !scoped_set.contains(span.file.as_str()) || span.is_test() {
+                    continue;
+                }
+                let is_pub = span.is_public_declaration();
+                let is_int = opts.internal && is_restricted_internal(span);
+                if is_pub || is_int {
+                    decls.entry(span.file.as_str()).or_default().push(span);
+                }
+            }
+            let mut importers: BTreeMap<(&str, &str), (BTreeSet<&str>, bool)> = BTreeMap::new();
+            for file in index.files() {
+                let is_c = LanguageId::from_path(Path::new(file)) == Some(LanguageId::C);
+                for imp in index.file_imports(file) {
+                    for target in index.resolve_import_targets_detailed(imp) {
+                        if is_c && target.via_reexport.is_some() {
+                            continue;
+                        }
+                        if target.file == file {
+                            continue;
+                        }
+                        for &decl in decls.get(target.file.as_str()).into_iter().flatten() {
+                            let (matched, precise) = import_mentions(imp, &decl.name);
+                            if matched {
+                                let entry = importers
+                                    .entry((decl.file.as_str(), decl.qualified.as_str()))
+                                    .or_insert_with(|| (BTreeSet::new(), true));
+                                entry.0.insert(file);
+                                if !precise {
+                                    entry.1 = false;
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            let mut rows = Vec::new();
+            for (file, spans) in decls {
+                let lang = LanguageId::from_path(Path::new(file));
+                let supports_symbol_level =
+                    matches!(lang, Some(LanguageId::Rust | LanguageId::TypeScript));
+                for span in spans {
+                    let (count, all_precise) = importers
+                        .get(&(file, span.qualified.as_str()))
+                        .map_or((0, supports_symbol_level), |(s, p)| (s.len(), *p));
+                    let precision = if supports_symbol_level && all_precise {
+                        "symbol-level".to_owned()
+                    } else if supports_symbol_level {
+                        "file-level (glob fallback)".to_owned()
+                    } else {
+                        "file-level".to_owned()
+                    };
+                    rows.push(ScanSymbolRow {
+                        file: file.to_owned(),
+                        symbol: span.qualified.clone(),
+                        kind: format!("{:?}", span.kind()).to_ascii_lowercase(),
+                        line: span.start_line(),
+                        internal: is_restricted_internal(span),
+                        importer_count: count,
+                        precision,
+                    });
+                }
+            }
+            rows.sort_by(|a, b| {
+                Reverse(a.importer_count)
+                    .cmp(&Reverse(b.importer_count))
+                    .then_with(|| (&a.file, &a.symbol).cmp(&(&b.file, &b.symbol)))
+            });
+            Some(PagedSection::paginate(
+                rows,
+                section_offset("symbols"),
+                opts.limit,
+                "symbols",
+                "ael scan",
+                &extra,
+            ))
+        } else {
+            None
+        };
+
+        // Opt-in `--tests` (no test dump by default!).
+        let tests = if opts.tests || selected_section.as_deref() == Some("tests") {
+            let links = test_to_prod_import_links(index);
+            let mut rows = Vec::new();
+            for test_file in index.verification_files() {
+                let test_spans: Vec<&SymbolSpan> = index
+                    .file_verification_spans(test_file)
+                    .iter()
+                    .filter(|s| s.is_test())
+                    .collect();
+                if test_spans.is_empty() {
+                    continue;
+                }
+                let linked_prods: Vec<String> = links
+                    .get(test_file)
+                    .into_iter()
+                    .flatten()
+                    .filter(|p| scoped_set.contains(p.as_str()))
+                    .cloned()
+                    .collect();
+                if path_prefix.is_some()
+                    && !matches_prefix(test_file, path_prefix.as_deref())
+                    && linked_prods.is_empty()
+                {
+                    continue;
+                }
+                let sample_symbols = test_spans
+                    .iter()
+                    .take(3)
+                    .map(|s| s.canonical_name().into_owned())
+                    .collect();
+                rows.push(ScanTestLinkRow {
+                    test_file: test_file.to_owned(),
+                    test_symbols: test_spans.len(),
+                    sample_symbols,
+                    imports_prod: linked_prods,
+                });
+            }
+            rows.sort_by(|a, b| {
+                Reverse(a.imports_prod.len())
+                    .cmp(&Reverse(b.imports_prod.len()))
+                    .then_with(|| Reverse(a.test_symbols).cmp(&Reverse(b.test_symbols)))
+                    .then_with(|| a.test_file.cmp(&b.test_file))
+            });
+            Some(PagedSection::paginate(
+                rows,
+                section_offset("tests"),
+                opts.limit,
+                "tests",
+                "ael scan",
+                &extra,
+            ))
+        } else {
+            None
+        };
+
+        let suggested_ignores: Vec<String> = suggested_set.into_iter().collect();
+        let ignore_summary = build_ignore_summary(configured_ignores, &suggested_ignores);
+
+        Ok(Self {
+            group_by: resolved_mode.as_str().to_owned(),
+            path_prefix,
+            selected_section: selected_section.clone(),
+            languages: languages_set.into_iter().collect(),
+            file_count: scoped_files.len(),
+            total_lines,
+            public_type_count,
+            public_fn_count,
+            has_c_files,
+            git: git.status.clone(),
+            configured_ignores: configured_ignores.to_vec(),
+            suggested_ignores,
+            ignore_summary,
+            manifests: manifests.clone(),
+            build_units: PagedSection::paginate(
+                manifests.units.clone(),
+                section_offset("units"),
+                opts.limit,
+                "units",
+                "ael scan",
+                &extra,
+            ),
+            groups: PagedSection::paginate(
+                group_rows,
+                section_offset("groups"),
+                opts.limit,
+                "groups",
+                "ael scan",
+                &extra,
+            ),
+            cycles,
+            one_way_edges: PagedSection::paginate(
+                one_way,
+                section_offset("one-way"),
+                opts.limit,
+                "one-way",
+                "ael scan",
+                &extra,
+            ),
+            external_imports: PagedSection::paginate(
+                external_rows,
+                section_offset("external"),
+                opts.limit,
+                "external",
+                "ael scan",
+                &extra,
+            ),
+            hotspots: PagedSection::paginate(
+                hotspots,
+                section_offset("hotspots"),
+                opts.limit,
+                "hotspots",
+                "ael scan",
+                &extra,
+            ),
+            cochanges: PagedSection::paginate(
+                cochanges,
+                section_offset("cochange"),
+                opts.limit,
+                "cochange",
+                "ael scan",
+                &extra,
+            ),
+            symbols,
+            tests,
+        })
+    }
+
+    /// Render the scan report as bounded Markdown.
+    #[must_use]
+    pub fn render_markdown(&self) -> String {
+        let show = |name: &str| -> bool {
+            self.selected_section
+                .as_deref()
+                .is_none_or(|sel| sel == name)
+        };
+        let template = ScanTemplate {
+            report: self,
+            show_manifests: (self.selected_section.is_none()
+                || self.selected_section.as_deref() == Some("units"))
+                && (!self.build_units.items.is_empty() || self.manifests.codeowners_file.is_some()),
+            show_groups: show("groups"),
+            show_cycles: self.selected_section.is_none() && !self.cycles.is_empty(),
+            show_one_way: show("one-way"),
+            show_external: show("external"),
+            show_hotspots: self.git.has_usable_history() && show("hotspots"),
+            show_cochange: self.git.has_usable_history() && show("cochange"),
+            show_symbols: self.symbols.is_some() && show("symbols"),
+            show_tests: self.tests.is_some() && show("tests"),
+        };
+        template.render().expect("scan template renders")
+    }
+}
+
+/// Stream normalized relational rows as NDJSON (`--jsonl`) for ad-hoc `jq`/Python/SQLite slicing.
+///
+/// Emits `record_type` ∈ `unit`, `file`, `import`, `external_import`, `symbol`, `test_link`,
+/// `cochange`, `ownership`.
+#[must_use]
+pub fn render_scan_jsonl(
+    index: &SymbolIndex,
+    manifests: &ManifestFacts,
+    git: &GitBehaviorReport,
+    bound: Option<&BoundWorkspace<'_>>,
+    opts: &ScanOptions,
+) -> String {
+    use std::fmt::Write as _;
+
+    let path_prefix = opts
+        .path
+        .as_deref()
+        .map(|p| normalize_repo_path(p).trim_end_matches('/').to_owned())
+        .filter(|p| !p.is_empty());
+    let line_counts = index.file_line_counts();
+    let scoped_files: Vec<&str> = index
+        .files()
+        .filter(|f| matches_prefix(f, path_prefix.as_deref()))
+        .collect();
+    let scoped_set: BTreeSet<&str> = scoped_files.iter().copied().collect();
+
+    let mut out = String::new();
+    let mut emit = |val: serde_json::Value| {
+        let _ = writeln!(out, "{val}");
+    };
+
+    // 1. unit
+    for unit in &manifests.units {
+        emit(json!({
+            "record_type": "unit",
+            "name": unit.name,
+            "kind": unit.kind,
+            "root": unit.root,
+            "exports": unit.exports,
+        }));
+    }
+
+    // 2. file + 3. import + 4. external_import + 8. ownership
+    for &file in &scoped_files {
+        let lang = LanguageId::from_path(Path::new(file))
+            .map(LanguageId::display_name)
+            .unwrap_or("unknown");
+        let loc = line_counts.get(file).copied().unwrap_or(0);
+        let commits = git.file_commits.get(file).copied().unwrap_or(0);
+        let unit = manifests.unit_for_file(file).map(|u| u.name.as_str());
+        emit(json!({
+            "record_type": "file",
+            "file": file,
+            "dir": dir_of(file),
+            "unit": unit,
+            "language": lang,
+            "loc": loc,
+            "commits": commits,
+        }));
+
+        if let Some(bound) = bound {
+            for owner in bound.file_components(file) {
+                emit(json!({
+                    "record_type": "ownership",
+                    "file": file,
+                    "component": owner.id.as_str(),
+                }));
+            }
+        }
+
+        let is_c = LanguageId::from_path(Path::new(file)) == Some(LanguageId::C);
+        let mut seen_imports: BTreeSet<(String, usize, bool)> = BTreeSet::new();
+        let mut seen_externals: BTreeSet<(String, usize)> = BTreeSet::new();
+        for span in index.file_imports(file) {
+            let res = index.resolve_import(span);
+            let line = span.start_line();
+            for target in &res.files {
+                let transitive = target.via_reexport.is_some();
+                if is_c && transitive {
+                    continue;
+                }
+                let dst = normalize_repo_path(&target.file);
+                if dst != file && seen_imports.insert((dst.as_ref().to_owned(), line, transitive)) {
+                    emit(json!({
+                        "record_type": "import",
+                        "from": file,
+                        "to": dst,
+                        "line": line,
+                        "via_reexport": transitive,
+                    }));
+                }
+            }
+            for ext in &res.external {
+                if is_c && ext.via_reexport.is_some() {
+                    continue;
+                }
+                let spec = ext.import.specifier();
+                if seen_externals.insert((spec.to_owned(), line)) {
+                    emit(json!({
+                        "record_type": "external_import",
+                        "file": file,
+                        "target": spec,
+                        "line": line,
+                    }));
+                }
+            }
         }
     }
 
-    let sym_ref = ael_model::SymbolRef::in_file(&span.qualified, span.file.as_str());
-    let (resolution, _) = AnchorResolution::resolve_scoped_ref(index, &empty_scope, &sym_ref);
-    if matches!(resolution, AnchorResolution::Unique(s) if s == span) {
-        return Some(format!(
-            "impl.symbol(\"{}\", file = \"{}\")",
-            span.qualified, span.file
-        ));
+    // 5. symbol
+    for span in index.spans() {
+        if !scoped_set.contains(span.file.as_str()) || span.is_test() {
+            continue;
+        }
+        let is_pub = span.is_public_declaration();
+        let is_int = opts.internal && is_restricted_internal(span);
+        if is_pub || is_int {
+            emit(json!({
+                "record_type": "symbol",
+                "file": span.file,
+                "symbol": span.qualified,
+                "kind": format!("{:?}", span.kind()).to_ascii_lowercase(),
+                "line": span.start_line(),
+                "internal": is_restricted_internal(span),
+            }));
+        }
     }
-    None
+
+    // 6. test_link
+    let links = test_to_prod_import_links(index);
+    for (test_file, prods) in links {
+        for prod in prods {
+            if scoped_set.contains(prod.as_str()) {
+                emit(json!({
+                    "record_type": "test_link",
+                    "test_file": test_file,
+                    "prod_file": prod,
+                    "kind": "import",
+                }));
+            }
+        }
+    }
+
+    // 7. cochange
+    if git.status.has_usable_history() {
+        for pair in &git.cochanges {
+            if scoped_set.contains(pair.file_a.as_str())
+                && scoped_set.contains(pair.file_b.as_str())
+            {
+                emit(json!({
+                    "record_type": "cochange",
+                    "file_a": pair.file_a,
+                    "file_b": pair.file_b,
+                    "shared_commits": pair.shared_commits,
+                    "jaccard": pair.jaccard,
+                }));
+            }
+        }
+    }
+
+    out
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn scan_pairs_public_entrypoints_with_colocated_tests_through_reexports() {
-        let repo = ael_testkit::TestRepo::non_git();
-        repo.write(
-            "src/middleware/auth/index.ts",
-            "export { verify } from './verify';",
-        )
-        .write(
-            "src/middleware/auth/verify.ts",
-            "export function verify() {}",
-        )
-        .write(
-            "src/middleware/auth/index.test.ts",
-            "it('verifies tokens', () => {});",
-        )
-        .write(
-            "src/middleware/other/index.ts",
-            "export function other() {}",
-        )
-        .write(
-            "src/api/main.ts",
-            "import { verify } from '../middleware/auth';",
-        );
-
-        let scan = RepoScan::from_index(&SymbolIndex::build(repo.root(), &[]));
-        let compact = scan.render_markdown();
-        assert!(
-            compact.contains("verify.ts") && compact.contains("auth/index.test.ts"),
-            "{compact}"
-        );
-        assert!(!compact.contains("other/index.ts"), "{compact}");
-        let scoped = scan.render_markdown_filtered(true, Some("src/middleware/auth/verify.ts"));
-        assert!(scoped.contains("index.test::verifies_tokens"), "{scoped}");
-    }
-
-    #[test]
-    fn scan_ranks_one_way_sibling_edges_and_omits_mutual_edges() {
-        let repo = ael_testkit::TestRepo::non_git();
-        repo.write("src/pkg/base/main.ts", "export const base = 1;")
-            .write(
-                "src/pkg/worker/a.ts",
-                "import { base } from '../base/main';",
-            )
-            .write(
-                "src/pkg/worker/b.ts",
-                "import { base } from '../base/main';",
-            )
-            .write("src/pkg/ui/a.ts", "import { base } from '../base/main';")
-            .write("src/pkg/left/a.ts", "import '../right/a';")
-            .write("src/pkg/right/a.ts", "import '../left/a';");
-        let scan = RepoScan::from_index(&SymbolIndex::build(repo.root(), &[]));
-        assert_eq!(
-            scan.candidate_forbids,
-            [
-                CandidateForbid {
-                    from: "src/pkg/base".into(),
-                    to: "src/pkg/worker".into()
-                },
-                CandidateForbid {
-                    from: "src/pkg/base".into(),
-                    to: "src/pkg/ui".into()
-                },
-            ]
-        );
-    }
-
-    #[test]
-    fn barrel_module_owns_glob_matches_parent_cluster_when_child_clusters_exist() {
-        let tmp = tempfile::tempdir().expect("tempdir");
-        std::fs::create_dir_all(tmp.path().join("src/auth")).expect("mkdir");
-        std::fs::write(
-            tmp.path().join("src/index.ts"),
-            "export * from \"./auth/tokens\";\n",
-        )
-        .expect("write index.ts");
-        std::fs::write(
-            tmp.path().join("src/auth/tokens.ts"),
-            "export const MAX_LEN = 64;\nexport function verify(): boolean { return true; }\n",
-        )
-        .expect("write tokens.ts");
-        let index = SymbolIndex::build(tmp.path(), &[]);
-        let scan = RepoScan::from_index(&index);
-        let src_cluster = scan
-            .clusters
-            .iter()
-            .find(|c| c.directory == "src")
-            .expect("src cluster");
-        let index_mod = scan
-            .modules
-            .iter()
-            .find(|m| m.file == "src/index.ts")
-            .expect("index.ts module");
-        assert_eq!(src_cluster.owns_globs, vec!["src/index.ts"]);
-        assert_eq!(index_mod.owns_glob, "src/index.ts");
-        assert!(
-            index
-                .spans()
-                .iter()
-                .any(|s| s.qualified == "MAX_LEN" && s.is_public()),
-            "exported TS const should remain indexed and anchorable"
-        );
-    }
-
-    #[test]
-    fn subsystem_import_direction_highlights_leaf_and_foundation_layers() {
-        let tmp = tempfile::tempdir().expect("tempdir");
-        std::fs::create_dir_all(tmp.path().join("src/utils")).expect("mkdir utils");
-        std::fs::create_dir_all(tmp.path().join("src/middleware/auth")).expect("mkdir mw");
-        std::fs::create_dir_all(tmp.path().join("src/adapter/bun")).expect("mkdir adapter");
-        std::fs::write(
-            tmp.path().join("src/utils/hash.ts"),
-            "export function hash(s: string): string { return s; }\n",
-        )
-        .expect("write utils");
-        std::fs::write(
-            tmp.path().join("src/middleware/auth/index.ts"),
-            "import { hash } from '../../utils/hash';\nexport function auth(s: string) { return hash(s); }\n",
-        )
-        .expect("write mw");
-        std::fs::write(
-            tmp.path().join("src/adapter/bun/index.ts"),
-            "import { hash } from '../../utils/hash';\nexport function bunServe(s: string) { return hash(s); }\n",
-        )
-        .expect("write adapter");
-
-        let index = SymbolIndex::build(tmp.path(), &[]);
-        let scan = RepoScan::from_index(&index);
-        let md = scan.render_markdown();
-        assert!(
-            md.contains("## Subsystem import direction (candidate `forbids` boundaries)"),
-            "expected subsystem direction table in full scan:\n{md}"
-        );
-        assert!(
-            md.contains("| `src/adapter` | `src/utils` | — (leaf) |"),
-            "adapter should appear as a leaf subsystem:\n{md}"
-        );
-        assert!(
-            md.contains("| `src/utils` | — (foundation) | `src/adapter`, `src/middleware` |"),
-            "utils should appear as a foundation subsystem:\n{md}"
-        );
-        // Path-scoped scans omit the repo-wide subsystem direction table to stay concise.
-        let scoped_md = scan.render_markdown_filtered(true, Some("src/middleware"));
-        assert!(
-            !scoped_md.contains("## Subsystem import direction"),
-            "scoped scan should omit repo-wide subsystem table:\n{scoped_md}"
-        );
-    }
+#[derive(Template)]
+#[template(path = "scan.md", escape = "none")]
+struct ScanTemplate<'a> {
+    report: &'a RepoScan,
+    show_manifests: bool,
+    show_groups: bool,
+    show_cycles: bool,
+    show_one_way: bool,
+    show_external: bool,
+    show_hotspots: bool,
+    show_cochange: bool,
+    show_symbols: bool,
+    show_tests: bool,
 }

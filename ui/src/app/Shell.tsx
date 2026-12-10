@@ -346,7 +346,7 @@ export function Shell({ ws, search }: { ws: string; search: ShellSearch }) {
             anchor.current = anchorOf(e.target, scroller);
           }
         }}
-        className="scroll-thin scroll-fade-y relative h-full min-w-0 flex-1 overflow-y-auto outline-none [--page-top:0px]"
+        className="relative h-full min-w-0 flex-1 overflow-y-auto outline-none [--page-top:0px]"
       >
         <CompileErrorsBanner errors={graph.compileErrors} />
         <Outlet />

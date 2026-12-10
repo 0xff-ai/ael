@@ -59,7 +59,7 @@ export function SourceLines({ file, start, lines }: SourceLinesProps) {
   const tokens = useTokens(grammarOf(file), shown.join('\n'));
   return (
     <figure className="flex min-w-0 flex-col gap-1.5">
-      <pre className="scroll-fade-x overflow-x-auto">
+      <pre className="overflow-x-auto">
         <code className="grid grid-cols-[auto_1fr] items-baseline gap-x-4">
           {numbered.map(({ n, text }) => (
             <Fragment key={n}>

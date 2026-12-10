@@ -65,7 +65,7 @@ export function Perspectives({
       <nav
         ref={row}
         aria-label="Perspectives"
-        className="relative flex min-w-0 flex-1 items-center gap-1 overflow-x-auto scroll-fade-x"
+        className="relative flex min-w-0 flex-1 items-center gap-1 overflow-x-auto"
       >
         {item('Overview', system('overview'), (className) => (
           <Link

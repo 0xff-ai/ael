@@ -257,25 +257,66 @@ fn quick_start_script() -> String {
     script.body.clone()
 }
 
+const QUICK_START_SYSTEM_K: &str = r#"import ael
+import ael.impl
+import ael.ref
+
+ael.Component("http") {
+    title = "HTTP"
+    statement = "HTTP request handling."
+    uses = [ref.component("storage")]
+}
+
+ael.Component("storage") {
+    title = "Storage"
+    statement = "Write-ahead log storage."
+    forbids = [ref.component("http")]
+}
+
+ael.Operation(ref.component("storage"), "append") {
+    title = "Append"
+    statement = "Append an entry to the WAL."
+}
+
+impl.Bind(ref.component("http")) {
+    owns = [impl.glob("src/http/**")]
+}
+
+impl.Bind(ref.component("storage")) {
+    owns = [impl.glob("src/storage/**")]
+}
+
+impl.Bind(ref.component("storage").operation("append")) {
+    code = [impl.symbol("append", file="src/storage/wal.ts")]
+    verified_by = [impl.file("src/storage/wal.test.ts")]
+}
+"#;
+
+fn run_quick_start(repo: &TestRepo) {
+    let script = quick_start_script();
+    assert!(!script.contains("architect"), "no step declares a role");
+    // Run `ael scan` and `ael init`, then author `.ael/system.k` before `ael reconcile` / `check`.
+    let (before_reconcile, rest) = script
+        .split_once("ael reconcile")
+        .expect("quick start contains ael reconcile");
+    let (out1, status1) = printed(repo.root(), before_reconcile);
+    assert_eq!(status1, 0, "quick start init failed:\n{out1}");
+    repo.write(".ael/system.k", QUICK_START_SYSTEM_K);
+    let (out2, status2) = printed(repo.root(), &format!("ael reconcile{rest}"));
+    assert_eq!(status2, 0, "quick start check/commit failed:\n{out2}");
+}
+
 #[test]
 fn readme_quick_start_runs_top_to_bottom() {
     let repo = repo_with_committed_sources();
-    let script = quick_start_script();
-    assert!(!script.contains("architect"), "no step declares a role");
-
-    let (output, status) = printed(repo.root(), &script);
-    assert_eq!(status, 0, "the quick start failed:\n{output}");
+    run_quick_start(&repo);
 
     let (strict, status) = printed(repo.root(), "ael check --strict");
     assert_eq!(status, 0, "{strict}");
     let committed = repo.git(&["status", "--porcelain", "--", ".ael"]);
     assert!(committed.stdout.is_empty(), "the script commits `.ael/`");
     let (hooks, _) = printed(repo.root(), "ael hook status");
-    for installed in [
-        "Claude Code: installed",
-        "MCP: installed",
-        "Git pre-commit: installed",
-    ] {
+    for installed in ["Claude Code: installed", "Git pre-commit: installed"] {
         assert!(hooks.contains(installed), "{hooks}");
     }
 }
@@ -283,8 +324,7 @@ fn readme_quick_start_runs_top_to_bottom() {
 /// A repository where the quick start has run: a committed, locked spec and installed hooks.
 fn repo_after_the_quick_start() -> TestRepo {
     let repo = repo_with_committed_sources();
-    let (output, status) = printed(repo.root(), &quick_start_script());
-    assert_eq!(status, 0, "the quick start failed:\n{output}");
+    run_quick_start(&repo);
     repo
 }
 
@@ -317,10 +357,11 @@ fn spec_change_after_the_quick_start_needs_acceptance() {
 }
 
 #[test]
-fn scaffold_passes_a_plain_check_and_needs_a_lock_before_a_strict_one() {
+fn authored_spec_passes_a_plain_check_and_needs_a_lock_before_a_strict_one() {
     let repo = repo_with_committed_sources();
-    let (output, status) = printed(repo.root(), "ael init --from-scan");
+    let (output, status) = printed(repo.root(), "ael init");
     assert_eq!(status, 0, "{output}");
+    repo.write(".ael/system.k", QUICK_START_SYSTEM_K);
 
     let (plain, status) = printed(repo.root(), "ael check");
     assert_eq!(status, 0, "{plain}");
@@ -418,7 +459,10 @@ fn changed_signature_of_an_anchored_symbol_fails_until_it_is_locked() {
 /// rename, and whose working tree spells it correctly. Returns the repository and `HEAD`.
 fn repo_upgrading_past_a_renamed_field() -> (TestRepo, String) {
     let mut repo = repo_with_committed_sources();
-    let (output, status) = printed(repo.root(), "ael init --from-scan && ael lock");
+    let (output, status) = printed(repo.root(), "ael init");
+    assert_eq!(status, 0, "{output}");
+    repo.write(".ael/system.k", QUICK_START_SYSTEM_K);
+    let (output, status) = printed(repo.root(), "ael lock");
     assert_eq!(status, 0, "{output}");
 
     let spec = repo.path(".ael/system.k");

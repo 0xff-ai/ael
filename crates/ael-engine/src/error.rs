@@ -20,7 +20,7 @@ pub enum EngineError {
     },
     /// Repository does not contain a `.ael/` specification corpus.
     #[error(
-        "no `.ael/` here yet: run `ael scan` and read `ael doc authoring`; an architect creates it with `ael init --from-scan`"
+        "no `.ael/` here yet: run `ael doc onboarding` and `ael scan`, then initialize `.ael/` with `ael init`"
     )]
     MissingCorpus,
     /// Caller supplied invalid input (e.g. invalid Git revision, unsafe `.ael/` path, or mutually
@@ -48,9 +48,7 @@ pub enum EngineError {
 }
 
 impl EngineError {
-    /// Stable machine-readable error code for structured callers (MCP, JSON logs, tests).
-    ///
-    /// An MCP tool error carries it as `error [<code>]: <message>`.
+    /// Stable machine-readable error code for structured callers (daemon API, JSON logs, tests).
     #[must_use]
     pub const fn code(&self) -> &'static str {
         match self {

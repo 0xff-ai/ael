@@ -347,16 +347,20 @@ fn spec_fs_containment_and_spec_mutations() {
 fn scan_works_without_ael_dir() {
     let schema_err = "schema".parse::<GuideTopic>().unwrap_err().to_string();
     assert!(schema_err.contains("ael doc schema"), "{schema_err}");
-    assert!(schema_err.contains("ael://doc/schema"), "{schema_err}");
     assert!("nonexistent".parse::<GuideTopic>().is_err());
 
     let bare = TestRepo::non_git();
     bare.write("src/main.rs", "pub fn entry() {}\n");
     let mut engine = Engine::new(EngineConfig::new(bare.root())).unwrap();
-    let scan = engine.scan().unwrap();
-    assert_eq!(scan.clusters.len(), 1);
-    let md = scan.render_markdown_with_options(true);
-    assert!(md.contains("crate::entry"), "{md}");
+    let scan = engine
+        .scan_report(&ael_engine::ScanOptions {
+            symbols: true,
+            ..Default::default()
+        })
+        .unwrap();
+    assert_eq!(scan.groups.items.len(), 1);
+    let md = scan.render_markdown();
+    assert!(md.contains("entry"), "{md}");
 }
 
 #[test]
@@ -1399,6 +1403,99 @@ fn spec_dir_rejects_symlinked_ael_dir_and_fifo_target() {
     assert!(real_sd.write_k(&pipe_path, "# nope\n").is_err());
     assert!(real_sd.delete_k(&pipe_path).is_err());
     assert!(fifo.symlink_metadata().is_ok());
+}
+
+#[test]
+fn greenfield_spec_first_check_validates_pure_model_without_source_files() {
+    let repo = TestRepo::non_git();
+    let model = r#"import ael
+import ael.ref
+
+ael.Component("core") {
+    title = "Core"
+    statement = "Computes values independently of the API."
+    forbids = [ael.Forbid(ref.component("api")) { reason = "The core can run without the API." }]
+    preserves = [ref.invariant("pure_core")]
+}
+
+ael.Component("api") {
+    title = "API"
+    statement = "Exposes core computations to clients."
+    uses = [ael.Use(ref.component("core")) { purpose = "Delegates computations to the core." }]
+}
+
+ael.Invariant("pure_core") {
+    category = "safety"
+    title = "Pure core"
+    statement = "The core computes results without calling the API."
+    scope = [ref.component("core")]
+}
+"#;
+    repo.with_kcl_mod("greenfield", &[]).spec("system.k", model);
+    let mut engine = Engine::new(EngineConfig::new(repo.root())).unwrap();
+
+    let options = CheckOptions::default();
+    let report = engine.check(&options).unwrap();
+    assert!(report.passed(), "{}", report.render_text());
+    assert_eq!(report.error_count(), 0);
+    assert_diag(
+        report.diagnostics(),
+        Rule::LintUnverifiedInvariant,
+        Some(Severity::Warning),
+        "pure_core",
+        "spec before implementation",
+    );
+
+    let contradictory_model = model.replace(
+        "    preserves =",
+        "    uses = [ael.Use(ref.component(\"api\")) { purpose = \"Calls back into the API.\" }]\n    preserves =",
+    );
+    repo.spec("system.k", &contradictory_model);
+    let report = engine.check(&options).unwrap();
+    assert!(!report.passed(), "{}", report.render_text());
+    assert_diag(
+        report.diagnostics(),
+        Rule::ArchForbiddenDep,
+        Some(Severity::Error),
+        "component.core declares `uses` on forbidden component component.api",
+        "contradictory spec before implementation",
+    );
+
+    repo.spec("system.k", model)
+        .write(
+            "src/core.rs",
+            r#"pub fn double(value: u8) -> u16 {
+    u16::from(value) * 2
+}
+
+#[test]
+fn computes_without_api() {
+    assert_eq!(double(200), 400);
+}
+"#,
+        )
+        .spec(
+            "bindings.k",
+            r#"import ael.impl
+import ael.ref
+
+impl.Bind(ref.component("core")) {
+    owns = [impl.glob("src/core.rs")]
+    code = [impl.symbol("double", file = "src/core.rs")]
+}
+
+impl.Bind(ref.invariant("pure_core")) {
+    verified_by = [impl.symbol("computes_without_api", file = "src/core.rs")]
+}
+"#,
+        );
+    engine.lock().unwrap();
+    let report = engine.check(&strict_opts()).unwrap();
+    assert!(
+        report.passed() && report.diagnostics().is_empty(),
+        "{}",
+        report.render_text()
+    );
 }
 
 fn extract_fenced_kcl_blocks(markdown: &str) -> Vec<String> {

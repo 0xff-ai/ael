@@ -855,6 +855,242 @@ fn change_location(change: &ChangeDetached) -> &[u8] {
     }
 }
 
+/// Default number of recent first-parent commits inspected for churn and co-change.
+pub const DEFAULT_GIT_WINDOW: usize = 300;
+/// Commits touching more files than this are skipped as bulk/reformat commits.
+pub const MAX_COCHANGE_COMMIT_FILES: usize = 50;
+/// Minimum shared commits required to emit a co-change pair.
+pub const MIN_COCHANGE_SHARED_COMMITS: usize = 3;
+/// Minimum commits required in a shallow clone before Git sections are rendered.
+pub const MIN_SHALLOW_COMMITS: usize = 5;
+
+/// Availability and coverage metadata for Git behavioral analysis.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+pub struct GitHistoryStatus {
+    pub git_available: bool,
+    #[serde(default)]
+    pub disabled: bool,
+    pub shallow: bool,
+    pub commits_scanned: usize,
+}
+
+impl GitHistoryStatus {
+    /// True when Git history is available and not an overly shallow clone (`commits_scanned < 5`).
+    #[must_use]
+    pub const fn has_usable_history(&self) -> bool {
+        !self.disabled
+            && self.git_available
+            && (!self.shallow || self.commits_scanned >= MIN_SHALLOW_COMMITS)
+    }
+}
+
+/// Pair of currently indexed files that frequently change in the same first-parent commits.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
+pub struct CoChangePair {
+    pub file_a: String,
+    pub file_b: String,
+    pub shared_commits: usize,
+    pub jaccard: f64,
+}
+
+/// Per-file commit frequency and file-pair co-change metrics derived from recent first-parent history.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
+pub struct GitBehaviorReport {
+    pub status: GitHistoryStatus,
+    pub file_commits: BTreeMap<String, usize>,
+    pub cochanges: Vec<CoChangePair>,
+}
+
+impl GitBehaviorReport {
+    /// Report representing `--git-window 0` (Git behavioral signals explicitly disabled).
+    #[must_use]
+    pub fn disabled() -> Self {
+        Self {
+            status: GitHistoryStatus {
+                git_available: false,
+                disabled: true,
+                shallow: false,
+                commits_scanned: 0,
+            },
+            file_commits: BTreeMap::new(),
+            cochanges: Vec::new(),
+        }
+    }
+}
+
+impl GitRepo<'_> {
+    /// Discover the canonical Git worktree root containing `path`, ignoring fake or empty nested
+    /// `.ael/` directories. Returns `None` if `path` is outside a valid Git worktree.
+    #[must_use]
+    pub fn discover_worktree_root(path: &Path) -> Option<std::path::PathBuf> {
+        let repo = gix::discover(path).ok()?;
+        let workdir = repo.workdir()?;
+        workdir.canonicalize().ok()
+    }
+
+    /// Resolve `HEAD` to its hex commit OID when inside a Git repository with at least one commit.
+    #[must_use]
+    pub fn head_oid(&self) -> Option<String> {
+        let repo = self.open_repo().ok()?;
+        let id = repo.head_id().ok()?;
+        Some(id.detach().to_hex().to_string())
+    }
+
+    /// Walk up to `window` first-parent commits from `HEAD` to compute per-file commit counts and
+    /// file-pair co-change (`shared_commits >= 3`, Jaccard similarity) restricted to `indexed_files`.
+    ///
+    /// Degrades gracefully on non-Git directories, unborn `HEAD`, `window == 0`, or shallow clones.
+    #[must_use]
+    pub fn analyze_behavior(
+        &self,
+        indexed_files: &BTreeSet<String>,
+        window: usize,
+    ) -> GitBehaviorReport {
+        if window == 0 {
+            return GitBehaviorReport::disabled();
+        }
+        let Ok(repo) = self.open_repo() else {
+            return GitBehaviorReport::default();
+        };
+        let Ok(head_id) = repo.head_id() else {
+            return GitBehaviorReport::default();
+        };
+        let shallow = repo.is_shallow().unwrap_or(false);
+        let prefix = self.repo_prefix(&repo);
+        let empty = repo.empty_tree();
+
+        let mut commits_scanned = 0usize;
+        let mut file_commits: BTreeMap<String, usize> = BTreeMap::new();
+        let mut pair_counts: BTreeMap<(String, String), usize> = BTreeMap::new();
+        let mut cursor = Some(head_id.detach());
+
+        while let Some(oid) = cursor {
+            if commits_scanned >= window {
+                break;
+            }
+            let Ok(commit) = repo.find_commit(oid) else {
+                break;
+            };
+            let next_parent = commit.parent_ids().next().map(|id| id.detach());
+            let Ok(commit_root_tree) = commit.tree() else {
+                cursor = next_parent;
+                continue;
+            };
+            // Distinguish a true root commit (`next_parent == None`) from a shallow boundary commit
+            // whose parent OID is absent from the local object store. Never diff a shallow boundary
+            // against an empty tree, which would inflate every file's commit count and pollute pairs.
+            let parent_root_tree = match next_parent {
+                Some(pid) => {
+                    let Ok(parent) = repo.find_commit(pid) else {
+                        commits_scanned += 1;
+                        break;
+                    };
+                    let Ok(tree) = parent.tree() else {
+                        commits_scanned += 1;
+                        break;
+                    };
+                    Some(tree)
+                }
+                None => None,
+            };
+
+            let commit_sub = match prefix.as_deref() {
+                Some(p) => lookup_subtree(&commit_root_tree, p).ok().flatten(),
+                None => Some(commit_root_tree),
+            };
+            let parent_sub = match (&parent_root_tree, prefix.as_deref()) {
+                (Some(tree), Some(p)) => lookup_subtree(tree, p).ok().flatten(),
+                (Some(tree), None) => Some(tree.clone()),
+                (None, _) => None,
+            };
+
+            commits_scanned += 1;
+            if let Ok(changes) = repo.diff_tree_to_tree(
+                Some(parent_sub.as_ref().unwrap_or(&empty)),
+                Some(commit_sub.as_ref().unwrap_or(&empty)),
+                Some(gix::diff::Options::default().with_rewrites(None)),
+            ) {
+                let mut total_touched = 0usize;
+                let mut matched_files: Vec<String> = Vec::new();
+                for change in changes {
+                    if change_is_pure_tree(&change) {
+                        continue;
+                    }
+                    total_touched += 1;
+                    if total_touched > MAX_COCHANGE_COMMIT_FILES {
+                        break;
+                    }
+                    if let Ok(path) = std::str::from_utf8(change_location(&change)) {
+                        let norm = normalize_repo_path(path);
+                        if indexed_files.contains(norm.as_ref()) {
+                            matched_files.push(norm.into_owned());
+                        }
+                    }
+                }
+                if total_touched <= MAX_COCHANGE_COMMIT_FILES && !matched_files.is_empty() {
+                    matched_files.sort();
+                    matched_files.dedup();
+                    for file in &matched_files {
+                        *file_commits.entry(file.clone()).or_insert(0) += 1;
+                    }
+                    for i in 0..matched_files.len() {
+                        for j in (i + 1)..matched_files.len() {
+                            *pair_counts
+                                .entry((matched_files[i].clone(), matched_files[j].clone()))
+                                .or_insert(0) += 1;
+                        }
+                    }
+                }
+            }
+
+            cursor = next_parent;
+        }
+
+        let status = GitHistoryStatus {
+            git_available: true,
+            disabled: false,
+            shallow,
+            commits_scanned,
+        };
+        if !status.has_usable_history() {
+            return GitBehaviorReport {
+                status,
+                file_commits: BTreeMap::new(),
+                cochanges: Vec::new(),
+            };
+        }
+
+        let mut cochanges: Vec<CoChangePair> = pair_counts
+            .into_iter()
+            .filter(|&(_, shared)| shared >= MIN_COCHANGE_SHARED_COMMITS)
+            .map(|((file_a, file_b), shared_commits)| {
+                let ca = file_commits.get(&file_a).copied().unwrap_or(shared_commits);
+                let cb = file_commits.get(&file_b).copied().unwrap_or(shared_commits);
+                let denom = (ca + cb).saturating_sub(shared_commits).max(1);
+                let jaccard = (shared_commits as f64 / denom as f64 * 1000.0).round() / 1000.0;
+                CoChangePair {
+                    file_a,
+                    file_b,
+                    shared_commits,
+                    jaccard,
+                }
+            })
+            .collect();
+        cochanges.sort_by(|a, b| {
+            b.shared_commits
+                .cmp(&a.shared_commits)
+                .then_with(|| b.jaccard.total_cmp(&a.jaccard))
+                .then_with(|| (&a.file_a, &a.file_b).cmp(&(&b.file_a, &b.file_b)))
+        });
+
+        GitBehaviorReport {
+            status,
+            file_commits,
+            cochanges,
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1045,5 +1281,130 @@ mod tests {
             Some(b"\x00a\nb"),
             Some(b"\x00a\r\nb")
         ));
+    }
+
+    #[test]
+    fn analyze_behavior_handles_non_git_bulk_skip_cochange_and_shallow_clone() {
+        // 1. Non-Git directory degrades gracefully.
+        let non_git = tempfile::tempdir().unwrap();
+        let indexed = BTreeSet::from(["src/a.rs".to_owned(), "src/b.rs".to_owned()]);
+        let report = GitRepo::new(non_git.path()).analyze_behavior(&indexed, DEFAULT_GIT_WINDOW);
+        assert!(!report.status.git_available);
+        assert!(!report.status.has_usable_history());
+        assert!(report.cochanges.is_empty());
+
+        // 2. Git repo with 3 co-change commits + 1 bulk commit (>50 files).
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let run_git = |args: &[&str]| {
+            let out = std::process::Command::new("git")
+                .current_dir(root)
+                .env("GIT_CONFIG_NOSYSTEM", "1")
+                .env("GIT_CONFIG_GLOBAL", "/dev/null")
+                .args(["-c", "user.name=Test", "-c", "user.email=test@example.com"])
+                .args(args)
+                .output()
+                .unwrap();
+            assert!(out.status.success(), "git {args:?}: {out:?}");
+        };
+        run_git(&["init", "-q"]);
+        fs::create_dir_all(root.join("src")).unwrap();
+        for i in 1..=3 {
+            fs::write(root.join("src/a.rs"), format!("pub fn a() -> i32 {{ {i} }}\n")).unwrap();
+            fs::write(root.join("src/b.rs"), format!("pub fn b() -> i32 {{ {i} }}\n")).unwrap();
+            run_git(&["add", "."]);
+            run_git(&["commit", "-qm", &format!("cochange {i}")]);
+        }
+        // Bulk commit touching 55 files must be skipped.
+        fs::create_dir_all(root.join("bulk")).unwrap();
+        for i in 0..55 {
+            fs::write(root.join(format!("bulk/f{i}.rs")), "pub fn x() {}\n").unwrap();
+        }
+        fs::write(root.join("src/a.rs"), "pub fn a() -> i32 { 99 }\n").unwrap();
+        run_git(&["add", "."]);
+        run_git(&["commit", "-qm", "bulk reformat"]);
+
+        let report = GitRepo::new(root).analyze_behavior(&indexed, DEFAULT_GIT_WINDOW);
+        assert!(report.status.git_available);
+        assert!(!report.status.shallow);
+        assert_eq!(report.status.commits_scanned, 4);
+        assert_eq!(report.file_commits.get("src/a.rs"), Some(&3));
+        assert_eq!(report.file_commits.get("src/b.rs"), Some(&3));
+        assert_eq!(report.cochanges.len(), 1);
+        assert_eq!(report.cochanges[0].shared_commits, 3);
+        assert!((report.cochanges[0].jaccard - 1.0).abs() < 1e-6);
+
+        // 3. Shallow clone with < 5 commits sets shallow=true and omits Git sections cleanly.
+        let shallow_dir = tempfile::tempdir().unwrap();
+        let clone_out = std::process::Command::new("git")
+            .args([
+                "clone",
+                "-q",
+                "--depth=2",
+                &format!("file://{}", root.display()),
+                shallow_dir.path().to_str().unwrap(),
+            ])
+            .output()
+            .unwrap();
+        assert!(clone_out.status.success(), "{clone_out:?}");
+        let shallow_report =
+            GitRepo::new(shallow_dir.path()).analyze_behavior(&indexed, DEFAULT_GIT_WINDOW);
+        assert!(shallow_report.status.git_available);
+        assert!(shallow_report.status.shallow);
+        assert_eq!(shallow_report.status.commits_scanned, 2);
+        assert!(!shallow_report.status.has_usable_history());
+        assert!(shallow_report.cochanges.is_empty());
+
+        // 4. Shallow clone with >= 5 commits must NOT diff the shallow boundary commit against
+        //    an empty tree (so a file only touched before the boundary has 0 commits, not 1).
+        fs::write(root.join("src/ancient.rs"), "pub fn ancient() {}\n").unwrap();
+        // Reset by creating a fresh repo where ancient.rs is only in commit 1, followed by 5 commits to a.rs.
+        let deep_dir = tempfile::tempdir().unwrap();
+        let droot = deep_dir.path();
+        let run_dgit = |args: &[&str]| {
+            let out = std::process::Command::new("git")
+                .current_dir(droot)
+                .env("GIT_CONFIG_NOSYSTEM", "1")
+                .env("GIT_CONFIG_GLOBAL", "/dev/null")
+                .args(["-c", "user.name=Test", "-c", "user.email=test@example.com"])
+                .args(args)
+                .output()
+                .unwrap();
+            assert!(out.status.success(), "git {args:?}: {out:?}");
+        };
+        run_dgit(&["init", "-q"]);
+        fs::create_dir_all(droot.join("src")).unwrap();
+        fs::write(droot.join("src/ancient.rs"), "pub fn ancient() {}\n").unwrap();
+        fs::write(droot.join("src/a.rs"), "pub fn a() -> i32 { 0 }\n").unwrap();
+        run_dgit(&["add", "."]);
+        run_dgit(&["commit", "-qm", "root"]);
+        for i in 1..=6 {
+            fs::write(droot.join("src/a.rs"), format!("pub fn a() -> i32 {{ {i} }}\n")).unwrap();
+            run_dgit(&["add", "."]);
+            run_dgit(&["commit", "-qm", &format!("edit {i}")]);
+        }
+        let shallow6 = tempfile::tempdir().unwrap();
+        let clone6 = std::process::Command::new("git")
+            .args([
+                "clone",
+                "-q",
+                "--depth=6",
+                &format!("file://{}", droot.display()),
+                shallow6.path().to_str().unwrap(),
+            ])
+            .output()
+            .unwrap();
+        assert!(clone6.status.success(), "{clone6:?}");
+        let deep_indexed = BTreeSet::from(["src/ancient.rs".to_owned(), "src/a.rs".to_owned()]);
+        let shallow6_report =
+            GitRepo::new(shallow6.path()).analyze_behavior(&deep_indexed, DEFAULT_GIT_WINDOW);
+        assert!(shallow6_report.status.has_usable_history());
+        assert_eq!(
+            shallow6_report.file_commits.get("src/ancient.rs"),
+            None,
+            "shallow boundary commit must not inflate untouched ancient.rs: {:?}",
+            shallow6_report.file_commits
+        );
+        assert_eq!(shallow6_report.file_commits.get("src/a.rs"), Some(&5));
     }
 }

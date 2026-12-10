@@ -30,7 +30,6 @@ describe('referencedBy', () => {
     expect(groups[0]?.refs.map(keyOf)).toEqual([
       'operation.ael_cli::dispatch_cli',
       'operation.ael_cli::serve_daemon',
-      'operation.ael_mcp::serve_mcp',
     ]);
   });
 

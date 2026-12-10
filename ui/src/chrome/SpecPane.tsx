@@ -227,7 +227,7 @@ export function SpecPane({
         </div>
       </header>
       {activeMode === 'summary' && detail !== undefined ? (
-        <div className="scroll-thin min-h-0 flex-1 overflow-y-auto px-4 py-3">
+        <div className="min-h-0 flex-1 overflow-y-auto px-4 py-3">
           {documentView ? (
             <DocumentGrounding ws={ws} detail={detail} />
           ) : (

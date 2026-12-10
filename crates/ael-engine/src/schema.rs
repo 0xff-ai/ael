@@ -137,6 +137,11 @@ const ENTRIES: &[SchemaEntry] = &[
         generate: || json_schema_for::<crate::MapReport>(),
     },
     SchemaEntry {
+        name: "ReconcileReport",
+        cli_command: "ael reconcile --json",
+        generate: || json_schema_for::<crate::ReconcileReport>(),
+    },
+    SchemaEntry {
         name: "RenderedContext",
         cli_command: "GET /api/w/WORKSPACE/context/ENTITY?format=markdown",
         generate: || json_schema_for::<RenderedContext>(),
@@ -383,6 +388,7 @@ mod tests {
                 "HistoryBatch",
                 "HistoryReport",
                 "MapReport",
+                "ReconcileReport",
                 "RenderedContext",
                 "RenderedDiff",
                 "RepoScan",
@@ -612,7 +618,7 @@ impl.Bind(ref.component("store")) {
                 .iter()
                 .all(|field| wire.get(field.as_str().unwrap()).is_some())
         );
-        assert_eq!(wire["clusters"][0]["directory"], "src");
+        assert_eq!(wire["groups"]["items"][0]["group"], "src");
     }
 
     #[test]

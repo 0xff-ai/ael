@@ -12,6 +12,47 @@ use walkdir::WalkDir;
 use crate::git::{GitRepo, GitRev, join_repo_prefix, lookup_subtree, resolve_commit_tree};
 
 impl GitRepo<'_> {
+    /// Return `true` iff the resolved Git `base` (default `HEAD`, matching `model/readonly-spec`)
+    /// contains at least one `.ael/**/*.k` file outside `.ael/.gen/`.
+    ///
+    /// When `base` is `None` and the directory is outside Git or has an unborn `HEAD`, returns
+    /// `Ok(false)`.
+    ///
+    /// # Errors
+    /// Returns an error if an explicit `base` cannot be resolved or Git inspection fails.
+    pub fn base_has_spec_k_files(&self, base: Option<&GitRev>) -> Result<bool> {
+        let rev = match base {
+            Some(rev) => rev.clone(),
+            None => {
+                if !self.has_drift_head()? {
+                    return Ok(false);
+                }
+                GitRev::head()
+            }
+        };
+        let oid = self.resolve_rev(&rev)?;
+        let repo = self.open_repo()?;
+        let prefix = self.repo_prefix(&repo);
+        let base_tree = resolve_commit_tree(&repo, &oid)?;
+        let ael_repo_path = join_repo_prefix(prefix.as_deref(), ".ael");
+        let Some(base_ael_tree) = lookup_subtree(&base_tree, &ael_repo_path)? else {
+            return Ok(false);
+        };
+        let entries = base_ael_tree
+            .traverse()
+            .breadthfirst
+            .files()
+            .context("traversing base `.ael/` tree")?;
+        for entry in entries {
+            let rel_lossy = entry.filepath.to_str_lossy();
+            let rel = normalize_repo_path(&rel_lossy);
+            if entry.mode.is_blob() && !is_gen_rel(&rel) && rel.ends_with(".k") {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
     /// Verify that `.ael/**` (excluding `.ael/.gen/**`) has no tracked diff vs `base` and no
     /// untracked files, emitting [`Rule::ModelReadonlySpec`] on violations. `.ael/` is read-only
     /// only when `base` contains `.ael/`.

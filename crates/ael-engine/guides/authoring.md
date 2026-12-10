@@ -11,12 +11,9 @@ This guide is about judgment. The facts are in the reference: `ael doc schema` f
 
 ## Procedure
 
-1. **Survey.** Run `ael scan` for the source clusters, the imports between them and the candidate `forbids`. Where one flat directory holds several subsystems, as in many C repositories, read the code to find the boundaries. The directory tree will not show them.
-2. **Scaffold.** Run `ael init --from-scan`. Keep a scaffolded `forbids` when it states a boundary the team means to hold, and drop one that only mirrors the directory tree. The scaffold leaves other candidates as comments. Promote one after you confirm the intent in the code.
-3. **Pick the risky edits.** Choose three to six changes a maintainer might make where a mistake is expensive: a crash-recovery path, a cancel or close race, a retry after partial work, a permission boundary, a change to a wire or disk format. Follow the normal path and the failure path of each in the code before you write an entity.
-4. **Write top-down.** `.ael/system.k` holds what spans subsystems: requirements, hard constraints, external components, global invariants, assumptions, and flows that cross components. Then write one directory for each subsystem.
-5. **Check.** Run `ael check --strict --depth`, then `ael map`, then `ael contract <file>` on each risky file, and apply the contract test.
-6. **Lock.** Run `ael lock`, read each line it prints, and commit `.ael/`.
+- **Existing code (brownfield):** Follow `ael doc onboarding` for the full meet-in-the-middle reflexion loop (`ael scan` → `ael init` → ownership-only draft → `ael reconcile` → intent-backed `forbids` → deepen by risk R0–R4 → `ael check --strict --depth` and `ael lock`).
+- **New project (greenfield, spec-first):** Run `ael init`, author `.ael/system.k` before writing code, verify with `ael check`, and add `impl.Bind` as code and tests land.
+- **Review and lock:** Run `ael check --strict --depth`, apply the contract test on each risky file with `ael contract <file>`, run `ael lock`, and re-verify before committing `.ael/`.
 
 ## Depth by risk
 
@@ -258,6 +255,6 @@ One person owns `[ael] ignore`, `.ael/system.k` and the final review. Each other
 Stop when all of these hold.
 
 1. `ael check --strict --depth` passes, and no advisory is left that you would act on.
-2. Every risky edit from step 3 passes the contract test.
+2. The contracts for risky edits pass the contract test.
 3. Every subsystem at R2 or above has the fields that apply to it.
 4. One more entity would change no check result, no contract and no recorded reason.

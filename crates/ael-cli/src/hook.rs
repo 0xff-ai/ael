@@ -1,17 +1,22 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::env;
 use std::ffi::OsStr;
-use std::fs::{self, DirBuilder, File, OpenOptions};
+use std::fs::{self, DirBuilder, File};
 use std::io::{self, Read, Write};
+use std::os::fd::{AsFd, OwnedFd};
 use std::os::unix::ffi::OsStrExt;
-use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt};
+use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
 use std::path::{Component, Path, PathBuf};
 use std::process::Command;
 
 use ael_engine::{CheckReport, FindingId, GitRev};
 use ael_model::{AgentDiagnostic, Rule, Severity};
 use anyhow::{Context, Result, ensure};
-use rustix::fs::{FlockOperation, Mode, OFlags, flock, open};
+use rustix::fs::{
+    AtFlags, FileType, FlockOperation, Mode, OFlags, fchmod, flock, mkdirat, open, openat,
+    readlinkat, renameat, statat, symlinkat, unlinkat,
+};
+use rustix::io::Errno;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
@@ -400,7 +405,7 @@ fn additional_context(event: &str, context: &str) -> Value {
 
 const CLAUDE_SETTINGS: &str = ".claude/settings.json";
 const CLAUDE_SKILL: &str = ".claude/skills/ael/SKILL.md";
-const MCP_SETTINGS: &str = ".mcp.json";
+const AGENT_SKILL: &str = ".agents/skills/ael/SKILL.md";
 const MANAGED_COMMAND: &str = " # ael-managed-hook:";
 const GIT_BEGIN: &[u8] = b"# >>> ael-pre-commit >>>";
 const GIT_END: &[u8] = b"# <<< ael-pre-commit <<<";
@@ -446,9 +451,6 @@ pub struct Selection {
     /// Use Claude Code settings under HOME.
     #[arg(long)]
     global: bool,
-    /// Also manage the ael server in the project's .mcp.json.
-    #[arg(long)]
-    with_mcp: bool,
     /// Print the plan without writing files.
     #[arg(long)]
     dry_run: bool,
@@ -465,8 +467,66 @@ enum Target {
 }
 
 enum Edit {
-    Install { bin: String, base: Option<GitRev> },
+    Install {
+        bin: String,
+        base: Option<GitRev>,
+        preserve_configured: bool,
+    },
     Uninstall,
+}
+
+impl Edit {
+    fn preserves_configured(&self) -> bool {
+        matches!(
+            self,
+            Self::Install {
+                preserve_configured: true,
+                ..
+            }
+        )
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Integration {
+    Skill,
+    Claude,
+    Git,
+}
+
+pub(crate) fn install_integrations(
+    root: &Path,
+    integrations: &[Integration],
+    mut report: impl FnMut(&Path, &str) -> io::Result<()>,
+) -> Result<()> {
+    let edit = Edit::Install {
+        bin: "ael".into(),
+        base: None,
+        preserve_configured: true,
+    };
+    let changes = plan_integrations(root, integrations, false, &edit)?;
+    apply_changes(&changes)?;
+    for change in changes {
+        let path = &change.file.path;
+        report(path.strip_prefix(root).unwrap_or(path), change.action())?;
+    }
+    if integrations
+        .iter()
+        .any(|choice| *choice != Integration::Skill)
+    {
+        warn_if_ael_missing();
+    }
+    Ok(())
+}
+
+fn warn_if_ael_missing() {
+    if !crate::doctor::ael_on_path() {
+        eprintln!(
+            "warning: AEL hooks invoke `ael` from PATH, but no `ael` executable was \
+             found there. Install it globally (`npm install -g @0xff-ai/ael` or \
+             `cargo install --path crates/ael-cli`) or re-run with `--bin <path-to-ael>`."
+        );
+    }
 }
 
 impl Manage {
@@ -492,16 +552,20 @@ impl Manage {
                     }
                     None => "ael".to_owned(),
                 };
-                selection.run(&root, &Edit::Install { bin, base }, out)?;
+                selection.run(
+                    &root,
+                    &Edit::Install {
+                        bin,
+                        base,
+                        preserve_configured: false,
+                    },
+                    out,
+                )?;
                 // Hooks invoke bare `ael` unless `--bin` pinned an absolute path, so a global
                 // install on PATH is required. Warn (never fail) instead of leaving the user with
                 // hooks that silently never run.
-                if bare && !dry_run && !crate::doctor::ael_on_path() {
-                    eprintln!(
-                        "warning: AEL hooks invoke `ael` from PATH, but no `ael` executable was \
-                         found there. Install it globally (`npm install -g @0xff-ai/ael` or \
-                         `cargo install --path crates/ael-cli`) or re-run with `--bin <path-to-ael>`."
-                    );
+                if bare && !dry_run {
+                    warn_if_ael_missing();
                 }
                 Ok(())
             }
@@ -513,41 +577,22 @@ impl Manage {
 
 impl Selection {
     fn run(self, root: &Path, edit: &Edit, out: &mut impl Write) -> Result<()> {
-        let mut changes = Vec::new();
-        let install = matches!(edit, Edit::Install { .. });
+        let mut integrations = Vec::new();
         if !matches!(self.target, Target::GitPreCommit) {
-            changes.push(plan_json(
-                claude_path(root, self.global, CLAUDE_SETTINGS)?,
-                |doc| {
-                    claude_events(doc, Some(edit))?;
-                    Ok(())
-                },
-            )?);
-            changes.push(plan_skill(
-                claude_path(root, self.global, CLAUDE_SKILL)?,
-                edit,
-            )?);
-        }
-        if self.with_mcp {
-            changes.push(plan_json(root.join(MCP_SETTINGS), |doc| {
-                mcp_state(doc, Some(edit))?;
-                Ok(())
-            })?);
+            integrations.push(Integration::Claude);
         }
         if !matches!(self.target, Target::ClaudeCode) {
-            match git_hook_path(root)? {
-                Some(path) => changes.push(plan_git(path, edit)?),
-                None => ensure!(!install, "{} is outside a Git repository", root.display()),
-            }
+            integrations.push(Integration::Git);
         }
-
-        // Validate every selected destination before publishing any change.
+        let changes = plan_integrations(root, &integrations, self.global, edit)?;
         if !self.dry_run {
-            for change in &changes {
-                change.apply()?;
-            }
+            apply_changes(&changes)?;
         }
-        let operation = if install { "install" } else { "uninstall" };
+        let operation = if matches!(edit, Edit::Install { .. }) {
+            "install"
+        } else {
+            "uninstall"
+        };
         if self.json {
             return write_output(
                 out,
@@ -572,6 +617,56 @@ impl Selection {
         }
         Ok(())
     }
+}
+
+fn plan_integrations(
+    root: &Path,
+    integrations: &[Integration],
+    global: bool,
+    edit: &Edit,
+) -> Result<Vec<Change>> {
+    let mut changes = Vec::new();
+    let claude_file = |name, follow_final| {
+        let path = claude_path(root, global, name)?;
+        if !global {
+            ConfigFile::read_project(root, path, follow_final)
+        } else if follow_final {
+            ConfigFile::read(path)
+        } else {
+            ConfigFile::read_local(path)
+        }
+    };
+    for integration in integrations {
+        match integration {
+            Integration::Skill => changes.push(plan_skill(
+                ConfigFile::read_project(root, root.join(AGENT_SKILL), false)?,
+                edit,
+            )?),
+            Integration::Claude => {
+                changes.push(plan_json(claude_file(CLAUDE_SETTINGS, true)?, |doc| {
+                    claude_events(doc, Some(edit))?;
+                    Ok(())
+                })?);
+                changes.push(plan_skill(claude_file(CLAUDE_SKILL, false)?, edit)?);
+            }
+            Integration::Git => match git_hook_path(root)? {
+                Some(path) => changes.push(plan_git(path, edit)?),
+                None => ensure!(
+                    !matches!(edit, Edit::Install { .. }),
+                    "{} is outside a Git repository",
+                    root.display()
+                ),
+            },
+        }
+    }
+    Ok(changes)
+}
+
+fn apply_changes(changes: &[Change]) -> Result<()> {
+    for change in changes {
+        change.apply()?;
+    }
+    Ok(())
 }
 
 fn claude_path(root: &Path, global: bool, file: &str) -> Result<PathBuf> {
@@ -726,7 +821,6 @@ impl HookStatus {
 pub(crate) struct HookStatuses {
     pub(crate) claude_code: HookStatus,
     pub(crate) skill: HookStatus,
-    pub(crate) mcp: HookStatus,
     pub(crate) git_pre_commit: HookStatus,
 }
 
@@ -737,7 +831,6 @@ fn status(root: &Path, global: bool, json: bool, out: &mut impl Write) -> Result
     } else {
         statuses.claude_code.print(out, "Claude Code")?;
         statuses.skill.print(out, "Claude Code skill")?;
-        statuses.mcp.print(out, "MCP")?;
         statuses.git_pre_commit.print(out, "Git pre-commit")
     }
 }
@@ -770,16 +863,12 @@ pub(crate) fn statuses(root: &Path, global: bool) -> HookStatuses {
         claude_path(root, global, CLAUDE_SKILL).map(Some),
         |path, _| skill_state(&ConfigFile::read_local(path)?),
     );
-    let mcp = HookStatus::read(Ok(Some(root.join(MCP_SETTINGS))), |path, _| {
-        mcp_state(&mut ConfigFile::read(path)?.json()?, None)
-    });
     let git_pre_commit = HookStatus::read(git_hook_path(root), |path, _| {
-        git_state(&ConfigFile::read_local(path)?)
+        git_state(&ConfigFile::read_verified_hook(path)?)
     });
     HookStatuses {
         claude_code,
         skill,
-        mcp,
         git_pre_commit,
     }
 }
@@ -928,8 +1017,11 @@ fn claude_events(doc: &mut Object, edit: Option<&Edit>) -> Result<EventStates> {
         let state = event.state(groups)?;
         states.insert(event.name, state);
         if let Some(edit) = edit {
+            if edit.preserves_configured() && state != State::Missing {
+                continue;
+            }
             let registration = match edit {
-                Edit::Install { bin, base } => Some(event.registration(bin, base.as_ref())),
+                Edit::Install { bin, base, .. } => Some(event.registration(bin, base.as_ref())),
                 Edit::Uninstall => None,
             };
             if state == State::Installed
@@ -966,33 +1058,6 @@ fn claude_events(doc: &mut Object, edit: Option<&Edit>) -> Result<EventStates> {
     Ok(states)
 }
 
-fn mcp_state(doc: &mut Object, edit: Option<&Edit>) -> Result<State> {
-    let install = matches!(edit, Some(Edit::Install { .. }));
-    let Some(servers) = object_field(doc, "mcpServers", install)? else {
-        return Ok(State::Missing);
-    };
-    let entry = json!({"command": "ael", "args": ["mcp"]});
-    let state = match servers.get("ael") {
-        Some(current) if *current == entry => State::Installed,
-        Some(_) => State::Stale,
-        None => State::Missing,
-    };
-    ensure!(
-        edit.is_none() || state != State::Stale,
-        "mcpServers.ael contains a custom configuration; leaving it intact"
-    );
-    match edit {
-        Some(Edit::Install { .. }) => {
-            servers.insert("ael".to_owned(), entry);
-        }
-        Some(Edit::Uninstall) => {
-            servers.remove("ael");
-        }
-        None => {}
-    }
-    Ok(state)
-}
-
 const SKILL: &str = include_str!("../../../skills/ael/SKILL.md");
 const SKILL_SCOPE: &str = "claude-code-skill";
 const SKILL_MARK: &str = "\n<!-- ael-managed-skill: ";
@@ -1027,8 +1092,7 @@ fn skill_state(file: &ConfigFile) -> Result<State> {
     }
 }
 
-fn plan_skill(path: PathBuf, edit: &Edit) -> Result<Change> {
-    let file = ConfigFile::read_local(path)?;
+fn plan_skill(file: ConfigFile, edit: &Edit) -> Result<Change> {
     skill_state(&file)?;
     let next = match edit {
         Edit::Install { .. } => Some(ConfigEntry::Regular(FileContents {
@@ -1112,12 +1176,15 @@ fn git_state(file: &ConfigFile) -> Result<State> {
 }
 
 fn plan_git(path: PathBuf, edit: &Edit) -> Result<Change> {
-    let file = ConfigFile::read_local(path)?;
+    let file = ConfigFile::read_verified_hook(path)?;
     let next = (|| -> Result<Option<ConfigEntry>> {
         let (script, blocks) = match file.contents() {
             Some(contents) => strip_git_blocks(&contents.bytes)?,
             None => (GIT_SHEBANG.to_vec(), Vec::new()),
         };
+        if edit.preserves_configured() && !blocks.is_empty() {
+            return Ok(file.entry.clone());
+        }
         let original = match &file.entry {
             Some(ConfigEntry::Link(target)) => Some(target.clone()),
             _ => original_git_link(&script, &blocks)?,
@@ -1288,9 +1355,24 @@ fn git_hook_command(
         checkout-index --all --prefix="$snapshot/"
     printf '%s\n' "$common" > "$snapshot/.git/commondir"
     printf '%s\n' "$head" > "$snapshot/.git/HEAD"
+    set --
+    base_has_spec=false
+    if GIT_OBJECT_DIRECTORY="$objects" git -C "$snapshot" ls-tree -r --name-only HEAD -- .ael 2>/dev/null \
+        | grep -v '^\.ael/\.gen/' | grep -q '\.k$'; then
+        base_has_spec=true
+    fi
+    staged_has_spec=false
+    if GIT_OBJECT_DIRECTORY="$objects" git -C "$snapshot" ls-tree -r --name-only "$tree" -- .ael 2>/dev/null \
+        | grep -v '^\.ael/\.gen/' | grep -q '\.k$'; then
+        staged_has_spec=true
+    fi
+    if [ "$base_has_spec" = false ]; then
+        [ "$staged_has_spec" = true ] || exit 0
+        set -- --strict
+    fi
     export AEL_WORKSPACE_ROOT="$checkout"
     status=0
-    {bin} --no-daemon --root "$snapshot" check </dev/null >"$tmp/check.out" 2>&1 || status=$?
+    {bin} --no-daemon --root "$snapshot" check "$@" </dev/null >"$tmp/check.out" 2>&1 || status=$?
     # Exit 3 means the commit changes `.ael/` against a base that has it.
     if [ "$status" -ne 3 ]; then
         cat "$tmp/check.out"
@@ -1338,27 +1420,60 @@ struct ConfigFile {
 
 impl ConfigFile {
     fn read(path: PathBuf) -> Result<Self> {
-        // Preserve symlinks used to share dotfiles by replacing the target instead.
-        let destination = match fs::symlink_metadata(&path) {
-            Ok(_) => path
-                .canonicalize()
-                .with_context(|| format!("resolving {}", path.display()))?,
-            Err(err) if err.kind() == io::ErrorKind::NotFound => path.clone(),
-            Err(err) => return Err(err).with_context(|| format!("reading {}", path.display())),
-        };
-        let entry = read_config(&destination)?;
-        Ok(Self {
-            path,
-            destination,
-            entry,
-        })
+        let destination = resolve_state_path(&std::path::absolute(&path)?)
+            .with_context(|| format!("resolving {}", path.display()))?;
+        Self::at_destination(path, destination)
     }
 
     fn read_local(path: PathBuf) -> Result<Self> {
-        let entry = read_config(&path)?;
+        let parent = path.parent().expect("configuration files have a parent");
+        let parent = resolve_state_path(&std::path::absolute(parent)?)
+            .with_context(|| format!("resolving {}", parent.display()))?;
+        let destination = parent.join(path.file_name().unwrap());
+        Self::at_destination(path, destination)
+    }
+
+    fn read_verified_hook(path: PathBuf) -> Result<Self> {
+        // git_hook_path already resolved and checked the directory. Reopen it without following
+        // links, and preserve the final hook entry so installation can wrap and restore symlinks.
+        Self::at_destination(path.clone(), path)
+    }
+
+    fn read_project(root: &Path, path: PathBuf, follow_final: bool) -> Result<Self> {
+        let relative = path
+            .strip_prefix(root)
+            .expect("configuration is under its project");
+        let mut destination = root.to_path_buf();
+        let mut components = relative.components().peekable();
+        while let Some(component) = components.next() {
+            destination.push(component);
+            let resolved = resolve_state_path(&destination)
+                .with_context(|| format!("resolving {}", path.display()))?;
+            ensure!(
+                resolved.starts_with(root),
+                "{} resolves outside the repository",
+                destination.display()
+            );
+            if follow_final || components.peek().is_some() {
+                destination = resolved;
+            }
+        }
+        Self::at_destination(path, destination)
+    }
+
+    fn at_destination(path: PathBuf, destination: PathBuf) -> Result<Self> {
+        let parent = destination
+            .parent()
+            .expect("configuration files have a parent");
+        let entry = match open_config_dir(parent, false) {
+            Ok(dir) => read_config_at(&dir, destination.file_name().unwrap()),
+            Err(Errno::NOENT) => Ok(None),
+            Err(err) => Err(err.into()),
+        }
+        .with_context(|| format!("reading {}", path.display()))?;
         Ok(Self {
-            destination: path.clone(),
             path,
+            destination,
             entry,
         })
     }
@@ -1388,23 +1503,59 @@ impl ConfigFile {
     }
 }
 
-fn read_config(path: &Path) -> Result<Option<ConfigEntry>> {
-    let result = (|| {
-        let metadata = match fs::symlink_metadata(path) {
-            Ok(metadata) => metadata,
-            Err(err) if err.kind() == io::ErrorKind::NotFound => return Ok(None),
-            Err(err) => return Err(err.into()),
+fn open_config_dir(path: &Path, create: bool) -> rustix::io::Result<OwnedFd> {
+    let flags = OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC;
+    let mut components = path.components();
+    let root = components.next().expect("absolute configuration directory");
+    debug_assert_eq!(root, Component::RootDir);
+    let mut dir = open(root.as_os_str(), flags, Mode::empty())?;
+    // Walk the resolved destination by descriptor so a swapped parent cannot redirect the write.
+    for name in components.map(|component| component.as_os_str()) {
+        dir = match openat(&dir, name, flags, Mode::empty()) {
+            Err(Errno::NOENT) if create => {
+                match mkdirat(&dir, name, Mode::from_raw_mode(0o777)) {
+                    Ok(()) | Err(Errno::EXIST) => {}
+                    Err(err) => return Err(err),
+                }
+                openat(&dir, name, flags, Mode::empty())?
+            }
+            result => result?,
         };
-        if metadata.is_symlink() {
-            return Ok(Some(ConfigEntry::Link(fs::read_link(path)?)));
+    }
+    Ok(dir)
+}
+
+fn read_config_at(dir: impl AsFd, name: &OsStr) -> Result<Option<ConfigEntry>> {
+    let stat = match statat(&dir, name, AtFlags::SYMLINK_NOFOLLOW) {
+        Ok(stat) => stat,
+        Err(Errno::NOENT) => return Ok(None),
+        Err(err) => return Err(err.into()),
+    };
+    match FileType::from_raw_mode(stat.st_mode) {
+        FileType::Symlink => {
+            let target = readlinkat(dir, name, Vec::new())?;
+            Ok(Some(ConfigEntry::Link(
+                OsStr::from_bytes(target.to_bytes()).into(),
+            )))
         }
-        ensure!(metadata.is_file(), "expected a regular file");
-        Ok(Some(ConfigEntry::Regular(FileContents {
-            bytes: fs::read(path)?,
-            mode: metadata.permissions().mode() & 0o7777,
-        })))
-    })();
-    result.with_context(|| format!("reading {}", path.display()))
+        FileType::RegularFile => {
+            let mut file = File::from(openat(
+                dir,
+                name,
+                OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::NONBLOCK | OFlags::CLOEXEC,
+                Mode::empty(),
+            )?);
+            let metadata = file.metadata()?;
+            ensure!(metadata.is_file(), "expected a regular file");
+            let mut bytes = Vec::new();
+            file.read_to_end(&mut bytes)?;
+            Ok(Some(ConfigEntry::Regular(FileContents {
+                bytes,
+                mode: metadata.permissions().mode() & 0o7777,
+            })))
+        }
+        _ => anyhow::bail!("expected a regular file"),
+    }
 }
 
 struct Change {
@@ -1434,11 +1585,11 @@ impl Change {
     fn replace(&self, next: Option<&ConfigEntry>) -> Result<()> {
         let path = &self.file.destination;
         let parent = path.parent().expect("configuration files have a parent");
-        fs::create_dir_all(parent)?;
-        // A directory lock survives atomic replacement and needs no sidecar in the project.
-        let dir = File::open(parent)?;
+        let name = path.file_name().unwrap();
+        let dir = open_config_dir(parent, true)?;
+        // Lock the directory so replacements serialize without a sidecar in the project.
         flock(&dir, FlockOperation::LockExclusive)?;
-        let current = read_config(path)?;
+        let current = read_config_at(&dir, name)?;
         if current.as_ref() == next {
             return Ok(());
         }
@@ -1447,39 +1598,48 @@ impl Change {
             "configuration changed during planning; rerun the command"
         );
         let Some(next) = next else {
-            fs::remove_file(path).context("removing file")?;
+            unlinkat(&dir, name, AtFlags::empty()).context("removing file")?;
             // Only the skill is ever removed; drop its directory once it is empty.
-            let _ = fs::remove_dir(parent);
+            if let Some((grandparent, parent_name)) = parent.parent().zip(parent.file_name())
+                && let Ok(grandparent) = open_config_dir(grandparent, false)
+            {
+                let _ = unlinkat(grandparent, parent_name, AtFlags::REMOVEDIR);
+            }
             return Ok(());
         };
-        let mut name = path.file_name().unwrap().to_os_string();
-        name.push(format!(".ael-{}.tmp", std::process::id()));
-        let pending = parent.join(name);
-        let result = match next {
+        let mut pending = name.to_os_string();
+        pending.push(format!(".ael-{}.tmp", std::process::id()));
+        let written = match next {
             ConfigEntry::Regular(next) => {
-                let mut file = OpenOptions::new()
-                    .write(true)
-                    .create_new(true)
-                    .mode(0o600)
-                    .open(&pending)?;
-                file.write_all(&next.bytes)
-                    .and_then(|()| file.set_permissions(fs::Permissions::from_mode(next.mode)))
+                let mut file = File::from(openat(
+                    &dir,
+                    &pending,
+                    OFlags::WRONLY
+                        | OFlags::CREATE
+                        | OFlags::EXCL
+                        | OFlags::NOFOLLOW
+                        | OFlags::CLOEXEC,
+                    Mode::from_raw_mode(0o600),
+                )?);
+                file.write_all(&next.bytes).and_then(|()| {
+                    fchmod(&file, Mode::from_raw_mode(next.mode)).map_err(Into::into)
+                })
             }
             ConfigEntry::Link(target) => {
-                std::os::unix::fs::symlink(target, &pending)?;
+                symlinkat(target, &dir, &pending)?;
                 Ok(())
             }
-        }
-        .and_then(|()| fs::rename(&pending, path));
+        };
+        let result =
+            written.and_then(|()| renameat(&dir, &pending, &dir, name).map_err(Into::into));
         if result.is_err() {
-            let _ = fs::remove_file(pending);
+            let _ = unlinkat(&dir, &pending, AtFlags::empty());
         }
         result.context("publishing replacement")
     }
 }
 
-fn plan_json(path: PathBuf, edit: impl FnOnce(&mut Object) -> Result<()>) -> Result<Change> {
-    let file = ConfigFile::read(path)?;
+fn plan_json(file: ConfigFile, edit: impl FnOnce(&mut Object) -> Result<()>) -> Result<Change> {
     let original = file.json()?;
     let mut doc = original.clone();
     edit(&mut doc).with_context(|| format!("planning {}", file.path.display()))?;
@@ -1565,6 +1725,25 @@ mod tests {
     use tempfile::TempDir;
 
     use super::*;
+
+    #[test]
+    fn git_hook_plan_rejects_a_swapped_verified_directory() {
+        let repo = ael_testkit::TestRepo::new();
+        repo.git(&["config", "core.hooksPath", ".git/hooks"]);
+        fs::create_dir_all(repo.path(".git/hooks")).unwrap();
+        let verified = git_hook_path(repo.root()).unwrap().unwrap();
+        let hooks = verified.parent().unwrap();
+        fs::rename(hooks, hooks.with_file_name("original-hooks")).unwrap();
+        let outside = TempDir::new().unwrap();
+        std::os::unix::fs::symlink(outside.path(), hooks).unwrap();
+        let edit = Edit::Install {
+            bin: "ael".into(),
+            base: None,
+            preserve_configured: false,
+        };
+        assert!(plan_git(verified, &edit).is_err());
+        assert_eq!(fs::read_dir(outside.path()).unwrap().count(), 0);
+    }
 
     fn input(stop_hook_active: bool) -> ClaudeHookInput {
         let input: ClaudeHookInput = serde_json::from_value(json!({
@@ -1891,8 +2070,9 @@ mod tests {
         let edit = Edit::Install {
             bin: "ael".into(),
             base: None,
+            preserve_configured: false,
         };
-        let change = plan_skill(path.clone(), &edit).unwrap();
+        let change = plan_skill(ConfigFile::read_local(path.clone()).unwrap(), &edit).unwrap();
         assert_eq!(change.action(), "updated");
         change.apply().unwrap();
         assert_eq!(fs::read_to_string(&path).unwrap(), mark_skill(SKILL));
@@ -1915,13 +2095,13 @@ mod tests {
             "ael map",
             "ael contract <file>",
             "ael check",
-            "ael doc authoring",
-            "ael doc workflow",
+            "ael doc onboarding",
+            "ael reconcile",
             "ael doc`",
         ] {
             assert!(body.contains(route), "{route}");
         }
-        assert!(body.split_whitespace().count() <= 90, "{body}");
+        assert!(body.split_whitespace().count() <= 220, "{body}");
     }
 
     #[test]

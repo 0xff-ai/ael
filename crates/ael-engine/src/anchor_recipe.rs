@@ -147,11 +147,21 @@ pub(crate) fn recipe_guidance(candidates: &[String]) -> String {
     format!("\n    near: {}\n    fix: {first}", candidates.join(", "))
 }
 
+/// Context about tests linked to a target file for `ael scan --anchors`.
+#[derive(Debug, Default)]
+pub(crate) struct AnchorTestLinks {
+    pub importing_tests: Vec<String>,
+    pub cochanged_tests: Vec<String>,
+    pub sibling_tests: Vec<String>,
+}
+
 pub(crate) fn render_scan(
     index: &SymbolIndex,
     file: &str,
     name: Option<&str>,
+    include_internal: bool,
     owners: &[String],
+    test_links: &AnchorTestLinks,
 ) -> String {
     let owner = if owners.is_empty() {
         "unavailable".to_owned()
@@ -165,7 +175,8 @@ pub(crate) fn render_scan(
     }
 
     let all_files = BTreeSet::new(); // An empty code scope resolves bare names repo-wide.
-    let (scope, spans) = if index.contains_file(file) {
+    let is_prod = index.contains_file(file);
+    let (scope, spans) = if is_prod {
         (AnchorScope::Code(&all_files), index.file(file))
     } else {
         (
@@ -174,9 +185,32 @@ pub(crate) fn render_scan(
         )
     };
     let mut recipes = BTreeSet::new();
+    let mut inline_test_recipes = BTreeSet::new();
     let mut matched = false;
     for span in spans.iter().filter(|span| span.as_decl().is_some()) {
-        if name.is_none_or(|name| span.qualified.contains(name)) {
+        if is_prod && span.is_test() {
+            // Surface inline `#[cfg(test)]` functions strictly as test symbol recipes, never as
+            // whole-file `impl.file` self-bindings.
+            if name.is_none_or(|n| span.qualified.contains(n))
+                && let Some(recipe) = AnchorScope::Verification.recipe(index, span)
+            {
+                inline_test_recipes.insert(recipe);
+            }
+            continue;
+        }
+        if is_prod
+            && !include_internal
+            && !span.is_public_declaration()
+            && span.as_decl().is_some_and(|d| {
+                !d.is_public
+                    && d.signature
+                        .as_deref()
+                        .is_some_and(|s| s.contains("pub(") || s.contains("internal "))
+            })
+        {
+            continue;
+        }
+        if name.is_none_or(|n| span.qualified.contains(n)) {
             matched = true;
             if let Some(recipe) = scope.recipe(index, span) {
                 recipes.insert(recipe);
@@ -194,6 +228,69 @@ pub(crate) fn render_scan(
         for recipe in recipes {
             out.push_str(&recipe);
             out.push('\n');
+        }
+    }
+
+    // Labels in this file.
+    let mut label_recipes = BTreeSet::new();
+    for label in index.file_labels(file) {
+        if name.is_none_or(|n| label.tag.contains(n)) {
+            label_recipes.insert(format!("impl.label({})", quoted(&label.tag)));
+        }
+    }
+    if !label_recipes.is_empty() {
+        out.push_str("# labels:\n");
+        for recipe in label_recipes {
+            out.push_str(&recipe);
+            out.push('\n');
+        }
+    }
+
+    // Inline test symbols in a production file (never whole-file self-binding).
+    if is_prod {
+        for span in index
+            .file_verification_spans(file)
+            .iter()
+            .filter(|span| span.is_test())
+        {
+            if name.is_none_or(|n| span.qualified.contains(n))
+                && let Some(recipe) = AnchorScope::Verification.recipe(index, span)
+            {
+                inline_test_recipes.insert(recipe);
+            }
+        }
+    }
+    if !inline_test_recipes.is_empty() {
+        out.push_str("# inline test symbols:\n");
+        for recipe in inline_test_recipes {
+            out.push_str(&recipe);
+            out.push('\n');
+        }
+    }
+
+    // External tests importing, co-changing with, or sibling to this file (never `file` itself).
+    if !test_links.importing_tests.is_empty() {
+        out.push_str("# importing tests:\n");
+        for tf in &test_links.importing_tests {
+            if tf != file {
+                out.push_str(&format!("{}\n", file_recipe(tf)));
+            }
+        }
+    }
+    if !test_links.cochanged_tests.is_empty() {
+        out.push_str("# co-changed tests:\n");
+        for tf in &test_links.cochanged_tests {
+            if tf != file {
+                out.push_str(&format!("{}\n", file_recipe(tf)));
+            }
+        }
+    }
+    if !test_links.sibling_tests.is_empty() {
+        out.push_str("# sibling tests:\n");
+        for tf in &test_links.sibling_tests {
+            if tf != file {
+                out.push_str(&format!("{}\n", file_recipe(tf)));
+            }
         }
     }
     out

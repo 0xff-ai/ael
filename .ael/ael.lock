@@ -77,19 +77,6 @@
           "file": "crates/ael-engine/tests/it/session_and_security.rs",
           "signature_hash": "d93af21b969049a8be92412a968cf76ae2cd755afb07c453e94f348bffcecbc3",
           "body_hash": "4a850c5ba78f7381d4cbe594f037c928f18f5f825a88d11a91ef7df75d6968a4"
-        },
-        "crates::ael-mcp::tests::mcp_server::default_server_hides_authoring_tools_and_enforces_readonly_spec": {
-          "file": "crates/ael-mcp/tests/mcp_server.rs",
-          "signature_hash": "e18b359529981b53eca790a3c2e6acc525233be8e0b9b4b56b7083d7cf90ded2",
-          "body_hash": "e259a2b77affeb7d4caf6d1d6155934725874f896e0985b070d0c46a074a05f0"
-        }
-      }
-    },
-    "component.ael_mcp": {
-      "signatures": {
-        "crates::ael-mcp::src::server::McpServer": {
-          "file": "crates/ael-mcp/src/server.rs",
-          "signature_hash": "3552a981519f2991defde38bd36d4ce74fe477b0b642483be1a01516665018da"
         }
       }
     },
@@ -238,14 +225,6 @@
         "crates::ael-kcl::src::isolation::WorkspaceLayout::check_import_isolation": {
           "file": "crates/ael-kcl/src/isolation.rs",
           "signature_hash": "18fd9ead61802f30127c296c52253f542fae412a6edac714f4b63656dc2fa11a"
-        }
-      }
-    },
-    "operation.ael_mcp::serve_mcp": {
-      "signatures": {
-        "crates::ael-mcp::src::server::serve_stdio_blocking": {
-          "file": "crates/ael-mcp/src/server.rs",
-          "signature_hash": "abfcb371a62df3f06017191e1e78708ba44a120d0ed3e1ca5c791e5ca8866708"
         }
       }
     },
