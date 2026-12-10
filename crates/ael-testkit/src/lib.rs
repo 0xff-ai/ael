@@ -36,6 +36,17 @@ impl Default for TestRepo {
     }
 }
 
+/// Open a test repository with a fixed committer identity, so reflog writes do not depend on the
+/// machine's Git config (a fresh CI runner has no `user.name` or `user.email`).
+fn open_test_repo(path: &Path) -> gix::Repository {
+    gix::open_opts(
+        path,
+        gix::open::Options::default()
+            .config_overrides(["user.name=AEL Test", "user.email=test@ael.dev"]),
+    )
+    .expect("open test repo")
+}
+
 impl TestRepo {
     /// Create a temporary directory initialized as a clean Git repository (`main` branch).
     ///
@@ -143,7 +154,7 @@ impl TestRepo {
     /// # Panics
     /// Panics if repository operations fail.
     pub fn commit_at(&mut self, message: &str, unix_secs: i64, tz_offset_secs: i32) -> String {
-        let repo = gix::open(self.dir.path()).expect("open test repo");
+        let repo = open_test_repo(self.dir.path());
         let files = collect_worktree_files(self.dir.path());
         self.commit_tree_entries(&repo, &files, message, unix_secs, tz_offset_secs)
     }
@@ -159,7 +170,7 @@ impl TestRepo {
     pub fn commit_blobs(&mut self, entries: &[(&str, &[u8])], message: &str) -> String {
         self.commit_seq += 60;
         let ts = self.commit_seq;
-        let repo = gix::open(self.dir.path()).expect("open test repo");
+        let repo = open_test_repo(self.dir.path());
         let map: BTreeMap<String, Vec<u8>> = entries
             .iter()
             .map(|(k, v)| ((*k).to_string(), v.to_vec()))
@@ -232,7 +243,7 @@ impl TestRepo {
     /// # Panics
     /// Panics if `HEAD` is unborn or ref creation fails.
     pub fn branch(&self, name: &str) -> &Self {
-        let repo = gix::open(self.dir.path()).expect("open test repo");
+        let repo = open_test_repo(self.dir.path());
         let head = repo.head_commit().expect("HEAD commit").id().detach();
         repo.reference(
             format!("refs/heads/{name}"),
@@ -249,7 +260,7 @@ impl TestRepo {
     /// # Panics
     /// Panics if `HEAD` is unborn or tag creation fails.
     pub fn annotated_tag(&self, name: &str, message: &str) -> &Self {
-        let repo = gix::open(self.dir.path()).expect("open test repo");
+        let repo = open_test_repo(self.dir.path());
         let head = repo.head_commit().expect("HEAD commit").id().detach();
         let tag = Tag {
             target: head,
