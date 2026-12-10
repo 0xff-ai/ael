@@ -69,9 +69,10 @@ export const shellSearch = themeSearch.extend({
    */
   at: entityKey.optional().catch(undefined),
 
-  // System: `read` is the whole spec as one document, `graph` the atlas, `spec` the full-screen
-  // `.ael` source browser; entity: `context` is what `ael inspect` gives an agent.
-  view: z.enum(['read', 'context', 'graph', 'spec']).optional().catch(undefined),
+  // System: `graph` the atlas (where `/w/$ws` lands), `overview` the verdict and the system's
+  // parts, `read` the whole spec as one document, `spec` the full-screen `.ael` source browser;
+  // entity: `context` is what `ael inspect` gives an agent.
+  view: z.enum(['graph', 'overview', 'read', 'context', 'spec']).optional().catch(undefined),
   /** Monograph order. Absent: by layer. */
   order: z.enum(ORDERS).optional().catch(undefined),
   /** Monograph and graph scope: one component and what it owns. */

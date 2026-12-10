@@ -87,7 +87,7 @@ export function useShellKeys({
         void navigate({
           to: '/w/$ws',
           params: { ws },
-          search: (prev) => carried(shellSearch.parse(prev)),
+          search: (prev) => ({ ...carried(shellSearch.parse(prev)), view: 'overview' as const }),
         });
       }
       chordAt = Number.NEGATIVE_INFINITY;

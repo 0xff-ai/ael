@@ -24,7 +24,7 @@ test('a Ref peeks on hover', async ({ page }) => {
 });
 
 test('the theme toggle flips data-theme', async ({ page }) => {
-  await page.goto('/w/self?theme=light');
+  await page.goto('/w/self?view=overview&theme=light');
   const html = page.locator('html');
   await expect(html).toHaveAttribute('data-theme', 'light');
   await page.getByRole('button', { name: 'Switch to dark theme' }).click();
@@ -43,5 +43,5 @@ test('entity URLs with a dotted key load directly, an unknown path says so', asy
   await page.goto('/nowhere');
   await expect(page.getByText('Nothing at /nowhere.')).toBeVisible();
   await page.goto('/');
-  await expect(page).toHaveURL(/\/w\/self\/?$/);
+  await expect(page).toHaveURL(/\/w\/self\/?\?view=graph$/);
 });

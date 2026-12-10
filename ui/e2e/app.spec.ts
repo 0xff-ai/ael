@@ -12,12 +12,19 @@ function trackErrors(page: Page) {
 test('core perspectives load live data with zero browser errors', async ({ page }) => {
   const assertNoErrors = trackErrors(page);
 
-  const mapResponse = page.waitForResponse('**/api/w/self/map');
   await page.goto('/w/self?theme=light');
-  expect((await mapResponse).ok()).toBe(true);
-  await expect(page.getByRole('heading', { level: 1, name: 'System' })).toBeVisible();
+  // A workspace opens on its System Map, the first perspective.
+  await expect(page).toHaveURL(/[?&]view=graph/);
+  await expect(page.getByRole('region', { name: 'System graph' })).toBeVisible();
 
   const perspectives = page.getByRole('navigation', { name: 'Perspectives' });
+  await expect(perspectives.getByRole('link').first()).toHaveText('System map');
+
+  const mapResponse = page.waitForResponse('**/api/w/self/map');
+  await perspectives.getByRole('link', { name: 'Overview', exact: true }).click();
+  await expect(page).toHaveURL(/[?&]view=overview/);
+  expect((await mapResponse).ok()).toBe(true);
+  await expect(page.getByRole('heading', { level: 1, name: 'System' })).toBeVisible();
 
   await perspectives.getByRole('link', { name: 'Document', exact: true }).click();
   await expect(page).toHaveURL(/[?&]view=read/);
@@ -76,7 +83,7 @@ test('jump palette opens entity pages and mobile shell navigates cleanly', async
   ).toBeVisible();
 
   await page.setViewportSize({ width: 390, height: 844 });
-  await page.goto('/w/self');
+  await page.goto('/w/self?view=overview');
   await expect(page.getByRole('button', { name: 'Open explorer' })).toBeVisible();
   const scanResponse = page.waitForResponse('**/api/w/self/scan');
   await page.getByTestId('document').getByText('Repository scan', { exact: true }).click();

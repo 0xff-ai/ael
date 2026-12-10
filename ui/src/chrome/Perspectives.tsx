@@ -67,12 +67,32 @@ export function Perspectives({
         aria-label="Perspectives"
         className="relative flex min-w-0 flex-1 items-center gap-1 overflow-x-auto"
       >
+        {item('System map', system('graph'), (className) => (
+          <Link
+            activeOptions={EXACT}
+            to="/w/$ws"
+            params={{ ws }}
+            search={(prev) => {
+              const search = shellSearch.parse(prev);
+              return {
+                ...carried(search),
+                scope: search.scope,
+                view: 'graph' as const,
+                at: entity,
+              };
+            }}
+            aria-current={system('graph') ? 'page' : undefined}
+            className={className}
+          >
+            System map
+          </Link>
+        ))}
         {item('Overview', system('overview'), (className) => (
           <Link
             activeOptions={EXACT}
             to="/w/$ws"
             params={{ ws }}
-            search={keep}
+            search={(prev) => ({ ...keep(prev), view: 'overview' as const })}
             aria-current={system('overview') ? 'page' : undefined}
             className={className}
           >
@@ -104,26 +124,6 @@ export function Perspectives({
             </Link>
           ),
         )}
-        {item('System map', system('graph'), (className) => (
-          <Link
-            activeOptions={EXACT}
-            to="/w/$ws"
-            params={{ ws }}
-            search={(prev) => {
-              const search = shellSearch.parse(prev);
-              return {
-                ...carried(search),
-                scope: search.scope,
-                view: 'graph' as const,
-                at: entity,
-              };
-            }}
-            aria-current={system('graph') ? 'page' : undefined}
-            className={className}
-          >
-            System map
-          </Link>
-        ))}
         {item('Health check', subject.kind === 'check', (className) => (
           <Link
             activeOptions={EXACT}

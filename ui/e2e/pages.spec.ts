@@ -37,8 +37,8 @@ test('the Pages Workbench loads and switches workspaces without a daemon', async
   const map = page.getByTestId('graph');
   const doc = page.getByTestId('document');
   const perspectives = page.getByRole('navigation', { name: 'Perspectives' });
-  await expect(page).toHaveURL(/\/ael\/w\/self/);
-  await expect(doc.getByTestId('system-map')).toBeVisible();
+  await expect(page).toHaveURL(/\/ael\/w\/self\?view=graph/);
+  await expect(map).toBeVisible();
   await expect(explorer).toBeVisible();
   // A snapshot has no Git history: the revision diff is not offered.
   await expect(perspectives.getByRole('link', { name: 'Revision diff' })).toHaveCount(0);
@@ -50,6 +50,8 @@ test('the Pages Workbench loads and switches workspaces without a daemon', async
   expect(landing.every(([path]) => /\/demo-data\/(workspaces\.json$|w\/self\/)/.test(path))).toBe(
     true,
   );
+  await perspectives.getByRole('link', { name: 'Overview', exact: true }).click();
+  await expect(doc.getByTestId('system-map')).toBeVisible();
   await doc.getByText('Repository scan', { exact: true }).click();
   await expect(doc.getByRole('heading', { name: 'Directory boundaries' })).toBeVisible();
 
@@ -64,7 +66,7 @@ test('the Pages Workbench loads and switches workspaces without a daemon', async
       await page.getByRole('combobox', { name: 'Workspace' }).click();
       await page.getByRole('option', { name: ws, exact: true }).click();
     }
-    await expect(doc.getByTestId('system-map')).toBeVisible();
+    await expect(map).toBeVisible();
     await expect(explorer).toBeVisible();
     if (count !== undefined) await expect.poll(() => graphs.get(ws)).toBe(count);
     // The System Map: a node selected, its card the way to its page.

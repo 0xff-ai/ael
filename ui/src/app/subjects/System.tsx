@@ -1,6 +1,6 @@
-// `/w/$ws`: the system. The verdict, root components with what they own, the boundary matrix
-// and the system map's rules. `?view=read` is the whole spec as one document (Monograph), `?view=graph`
-// the atlas (Graph).
+// `/w/$ws`: the system. It opens on `?view=graph`, the atlas (Graph). `?view=overview` is the
+// verdict, root components with what they own, the boundary matrix and the system map's rules;
+// `?view=read` the whole spec as one document (Monograph); `?view=spec` the `.ael` source.
 import { useQuery, useSuspenseQuery } from '@tanstack/react-query';
 import { Suspense, useState } from 'react';
 import { mapQuery, scanQuery, useCheckReport, useGraph } from '../../ael/api';

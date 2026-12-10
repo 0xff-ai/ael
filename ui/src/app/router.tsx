@@ -73,6 +73,12 @@ const shellRoute = createRoute({
 const systemRoute = createRoute({
   getParentRoute: () => shellRoute,
   path: '/',
+  // A workspace opens on its System Map; every other system view names itself.
+  beforeLoad: ({ params, search }) => {
+    if (search.view === undefined || search.view === 'context') {
+      throw redirect({ to: '/w/$ws', params, search: { ...search, view: 'graph' }, replace: true });
+    }
+  },
   pendingComponent: PagePending,
   errorComponent: PageError,
   component: function System() {
