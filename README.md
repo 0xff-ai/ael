@@ -13,6 +13,7 @@
 </p>
 
 <p align="center">
+  <a href="#live-examples">Live examples</a> ·
   <a href="#quick-start">Quick start</a> ·
   <a href="#example">Example</a> ·
   <a href="#how-it-works">How it works</a> ·
@@ -20,6 +21,35 @@
   <a href="https://ael.sh/docs">Docs</a> ·
   <a href="https://ael.sh/w/sqlite">Workbench</a>
 </p>
+
+<a id="live-examples"></a>
+
+---
+
+<p align="center"><b>Live examples</b></p>
+
+<div align="center">
+<table>
+  <tr>
+    <td align="center" width="25%">
+      <h3><a href="https://ael.sh/w/sqlite">SQLite ↗</a></h3>
+      <a href="https://github.com/0xff-ai/ael-examples/tree/main/sqlite/.ael">spec</a><br><br>
+    </td>
+    <td align="center" width="25%">
+      <h3><a href="https://ael.sh/w/redis">Redis ↗</a></h3>
+      <a href="https://github.com/0xff-ai/ael-examples/tree/main/redis/.ael">spec</a><br><br>
+    </td>
+    <td align="center" width="25%">
+      <h3><a href="https://ael.sh/w/tokio">Tokio ↗</a></h3>
+      <a href="https://github.com/0xff-ai/ael-examples/tree/main/tokio/.ael">spec</a><br><br>
+    </td>
+    <td align="center" width="25%">
+      <h3><a href="https://ael.sh/w/preact">Preact ↗</a></h3>
+      <a href="https://github.com/0xff-ai/ael-examples/tree/main/preact/.ael">spec</a><br><br>
+    </td>
+  </tr>
+</table>
+</div>
 
 ---
 
@@ -39,8 +69,6 @@ AEL is versioned alongside the code itself, living under `.ael/`. You can think 
     </picture>
   </a>
 </p>
-
-Browse real specs in the hosted Workbench with nothing installed: [SQLite](https://ael.sh/w/sqlite), [Tokio](https://ael.sh/w/tokio), [Redis](https://ael.sh/w/redis), [Preact](https://ael.sh/w/preact), and [AEL itself](https://ael.sh/w/self).
 
 ## Quick start
 
