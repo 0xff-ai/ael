@@ -6,7 +6,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 use ael_ast::paths::dir_of;
-use ael_ast::{LanguageId, SymbolIndex, normalize_repo_path};
+use ael_ast::{IgnoreFilter, LanguageId, SymbolIndex, normalize_repo_path};
 use ael_model::{EntityKey, EntityKind, Workspace};
 use askama::Template;
 use serde::{Deserialize, Serialize};
@@ -14,6 +14,7 @@ use serde::{Deserialize, Serialize};
 use crate::bound::{BoundWorkspace, ImportPrecedence};
 use crate::error::{EngineError, EngineResult};
 use crate::git::{DEFAULT_GIT_WINDOW, GitBehaviorReport, GitHistoryStatus};
+use crate::ignore::is_cochanged_test_candidate;
 
 /// Default row cap per ranked section in `ael reconcile`.
 pub const DEFAULT_RECONCILE_LIMIT: usize = 20;
@@ -435,6 +436,7 @@ impl ReconcileReport {
         ws: &Workspace,
         bound: &BoundWorkspace<'_>,
         index: &SymbolIndex,
+        custom_ignore: &IgnoreFilter,
         ignored_files: usize,
         git: &GitBehaviorReport,
         opts: &ReconcileOptions,
@@ -812,10 +814,6 @@ impl ReconcileReport {
         let mut cross_boundary_cochange = Vec::new();
         let mut prod_test_by_comp: BTreeMap<String, Vec<ProdTestCoChangeRow>> = BTreeMap::new();
         if git.status.has_usable_history() {
-            let verif_only: BTreeSet<&str> = index
-                .verification_files()
-                .filter(|f| !index.contains_file(f))
-                .collect();
             for pair in &git.cochanges {
                 let a_is_prod = index.contains_file(&pair.file_a);
                 let b_is_prod = index.contains_file(&pair.file_b);
@@ -843,7 +841,10 @@ impl ReconcileReport {
                             });
                         }
                     }
-                } else if a_is_prod && verif_only.contains(pair.file_b.as_str()) {
+                } else if a_is_prod
+                    && !b_is_prod
+                    && is_cochanged_test_candidate(&pair.file_b, custom_ignore)
+                {
                     if let Some(owners) = file_owners.get(&pair.file_a) {
                         let comp = &owners[0];
                         if focus_set.is_empty() || focus_set.contains(comp) {
@@ -860,7 +861,8 @@ impl ReconcileReport {
                         }
                     }
                 } else if b_is_prod
-                    && verif_only.contains(pair.file_a.as_str())
+                    && !a_is_prod
+                    && is_cochanged_test_candidate(&pair.file_a, custom_ignore)
                     && let Some(owners) = file_owners.get(&pair.file_b)
                 {
                     let comp = &owners[0];
@@ -1497,5 +1499,115 @@ impl.Bind(ref.component("native_b")) { owns = [impl.glob("native/b.h")] }
             .find(|e| e.from == "native_a" && e.to == "native_b")
             .expect("native_a -> native_b C divergence");
         assert_eq!(c_edge.precision, "file-level (direct-include on C)");
+    }
+
+    #[test]
+    fn reconcile_and_anchors_exclude_ignored_prod_files_and_include_non_indexed_tcl_tests() {
+        let mut repo = TestRepo::new();
+        repo.with_kcl_mod("c_slice", &[]);
+        // Append `[ael] ignore` excluding `src/other.c`.
+        let kcl_mod = std::fs::read_to_string(repo.root().join(".ael/kcl.mod")).unwrap();
+        std::fs::write(
+            repo.root().join(".ael/kcl.mod"),
+            format!("{kcl_mod}\n[ael]\nignore = [\"src/other.c\"]\n"),
+        )
+        .unwrap();
+        repo.spec(
+            "system.k",
+            r#"import ael
+import ael.impl
+import ael.ref
+
+ael.Component("comp_a") { title = "A", statement = "A component." }
+impl.Bind(ref.component("comp_a")) { owns = [impl.glob("src/a.c")] }
+"#,
+        );
+        for i in 0..6 {
+            repo.write("src/a.c", &format!("int a(void) {{ return {i}; }}\n"));
+            repo.write("src/other.c", &format!("int other(void) {{ return {i}; }}\n"));
+            repo.write("tests/integration/a.tcl", &format!("test a_{i} {{}}\n"));
+            repo.commit(&format!("commit {i}"));
+        }
+
+        let mut engine = Engine::new(EngineConfig::new(repo.root())).unwrap();
+        let report = engine.reconcile(&ReconcileOptions::default()).unwrap();
+        assert!(
+            report
+                .prod_test_cochange
+                .iter()
+                .all(|row| row.test_file != "src/other.c"),
+            "ignored production file must not appear as co-changed test: {:?}",
+            report.prod_test_cochange
+        );
+        assert!(
+            report
+                .prod_test_cochange
+                .iter()
+                .any(|row| row.test_file == "tests/integration/a.tcl"),
+            "non-indexed .tcl test must appear as co-changed test: {:?}",
+            report.prod_test_cochange
+        );
+
+        let anchors = engine.scan_anchors("src/a.c", None, false, 300).unwrap();
+        assert!(
+            !anchors.contains("src/other.c"),
+            "ignored production file must not appear in --anchors: {anchors}"
+        );
+        assert!(
+            anchors.contains("tests/integration/a.tcl"),
+            "non-indexed .tcl test must appear in --anchors: {anchors}"
+        );
+    }
+
+    #[test]
+    fn reconcile_notes_umbrella_header_mediated_c_absences() {
+        let repo = TestRepo::new();
+        repo.with_kcl_mod("c_umbrella", &[]);
+        repo.write("src/b.h", "int b_fn(void);\n");
+        repo.write("src/server.h", "#include \"b.h\"\n");
+        repo.write(
+            "src/a.c",
+            "#include \"server.h\"\nint a_fn(void) { return b_fn(); }\n",
+        );
+        repo.spec(
+            "system.k",
+            r#"import ael
+import ael.impl
+import ael.ref
+
+ael.Component("comp_a") {
+    title = "A"
+    statement = "Calls B through umbrella header."
+    uses = [ael.Use(ref.component("comp_b")) { purpose = "Runtime call via server.h." }]
+}
+ael.Component("comp_b") { title = "B", statement = "B header." }
+ael.Component("umbrella") { title = "Umbrella", statement = "Shared header." }
+
+impl.Bind(ref.component("comp_a")) { owns = [impl.glob("src/a.c")] }
+impl.Bind(ref.component("comp_b")) { owns = [impl.glob("src/b.h")] }
+impl.Bind(ref.component("umbrella")) { owns = [impl.glob("src/server.h")] }
+"#,
+        );
+
+        let mut engine = Engine::new(EngineConfig::new(repo.root())).unwrap();
+        let report = engine
+            .reconcile(&ReconcileOptions {
+                git_window: 0,
+                ..Default::default()
+            })
+            .unwrap();
+        let absence = report
+            .absences
+            .items
+            .iter()
+            .find(|row| row.from == "comp_a" && row.to == "comp_b")
+            .expect("comp_a -> comp_b absence");
+        assert_eq!(absence.transitive, 1);
+
+        let md = report.render_markdown();
+        assert!(
+            md.contains("0 direct, 1 transitive *(likely umbrella-header mediated)*"),
+            "{md}"
+        );
     }
 }

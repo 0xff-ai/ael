@@ -3,8 +3,8 @@
 use std::collections::BTreeSet;
 use std::path::Path;
 
-use ael_ast::paths::escape_glob_path;
-use ael_ast::{LanguageId, repo_source_files};
+use ael_ast::paths::{escape_glob_path, normalize_repo_path};
+use ael_ast::{IgnoreFilter, LanguageId, SymbolIndex, repo_source_files};
 use ael_kcl::{InitReport, init_workspace_with_ignores};
 use ael_model::PackId;
 use anyhow::Result;
@@ -84,4 +84,119 @@ pub fn init_workspace_with_auto_ignores(
 ) -> Result<InitReport> {
     let manifest_ignores = collect_auto_ignores(repo_root, extra_ignores);
     init_workspace_with_ignores(repo_root, name, packs, &manifest_ignores)
+}
+
+const SKIP_WALK_DIRS: &[&str] = &[
+    ".git",
+    ".ael",
+    "target",
+    "node_modules",
+    "dist",
+    "build",
+    ".next",
+    ".cache",
+    "__pycache__",
+];
+
+/// True when `path` (repo-relative, `/` separated) is a genuine test file, including non-indexed
+/// test suites (`.tcl`, `.bats`, files under `tests/`, `test/`, `__tests__/`, `spec/`).
+#[must_use]
+pub(crate) fn is_test_path(path: &str) -> bool {
+    let norm = normalize_repo_path(path);
+    let mut parts = norm.split('/').peekable();
+    while let Some(part) = parts.next() {
+        let is_dir = parts.peek().is_some();
+        if is_dir && matches!(part, "tests" | "test" | "__tests__" | "spec") {
+            return true;
+        }
+        if !is_dir {
+            if part.ends_with(".tcl") || part.ends_with(".bats") {
+                return true;
+            }
+            if part.starts_with("test_") && part.contains('.') {
+                return true;
+            }
+            if let Some((stem, _ext)) = part.rsplit_once('.')
+                && (stem.ends_with("_test")
+                    || stem.ends_with(".test")
+                    || stem.ends_with(".spec"))
+            {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+/// True when `path` should be treated as a co-changed test partner: it is a genuine test path
+/// and is NOT excluded by the user's `[ael] ignore` patterns.
+#[must_use]
+pub(crate) fn is_cochanged_test_candidate(path: &str, custom_ignore: &IgnoreFilter) -> bool {
+    is_test_path(path) && !custom_ignore.is_ignored(path)
+}
+
+/// Collect the repo-relative file set passed to Git behavioral analysis: all indexed production
+/// files plus genuine test files (both AST-indexed and non-indexed test suites like `.tcl`/`.bats`)
+/// that are not excluded by user-configured `[ael] ignore` patterns.
+#[must_use]
+pub(crate) fn collect_git_behavior_files(
+    repo_root: &Path,
+    index: &SymbolIndex,
+    custom_ignore: &IgnoreFilter,
+) -> BTreeSet<String> {
+    let mut files: BTreeSet<String> = index.files().map(str::to_owned).collect();
+    for vf in index.verification_files() {
+        if !index.contains_file(vf) && is_cochanged_test_candidate(vf, custom_ignore) {
+            files.insert(vf.to_owned());
+        }
+    }
+    walk_test_files(repo_root, repo_root, custom_ignore, &mut files);
+    files
+}
+
+fn walk_test_files(
+    repo_root: &Path,
+    dir: &Path,
+    custom_ignore: &IgnoreFilter,
+    out: &mut BTreeSet<String>,
+) {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let Ok(kind) = entry.file_type() else {
+            continue;
+        };
+        if kind.is_symlink() {
+            continue;
+        }
+        let name = entry.file_name();
+        let Some(name_str) = name.to_str() else {
+            continue;
+        };
+        let path = entry.path();
+        if kind.is_dir() {
+            if SKIP_WALK_DIRS.contains(&name_str) {
+                continue;
+            }
+            if let Ok(rel) = path.strip_prefix(repo_root) {
+                let rel_lossy = rel.to_string_lossy();
+                let rel_str = normalize_repo_path(&rel_lossy);
+                if custom_ignore.is_ignored(&format!("{rel_str}/__probe__"))
+                    && !matches!(name_str, "tests" | "test" | "__tests__" | "spec")
+                {
+                    continue;
+                }
+            }
+            walk_test_files(repo_root, &path, custom_ignore, out);
+        } else if kind.is_file()
+            && let Ok(rel) = path.strip_prefix(repo_root)
+        {
+            let rel_lossy = rel.to_string_lossy();
+            let rel_str = normalize_repo_path(&rel_lossy);
+            if is_cochanged_test_candidate(rel_str.as_ref(), custom_ignore) {
+                out.insert(rel_str.into_owned());
+            }
+        }
+    }
 }
