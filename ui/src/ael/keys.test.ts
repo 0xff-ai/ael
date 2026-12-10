@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { KIND_ORDER, keyOf, LAYER_ORDER, layerOf, parseKey } from './keys';
+import { EntityKind } from './schema.generated';
 
 describe('keys', () => {
   it('round-trips every kind through the canonical string form', () => {
@@ -28,5 +29,11 @@ describe('keys', () => {
     const ranks = layers.map((l) => LAYER_ORDER.indexOf(l));
     expect(ranks).toEqual([...ranks].sort((a, b) => a - b));
     expect(new Set(layers)).toEqual(new Set(LAYER_ORDER));
+  });
+});
+
+describe('KIND_ORDER', () => {
+  it('is the generated schema’s kinds, in its order', () => {
+    expect(KIND_ORDER).toEqual(EntityKind.options);
   });
 });

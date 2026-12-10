@@ -36,9 +36,15 @@ import {
 } from 'react';
 import type { Graph } from '../ael/graph';
 import { type EntityKind, type Layer, layerOf } from '../ael/keys';
-import { atMap, carried, shellSearch } from '../ael/search';
-import { DIFF_LETTER } from '../app/marks';
-import { HazardSwatch, KindIcon, layerText, useScope } from '../atoms';
+import { atMap, carried } from '../ael/moves';
+import type { ShellSearch } from '../ael/search';
+import { DIFF_LETTER } from '../app/diff';
+// Each atom from its own module, not the `../atoms` barrel: the barrel also loads `Ref` and
+// `FileLink`, which load the search schemas (zod), and the front page draws this map without them.
+import { HazardSwatch } from '../atoms/HazardSwatch';
+import { KindIcon } from '../atoms/KindIcon';
+import { layerText } from '../atoms/layer';
+import { useScope } from '../atoms/scope';
 import type { Box, Point } from '../diagrams/geometry';
 import { STROKE } from '../diagrams/geometry';
 import { type AtlasGeometry, elbow, FRAME_HEAD, type PlacedNode } from './elk';
@@ -615,7 +621,9 @@ function NodeView({
     void navigate({
       to: '/w/$ws/e/$key',
       params: { ws, key },
-      search: (prev: unknown) => carried(shellSearch.parse(prev)),
+      // `prev` is the current route's search, already parsed by its `validateSearch`; the target
+      // route parses what this returns, so re-parsing here would only load the schemas.
+      search: (prev: unknown) => carried(prev as ShellSearch),
     });
   };
 
@@ -666,7 +674,7 @@ function NodeView({
         to="/w/$ws"
         params={{ ws }}
         search={(prev: unknown) => ({
-          ...atMap(shellSearch.parse(prev), key),
+          ...atMap(prev as ShellSearch, key),
           spec: undefined,
         })}
         resetScroll={false}

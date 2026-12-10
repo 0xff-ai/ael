@@ -1,0 +1,61 @@
+// Reading an entity's body and a flow step, without zod: the atlas and the front page's map use
+// these, and importing them from `schema.ts` would load the schemas. `schema.ts` re-exports them.
+import type {
+  AssumptionSpec,
+  ComponentSpec,
+  ConfigSpec,
+  ConstraintSpec,
+  DecisionSpec,
+  EntityBody,
+  EntityRef,
+  FlowSpec,
+  FlowStep,
+  InterfaceSpec,
+  InvariantSpec,
+  MeasureSpec,
+  OperationSpec,
+  RequirementSpec,
+  StateSpec,
+  StepTarget,
+  TradeoffSpec,
+} from './schema';
+
+/** The body as a kind-discriminated pair, for code that switches on kind. */
+export type KindBody =
+  | { kind: 'requirement'; spec: RequirementSpec }
+  | { kind: 'constraint'; spec: ConstraintSpec }
+  | { kind: 'invariant'; spec: InvariantSpec }
+  | { kind: 'measure'; spec: MeasureSpec }
+  | { kind: 'component'; spec: ComponentSpec }
+  | { kind: 'interface'; spec: InterfaceSpec }
+  | { kind: 'state'; spec: StateSpec }
+  | { kind: 'operation'; spec: OperationSpec }
+  | { kind: 'flow'; spec: FlowSpec }
+  | { kind: 'config'; spec: ConfigSpec }
+  | { kind: 'decision'; spec: DecisionSpec }
+  | { kind: 'tradeoff'; spec: TradeoffSpec }
+  | { kind: 'assumption'; spec: AssumptionSpec };
+
+/** Unwraps the externally tagged body. The engine guarantees the tag matches `key.kind`. */
+export function bodyOf(body: EntityBody): KindBody {
+  if ('Requirement' in body) return { kind: 'requirement', spec: body.Requirement };
+  if ('Constraint' in body) return { kind: 'constraint', spec: body.Constraint };
+  if ('Invariant' in body) return { kind: 'invariant', spec: body.Invariant };
+  if ('Measure' in body) return { kind: 'measure', spec: body.Measure };
+  if ('Component' in body) return { kind: 'component', spec: body.Component };
+  if ('Interface' in body) return { kind: 'interface', spec: body.Interface };
+  if ('State' in body) return { kind: 'state', spec: body.State };
+  if ('Operation' in body) return { kind: 'operation', spec: body.Operation };
+  if ('Flow' in body) return { kind: 'flow', spec: body.Flow };
+  if ('Config' in body) return { kind: 'config', spec: body.Config };
+  if ('Decision' in body) return { kind: 'decision', spec: body.Decision };
+  if ('Tradeoff' in body) return { kind: 'tradeoff', spec: body.Tradeoff };
+  return { kind: 'assumption', spec: body.Assumption };
+}
+
+export const stepMeta = (
+  step: FlowStep,
+): { target: StepTarget; action?: string; on_error?: EntityRef } =>
+  typeof step === 'object' && 'target' in step
+    ? { target: step.target, action: step.action, on_error: step.on_error }
+    : { target: step };

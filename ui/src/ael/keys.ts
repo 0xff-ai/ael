@@ -1,11 +1,30 @@
-import { type EntityKey, EntityKind } from './schema.generated';
+import type { EntityKey, EntityKind } from './schema.generated';
 
 export type { EntityKey, EntityKind };
 
 export type Layer = 'intent' | 'architecture' | 'behavior' | 'reasoning';
 
-/** The ontology's kinds grouped by layer (intent, architecture, behavior, reasoning). */
-export const KIND_ORDER = EntityKind.options;
+/**
+ * The ontology's kinds grouped by layer (intent, architecture, behavior, reasoning), in the
+ * schema's order. Spelled out rather than read from `EntityKind.options` so that code needing only
+ * keys (the atlas, the front page's map) does not load zod and the generated schema; `keys.test.ts`
+ * holds it to the schema.
+ */
+export const KIND_ORDER = [
+  'requirement',
+  'constraint',
+  'invariant',
+  'measure',
+  'component',
+  'interface',
+  'state',
+  'operation',
+  'flow',
+  'config',
+  'decision',
+  'tradeoff',
+  'assumption',
+] as const satisfies readonly EntityKind[];
 
 const KIND_RANK = new Map<EntityKind, number>(KIND_ORDER.map((k, i) => [k, i]));
 

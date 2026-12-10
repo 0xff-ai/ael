@@ -6,7 +6,8 @@
 import { useEffect, useState } from 'react';
 import type { Graph } from '../ael/graph';
 import { titleOf } from '../ael/title';
-import { kindLabel } from '../atoms';
+// From its module, not the `../atoms` barrel, which loads the search schemas (see `Canvas.tsx`).
+import { kindLabel } from '../atoms/layer';
 import { type Measure, type TypeRole, useMeasure } from '../diagrams/measure';
 import { type AtlasGeometry, HEADER, type LayoutBox, layoutAtlas } from './elk';
 import type { AtlasNode, Projection } from './projection';

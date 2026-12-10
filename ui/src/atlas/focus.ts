@@ -2,9 +2,10 @@
 // a flow's steps in order, the Agent Spotlight's budget classes, marks rolled up onto drawn
 // nodes, and which edges the overlays show. Pure, and none of it feeds the layout, so turning
 // any of it on or off never moves a node.
+
+import { bodyOf, stepMeta } from '../ael/body';
 import type { Graph } from '../ael/graph';
 import { keyOf } from '../ael/keys';
-import { bodyOf, stepMeta } from '../ael/schema';
 import type { Overlay } from '../ael/search';
 import type { DiffMark, MarkData } from '../app/marks';
 import type { AtlasEdge, AtlasRel, Projection } from './projection';

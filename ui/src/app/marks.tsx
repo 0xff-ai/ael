@@ -10,15 +10,9 @@ import { keyOf } from '../ael/keys';
 import type { AnchorLockKind, CheckReport, ContextEnvelope, DiffReport } from '../ael/schema';
 import { type Mark, marksOf, type ShellSearch } from '../ael/search';
 
-export type DiffMark = 'added' | 'amended' | 'renamed' | 'removed';
+import type { DiffMark } from './diff';
 
-/** A diff mark as the one letter a row or card shows. */
-export const DIFF_LETTER: Record<DiffMark, string> = {
-  added: 'A',
-  amended: 'M',
-  renamed: 'R',
-  removed: 'D',
-};
+export { DIFF_LETTER, type DiffMark } from './diff';
 
 export interface MarkData {
   on: ReadonlySet<Mark>;
