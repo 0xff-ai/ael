@@ -3403,9 +3403,10 @@ fn setup_yes_respects_no_color_at_a_terminal() {
 #[test]
 fn setup_styles_a_color_terminal() {
     let repo = setup_brownfield_repo();
-    let shown = setup_at_terminal(&repo, &["--no-serve"], &["\r", "\r"], true);
+    let shown = setup_at_terminal(&repo, &["--no-serve"], &["\r", "\r", "\r"], true);
     assert!(shown.contains("\x1b[32mok"), "{shown:?}");
     assert!(shown.contains("Scanning repository AST..."), "{shown:?}");
+    assert!(shown.contains("Agentic Engineering Language (AEL)"), "{shown:?}");
 }
 
 #[test]
@@ -3424,9 +3425,49 @@ fn setup_cancels_integration_selection_before_writing() {
 }
 
 #[test]
+fn setup_previews_integrations_and_declining_apply_writes_nothing() {
+    let repo = setup_brownfield_repo();
+    repo.write("CLAUDE.md", "Project instructions\n");
+    let shown = setup_at_terminal(&repo, &["--no-serve"], &["\r", "\r", "n\r"], false);
+    for expected in [
+        "Agentic Engineering Language (AEL)",
+        "Intent",
+        "Architecture",
+        "Behavior",
+        "Reasoning",
+        "Coding agents write code faster than people can understand it.",
+        "What setup will do",
+        "Step 2 · Integrations",
+        "SessionStart",
+        "PostToolUse",
+        "Stop",
+        "Step 3 · Planned changes",
+        ".agents/skills/ael/SKILL.md",
+        ".claude/settings.json",
+        ".git/hooks/pre-commit",
+        "ael hook claude-code session-start",
+        "# >>> ael-pre-commit >>>",
+        "Setup stopped. No files were written.",
+    ] {
+        assert!(shown.contains(expected), "missing {expected:?} in:\n{shown}");
+    }
+    for path in [
+        ".ael",
+        ".agents",
+        ".claude",
+        ".git/hooks/pre-commit",
+    ] {
+        assert!(
+            !repo.path(path).exists(),
+            "setup wrote {path} after declining apply\n{shown}"
+        );
+    }
+}
+
+#[test]
 fn setup_defaults_to_agent_authoring_at_a_terminal() {
     let repo = setup_brownfield_repo();
-    let shown = setup_at_terminal(&repo, &[], &["\r", "\r"], false);
+    let shown = setup_at_terminal(&repo, &[], &["\r", "\r", "\r"], false);
     assert!(shown.contains("X-ray"), "{shown}");
     assert!(
         shown.contains("> Author with your agent (recommended)"),
@@ -3439,10 +3480,14 @@ fn setup_defaults_to_agent_authoring_at_a_terminal() {
 }
 
 fn setup_at_terminal(repo: &TestRepo, args: &[&str], keys: &[&str], color: bool) -> String {
-    let steps: Vec<_> = ["How should AEL start?", "Install agent integrations?"]
-        .into_iter()
-        .zip(keys.iter().copied())
-        .collect();
+    let steps: Vec<_> = [
+        "How should AEL start?",
+        "Install agent integrations?",
+        "Apply these changes?",
+    ]
+    .into_iter()
+    .zip(keys.iter().copied())
+    .collect();
     drive_setup_terminal(repo, args, &steps, color)
 }
 

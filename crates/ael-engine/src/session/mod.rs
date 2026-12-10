@@ -19,7 +19,7 @@ use std::os::unix::fs::{PermissionsExt as _, symlink};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use ael_ast::SymbolIndex;
+use ael_ast::{IgnoreFilter, SymbolIndex};
 use ael_model::{AgentDiagnostic, Diagnostic, EntityKey, Lockfile, Rule, Severity, Workspace};
 use anyhow::{Context as _, anyhow, ensure};
 use gix::objs::tree::EntryKind;
@@ -33,6 +33,7 @@ use crate::drift::{self, CodeDriftComparer, DriftBase, effective_ignore_filter};
 use crate::error::{EngineError, EngineResult};
 use crate::git::{DiffTarget, GitBehaviorReport, GitRepo, GitRev, resolve_commit_tree};
 use crate::history::HistoryReport;
+use crate::ignore::{collect_git_behavior_files, is_cochanged_test_candidate};
 use crate::manifests::ManifestFacts;
 use crate::reconcile::{ReconcileOptions, ReconcileReport};
 use crate::scan::{
@@ -842,6 +843,7 @@ impl Engine {
         let has_k_files = ael_dir_has_k_files(&self.ael_dir);
         let custom_ignore =
             ael_kcl::load_ignore_patterns(&self.ael_dir).map_err(EngineError::Compile)?;
+        let custom_ignore_filter = IgnoreFilter::new(custom_ignore.clone());
         let ignore = effective_ignore_filter(&custom_ignore);
         let ignored_files = ael_ast::repo_source_files(&self.config.repo_root)
             .into_iter()
@@ -849,31 +851,23 @@ impl Engine {
             .count();
 
         if !has_k_files {
-            let all_files: BTreeSet<String> = {
+            let all_files = {
                 let index = self.live.ensure_index(&self.config.repo_root, &ignore);
-                index
-                    .files()
-                    .chain(index.verification_files())
-                    .map(str::to_owned)
-                    .collect()
+                collect_git_behavior_files(&self.config.repo_root, index, &custom_ignore_filter)
             };
             let git = self.cached_git_behavior(&all_files, opts.git_window);
             let index = self.live.ensure_index(&self.config.repo_root, &ignore);
             return ReconcileReport::build_empty(index, ignored_files, &git, opts);
         }
 
-        let all_files: BTreeSet<String> = {
+        let all_files = {
             let (ws, index, _) = self
                 .live
                 .ensure_loaded(&self.config.repo_root, &self.ael_dir)?;
             if let Some(summary) = ws.compile_error_summary() {
                 return Err(EngineError::Compile(anyhow!(summary)));
             }
-            index
-                .files()
-                .chain(index.verification_files())
-                .map(str::to_owned)
-                .collect()
+            collect_git_behavior_files(&self.config.repo_root, index, &custom_ignore_filter)
         };
         let git = self.cached_git_behavior(&all_files, opts.git_window);
         let (ws, index, effective_ignore) = self
@@ -881,7 +875,15 @@ impl Engine {
             .ensure_loaded(&self.config.repo_root, &self.ael_dir)?;
         let bound = BoundWorkspace::new(&self.config.repo_root, &ws.graph, index)
             .with_path_ignore(effective_ignore);
-        ReconcileReport::build(ws, &bound, index, ignored_files, &git, opts)
+        ReconcileReport::build(
+            ws,
+            &bound,
+            index,
+            &custom_ignore_filter,
+            ignored_files,
+            &git,
+            opts,
+        )
     }
 
     /// Build a bounded, neutral repository scan with grouping, paging, Git churn/co-change,
@@ -892,15 +894,12 @@ impl Engine {
     pub fn scan_report(&mut self, opts: &ScanOptions) -> EngineResult<RepoScan> {
         let custom_ignore =
             ael_kcl::load_ignore_patterns(&self.ael_dir).map_err(EngineError::Compile)?;
+        let custom_ignore_filter = IgnoreFilter::new(custom_ignore.clone());
         let ignore = effective_ignore_filter(&custom_ignore);
         let manifests = ManifestFacts::discover(&self.config.repo_root);
-        let all_files: BTreeSet<String> = {
+        let all_files = {
             let index = self.live.ensure_index(&self.config.repo_root, &ignore);
-            index
-                .files()
-                .chain(index.verification_files())
-                .map(str::to_owned)
-                .collect()
+            collect_git_behavior_files(&self.config.repo_root, index, &custom_ignore_filter)
         };
         let git = self.cached_git_behavior(&all_files, opts.git_window);
 
@@ -926,15 +925,12 @@ impl Engine {
     pub fn scan_jsonl(&mut self, opts: &ScanOptions) -> EngineResult<String> {
         let custom_ignore =
             ael_kcl::load_ignore_patterns(&self.ael_dir).map_err(EngineError::Compile)?;
+        let custom_ignore_filter = IgnoreFilter::new(custom_ignore.clone());
         let ignore = effective_ignore_filter(&custom_ignore);
         let manifests = ManifestFacts::discover(&self.config.repo_root);
-        let all_files: BTreeSet<String> = {
+        let all_files = {
             let index = self.live.ensure_index(&self.config.repo_root, &ignore);
-            index
-                .files()
-                .chain(index.verification_files())
-                .map(str::to_owned)
-                .collect()
+            collect_git_behavior_files(&self.config.repo_root, index, &custom_ignore_filter)
         };
         let git = self.cached_git_behavior(&all_files, opts.git_window);
 
@@ -985,14 +981,11 @@ impl Engine {
 
         let patterns =
             ael_kcl::load_ignore_patterns(&self.ael_dir).map_err(EngineError::Compile)?;
+        let custom_ignore_filter = IgnoreFilter::new(patterns.clone());
         let ignore = effective_ignore_filter(&patterns);
-        let all_files: BTreeSet<String> = {
+        let all_files = {
             let index = self.live.ensure_index(&root, &ignore);
-            index
-                .files()
-                .chain(index.verification_files())
-                .map(str::to_owned)
-                .collect()
+            collect_git_behavior_files(&root, index, &custom_ignore_filter)
         };
         let git = self.cached_git_behavior(&all_files, git_window);
 
@@ -1051,10 +1044,6 @@ impl Engine {
                     .push(test_file.clone());
             }
         }
-        let verif_only: BTreeSet<&str> = index
-            .verification_files()
-            .filter(|f| !index.contains_file(f))
-            .collect();
 
         let mut rendered = String::new();
         for (i, file) in target_files.iter().enumerate() {
@@ -1073,9 +1062,15 @@ impl Engine {
             let mut cochanged_tests = Vec::new();
             if git.status.has_usable_history() {
                 for pair in &git.cochanges {
-                    if &pair.file_a == file && verif_only.contains(pair.file_b.as_str()) {
+                    if &pair.file_a == file
+                        && !index.contains_file(&pair.file_b)
+                        && is_cochanged_test_candidate(&pair.file_b, &custom_ignore_filter)
+                    {
                         cochanged_tests.push(pair.file_b.clone());
-                    } else if &pair.file_b == file && verif_only.contains(pair.file_a.as_str()) {
+                    } else if &pair.file_b == file
+                        && !index.contains_file(&pair.file_a)
+                        && is_cochanged_test_candidate(&pair.file_a, &custom_ignore_filter)
+                    {
                         cochanged_tests.push(pair.file_a.clone());
                     }
                 }

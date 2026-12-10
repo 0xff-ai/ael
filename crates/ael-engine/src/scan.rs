@@ -365,13 +365,19 @@ fn format_scan_extra_flags(opts: &ScanOptions) -> String {
     out
 }
 
+const MAX_SHOWN_CONFIGURED_IGNORES: usize = 8;
+
 fn build_ignore_summary(configured: &[String], suggested: &[String]) -> Option<String> {
     let mut parts = Vec::new();
     if !configured.is_empty() {
-        parts.push(format!(
-            "configured `[ael] ignore`: {}",
-            code_list(configured)
-        ));
+        let shown = code_list(configured.iter().take(MAX_SHOWN_CONFIGURED_IGNORES));
+        let more = configured
+            .len()
+            .checked_sub(MAX_SHOWN_CONFIGURED_IGNORES)
+            .filter(|&n| n > 0)
+            .map(|n| format!(" (+{n} more)"))
+            .unwrap_or_default();
+        parts.push(format!("configured `[ael] ignore`: {shown}{more}"));
     }
     if !suggested.is_empty() {
         let shown = code_list(suggested.iter().take(4));
@@ -1238,4 +1244,20 @@ struct ScanTemplate<'a> {
     show_cochange: bool,
     show_symbols: bool,
     show_tests: bool,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::build_ignore_summary;
+
+    #[test]
+    fn build_ignore_summary_truncates_long_configured_ignore_lists() {
+        let configured: Vec<String> = (1..=12).map(|i| format!("src/ignored_{i:02}.c")).collect();
+        let summary = build_ignore_summary(&configured, &[]).expect("summary");
+        assert!(summary.contains("`src/ignored_01.c`"), "{summary}");
+        assert!(summary.contains("`src/ignored_08.c`"), "{summary}");
+        assert!(summary.contains("(+4 more)"), "{summary}");
+        assert!(!summary.contains("src/ignored_09.c"), "{summary}");
+        assert!(!summary.contains("src/ignored_12.c"), "{summary}");
+    }
 }
