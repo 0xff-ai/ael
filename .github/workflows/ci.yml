@@ -73,10 +73,20 @@ jobs:
           cache: pnpm
           cache-dependency-path: ui/pnpm-lock.yaml
 
+      - name: Cache Playwright browsers
+        id: playwright-cache
+        uses: actions/cache@v6
+        with:
+          path: ~/.cache/ms-playwright
+          key: ${{ runner.os }}-playwright-shell-${{ hashFiles('ui/pnpm-lock.yaml') }}
+
       - name: Install UI dependencies & Playwright Chromium
         run: |
           pnpm --dir ui install --frozen-lockfile
-          pnpm --dir ui exec playwright install --with-deps chromium
+          pnpm --dir ui exec playwright install-deps chromium
+          if [[ "${{ steps.playwright-cache.outputs.cache-hit }}" != "true" ]]; then
+            pnpm --dir ui exec playwright install --only-shell chromium
+          fi
 
       - name: Run full gate
         run: ./scripts/gate.sh

@@ -13,7 +13,7 @@ use ael_engine::{CheckReport, FindingId, GitRev};
 use ael_model::{AgentDiagnostic, Rule, Severity};
 use anyhow::{Context, Result, ensure};
 use rustix::fs::{
-    AtFlags, FileType, FlockOperation, Mode, OFlags, fchmod, flock, mkdirat, open, openat,
+    AtFlags, FileType, FlockOperation, Mode, OFlags, RawMode, fchmod, flock, mkdirat, open, openat,
     readlinkat, renameat, statat, symlinkat, unlinkat,
 };
 use rustix::io::Errno;
@@ -1695,7 +1695,9 @@ impl Change {
                     Mode::from_raw_mode(0o600),
                 )?);
                 file.write_all(&next.bytes).and_then(|()| {
-                    fchmod(&file, Mode::from_raw_mode(next.mode)).map_err(Into::into)
+                    let mode = RawMode::try_from(next.mode & 0o7777)
+                        .expect("file permission bits fit in RawMode");
+                    fchmod(&file, Mode::from_raw_mode(mode)).map_err(Into::into)
                 })
             }
             ConfigEntry::Link(target) => {

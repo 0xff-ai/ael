@@ -67,7 +67,6 @@ all = { level = "warn", priority = -1 }
 
 [profile.release]
 lto = "thin"
-codegen-units = 1
 strip = "symbols"
 
 [profile.wasm-release]

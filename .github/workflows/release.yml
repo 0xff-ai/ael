@@ -17,7 +17,7 @@ concurrency:
 
 jobs:
   ui:
-    runs-on: instabox-medium
+    runs-on: ubuntu-latest
     outputs:
       version: ${{ steps.version.outputs.version }}
     steps:
@@ -38,13 +38,14 @@ jobs:
             exit 1
           fi
           echo "version=$VERSION" >> "$GITHUB_OUTPUT"
-      - uses: pnpm/action-setup@v4
+      - uses: pnpm/action-setup@v6
         with:
           version: 10.26.2
-      - uses: actions/setup-node@v6
+      - uses: actions/setup-node@v7
         with:
           node-version: '24'
-          package-manager-cache: false
+          cache: pnpm
+          cache-dependency-path: ui/pnpm-lock.yaml
       - run: |
           pnpm --dir ui --config.pm-on-fail=ignore install --frozen-lockfile
           pnpm --dir ui --config.pm-on-fail=ignore build
@@ -80,6 +81,9 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: ${{ matrix.target }}
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: release-${{ matrix.target }}
       - name: Build the release binary with the embedded Workbench
         env:
           TARGET: ${{ matrix.target }}
@@ -109,7 +113,7 @@ jobs:
         with:
           pattern: '*-*'
           path: binaries/
-      - uses: actions/setup-node@v6
+      - uses: actions/setup-node@v7
         with:
           node-version: '24'
           registry-url: https://registry.npmjs.org
@@ -135,7 +139,7 @@ jobs:
 
   github-release:
     needs: [ui, binaries]
-    runs-on: instabox-medium
+    runs-on: ubuntu-latest
     permissions:
       contents: write
     steps:

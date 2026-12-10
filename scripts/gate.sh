@@ -25,8 +25,10 @@ if [[ "$SPEC_ONLY" -eq 0 ]]; then
     cargo test --workspace
   fi
 
-  echo "==> build ael binary"
-  cargo build --bin ael
+  if [[ ! -x "$ROOT/target/debug/ael" ]]; then
+    echo "==> build ael binary"
+    cargo build --bin ael
+  fi
   export AEL_BIN="$ROOT/target/debug/ael"
 else
   export AEL_BIN="${AEL_BIN:-$ROOT/target/debug/ael}"
