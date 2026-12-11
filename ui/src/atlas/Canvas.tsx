@@ -23,6 +23,7 @@ import {
 } from '@phosphor-icons/react';
 import { Link, useNavigate } from '@tanstack/react-router';
 import {
+  type CSSProperties,
   type KeyboardEvent,
   type MouseEvent,
   type PointerEvent,
@@ -350,6 +351,7 @@ export function Canvas(props: CanvasProps) {
     }
     return { forbidsByNode: forbids, litKeys: activeKeys };
   }, [highlighting, projection.edges, props.highlight.edges, props.highlight.keys, anchor]);
+  const surfaces = useMemo(() => containerSurfaces(g.nodes, atlasNodes), [g.nodes, atlasNodes]);
   const frameTitle =
     projection.level.kind === 'scope'
       ? nodeTitle(props.graph, projection.level.component)
@@ -400,16 +402,23 @@ export function Canvas(props: CanvasProps) {
               style={place(g.frame)}
             />
           )}
-          {g.nodes
-            .filter((n) => n.label !== undefined)
-            .map((n) => (
+          {g.nodes.map((n) => {
+            const surface = surfaces.get(n.key);
+            if (n.label === undefined || surface === undefined) return null;
+            // The frame starts on its title's centre line: the title is notched into its top edge.
+            const line = n.label.h / 2;
+            return (
               <div
                 key={n.key}
                 aria-hidden
-                className={`pointer-events-none absolute border-[1.5px] bg-ground/60 ${LAYER_BORDER[layerOfNode(atlasNodes, n.key)]} ${frameDim(props, n.key, highlighting)}`}
-                style={place(n.box)}
+                className={`pointer-events-none absolute border ${LAYER_BORDER[layerOfNode(atlasNodes, n.key)]} ${frameDim(props, n.key, highlighting)}`}
+                style={{
+                  ...place({ ...n.box, y: n.box.y + line, h: n.box.h - line }),
+                  backgroundColor: `var(${surface.body})`,
+                }}
               />
-            ))}
+            );
+          })}
           <Edges {...props} placed={placed} highlighting={highlighting} anchor={anchor} />
           {g.frame !== undefined && frameTitle !== undefined && (
             // Over the edges: those entering from above pass under the title.
@@ -433,6 +442,7 @@ export function Canvas(props: CanvasProps) {
               <NodeView
                 key={n.key}
                 placed={n}
+                surface={surfaces.get(n.key)}
                 node={node}
                 card={card}
                 canvas={props}
@@ -495,6 +505,44 @@ const LAYER_BORDER: Record<Layer, string> = {
   reasoning: 'border-layer-reasoning',
 };
 
+/**
+ * An open container is drawn as a boundary on a technical drawing: one hairline frame in its
+ * facet's colour, a recessed plate inside it, and its title and controls notched into the top edge,
+ * so the chrome weighs less than the cards it holds. Nested plates alternate with ground by depth:
+ * every level is one step from the level around it, however deep the nesting goes.
+ */
+interface Surface {
+  /** The container's body. */
+  body: string;
+  /** What lies around it: the canvas, or its parent's body. */
+  outer: string;
+}
+
+const PLATE: Record<Layer, string> = {
+  intent: '--ael-plate-intent',
+  architecture: '--ael-plate-architecture',
+  behavior: '--ael-plate-behavior',
+  reasoning: '--ael-plate-reasoning',
+};
+
+/** Each open container's surfaces; containers come before their members. */
+function containerSurfaces(
+  nodes: readonly PlacedNode[],
+  atlas: ReadonlyMap<string, AtlasNode>,
+): Map<string, Surface> {
+  const out = new Map<string, Surface>();
+  const depth = new Map<string, number>();
+  for (const n of nodes) {
+    const d = n.parent === undefined ? 0 : (depth.get(n.parent) ?? 0) + 1;
+    depth.set(n.key, d);
+    if (n.label === undefined) continue;
+    const outer = (n.parent === undefined ? undefined : out.get(n.parent)?.body) ?? '--ael-ground';
+    const body = d % 2 === 0 ? PLATE[layerOfNode(atlas, n.key)] : '--ael-ground';
+    out.set(n.key, { body, outer });
+  }
+  return out;
+}
+
 const layerOfNode = (nodes: ReadonlyMap<string, AtlasNode>, key: string): Layer =>
   layerOf(nodes.get(key)?.entity.kind ?? 'component');
 
@@ -537,6 +585,7 @@ export const TRUST_ICON: Record<TrustMark, ReactNode> = {
 
 function NodeView({
   placed,
+  surface,
   node,
   card,
   canvas: p,
@@ -548,6 +597,8 @@ function NodeView({
   onFocus,
 }: {
   placed: PlacedNode;
+  /** An open container's body and the surface around it, as colour variables. */
+  surface: Surface | undefined;
   node: AtlasNode;
   card: Card;
   canvas: CanvasProps;
@@ -575,8 +626,28 @@ function NodeView({
   const forbidden = forbidRole === 'forbidden';
   const inverse = spot === 'root' || spot === 'kept';
 
+  const faded = dim(p, key, highlighting, litKeys);
+  // An open container's notches: its title and its controls, cut into the frame's top edge. Each
+  // shows the surface outside above the edge and the body below it, unless Spotlight fills it.
+  // A notch stays opaque when the container fades, so no edge shows through its title: its body
+  // half takes the faded frame's colour, and only its ink fades.
+  const filled = spot !== undefined && spot !== 'out';
+  const notch =
+    surface === undefined
+      ? ''
+      : `${filled ? SPOT_FILL[spot] : 'bg-(image:--notch) text-ink'} ${faded === '' ? '' : '*:opacity-20'}`;
+  const below =
+    surface === undefined || frameDim(p, key, highlighting) === ''
+      ? `var(${surface?.body})`
+      : `color-mix(in oklab, var(${surface.body}) 35%, var(${surface.outer}))`;
+  const notchStyle =
+    surface === undefined || filled
+      ? undefined
+      : ({
+          '--notch': `linear-gradient(var(${surface.outer}) 50%, ${below} 50%)`,
+        } as CSSProperties);
   const border = container
-    ? 'border-transparent'
+    ? ''
     : forbidden
       ? 'border-dashed border-forbid'
       : node.stub
@@ -584,10 +655,11 @@ function NodeView({
         : spot === 'shed'
           ? `border-dashed ${LAYER_BORDER[layerOf(kind)]}`
           : LAYER_BORDER[layerOf(kind)];
-  const fill =
-    spot !== undefined
+  const fill = container
+    ? ''
+    : spot !== undefined
       ? SPOT_FILL[spot]
-      : forbidden && !container
+      : forbidden
         ? 'bg-forbid-tint text-ink'
         : node.stub
           ? 'bg-ground text-secondary'
@@ -627,31 +699,58 @@ function NodeView({
     });
   };
 
-  const button = `touch-hit flex w-7 shrink-0 items-center justify-center border-l-[1.5px] ${container ? 'border-resting' : LAYER_BORDER[layerOf(kind)]} hover:bg-selection focus-visible:outline-2 focus-visible:outline-accent`;
+  const button = `touch-hit flex w-7 shrink-0 items-center justify-center ${container ? 'hover:bg-selection' : `border-l-[1.5px] ${LAYER_BORDER[layerOf(kind)]} hover:bg-selection`} focus-visible:outline-2 focus-visible:outline-accent`;
   const textTone = inverse ? '' : 'text-secondary';
-  return (
-    <div
-      className={`absolute flex items-stretch ${container ? '' : 'border-[1.5px]'} ${border} ${fill} ${dim(p, key, highlighting, litKeys)} ${selected ? 'outline-[1.5px] outline-accent outline-offset-[3px]' : ''}`}
-      style={place(box)}
-      data-atlas-node
-      data-lit={highlighting ? (lit ? 'lit' : 'faded') : undefined}
-      data-forbid={forbidRole}
-      // Hover is a mouse's: a touch screen focuses by tapping (the selection).
-      onPointerEnter={(e) => {
-        if (e.pointerType !== 'touch') onHover(key);
-      }}
-      onPointerLeave={(e) => {
-        if (e.pointerType !== 'touch') onHover(undefined);
-      }}
-    >
+  const face = (
+    <>
+      <KindIcon kind={kind} className={`shrink-0 ${container ? '' : 'mt-0.5'} ${iconTone ?? ''}`} />
+      <span className="flex min-w-0 flex-1 flex-col">
+        {(card.kind !== undefined || card.owner !== undefined) && (
+          <span className="t-note truncate leading-[18px]">
+            {card.kind !== undefined && (
+              <span className={inverse ? textTone : layerText(kind)}>{card.kind}</span>
+            )}
+            {card.kind !== undefined && card.owner !== undefined && (
+              <span className={textTone}> / </span>
+            )}
+            {card.owner !== undefined && <span className={textTone}>{card.owner}</span>}
+          </span>
+        )}
+        {card.lines.map((line, i) => (
+          <span
+            // biome-ignore lint/suspicious/noArrayIndexKey: a title's lines never reorder
+            key={i}
+            className={`truncate leading-[18px] ${card.mono ? 't-mono' : 't-strong'} ${spot === 'shed' ? 'line-through' : ''}`}
+          >
+            {line}
+          </span>
+        ))}
+        {node.parts !== undefined && (
+          <span
+            className={`t-mono flex items-center gap-2.5 whitespace-nowrap leading-4 ${textTone}`}
+          >
+            <span>{partsText(node.parts)}</span>
+            {(node.rolled?.uses ?? 0) > 0 && (
+              <span className="flex items-center gap-[3px]">
+                <ArrowRightIcon size={12} aria-hidden />
+                {node.rolled?.uses}
+              </span>
+            )}
+            {(node.rolled?.forbids ?? 0) > 0 && (
+              <span className={`flex items-center gap-[3px] ${inverse ? '' : 'text-forbid'}`}>
+                <ProhibitIcon size={12} aria-hidden />
+                {node.rolled?.forbids}
+              </span>
+            )}
+          </span>
+        )}
+      </span>
+    </>
+  );
+  const decor = (
+    <>
       {marks !== undefined && marks.findings > 0 && (
         <span aria-hidden className="hazard pointer-events-none absolute inset-y-0 left-0 w-1" />
-      )}
-      {mandatory && (
-        <span
-          aria-hidden
-          className="pointer-events-none absolute -inset-[5px] border-[1.5px] border-ink"
-        />
       )}
       {steps !== undefined && (
         <span
@@ -661,89 +760,17 @@ function NodeView({
           {steps.join(', ')}
         </span>
       )}
-      {forbidden && !container && (
-        <span
-          aria-hidden
-          className="pointer-events-none absolute -top-2 -right-2 z-10 flex size-[18px] items-center justify-center border border-forbid bg-forbid-tint text-forbid"
-        >
-          <ProhibitIcon size={11} weight="bold" aria-hidden />
-        </span>
-      )}
-      {!forbidden && <Corner marks={marks} trust={trust} />}
-      <Link
-        to="/w/$ws"
-        params={{ ws }}
-        search={(prev: unknown) => ({
-          ...atMap(prev as ShellSearch, key),
-          spec: undefined,
-        })}
-        resetScroll={false}
-        onClick={onClick}
-        onFocus={() => {
-          onFocus();
-          onHover(key);
-        }}
-        onBlur={() => onHover(undefined)}
-        onKeyDown={onKeyDown}
-        // A card drills into its interior on a double click (the map card has the button).
-        onDoubleClick={(e) => {
-          if (!node.interior || p.onPick !== undefined) return;
-          e.preventDefault();
-          p.onDrill(key);
-        }}
-        draggable={false}
-        data-atlas-key={key}
-        aria-current={selected ? 'true' : undefined}
-        aria-label={words.join(', ')}
-        title={title}
-        className={`flex min-w-0 flex-1 gap-1.5 outline-offset-2 focus-visible:outline-2 focus-visible:outline-accent ${container ? 'items-center px-2.5' : 'items-start px-2.5 py-[3.5px]'}`}
-      >
-        <KindIcon
-          kind={kind}
-          className={`shrink-0 ${container ? '' : 'mt-0.5'} ${iconTone ?? ''}`}
+      {!forbidden && (
+        <Corner
+          marks={marks}
+          trust={trust}
+          place={container ? 'right-[4.5rem] bg-(image:--notch)' : undefined}
         />
-        <span className="flex min-w-0 flex-1 flex-col">
-          {(card.kind !== undefined || card.owner !== undefined) && (
-            <span className="t-note truncate leading-[18px]">
-              {card.kind !== undefined && (
-                <span className={inverse ? textTone : layerText(kind)}>{card.kind}</span>
-              )}
-              {card.kind !== undefined && card.owner !== undefined && (
-                <span className={textTone}> / </span>
-              )}
-              {card.owner !== undefined && <span className={textTone}>{card.owner}</span>}
-            </span>
-          )}
-          {card.lines.map((line, i) => (
-            <span
-              // biome-ignore lint/suspicious/noArrayIndexKey: a title's lines never reorder
-              key={i}
-              className={`truncate leading-[18px] ${card.mono ? 't-mono' : 't-strong'} ${spot === 'shed' ? 'line-through' : ''}`}
-            >
-              {line}
-            </span>
-          ))}
-          {node.parts !== undefined && (
-            <span
-              className={`t-mono flex items-center gap-2.5 whitespace-nowrap leading-4 ${textTone}`}
-            >
-              <span>{partsText(node.parts)}</span>
-              {(node.rolled?.uses ?? 0) > 0 && (
-                <span className="flex items-center gap-[3px]">
-                  <ArrowRightIcon size={12} aria-hidden />
-                  {node.rolled?.uses}
-                </span>
-              )}
-              {(node.rolled?.forbids ?? 0) > 0 && (
-                <span className={`flex items-center gap-[3px] ${inverse ? '' : 'text-forbid'}`}>
-                  <ProhibitIcon size={12} aria-hidden />
-                  {node.rolled?.forbids}
-                </span>
-              )}
-            </span>
-          )}
-        </span>
-      </Link>
+      )}
+    </>
+  );
+  const controls = (
+    <>
       {(node.parts !== undefined || node.open === true) && (
         <button
           type="button"
@@ -771,18 +798,121 @@ function NodeView({
           <CaretRightIcon size={14} aria-hidden />
         </button>
       )}
+    </>
+  );
+  return (
+    <div
+      className={`absolute flex items-stretch ${container ? '' : 'border-[1.5px]'} ${border} ${fill} ${container ? '' : faded} ${selected && !container ? 'outline-[1.5px] outline-accent outline-offset-[3px]' : ''}`}
+      style={container ? { ...place(box), ...notchStyle } : place(box)}
+      data-atlas-node
+      data-lit={highlighting ? (lit ? 'lit' : 'faded') : undefined}
+      data-forbid={forbidRole}
+      // Hover is a mouse's: a touch screen focuses by tapping (the selection).
+      onPointerEnter={(e) => {
+        if (e.pointerType !== 'touch') onHover(key);
+      }}
+      onPointerLeave={(e) => {
+        if (e.pointerType !== 'touch') onHover(undefined);
+      }}
+    >
+      {mandatory && (
+        <span
+          aria-hidden
+          className="pointer-events-none absolute -inset-[5px] border-[1.5px] border-ink"
+          style={container ? { bottom: box.h - placed.box.h - 5 } : undefined}
+        />
+      )}
+      {selected && container && (
+        // Around the whole container, its notched title included.
+        <span
+          aria-hidden
+          className="pointer-events-none absolute inset-0 outline-[1.5px] outline-accent outline-offset-[3px]"
+          style={{ bottom: box.h - placed.box.h }}
+        />
+      )}
+      {forbidden && !container && (
+        <span
+          aria-hidden
+          className="pointer-events-none absolute -top-2 -right-2 z-10 flex size-[18px] items-center justify-center border border-forbid bg-forbid-tint text-forbid"
+        >
+          <ProhibitIcon size={11} weight="bold" aria-hidden />
+        </span>
+      )}
+      {container ? (
+        // An open container's tags hang on its frame's top edge, not on its title's box, and fade
+        // with it.
+        <span
+          aria-hidden
+          className={`pointer-events-none absolute inset-x-0 bottom-0 ${faded}`}
+          style={{ top: box.h / 2 }}
+        >
+          {decor}
+        </span>
+      ) : (
+        decor
+      )}
+      <Link
+        to="/w/$ws"
+        params={{ ws }}
+        search={(prev: unknown) => ({
+          ...atMap(prev as ShellSearch, key),
+          spec: undefined,
+        })}
+        resetScroll={false}
+        onClick={onClick}
+        onFocus={() => {
+          onFocus();
+          onHover(key);
+        }}
+        onBlur={() => onHover(undefined)}
+        onKeyDown={onKeyDown}
+        // A card drills into its interior on a double click (the map card has the button).
+        onDoubleClick={(e) => {
+          if (!node.interior || p.onPick !== undefined) return;
+          e.preventDefault();
+          p.onDrill(key);
+        }}
+        draggable={false}
+        data-atlas-key={key}
+        aria-current={selected ? 'true' : undefined}
+        aria-label={words.join(', ')}
+        title={title}
+        className={`flex min-w-0 flex-1 outline-offset-2 focus-visible:outline-2 focus-visible:outline-accent ${container ? 'items-center pl-2' : 'items-start gap-1.5 px-2.5 py-[3.5px]'}`}
+      >
+        {container ? (
+          <span className={`flex h-5 min-w-0 items-center gap-1.5 px-1.5 ${notch}`}>{face}</span>
+        ) : (
+          face
+        )}
+      </Link>
+      {container ? (
+        <span className={`mr-2 flex h-5 self-center ${notch}`}>{controls}</span>
+      ) : (
+        controls
+      )}
     </div>
   );
 }
 
 /** A card's mark and trust glyphs, tagged on its top edge so they never take a title's room. */
-function Corner({ marks, trust }: { marks?: NodeMarks; trust: readonly TrustMark[] }) {
+function Corner({
+  marks,
+  trust,
+  place = 'right-2 bg-ground',
+}: {
+  marks?: NodeMarks;
+  trust: readonly TrustMark[];
+  /** Where the tag sits on the top edge, and what it is cut from. */
+  place?: string;
+}) {
   const shown =
     trust.length > 0 ||
     (marks !== undefined && (marks.findings > 0 || marks.diff !== undefined || marks.locked));
   if (!shown) return null;
   return (
-    <span className="pointer-events-none absolute -top-2 right-2 z-10 flex h-4 items-center bg-ground px-0.5 text-ink">
+    <span
+      className={`pointer-events-none absolute -top-2 z-10 flex h-4 items-center px-0.5 text-ink ${place}`}
+    >
       <Glyphs marks={marks} trust={trust} />
     </span>
   );

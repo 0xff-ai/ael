@@ -52,6 +52,21 @@
   --ael-layer-architecture-inv: #7cb2f8;
   --ael-layer-behavior-inv: #5cd4a6;
   --ael-layer-reasoning-inv: #e6b35c;
+  /*
+   * Open containers on the System Map: the plate inside a container's hairline frame, the facet's
+   * hue at a whisper over a neutral one step below ground (darker in light, deeper in dark), so
+   * the cards it holds sit forward of it in both themes. Nested containers alternate plate and
+   * ground by depth.
+   */
+  --ael-plate-base: color-mix(in oklab, var(--ael-ground) 55%, var(--ael-panel));
+  --ael-plate-intent: color-mix(in oklab, var(--ael-layer-intent) 4%, var(--ael-plate-base));
+  --ael-plate-architecture: color-mix(
+    in oklab,
+    var(--ael-layer-architecture) 4%,
+    var(--ael-plate-base)
+  );
+  --ael-plate-behavior: color-mix(in oklab, var(--ael-layer-behavior) 4%, var(--ael-plate-base));
+  --ael-plate-reasoning: color-mix(in oklab, var(--ael-layer-reasoning) 4%, var(--ael-plate-base));
   /* Popups: an offset ink shadow in light; an outline instead in dark. */
   --ael-popup-shadow: 4px 4px 0 rgb(18 15 13 / 0.12);
   --ael-popup-outline: transparent;
@@ -92,6 +107,16 @@
   --ael-layer-architecture-inv: #1d4f91;
   --ael-layer-behavior-inv: #0e6f56;
   --ael-layer-reasoning-inv: #8f5608;
+  /* Container plates: one step below ground, as in light; deeper than bar, as the hue lifts it. */
+  --ael-plate-base: #0d0b09;
+  --ael-plate-intent: color-mix(in oklab, var(--ael-layer-intent) 4%, var(--ael-plate-base));
+  --ael-plate-architecture: color-mix(
+    in oklab,
+    var(--ael-layer-architecture) 4%,
+    var(--ael-plate-base)
+  );
+  --ael-plate-behavior: color-mix(in oklab, var(--ael-layer-behavior) 4%, var(--ael-plate-base));
+  --ael-plate-reasoning: color-mix(in oklab, var(--ael-layer-reasoning) 4%, var(--ael-plate-base));
   --ael-popup-shadow: none;
   --ael-popup-outline: var(--ael-tertiary);
 }
