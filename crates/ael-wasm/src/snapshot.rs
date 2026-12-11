@@ -3,12 +3,16 @@ use std::fmt::Write as _;
 use std::fs;
 use std::path::{Path, PathBuf};
 
+use ael_model::views::one_line;
 use ael_model::{
-    AgentDiagnostic, AssumptionStatus, Change, ChangeReport, CodeRef, ComponentForbid,
-    ComponentSpec, ComponentUse, ConfigGateSpec, Diagnostic, Edge, EdgeRel, Effect, EffectSpec,
-    Entity, EntityBody, EntityKey, EntityKind, GoverningDecision, Graph, MergedImplBinding,
-    MergedSecurityBinding, OpTransitiveClosure, ParsedBound, ParsedTradeoff, SourceLoc,
-    VerifierRef, Workspace,
+    AgentDiagnostic, AlsoInScopeDto, BoundVerifierDto, Change, ChangeReport, ComponentDeps,
+    ComponentForbid, ComponentUse, ConfigGateSpec, ContextEnvelope, ContractNoteCode,
+    ContractNoteDto, CorpusStatus, DecisionRefDto, Diagnostic, EdgeRel, EditContract,
+    EditContractBatch, EditContractItem, Effect, EffectForbidDto, EffectiveForbid, Entity,
+    EntityBody, EntityConfigGate, EntityKey, EntityKind, FileKind, ForbidRuleDto,
+    GitHistoryStatus, GitRevisions, GitState, Graph, HistoryGitProvenance, HistoryReport,
+    MapLockStatus, MapReport, OpTransitiveClosure, OperationFootprint, OwnerRef, RenderedContext,
+    ScopeLevel, ScopedRuleDto, ShowEntityDetail, SourceLoc, TokenBudget, VerifierRef, Workspace,
 };
 use globset::Glob;
 use serde::Serialize;
@@ -76,76 +80,6 @@ pub struct GraphReport {
 }
 
 #[derive(Debug, Serialize)]
-struct ShowEntityDetail {
-    entity: Entity,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    impl_binding: Option<MergedImplBinding>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    security_binding: Option<MergedSecurityBinding>,
-    #[serde(skip_serializing_if = "Vec::is_empty")]
-    bounds: Vec<ParsedBound>,
-    #[serde(skip_serializing_if = "Vec::is_empty")]
-    tradeoffs: Vec<ParsedTradeoff>,
-    #[serde(skip_serializing_if = "Vec::is_empty")]
-    outgoing: Vec<Edge>,
-    #[serde(skip_serializing_if = "Vec::is_empty")]
-    incoming: Vec<Edge>,
-}
-
-#[derive(Debug, Clone, Copy, Serialize)]
-#[serde(rename_all = "snake_case")]
-enum CorpusStatus {
-    Complete,
-    Partial,
-}
-
-#[derive(Debug, Serialize)]
-pub struct MapReport {
-    system: String,
-    corpus_status: CorpusStatus,
-    total_entities: usize,
-    lock_status: &'static str,
-    components: Vec<MapComponent>,
-    #[serde(skip_serializing_if = "Vec::is_empty")]
-    external_components: Vec<String>,
-    #[serde(skip_serializing_if = "Vec::is_empty")]
-    constraints: Vec<MapRule>,
-    #[serde(skip_serializing_if = "Vec::is_empty")]
-    invariants: Vec<MapRule>,
-    local_invariants: usize,
-    #[serde(skip_serializing_if = "Vec::is_empty")]
-    forbidden_effects: Vec<MapEffectForbid>,
-}
-
-#[derive(Debug, Serialize)]
-struct MapComponent {
-    id: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    parent: Option<String>,
-    #[serde(skip_serializing_if = "Vec::is_empty")]
-    owns: Vec<String>,
-    #[serde(skip_serializing_if = "Vec::is_empty")]
-    forbids: Vec<String>,
-    statement: String,
-}
-
-#[derive(Debug, Serialize)]
-struct MapRule {
-    entity: String,
-    #[serde(skip_serializing_if = "String::is_empty")]
-    category: String,
-    statement: String,
-    #[serde(skip_serializing_if = "Vec::is_empty")]
-    scope: Vec<String>,
-}
-
-#[derive(Debug, Serialize)]
-struct MapEffectForbid {
-    entity: String,
-    effects: Vec<String>,
-}
-
-#[derive(Debug, Serialize)]
 pub struct CheckReport {
     strict: bool,
     status: &'static str,
@@ -176,14 +110,6 @@ struct EmptyPagedSection {
 }
 
 #[derive(Debug, Default, Serialize)]
-struct EmptyGitHistoryStatus {
-    git_available: bool,
-    disabled: bool,
-    shallow: bool,
-    commits_scanned: usize,
-}
-
-#[derive(Debug, Default, Serialize)]
 struct EmptyManifestFacts {}
 
 #[derive(Debug, Serialize)]
@@ -195,7 +121,7 @@ pub struct RepoScan {
     public_type_count: usize,
     public_fn_count: usize,
     has_c_files: bool,
-    git: EmptyGitHistoryStatus,
+    git: GitHistoryStatus,
     manifests: EmptyManifestFacts,
     build_units: EmptyPagedSection,
     groups: EmptyPagedSection,
@@ -203,320 +129,6 @@ pub struct RepoScan {
     external_imports: EmptyPagedSection,
     hotspots: EmptyPagedSection,
     cochanges: EmptyPagedSection,
-}
-
-#[derive(Debug, Default, Serialize)]
-pub struct GitRevisions {
-    branches: Vec<serde_json::Value>,
-    tags: Vec<serde_json::Value>,
-    commits: Vec<serde_json::Value>,
-}
-
-#[derive(Debug, Serialize)]
-pub struct GitState {
-    branch: Option<String>,
-    head: Option<String>,
-    dirty: bool,
-}
-
-#[derive(Debug, Serialize)]
-pub struct RenderedContext {
-    envelope: ContextEnvelope,
-    markdown: String,
-}
-
-#[derive(Debug, Serialize)]
-struct TokenBudget {
-    kind: &'static str,
-}
-
-#[derive(Debug, Serialize)]
-struct OperationFootprint {
-    operation: EntityKey,
-    #[serde(skip_serializing_if = "BTreeSet::is_empty")]
-    calls: BTreeSet<EntityKey>,
-    #[serde(skip_serializing_if = "BTreeSet::is_empty")]
-    transitive_calls: BTreeSet<EntityKey>,
-    #[serde(skip_serializing_if = "BTreeSet::is_empty")]
-    direct_reads: BTreeSet<EntityKey>,
-    #[serde(skip_serializing_if = "BTreeSet::is_empty")]
-    transitive_reads: BTreeSet<EntityKey>,
-    #[serde(skip_serializing_if = "BTreeSet::is_empty")]
-    direct_writes: BTreeSet<EntityKey>,
-    #[serde(skip_serializing_if = "BTreeSet::is_empty")]
-    transitive_writes: BTreeSet<EntityKey>,
-    #[serde(skip_serializing_if = "BTreeSet::is_empty")]
-    direct_effects: BTreeSet<Effect>,
-    #[serde(skip_serializing_if = "BTreeSet::is_empty")]
-    transitive_effects: BTreeSet<Effect>,
-    #[serde(skip_serializing_if = "Vec::is_empty")]
-    config_gates: Vec<ConfigGateSpec>,
-}
-
-#[derive(Debug, Serialize)]
-struct EntityConfigGate {
-    entity: EntityKey,
-    gates: Vec<ConfigGateSpec>,
-}
-
-#[derive(Debug, Default, Serialize)]
-struct ComponentDeps {
-    #[serde(skip_serializing_if = "Vec::is_empty")]
-    uses: Vec<ComponentUse>,
-    #[serde(skip_serializing_if = "Vec::is_empty")]
-    forbids: Vec<ComponentForbid>,
-}
-
-#[derive(Debug, PartialEq, Eq, PartialOrd, Ord, Serialize)]
-struct EffectiveForbid {
-    target: EntityKey,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    declared_by: Option<EntityKey>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    reason: Option<String>,
-}
-
-#[derive(Debug, Serialize)]
-struct ContextEnvelope {
-    roots: Vec<EntityKey>,
-    entities: Vec<Entity>,
-    resolved_anchors: Vec<serde_json::Value>,
-    unresolved_anchors: Vec<serde_json::Value>,
-    #[serde(skip_serializing_if = "Vec::is_empty")]
-    operation_footprints: Vec<OperationFootprint>,
-    #[serde(skip_serializing_if = "Vec::is_empty")]
-    config_gates: Vec<EntityConfigGate>,
-    #[serde(
-        skip_serializing_if = "BTreeMap::is_empty",
-        with = "ael_model::entity_key_map"
-    )]
-    entity_bounds: BTreeMap<EntityKey, Vec<ParsedBound>>,
-    #[serde(
-        skip_serializing_if = "BTreeMap::is_empty",
-        with = "ael_model::entity_key_map"
-    )]
-    measure_bounds: BTreeMap<EntityKey, Vec<ParsedBound>>,
-    #[serde(skip_serializing_if = "Vec::is_empty")]
-    tradeoffs: Vec<ParsedTradeoff>,
-    #[serde(
-        skip_serializing_if = "BTreeMap::is_empty",
-        with = "ael_model::entity_key_map"
-    )]
-    component_deps: BTreeMap<EntityKey, ComponentDeps>,
-    #[serde(
-        skip_serializing_if = "BTreeMap::is_empty",
-        with = "ael_model::entity_key_map"
-    )]
-    effective_forbids: BTreeMap<EntityKey, Vec<EffectiveForbid>>,
-    #[serde(
-        skip_serializing_if = "BTreeMap::is_empty",
-        with = "ael_model::entity_key_map"
-    )]
-    impl_bindings: BTreeMap<EntityKey, MergedImplBinding>,
-    #[serde(
-        skip_serializing_if = "BTreeMap::is_empty",
-        with = "ael_model::entity_key_map"
-    )]
-    security_bindings: BTreeMap<EntityKey, MergedSecurityBinding>,
-    budget: TokenBudget,
-    estimated_tokens: usize,
-    truncated: bool,
-    hard_clamped: bool,
-    #[serde(skip_serializing_if = "Vec::is_empty")]
-    compile_errors: Vec<String>,
-}
-
-#[derive(Debug, Serialize)]
-pub struct HistoryReport {
-    entity: EntityKey,
-    title: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    subtype: Option<String>,
-    #[serde(skip_serializing_if = "Vec::is_empty")]
-    aliases: Vec<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    headline: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    description: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    rationale: Option<String>,
-    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
-    rejected_alternatives: BTreeMap<String, String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    loc: Option<SourceLoc>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    owning_component: Option<EntityKey>,
-    #[serde(skip_serializing_if = "Vec::is_empty")]
-    governing_decisions: Vec<GoverningDecision>,
-    #[serde(skip_serializing_if = "Vec::is_empty")]
-    bounds: Vec<ParsedBound>,
-    #[serde(skip_serializing_if = "Vec::is_empty")]
-    tradeoffs: Vec<ParsedTradeoff>,
-    #[serde(skip_serializing_if = "Vec::is_empty")]
-    assumptions: Vec<HistoryAssumption>,
-    #[serde(skip_serializing_if = "Vec::is_empty")]
-    active_changes: Vec<HistoryChange>,
-    git: HistoryGitProvenance,
-    #[serde(skip_serializing_if = "Vec::is_empty")]
-    compile_errors: Vec<String>,
-}
-
-#[derive(Debug, Serialize)]
-struct HistoryAssumption {
-    key: EntityKey,
-    title: String,
-    statement: String,
-    if_broken: String,
-    status: AssumptionStatus,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize)]
-#[serde(rename_all = "snake_case")]
-enum ChangeRelation {
-    Deprecated,
-    MotivatedBy,
-    Waived,
-}
-
-#[derive(Debug, Serialize)]
-struct HistoryChange {
-    id: String,
-    title: String,
-    statement: String,
-    rationale: String,
-    base: String,
-    relations: BTreeSet<ChangeRelation>,
-}
-
-#[derive(Debug, Serialize)]
-#[serde(tag = "status", content = "value", rename_all = "snake_case")]
-enum HistoryGitProvenance {
-    Unavailable(String),
-}
-
-#[derive(Debug, Serialize)]
-pub struct EditContractBatch {
-    corpus_status: CorpusStatus,
-    items: Vec<EditContractItem>,
-}
-
-#[derive(Debug, Serialize)]
-#[serde(tag = "status", rename_all = "snake_case")]
-enum EditContractItem {
-    Ok {
-        file: String,
-        contract: Box<EditContract>,
-    },
-}
-
-#[derive(Debug, Serialize)]
-struct EditContract {
-    kind: &'static str,
-    exists: bool,
-    owners: Vec<OwnerRef>,
-    boundaries_enforced: bool,
-    #[serde(skip_serializing_if = "Vec::is_empty")]
-    forbids: Vec<ForbidRuleDto>,
-    #[serde(skip_serializing_if = "Vec::is_empty")]
-    forbidden_effects: Vec<EffectForbidDto>,
-    #[serde(skip_serializing_if = "Vec::is_empty")]
-    uses: Vec<String>,
-    #[serde(skip_serializing_if = "Vec::is_empty")]
-    invariants: Vec<ScopedRuleDto>,
-    #[serde(skip_serializing_if = "Vec::is_empty")]
-    constraints: Vec<ScopedRuleDto>,
-    #[serde(skip_serializing_if = "Vec::is_empty")]
-    verifiers: Vec<BoundVerifierDto>,
-    #[serde(skip_serializing_if = "Vec::is_empty")]
-    component_verifiers: Vec<BoundVerifierDto>,
-    #[serde(skip_serializing_if = "Vec::is_empty")]
-    decisions: Vec<DecisionRefDto>,
-    #[serde(skip_serializing_if = "Vec::is_empty")]
-    notes: Vec<ContractNoteDto>,
-    #[serde(skip_serializing_if = "AlsoInScopeDto::is_empty")]
-    also_in_scope: AlsoInScopeDto,
-}
-
-#[derive(Debug, Default, Serialize)]
-struct AlsoInScopeDto {
-    #[serde(skip_serializing_if = "Vec::is_empty")]
-    operations: Vec<String>,
-    #[serde(skip_serializing_if = "Vec::is_empty")]
-    invariants: Vec<String>,
-    #[serde(skip_serializing_if = "Vec::is_empty")]
-    constraints: Vec<String>,
-    #[serde(skip_serializing_if = "Vec::is_empty")]
-    decisions: Vec<String>,
-}
-
-impl AlsoInScopeDto {
-    fn is_empty(&self) -> bool {
-        self.operations.is_empty()
-            && self.invariants.is_empty()
-            && self.constraints.is_empty()
-            && self.decisions.is_empty()
-    }
-}
-
-#[derive(Debug, Serialize)]
-struct OwnerRef {
-    entity: String,
-    glob: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    purpose: Option<String>,
-    primary: bool,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    parent: Option<String>,
-    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
-    extra: BTreeMap<String, serde_json::Value>,
-}
-
-#[derive(Debug, Serialize)]
-struct ForbidRuleDto {
-    target: String,
-    declared_by: String,
-    reason: Option<String>,
-    per: Vec<String>,
-}
-
-#[derive(Debug, Serialize)]
-struct EffectForbidDto {
-    entity: String,
-    title: String,
-    effects: Vec<String>,
-}
-
-#[derive(Debug, Serialize)]
-struct ScopedRuleDto {
-    entity: String,
-    title: String,
-    category: String,
-    statement: String,
-    scope: &'static str,
-    via: String,
-}
-
-#[derive(Debug, Serialize)]
-struct BoundVerifierDto {
-    entity: String,
-    kind: String,
-    target: String,
-    file: Option<String>,
-    line: Option<usize>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    purpose: Option<String>,
-}
-
-#[derive(Debug, Serialize)]
-struct DecisionRefDto {
-    entity: String,
-    via: String,
-}
-
-#[derive(Debug, Serialize)]
-struct ContractNoteDto {
-    code: &'static str,
-    message: String,
 }
 
 // ---------------------------------------------------------------------------
@@ -556,13 +168,8 @@ pub(crate) fn build_bundle(root: &Path, ws: &Workspace, git: GitMetadata) -> Wor
         });
 
         if let Some(binding) = ws.graph.impl_bindings.get(&entity.key) {
-            for code in &binding.code {
-                if let Some(file) = code_ref_file(code) {
-                    files.insert(file.to_owned());
-                }
-            }
-            for verifier in &binding.verified_by {
-                if let Some(file) = verifier_ref_file(verifier) {
+            for anchor in binding.code.iter().chain(&binding.verified_by) {
+                if let Some(file) = anchor.file_path() {
                     files.insert(file.to_owned());
                 }
             }
@@ -605,7 +212,7 @@ pub(crate) fn build_bundle(root: &Path, ws: &Workspace, git: GitMetadata) -> Wor
             public_type_count: 0,
             public_fn_count: 0,
             has_c_files: false,
-            git: EmptyGitHistoryStatus::default(),
+            git: GitHistoryStatus::default(),
             manifests: EmptyManifestFacts::default(),
             build_units: EmptyPagedSection::default(),
             groups: EmptyPagedSection::default(),
@@ -678,149 +285,8 @@ fn build_graph_report(root: &Path, ws: &Workspace, compile_errors: &[String]) ->
     }
 }
 
-fn build_map_report(ws: &Workspace, corpus_status: CorpusStatus) -> MapReport {
-    let graph = &ws.graph;
-    let roots = graph.root_components();
-    let mut components = Vec::new();
-    let mut external_components = Vec::new();
-    let mut constraints = Vec::new();
-    let mut invariants = Vec::new();
-    let mut local_invariants = 0usize;
-    let mut forbidden_effects = Vec::new();
-
-    for (key, entity) in &graph.entities {
-        match &entity.body {
-            EntityBody::Component(spec) if spec.is_external() => {
-                external_components.push(key.id.to_string());
-            }
-            EntityBody::Component(spec) => {
-                components.push(map_component_from_spec(graph, entity, spec));
-            }
-            EntityBody::Constraint(spec) => {
-                constraints.push(map_rule_from_entity(
-                    entity,
-                    spec.category.as_ref(),
-                    compact_scope(&spec.scope, &roots),
-                ));
-            }
-            EntityBody::Invariant(spec) => {
-                if spec.scope.is_empty()
-                    || roots.iter().any(|root| spec.scope.contains(&root.key))
-                {
-                    invariants.push(map_rule_from_entity(
-                        entity,
-                        spec.category.as_ref(),
-                        compact_scope(&spec.scope, &roots),
-                    ));
-                } else {
-                    local_invariants += 1;
-                }
-            }
-            EntityBody::Operation(spec) => {
-                record_forbidden_effects(&mut forbidden_effects, entity, &spec.effects);
-            }
-            EntityBody::Flow(spec) => {
-                record_forbidden_effects(&mut forbidden_effects, entity, &spec.effects);
-            }
-            _ => {}
-        }
-    }
-
-    order_components(&mut components);
-
-    MapReport {
-        system: match roots.as_slice() {
-            [root] => root.key.id.to_string(),
-            _ => "Repository".to_owned(),
-        },
-        corpus_status,
-        total_entities: graph.entities.len(),
-        lock_status: "missing",
-        components,
-        external_components,
-        constraints,
-        invariants,
-        local_invariants,
-        forbidden_effects,
-    }
-}
-
-fn map_component_from_spec(graph: &Graph, entity: &Entity, spec: &ComponentSpec) -> MapComponent {
-    MapComponent {
-        id: entity.key.id.to_string(),
-        parent: spec
-            .parent
-            .as_ref()
-            .map(|parent| parent.key().id.to_string()),
-        owns: graph.owned_globs(&entity.key).to_vec(),
-        forbids: spec
-            .forbids
-            .iter()
-            .map(|forbid| forbid.key().id.to_string())
-            .collect(),
-        statement: one_line(&entity.statement),
-    }
-}
-
-fn map_rule_from_entity(entity: &Entity, category: &str, scope: &[EntityKey]) -> MapRule {
-    MapRule {
-        entity: entity.key.to_string(),
-        category: category.to_owned(),
-        statement: one_line(&entity.statement),
-        scope: scope
-            .iter()
-            .map(|key| {
-                if key.kind == EntityKind::Component {
-                    key.id.to_string()
-                } else {
-                    key.to_string()
-                }
-            })
-            .collect(),
-    }
-}
-
-fn record_forbidden_effects(
-    out: &mut Vec<MapEffectForbid>,
-    entity: &Entity,
-    spec: &EffectSpec,
-) {
-    if !spec.forbids.is_empty() {
-        out.push(MapEffectForbid {
-            entity: entity.key.to_string(),
-            effects: spec.forbids.iter().map(ToString::to_string).collect(),
-        });
-    }
-}
-
-fn order_components(components: &mut [MapComponent]) {
-    let parents: BTreeMap<_, _> = components
-        .iter()
-        .map(|component| (component.id.clone(), component.parent.clone()))
-        .collect();
-    components.sort_by_cached_key(|component| {
-        let mut path = vec![component.id.clone()];
-        while let Some(Some(parent)) = parents.get(path.last().expect("starts with component ID")) {
-            if path.contains(parent) || !parents.contains_key(parent) {
-                break;
-            }
-            path.push(parent.clone());
-        }
-        path.reverse();
-        path
-    });
-}
-
-fn compact_scope<'a>(scope: &'a [EntityKey], roots: &[&Entity]) -> &'a [EntityKey] {
-    if scope.len() == roots.len() && roots.iter().all(|root| scope.contains(&root.key)) {
-        &[]
-    } else {
-        scope
-    }
-}
-
-fn one_line(text: &str) -> String {
-    text.split_whitespace().collect::<Vec<_>>().join(" ")
+fn build_map_report(ws: &Workspace, _corpus_status: CorpusStatus) -> MapReport {
+    MapReport::from_workspace(ws, MapLockStatus::Missing)
 }
 
 fn build_check_report(root: &Path, ws: &Workspace) -> CheckReport {
@@ -1229,6 +695,7 @@ fn build_entity_context(
         entities,
         resolved_anchors: Vec::new(),
         unresolved_anchors: Vec::new(),
+        snippets: Vec::new(),
         operation_footprints,
         config_gates,
         entity_bounds,
@@ -1238,10 +705,11 @@ fn build_entity_context(
         effective_forbids,
         impl_bindings,
         security_bindings,
-        budget: TokenBudget { kind: "unlimited" },
+        budget: TokenBudget::Unlimited,
         estimated_tokens,
         truncated: false,
         hard_clamped: false,
+        omitted: Vec::new(),
         compile_errors: compile_errors.to_vec(),
     };
 
@@ -1324,165 +792,15 @@ fn build_entity_history(
     entity: &Entity,
     compile_errors: &[String],
 ) -> HistoryReport {
-    let graph = &ws.graph;
-    let owning_component = graph
-        .owning_component(&entity.key)
-        .filter(|cmp| cmp != &entity.key);
-    let governing_decisions =
-        history_decisions_for(graph, &entity.key, owning_component.as_ref());
-    let bounds = graph.bounds_for(&entity.key);
-    let tradeoffs = graph.tradeoffs_for(&entity.key);
-    let assumptions = collect_assumptions(graph, &entity.key, &governing_decisions);
-    let active_changes =
-        collect_active_changes(&ws.active_changes, &entity.key, owning_component.as_ref());
-    let rejected_alternatives = entity
-        .as_decision()
-        .map(|d| d.rejected_alternatives.clone())
-        .unwrap_or_default();
-
-    HistoryReport {
-        entity: entity.key.clone(),
-        title: entity.title.clone(),
-        subtype: entity.subtype.clone(),
-        aliases: entity.aliases.clone(),
-        headline: entity.headline().map(ToOwned::to_owned),
-        description: entity.description.clone(),
-        rationale: entity.rationale.clone(),
-        rejected_alternatives,
-        loc: relativize_loc(entity.loc.as_ref(), root),
-        owning_component,
-        governing_decisions,
-        bounds,
-        tradeoffs,
-        assumptions,
-        active_changes,
-        git: HistoryGitProvenance::Unavailable(
+    HistoryReport::from_entity(
+        ws,
+        entity,
+        relativize_loc(entity.loc.as_ref(), root),
+        HistoryGitProvenance::Unavailable(
             "Git provenance runs locally with the AEL CLI (`ael history`).".to_owned(),
         ),
-        compile_errors: compile_errors.to_vec(),
-    }
-}
-
-fn history_decisions_for(
-    graph: &Graph,
-    entity_key: &EntityKey,
-    owning_component: Option<&EntityKey>,
-) -> Vec<GoverningDecision> {
-    let mut direct_targets = BTreeSet::new();
-    direct_targets.insert(entity_key);
-    if let Some(owner) = owning_component {
-        direct_targets.insert(owner);
-    }
-
-    let mut preserved_invariants = BTreeSet::new();
-    for target in &direct_targets {
-        for edge in graph.outgoing(target) {
-            if edge.rel == EdgeRel::Preserves && edge.dst.kind == EntityKind::Invariant {
-                preserved_invariants.insert(&edge.dst);
-            }
-        }
-    }
-
-    let mut decision_keys = BTreeSet::new();
-    for target in &direct_targets {
-        for edge in graph.incoming(target) {
-            if edge.src.kind != EntityKind::Decision {
-                continue;
-            }
-            let matches_direct = edge.rel == EdgeRel::Governs
-                || (edge.rel == EdgeRel::MotivatedBy
-                    && matches!(
-                        target.kind,
-                        EntityKind::Invariant | EntityKind::Constraint | EntityKind::Requirement
-                    ));
-            if matches_direct {
-                decision_keys.insert(&edge.src);
-            }
-        }
-    }
-    for inv in preserved_invariants {
-        for edge in graph.incoming(inv) {
-            if edge.src.kind == EntityKind::Decision
-                && matches!(edge.rel, EdgeRel::Governs | EdgeRel::MotivatedBy)
-            {
-                decision_keys.insert(&edge.src);
-            }
-        }
-    }
-
-    decision_keys
-        .into_iter()
-        .filter_map(|key| GoverningDecision::from_entity(graph.entities.get(key)?))
-        .collect()
-}
-
-fn collect_assumptions(
-    graph: &Graph,
-    entity_key: &EntityKey,
-    decisions: &[GoverningDecision],
-) -> Vec<HistoryAssumption> {
-    let mut asm_keys = BTreeSet::new();
-    for src in std::iter::once(entity_key).chain(decisions.iter().map(|d| &d.key)) {
-        for edge in graph.outgoing(src) {
-            if edge.rel == EdgeRel::Assumes && edge.dst.kind == EntityKind::Assumption {
-                asm_keys.insert(edge.dst.clone());
-            }
-        }
-    }
-
-    asm_keys
-        .into_iter()
-        .filter_map(|key| {
-            let entity = graph.entities.get(&key)?;
-            let asm = entity.as_assumption()?;
-            Some(HistoryAssumption {
-                key,
-                title: entity.title.clone(),
-                statement: entity.statement.clone(),
-                if_broken: asm.if_broken.clone(),
-                status: asm.status,
-            })
-        })
-        .collect()
-}
-
-fn collect_active_changes(
-    active_changes: &[Change],
-    entity_key: &EntityKey,
-    owning_component: Option<&EntityKey>,
-) -> Vec<HistoryChange> {
-    let mut out = Vec::new();
-    let targets: Vec<&EntityKey> = std::iter::once(entity_key)
-        .chain(owning_component)
-        .collect();
-
-    for chg in active_changes {
-        let mut relations = BTreeSet::new();
-        if chg.deprecates.iter().any(|k| targets.contains(&k)) {
-            relations.insert(ChangeRelation::Deprecated);
-        }
-        if chg.motivated_by.iter().any(|k| targets.contains(&k)) {
-            relations.insert(ChangeRelation::MotivatedBy);
-        }
-        if chg
-            .waivers
-            .iter()
-            .any(|w| w.scope.iter().any(|k| targets.contains(&k)))
-        {
-            relations.insert(ChangeRelation::Waived);
-        }
-        if !relations.is_empty() {
-            out.push(HistoryChange {
-                id: chg.id.clone(),
-                title: chg.title.clone(),
-                statement: chg.statement.clone(),
-                rationale: chg.rationale.clone(),
-                base: chg.base.clone(),
-                relations,
-            });
-        }
-    }
-    out
+        compile_errors.to_vec(),
+    )
 }
 
 // ---------------------------------------------------------------------------
@@ -1527,22 +845,6 @@ fn read_spec_source_lines(rel_path: &str, disk_path: &Path) -> Option<Vec<String
     }
     let text = fs::read_to_string(disk_path).ok()?;
     Some(text.lines().map(ToOwned::to_owned).collect())
-}
-
-fn code_ref_file(code: &CodeRef) -> Option<&str> {
-    match code {
-        CodeRef::File(file) => Some(&file.path),
-        CodeRef::Symbol(sym) => sym.file.as_deref(),
-        CodeRef::Label(_) => None,
-    }
-}
-
-fn verifier_ref_file(verifier: &VerifierRef) -> Option<&str> {
-    match verifier {
-        VerifierRef::File(file) => Some(&file.path),
-        VerifierRef::Symbol(sym) => sym.file.as_deref(),
-        VerifierRef::Label(_) => None,
-    }
 }
 
 struct CompiledOwnerGlob {
@@ -1677,16 +979,17 @@ fn build_file_contract(
             component_verifiers.push(verifier_to_dto(owner_key, verifier));
         }
 
-        let scope_chain: Vec<(EntityKey, &'static str)> = std::iter::once((owner_key.clone(), "component"))
-            .chain(
-                graph
-                    .component_ancestors(owner_key)
-                    .into_iter()
-                    .map(|anc| (anc, "ancestor")),
-            )
-            .collect();
+        let scope_chain: Vec<(EntityKey, ScopeLevel)> =
+            std::iter::once((owner_key.clone(), ScopeLevel::Component))
+                .chain(
+                    graph
+                        .component_ancestors(owner_key)
+                        .into_iter()
+                        .map(|anc| (anc, ScopeLevel::Ancestor)),
+                )
+                .collect();
 
-        for (target_key, scope_level) in &scope_chain {
+        for &(ref target_key, scope_level) in &scope_chain {
             for entity in graph.entities.values() {
                 if !seen_rules.contains(&entity.key) {
                     match &entity.body {
@@ -1730,7 +1033,7 @@ fn build_file_contract(
                 forbidden_effects.push(EffectForbidDto {
                     entity: entity.key.to_string(),
                     title: entity.title.clone(),
-                    effects: op.effects.forbids.iter().map(ToString::to_string).collect(),
+                    effects: op.effects.forbids.iter().copied().collect(),
                 });
             }
         }
@@ -1739,15 +1042,15 @@ fn build_file_contract(
     let mut notes = Vec::new();
     if owners.is_empty() && !file.starts_with(".ael/") {
         notes.push(ContractNoteDto {
-            code: "unowned",
+            code: ContractNoteCode::Unowned,
             message: format!("No component owns `{file}` via `impl.Bind.owns`."),
         });
     }
 
     let kind = if file.starts_with(".ael/") {
-        "other"
+        FileKind::Other
     } else {
-        "source"
+        FileKind::Source
     };
 
     EditContractBatch {
@@ -1762,10 +1065,13 @@ fn build_file_contract(
                 forbids,
                 forbidden_effects,
                 uses: uses_set.into_iter().collect(),
+                anchors: Vec::new(),
                 invariants,
                 constraints,
                 verifiers: Vec::new(),
                 component_verifiers,
+                tests: Vec::new(),
+                under_test: Vec::new(),
                 decisions,
                 notes,
                 also_in_scope: AlsoInScopeDto::default(),
