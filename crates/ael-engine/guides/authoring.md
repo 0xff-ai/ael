@@ -29,7 +29,7 @@ Do not size a spec by lines of code or by entity count. A storage engine of ten 
 
 ## Sizing entities
 
-**Component.** Create one when a distinct owner, trust boundary or dependency rule changes how its code may change. When unrelated concerns share a flat directory, give each its own top-level component with specific `owns` globs, and put vendored or generated files in `[ael] ignore`.
+**Component.** Create one when a distinct owner, trust boundary or dependency rule changes how its code may change. A parent `Component` can be a pure logical container (no `owns` glob); its children own the files, inherit its `forbids`, and can set `visibility = "internal"` to stay private to that container. When unrelated concerns share a flat directory, give each its own top-level component with specific `owns` globs, and put vendored or generated files in `[ael] ignore`.
 
 Never create a component whose only job is to own whatever is left, such as a `repo_root` that owns `src/**`. It silences the unowned-file error and hides every boundary beneath it. `ael check --depth` reports one.
 

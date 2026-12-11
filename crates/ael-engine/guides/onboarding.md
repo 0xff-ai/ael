@@ -8,7 +8,7 @@ Never start by copying folders into components or turning observed one-way impor
 
 1. **Form a top-down hypothesis first (C4 context & containers).** Read READMEs, design docs/ADRs, build manifests, deploy units, entrypoints, `CODEOWNERS`, and CI workflows. Write down your proposed conceptual components, intended dependency directions, and suspected high-risk paths, noting the source for each.
 2. **Gather bounded bottom-up facts.** Run `ael scan` (always bounded; pass `--path` and `--limit`, and use `--group-by file` on flat directories such as C repos). Follow truncated tables with `--section <name> --offset <N>`. Use `ael scan --jsonl` if you want custom `jq`/script slicing.
-3. **Write an ownership-only draft.** Run `ael init` if `.ael/kcl.mod` is missing, then author `.ael/system.k` with your conceptual components and `owns` globs (plus `[ael] ignore` for vendored/generated files). Never invent catch-all components like `other` or `root` owning `src/**`.
+3. **Write an ownership-only draft.** Run `ael init` if `.ael/kcl.mod` is missing, then author `.ael/system.k` with your conceptual components and `owns` globs (plus `[ael] ignore` for vendored/generated files). Group related subsystems under parent `Component`s (`parent = ref.component(...)`; no `owns` needed on parents; children inherit `forbids` and may set `visibility = "internal"`). Never invent catch-all components like `other` or `root` owning `src/**`.
 4. **Reconcile in the middle.** Run `ael reconcile`. Inspect every divergence (undeclared import), absence (unobserved `uses`), unowned prefix, cycle, and cross-boundary Git co-change pair. For each divergence decide:
    - *Intended:* add `uses` with a concrete `purpose`.
    - *Accidental debt:* record it; if enforcing a `forbids` boundary while migrating, add a waiver in `.ael/changes/<slug>.k` (`import ael.change`, `Waiver { rule = "arch/forbidden-dep", scope, reason }`).
@@ -61,5 +61,5 @@ Cross-check **intent streams** (docs, ADRs, CI workflows, manifests, commit mess
 ## Guardrails and stop rules
 
 - Always bound `ael scan` with `--path` and/or `--limit`. Prefer `ael scan --path <file> --anchors` over hand-writing symbol paths.
-- Read `ael doc <Kind>` before authoring an entity kind; read `ael doc languages` for language-specific anchor rules.
+- Batch `ael doc Component State Operation Flow Config Decision impl.Bind` before authoring `.ael/` to get types, defaults, and `check:` rules in one call; read `ael doc languages` for language-specific anchor rules.
 - Stop when `ael check --strict --depth` passes, risky files pass the contract test, R2+ subsystems have applicable fields filled, and one more entity would add no check, contract, or evidenced rationale.
