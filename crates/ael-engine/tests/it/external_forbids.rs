@@ -196,43 +196,15 @@ import "fmt"
         "cmd/main.go",
         &[(2, "upstream", ""), (3, "os/exec", ""), (4, "upstream", "")],
     );
-}
 
-#[test]
-fn live_go_manifest_creation_edits_and_deletion_change_import_routing() {
-    let repo = TestRepo::new();
-    repo.with_kcl_mod("repo", &[])
-        .spec(
-            "system.k",
-            r#"import ael
-import ael.impl
-import ael.ref
-
-ael.Component("caller") {
-    title = "Fixture", statement = "Caller."
-    forbids = [ref.component("secret")]
-}
-ael.Component("secret") { title = "Fixture", statement = "Secret." }
-impl.Bind(ref.component("caller")) { owns = [impl.glob("cmd/**")] }
-impl.Bind(ref.component("secret")) { owns = [impl.glob("internal/secret/**")] }
-"#,
-        )
-        .write("internal/secret/secret.go", "package secret\n")
-        .write(
-            "cmd/main.go",
-            "package main\nimport \"example.com/app/internal/secret\"\n",
-        );
-    let mut engine = Engine::new(EngineConfig::new(repo.root())).unwrap();
-    let expected = [(2, "secret", "")];
-    assert_forbidden_imports(&mut engine, "cmd/main.go", &[]);
-    repo.write("go.mod", "module example.com/app\n");
-    assert_forbidden_imports(&mut engine, "cmd/main.go", &expected);
-    repo.write("go.mod", "module example.com/new\n");
-    assert_forbidden_imports(&mut engine, "cmd/main.go", &[]);
-    repo.write("go.mod", "module example.com/app\n");
-    assert_forbidden_imports(&mut engine, "cmd/main.go", &expected);
+    // Re-creating a matching manifest restores the workspace-local package match.
     repo.remove("go.mod");
-    assert_forbidden_imports(&mut engine, "cmd/main.go", &[]);
+    repo.write("go.mod", "module example.com/app\n");
+    assert_forbidden_imports(
+        &mut engine,
+        "cmd/main.go",
+        &[(2, "secret", ""), (3, "os/exec", ""), (4, "upstream", "")],
+    );
 }
 
 #[test]
@@ -472,21 +444,21 @@ fn python_forbids_follow_external_barrel_exports() {
 #[test]
 fn python_forbids_follow_plain_imports_in_barrels() {
     let repo = forwarding_repo("gateway/**", "subprocess");
-    repo.write(
-        "gateway/__init__.py",
-        "import subprocess\n__all__ = ['subprocess']\n",
-    )
-    .write("app/main.py", "from gateway import *\n");
-    let mut engine = Engine::new(EngineConfig::new(repo.root())).unwrap();
-    assert_forwarded_forbids(
-        &mut engine,
-        "app/main.py",
-        &[(
-            1,
-            "external",
-            ", re-exported at `gateway/__init__.py:1` from `subprocess`",
-        )],
-    );
+    for (barrel, expected) in [
+        (
+            "import subprocess\n__all__ = ['subprocess']\n",
+            (1, "external", ", re-exported at `gateway/__init__.py:1` from `subprocess`"),
+        ),
+        (
+            "from subprocess import Popen\n__all__ = ['Popen']\n",
+            (1, "external", ", re-exported at `gateway/__init__.py:1` from `subprocess`"),
+        ),
+    ] {
+        repo.write("gateway/__init__.py", barrel)
+            .write("app/main.py", "from gateway import *\n");
+        let mut engine = Engine::new(EngineConfig::new(repo.root())).unwrap();
+        assert_forwarded_forbids(&mut engine, "app/main.py", &[expected]);
+    }
 }
 
 #[test]

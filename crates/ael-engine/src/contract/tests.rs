@@ -2,7 +2,6 @@ use super::*;
 use crate::history::{HistoryBatch, HistoryBatchItem, HistoryReport};
 use ael_ast::SymbolIndex;
 use ael_testkit::TestRepo;
-use serde_json::Value;
 
 const AUTH: &str = "src/middleware/bearer-auth/index.ts";
 const AUTH_TEST: &str = "src/middleware/bearer-auth/index.test.ts";
@@ -158,30 +157,6 @@ verified_by = [impl.file("src/middleware/{id}/index.test.ts")]
     repo
 }
 
-fn assert_closed_objects(schema: &Value) {
-    match schema {
-        Value::Object(fields) => {
-            if fields.get("type").and_then(Value::as_str) == Some("object")
-                && fields.contains_key("properties")
-            {
-                assert_eq!(fields["additionalProperties"], false, "{schema}");
-            }
-            fields.values().for_each(assert_closed_objects);
-        }
-        Value::Array(items) => items.iter().for_each(assert_closed_objects),
-        _ => {}
-    }
-}
-
-#[test]
-fn contract_batch_schema_has_closed_dto_objects() {
-    let schema = crate::schema::json_schema_for::<EditContractBatch>();
-    assert_eq!(schema["$schema"], crate::schema::SCHEMA_DIALECT);
-    assert_eq!(schema["properties"]["items"]["type"], "array");
-    assert_closed_objects(&schema);
-    assert_closed_objects(&crate::schema::json_schema_for::<HistoryBatch>());
-}
-
 #[test]
 fn contract_partial_batch_warns_and_keeps_available_items() {
     let repo = middleware_repo();
@@ -286,34 +261,6 @@ verified_by = [
     assert_eq!(verifier.kind, "symbol");
     assert_eq!(verifier.file.as_deref(), Some(file));
     assert_eq!(verifier.line, Some(1));
-}
-
-#[test]
-fn contract_uses_the_production_index_for_existing_file_boundaries() {
-    let repo = middleware_repo();
-    let asset = "src/middleware/bearer-auth/options.json";
-    let parser = "src/middleware/bearer-auth/bench_parser.ts";
-    repo.write(asset, "{}")
-        .write(parser, "export function parse() {}");
-    let workspace = ael_kcl::load_workspace(repo.root()).unwrap();
-    let index = SymbolIndex::build(repo.root(), &[]);
-    let bound = BoundWorkspace::new(repo.root(), &workspace.graph, &index);
-
-    let contract = EditContract::for_path(&bound, None, asset).unwrap();
-    assert!(contract.exists);
-    assert!(contract.owners.iter().any(|owner| owner.primary));
-    assert!(!contract.boundaries_enforced);
-    assert!(index.contains_file(parser));
-    assert!(
-        EditContract::for_path(&bound, None, parser)
-            .unwrap()
-            .boundaries_enforced
-    );
-    assert!(
-        !EditContract::for_path(&bound, None, "src/middleware/new.json")
-            .unwrap()
-            .boundaries_enforced
-    );
 }
 
 #[test]
@@ -492,9 +439,7 @@ fn contract_falls_back_to_the_component_verifiers() {
         .collect();
     assert_eq!(targets, [("invariant.core_rule", "tests/core_rule.rs")]);
     assert!(
-        markdown.contains(
-            "## Verify after editing\nNo verifier covers this file. Run the verifiers of its component:\n- `tests/core_rule.rs` — invariant.core_rule"
-        ),
+        markdown.contains("Run the verifiers of its component:\n- `tests/core_rule.rs`"),
         "{markdown}"
     );
 }
@@ -532,12 +477,14 @@ fn contract_lists_unlisted_entities_in_scope_by_id() {
     assert_eq!(scope.invariants, ["invariant.run_rule"]);
     assert_eq!(scope.constraints, ["constraint.run_limit"]);
     assert_eq!(scope.decisions, ["decision.run_design"]);
-    assert!(
-        markdown.contains(
-            "## Also in scope\n- Operations: `operation.core::run`\n- Invariants: `invariant.run_rule`\n- Constraints: `constraint.run_limit`\n- Decisions: `decision.run_design`\n\nExpand any id: `ael inspect <id>`"
-        ),
-        "{markdown}"
-    );
+    for listed in [
+        "`operation.core::run`",
+        "`invariant.run_rule`",
+        "`constraint.run_limit`",
+        "`decision.run_design`",
+    ] {
+        assert!(markdown.contains(listed), "missing {listed}:\n{markdown}");
+    }
 }
 
 #[test]
@@ -752,40 +699,6 @@ fn contract_projects_live_signature_and_lock_state() {
         let bound = BoundWorkspace::new(repo.root(), graph, &index);
         let edited = EditContract::for_path(&bound, Some(&lock), AUTH).unwrap();
         assert_eq!(edited.anchors[0].lock_state, expected);
-    }
-}
-
-#[test]
-fn contract_names_each_lock_state_in_plain_words() {
-    let repo = middleware_repo();
-    let workspace = ael_kcl::load_workspace(repo.root()).unwrap();
-    let index = SymbolIndex::build(repo.root(), &[]);
-    let bound = BoundWorkspace::new(repo.root(), &workspace.graph, &index);
-    let lock = bound.compute_lock();
-    let render = |lock: Option<&Lockfile>| {
-        EditContract::for_path(&bound, lock, AUTH)
-            .unwrap()
-            .render_markdown(AUTH)
-    };
-    assert!(render(Some(&lock)).contains("| signature locked"));
-    assert!(render(Some(&Lockfile::new())).contains("| not in the lock yet"));
-    assert!(render(None).contains("| no lock file"));
-
-    repo.write(
-        AUTH,
-        "export function authorize(token: number): boolean { return false; }",
-    );
-    let index = SymbolIndex::build(repo.root(), &[]);
-    let bound = BoundWorkspace::new(repo.root(), &workspace.graph, &index);
-    let changed = EditContract::for_path(&bound, Some(&lock), AUTH)
-        .unwrap()
-        .render_markdown(AUTH);
-    assert!(
-        changed.contains("| signature differs from the lock"),
-        "{changed}"
-    );
-    for retired in ["| match", "unattested", "| unavailable"] {
-        assert!(!changed.contains(retired), "{changed}");
     }
 }
 

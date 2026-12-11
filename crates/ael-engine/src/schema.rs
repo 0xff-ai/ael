@@ -312,29 +312,6 @@ mod tests {
     }
 
     #[test]
-    fn schema_index_is_a_closed_draft_2020_12_schema() {
-        let schema = json_schema_for::<SchemaIndex>();
-
-        assert_eq!(
-            schema.get("$schema").and_then(|v| v.as_str()),
-            Some(SCHEMA_DIALECT),
-            "root schema must declare the Draft 2020-12 dialect: {schema}"
-        );
-        assert_eq!(
-            schema.get("type").and_then(|v| v.as_str()),
-            Some("object"),
-            "root schema must be an object schema: {schema}"
-        );
-
-        let mut open = Vec::new();
-        open_object_schemas(&schema, "#", true, &mut open);
-        assert!(
-            open.is_empty(),
-            "object schemas left open (missing additionalProperties: false): {open:?}"
-        );
-    }
-
-    #[test]
     fn registry_exposes_all_registered_schemas_as_closed_objects() {
         let entry = schema_registry()
             .iter()
@@ -558,45 +535,25 @@ impl.Bind(ref.component("store")) {
     }
 
     #[test]
-    fn agent_diagnostic_schema_says_which_decisions_govern() {
-        let schema = schema_by_name("AgentDiagnostic").expect("AgentDiagnostic");
-        let description = schema["properties"]["governing_decisions"]["description"]
-            .as_str()
-            .expect("governing_decisions description");
-        assert!(
-            description.contains("usually those that govern its entity"),
-            "{description}"
-        );
-    }
-
-    #[test]
     fn schema_registry_exposes_repo_scan() {
         let entry = schema_registry()
             .iter()
             .find(|entry| entry.name == "RepoScan")
-            .unwrap();
+            .expect("RepoScan is registered");
         assert_eq!(entry.cli_command, "ael scan --json");
-        let schema = schema_by_name("RepoScan").unwrap();
         let mut index = ael_ast::SymbolIndex::default();
         index.insert("src/caller.ts", "export function caller() {}");
         let scan = crate::scan::RepoScan::from_index(&index);
-        let wire = serde_json::to_value(scan).unwrap();
-        let properties = schema["properties"].as_object().unwrap();
-        assert_eq!(schema["additionalProperties"], false);
-        assert!(
-            wire.as_object()
-                .unwrap()
-                .keys()
-                .all(|key| properties.contains_key(key))
+        assert_eq!(
+            serde_json::to_value(&scan).unwrap()["groups"]["items"][0]["group"],
+            "src"
         );
-        assert!(
-            schema["required"]
-                .as_array()
-                .unwrap()
-                .iter()
-                .all(|field| wire.get(field.as_str().unwrap()).is_some())
-        );
-        assert_eq!(wire["groups"]["items"][0]["group"], "src");
+        let wire = serde_json::to_value(&scan).unwrap();
+        let schema = schema_by_name("RepoScan").unwrap();
+        assert!(matches_report_shape(&schema, &schema, &wire), "{wire}");
+        let mut extra = wire;
+        extra["extra_key"] = true.into();
+        assert!(!matches_report_shape(&schema, &schema, &extra), "{extra}");
     }
 
     #[test]
@@ -644,21 +601,19 @@ impl.Bind(ref.component("store")) {
 
     #[test]
     fn schema_guard_rejects_multiline_generic_impls() {
-        assert!(has_manual_schema_impl(
-            "impl<T>\n schemars::JsonSchema for Foo<T> {}"
-        ));
-        assert!(has_manual_schema_impl(
-            "impl JsonSchema /* trait */ for Foo {}"
-        ));
-        assert!(!has_manual_schema_impl(
-            r##"
-            // impl JsonSchema for Foo {}
-            /* impl schemars::JsonSchema for Foo {} */
-            const SAMPLE: &str = r#"impl JsonSchema for Foo {}"#;
-            #[derive(schemars::JsonSchema)]
-            struct Foo;
-        "##
-        ));
+        for handwritten in [
+            "impl<T>\n schemars::JsonSchema for Foo<T> {}",
+            "impl JsonSchema /* trait */ for Foo {}",
+        ] {
+            assert!(has_manual_schema_impl(handwritten), "{handwritten}");
+        }
+        for derived in [
+            "// impl JsonSchema for Foo {}\n#[derive(schemars::JsonSchema)]\nstruct Foo;",
+            "/* impl schemars::JsonSchema for Foo {} */\n#[derive(schemars::JsonSchema)]\nstruct Foo;",
+            "const SAMPLE: &str = r#\"impl JsonSchema for Foo {}\"#;\n#[derive(schemars::JsonSchema)]\nstruct Foo;",
+        ] {
+            assert!(!has_manual_schema_impl(derived), "{derived}");
+        }
     }
 
     fn has_manual_schema_impl(source: &str) -> bool {

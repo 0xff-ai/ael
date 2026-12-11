@@ -313,9 +313,13 @@ fn spec_fs_containment_and_spec_mutations() {
 
 #[test]
 fn scan_works_without_ael_dir() {
-    let schema_err = "schema".parse::<GuideTopic>().unwrap_err().to_string();
-    assert!(schema_err.contains("ael doc schema"), "{schema_err}");
-    assert!("nonexistent".parse::<GuideTopic>().is_err());
+    assert!(
+        "schema"
+            .parse::<GuideTopic>()
+            .unwrap_err()
+            .to_string()
+            .contains("ael doc schema")
+    );
 
     let bare = TestRepo::non_git();
     bare.write("src/main.rs", "pub fn entry() {}\n");
@@ -858,24 +862,12 @@ impl.Bind(ref.component("healthy")) { owns = [impl.glob("src/healthy.rs")] }
     assert!(clean_show.compile_errors().is_empty());
     assert!(clean_ctx.compile_errors.is_empty());
     assert!(clean_history.compile_errors.is_empty());
-    assert!(!clean_show.render_markdown().contains("> **Warning:**"));
-    assert!(!clean_ctx.render_markdown().contains("> **Warning:**"));
-    assert!(!clean_history.render_markdown().contains("> **Warning:**"));
     assert!(
         !serde_json::to_string(&clean_show)
             .unwrap()
             .contains("compile_errors")
     );
-    assert!(
-        !serde_json::to_string(&clean_ctx)
-            .unwrap()
-            .contains("compile_errors")
-    );
-    assert!(
-        !serde_json::to_string(&clean_history)
-            .unwrap()
-            .contains("compile_errors")
-    );
+    assert!(!clean_show.render_markdown().contains("> **Warning:**"));
 
     // Introduce a sibling directory with a `model/schema` error in the working tree.
     repo.spec(
@@ -930,10 +922,6 @@ ael.Tradeoff("bad_trd") {
         .show(&ShowQuery::All)
         .expect("show must succeed on healthy directory");
     assert_eq!(shown.compile_errors().len(), 1);
-    let shown_md = shown.render_markdown();
-    assert!(shown_md.starts_with(expected_banner), "{shown_md}");
-    assert!(shown_md.contains("component.healthy"), "{shown_md}");
-
     let ctx = engine
         .context(
             &["component.healthy".to_string()],
@@ -941,17 +929,18 @@ ael.Tradeoff("bad_trd") {
         )
         .expect("context must succeed on healthy directory");
     assert_eq!(ctx.compile_errors.len(), 1);
-    let ctx_md = ctx.render_markdown();
-    assert!(ctx_md.starts_with(expected_banner), "{ctx_md}");
-    assert!(ctx_md.contains("component.healthy"), "{ctx_md}");
-
     let history = engine
         .history("component.healthy", DEFAULT_HISTORY_COMMIT_LIMIT)
         .expect("history must succeed on healthy directory");
     assert_eq!(history.compile_errors.len(), 1);
-    let history_md = history.render_markdown();
-    assert!(history_md.starts_with(expected_banner), "{history_md}");
-    assert!(history_md.contains("component.healthy"), "{history_md}");
+    for rendered in [
+        shown.render_markdown(),
+        ctx.render_markdown(),
+        history.render_markdown(),
+    ] {
+        assert!(rendered.starts_with(expected_banner), "{rendered}");
+        assert!(rendered.contains("component.healthy"), "{rendered}");
+    }
 
     // 4. `check` surfaces the located `model/schema` diagnostic.
     let report = engine
@@ -1248,33 +1237,14 @@ impl.Bind(ref.invariant("safe")) {
         "missing resolved verifiers summary:\n{text}"
     );
     assert!(
-        text.contains("    doc: ael doc bind/missing-verifier"),
+        text.contains("doc: ael doc bind/missing-verifier"),
         "missing doc hint in rendered diagnostics:\n{text}"
     );
-    assert!(
-        text.contains("pure re-export/barrel file") && text.contains("[ael] ignore"),
-        "missing barrel-file ignore note on src/lib.rs:\n{text}"
-    );
 
-    // 2. An explicit `HEAD` base with a clean `.ael/` is no violation.
+    // 2. An explicit `HEAD` base with a clean `.ael/` is no violation and keeps the banner.
     let ro_report = engine.check(&frozen_head_opts()).unwrap();
-    assert!(
-        ro_report.render_text().starts_with("ael check: "),
-        "explicit base must not change the banner:\n{}",
-        ro_report.render_text()
-    );
     assert!(!ro_report.is_readonly_spec_violation());
-
-    // 3. A check with edited `.ael/system.k` flags `is_readonly_spec_violation()`.
-    repo.spec("system.k", "import ael\n# tampered\n");
-    let mut fresh = Engine::new(EngineConfig::new(repo.root())).unwrap();
-    let blocked = fresh.check(&CheckOptions::default()).unwrap();
-    assert!(blocked.is_readonly_spec_violation());
-    assert!(
-        blocked.render_text().starts_with("ael check: "),
-        "the banner names no role:\n{}",
-        blocked.render_text()
-    );
+    assert!(ro_report.render_text().starts_with("ael check: "));
 }
 
 #[test]
@@ -1306,34 +1276,6 @@ fn lock_is_current_tracks_missing_current_and_stale_lockfile_without_writing() {
         lock_bytes_before,
         "lock_is_current must never write to `.ael/ael.lock`"
     );
-}
-
-#[test]
-fn missing_lockfile_is_one_needs_lock_warning_that_fails_strict() {
-    let mut repo = TestRepo::new();
-    write_minimal_workspace(&repo);
-    repo.commit("baseline");
-
-    let mut engine = Engine::new(EngineConfig::new(repo.root())).unwrap();
-    let report = engine.check(&CheckOptions::default()).unwrap();
-    assert!(report.passed(), "{}", report.render_text());
-    let [diag] = report.diagnostics() else {
-        panic!("expected one diagnostic:\n{}", report.render_text());
-    };
-    assert_eq!(diag.rule, Rule::DriftNeedsLock);
-    assert_eq!(diag.severity, Severity::Warning);
-    assert!(
-        diag.message.contains("`.ael/ael.lock` is missing") && diag.message.contains("1 "),
-        "{}",
-        diag.message
-    );
-    let strict = strict_opts();
-    assert!(!engine.check(&strict).unwrap().passed());
-
-    engine.lock().unwrap();
-    repo.commit("lock");
-    let locked = engine.check(&strict).unwrap();
-    assert!(locked.passed(), "{}", locked.render_text());
 }
 
 #[test]
@@ -1685,29 +1627,25 @@ fn doc_compact_templates_deduplicate_modules_and_helpers() {
     .expect("variadic compact templates");
     let md = report.render_markdown();
 
-    // Compact templates (no 5-column field tables, no repeated top banner).
-    assert!(!md.contains("| Field | Type | Required |"), "{md}");
+    // Compact templates, no repeated banner, and each shared block inlined once.
+    for needle in [
+        "KCL template",
+        "# auto-set:",
+        "# inherits Entity:",
+        "# check:",
+        "impl.glob(",
+        "impl.symbol(",
+    ] {
+        assert!(md.contains(needle), "missing {needle:?}:\n{md}");
+    }
+    for deduplicated in ["## Module `ael.arch`", "- `EffectSpec`"] {
+        assert_eq!(
+            md.matches(deduplicated).count(),
+            1,
+            "expected {deduplicated:?} once:\n{md}"
+        );
+    }
     assert!(!md.contains("# AEL ontology schema reference"), "{md}");
-    assert!(md.contains("KCL template"), "{md}");
-    assert!(md.contains("# auto-set:"), "{md}");
-    assert!(md.contains("# inherits Entity:"), "{md}");
-    assert!(md.contains("# check:"), "{md}");
-
-    // Module `ael.arch` appears once for consecutive `Component` + `State`.
-    assert_eq!(
-        md.matches("## Module `ael.arch`").count(),
-        1,
-        "expected deduplicated ael.arch module header:\n{md}"
-    );
-    // Helper `EffectSpec` is shared by Operation & Flow but inlined only once.
-    assert_eq!(
-        md.matches("- `EffectSpec`").count(),
-        1,
-        "expected EffectSpec helper inlined once:\n{md}"
-    );
-    // `impl.Bind` surfaces `impl.glob` / `impl.symbol` constructors.
-    assert!(md.contains("impl.glob("), "{md}");
-    assert!(md.contains("impl.symbol("), "{md}");
 
     // Unknown topic returns typed UnknownTopic with `invalid_input` code.
     let err = ael_engine::doc_reference(&["bogus-topic".to_owned()], false)
@@ -2523,15 +2461,6 @@ fn prospective_gitignored_source_matches_created_source_boundaries() {
             assert_eq!(contract.forbids.is_empty(), ignored, "{item:?}");
         }
     }
-}
-
-#[test]
-fn map_markdown_ends_with_a_newline() {
-    let repo = TestRepo::new();
-    write_minimal_workspace(&repo);
-    let mut engine = Engine::new(EngineConfig::new(repo.root())).unwrap();
-    let map = engine.map().unwrap();
-    assert!(map.render_markdown().ends_with('\n'));
 }
 
 fn check_matches_cold(

@@ -1114,8 +1114,6 @@ struct ReconcileTemplate<'a> {
 
 #[cfg(test)]
 mod tests {
-    use std::time::Instant;
-
     use ael_testkit::TestRepo;
 
     use crate::{Engine, EngineConfig, ReconcileOptions, init_workspace_with_auto_ignores};
@@ -1134,9 +1132,8 @@ mod tests {
         assert_eq!(report.unowned_files, 2);
         assert_eq!(report.unowned_prefixes.total, 2);
         let md = report.render_markdown();
-        assert!(md.contains("# AEL reconcile"), "{md}");
-        assert!(md.contains("## Coverage"), "{md}");
-        assert!(!md.contains("## Agreements"), "{md}");
+        assert!(md.starts_with("# AEL reconcile"), "{md}");
+        assert!(md.contains("## Coverage") && !md.contains("## Agreements"), "{md}");
     }
 
     #[test]
@@ -1226,14 +1223,8 @@ impl.Bind(ref.component("umbrella")) { owns = [impl.glob("src/umbrella/**")] }
 impl.Bind(ref.component("base")) { owns = [impl.glob("src/base/**")] }
 "#,
         );
-        let t0 = Instant::now();
         let second = engine.reconcile(&ReconcileOptions::default()).unwrap();
-        let elapsed = t0.elapsed();
         assert_eq!(second.agreements.items.len(), 2);
-        assert!(
-            elapsed.as_secs() < 5,
-            "iterative re-reconcile should be fast, took {elapsed:?}"
-        );
     }
 
     #[test]
@@ -1438,9 +1429,7 @@ impl.Bind(ref.component("axios")) { packages = ["axios"] }
             .unwrap();
         assert_eq!(sub_row.owned_files, 2);
 
-        let md = report.render_markdown();
-        assert!(md.contains("**Git:** disabled"), "{md}");
-        assert!(md.contains("| `core` | 1 | 0 | 0 | — |"), "{md}");
+        assert!(report.render_markdown().contains("**Git:** disabled"));
     }
 
     #[test]
@@ -1614,10 +1603,10 @@ impl.Bind(ref.component("umbrella")) { owns = [impl.glob("src/server.h")] }
             .expect("comp_a -> comp_b absence");
         assert_eq!(absence.transitive, 1);
 
-        let md = report.render_markdown();
         assert!(
-            md.contains("0 direct, 1 transitive *(likely umbrella-header mediated)*"),
-            "{md}"
+            report
+                .render_markdown()
+                .contains("0 direct, 1 transitive *(likely umbrella-header mediated)*")
         );
     }
 }

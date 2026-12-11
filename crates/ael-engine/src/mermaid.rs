@@ -335,15 +335,17 @@ mod tests {
         let reordered = Graph::build(entities.into_iter().rev().collect(), Vec::new());
         let opts = MermaidOptions::default();
         let diagram = render_architecture_mermaid(&graph, &opts);
-        assert_eq!(diagram, render_architecture_mermaid(&reordered, &opts));
-        assert_eq!(diagram, render_architecture_mermaid(&graph, &opts));
+        assert_eq!(
+            diagram,
+            render_architecture_mermaid(&reordered, &opts),
+            "render must not depend on entity insertion order"
+        );
         assert!(diagram.starts_with("flowchart LR\n"));
         let groups = diagram
             .lines()
             .filter(|line| line.trim_start().starts_with("subgraph "));
         let ends = diagram.lines().filter(|line| line.trim() == "end");
-        assert_eq!(groups.count(), 2);
-        assert_eq!(ends.count(), 2);
+        assert_eq!((groups.count(), ends.count()), (2, 2));
         assert!(diagram.contains(concat!(
             "  subgraph group_root[\"root\"]\n",
             "    cmp_root[\"root\"]\n",
@@ -353,13 +355,17 @@ mod tests {
             "    end\n",
             "  end\n"
         )));
-        assert!(diagram.contains("[\"end #34;[x](y)#96; #124; #35;34; #60;b#62; #37;#37;\"]"));
-        assert!(diagram.contains("cmp_a_2d_b[\"a-b\"]"));
-        assert!(diagram.contains("cmp_a_5f_b[\"a_b\"]"));
-        assert!(diagram.contains("cmp_vendor[\"vendor\"]:::external"));
-        assert!(diagram.contains("classDef external"));
-        assert!(diagram.contains("cmp_leaf -->|\"via queue#124;#34;v2#34;\"| cmp_vendor"));
-        assert!(diagram.contains("cmp_client --> cmp_leaf"));
+        for needle in [
+            "[\"end #34;[x](y)#96; #124; #35;34; #60;b#62; #37;#37;\"]",
+            "cmp_a_2d_b[\"a-b\"]",
+            "cmp_a_5f_b[\"a_b\"]",
+            "cmp_vendor[\"vendor\"]:::external",
+            "cmp_leaf -->|\"via queue#124;#34;v2#34;\"| cmp_vendor",
+            "cmp_client --> cmp_leaf",
+            "cmp_root -. \"forbids\" .-> cmp_blocked",
+        ] {
+            assert!(diagram.contains(needle), "missing {needle:?}:\n{diagram}");
+        }
         let edges = diagram
             .lines()
             .filter(|line| line.contains(" -->") || line.contains(" -."));
@@ -370,7 +376,6 @@ mod tests {
                 )));
             }
         }
-        assert!(diagram.contains("cmp_root -. \"forbids\" .-> cmp_blocked"));
     }
 
     #[test]
@@ -418,7 +423,6 @@ mod tests {
         );
         assert!(diagram.contains("cmp_leaf == \"VIOLATION\" ==> cmp_blocked\n"));
         assert!(diagram.contains("cmp_client == \"VIOLATION\" ==> cmp_blocked_2d_extra\n"));
-        assert!(diagram.contains("stroke:crimson,stroke-width:4px"));
 
         opts.focus = Some(component("leaf"));
         let diagram = render_architecture_mermaid(&graph, &opts);
