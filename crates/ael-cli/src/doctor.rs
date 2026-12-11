@@ -28,6 +28,7 @@ enum Id {
     Skill,
     GitPreCommit,
     Pi,
+    PiSkill,
     HookPath,
     Daemon,
 }
@@ -44,6 +45,7 @@ impl Id {
             Self::Skill => "Claude skill",
             Self::GitPreCommit => "Git pre-commit",
             Self::Pi => "pi extension",
+            Self::PiSkill => "pi skill",
             Self::HookPath => "Hook PATH",
             Self::Daemon => "Daemon",
         }
@@ -431,6 +433,15 @@ fn integration_checks(root: &Path) -> Vec<Check> {
             check.detail = "missing (`pi install npm:@0xff-ai/ael` also provides it)".to_owned();
         }
         results.push(check);
+        // Only a project install writes the skill; pi's global skill folder belongs to the person.
+        if pi_scope == " (project)" {
+            let mut skill = local.pi_skill.check(Id::PiSkill, pi_scope, PI_FIX);
+            if local.pi_skill.error.is_some() {
+                // Install refuses to replace an edited skill; the detail says what to do instead.
+                skill.fix = None;
+            }
+            results.push(skill);
+        }
     }
     if ael_missing
         && (local.claude_code.claude_uses_bare_ael()

@@ -7,8 +7,12 @@ AEL binds a repository's intent, architecture, behavior, and reasoning to its so
 ### Integrations
 
 **Integration**:
-A managed piece of configuration that `ael hook install` writes into an agent or into Git: the Claude Code hooks, the Git pre-commit hook, or the pi extension.
+A managed piece of configuration that `ael hook install` writes into an agent or into Git: the Claude Code hooks and skill, the Git pre-commit hook, or the pi extension and skill.
 _Avoid_: Hook (for the whole set), plugin, adapter
+
+**Agent skill**:
+The `ael` skill text that `ael setup` and `ael hook install` write where an agent loads it: `.agents/skills/ael/SKILL.md`, `.claude/skills/ael/SKILL.md`, or `.pi/skills/ael/SKILL.md`. pi loads `.agents/` and `.pi/` both, so a repository that uses pi gets the `.pi/` copy in place of the `.agents/` one.
+_Avoid_: Prompt, instructions file
 
 **Agent hook**:
 A coding agent's lifecycle event that `ael hook <agent> <event>` handles: session start, post-tool-use, or stop.

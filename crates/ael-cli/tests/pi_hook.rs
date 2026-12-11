@@ -14,6 +14,9 @@ use tempfile::TempDir;
 const AEL: &str = env!("CARGO_BIN_EXE_ael");
 const EXTENSION: &str = include_str!("../../../npm/ael/pi/ael.ts");
 const INSTALLED: &str = ".pi/extensions/ael.ts";
+const PI_SKILL: &str = ".pi/skills/ael/SKILL.md";
+const AGENT_SKILL: &str = ".agents/skills/ael/SKILL.md";
+const CLAUDE_SKILL: &str = ".claude/skills/ael/SKILL.md";
 const INSTALL_LINE: &str = "const INSTALLED: Install = { bin: \"ael\", base: null };";
 const CALLER: &str = "src/caller/index.ts";
 const CLEAN: &str = "export const caller = true;\n";
@@ -45,6 +48,7 @@ struct Statuses {
     skill: IntegrationStatus,
     git_pre_commit: IntegrationStatus,
     pi: IntegrationStatus,
+    pi_skill: IntegrationStatus,
 }
 
 #[derive(Debug, Deserialize)]
@@ -72,6 +76,16 @@ struct ManageReport {
     changes: Vec<Change>,
     #[serde(default)]
     skipped: Vec<String>,
+}
+
+impl ManageReport {
+    /// The action on `path`, or `None` when the report does not name it.
+    fn action(&self, path: &Path) -> Option<&Action> {
+        self.changes
+            .iter()
+            .find(|change| change.path == path)
+            .map(|change| &change.action)
+    }
 }
 
 #[derive(Debug, Deserialize, PartialEq, Eq)]
@@ -219,6 +233,16 @@ impl Ael {
     fn doctor_pi(&self) -> Option<DoctorCheck> {
         pi_row(&self.output(&["doctor", "--json"]))
     }
+
+    fn doctor_pi_skill(&self) -> Option<DoctorCheck> {
+        let out = self.output(&["doctor", "--json"]);
+        let report: DoctorReport =
+            serde_json::from_slice(&out.stdout).unwrap_or_else(|_| panic!("{out:?}"));
+        report
+            .checks
+            .into_iter()
+            .find(|check| check.id == "pi_skill")
+    }
 }
 
 fn succeeded(out: Output, args: &[&str]) -> Vec<u8> {
@@ -295,16 +319,23 @@ fn pi_install_writes_the_managed_extension_and_uninstall_removes_it() {
     let repo = boundary_repo();
     let ael = Ael::new(repo.root());
     let path = repo.root().join(INSTALLED);
+    let skill = repo.root().join(PI_SKILL);
     assert_eq!(ael.status(&[]).pi.state, State::Missing);
 
     let dry = ael.manage(&["install", "pi", "--dry-run"]);
     assert_eq!(dry.operation, Operation::Install);
     assert!(dry.dry_run);
-    assert_eq!(dry.changes, [change(path.clone(), Action::Created)]);
+    assert_eq!(
+        dry.changes,
+        [
+            change(path.clone(), Action::Created),
+            change(skill.clone(), Action::Created)
+        ]
+    );
     assert!(!repo.root().join(".pi").exists());
 
     let install = ael.manage(&["install", "pi"]);
-    assert_eq!(install.changes, [change(path.clone(), Action::Created)]);
+    assert_eq!(install.changes, dry.changes);
     let installed = fs::read_to_string(&path).unwrap();
     let (body, marker) = installed.split_at(EXTENSION.len());
     assert_eq!(body, EXTENSION, "the default install changes no line");
@@ -314,12 +345,21 @@ fn pi_install_writes_the_managed_extension_and_uninstall_removes_it() {
     assert_eq!(status.path.as_ref(), Some(&path));
     assert_eq!(
         ael.manage(&["install", "pi"]).changes,
-        [change(path.clone(), Action::Unchanged)]
+        [
+            change(path.clone(), Action::Unchanged),
+            change(skill.clone(), Action::Unchanged)
+        ]
     );
 
     let uninstall = ael.manage(&["uninstall", "pi"]);
     assert_eq!(uninstall.operation, Operation::Uninstall);
-    assert_eq!(uninstall.changes, [change(path, Action::Removed)]);
+    assert_eq!(
+        uninstall.changes,
+        [
+            change(path, Action::Removed),
+            change(skill, Action::Removed)
+        ]
+    );
     assert!(
         !repo.root().join(".pi").exists(),
         "the folders install created go too"
@@ -379,8 +419,8 @@ fn pi_install_writes_bin_and_base_into_the_extension() {
     // A later install without the options puts the defaults back.
     let path = repo.root().join(INSTALLED);
     assert_eq!(
-        ael.manage(&["install", "pi"]).changes,
-        [change(path.clone(), Action::Updated)]
+        ael.manage(&["install", "pi"]).action(&path),
+        Some(&Action::Updated)
     );
     assert!(fs::read_to_string(path).unwrap().starts_with(EXTENSION));
 }
@@ -418,8 +458,8 @@ fn pi_install_replaces_an_extension_an_older_ael_wrote() {
     assert_eq!(ael.status(&[]).pi.state, State::Stale);
 
     assert_eq!(
-        ael.manage(&["install", "pi"]).changes,
-        [change(path.clone(), Action::Updated)]
+        ael.manage(&["install", "pi"]).action(&path),
+        Some(&Action::Updated)
     );
     assert_eq!(fs::read_to_string(&path).unwrap(), current);
 }
@@ -444,8 +484,8 @@ fn a_crafted_install_line_under_a_valid_digest_is_not_installed(#[case] crafted:
     assert_eq!(ael.status(&[]).pi.state, State::Stale);
     assert_eq!(ael.doctor_pi().unwrap().status, DoctorStatus::Warn);
     assert_eq!(
-        ael.manage(&["install", "pi"]).changes,
-        [change(path.clone(), Action::Updated)]
+        ael.manage(&["install", "pi"]).action(&path),
+        Some(&Action::Updated)
     );
     assert!(fs::read_to_string(&path).unwrap().starts_with(EXTENSION));
 }
@@ -535,9 +575,13 @@ fn hook_install_all_includes_pi() {
     let repo = boundary_repo();
     let ael = Ael::new(repo.root());
     let install = ael.manage(&["install", "all"]);
+    let last: Vec<_> = install.changes.iter().rev().take(2).rev().collect();
     assert_eq!(
-        install.changes.last().map(|change| change.path.clone()),
-        Some(repo.root().join(INSTALLED)),
+        last,
+        [
+            &change(repo.root().join(INSTALLED), Action::Created),
+            &change(repo.root().join(PI_SKILL), Action::Created)
+        ],
         "pi comes last"
     );
     assert!(install.skipped.is_empty());
@@ -564,7 +608,8 @@ fn hook_install_all_skips_a_pi_extension_ael_did_not_write() {
     let install = ael.manage(&["install", "all"]);
     assert_eq!(install.skipped.len(), 1, "{install:?}");
     let pi = repo.root().join(INSTALLED);
-    assert!(install.changes.iter().all(|change| change.path != pi));
+    assert_eq!(install.action(&pi), None);
+    assert_eq!(install.action(&repo.root().join(PI_SKILL)), None);
     let status = ael.status(&[]);
     assert_eq!(status.claude_code.state, State::Installed, "{status:?}");
     assert_eq!(status.git_pre_commit.state, State::Installed, "{status:?}");
@@ -628,6 +673,7 @@ fn status_refuses_integration_folders_that_lead_outside_the_repository() {
     let status = ael.status(&[]);
     for (target, integration) in [
         ("pi", &status.pi),
+        ("pi_skill", &status.pi_skill),
         ("skill", &status.skill),
         ("claude_code", &status.claude_code),
     ] {
@@ -667,4 +713,165 @@ fn doctor_warns_when_a_pi_extension_runs_ael_from_a_path_without_it(
     let report: DoctorReport = serde_json::from_slice(&out.stdout).unwrap();
     let hook_path = report.checks.iter().find(|check| check.id == "hook_path");
     assert_eq!(hook_path.is_some(), warns, "{report:?}");
+}
+
+/// The skill as `ael hook install claude-code` writes it.
+fn claude_skill() -> Vec<u8> {
+    let repo = TestRepo::new();
+    let ael = Ael::new(repo.root());
+    ael.manage(&["install", "claude-code"]);
+    fs::read(repo.root().join(CLAUDE_SKILL)).unwrap()
+}
+
+#[test]
+fn pi_install_writes_the_ael_skill_and_uninstall_prunes_its_folders() {
+    let repo = boundary_repo();
+    let ael = Ael::new(repo.root());
+    let skill = repo.root().join(PI_SKILL);
+    assert_eq!(ael.status(&[]).pi_skill.state, State::Missing);
+
+    ael.manage(&["install", "pi"]);
+    assert_eq!(fs::read(&skill).unwrap(), claude_skill());
+    let status = ael.status(&[]).pi_skill;
+    assert_eq!(status.state, State::Installed, "{status:?}");
+    assert_eq!(status.path.as_ref(), Some(&skill));
+    assert!(
+        !repo.root().join(AGENT_SKILL).exists(),
+        "pi needs one copy only"
+    );
+
+    // Another skill keeps `skills/` and `.pi/`; uninstall removes only the `ael/` folder.
+    repo.write(".pi/skills/other/SKILL.md", "Another skill\n");
+    let uninstall = ael.manage(&["uninstall", "pi"]);
+    assert_eq!(uninstall.action(&skill), Some(&Action::Removed));
+    assert!(!repo.root().join(".pi/skills/ael").exists());
+    assert!(repo.root().join(".pi/skills/other/SKILL.md").is_file());
+    assert_eq!(ael.status(&[]).pi_skill.state, State::Missing);
+
+    fs::remove_dir_all(repo.root().join(".pi/skills/other")).unwrap();
+    ael.manage(&["install", "pi"]);
+    ael.manage(&["uninstall", "pi"]);
+    assert!(
+        !repo.root().join(".pi").exists(),
+        "`ael/`, `skills/` and `.pi/` go once they are empty"
+    );
+}
+
+#[test]
+fn pi_install_and_uninstall_leave_an_edited_skill_intact() {
+    let repo = boundary_repo();
+    let ael = Ael::new(repo.root());
+    ael.manage(&["install", "pi"]);
+    let skill = repo.root().join(PI_SKILL);
+    let extension = repo.root().join(INSTALLED);
+    let edited = "My edited skill\n";
+    fs::write(&skill, edited).unwrap();
+    let installed = fs::read(&extension).unwrap();
+
+    for operation in ["install", "uninstall"] {
+        let out = ael.output(&["hook", operation, "pi"]);
+        assert_eq!(out.status.code(), REFUSED, "{operation}: {out:?}");
+        assert_eq!(fs::read_to_string(&skill).unwrap(), edited);
+        assert_eq!(fs::read(&extension).unwrap(), installed);
+    }
+    let status = ael.status(&[]).pi_skill;
+    assert_eq!(status.state, State::Stale, "{status:?}");
+    assert!(status.error.is_some(), "{status:?}");
+    let row = ael
+        .doctor_pi_skill()
+        .expect("a pi repository gets a skill row");
+    assert_eq!(row.status, DoctorStatus::Warn, "{row:?}");
+    assert_eq!(row.fix, None, "install would refuse: {row:?}");
+
+    // `all` skips pi and still applies the other integrations.
+    for operation in ["install", "uninstall"] {
+        let report = ael.manage(&[operation, "all"]);
+        assert_eq!(report.skipped.len(), 1, "{operation}: {report:?}");
+        assert_eq!(report.action(&skill), None);
+        assert_eq!(fs::read_to_string(&skill).unwrap(), edited);
+    }
+}
+
+#[test]
+fn global_pi_install_writes_no_skill() {
+    let repo = boundary_repo();
+    let ael = Ael::new(repo.root());
+    let install = ael.manage(&["install", "pi", "--global"]);
+    let agent_dir = ael.home.path().join(".pi/agent");
+    assert_eq!(
+        install.changes,
+        [change(agent_dir.join("extensions/ael.ts"), Action::Created)]
+    );
+    assert!(!agent_dir.join("skills").exists());
+    assert!(!repo.root().join(".pi").exists());
+    let status = ael.status(&["--global"]).pi_skill;
+    assert_eq!(status.path, None, "{status:?}");
+    assert_eq!(status.state, State::Missing);
+}
+
+#[test]
+fn doctor_reports_the_pi_skill_beside_a_project_extension() {
+    let repo = boundary_repo();
+    let ael = Ael::new(repo.root());
+    assert!(ael.doctor_pi_skill().is_none(), "no pi, no row");
+
+    fs::create_dir(repo.root().join(".pi")).unwrap();
+    let missing = ael.doctor_pi_skill().unwrap();
+    assert_eq!(missing.status, DoctorStatus::Warn, "{missing:?}");
+    assert_eq!(missing.fix.as_deref(), Some("ael hook install pi"));
+
+    ael.manage(&["install", "pi"]);
+    let installed = ael.doctor_pi_skill().unwrap();
+    assert_eq!(installed.status, DoctorStatus::Ok, "{installed:?}");
+    assert_eq!(installed.fix, None);
+}
+
+#[test]
+fn doctor_shows_no_pi_skill_for_a_global_extension() {
+    let repo = boundary_repo();
+    let ael = Ael::new(repo.root());
+    ael.manage(&["install", "pi", "--global"]);
+    let pi = ael.doctor_pi().expect("a global extension shows in doctor");
+    assert!(pi.detail.ends_with("(global)"), "{pi:?}");
+    assert!(ael.doctor_pi_skill().is_none());
+}
+
+#[test]
+fn setup_writes_the_pi_skill_in_place_of_the_universal_skill() {
+    let repo = TestRepo::non_git();
+    fs::create_dir(repo.root().join(".pi")).unwrap();
+    let ael = Ael::new(repo.root());
+    ael.stdout(&["setup", "--yes", "--mode", "skip"]);
+    assert_eq!(
+        fs::read(repo.root().join(PI_SKILL)).unwrap(),
+        claude_skill()
+    );
+    assert!(
+        !repo.root().join(AGENT_SKILL).exists(),
+        "pi loads both copies and reports a name collision"
+    );
+    assert!(
+        !repo.root().join(INSTALLED).exists(),
+        "setup installs no extension"
+    );
+}
+
+#[test]
+fn setup_skills_all_writes_every_skill_location() {
+    let repo = TestRepo::non_git();
+    let ael = Ael::new(repo.root());
+    ael.stdout(&["setup", "--yes", "--mode", "skip", "--skills", "all"]);
+    let skill = claude_skill();
+    for path in [AGENT_SKILL, CLAUDE_SKILL, PI_SKILL] {
+        assert_eq!(fs::read(repo.root().join(path)).unwrap(), skill, "{path}");
+    }
+}
+
+#[test]
+fn setup_without_pi_writes_the_universal_skill() {
+    let repo = TestRepo::non_git();
+    let ael = Ael::new(repo.root());
+    ael.stdout(&["setup", "--yes", "--mode", "skip"]);
+    assert!(repo.root().join(AGENT_SKILL).is_file());
+    assert!(!repo.root().join(".pi").exists());
 }

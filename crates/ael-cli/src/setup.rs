@@ -50,6 +50,8 @@ pub(crate) struct SetupArgs {
     mode: InitMode,
     /// Install the agent skill for detected harnesses, for all supported harnesses, or not at all.
     ///
+    /// `auto` writes `.agents/skills/ael/SKILL.md`, plus `.claude/skills/ael/SKILL.md` when it detects Claude Code. When it detects pi, it writes `.pi/skills/ael/SKILL.md` in place of the `.agents/` copy, because pi loads both and reports a name collision. `all` writes every location: the `.agents/`, `.claude/` and `.pi/` copies.
+    ///
     /// Hooks are separate: see `ael hook install`.
     #[arg(long, value_enum, default_value = "auto")]
     skills: SkillMode,
@@ -105,12 +107,26 @@ enum SkillMode {
 
 impl SkillMode {
     fn select(self, agents: &[Agent]) -> Vec<Integration> {
-        let claude = agents.iter().any(|agent| agent.kind == AgentKind::ClaudeCode);
+        let detected = |kind| agents.iter().any(|agent| agent.kind == kind);
         match self {
             Self::None => Vec::new(),
-            Self::All => vec![Integration::Skill, Integration::ClaudeSkill],
-            Self::Auto if claude => vec![Integration::Skill, Integration::ClaudeSkill],
-            Self::Auto => vec![Integration::Skill],
+            Self::All => vec![
+                Integration::Skill,
+                Integration::ClaudeSkill,
+                Integration::PiSkill,
+            ],
+            Self::Auto => {
+                // pi loads `.agents/skills/` too, and two skills with one name collide.
+                let mut skills = vec![if detected(AgentKind::Pi) {
+                    Integration::PiSkill
+                } else {
+                    Integration::Skill
+                }];
+                if detected(AgentKind::ClaudeCode) {
+                    skills.push(Integration::ClaudeSkill);
+                }
+                skills
+            }
         }
     }
 }
@@ -960,6 +976,7 @@ fn planned_note(path: &str) -> &'static str {
         ".ael/.gen/" => "generated files that AEL rebuilds",
         ".ael/system.k" => "starter spec with one component",
         path if path.starts_with(".claude/") => "the same skill, for Claude Code",
+        path if path.starts_with(".pi/") => "the same skill, for pi",
         _ => "read by Codex, Cursor, OpenCode, Pi, and other agents",
     }
 }
@@ -1288,7 +1305,10 @@ mod tests {
         let agents = Agent::detect(repo.root());
         assert!(agents.is_empty());
         assert_eq!(SkillMode::Auto.select(&agents), [Skill]);
-        assert_eq!(SkillMode::All.select(&agents), [Skill, ClaudeSkill]);
+        assert_eq!(
+            SkillMode::All.select(&agents),
+            [Skill, ClaudeSkill, PiSkill]
+        );
         assert!(SkillMode::None.select(&agents).is_empty());
 
         repo.write("CLAUDE.md", "Project instructions\n");

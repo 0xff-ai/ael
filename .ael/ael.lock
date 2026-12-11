@@ -702,6 +702,16 @@
           "file": "crates/ael-cli/tests/pi_hook.rs",
           "signature_hash": "c2567e5927a558af0535a032a9f310fe4b6b1f320360bd9e5054dd160d498d17",
           "body_hash": "321cb4a950e85463bd076a6b67bff47bc867b269e89c08aa192719f385221a95"
+        },
+        "crates::ael-cli::tests::pi_hook::pi_install_and_uninstall_leave_an_edited_skill_intact": {
+          "file": "crates/ael-cli/tests/pi_hook.rs",
+          "signature_hash": "b87c6a5df7a3fdbf36ad22de0e01412a4cef34336837b329d7254f40878da09d",
+          "body_hash": "93515d81a25516b067a616de5b21984ba8c2860588ac08392a71408833a9a2ee"
+        },
+        "crates::ael-cli::tests::pi_hook::pi_install_writes_the_ael_skill_and_uninstall_prunes_its_folders": {
+          "file": "crates/ael-cli/tests/pi_hook.rs",
+          "signature_hash": "4b10a2a1f84a620b14db9e5a83d4c1ad40062733ae6dadf4e8a59b7c91d92733",
+          "body_hash": "5b5caff7a2419e4265826b66c98d05df0fa3dc7da76f717c74ee4b857cc0a40d"
         }
       }
     },
@@ -709,6 +719,18 @@
       "verifier_files": {
         "crates/ael-cli/tests/cli_e2e.rs": {
           "content_hash": "1bac630025c62dfcb5032d014a2d7bb0340f00d1a8187599b8377e518ef7051f"
+        }
+      },
+      "verifier_symbols": {
+        "crates::ael-cli::tests::pi_hook::setup_skills_all_writes_every_skill_location": {
+          "file": "crates/ael-cli/tests/pi_hook.rs",
+          "signature_hash": "61e519557cf7e1c64da64c4dcae6ad7a11f30f7b2cc0538f3d166c01e6ea2f50",
+          "body_hash": "a4070b7ba2e30a41b50b04d6afec80bc4df37ac6e2cb886f171cf6c048d9a6d3"
+        },
+        "crates::ael-cli::tests::pi_hook::setup_writes_the_pi_skill_in_place_of_the_universal_skill": {
+          "file": "crates/ael-cli/tests/pi_hook.rs",
+          "signature_hash": "d9e380bb0471b4912efe03a135f20eda8c076b152f8ba2534df9716a27f5264f",
+          "body_hash": "92e135c2a292c5f195ae4a61651d00175b94c78859eb34761c913ec06f5cd2b0"
         }
       }
     },

@@ -27,6 +27,7 @@ use super::{resolve_state_path, write_output};
 const CLAUDE_SETTINGS: &str = ".claude/settings.json";
 pub(super) const CLAUDE_SKILL: &str = ".claude/skills/ael/SKILL.md";
 const AGENT_SKILL: &str = ".agents/skills/ael/SKILL.md";
+const PI_SKILL: &str = ".pi/skills/ael/SKILL.md";
 const MANAGED_COMMAND: &str = " # ael-managed-hook:";
 const GIT_BEGIN: &[u8] = b"# >>> ael-pre-commit >>>";
 const GIT_END: &[u8] = b"# <<< ael-pre-commit <<<";
@@ -41,7 +42,7 @@ pub enum Manage {
     ///
     /// `claude-code` also writes the `ael` skill to `.claude/skills/ael/SKILL.md`. It refuses to replace or remove a copy someone has edited.
     ///
-    /// `pi` writes the AEL extension to `.pi/extensions/ael.ts`, or with `--global` to the pi agent directory (`PI_CODING_AGENT_DIR`, default `~/.pi/agent`). It refuses to replace or remove a copy someone has edited.
+    /// `pi` writes the AEL extension to `.pi/extensions/ael.ts`, or with `--global` to the pi agent directory (`PI_CODING_AGENT_DIR`, default `~/.pi/agent`). In a project it also writes the `ael` skill to `.pi/skills/ael/SKILL.md`; `--global` writes no skill. It refuses to replace or remove a copy of either file someone has edited.
     ///
     /// The `git-pre-commit` hook runs `ael check` on the staged snapshot. A commit that changes `.ael/` against a base that has it asks `[y/N]` at a terminal, or needs `git -c ael.architect=true commit`; an accepted spec commit then runs `ael check --yes --strict`.
     Install {
@@ -126,8 +127,10 @@ pub(crate) enum Integration {
     /// Claude Code hooks and skill.
     Claude,
     Git,
-    /// The pi extension.
+    /// The pi extension, and in a project the pi copy of the skill.
     Pi,
+    /// The pi copy of the skill, without the extension.
+    PiSkill,
 }
 
 pub(crate) struct IntegrationPreview {
@@ -337,7 +340,12 @@ fn plan_integrations(
                 // Install creates `.pi/extensions/` in a project, `extensions/` in pi's agent folder.
                 let created_dirs = if global { 1 } else { 2 };
                 changes.push(plan_pi(file, edit, created_dirs)?);
+                // pi's global skill folder belongs to the person; only a project gets the skill.
+                if !global {
+                    changes.push(plan_pi_skill(root, edit)?);
+                }
             }
+            Integration::PiSkill => changes.push(plan_pi_skill(root, edit)?),
         }
     }
     Ok(changes)
@@ -549,6 +557,8 @@ pub(crate) struct HookStatuses {
     pub(crate) skill: HookStatus,
     pub(crate) git_pre_commit: HookStatus,
     pub(crate) pi: HookStatus,
+    /// The project's pi skill; a global status has no path for it.
+    pub(crate) pi_skill: HookStatus,
 }
 
 fn status(root: &Path, global: bool, json: bool, out: &mut impl Write) -> Result<()> {
@@ -559,7 +569,11 @@ fn status(root: &Path, global: bool, json: bool, out: &mut impl Write) -> Result
         statuses.claude_code.print(out, "Claude Code")?;
         statuses.skill.print(out, "Claude Code skill")?;
         statuses.git_pre_commit.print(out, "Git pre-commit")?;
-        statuses.pi.print(out, "pi extension")
+        statuses.pi.print(out, "pi extension")?;
+        if statuses.pi_skill.path.is_some() {
+            statuses.pi_skill.print(out, "pi skill")?;
+        }
+        Ok(())
     }
 }
 
@@ -597,11 +611,15 @@ pub(crate) fn statuses(root: &Path, global: bool) -> HookStatuses {
     let pi = HookStatus::read(pi_path(root, global).map(Some), |path, _| {
         pi_state(&read_config(root, global, path, false)?)
     });
+    let pi_skill = HookStatus::read(Ok((!global).then(|| root.join(PI_SKILL))), |path, _| {
+        skill_state(&ConfigFile::read_project(root, path, false)?)
+    });
     HookStatuses {
         claude_code,
         skill,
         git_pre_commit,
         pi,
+        pi_skill,
     }
 }
 
@@ -920,6 +938,16 @@ fn pi_reinstalled(text: &str) -> Option<String> {
         .transpose()
         .ok()?;
     Some(pi_extension(Some(&settings.bin), base.as_ref()))
+}
+
+/// The project's pi skill: the same managed text as the Claude Code skill. Uninstall removes
+/// `ael/`, `skills/` and `.pi/` again once they are empty.
+fn plan_pi_skill(root: &Path, edit: &Edit) -> Result<Change> {
+    let file = ConfigFile::read_project(root, root.join(PI_SKILL), false)?;
+    Ok(Change {
+        created_dirs: 3,
+        ..plan_skill(file, edit)?
+    })
 }
 
 /// `created_dirs` counts the folders above the file that install creates and uninstall removes
