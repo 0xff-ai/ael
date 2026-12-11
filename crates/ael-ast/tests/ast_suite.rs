@@ -8,6 +8,7 @@ use ael_ast::{
     SymbolKind as K, SymbolSpan, TypeScriptLang, extract_labels, extract_symbols,
 };
 use ael_testkit::TestRepo;
+use rstest::rstest;
 
 /// Verify declarations via compact whitespace-separated specs:
 /// `+Kind:Qual` (public), `-Kind:Qual` (private), `Kind:Qual` (any visibility), `!name` (absent).
@@ -1425,34 +1426,6 @@ fn ts_ignored_star_barrel_routes_to_implementation() {
 }
 
 #[test]
-fn ts_star_barrel_selects_terminal_exports() {
-    let mut index = index_with(&[
-        (
-            "app.ts",
-            "import { safe } from './gateway';\n\
-             import { host } from './gateway';\n\
-             import * as gateway from './gateway';",
-        ),
-        ("safe.ts", "export const safe = 1;"),
-        ("adapter.ts", "const impl = 1; export { impl as host };"),
-        ("default.ts", "export default function onlyDefault() {}"),
-    ]);
-    index.insert_verification_only(
-        "gateway.ts",
-        "export * from './safe'; export * from './adapter'; export * from './default';",
-    );
-
-    assert_eq!(
-        resolved_imports(&index, "app.ts"),
-        vec![
-            vec!["safe.ts"],
-            vec!["adapter.ts"],
-            vec!["adapter.ts", "safe.ts"]
-        ],
-    );
-}
-
-#[test]
 fn ts_indexed_facade_is_a_dependency_for_direct_imports() {
     let facade = "private/facade.ts";
     let leaf = "permitted/lib.ts";
@@ -1568,48 +1541,6 @@ fn ts_named_directory_facade_import_keeps_the_reexport_hop() {
 }
 
 #[test]
-fn ts_named_import_drops_ambiguous_star_exports() {
-    let mut index = index_with(&[
-        ("app.ts", "import { host, safe } from './gateway';"),
-        ("private/host.ts", "export const host = 1;"),
-        ("public/host.ts", "export const host = 2;"),
-        ("public/safe.ts", "export const safe = 3;"),
-    ]);
-    index.insert_verification_only("left.ts", "export * from './private/host';");
-    index.insert_verification_only("right.ts", "export * from './public/host';");
-    index.insert_verification_only(
-        "gateway.ts",
-        "export * from './left'; export * from './right'; export * from './public/safe';",
-    );
-
-    assert_eq!(
-        resolved_imports(&index, "app.ts"),
-        vec![vec!["public/safe.ts"]]
-    );
-}
-
-#[test]
-fn ts_empty_explicit_esm_star_branches_do_not_hide_a_named_export() {
-    let mut index = index_with(&[
-        ("app.ts", "import { hidden } from './gateway';"),
-        ("private/mod.mjs", "export const hidden = 1;"),
-        ("empty.mjs", "void 0;"),
-        ("empty.mts", "void 0;"),
-    ]);
-    index.insert_verification_only(
-        "gateway.ts",
-        "export * from './empty.mjs';\n\
-         export * from './empty.mts';\n\
-         export * from './private/mod.mjs';",
-    );
-
-    assert_eq!(
-        resolved_imports(&index, "app.ts"),
-        vec![vec!["private/mod.mjs"]]
-    );
-}
-
-#[test]
 fn ts_package_type_controls_empty_javascript_star_branches() {
     let mut repo = TestRepo::new();
     repo.write("package.json", r#"{"type":"module"}"#)
@@ -1676,71 +1607,109 @@ fn ts_type_only_import_propagates_through_reexport_barrel() {
     );
 }
 
-#[test]
-fn ts_named_import_drops_ambiguous_star_aliases_from_the_same_file() {
-    let mut index = index_with(&[
-        ("app.ts", "import { x } from './gateway';"),
-        ("private/mod.mjs", "export const a = 1, b = 2;"),
-    ]);
-    index.insert_verification_only("left.ts", "export { a as x } from './private/mod.mjs';");
-    index.insert_verification_only("right.ts", "export { b as x } from './private/mod.mjs';");
-    index.insert_verification_only(
-        "gateway.ts",
-        "export * from './left';\nexport * from './right';",
-    );
-
-    assert_eq!(
-        resolved_imports(&index, "app.ts"),
-        vec![Vec::<String>::new()]
-    );
-}
-
-#[test]
-fn ts_named_import_resolves_star_aliases_to_the_same_local_binding() {
-    let mut index = index_with(&[
-        ("app.ts", "import { x } from './gateway';"),
-        (
-            "private/mod.mjs",
-            "export const a = 1;\nexport { a as alias };",
-        ),
-    ]);
-    index.insert_verification_only("left.ts", "export { a as x } from './private/mod.mjs';");
-    index.insert_verification_only(
-        "right.ts",
-        "export { alias as x } from './private/mod.mjs';",
-    );
-    index.insert_verification_only(
-        "gateway.ts",
-        "export * from './left';\nexport * from './right';",
-    );
-
-    assert_eq!(
-        resolved_imports(&index, "app.ts"),
-        vec![vec!["private/mod.mjs"]]
-    );
-}
-
-#[test]
-fn ts_named_import_resolves_star_diamond_to_one_origin() {
-    let mut index = index_with(&[
-        ("app.ts", "import { host } from './gateway';"),
+/// A named import routed through `export *` barrels resolves to the real origins behind the
+/// ignored facades, and genuinely ambiguous star aliases resolve to nothing.
+#[rstest]
+#[case::ambiguous_star_branches_drop_the_name(
+    "import { host, safe } from './gateway';",
+    &[
         ("private/host.ts", "export const host = 1;"),
-    ]);
-    index.insert_verification_only("left.ts", "export { host } from './private/host';");
-    index.insert_verification_only("right.ts", "export * from './private/host';");
-    index.insert_verification_only(
+        ("public/host.ts", "export const host = 2;"),
+        ("public/safe.ts", "export const safe = 3;"),
+    ],
+    &[
+        ("left.ts", "export * from './private/host';"),
+        ("right.ts", "export * from './public/host';"),
+        (
+            "gateway.ts",
+            "export * from './left'; export * from './right'; export * from './public/safe';",
+        ),
+    ],
+    &[&["public/safe.ts"][..]]
+)]
+#[case::empty_explicit_star_branches_do_not_hide_the_name(
+    "import { hidden } from './gateway';",
+    &[
+        ("private/mod.mjs", "export const hidden = 1;"),
+        ("empty.mjs", "void 0;"),
+        ("empty.mts", "void 0;"),
+    ],
+    &[(
         "gateway.ts",
-        "\nexport * from './left';\nexport * from './right';",
-    );
+        "export * from './empty.mjs';\n\
+         export * from './empty.mts';\n\
+         export * from './private/mod.mjs';",
+    )],
+    &[&["private/mod.mjs"][..]]
+)]
+#[case::terminal_exports_are_selected_per_import_form(
+    "import { safe } from './gateway';\n\
+     import { host } from './gateway';\n\
+     import * as gateway from './gateway';",
+    &[
+        ("safe.ts", "export const safe = 1;"),
+        ("adapter.ts", "const impl = 1; export { impl as host };"),
+        ("default.ts", "export default function onlyDefault() {}"),
+    ],
+    &[(
+        "gateway.ts",
+        "export * from './safe'; export * from './adapter'; export * from './default';",
+    )],
+    &[&["safe.ts"][..], &["adapter.ts"][..], &["adapter.ts", "safe.ts"][..]]
+)]
+#[case::different_aliases_from_one_file_are_ambiguous(
+    "import { x } from './gateway';",
+    &[("private/mod.mjs", "export const a = 1, b = 2;")],
+    &[
+        ("left.ts", "export { a as x } from './private/mod.mjs';"),
+        ("right.ts", "export { b as x } from './private/mod.mjs';"),
+        ("gateway.ts", "export * from './left';\nexport * from './right';"),
+    ],
+    &[&[][..]]
+)]
+#[case::aliases_sharing_one_binding(
+    "import { x } from './gateway';",
+    &[
+        ("private/mod.mjs", "export const a = 1;\nexport { a as alias };"),
+    ],
+    &[
+        ("left.ts", "export { a as x } from './private/mod.mjs';"),
+        ("right.ts", "export { alias as x } from './private/mod.mjs';"),
+        ("gateway.ts", "export * from './left';\nexport * from './right';"),
+    ],
+    &[&["private/mod.mjs"][..]]
+)]
+#[case::diamond_collapses_to_one_origin(
+    "import { host } from './gateway';",
+    &[("private/host.ts", "export const host = 1;")],
+    &[
+        ("left.ts", "export { host } from './private/host';"),
+        ("right.ts", "export * from './private/host';"),
+        (
+            "gateway.ts",
+            "export * from './left';\nexport * from './right';",
+        ),
+    ],
+    &[&["private/host.ts"][..]]
+)]
+fn star_barrel_resolution_stops_at_real_origins(
+    #[case] consumer_src: &str,
+    #[case] files: &[(&str, &str)],
+    #[case] ignored: &[(&str, &str)],
+    #[case] expected: &[&[&str]],
+) {
+    let mut all = vec![("app.ts", consumer_src)];
+    all.extend_from_slice(files);
+    let mut index = index_with(&all);
+    for (file, src) in ignored {
+        index.insert_verification_only(file, src);
+    }
 
-    let import = index.file_imports("app.ts").next().unwrap();
-    assert_eq!(
-        index.resolve_import_targets_detailed(import),
-        vec![ResolvedImportTarget {
-            file: "private/host.ts".into(),
-            via_reexport: Some(("gateway.ts".into(), 2)),
-        }],
-    );
+    let expected: Vec<Vec<String>> = expected
+        .iter()
+        .map(|targets| targets.iter().map(|file| (*file).to_string()).collect())
+        .collect();
+    assert_eq!(resolved_imports(&index, "app.ts"), expected);
 }
 
 #[test]
@@ -2021,127 +1990,110 @@ fn ts_explicit_module_extension_skips_directory_index_fallback() {
     );
 }
 
-#[test]
-fn ts_runtime_requests_prefer_executable_facade_over_declaration_companion() {
-    let index = index_with(&[
-        (
-            "consumer/app.ts",
-            "export { api } from '../pkg/facade.mjs';\n\
-             export * from '../pkg/facade.mjs';\n\
-             import '../pkg/facade.mjs';\n\
-             import { api } from '../pkg/facade.mjs';\n\
-             import { type Foo, api as mixed } from '../pkg/facade.mjs';\n\
-             void import('../pkg/facade.mjs');\n\
-             void require('../pkg/facade.mjs');",
-        ),
-        ("pkg/facade.mjs", "export const api = 1;"),
-        ("pkg/facade.d.mts", "export declare const api: number;"),
-    ]);
+/// Mutually exclusive companion files (`x.mjs` vs `x.d.mts`) are picked by request mode:
+/// runtime requests take the executable facade, type-only requests the declaration companion.
+#[rstest]
+#[case::runtime_requests(
+    "export { api } from '../pkg/facade.mjs';\n\
+     export * from '../pkg/facade.mjs';\n\
+     import '../pkg/facade.mjs';\n\
+     import { api } from '../pkg/facade.mjs';\n\
+     import { type Foo, api as mixed } from '../pkg/facade.mjs';\n\
+     void import('../pkg/facade.mjs');\n\
+     void require('../pkg/facade.mjs');",
+    &[],
+    "pkg/facade.mjs",
+    "consumer/app.ts",
+    7
+)]
+#[case::type_only_requests(
+    "import type { api } from '../pkg/facade.mjs';\n\
+     export type { api } from '../pkg/facade.mjs';\n\
+     import { type Foo, type Bar } from '../pkg/facade.mjs';\n\
+     type T = typeof import('../pkg/facade.mjs');\n\
+     type U = import('../pkg/facade.mjs').Foo;",
+    &[],
+    "pkg/facade.d.mts",
+    "consumer/app.ts",
+    5
+)]
+#[case::runtime_barrel_hop(
+    "import { api } from '../pkg/barrel.mjs';",
+    &[("pkg/barrel.mjs", "export * from './facade.mjs';")],
+    "pkg/facade.mjs",
+    "consumer/app.ts",
+    1
+)]
+fn facade_companion_precedence_follows_the_request_mode(
+    #[case] consumer: &str,
+    #[case] ignored: &[(&str, &str)],
+    #[case] expected: &str,
+    #[case] consumer_file: &str,
+    #[case] count: usize,
+) {
+    let mut index = index_with(&[(consumer_file, consumer)]);
+    for (file, src) in ignored {
+        index.insert_verification_only(file, src);
+    }
+    index.insert("pkg/facade.mjs", "export const api = 1;");
+    index.insert("pkg/facade.d.mts", "export declare const api: number;");
 
     assert_eq!(
-        resolved_imports(&index, "consumer/app.ts"),
-        vec![vec!["pkg/facade.mjs"]; 7],
+        resolved_imports(&index, consumer_file),
+        vec![vec![expected.to_string()]; count],
     );
 }
 
-#[test]
-fn ts_type_only_requests_prefer_declaration_companion_over_executable_facade() {
-    let index = index_with(&[
-        (
-            "consumer/app.ts",
-            "import type { api } from '../pkg/facade.mjs';\n\
-             export type { api } from '../pkg/facade.mjs';\n\
-             import { type Foo, type Bar } from '../pkg/facade.mjs';\n\
-             type T = typeof import('../pkg/facade.mjs');\n\
-             type U = import('../pkg/facade.mjs').Foo;",
-        ),
-        ("pkg/facade.mjs", "export const api = 1;"),
-        ("pkg/facade.d.mts", "export declare const api: number;"),
-    ]);
-
-    assert_eq!(
-        resolved_imports(&index, "consumer/app.ts"),
-        vec![vec!["pkg/facade.d.mts"]; 5],
-    );
-}
-
-#[test]
-fn ts_runtime_barrel_hop_prefers_executable_facade_over_declaration_companion() {
-    let mut index = index_with(&[
-        (
-            "consumer/app.ts",
-            "import { api } from '../pkg/barrel.mjs';",
-        ),
-        ("pkg/facade.mjs", "export const api = 1;"),
-        ("pkg/facade.d.mts", "export declare const api: number;"),
-    ]);
-    index.insert_verification_only("pkg/barrel.mjs", "export * from './facade.mjs';");
-
-    assert_eq!(
-        resolved_imports(&index, "consumer/app.ts"),
-        vec![vec!["pkg/facade.mjs"]],
-    );
-}
-
-#[test]
-fn ts_explicit_js_type_import_prefers_typescript_source() {
-    let index = index_with(&[
-        (
-            "consumer/app.ts",
-            "import type { Foo } from '../pkg/lib.js';",
-        ),
+/// An explicit `.js` specifier still resolves to the TypeScript source or declaration companion
+/// that TypeScript itself would pick, and only falls back to JS/JSX when nothing else exists.
+#[rstest]
+#[case::type_import_prefers_typescript_source(
+    "import type { Foo } from '../pkg/lib.js';",
+    &[
         ("pkg/lib.js", "export class Foo {}"),
         ("pkg/lib.ts", "export interface Foo {}"),
         ("pkg/lib.d.ts", "export declare class Foo {}"),
-    ]);
-
-    assert_eq!(
-        resolved_imports(&index, "consumer/app.ts"),
-        vec![vec!["pkg/lib.ts"]]
-    );
-}
-
-#[test]
-fn ts_explicit_js_value_import_prefers_typescript_source() {
-    let index = index_with(&[
-        ("consumer/app.ts", "import { Foo } from '../pkg/lib.js';"),
+    ],
+    "pkg/lib.ts"
+)]
+#[case::value_import_prefers_typescript_source(
+    "import { Foo } from '../pkg/lib.js';",
+    &[
         ("pkg/lib.js", "export class Foo {}"),
         ("pkg/lib.ts", "export class Foo {}"),
-    ]);
-
-    assert_eq!(
-        resolved_imports(&index, "consumer/app.ts"),
-        vec![vec!["pkg/lib.ts"]],
-    );
-}
-
-#[test]
-fn ts_explicit_js_type_import_prefers_declaration_over_javascript() {
-    let index = index_with(&[
-        (
-            "consumer/app.ts",
-            "import type { Foo } from '../pkg/lib.js';",
-        ),
+    ],
+    "pkg/lib.ts"
+)]
+#[case::type_import_prefers_declaration_over_javascript(
+    "import type { Foo } from '../pkg/lib.js';",
+    &[
         ("pkg/lib.js", "export class Foo {}"),
         ("pkg/lib.d.ts", "export declare class Foo {}"),
-    ]);
+    ],
+    "pkg/lib.d.ts"
+)]
+#[case::value_import_falls_back_to_jsx(
+    "import { View } from '../pkg/lib.js';",
+    &[("pkg/lib.jsx", "export const View = <div />;")],
+    "pkg/lib.jsx"
+)]
+#[case::extensionless_type_import_falls_back_to_declaration(
+    "import type { Foo } from '../pkg/lib';",
+    &[("pkg/lib.d.ts", "export declare class Foo {}")],
+    "pkg/lib.d.ts"
+)]
+fn typed_specifiers_resolve_to_companions_or_fall_back(
+    #[case] consumer: &str,
+    #[case] files: &[(&str, &str)],
+    #[case] expected: &str,
+) {
+    let mut all = vec![("consumer/app.ts", consumer)];
+    all.extend_from_slice(files);
+    let index = index_with(&all);
 
     assert_eq!(
         resolved_imports(&index, "consumer/app.ts"),
-        vec![vec!["pkg/lib.d.ts"]]
-    );
-}
-
-#[test]
-fn ts_explicit_js_import_falls_back_to_jsx() {
-    let index = index_with(&[
-        ("consumer/app.ts", "import { View } from '../pkg/lib.js';"),
-        ("pkg/lib.jsx", "export const View = <div />;"),
-    ]);
-
-    assert_eq!(
-        resolved_imports(&index, "consumer/app.ts"),
-        vec![vec!["pkg/lib.jsx"]]
+        vec![vec![expected.to_string()]],
     );
 }
 
