@@ -1515,7 +1515,7 @@ mod tests {
         let long = diff.render_long_help().to_string();
         let flat = long.split_whitespace().collect::<Vec<_>>().join(" ");
         for row in CHANGE_RULES {
-            assert!(flat.contains(row.statement), "missing `{}`", row.statement);
+ assert!(flat.contains(row.statement), "missing `{}`", row.statement);
         }
         let short = diff.render_help().to_string();
         assert!(
