@@ -66,10 +66,11 @@ export function TopBar({
       <button
         type="button"
         onClick={onStatus}
-        aria-label="Open the check"
         className="flex shrink-0 items-center pointer-coarse:h-10"
       >
         <StatusPlate check={shown} compact tiny={compact} />
+        {/* After the plate, so the button's name starts with what it shows. */}
+        <span className="sr-only">, open the check</span>
       </button>
     );
   if (compact) {
@@ -117,7 +118,10 @@ export function TopBar({
         className="flex h-[26px] items-center gap-2 border border-on-bar-secondary pr-1 pl-2 text-secondary hover:text-ink"
       >
         <MagnifyingGlassIcon size={14} aria-hidden className="shrink-0" />
-        <span className="t-label">{JUMP_PLACEHOLDER}</span>
+        {/* The label says "Jump"; the field-like text only adds the ellipsis, so it is not read twice. */}
+        <span aria-hidden className="t-label">
+          {JUMP_PLACEHOLDER}
+        </span>
         <kbd
           aria-hidden
           className="ml-auto border border-on-bar-secondary px-1 font-sans text-[11px] leading-4 text-secondary"
