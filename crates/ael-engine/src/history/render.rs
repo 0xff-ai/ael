@@ -1,6 +1,7 @@
 //! Askama Markdown renderer on [`HistoryReport`].
 
 use askama::Template;
+use itertools::Itertools as _;
 
 use crate::history::{HistoryGitProvenance, HistoryReport};
 use crate::render::{format_bound_inline, render_tradeoff_item};
@@ -17,7 +18,7 @@ impl HistoryReport {
     /// `full` is true.
     #[must_use]
     pub fn render_markdown_with_options(&self, full: bool) -> String {
-        let aliases = (!self.aliases.is_empty()).then(|| self.aliases.join(", "));
+        let aliases = (!self.aliases.is_empty()).then(|| self.aliases.iter().join(", "));
         let loc = self
             .loc
             .as_ref()
@@ -60,12 +61,7 @@ impl HistoryReport {
             .iter()
             .map(|chg| HistoryChangeView {
                 id: &chg.id,
-                relations: chg
-                    .relations
-                    .iter()
-                    .map(|r| r.as_str())
-                    .collect::<Vec<_>>()
-                    .join("+"),
+                relations: chg.relations.iter().map(|r| r.as_str()).join("+"),
                 base: &chg.base,
                 statement: &chg.statement,
                 rationale: &chg.rationale,

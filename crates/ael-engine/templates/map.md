@@ -36,7 +36,7 @@ External components: {{ map.external_components.join(", ") }}
 ## Forbidden effects
 {%- for entry in map.forbidden_effects %}
 
-- `{{ entry.entity }}` forbids {{ entry.effects.join(", ") }}
+- `{{ entry.entity }}` forbids {{ entry.effects|join(", ") }}
 {%- endfor %}
 {%- endif %}
 

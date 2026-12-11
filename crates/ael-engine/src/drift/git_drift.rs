@@ -26,13 +26,26 @@ use crate::git::{
 use crate::spec_fs::SpecDir;
 
 /// Kind of locked item (signature, verifier or label) tracked across revisions.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, schemars::JsonSchema,
+)]
 #[serde(rename_all = "snake_case")]
 pub enum LockedChangeKind {
     Signature,
     VerifierSymbol,
     VerifierFile,
     Label,
+}
+
+impl LockedChangeKind {
+    pub(crate) const fn noun(self) -> &'static str {
+        match self {
+            Self::Signature => "signature of",
+            Self::VerifierSymbol => "verifier symbol",
+            Self::VerifierFile => "verifier file",
+            Self::Label => "label",
+        }
+    }
 }
 
 /// Classification of an advisory locked change (`review required`).
@@ -187,10 +200,9 @@ fn resolve_base_to_head_entities(
             continue;
         }
         for alias in &after_entity.aliases {
-            if let Ok(candidate_old) = EntityKey::try_new(new_key.kind, alias)
-                && !map.contains_key(&candidate_old)
-            {
-                map.insert(candidate_old, new_key.clone());
+            let candidate_old = EntityKey::from_id(new_key.kind, alias.clone());
+            if let std::collections::btree_map::Entry::Vacant(entry) = map.entry(candidate_old) {
+                entry.insert(new_key.clone());
                 matched_new.insert(new_key.clone());
                 break;
             }
@@ -595,13 +607,14 @@ impl CodeDriftComparer<'_> {
                 .iter()
                 .any(|file| Path::new(file).file_name().is_some_and(|file| file == name))
         };
+        let before = self.before_index();
         let ts_changed = manifest_changed("package.json")
-            || !self.before.has_same_ts_package_types(self.after.index());
+            || !before.has_same_ts_package_types(self.after.index());
         let go_changed = manifest_changed("go.mod")
             || manifest_changed("go.work")
-            || !self.before.has_same_go_modules(self.after.index());
+            || !before.has_same_go_modules(self.after.index());
         let python_changed = manifest_changed("pyproject.toml")
-            || !self.before.has_same_python_projects(self.after.index());
+            || !before.has_same_python_projects(self.after.index());
         let mut path_set: BTreeSet<String> = raw_changed
             .into_iter()
             .filter(|file| ignore.is_source_in_scope(file))
@@ -609,7 +622,7 @@ impl CodeDriftComparer<'_> {
         let mut untracked_worktree_files: BTreeSet<String> = BTreeSet::new();
         if matches!(head, DiffTarget::Worktree) {
             for file in self.after.index().files() {
-                if !self.before.contains_file(file)
+                if !before.contains_file(file)
                     && ignore.is_source_in_scope(file)
                     && !path_set.contains(file)
                 {
@@ -634,10 +647,10 @@ impl CodeDriftComparer<'_> {
 
         let graph = self.after.graph();
         let owned_before_bound;
-        let before_bound = match self.before_bound {
-            Some(bound) => bound,
-            None => {
-                owned_before_bound = BoundWorkspace::new(self.repo_root, graph, self.before);
+        let before_bound = match self.mode {
+            crate::drift::workspace::DriftMode::Revisions { before } => before,
+            crate::drift::workspace::DriftMode::Workspace { before, .. } => {
+                owned_before_bound = BoundWorkspace::new(self.repo_root, graph, before);
                 &owned_before_bound
             }
         };

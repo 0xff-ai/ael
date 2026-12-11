@@ -112,53 +112,9 @@ pub enum DiffTarget {
 pub(crate) type ChangedLinePair = (BTreeSet<usize>, BTreeSet<usize>);
 
 /// Compact Git worktree status summary for UI top-bar and tooling surfaces.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
-pub struct GitState {
-    /// Active local branch short name, or `None` on detached HEAD / non-Git directory.
-    pub branch: Option<String>,
-    /// Full hex HEAD commit OID, or `None` before the first commit / outside Git.
-    pub head: Option<String>,
-    /// True if any tracked or untracked non-ignored file under this workspace root differs from HEAD.
-    pub dirty: bool,
-}
-
-/// One named Git reference (local branch or tag) offered by revision pickers.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
-#[serde(deny_unknown_fields)]
-pub struct GitRefSummary {
-    /// Short reference name (`main`, `v0.13.3`).
-    pub name: String,
-    /// Peeled object OID, or `None` when the reference does not peel.
-    pub oid: Option<String>,
-}
-
-/// One recent commit reachable from HEAD, newest first.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
-#[serde(deny_unknown_fields)]
-pub struct GitCommitSummary {
-    /// Full hex commit OID.
-    pub oid: String,
-    /// Abbreviated OID.
-    pub short: String,
-    /// First line of the commit message.
-    pub subject: String,
-    /// Author date as strict ISO 8601, or empty when unreadable.
-    pub date: String,
-}
-
-/// Revisions a UI can offer as `diff` endpoints: local branches, tags, and recent commits.
-///
-/// Every field is empty outside a Git working tree.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
-#[serde(deny_unknown_fields)]
-pub struct GitRevisions {
-    /// Local branches, in reference order.
-    pub branches: Vec<GitRefSummary>,
-    /// Tags, in reference order.
-    pub tags: Vec<GitRefSummary>,
-    /// Commits reachable from HEAD, newest first.
-    pub commits: Vec<GitCommitSummary>,
-}
+pub use ael_model::views::{
+    GitCommitSummary, GitHistoryStatus, GitRefSummary, GitRevisions, GitState, MIN_SHALLOW_COMMITS,
+};
 
 /// Thin borrowed wrapper over a repository root for unified pure-Rust `gix` operations.
 #[derive(Debug, Clone, Copy)]
@@ -861,28 +817,6 @@ pub const DEFAULT_GIT_WINDOW: usize = 300;
 pub const MAX_COCHANGE_COMMIT_FILES: usize = 50;
 /// Minimum shared commits required to emit a co-change pair.
 pub const MIN_COCHANGE_SHARED_COMMITS: usize = 3;
-/// Minimum commits required in a shallow clone before Git sections are rendered.
-pub const MIN_SHALLOW_COMMITS: usize = 5;
-
-/// Availability and coverage metadata for Git behavioral analysis.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
-pub struct GitHistoryStatus {
-    pub git_available: bool,
-    #[serde(default)]
-    pub disabled: bool,
-    pub shallow: bool,
-    pub commits_scanned: usize,
-}
-
-impl GitHistoryStatus {
-    /// True when Git history is available and not an overly shallow clone (`commits_scanned < 5`).
-    #[must_use]
-    pub const fn has_usable_history(&self) -> bool {
-        !self.disabled
-            && self.git_available
-            && (!self.shallow || self.commits_scanned >= MIN_SHALLOW_COMMITS)
-    }
-}
 
 /// Pair of currently indexed files that frequently change in the same first-parent commits.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]

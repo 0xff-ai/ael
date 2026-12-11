@@ -169,16 +169,26 @@ impl LiveIndex {
                         bytes
                     }
                 };
-                let production = !self.ignore.is_ignored(&path);
-                pending.push((path.clone(), bytes, production, old.is_some()));
+                let mode = if old.is_some() {
+                    ael_ast::FileUpdateMode::Replace
+                } else if !self.ignore.is_ignored(&path) {
+                    ael_ast::FileUpdateMode::InsertProduction
+                } else {
+                    ael_ast::FileUpdateMode::InsertVerificationOnly
+                };
+                pending.push(ael_ast::FileUpdate {
+                    path: path.clone(),
+                    bytes,
+                    mode,
+                });
             }
             self.digests.insert(path, digest);
         }
         if !pending.is_empty() {
             self.index.apply_batch(&pending);
-            for (path, _, production, is_replace) in &pending {
-                if !is_replace && *production {
-                    paths_changed |= self.index.contains_file(path);
+            for update in &pending {
+                if update.mode == ael_ast::FileUpdateMode::InsertProduction {
+                    paths_changed |= self.index.contains_file(&update.path);
                 }
             }
         }

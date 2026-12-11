@@ -3,10 +3,137 @@
 use std::fmt::Write as _;
 use std::path::Path;
 
-use ael_model::{AgentDiagnostic, Rule};
-use serde_json::{Value, json};
+use ael_model::{AgentDiagnostic, EntityKey, GoverningDecision, Rule, Severity};
+use serde::Serialize;
+use serde_json::Value;
 
 use crate::{CheckReport, FindingId};
+
+#[derive(Serialize)]
+struct SarifLog<'a> {
+    #[serde(rename = "$schema")]
+    schema: &'static str,
+    version: &'static str,
+    runs: [SarifRun<'a>; 1],
+}
+
+#[derive(Serialize)]
+struct SarifRun<'a> {
+    tool: SarifTool,
+    results: Vec<SarifResult<'a>>,
+}
+
+#[derive(Serialize)]
+struct SarifTool {
+    driver: SarifDriver,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct SarifDriver {
+    name: &'static str,
+    version: &'static str,
+    information_uri: &'static str,
+    rules: Vec<SarifRule>,
+}
+
+#[derive(Serialize)]
+struct SarifText {
+    text: String,
+}
+
+#[derive(Serialize)]
+struct SarifTextRef<'a> {
+    text: &'a str,
+}
+
+#[derive(Serialize)]
+struct SarifDefaultConfiguration {
+    level: Severity,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct SarifRule {
+    id: &'static str,
+    short_description: SarifTextRef<'static>,
+    full_description: SarifText,
+    default_configuration: SarifDefaultConfiguration,
+    help: SarifText,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct SarifFingerprints {
+    primary_location_line_hash: String,
+}
+
+#[derive(Serialize)]
+struct SarifProperties<'a> {
+    entity: &'a Option<EntityKey>,
+    fix_in_code: &'a str,
+    escalate_hint: &'a str,
+    doc: &'a str,
+    governing_decisions: &'a [GoverningDecision],
+}
+
+#[derive(Serialize)]
+struct SarifArtifactLocation {
+    uri: String,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct SarifRegion {
+    start_line: u64,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct SarifPhysicalLocation {
+    artifact_location: SarifArtifactLocation,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    region: Option<SarifRegion>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct SarifLocation {
+    physical_location: SarifPhysicalLocation,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct SarifResult<'a> {
+    rule_id: &'static str,
+    level: Severity,
+    message: SarifText,
+    partial_fingerprints: SarifFingerprints,
+    properties: SarifProperties<'a>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    locations: Option<[SarifLocation; 1]>,
+}
+
+fn build_check_sarif(report: &CheckReport) -> SarifLog<'_> {
+    let rules = Rule::ALL.into_iter().map(render_rule).collect();
+    let results = report.diagnostics().iter().map(render_result).collect();
+
+    SarifLog {
+        schema: "https://json.schemastore.org/sarif-2.1.0.json",
+        version: "2.1.0",
+        runs: [SarifRun {
+            tool: SarifTool {
+                driver: SarifDriver {
+                    name: "ael",
+                    version: env!("CARGO_PKG_VERSION"),
+                    information_uri: "https://github.com/0xff-ai/ael",
+                    rules,
+                },
+            },
+            results,
+        }],
+    }
+}
 
 /// Render the check's emitted diagnostics and the live rule catalog as SARIF 2.1.0.
 ///
@@ -14,24 +141,7 @@ use crate::{CheckReport, FindingId};
 /// resolved from a check report alone and are omitted.
 #[must_use]
 pub fn render_check_sarif(report: &CheckReport) -> Value {
-    let rules: Vec<_> = Rule::ALL.into_iter().map(render_rule).collect();
-    let results: Vec<_> = report.diagnostics().iter().map(render_result).collect();
-
-    json!({
-        "$schema": "https://json.schemastore.org/sarif-2.1.0.json",
-        "version": "2.1.0",
-        "runs": [{
-            "tool": {
-                "driver": {
-                    "name": "ael",
-                    "version": env!("CARGO_PKG_VERSION"),
-                    "informationUri": "https://github.com/0xff-ai/ael",
-                    "rules": rules,
-                },
-            },
-            "results": results,
-        }],
-    })
+    serde_json::to_value(build_check_sarif(report)).expect("SARIF log is JSON-serializable")
 }
 
 /// Serialize the check's SARIF report, optionally with human-readable indentation.
@@ -39,7 +149,7 @@ pub fn render_check_sarif(report: &CheckReport) -> Value {
 /// # Errors
 /// Returns any error from the JSON serializer.
 pub fn render_check_sarif_string(report: &CheckReport, pretty: bool) -> serde_json::Result<String> {
-    let sarif = render_check_sarif(report);
+    let sarif = build_check_sarif(report);
     if pretty {
         serde_json::to_string_pretty(&sarif)
     } else {
@@ -47,24 +157,35 @@ pub fn render_check_sarif_string(report: &CheckReport, pretty: bool) -> serde_js
     }
 }
 
-fn render_rule(rule: Rule) -> Value {
+fn render_rule(rule: Rule) -> SarifRule {
     let (fix, escalate) = rule.guidance();
     let help = format!("{fix}\n\n{escalate}");
-    json!({
-        "id": rule.as_str(),
-        "shortDescription": { "text": rule.statement() },
-        "fullDescription": { "text": help },
-        "defaultConfiguration": { "level": rule.default_severity() },
-        "help": { "text": help },
-    })
+    SarifRule {
+        id: rule.as_str(),
+        short_description: SarifTextRef {
+            text: rule.statement(),
+        },
+        full_description: SarifText { text: help.clone() },
+        default_configuration: SarifDefaultConfiguration {
+            level: rule.default_severity(),
+        },
+        help: SarifText { text: help },
+    }
 }
 
-fn render_result(diagnostic: &AgentDiagnostic) -> Value {
-    let location = diagnostic
+fn render_result(diagnostic: &AgentDiagnostic) -> SarifResult<'_> {
+    let locations = diagnostic
         .loc
         .as_ref()
-        .and_then(|loc| artifact_uri(&loc.file).map(|uri| (uri, loc.line)));
-    let rule_id = diagnostic.rule.as_str();
+        .and_then(|loc| artifact_uri(&loc.file).map(|uri| (uri, loc.line)))
+        .map(|(uri, line)| {
+            [SarifLocation {
+                physical_location: SarifPhysicalLocation {
+                    artifact_location: SarifArtifactLocation { uri },
+                    region: (line > 0).then_some(SarifRegion { start_line: line }),
+                },
+            }]
+        });
 
     let identity = serde_json::to_vec(&FindingId::of(diagnostic))
         .expect("diagnostic identity is JSON-serializable");
@@ -84,27 +205,22 @@ fn render_result(diagnostic: &AgentDiagnostic) -> Value {
         }
     }
 
-    let mut result = json!({
-        "ruleId": rule_id,
-        "level": diagnostic.severity,
-        "message": { "text": message },
-        "partialFingerprints": { "primaryLocationLineHash": fingerprint },
-        "properties": {
-            "entity": diagnostic.entity,
-            "fix_in_code": diagnostic.fix_in_code,
-            "escalate_hint": diagnostic.escalate_hint,
-            "doc": diagnostic.doc,
-            "governing_decisions": diagnostic.governing_decisions,
+    SarifResult {
+        rule_id: diagnostic.rule.as_str(),
+        level: diagnostic.severity,
+        message: SarifText { text: message },
+        partial_fingerprints: SarifFingerprints {
+            primary_location_line_hash: fingerprint,
         },
-    });
-    if let Some((uri, line)) = location {
-        let mut physical = json!({ "artifactLocation": { "uri": uri } });
-        if line > 0 {
-            physical["region"] = json!({ "startLine": line });
-        }
-        result["locations"] = json!([{ "physicalLocation": physical }]);
+        properties: SarifProperties {
+            entity: &diagnostic.entity,
+            fix_in_code: &diagnostic.fix_in_code,
+            escalate_hint: &diagnostic.escalate_hint,
+            doc: &diagnostic.doc,
+            governing_decisions: &diagnostic.governing_decisions,
+        },
+        locations,
     }
-    result
 }
 
 fn artifact_uri(path: &Path) -> Option<String> {

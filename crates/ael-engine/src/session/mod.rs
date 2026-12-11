@@ -51,9 +51,16 @@ pub use self::reports::{
 const MAX_CHECK_BASELINES: usize = 8;
 type ChangeBaseResolutions = BTreeMap<GitRev, Result<String, String>>;
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct CheckBaselineKey {
+    base: GitRev,
+    strict: bool,
+    yes: bool,
+}
+
 #[derive(Debug, Clone)]
 struct CheckBaseline {
-    key: (GitRev, bool, bool),
+    key: CheckBaselineKey,
     change_bases: ChangeBaseResolutions,
     git_metadata: Option<Arc<TempDir>>,
     diagnostics: Vec<AgentDiagnostic>,
@@ -227,7 +234,11 @@ impl Engine {
             return Ok(Vec::new());
         }
 
-        let key = (pinned.clone(), opts.strict, opts.yes);
+        let key = CheckBaselineKey {
+            base: pinned.clone(),
+            strict: opts.strict,
+            yes: opts.yes,
+        };
         if let Some(cached) = self.check_baselines.iter().find(|cached| cached.key == key)
             && cached.is_current()
         {

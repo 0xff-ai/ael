@@ -3,10 +3,61 @@
 use std::path::PathBuf;
 
 use ael_model::ResolveEntityError;
+use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
 /// Result alias for [`crate::Engine`] operations.
 pub type EngineResult<T> = std::result::Result<T, EngineError>;
+
+/// Stable machine-readable error code for structured callers (daemon API, CLI exit mapping, logs).
+#[derive(
+    Debug,
+    Clone,
+    Copy,
+    PartialEq,
+    Eq,
+    PartialOrd,
+    Ord,
+    Hash,
+    Serialize,
+    Deserialize,
+    strum::Display,
+    strum::AsRefStr,
+    strum::IntoStaticStr,
+)]
+#[serde(rename_all = "snake_case")]
+#[strum(serialize_all = "snake_case")]
+pub enum ErrorCode {
+    InvalidRepoRoot,
+    MissingCorpus,
+    InvalidInput,
+    FileNotFound,
+    EntityNotFound,
+    EntityAmbiguous,
+    CompileError,
+    GitError,
+    IoError,
+}
+
+impl ErrorCode {
+    /// Canonical `snake_case` string representation.
+    #[must_use]
+    pub fn as_str(self) -> &'static str {
+        self.into()
+    }
+}
+
+impl PartialEq<str> for ErrorCode {
+    fn eq(&self, other: &str) -> bool {
+        self.as_str() == other
+    }
+}
+
+impl PartialEq<&str> for ErrorCode {
+    fn eq(&self, other: &&str) -> bool {
+        self.as_str() == *other
+    }
+}
 
 /// Structured error returned by [`crate::Engine`] and typed engine parsers.
 #[derive(Debug, Error)]
@@ -50,17 +101,19 @@ pub enum EngineError {
 impl EngineError {
     /// Stable machine-readable error code for structured callers (daemon API, JSON logs, tests).
     #[must_use]
-    pub const fn code(&self) -> &'static str {
+    pub const fn code(&self) -> ErrorCode {
         match self {
-            Self::InvalidRepoRoot { .. } => "invalid_repo_root",
-            Self::MissingCorpus => "missing_corpus",
-            Self::InvalidInput(_) | Self::UnknownTopic(_) => "invalid_input",
-            Self::FileNotFound(_) => "file_not_found",
-            Self::EntityResolution(ResolveEntityError::NotFound(_)) => "entity_not_found",
-            Self::EntityResolution(ResolveEntityError::Ambiguous { .. }) => "entity_ambiguous",
-            Self::Compile(_) => "compile_error",
-            Self::Git(_) => "git_error",
-            Self::Io(_) => "io_error",
+            Self::InvalidRepoRoot { .. } => ErrorCode::InvalidRepoRoot,
+            Self::MissingCorpus => ErrorCode::MissingCorpus,
+            Self::InvalidInput(_) | Self::UnknownTopic(_) => ErrorCode::InvalidInput,
+            Self::FileNotFound(_) => ErrorCode::FileNotFound,
+            Self::EntityResolution(ResolveEntityError::NotFound(_)) => ErrorCode::EntityNotFound,
+            Self::EntityResolution(ResolveEntityError::Ambiguous { .. }) => {
+                ErrorCode::EntityAmbiguous
+            }
+            Self::Compile(_) => ErrorCode::CompileError,
+            Self::Git(_) => ErrorCode::GitError,
+            Self::Io(_) => ErrorCode::IoError,
         }
     }
 }

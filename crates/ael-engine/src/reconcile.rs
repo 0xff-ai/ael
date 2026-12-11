@@ -9,6 +9,7 @@ use ael_ast::paths::dir_of;
 use ael_ast::{IgnoreFilter, LanguageId, SymbolIndex, normalize_repo_path};
 use ael_model::{EntityKey, EntityKind, Workspace};
 use askama::Template;
+use itertools::Itertools as _;
 use serde::{Deserialize, Serialize};
 
 use crate::bound::{BoundWorkspace, ImportPrecedence};
@@ -126,6 +127,77 @@ pub struct MultiOwnedFile {
     pub components: Vec<String>,
 }
 
+/// Granularity of an observed import edge between two components or groups.
+#[derive(
+    Debug,
+    Clone,
+    Copy,
+    PartialEq,
+    Eq,
+    PartialOrd,
+    Ord,
+    Hash,
+    Serialize,
+    Deserialize,
+    strum::Display,
+    schemars::JsonSchema,
+)]
+pub enum EdgePrecision {
+    #[serde(rename = "file-level")]
+    #[strum(serialize = "file-level")]
+    FileLevel,
+    #[serde(rename = "file-level (direct-include on C)")]
+    #[strum(serialize = "file-level (direct-include on C)")]
+    FileLevelDirectIncludeC,
+}
+
+impl EdgePrecision {
+    #[must_use]
+    pub const fn for_c_presence(has_c_source: bool) -> Self {
+        if has_c_source {
+            Self::FileLevelDirectIncludeC
+        } else {
+            Self::FileLevel
+        }
+    }
+
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::FileLevel => "file-level",
+            Self::FileLevelDirectIncludeC => "file-level (direct-include on C)",
+        }
+    }
+}
+
+impl PartialEq<str> for EdgePrecision {
+    fn eq(&self, other: &str) -> bool {
+        self.as_str() == other
+    }
+}
+
+impl PartialEq<&str> for EdgePrecision {
+    fn eq(&self, other: &&str) -> bool {
+        self.as_str() == *other
+    }
+}
+
+/// Round `num / den` to two decimal places (`0.0` when `den == 0`).
+#[must_use]
+pub(crate) fn round_hundredths(num: usize, den: usize) -> f64 {
+    if den == 0 {
+        0.0
+    } else {
+        (num as f64 / den as f64 * 100.0).round() / 100.0
+    }
+}
+
+/// Robert C. Martin instability metric `fan_out / (fan_in + fan_out)` rounded to hundredths.
+#[must_use]
+pub(crate) fn instability(fan_in: usize, fan_out: usize) -> f64 {
+    round_hundredths(fan_out, fan_in + fan_out)
+}
+
 /// Observed component-to-component import edge (agreement, divergence, or neutral one-way edge).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct ReconcileEdgeRow {
@@ -136,7 +208,7 @@ pub struct ReconcileEdgeRow {
     pub transitive: usize,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub samples: Vec<String>,
-    pub precision: String,
+    pub precision: EdgePrecision,
 }
 
 /// Declared `uses` edge with zero direct observed imports.
@@ -256,77 +328,26 @@ pub(crate) fn tarjan_sccs(
     nodes: &BTreeSet<String>,
     edges: &BTreeMap<String, BTreeSet<String>>,
 ) -> Vec<Vec<String>> {
-    struct State<'a> {
-        edges: &'a BTreeMap<String, BTreeSet<String>>,
-        index: usize,
-        indices: BTreeMap<String, usize>,
-        lowlink: BTreeMap<String, usize>,
-        stack: Vec<String>,
-        on_stack: BTreeSet<String>,
-        sccs: Vec<Vec<String>>,
-    }
-
-    fn strongconnect(v: &str, st: &mut State<'_>) {
-        let idx = st.index;
-        st.index += 1;
-        st.indices.insert(v.to_owned(), idx);
-        st.lowlink.insert(v.to_owned(), idx);
-        st.stack.push(v.to_owned());
-        st.on_stack.insert(v.to_owned());
-
-        if let Some(neighbors) = st.edges.get(v) {
-            for w in neighbors {
-                if !st.indices.contains_key(w.as_str()) {
-                    strongconnect(w, st);
-                    let lw = st.lowlink[w.as_str()];
-                    let lv = st.lowlink.get_mut(v).unwrap();
-                    if lw < *lv {
-                        *lv = lw;
-                    }
-                } else if st.on_stack.contains(w.as_str()) {
-                    let iw = st.indices[w.as_str()];
-                    let lv = st.lowlink.get_mut(v).unwrap();
-                    if iw < *lv {
-                        *lv = iw;
-                    }
-                }
-            }
-        }
-
-        if st.lowlink[v] == st.indices[v] {
-            let mut component = Vec::new();
-            while let Some(w) = st.stack.pop() {
-                st.on_stack.remove(&w);
-                let done = w == v;
-                component.push(w);
-                if done {
-                    break;
-                }
-            }
-            if component.len() > 1 {
-                component.sort();
-                st.sccs.push(component);
-            }
-        }
-    }
-
-    let mut st = State {
-        edges,
-        index: 0,
-        indices: BTreeMap::new(),
-        lowlink: BTreeMap::new(),
-        stack: Vec::new(),
-        on_stack: BTreeSet::new(),
-        sccs: Vec::new(),
-    };
+    let mut graph = petgraph::graphmap::DiGraphMap::<&str, ()>::with_capacity(nodes.len(), 0);
     for node in nodes {
-        if !st.indices.contains_key(node.as_str()) {
-            strongconnect(node, &mut st);
+        graph.add_node(node.as_str());
+    }
+    for (from, targets) in edges {
+        for to in targets {
+            graph.add_edge(from.as_str(), to.as_str(), ());
         }
     }
-    st.sccs
-        .sort_by(|a, b| b.len().cmp(&a.len()).then_with(|| a.cmp(b)));
-    st.sccs
+    let mut sccs: Vec<Vec<String>> = petgraph::algo::tarjan_scc(&graph)
+        .into_iter()
+        .filter(|component| component.len() > 1)
+        .map(|component| {
+            let mut sorted: Vec<String> = component.into_iter().map(str::to_owned).collect();
+            sorted.sort();
+            sorted
+        })
+        .collect();
+    sccs.sort_by(|a, b| b.len().cmp(&a.len()).then_with(|| a.cmp(b)));
+    sccs
 }
 
 fn format_extra_flags(opts: &ReconcileOptions) -> String {
@@ -478,7 +499,7 @@ impl ReconcileReport {
             if !all_components.contains(id) {
                 return Err(EngineError::InvalidInput(format!(
                     "unknown --component `{raw}`; declared components: {}",
-                    all_components.iter().cloned().collect::<Vec<_>>().join(", ")
+                    all_components.iter().join(", ")
                 )));
             }
             focus_set.insert(id.to_owned());
@@ -684,13 +705,7 @@ impl ReconcileReport {
             }
         }
 
-        let edge_precision = |has_c_source: bool| -> String {
-            if has_c_source {
-                "file-level (direct-include on C)".to_owned()
-            } else {
-                "file-level".to_owned()
-            }
-        };
+        let edge_precision = EdgePrecision::for_c_presence;
 
         // 4. Agreements, Divergences, Absences.
         let mut agreements = Vec::new();
@@ -938,15 +953,10 @@ impl ReconcileReport {
             let owned = primary_owned_counts.get(id).copied().unwrap_or(0);
             let e_in = internal_edges_by_comp.get(id).copied().unwrap_or(0);
             let e_out = external_edges_by_comp.get(id).copied().unwrap_or(0);
-            let cohesion = (e_in + e_out > 0)
-                .then(|| (e_in as f64 / (e_in + e_out) as f64 * 100.0).round() / 100.0);
+            let cohesion = (e_in + e_out > 0).then(|| round_hundredths(e_in, e_in + e_out));
             let fan_in = rev_adj.get(id).map_or(0, BTreeSet::len);
             let fan_out = adj.get(id).map_or(0, BTreeSet::len);
-            let instability = if fan_in + fan_out == 0 {
-                0.0
-            } else {
-                (fan_out as f64 / (fan_in + fan_out) as f64 * 100.0).round() / 100.0
-            };
+            let instability = instability(fan_in, fan_out);
             cohesion_rows.push(ComponentCohesionRow {
                 component: id.clone(),
                 owned_files: owned,

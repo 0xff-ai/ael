@@ -40,7 +40,7 @@ pub use crate::drift::{
     CodeDriftComparer, DriftBase, LOCK_REL_PATH, LockedChange, LockedChangeKind,
     LockedChangeStatus, effective_ignore_filter,
 };
-pub use crate::error::{EngineError, EngineResult};
+pub use crate::error::{EngineError, EngineResult, ErrorCode};
 pub use crate::git::{
     CoChangePair, DEFAULT_GIT_WINDOW, DiffTarget, GitBehaviorReport, GitHistoryStatus, GitRepo,
     GitRev, GitState,
@@ -50,10 +50,10 @@ pub use crate::history::{
     DEFAULT_HISTORY_COMMIT_LIMIT, HistoryBatch, HistoryGitProvenance, HistoryReport,
     ProvenanceEvent,
 };
-pub use crate::manifests::{BuildUnit, CodeOwnerRule, ManifestFacts};
+pub use crate::manifests::{BuildUnit, BuildUnitKind, CodeOwnerRule, ManifestFacts};
 pub use crate::map::MapReport;
 pub use crate::reconcile::{
-    DEFAULT_RECONCILE_LIMIT, PagedSection, ReconcileOptions, ReconcileReport,
+    DEFAULT_RECONCILE_LIMIT, EdgePrecision, PagedSection, ReconcileOptions, ReconcileReport,
 };
 pub use crate::reference::{
     DocReport, DocSection, FieldDoc, FieldRequirement, FunctionDoc, InheritedFieldDoc, ModuleDoc,
