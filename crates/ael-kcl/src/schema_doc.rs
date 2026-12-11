@@ -1920,54 +1920,15 @@ mod tests {
     }
 
     #[test]
-    fn every_embedded_ontology_item_is_documented_and_attributes_match_when_present() {
-        let reference = load_ontology_reference();
-        assert!(!reference.modules.is_empty());
-
-        for module in &reference.modules {
-            assert!(
-                module.doc.as_deref().is_some_and(|d| !d.trim().is_empty()),
-                "module `{}` is missing a docstring",
-                module.module
-            );
-            for alias in &module.type_aliases {
-                assert!(
-                    alias.doc.as_deref().is_some_and(|d| !d.trim().is_empty()),
-                    "type alias `{}.{}` is missing a doc comment",
-                    module.module,
-                    alias.name
-                );
-            }
-            for func in &module.functions {
-                assert!(
-                    func.doc.as_deref().is_some_and(|d| !d.trim().is_empty()),
-                    "function `{}.{}` is missing a doc comment",
-                    module.module,
-                    func.name
-                );
-            }
-            for schema in &module.schemas {
-                assert!(
-                    schema.doc.as_deref().is_some_and(|d| !d.trim().is_empty()),
-                    "schema `{}.{}` is missing a docstring",
-                    module.module,
-                    schema.name
-                );
-                for field in &schema.fields {
-                    assert!(
-                        field.doc.as_deref().is_some_and(|d| !d.trim().is_empty()),
-                        "field `{}.{}.{}` is missing a rendered doc",
-                        module.module,
-                        schema.name,
-                        field.name
-                    );
-                }
-            }
-        }
+    fn raw_ontology_sources_document_every_declared_field_and_attributes() {
+        // The rendered-doc presence of every module, schema, field, alias, and function is
+        // covered by the locked `schema_doc` integration test; this asserts the raw-source
+        // invariants that need the private parsers.
+        let parsed_files = parse_embedded_files();
+        assert!(!parsed_files.is_empty());
 
         // Verify raw `.k` sources document every non-auto field explicitly, and validate
         // `Attributes` keys 1:1 whenever a schema includes an `Attributes` section.
-        let parsed_files = parse_embedded_files();
         let (schema_attr_types, schema_parents) = build_schema_type_index(&parsed_files);
         for file in &parsed_files {
             let raw_module = extract_module_doc(file, &schema_attr_types, &schema_parents);
