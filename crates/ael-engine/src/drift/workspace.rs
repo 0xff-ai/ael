@@ -380,9 +380,10 @@ struct NamedImport<'a> {
 }
 
 /// What the forbidden-import precedent search reads about each file and import, kept across
-/// diagnostics so that many forbidden imports do not each reread the whole repository.
+/// diagnostics so that many forbidden imports do not each reread the whole repository. A cache
+/// holds for one workspace and one set of violating files.
 #[derive(Default)]
-struct PrecedentCache<'a> {
+pub(crate) struct PrecedentCache<'a> {
     forbidden: Option<ForbiddenMap>,
     /// The named imports of each file that imports nothing forbidden.
     named: Option<BTreeMap<&'a str, Vec<NamedImport<'a>>>>,
@@ -934,32 +935,16 @@ impl BoundWorkspace<'_> {
         }
         let mut imports = ForbiddenImports::default();
         self.check_forbidden_imports(&mut imports, &mut Vec::new(), None);
-        self.forbidden_dep_precedent_excluding(diagnostic, &imports.files())
+        self.forbidden_dep_precedent_excluding(
+            diagnostic,
+            &imports.files(),
+            &mut PrecedentCache::default(),
+        )
     }
 
-    pub(crate) fn forbidden_dep_precedent_excluding(
-        &self,
-        diagnostic: &Diagnostic,
-        violating_files: &BTreeSet<&Path>,
-    ) -> Option<String> {
-        self.find_precedent(diagnostic, violating_files, &mut PrecedentCache::default())
-    }
-
-    /// [`Self::forbidden_dep_precedent_excluding`] for each of `diagnostics`, reading each
-    /// file's imports and each import's target components once across all of them.
-    pub(crate) fn forbidden_dep_precedents_excluding<'d>(
-        &self,
-        diagnostics: impl IntoIterator<Item = &'d Diagnostic>,
-        violating_files: &BTreeSet<&Path>,
-    ) -> Vec<Option<String>> {
-        let mut cache = PrecedentCache::default();
-        diagnostics
-            .into_iter()
-            .map(|diagnostic| self.find_precedent(diagnostic, violating_files, &mut cache))
-            .collect()
-    }
-
-    fn find_precedent<'s>(
+    /// [`Self::forbidden_dep_precedent`] skipping `violating_files`. Pass one `cache` to every
+    /// call for the same violating files, so each file's imports are read once.
+    pub(crate) fn forbidden_dep_precedent_excluding<'s>(
         &'s self,
         diagnostic: &Diagnostic,
         violating_files: &BTreeSet<&Path>,

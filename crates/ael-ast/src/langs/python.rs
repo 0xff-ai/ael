@@ -97,37 +97,27 @@ impl PythonLang {
                         node.child_by_field_name("body"),
                         &[':'],
                     );
-                    let qualified = match scope {
+                    let Some((qualified, scope_public)) = scoped_name(scope, name, src) else {
+                        continue;
+                    };
+                    let (kind, test) = match scope {
                         Scope::Module => {
                             module.bind(node, name, None);
-                            out.push_decl(
-                                DeclSpec::new(node, DeclKind::Function, name)
-                                    .public(!name.starts_with('_') && !path_is_test)
-                                    .test(name.starts_with("test_"))
-                                    .signature(sig),
-                            );
-                            name.to_owned()
+                            (DeclKind::Function, name.starts_with("test_"))
                         }
-                        Scope::Class(class) => {
-                            let Some(classes) = class_path(class, src) else {
-                                continue;
-                            };
-                            let class_public = !path_is_test
-                                && classes.iter().all(|class| !class.starts_with('_'));
-                            let qualified = format!("{}::{name}", classes.join("::"));
-                            out.push_decl(
-                                DeclSpec::new(node, DeclKind::Method, name)
-                                    .qualified(qualified.clone())
-                                    .public(class_public && !name.starts_with('_'))
-                                    .test(
-                                        name.starts_with("test_")
-                                            && (path_is_test || is_test_class(class, src)),
-                                    )
-                                    .signature(sig),
-                            );
-                            qualified
-                        }
+                        Scope::Class(class) => (
+                            DeclKind::Method,
+                            name.starts_with("test_")
+                                && (path_is_test || is_test_class(class, src)),
+                        ),
                     };
+                    out.push_decl(
+                        DeclSpec::new(node, kind, name)
+                            .qualified(qualified.clone())
+                            .public(scope_public && !path_is_test && !name.starts_with('_'))
+                            .test(test)
+                            .signature(sig),
+                    );
                     variants.push(Variant::new(node, container, name, qualified, branch, src));
                 }
                 "class" => {
@@ -138,21 +128,13 @@ impl PythonLang {
                     let Some(name) = name_node.and_then(|n| n.utf8_text(src).ok()) else {
                         continue;
                     };
-                    let (qualified, public) = match scope {
-                        Scope::Module => {
-                            module.bind(node, name, None);
-                            (name.to_owned(), !name.starts_with('_') && !path_is_test)
-                        }
-                        Scope::Class(outer) => {
-                            let Some(classes) = class_path(outer, src) else {
-                                continue;
-                            };
-                            let public = !path_is_test
-                                && classes.iter().all(|class| !class.starts_with('_'))
-                                && !name.starts_with('_');
-                            (format!("{}::{name}", classes.join("::")), public)
-                        }
+                    let Some((qualified, scope_public)) = scoped_name(scope, name, src) else {
+                        continue;
                     };
+                    if matches!(scope, Scope::Module) {
+                        module.bind(node, name, None);
+                    }
+                    let public = scope_public && !path_is_test && !name.starts_with('_');
                     let sig = node_header_before_trim(
                         node,
                         src,
@@ -322,6 +304,19 @@ fn binding_scope(container: Node<'_>) -> Option<(Scope<'_>, Option<Node<'_>>)> {
     }
 }
 
+/// The name a definition binds in `scope`, qualified through its enclosing classes, and whether
+/// every enclosing class is public.
+fn scoped_name(scope: Scope<'_>, name: &str, src: &[u8]) -> Option<(String, bool)> {
+    match scope {
+        Scope::Module => Some((name.to_owned(), true)),
+        Scope::Class(class) => {
+            let classes = class_path(class, src)?;
+            let public = classes.iter().all(|class| !class.starts_with('_'));
+            Some((format!("{}::{name}", classes.join("::")), public))
+        }
+    }
+}
+
 /// The kind a class declares by its bases: an `Enum` subclass is an enum and a `Protocol`
 /// subclass an interface. Other classes, dataclasses included, are classes.
 fn class_kind(class: Node<'_>, src: &[u8]) -> DeclKind {
@@ -425,18 +420,22 @@ impl Variant {
                     .filter_map(|child| child.named_child(0)?.utf8_text(src).ok()),
             );
         }
-        let ends_with = |decorator: &&str, suffix: &str| {
-            *decorator == suffix || decorator.ends_with(&format!(".{suffix}"))
+        // `overload`, `typing.overload` and `t.overload` are all the same decorator.
+        let named = |suffix: &str| {
+            decorators
+                .iter()
+                .any(|decorator| decorator.rsplit('.').next() == Some(suffix))
         };
         Self {
             qualified,
             start: node.start_position().row + 1,
-            overload: decorators.iter().any(|d| ends_with(d, "overload")),
-            property: decorators.iter().any(|d| ends_with(d, "property")),
-            accessor: decorators.iter().any(|d| {
-                ["setter", "getter", "deleter"]
-                    .iter()
-                    .any(|accessor| *d == format!("{name}.{accessor}"))
+            overload: named("overload"),
+            property: named("property"),
+            accessor: decorators.iter().any(|decorator| {
+                decorator
+                    .strip_prefix(name)
+                    .and_then(|rest| rest.strip_prefix('.'))
+                    .is_some_and(|accessor| matches!(accessor, "setter" | "getter" | "deleter"))
             }),
             branch: branch.map(|node| node.start_byte()),
         }
@@ -557,6 +556,14 @@ struct LocalName {
 
 /// Attribute paths read from an imported module object.
 type Uses = BTreeSet<Vec<String>>;
+
+/// The first attribute of each path in `uses`: the names read from the module object itself.
+fn first_attributes(uses: &Uses) -> BTreeSet<String> {
+    uses.iter()
+        .filter_map(|path| path.first())
+        .cloned()
+        .collect()
+}
 
 /// The attribute paths that continue after `name` within `uses`.
 fn uses_after(uses: &Uses, name: &str) -> Uses {
@@ -845,9 +852,7 @@ pub(crate) fn import_names(index: &SymbolIndex, span: &SymbolSpan) -> Option<BTr
     match selection.unwrap_or(&Selection::Module) {
         Selection::Named(name, _) => Some(BTreeSet::from([name.clone()])),
         Selection::Module => {
-            let uses = module.uses_of(span.start_line(), &span.name);
-            let heads: BTreeSet<String> =
-                uses.iter().filter_map(|path| path.first()).cloned().collect();
+            let heads = first_attributes(&module.uses_of(span.start_line(), &span.name));
             (!heads.is_empty()).then_some(heads)
         }
         Selection::Star => None,
@@ -994,14 +999,9 @@ impl PythonResolver<'_> {
             // A module that is not ignored has its own imports checked where they are written.
             // Importing it reaches the module, plus whatever each attribute read from it routes to.
             Selection::Module if self.index.contains_file(file) => {
-                let heads: BTreeSet<&String> =
-                    uses.iter().filter_map(|path| path.first()).collect();
-                for head in heads {
-                    hits.extend(self.resolve(
-                        file,
-                        Selection::Named(head.clone(), Lookup::Import),
-                        &uses_after(uses, head),
-                    ));
+                for head in first_attributes(uses) {
+                    let after = uses_after(uses, &head);
+                    hits.extend(self.resolve(file, Selection::Named(head, Lookup::Import), &after));
                 }
             }
             // An ignored module forwards every name it binds.
@@ -1107,11 +1107,9 @@ impl PythonResolver<'_> {
 
     /// Record what an import reads from the module object or names it binds from `file`.
     fn read_module(&mut self, file: &str, selection: &Selection, uses: &Uses) {
-        let heads: BTreeSet<String> = match selection {
+        let heads = match selection {
             Selection::Named(name, _) => BTreeSet::from([name.clone()]),
-            Selection::Module if !uses.is_empty() => {
-                uses.iter().filter_map(|path| path.first()).cloned().collect()
-            }
+            Selection::Module if !uses.is_empty() => first_attributes(uses),
             Selection::Module | Selection::Star => {
                 self.whole.insert(file.to_owned());
                 return;
@@ -1210,7 +1208,10 @@ pub(crate) fn project_providers(
     index: &SymbolIndex,
 ) -> BTreeMap<String, BTreeSet<(String, String)>> {
     let mut providers: BTreeMap<String, BTreeSet<(String, String)>> = BTreeMap::new();
-    for project in index.python_projects().filter(|project| !project.is_empty()) {
+    for project in index
+        .python_projects()
+        .filter(|project| !project.is_empty())
+    {
         for root in [project.to_owned(), format!("{project}/src")] {
             let prefix = format!("{root}/");
             let files = index

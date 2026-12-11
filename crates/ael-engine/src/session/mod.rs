@@ -29,7 +29,7 @@ use crate::bound::BoundWorkspace;
 use crate::change;
 use crate::context::{ContextBuilder, ContextEnvelope, ContextOptions};
 use crate::diff::DiffReport;
-use crate::drift::{self, CodeDriftComparer, DriftBase, effective_ignore_filter};
+use crate::drift::{self, CodeDriftComparer, DriftBase, PrecedentCache, effective_ignore_filter};
 use crate::error::{EngineError, EngineResult};
 use crate::git::{DiffTarget, GitBehaviorReport, GitRepo, GitRev, resolve_commit_tree};
 use crate::history::HistoryReport;
@@ -424,32 +424,10 @@ impl Engine {
             .as_ref()
             .map(|imports| imports.files())
             .unwrap_or_default();
-        let bounded: Vec<usize> = diags
-            .iter()
-            .enumerate()
-            .filter(|(_, raw)| {
-                forbidden_imports
-                    .as_ref()
-                    .and_then(|imports| imports.boundary(raw))
-                    .is_some()
-            })
-            .map(|(position, _)| position)
-            .collect();
-        let precedents: BTreeMap<usize, String> = bounded
-            .iter()
-            .copied()
-            .zip(
-                bound.forbidden_dep_precedents_excluding(
-                    bounded.iter().map(|&position| &diags[position]),
-                    &violating_files,
-                ),
-            )
-            .filter_map(|(position, precedent)| Some((position, precedent?)))
-            .collect();
+        let mut precedent_cache = PrecedentCache::default();
         let agent_diags: Vec<ael_model::AgentDiagnostic> = diags
             .iter()
-            .enumerate()
-            .map(|(position, raw)| {
+            .map(|raw| {
                 let boundary = forbidden_imports
                     .as_ref()
                     .and_then(|imports| imports.boundary(raw));
@@ -474,10 +452,14 @@ impl Engine {
                 };
                 let mut agent = raw.enrich(decisions);
                 if boundary.is_some()
-                    && let Some(precedent) = precedents.get(&position)
+                    && let Some(precedent) = bound.forbidden_dep_precedent_excluding(
+                        raw,
+                        &violating_files,
+                        &mut precedent_cache,
+                    )
                 {
                     agent.fix_in_code.push('\n');
-                    agent.fix_in_code.push_str(precedent);
+                    agent.fix_in_code.push_str(&precedent);
                 }
                 agent
             })

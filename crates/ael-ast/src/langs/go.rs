@@ -51,7 +51,11 @@ impl GoLang {
         } else {
             Vec::new()
         };
-        (spans, labels, GoFile::collect(tree.root_node(), source.as_bytes()))
+        (
+            spans,
+            labels,
+            GoFile::collect(tree.root_node(), source.as_bytes()),
+        )
     }
 }
 
@@ -69,13 +73,12 @@ pub(crate) struct GoFile {
 
 impl GoFile {
     fn collect(root: Node<'_>, src: &[u8]) -> Self {
-        let mut cursor = root.walk();
-        let header_end = root
-            .named_children(&mut cursor)
-            .find(|child| child.kind() == "package_clause")
-            .map_or(src.len(), |clause| clause.start_byte());
+        let clause = package_clause(root);
+        let header_end = clause.map_or(src.len(), |clause| clause.start_byte());
         let mut file = Self {
-            package: go_package_name(root, src).map(str::to_owned),
+            package: clause
+                .and_then(|clause| go_package_name(clause, src))
+                .map(str::to_owned),
             generated: is_generated_header(&src[..header_end]),
             ..Self::default()
         };
@@ -167,15 +170,17 @@ pub(crate) fn import_names(
         Some("_") => return Some(BTreeSet::new()),
         Some(alias) => BTreeSet::from([alias]),
         // A build-ignored generator can declare `package main` beside the package itself.
-        None => targets
-            .iter()
-            .filter_map(|target| index.go_files.get(&target.file)?.package.as_deref())
-            .collect(),
-    };
-    let locals = if locals.is_empty() {
-        BTreeSet::from([path.rsplit('/').next().unwrap_or(path)])
-    } else {
-        locals
+        None => {
+            let packages: BTreeSet<&str> = targets
+                .iter()
+                .filter_map(|target| index.go_files.get(&target.file)?.package.as_deref())
+                .collect();
+            if packages.is_empty() {
+                BTreeSet::from([path.rsplit('/').next().unwrap_or(path)])
+            } else {
+                packages
+            }
+        }
     };
     Some(
         locals
@@ -207,7 +212,8 @@ impl LanguageSpec for GoLang {
         if !parts.is_empty() {
             package_paths.push(parts.join("::"));
         }
-        if let Some(package) = go_package_name(tree.root_node(), source.as_bytes())
+        if let Some(package) = package_clause(tree.root_node())
+            .and_then(|clause| go_package_name(clause, source.as_bytes()))
             && parts.last() != Some(&package)
         {
             package_paths.push(package.to_owned());
@@ -411,29 +417,13 @@ pub(crate) struct GoWork {
 impl GoWork {
     pub(crate) fn parse(source: &str) -> Self {
         let mut work = Self::default();
-        let mut block = None;
-        for line in source.trim_start_matches('\u{feff}').lines() {
-            let words = manifest_words(line);
-            let (directive, args) = match words.as_slice() {
-                [")"] => {
-                    block = None;
-                    continue;
-                }
-                [directive, "("] if block.is_none() => {
-                    block = Some(*directive);
-                    continue;
-                }
-                [] => continue,
-                [directive, args @ ..] => {
-                    block.map_or((*directive, args), |block| (block, words.as_slice()))
-                }
-            };
+        for_each_directive(source, |directive, args, _| {
             if let ("use", [dir]) = (directive, args)
                 && let Some(dir) = unquote_go_string(dir)
             {
                 work.uses.push(dir.into_owned());
             }
-        }
+        });
         work
     }
 }
@@ -488,25 +478,9 @@ impl GoManifest {
 
     pub(crate) fn parse(source: &str) -> Self {
         let mut manifest = Self::default();
-        let mut block = None;
-        for line in source.trim_start_matches('\u{feff}').lines() {
-            let words = manifest_words(line);
-            let (directive, args) = match words.as_slice() {
-                [")"] => {
-                    block = None;
-                    continue;
-                }
-                [directive, "("] if block.is_none() => {
-                    block = Some(*directive);
-                    continue;
-                }
-                [] => continue,
-                [directive, args @ ..] => {
-                    block.map_or((*directive, args), |block| (block, words.as_slice()))
-                }
-            };
+        for_each_directive(source, |directive, args, in_block| {
             match (directive, args) {
-                ("module", [path]) if block.is_none() => {
+                ("module", [path]) if !in_block => {
                     manifest.module = unquote_go_path(path).map(Cow::into_owned);
                 }
                 ("require", [path, version]) => {
@@ -519,7 +493,7 @@ impl GoManifest {
                 ("replace", args) => manifest.insert_replace(args),
                 _ => {}
             }
-        }
+        });
         manifest
     }
 
@@ -580,6 +554,31 @@ fn package_suffix<'a>(import: &'a str, module: &str) -> Option<&'a str> {
         Some(suffix)
     } else {
         suffix.strip_prefix('/').filter(|path| valid_go_path(path))
+    }
+}
+
+/// Call `each` with every directive of a `go.mod` or `go.work` file: the directive, its arguments,
+/// and whether it sits inside a `directive ( ... )` block, which names the directive once for
+/// every line.
+fn for_each_directive(source: &str, mut each: impl FnMut(&str, &[&str], bool)) {
+    let mut block = None;
+    for line in source.trim_start_matches('\u{feff}').lines() {
+        let words = manifest_words(line);
+        let (directive, args) = match words.as_slice() {
+            [")"] => {
+                block = None;
+                continue;
+            }
+            [directive, "("] if block.is_none() => {
+                block = Some(*directive);
+                continue;
+            }
+            [] => continue,
+            [directive, args @ ..] => {
+                block.map_or((*directive, args), |block| (block, words.as_slice()))
+            }
+        };
+        each(directive, args, block.is_some());
     }
 }
 
@@ -726,12 +725,15 @@ fn go_subtest<'a>(call: Node<'a>, src: &[u8]) -> Option<(String, Node<'a>)> {
     (!name.is_empty() && !name.contains("::")).then_some((name, func))
 }
 
-/// The name in the file's `package` clause.
-fn go_package_name<'a>(root: Node<'_>, src: &'a [u8]) -> Option<&'a str> {
+/// The file's `package` clause.
+fn package_clause(root: Node<'_>) -> Option<Node<'_>> {
     let mut cursor = root.walk();
-    let clause = root
-        .named_children(&mut cursor)
-        .find(|child| child.kind() == "package_clause")?;
+    root.named_children(&mut cursor)
+        .find(|child| child.kind() == "package_clause")
+}
+
+/// The name a `package` clause declares.
+fn go_package_name<'a>(clause: Node<'_>, src: &'a [u8]) -> Option<&'a str> {
     find_first_descendant_text(clause, "package_identifier", src)
 }
 

@@ -467,20 +467,18 @@ impl SymbolIndex {
     }
 
     fn insert_manifest(&mut self, file: &str, source: &str) -> bool {
+        let dir = file.rsplit_once('/').map_or("", |(dir, _)| dir);
         match manifest_name(file) {
             Some("package.json") => self.insert_package_json(file, source),
             Some("go.mod") => {
-                let dir = file.rsplit_once('/').map_or("", |(dir, _)| dir);
                 self.go_modules
                     .insert(dir.to_owned(), go::GoManifest::parse(source));
             }
             Some("go.work") => {
-                let dir = file.rsplit_once('/').map_or("", |(dir, _)| dir);
                 self.go_workspaces
                     .insert(dir.to_owned(), go::GoWork::parse(source));
             }
             Some("pyproject.toml") => {
-                let dir = file.rsplit_once('/').map_or("", |(dir, _)| dir);
                 self.python_projects.insert(dir.to_owned());
                 self.python_providers.take();
             }
@@ -490,11 +488,7 @@ impl SymbolIndex {
     }
 
     pub(crate) fn go_module_for(&self, file: &str) -> Option<(&str, &go::GoManifest)> {
-        Path::new(file).ancestors().skip(1).find_map(|dir| {
-            self.go_modules
-                .get_key_value(dir.to_str().unwrap())
-                .map(|(root, module)| (root.as_str(), module))
-        })
+        nearest(&self.go_modules, file)
     }
 
     pub(crate) fn go_package_files<'a>(&'a self, dir: &'a str) -> impl Iterator<Item = &'a str> {
@@ -536,11 +530,7 @@ impl SymbolIndex {
 
     /// The `go.work` nearest above `file`, with its directory.
     pub(crate) fn go_workspace_for(&self, file: &str) -> Option<(&str, &go::GoWork)> {
-        Path::new(file).ancestors().skip(1).find_map(|dir| {
-            self.go_workspaces
-                .get_key_value(dir.to_str().unwrap())
-                .map(|(root, work)| (root.as_str(), work))
-        })
+        nearest(&self.go_workspaces, file)
     }
 
     /// The `go.mod` in `dir`, if any.
@@ -556,11 +546,7 @@ impl SymbolIndex {
 
     /// The Python project directory enclosing `file`, the nearest one holding a `pyproject.toml`.
     pub(crate) fn python_project_for(&self, file: &str) -> Option<&str> {
-        Path::new(file).ancestors().skip(1).find_map(|dir| {
-            self.python_projects
-                .get(dir.to_str().unwrap())
-                .map(String::as_str)
-        })
+        enclosing_dirs(file).find_map(|dir| self.python_projects.get(dir).map(String::as_str))
     }
 
     /// The `(project, root)` pairs whose root holds a top-level Python module or package named
@@ -583,7 +569,9 @@ impl SymbolIndex {
     /// header does. A generated file is still owned, checked and anchorable.
     #[must_use]
     pub fn is_generated(&self, file: &str) -> bool {
-        self.go_files.get(file).is_some_and(|go_file| go_file.generated)
+        self.go_files
+            .get(file)
+            .is_some_and(|go_file| go_file.generated)
     }
 
     /// Every directory holding an indexed `go.mod` that names its module, with that module path,
@@ -595,12 +583,7 @@ impl SymbolIndex {
     }
 
     pub(crate) fn file_is_esm_package(&self, file: &str) -> bool {
-        Path::new(file)
-            .ancestors()
-            .skip(1)
-            .find_map(|dir| self.ts_package_types.get(dir.to_str().unwrap()))
-            .copied()
-            .unwrap_or(false)
+        nearest(&self.ts_package_types, file).is_some_and(|(_, esm)| *esm)
     }
 
     /// Index source files and package metadata at a Git `revision` (e.g. `"HEAD"` or a commit SHA)
@@ -1371,6 +1354,21 @@ impl RustFileRouting {
         }
         facts
     }
+}
+
+/// The directories enclosing `file`, nearest first, ending with the repository root, `""`.
+fn enclosing_dirs(file: &str) -> impl Iterator<Item = &str> {
+    Path::new(file)
+        .ancestors()
+        .skip(1)
+        .map(|dir| dir.to_str().unwrap())
+}
+
+/// The entry of `by_dir` nearest above `file`, with its directory.
+fn nearest<'a, T>(by_dir: &'a BTreeMap<String, T>, file: &str) -> Option<(&'a str, &'a T)> {
+    enclosing_dirs(file)
+        .find_map(|dir| by_dir.get_key_value(dir))
+        .map(|(dir, value)| (dir.as_str(), value))
 }
 
 fn manifest_name(file: &str) -> Option<&str> {

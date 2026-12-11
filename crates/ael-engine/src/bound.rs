@@ -147,14 +147,13 @@ fn go_build_variant<'a>(matches: &[&'a SymbolSpan]) -> Option<&'a SymbolSpan> {
                 .is_some_and(|other| other.package_paths == decl.package_paths)
     };
     let files: BTreeSet<&str> = matches.iter().map(|span| span.file.as_str()).collect();
-    (matches.iter().all(same_package) && files.len() == matches.len())
-        .then(|| {
-            matches
-                .iter()
-                .copied()
-                .min_by_key(|span| (span.file.as_str().len(), span.file.as_str()))
-        })
-        .flatten()
+    if files.len() != matches.len() || !matches.iter().all(same_package) {
+        return None;
+    }
+    matches
+        .iter()
+        .copied()
+        .min_by_key(|span| (span.file.as_str().len(), span.file.as_str()))
 }
 
 /// Precedence of an import's resolved target component owner.

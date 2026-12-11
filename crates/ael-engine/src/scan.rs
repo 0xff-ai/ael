@@ -392,6 +392,12 @@ fn build_ignore_summary(configured: &[String], suggested: &[String]) -> Option<S
     (!parts.is_empty()).then(|| parts.join(" | "))
 }
 
+/// Whether scan lists `span`: a non-test symbol of a scoped file that no tool generated.
+fn is_listed(index: &SymbolIndex, scoped: &BTreeSet<&str>, span: &SymbolSpan) -> bool {
+    let file = span.file.as_str();
+    scoped.contains(file) && !span.is_test() && !index.is_generated(file)
+}
+
 /// Append the count of generated files, whose symbols scan leaves out, to the ignore summary.
 fn with_generated_note(summary: Option<String>, generated: usize) -> Option<String> {
     if generated == 0 {
@@ -597,11 +603,7 @@ impl RepoScan {
         let mut group_types: BTreeMap<String, usize> = BTreeMap::new();
         let mut group_fns: BTreeMap<String, usize> = BTreeMap::new();
         for span in index.spans() {
-            if !scoped_set.contains(span.file.as_str())
-                || span.is_test()
-                || !span.is_public_declaration()
-                || index.is_generated(span.file.as_str())
-            {
+            if !is_listed(index, &scoped_set, span) || !span.is_public_declaration() {
                 continue;
             }
             let grp = &file_to_group[span.file.as_str()];
@@ -852,10 +854,7 @@ impl RepoScan {
         let symbols = if opts.symbols || selected_section.as_deref() == Some("symbols") {
             let mut decls: BTreeMap<&str, Vec<&SymbolSpan>> = BTreeMap::new();
             for span in index.spans() {
-                if !scoped_set.contains(span.file.as_str())
-                    || span.is_test()
-                    || index.is_generated(span.file.as_str())
-                {
+                if !is_listed(index, &scoped_set, span) {
                     continue;
                 }
                 let is_pub = span.is_public_declaration();
@@ -1220,10 +1219,7 @@ pub fn render_scan_jsonl(
 
     // 5. symbol
     for span in index.spans() {
-        if !scoped_set.contains(span.file.as_str())
-            || span.is_test()
-            || index.is_generated(span.file.as_str())
-        {
+        if !is_listed(index, &scoped_set, span) {
             continue;
         }
         let is_pub = span.is_public_declaration();
