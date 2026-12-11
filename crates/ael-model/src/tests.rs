@@ -1570,8 +1570,10 @@ fn flow_taint_memoization_bounds_for_acyclic_and_cyclic_diamonds() {
 
 #[test]
 fn impl_binding_deserializes_uniform_three_slot_kcl_json() {
+    // `owns`/`code`/`verified_by` are three uniform slots that all accept the annotation kinds;
+    // refs are deduplicated and sorted per slot before they reach the graph.
     let binding: ImplBinding = serde_json::from_value(json!({
-        "target": { "kind": "component", "id": "payments" },
+        "target": rc("payments"),
         "owns": [{ "kind": "glob", "pattern": "src/payments/**" }],
         "code": [
             { "kind": "file", "path": "src/payments/mod.rs" },
@@ -1579,7 +1581,7 @@ fn impl_binding_deserializes_uniform_three_slot_kcl_json() {
             { "kind": "symbol", "name": "A" },
             { "kind": "symbol", "name": "B", "file": "src/b.rs" },
             { "kind": "label", "tag": "l1" },
-            { "kind": "label", "tag": "l2" }
+            { "kind": "label", "tag": "l2" },
         ],
         "verified_by": [
             { "kind": "symbol", "name": "t1" },
@@ -1587,8 +1589,8 @@ fn impl_binding_deserializes_uniform_three_slot_kcl_json() {
             { "kind": "label", "tag": "g1" },
             { "kind": "label", "tag": "g2" },
             { "kind": "file", "path": "fuzz/f.rs" },
-            { "kind": "file", "path": "clippy.toml" }
-        ]
+            { "kind": "file", "path": "clippy.toml" },
+        ],
     }))
     .unwrap();
 
@@ -1596,10 +1598,7 @@ fn impl_binding_deserializes_uniform_three_slot_kcl_json() {
     let k = key(K::Component, "payments");
     assert_eq!(
         g.file_refs(&k),
-        vec![
-            &FileRef::new("src/payments/confirm.rs"),
-            &FileRef::new("src/payments/mod.rs")
-        ]
+        vec![&FileRef::new("src/payments/confirm.rs"), &FileRef::new("src/payments/mod.rs")]
     );
     assert_eq!(
         g.symbol_refs(&k),
@@ -1607,26 +1606,11 @@ fn impl_binding_deserializes_uniform_three_slot_kcl_json() {
     );
     assert_eq!(
         g.label_refs(&k),
-        vec![
-            &LabelRef::new("g1"),
-            &LabelRef::new("g2"),
-            &LabelRef::new("l1"),
-            &LabelRef::new("l2")
-        ]
+        ["g1", "g2", "l1", "l2"].map(LabelRef::new).iter().collect::<Vec<_>>()
     );
     assert_eq!(
-        g.verifiers_for(&k)
-            .iter()
-            .map(|c| c.kind)
-            .collect::<Vec<_>>(),
-        vec![
-            VerifierKind::Symbol,
-            VerifierKind::Symbol,
-            VerifierKind::Label,
-            VerifierKind::Label,
-            VerifierKind::File,
-            VerifierKind::File
-        ]
+        g.verifiers_for(&k).iter().map(|c| c.kind).collect::<Vec<_>>(),
+        [VerifierKind::Symbol, VerifierKind::Symbol, VerifierKind::Label, VerifierKind::Label, VerifierKind::File, VerifierKind::File]
     );
 }
 

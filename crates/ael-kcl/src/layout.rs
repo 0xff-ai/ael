@@ -526,49 +526,26 @@ mod tests {
         assert_eq!(live_rels, vec!["main.k", "system.k", "target/mod.k"]);
     }
 
+    /// A symlinked subdirectory inside `.ael/` and a symlinked `.ael/` itself are both rejected;
+    /// a symlinked `.k` file is covered end-to-end by the locked compiler-pipeline test.
     #[test]
-    fn workspace_layout_rejects_symlinks_inside_ael_dir() {
+    fn workspace_layout_rejects_symlinked_ael_dirs() {
         use std::os::unix::fs::symlink;
 
         let outside = TempDir::new().unwrap();
-        let outside_file = outside.path().join("secret.k");
-        fs::write(&outside_file, "import ael\n").unwrap();
-
-        // 1. Symlinked `.k` file inside `.ael/`.
-        {
+        for link_dir in [false, true] {
             let tmp = TempDir::new().unwrap();
             let ael_dir = tmp.path().join(".ael");
-            fs::create_dir_all(&ael_dir).unwrap();
-            symlink(&outside_file, ael_dir.join("linked.k")).unwrap();
+            if link_dir {
+                symlink(outside.path(), &ael_dir).unwrap();
+            } else {
+                fs::create_dir_all(&ael_dir).unwrap();
+                symlink(outside.path(), ael_dir.join("linked_dir")).unwrap();
+            }
             let err = WorkspaceLayout::discover(&ael_dir).unwrap_err();
             assert!(
                 format!("{err:#}").contains("symlink"),
-                "expected symlink error, got: {err:#}"
-            );
-        }
-
-        // 2. Symlinked subdirectory inside `.ael/`.
-        {
-            let tmp = TempDir::new().unwrap();
-            let ael_dir = tmp.path().join(".ael");
-            fs::create_dir_all(&ael_dir).unwrap();
-            symlink(outside.path(), ael_dir.join("linked_dir")).unwrap();
-            let err = WorkspaceLayout::discover(&ael_dir).unwrap_err();
-            assert!(
-                format!("{err:#}").contains("symlink"),
-                "expected symlink error for dir, got: {err:#}"
-            );
-        }
-
-        // 3. Symlinked `.ael/` directory itself.
-        {
-            let tmp = TempDir::new().unwrap();
-            let ael_link = tmp.path().join(".ael");
-            symlink(outside.path(), &ael_link).unwrap();
-            let err = WorkspaceLayout::discover(&ael_link).unwrap_err();
-            assert!(
-                format!("{err:#}").contains("symlink"),
-                "expected symlink error for `.ael/`, got: {err:#}"
+                "link_dir={link_dir}: {err:#}"
             );
         }
     }
