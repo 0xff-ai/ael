@@ -776,3 +776,253 @@ impl.Bind(ref.component("web")) { owns = [impl.glob("app/web/**")] }
         "{messages:?}"
     );
 }
+
+#[test]
+fn python_module_imports_forbid_only_the_attributes_the_importer_reads() {
+    let repo = repo_ignoring("ignored/**");
+    repo.spec(
+        "system.k",
+        r#"import ael
+import ael.impl
+import ael.ref
+
+ael.Component("caller") {
+    title = "Fixture", statement = "Caller."
+    forbids = [ref.component("external")]
+}
+ael.Component("tools") { title = "Fixture", statement = "Tools." }
+ael.Component("external") {
+    title = "Fixture", statement = "External dependency."
+    external = True
+}
+impl.Bind(ref.component("external")) { packages = ["subprocess"] }
+impl.Bind(ref.component("caller")) { owns = [impl.glob("app/**")] }
+impl.Bind(ref.component("tools")) { owns = [impl.glob("tools/**")] }
+"#,
+    )
+    .write("tools/__init__.py", "")
+    .write("tools/cli.py", "import subprocess\ndef run(): pass\n")
+    .write("app/main.py", "from tools import cli\ncli.run()\n");
+    let mut engine = Engine::new(EngineConfig::new(repo.root())).unwrap();
+    // `tools/cli.py` answers for its own `subprocess` import.
+    assert_forbidden_imports(&mut engine, "app/main.py", &[]);
+    repo.write(
+        "app/main.py",
+        "from tools import cli\ncli.subprocess.run()\n",
+    );
+    assert_forbidden_imports(
+        &mut engine,
+        "app/main.py",
+        &[(
+            1,
+            "external",
+            ", re-exported at `tools/cli.py:1` from `subprocess`",
+        )],
+    );
+}
+
+#[test]
+fn python_type_checking_imports_forbid_local_modules_but_not_outside_packages() {
+    let repo = repo_ignoring("ignored/**");
+    repo.spec(
+        "system.k",
+        r#"import ael
+import ael.impl
+import ael.ref
+
+ael.Component("caller") {
+    title = "Fixture", statement = "Caller."
+    forbids = [ref.component("external"), ref.component("secret")]
+}
+ael.Component("secret") { title = "Fixture", statement = "Secret." }
+ael.Component("external") {
+    title = "Fixture", statement = "External dependency."
+    external = True
+}
+impl.Bind(ref.component("external")) { packages = ["subprocess"] }
+impl.Bind(ref.component("caller")) { owns = [impl.glob("app/**")] }
+impl.Bind(ref.component("secret")) { owns = [impl.glob("internal/**")] }
+"#,
+    )
+    .write("internal/secret.py", "def hidden(): pass\n")
+    .write(
+        "app/main.py",
+        "import typing as t\nfrom typing import TYPE_CHECKING\nif TYPE_CHECKING:\n    \
+         from subprocess import Popen\n    from internal.secret import hidden\n\
+         if t.TYPE_CHECKING:\n    import subprocess\nelse:\n    import subprocess as runtime\n",
+    );
+    let mut engine = Engine::new(EngineConfig::new(repo.root())).unwrap();
+    assert_forbidden_imports(
+        &mut engine,
+        "app/main.py",
+        &[(5, "secret", ""), (9, "external", "")],
+    );
+}
+
+#[test]
+fn live_python_project_manifests_change_import_routing() {
+    let repo = TestRepo::new();
+    repo.with_kcl_mod("repo", &[])
+        .spec(
+            "system.k",
+            r#"import ael
+import ael.impl
+import ael.ref
+
+ael.Component("caller") {
+    title = "Fixture", statement = "Caller."
+    forbids = [ref.component("secret")]
+}
+ael.Component("secret") { title = "Fixture", statement = "Secret." }
+impl.Bind(ref.component("caller")) { owns = [impl.glob("app/**")] }
+impl.Bind(ref.component("secret")) { owns = [impl.glob("libs/**")] }
+"#,
+        )
+        .write("libs/secret/src/vault/__init__.py", "def hidden(): pass\n")
+        .write("app/main.py", "from vault import hidden\n");
+    let mut engine = Engine::new(EngineConfig::new(repo.root())).unwrap();
+    let expected = [(1, "secret", "")];
+    assert_forbidden_imports(&mut engine, "app/main.py", &[]);
+    repo.write(
+        "libs/secret/pyproject.toml",
+        "[project]\nname = \"vault\"\n",
+    );
+    assert_forbidden_imports(&mut engine, "app/main.py", &expected);
+    repo.remove("libs/secret/pyproject.toml");
+    assert_forbidden_imports(&mut engine, "app/main.py", &[]);
+}
+
+#[test]
+fn python_manifest_only_diff_gates_newly_forbidden_imports() {
+    use ael_engine::{DiffTarget, GitRev};
+
+    let mut repo = TestRepo::new();
+    repo.with_kcl_mod("repo", &[])
+        .spec(
+            "system.k",
+            r#"import ael
+import ael.impl
+import ael.ref
+
+ael.Component("caller") {
+    title = "Fixture", statement = "Caller."
+    forbids = [ref.component("secret")]
+}
+ael.Component("secret") { title = "Fixture", statement = "Secret." }
+impl.Bind(ref.component("caller")) { owns = [impl.glob("app/**")] }
+impl.Bind(ref.component("secret")) { owns = [impl.glob("libs/**")] }
+"#,
+        )
+        .write("libs/secret/src/vault/__init__.py", "def hidden(): pass\n")
+        .write("app/main.py", "from vault import hidden\n");
+    let base = GitRev::parse(repo.commit("Unresolved package")).unwrap();
+    let mut engine = Engine::new(EngineConfig::new(repo.root())).unwrap();
+    repo.write(
+        "libs/secret/pyproject.toml",
+        "[project]\nname = \"vault\"\n",
+    );
+    let worktree = engine.diff(&base, &DiffTarget::Worktree).unwrap();
+    let head = GitRev::parse(repo.commit("Forbidden project package")).unwrap();
+    let revision = engine
+        .diff(&base, &DiffTarget::Revision(head.clone()))
+        .unwrap();
+    for report in [worktree, revision] {
+        assert!(report.has_breaking_changes(), "{report:?}");
+        let [finding] = report.drift_findings.as_slice() else {
+            panic!("{report:?}")
+        };
+        assert_eq!(finding.rule, Rule::ArchForbiddenDep);
+        assert!(finding.message.contains("component.secret"), "{finding:?}");
+        let loc = finding.loc.as_ref().unwrap();
+        assert_eq!(loc.file, std::path::Path::new("app/main.py"));
+        assert_eq!(loc.line, 1);
+    }
+    let reverse = engine.diff(&head, &DiffTarget::Revision(base)).unwrap();
+    assert!(reverse.drift_findings.is_empty(), "{reverse:?}");
+}
+
+#[test]
+fn python_attribute_reads_added_below_an_import_gate_the_diff() {
+    use ael_engine::{DiffTarget, GitRev};
+
+    let mut repo = repo_ignoring("ignored/**");
+    repo.spec(
+        "system.k",
+        r#"import ael
+import ael.impl
+import ael.ref
+
+ael.Component("caller") {
+    title = "Fixture", statement = "Caller."
+    forbids = [ref.component("external")]
+}
+ael.Component("tools") { title = "Fixture", statement = "Tools." }
+ael.Component("external") {
+    title = "Fixture", statement = "External dependency."
+    external = True
+}
+impl.Bind(ref.component("external")) { packages = ["subprocess"] }
+impl.Bind(ref.component("caller")) { owns = [impl.glob("app/**")] }
+impl.Bind(ref.component("tools")) { owns = [impl.glob("tools/**")] }
+"#,
+    )
+    .write("tools/__init__.py", "")
+    .write("tools/cli.py", "import subprocess\ndef run(): pass\n")
+    .write("app/main.py", "from tools import cli\ncli.run()\n");
+    let base = GitRev::parse(repo.commit("Reads a local function")).unwrap();
+    let mut engine = Engine::new(EngineConfig::new(repo.root())).unwrap();
+    repo.write(
+        "app/main.py",
+        "from tools import cli\ncli.run()\ncli.subprocess.run()\n",
+    );
+    let worktree = engine.diff(&base, &DiffTarget::Worktree).unwrap();
+    let head = GitRev::parse(repo.commit("Reads a forbidden module through it")).unwrap();
+    let revision = engine.diff(&base, &DiffTarget::Revision(head)).unwrap();
+    for report in [worktree, revision] {
+        let [finding] = report.drift_findings.as_slice() else {
+            panic!("{report:?}")
+        };
+        assert_eq!(finding.rule, Rule::ArchForbiddenDep);
+        assert!(
+            finding.message.contains("component.external"),
+            "{finding:?}"
+        );
+        let loc = finding.loc.as_ref().unwrap();
+        assert_eq!(loc.file, std::path::Path::new("app/main.py"));
+        assert_eq!(loc.line, 1);
+    }
+}
+
+#[test]
+fn live_go_workspace_creation_and_deletion_change_import_routing() {
+    let repo = TestRepo::new();
+    repo.with_kcl_mod("repo", &[])
+        .spec(
+            "system.k",
+            r#"import ael
+import ael.impl
+import ael.ref
+
+ael.Component("caller") {
+    title = "Fixture", statement = "Caller."
+    forbids = [ref.component("secret")]
+}
+ael.Component("secret") { title = "Fixture", statement = "Secret." }
+impl.Bind(ref.component("caller")) { owns = [impl.glob("app/**")] }
+impl.Bind(ref.component("secret")) { owns = [impl.glob("lib/**")] }
+"#,
+        )
+        .write("app/go.mod", "module example.com/app\n")
+        .write(
+            "app/main.go",
+            "package main\nimport \"example.com/lib/secret\"\n",
+        )
+        .write("lib/go.mod", "module example.com/lib\n")
+        .write("lib/secret/secret.go", "package secret\n");
+    let mut engine = Engine::new(EngineConfig::new(repo.root())).unwrap();
+    assert_forbidden_imports(&mut engine, "app/main.go", &[]);
+    repo.write("go.work", "go 1.22\n\nuse ./app\nuse ./lib\n");
+    assert_forbidden_imports(&mut engine, "app/main.go", &[(2, "secret", "")]);
+    repo.remove("go.work");
+    assert_forbidden_imports(&mut engine, "app/main.go", &[]);
+}

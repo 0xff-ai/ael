@@ -2780,3 +2780,151 @@ fn signature_change_fails_check_until_relocked() {
         relocked.render_text()
     );
 }
+
+#[test]
+fn ambiguous_anchor_suggests_only_its_own_declarations_never_a_near_name() {
+    let repo = TestRepo::non_git();
+    repo.write(
+        "src/app.py",
+        "def render():\n    pass\n\ndef render():\n    return 1\n\ndef render_x():\n    pass\n",
+    );
+    let graph = graph(
+        vec![entity(
+            json!({"kind": "component", "id": "core", "statement": "Core component."}),
+        )],
+        vec![
+            bind_owns("core", &["src/**"]),
+            bind_symbols(EntityKind::Component, "core", &["render"]),
+        ],
+    );
+    let ignore = effective_ignore_filter(&[]);
+    let index = SymbolIndex::build(repo.root(), ignore.patterns());
+    let diags = BoundWorkspace::new(repo.root(), &graph, &index).verify_anchors();
+    let diag = diags
+        .iter()
+        .find(|d| d.rule == Rule::BindBrokenAnchor)
+        .expect("expected BindBrokenAnchor for an ambiguous symbol");
+    assert!(diag.message.contains("ambiguous"), "got: {}", diag.message);
+    assert!(!diag.message.contains("render_x"), "got: {}", diag.message);
+}
+
+#[test]
+fn go_build_variants_resolve_to_one_declaration_but_separate_packages_stay_ambiguous() {
+    let repo = TestRepo::non_git();
+    repo.write(
+        "binding/binding.go",
+        "//go:build !nomsgpack\n\npackage binding\n\ntype Binding interface{}\n",
+    )
+    .write(
+        "binding/binding_nomsgpack.go",
+        "//go:build nomsgpack\n\npackage binding\n\ntype Binding interface{}\n",
+    )
+    .write("cmd/a/main.go", "package main\n\nfunc Run() {}\n")
+    .write("cmd/b/main.go", "package main\n\nfunc Run() {}\n");
+    let ignore = effective_ignore_filter(&[]);
+    let index = SymbolIndex::build(repo.root(), ignore.patterns());
+    let owned: BTreeSet<String> = BTreeSet::new();
+    for anchor in ["Binding", "binding.Binding", "binding::Binding"] {
+        let (resolution, _) = AnchorResolution::resolve_scoped(&index, &owned, anchor);
+        let AnchorResolution::Unique(span) = resolution else {
+            panic!("{anchor}: {resolution:?}")
+        };
+        assert_eq!(span.file.as_str(), "binding/binding.go", "{anchor}");
+    }
+    let (resolution, matches) = AnchorResolution::resolve_scoped(&index, &owned, "main.Run");
+    assert_eq!(resolution, AnchorResolution::Ambiguous, "{matches:?}");
+}
+
+/// The forbidden-import precedent offered for `file` in a graph where `api` forbids `store`, and
+/// `facade` and `other` are allowed.
+fn facade_precedent(repo: &TestRepo, file: &str) -> Option<String> {
+    let graph = graph(
+        vec![
+            entity(json!({
+                "kind": "component", "id": "api", "statement": "API.",
+                "forbids": [{"kind": "component", "id": "store"}]
+            })),
+            entity(json!({"kind": "component", "id": "store", "statement": "Store."})),
+            entity(json!({"kind": "component", "id": "facade", "statement": "Facade."})),
+            entity(json!({"kind": "component", "id": "other", "statement": "Other."})),
+        ],
+        vec![
+            bind_owns("api", &["api/**"]),
+            bind_owns("store", &["store/**"]),
+            bind_owns("facade", &["facade/**"]),
+            bind_owns("other", &["other/**"]),
+        ],
+    );
+    let ignore = effective_ignore_filter(&[]);
+    let index = SymbolIndex::build(repo.root(), ignore.patterns());
+    let bound = BoundWorkspace::new(repo.root(), &graph, &index);
+    let diagnostics = bound.verify_code(&DriftBase::new(&GitRev::head()), &ignore);
+    let forbidden: Vec<_> = diagnostics
+        .iter()
+        .filter(|d| {
+            d.rule == Rule::ArchForbiddenDep
+                && d.loc
+                    .as_ref()
+                    .is_some_and(|loc| loc.file == std::path::Path::new(file))
+        })
+        .collect();
+    assert_eq!(forbidden.len(), 1, "{diagnostics:?}");
+    bound.forbidden_dep_precedent(forbidden[0])
+}
+
+#[test]
+fn go_forbidden_import_precedent_is_a_package_declaring_every_name_the_import_reads() {
+    let mut repo = TestRepo::new();
+    repo.write("go.mod", "module example.com/app\n")
+        .write(
+            "store/store.go",
+            "package store\n\ntype Client struct{}\n\nfunc Open() {}\n",
+        )
+        .write(
+            "facade/facade.go",
+            "package facade\n\nimport \"example.com/app/store\"\n\ntype Client = store.Client\n\nfunc Open() {}\n",
+        )
+        .write("other/other.go", "package other\n\ntype Client struct{}\n")
+        .write(
+            "api/bad.go",
+            "package api\n\nimport \"example.com/app/store\"\n\nvar bad store.Client\n\nfunc Bad() { store.Open() }\n",
+        )
+        .write(
+            "api/coincidence.go",
+            "package api\n\nimport \"example.com/app/other\"\n\nvar same other.Client\n",
+        )
+        .write(
+            "api/good.go",
+            "package api\n\nimport \"example.com/app/facade\"\n\nvar good facade.Client\n",
+        );
+    repo.commit("baseline");
+    // `other` also declares a `Client`, but not the `Open` the forbidden import reads too.
+    assert_eq!(
+        facade_precedent(&repo, "api/bad.go"),
+        Some(
+            "precedent: api/good.go:3 imports `Client` from `example.com/app/facade` \
+             (component.facade)."
+                .to_owned()
+        )
+    );
+}
+
+#[test]
+fn python_forbidden_import_precedent_reads_the_same_name_through_an_allowed_module() {
+    let mut repo = TestRepo::new();
+    repo.write("store/__init__.py", "")
+        .write("store/client.py", "class Client:\n    pass\n")
+        .write(
+            "facade/__init__.py",
+            "from store.client import Client as _Client\n\nclass Client(_Client):\n    pass\n",
+        )
+        .write("api/__init__.py", "")
+        .write("api/bad.py", "from store.client import Client\n")
+        .write("api/good.py", "import facade\n\ndef run():\n    return facade.Client()\n");
+    repo.commit("baseline");
+    // A module that only re-exports the store's class would reach the store itself.
+    assert_eq!(
+        facade_precedent(&repo, "api/bad.py"),
+        Some("precedent: api/good.py:1 imports `Client` from `facade` (component.facade).".to_owned())
+    );
+}

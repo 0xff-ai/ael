@@ -29,7 +29,7 @@ use crate::bound::BoundWorkspace;
 use crate::change;
 use crate::context::{ContextBuilder, ContextEnvelope, ContextOptions};
 use crate::diff::DiffReport;
-use crate::drift::{self, CodeDriftComparer, DriftBase, effective_ignore_filter};
+use crate::drift::{self, CodeDriftComparer, DriftBase, PrecedentCache, effective_ignore_filter};
 use crate::error::{EngineError, EngineResult};
 use crate::git::{DiffTarget, GitBehaviorReport, GitRepo, GitRev, resolve_commit_tree};
 use crate::history::HistoryReport;
@@ -424,6 +424,7 @@ impl Engine {
             .as_ref()
             .map(|imports| imports.files())
             .unwrap_or_default();
+        let mut precedent_cache = PrecedentCache::default();
         let agent_diags: Vec<ael_model::AgentDiagnostic> = diags
             .iter()
             .map(|raw| {
@@ -451,8 +452,11 @@ impl Engine {
                 };
                 let mut agent = raw.enrich(decisions);
                 if boundary.is_some()
-                    && let Some(precedent) =
-                        bound.forbidden_dep_precedent_excluding(raw, &violating_files)
+                    && let Some(precedent) = bound.forbidden_dep_precedent_excluding(
+                        raw,
+                        &violating_files,
+                        &mut precedent_cache,
+                    )
                 {
                     agent.fix_in_code.push('\n');
                     agent.fix_in_code.push_str(&precedent);
@@ -896,7 +900,7 @@ impl Engine {
             ael_kcl::load_ignore_patterns(&self.ael_dir).map_err(EngineError::Compile)?;
         let custom_ignore_filter = IgnoreFilter::new(custom_ignore.clone());
         let ignore = effective_ignore_filter(&custom_ignore);
-        let manifests = ManifestFacts::discover(&self.config.repo_root);
+        let mut manifests = ManifestFacts::discover(&self.config.repo_root);
         let all_files = {
             let index = self.live.ensure_index(&self.config.repo_root, &ignore);
             collect_git_behavior_files(&self.config.repo_root, index, &custom_ignore_filter)
@@ -910,11 +914,13 @@ impl Engine {
                 .ensure_loaded(&self.config.repo_root, &self.ael_dir)
             && ws.compile_error_summary().is_none()
         {
+            manifests.add_nested_units(&self.config.repo_root, index);
             let bound = BoundWorkspace::new(&self.config.repo_root, &ws.graph, index);
             return RepoScan::build(index, &manifests, &git, Some(&bound), &custom_ignore, opts);
         }
 
         let index = self.live.ensure_index(&self.config.repo_root, &ignore);
+        manifests.add_nested_units(&self.config.repo_root, index);
         RepoScan::build(index, &manifests, &git, None, &custom_ignore, opts)
     }
 
@@ -927,7 +933,7 @@ impl Engine {
             ael_kcl::load_ignore_patterns(&self.ael_dir).map_err(EngineError::Compile)?;
         let custom_ignore_filter = IgnoreFilter::new(custom_ignore.clone());
         let ignore = effective_ignore_filter(&custom_ignore);
-        let manifests = ManifestFacts::discover(&self.config.repo_root);
+        let mut manifests = ManifestFacts::discover(&self.config.repo_root);
         let all_files = {
             let index = self.live.ensure_index(&self.config.repo_root, &ignore);
             collect_git_behavior_files(&self.config.repo_root, index, &custom_ignore_filter)
@@ -941,6 +947,7 @@ impl Engine {
                 .ensure_loaded(&self.config.repo_root, &self.ael_dir)
             && ws.compile_error_summary().is_none()
         {
+            manifests.add_nested_units(&self.config.repo_root, index);
             let bound = BoundWorkspace::new(&self.config.repo_root, &ws.graph, index);
             return Ok(render_scan_jsonl(
                 index,
@@ -952,6 +959,7 @@ impl Engine {
         }
 
         let index = self.live.ensure_index(&self.config.repo_root, &ignore);
+        manifests.add_nested_units(&self.config.repo_root, index);
         Ok(render_scan_jsonl(index, &manifests, &git, None, opts))
     }
 

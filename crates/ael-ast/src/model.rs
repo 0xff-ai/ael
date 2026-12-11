@@ -1,7 +1,7 @@
 //! Graph-agnostic symbol, import, label, language, and source-span data model.
 
 use std::borrow::{Borrow, Cow};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::convert::Infallible;
 use std::num::NonZeroUsize;
 use std::path::Path;
@@ -134,9 +134,18 @@ impl LanguageId {
                 "`test`, `it` and `Deno.test` blocks are test symbols that `verified_by` can bind. The name is the title in lowercase with `_` between words, after each enclosing `describe` title: `ledger::posts_entries`.",
             ],
             Self::Go => &[
-                "Imports resolve to production package files through `go.mod` module roots, including nested modules and local `replace` directives.",
+                "Imports resolve to production package files through `go.mod` module roots, including nested modules, `go.work` workspaces and local `replace` directives.",
+                "A declaration is also named through its package: `binding::Binding` or `gin::Context`. When build tags give one declaration a file per platform, the anchor resolves to the file with the shortest path, and the lock tracks that file only.",
+                "`t.Run(\"name\", ...)` subtests with a literal name are test symbols under their test, with `_` for whitespace: `TestContext::serves_file`. Subtests named by a variable, as in table-driven tests, are not indexed.",
+                "Files with a `// Code generated ... DO NOT EDIT.` header are owned, checked and anchorable, but `ael scan` leaves their symbols out of its counts and lists.",
             ],
-            Self::Python => &["Imports follow re-exports through `__init__.py`."],
+            Self::Python => &[
+                "Imports follow re-exports through `__init__.py`. `import pkg` reaches only the names the file reads as attributes of `pkg`, unless `pkg` is ignored or a test module, which forwards every name it binds.",
+                "An import under `if TYPE_CHECKING:` counts for `arch/forbidden-dep` when it names the repository's own modules, but not when it names an outside package.",
+                "With several `pyproject.toml` projects, an absolute import resolves in the importer's own project first, then at the repository root, then in the one other project that provides the package.",
+                "Nested classes qualify through their enclosing classes: `Outer::Inner::method`. `@overload` stubs and their implementation, a property and its setter and deleter, and a name defined in each branch of an `if` or `try` are one symbol.",
+                "Functions named `test_*` are test symbols. So are `test_*` methods of a class named `Test*`, `*Test`, `*Tests`, `*TestCase` or `*TestSuite`, of a class derived from a `TestCase`, or of any class in a test file.",
+            ],
         }
     }
 
@@ -522,6 +531,10 @@ pub struct DeclDetails {
     pub signature: Option<String>,
     /// Deterministic 256-bit BLAKE3 hex digest of non-comment AST tokens across the declaration node.
     pub body_hash: Option<String>,
+    /// Module paths that also name the declaration, used when no name matches through
+    /// [`SymbolSpan::module_path`]: a Go declaration is named through its package
+    /// (`binding::Binding`, `gin::Context`) as well as its file (`binding::binding::Binding`).
+    pub package_paths: Vec<String>,
 }
 
 /// Binding metadata carried by a Rust `use` statement for re-export and local-alias routing.
@@ -582,6 +595,10 @@ pub struct ResolvedExternalImport {
 pub struct ImportResolution {
     pub files: Vec<ResolvedImportTarget>,
     pub external: Vec<ResolvedExternalImport>,
+    /// For Go and Python, the names the import reads from each file in `files`. A file missing
+    /// here can supply any name: a star import, a dot import, a module object used whole, or a
+    /// language that does not track names.
+    pub names: BTreeMap<String, BTreeSet<String>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
@@ -809,17 +826,45 @@ impl SymbolSpan {
     /// [`Self::qualified`], ordered shortest-to-longest.
     #[must_use]
     pub fn anchor_suffixes(&self) -> Vec<String> {
-        let canonical = self.canonical_name();
-        let min_len = self.qualified.len();
-        let mut suffixes = vec![canonical.as_ref()];
-        let mut rest = canonical.as_ref();
-        while let Some((_, tail)) = rest.split_once("::") {
-            if tail.len() >= min_len {
-                suffixes.push(tail);
+        let mut suffixes = name_suffixes(&self.canonical_name(), self.qualified.len());
+        for name in self.package_names() {
+            for suffix in name_suffixes(&name, self.qualified.len()) {
+                if !suffixes.contains(&suffix) {
+                    suffixes.push(suffix);
+                }
             }
-            rest = tail;
         }
-        suffixes.into_iter().rev().map(str::to_owned).collect()
+        suffixes.sort_by_key(String::len);
+        suffixes
+    }
+
+    /// Full names through [`DeclDetails::package_paths`], such as `binding::Binding`.
+    #[must_use]
+    pub fn package_names(&self) -> Vec<String> {
+        match &self.details {
+            SymbolDetails::Decl(decl) => decl
+                .package_paths
+                .iter()
+                .map(|path| format!("{path}::{}", self.qualified))
+                .collect(),
+            SymbolDetails::Module { .. } | SymbolDetails::Import { .. } => Vec::new(),
+        }
+    }
+
+    /// True iff `sym` names this declaration through one of its package paths, as a
+    /// `::`-aligned suffix of a package name longer than [`Self::qualified`]. Resolution uses
+    /// this only when no symbol matches by [`Self::matches_anchor`].
+    #[must_use]
+    pub fn matches_package_anchor(&self, sym: &str) -> bool {
+        sym != self.qualified
+            && self.package_names().iter().any(|name| {
+                matches_name_suffix(
+                    name,
+                    &self.qualified,
+                    self.accepts_dot_anchor_separator(),
+                    sym,
+                )
+            })
     }
 
     /// Source [`LanguageId`] derived from [`Self::file`], if recognized.
@@ -842,36 +887,12 @@ impl SymbolSpan {
     /// For Go, Python, and TypeScript symbols, `.` is accepted as a separator alias for `::`.
     #[must_use]
     fn matches_canonical_suffix(&self, candidate: &str) -> bool {
-        let dot_alias = self.accepts_dot_anchor_separator() && candidate.contains('.');
-        if !dot_alias && candidate.len() < self.qualified.len() {
-            return false;
-        }
-        let canonical = self.canonical_name();
-        if candidate.len() >= self.qualified.len()
-            && (canonical == candidate
-                || canonical
-                    .strip_suffix(candidate)
-                    .is_some_and(|prefix| prefix.ends_with("::")))
-        {
-            return true;
-        }
-        if !dot_alias {
-            return false;
-        }
-        let min_len = self.qualified.len();
-        let mut suffix = canonical.as_ref();
-        loop {
-            if eq_with_dot_alias(suffix, candidate) {
-                return true;
-            }
-            let Some((_, tail)) = suffix.split_once("::") else {
-                return false;
-            };
-            if tail.len() < min_len {
-                return false;
-            }
-            suffix = tail;
-        }
+        matches_name_suffix(
+            &self.canonical_name(),
+            &self.qualified,
+            self.accepts_dot_anchor_separator(),
+            candidate,
+        )
     }
 
     /// True iff this non-import symbol matches a symbol anchor name (exact, `::`-aligned suffix
@@ -890,6 +911,52 @@ impl SymbolSpan {
                     || self.matches_canonical_suffix(sym)
             }
         }
+    }
+}
+
+/// `name` and its `::`-aligned suffixes at least `min_len` bytes long, shortest first.
+fn name_suffixes(name: &str, min_len: usize) -> Vec<String> {
+    let mut suffixes = vec![name];
+    let mut rest = name;
+    while let Some((_, tail)) = rest.split_once("::") {
+        if tail.len() >= min_len {
+            suffixes.push(tail);
+        }
+        rest = tail;
+    }
+    suffixes.into_iter().rev().map(str::to_owned).collect()
+}
+
+/// True iff `candidate` equals `name` or one of its `::`-aligned suffixes at least as long as
+/// `qualified`, with `.` accepted for `::` when `dot_alias` is set.
+fn matches_name_suffix(name: &str, qualified: &str, dot_alias: bool, candidate: &str) -> bool {
+    let dot_alias = dot_alias && candidate.contains('.');
+    if !dot_alias && candidate.len() < qualified.len() {
+        return false;
+    }
+    if candidate.len() >= qualified.len()
+        && (name == candidate
+            || name
+                .strip_suffix(candidate)
+                .is_some_and(|prefix| prefix.ends_with("::")))
+    {
+        return true;
+    }
+    if !dot_alias {
+        return false;
+    }
+    let mut suffix = name;
+    loop {
+        if eq_with_dot_alias(suffix, candidate) {
+            return true;
+        }
+        let Some((_, tail)) = suffix.split_once("::") else {
+            return false;
+        };
+        if tail.len() < qualified.len() {
+            return false;
+        }
+        suffix = tail;
     }
 }
 

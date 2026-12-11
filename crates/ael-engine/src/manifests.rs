@@ -5,7 +5,7 @@ use std::collections::BTreeSet;
 use std::fs;
 use std::path::Path;
 
-use ael_ast::normalize_repo_path;
+use ael_ast::{SymbolIndex, normalize_repo_path};
 use serde::{Deserialize, Serialize};
 
 /// A build/package unit discovered from repository manifests.
@@ -55,6 +55,53 @@ impl ManifestFacts {
             codeowners_file,
             codeowners,
         }
+    }
+
+    /// Add the Go modules and Python projects below the root that hold indexed source files.
+    ///
+    /// The index finds every `go.mod` and `pyproject.toml` that encloses a source file, so a
+    /// repository with several modules or projects gets one unit for each. A manifest under an
+    /// ignored directory, such as a module under `examples/`, encloses no indexed file and adds
+    /// no unit.
+    pub fn add_nested_units(&mut self, repo_root: &Path, index: &SymbolIndex) {
+        let mut seen: BTreeSet<(String, String)> = self
+            .units
+            .iter()
+            .map(|unit| (unit.kind.clone(), unit.root.clone()))
+            .collect();
+        let holds_files = |root: &str| {
+            index.files().any(|file| {
+                file.strip_prefix(root)
+                    .is_some_and(|rest| rest.starts_with('/'))
+            })
+        };
+        for (root, module) in index.go_modules() {
+            if !root.is_empty() && holds_files(root) {
+                let (name, root) = (module.to_owned(), root.to_owned());
+                push_unit(&mut self.units, &mut seen, name, "go", root, Vec::new());
+            }
+        }
+        for root in index.python_projects() {
+            if root.is_empty() || !holds_files(root) {
+                continue;
+            }
+            let Some(name) = fs::read_to_string(repo_root.join(root).join("pyproject.toml"))
+                .ok()
+                .and_then(|raw| pyproject_name(&raw))
+            else {
+                continue;
+            };
+            push_unit(
+                &mut self.units,
+                &mut seen,
+                name,
+                "python",
+                root.to_owned(),
+                Vec::new(),
+            );
+        }
+        self.units
+            .sort_by(|a, b| a.root.cmp(&b.root).then_with(|| a.name.cmp(&b.name)));
     }
 
     /// Return the longest matching build unit for a repo-relative file path, if any.
@@ -275,11 +322,15 @@ fn discover_pyproject(
     let Ok(raw) = fs::read_to_string(&pyproject) else {
         return;
     };
-    let Ok(doc) = raw.parse::<toml::Value>() else {
-        return;
-    };
-    let name = doc
-        .get("project")
+    if let Some(name) = pyproject_name(&raw) {
+        push_unit(units, seen, name, "python", ".".to_owned(), Vec::new());
+    }
+}
+
+/// The project name a `pyproject.toml` declares, from `[project]` or `[tool.poetry]`.
+fn pyproject_name(raw: &str) -> Option<String> {
+    let doc = raw.parse::<toml::Value>().ok()?;
+    doc.get("project")
         .and_then(|p| p.get("name"))
         .and_then(toml::Value::as_str)
         .or_else(|| {
@@ -287,17 +338,8 @@ fn discover_pyproject(
                 .and_then(|t| t.get("poetry"))
                 .and_then(|p| p.get("name"))
                 .and_then(toml::Value::as_str)
-        });
-    if let Some(name) = name {
-        push_unit(
-            units,
-            seen,
-            name.to_owned(),
-            "python",
-            ".".to_owned(),
-            Vec::new(),
-        );
-    }
+        })
+        .map(str::to_owned)
 }
 
 fn discover_codeowners(repo_root: &Path) -> (Option<String>, Vec<CodeOwnerRule>) {

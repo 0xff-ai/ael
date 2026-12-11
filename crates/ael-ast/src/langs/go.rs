@@ -1,19 +1,20 @@
 //! Go (`*.go`) Tree-sitter query adapter and package import resolver.
 
 use std::borrow::Cow;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Component, Path, PathBuf};
 use std::sync::OnceLock;
 
 use tree_sitter::{Language, Node, Query, QueryCursor, StreamingIterator, Tree};
 
-use crate::index::ImportResolveCtx;
+use crate::index::{ImportResolveCtx, SymbolIndex};
 use crate::langs::LanguageSpec;
-use crate::model::{DeclKind, ImportRef, LanguageId, SymbolSpan};
+use crate::model::{DeclKind, ImportRef, LabelSpan, LanguageId, ResolvedImportTarget, SymbolSpan};
 use crate::paths::normalize_rel_path;
 use crate::query::{
-    DeclSpec, SpanBuilder, compile_query, find_first_descendant_text, node_header_before,
-    normalize_whitespace, path_is_test_or_bench, path_module_parts,
+    DeclSpec, SpanBuilder, compile_query, extract_comment_labels_from_tree,
+    find_first_descendant_text, node_header_before, normalize_whitespace, parse_tree,
+    path_is_test_or_bench, path_module_parts,
 };
 
 const SYMBOLS_SCM: &str = include_str!("../../queries/go/symbols.scm");
@@ -27,6 +28,168 @@ impl GoLang {
     fn query(&self) -> &'static Query {
         QUERY.get_or_init(|| compile_query(&tree_sitter_go::LANGUAGE.into(), SYMBOLS_SCM))
     }
+
+    /// Extract spans, comment labels for production files, and the names the file reads
+    /// through its imports, from one parse.
+    pub(crate) fn extract_indexed(
+        path: &Path,
+        source: &str,
+        production: bool,
+    ) -> (Vec<SymbolSpan>, Vec<LabelSpan>, GoFile) {
+        let lang = Self;
+        let Some(tree) = parse_tree(&lang.ts_language(path), source) else {
+            return Default::default();
+        };
+        let spans = lang.extract_symbols_from_tree(path, source, &tree);
+        let labels = if production {
+            extract_comment_labels_from_tree(
+                tree.root_node(),
+                path,
+                source,
+                lang.comment_node_kinds(),
+            )
+        } else {
+            Vec::new()
+        };
+        (
+            spans,
+            labels,
+            GoFile::collect(tree.root_node(), source.as_bytes()),
+        )
+    }
+}
+
+/// The names a Go file reads from the packages it imports.
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+pub(crate) struct GoFile {
+    package: Option<String>,
+    /// The file carries Go's `// Code generated ... DO NOT EDIT.` header.
+    pub(crate) generated: bool,
+    /// The name an import binds when the import writes one: an alias, `.` or `_`.
+    aliases: BTreeMap<String, String>,
+    /// The exported names read through each package name, as `pkg.Name` or the type `pkg.T`.
+    selectors: BTreeMap<String, BTreeSet<String>>,
+}
+
+impl GoFile {
+    fn collect(root: Node<'_>, src: &[u8]) -> Self {
+        let clause = package_clause(root);
+        let header_end = clause.map_or(src.len(), |clause| clause.start_byte());
+        let mut file = Self {
+            package: clause
+                .and_then(|clause| go_package_name(clause, src))
+                .map(str::to_owned),
+            generated: is_generated_header(&src[..header_end]),
+            ..Self::default()
+        };
+        let text = |node: Option<Node<'_>>| node.and_then(|node| node.utf8_text(src).ok());
+        let mut cursor = root.walk();
+        let mut descend = true;
+        loop {
+            let node = cursor.node();
+            if descend {
+                let read = match node.kind() {
+                    "import_spec" => {
+                        if let Some(name) = text(node.child_by_field_name("name"))
+                            && let Some(path) =
+                                text(node.child_by_field_name("path")).and_then(unquote_go_path)
+                        {
+                            file.aliases.insert(path.into_owned(), name.to_owned());
+                        }
+                        None
+                    }
+                    "selector_expression" => node
+                        .child_by_field_name("operand")
+                        .filter(|operand| operand.kind() == "identifier")
+                        .zip(node.child_by_field_name("field")),
+                    "qualified_type" => node
+                        .child_by_field_name("package")
+                        .zip(node.child_by_field_name("name")),
+                    _ => None,
+                };
+                if let Some((package, name)) = read
+                    && let (Some(package), Some(name)) = (text(Some(package)), text(Some(name)))
+                    && go_is_exported(name)
+                {
+                    file.read(package, name);
+                }
+            }
+            if descend && cursor.goto_first_child() {
+                continue;
+            }
+            if cursor.goto_next_sibling() {
+                descend = true;
+                continue;
+            }
+            if !cursor.goto_parent() {
+                break;
+            }
+            descend = false;
+        }
+        file
+    }
+
+    fn read(&mut self, package: &str, name: &str) {
+        match self.selectors.get_mut(package) {
+            Some(names) if names.contains(name) => {}
+            Some(names) => {
+                names.insert(name.to_owned());
+            }
+            None => {
+                self.selectors
+                    .insert(package.to_owned(), BTreeSet::from([name.to_owned()]));
+            }
+        }
+    }
+}
+
+/// Whether a line before the package clause matches Go's generated-code convention,
+/// `^// Code generated .* DO NOT EDIT\.$` (<https://go.dev/s/generatedcode>).
+fn is_generated_header(header: &[u8]) -> bool {
+    String::from_utf8_lossy(header).lines().any(|line| {
+        line.trim_end_matches('\r')
+            .strip_prefix("// Code generated ")
+            .and_then(|rest| rest.strip_suffix(" DO NOT EDIT."))
+            .is_some()
+    })
+}
+
+/// The exported names `from` reads through its import of `path`, or `None` when a dot import
+/// makes every exported name available unqualified. Without an alias, the import binds the
+/// package clause of the files it reaches, which can differ from the path's last element
+/// (`go.etcd.io/etcd/client/v3` is `clientv3`).
+pub(crate) fn import_names(
+    index: &SymbolIndex,
+    from: &str,
+    path: &str,
+    targets: &[ResolvedImportTarget],
+) -> Option<BTreeSet<String>> {
+    let file = index.go_files.get(from)?;
+    let locals: BTreeSet<&str> = match file.aliases.get(path).map(String::as_str) {
+        Some(".") => return None,
+        Some("_") => return Some(BTreeSet::new()),
+        Some(alias) => BTreeSet::from([alias]),
+        // A build-ignored generator can declare `package main` beside the package itself.
+        None => {
+            let packages: BTreeSet<&str> = targets
+                .iter()
+                .filter_map(|target| index.go_files.get(&target.file)?.package.as_deref())
+                .collect();
+            if packages.is_empty() {
+                BTreeSet::from([path.rsplit('/').next().unwrap_or(path)])
+            } else {
+                packages
+            }
+        }
+    };
+    Some(
+        locals
+            .into_iter()
+            .filter_map(|local| file.selectors.get(local))
+            .flatten()
+            .cloned()
+            .collect(),
+    )
 }
 
 impl LanguageSpec for GoLang {
@@ -39,8 +202,23 @@ impl LanguageSpec for GoLang {
     }
 
     fn extract_symbols_from_tree(&self, path: &Path, source: &str, tree: &Tree) -> Vec<SymbolSpan> {
-        let module = path_module_parts(path, &["go"]).join("::");
+        let mut parts = path_module_parts(path, &["go"]);
+        let module = parts.join("::");
         let mut out = SpanBuilder::new(path, module, source);
+        // A Go package is every file in its directory, so a declaration is also named through
+        // the directory (`binding::Binding`) and the package clause (`gin::Context`).
+        parts.pop();
+        let mut package_paths = Vec::new();
+        if !parts.is_empty() {
+            package_paths.push(parts.join("::"));
+        }
+        if let Some(package) = package_clause(tree.root_node())
+            .and_then(|clause| go_package_name(clause, source.as_bytes()))
+            && parts.last() != Some(&package)
+        {
+            package_paths.push(package.to_owned());
+        }
+        out.set_package_paths(package_paths);
 
         let is_test_file = path_is_test_or_bench(path);
         let query = self.query();
@@ -83,6 +261,9 @@ impl LanguageSpec for GoLang {
                                 .test(is_test)
                                 .signature(sig),
                         );
+                        if is_test && let Some(body) = node.child_by_field_name("body") {
+                            push_go_subtests(body, name, &mut out);
+                        }
                     }
                 }
                 "method" => {
@@ -173,6 +354,10 @@ impl LanguageSpec for GoLang {
                 return files;
             }
         }
+        let files = workspace_files(ctx, root, go_pkg);
+        if !files.is_empty() {
+            return files;
+        }
         let Some((replacement, package)) = manifest.replacement_for(go_pkg) else {
             return Vec::new();
         };
@@ -183,6 +368,30 @@ impl LanguageSpec for GoLang {
         };
         package_files(ctx, &replacement_root, package)
     }
+}
+
+/// Files of `go_pkg` in another module of the importer's `go.work`, when the workspace uses the
+/// importing module. The longest module path that prefixes the import wins, as in Go.
+fn workspace_files(ctx: &ImportResolveCtx<'_>, module_root: &str, go_pkg: &str) -> Vec<String> {
+    let Some((work_dir, work)) = ctx.index.go_workspace_for(ctx.from_file) else {
+        return Vec::new();
+    };
+    let used: Vec<String> = work
+        .uses
+        .iter()
+        .filter_map(|dir| normalize_rel_path(work_dir, dir))
+        .collect();
+    if !used.iter().any(|dir| dir == module_root) {
+        return Vec::new();
+    }
+    used.iter()
+        .filter_map(|root| {
+            let module = ctx.index.go_module_at(root)?.module.as_deref()?;
+            Some((module.len(), root.as_str(), package_suffix(go_pkg, module)?))
+        })
+        .max_by_key(|(len, ..)| *len)
+        .map(|(_, root, package)| package_files(ctx, root, package))
+        .unwrap_or_default()
 }
 
 fn package_files(ctx: &ImportResolveCtx<'_>, root: &str, package: &str) -> Vec<String> {
@@ -197,6 +406,26 @@ fn package_files(ctx: &ImportResolveCtx<'_>, root: &str, package: &str) -> Vec<S
         })
         .map(str::to_owned)
         .collect()
+}
+
+/// A `go.work` file: the module directories its `use` directives name.
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+pub(crate) struct GoWork {
+    uses: Vec<String>,
+}
+
+impl GoWork {
+    pub(crate) fn parse(source: &str) -> Self {
+        let mut work = Self::default();
+        for_each_directive(source, |directive, args, _| {
+            if let ("use", [dir]) = (directive, args)
+                && let Some(dir) = unquote_go_string(dir)
+            {
+                work.uses.push(dir.into_owned());
+            }
+        });
+        work
+    }
 }
 
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
@@ -243,27 +472,15 @@ fn normalize_absolute_path(path: &Path) -> PathBuf {
 }
 
 impl GoManifest {
+    pub(crate) fn module_path(&self) -> Option<&str> {
+        self.module.as_deref()
+    }
+
     pub(crate) fn parse(source: &str) -> Self {
         let mut manifest = Self::default();
-        let mut block = None;
-        for line in source.trim_start_matches('\u{feff}').lines() {
-            let words = manifest_words(line);
-            let (directive, args) = match words.as_slice() {
-                [")"] => {
-                    block = None;
-                    continue;
-                }
-                [directive, "("] if block.is_none() => {
-                    block = Some(*directive);
-                    continue;
-                }
-                [] => continue,
-                [directive, args @ ..] => {
-                    block.map_or((*directive, args), |block| (block, words.as_slice()))
-                }
-            };
+        for_each_directive(source, |directive, args, in_block| {
             match (directive, args) {
-                ("module", [path]) if block.is_none() => {
+                ("module", [path]) if !in_block => {
                     manifest.module = unquote_go_path(path).map(Cow::into_owned);
                 }
                 ("require", [path, version]) => {
@@ -276,7 +493,7 @@ impl GoManifest {
                 ("replace", args) => manifest.insert_replace(args),
                 _ => {}
             }
-        }
+        });
         manifest
     }
 
@@ -337,6 +554,31 @@ fn package_suffix<'a>(import: &'a str, module: &str) -> Option<&'a str> {
         Some(suffix)
     } else {
         suffix.strip_prefix('/').filter(|path| valid_go_path(path))
+    }
+}
+
+/// Call `each` with every directive of a `go.mod` or `go.work` file: the directive, its arguments,
+/// and whether it sits inside a `directive ( ... )` block, which names the directive once for
+/// every line.
+fn for_each_directive(source: &str, mut each: impl FnMut(&str, &[&str], bool)) {
+    let mut block = None;
+    for line in source.trim_start_matches('\u{feff}').lines() {
+        let words = manifest_words(line);
+        let (directive, args) = match words.as_slice() {
+            [")"] => {
+                block = None;
+                continue;
+            }
+            [directive, "("] if block.is_none() => {
+                block = Some(*directive);
+                continue;
+            }
+            [] => continue,
+            [directive, args @ ..] => {
+                block.map_or((*directive, args), |block| (block, words.as_slice()))
+            }
+        };
+        each(directive, args, block.is_some());
     }
 }
 
@@ -424,6 +666,75 @@ fn unquote_go_string(raw: &str) -> Option<Cow<'_, str>> {
 
 fn go_is_exported(name: &str) -> bool {
     name.chars().next().is_some_and(char::is_uppercase)
+}
+
+/// Index each `t.Run("name", func(...) {...})` under `body` as a test named the way `go test -run`
+/// names it, whitespace becoming `_`: `TestContextFile::serve_existing_file`. Subtests nest.
+/// Subtests named by a variable, as in table-driven tests, have no static name and are skipped.
+fn push_go_subtests(body: Node<'_>, parent: &str, out: &mut SpanBuilder<'_>) {
+    let src = out.source();
+    let mut stack = vec![body];
+    while let Some(node) = stack.pop() {
+        if let Some((name, func)) = go_subtest(node, src) {
+            let qualified = format!("{parent}::{name}");
+            out.push_decl(
+                DeclSpec::new(node, DeclKind::Function, &name)
+                    .qualified(qualified.clone())
+                    .test(true),
+            );
+            if let Some(inner) = func.child_by_field_name("body") {
+                push_go_subtests(inner, &qualified, out);
+            }
+            continue;
+        }
+        let mut cursor = node.walk();
+        let children: Vec<Node<'_>> = node.named_children(&mut cursor).collect();
+        stack.extend(children.into_iter().rev());
+    }
+}
+
+/// The subtest name and function of a `x.Run("name", func(...) {...})` call.
+fn go_subtest<'a>(call: Node<'a>, src: &[u8]) -> Option<(String, Node<'a>)> {
+    if call.kind() != "call_expression" {
+        return None;
+    }
+    let function = call.child_by_field_name("function")?;
+    if function.kind() != "selector_expression"
+        || function
+            .child_by_field_name("field")
+            .and_then(|field| field.utf8_text(src).ok())
+            != Some("Run")
+    {
+        return None;
+    }
+    let arguments = call.child_by_field_name("arguments")?;
+    let mut cursor = arguments.walk();
+    let mut args = arguments.named_children(&mut cursor);
+    let literal = args.next()?;
+    let func = args.next().filter(|func| func.kind() == "func_literal")?;
+    if !matches!(
+        literal.kind(),
+        "interpreted_string_literal" | "raw_string_literal"
+    ) {
+        return None;
+    }
+    let name: String = unquote_go_string(literal.utf8_text(src).ok()?)?
+        .chars()
+        .map(|ch| if ch.is_whitespace() { '_' } else { ch })
+        .collect();
+    (!name.is_empty() && !name.contains("::")).then_some((name, func))
+}
+
+/// The file's `package` clause.
+fn package_clause(root: Node<'_>) -> Option<Node<'_>> {
+    let mut cursor = root.walk();
+    root.named_children(&mut cursor)
+        .find(|child| child.kind() == "package_clause")
+}
+
+/// The name a `package` clause declares.
+fn go_package_name<'a>(clause: Node<'_>, src: &'a [u8]) -> Option<&'a str> {
+    find_first_descendant_text(clause, "package_identifier", src)
 }
 
 fn is_go_top_level(node: Node<'_>) -> bool {

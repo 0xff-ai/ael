@@ -1,4 +1,4 @@
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 use ael_ast::langs::typescript::{ts_external_specifier, ts_import_candidates};
@@ -3131,4 +3131,482 @@ fn every_documented_label_comment_form_is_scanned() {
             assert_eq!(tags, vec!["probe_tag".to_owned()], "{lang}: `{form}`");
         }
     }
+}
+
+/// External specifiers an import reaches, each with its first forwarding hop.
+type ExternalRoutes = Vec<(String, Option<(String, usize)>)>;
+
+/// Each import's workspace files and external specifiers, with the first forwarding hop.
+fn python_import_routes(
+    index: &SymbolIndex,
+    file: &str,
+) -> Vec<(Vec<ResolvedImportTarget>, ExternalRoutes)> {
+    index
+        .file_imports(file)
+        .map(|span| {
+            let resolution = index.resolve_import(span);
+            let external = resolution
+                .external
+                .iter()
+                .map(|hit| (hit.import.specifier().to_owned(), hit.via_reexport.clone()))
+                .collect();
+            (resolution.files, external)
+        })
+        .collect()
+}
+
+#[test]
+fn python_module_imports_reach_only_the_attributes_read_from_indexed_modules() {
+    let repo = TestRepo::non_git();
+    let caller = "pkg/app.py";
+    repo.write("pkg/__init__.py", "")
+        .write(
+            "pkg/cli.py",
+            "import platform\nfrom .helpers import shout\nfrom .noise import unused\ndef run(): pass\n",
+        )
+        .write("pkg/helpers.py", "def shout(): pass\n")
+        .write("pkg/noise.py", "def unused(): pass\n")
+        .write(
+            caller,
+            "from . import cli\nimport pkg.cli as tool\nimport pkg.cli\ncli.run()\ntool.shout()\npkg.cli.platform.system()\n",
+        );
+    let index = SymbolIndex::build(repo.root(), &[]);
+    let direct = |file: &str| ResolvedImportTarget {
+        file: file.into(),
+        via_reexport: None,
+    };
+    let routes = python_import_routes(&index, caller);
+    assert_eq!(routes.len(), 3);
+    // `cli.run` is defined in `cli.py`, so `cli.py`'s own imports stay out of the importer's.
+    assert_eq!(
+        routes[0],
+        (
+            vec![direct("pkg/__init__.py"), direct("pkg/cli.py")],
+            vec![]
+        )
+    );
+    assert_eq!(
+        routes[1],
+        (
+            vec![
+                direct("pkg/cli.py"),
+                ResolvedImportTarget {
+                    file: "pkg/helpers.py".into(),
+                    via_reexport: Some(("pkg/cli.py".into(), 2)),
+                },
+            ],
+            vec![]
+        )
+    );
+    assert_eq!(
+        routes[2],
+        (
+            vec![direct("pkg/cli.py")],
+            vec![("platform".into(), Some(("pkg/cli.py".into(), 1)))]
+        )
+    );
+}
+
+#[test]
+fn python_monorepo_projects_resolve_their_own_packages_first() {
+    let mut repo = TestRepo::new();
+    let caller = "libs/a/src/alpha/cli.py";
+    let manifest = "libs/a/pyproject.toml";
+    repo.write(manifest, "[project]\nname = \"a\"\n")
+        .write("libs/a/src/alpha/__init__.py", "def run(): pass\n")
+        .write("libs/a/common/__init__.py", "def make(): pass\n")
+        .write("libs/b/pyproject.toml", "[project]\nname = \"b\"\n")
+        .write("libs/b/beta/__init__.py", "def go(): pass\n")
+        .write("libs/b/ns/tool.py", "def use(): pass\n")
+        .write("libs/b/common/__init__.py", "def make(): pass\n")
+        .write("libs/c/pyproject.toml", "[project]\nname = \"c\"\n")
+        .write("libs/c/common/__init__.py", "def make(): pass\n")
+        .write(
+            caller,
+            "from alpha import run\nfrom common import make\nfrom beta import go\nfrom ns.tool import use\n",
+        )
+        .write("scripts/check.py", "from common import make\nfrom beta import go\n");
+    let revision = repo.commit("Python projects");
+    let ignore: [String; 0] = [];
+    let live = SymbolIndex::build(repo.root(), &ignore);
+    let expected = vec![
+        vec!["libs/a/src/alpha/__init__.py".to_owned()],
+        vec!["libs/a/common/__init__.py".to_owned()],
+        vec!["libs/b/beta/__init__.py".to_owned()],
+        vec!["libs/b/ns/tool.py".to_owned()],
+    ];
+    assert_eq!(resolved_imports(&live, caller), expected);
+    // Three projects provide `common`, so a file outside all of them resolves to none.
+    assert_eq!(
+        resolved_imports(&live, "scripts/check.py"),
+        vec![vec![], vec!["libs/b/beta/__init__.py".to_owned()]]
+    );
+    let at_revision = SymbolIndex::at_revision(repo.root(), &ignore, &revision).unwrap();
+    assert_eq!(resolved_imports(&at_revision, caller), expected);
+
+    // Without its manifest, `libs/a` is not a project: `alpha` is no longer found, and
+    // `common` comes from neither of the two projects that still provide it.
+    let mut incremental = live.clone();
+    incremental.remove_file(manifest);
+    std::fs::remove_file(repo.path(manifest)).unwrap();
+    let rebuilt = SymbolIndex::build(repo.root(), &ignore);
+    let without = vec![
+        vec![],
+        vec![],
+        vec!["libs/b/beta/__init__.py".to_owned()],
+        vec!["libs/b/ns/tool.py".to_owned()],
+    ];
+    assert_eq!(resolved_imports(&rebuilt, caller), without);
+    assert_eq!(resolved_imports(&incremental, caller), without);
+    assert!(!live.has_same_python_projects(&rebuilt));
+    assert!(incremental.has_same_python_projects(&rebuilt));
+}
+
+#[test]
+fn python_overloads_accessors_and_branch_definitions_are_one_symbol() {
+    let source = |setter_body: &str| {
+        format!(
+            "import sys\nfrom typing import overload\n\n\
+             class App:\n    @overload\n    def template_filter(self, name: int) -> int: ...\n    \
+             @overload\n    def template_filter(self, name: str) -> str: ...\n    \
+             def template_filter(self, name=None):\n        return name\n\n    \
+             @property\n    def size(self) -> int:\n        return 1\n\n    \
+             @size.setter\n    def size(self, value: int) -> None:\n        {setter_body}\n\n\
+             if sys.version_info >= (3, 11):\n    def now():\n        return 1\nelse:\n    \
+             def now():\n        return 2\n\n\
+             try:\n    from fast import parse\nexcept ImportError:\n    def parse(text):\n        \
+             return text\n\n\
+             def later():\n    pass\n\ndef later():\n    return 1\n"
+        )
+    };
+    let path = Path::new("pkg/app.py");
+    let spans = PythonLang.extract_symbols(path, &source("pass"));
+    let decls = |qualified: &str| -> Vec<&SymbolSpan> {
+        spans
+            .iter()
+            .filter(|span| span.qualified == qualified && !span.is_import())
+            .collect()
+    };
+    let [filter] = decls("App::template_filter")[..] else {
+        panic!("{spans:?}")
+    };
+    assert_eq!((filter.start_line(), filter.end_line()), (6, 10));
+    assert_eq!(
+        filter.signature(),
+        Some("def template_filter(self, name=None)")
+    );
+    let [size] = decls("App::size")[..] else {
+        panic!("{spans:?}")
+    };
+    assert_eq!((size.start_line(), size.end_line()), (13, 18));
+    assert_eq!(size.signature(), Some("def size(self) -> int"));
+    let [now] = decls("now")[..] else {
+        panic!("{spans:?}")
+    };
+    assert_eq!((now.start_line(), now.end_line()), (21, 25));
+    assert_eq!(decls("parse").len(), 1);
+    // Two plain definitions of one name are not variants of each other.
+    assert_eq!(decls("later").len(), 2);
+
+    let edited = PythonLang.extract_symbols(path, &source("return None"));
+    let edited_size = edited
+        .iter()
+        .find(|span| span.qualified == "App::size")
+        .unwrap();
+    assert_ne!(edited_size.body_hash(), size.body_hash());
+}
+
+#[test]
+fn python_nested_classes_qualify_through_their_enclosing_classes() {
+    let spans = PythonLang.extract_symbols(
+        Path::new("pkg/models.py"),
+        "class Model:\n    class Meta:\n        ordering = ['id']\n\n        def label(self):\n            \
+         return 'x'\n\n    class _Private:\n        def run(self):\n            pass\n\n\
+         def factory():\n    class Local:\n        pass\n    return Local\n",
+    );
+    assert_decls(
+        &spans,
+        "+Class:Model +Class:Model::Meta +Method:Model::Meta::label \
+         -Class:Model::_Private -Method:Model::_Private::run +Function:factory !Local",
+    );
+}
+
+#[test]
+fn python_tests_are_test_functions_and_methods_of_test_classes() {
+    let is_test = |spans: &[SymbolSpan], qualified: &str| {
+        spans
+            .iter()
+            .find(|span| span.qualified == qualified)
+            .unwrap_or_else(|| panic!("missing {qualified} in {spans:?}"))
+            .is_test()
+    };
+    let production = PythonLang.extract_symbols(
+        Path::new("pkg/app.py"),
+        "import unittest\n\nclass Flask:\n    def test_client(self):\n        pass\n\n\
+         class VectorStoreIntegrationTests:\n    def test_add(self):\n        pass\n\n\
+         class Checks(unittest.TestCase):\n    def test_parse(self):\n        pass\n\n\
+         def test_override():\n    pass\n",
+    );
+    assert!(!is_test(&production, "Flask::test_client"));
+    assert!(is_test(
+        &production,
+        "VectorStoreIntegrationTests::test_add"
+    ));
+    assert!(is_test(&production, "Checks::test_parse"));
+    assert!(is_test(&production, "test_override"));
+    assert_decls(&production, "+Method:Flask::test_client");
+
+    let fixtures = PythonLang.extract_symbols(
+        Path::new("tests/conftest.py"),
+        "import pytest\n\n@pytest.fixture\ndef app():\n    return 1\n\ndef test_ok(app):\n    pass\n",
+    );
+    assert!(!is_test(&fixtures, "app"));
+    assert!(is_test(&fixtures, "test_ok"));
+}
+
+#[test]
+fn python_enum_and_protocol_classes_declare_enums_and_interfaces() {
+    let spans = PythonLang.extract_symbols(
+        Path::new("pkg/kinds.py"),
+        "import enum\nimport typing as t\nfrom dataclasses import dataclass\n\n\
+         class Color(enum.Enum):\n    RED = 1\n\n\
+         class Level(int, enum.IntEnum):\n    LOW = 1\n\n\
+         class Reader(t.Protocol[T]):\n    def read(self) -> bytes: ...\n\n\
+         class Plain(metaclass=Meta):\n    pass\n\n\
+         @dataclass\nclass Point:\n    x: int\n",
+    );
+    assert_decls(
+        &spans,
+        "+Enum:Color +Enum:Level +Interface:Reader +Method:Reader::read +Class:Plain +Class:Point",
+    );
+}
+
+#[test]
+fn go_declarations_are_named_through_their_package_after_their_file() {
+    let index = index_with(&[
+        (
+            "context.go",
+            "package gin\n\ntype Context struct{}\n\nfunc (c *Context) JSON() {}\n",
+        ),
+        ("render/json.go", "package render\n\ntype JSON struct{}\n"),
+        (
+            "binding/binding.go",
+            "//go:build !nomsgpack\n\npackage binding\n\ntype Binding interface{}\n",
+        ),
+        (
+            "binding/binding_nomsgpack.go",
+            "//go:build nomsgpack\n\npackage binding\n\ntype Binding interface{}\n",
+        ),
+        ("api/v2/client.go", "package api\n\ntype Client struct{}\n"),
+    ]);
+    let files = |index: &SymbolIndex, anchor: &str| -> Vec<String> {
+        index
+            .resolve(anchor)
+            .map(|span| span.file.as_str().to_owned())
+            .collect()
+    };
+    assert_eq!(files(&index, "gin.Context"), ["context.go"]);
+    assert_eq!(files(&index, "gin::Context::JSON"), ["context.go"]);
+    assert_eq!(files(&index, "render.JSON"), ["render/json.go"]);
+    assert_eq!(files(&index, "api.Client"), ["api/v2/client.go"]);
+    assert_eq!(files(&index, "v2::Client"), ["api/v2/client.go"]);
+    // `binding.go` is also `binding::Binding` through its file name, which wins.
+    assert_eq!(files(&index, "binding.Binding"), ["binding/binding.go"]);
+    assert_eq!(
+        files(&index, "binding_nomsgpack::Binding"),
+        ["binding/binding_nomsgpack.go"]
+    );
+    // Lock keys stay the file names.
+    let context = index.resolve("gin.Context").next().unwrap();
+    assert_eq!(context.canonical_name(), "context::Context");
+
+    // A name through a file wins over the same name through another package.
+    let shadowed = index_with(&[
+        ("render/json.go", "package render\n\ntype JSON struct{}\n"),
+        ("api/render.go", "package api\n\ntype JSON struct{}\n"),
+    ]);
+    assert_eq!(files(&shadowed, "render::JSON"), ["api/render.go"]);
+    assert_eq!(files(&shadowed, "render::json::JSON"), ["render/json.go"]);
+}
+
+#[test]
+fn go_workspace_modules_resolve_each_others_packages() {
+    let repo = TestRepo::non_git();
+    let caller = "app/main.go";
+    let caller_source = "package main\nimport \"example.com/lib/util\"\n";
+    repo.write(
+        "go.work",
+        "go 1.22\n\nuse (\n\t./app\n\t\"./lib\" // shared code\n)\n",
+    )
+    .write(
+        "app/go.mod",
+        "module example.com/app\n\nrequire example.com/lib v1.0.0\n",
+    )
+    .write(caller, caller_source)
+    .write("lib/go.mod", "module example.com/lib\n")
+    .write("lib/util/util.go", "package util\n")
+    .write("tool/go.mod", "module example.com/tool\n")
+    .write("tool/main.go", caller_source);
+    let index = SymbolIndex::build(repo.root(), &[]);
+    assert_eq!(
+        resolved_imports(&index, caller),
+        vec![vec!["lib/util/util.go".to_owned()]]
+    );
+    // `tool` is not in the workspace, so the import stays external there.
+    assert_eq!(
+        resolved_imports(&index, "tool/main.go"),
+        vec![Vec::<String>::new()]
+    );
+
+    let mut incremental = index.clone();
+    incremental.remove_file("go.work");
+    std::fs::remove_file(repo.path("go.work")).unwrap();
+    let rebuilt = SymbolIndex::build(repo.root(), &[]);
+    for index in [&incremental, &rebuilt] {
+        assert_eq!(resolved_imports(index, caller), vec![Vec::<String>::new()]);
+    }
+    assert!(incremental.has_same_go_modules(&rebuilt));
+    assert!(!index.has_same_go_modules(&rebuilt));
+}
+
+#[test]
+fn go_subtests_with_literal_names_are_nested_test_symbols() {
+    let spans = extract_symbols(
+        Path::new("context_test.go"),
+        "package gin\n\nimport \"testing\"\n\nfunc TestContextFile(t *testing.T) {\n\
+         \tt.Run(\"serve existing file\", func(t *testing.T) {\n\
+         \t\tt.Run(`HEAD  request`, func(t *testing.T) {})\n\t})\n\
+         \tfor _, tc := range cases {\n\t\tt.Run(tc.name, func(t *testing.T) {})\n\t}\n}\n\n\
+         func helper(t *testing.T) {\n\tt.Run(\"not a test\", func(t *testing.T) {})\n}\n",
+    );
+    let tests: Vec<&str> = spans
+        .iter()
+        .filter(|span| span.is_test())
+        .map(|span| span.qualified.as_str())
+        .collect();
+    assert_eq!(
+        tests,
+        [
+            "TestContextFile",
+            "TestContextFile::serve_existing_file",
+            "TestContextFile::serve_existing_file::HEAD__request",
+        ]
+    );
+}
+
+/// Each import's workspace files with the names it reads from each, in import order. A file
+/// without names can supply any name.
+fn import_names(index: &SymbolIndex, file: &str) -> Vec<BTreeMap<String, Option<Vec<String>>>> {
+    index
+        .file_imports(file)
+        .map(|span| {
+            let resolution = index.resolve_import(span);
+            resolution
+                .files
+                .iter()
+                .map(|target| {
+                    let names = resolution
+                        .names
+                        .get(&target.file)
+                        .map(|names| names.iter().cloned().collect());
+                    (target.file.clone(), names)
+                })
+                .collect()
+        })
+        .collect()
+}
+
+fn names(list: &[&str]) -> Option<Vec<String>> {
+    Some(list.iter().map(|name| (*name).to_owned()).collect())
+}
+
+#[test]
+fn go_imports_read_the_exported_names_selected_through_their_package_name() {
+    let repo = TestRepo::non_git();
+    repo.write("go.mod", "module example.com/app\n")
+        .write(
+            "store/store.go",
+            "package store\n\nfunc Get() {}\n\ntype Client struct{}\n\nfunc (c *Client) Get() {}\n\nfunc unexported() {}\n",
+        )
+        .write("client/v3/client.go", "package clientv3\n\nfunc New() {}\n")
+        .write(
+            "client/v3/build.go",
+            "//go:build ignore\n\npackage main\n\nfunc main() {}\n",
+        )
+        .write(
+            "api/api.go",
+            "package api\n\nimport (\n\t\"example.com/app/client/v3\"\n\t\"example.com/app/store\"\n)\n\nvar shared store.Client\n\nfunc Serve(c *store.Client) {\n\tstore.Get()\n\tclientv3.New()\n\t_ = store.Client{}\n}\n",
+        )
+        .write(
+            "api/alias.go",
+            "package api\n\nimport s \"example.com/app/store\"\n\nfunc Alias() { s.Get() }\n",
+        )
+        .write(
+            "api/dot.go",
+            "package api\n\nimport . \"example.com/app/store\"\n\nfunc Dot() { Get() }\n",
+        )
+        .write(
+            "api/blank.go",
+            "package api\n\nimport _ \"example.com/app/store\"\n",
+        );
+    let index = SymbolIndex::build(repo.root(), &[]);
+    let store = "store/store.go".to_owned();
+
+    // A package used only as a type is read, and the package clause, not the path's last
+    // element, names an unaliased import, even beside a build-ignored `package main` file.
+    assert_eq!(
+        import_names(&index, "api/api.go"),
+        vec![
+            BTreeMap::from([
+                ("client/v3/build.go".to_owned(), names(&["New"])),
+                ("client/v3/client.go".to_owned(), names(&["New"])),
+            ]),
+            BTreeMap::from([(store.clone(), names(&["Client", "Get"]))]),
+        ]
+    );
+    assert_eq!(
+        import_names(&index, "api/alias.go"),
+        vec![BTreeMap::from([(store.clone(), names(&["Get"]))])]
+    );
+    assert_eq!(
+        import_names(&index, "api/dot.go"),
+        vec![BTreeMap::from([(store.clone(), None)])],
+        "a dot import can read any exported name"
+    );
+    assert_eq!(
+        import_names(&index, "api/blank.go"),
+        vec![BTreeMap::from([(store, names(&[]))])],
+        "a blank import reads no name"
+    );
+}
+
+#[test]
+fn python_imports_read_the_names_they_reach_through_reexports_and_submodules() {
+    let repo = TestRepo::non_git();
+    repo.write("pkg/__init__.py", "from ._impl import Widget as Gadget\n")
+        .write("pkg/_impl.py", "class Widget:\n    pass\n")
+        .write("pkg/sub.py", "class Foo:\n    pass\n\ndef helper():\n    pass\n")
+        .write(
+            "pkg/conf.py",
+            "class Config:\n    def load(self):\n        pass\n\ndef load():\n    pass\n",
+        )
+        .write("pkg/whole.py", "def anything():\n    pass\n")
+        .write(
+            "app.py",
+            "from pkg import Gadget\nfrom pkg import sub\nfrom pkg.conf import Config\nimport pkg.whole as whole\n\ndef run():\n    sub.Foo()\n    Config.load()\n    print(whole)\n    return Gadget()\n",
+        );
+    let index = SymbolIndex::build(repo.root(), &[]);
+    let routes = import_names(&index, "app.py");
+    // A renamed re-export reads the definition's own name where it is defined.
+    assert_eq!(routes[0].get("pkg/_impl.py"), Some(&names(&["Widget"])));
+    assert_eq!(routes[0].get("pkg/__init__.py"), Some(&names(&["Gadget"])));
+    // A submodule bound by `from pkg import sub` reads the attributes taken from it.
+    assert_eq!(routes[1].get("pkg/sub.py"), Some(&names(&["Foo"])));
+    // An attribute of an imported class is not a module-level name.
+    assert_eq!(
+        routes[2],
+        BTreeMap::from([("pkg/conf.py".to_owned(), names(&["Config"]))])
+    );
+    // A module object used whole can supply any name.
+    assert_eq!(routes[3].get("pkg/whole.py"), Some(&None));
 }
