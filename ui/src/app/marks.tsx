@@ -7,21 +7,11 @@ import { createContext, use, useMemo } from 'react';
 import { anchorsQuery, diffQuery, staticDemo, useCheckReport } from '../ael/api';
 import { anchoredKeys, type Graph } from '../ael/graph';
 import { keyOf } from '../ael/keys';
+import { DIFF_LETTER, type DiffMark, type MarkData, marksOn } from '../ael/marks';
 import type { AnchorLockKind, CheckReport, ContextEnvelope, DiffReport } from '../ael/schema';
-import { type Mark, marksOf, type ShellSearch } from '../ael/search';
+import { marksOf, type ShellSearch } from '../ael/search';
 
-import type { DiffMark } from './diff';
-
-export { DIFF_LETTER, type DiffMark } from './diff';
-
-export interface MarkData {
-  on: ReadonlySet<Mark>;
-  /** Unwaived findings per entity. */
-  health?: ReadonlyMap<string, number>;
-  diff?: ReadonlyMap<string, DiffMark>;
-  /** Lock kinds over the entity's resolved anchors. */
-  locked?: ReadonlyMap<string, ReadonlySet<AnchorLockKind>>;
-}
+export { DIFF_LETTER, type DiffMark, type MarkData, marksOn };
 
 const NONE: MarkData = { on: new Set() };
 const MarksContext = createContext<MarkData>(NONE);
@@ -81,16 +71,4 @@ export function useMarkData(ws: string, graph: Graph, search: ShellSearch): Mark
     }),
     [marks, health, changed, locked],
   );
-}
-
-/** The marks on one entity, as words: what a rail row's glyphs and a heading's line say. */
-export function marksOn(data: MarkData, key: string): string[] {
-  const out: string[] = [];
-  const findings = data.health?.get(key);
-  if (findings !== undefined) out.push(findings === 1 ? '1 finding' : `${findings} findings`);
-  const change = data.diff?.get(key);
-  if (change !== undefined) out.push(change);
-  const locks = data.locked?.get(key);
-  if (locks !== undefined) out.push(`locked: ${[...locks].join(', ')}`);
-  return out;
 }

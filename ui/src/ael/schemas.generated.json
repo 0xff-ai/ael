@@ -803,68 +803,6 @@
         "enum": ["<=", "<", ">=", ">", "=="],
         "type": "string"
       },
-      "CodeRef": {
-        "description": "Typed implementation anchor inside `impl.Bind.code` (`impl.symbol(...) | impl.file(...) | impl.label(...)`).",
-        "oneOf": [
-          {
-            "additionalProperties": false,
-            "description": "Reference to an AST symbol, optionally disambiguated by repository-relative file path\n(`impl.symbol(\"wal::Wal::append\")` or `impl.symbol(\"append\", file = \"src/wal.rs\")`).",
-            "properties": {
-              "file": {
-                "type": "string"
-              },
-              "kind": {
-                "const": "symbol",
-                "type": "string"
-              },
-              "name": {
-                "type": "string"
-              },
-              "purpose": {
-                "type": ["string", "null"]
-              }
-            },
-            "required": ["kind", "name"],
-            "type": "object"
-          },
-          {
-            "additionalProperties": false,
-            "description": "Reference to an exact repository-relative file (`impl.file(\"migrations/001.sql\")`).",
-            "properties": {
-              "kind": {
-                "const": "file",
-                "type": "string"
-              },
-              "path": {
-                "type": "string"
-              },
-              "purpose": {
-                "type": ["string", "null"]
-              }
-            },
-            "required": ["kind", "path"],
-            "type": "object"
-          },
-          {
-            "additionalProperties": false,
-            "description": "Reference to an inline `@ael-label <tag>` source marker (`impl.label(\"wal-fsync\")`).",
-            "properties": {
-              "kind": {
-                "const": "label",
-                "type": "string"
-              },
-              "purpose": {
-                "type": ["string", "null"]
-              },
-              "tag": {
-                "type": "string"
-              }
-            },
-            "required": ["kind", "tag"],
-            "type": "object"
-          }
-        ]
-      },
       "CodeSnippet": {
         "additionalProperties": false,
         "description": "Bounded source code excerpt resolved for an anchor in a [`ContextEnvelope`].",
@@ -1307,7 +1245,7 @@
         "properties": {
           "aliases": {
             "items": {
-              "type": "string"
+              "$ref": "#/$defs/EntityId"
             },
             "type": "array"
           },
@@ -1784,7 +1722,7 @@
         "properties": {
           "code": {
             "items": {
-              "$ref": "#/$defs/CodeRef"
+              "$ref": "#/$defs/SourceAnchor"
             },
             "type": "array"
           },
@@ -1808,7 +1746,7 @@
           },
           "verified_by": {
             "items": {
-              "$ref": "#/$defs/VerifierRef"
+              "$ref": "#/$defs/SourceAnchor"
             },
             "type": "array"
           }
@@ -2177,6 +2115,68 @@
         "required": ["entity", "anchor", "file", "start_line", "end_line", "qualified", "dirty"],
         "type": "object"
       },
+      "SourceAnchor": {
+        "description": "Typed source-code or verification anchor inside `impl.Bind.code` and `impl.Bind.verified_by`\n(`impl.symbol(...) | impl.file(...) | impl.label(...)`).",
+        "oneOf": [
+          {
+            "additionalProperties": false,
+            "description": "Reference to an AST symbol, optionally disambiguated by repository-relative file path\n(`impl.symbol(\"wal::Wal::append\")` or `impl.symbol(\"append\", file = \"src/wal.rs\")`).",
+            "properties": {
+              "file": {
+                "type": "string"
+              },
+              "kind": {
+                "const": "symbol",
+                "type": "string"
+              },
+              "name": {
+                "type": "string"
+              },
+              "purpose": {
+                "type": ["string", "null"]
+              }
+            },
+            "required": ["kind", "name"],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "Reference to an inline `@ael-label <tag>` source marker (`impl.label(\"wal-fsync\")`).",
+            "properties": {
+              "kind": {
+                "const": "label",
+                "type": "string"
+              },
+              "purpose": {
+                "type": ["string", "null"]
+              },
+              "tag": {
+                "type": "string"
+              }
+            },
+            "required": ["kind", "tag"],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "Reference to an exact repository-relative file (`impl.file(\"migrations/001.sql\")`).",
+            "properties": {
+              "kind": {
+                "const": "file",
+                "type": "string"
+              },
+              "path": {
+                "type": "string"
+              },
+              "purpose": {
+                "type": ["string", "null"]
+              }
+            },
+            "required": ["kind", "path"],
+            "type": "object"
+          }
+        ]
+      },
       "StateAccess": {
         "description": "Cross-component access policy for a `State` entity matching `ontology/ael/arch.k`.",
         "enum": ["owner_only", "shared_read", "shared_write"],
@@ -2477,68 +2477,6 @@
         ],
         "description": "Concrete target-owned entity referenced by [`ComponentUse::parts`]\n(`OperationRef | StateRef | ConfigRef`, matching `ontology/ael/arch.k`)."
       },
-      "VerifierRef": {
-        "description": "Typed verification target inside `impl.Bind.verified_by`\n(`impl.symbol(...) | impl.label(...) | impl.file(...)`).",
-        "oneOf": [
-          {
-            "additionalProperties": false,
-            "description": "Reference to an AST symbol, optionally disambiguated by repository-relative file path\n(`impl.symbol(\"wal::Wal::append\")` or `impl.symbol(\"append\", file = \"src/wal.rs\")`).",
-            "properties": {
-              "file": {
-                "type": "string"
-              },
-              "kind": {
-                "const": "symbol",
-                "type": "string"
-              },
-              "name": {
-                "type": "string"
-              },
-              "purpose": {
-                "type": ["string", "null"]
-              }
-            },
-            "required": ["kind", "name"],
-            "type": "object"
-          },
-          {
-            "additionalProperties": false,
-            "description": "Reference to an inline `@ael-label <tag>` source marker (`impl.label(\"wal-fsync\")`).",
-            "properties": {
-              "kind": {
-                "const": "label",
-                "type": "string"
-              },
-              "purpose": {
-                "type": ["string", "null"]
-              },
-              "tag": {
-                "type": "string"
-              }
-            },
-            "required": ["kind", "tag"],
-            "type": "object"
-          },
-          {
-            "additionalProperties": false,
-            "description": "Reference to an exact repository-relative file (`impl.file(\"migrations/001.sql\")`).",
-            "properties": {
-              "kind": {
-                "const": "file",
-                "type": "string"
-              },
-              "path": {
-                "type": "string"
-              },
-              "purpose": {
-                "type": ["string", "null"]
-              }
-            },
-            "required": ["kind", "path"],
-            "type": "object"
-          }
-        ]
-      },
       "Visibility": {
         "description": "Component encapsulation visibility matching `ontology/ael/arch.k`.",
         "enum": ["public", "internal"],
@@ -2547,7 +2485,7 @@
     },
     "$schema": "https://json-schema.org/draft/2020-12/schema",
     "additionalProperties": false,
-    "description": "Deterministic, self-renderable context envelope tailored for an engineering target.",
+    "description": "Deterministic, self-renderable context envelope tailored for an engineering target.\n\nWraps [`ael_model::views::ContextEnvelope`] transparently on the wire while carrying internal\nbudget/rendering metadata used by `ael-engine`.",
     "properties": {
       "budget": {
         "$ref": "#/$defs/TokenBudget"
@@ -3510,6 +3448,7 @@
       },
       "AnchoredSymbolDto": {
         "additionalProperties": false,
+        "description": "Source symbol anchored by one or more AEL entities in a file.",
         "properties": {
           "entities": {
             "items": {
@@ -3556,6 +3495,7 @@
       },
       "BoundVerifierDto": {
         "additionalProperties": false,
+        "description": "Bound verifier projected onto a file's edit contract.",
         "properties": {
           "entity": {
             "type": "string"
@@ -3583,6 +3523,7 @@
         "type": "object"
       },
       "ContractNoteCode": {
+        "description": "Machine-readable code for a [`ContractNoteDto`].",
         "enum": [
           "unowned",
           "tests_not_boundary_checked",
@@ -3593,6 +3534,7 @@
       },
       "ContractNoteDto": {
         "additionalProperties": false,
+        "description": "Informational note attached to an [`EditContract`].",
         "properties": {
           "code": {
             "$ref": "#/$defs/ContractNoteCode"
@@ -3611,6 +3553,7 @@
       },
       "DecisionRefDto": {
         "additionalProperties": false,
+        "description": "Governing decision reference projected onto a file's edit contract.",
         "properties": {
           "entity": {
             "type": "string"
@@ -3624,7 +3567,7 @@
       },
       "EditContract": {
         "additionalProperties": false,
-        "description": "Local obligations for a repository file or directory.",
+        "description": "Local obligations for a repository file or directory.\n\nWraps [`ael_model::views::EditContract`] transparently on the wire while adding workspace\nprojection and Askama Markdown rendering.",
         "properties": {
           "also_in_scope": {
             "$ref": "#/$defs/AlsoInScopeDto",
@@ -3760,12 +3703,18 @@
           }
         ]
       },
+      "Effect": {
+        "description": "Runtime hazard classification for `Operation.effects` and `Flow.effects`.",
+        "enum": ["blocking", "allocates", "io", "unsafe"],
+        "type": "string"
+      },
       "EffectForbidDto": {
         "additionalProperties": false,
+        "description": "Forbidden runtime effects projected onto a file's edit contract.",
         "properties": {
           "effects": {
             "items": {
-              "type": "string"
+              "$ref": "#/$defs/Effect"
             },
             "type": "array"
           },
@@ -3780,11 +3729,13 @@
         "type": "object"
       },
       "FileKind": {
+        "description": "Classification of a file or directory target in an [`EditContract`].",
         "enum": ["directory", "source", "test", "other"],
         "type": "string"
       },
       "ForbidRuleDto": {
         "additionalProperties": false,
+        "description": "Forbidden dependency rule projected onto a file's edit contract.",
         "properties": {
           "declared_by": {
             "type": "string"
@@ -3807,6 +3758,7 @@
       },
       "ItemError": {
         "additionalProperties": false,
+        "description": "Per-item error payload shared by batch contract and history reports.",
         "properties": {
           "code": {
             "$ref": "#/$defs/ItemErrorCode"
@@ -3819,15 +3771,18 @@
         "type": "object"
       },
       "ItemErrorCode": {
+        "description": "Machine-readable error code for a failed item in a batch report.",
         "enum": ["outside_repo", "invalid_path", "unknown_target", "workspace_error"],
         "type": "string"
       },
       "LockState": {
+        "description": "Signature lock status for an [`AnchoredSymbolDto`].",
         "enum": ["unavailable", "match", "unlocked", "signature_changed"],
         "type": "string"
       },
       "OperationContractDto": {
         "additionalProperties": false,
+        "description": "Operation contract details attached to an anchored symbol.",
         "properties": {
           "errors": {
             "additionalProperties": {
@@ -3863,6 +3818,7 @@
       },
       "OwnerRef": {
         "additionalProperties": false,
+        "description": "Owning component metadata for a file in an [`EditContract`].",
         "properties": {
           "entity": {
             "type": "string"
@@ -3889,11 +3845,13 @@
         "type": "object"
       },
       "ScopeLevel": {
+        "description": "Specificity level at which a rule applies to a file.",
         "enum": ["symbol", "component", "ancestor"],
         "type": "string"
       },
       "ScopedRuleDto": {
         "additionalProperties": false,
+        "description": "Invariant or constraint scoped to a file's symbol, owning component, or ancestor component.",
         "properties": {
           "category": {
             "type": "string"
@@ -4012,7 +3970,7 @@
   "GitState": {
     "$schema": "https://json-schema.org/draft/2020-12/schema",
     "additionalProperties": false,
-    "description": "Compact Git worktree status summary for UI top-bar and tooling surfaces.",
+    "description": "Snapshot of a workspace's Git working-tree state (`branch`, `head`, `dirty`).",
     "properties": {
       "branch": {
         "description": "Active local branch short name, or `None` on detached HEAD / non-Git directory.",
@@ -4286,7 +4244,7 @@
       },
       "HistoryReport": {
         "additionalProperties": false,
-        "description": "Complete provenance and rationale report for an entity (`ael history <id>`).",
+        "description": "Complete provenance and rationale report for an entity (`ael history <id>`).\n\nWraps [`ael_model::views::HistoryReport`] transparently on the wire while adding local Git\nprovenance tracing and Markdown rendering.",
         "properties": {
           "active_changes": {
             "items": {
@@ -4296,7 +4254,7 @@
           },
           "aliases": {
             "items": {
-              "type": "string"
+              "$ref": "#/$defs/EntityId"
             },
             "type": "array"
           },
@@ -4409,6 +4367,7 @@
       },
       "ItemError": {
         "additionalProperties": false,
+        "description": "Per-item error payload shared by batch contract and history reports.",
         "properties": {
           "code": {
             "$ref": "#/$defs/ItemErrorCode"
@@ -4421,6 +4380,7 @@
         "type": "object"
       },
       "ItemErrorCode": {
+        "description": "Machine-readable error code for a failed item in a batch report.",
         "enum": ["outside_repo", "invalid_path", "unknown_target", "workspace_error"],
         "type": "string"
       },
@@ -5043,7 +5003,7 @@
     },
     "$schema": "https://json-schema.org/draft/2020-12/schema",
     "additionalProperties": false,
-    "description": "Complete provenance and rationale report for an entity (`ael history <id>`).",
+    "description": "Complete provenance and rationale report for an entity (`ael history <id>`).\n\nWraps [`ael_model::views::HistoryReport`] transparently on the wire while adding local Git\nprovenance tracing and Markdown rendering.",
     "properties": {
       "active_changes": {
         "items": {
@@ -5053,7 +5013,7 @@
       },
       "aliases": {
         "items": {
-          "type": "string"
+          "$ref": "#/$defs/EntityId"
         },
         "type": "array"
       },
@@ -5157,6 +5117,11 @@
         "enum": ["complete", "partial"],
         "type": "string"
       },
+      "Effect": {
+        "description": "Runtime hazard classification for `Operation.effects` and `Flow.effects`.",
+        "enum": ["blocking", "allocates", "io", "unsafe"],
+        "type": "string"
+      },
       "MapComponent": {
         "additionalProperties": false,
         "description": "One internal component: its place in the tree, its boundaries, and its statement.",
@@ -5197,7 +5162,7 @@
         "properties": {
           "effects": {
             "items": {
-              "type": "string"
+              "$ref": "#/$defs/Effect"
             },
             "type": "array"
           },
@@ -5241,7 +5206,7 @@
     },
     "$schema": "https://json-schema.org/draft/2020-12/schema",
     "additionalProperties": false,
-    "description": "The system map: components with what they own and forbid, then the rules across them.",
+    "description": "The system map: components with what they own and forbid, then the rules across them.\n\nWraps [`ael_model::views::MapReport`] transparently on the wire while adding Askama Markdown\nrendering.",
     "properties": {
       "components": {
         "description": "Internal components, each subtree after its parent.",
@@ -5458,6 +5423,11 @@
         },
         "required": ["from", "to", "transitive"],
         "type": "object"
+      },
+      "EdgePrecision": {
+        "description": "Granularity of an observed import edge between two components or groups.",
+        "enum": ["file-level", "file-level (direct-include on C)"],
+        "type": "string"
       },
       "FailingForbidRow": {
         "additionalProperties": false,
@@ -5812,7 +5782,7 @@
             "type": "integer"
           },
           "precision": {
-            "type": "string"
+            "$ref": "#/$defs/EdgePrecision"
           },
           "samples": {
             "items": {
@@ -6036,68 +6006,6 @@
         "description": "Comparison operator for a quantitative [`Bound`] matching `ontology/ael/base.k`.",
         "enum": ["<=", "<", ">=", ">", "=="],
         "type": "string"
-      },
-      "CodeRef": {
-        "description": "Typed implementation anchor inside `impl.Bind.code` (`impl.symbol(...) | impl.file(...) | impl.label(...)`).",
-        "oneOf": [
-          {
-            "additionalProperties": false,
-            "description": "Reference to an AST symbol, optionally disambiguated by repository-relative file path\n(`impl.symbol(\"wal::Wal::append\")` or `impl.symbol(\"append\", file = \"src/wal.rs\")`).",
-            "properties": {
-              "file": {
-                "type": "string"
-              },
-              "kind": {
-                "const": "symbol",
-                "type": "string"
-              },
-              "name": {
-                "type": "string"
-              },
-              "purpose": {
-                "type": ["string", "null"]
-              }
-            },
-            "required": ["kind", "name"],
-            "type": "object"
-          },
-          {
-            "additionalProperties": false,
-            "description": "Reference to an exact repository-relative file (`impl.file(\"migrations/001.sql\")`).",
-            "properties": {
-              "kind": {
-                "const": "file",
-                "type": "string"
-              },
-              "path": {
-                "type": "string"
-              },
-              "purpose": {
-                "type": ["string", "null"]
-              }
-            },
-            "required": ["kind", "path"],
-            "type": "object"
-          },
-          {
-            "additionalProperties": false,
-            "description": "Reference to an inline `@ael-label <tag>` source marker (`impl.label(\"wal-fsync\")`).",
-            "properties": {
-              "kind": {
-                "const": "label",
-                "type": "string"
-              },
-              "purpose": {
-                "type": ["string", "null"]
-              },
-              "tag": {
-                "type": "string"
-              }
-            },
-            "required": ["kind", "tag"],
-            "type": "object"
-          }
-        ]
       },
       "CodeSnippet": {
         "additionalProperties": false,
@@ -6437,7 +6345,7 @@
       },
       "ContextEnvelope": {
         "additionalProperties": false,
-        "description": "Deterministic, self-renderable context envelope tailored for an engineering target.",
+        "description": "Deterministic, self-renderable context envelope tailored for an engineering target.\n\nWraps [`ael_model::views::ContextEnvelope`] transparently on the wire while carrying internal\nbudget/rendering metadata used by `ael-engine`.",
         "properties": {
           "budget": {
             "$ref": "#/$defs/TokenBudget"
@@ -6679,7 +6587,7 @@
         "properties": {
           "aliases": {
             "items": {
-              "type": "string"
+              "$ref": "#/$defs/EntityId"
             },
             "type": "array"
           },
@@ -7156,7 +7064,7 @@
         "properties": {
           "code": {
             "items": {
-              "$ref": "#/$defs/CodeRef"
+              "$ref": "#/$defs/SourceAnchor"
             },
             "type": "array"
           },
@@ -7180,7 +7088,7 @@
           },
           "verified_by": {
             "items": {
-              "$ref": "#/$defs/VerifierRef"
+              "$ref": "#/$defs/SourceAnchor"
             },
             "type": "array"
           }
@@ -7549,6 +7457,68 @@
         "required": ["entity", "anchor", "file", "start_line", "end_line", "qualified", "dirty"],
         "type": "object"
       },
+      "SourceAnchor": {
+        "description": "Typed source-code or verification anchor inside `impl.Bind.code` and `impl.Bind.verified_by`\n(`impl.symbol(...) | impl.file(...) | impl.label(...)`).",
+        "oneOf": [
+          {
+            "additionalProperties": false,
+            "description": "Reference to an AST symbol, optionally disambiguated by repository-relative file path\n(`impl.symbol(\"wal::Wal::append\")` or `impl.symbol(\"append\", file = \"src/wal.rs\")`).",
+            "properties": {
+              "file": {
+                "type": "string"
+              },
+              "kind": {
+                "const": "symbol",
+                "type": "string"
+              },
+              "name": {
+                "type": "string"
+              },
+              "purpose": {
+                "type": ["string", "null"]
+              }
+            },
+            "required": ["kind", "name"],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "Reference to an inline `@ael-label <tag>` source marker (`impl.label(\"wal-fsync\")`).",
+            "properties": {
+              "kind": {
+                "const": "label",
+                "type": "string"
+              },
+              "purpose": {
+                "type": ["string", "null"]
+              },
+              "tag": {
+                "type": "string"
+              }
+            },
+            "required": ["kind", "tag"],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "Reference to an exact repository-relative file (`impl.file(\"migrations/001.sql\")`).",
+            "properties": {
+              "kind": {
+                "const": "file",
+                "type": "string"
+              },
+              "path": {
+                "type": "string"
+              },
+              "purpose": {
+                "type": ["string", "null"]
+              }
+            },
+            "required": ["kind", "path"],
+            "type": "object"
+          }
+        ]
+      },
       "StateAccess": {
         "description": "Cross-component access policy for a `State` entity matching `ontology/ael/arch.k`.",
         "enum": ["owner_only", "shared_read", "shared_write"],
@@ -7848,68 +7818,6 @@
           }
         ],
         "description": "Concrete target-owned entity referenced by [`ComponentUse::parts`]\n(`OperationRef | StateRef | ConfigRef`, matching `ontology/ael/arch.k`)."
-      },
-      "VerifierRef": {
-        "description": "Typed verification target inside `impl.Bind.verified_by`\n(`impl.symbol(...) | impl.label(...) | impl.file(...)`).",
-        "oneOf": [
-          {
-            "additionalProperties": false,
-            "description": "Reference to an AST symbol, optionally disambiguated by repository-relative file path\n(`impl.symbol(\"wal::Wal::append\")` or `impl.symbol(\"append\", file = \"src/wal.rs\")`).",
-            "properties": {
-              "file": {
-                "type": "string"
-              },
-              "kind": {
-                "const": "symbol",
-                "type": "string"
-              },
-              "name": {
-                "type": "string"
-              },
-              "purpose": {
-                "type": ["string", "null"]
-              }
-            },
-            "required": ["kind", "name"],
-            "type": "object"
-          },
-          {
-            "additionalProperties": false,
-            "description": "Reference to an inline `@ael-label <tag>` source marker (`impl.label(\"wal-fsync\")`).",
-            "properties": {
-              "kind": {
-                "const": "label",
-                "type": "string"
-              },
-              "purpose": {
-                "type": ["string", "null"]
-              },
-              "tag": {
-                "type": "string"
-              }
-            },
-            "required": ["kind", "tag"],
-            "type": "object"
-          },
-          {
-            "additionalProperties": false,
-            "description": "Reference to an exact repository-relative file (`impl.file(\"migrations/001.sql\")`).",
-            "properties": {
-              "kind": {
-                "const": "file",
-                "type": "string"
-              },
-              "path": {
-                "type": "string"
-              },
-              "purpose": {
-                "type": ["string", "null"]
-              }
-            },
-            "required": ["kind", "path"],
-            "type": "object"
-          }
-        ]
       },
       "Visibility": {
         "description": "Component encapsulation visibility matching `ontology/ael/arch.k`.",
@@ -8578,7 +8486,7 @@
             "type": "array"
           },
           "kind": {
-            "type": "string"
+            "$ref": "#/$defs/BuildUnitKind"
           },
           "name": {
             "type": "string"
@@ -8589,6 +8497,11 @@
         },
         "required": ["name", "kind", "root"],
         "type": "object"
+      },
+      "BuildUnitKind": {
+        "description": "Ecosystem / manifest kind for a discovered [`BuildUnit`].",
+        "enum": ["cargo", "npm", "go", "python"],
+        "type": "string"
       },
       "CodeOwnerRule": {
         "additionalProperties": false,
@@ -8606,6 +8519,11 @@
         },
         "required": ["pattern", "owners"],
         "type": "object"
+      },
+      "EdgePrecision": {
+        "description": "Granularity of an observed import edge between two components or groups.",
+        "enum": ["file-level", "file-level (direct-include on C)"],
+        "type": "string"
       },
       "GitHistoryStatus": {
         "additionalProperties": false,
@@ -8817,7 +8735,7 @@
             "type": "integer"
           },
           "precision": {
-            "type": "string"
+            "$ref": "#/$defs/EdgePrecision"
           },
           "samples": {
             "items": {
@@ -9139,6 +9057,20 @@
         "required": ["file_a", "file_b", "shared_commits", "jaccard", "has_import"],
         "type": "object"
       },
+      "ScanGroupBy": {
+        "description": "Grouping granularity for `ael scan`.",
+        "oneOf": [
+          {
+            "enum": ["unit", "dir", "file"],
+            "type": "string"
+          },
+          {
+            "const": "auto",
+            "description": "Use `unit` when a multi-unit manifest exists, otherwise `dir`.",
+            "type": "string"
+          }
+        ]
+      },
       "ScanSymbolRow": {
         "additionalProperties": false,
         "description": "Ranked public (or internal) declaration surfaced via `--symbols`.",
@@ -9239,7 +9171,7 @@
         "$ref": "#/$defs/GitHistoryStatus"
       },
       "group_by": {
-        "type": "string"
+        "$ref": "#/$defs/ScanGroupBy"
       },
       "groups": {
         "$ref": "#/$defs/PagedSection_GroupScanRow"
@@ -9437,68 +9369,6 @@
         "description": "Comparison operator for a quantitative [`Bound`] matching `ontology/ael/base.k`.",
         "enum": ["<=", "<", ">=", ">", "=="],
         "type": "string"
-      },
-      "CodeRef": {
-        "description": "Typed implementation anchor inside `impl.Bind.code` (`impl.symbol(...) | impl.file(...) | impl.label(...)`).",
-        "oneOf": [
-          {
-            "additionalProperties": false,
-            "description": "Reference to an AST symbol, optionally disambiguated by repository-relative file path\n(`impl.symbol(\"wal::Wal::append\")` or `impl.symbol(\"append\", file = \"src/wal.rs\")`).",
-            "properties": {
-              "file": {
-                "type": "string"
-              },
-              "kind": {
-                "const": "symbol",
-                "type": "string"
-              },
-              "name": {
-                "type": "string"
-              },
-              "purpose": {
-                "type": ["string", "null"]
-              }
-            },
-            "required": ["kind", "name"],
-            "type": "object"
-          },
-          {
-            "additionalProperties": false,
-            "description": "Reference to an exact repository-relative file (`impl.file(\"migrations/001.sql\")`).",
-            "properties": {
-              "kind": {
-                "const": "file",
-                "type": "string"
-              },
-              "path": {
-                "type": "string"
-              },
-              "purpose": {
-                "type": ["string", "null"]
-              }
-            },
-            "required": ["kind", "path"],
-            "type": "object"
-          },
-          {
-            "additionalProperties": false,
-            "description": "Reference to an inline `@ael-label <tag>` source marker (`impl.label(\"wal-fsync\")`).",
-            "properties": {
-              "kind": {
-                "const": "label",
-                "type": "string"
-              },
-              "purpose": {
-                "type": ["string", "null"]
-              },
-              "tag": {
-                "type": "string"
-              }
-            },
-            "required": ["kind", "tag"],
-            "type": "object"
-          }
-        ]
       },
       "ComponentForbid": {
         "anyOf": [
@@ -9893,7 +9763,7 @@
         "properties": {
           "aliases": {
             "items": {
-              "type": "string"
+              "$ref": "#/$defs/EntityId"
             },
             "type": "array"
           },
@@ -10547,7 +10417,7 @@
       },
       "ShowEntityDetail": {
         "additionalProperties": false,
-        "description": "Detailed entity projection returned inside [`ShowReport::Query`].",
+        "description": "Detailed entity projection returned inside `ShowReport::Query` and Workbench graph bundles.",
         "properties": {
           "bounds": {
             "items": {
@@ -10564,7 +10434,7 @@
             "properties": {
               "code": {
                 "items": {
-                  "$ref": "#/$defs/CodeRef"
+                  "$ref": "#/$defs/SourceAnchor"
                 },
                 "type": "array"
               },
@@ -10588,7 +10458,7 @@
               },
               "verified_by": {
                 "items": {
-                  "$ref": "#/$defs/VerifierRef"
+                  "$ref": "#/$defs/SourceAnchor"
                 },
                 "type": "array"
               }
@@ -10644,6 +10514,68 @@
         },
         "required": ["entity"],
         "type": "object"
+      },
+      "SourceAnchor": {
+        "description": "Typed source-code or verification anchor inside `impl.Bind.code` and `impl.Bind.verified_by`\n(`impl.symbol(...) | impl.file(...) | impl.label(...)`).",
+        "oneOf": [
+          {
+            "additionalProperties": false,
+            "description": "Reference to an AST symbol, optionally disambiguated by repository-relative file path\n(`impl.symbol(\"wal::Wal::append\")` or `impl.symbol(\"append\", file = \"src/wal.rs\")`).",
+            "properties": {
+              "file": {
+                "type": "string"
+              },
+              "kind": {
+                "const": "symbol",
+                "type": "string"
+              },
+              "name": {
+                "type": "string"
+              },
+              "purpose": {
+                "type": ["string", "null"]
+              }
+            },
+            "required": ["kind", "name"],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "Reference to an inline `@ael-label <tag>` source marker (`impl.label(\"wal-fsync\")`).",
+            "properties": {
+              "kind": {
+                "const": "label",
+                "type": "string"
+              },
+              "purpose": {
+                "type": ["string", "null"]
+              },
+              "tag": {
+                "type": "string"
+              }
+            },
+            "required": ["kind", "tag"],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "Reference to an exact repository-relative file (`impl.file(\"migrations/001.sql\")`).",
+            "properties": {
+              "kind": {
+                "const": "file",
+                "type": "string"
+              },
+              "path": {
+                "type": "string"
+              },
+              "purpose": {
+                "type": ["string", "null"]
+              }
+            },
+            "required": ["kind", "path"],
+            "type": "object"
+          }
+        ]
       },
       "StateAccess": {
         "description": "Cross-component access policy for a `State` entity matching `ontology/ael/arch.k`.",
@@ -10897,68 +10829,6 @@
           }
         ],
         "description": "Concrete target-owned entity referenced by [`ComponentUse::parts`]\n(`OperationRef | StateRef | ConfigRef`, matching `ontology/ael/arch.k`)."
-      },
-      "VerifierRef": {
-        "description": "Typed verification target inside `impl.Bind.verified_by`\n(`impl.symbol(...) | impl.label(...) | impl.file(...)`).",
-        "oneOf": [
-          {
-            "additionalProperties": false,
-            "description": "Reference to an AST symbol, optionally disambiguated by repository-relative file path\n(`impl.symbol(\"wal::Wal::append\")` or `impl.symbol(\"append\", file = \"src/wal.rs\")`).",
-            "properties": {
-              "file": {
-                "type": "string"
-              },
-              "kind": {
-                "const": "symbol",
-                "type": "string"
-              },
-              "name": {
-                "type": "string"
-              },
-              "purpose": {
-                "type": ["string", "null"]
-              }
-            },
-            "required": ["kind", "name"],
-            "type": "object"
-          },
-          {
-            "additionalProperties": false,
-            "description": "Reference to an inline `@ael-label <tag>` source marker (`impl.label(\"wal-fsync\")`).",
-            "properties": {
-              "kind": {
-                "const": "label",
-                "type": "string"
-              },
-              "purpose": {
-                "type": ["string", "null"]
-              },
-              "tag": {
-                "type": "string"
-              }
-            },
-            "required": ["kind", "tag"],
-            "type": "object"
-          },
-          {
-            "additionalProperties": false,
-            "description": "Reference to an exact repository-relative file (`impl.file(\"migrations/001.sql\")`).",
-            "properties": {
-              "kind": {
-                "const": "file",
-                "type": "string"
-              },
-              "path": {
-                "type": "string"
-              },
-              "purpose": {
-                "type": ["string", "null"]
-              }
-            },
-            "required": ["kind", "path"],
-            "type": "object"
-          }
-        ]
       },
       "Visibility": {
         "description": "Component encapsulation visibility matching `ontology/ael/arch.k`.",

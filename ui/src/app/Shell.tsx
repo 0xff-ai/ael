@@ -134,7 +134,9 @@ export function Shell({ ws, search }: { ws: string; search: ShellSearch }) {
   const ordered = useMemo(() => orderDocument(graph, order), [graph, order]);
   const sequence = useMemo(() => entitiesOf(ordered).map((d) => keyOf(d.entity.key)), [ordered]);
   const runs = useMemo(() => runsOf(ordered), [ordered]);
-  const [jump, setJump] = useState<{ open: boolean; query?: string }>({ open: false });
+  const [jump, setJump] = useState<{ open: false } | { open: true; query?: string }>({
+    open: false,
+  });
   const openJump = useCallback(() => setJump({ open: true }), []);
   const [explorerWidth] = useState(readExplorer);
   const [specWidth] = useState(readSpecWidth);
@@ -485,8 +487,12 @@ export function Shell({ ws, search }: { ws: string; search: ShellSearch }) {
       <Jump
         graph={graph}
         open={jump.open}
-        initialQuery={jump.query}
-        onOpenChange={(open) => setJump(open ? { open, query: jump.query } : { open })}
+        initialQuery={jump.open ? jump.query : undefined}
+        onOpenChange={(open) =>
+          setJump(
+            open ? { open: true, query: jump.open ? jump.query : undefined } : { open: false },
+          )
+        }
         onPick={(item, page) => {
           if (item.type === 'entity') {
             if (page) {

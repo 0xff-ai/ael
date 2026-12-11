@@ -37,9 +37,9 @@ import {
 } from 'react';
 import type { Graph } from '../ael/graph';
 import { type EntityKind, type Layer, layerOf } from '../ael/keys';
+import { DIFF_LETTER } from '../ael/marks';
 import { atMap, carried } from '../ael/moves';
 import type { ShellSearch } from '../ael/search';
-import { DIFF_LETTER } from '../app/diff';
 // Each atom from its own module, not the `../atoms` barrel: the barrel also loads `Ref` and
 // `FileLink`, which load the search schemas (zod), and the front page draws this map without them.
 import { HazardSwatch } from '../atoms/HazardSwatch';

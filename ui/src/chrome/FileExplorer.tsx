@@ -15,8 +15,8 @@ import {
   useCheckReport,
 } from '../ael/api';
 import { anchoredKeys, type Graph } from '../ael/graph';
+import type { MarkData } from '../ael/marks';
 import { carried, shellSearch } from '../ael/search';
-import type { MarkData } from '../app/marks';
 import { useCoarse } from '../theme/media';
 import { ancestorsOf, fileStatuses, findingsByFile, workspaceFiles } from './filePaths';
 

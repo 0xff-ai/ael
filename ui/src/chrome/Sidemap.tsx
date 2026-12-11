@@ -17,9 +17,9 @@ import {
   useSyncExternalStore,
 } from 'react';
 import { keyOf, type Layer, layerOf } from '../ael/keys';
+import type { MarkData } from '../ael/marks';
 import type { ShowEntityDetail } from '../ael/schema';
 import { titleOf } from '../ael/title';
-import type { MarkData } from '../app/marks';
 import { KindIcon, kindLabel, layerText } from '../atoms';
 import {
   deviceRect,

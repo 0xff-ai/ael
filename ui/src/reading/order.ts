@@ -7,12 +7,16 @@ import {
   type EntityKind,
   KIND_ORDER,
   keyOf,
+  kindPlural,
   LAYER_ORDER,
   type Layer,
   layerOf,
 } from '../ael/keys';
 import type { ShowEntityDetail } from '../ael/schema';
+import { ORDERS, type Order } from '../ael/search';
 import { titleOf } from '../ael/title';
+
+export { kindPlural, ORDERS, type Order };
 
 /**
  * The UI's one word for the spec's four-way split (intent, architecture, behavior, reasoning),
@@ -20,10 +24,6 @@ import { titleOf } from '../ael/title';
  * UI says this instead; renaming it is this one line.
  */
 const FACET = 'Facet';
-
-/** `layer` stays the id (and the URL's default, never written); only the label says facet. */
-export const ORDERS = ['layer', 'component', 'file'] as const;
-export type Order = (typeof ORDERS)[number];
 
 /** The Explorer's grouping switch. */
 export const ORDER_SHORT: Record<Order, string> = {
@@ -60,9 +60,6 @@ const LAYER_TITLE: Record<Layer, string> = {
   behavior: 'Behavior',
   reasoning: 'Reasoning',
 };
-
-export const kindPlural = (kind: EntityKind): string =>
-  `${kind.charAt(0).toUpperCase()}${kind.slice(1)}s`;
 
 /** Entities in reading order: a section's lead, its items, then its subsections. */
 export function entitiesOf(sections: readonly Section[]): ShowEntityDetail[] {

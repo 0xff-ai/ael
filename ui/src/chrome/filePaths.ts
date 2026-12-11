@@ -3,8 +3,8 @@
 // path once and sorted; which of them Git or the diff has changed; how many findings each has.
 import type { GitStatusEntry } from '@pierre/trees';
 import { keyOf } from '../ael/keys';
+import type { DiffMark } from '../ael/marks';
 import type { AgentDiagnostic, RepoScan, ResolvedAnchor, ShowEntityDetail } from '../ael/schema';
-import type { DiffMark } from '../app/marks';
 
 /** Characters that make a path a glob, which names many files and is no row of its own. */
 const GLOB = /[*?[\]{}]/;

@@ -4,28 +4,16 @@ import { z } from 'zod';
 import { fetchGithubSpecFiles, GithubFetchError, parseGithubWorkspace } from './github';
 import {
   CheckReport,
-  EditContractBatch,
   GitRevisions,
   GitState,
   GraphReport,
-  HistoryReport,
   MapReport,
-  RenderedContext,
   RepoScan,
   ResolvedAnchor,
 } from './schema';
+import { EntitySnapshot, FileSnapshot, SnapshotIndex, sliceSourceLines } from './snapshot';
 import type { CompileMeta } from './wasiRunner';
 import type { WasmWorkerRequest, WasmWorkerResponse } from './wasm.worker';
-
-const WasmEntitySnapshot = z.object({
-  context: RenderedContext,
-  mandatory: z.array(z.string()),
-  history: HistoryReport,
-});
-
-const WasmFileSnapshot = z.object({
-  contract: EditContractBatch,
-});
 
 export const WasmBundle = z.object({
   graph: GraphReport,
@@ -35,15 +23,9 @@ export const WasmBundle = z.object({
   revisions: GitRevisions,
   git: GitState,
   anchors: z.array(ResolvedAnchor),
-  index: z.object({
-    entities: z.record(z.string(), z.number().int().nonnegative()),
-    files: z.record(
-      z.string(),
-      z.object({ index: z.number().int().nonnegative(), hasSource: z.boolean() }),
-    ),
-  }),
-  entities: z.array(WasmEntitySnapshot),
-  files: z.array(WasmFileSnapshot),
+  index: SnapshotIndex,
+  entities: z.array(EntitySnapshot),
+  files: z.array(FileSnapshot),
   sources: z.record(z.string(), z.array(z.string())),
 });
 
@@ -205,20 +187,11 @@ export function resolveBundleEndpoint(
       if (!entry) throw unavailable();
       if (endpoint === 'source') {
         if (!entry.hasSource) throw unavailable();
-        const start = Number(params.get('start'));
-        const requestedEnd = Number(params.get('end'));
-        if (
-          !Number.isSafeInteger(start) ||
-          !Number.isSafeInteger(requestedEnd) ||
-          start < 1 ||
-          requestedEnd < start
-        ) {
-          throw unavailable();
-        }
         const lines = bundle.sources[String(entry.index)];
         if (!lines) throw unavailable();
-        const end = Math.min(requestedEnd, start + 399, lines.length);
-        return { file, start, end, total: lines.length, lines: lines.slice(start - 1, end) };
+        const slice = sliceSourceLines(file, lines, params);
+        if (slice === undefined) throw unavailable();
+        return slice;
       }
       const fileBundle = bundle.files[entry.index];
       if (!fileBundle) throw unavailable();

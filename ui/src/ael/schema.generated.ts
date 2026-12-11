@@ -214,9 +214,12 @@ export const BreakingChange = z.discriminatedUnion('kind', [
 ]);
 export type BreakingChange = z.infer<typeof BreakingChange>;
 
+export const BuildUnitKind = z.enum(['cargo', 'npm', 'go', 'python']);
+export type BuildUnitKind = z.infer<typeof BuildUnitKind>;
+
 export const BuildUnit = z.strictObject({
   exports: z.array(z.string()).optional(),
-  kind: z.string(),
+  kind: BuildUnitKind,
   name: z.string(),
   root: z.string(),
 });
@@ -351,26 +354,6 @@ export type CheckReport = z.infer<typeof CheckReport>;
 
 export const CodeOwnerRule = z.strictObject({ owners: z.array(z.string()), pattern: z.string() });
 export type CodeOwnerRule = z.infer<typeof CodeOwnerRule>;
-
-export const CodeRef = z.discriminatedUnion('kind', [
-  z.strictObject({
-    file: z.string().optional(),
-    kind: z.literal('symbol'),
-    name: z.string(),
-    purpose: z.string().nullable().optional(),
-  }),
-  z.strictObject({
-    kind: z.literal('file'),
-    path: z.string(),
-    purpose: z.string().nullable().optional(),
-  }),
-  z.strictObject({
-    kind: z.literal('label'),
-    purpose: z.string().nullable().optional(),
-    tag: z.string(),
-  }),
-]);
-export type CodeRef = z.infer<typeof CodeRef>;
 
 export const CodeSnippet = z.strictObject({
   anchor: z.string(),
@@ -752,7 +735,7 @@ export const EntityBody = z.xor([
 export type EntityBody = z.infer<typeof EntityBody>;
 
 export const Entity = z.strictObject({
-  aliases: z.array(z.string()).optional(),
+  aliases: z.array(EntityId).optional(),
   body: EntityBody,
   description: z.string().optional(),
   extra: safeRecord(jsonValue).optional(),
@@ -783,7 +766,7 @@ export const ParsedBound = z.strictObject({
 });
 export type ParsedBound = z.infer<typeof ParsedBound>;
 
-export const VerifierRef = z.discriminatedUnion('kind', [
+export const SourceAnchor = z.discriminatedUnion('kind', [
   z.strictObject({
     file: z.string().optional(),
     kind: z.literal('symbol'),
@@ -801,14 +784,14 @@ export const VerifierRef = z.discriminatedUnion('kind', [
     purpose: z.string().nullable().optional(),
   }),
 ]);
-export type VerifierRef = z.infer<typeof VerifierRef>;
+export type SourceAnchor = z.infer<typeof SourceAnchor>;
 
 export const MergedImplBinding = z.strictObject({
-  code: z.array(CodeRef).optional(),
+  code: z.array(SourceAnchor).optional(),
   own_purposes: safeRecord(z.string()).optional(),
   owns: z.array(z.string()).optional(),
   packages: z.array(z.string()).optional(),
-  verified_by: z.array(VerifierRef).optional(),
+  verified_by: z.array(SourceAnchor).optional(),
 });
 export type MergedImplBinding = z.infer<typeof MergedImplBinding>;
 
@@ -1119,6 +1102,9 @@ export type EdgeRel = z.infer<typeof EdgeRel>;
 export const Edge = z.strictObject({ dst: EntityKey, rel: EdgeRel, src: EntityKey });
 export type Edge = z.infer<typeof Edge>;
 
+export const EdgePrecision = z.enum(['file-level', 'file-level (direct-include on C)']);
+export type EdgePrecision = z.infer<typeof EdgePrecision>;
+
 export const ScopeLevel = z.enum(['symbol', 'component', 'ancestor']);
 export type ScopeLevel = z.infer<typeof ScopeLevel>;
 
@@ -1133,7 +1119,7 @@ export const ScopedRuleDto = z.strictObject({
 export type ScopedRuleDto = z.infer<typeof ScopedRuleDto>;
 
 export const EffectForbidDto = z.strictObject({
-  effects: z.array(z.string()),
+  effects: z.array(Effect),
   entity: z.string(),
   title: z.string(),
 });
@@ -1373,7 +1359,7 @@ export type HistoryGitProvenance = z.infer<typeof HistoryGitProvenance>;
 
 export const HistoryReport = z.strictObject({
   active_changes: z.array(HistoryChange).optional(),
-  aliases: z.array(z.string()).optional(),
+  aliases: z.array(EntityId).optional(),
   assumptions: z.array(HistoryAssumption).optional(),
   bounds: z.array(ParsedBound).optional(),
   compile_errors: z.array(z.string()).optional(),
@@ -1426,7 +1412,7 @@ export const MapComponent = z.strictObject({
 });
 export type MapComponent = z.infer<typeof MapComponent>;
 
-export const MapEffectForbid = z.strictObject({ effects: z.array(z.string()), entity: z.string() });
+export const MapEffectForbid = z.strictObject({ effects: z.array(Effect), entity: z.string() });
 export type MapEffectForbid = z.infer<typeof MapEffectForbid>;
 
 export const MapLockStatus = z.enum(['present', 'missing', 'unreadable']);
@@ -1472,7 +1458,7 @@ export const NeutralOneWayEdge = z.strictObject({
     .min(0)
     .max(18446744073709552000)
     .refine(Number.isInteger, 'Expected an integer'),
-  precision: z.string(),
+  precision: EdgePrecision,
   samples: z.array(z.string()),
   to: z.string(),
 });
@@ -1697,7 +1683,7 @@ export const ReconcileEdgeRow = z.strictObject({
     .min(0)
     .max(18446744073709552000)
     .refine(Number.isInteger, 'Expected an integer'),
-  precision: z.string(),
+  precision: EdgePrecision,
   samples: z.array(z.string()).optional(),
   to: z.string(),
   transitive: z
@@ -1928,6 +1914,9 @@ export type RenderedContext = z.infer<typeof RenderedContext>;
 export const RenderedDiff = z.strictObject({ markdown: z.string(), report: DiffReport });
 export type RenderedDiff = z.infer<typeof RenderedDiff>;
 
+export const ScanGroupBy = z.xor([z.enum(['unit', 'dir', 'file']), z.literal('auto')]);
+export type ScanGroupBy = z.infer<typeof ScanGroupBy>;
+
 export const RepoScan = z.strictObject({
   build_units: PagedSection_BuildUnit,
   cochanges: PagedSection_ScanCoChangeRow,
@@ -1940,7 +1929,7 @@ export const RepoScan = z.strictObject({
     .max(18446744073709552000)
     .refine(Number.isInteger, 'Expected an integer'),
   git: GitHistoryStatus,
-  group_by: z.string(),
+  group_by: ScanGroupBy,
   groups: PagedSection_GroupScanRow,
   has_c_files: z.boolean(),
   hotspots: PagedSection_GitHotspotRow,
@@ -1982,11 +1971,11 @@ export const ShowEntityDetail = z.strictObject({
   entity: Entity,
   impl_binding: z
     .strictObject({
-      code: z.array(CodeRef).optional(),
+      code: z.array(SourceAnchor).optional(),
       own_purposes: safeRecord(z.string()).optional(),
       owns: z.array(z.string()).optional(),
       packages: z.array(z.string()).optional(),
-      verified_by: z.array(VerifierRef).optional(),
+      verified_by: z.array(SourceAnchor).optional(),
     })
     .optional(),
   incoming: z.array(Edge).optional(),
