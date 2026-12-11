@@ -40,12 +40,12 @@ ext.AelContract("workbench_http_api") {
 }
 
 ext.AelContract("agent_hook_protocol") {
-    title = "Claude Code and Git Pre-Commit Hook Protocol"
-    statement = "Non-destructive hook adapters for Claude Code (`SessionStart`, `PostToolUse`, `Stop`) and Git `pre-commit` checking staged snapshots and enforcing `.ael/` acceptance."
+    title = "Claude Code, pi and Git Pre-Commit Hook Protocol"
+    statement = "Non-destructive integrations: Claude Code hooks and the pi extension handle the agent hooks (session start, post-tool-use, stop) and answer each with one hook response (block, context, or notice); Git `pre-commit` checks staged snapshots and enforces `.ael/` acceptance."
     mechanism = "plugin"
     contract_surface = "hook_protocol"
     schema_synced = False
-    backwards_compat = "Managed hook blocks carry content digests so install/uninstall preserves pre-existing user hooks and non-shell interpreters."
+    backwards_compat = "Managed hook blocks, the managed pi extension, and the managed skill copies carry content digests so install/uninstall preserves pre-existing user hooks, edited copies, and non-shell interpreters. `ael hook pi` prints nothing or one `{decision, message}` JSON line."
     preserves = [
         ref.invariant("hook_state_and_config_safety")
         ref.invariant("staged_index_hook_enforcement")
@@ -65,8 +65,8 @@ ext.AelState(ref.component("ael_cli"), "daemon_runtime_dir") {
 }
 
 ext.AelState(ref.component("ael_cli"), "hook_session_state") {
-    title = "Claude Code hook session tracker"
-    statement = "Per-session JSON file under `$XDG_STATE_HOME/ael/sessions/` tracking open `FindingId` error counts and `last_stop_blocked` across `PostToolUse` and `Stop` turns."
+    title = "Agent hook session tracker"
+    statement = "Per-session JSON file under `$XDG_STATE_HOME/ael/sessions/` tracking open `FindingId` error counts and `last_stop_blocked` across the post-tool-use and stop agent hooks of Claude Code and pi sessions."
     form = "store"
     persistence = "disk"
     access = "owner_only"
@@ -87,7 +87,7 @@ ext.AelConfig(ref.component("ael_cli"), "no_daemon_mode") {
 
 ext.AelConfig(ref.component("ael_cli"), "architect_session_gate") {
     title = "Human-launched architect authorization"
-    statement = "Allows committed `.ael/` edits during interactive Claude Code hooks or Git commits (`git -c ael.architect=true commit` / `AEL_ARCHITECT=1`)."
+    statement = "Allows committed `.ael/` edits during interactive Claude Code or pi sessions or Git commits (`git -c ael.architect=true commit` / `AEL_ARCHITECT=1`)."
     env_or_flag = "AEL_ARCHITECT / git -c ael.architect=true"
     set_at = "boot"
     default = "unset"
@@ -123,7 +123,7 @@ ael.Invariant("http_localhost_and_path_guard") {
 
 ael.Invariant("hook_state_and_config_safety") {
     title = "Hook state and config installation defend against symlinks and in-repo tampering"
-    statement = "Hook session state rejects paths inside the worktree (even through symlinks), and hook installation writes `.claude/` and `.git/hooks/` using directory-fd `O_NOFOLLOW` + atomic `renameat`."
+    statement = "Hook session state rejects paths inside the worktree (even through symlinks), and hook installation writes `.claude/`, `.pi/` and `.git/hooks/` using directory-fd `O_NOFOLLOW` + atomic `renameat`."
     rationale = "Prevents an agent editing the worktree from forging hook session state or redirecting hook installation outside `.git/hooks/`."
     category = "security"
     scope = [ref.component("ael_cli")]
@@ -194,13 +194,13 @@ ext.AelOp(ref.component("ael_cli"), "serve_uds_daemon") {
 }
 
 ext.AelOp(ref.component("ael_cli"), "enforce_agent_and_git_hooks") {
-    title = "Enforce Claude Code and Git pre-commit hooks"
-    statement = "Handles Claude Code `SessionStart`/`PostToolUse`/`Stop` events against XDG session state and installs/manages staged-snapshot Git `pre-commit` hooks using directory-fd atomic writes."
+    title = "Enforce Claude Code, pi and Git pre-commit hooks"
+    statement = "Handles the Claude Code and pi agent hooks (session start, post-tool-use, stop) against XDG session state, installs the managed pi extension and, in a project, the pi copy of the `ael` skill, and installs/manages staged-snapshot Git `pre-commit` hooks using directory-fd atomic writes."
     interface = ref.interface("agent_hook_protocol")
     runtime_context = "hook_gate"
     determinism = "io_bounded"
     trust_boundary = "hook_escape"
-    fail_closed_behavior = "Blocks Claude Stop while AEL errors remain open (unless `stop_hook_active`), rejects worktree-internal hook state paths, and fails Git commits on staged violations or unaccepted `.ael/` changes."
+    fail_closed_behavior = "Blocks a first agent stop while AEL errors remain open (not a stop after a blocked stop, which only notifies), rejects worktree-internal hook state paths, and fails Git commits on staged violations or unaccepted `.ael/` changes."
     reads = [ref.component("ael_cli").state("hook_session_state")]
     writes = [ref.component("ael_cli").state("hook_session_state")]
     calls = [ref.component("ael_engine").operation("run_check")]
@@ -213,7 +213,7 @@ ext.AelOp(ref.component("ael_cli"), "enforce_agent_and_git_hooks") {
 
 ext.AelOp(ref.component("ael_cli"), "run_interactive_setup") {
     title = "Interactive repository setup wizard"
-    statement = "Inspects repository layout, initializes `.ael/kcl.mod` with auto-ignores, previews every file before writing, installs the universal/Claude agent skill, and prints a ready-to-paste onboarding prompt."
+    statement = "Inspects repository layout, initializes `.ael/kcl.mod` with auto-ignores, previews every file before writing, installs the universal, Claude, or pi agent skill (the pi copy in place of the universal one when it detects pi), and prints a ready-to-paste onboarding prompt."
     interface = ref.interface("agent_hook_protocol")
     runtime_context = "hook_gate"
     determinism = "external_state"
@@ -231,6 +231,26 @@ ael.Decision("separate_uds_and_readonly_http") {
     governs = [ref.component("ael_cli")]
     rejected_alternatives = {
         single_http_listener_for_all = "Exposing shutdown or lock endpoints over localhost HTTP lets any browser tab trigger mutations via CSRF or DNS rebinding."
+    }
+}
+
+ael.Decision("pi_extension_as_managed_file") {
+    title = "`ael hook install pi` writes the extension source as a managed file"
+    statement = "Install writes the complete pi extension, embedded in the `ael` binary, to `.pi/extensions/ael.ts` (or the pi agent directory with `--global`), with `--bin` and `--base` on one install line and a content digest that marks it as managed."
+    rationale = "The file works offline and before a release is published, pins the binary with `--bin` like the Claude Code and Git hooks, and lets status, upgrade, and uninstall recognize an edited copy and leave it intact."
+    governs = [ref.component("ael_cli")]
+    rejected_alternatives = {
+        settings_package_entry = "An `npm:@0xff-ai/ael@<version>` entry in `.pi/settings.json` makes pi download the package and its native binary per project, cannot honor `--bin`, and cannot be tested before the version is published. `pi install npm:@0xff-ai/ael` stays available as a personal install."
+    }
+}
+
+ael.Decision("pi_skill_in_place_of_universal_skill") {
+    title = "pi gets its own managed copy of the `ael` skill"
+    statement = "A project `ael hook install pi` writes the embedded `ael` skill to `.pi/skills/ael/SKILL.md` under the same managed-file rules as the Claude Code skill, and `ael setup` writes that copy in place of `.agents/skills/ael/SKILL.md` when it detects pi. A `--global` install writes no skill, and `ael setup --skills all` writes every copy."
+    rationale = "pi loads `.agents/skills/` and `.pi/skills/` and reports a name collision for two skills named `ael`, and pi's global skill folder belongs to the person."
+    governs = [ref.component("ael_cli")]
+    rejected_alternatives = {
+        universal_skill_only = "Relying on `.agents/skills/ael/SKILL.md` leaves `ael hook install pi` without the skill in repositories that never ran `ael setup`, and gives status, doctor, and uninstall no pi copy to manage."
     }
 }
 
@@ -291,16 +311,28 @@ impl.Bind(ref.component("ael_cli").operation("serve_uds_daemon")) {
 }
 
 impl.Bind(ref.component("ael_cli").operation("enforce_agent_and_git_hooks")) {
-    code = [impl.symbol("handle_post_tool_use", file = "crates/ael-cli/src/hook.rs")]
+    code = [
+        impl.symbol("handle_post_tool_use", file = "crates/ael-cli/src/hook.rs")
+        impl.symbol("createAelExtension", file = "npm/ael/pi/ael.ts")
+    ]
     verified_by = [
         impl.symbol("ael_architect_commit_accepts_a_valid_policy_edit", file = "crates/ael-cli/tests/hook_safety.rs")
         impl.symbol("managing_a_shared_hook_preserves_the_other_repository", file = "crates/ael-cli/tests/hook_safety.rs")
+        impl.symbol("pi_hooks_block_a_forbidden_import_until_it_is_resolved", file = "crates/ael-cli/tests/pi_hook.rs")
+        impl.symbol("pi_install_and_uninstall_leave_an_edited_extension_intact", file = "crates/ael-cli/tests/pi_hook.rs")
+        impl.symbol("pi_install_writes_the_ael_skill_and_uninstall_prunes_its_folders", file = "crates/ael-cli/tests/pi_hook.rs")
+        impl.symbol("pi_install_and_uninstall_leave_an_edited_skill_intact", file = "crates/ael-cli/tests/pi_hook.rs")
+        impl.file("npm/scripts/pi-extension.test.mjs")
     ]
 }
 
 impl.Bind(ref.component("ael_cli").operation("run_interactive_setup")) {
     code = [impl.file("crates/ael-cli/src/setup.rs")]
-    verified_by = [impl.file("crates/ael-cli/tests/cli_e2e.rs")]
+    verified_by = [
+        impl.file("crates/ael-cli/tests/cli_e2e.rs")
+        impl.symbol("setup_writes_the_pi_skill_in_place_of_the_universal_skill", file = "crates/ael-cli/tests/pi_hook.rs")
+        impl.symbol("setup_skills_all_writes_every_skill_location", file = "crates/ael-cli/tests/pi_hook.rs")
+    ]
 }
 
 impl.Bind(ref.invariant("cli_exit_code_table_parity")) {

@@ -27,6 +27,8 @@ enum Id {
     ClaudeCode,
     Skill,
     GitPreCommit,
+    Pi,
+    PiSkill,
     HookPath,
     Daemon,
 }
@@ -42,6 +44,8 @@ impl Id {
             Self::ClaudeCode => "Claude Code",
             Self::Skill => "Claude skill",
             Self::GitPreCommit => "Git pre-commit",
+            Self::Pi => "pi extension",
+            Self::PiSkill => "pi skill",
             Self::HookPath => "Hook PATH",
             Self::Daemon => "Daemon",
         }
@@ -363,16 +367,26 @@ impl HookStatus {
                 })
             })
     }
+
+    fn pi_uses_bare_ael(&self) -> bool {
+        self.state == HookState::Installed
+            && self
+                .contents()
+                .is_some_and(|source| hook::pi_runs_bare_ael(&source))
+    }
 }
 
 fn integration_checks(root: &Path) -> Vec<Check> {
     const CLAUDE_FIX: &str = "ael hook install claude-code";
     const GIT_FIX: &str = "ael hook install git-pre-commit";
+    const PI_FIX: &str = "ael hook install pi";
 
     // Share the hook status command's checks for AEL ownership and stale configuration.
     let local = hook::statuses(root, false);
     let ael_missing = !ael_on_path();
-    let global = (ael_missing || local.claude_code.state != HookState::Installed)
+    let global = (ael_missing
+        || local.claude_code.state != HookState::Installed
+        || local.pi.state != HookState::Installed)
         .then(|| hook::statuses(root, true));
     // The skill is installed beside the Claude Code settings, so both are read from one scope.
     let (claude, scope) = if local.claude_code.state != HookState::Installed
@@ -395,10 +409,47 @@ fn integration_checks(root: &Path) -> Vec<Check> {
         skill,
         local.git_pre_commit.check(Id::GitPreCommit, "", GIT_FIX),
     ];
+    // A project-local extension wins over the global one, as pi loads both. A global path AEL
+    // cannot resolve (a relative `PI_CODING_AGENT_DIR`) does not count as a sign of pi.
+    let (pi, pi_scope) = match &global {
+        Some(global)
+            if local.pi.state == HookState::Missing
+                && global.pi.path.is_some()
+                && global.pi.state != HookState::Missing =>
+        {
+            (&global.pi, " (global)")
+        }
+        _ => (&local.pi, " (project)"),
+    };
+    // Repositories without pi keep the report they had before pi support.
+    if pi.state != HookState::Missing || root.join(".pi").exists() {
+        let mut check = pi.check(Id::Pi, pi_scope, PI_FIX);
+        if pi.error.is_some() {
+            // Install refuses to replace an edited extension; the detail says what to do instead.
+            check.fix = None;
+        }
+        if pi.state == HookState::Missing {
+            // The npm package loads the same extension, and AEL cannot see pi's packages.
+            check.detail = "missing (`pi install npm:@0xff-ai/ael` also provides it)".to_owned();
+        }
+        results.push(check);
+        // Only a project install writes the skill; pi's global skill folder belongs to the person.
+        if pi_scope == " (project)" {
+            let mut skill = local.pi_skill.check(Id::PiSkill, pi_scope, PI_FIX);
+            if local.pi_skill.error.is_some() {
+                // Install refuses to replace an edited skill; the detail says what to do instead.
+                skill.fix = None;
+            }
+            results.push(skill);
+        }
+    }
     if ael_missing
         && (local.claude_code.claude_uses_bare_ael()
             || local.git_pre_commit.git_uses_bare_ael()
-            || global.is_some_and(|hooks| hooks.claude_code.claude_uses_bare_ael()))
+            || local.pi.pi_uses_bare_ael()
+            || global.is_some_and(|hooks| {
+                hooks.claude_code.claude_uses_bare_ael() || hooks.pi.pi_uses_bare_ael()
+            }))
     {
         results.push(Check::new(
             Id::HookPath,

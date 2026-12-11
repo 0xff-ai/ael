@@ -2,7 +2,8 @@ mod install;
 
 pub use install::Manage;
 pub(crate) use install::{
-    HookStatus, Integration, State, install_integrations, preview_integrations, statuses,
+    HookStatus, Integration, State, install_integrations, pi_runs_bare_ael, preview_integrations,
+    statuses,
 };
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -201,7 +202,38 @@ pub fn write_output(mut writer: impl Write, response: Option<Value>) -> Result<(
 }
 
 pub fn handle_session_start(map_markdown: &str) -> Value {
-    additional_context("SessionStart", map_markdown)
+    Response::Context(map_markdown.to_owned()).into_claude("SessionStart")
+}
+
+/// What an agent hook tells the agent, before an agent's wire format renders it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Response {
+    /// Errors the agent must address before it goes on.
+    Block(String),
+    /// Information for the agent's context.
+    Context(String),
+    /// A message for the person, not for the agent.
+    Notice(String),
+}
+
+impl Response {
+    fn into_claude(self, event: &str) -> Value {
+        match self {
+            Self::Block(reason) => block(reason),
+            Self::Context(context) => additional_context(event, &context),
+            Self::Notice(message) => json!({"systemMessage": message}),
+        }
+    }
+
+    /// The response as the pi extension reads it: `{"decision", "message"}`.
+    pub fn into_pi(self) -> Value {
+        let (decision, message) = match self {
+            Self::Block(message) => ("block", message),
+            Self::Context(message) => ("context", message),
+            Self::Notice(message) => ("notice", message),
+        };
+        json!({"decision": decision, "message": message})
+    }
 }
 
 pub struct HookCheck {
@@ -228,6 +260,11 @@ impl HookCheck {
 }
 
 pub fn handle_post_tool_use(check: &HookCheck, state: &mut HookSessionState) -> Option<Value> {
+    post_tool_use(check, state).map(|response| response.into_claude("PostToolUse"))
+}
+
+/// Report the errors an edit added or resolved since the session's last check.
+pub fn post_tool_use(check: &HookCheck, state: &mut HookSessionState) -> Option<Response> {
     let report = &check.delta;
     let mut current = BTreeMap::new();
     let mut added = Vec::new();
@@ -259,7 +296,7 @@ pub fn handle_post_tool_use(check: &HookCheck, state: &mut HookSessionState) -> 
         } else {
             format!("resolved {resolved}; {count} new {noun}")
         };
-        return Some(block(error_reason(heading, added)));
+        return Some(Response::Block(error_reason(heading, added)));
     }
 
     let warn_broken_base =
@@ -276,14 +313,13 @@ pub fn handle_post_tool_use(check: &HookCheck, state: &mut HookSessionState) -> 
             status.push(' ');
             status.push_str(BASE_SPEC_WARNING);
         }
-        return Some(additional_context(
-            "PostToolUse",
-            &format!("ael check: resolved {resolved}. {status}"),
-        ));
+        return Some(Response::Context(format!(
+            "ael check: resolved {resolved}. {status}"
+        )));
     }
 
     if warn_broken_base {
-        return Some(additional_context("PostToolUse", BASE_SPEC_WARNING));
+        return Some(Response::Context(BASE_SPEC_WARNING.to_owned()));
     }
     None
 }
@@ -293,23 +329,45 @@ pub fn handle_stop(
     check: &HookCheck,
     state: &mut HookSessionState,
 ) -> Option<Value> {
+    let attempt = if input.stop_hook_active {
+        StopAttempt::AfterBlock
+    } else {
+        StopAttempt::First
+    };
+    stop(attempt, check, state).map(|response| response.into_claude("Stop"))
+}
+
+/// Whether the agent stops for the first time, or again after a blocked stop.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum StopAttempt {
+    First,
+    /// The agent continues because a stop was blocked; blocking again could loop.
+    AfterBlock,
+}
+
+/// Block a first stop while errors remain open, and only report them after a blocked stop.
+pub fn stop(
+    attempt: StopAttempt,
+    check: &HookCheck,
+    state: &mut HookSessionState,
+) -> Option<Response> {
     let report = &check.delta;
     let errors: Vec<_> = errors(report).collect();
-    state.last_stop_blocked = !input.stop_hook_active && !errors.is_empty();
+    state.last_stop_blocked = attempt == StopAttempt::First && !errors.is_empty();
 
     if !errors.is_empty() {
         let (count, noun, verb) = error_count(errors.len());
         return Some(if state.last_stop_blocked {
-            block(error_reason(format!("{count} {noun} {verb}"), errors))
+            Response::Block(error_reason(format!("{count} {noun} {verb}"), errors))
         } else {
-            json!({"systemMessage": format!(
+            Response::Notice(format!(
                 "AEL: {count} {noun} {verb} after a blocked stop; not blocking again. Run `ael check` to see them."
-            )})
+            ))
         });
     }
 
     if check.base_spec_broken {
-        return Some(json!({"systemMessage": BASE_SPEC_WARNING}));
+        return Some(Response::Notice(BASE_SPEC_WARNING.to_owned()));
     }
     None
 }
@@ -423,7 +481,7 @@ mod tests {
         let outside = TempDir::new().unwrap();
         std::os::unix::fs::symlink(outside.path(), hooks).unwrap();
         let edit = Edit::Install {
-            bin: "ael".into(),
+            bin: None,
             base: None,
             preserve_configured: false,
         };
@@ -727,7 +785,7 @@ mod tests {
         );
 
         let edit = Edit::Install {
-            bin: "ael".into(),
+            bin: None,
             base: None,
             preserve_configured: false,
         };

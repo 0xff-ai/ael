@@ -676,7 +676,10 @@ impl.Bind(ref.component("ael_engine")) {
 }
 
 impl.Bind(ref.component("ael_cli")) {
-    owns = [impl.glob("crates/ael-cli/src/**", purpose = "CLI commands, per-worktree UDS/HTTP daemon, hooks, setup, doctor, and watch.")]
+    owns = [
+        impl.glob("crates/ael-cli/src/**", purpose = "CLI commands, per-worktree UDS/HTTP daemon, hooks, setup, doctor, and watch.")
+        impl.glob("npm/ael/pi/**", purpose = "pi extension: the pi side of the agent hook protocol, embedded by `ael hook install pi`.")
+    ]
 }
 
 impl.Bind(ref.component("ael_wasm")) {

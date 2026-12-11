@@ -8,7 +8,9 @@ use globset::{Glob, GlobBuilder, GlobSet, GlobSetBuilder};
 use crate::model::LanguageId;
 
 /// Directory names always excluded from repository walking and indexing.
-pub const EXCLUDED_DIRS: [&str; 5] = [".ael", ".git", "target", "node_modules", "vendor"];
+///
+/// `.pi` holds pi agent configuration, including the extension `ael hook install pi` writes.
+pub const EXCLUDED_DIRS: [&str; 6] = [".ael", ".git", ".pi", "target", "node_modules", "vendor"];
 
 /// Normalize a repo-relative path to forward slashes without leading `./` or `/`.
 #[must_use]

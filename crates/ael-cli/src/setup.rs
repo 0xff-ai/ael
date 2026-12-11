@@ -50,6 +50,8 @@ pub(crate) struct SetupArgs {
     mode: InitMode,
     /// Install the agent skill for detected harnesses, for all supported harnesses, or not at all.
     ///
+    /// `auto` writes `.agents/skills/ael/SKILL.md`, plus `.claude/skills/ael/SKILL.md` when it detects Claude Code. When it detects pi, it writes `.pi/skills/ael/SKILL.md` in place of the `.agents/` copy, because pi loads both and reports a name collision. `all` writes every location: the `.agents/`, `.claude/` and `.pi/` copies.
+    ///
     /// Hooks are separate: see `ael hook install`.
     #[arg(long, value_enum, default_value = "auto")]
     skills: SkillMode,
@@ -105,12 +107,26 @@ enum SkillMode {
 
 impl SkillMode {
     fn select(self, agents: &[Agent]) -> Vec<Integration> {
-        let claude = agents.iter().any(|agent| agent.kind == AgentKind::ClaudeCode);
+        let detected = |kind| agents.iter().any(|agent| agent.kind == kind);
         match self {
             Self::None => Vec::new(),
-            Self::All => vec![Integration::Skill, Integration::ClaudeSkill],
-            Self::Auto if claude => vec![Integration::Skill, Integration::ClaudeSkill],
-            Self::Auto => vec![Integration::Skill],
+            Self::All => vec![
+                Integration::Skill,
+                Integration::ClaudeSkill,
+                Integration::PiSkill,
+            ],
+            Self::Auto => {
+                // pi loads `.agents/skills/` too, and two skills with one name collide.
+                let mut skills = vec![if detected(AgentKind::Pi) {
+                    Integration::PiSkill
+                } else {
+                    Integration::Skill
+                }];
+                if detected(AgentKind::ClaudeCode) {
+                    skills.push(Integration::ClaudeSkill);
+                }
+                skills
+            }
         }
     }
 }
@@ -123,17 +139,19 @@ enum AgentKind {
     OpenCode,
     GeminiCli,
     GitHubCopilot,
+    Pi,
     AgentsMd,
 }
 
 impl AgentKind {
-    const ALL: [Self; 7] = [
+    const ALL: [Self; 8] = [
         Self::ClaudeCode,
         Self::Codex,
         Self::Cursor,
         Self::OpenCode,
         Self::GeminiCli,
         Self::GitHubCopilot,
+        Self::Pi,
         Self::AgentsMd,
     ];
 
@@ -145,6 +163,7 @@ impl AgentKind {
             Self::OpenCode => "OpenCode",
             Self::GeminiCli => "Gemini CLI",
             Self::GitHubCopilot => "GitHub Copilot",
+            Self::Pi => "pi",
             Self::AgentsMd => "AGENTS.md",
         }
     }
@@ -157,6 +176,7 @@ impl AgentKind {
             Self::OpenCode => &["opencode.json", ".opencode"],
             Self::GeminiCli => &["GEMINI.md", ".gemini"],
             Self::GitHubCopilot => &[".github/copilot-instructions.md"],
+            Self::Pi => &[".pi"],
             Self::AgentsMd => &["AGENTS.md"],
         }
     }
@@ -488,6 +508,8 @@ impl Report<'_> {
             .iter()
             .any(|agent| agent.kind == AgentKind::ClaudeCode)
             || hooks.claude_code.state != State::Missing;
+        let pi = self.agents.iter().any(|agent| agent.kind == AgentKind::Pi)
+            || hooks.pi.state != State::Missing;
         let git_repo = git.path.is_some() || git.error.is_some();
         let mut hook_states = Vec::new();
         if claude {
@@ -500,6 +522,9 @@ impl Report<'_> {
             hook_states.push("Git pre-commit unavailable (see below)".to_owned());
         } else if git_repo {
             hook_states.push(format!("Git pre-commit {}", hook_label(git.state)));
+        }
+        if pi {
+            hook_states.push(format!("pi {}", hook_label(hooks.pi.state)));
         }
         if !hook_states.is_empty() {
             row(out, "Hooks", &hook_states.join(", "))?;
@@ -516,6 +541,12 @@ impl Report<'_> {
             commands.push((
                 "ael hook install git-pre-commit",
                 "Check staged changes before each commit",
+            ));
+        }
+        if pi && hooks.pi.state != State::Installed && hooks.pi.error.is_none() {
+            commands.push((
+                "ael hook install pi",
+                "Check edits during pi sessions (or pi install npm:@0xff-ai/ael)",
             ));
         }
         if !commands.is_empty() || git.error.is_some() {
@@ -945,6 +976,7 @@ fn planned_note(path: &str) -> &'static str {
         ".ael/.gen/" => "generated files that AEL rebuilds",
         ".ael/system.k" => "starter spec with one component",
         path if path.starts_with(".claude/") => "the same skill, for Claude Code",
+        path if path.starts_with(".pi/") => "the same skill, for pi",
         _ => "read by Codex, Cursor, OpenCode, Pi, and other agents",
     }
 }
@@ -1273,7 +1305,10 @@ mod tests {
         let agents = Agent::detect(repo.root());
         assert!(agents.is_empty());
         assert_eq!(SkillMode::Auto.select(&agents), [Skill]);
-        assert_eq!(SkillMode::All.select(&agents), [Skill, ClaudeSkill]);
+        assert_eq!(
+            SkillMode::All.select(&agents),
+            [Skill, ClaudeSkill, PiSkill]
+        );
         assert!(SkillMode::None.select(&agents).is_empty());
 
         repo.write("CLAUDE.md", "Project instructions\n");
