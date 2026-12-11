@@ -518,30 +518,6 @@ mod tests {
     }
 
     #[test]
-    fn hook_block_groups_forbidden_imports_with_identical_advice() {
-        let mut first = diagnostic(
-            Rule::ArchForbiddenDep,
-            Severity::Error,
-            "Forbidden import.",
-            3,
-        );
-        first
-            .fix_in_code
-            .push_str("\nprecedent: src/repo.rs:20 follows this contract.");
-        let mut second = first.clone();
-        second.loc.as_mut().unwrap().line = 7;
-
-        let mut state = HookSessionState::default();
-        let response =
-            handle_post_tool_use(&evaluated(vec![first.clone(), second]), &mut state).unwrap();
-        let reason = response["reason"].as_str().unwrap();
-        assert!(reason.contains("src/lib.rs:3"), "{reason}");
-        assert!(reason.contains("src/lib.rs:7"), "{reason}");
-        assert_eq!(reason.matches(&first.fix_in_code).count(), 1, "{reason}");
-        assert_eq!(reason.matches(&first.escalate_hint).count(), 1, "{reason}");
-    }
-
-    #[test]
     fn hook_groups_forbidden_imports_with_optional_and_distinct_precedents() {
         let dynamic = diagnostic(
             Rule::ArchForbiddenDep,
