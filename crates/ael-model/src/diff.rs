@@ -1311,6 +1311,9 @@ fn glob_covers_glob(broader: &str, narrower: &str) -> bool {
     if b == n || b == "**" {
         return true;
     }
+    if b == "*" {
+        return !n.contains('/') && !n.contains("**");
+    }
     if let Some(prefix) = b.strip_suffix("/**") {
         return n == prefix || n.starts_with(&format!("{prefix}/"));
     }
@@ -1319,10 +1322,10 @@ fn glob_covers_glob(broader: &str, narrower: &str) -> bool {
             .strip_prefix(&format!("{prefix}/"))
             .is_some_and(|leaf| !leaf.contains('/') && !leaf.contains("**"));
     }
-    if let Some((b_dir, b_file)) = b.rsplit_once('/')
-        && let Some(ext) = b_file.strip_prefix("*.")
+    let (b_dir, b_file) = b.rsplit_once('/').unwrap_or(("", b));
+    let (n_dir, n_file) = n.rsplit_once('/').unwrap_or(("", n));
+    if let Some(ext) = b_file.strip_prefix("*.")
         && !ext.contains(['*', '?', '[', '{', '/'])
-        && let Some((n_dir, n_file)) = n.rsplit_once('/')
     {
         return b_dir == n_dir
             && n_file.ends_with(&format!(".{ext}"))

@@ -294,19 +294,19 @@ impl AelVirtualFs {
     }
 
     fn resolve_symlink_rel(&self, rel: &str) -> String {
-        if let Some(target) = self.workspace_links.get(rel) {
-            return target.clone();
+        let Some(pkg_rest) = rel.strip_prefix("node_modules/") else {
+            return rel.to_owned();
+        };
+        let (pkg, tail) = split_npm_package_path(pkg_rest);
+        let link_key = format!("node_modules/{pkg}");
+        let Some(target) = self.workspace_links.get(&link_key) else {
+            return rel.to_owned();
+        };
+        match tail {
+            Some(rest) if !target.is_empty() => format!("{target}/{rest}"),
+            Some(rest) => rest.to_owned(),
+            None => target.clone(),
         }
-        for (link, target) in &self.workspace_links {
-            if let Some(rest) = rel.strip_prefix(link).and_then(|s| s.strip_prefix('/')) {
-                return if target.is_empty() {
-                    rest.to_owned()
-                } else {
-                    format!("{target}/{rest}")
-                };
-            }
-        }
-        rel.to_owned()
     }
 }
 
@@ -442,132 +442,93 @@ impl TsWorkspaceResolver {
     }
 }
 
+fn split_npm_package_path(pkg_rest: &str) -> (&str, Option<&str>) {
+    if pkg_rest.starts_with('@') {
+        if let Some(first_slash) = pkg_rest.find('/') {
+            let after_scope = &pkg_rest[first_slash + 1..];
+            if let Some(second_slash) = after_scope.find('/') {
+                let split = first_slash + 1 + second_slash;
+                return (&pkg_rest[..split], Some(&pkg_rest[split + 1..]));
+            }
+        }
+        return (pkg_rest, None);
+    }
+    match pkg_rest.split_once('/') {
+        Some((pkg, rest)) => (pkg, Some(rest)),
+        None => (pkg_rest, None),
+    }
+}
+
+fn to_strings(items: &[&str]) -> Vec<String> {
+    items.iter().map(|s| (*s).to_owned()).collect()
+}
+
 fn resolve_options(type_only: bool) -> ResolveOptions {
-    let (extensions, extension_alias, condition_names, main_fields) = if type_only {
-        (
-            vec![
-                ".ts".into(),
-                ".tsx".into(),
-                ".mts".into(),
-                ".cts".into(),
-                ".d.ts".into(),
-                ".d.mts".into(),
-                ".d.cts".into(),
-                ".js".into(),
-                ".jsx".into(),
-                ".mjs".into(),
-                ".cjs".into(),
-            ],
-            vec![
-                (
-                    ".js".into(),
-                    vec![
-                        ".ts".into(),
-                        ".tsx".into(),
-                        ".d.ts".into(),
-                        ".js".into(),
-                        ".jsx".into(),
-                    ],
-                ),
-                (
-                    ".jsx".into(),
-                    vec![
-                        ".tsx".into(),
-                        ".ts".into(),
-                        ".d.ts".into(),
-                        ".jsx".into(),
-                        ".js".into(),
-                    ],
-                ),
-                (
-                    ".mjs".into(),
-                    vec![".mts".into(), ".d.mts".into(), ".mjs".into()],
-                ),
-                (
-                    ".cjs".into(),
-                    vec![".cts".into(), ".d.cts".into(), ".cjs".into()],
-                ),
-            ],
-            vec![
-                "types".into(),
-                "source".into(),
-                "development".into(),
-                "import".into(),
-                "require".into(),
-                "node".into(),
-                "browser".into(),
-                "default".into(),
-            ],
-            vec![
-                "types".into(),
-                "typings".into(),
-                "source".into(),
-                "module".into(),
-                "main".into(),
-            ],
-        )
+    let extensions = if type_only {
+        to_strings(&[
+            ".ts", ".tsx", ".mts", ".cts", ".d.ts", ".d.mts", ".d.cts", ".js", ".jsx", ".mjs",
+            ".cjs",
+        ])
     } else {
-        (
-            vec![
-                ".ts".into(),
-                ".tsx".into(),
-                ".mts".into(),
-                ".cts".into(),
+        to_strings(&[
+            ".ts", ".tsx", ".mts", ".cts", ".js", ".jsx", ".mjs", ".cjs", ".d.ts", ".d.mts",
+            ".d.cts",
+        ])
+    };
+    let extension_alias = if type_only {
+        vec![
+            (
                 ".js".into(),
+                to_strings(&[".ts", ".tsx", ".d.ts", ".js", ".jsx"]),
+            ),
+            (
                 ".jsx".into(),
-                ".mjs".into(),
-                ".cjs".into(),
-                ".d.ts".into(),
-                ".d.mts".into(),
-                ".d.cts".into(),
-            ],
-            vec![
-                (
-                    ".js".into(),
-                    vec![
-                        ".ts".into(),
-                        ".tsx".into(),
-                        ".js".into(),
-                        ".jsx".into(),
-                        ".d.ts".into(),
-                    ],
-                ),
-                (
-                    ".jsx".into(),
-                    vec![
-                        ".tsx".into(),
-                        ".ts".into(),
-                        ".jsx".into(),
-                        ".js".into(),
-                        ".d.ts".into(),
-                    ],
-                ),
-                (
-                    ".mjs".into(),
-                    vec![".mts".into(), ".mjs".into(), ".d.mts".into()],
-                ),
-                (
-                    ".cjs".into(),
-                    vec![".cts".into(), ".cjs".into(), ".d.cts".into()],
-                ),
-            ],
-            vec![
-                "source".into(),
-                "development".into(),
-                "import".into(),
-                "require".into(),
-                "node".into(),
-                "browser".into(),
-                "default".into(),
-                "types".into(),
-            ],
-            vec![
-                "source".into(),
-                "module".into(),
-                "main".into(),
-                "types".into(),
-            ],
-        )
+                to_strings(&[".tsx", ".ts", ".d.ts", ".jsx", ".js"]),
+            ),
+            (".mjs".into(), to_strings(&[".mts", ".d.mts", ".mjs"])),
+            (".cjs".into(), to_strings(&[".cts", ".d.cts", ".cjs"])),
+        ]
+    } else {
+        vec![
+            (
+                ".js".into(),
+                to_strings(&[".ts", ".tsx", ".js", ".jsx", ".d.ts"]),
+            ),
+            (
+                ".jsx".into(),
+                to_strings(&[".tsx", ".ts", ".jsx", ".js", ".d.ts"]),
+            ),
+            (".mjs".into(), to_strings(&[".mts", ".mjs", ".d.mts"])),
+            (".cjs".into(), to_strings(&[".cts", ".cjs", ".d.cts"])),
+        ]
+    };
+    let condition_names = if type_only {
+        to_strings(&[
+            "types",
+            "source",
+            "development",
+            "import",
+            "require",
+            "node",
+            "browser",
+            "default",
+        ])
+    } else {
+        to_strings(&[
+            "source",
+            "development",
+            "import",
+            "require",
+            "node",
+            "browser",
+            "default",
+            "types",
+        ])
+    };
+    let main_fields = if type_only {
+        to_strings(&["types", "typings", "source", "module", "main"])
+    } else {
+        to_strings(&["source", "module", "main", "types"])
     };
 
     ResolveOptions {

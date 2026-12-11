@@ -458,7 +458,6 @@ impl SymbolIndex {
         let mut files = repo_source_files(repo_root);
         let mut manifests = Vec::new();
         let mut visited = BTreeSet::new();
-        let mut visited_ts = BTreeSet::new();
         for file in &files {
             let path = Path::new(file);
             match LanguageId::from_path(path) {
@@ -466,20 +465,24 @@ impl SymbolIndex {
                     for dir in path
                         .ancestors()
                         .skip(1)
-                        .take_while(|dir| visited_ts.insert((*dir).to_path_buf()))
+                        .take_while(|dir| visited.insert(("ts", *dir)))
                     {
-                        for name in ["package.json", "pnpm-workspace.yaml"] {
-                            let manifest = dir.join(name);
-                            if fs::symlink_metadata(repo_root.join(&manifest))
+                        let pkg_manifest = dir.join("package.json");
+                        if fs::symlink_metadata(repo_root.join(&pkg_manifest))
+                            .is_ok_and(|meta| meta.is_file())
+                        {
+                            manifests.push(
+                                pkg_manifest
+                                    .into_os_string()
+                                    .into_string()
+                                    .expect("UTF-8 source path"),
+                            );
+                        }
+                        if dir.as_os_str().is_empty()
+                            && fs::symlink_metadata(repo_root.join("pnpm-workspace.yaml"))
                                 .is_ok_and(|meta| meta.is_file())
-                            {
-                                manifests.push(
-                                    manifest
-                                        .into_os_string()
-                                        .into_string()
-                                        .expect("UTF-8 source path"),
-                                );
-                            }
+                        {
+                            manifests.push("pnpm-workspace.yaml".to_owned());
                         }
                         if let Ok(entries) = fs::read_dir(repo_root.join(dir)) {
                             let mut tsconfigs: Vec<String> = entries
@@ -1865,14 +1868,29 @@ mod tests {
         let repo = TestRepo::new();
         let files = [
             ("src/lib.rs", "pub mod api;\npub fn boot() -> i32 { 1 }\n"),
-            ("src/api.rs", "use crate::boot;\npub fn serve() -> i32 { boot() }\n"),
+            (
+                "src/api.rs",
+                "use crate::boot;\npub fn serve() -> i32 { boot() }\n",
+            ),
             ("web/package.json", r#"{"type": "module"}"#),
-            ("web/app.ts", "import { helper } from './util';\nexport function run() { return helper(); }\n"),
+            (
+                "web/app.ts",
+                "import { helper } from './util';\nexport function run() { return helper(); }\n",
+            ),
             ("web/util.ts", "export function helper() { return 7; }\n"),
-            ("py/app.py", "def compute(x: int) -> int:\n    return x + 1\n"),
-            ("c/core.c", "#include \"core.h\"\nint core_init(void) { return 0; }\n"),
+            (
+                "py/app.py",
+                "def compute(x: int) -> int:\n    return x + 1\n",
+            ),
+            (
+                "c/core.c",
+                "#include \"core.h\"\nint core_init(void) { return 0; }\n",
+            ),
             ("c/core.h", "int core_init(void);\n"),
-            ("tests/smoke.rs", "#[test]\nfn smoke_test() { assert_eq!(1, 1); }\n"),
+            (
+                "tests/smoke.rs",
+                "#[test]\nfn smoke_test() { assert_eq!(1, 1); }\n",
+            ),
         ];
         for (path, body) in files {
             repo.write(path, body);
@@ -1892,10 +1910,16 @@ mod tests {
             }
         }
 
-        assert_eq!(parallel.files().collect::<Vec<_>>(), sequential.files().collect::<Vec<_>>());
+        assert_eq!(
+            parallel.files().collect::<Vec<_>>(),
+            sequential.files().collect::<Vec<_>>()
+        );
         assert_eq!(parallel.indexed_languages(), sequential.indexed_languages());
         assert_eq!(parallel.spans(), sequential.spans());
-        assert_eq!(parallel.verification.spans(), sequential.verification.spans());
+        assert_eq!(
+            parallel.verification.spans(),
+            sequential.verification.spans()
+        );
         assert!(parallel.has_same_ts_package_types(&sequential));
         assert!(parallel.has_same_go_modules(&sequential));
     }
