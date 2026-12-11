@@ -118,6 +118,13 @@ export function layoutStateRail(
   const stub = nameW.map((w) => Math.max(MIN_STUB, w / 2 + STUB_PAD));
   const half = (i: number) => (line[i] === initial ? INITIAL : STATION) / 2;
 
+  const rowWidth = (widths: number[]) =>
+    widths.reduce((a, b) => a + b, 0) + GAP * Math.max(0, widths.length - 1);
+  const returnLabelWidths = (t: NonNullable<StateSpec['transitions']>[number]) => [
+    ...t.via.map((k) => refWidth(k, graph, measure)),
+    ...(t.condition === undefined ? [] : [textWidth(t.condition, 'note', measure)]),
+  ];
+
   // Forward transitions grouped by segment (i -> i+1); everything else is a return path.
   const forward = line.map(() => [] as number[]);
   const returns: ReturnPath[] = [];
@@ -127,6 +134,17 @@ export function layoutStateRail(
     if (to === from + 1) forward[from]?.push(index);
     else returns.push({ index, from, to, level: 0 });
   });
+  // Self-loops span only their own station's left and right stubs, so widen the stub to fit
+  // their label instead of trying to widen an adjacent inter-station segment.
+  for (const r of returns) {
+    if (r.from !== r.to) continue;
+    const t = transitions[r.index];
+    if (t === undefined) continue;
+    const need = rowWidth(returnLabelWidths(t));
+    if (need > 0) {
+      stub[r.from] = Math.max(stub[r.from] ?? 0, Math.ceil(need / 2) + GAP);
+    }
+  }
   // Outermost span lowest: shorter spans nearer the track.
   returns
     .sort(
@@ -173,8 +191,6 @@ export function layoutStateRail(
       const g = transitions[ti]?.condition;
       return g === undefined ? [] : [g];
     });
-  const rowWidth = (widths: number[]) =>
-    widths.reduce((a, b) => a + b, 0) + GAP * Math.max(0, widths.length - 1);
 
   const baseSpacing = line.slice(0, -1).map((_, i) => {
     const refs = refsOn(i).map((k) => refWidth(k, graph, measure));
@@ -312,10 +328,7 @@ export function layoutStateRail(
 
       // The label line (refs, then the condition) sits in a stretch of the run that no deeper
       // path's vertical passes through.
-      const widths = [
-        ...t.via.map((k) => refWidth(k, graph, measure)),
-        ...(t.condition === undefined ? [] : [textWidth(t.condition, 'note', measure)]),
-      ];
+      const widths = returnLabelWidths(t);
       const need = rowWidth(widths);
       const a = Math.min(exit, entry);
       const b = Math.max(exit, entry);
@@ -330,7 +343,7 @@ export function layoutStateRail(
         .filter(([lo, hi]) => hi - lo >= need)
         .sort((p, q) => distance(p, centre) - distance(q, centre))[0];
       const chosen = fitting ?? free.sort((p, q) => q[1] - q[0] - (p[1] - p[0]))[0] ?? [a, b];
-      if (fitting === undefined && deficit === null) {
+      if (fitting === undefined && deficit === null && line.length > 1) {
         const midpoint = (chosen[0] + chosen[1]) / 2;
         const segment = Math.min(
           Math.max(
@@ -341,7 +354,7 @@ export function layoutStateRail(
         );
         deficit = { segment, by: need - (chosen[1] - chosen[0]) };
       }
-      const start = Math.min(Math.max(centre - need / 2, chosen[0]), chosen[1] - need);
+      const start = Math.max(chosen[0], Math.min(centre - need / 2, chosen[1] - need));
       const top = y - RETURN_LABEL_RISE - ROW_H;
       let lx = start;
       const refs = t.via.map((key, k) => {

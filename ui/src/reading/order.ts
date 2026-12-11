@@ -149,21 +149,33 @@ function byComponent(graph: Graph): Section[] {
     (d) => under(homeOf(graph, implementer, d)),
   );
   const loose = owned.get(null) ?? [];
-  const childrenOf = Map.groupBy(graph.byKind('component'), (c) =>
+  const components = graph.byKind('component');
+  const childrenOf = Map.groupBy(components, (c) =>
     under(graph.outgoing(c.entity.key, 'parent')[0]?.dst),
   );
-  const roots = childrenOf.get(null) ?? [];
-  const section = (c: ShowEntityDetail): Section => {
+  const seen = new Set<string>();
+  const place = (c: ShowEntityDetail): Section => {
     const key = keyOf(c.entity.key);
+    seen.add(key);
+    const subsections: Section[] = [];
+    for (const child of childrenOf.get(key) ?? []) {
+      if (!seen.has(keyOf(child.entity.key))) subsections.push(place(child));
+    }
     return {
       id: `component.${c.entity.key.id}`,
       title: titleOf(c.entity).text,
       lead: c,
       items: owned.get(key) ?? [],
-      sections: (childrenOf.get(key) ?? []).map(section),
+      sections: subsections,
     };
   };
-  return [...roots.map(section), ...byLayer(loose, 'loose.')];
+  const top: Section[] = [];
+  for (const root of childrenOf.get(null) ?? []) top.push(place(root));
+  // Anything a parent cycle kept unreachable from a root is placed in graph order.
+  for (const c of components) {
+    if (!seen.has(keyOf(c.entity.key))) top.push(place(c));
+  }
+  return [...top, ...byLayer(loose, 'loose.')];
 }
 
 function byFile(graph: Graph): Section[] {
