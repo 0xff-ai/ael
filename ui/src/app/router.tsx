@@ -18,6 +18,7 @@ import {
 import { ApiError, graphQuery } from '../ael/api';
 import { formatGithubWorkspace, GithubFetchError, resolveGithubRef } from '../ael/github';
 import { shellSearch, themeSearch } from '../ael/search';
+import { warmAtlas } from '../atlas/geometry';
 import { ThemeSync } from '../theme/theme';
 import { queryClient } from './queryClient';
 import { Shell } from './Shell';
@@ -78,6 +79,7 @@ const systemRoute = createRoute({
     if (search.view === undefined || search.view === 'context') {
       throw redirect({ to: '/w/$ws', params, search: { ...search, view: 'graph' }, replace: true });
     }
+    if (search.view === 'graph') warmAtlas();
   },
   pendingComponent: PagePending,
   errorComponent: PageError,

@@ -8,9 +8,18 @@ import type { Graph } from '../ael/graph';
 import { titleOf } from '../ael/title';
 // From its module, not the `../atoms` barrel, which loads the search schemas (see `Canvas.tsx`).
 import { kindLabel } from '../atoms/layer';
-import { type Measure, type TypeRole, useMeasure } from '../diagrams/measure';
-import { type AtlasGeometry, HEADER, type LayoutBox, layoutAtlas } from './elk';
+import { type Measure, type TypeRole, useMeasure, warmMeasure } from '../diagrams/measure';
+import { type AtlasGeometry, HEADER, type LayoutBox, layoutAtlas, warmElk } from './elk';
 import type { AtlasNode, Projection } from './projection';
+
+/**
+ * Starts what drawing the map waits for, its fonts and ELK, alongside the workspace's data rather
+ * than after it: the System Map's route calls this as it begins to load.
+ */
+export function warmAtlas(): void {
+  warmMeasure();
+  warmElk();
+}
 
 const CARD = {
   padX: 10,

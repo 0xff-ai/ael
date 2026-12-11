@@ -113,6 +113,16 @@ const elk = (): Promise<Engine> => {
   return engine;
 };
 
+/**
+ * Starts loading ELK without laying anything out, so the download runs while the map's data is
+ * still on its way. Only where a worker will run it: tests load ELK when they lay out.
+ */
+export function warmElk(): void {
+  if (typeof Worker === 'undefined') return;
+  // A failure stays cached in `engine`, and the first layout reports it.
+  elk().catch(() => undefined);
+}
+
 const byKey = (a: { key: string }, b: { key: string }) =>
   a.key < b.key ? -1 : a.key > b.key ? 1 : 0;
 

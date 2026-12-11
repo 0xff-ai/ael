@@ -77,6 +77,12 @@ const loadMeasure = (): Promise<Measure> => {
   return ready;
 };
 
+/** Starts loading every role's font, so a diagram that mounts later measures without waiting. */
+export function warmMeasure(): void {
+  if (typeof document === 'undefined' || !('fonts' in document)) return;
+  loadMeasure().catch(() => undefined);
+}
+
 /** The browser measurer, or null until every role's font has loaded. */
 export function useMeasure(): Measure | null {
   const [measure, setMeasure] = useState<Measure | null>(null);
