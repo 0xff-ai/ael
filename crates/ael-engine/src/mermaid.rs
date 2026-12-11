@@ -4,6 +4,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 
 use ael_model::{AgentDiagnostic, ComponentSpec, EdgeRel, Entity, EntityKey, Graph, Rule};
+use itertools::Itertools as _;
 
 /// Controls the components and dependency edges in an architecture flowchart.
 #[derive(Debug, Clone, Default)]
@@ -41,7 +42,6 @@ pub fn render_architecture_mermaid(graph: &Graph, opts: &MermaidOptions) -> Stri
                 let label = interfaces
                     .iter()
                     .map(|id| escape_label(id.as_str()))
-                    .collect::<Vec<_>>()
                     .join(", ");
                 writeln!(out, "  cmp_{src} -->|\"via {label}\"| cmp_{dst}").unwrap();
             }

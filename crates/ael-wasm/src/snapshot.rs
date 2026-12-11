@@ -7,8 +7,9 @@ use ael_model::views::one_line;
 use ael_model::{
     AgentDiagnostic, AlsoInScopeDto, BoundVerifierDto, Change, ChangeReport, ComponentDeps,
     ComponentForbid, ComponentUse, ConfigGateSpec, ContextEnvelope, ContractNoteCode,
-    ContractNoteDto, CorpusStatus, DecisionRefDto, Diagnostic, EdgeRel, EditContract,
-    EditContractBatch, EditContractItem, Effect, EffectForbidDto, EffectiveForbid, Entity,
+    ContractNoteDto, CorpusStatus, CoverageSummary, DecisionRefDto, Diagnostic, EdgeRel,
+    EditContract, EditContractBatch, EditContractItem, Effect, EffectForbidDto, EffectiveForbid,
+    Entity,
     EntityBody, EntityConfigGate, EntityKey, EntityKind, FileKind, ForbidRuleDto,
     GitHistoryStatus, GitRevisions, GitState, Graph, HistoryGitProvenance, HistoryReport,
     MapLockStatus, MapReport, OpTransitiveClosure, OperationFootprint, OwnerRef, RenderedContext,
@@ -93,12 +94,6 @@ pub struct CheckReport {
     coverage_label: String,
     resolved_verifiers: usize,
     total_verifiers: usize,
-}
-
-#[derive(Debug, Default, Serialize)]
-struct CoverageSummary {
-    modeled_public_symbols: usize,
-    total_public_symbols: usize,
 }
 
 #[derive(Debug, Default, Serialize)]

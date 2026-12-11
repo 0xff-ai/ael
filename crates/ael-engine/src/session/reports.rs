@@ -10,6 +10,7 @@ use ael_model::{
     EntityKey, EntityKind, Graph, Rule, RuleCategory, Severity,
 };
 use askama::Template;
+use itertools::Itertools as _;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
@@ -569,7 +570,6 @@ impl<'a> DiagnosticTextView<'a> {
                         dec.rejected_alternatives
                             .iter()
                             .map(|(k, v)| format!("{k}: {v}"))
-                            .collect::<Vec<_>>()
                             .join("; ")
                     }),
                 })

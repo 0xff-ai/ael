@@ -10,6 +10,7 @@ use ael_model::{
     SymbolRef, VerifierRef,
 };
 use anyhow::{Context, Result};
+use itertools::Itertools as _;
 use serde::{Deserialize, Serialize};
 
 use crate::bound::{AnchorResolution, BoundWorkspace};
@@ -158,11 +159,9 @@ impl InvariantProvenance {
                 if symbols.is_empty() {
                     file.clone()
                 } else {
-                    let syms: Vec<&str> = symbols.iter().map(String::as_str).collect();
-                    format!("{file} ({})", syms.join(", "))
+                    format!("{file} ({})", symbols.iter().join(", "))
                 }
             })
-            .collect::<Vec<_>>()
             .join(", ")
     }
 }

@@ -37,7 +37,7 @@ pub use strum::VariantArray;
 pub use views::{
     AlsoInScopeDto, AnchorLockKind, AnchoredSymbolDto, BoundVerifierDto, ChangeRelation,
     CodeSnippet, ComponentDeps, ContextEnvelope, ContractNoteCode, ContractNoteDto, CorpusStatus,
-    DEFAULT_HISTORY_COMMIT_LIMIT, DEFAULT_MAX_TOKENS, DecisionRefDto, EditContract,
+    CoverageSummary, DEFAULT_HISTORY_COMMIT_LIMIT, DEFAULT_MAX_TOKENS, DecisionRefDto, EditContract,
     EditContractBatch, EditContractItem, EffectForbidDto, EffectiveForbid, EntityConfigGate,
     FileKind, ForbidRuleDto, GitCommitSummary, GitHistoryStatus, GitRefSummary, GitRevisions,
     GitState, HistoryAssumption, HistoryBatch, HistoryBatchItem, HistoryChange,

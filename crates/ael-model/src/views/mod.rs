@@ -35,6 +35,14 @@ pub use map::{
     CorpusStatus, MapComponent, MapEffectForbid, MapLockStatus, MapReport, MapRule, one_line,
 };
 
+/// Coverage of public declarations in the indexed production source.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+pub struct CoverageSummary {
+    pub modeled_public_symbols: usize,
+    pub total_public_symbols: usize,
+}
+
 /// Detailed entity projection returned inside `ShowReport::Query` and Workbench graph bundles.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
