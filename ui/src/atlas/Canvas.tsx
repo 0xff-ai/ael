@@ -53,7 +53,17 @@ import type { Highlight, NodeMarks, SpotClass, Spotlight, TrustMark } from './fo
 import { markWords, spotClass } from './focus';
 import { type AtlasDrawing, type Card, nodeTitle, partsText } from './geometry';
 import type { AtlasEdge, AtlasNode, AtlasRel } from './projection';
-import { type Area, clampK, fitView, initialView, MAX_K, MIN_K, type View } from './view';
+import {
+  type Area,
+  clampK,
+  DESKTOP_FIT_K,
+  fitView,
+  initialView,
+  LEGIBLE_K,
+  MAX_K,
+  MIN_K,
+  type View,
+} from './view';
 
 interface CanvasProps {
   graph: Graph;
@@ -124,21 +134,61 @@ export function Canvas(props: CanvasProps) {
     h: Math.max(80, s.h - inset.top - inset.bottom),
   });
 
+  const openFloor = props.controls === 'bottom' ? LEGIBLE_K : DESKTOP_FIT_K;
+
   // The reader panned or zoomed since the drawing opened: a resize then keeps their view.
   const touched = useRef(false);
-  // A new drawing (another level, a container opened) opens legibly, and stays so through
-  // resizes until the reader moves it.
-  const opened = useRef<{ g: AtlasGeometry; w: number; h: number }>(null);
-  // biome-ignore lint/correctness/useExhaustiveDependencies: the inset is read when a drawing opens
+  // A new drawing (another level, a container opened) opens framed, and tracks viewport/toolbar
+  // resizes until the reader pans or zooms it.
+  const opened = useRef<{
+    g: AtlasGeometry;
+    w: number;
+    h: number;
+    top: number;
+    right: number;
+    bottom: number;
+    left: number;
+    floor: number;
+  }>(null);
   useLayoutEffect(() => {
     if (size === undefined) return;
     const last = opened.current;
     const same = last !== null && last.g === g;
-    if (same && (touched.current || (last.w === size.w && last.h === size.h))) return;
-    opened.current = { g, w: size.w, h: size.h };
+    const unchanged =
+      same &&
+      last.w === size.w &&
+      last.h === size.h &&
+      last.top === inset.top &&
+      last.right === inset.right &&
+      last.bottom === inset.bottom &&
+      last.left === inset.left &&
+      last.floor === openFloor;
+    if (same && (touched.current || unchanged)) return;
+    opened.current = {
+      g,
+      w: size.w,
+      h: size.h,
+      top: inset.top,
+      right: inset.right,
+      bottom: inset.bottom,
+      left: inset.left,
+      floor: openFloor,
+    };
     touched.current = false;
-    setView({ ...initialView(g, area(size)), smooth: false });
-  }, [g, size]);
+    setView({
+      ...initialView(
+        g,
+        {
+          x: inset.left,
+          y: inset.top,
+          w: Math.max(80, size.w - inset.left - inset.right),
+          h: Math.max(80, size.h - inset.top - inset.bottom),
+        },
+        openFloor,
+      ),
+      smooth: false,
+    });
+  }, [g, size, inset.top, inset.right, inset.bottom, inset.left, openFloor]);
 
   const centre = (): Point => ({ x: (size?.w ?? 0) / 2, y: (size?.h ?? 0) / 2 });
   const zoomBy = (factor: number) => {
@@ -467,7 +517,7 @@ export function Canvas(props: CanvasProps) {
         }}
         onReset={() => {
           touched.current = false;
-          if (size !== undefined) setView(initialView(g, area(size)));
+          if (size !== undefined) setView(initialView(g, area(size), openFloor));
         }}
         zoom={view.k}
         place={

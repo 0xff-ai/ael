@@ -14,18 +14,22 @@ export type Area = { x: number; y: number; w: number; h: number };
 
 export const MIN_K = 0.2;
 export const MAX_K = 2.5;
-/** The initial scale's floor: 13px titles render at 12px or more. */
+/** The initial scale's floor on compact/phone viewports: 13px titles render at 12px or more. */
 export const LEGIBLE_K = 12 / 13;
+/** The initial scale's floor on desktop viewports: fits whole maps down to 50% before cropping. */
+export const DESKTOP_FIT_K = 0.5;
+/** Share of spare vertical space placed above a fitted drawing (optical upper-center). */
+const VERTICAL_BIAS = 0.25;
 
 export const clampK = (k: number) => Math.min(MAX_K, Math.max(MIN_K, k));
 
-/** The whole drawing centred in `area`, never above 1:1. */
+/** The whole drawing framed in `area`, never above 1:1. */
 export function fitView(g: AtlasGeometry, a: Area): View {
   const k = clampK(Math.min(1, a.w / g.width, a.h / g.height));
   return {
     k,
     x: a.x + (a.w - g.width * k) / 2,
-    y: a.y + Math.max(0, (a.h - g.height * k) / 2),
+    y: a.y + Math.max(0, (a.h - g.height * k) * VERTICAL_BIAS),
     smooth: true,
   };
 }
@@ -46,15 +50,15 @@ function topRank(g: AtlasGeometry): { left: number; right: number } | undefined 
 }
 
 /**
- * Where a drawing opens: fitted when that keeps its titles legible, else at the legible floor
- * from its top. Along an axis it overflows, a phone opens on the top rank's centre (the
- * drawing's primary content, not its empty left edge), clamped so its edges stay off screen;
- * along one that fits, the drawing is centred.
+ * Where a drawing opens: fitted when that stays at or above `floor`, else at `floor` from its
+ * top. Along an axis it overflows, it opens on the top rank's centre (the drawing's primary
+ * content, not its empty left edge), clamped so its edges stay off screen; along one that fits,
+ * the drawing is centred horizontally and anchored near the upper third vertically.
  */
-export function initialView(g: AtlasGeometry, a: Area): View {
+export function initialView(g: AtlasGeometry, a: Area, floor = LEGIBLE_K): View {
   const fitted = fitView(g, a);
-  if (fitted.k >= LEGIBLE_K) return fitted;
-  const k = LEGIBLE_K;
+  if (fitted.k >= floor) return fitted;
+  const k = floor;
   const w = g.width * k;
   const h = g.height * k;
   const rank = topRank(g);
@@ -63,7 +67,7 @@ export function initialView(g: AtlasGeometry, a: Area): View {
   return {
     k,
     x: w <= a.w ? a.x + (a.w - w) / 2 : Math.min(a.x, Math.max(a.x + a.w - w, centre)),
-    y: h <= a.h ? a.y + (a.h - h) / 2 : a.y,
+    y: h <= a.h ? a.y + (a.h - h) * VERTICAL_BIAS : a.y,
     smooth: true,
   };
 }

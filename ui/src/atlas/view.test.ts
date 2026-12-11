@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { AtlasGeometry } from './elk';
-import { initialView, LEGIBLE_K } from './view';
+import { DESKTOP_FIT_K, fitView, initialView, LEGIBLE_K } from './view';
 
 const node = (key: string, x: number, y: number, w = 180, h = 34) => ({
   key,
@@ -10,10 +10,12 @@ const node = (key: string, x: number, y: number, w = 180, h = 34) => ({
 
 /** A phone's viewport: far narrower than a whole system map. */
 const PHONE = { x: 0, y: 0, w: 390, h: 844 };
+/** A desktop canvas between the Explorer and docked `.ael` panes, below the floating toolbar. */
+const DESKTOP = { x: 0, y: 96, w: 644, h: 728 };
 
-const drawing = (nodes: AtlasGeometry['nodes'], width = 1600): AtlasGeometry => ({
+const drawing = (nodes: AtlasGeometry['nodes'], width = 1600, height = 2400): AtlasGeometry => ({
   width,
-  height: 2400,
+  height,
   nodes,
   edges: [],
 });
@@ -44,5 +46,26 @@ describe('the view a drawing opens at', () => {
     const view = initialView(g, PHONE);
     expect(view.x).toBeCloseTo((PHONE.w - 300 * LEGIBLE_K) / 2, 6);
     expect(view.y).toBe(0);
+  });
+
+  it('fits a typical desktop system map whole instead of clipping at the phone floor', () => {
+    const g = drawing([node('left', 16, 16), node('right', 1032, 16)], 1228, 406);
+    const view = initialView(g, DESKTOP, DESKTOP_FIT_K);
+    const fitted = fitView(g, DESKTOP);
+    expect(view.k).toBeCloseTo(fitted.k, 6);
+    expect(view.k).toBeGreaterThan(DESKTOP_FIT_K);
+    expect(view.k).toBeLessThan(LEGIBLE_K);
+    // Both edges stay within the desktop canvas, anchored in the upper third below the toolbar.
+    expect(view.x).toBeCloseTo(0, 6);
+    expect(view.x + g.width * view.k).toBeCloseTo(DESKTOP.w, 6);
+    expect(view.y).toBeGreaterThan(DESKTOP.y);
+    expect(view.y).toBeLessThan(DESKTOP.y + (DESKTOP.h - g.height * view.k) / 2);
+  });
+
+  it('keeps the desktop floor for very wide maps so titles stay readable', () => {
+    const g = drawing([node('top', 1100, 16)], 2400, 800);
+    const view = initialView(g, DESKTOP, DESKTOP_FIT_K);
+    expect(view.k).toBe(DESKTOP_FIT_K);
+    expect(view.y).toBeCloseTo(DESKTOP.y + (DESKTOP.h - g.height * DESKTOP_FIT_K) * 0.25, 6);
   });
 });
