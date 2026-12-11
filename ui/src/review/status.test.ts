@@ -6,47 +6,39 @@ import { statusOf } from './status';
 const check = (path: string) => fixture(path, CheckReport);
 
 describe('statusOf', () => {
-  it('is clean for self', () => {
-    expect(statusOf(check('self/check.json'))).toEqual({ kind: 'clean', waived: 0 });
-  });
-
-  it('is clean but counts the waived finding for active-change', () => {
-    expect(statusOf(check('scenarios/active-change/check.json'))).toEqual({
-      kind: 'clean',
-      waived: 1,
-    });
-  });
-
-  it('names a single error without a warning part', () => {
-    expect(statusOf(check('scenarios/forbidden-dep/check.json'))).toEqual({
-      kind: 'findings',
-      errors: '1 error',
-      warnings: undefined,
-      waived: 0,
-    });
-  });
-
-  it('names a single warning without an error part', () => {
-    expect(statusOf(check('scenarios/orphan-requirement/check.json'))).toMatchObject({
-      errors: undefined,
-      warnings: '1 warning',
-    });
-  });
-
-  it('pluralises and counts both severities (drift: 13 errors, 1 warning)', () => {
-    expect(statusOf(check('scenarios/drift/check.json'))).toMatchObject({
-      errors: '13 errors',
-      warnings: '1 warning',
-    });
-    expect(statusOf(check('scenarios/security-taint/check.json'))).toMatchObject({
-      errors: '4 errors',
-    });
-  });
-
-  it('counts the finding of a read-only spec that still evaluates', () => {
-    expect(statusOf(check('scenarios/readonly-spec/check.json'))).toMatchObject({
-      kind: 'findings',
-      errors: '1 error',
-    });
+  it.each<[string, string, Partial<ReturnType<typeof statusOf>>]>([
+    ['clean for self', 'self/check.json', { kind: 'clean', waived: 0 }],
+    [
+      'clean with waived finding for active-change',
+      'scenarios/active-change/check.json',
+      { kind: 'clean', waived: 1 },
+    ],
+    [
+      'single error without warning part',
+      'scenarios/forbidden-dep/check.json',
+      { kind: 'findings', errors: '1 error', warnings: undefined, waived: 0 },
+    ],
+    [
+      'single warning without error part',
+      'scenarios/orphan-requirement/check.json',
+      { errors: undefined, warnings: '1 warning' },
+    ],
+    [
+      'pluralises both severities (drift)',
+      'scenarios/drift/check.json',
+      { errors: '13 errors', warnings: '1 warning' },
+    ],
+    [
+      'pluralises multiple errors (security-taint)',
+      'scenarios/security-taint/check.json',
+      { errors: '4 errors' },
+    ],
+    [
+      'counts findings on a read-only spec that still evaluates',
+      'scenarios/readonly-spec/check.json',
+      { kind: 'findings', errors: '1 error' },
+    ],
+  ])('%s', (_label, fixturePath, expected) => {
+    expect(statusOf(check(fixturePath))).toMatchObject(expected);
   });
 });

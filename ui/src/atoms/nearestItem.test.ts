@@ -6,22 +6,15 @@ const row = (top: number, height = 24, left = 0, width = 200) => ({ top, left, w
 const rows = [row(0), row(44), row(88)];
 
 describe('nearestItem', () => {
-  it('lights the row the pointer is inside', () => {
-    expect(nearestItem(rows, { x: 10, y: 50 }, 'y')).toBe(1);
-  });
-
-  it('lights the nearest row from a gap, so the highlight never drops out between rows', () => {
-    expect(nearestItem(rows, { x: 10, y: 30 }, 'y')).toBe(0);
-    expect(nearestItem(rows, { x: 10, y: 40 }, 'y')).toBe(1);
-  });
-
-  it('lights the end rows from past either end', () => {
-    expect(nearestItem(rows, { x: 10, y: -30 }, 'y')).toBe(0);
-    expect(nearestItem(rows, { x: 10, y: 500 }, 'y')).toBe(2);
-  });
-
-  it('keeps the first of two rows at the same distance', () => {
-    expect(nearestItem(rows, { x: 10, y: 34 }, 'y')).toBe(0);
+  it.each<[string, number, number]>([
+    ['inside a row', 50, 1],
+    ['gap closer to upper row', 30, 0],
+    ['gap closer to lower row', 40, 1],
+    ['past top end', -30, 0],
+    ['past bottom end', 500, 2],
+    ['equidistant tie prefers earlier row', 34, 0],
+  ])('vertical rows: %s (y=%i -> %i)', (_label, y, expected) => {
+    expect(nearestItem(rows, { x: 10, y }, 'y')).toBe(expected);
   });
 
   it('prefers the row the pointer is inside over a nearer centre', () => {

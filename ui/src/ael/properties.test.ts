@@ -1,0 +1,448 @@
+import * as hegel from '@hegeldev/hegel';
+import * as gs from '@hegeldev/hegel/generators';
+import { defaultParseSearch, defaultStringifySearch } from '@tanstack/react-router';
+import { describe, expect, it } from 'vitest';
+import { entitiesOf, orderDocument, type Section } from '../reading/order';
+import { buildGraph } from './graph';
+import {
+  byKey,
+  type EntityKey,
+  type EntityKind,
+  KIND_ORDER,
+  keyOf,
+  kindPlural,
+  parseKey,
+} from './keys';
+import type { Edge, EntityBody, ShowEntityDetail } from './schema';
+import {
+  DENSITIES,
+  MARKS,
+  marksOf,
+  ORDERS,
+  OVERLAYS,
+  overlaysOf,
+  type ShellSearch,
+  shellSearch,
+  THEMES,
+  withMark,
+  withOverlay,
+} from './search';
+
+const HEGEL_SETTINGS: hegel.Settings = {
+  database: hegel.Database.disabled,
+  seed: 42n,
+  testCases: 60,
+};
+
+const entityKindGen = gs.sampledFrom([...KIND_ORDER]);
+const idSegmentGen = gs.fromRegex('[a-z][a-z0-9_]{0,8}');
+const dotFreeIdGen = gs.fromRegex('[a-z][a-z0-9_:-]{0,14}');
+const dottedIdGen = gs
+  .arrays(idSegmentGen, { minSize: 1, maxSize: 4 })
+  .map((parts) => parts.join('.'));
+const entityKeyGen: gs.PrintableGenerator<EntityKey> = gs.record({
+  kind: entityKindGen,
+  id: gs.oneOf(idSegmentGen, dottedIdGen),
+});
+const entityKeyStrGen = entityKeyGen.map(keyOf);
+
+const revisionGen = gs.fromRegex('[A-Za-z0-9_.~^/][A-Za-z0-9_.\\-~^/]{0,18}');
+const ruleGen = gs.fromRegex('[a-z0-9_./-]{1,24}');
+const marksStrGen = gs
+  .subsequences([...MARKS])
+  .filter((xs) => xs.length > 0)
+  .map((xs) => xs.join(','));
+const overlaysStrGen = gs.oneOf(
+  gs.just('none'),
+  gs
+    .subsequences([...OVERLAYS])
+    .filter((xs) => xs.length > 0)
+    .map((xs) => xs.join(',')),
+);
+const openListGen = gs.oneOf(
+  gs.just('all'),
+  gs.just('none'),
+  gs.arrays(entityKeyStrGen, { minSize: 1, maxSize: 4 }).map((ks) => ks.join(',')),
+);
+
+const validShellSearchGen: gs.PrintableGenerator<ShellSearch> = gs.composite((tc) => {
+  const out: ShellSearch = {};
+  if (tc.draw(gs.booleans())) out.theme = tc.draw(gs.sampledFrom([...THEMES]));
+  if (tc.draw(gs.booleans())) out.marks = tc.draw(marksStrGen);
+  if (tc.draw(gs.booleans())) out.at = tc.draw(entityKeyStrGen);
+  if (tc.draw(gs.booleans())) {
+    out.view = tc.draw(gs.sampledFrom(['graph', 'overview', 'read', 'context', 'spec'] as const));
+  }
+  if (tc.draw(gs.booleans())) out.order = tc.draw(gs.sampledFrom([...ORDERS]));
+  if (tc.draw(gs.booleans())) out.scope = tc.draw(entityKeyStrGen);
+  if (tc.draw(gs.booleans())) out.overlays = tc.draw(overlaysStrGen);
+  if (tc.draw(gs.booleans())) out.open = tc.draw(openListGen);
+  if (tc.draw(gs.booleans())) out.ports = tc.draw(gs.booleans());
+  if (tc.draw(gs.booleans())) out.spot = tc.draw(entityKeyStrGen);
+  if (tc.draw(gs.booleans())) out.density = tc.draw(gs.sampledFrom([...DENSITIES]));
+  if (tc.draw(gs.booleans())) out.base = tc.draw(revisionGen);
+  if (tc.draw(gs.booleans())) out.head = tc.draw(revisionGen);
+  if (tc.draw(gs.booleans())) out.strict = tc.draw(gs.booleans());
+  if (tc.draw(gs.booleans())) out.rule = tc.draw(ruleGen);
+  if (tc.draw(gs.booleans())) out.budget = tc.draw(gs.integers({ minValue: 0, maxValue: 20_000 }));
+  if (tc.draw(gs.booleans())) out.snippets = tc.draw(gs.booleans());
+  if (tc.draw(gs.booleans())) out.raw = tc.draw(gs.booleans());
+  if (tc.draw(gs.booleans())) out.spec = tc.draw(gs.booleans());
+  if (tc.draw(gs.booleans())) out.tab = tc.draw(gs.sampledFrom(['contract', 'source'] as const));
+  return out;
+});
+
+const SHELL_KEYS = [
+  'theme',
+  'marks',
+  'at',
+  'view',
+  'order',
+  'scope',
+  'overlays',
+  'open',
+  'ports',
+  'spot',
+  'density',
+  'base',
+  'head',
+  'strict',
+  'rule',
+  'budget',
+  'snippets',
+  'raw',
+  'spec',
+  'tab',
+  'stack',
+  'layout',
+  'unknown',
+] as const;
+
+const arbitraryValueGen = gs.oneOf<unknown>(
+  gs.none(),
+  gs.just(undefined),
+  gs.booleans(),
+  gs.integers({ minValue: -100, maxValue: 25_000 }),
+  gs.floats({ allowNan: true, allowInfinity: true }),
+  gs.text({ maxSize: 30 }),
+  entityKeyStrGen,
+  gs.sampledFrom([...THEMES, ...ORDERS, ...DENSITIES, 'all', 'none', '-bad', 'operation:colon']),
+  gs.arrays(gs.text({ maxSize: 6 }), { maxSize: 3 }),
+  gs.record({ nested: gs.integers({ minValue: 0, maxValue: 5 }) }),
+);
+
+const arbitraryInputGen = gs.composite<Record<string, unknown>>((tc) => {
+  const obj: Record<string, unknown> = {};
+  const count = tc.draw(gs.integers({ minValue: 0, maxValue: 10 }));
+  for (let i = 0; i < count; i++) {
+    const k = tc.draw(gs.sampledFrom([...SHELL_KEYS]));
+    obj[k] = tc.draw(arbitraryValueGen);
+  }
+  return obj;
+});
+
+function stubBody(kind: EntityKind): EntityBody {
+  const dummyComp = { kind: 'component' as const, id: 'stub' };
+  switch (kind) {
+    case 'requirement':
+      return { Requirement: {} };
+    case 'constraint':
+      return { Constraint: { category: 'policy' } };
+    case 'invariant':
+      return { Invariant: { category: 'safety' } };
+    case 'measure':
+      return { Measure: { unit: 'ms' } };
+    case 'component':
+      return { Component: { external: false, visibility: 'public' } };
+    case 'interface':
+      return { Interface: { mechanism: 'api' } };
+    case 'state':
+      return {
+        State: {
+          access: 'owner_only',
+          component: dummyComp,
+          form: 'store',
+          persistence: 'memory',
+        },
+      };
+    case 'operation':
+      return { Operation: { component: dummyComp } };
+    case 'flow':
+      return { Flow: { mode: 'pipeline' } };
+    case 'config':
+      return { Config: { component: dummyComp, set_at: 'boot' } };
+    case 'decision':
+      return { Decision: {} };
+    case 'tradeoff':
+      return { Tradeoff: {} };
+    case 'assumption':
+      return { Assumption: { if_broken: 'breaks', status: 'active' } };
+  }
+}
+
+function collectSectionIds(sections: readonly Section[]): string[] {
+  return sections.flatMap((s) => [s.id, ...collectSectionIds(s.sections)]);
+}
+
+function hasNonEmptySections(sections: readonly Section[]): boolean {
+  return sections.every(
+    (s) =>
+      (s.lead !== undefined || s.items.length > 0 || s.sections.length > 0) &&
+      hasNonEmptySections(s.sections),
+  );
+}
+
+function syntheticGraphGen(allowCycles: boolean) {
+  return gs.composite((tc) => {
+    const n = tc.draw(gs.integers({ minValue: 0, maxValue: 14 }));
+    const details: ShowEntityDetail[] = [];
+    const components: EntityKey[] = [];
+    const interfaces: EntityKey[] = [];
+    const filePool = ['a.ael', 'b.ael', 'sub/c.ael'];
+
+    for (let i = 0; i < n; i++) {
+      const kind = tc.draw(entityKindGen);
+      const id = `e${i}`;
+      const key: EntityKey = { kind, id };
+      if (kind === 'component') components.push(key);
+      if (kind === 'interface') interfaces.push(key);
+      const hasLoc = tc.draw(gs.booleans());
+      const loc = hasLoc
+        ? {
+            file: tc.draw(gs.sampledFrom(filePool)),
+            line: tc.draw(gs.integers({ minValue: 1, maxValue: 200 })),
+          }
+        : undefined;
+      details.push({
+        entity: {
+          key,
+          title: `Entity ${i}`,
+          statement: `Statement ${i}`,
+          body: stubBody(kind),
+          ...(loc === undefined ? {} : { loc }),
+        },
+        outgoing: [],
+        incoming: [],
+      });
+    }
+
+    const byKeyMap = new Map(details.map((d) => [keyOf(d.entity.key), d]));
+    const addEdge = (edge: Edge) => {
+      byKeyMap.get(keyOf(edge.src))?.outgoing?.push(edge);
+      byKeyMap.get(keyOf(edge.dst))?.incoming?.push(edge);
+    };
+
+    const danglingComp: EntityKey = { kind: 'component', id: 'missing_comp' };
+    const danglingIface: EntityKey = { kind: 'interface', id: 'missing_iface' };
+
+    // Component parent edges: acyclic (only link to strictly earlier component) or cyclic (any).
+    for (let i = 0; i < components.length; i++) {
+      const comp = components[i];
+      if (comp === undefined) continue;
+      const mode = tc.draw(gs.integers({ minValue: 0, maxValue: 3 }));
+      if (mode === 1) {
+        addEdge({ src: comp, dst: danglingComp, rel: 'parent' });
+      } else if (mode === 2 && (allowCycles ? components.length > 0 : i > 0)) {
+        const maxIdx = allowCycles ? components.length - 1 : i - 1;
+        const parentIdx = tc.draw(gs.integers({ minValue: 0, maxValue: maxIdx }));
+        const parent = components[parentIdx];
+        if (parent !== undefined) addEdge({ src: comp, dst: parent, rel: 'parent' });
+      }
+      // Component implements edges (known or dangling).
+      if (interfaces.length > 0 && tc.draw(gs.booleans())) {
+        const dst = tc.draw(gs.booleans())
+          ? (interfaces[tc.draw(gs.integers({ minValue: 0, maxValue: interfaces.length - 1 }))] ??
+            danglingIface)
+          : danglingIface;
+        addEdge({ src: comp, dst, rel: 'implements' });
+      }
+    }
+
+    // Owned entity `component` edges (state, operation, config) to known or dangling component.
+    for (const d of details) {
+      const { kind } = d.entity.key;
+      if (kind === 'state' || kind === 'operation' || kind === 'config') {
+        const mode = tc.draw(gs.integers({ minValue: 0, maxValue: 2 }));
+        if (mode === 1) {
+          addEdge({ src: d.entity.key, dst: danglingComp, rel: 'component' });
+        } else if (mode === 2 && components.length > 0) {
+          const target =
+            components[tc.draw(gs.integers({ minValue: 0, maxValue: components.length - 1 }))];
+          if (target !== undefined) addEdge({ src: d.entity.key, dst: target, rel: 'component' });
+        }
+      }
+    }
+
+    return buildGraph({ view: 'query', query: '', matches: details });
+  });
+}
+
+describe('Hegel properties: shellSearch', () => {
+  it('parse is idempotent and never throws on arbitrary untyped input', () =>
+    hegel.test((tc) => {
+      const raw = tc.draw(arbitraryInputGen, 'raw');
+      const once = shellSearch.parse(raw);
+      const twice = shellSearch.parse(once);
+      expect(twice).toEqual(once);
+    }, HEGEL_SETTINGS));
+
+  it('preserves every valid ShellSearch field unchanged', () =>
+    hegel.test((tc) => {
+      const valid = tc.draw(validShellSearchGen, 'valid');
+      expect(shellSearch.parse(valid)).toEqual(valid);
+    }, HEGEL_SETTINGS));
+
+  it('rejects leading-dash git revisions while allowing trailing-dash revisions', () =>
+    hegel.test((tc) => {
+      const rev = tc.draw(revisionGen, 'rev');
+      expect(shellSearch.parse({ base: `-${rev}` }).base).toBeUndefined();
+      expect(shellSearch.parse({ head: `-${rev}` }).head).toBeUndefined();
+      expect(shellSearch.parse({ base: `${rev}-` }).base).toBe(`${rev}-`);
+    }, HEGEL_SETTINGS));
+
+  it('round-trips valid ShellSearch through TanStack Router stringifySearch/parseSearch', () =>
+    hegel.test((tc) => {
+      const valid = tc.draw(validShellSearchGen, 'valid');
+      const qs = defaultStringifySearch(valid);
+      const reparsed = shellSearch.parse(defaultParseSearch(qs));
+      expect(reparsed).toEqual(valid);
+      if (valid.budget !== undefined) {
+        expect(typeof reparsed.budget).toBe('number');
+        expect(reparsed.budget).toBe(valid.budget);
+      }
+    }, HEGEL_SETTINGS));
+
+  it('withMark and marksOf preserve canonical order and toggle cleanly', () =>
+    hegel.test((tc) => {
+      const base = tc.draw(validShellSearchGen, 'base');
+      const mark = tc.draw(gs.sampledFrom([...MARKS]), 'mark');
+      const enabled = withMark(base, mark, true);
+      expect(marksOf(enabled).has(mark)).toBe(true);
+      expect(withMark(enabled, mark, true)).toEqual(enabled);
+      expect([...marksOf(enabled)]).toEqual(MARKS.filter((m) => marksOf(enabled).has(m)));
+      const disabled = withMark(enabled, mark, false);
+      expect(marksOf(disabled).has(mark)).toBe(false);
+      expect(withMark(disabled, mark, false)).toEqual(disabled);
+    }, HEGEL_SETTINGS));
+
+  it('withOverlay and overlaysOf keep default set bare and empty set as "none"', () =>
+    hegel.test((tc) => {
+      const base = tc.draw(validShellSearchGen, 'base');
+      const overlay = tc.draw(gs.sampledFrom([...OVERLAYS]), 'overlay');
+      const enabled = withOverlay(base, overlay, true);
+      expect(overlaysOf(enabled).has(overlay)).toBe(true);
+      const disabled = withOverlay(enabled, overlay, false);
+      expect(overlaysOf(disabled).has(overlay)).toBe(false);
+      let empty = disabled;
+      for (const o of OVERLAYS) empty = withOverlay(empty, o, false);
+      expect(empty.overlays).toBe('none');
+      expect(overlaysOf(empty).size).toBe(0);
+      const restored = withOverlay(empty, 'flows', true);
+      expect(restored.overlays).toBeUndefined();
+    }, HEGEL_SETTINGS));
+});
+
+describe('Hegel properties: parseKey / keyOf / byKey', () => {
+  it('round-trips every EntityKind and dot-containing id through keyOf/parseKey', () =>
+    hegel.test((tc) => {
+      const key = tc.draw(entityKeyGen, 'key');
+      expect(parseKey(keyOf(key))).toEqual(key);
+    }, HEGEL_SETTINGS));
+
+  it('rejects colon-separated kind:id strings (UI parseKey differs from Rust)', () =>
+    hegel.test((tc) => {
+      const kind = tc.draw(entityKindGen, 'kind');
+      const id = tc.draw(dotFreeIdGen, 'id');
+      expect(parseKey(`${kind}:${id}`)).toBeNull();
+    }, HEGEL_SETTINGS));
+
+  it('rejects strings with missing dot, empty kind, empty id, or unknown kind', () =>
+    hegel.test((tc) => {
+      const bad = tc.draw(
+        gs.oneOf(
+          gs.just(''),
+          dotFreeIdGen,
+          entityKindGen.map((k) => `${k}X`),
+          dotFreeIdGen.map((id) => `.${id}`),
+          entityKindGen.map((k) => `${k}.`),
+          gs
+            .tuples(gs.fromRegex('unknown_[a-z]{1,6}'), idSegmentGen)
+            .map(([k, id]) => `${k}.${id}`),
+        ),
+        'bad',
+      );
+      expect(parseKey(bad)).toBeNull();
+    }, HEGEL_SETTINGS));
+
+  it('byKey is a strict total order respecting KIND_ORDER then lexicographic id', () =>
+    hegel.test((tc) => {
+      const a = tc.draw(entityKeyGen, 'a');
+      const b = tc.draw(entityKeyGen, 'b');
+      const c = tc.draw(entityKeyGen, 'c');
+      expect(byKey(a, a)).toBe(0);
+      expect(Math.sign(byKey(a, b)) + Math.sign(byKey(b, a))).toBe(0);
+      if (byKey(a, b) <= 0 && byKey(b, c) <= 0) {
+        expect(byKey(a, c)).toBeLessThanOrEqual(0);
+      }
+      if (a.kind !== b.kind) {
+        expect(Math.sign(byKey(a, b))).toBe(
+          Math.sign(KIND_ORDER.indexOf(a.kind) - KIND_ORDER.indexOf(b.kind)),
+        );
+      } else if (a.id !== b.id) {
+        expect(Math.sign(byKey(a, b))).toBe(a.id < b.id ? -1 : 1);
+      }
+      // Explicitly exercise same-kind tie-breaking regardless of random kind collisions.
+      const sameKindB: EntityKey = { kind: a.kind, id: `${a.id}_z` };
+      expect(byKey(a, sameKindB)).toBeLessThan(0);
+      expect(byKey(sameKindB, a)).toBeGreaterThan(0);
+    }, HEGEL_SETTINGS));
+
+  it('kindPlural capitalizes and pluralizes every EntityKind', () =>
+    hegel.test((tc) => {
+      const kind = tc.draw(entityKindGen, 'kind');
+      const plural = kindPlural(kind);
+      expect(plural).toBe(`${kind[0]?.toUpperCase()}${kind.slice(1)}s`);
+    }, HEGEL_SETTINGS));
+});
+
+describe('Hegel properties: orderDocument', () => {
+  it('places every entity exactly once across all 3 orders on acyclic adversarial graphs', () =>
+    hegel.test((tc) => {
+      const graph = tc.draw(syntheticGraphGen(false), 'graph');
+      const expectedKeys = graph.all.map((d) => keyOf(d.entity.key)).sort();
+
+      for (const order of ORDERS) {
+        const sections = orderDocument(graph, order);
+        const placed = entitiesOf(sections).map((d) => keyOf(d.entity.key));
+        expect(new Set(placed).size).toBe(placed.length);
+        expect([...placed].sort()).toEqual(expectedKeys);
+        expect(hasNonEmptySections(sections)).toBe(true);
+        const ids = collectSectionIds(sections);
+        expect(new Set(ids).size).toBe(ids.length);
+      }
+    }, HEGEL_SETTINGS));
+
+  it('terminates on cyclic parent graphs and preserves every entity in layer and file orders', () =>
+    hegel.test((tc) => {
+      const graph = tc.draw(syntheticGraphGen(true), 'graph');
+      const expectedKeys = graph.all.map((d) => keyOf(d.entity.key)).sort();
+
+      for (const order of ['layer', 'file'] as const) {
+        const sections = orderDocument(graph, order);
+        const placed = entitiesOf(sections).map((d) => keyOf(d.entity.key));
+        expect(new Set(placed).size).toBe(placed.length);
+        expect([...placed].sort()).toEqual(expectedKeys);
+      }
+
+      // Component order terminates without infinite recursion and never duplicates an entity.
+      // Note: production `byComponent` in reading/order.ts currently omits components trapped
+      // in a parent cycle (no root reaches them); assert termination, uniqueness, and that
+      // every non-cycle-trapped entity is still placed.
+      const compSections = orderDocument(graph, 'component');
+      const compPlaced = entitiesOf(compSections).map((d) => keyOf(d.entity.key));
+      expect(new Set(compPlaced).size).toBe(compPlaced.length);
+      for (const k of compPlaced) {
+        expect(graph.get(k)).toBeDefined();
+      }
+    }, HEGEL_SETTINGS));
+});

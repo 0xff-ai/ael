@@ -13,22 +13,21 @@ function selfChildren(nodes: readonly ExplorerNode[]): string[] {
 }
 
 describe('explorerTree', () => {
-  for (const ws of WORKSPACES) {
+  describe.each(WORKSPACES)('%s', (ws) => {
     const graph = fixtureGraph(ws);
-    for (const order of ORDERS) {
-      it(`${ws} by ${order}: every entity exactly once, in the document's sequence`, () => {
+    it.each(ORDERS)(
+      'by %s: places every entity once in document order with no self-children',
+      (order) => {
         const sections = orderDocument(graph, order);
-        const keys = explorerKeys(explorerTree(sections));
+        const tree = explorerTree(sections);
+        const keys = explorerKeys(tree);
         expect(new Set(keys).size).toBe(keys.length);
         expect(keys).toEqual(entitiesOf(sections).map((d) => keyOf(d.entity.key)));
         expect(keys).toHaveLength(graph.all.length);
-      });
-
-      it(`${ws} by ${order}: no entity is its own child`, () => {
-        expect(selfChildren(explorerTree(orderDocument(graph, order)))).toEqual([]);
-      });
-    }
-  }
+        expect(selfChildren(tree)).toEqual([]);
+      },
+    );
+  });
 
   it('makes a component its own row, with what it hosts beneath (self, by component)', () => {
     const tree = explorerTree(orderDocument(fixtureGraph('self'), 'component'));

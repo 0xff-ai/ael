@@ -883,107 +883,63 @@ mod tests {
             .render_markdown()
     }
 
-    fn assert_doc_says(topic: &str, full: bool, fact: &str) {
-        let md = doc_markdown(topic, full);
-        assert!(
-            md.contains(fact),
-            "`ael doc {topic}{}` must say `{fact}`:\n{md}",
-            if full { " --full" } else { "" }
-        );
-    }
-
+    /// Semantic facts documented across agent-facing `ael doc` topics.
     #[test]
-    fn schema_module_docs_say_spec_describes_the_system_today() {
-        assert_doc_says(
-            "schema",
-            true,
-            "Write `.ael/` as the system is today. Git keeps the history",
-        );
-    }
+    fn doc_topics_preserve_semantic_facts() {
+        const FACTS: &[(&str, bool, &str)] = &[
+            (
+                "schema",
+                true,
+                "Write `.ael/` as the system is today. Git keeps the history",
+            ),
+            ("Operation", true, "dense algorithm or numeric kernel"),
+            ("Flow", false, "A `ComponentRef` step is not looked inside"),
+            (
+                "impl.Bind",
+                true,
+                "their lists are joined and duplicates are dropped",
+            ),
+            (
+                "impl.Bind",
+                false,
+                "or by its nearest ancestor with `owns`",
+            ),
+            (
+                "impl.Bind",
+                false,
+                "A label is looked up only in files that are not ignored",
+            ),
+            ("impl.Symbol", false, "a bare method name never matches"),
+            ("impl.Symbol", false, "a file another component owns"),
+            ("impl.Label", true, "Changes to comments do not count."),
+            (
+                "impl.File",
+                false,
+                "A path or symlink that leaves the repository is rejected.",
+            ),
+            ("security.Bind", true, "must have the same value"),
+            ("security.Bind", true, "takes in untrusted data when"),
+            ("security.Bind", false, "Unset means `\"trusted\"`"),
+            ("security.Bind", false, "Unset means `\"internal\"`"),
+            (
+                "security.Bind",
+                false,
+                "is protected from untrusted writes",
+            ),
+            ("security.Bind", false, "`preserves` does not"),
+        ];
 
-    #[test]
-    fn operation_docs_say_not_to_model_dense_algorithms_step_by_step() {
-        assert_doc_says("Operation", true, "dense algorithm or numeric kernel");
-    }
-
-    #[test]
-    fn flow_docs_say_forbidden_effects_skip_component_steps() {
-        assert_doc_says("Flow", false, "A `ComponentRef` step is not looked inside");
-    }
-
-    #[test]
-    fn impl_bind_docs_say_list_fields_are_joined_across_blocks() {
-        assert_doc_says(
-            "impl.Bind",
-            true,
-            "their lists are joined and duplicates are dropped",
-        );
-    }
-
-    #[test]
-    fn impl_bind_docs_say_where_code_anchors_resolve() {
-        assert_doc_says("impl.Bind", false, "or by its nearest ancestor with `owns`");
-    }
-
-    #[test]
-    fn impl_bind_docs_say_verifier_labels_skip_ignored_files() {
-        assert_doc_says(
-            "impl.Bind",
-            false,
-            "A label is looked up only in files that are not ignored",
-        );
-    }
-
-    #[test]
-    fn symbol_docs_say_a_method_needs_its_type() {
-        assert_doc_says("impl.Symbol", false, "a bare method name never matches");
-    }
-
-    #[test]
-    fn symbol_docs_say_file_can_anchor_another_components_code() {
-        assert_doc_says("impl.Symbol", false, "a file another component owns");
-    }
-
-    #[test]
-    fn label_docs_say_what_a_label_covers() {
-        assert_doc_says("impl.Label", true, "Changes to comments do not count.");
-    }
-
-    #[test]
-    fn file_docs_say_paths_must_stay_in_the_repository() {
-        assert_doc_says(
-            "impl.File",
-            false,
-            "A path or symlink that leaves the repository is rejected.",
-        );
-    }
-
-    #[test]
-    fn security_bind_docs_say_how_blocks_merge() {
-        assert_doc_says("security.Bind", true, "must have the same value");
-    }
-
-    #[test]
-    fn security_bind_docs_say_which_operations_take_in_untrusted_data() {
-        assert_doc_says("security.Bind", true, "takes in untrusted data when");
-    }
-
-    #[test]
-    fn security_bind_docs_give_integrity_and_confidentiality_defaults() {
-        let md = doc_markdown("security.Bind", false);
-        for default in ["Unset means `\"trusted\"`", "Unset means `\"internal\"`"] {
-            assert!(md.contains(default), "missing `{default}`:\n{md}");
+        let mut cache = std::collections::BTreeMap::<(&str, bool), String>::new();
+        for &(topic, full, fact) in FACTS {
+            let md = cache
+                .entry((topic, full))
+                .or_insert_with(|| doc_markdown(topic, full));
+            assert!(
+                md.contains(fact),
+                "`ael doc {topic}{}` must say `{fact}`:\n{md}",
+                if full { " --full" } else { "" }
+            );
         }
-    }
-
-    #[test]
-    fn security_bind_docs_say_only_explicit_integrity_blocks_untrusted_writes() {
-        assert_doc_says("security.Bind", false, "is protected from untrusted writes");
-    }
-
-    #[test]
-    fn security_bind_docs_say_preserves_does_not_clear_taint() {
-        assert_doc_says("security.Bind", false, "`preserves` does not");
     }
 
     /// The `ael doc languages` section for one language, up to the next heading.

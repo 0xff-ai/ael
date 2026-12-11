@@ -33,6 +33,7 @@ derive_more = { version = "2", features = ["as_ref", "deref", "deref_mut", "disp
 fs-err = "3"
 gix = { version = "0.91", default-features = false, features = ["basic", "status", "sha1", "max-performance"] }
 globset = "0.4"
+hegeltest = "=0.54.5"
 http-body-util = "0.1"
 hyper = { version = "1", features = ["client", "http1"] }
 hyper-util = { version = "0.1", features = ["tokio"] }
@@ -47,6 +48,7 @@ owo-colors = { version = "4.4.2", features = ["supports-colors"] }
 petgraph = { version = "0.8", default-features = false, features = ["std", "graphmap"] }
 rayon = "1"
 reqwest = { version = "0.12", default-features = false, features = ["rustls-tls"] }
+rstest = "0.25"
 rustix = { version = "1.1", features = ["fs", "process"] }
 schemars = "1"
 serde = { version = "1", features = ["derive"] }

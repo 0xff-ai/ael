@@ -1,0 +1,22 @@
+{
+  "$schema": "./node_modules/@stryker-mutator/core/schema/stryker-schema.json",
+  "packageManager": "pnpm",
+  "plugins": ["@stryker-mutator/vitest-runner"],
+  "testRunner": "vitest",
+  "tsconfigFile": "",
+  "vitest": {
+    "configFile": "src/testing/vitest.stryker.config.ts"
+  },
+  "mutate": [
+    "src/ael/keys.ts",
+    "src/ael/search.ts",
+    "src/ael/moves.ts",
+    "src/diagrams/*.layout.ts"
+  ],
+  "reporters": ["clear-text", "progress"],
+  "coverageAnalysis": "perTest",
+  "tempDirName": ".stryker-tmp",
+  "cleanTempDir": "always",
+  "ignoreStatic": true,
+  "timeoutMS": 15000
+}
