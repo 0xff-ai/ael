@@ -2,7 +2,7 @@ import * as hegel from '@hegeldev/hegel';
 import * as gs from '@hegeldev/hegel/generators';
 import { defaultParseSearch, defaultStringifySearch } from '@tanstack/react-router';
 import { describe, expect, it } from 'vitest';
-import { entitiesOf, orderDocument, type Section } from '../reading/order';
+import { entitiesOf, orderDocument, type Section, sectionPath } from '../reading/order';
 import { buildGraph } from './graph';
 import {
   byKey,
@@ -420,29 +420,33 @@ describe('Hegel properties: orderDocument', () => {
         const ids = collectSectionIds(sections);
         expect(new Set(ids).size).toBe(ids.length);
       }
+
+      // Acyclic components with a known parent must nest directly under that parent section.
+      const compSections = orderDocument(graph, 'component');
+      for (const c of graph.byKind('component')) {
+        const parent = graph.outgoing(c.entity.key, 'parent')[0]?.dst;
+        const path = sectionPath(compSections, keyOf(c.entity.key));
+        if (parent !== undefined && graph.get(parent) !== undefined) {
+          expect(path.at(-2)?.lead?.entity.key).toEqual(parent);
+        } else {
+          expect(path).toHaveLength(1);
+        }
+      }
     }, HEGEL_SETTINGS));
 
-  it('terminates on cyclic parent graphs and preserves every entity in layer and file orders', () =>
+  it('places every entity exactly once across all 3 orders even on cyclic parent graphs', () =>
     hegel.test((tc) => {
       const graph = tc.draw(syntheticGraphGen(true), 'graph');
       const expectedKeys = graph.all.map((d) => keyOf(d.entity.key)).sort();
 
-      for (const order of ['layer', 'file'] as const) {
+      for (const order of ORDERS) {
         const sections = orderDocument(graph, order);
         const placed = entitiesOf(sections).map((d) => keyOf(d.entity.key));
         expect(new Set(placed).size).toBe(placed.length);
         expect([...placed].sort()).toEqual(expectedKeys);
-      }
-
-      // Component order terminates without infinite recursion and never duplicates an entity.
-      // Note: production `byComponent` in reading/order.ts currently omits components trapped
-      // in a parent cycle (no root reaches them); assert termination, uniqueness, and that
-      // every non-cycle-trapped entity is still placed.
-      const compSections = orderDocument(graph, 'component');
-      const compPlaced = entitiesOf(compSections).map((d) => keyOf(d.entity.key));
-      expect(new Set(compPlaced).size).toBe(compPlaced.length);
-      for (const k of compPlaced) {
-        expect(graph.get(k)).toBeDefined();
+        expect(hasNonEmptySections(sections)).toBe(true);
+        const ids = collectSectionIds(sections);
+        expect(new Set(ids).size).toBe(ids.length);
       }
     }, HEGEL_SETTINGS));
 });

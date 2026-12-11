@@ -11,6 +11,7 @@
     "src/ael/keys.ts",
     "src/ael/search.ts",
     "src/ael/moves.ts",
+    "src/reading/order.ts",
     "src/diagrams/*.layout.ts"
   ],
   "reporters": ["clear-text", "progress"],

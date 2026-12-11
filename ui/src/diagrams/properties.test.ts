@@ -116,74 +116,61 @@ function minimalGraph(details: ShowEntityDetail[] = []): Graph {
   return buildGraph({ view: 'query', query: '', matches: details });
 }
 
+function drawStateTransitions(
+  tc: hegel.TestCase,
+  pool: readonly string[],
+  maxCount: number,
+): NonNullable<StateSpec['transitions']> {
+  const count = tc.draw(gs.integers({ minValue: 0, maxValue: maxCount }));
+  const transitions: NonNullable<StateSpec['transitions']> = [];
+  for (let i = 0; i < count; i++) {
+    const from = tc.draw(gs.sampledFrom(pool));
+    const to = tc.draw(gs.sampledFrom(pool));
+    const via = tc.draw(gs.arrays(opRefGen, { minSize: 0, maxSize: 2 }));
+    const hasCond = tc.draw(gs.booleans());
+    transitions.push({
+      from,
+      to,
+      via,
+      ...(hasCond ? { condition: tc.draw(shortTextGen) } : {}),
+    });
+  }
+  return transitions;
+}
+
 describe('Hegel properties: diagram layouts', () => {
   it('layoutStateRail produces finite, non-negative, in-bounds geometry', () =>
     hegel.test((tc) => {
       const scale = tc.draw(measureScaleGen, 'scale');
       const phases = [...new Set(tc.draw(gs.arrays(shortWordGen, { minSize: 2, maxSize: 6 })))];
       const pool = phases.length >= 2 ? phases : ['idle', 'active'];
-      const transitionCount = tc.draw(gs.integers({ minValue: 0, maxValue: 6 }));
-      const transitions = [];
-      for (let i = 0; i < transitionCount; i++) {
-        const from = tc.draw(gs.sampledFrom(pool));
-        // Distinct endpoints: self-loops on station 0 currently allow chosen[1] - need < 0
-        // in StateRail.layout.ts:344 when a ref/condition is wider than 2 * stub.
-        const to = tc.draw(gs.sampledFrom(pool.filter((p) => p !== from)));
-        const via = tc.draw(gs.arrays(opRefGen, { minSize: 0, maxSize: 2 }));
-        const hasCond = tc.draw(gs.booleans());
-        transitions.push({
-          from,
-          to,
-          via,
-          ...(hasCond ? { condition: tc.draw(shortTextGen) } : {}),
-        });
-      }
       const spec: StateSpec = {
         access: 'owner_only',
         component: { kind: 'component', id: 'c0' },
         form: 'store',
         persistence: 'memory',
         phases: pool,
-        transitions,
+        transitions: drawStateTransitions(tc, pool, 6),
       };
       const drawing = layoutStateRail({ spec, graph: minimalGraph() }, charMeasure(scale));
       assertDrawingInvariants(drawing);
     }, HEGEL_SETTINGS));
 
-  it('layoutStateRail terminates with finite, non-negative boxes even on empty/self-loop specs', () =>
+  it('layoutStateRail keeps self-loops and empty-phase specs finite and strictly in-bounds', () =>
     hegel.test((tc) => {
       const scale = tc.draw(measureScaleGen, 'scale');
       const phases = [...new Set(tc.draw(gs.arrays(shortWordGen, { minSize: 0, maxSize: 4 })))];
       const pool = phases.length > 0 ? phases : ['idle'];
-      const transitionCount = tc.draw(gs.integers({ minValue: 0, maxValue: 4 }));
-      const transitions = [];
-      for (let i = 0; i < transitionCount; i++) {
-        const from = tc.draw(gs.sampledFrom(pool));
-        const to = tc.draw(gs.sampledFrom(pool));
-        transitions.push({
-          from,
-          to,
-          via: tc.draw(gs.arrays(opRefGen, { minSize: 0, maxSize: 2 })),
-        });
-      }
       const spec: StateSpec = {
         access: 'owner_only',
         component: { kind: 'component', id: 'c0' },
         form: 'store',
         persistence: 'memory',
         phases,
-        transitions,
+        transitions: drawStateTransitions(tc, pool, 4),
       };
       const drawing = layoutStateRail({ spec, graph: minimalGraph() }, charMeasure(scale));
-      expect(Number.isFinite(drawing.width) && drawing.width >= 0).toBe(true);
-      expect(Number.isFinite(drawing.height) && drawing.height >= 0).toBe(true);
-      for (const [i, r] of drawing.rects.entries()) assertValidBox(r.box, `rect[${i}]`);
-      for (const [i, l] of drawing.labels.entries()) assertValidBox(l.box, `label[${i}]`);
-      for (const s of drawing.strokes) {
-        for (const p of s) {
-          expect(Number.isFinite(p.x) && Number.isFinite(p.y)).toBe(true);
-        }
-      }
+      assertDrawingInvariants(drawing);
     }, HEGEL_SETTINGS));
 
   it('layoutFlowLine produces finite, non-negative, in-bounds geometry', () =>
