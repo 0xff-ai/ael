@@ -340,12 +340,12 @@ mod tests {
             render_architecture_mermaid(&reordered, &opts),
             "render must not depend on entity insertion order"
         );
-        assert!(diagram.starts_with("flowchart LR\n"));
+ assert!(diagram.starts_with("flowchart LR\n"));
         let groups = diagram
             .lines()
             .filter(|line| line.trim_start().starts_with("subgraph "));
         let ends = diagram.lines().filter(|line| line.trim() == "end");
-        assert_eq!((groups.count(), ends.count()), (2, 2));
+ assert_eq!((groups.count(), ends.count()), (2, 2));
         assert!(diagram.contains(concat!(
             "  subgraph group_root[\"root\"]\n",
             "    cmp_root[\"root\"]\n",
@@ -364,7 +364,7 @@ mod tests {
             "cmp_client --> cmp_leaf",
             "cmp_root -. \"forbids\" .-> cmp_blocked",
         ] {
-            assert!(diagram.contains(needle), "missing {needle:?}:\n{diagram}");
+ assert!(diagram.contains(needle), "missing {needle:?}:\n{diagram}");
         }
         let edges = diagram
             .lines()
@@ -389,16 +389,16 @@ mod tests {
         for id in [
             "root", "middle", "leaf", "blocked", "client", "inbound", "outbound", "vendor",
         ] {
-            assert!(diagram.contains(&format!("[\"{id}\"]")), "{diagram}");
+ assert!(diagram.contains(&format!("[\"{id}\"]")), "{diagram}");
         }
         for id in ["a-b", "a_b", "blocked-extra"] {
-            assert!(!diagram.contains(&format!("[\"{id}\"]")), "{diagram}");
+ assert!(!diagram.contains(&format!("[\"{id}\"]")), "{diagram}");
         }
-        assert!(diagram.contains("cmp_inbound -. \"forbids\" .-> cmp_leaf"));
-        assert!(diagram.contains("cmp_leaf -. \"forbids\" .-> cmp_outbound"));
+ assert!(diagram.contains("cmp_inbound -. \"forbids\" .-> cmp_leaf"));
+ assert!(diagram.contains("cmp_leaf -. \"forbids\" .-> cmp_outbound"));
 
         opts.focus = Some(component("unknown"));
-        assert_eq!(render_architecture_mermaid(&graph, &opts), "flowchart LR\n");
+ assert_eq!(render_architecture_mermaid(&graph, &opts), "flowchart LR\n");
     }
 
     #[test]
@@ -416,20 +416,12 @@ mod tests {
             ..MermaidOptions::default()
         };
         let diagram = render_architecture_mermaid(&graph, &opts);
-        assert_eq!(
-            diagram.matches(" == \"VIOLATION\" ==> ").count(),
-            2,
-            "{diagram}"
-        );
-        assert!(diagram.contains("cmp_leaf == \"VIOLATION\" ==> cmp_blocked\n"));
-        assert!(diagram.contains("cmp_client == \"VIOLATION\" ==> cmp_blocked_2d_extra\n"));
+ assert_eq!(diagram.matches(" == \"VIOLATION\" ==> ").count(), 2, "{diagram}");
+ assert!(diagram.contains("cmp_leaf == \"VIOLATION\" ==> cmp_blocked\n"));
+ assert!(diagram.contains("cmp_client == \"VIOLATION\" ==> cmp_blocked_2d_extra\n"));
 
         opts.focus = Some(component("leaf"));
         let diagram = render_architecture_mermaid(&graph, &opts);
-        assert_eq!(
-            diagram.matches(" == \"VIOLATION\" ==> ").count(),
-            1,
-            "{diagram}"
-        );
+ assert_eq!(diagram.matches(" == \"VIOLATION\" ==> ").count(), 1, "{diagram}");
     }
 }

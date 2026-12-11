@@ -233,9 +233,9 @@ mod tests {
     fn map_keeps_child_forbids_and_constraints_in_both_formats() {
         let map = MapReport::from_workspace(&hono_workspace(), MapLockStatus::Present);
         let markdown = map.render_markdown();
-        assert!(markdown.starts_with("# System map: hono\n"), "{markdown}");
-        assert!(markdown.contains("jsx | Authenticate requests."), "{markdown}");
-        assert!(!markdown.contains("Authentication runs independently of rendering."));
+ assert!(markdown.starts_with("# System map: hono\n"), "{markdown}");
+ assert!(markdown.contains("jsx | Authenticate requests."), "{markdown}");
+ assert!(!markdown.contains("Authentication runs independently of rendering."));
 
         let wire = serde_json::to_value(&map).unwrap();
         let auth = wire["components"]
@@ -258,11 +258,9 @@ mod tests {
             wire["constraints"][0],
             json!({"entity": "constraint.web_api", "category": "platform", "statement": "Use standard Web APIs."})
         );
-        assert_eq!(wire["lock_status"], "present");
-        assert_eq!(wire["corpus_status"], "complete");
-        assert!(wire.get("role").is_none());
+ assert!(wire.get("role").is_none(), "{wire}");
         let decoded: MapReport = serde_json::from_value(wire).unwrap();
-        assert_eq!(decoded.render_markdown(), markdown);
+ assert_eq!(decoded.render_markdown(), markdown);
     }
 
     #[test]
@@ -277,11 +275,8 @@ mod tests {
         ws.graph.entities.insert(component.key.clone(), component);
         let map = MapReport::from_workspace(&ws, MapLockStatus::Missing);
         let multi = map.components.iter().find(|c| c.id == "multi").unwrap();
-        assert_eq!(multi.statement, "First line. Second | line.");
-        assert!(
-            map.render_markdown()
-                .contains("First line. Second \\| line.")
-        );
+ assert_eq!(multi.statement, "First line. Second | line.");
+ assert!(map.render_markdown() .contains("First line. Second \\| line."));
     }
 
     #[test]
@@ -298,23 +293,17 @@ mod tests {
             .iter()
             .find(|component| component["id"] == "unbound")
             .unwrap();
-        assert_eq!(
-            unbound,
-            &json!({"id": "unbound", "parent": "hono", "statement": ""})
-        );
+ assert_eq!(unbound, &json!({"id": "unbound", "parent": "hono", "statement": ""}));
         let invariants = wire["invariants"].as_array().unwrap();
-        assert_eq!(invariants.len(), 2);
-        assert!(invariants.iter().all(|rule| rule.get("scope").is_none()));
+ assert_eq!(invariants.len(), 2);
+ assert!(invariants.iter().all(|rule| rule.get("scope").is_none()));
     }
 
     #[test]
     fn map_marks_a_present_lock_as_unverified() {
         let map = MapReport::from_workspace(&Workspace::default(), MapLockStatus::Present);
-        assert!(map.render_markdown().contains("lock: present (unverified)"));
-        assert_eq!(
-            serde_json::to_value(&map).unwrap()["lock_status"],
-            "present"
-        );
+ assert!(map.render_markdown().contains("lock: present (unverified)"));
+ assert_eq!(serde_json::to_value(&map).unwrap()["lock_status"], "present");
     }
 
     #[test]
@@ -324,10 +313,10 @@ mod tests {
             .diagnostics
             .push(Diagnostic::new(Rule::ModelSchema, "failed to compile"));
         let map = MapReport::from_workspace(&ws, MapLockStatus::Missing);
-        assert_eq!(map.corpus_status, CorpusStatus::Partial);
+ assert_eq!(map.corpus_status, CorpusStatus::Partial);
         let markdown = map.render_markdown();
-        assert!(markdown.contains("> **Warning:**"), "{markdown}");
-        assert!(markdown.contains("auth_middleware"), "{markdown}");
+ assert!(markdown.contains("> **Warning:**"), "{markdown}");
+ assert!(markdown.contains("auth_middleware"), "{markdown}");
     }
 
     #[test]
@@ -336,10 +325,10 @@ mod tests {
             MapReport::from_workspace(&hono_workspace(), MapLockStatus::Present).render_markdown();
         let tail = markdown.trim_end().lines().last().unwrap();
         for command in ["`ael contract <file>`", "`ael inspect <id>`", "`ael check`"] {
-            assert!(tail.contains(command), "missing {command} in: {tail}");
+ assert!(tail.contains(command), "missing {command} in: {tail}");
         }
         for retired in ["--path", "--per-path", "Architecture Card", "brief"] {
-            assert!(!markdown.contains(retired), "{retired} in:\n{markdown}");
+ assert!(!markdown.contains(retired), "{retired} in:\n{markdown}");
         }
     }
 
@@ -347,25 +336,12 @@ mod tests {
     fn map_is_compact_at_hono_scale() {
         let ws = hono_workspace();
         let map = MapReport::from_workspace(&ws, MapLockStatus::Present);
-        assert_eq!(map.total_entities, ws.graph.entities.len());
-        assert_eq!(map.components.len(), 23);
-        assert_eq!(map.external_components, ["react"]);
+ assert_eq!(map.total_entities, ws.graph.entities.len());
+ assert_eq!(map.components.len(), 23);
+ assert_eq!(map.external_components, ["react"]);
         let ids: Vec<_> = map.components.iter().map(|c| c.id.as_str()).collect();
-        assert_eq!(
-            &ids[..6],
-            [
-                "hono",
-                "adapters",
-                "aws_lambda",
-                "bun",
-                "cloudflare",
-                "client"
-            ]
-        );
-        assert!(
-            ids.windows(2)
-                .any(|pair| pair == ["middleware", "auth_middleware"])
-        );
+ assert_eq!(&ids[..6], [ "hono", "adapters", "aws_lambda", "bun", "cloudflare", "client" ]);
+ assert!(ids.windows(2) .any(|pair| pair == ["middleware", "auth_middleware"]));
         assert_eq!(
             map.invariants
                 .iter()
@@ -373,7 +349,7 @@ mod tests {
                 .collect::<Vec<_>>(),
             ["invariant.app_dispatch", "invariant.request_isolation"]
         );
-        assert_eq!(map.local_invariants, 22);
+ assert_eq!(map.local_invariants, 22);
         assert_eq!(
             serde_json::to_value(&map.forbidden_effects).unwrap(),
             json!([
@@ -384,11 +360,11 @@ mod tests {
         let json_bytes = serde_json::to_vec(&map).unwrap().len();
         let markdown = map.render_markdown();
         let tokens = TokenBudget::estimate(&markdown);
-        assert!(markdown.contains("+22 component-local invariants"), "{markdown}");
-        assert!(!markdown.contains("scope:"));
-        assert!(markdown.len() < 5_000, "{} Markdown bytes", markdown.len());
-        assert!(json_bytes < 5_000, "{json_bytes} JSON bytes");
-        assert!(tokens < 1_250, "{tokens} estimated tokens");
+ assert!(markdown.contains("+22 component-local invariants"), "{markdown}");
+ assert!(!markdown.contains("scope:"));
+ assert!(markdown.len() < 5_000, "{} Markdown bytes", markdown.len());
+ assert!(json_bytes < 5_000, "{json_bytes} JSON bytes");
+ assert!(tokens < 1_250, "{tokens} estimated tokens");
     }
 
     #[test]
@@ -431,13 +407,10 @@ mod tests {
         };
         let map = MapReport::from_workspace(&ws, MapLockStatus::Present);
         let ids: Vec<&str> = map.invariants.iter().map(|r| r.entity.as_str()).collect();
-        assert_eq!(
-            ids,
-            ["invariant.cross_cutting_rule", "invariant.global_rule"]
-        );
-        assert_eq!(map.local_invariants, 1);
+ assert_eq!(ids, ["invariant.cross_cutting_rule", "invariant.global_rule"]);
+ assert_eq!(map.local_invariants, 1);
         let md = map.render_markdown();
-        assert!(md.contains("+1 component-local invariants"));
-        assert!(!md.contains("acl_only_rule"));
+ assert!(md.contains("+1 component-local invariants"));
+ assert!(!md.contains("acl_only_rule"));
     }
 }

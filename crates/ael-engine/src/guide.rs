@@ -174,7 +174,7 @@ mod tests {
     #[case::rust_barrel("mod.rs")]
     fn kcl_mod_guide_states_each_semantic_fact(#[case] needle: &str) {
         let md = GuideTopic::KclMod.markdown();
-        assert!(md.contains(needle), "kcl.mod guide missing `{needle}`:\n{md}");
+ assert!(md.contains(needle), "kcl.mod guide missing `{needle}`:\n{md}");
     }
 
     #[test]
@@ -185,19 +185,16 @@ mod tests {
             &[PackId::Security],
             &["fixtures/**".to_owned(), "generated/**".to_owned()],
         );
-        assert!(md.contains(&format!("```toml\n{manifest}```")), "{md}");
-        assert!(!md.contains("repository root:"), "{md}");
+ assert!(md.contains(&format!("```toml\n{manifest}```")), "{md}");
+ assert!(!md.contains("repository root:"), "{md}");
         for dir in EXCLUDED_DIRS {
-            assert!(md.contains(&format!("`{dir}/`")), "missing `{dir}/`:\n{md}");
+ assert!(md.contains(&format!("`{dir}/`")), "missing `{dir}/`:\n{md}");
         }
         for glob in DEFAULT_PRODUCTION_IGNORES {
-            assert!(md.contains(&format!("`{glob}`")), "missing `{glob}`:\n{md}");
+ assert!(md.contains(&format!("`{glob}`")), "missing `{glob}`:\n{md}");
         }
         for dir in AUTO_IGNORE_DIRS {
-            assert!(
-                md.contains(&format!("`{dir}/**`")),
-                "missing `{dir}/**`:\n{md}"
-            );
+ assert!(md.contains(&format!("`{dir}/**`")), "missing `{dir}/**`:\n{md}");
         }
     }
 
@@ -207,18 +204,15 @@ mod tests {
     #[case::workflow(GuideTopic::Workflow, "Workflow")]
     #[case::kcl_mod(GuideTopic::KclMod, "AEL manifest (.ael/kcl.mod)")]
     fn guide_titles_come_from_the_first_heading(#[case] topic: GuideTopic, #[case] title: &str) {
-        assert_eq!(topic.title(), title);
+ assert_eq!(topic.title(), title);
     }
 
     #[rstest]
     #[case::kcl_mod("kcl.mod")]
     #[case::kcl_mod_upper("KCL.MOD")]
     fn kcl_mod_topic_parses_either_spelling(#[case] spelling: &str) {
-        assert_eq!(
-            spelling.parse::<GuideTopic>().expect(spelling),
-            GuideTopic::KclMod
-        );
-        assert_eq!(GuideTopic::KclMod.slug(), "kcl.mod");
+ assert_eq!(spelling.parse::<GuideTopic>().expect(spelling), GuideTopic::KclMod);
+ assert_eq!(GuideTopic::KclMod.slug(), "kcl.mod");
     }
 
     #[rstest]
@@ -231,9 +225,6 @@ mod tests {
     #[case::manifest("manifest")]
     #[case::ontology("ontology")]
     fn removed_guide_aliases_do_not_parse(#[case] alias: &str) {
-        assert!(
-            alias.parse::<GuideTopic>().is_err(),
-            "`{alias}` must not parse as a guide topic"
-        );
+ assert!(alias.parse::<GuideTopic>().is_err(), "`{alias}` must not parse as a guide topic");
     }
 }

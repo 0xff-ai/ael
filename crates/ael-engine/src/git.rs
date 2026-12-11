@@ -1040,18 +1040,18 @@ mod tests {
             ("identical", "same\n", "same\n", [].as_slice(), [].as_slice()),
         ] {
             let (old, new) = diff_text_lines(old_text, new_text);
-            assert_eq!(old, old_lines.iter().copied().collect(), "{case}: old lines");
-            assert_eq!(new, new_lines.iter().copied().collect(), "{case}: new lines");
+ assert_eq!(old, old_lines.iter().copied().collect(), "{case}: old lines");
+ assert_eq!(new, new_lines.iter().copied().collect(), "{case}: new lines");
         }
     }
 
     #[test]
     fn safe_relative_path_only_accepts_contained_repo_relative_paths() {
         for accepted in ["system.k", "ext/custom.k"] {
-            assert!(is_safe_relative_path(Path::new(accepted)), "{accepted}");
+ assert!(is_safe_relative_path(Path::new(accepted)), "{accepted}");
         }
         for rejected in ["", "../escape.k", "a/../escape.k", "/etc/passwd", "./system.k"] {
-            assert!(!is_safe_relative_path(Path::new(rejected)), "{rejected}");
+ assert!(!is_safe_relative_path(Path::new(rejected)), "{rejected}");
         }
     }
 
@@ -1062,10 +1062,10 @@ mod tests {
             ("apps/api/src/lib.rs", Some("apps/api"), Some("src/lib.rs")),
             ("apps/api2/src/lib.rs", Some("apps/api"), None),
         ] {
-            assert_eq!(strip_repo_prefix(path, prefix), want, "{path}");
+ assert_eq!(strip_repo_prefix(path, prefix), want, "{path}");
         }
-        assert_eq!(join_repo_prefix(None, ".ael"), ".ael");
-        assert_eq!(join_repo_prefix(Some("apps/api"), ".ael"), "apps/api/.ael");
+ assert_eq!(join_repo_prefix(None, ".ael"), ".ael");
+ assert_eq!(join_repo_prefix(Some("apps/api"), ".ael"), "apps/api/.ael");
     }
 
     #[test]
@@ -1073,7 +1073,7 @@ mod tests {
         let repo = ael_testkit::TestRepo::new();
         fs::create_dir_all(repo.path("apps/api")).unwrap();
         let gix_repo = gix::discover(repo.root()).unwrap();
-        assert_eq!(GitRepo::new(repo.root()).repo_prefix(&gix_repo), None);
+ assert_eq!(GitRepo::new(repo.root()).repo_prefix(&gix_repo), None);
         assert_eq!(
             GitRepo::new(&repo.path("apps/api")).repo_prefix(&gix_repo),
             Some("apps/api".to_owned())
@@ -1088,14 +1088,14 @@ mod tests {
                 "{rejected:?}"
             );
         }
-        assert_eq!(GitRev::parse(" main ").unwrap().as_str(), "main");
+ assert_eq!(GitRev::parse(" main ").unwrap().as_str(), "main");
     }
 
     #[test]
     fn non_git_directory_returns_empty_dirty_lines() {
         let dir = TempDir::new().unwrap();
         let repo = GitRepo::new(dir.path());
-        assert!(repo.working_tree_dirty_lines(&["src/lib.rs"]).is_empty());
+ assert!(repo.working_tree_dirty_lines(&["src/lib.rs"]).is_empty());
     }
 
     #[test]
@@ -1103,8 +1103,8 @@ mod tests {
         let old = b"line 1\ncaf\xe9 = 1\nline 3\n";
         let new = b"line 1\ncaf\xe9 = 2\nline 3\n";
         let (before, after) = diff_optional_bytes(Some(old), Some(new));
-        assert_eq!(before, BTreeSet::from([2]));
-        assert_eq!(after, BTreeSet::from([2]));
+ assert_eq!(before, BTreeSet::from([2]));
+ assert_eq!(after, BTreeSet::from([2]));
     }
 
     fn run_git(dir: &Path, args: &[&str]) {
@@ -1159,10 +1159,7 @@ mod tests {
         let lines = git
             .changed_lines_for_files(&head, &DiffTarget::Worktree, &["src/lib.rs".to_string()])
             .unwrap();
-        assert_eq!(
-            lines.get("src/lib.rs"),
-            Some(&(BTreeSet::new(), BTreeSet::new()))
-        );
+ assert_eq!(lines.get("src/lib.rs"), Some(&(BTreeSet::new(), BTreeSet::new())));
 
         // A line edit that keeps CRLF endings reports only that line.
         fs::write(
@@ -1170,10 +1167,7 @@ mod tests {
             b"pub fn one() -> i32 { 1 }\r\npub fn two() -> i32 { 22 }\r\npub fn three() -> i32 { 3 }\r\n",
         )
         .unwrap();
-        assert_eq!(
-            git.changed_files(&head, &DiffTarget::Worktree).unwrap(),
-            vec!["src/lib.rs"]
-        );
+ assert_eq!(git.changed_files(&head, &DiffTarget::Worktree).unwrap(), vec!["src/lib.rs"]);
         assert_eq!(
             git.working_tree_dirty_lines(&["src/lib.rs"])
                 .get("src/lib.rs"),
@@ -1188,10 +1182,7 @@ mod tests {
         );
 
         // Binary files containing NUL bytes are never CRLF-normalized.
-        assert!(!normalized_text_bytes_equal(
-            Some(b"\x00a\nb"),
-            Some(b"\x00a\r\nb")
-        ));
+ assert!(!normalized_text_bytes_equal(Some(b"\x00a\nb"), Some(b"\x00a\r\nb")));
     }
 
     #[test]
@@ -1201,9 +1192,9 @@ mod tests {
         // 1. Non-Git directory degrades gracefully.
         let non_git = TempDir::new().unwrap();
         let report = GitRepo::new(non_git.path()).analyze_behavior(&indexed, DEFAULT_GIT_WINDOW);
-        assert!(!report.status.git_available);
-        assert!(!report.status.has_usable_history());
-        assert!(report.cochanges.is_empty());
+ assert!(!report.status.git_available);
+ assert!(!report.status.has_usable_history());
+ assert!(report.cochanges.is_empty());
 
         // 2. Three co-change commits, then one bulk commit (>50 files) that must be skipped.
         let dir = TempDir::new().unwrap();
@@ -1225,14 +1216,14 @@ mod tests {
         run_git(root, &["commit", "-qm", "bulk reformat"]);
 
         let report = GitRepo::new(root).analyze_behavior(&indexed, DEFAULT_GIT_WINDOW);
-        assert!(report.status.git_available);
-        assert!(!report.status.shallow);
-        assert_eq!(report.status.commits_scanned, 4);
-        assert_eq!(report.file_commits.get("src/a.rs"), Some(&3));
-        assert_eq!(report.file_commits.get("src/b.rs"), Some(&3));
-        assert_eq!(report.cochanges.len(), 1);
-        assert_eq!(report.cochanges[0].shared_commits, 3);
-        assert!((report.cochanges[0].jaccard - 1.0).abs() < 1e-6);
+ assert!(report.status.git_available);
+ assert!(!report.status.shallow);
+ assert_eq!(report.status.commits_scanned, 4);
+ assert_eq!(report.file_commits.get("src/a.rs"), Some(&3));
+ assert_eq!(report.file_commits.get("src/b.rs"), Some(&3));
+ assert_eq!(report.cochanges.len(), 1);
+ assert_eq!(report.cochanges[0].shared_commits, 3);
+ assert!((report.cochanges[0].jaccard - 1.0).abs() < 1e-6);
 
         // 3. A shallow clone below the usable-history threshold degrades cleanly.
         let shallow_dir = TempDir::new().unwrap();
@@ -1246,14 +1237,14 @@ mod tests {
             ])
             .output()
             .unwrap();
-        assert!(clone_out.status.success(), "{clone_out:?}");
+ assert!(clone_out.status.success(), "{clone_out:?}");
         let shallow_report =
             GitRepo::new(shallow_dir.path()).analyze_behavior(&indexed, DEFAULT_GIT_WINDOW);
-        assert!(shallow_report.status.git_available);
-        assert!(shallow_report.status.shallow);
-        assert_eq!(shallow_report.status.commits_scanned, 2);
-        assert!(!shallow_report.status.has_usable_history());
-        assert!(shallow_report.cochanges.is_empty());
+ assert!(shallow_report.status.git_available);
+ assert!(shallow_report.status.shallow);
+ assert_eq!(shallow_report.status.commits_scanned, 2);
+ assert!(!shallow_report.status.has_usable_history());
+ assert!(shallow_report.cochanges.is_empty());
 
         // 4. A shallow clone with usable history must not diff the shallow boundary commit
         //    against an empty tree, so an untouched ancient file has 0 commits rather than 1.
@@ -1281,17 +1272,17 @@ mod tests {
             ])
             .output()
             .unwrap();
-        assert!(clone6.status.success(), "{clone6:?}");
+ assert!(clone6.status.success(), "{clone6:?}");
         let deep_indexed = BTreeSet::from(["src/ancient.rs".to_owned(), "src/a.rs".to_owned()]);
         let shallow6_report =
             GitRepo::new(shallow6.path()).analyze_behavior(&deep_indexed, DEFAULT_GIT_WINDOW);
-        assert!(shallow6_report.status.has_usable_history());
+ assert!(shallow6_report.status.has_usable_history());
         assert_eq!(
             shallow6_report.file_commits.get("src/ancient.rs"),
             None,
             "shallow boundary commit must not inflate untouched ancient.rs: {:?}",
             shallow6_report.file_commits
         );
-        assert_eq!(shallow6_report.file_commits.get("src/a.rs"), Some(&5));
+ assert_eq!(shallow6_report.file_commits.get("src/a.rs"), Some(&5));
     }
 }

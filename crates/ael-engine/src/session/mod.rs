@@ -1535,15 +1535,15 @@ mod tests {
         let mut engine = Engine::new(EngineConfig::new(root.to_path_buf())).expect("engine");
         let set1: BTreeSet<String> = ["src/a.rs".to_string(), "src/b.rs".to_string()].into();
         let r1 = engine.cached_git_behavior(&set1, 300);
-        assert!(r1.status.git_available);
-        assert_eq!(r1.file_commits.get("src/a.rs").copied(), Some(6));
-        assert_eq!(r1.file_commits.get("src/b.rs").copied(), Some(6));
+ assert!(r1.status.git_available);
+ assert_eq!(r1.file_commits.get("src/a.rs").copied(), Some(6));
+ assert_eq!(r1.file_commits.get("src/b.rs").copied(), Some(6));
 
         // Same HEAD OID and same file_count (2), but different file paths.
         let set2: BTreeSet<String> = ["src/a.rs".to_string(), "src/c.rs".to_string()].into();
         let r2 = engine.cached_git_behavior(&set2, 300);
-        assert!(r2.status.git_available);
-        assert_eq!(r2.file_commits.get("src/a.rs").copied(), Some(6));
+ assert!(r2.status.git_available);
+ assert_eq!(r2.file_commits.get("src/a.rs").copied(), Some(6));
         assert!(
             !r2.file_commits.contains_key("src/b.rs"),
             "cache must invalidate when indexed file paths change even if count is unchanged"

@@ -14,6 +14,35 @@ use crate::{
     write_minimal_workspace,
 };
 
+const KCL_IMPORTS: &str = "import ael\nimport ael.impl\nimport ael.ref";
+
+/// Prefix a spec body with the `ael`, `ael.impl`, and `ael.ref` imports every fixture needs.
+fn kcl(body: &str) -> String {
+    format!("{KCL_IMPORTS}\n\n{body}")
+}
+
+/// A Git repo with an `.ael/kcl.mod` package and the standard `system.k` spec.
+fn kcl_repo(body: &str) -> TestRepo {
+    let repo = TestRepo::new();
+    repo.with_kcl_mod("repo", &[]).spec("system.k", &kcl(body));
+    repo
+}
+
+/// Prefix a spec body with the `ael` and `ael.ref` imports.
+fn kcl_arch(body: &str) -> String {
+    format!("import ael\nimport ael.ref\n\n{body}")
+}
+
+/// Prefix a spec body with only the `ael` import.
+fn kcl_core(body: &str) -> String {
+    format!("import ael\n\n{body}")
+}
+
+/// Prefix a `change.Change` body with the `ael.change` and `ael.ref` imports.
+fn kcl_change(body: &str) -> String {
+    format!("import ael.change\nimport ael.ref\n\n{body}")
+}
+
 #[test]
 fn split_invalidation_reloads_only_stale_layers() {
     let mut repo = TestRepo::new();
@@ -177,13 +206,13 @@ fn accepting_a_spec_that_fails_to_compile_shows_its_errors() {
     };
 
     let plain = engine.check(&CheckOptions::default()).unwrap();
-    assert!(plain.is_readonly_spec_violation());
-    assert!(schema_errors(&plain) > 0, "{}", plain.render_text());
+ assert!(plain.is_readonly_spec_violation());
+ assert!(schema_errors(&plain) > 0, "{}", plain.render_text());
 
     let accepted = engine.check(&accepted_opts()).unwrap();
-    assert!(!accepted.passed());
-    assert!(!accepted.is_readonly_spec_violation());
-    assert_eq!(schema_errors(&plain), schema_errors(&accepted));
+ assert!(!accepted.passed());
+ assert!(!accepted.is_readonly_spec_violation());
+ assert_eq!(schema_errors(&plain), schema_errors(&accepted));
 }
 
 #[test]
@@ -221,7 +250,7 @@ fn spec_is_writable_when_the_base_has_no_ael() {
     write_minimal_workspace(&repo);
     let mut engine = Engine::new(EngineConfig::new(repo.root())).unwrap();
     let report = engine.check(&frozen_head_opts()).unwrap();
-    assert!(report.passed(), "{}", report.render_text());
+ assert!(report.passed(), "{}", report.render_text());
     assert_no_rule(
         report.diagnostics(),
         Rule::ModelReadonlySpec,
@@ -242,15 +271,15 @@ fn an_implicit_base_is_absent_before_the_first_commit_or_outside_git() {
         write_minimal_workspace(&repo);
         let mut engine = Engine::new(EngineConfig::new(repo.root())).unwrap();
         let report = engine.check(&CheckOptions::default()).unwrap();
-        assert!(report.passed(), "{}", report.render_text());
+ assert!(report.passed(), "{}", report.render_text());
         let report = engine.check(&only_new()).unwrap();
-        assert!(report.passed() && report.known == Some(KnownFindings::default()));
+ assert!(report.passed() && report.known == Some(KnownFindings::default()));
 
         // An explicit base must resolve.
-        assert!(engine.check(&frozen_head_opts()).is_err());
+ assert!(engine.check(&frozen_head_opts()).is_err());
         let mut configured =
             Engine::new(EngineConfig::new(repo.root()).with_base(Some(GitRev::head()))).unwrap();
-        assert!(configured.check(&CheckOptions::default()).is_err());
+ assert!(configured.check(&CheckOptions::default()).is_err());
     }
 }
 
@@ -330,37 +359,24 @@ fn scan_works_without_ael_dir() {
             ..Default::default()
         })
         .unwrap();
-    assert_eq!(scan.groups.items.len(), 1);
+ assert_eq!(scan.groups.items.len(), 1);
     let md = scan.render_markdown();
-    assert!(md.contains("entry"), "{md}");
+ assert!(md.contains("entry"), "{md}");
 }
 
 #[test]
 fn engine_check_evaluates_active_change_freeze_and_waivers_end_to_end() {
-    let mut repo = TestRepo::new();
-    repo.with_kcl_mod("repo", &[])
-        .spec(
-            "system.k",
-            r#"import ael
-import ael.impl
-import ael.ref
-
+    let mut repo = kcl_repo(r#"
 ael.Component("legacy") { title = "Fixture", statement = "Legacy subsystem." }
 ael.Component("caller") { title = "Fixture", statement = "Caller subsystem." }
 impl.Bind(ref.component("legacy")) { owns = [impl.glob("src/legacy.rs")] }
 impl.Bind(ref.component("caller")) { owns = [impl.glob("src/caller.rs")] }
-"#,
-        )
-        .write("src/legacy.rs", "pub fn legacy_fn() {}\n")
+"#);
+    repo.write("src/legacy.rs", "pub fn legacy_fn() {}\n")
         .write("src/caller.rs", "pub fn call_fn() {}\n");
     repo.commit("baseline");
 
-    repo.spec(
-        "system.k",
-        r#"import ael
-import ael.impl
-import ael.ref
-
+    repo.spec("system.k", &kcl(r#"
 ael.Component("legacy") { title = "Fixture", statement = "Legacy subsystem." }
 ael.Component("caller") {
     title = "Fixture", statement = "Caller subsystem."
@@ -369,13 +385,8 @@ ael.Component("caller") {
 }
 impl.Bind(ref.component("legacy")) { owns = [impl.glob("src/legacy.rs")] }
 impl.Bind(ref.component("caller")) { owns = [impl.glob("src/caller.rs")] }
-"#,
-    )
-    .spec(
-        "changes/freeze_legacy.k",
-        r#"import ael.change
-import ael.ref
-
+"#))
+    .spec("changes/freeze_legacy.k", &kcl_change(r#"
 change.Change("freeze_legacy") {
     title = "Fixture", statement = "Freeze legacy callers."
     rationale = "Prevent new dependencies on legacy."
@@ -389,12 +400,11 @@ change.Change("freeze_legacy") {
         }
     ]
 }
-"#,
-    );
+"#));
 
     let mut engine = Engine::new(EngineConfig::new(repo.root())).unwrap();
     let report = engine.check(&CheckOptions::default()).unwrap();
-    assert!(!report.passed());
+ assert!(!report.passed());
     assert_diag(
         report.diagnostics(),
         Rule::ArchDeprecatedCaller,
@@ -404,11 +414,8 @@ change.Change("freeze_legacy") {
     );
     assert_no_rule(report.diagnostics(), Rule::ArchForbiddenDep, "waived rule");
     let eval = report.evaluated().unwrap();
-    assert_eq!(eval.change_report.waived.len(), 1);
-    assert_eq!(
-        eval.change_report.waived[0].diagnostic.rule,
-        Rule::ArchForbiddenDep
-    );
+ assert_eq!(eval.change_report.waived.len(), 1);
+ assert_eq!(eval.change_report.waived[0].diagnostic.rule, Rule::ArchForbiddenDep);
 }
 
 #[test]
@@ -426,7 +433,7 @@ fn readonly_spec_base_catches_committed_signature_drift_as_error() {
     // 1. The default check (compares vs HEAD) sees no drift.
     let mut locker = Engine::new(EngineConfig::new(repo.root())).unwrap();
     let default_report = locker.check(&CheckOptions::default()).unwrap();
-    assert!(default_report.passed());
+ assert!(default_report.passed());
     assert_no_rule(
         default_report.diagnostics(),
         Rule::DriftSignatureChanged,
@@ -451,7 +458,7 @@ fn readonly_spec_base_catches_committed_signature_drift_as_error() {
             fresh.check(&CheckOptions::default()).unwrap(),
         ),
     ] {
-        assert!(!report.passed(), "{label}");
+ assert!(!report.passed(), "{label}");
         assert_diag(
             report.diagnostics(),
             Rule::DriftSignatureChanged,
@@ -624,12 +631,7 @@ fn first_query_honors_ignore_and_graph_only_queries_skip_the_index() {
         "kcl.mod",
         "[package]\nname = \"repo\"\nedition = \"v0.13.3\"\nversion = \"0.1.0\"\n\n[dependencies]\nael = { path = \".gen/ael\" }\npacks = { path = \".gen/packs\" }\n\n[ael]\nignore = [\"generated/**\"]\n",
     )
-    .spec(
-        "system.k",
-        r#"import ael
-import ael.impl
-import ael.ref
-
+    .spec("system.k", &kcl(r#"
 ael.Component("core") { title = "Fixture", statement = "Core service." }
 ael.Operation(ref.component("core"), "run") { title = "Fixture", statement = "Run primary logic." }
 impl.Bind(ref.component("core")) {
@@ -638,8 +640,7 @@ impl.Bind(ref.component("core")) {
 impl.Bind(ref.component("core").operation("run")) {
     code = [impl.symbol("alpha", file = "src/lib.rs")]
 }
-"#,
-    )
+"#))
     .write("generated/gen.rs", "pub fn generated_fn() -> i32 { 9 }\n");
     repo.commit("workspace with ignore");
 
@@ -653,25 +654,20 @@ impl.Bind(ref.component("core").operation("run")) {
     let _ = graph_only
         .history("component.core", DEFAULT_HISTORY_COMMIT_LIMIT)
         .unwrap();
-    assert!(graph_only.cached_workspace().is_some());
-    assert!(graph_only.cached_index().is_none());
+ assert!(graph_only.cached_workspace().is_some());
+ assert!(graph_only.cached_index().is_none());
 
     // 2. First edit contract honors `[ael] ignore`.
     let mut contract_engine = Engine::new(EngineConfig::new(repo.root())).unwrap();
     let batch = contract_engine
         .edit_contracts(&["generated/gen.rs".to_string()])
         .unwrap();
-    assert!(
-        !contract_engine
-            .cached_index()
-            .unwrap()
-            .contains_file("generated/gen.rs")
-    );
+ assert!(!contract_engine .cached_index() .unwrap() .contains_file("generated/gen.rs"));
     let [ael_engine::EditContractItem::Ok { contract, .. }] = batch.items.as_slice() else {
         panic!("expected one contract: {batch:?}");
     };
-    assert!(!contract.boundaries_enforced, "{contract:?}");
-    assert!(contract.anchors.is_empty(), "{contract:?}");
+ assert!(!contract.boundaries_enforced, "{contract:?}");
+ assert!(contract.anchors.is_empty(), "{contract:?}");
 }
 
 #[test]
@@ -703,8 +699,8 @@ fn working_tree_dirty_lines_reports_modified_and_ignores_untracked_and_deleted()
         Some(vec![2]),
         "expected only line 2 dirty in src/tracked.rs, got: {dirty:?}"
     );
-    assert!(!dirty.contains_key("src/untracked.rs"));
-    assert!(!dirty.contains_key("src/deleted.rs"));
+ assert!(!dirty.contains_key("src/untracked.rs"));
+ assert!(!dirty.contains_key("src/deleted.rs"));
 }
 
 #[test]
@@ -718,7 +714,7 @@ fn verification_symbol_ref_resolves_callable_methods() {
 
     let method_sym = SymbolRef::in_file("CoreTestCase::test_alpha", "tests/test_core.py");
     let (res, matches) = AnchorResolution::resolve_verification(&index, &method_sym);
-    assert_eq!(matches.len(), 1);
+ assert_eq!(matches.len(), 1);
     assert!(
         matches!(res, AnchorResolution::Unique(span) if span.kind() == SymbolKind::Method && span.kind().is_callable()),
         "expected Unique callable Method, got {res:?}"
@@ -731,8 +727,8 @@ fn verification_symbol_ref_resolves_callable_methods() {
     ] {
         let sym = SymbolRef::in_file(name, file);
         let (res, matches) = AnchorResolution::resolve_verification(&index, &sym);
-        assert!(matches!(res, AnchorResolution::Missing), "{name}: {res:?}");
-        assert!(matches.is_empty());
+ assert!(matches!(res, AnchorResolution::Missing), "{name}: {res:?}");
+ assert!(matches.is_empty());
     }
 }
 
@@ -826,19 +822,11 @@ fn readonly_spec_cannot_be_bypassed_by_git_index_flags_or_untracked_config() {
 
 #[test]
 fn model_schema_keeps_healthy_directories_queryable_and_guards_deprecated_base() {
-    let mut repo = TestRepo::new();
-    repo.with_kcl_mod("repo", &[])
-        .spec(
-            "system.k",
-            r#"import ael
-import ael.impl
-import ael.ref
-
+    let mut repo = kcl_repo(r#"
 ael.Component("healthy") { title = "Fixture", statement = "Healthy component." }
 impl.Bind(ref.component("healthy")) { owns = [impl.glob("src/healthy.rs")] }
-"#,
-        )
-        .write("src/healthy.rs", "pub fn ok() {}\n");
+"#);
+    repo.write("src/healthy.rs", "pub fn ok() {}\n");
     repo.commit("clean baseline");
 
     let mut engine = Engine::new(EngineConfig::new(repo.root())).unwrap();
@@ -859,22 +847,14 @@ impl.Bind(ref.component("healthy")) { owns = [impl.glob("src/healthy.rs")] }
     let clean_history = engine
         .history("component.healthy", DEFAULT_HISTORY_COMMIT_LIMIT)
         .unwrap();
-    assert!(clean_show.compile_errors().is_empty());
-    assert!(clean_ctx.compile_errors.is_empty());
-    assert!(clean_history.compile_errors.is_empty());
-    assert!(
-        !serde_json::to_string(&clean_show)
-            .unwrap()
-            .contains("compile_errors")
-    );
-    assert!(!clean_show.render_markdown().contains("> **Warning:**"));
+ assert!(clean_show.compile_errors().is_empty());
+ assert!(clean_ctx.compile_errors.is_empty());
+ assert!(clean_history.compile_errors.is_empty());
+ assert!(!serde_json::to_string(&clean_show) .unwrap() .contains("compile_errors"));
+ assert!(!clean_show.render_markdown().contains("> **Warning:**"));
 
     // Introduce a sibling directory with a `model/schema` error in the working tree.
-    repo.spec(
-        "broken/bad.k",
-        r#"import ael
-import ael.ref
-
+    repo.spec("broken/bad.k", &kcl_arch(r#"
 ael.Component("broken") { title = "Fixture", statement = "Broken dir." }
 ael.Requirement("r1") { title = "Fixture", statement = "R1." }
 ael.Tradeoff("bad_trd") {
@@ -885,8 +865,7 @@ ael.Tradeoff("bad_trd") {
         ael.TradeoffSide { item = ref.requirement("r1"), direction = "degrades", explanation = "down" }
     ]
 }
-"#,
-    );
+"#));
 
     // 1. `lock` refuses to overwrite `.ael/ael.lock` from a partial graph.
     let lock_err = engine
@@ -921,32 +900,32 @@ ael.Tradeoff("bad_trd") {
     let shown = engine
         .show(&ShowQuery::All)
         .expect("show must succeed on healthy directory");
-    assert_eq!(shown.compile_errors().len(), 1);
+ assert_eq!(shown.compile_errors().len(), 1);
     let ctx = engine
         .context(
             &["component.healthy".to_string()],
             &ContextOptions::default(),
         )
         .expect("context must succeed on healthy directory");
-    assert_eq!(ctx.compile_errors.len(), 1);
+ assert_eq!(ctx.compile_errors.len(), 1);
     let history = engine
         .history("component.healthy", DEFAULT_HISTORY_COMMIT_LIMIT)
         .expect("history must succeed on healthy directory");
-    assert_eq!(history.compile_errors.len(), 1);
+ assert_eq!(history.compile_errors.len(), 1);
     for rendered in [
         shown.render_markdown(),
         ctx.render_markdown(),
         history.render_markdown(),
     ] {
-        assert!(rendered.starts_with(expected_banner), "{rendered}");
-        assert!(rendered.contains("component.healthy"), "{rendered}");
+ assert!(rendered.starts_with(expected_banner), "{rendered}");
+ assert!(rendered.contains("component.healthy"), "{rendered}");
     }
 
     // 4. `check` surfaces the located `model/schema` diagnostic.
     let report = engine
         .check(&CheckOptions::default())
         .expect("check must return ModelSchema diagnostic");
-    assert!(!report.passed());
+ assert!(!report.passed());
     assert_diag(
         report.diagnostics(),
         Rule::ModelSchema,
@@ -973,23 +952,18 @@ ael.Tradeoff("bad_trd") {
         "expected error to identify base revision HEAD: {diff_base_err}"
     );
 
-    repo.spec(
-        "changes/dep.k",
-        r#"import ael.change
-import ael.ref
-
+    repo.spec("changes/dep.k", &kcl_change(r#"
 change.Change("dep") {
     title = "Fixture", statement = "Deprecate healthy."
     rationale = "Test base schema guard."
     base = "HEAD"
     deprecates = [ref.component("healthy")]
 }
-"#,
-    );
+"#));
     let dep_report = engine
         .check(&CheckOptions::default())
         .expect("check with broken base");
-    assert!(!dep_report.passed());
+ assert!(!dep_report.passed());
     assert_diag(
         dep_report.diagnostics(),
         Rule::ArchDeprecatedCaller,
@@ -1033,19 +1007,11 @@ fn warm_engine_spec_cache_invalidates_when_symlink_planted_in_ael() {
 
 #[test]
 fn planted_gen_file_under_readonly_spec_is_pruned_and_does_not_clear_unowned_file() {
-    let mut repo = TestRepo::new();
-    repo.with_kcl_mod("repo", &[])
-        .spec(
-            "system.k",
-            r#"import ael
-import ael.impl
-import ael.ref
-
+    let mut repo = kcl_repo(r#"
 ael.Component("core") { title = "Fixture", statement = "Core service." }
 impl.Bind(ref.component("core")) { owns = [impl.glob("src/owned.rs")] }
-"#,
-        )
-        .write("src/owned.rs", "pub fn owned() -> i32 { 1 }\n");
+"#);
+    repo.write("src/owned.rs", "pub fn owned() -> i32 { 1 }\n");
     repo.commit("baseline");
 
     // Add an unowned source file and attempt to smuggle an `impl.Bind` inside `.ael/.gen/ael/impl/`.
@@ -1062,7 +1028,7 @@ impl.Bind(ref.component("core")) { owns = [impl.glob("src/owned.rs")] }
     let report = fresh
         .check(&CheckOptions::default())
         .expect("check should prune `.ael/.gen` and evaluate");
-    assert!(!report.passed(), "unowned file must still fail check");
+ assert!(!report.passed(), "unowned file must still fail check");
     assert_diag(
         report.diagnostics(),
         Rule::BindUnownedFile,
@@ -1070,22 +1036,12 @@ impl.Bind(ref.component("core")) { owns = [impl.glob("src/owned.rs")] }
         "src/unowned.rs",
         "planted .ael/.gen/ael/impl/evil.k must not suppress bind/unowned-file",
     );
-    assert!(
-        !evil_path.exists(),
-        "compiler must prune unexpected `.ael/.gen/ael/impl/evil.k`"
-    );
+ assert!(!evil_path.exists(), "compiler must prune unexpected `.ael/.gen/ael/impl/evil.k`");
 }
 
 #[test]
 fn cross_crate_rust_workspace_imports_trigger_arch_forbidden_dep_with_forbid_detail() {
-    let mut repo = TestRepo::new();
-    repo.with_kcl_mod("repo", &[])
-        .spec(
-            "system.k",
-            r#"import ael
-import ael.impl
-import ael.ref
-
+    let mut repo = kcl_repo(r#"
 ael.Constraint("crate_isolation") {
     category = "security"
     title = "Fixture", statement = "caller_crate must never depend on forbidden_crate."
@@ -1113,9 +1069,8 @@ impl.Bind(ref.component("forbidden_crate")) {
 impl.Bind(ref.component("caller_crate")) {
     owns = [impl.glob("crates/caller-crate/**")]
 }
-"#,
-        )
-        .write(
+"#);
+    repo.write(
             "crates/forbidden-crate/src/lib.rs",
             "pub mod secret;\npub struct TopLevel;\n",
         )
@@ -1135,7 +1090,7 @@ pub fn entry() {
 
     let mut engine = Engine::new(EngineConfig::new(repo.root())).unwrap();
     let report = engine.check(&CheckOptions::default()).unwrap();
-    assert!(!report.passed());
+ assert!(!report.passed());
     assert_no_rule(report.diagnostics(), Rule::ModelSchema, "clean schema");
 
     let forbidden: Vec<_> = report
@@ -1174,12 +1129,7 @@ pub fn entry() {
 fn check_banner_doc_hints_resolved_verifiers_readonly_helper_and_barrel_file_note() {
     let mut repo = TestRepo::new();
     repo.with_kcl_mod("demo", &[])
-        .spec(
-            "system.k",
-            r#"import ael
-import ael.impl
-import ael.ref
-
+        .spec("system.k", &kcl(r#"
 ael.Component("core") {
     title = "Fixture", statement = "Core service."
 }
@@ -1209,8 +1159,7 @@ impl.Bind(ref.invariant("safe")) {
         impl.symbol("test_missing"),
     ]
 }
-"#,
-        )
+"#))
         .write("src/core/mod.rs", "pub fn run_work() -> i32 { 1 }\n")
         .write("src/lib.rs", "pub mod core;\n")
         .write(
@@ -1223,15 +1172,12 @@ impl.Bind(ref.invariant("safe")) {
     //    barrel-file ignore hint on pure re-export `src/lib.rs`.
     let mut engine = Engine::new(EngineConfig::new(repo.root())).unwrap();
     let report = engine.check(&CheckOptions::default()).unwrap();
-    assert!(!report.is_readonly_spec_violation());
+ assert!(!report.is_readonly_spec_violation());
     let eval = report.evaluated().expect("evaluated check");
-    assert_eq!(eval.resolved_verifiers, 1);
-    assert_eq!(eval.total_verifiers, 2);
+ assert_eq!(eval.resolved_verifiers, 1);
+ assert_eq!(eval.total_verifiers, 2);
     let text = report.render_text();
-    assert!(
-        text.starts_with("ael check: "),
-        "unexpected banner:\n{text}"
-    );
+ assert!(text.starts_with("ael check: "), "unexpected banner:\n{text}");
     assert!(
         text.contains("verified by: 1/2 anchors resolved (not executed; run your test suite)"),
         "missing resolved verifiers summary:\n{text}"
@@ -1243,8 +1189,8 @@ impl.Bind(ref.invariant("safe")) {
 
     // 2. An explicit `HEAD` base with a clean `.ael/` is no violation and keeps the banner.
     let ro_report = engine.check(&frozen_head_opts()).unwrap();
-    assert!(!ro_report.is_readonly_spec_violation());
-    assert!(ro_report.render_text().starts_with("ael check: "));
+ assert!(!ro_report.is_readonly_spec_violation());
+ assert!(ro_report.render_text().starts_with("ael check: "));
 }
 
 #[test]
@@ -1346,8 +1292,8 @@ ael.Invariant("pure_core") {
 
     let options = CheckOptions::default();
     let report = engine.check(&options).unwrap();
-    assert!(report.passed(), "{}", report.render_text());
-    assert_eq!(report.error_count(), 0);
+ assert!(report.passed(), "{}", report.render_text());
+ assert_eq!(report.error_count(), 0);
     assert_diag(
         report.diagnostics(),
         Rule::LintUnverifiedInvariant,
@@ -1362,7 +1308,7 @@ ael.Invariant("pure_core") {
     );
     repo.spec("system.k", &contradictory_model);
     let report = engine.check(&options).unwrap();
-    assert!(!report.passed(), "{}", report.render_text());
+ assert!(!report.passed(), "{}", report.render_text());
     assert_diag(
         report.diagnostics(),
         Rule::ArchForbiddenDep,
@@ -1380,7 +1326,7 @@ ael.Invariant("pure_core") {
 
 #[test]
 fn computes_without_api() {
-    assert_eq!(double(200), 400);
+ assert_eq!(double(200), 400);
 }
 "#,
         )
@@ -1401,11 +1347,7 @@ impl.Bind(ref.invariant("pure_core")) {
         );
     engine.lock().unwrap();
     let report = engine.check(&strict_opts()).unwrap();
-    assert!(
-        report.passed() && report.diagnostics().is_empty(),
-        "{}",
-        report.render_text()
-    );
+ assert!(report.passed() && report.diagnostics().is_empty(), "{}", report.render_text());
 }
 
 fn extract_fenced_kcl_blocks(markdown: &str) -> Vec<String> {
@@ -1441,11 +1383,7 @@ fn guide_kcl_blocks_compile_and_pass_strict_check_with_negative_extension_check(
         "authoring.md should contain vertical slice, Endpoint schema, and Endpoint instance"
     );
     let workflow_blocks = extract_fenced_kcl_blocks(workflow_md);
-    assert_eq!(
-        workflow_blocks.len(),
-        1,
-        "workflow.md should contain the Change migration block"
-    );
+ assert_eq!(workflow_blocks.len(), 1, "workflow.md should contain the Change migration block");
     assert!(
         extract_fenced_kcl_blocks(overview_md).is_empty(),
         "overview.md should not contain unverified KCL blocks"
@@ -1462,12 +1400,7 @@ fn guide_kcl_blocks_compile_and_pass_strict_check_with_negative_extension_check(
             "tests/settlement.rs",
             "#[test]\nfn rejects_unbalanced_entry() {}\n",
         )
-        .spec(
-            "system.k",
-            r#"import ael
-import ael.impl
-import ael.ref
-
+        .spec("system.k", &kcl(r#"
 ael.Component("accounts") {
     title = "Fixture", statement = "Maintains cached account balances derived from committed ledger postings."
 }
@@ -1483,8 +1416,7 @@ impl.Bind(ref.component("accounts")) {
 impl.Bind(ref.component("api")) {
     owns = [impl.glob("src/api/**")]
 }
-"#,
-        )
+"#))
         .spec("ledger/ledger.k", &authoring_blocks[0])
         .spec("ext/endpoint.k", &authoring_blocks[1])
         .spec("api/endpoints.k", &authoring_blocks[2]);
@@ -1508,12 +1440,7 @@ impl.Bind(ref.component("api")) {
     neg_repo
         .with_kcl_mod("guide_neg", &[])
         .write("src/api/http.rs", "pub fn put_entry() {}\n")
-        .spec(
-            "system.k",
-            r#"import ael
-import ael.impl
-import ael.ref
-
+        .spec("system.k", &kcl(r#"
 ael.Component("api") {
     title = "Fixture", statement = "Receives external client write requests."
 }
@@ -1521,8 +1448,7 @@ ael.Component("api") {
 impl.Bind(ref.component("api")) {
     owns = [impl.glob("src/api/**")]
 }
-"#,
-        )
+"#))
         .spec("ext/endpoint.k", &authoring_blocks[1])
         .spec(
             "api/bad_endpoint.k",
@@ -1539,7 +1465,7 @@ ext.Endpoint(ref.component("api"), "bad_put") {
     let neg_report = neg_engine
         .check(&CheckOptions::default())
         .expect("check returns structured ModelSchema diagnostic");
-    assert!(!neg_report.passed());
+ assert!(!neg_report.passed());
     assert_diag(
         neg_report.diagnostics(),
         Rule::ModelSchema,
@@ -1554,12 +1480,7 @@ ext.Endpoint(ref.component("api"), "bad_put") {
         .with_kcl_mod("guide_workflow", &[])
         .write("src/legacy_signer.rs", "pub fn sign() {}\n")
         .write("src/gateway.rs", "pub fn refund() {}\n")
-        .spec(
-            "system.k",
-            r#"import ael
-import ael.impl
-import ael.ref
-
+        .spec("system.k", &kcl(r#"
 ael.Component("legacy_signer") {
     title = "Fixture", statement = "Legacy static signing key component."
 }
@@ -1588,8 +1509,7 @@ impl.Bind(ref.component("legacy_signer")) {
 impl.Bind(ref.component("gateway")) {
     owns = [impl.glob("src/gateway.rs")]
 }
-"#,
-        );
+"#));
     wf_repo.commit("init workflow base");
     let _ = std::process::Command::new("git")
         .current_dir(wf_repo.root())
@@ -1636,22 +1556,18 @@ fn doc_compact_templates_deduplicate_modules_and_helpers() {
         "impl.glob(",
         "impl.symbol(",
     ] {
-        assert!(md.contains(needle), "missing {needle:?}:\n{md}");
+ assert!(md.contains(needle), "missing {needle:?}:\n{md}");
     }
     for deduplicated in ["## Module `ael.arch`", "- `EffectSpec`"] {
-        assert_eq!(
-            md.matches(deduplicated).count(),
-            1,
-            "expected {deduplicated:?} once:\n{md}"
-        );
+ assert_eq!(md.matches(deduplicated).count(), 1, "expected {deduplicated:?} once:\n{md}");
     }
-    assert!(!md.contains("# AEL ontology schema reference"), "{md}");
+ assert!(!md.contains("# AEL ontology schema reference"), "{md}");
 
     // Unknown topic returns typed UnknownTopic with `invalid_input` code.
     let err = ael_engine::doc_reference(&["bogus-topic".to_owned()], false)
         .expect_err("bogus topic must fail");
-    assert!(matches!(err, EngineError::UnknownTopic(ref t) if t == "bogus-topic"));
-    assert_eq!(err.code(), "invalid_input");
+ assert!(matches!(err, EngineError::UnknownTopic(ref t) if t == "bogus-topic"));
+ assert_eq!(err.code(), "invalid_input");
 }
 
 #[test]
@@ -1678,12 +1594,7 @@ fn rust_reexport_and_inline_forbidden_dep_explain_hop_and_collapse_inline_volume
                 "}\n",
             ),
         )
-        .spec(
-            "system.k",
-            r#"import ael
-import ael.impl
-import ael.ref
-
+        .spec("system.k", &kcl(r#"
 ael.Component("root") {
     title = "Fixture", statement = "Crate root."
     uses = [ref.component("journal"), ref.component("tx")]
@@ -1698,8 +1609,7 @@ ael.Component("journal") {
     forbids = [ref.component("tx")]
 }
 impl.Bind(ref.component("journal")) { owns = [impl.glob("src/journal/**")] }
-"#,
-        );
+"#));
 
     let mut engine = Engine::new(EngineConfig::new(repo.root())).unwrap();
     let report = engine.check(&CheckOptions::default()).unwrap();
@@ -1755,12 +1665,7 @@ impl.Bind(ref.component("journal")) { owns = [impl.glob("src/journal/**")] }
             "crates/app/src/lib.rs",
             "use core_x::Thing;\npub fn run() {}\n",
         )
-        .spec(
-            "system.k",
-            r#"import ael
-import ael.impl
-import ael.ref
-
+        .spec("system.k", &kcl(r#"
 ael.Component("core") {
     title = "Fixture", statement = "Core facade root."
     uses = [ref.component("core_internal")]
@@ -1775,8 +1680,7 @@ ael.Component("app") {
     forbids = [ref.component("core")]
 }
 impl.Bind(ref.component("app")) { owns = [impl.glob("crates/app/src/**")] }
-"#,
-        );
+"#));
     let mut ws_engine = Engine::new(EngineConfig::new(ws_repo.root())).unwrap();
     let ws_rep = ws_engine.check(&CheckOptions::default()).unwrap();
     assert!(
@@ -1805,12 +1709,7 @@ fn extensible_parent_catchall_and_child_wildcard_globs_own_new_sibling_dirs() {
             "src/plugins/cache/index.ts",
             "export const cache = () => true;\n",
         )
-        .spec(
-            "system.k",
-            r#"import ael
-import ael.impl
-import ael.ref
-
+        .spec("system.k", &kcl(r#"
 ael.Component("adapter") {
     title = "Fixture", statement = "Runtime-specific adapter bindings."
 }
@@ -1833,8 +1732,7 @@ ael.Component("auth_plugins") {
 impl.Bind(ref.component("auth_plugins")) {
     owns = [impl.glob("src/plugins/*-auth/**")]
 }
-"#,
-        );
+"#));
     repo.commit("base");
 
     let mut engine = Engine::new(EngineConfig::new(repo.root())).unwrap();
@@ -1906,12 +1804,7 @@ impl.Bind(ref.component("auth_plugins")) {
 fn rust_external_forbids_match_component_ids_and_normalized_packages() {
     let repo = TestRepo::new();
     repo.with_kcl_mod("repo", &[])
-        .spec(
-            "system.k",
-            r#"import ael
-import ael.impl
-import ael.ref
-
+        .spec("system.k", &kcl(r#"
 ael.Component("core") {
     title = "Fixture", statement = "Core."
     forbids = [ref.component("gix"), ref.component("runtime")]
@@ -1926,8 +1819,7 @@ ael.Component("runtime") {
 }
 impl.Bind(ref.component("runtime")) { packages = ["kcl-lang"] }
 impl.Bind(ref.component("core")) { owns = [impl.glob("src/**")] }
-"#,
-        )
+"#))
         .write(
             "src/lib.rs",
             "use gix::ObjectId;\nuse ::kcl_lang::run;\npub fn local() {}\n",
@@ -1949,12 +1841,7 @@ impl.Bind(ref.component("core")) { owns = [impl.glob("src/**")] }
 fn check_reports_one_lock_finding_per_shared_symbol_with_operation_decisions() {
     let repo = TestRepo::new();
     repo.with_kcl_mod("repo", &[])
-        .spec(
-            "system.k",
-            r#"import ael
-import ael.impl
-import ael.ref
-
+        .spec("system.k", &kcl(r#"
 ael.Component("core") { title = "Fixture", statement = "Core." }
 ael.Operation(ref.component("core"), "run") { title = "Fixture", statement = "Run." }
 ael.Decision("component_storage") {
@@ -1972,25 +1859,20 @@ impl.Bind(ref.component("core")) {
     code = [impl.symbol("run")]
 }
 impl.Bind(ref.component("core").operation("run")) { code = [impl.symbol("run")] }
-"#,
-        )
+"#))
         .write("src/lib.rs", "pub fn run() -> u32 { 1 }\n");
     let mut engine = Engine::new(EngineConfig::new(repo.root())).unwrap();
     let unlocked = engine.check(&CheckOptions::default()).unwrap();
     let [missing] = unlocked.diagnostics() else {
         panic!("expected one diagnostic:\n{}", unlocked.render_text());
     };
-    assert_eq!(missing.rule, Rule::DriftNeedsLock);
-    assert!(missing.message.contains("`.ael/ael.lock` is missing"));
+ assert_eq!(missing.rule, Rule::DriftNeedsLock);
+ assert!(missing.message.contains("`.ael/ael.lock` is missing"));
 
     engine.lock().unwrap();
     repo.write("src/lib.rs", "pub fn run() -> u32 { 2 }\n");
     let body_only = engine.check(&CheckOptions::default()).unwrap();
-    assert!(
-        body_only.diagnostics().is_empty(),
-        "{}",
-        body_only.render_text()
-    );
+ assert!(body_only.diagnostics().is_empty(), "{}", body_only.render_text());
 
     // An empty lock leaves both bindings of `run` unlocked: one warning names both.
     let lock_bytes = fs::read(repo.path(".ael/ael.lock")).unwrap();
@@ -1999,13 +1881,9 @@ impl.Bind(ref.component("core").operation("run")) { code = [impl.symbol("run")] 
     let [diag] = shared.diagnostics() else {
         panic!("expected one diagnostic:\n{}", shared.render_text());
     };
-    assert_eq!(diag.rule, Rule::DriftNeedsLock);
-    assert_eq!(diag.entity.as_ref().unwrap().kind, EntityKind::Operation);
-    assert!(
-        diag.message.ends_with("(also bound to component.core)"),
-        "{}",
-        diag.message
-    );
+ assert_eq!(diag.rule, Rule::DriftNeedsLock);
+ assert_eq!(diag.entity.as_ref().unwrap().kind, EntityKind::Operation);
+ assert!(diag.message.ends_with("(also bound to component.core)"), "{}", diag.message);
     fs::write(repo.path(".ael/ael.lock"), lock_bytes).unwrap();
 
     repo.write("src/lib.rs", "pub fn run() -> u64 { 2 }\n");
@@ -2013,15 +1891,15 @@ impl.Bind(ref.component("core").operation("run")) { code = [impl.symbol("run")] 
     let [diag] = report.diagnostics() else {
         panic!("expected one diagnostic:\n{}", report.render_text());
     };
-    assert_eq!(diag.rule, Rule::DriftSignatureChanged);
-    assert_eq!(diag.severity, Severity::Error);
-    assert_eq!(diag.entity.as_ref().unwrap().kind, EntityKind::Operation);
+ assert_eq!(diag.rule, Rule::DriftSignatureChanged);
+ assert_eq!(diag.severity, Severity::Error);
+ assert_eq!(diag.entity.as_ref().unwrap().kind, EntityKind::Operation);
     let decisions: Vec<_> = diag
         .governing_decisions
         .iter()
         .map(|d| d.key.id.as_str())
         .collect();
-    assert_eq!(decisions, ["operation_contract"]);
+ assert_eq!(decisions, ["operation_contract"]);
 }
 
 #[test]
@@ -2035,16 +1913,11 @@ fn only_new_check_includes_gitignored_tracked_source_in_the_baseline() {
 
     let mut engine = Engine::new(EngineConfig::new(repo.root())).unwrap();
     let report = engine.check(&CheckOptions::default()).unwrap();
-    assert!(!report.passed());
-    assert!(
-        report
-            .diagnostics()
-            .iter()
-            .any(|diag| diag.rule == Rule::BindUnownedFile)
-    );
+ assert!(!report.passed());
+ assert!(report .diagnostics() .iter() .any(|diag| diag.rule == Rule::BindUnownedFile));
     let report = engine.check(&only_new()).unwrap();
-    assert!(!report.passed());
-    assert!(report.diagnostics().is_empty(), "{}", report.render_text());
+ assert!(!report.passed());
+ assert!(report.diagnostics().is_empty(), "{}", report.render_text());
 }
 
 #[test]
@@ -2056,34 +1929,20 @@ fn only_new_check_counts_known_findings_and_keeps_the_full_verdict() {
 
     let mut engine = Engine::new(EngineConfig::new(repo.root())).unwrap();
     let report = engine.check(&only_new()).unwrap();
-    assert!(report.diagnostics().is_empty(), "{}", report.render_text());
-    assert_eq!(
-        report.known,
-        Some(KnownFindings {
-            errors: 1,
-            warnings: 1,
-            spec_errors: 0,
-        })
-    );
-    assert!(!report.passed());
+ assert!(report.diagnostics().is_empty(), "{}", report.render_text());
+ assert_eq!(report.known, Some(KnownFindings { errors: 1, warnings: 1, spec_errors: 0, }));
+ assert!(!report.passed());
     assert!(
         report
             .render_text()
             .ends_with("note: the full workspace check failed. Only new diagnostics are shown.\n")
     );
-    assert!(!engine.check(&CheckOptions::default()).unwrap().passed());
+ assert!(!engine.check(&CheckOptions::default()).unwrap().passed());
 }
 
 #[test]
 fn only_new_check_ignores_reexport_line_shifts() {
-    let mut repo = TestRepo::new();
-    repo.with_kcl_mod("repo", &[])
-        .spec(
-            "system.k",
-            r#"import ael
-import ael.impl
-import ael.ref
-
+    let mut repo = kcl_repo(r#"
 ael.Component("root") { title = "Fixture", statement = "Crate root." }
 ael.Component("private") { title = "Fixture", statement = "Private API." }
 ael.Component("caller") {
@@ -2093,9 +1952,8 @@ ael.Component("caller") {
 impl.Bind(ref.component("root")) { owns = [impl.glob("src/lib.rs")] }
 impl.Bind(ref.component("caller")) { owns = [impl.glob("src/caller.rs")] }
 impl.Bind(ref.component("private")) { owns = [impl.glob("src/private.rs")] }
-"#,
-        )
-        .write(
+"#);
+    repo.write(
             "src/lib.rs",
             "mod private;\nmod caller;\npub use private::Secret;\n",
         )
@@ -2117,7 +1975,7 @@ impl.Bind(ref.component("private")) { owns = [impl.glob("src/private.rs")] }
         report.render_text()
     );
     let report = engine.check(&only_new()).unwrap();
-    assert!(report.diagnostics().is_empty(), "{}", report.render_text());
+ assert!(report.diagnostics().is_empty(), "{}", report.render_text());
 }
 
 #[test]
@@ -2133,61 +1991,42 @@ fn warm_baseline_check_reuses_diagnostics_without_reading_exported_blobs() {
     let opts = only_new();
     let mut engine = Engine::new(EngineConfig::new(repo.root())).unwrap();
     let first = engine.check(&opts).unwrap();
-    assert!(
-        first
-            .known
-            .is_some_and(|known| known != KnownFindings::default())
-    );
+ assert!(first .known .is_some_and(|known| known != KnownFindings::default()));
 
     let output = repo.git(&["rev-parse", "HEAD:baseline-only.txt"]);
     let oid = std::str::from_utf8(&output.stdout).unwrap().trim();
     repo.remove(&format!(".git/objects/{}/{}", &oid[..2], &oid[2..]));
     let second = engine.check(&opts).unwrap();
-    assert_eq!(first.known, second.known);
-    assert_eq!(first.diagnostics(), second.diagnostics());
+ assert_eq!(first.known, second.known);
+ assert_eq!(first.diagnostics(), second.diagnostics());
 }
 
 #[test]
 fn warm_baseline_check_invalidates_when_a_change_base_ref_moves() {
     let mut repo = TestRepo::new();
-    repo.with_kcl_mod("repo", &[]).spec(
-        "legacy.k",
-        r#"import ael
-
+    repo.with_kcl_mod("repo", &[]).spec("legacy.k", &kcl_core(r#"
 ael.Component("legacy") { title = "Fixture", statement = "Legacy API.", external = True }
-"#,
-    );
+"#));
     let older = repo.commit("before the caller");
-    repo.spec(
-        "caller.k",
-        r#"import ael
-import ael.impl
-import ael.ref
-
+    repo.spec("caller.k", &kcl(r#"
 ael.Component("caller") {
     title = "Fixture", statement = "Existing caller."
     uses = [ref.component("legacy")]
 }
 impl.Bind(ref.component("caller")) { owns = [impl.glob("src/**")] }
-"#,
-    )
+"#))
     .write("src/lib.rs", "pub fn call() {}\n")
     .write("unowned.ts", "export function unowned() {}\n");
     repo.commit("with the caller");
     repo.branch("migration-base");
-    repo.spec(
-        "changes/migration.k",
-        r#"import ael.change
-import ael.ref
-
+    repo.spec("changes/migration.k", &kcl_change(r#"
 change.Change("migration") {
     title = "Fixture", statement = "Migrate legacy callers."
     rationale = "Freeze the set of inbound callers."
     base = "migration-base"
     deprecates = [ref.component("legacy")]
 }
-"#,
-    );
+"#));
     let pinned = GitRev::parse(repo.commit("trusted base with active migration")).unwrap();
     let opts = CheckOptions {
         base: Some(pinned),
@@ -2201,15 +2040,11 @@ change.Change("migration") {
             ..opts.clone()
         })
         .unwrap();
-    assert!(has(&full, Rule::BindUnownedFile));
+ assert!(has(&full, Rule::BindUnownedFile));
     let first = engine.check(&opts).unwrap();
     // The base has the unowned file, so only-new hides it.
-    assert!(
-        !has(&first, Rule::BindUnownedFile),
-        "{}",
-        first.render_text()
-    );
-    assert!(!has(&first, Rule::ArchDeprecatedCaller));
+ assert!(!has(&first, Rule::BindUnownedFile), "{}", first.render_text());
+ assert!(!has(&first, Rule::ArchDeprecatedCaller));
 
     repo.git(&["branch", "-f", "migration-base", &older]);
     let full = engine
@@ -2218,26 +2053,17 @@ change.Change("migration") {
             ..opts.clone()
         })
         .unwrap();
-    assert!(has(&full, Rule::ArchDeprecatedCaller));
+ assert!(has(&full, Rule::ArchDeprecatedCaller));
     // A stale cached base would not have the deprecated caller, so only-new would show it.
     let second = engine.check(&opts).unwrap();
-    assert!(
-        !has(&second, Rule::ArchDeprecatedCaller),
-        "{}",
-        second.render_text()
-    );
+ assert!(!has(&second, Rule::ArchDeprecatedCaller), "{}", second.render_text());
 }
 
 #[test]
 fn bare_forbidden_import_reports_the_target_boundary_decision() {
     let repo = TestRepo::new();
     repo.with_kcl_mod("repo", &[])
-        .spec(
-            "system.k",
-            r#"import ael
-import ael.impl
-import ael.ref
-
+        .spec("system.k", &kcl(r#"
 ael.Constraint("portable_core") {
     category = "platform"
     title = "Fixture", statement = "The core uses only portable types."
@@ -2263,8 +2089,7 @@ ael.Decision("adapter_storage") {
 }
 impl.Bind(ref.component("middleware")) { owns = [impl.glob("src/middleware.ts")] }
 impl.Bind(ref.component("adapter")) { owns = [impl.glob("src/adapter.ts")] }
-"#,
-        )
+"#))
         .write(
             "src/middleware.ts",
             "import './adapter';\nexport function auth() {}\n",
@@ -2282,7 +2107,7 @@ impl.Bind(ref.component("adapter")) { owns = [impl.glob("src/adapter.ts")] }
         .iter()
         .map(|d| d.key.id.as_str())
         .collect();
-    assert_eq!(decisions, ["adapter_boundary"]);
+ assert_eq!(decisions, ["adapter_boundary"]);
 }
 
 /// `core` owns `src/**` and forbids the external `gix` component.
@@ -2311,11 +2136,7 @@ fn check_report_schema_covers_serialized_outcomes_and_closes_the_root() {
     let clean = engine.check(&options).unwrap();
     repo.write("src/lib.rs", "use gix::ObjectId;\npub fn entry() {}\n");
     let dirty = engine.check(&options).unwrap();
-    repo.spec(
-        "changes/migration.k",
-        r#"import ael.change
-import ael.ref
-
+    repo.spec("changes/migration.k", &kcl_change(r#"
 change.Change("migration") {
     title = "Fixture", statement = "Temporarily use the Git library."
     rationale = "Migration in progress."
@@ -2333,23 +2154,19 @@ change.Change("migration") {
         }
     ]
 }
-"#,
-    );
+"#));
     let waived = engine.check(&accepted_opts()).unwrap();
     repo.spec("kcl.mod", "[package\n");
     let blocked = engine.check(&options).unwrap();
 
     let schema = ael_engine::schema::schema_by_name("CheckReport").unwrap();
-    assert_eq!(schema["$schema"], ael_engine::schema::SCHEMA_DIALECT);
-    assert_eq!(schema["unevaluatedProperties"], false);
+ assert_eq!(schema["$schema"], ael_engine::schema::SCHEMA_DIALECT);
+ assert_eq!(schema["unevaluatedProperties"], false);
     let common = schema["properties"].as_object().unwrap();
     let branches = schema["oneOf"].as_array().unwrap();
     let assert_required_fields = |schema: &serde_json::Value, wire: &serde_json::Value| {
         for field in schema["required"].as_array().into_iter().flatten() {
-            assert!(
-                wire.get(field.as_str().unwrap()).is_some(),
-                "{field}: {wire}"
-            );
+ assert!(wire.get(field.as_str().unwrap()).is_some(), "{field}: {wire}");
         }
     };
 
@@ -2360,7 +2177,7 @@ change.Change("migration") {
         (blocked, "readonly_spec_blocked", true, false),
     ] {
         let wire = serde_json::to_value(report).unwrap();
-        assert_eq!(wire["status"], status);
+ assert_eq!(wire["status"], status);
         assert_eq!(
             wire["diagnostics"]
                 .as_array()
@@ -2369,14 +2186,14 @@ change.Change("migration") {
             "{wire}"
         );
         for field in ["waived", "unused_waivers"] {
-            assert_eq!(wire.get(field).is_some(), has_waivers, "{wire}");
+ assert_eq!(wire.get(field).is_some(), has_waivers, "{wire}");
             if has_waivers {
-                assert!(!wire[field].as_array().unwrap().is_empty(), "{wire}");
+ assert!(!wire[field].as_array().unwrap().is_empty(), "{wire}");
             }
         }
         if has_waivers {
             let change = &wire["active_changes"][0];
-            assert!(change.is_object() && change.get("description").is_none());
+ assert!(change.is_object() && change.get("description").is_none());
             assert_required_fields(&schema["$defs"]["Change"], change);
         }
 
@@ -2384,9 +2201,9 @@ change.Change("migration") {
             .iter()
             .find(|branch| branch["properties"]["status"]["const"] == status)
             .unwrap();
-        assert!(branch.get("$ref").is_none(), "{branch}");
-        assert!(branch.get("additionalProperties").is_none(), "{branch}");
-        assert!(branch.get("unevaluatedProperties").is_none(), "{branch}");
+ assert!(branch.get("$ref").is_none(), "{branch}");
+ assert!(branch.get("additionalProperties").is_none(), "{branch}");
+ assert!(branch.get("unevaluatedProperties").is_none(), "{branch}");
         let specific = branch["properties"].as_object().unwrap();
         assert_required_fields(&schema, &wire);
         assert_required_fields(branch, &wire);
@@ -2398,9 +2215,9 @@ change.Change("migration") {
                 .cloned()
                 .collect::<Vec<_>>()
         };
-        assert!(unevaluated(&wire).is_empty(), "{wire:?}");
+ assert!(unevaluated(&wire).is_empty(), "{wire:?}");
         wire.insert("extra".to_owned(), 1.into());
-        assert_eq!(unevaluated(&wire), ["extra"]);
+ assert_eq!(unevaluated(&wire), ["extra"]);
     }
 }
 
@@ -2422,16 +2239,9 @@ fn same_file_inline_rust_module_shadows_external_component() {
         .iter()
         .filter(|diag| diag.rule == Rule::ArchForbiddenDep)
         .collect();
-    assert_eq!(forbidden.len(), 1, "{forbidden:#?}");
-    assert!(forbidden[0].message.contains("component.gix"));
-    assert!(
-        forbidden[0]
-            .loc
-            .as_ref()
-            .unwrap()
-            .file
-            .ends_with("src/external.rs")
-    );
+ assert_eq!(forbidden.len(), 1, "{forbidden:#?}");
+ assert!(forbidden[0].message.contains("component.gix"));
+ assert!(forbidden[0] .loc .as_ref() .unwrap() .file .ends_with("src/external.rs"));
 }
 
 #[test]
@@ -2456,9 +2266,9 @@ fn prospective_gitignored_source_matches_created_source_boundaries() {
                 panic!("{item:?}");
             };
             let ignored = index == 0;
-            assert_eq!(contract.exists, ignored && exists, "{item:?}");
-            assert_eq!(contract.boundaries_enforced, !ignored, "{item:?}");
-            assert_eq!(contract.forbids.is_empty(), ignored, "{item:?}");
+ assert_eq!(contract.exists, ignored && exists, "{item:?}");
+ assert_eq!(contract.boundaries_enforced, !ignored, "{item:?}");
+ assert_eq!(contract.forbids.is_empty(), ignored, "{item:?}");
         }
     }
 }
@@ -2471,10 +2281,7 @@ fn check_matches_cold(
     let warm = engine.check(opts).unwrap();
     let mut cold = Engine::new(EngineConfig::new(repo.root())).unwrap();
     let cold = cold.check(opts).unwrap();
-    assert_eq!(
-        serde_json::to_value(&warm).unwrap(),
-        serde_json::to_value(&cold).unwrap(),
-    );
+ assert_eq!(serde_json::to_value(&warm).unwrap(), serde_json::to_value(&cold).unwrap());
     warm
 }
 
@@ -2522,57 +2329,52 @@ impl.Bind(ref.component("private")) { owns = [impl.glob("src/private/**")] }
             .any(|d| d.rule == rule)
     };
 
-    assert!(check_matches_cold(&repo, &mut engine, &opts).passed());
+ assert!(check_matches_cold(&repo, &mut engine, &opts).passed());
     repo.write(CALLER, IMPORT).write(BARREL, PRIVATE_BARREL);
-    assert!(!has_rule(&mut engine, Rule::ArchForbiddenDep));
+ assert!(!has_rule(&mut engine, Rule::ArchForbiddenDep));
     repo.write("package.json", r#"{"type":"module"}"#);
-    assert!(has_rule(&mut engine, Rule::ArchForbiddenDep));
+ assert!(has_rule(&mut engine, Rule::ArchForbiddenDep));
     repo.write(BARREL, EMPTY_BARREL);
-    assert!(!has_rule(&mut engine, Rule::ArchForbiddenDep));
+ assert!(!has_rule(&mut engine, Rule::ArchForbiddenDep));
     repo.write(BARREL, PRIVATE_BARREL);
-    assert!(has_rule(&mut engine, Rule::ArchForbiddenDep));
+ assert!(has_rule(&mut engine, Rule::ArchForbiddenDep));
     repo.write(CALLER, CLEAN_CALLER);
-    assert!(!has_rule(&mut engine, Rule::ArchForbiddenDep));
+ assert!(!has_rule(&mut engine, Rule::ArchForbiddenDep));
     repo.write(CALLER, IMPORT);
-    assert!(has_rule(&mut engine, Rule::ArchForbiddenDep));
+ assert!(has_rule(&mut engine, Rule::ArchForbiddenDep));
     repo.write("src/stray.ts", "export const unowned = true;\n");
-    assert!(has_rule(&mut engine, Rule::BindUnownedFile));
+ assert!(has_rule(&mut engine, Rule::BindUnownedFile));
     repo.remove("src/stray.ts");
-    assert!(!has_rule(&mut engine, Rule::BindUnownedFile));
+ assert!(!has_rule(&mut engine, Rule::BindUnownedFile));
 
     fs::rename(
         repo.root().join(CALLER),
         repo.root().join("src/renamed.mjs"),
     )
     .unwrap();
-    assert!(has_rule(&mut engine, Rule::BindUnownedFile));
+ assert!(has_rule(&mut engine, Rule::BindUnownedFile));
     repo.spec(
         "system.k",
         &SPEC.replace("src/caller/**", "src/renamed.mjs"),
     );
-    assert!(has_rule(&mut engine, Rule::ModelReadonlySpec));
+ assert!(has_rule(&mut engine, Rule::ModelReadonlySpec));
     let accepted = CheckOptions {
         yes: true,
         ..opts.clone()
     };
     let locker = check_matches_cold(&repo, &mut engine, &accepted);
-    assert!(
-        !locker
-            .diagnostics()
-            .iter()
-            .any(|d| d.rule == Rule::BindUnownedFile)
-    );
+ assert!(!locker .diagnostics() .iter() .any(|d| d.rule == Rule::BindUnownedFile));
     repo.spec("system.k", SPEC);
-    assert!(!has_rule(&mut engine, Rule::ModelReadonlySpec));
+ assert!(!has_rule(&mut engine, Rule::ModelReadonlySpec));
     repo.remove("src/renamed.mjs")
         .write(CALLER, CLEAN_CALLER)
         .write(BARREL, EMPTY_BARREL);
 
     let new_spec = SPEC.replace("Caller.", "Updated caller.");
     repo.spec("system.k", &new_spec);
-    assert!(has_rule(&mut engine, Rule::ModelReadonlySpec));
+ assert!(has_rule(&mut engine, Rule::ModelReadonlySpec));
     repo.commit("update trusted corpus");
-    assert!(check_matches_cold(&repo, &mut engine, &opts).passed());
+ assert!(check_matches_cold(&repo, &mut engine, &opts).passed());
     repo.spec("system.k", SPEC);
     assert!(
         check_matches_cold(&repo, &mut engine, &opts)
@@ -2581,7 +2383,7 @@ impl.Bind(ref.component("private")) { owns = [impl.glob("src/private/**")] }
             .any(|d| d.rule == Rule::ModelReadonlySpec)
     );
     repo.spec("system.k", &new_spec);
-    assert!(check_matches_cold(&repo, &mut engine, &opts).passed());
+ assert!(check_matches_cold(&repo, &mut engine, &opts).passed());
 }
 
 #[test]
@@ -2599,12 +2401,12 @@ fn warm_check_detects_same_size_large_source_edit_with_restored_mtime() {
 
     let opts = CheckOptions::default();
     let mut engine = Engine::new(EngineConfig::new(repo.root())).unwrap();
-    assert!(check_matches_cold(&repo, &mut engine, &opts).passed());
+ assert!(check_matches_cold(&repo, &mut engine, &opts).passed());
     repo.write(
         "Cargo.toml",
         "[package]\nname = \"repo\"\nversion = \"0.1.0\"\nedition = \"2024\"\n",
     );
-    assert!(check_matches_cold(&repo, &mut engine, &opts).passed());
+ assert!(check_matches_cold(&repo, &mut engine, &opts).passed());
     let path = repo.root().join(rel);
     let mtime = fs::metadata(&path).unwrap().modified().unwrap();
     repo.write(rel, &original.replace("alpha", "other"));
@@ -2616,12 +2418,7 @@ fn warm_check_detects_same_size_large_source_edit_with_restored_mtime() {
         .unwrap();
 
     let report = check_matches_cold(&repo, &mut engine, &opts);
-    assert!(
-        report
-            .diagnostics()
-            .iter()
-            .any(|d| d.rule == Rule::BindBrokenAnchor)
-    );
+ assert!(report .diagnostics() .iter() .any(|d| d.rule == Rule::BindBrokenAnchor));
 }
 
 #[test]
@@ -2640,31 +2437,19 @@ fn warm_check_revalidates_file_anchors_outside_the_source_index() {
     repo.commit("initial corpus");
     let opts = CheckOptions::default();
     let mut engine = Engine::new(EngineConfig::new(repo.root())).unwrap();
-    assert!(check_matches_cold(&repo, &mut engine, &opts).passed());
+ assert!(check_matches_cold(&repo, &mut engine, &opts).passed());
 
     repo.remove("README.md");
     let report = check_matches_cold(&repo, &mut engine, &opts);
-    assert!(
-        report
-            .diagnostics()
-            .iter()
-            .any(|d| d.rule == Rule::BindBrokenAnchor)
-    );
+ assert!(report .diagnostics() .iter() .any(|d| d.rule == Rule::BindBrokenAnchor));
 
     repo.write("README.md", "Run instructions.\n");
-    assert!(check_matches_cold(&repo, &mut engine, &opts).passed());
+ assert!(check_matches_cold(&repo, &mut engine, &opts).passed());
 }
 
 #[test]
 fn warm_check_matches_cold_after_go_module_changes() {
-    let mut repo = TestRepo::new();
-    repo.with_kcl_mod("repo", &[])
-        .spec(
-            "system.k",
-            r#"import ael
-import ael.impl
-import ael.ref
-
+    let mut repo = kcl_repo(r#"
 ael.Component("caller") {
     title = "Fixture", statement = "Caller."
     forbids = [ref.component("private")]
@@ -2672,9 +2457,8 @@ ael.Component("caller") {
 ael.Component("private") { title = "Fixture", statement = "Private." }
 impl.Bind(ref.component("caller")) { owns = [impl.glob("cmd/**")] }
 impl.Bind(ref.component("private")) { owns = [impl.glob("internal/**")] }
-"#,
-        )
-        .write("go.mod", "module example.com/other\n")
+"#);
+    repo.write("go.mod", "module example.com/other\n")
         .write(
             "cmd/main.go",
             "package main\nimport _ \"example.com/repo/internal/private\"\n",
@@ -2683,7 +2467,7 @@ impl.Bind(ref.component("private")) { owns = [impl.glob("internal/**")] }
     repo.commit("initial corpus");
     let opts = CheckOptions::default();
     let mut engine = Engine::new(EngineConfig::new(repo.root())).unwrap();
-    assert!(check_matches_cold(&repo, &mut engine, &opts).passed());
+ assert!(check_matches_cold(&repo, &mut engine, &opts).passed());
 
     repo.write("go.mod", "module example.com/repo\n");
     assert!(
@@ -2693,7 +2477,7 @@ impl.Bind(ref.component("private")) { owns = [impl.glob("internal/**")] }
             .any(|d| d.rule == Rule::ArchForbiddenDep)
     );
     repo.remove("go.mod");
-    assert!(check_matches_cold(&repo, &mut engine, &opts).passed());
+ assert!(check_matches_cold(&repo, &mut engine, &opts).passed());
 }
 
 #[test]
@@ -2701,12 +2485,7 @@ fn warm_check_revalidates_unindexed_import_targets() {
     let mut repo = TestRepo::new();
     let target = "private/extra.ts";
     repo.with_kcl_mod("repo", &[])
-        .spec(
-            "system.k",
-            r#"import ael
-import ael.impl
-import ael.ref
-
+        .spec("system.k", &kcl(r#"
 ael.Component("caller") {
     title = "Fixture", statement = "Caller."
     forbids = [ref.component("private")]
@@ -2714,15 +2493,14 @@ ael.Component("caller") {
 ael.Component("private") { title = "Fixture", statement = "Private." }
 impl.Bind(ref.component("caller")) { owns = [impl.glob("caller/**")] }
 impl.Bind(ref.component("private")) { owns = [impl.glob("private/**")] }
-"#,
-        )
+"#))
         .write(".gitignore", "/private/extra.ts\n")
         .write("caller/main.ts", "import '../private/extra';\n")
         .write("private/known.ts", "export const known = true;\n");
     repo.commit("initial corpus");
     let opts = CheckOptions::default();
     let mut engine = Engine::new(EngineConfig::new(repo.root())).unwrap();
-    assert!(check_matches_cold(&repo, &mut engine, &opts).passed());
+ assert!(check_matches_cold(&repo, &mut engine, &opts).passed());
 
     repo.write(target, "export const extra = true;\n");
     assert!(
@@ -2731,7 +2509,7 @@ impl.Bind(ref.component("private")) { owns = [impl.glob("private/**")] }
             .iter()
             .any(|d| d.rule == Rule::ArchForbiddenDep)
     );
-    assert!(!engine.cached_index().unwrap().contains_file(target));
+ assert!(!engine.cached_index().unwrap().contains_file(target));
     repo.remove(target);
-    assert!(check_matches_cold(&repo, &mut engine, &opts).passed());
+ assert!(check_matches_cold(&repo, &mut engine, &opts).passed());
 }

@@ -436,15 +436,9 @@ mod tests {
     fn assert_report_schema(name: &str, report: impl Serialize) {
         let schema = schema_by_name(name).unwrap();
         let mut wire = serde_json::to_value(report).unwrap();
-        assert!(
-            matches_report_shape(&schema, &schema, &wire),
-            "{name}: {wire}"
-        );
+ assert!(matches_report_shape(&schema, &schema, &wire), "{name}: {wire}");
         wire["extra_key"] = true.into();
-        assert!(
-            !matches_report_shape(&schema, &schema, &wire),
-            "{name}: {wire}"
-        );
+ assert!(!matches_report_shape(&schema, &schema, &wire), "{name}: {wire}");
     }
 
     #[test]
@@ -540,20 +534,17 @@ impl.Bind(ref.component("store")) {
             .iter()
             .find(|entry| entry.name == "RepoScan")
             .expect("RepoScan is registered");
-        assert_eq!(entry.cli_command, "ael scan --json");
+ assert_eq!(entry.cli_command, "ael scan --json");
         let mut index = ael_ast::SymbolIndex::default();
         index.insert("src/caller.ts", "export function caller() {}");
         let scan = crate::scan::RepoScan::from_index(&index);
-        assert_eq!(
-            serde_json::to_value(&scan).unwrap()["groups"]["items"][0]["group"],
-            "src"
-        );
+ assert_eq!(serde_json::to_value(&scan).unwrap()["groups"]["items"][0]["group"], "src");
         let wire = serde_json::to_value(&scan).unwrap();
         let schema = schema_by_name("RepoScan").unwrap();
-        assert!(matches_report_shape(&schema, &schema, &wire), "{wire}");
+ assert!(matches_report_shape(&schema, &schema, &wire), "{wire}");
         let mut extra = wire;
         extra["extra_key"] = true.into();
-        assert!(!matches_report_shape(&schema, &schema, &extra), "{extra}");
+ assert!(!matches_report_shape(&schema, &schema, &extra), "{extra}");
     }
 
     #[test]
@@ -573,8 +564,8 @@ impl.Bind(ref.component("store")) {
         }
 
         let schema = json_schema_for::<Report>();
-        assert_eq!(schema["unevaluatedProperties"], false);
-        assert!(schema.get("additionalProperties").is_none());
+ assert_eq!(schema["unevaluatedProperties"], false);
+ assert!(schema.get("additionalProperties").is_none());
         let outcomes = [
             Outcome::Success {
                 result: "ok".to_owned(),
@@ -582,7 +573,7 @@ impl.Bind(ref.component("store")) {
             Outcome::Skipped,
         ];
         for (branch, outcome) in schema["oneOf"].as_array().unwrap().iter().zip(outcomes) {
-            assert!(branch.get("additionalProperties").is_none());
+ assert!(branch.get("additionalProperties").is_none());
             let wire = serde_json::to_value(Report {
                 strict: true,
                 outcome,
@@ -605,14 +596,14 @@ impl.Bind(ref.component("store")) {
             "impl<T>\n schemars::JsonSchema for Foo<T> {}",
             "impl JsonSchema /* trait */ for Foo {}",
         ] {
-            assert!(has_manual_schema_impl(handwritten), "{handwritten}");
+ assert!(has_manual_schema_impl(handwritten), "{handwritten}");
         }
         for derived in [
             "// impl JsonSchema for Foo {}\n#[derive(schemars::JsonSchema)]\nstruct Foo;",
             "/* impl schemars::JsonSchema for Foo {} */\n#[derive(schemars::JsonSchema)]\nstruct Foo;",
             "const SAMPLE: &str = r#\"impl JsonSchema for Foo {}\"#;\n#[derive(schemars::JsonSchema)]\nstruct Foo;",
         ] {
-            assert!(!has_manual_schema_impl(derived), "{derived}");
+ assert!(!has_manual_schema_impl(derived), "{derived}");
         }
     }
 
