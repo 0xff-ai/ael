@@ -22,6 +22,7 @@ describe('flowSteps', () => {
       'operation.ael_kcl::load_workspace',
       'operation.ael_model::build_and_check_graph',
       'operation.ael_ast::extract_and_index',
+      'operation.ael_engine::run_check',
     ]);
     expect(flowSteps(fixtureGraph('redis'), 'flow.command_lifecycle')).toEqual([
       'operation.command_table::key_write_cmd',
@@ -40,6 +41,7 @@ describe('highlightOf', () => {
       'component.ael_kcl': [1],
       'component.ael_model': [2],
       'component.ael_ast': [3],
+      'component.ael_engine': [4],
     });
     expect(h.keys.has('flow.check_pipeline')).toBe(true);
     expect(h.keys.has('component.ael_model')).toBe(true);

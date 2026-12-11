@@ -45,10 +45,12 @@ const rows = (layout: ChartLayout) =>
 describe('boundaryEdges', () => {
   it('reads every boundary of AEL model, its bans with their reasons', () => {
     const edges = boundaryEdges(specOf('self', 'component.ael_model'));
-    expect(edges.forbids).toHaveLength(7);
+    expect(edges.forbids).toHaveLength(6);
     expect(edges.forbids.every((e) => e.group === 'forbids')).toBe(true);
     expect(edges.forbids.some((e) => (e.notes?.per ?? []).length > 0)).toBe(true);
-    expect(edges.satisfies.map((e) => e.key)).toContain('requirement.code_free_comprehension');
+    expect(edges.satisfies.map((e) => e.key)).toContain(
+      'requirement.offline_deterministic_verification',
+    );
   });
 
   it('keeps a bare reference without notes', () => {
@@ -142,8 +144,8 @@ describe('boundaryLayout', () => {
     }
   }
 
-  it('folds AEL model’s seven bans to five and "+2 more", under Components', () => {
-    const layout = boundaryLayout(boundaryEdges(specOf('self', 'component.ael_model')));
+  it('folds Workbench’s seven bans to five and "+2 more", under Components', () => {
+    const layout = boundaryLayout(boundaryEdges(specOf('self', 'component.workbench')));
     const forbids = layout.slots.filter((s) => s.group === 'forbids');
     expect(forbids.map((s) => s.type)).toEqual([
       'target',
@@ -161,8 +163,9 @@ describe('boundaryLayout', () => {
     const edges = boundaryEdges(specOf('self', 'component.ael_cli'));
     expect(typesOf(edges)).toEqual([
       { kind: 'component', groups: ['uses', 'forbids'] },
-      { kind: 'interface', groups: ['implements'] },
+      { kind: 'interface', groups: ['consumes', 'implements'] },
       { kind: 'requirement', groups: ['satisfies'] },
+      { kind: 'invariant', groups: ['preserves'] },
     ]);
   });
 

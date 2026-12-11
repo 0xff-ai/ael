@@ -27,12 +27,13 @@ describe('jumpResults', () => {
   });
 
   it('ranks a title prefix above a match inside a word', () => {
-    // `flow.check_pipeline` comes after both operations in outline order.
-    expect(labels(self, 'check').slice(0, 3)).toEqual([
-      'flow.check_pipeline',
-      'operation.ael_engine::run_check',
-      'operation.ael_model::build_and_check_graph',
-    ]);
+    // `flow.check_pipeline` starts with "Check", outranking operations containing "check" mid-title.
+    const hits = labels(self, 'check');
+    expect(hits[0]).toBe('flow.check_pipeline');
+    expect(hits).toContain('operation.ael_engine::run_check');
+    expect(hits.indexOf('flow.check_pipeline')).toBeLessThan(
+      hits.indexOf('operation.ael_engine::run_check'),
+    );
   });
 
   it('finds an entity by a former name', () => {

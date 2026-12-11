@@ -26,10 +26,12 @@ describe('referencedBy', () => {
   it('groups by relation phrase in ontology order, refs in kind order then id', () => {
     const run = fixtureGraph('self').get('operation.ael_engine::run_check');
     const groups = referencedBy(run?.incoming ?? []);
-    expect(groups.map((g) => g.phrase)).toEqual(['called by', 'triggers']);
-    expect(groups[0]?.refs.map(keyOf)).toEqual([
+    expect(groups.map((g) => g.phrase)).toEqual(['drives', 'called by', 'step of']);
+    expect(groups[1]?.refs.map(keyOf)).toEqual([
       'operation.ael_cli::dispatch_cli',
-      'operation.ael_cli::serve_daemon',
+      'operation.ael_cli::enforce_agent_and_git_hooks',
+      'operation.ael_cli::serve_uds_daemon',
+      'operation.ael_cli::serve_workbench_http',
     ]);
   });
 

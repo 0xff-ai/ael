@@ -27,7 +27,12 @@ describe('historyParts', () => {
     const parts = historyParts(report('self/history/component.ael_engine.json'), [
       'decision.six_crate_workspace',
     ]);
-    expect(ids(parts).decisions).toEqual(['in_memory_btreemap_graph']);
+    expect(ids(parts).decisions).toEqual([
+      'cli_first_without_mcp',
+      'dir_fd_spec_containment',
+      'in_memory_btreemap_graph',
+      'sync_engine_async_cli_boundary',
+    ]);
     expect(ids(parts).tradeoffs).toEqual(['in_memory_rebuild_vs_incremental_cache']);
   });
 

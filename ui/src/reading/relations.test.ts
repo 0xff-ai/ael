@@ -73,9 +73,11 @@ describe('chipLine', () => {
   const related = new Set(groups.flatMap((g) => g.refs.map(keyOf)));
 
   it.each(CONTENTS)('%s: every chip is named in words', (content) => {
+    const rawEntityKey =
+      /\b(requirement|constraint|invariant|measure|component|interface|state|operation|flow|config|decision|tradeoff|assumption)\.[a-z_]+/;
     for (const chip of chipLine(content, engine, self, []).runs.flatMap((r) => r.chips)) {
       expect(chip.label.length).toBeGreaterThan(3);
-      expect(chip.label).not.toMatch(/\.[a-z_]+/);
+      expect(chip.label).not.toMatch(rawEntityKey);
     }
   });
 

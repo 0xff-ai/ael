@@ -32,7 +32,15 @@ describe('explorerTree', () => {
 
   it('makes a component its own row, with what it hosts beneath (self, by component)', () => {
     const tree = explorerTree(orderDocument(fixtureGraph('self'), 'component'));
-    const cli = tree.find((n) => n.type === 'entity' && n.key === 'component.ael_cli');
+    const findEntity = (nodes: readonly ExplorerNode[], key: string): ExplorerNode | undefined => {
+      for (const n of nodes) {
+        if (n.type === 'entity' && n.key === key) return n;
+        const hit = findEntity(n.children, key);
+        if (hit !== undefined) return hit;
+      }
+      return undefined;
+    };
+    const cli = findEntity(tree, 'component.ael_cli');
     expect(cli?.type).toBe('entity');
     const children = explorerKeys(cli?.children ?? []);
     expect(children.length).toBeGreaterThan(0);
@@ -43,8 +51,14 @@ describe('explorerTree', () => {
 
   it('opens the path to an entity, and a component itself when it is current', () => {
     const tree = explorerTree(orderDocument(fixtureGraph('self'), 'component'));
-    expect(openFor(tree, 'operation.ael_engine::run_check')).toEqual(['component.ael_engine']);
-    expect(openFor(tree, 'component.ael_engine')).toEqual(['component.ael_engine']);
+    expect(openFor(tree, 'operation.ael_engine::run_check')).toEqual([
+      'component.core',
+      'component.ael_engine',
+    ]);
+    expect(openFor(tree, 'component.ael_engine')).toEqual([
+      'component.core',
+      'component.ael_engine',
+    ]);
     expect(openFor(tree, 'nope.nope')).toEqual([]);
     const byFacet = explorerTree(orderDocument(fixtureGraph('self'), 'layer'));
     // A facet folds; its kind headings do not.
