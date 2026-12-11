@@ -4,8 +4,8 @@ use std::path::Path;
 use ael_ast::langs::typescript::ts_external_specifier;
 use ael_ast::{
     AnchorTarget, CHeader, CLang, ImportRef, ImportResolveCtx, LanguageId, LanguageSpec,
-    PythonImport, PythonLang, RepoPath, RustLang, SymbolIndex, SymbolKind as K, SymbolSpan,
-    TypeScriptLang, extract_labels, extract_symbols,
+    PythonImport, PythonLang, RepoPath, ResolvedImportTarget, RustLang, SymbolIndex,
+    SymbolKind as K, SymbolSpan, TypeScriptLang, extract_labels, extract_symbols,
 };
 use ael_testkit::TestRepo;
 use rstest::rstest;
