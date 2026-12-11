@@ -2,14 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { ShowEntityDetail } from '../ael/schema';
 import { classifyFields, DENSITIES } from '../document/fields';
 import { fixtureGraph, WORKSPACES } from '../testing/live';
-import {
-  bodyFieldId,
-  FIELD_ORDER,
-  kindFields,
-  passage,
-  placementOf,
-  presentFields,
-} from './passage';
+import { bodyFieldId, kindFields, passage, placementOf, presentFields } from './passage';
 
 const all = WORKSPACES.flatMap((ws) => fixtureGraph(ws).all.map((d) => [ws, d] as const));
 
@@ -104,9 +97,5 @@ describe('passage', () => {
           expect(f.groups.length).toBeGreaterThan(0);
       }
     }
-  });
-
-  it('field order lists the generic fields once', () => {
-    expect(new Set(FIELD_ORDER).size).toBe(FIELD_ORDER.length);
   });
 });

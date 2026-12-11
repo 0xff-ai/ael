@@ -16,23 +16,33 @@ function server(total: number, cap = SOURCE_CHUNK) {
 }
 
 describe('sourceChunks', () => {
-  it('plans the remaining 400-line slices up to the total', () => {
-    expect(sourceChunks(400, 1000)).toEqual([
-      [401, 800],
-      [801, 1000],
-    ]);
-  });
-
-  it('plans nothing when the first slice held the whole file', () => {
-    expect(sourceChunks(120, 120)).toEqual([]);
-  });
-
-  it('follows the slice size it is given', () => {
-    expect(sourceChunks(2, 7, 2)).toEqual([
-      [3, 4],
-      [5, 6],
-      [7, 7],
-    ]);
+  it.each<[string, number, number, number | undefined, [number, number][]]>([
+    [
+      'plans the remaining 400-line slices up to the total',
+      400,
+      1000,
+      undefined,
+      [
+        [401, 800],
+        [801, 1000],
+      ],
+    ],
+    ['plans nothing when the first slice held the whole file', 120, 120, undefined, []],
+    [
+      'follows the slice size it is given',
+      2,
+      7,
+      2,
+      [
+        [3, 4],
+        [5, 6],
+        [7, 7],
+      ],
+    ],
+  ])('%s', (_label, after, total, size, expected) => {
+    expect(
+      size === undefined ? sourceChunks(after, total) : sourceChunks(after, total, size),
+    ).toEqual(expected);
   });
 });
 
