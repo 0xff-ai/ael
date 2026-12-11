@@ -143,7 +143,7 @@ impl DaemonState {
         let workspace = self.workspaces.get(ws).ok_or_else(|| {
             ApiRejection::new(
                 StatusCode::NOT_FOUND,
-                "unknown_workspace",
+                super::protocol::ApiErrorCode::UnknownWorkspace,
                 format!("no workspace `{ws}`"),
             )
         })?;
@@ -160,7 +160,7 @@ impl DaemonState {
         .map_err(|err| {
             ApiRejection::new(
                 StatusCode::INTERNAL_SERVER_ERROR,
-                "engine_error",
+                super::protocol::ApiErrorCode::EngineError,
                 format!("engine task failed: {err}"),
             )
         })?;
@@ -276,7 +276,7 @@ where
 async fn method_not_allowed() -> Response {
     json_response(
         StatusCode::METHOD_NOT_ALLOWED,
-        ApiErrorEnvelope::new("method_not_allowed", "GET only"),
+        ApiErrorEnvelope::new(super::protocol::ApiErrorCode::MethodNotAllowed, "GET only"),
     )
 }
 
@@ -305,7 +305,7 @@ async fn api_fallback(method: Method) -> Response {
     }
     json_response(
         StatusCode::NOT_FOUND,
-        ApiErrorEnvelope::new("not_found", "no such endpoint"),
+        ApiErrorEnvelope::new(super::protocol::ApiErrorCode::NotFound, "no such endpoint"),
     )
 }
 
@@ -953,7 +953,10 @@ fn relativized_json_response<T: Serialize>(value: &T, root: &Path) -> Response {
         }
         Err(err) => json_response(
             StatusCode::INTERNAL_SERVER_ERROR,
-            ApiErrorEnvelope::new("serialization_error", err.to_string()),
+            ApiErrorEnvelope::new(
+                super::protocol::ApiErrorCode::SerializationError,
+                err.to_string(),
+            ),
         ),
     }
 }
@@ -1017,12 +1020,16 @@ fn json_response<T: Serialize>(status: StatusCode, body: T) -> Response {
 
 struct ApiRejection {
     status: StatusCode,
-    code: String,
+    code: super::protocol::ApiErrorCode,
     message: String,
 }
 
 impl ApiRejection {
-    fn new(status: StatusCode, code: impl Into<String>, message: impl Into<String>) -> Self {
+    fn new(
+        status: StatusCode,
+        code: impl Into<super::protocol::ApiErrorCode>,
+        message: impl Into<String>,
+    ) -> Self {
         Self {
             status,
             code: code.into(),
@@ -1031,7 +1038,11 @@ impl ApiRejection {
     }
 
     fn bad_request(message: impl Into<String>) -> Self {
-        Self::new(StatusCode::BAD_REQUEST, "bad_request", message)
+        Self::new(
+            StatusCode::BAD_REQUEST,
+            super::protocol::ApiErrorCode::BadRequest,
+            message,
+        )
     }
 
     fn from_engine(err: EngineError, root: &Path) -> Self {

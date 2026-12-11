@@ -1,5 +1,4 @@
 use std::fmt;
-use std::fs;
 use std::io::{self, IsTerminal as _, Write as _};
 use std::net::{Ipv4Addr, SocketAddr};
 use std::path::Path;
@@ -12,14 +11,19 @@ use ael_engine::{
 };
 use anyhow::{Context, Result, ensure};
 use clap::{Args, ValueEnum};
+use fs_err as fs;
 use indicatif::{ProgressBar, ProgressDrawTarget, ProgressStyle};
 use inquire::ui::{Attributes, Color, RenderConfig, StyleSheet, Styled};
 use inquire::{Confirm, InquireError, Select};
+use itertools::Itertools as _;
 use owo_colors::{OwoColorize, Stream, Style};
 use rustix::fs::{FlockOperation, flock};
 
 use crate::daemon::client::{DaemonClient, read_daemon_info};
-use crate::daemon::{DaemonRunConfig, block_on, router::has_embedded_ui, run_daemon_blocking};
+use crate::daemon::{
+    DaemonRunConfig, ExposeMode, ServerMode, UiMode, block_on, router::has_embedded_ui,
+    run_daemon_blocking,
+};
 use crate::hook::{Integration, State, install_integrations, preview_integrations, statuses};
 use crate::{DEFAULT_SERVE_PORT, USAGE_OR_LOOKUP_EXIT_CODE, open_engine};
 
@@ -101,7 +105,7 @@ enum SkillMode {
 
 impl SkillMode {
     fn select(self, agents: &[Agent]) -> Vec<Integration> {
-        let claude = agents.iter().any(|agent| agent.name == CLAUDE_CODE);
+        let claude = agents.iter().any(|agent| agent.kind == AgentKind::ClaudeCode);
         match self {
             Self::None => Vec::new(),
             Self::All => vec![Integration::Skill, Integration::ClaudeSkill],
@@ -111,34 +115,74 @@ impl SkillMode {
     }
 }
 
-const CLAUDE_CODE: &str = "Claude Code";
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum AgentKind {
+    ClaudeCode,
+    Codex,
+    Cursor,
+    OpenCode,
+    GeminiCli,
+    GitHubCopilot,
+    AgentsMd,
+}
 
-/// Files that show a coding agent has been used in the repository, by agent.
-const AGENT_CUES: [(&str, &[&str]); 7] = [
-    (CLAUDE_CODE, &["CLAUDE.md", ".claude"]),
-    ("Codex", &[".codex"]),
-    ("Cursor", &[".cursor", ".cursorrules"]),
-    ("OpenCode", &["opencode.json", ".opencode"]),
-    ("Gemini CLI", &["GEMINI.md", ".gemini"]),
-    ("GitHub Copilot", &[".github/copilot-instructions.md"]),
-    ("AGENTS.md", &["AGENTS.md"]),
-];
+impl AgentKind {
+    const ALL: [Self; 7] = [
+        Self::ClaudeCode,
+        Self::Codex,
+        Self::Cursor,
+        Self::OpenCode,
+        Self::GeminiCli,
+        Self::GitHubCopilot,
+        Self::AgentsMd,
+    ];
+
+    const fn display_name(self) -> &'static str {
+        match self {
+            Self::ClaudeCode => "Claude Code",
+            Self::Codex => "Codex",
+            Self::Cursor => "Cursor",
+            Self::OpenCode => "OpenCode",
+            Self::GeminiCli => "Gemini CLI",
+            Self::GitHubCopilot => "GitHub Copilot",
+            Self::AgentsMd => "AGENTS.md",
+        }
+    }
+
+    const fn cues(self) -> &'static [&'static str] {
+        match self {
+            Self::ClaudeCode => &["CLAUDE.md", ".claude"],
+            Self::Codex => &[".codex"],
+            Self::Cursor => &[".cursor", ".cursorrules"],
+            Self::OpenCode => &["opencode.json", ".opencode"],
+            Self::GeminiCli => &["GEMINI.md", ".gemini"],
+            Self::GitHubCopilot => &[".github/copilot-instructions.md"],
+            Self::AgentsMd => &["AGENTS.md"],
+        }
+    }
+}
 
 /// A coding agent detected in the repository, with the file that revealed it.
 struct Agent {
-    name: &'static str,
+    kind: AgentKind,
     cue: &'static str,
 }
 
 impl Agent {
+    const fn name(&self) -> &'static str {
+        self.kind.display_name()
+    }
+
     fn detect(root: &Path) -> Vec<Self> {
-        AGENT_CUES
-            .iter()
-            .filter_map(|(name, cues)| {
-                let cue = cues
+        AgentKind::ALL
+            .into_iter()
+            .filter_map(|kind| {
+                let cue = kind
+                    .cues()
                     .iter()
+                    .copied()
                     .find(|cue| metadata(&root.join(cue)).is_ok_and(|entry| entry.is_some()))?;
-                Some(Self { name, cue })
+                Some(Self { kind, cue })
             })
             .collect()
     }
@@ -151,10 +195,7 @@ enum Workspace {
 
 impl Workspace {
     fn inspect(root: &Path) -> Result<(Self, ScanSummary)> {
-        let workspace = match existing_workspace(&root.join(".ael"))? {
-            Some(has_spec) => Self::Existing { has_spec },
-            None => Self::Fresh,
-        };
+        let workspace = existing_workspace(&root.join(".ael"))?;
         let summary = with_progress("Scanning repository AST...", || scan_summary(root));
         Ok((workspace, summary))
     }
@@ -271,22 +312,30 @@ fn run_wizard(root: &Path, args: SetupArgs) -> Result<ExitCode> {
     }
     let serve = choose_serve(render)?;
     if serve != Serve::No {
-        if let Some((url, serves_ui)) = running_http_server(&root) {
-            if serves_ui {
-                println!("Workbench is already running at {url}");
+        if let Some(server) = running_http_server(&root) {
+            if server.serves_ui {
+                println!("Workbench is already running at {}", server.url);
             } else {
-                println!("AEL is serving its API at {url}. The Workbench page is unavailable.");
+                println!(
+                    "AEL is serving its API at {}. The Workbench page is unavailable.",
+                    server.url
+                );
             }
             return Ok(ExitCode::SUCCESS);
         }
         run_daemon_blocking(DaemonRunConfig {
             root,
             workspaces: Vec::new(),
-            http_addr: Some(SocketAddr::from((Ipv4Addr::LOCALHOST, DEFAULT_SERVE_PORT))),
-            ui_dir: None,
-            api_only: false,
+            mode: ServerMode::Http {
+                addr: SocketAddr::from((Ipv4Addr::LOCALHOST, DEFAULT_SERVE_PORT)),
+                ui: UiMode::Embedded,
+                expose: if serve == Serve::Tailscale {
+                    ExposeMode::Tailscale
+                } else {
+                    ExposeMode::Local
+                },
+            },
             idle_secs: 0,
-            tailscale: serve == Serve::Tailscale,
             foreground: true,
         })?;
     }
@@ -415,13 +464,13 @@ impl Report<'_> {
             self.agents
                 .iter()
                 .map(|agent| {
-                    if agent.name == agent.cue {
-                        agent.name.to_owned()
+                    let name = agent.name();
+                    if name == agent.cue {
+                        name.to_owned()
                     } else {
-                        format!("{} ({})", agent.name, agent.cue)
+                        format!("{name} ({})", agent.cue)
                     }
                 })
-                .collect::<Vec<_>>()
                 .join(", ")
         };
         row(out, "Agents", &agents)?;
@@ -434,7 +483,10 @@ impl Report<'_> {
 
         let hooks = statuses(root, false);
         let git = &hooks.git_pre_commit;
-        let claude = self.agents.iter().any(|agent| agent.name == CLAUDE_CODE)
+        let claude = self
+            .agents
+            .iter()
+            .any(|agent| agent.kind == AgentKind::ClaudeCode)
             || hooks.claude_code.state != State::Missing;
         let git_repo = git.path.is_some() || git.error.is_some();
         let mut hook_states = Vec::new();
@@ -595,7 +647,12 @@ fn wrap(text: &str, width: usize) -> Vec<String> {
     lines
 }
 
-fn running_http_server(root: &Path) -> Option<(String, bool)> {
+struct RunningServer {
+    url: String,
+    serves_ui: bool,
+}
+
+fn running_http_server(root: &Path) -> Option<RunningServer> {
     let info = read_daemon_info(root)?;
     block_on(async {
         let live = DaemonClient::new(info.socket).health().await.ok()?;
@@ -604,7 +661,7 @@ fn running_http_server(root: &Path) -> Option<(String, bool)> {
         }
         let url = live.http_url?;
         let serves_ui = workbench_page_is_available(&url).await;
-        Some((url, serves_ui))
+        Some(RunningServer { url, serves_ui })
     })
 }
 
@@ -1021,7 +1078,7 @@ fn choose_spec(
     })
 }
 
-fn metadata(path: &Path) -> io::Result<Option<fs::Metadata>> {
+fn metadata(path: &Path) -> io::Result<Option<std::fs::Metadata>> {
     match path.symlink_metadata() {
         Ok(entry) => Ok(Some(entry)),
         Err(err) if err.kind() == io::ErrorKind::NotFound => Ok(None),
@@ -1029,9 +1086,9 @@ fn metadata(path: &Path) -> io::Result<Option<fs::Metadata>> {
     }
 }
 
-fn existing_workspace(dir: &Path) -> Result<Option<bool>> {
+fn existing_workspace(dir: &Path) -> Result<Workspace> {
     let Some(entry) = metadata(dir)? else {
-        return Ok(None);
+        return Ok(Workspace::Fresh);
     };
     ensure!(
         entry.is_dir(),
@@ -1039,7 +1096,11 @@ fn existing_workspace(dir: &Path) -> Result<Option<bool>> {
         dir.display()
     );
     let has_spec = contains_spec(dir).with_context(|| format!("reading {}", dir.display()))?;
-    Ok((has_spec || metadata(&dir.join("kcl.mod"))?.is_some()).then_some(has_spec))
+    if has_spec || metadata(&dir.join("kcl.mod"))?.is_some() {
+        Ok(Workspace::Existing { has_spec })
+    } else {
+        Ok(Workspace::Fresh)
+    }
 }
 
 fn contains_spec(dir: &Path) -> io::Result<bool> {
@@ -1076,7 +1137,7 @@ fn with_setup_workspace(
     flock(&repo_dir, FlockOperation::LockExclusive)?;
     let dir = root.join(".ael");
     ensure!(
-        existing_workspace(&dir)?.is_none(),
+        matches!(existing_workspace(&dir)?, Workspace::Fresh),
         ".ael/ appeared during setup; rerun the command"
     );
     let mut new_paths = Vec::new();
@@ -1218,7 +1279,10 @@ mod tests {
         repo.write("CLAUDE.md", "Project instructions\n");
         repo.write("AGENTS.md", "Agent instructions\n");
         let agents = Agent::detect(repo.root());
-        let found: Vec<_> = agents.iter().map(|agent| (agent.name, agent.cue)).collect();
+        let found: Vec<_> = agents
+            .iter()
+            .map(|agent| (agent.name(), agent.cue))
+            .collect();
         assert_eq!(
             found,
             [("Claude Code", "CLAUDE.md"), ("AGENTS.md", "AGENTS.md")]

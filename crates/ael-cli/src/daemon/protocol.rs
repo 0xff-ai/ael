@@ -35,6 +35,43 @@ pub(crate) struct DaemonInfo {
     pub(crate) http_url: Option<String>,
 }
 
+/// Closed set of machine-readable error codes returned by daemon HTTP endpoints.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum ApiErrorCode {
+    InvalidRepoRoot,
+    MissingCorpus,
+    InvalidInput,
+    FileNotFound,
+    EntityNotFound,
+    EntityAmbiguous,
+    CompileError,
+    GitError,
+    IoError,
+    BadRequest,
+    MethodNotAllowed,
+    NotFound,
+    UnknownWorkspace,
+    EngineError,
+    SerializationError,
+}
+
+impl From<ael_engine::ErrorCode> for ApiErrorCode {
+    fn from(code: ael_engine::ErrorCode) -> Self {
+        match code {
+            ael_engine::ErrorCode::InvalidRepoRoot => Self::InvalidRepoRoot,
+            ael_engine::ErrorCode::MissingCorpus => Self::MissingCorpus,
+            ael_engine::ErrorCode::InvalidInput => Self::InvalidInput,
+            ael_engine::ErrorCode::FileNotFound => Self::FileNotFound,
+            ael_engine::ErrorCode::EntityNotFound => Self::EntityNotFound,
+            ael_engine::ErrorCode::EntityAmbiguous => Self::EntityAmbiguous,
+            ael_engine::ErrorCode::CompileError => Self::CompileError,
+            ael_engine::ErrorCode::GitError => Self::GitError,
+            ael_engine::ErrorCode::IoError => Self::IoError,
+        }
+    }
+}
+
 /// Structured JSON error envelope returned by all daemon HTTP endpoints.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct ApiErrorEnvelope {
@@ -43,7 +80,7 @@ pub(crate) struct ApiErrorEnvelope {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct ApiErrorDetail {
-    pub(crate) code: String,
+    pub(crate) code: ApiErrorCode,
     pub(crate) message: String,
 }
 
@@ -56,7 +93,7 @@ impl fmt::Display for ApiErrorDetail {
 impl std::error::Error for ApiErrorDetail {}
 
 impl ApiErrorEnvelope {
-    pub(crate) fn new(code: impl Into<String>, message: impl Into<String>) -> Self {
+    pub(crate) fn new(code: impl Into<ApiErrorCode>, message: impl Into<String>) -> Self {
         Self {
             error: ApiErrorDetail {
                 code: code.into(),
