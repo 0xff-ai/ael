@@ -123,7 +123,9 @@ function toElk(box: LayoutBox): ElkNode {
     layoutOptions: {
       'elk.padding': `[top=${box.h + INSET / 2},left=${INSET},bottom=${INSET},right=${INSET}]`,
       'elk.nodeSize.constraints': 'MINIMUM_SIZE',
-      'elk.nodeSize.minimum': `(${box.w}, ${box.h + INSET})`,
+      // Under layered `DOWN` + `INCLUDE_CHILDREN`, ELK transposes compound coordinates internally
+      // without transposing `nodeSize.minimum`, so `(minHeight, minWidth)` enforces visual `(w, h)`.
+      'elk.nodeSize.minimum': `(${box.h + INSET}, ${box.w})`,
     },
     children: [...box.members].sort(byKey).map(toElk),
   };

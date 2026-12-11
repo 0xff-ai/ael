@@ -63,6 +63,34 @@ describe('atlas layout', () => {
     expect(e?.points.at(-1)?.y).toBeCloseTo((a?.box.y ?? 0) + (a?.box.h ?? 0));
   });
 
+  it('sizes open containers tightly to their children while honoring minimum header width', async () => {
+    const g = await layoutAtlas({
+      nodes: [
+        {
+          key: 'wide_container',
+          w: 280,
+          h: 32,
+          side: false,
+          members: [
+            { key: 'a', w: 100, h: 32, members: [], side: false },
+            { key: 'b', w: 100, h: 32, members: [], side: false },
+          ],
+        },
+      ],
+      links: [],
+    });
+    const parent = g.nodes.find((n) => n.key === 'wide_container');
+    const a = g.nodes.find((n) => n.key === 'a');
+    expect(parent).toBeDefined();
+    expect(a).toBeDefined();
+    // Minimum header width is honored without transposing width into height.
+    expect(parent?.box.w).toBeGreaterThanOrEqual(280);
+    expect(parent?.box.h).toBeLessThan(110);
+    expect((parent?.box.y ?? 0) + (parent?.box.h ?? 0)).toBeLessThanOrEqual(
+      (a?.box.y ?? 0) + (a?.box.h ?? 0) + 16,
+    );
+  });
+
   it('frames a scoped level, its stubs outside the frame', async () => {
     const graph = fixtureGraph('self');
     const p = project(graph, { kind: 'scope', component: 'component.ael_engine' });
@@ -164,9 +192,21 @@ describe('system view', () => {
     expect(view.open.has('component.persistence')).toBe(true);
   });
 
-  it('draws a flat system whole, interfaces included', () => {
-    const graph = fixtureGraph('self');
-    const view = systemView(graph, undefined, undefined);
+  it('opens every container of self by default, and draws a flat system whole with interfaces', () => {
+    const selfView = systemView(fixtureGraph('self'), undefined, undefined);
+    expect([...selfView.open].sort()).toEqual([
+      'component.cli_and_dist',
+      'component.core',
+      'component.workbench',
+    ]);
+    const flat = buildGraph({
+      matches: ['a', 'b'].map((id) => ({
+        entity: { key: { kind: 'component', id }, title: id, statement: '' },
+        outgoing: [],
+        incoming: [],
+      })),
+    } as unknown as GraphReport);
+    const view = systemView(flat, undefined, undefined);
     expect(view.open.size).toBe(0);
     expect(view.ports).toBe(true);
   });
