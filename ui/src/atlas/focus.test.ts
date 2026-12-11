@@ -17,7 +17,7 @@ import { project } from './projection';
 const system = (ws: string) => project(fixtureGraph(ws), { kind: 'system' });
 
 describe('flowSteps', () => {
-  it('lists a flow’s entity steps in order, skipping prose steps', () => {
+  it('lists a flow’s entity steps in order, skipping prose steps and non-flows', () => {
     expect(flowSteps(fixtureGraph('self'), 'flow.check_pipeline')).toEqual([
       'operation.ael_kcl::load_workspace',
       'operation.ael_model::build_and_check_graph',
@@ -27,9 +27,6 @@ describe('flowSteps', () => {
     expect(flowSteps(fixtureGraph('redis'), 'flow.command_lifecycle')).toEqual([
       'operation.command_table::key_write_cmd',
     ]);
-  });
-
-  it('reads nothing from a non-flow', () => {
     expect(flowSteps(fixtureGraph('self'), 'component.ael_engine')).toEqual([]);
   });
 });
@@ -44,28 +41,22 @@ describe('highlightOf', () => {
       'component.ael_engine': [4],
     });
     expect(h.keys.has('flow.check_pipeline')).toBe(true);
-    expect(h.keys.has('component.ael_model')).toBe(true);
-  });
-
-  it('marks a step that is a component on that component', () => {
-    const h = highlightOf(
+    // An invariant lights what it scopes and what preserves it.
+    const aof = highlightOf(fixtureGraph('redis'), system('redis'), 'invariant.aof_always_durable');
+    expect(aof.keys.has('component.aof')).toBe(true);
+    expect(aof.keys.has('flow.before_sleep')).toBe(true);
+    expect(aof.steps.size).toBe(0);
+    // A step that is a component is numbered on that component.
+    const stripe = highlightOf(
       fixtureGraph('stripe'),
       system('stripe'),
       'flow.charge_with_recovery_points',
     );
-    expect(h.steps.get('component.card_vault')).toEqual([2]);
-    expect(h.steps.get('component.api_gateway')).toEqual([4]);
+    expect(stripe.steps.get('component.card_vault')).toEqual([2]);
+    expect(stripe.steps.get('component.api_gateway')).toEqual([4]);
   });
 
-  it('lights what an invariant scopes and what preserves it', () => {
-    const h = highlightOf(fixtureGraph('redis'), system('redis'), 'invariant.aof_always_durable');
-    expect(h.keys.has('component.aof')).toBe(true);
-    // Preserved by a flow: the rail entry lights too.
-    expect(h.keys.has('flow.before_sleep')).toBe(true);
-    expect(h.steps.size).toBe(0);
-  });
-
-  it('lights a drawn node’s own edges and their other ends', () => {
+  it('lights a drawn node’s own edges, their other ends and the rail entries bearing on it', () => {
     const p = system('self');
     const h = highlightOf(fixtureGraph('self'), p, 'component.ael_engine');
     const own = p.edges.filter(
@@ -74,21 +65,15 @@ describe('highlightOf', () => {
     expect(own.length).toBeGreaterThan(0);
     expect([...h.edges].sort()).toEqual(own.map((e) => e.id).sort());
     for (const e of own) expect(h.keys.has(e.src) && h.keys.has(e.dst)).toBe(true);
+
+    const aof = highlightOf(fixtureGraph('redis'), system('redis'), 'component.aof');
+    expect(aof.keys.has('invariant.aof_always_durable')).toBe(true);
+    expect(aof.keys.has('invariant.deterministic_propagation')).toBe(true);
   });
 
-  it('lights the rail entries bearing on a drawn node', () => {
-    const p = system('redis');
-    const h = highlightOf(fixtureGraph('redis'), p, 'component.aof');
-    expect(h.keys.has('invariant.aof_always_durable')).toBe(true);
-    expect(h.keys.has('invariant.deterministic_propagation')).toBe(true);
-  });
-
-  it('lights an operation as its component at the system level', () => {
+  it('lights an operation as its component, and nothing for an unknown key', () => {
     const h = highlightOf(fixtureGraph('self'), system('self'), 'operation.ael_engine::run_check');
     expect(h.keys.has('component.ael_engine')).toBe(true);
-  });
-
-  it('lights nothing for an unknown key', () => {
     expect(highlightOf(fixtureGraph('self'), system('self'), 'component.nope').keys.size).toBe(0);
   });
 });
@@ -102,19 +87,11 @@ describe('spotlightOf', () => {
     mandatory: [root],
   });
 
-  it('classes the root’s node as the root, even when it also stands for kept entities', () => {
+  it('classes the root, what the budget shed and what the envelope never reached', () => {
+    // The root’s node reads as the root even when it also stands for kept entities.
     expect(spotClass(spot, 'component.ael_engine')).toBe('root');
-  });
-
-  it('sheds what the envelope holds and the budget drops', () => {
     expect(spotClass(spot, 'component.ael_model')).toBe('shed');
-  });
-
-  it('leaves what the envelope never reached out', () => {
     expect(spotClass(spot, 'component.ael_cli')).toBe('out');
-  });
-
-  it('rolls the mandatory set up onto drawn nodes', () => {
     expect([...spot.mandatory]).toEqual(['component.ael_engine']);
   });
 
@@ -150,7 +127,7 @@ describe('rollMarks', () => {
     });
   });
 
-  it('shows a member’s change on its component as amended', () => {
+  it('shows a member’s change on its component, and marks nothing when no mark is on', () => {
     const marks = rollMarks(p, {
       on: new Set(['diff', 'locked']),
       diff: new Map([['operation.ael_engine::run_check', 'added']]),
@@ -161,9 +138,6 @@ describe('rollMarks', () => {
       diff: 'amended',
       locked: true,
     });
-  });
-
-  it('marks nothing when no mark is on', () => {
     expect(rollMarks(p, { on: new Set() }).size).toBe(0);
   });
 
@@ -179,10 +153,10 @@ describe('rollMarks', () => {
 });
 
 describe('visibleEdges', () => {
-  const p = system('self');
-
   it('hides forbids without the boundaries overlay, and nothing else', () => {
+    const p = system('self');
     const shown = visibleEdges(p.edges, new Set());
+
     expect(shown.some((e) => e.rel === 'forbids')).toBe(false);
     expect(shown.length).toBe(p.edges.filter((e) => e.rel !== 'forbids').length);
     expect(visibleEdges(p.edges, new Set(['boundaries']))).toEqual(p.edges);

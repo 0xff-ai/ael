@@ -1,14 +1,41 @@
 import { describe, expect, it } from 'vitest';
-import type { ShowEntityDetail } from '../ael/schema';
+import type { RepoScan, ShowEntityDetail } from '../ael/schema';
 import { ancestorsOf, filePath, fileStatuses, findingsByFile, workspaceFiles } from './filePaths';
 
-const detail = (over: Partial<ShowEntityDetail> & { id?: string }): ShowEntityDetail => ({
+const detail = (id: string, over: Partial<ShowEntityDetail> = {}): ShowEntityDetail => ({
   entity: {
-    key: { kind: 'component', id: over.id ?? 'pager' },
+    key: { kind: 'component', id },
     title: 'Pager',
     statement: 's',
     loc: { file: '.ael/pager/pager.k', line: 3 },
   } as ShowEntityDetail['entity'],
+  ...over,
+});
+
+const page = <T>(items: T[]) => ({ items, limit: 15, offset: 0, total: items.length });
+const noPage = page([]);
+
+/** An otherwise empty repository scan: no hotspots, symbols or tests read. */
+const emptyScan = (over: Partial<RepoScan> = {}): RepoScan => ({
+  ...{
+    build_units: noPage,
+    cochanges: noPage,
+    external_imports: noPage,
+    file_count: 0,
+    git: { commits_scanned: 0, disabled: false, git_available: true, shallow: false },
+    group_by: 'dir' as const,
+    groups: noPage,
+    has_c_files: false,
+    hotspots: noPage,
+    languages: [],
+    manifests: {},
+    one_way_edges: noPage,
+    public_fn_count: 0,
+    public_type_count: 0,
+    symbols: noPage,
+    tests: noPage,
+    total_lines: 0,
+  },
   ...over,
 });
 
@@ -31,7 +58,7 @@ describe('workspaceFiles', () => {
   it('gathers declarations, bound code, verifiers and owned files once, sorted, without globs', () => {
     const files = workspaceFiles(
       [
-        detail({
+        detail('pager', {
           impl_binding: {
             code: [
               { kind: 'symbol', name: 'Pager', file: 'src/pager.c' },
@@ -56,57 +83,28 @@ describe('workspaceFiles', () => {
   });
 
   it('adds what the scan read', () => {
-    const emptyPage = { items: [], limit: 15, offset: 0, total: 0 };
     const files = workspaceFiles([], {
-      build_units: emptyPage,
-      cochanges: emptyPage,
-      external_imports: emptyPage,
-      file_count: 2,
-      git: { commits_scanned: 1, disabled: false, git_available: true, shallow: false },
-      group_by: 'dir',
-      groups: emptyPage,
-      has_c_files: false,
-      hotspots: {
-        items: [{ commits: 1, file: 'src/main.c', loc: 10, score: 10 }],
-        limit: 15,
-        offset: 0,
-        total: 1,
-      },
-      languages: ['C'],
-      manifests: {},
-      one_way_edges: emptyPage,
-      public_fn_count: 0,
-      public_type_count: 0,
-      symbols: {
-        items: [
-          {
-            file: 'src/util.c',
-            importer_count: 0,
-            internal: false,
-            kind: 'function',
-            line: 1,
-            precision: 'file-level',
-            symbol: 'util',
-          },
-        ],
-        limit: 15,
-        offset: 0,
-        total: 1,
-      },
-      tests: {
-        items: [
-          {
-            imports_prod: [],
-            sample_symbols: [],
-            test_file: 'test/util.test',
-            test_symbols: 1,
-          },
-        ],
-        limit: 15,
-        offset: 0,
-        total: 1,
-      },
-      total_lines: 20,
+      ...emptyScan(),
+      hotspots: page([{ commits: 1, file: 'src/main.c', loc: 10, score: 10 }]),
+      symbols: page([
+        {
+          file: 'src/util.c',
+          importer_count: 0,
+          internal: false,
+          kind: 'function' as const,
+          line: 1,
+          precision: 'file-level' as const,
+          symbol: 'util',
+        },
+      ]),
+      tests: page([
+        {
+          imports_prod: [],
+          sample_symbols: [],
+          test_file: 'test/util.test',
+          test_symbols: 1,
+        },
+      ]),
     });
     expect(files).toEqual(['src/main.c', 'src/util.c', 'test/util.test']);
   });
@@ -128,33 +126,21 @@ describe('fileStatuses', () => {
   });
 
   it('with the diff on, a spec file declaring an added entity is added, a changed one modified', () => {
-    const statuses = fileStatuses(
-      ['.ael/a.k', '.ael/b.k'],
-      [],
-      [
-        detail({
-          id: 'a',
-          entity: {
-            ...detail({}).entity,
-            key: { kind: 'component', id: 'a' },
-            loc: { file: '.ael/a.k', line: 1 },
-          },
-        }),
-        detail({
-          id: 'b',
-          entity: {
-            ...detail({}).entity,
-            key: { kind: 'component', id: 'b' },
-            loc: { file: '.ael/b.k', line: 1 },
-          },
-        }),
-      ],
-      new Map([
-        ['component.a', 'added'],
-        ['component.b', 'amended'],
-      ]),
-    );
-    expect(statuses).toEqual([
+    const spec = (id: string): ShowEntityDetail => ({
+      ...detail(id),
+      entity: { ...detail(id).entity, loc: { file: `.ael/${id}.k`, line: 1 } },
+    });
+    expect(
+      fileStatuses(
+        ['.ael/a.k', '.ael/b.k'],
+        [],
+        [spec('a'), spec('b')],
+        new Map([
+          ['component.a', 'added'],
+          ['component.b', 'amended'],
+        ]),
+      ),
+    ).toEqual([
       { path: '.ael/a.k', status: 'added' },
       { path: '.ael/b.k', status: 'modified' },
     ]);

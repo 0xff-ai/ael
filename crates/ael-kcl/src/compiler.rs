@@ -1008,81 +1008,68 @@ mod tests {
         }
     }
 
+    /// Manifest-based package-name inference: Cargo `[package]`, scoped/plain `package.json`,
+    /// `go.mod` module paths, `pyproject.toml` `[project]`, and a relative `.` that falls back to
+    /// the canonical directory name (a virtual workspace skips to the next manifest).
     #[test]
-    fn infer_package_name_handles_relative_dot_with_cargo_toml_and_dir_fallback() {
+    fn infer_package_name_reads_manifests_and_falls_back_to_directory_names() {
         let _lock = CWD_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        for (manifest, contents, expected) in [
+            (
+                "Cargo.toml",
+                "[package]\nname = \"ledger-core\"\nversion = \"0.1.0\"\n",
+                "ledger-core",
+            ),
+            (
+                "package.json",
+                r#"{"name": "@acme/web-console", "version": "1.0.0"}"#,
+                "web-console",
+            ),
+            ("package.json", r#"{"name": "plain-ui"}"#, "plain-ui"),
+            (
+                "go.mod",
+                "// comment line\nmodule github.com/acme/order-router // inline\n\ngo 1.24\n",
+                "order-router",
+            ),
+            (
+                "pyproject.toml",
+                "[build-system]\nrequires = []\n\n[project]\nname = \"feature-store\"\n",
+                "feature-store",
+            ),
+        ] {
+            let tmp = TempDir::new().unwrap();
+            fs::write(tmp.path().join(manifest), contents).unwrap();
+            assert_eq!(infer_package_name(tmp.path()), expected, "{manifest}");
+        }
 
-        // 1. Relative `.` with Cargo.toml derives the crate name (never `"app"`).
+        // A relative `.` resolves through `current_dir()`; a suffixed path ending in `sub/..` has
+        // no `file_name()` and must still infer the canonical directory, never `"app"`.
         let cargo_tmp = TempDir::new().unwrap();
         fs::write(
             cargo_tmp.path().join("Cargo.toml"),
             "[package]\nname = \"ledger-core\"\nversion = \"0.1.0\"\n",
         )
         .unwrap();
+        fs::create_dir(cargo_tmp.path().join("sub")).unwrap();
+        let dotdot = cargo_tmp.path().join("sub/..");
         {
             let _guard = CwdGuard::enter(cargo_tmp.path());
-            let inferred = infer_package_name(Path::new("."));
-            assert_eq!(inferred, "ledger-core");
-            assert_ne!(inferred, "app");
-
+            assert_eq!(infer_package_name(Path::new(".")), "ledger-core");
             let report = init_workspace_with_ignores(Path::new("."), None, &[], &[]).unwrap();
             assert_eq!(report.package_name, "ledger_core");
         }
 
-        // 2. Relative `.` with no manifest falls back to canonicalized directory name (never `"app"`).
         let bare_parent = TempDir::new().unwrap();
         let named_dir = bare_parent.path().join("payments-service");
         fs::create_dir_all(&named_dir).unwrap();
         {
             let _guard = CwdGuard::enter(&named_dir);
-            let inferred = infer_package_name(Path::new("."));
-            assert_eq!(inferred, "payments-service");
-            assert_ne!(inferred, "app");
-
+            assert_eq!(infer_package_name(Path::new(".")), "payments-service");
             let report = init_workspace_with_ignores(Path::new("."), None, &[], &[]).unwrap();
             assert_eq!(report.package_name, "payments_service");
         }
-    }
 
-    #[test]
-    fn infer_package_name_supports_package_json_go_mod_pyproject_and_precedence() {
-        // package.json with @scope/ prefix stripped.
-        let js_scoped = TempDir::new().unwrap();
-        fs::write(
-            js_scoped.path().join("package.json"),
-            r#"{"name": "@acme/web-console", "version": "1.0.0"}"#,
-        )
-        .unwrap();
-        assert_eq!(infer_package_name(js_scoped.path()), "web-console");
-
-        // package.json without scope.
-        let js_plain = TempDir::new().unwrap();
-        fs::write(
-            js_plain.path().join("package.json"),
-            r#"{"name": "plain-ui"}"#,
-        )
-        .unwrap();
-        assert_eq!(infer_package_name(js_plain.path()), "plain-ui");
-
-        // go.mod uses last path segment of first `module <path>` line.
-        let go_dir = TempDir::new().unwrap();
-        fs::write(
-            go_dir.path().join("go.mod"),
-            "// comment line\nmodule github.com/acme/order-router // inline\n\ngo 1.24\n",
-        )
-        .unwrap();
-        assert_eq!(infer_package_name(go_dir.path()), "order-router");
-
-        // pyproject.toml `[project] name`.
-        let py_dir = TempDir::new().unwrap();
-        fs::write(
-            py_dir.path().join("pyproject.toml"),
-            "[build-system]\nrequires = []\n\n[project]\nname = \"feature-store\"\n",
-        )
-        .unwrap();
-        assert_eq!(infer_package_name(py_dir.path()), "feature-store");
-
-        // Virtual Cargo workspace (no `[package]`) falls through to next manifest or canonical dir.
+        // A virtual Cargo workspace (no `[package]`) falls through to the next manifest.
         let ws_dir = TempDir::new().unwrap();
         fs::write(
             ws_dir.path().join("Cargo.toml"),
@@ -1095,5 +1082,6 @@ mod tests {
         )
         .unwrap();
         assert_eq!(infer_package_name(ws_dir.path()), "fallback-py");
+        assert_eq!(infer_package_name(&dotdot), "ledger-core");
     }
 }

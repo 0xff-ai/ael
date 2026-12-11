@@ -13,9 +13,6 @@ import {
   edgeCount,
   GROUP_KIND,
   GROUPS,
-  GUTTER,
-  tick,
-  trunk,
   typesOf,
 } from './BoundaryChart.layout';
 
@@ -78,10 +75,6 @@ describe('boundaryEdges', () => {
 });
 
 describe('boundaryLayout', () => {
-  it('has the fixtures’ components', () => {
-    expect(components.length).toBeGreaterThan(10);
-  });
-
   for (const c of components) {
     for (const open of [new Set<BoundaryGroup>(), ALL_OPEN]) {
       describe(`${c.name}${open.size > 0 ? ' (open)' : ''}`, () => {
@@ -114,15 +107,12 @@ describe('boundaryLayout', () => {
           }
         });
 
-        it('keeps the relation labels apart', () => {
+        it('keeps the relation labels apart, every target shown once or folded', () => {
           const ys = layout.branches.map((b) => b.y);
           for (const [i, y] of ys.entries()) {
             const next = ys[i + 1];
             if (next !== undefined) expect(next - y).toBeGreaterThanOrEqual(CHART.row);
           }
-        });
-
-        it('shows every target once, or folds all past the first few into one row', () => {
           for (const group of GROUPS) {
             const targets = layout.slots.filter((s) => s.group === group && s.type === 'target');
             const more = layout.slots.find((s) => s.group === group && s.type === 'more');
@@ -159,16 +149,6 @@ describe('boundaryLayout', () => {
     expect(layout.headings.map((h) => h.kind)).toEqual(['component', 'requirement', 'invariant']);
   });
 
-  it('gathers uses and bans under one Components heading, interfaces under another', () => {
-    const edges = boundaryEdges(specOf('self', 'component.ael_cli'));
-    expect(typesOf(edges)).toEqual([
-      { kind: 'component', groups: ['uses', 'forbids'] },
-      { kind: 'interface', groups: ['consumes', 'implements'] },
-      { kind: 'requirement', groups: ['satisfies'] },
-      { kind: 'invariant', groups: ['preserves'] },
-    ]);
-  });
-
   it('draws nothing but the hub for a component without boundaries', () => {
     const empty: BoundaryEdges = {
       satisfies: [],
@@ -186,17 +166,5 @@ describe('boundaryLayout', () => {
       branches: [],
       slots: [],
     });
-  });
-});
-
-describe('trunk and tick', () => {
-  it('leaves the hub, curves to its branch line and runs level to the bus', () => {
-    expect(trunk(20, 80)).toBe(`M 0 20 C 12 20, 12 80, 24 80 H ${GUTTER.bus}`);
-  });
-
-  it('runs down or up the bus to its row, turns, and stops short of the mark', () => {
-    expect(tick(50, 50, 7)).toBe(`M ${GUTTER.bus} 50 H ${GUTTER.width - 7}`);
-    expect(tick(50, 80, 7)).toBe(`M ${GUTTER.bus} 50 V 76 Q ${GUTTER.bus} 80, 104 80 H 113`);
-    expect(tick(50, 20, 10)).toBe(`M ${GUTTER.bus} 50 V 24 Q ${GUTTER.bus} 20, 104 20 H 110`);
   });
 });

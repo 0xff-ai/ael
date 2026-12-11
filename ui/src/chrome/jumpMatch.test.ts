@@ -46,7 +46,6 @@ describe('jumpResults', () => {
       operations.slice(0, JUMP_LIMIT),
     );
   });
-
   it('matches rule codes after entities', () => {
     const results = labels(self, 'forbidden');
     expect(results).toContain('rule:arch/forbidden-dep');

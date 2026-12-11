@@ -11,11 +11,8 @@ const merged = { ...sections, ...workbenchSections };
 const graphs = fixturePaths.flatMap((p) => (p.endsWith('/graph.json') ? [p.slice(0, -11)] : []));
 
 describe('workbench sections', () => {
-  it('own every field only a section can show', () => {
+  it('own every field only a section can show, and take what a figure draws out of the table', () => {
     expect(ownershipGaps(merged)).toEqual([]);
-  });
-
-  it('take what a figure draws out of the field table, on every captured entity', () => {
     const drawn = {
       operation: BLAST_RADIUS_FIELDS,
       flow: FLOW_LINE_FIELDS,

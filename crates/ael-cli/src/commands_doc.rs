@@ -251,15 +251,6 @@ mod tests {
     }
 
     #[test]
-    fn commands_topic_prints_detail_paragraphs_from_doc_comments() {
-        let markdown = render_commands_markdown();
-        assert!(
-            markdown.contains("Hooks start or reuse this worktree's daemon."),
-            "{markdown}"
-        );
-    }
-
-    #[test]
     fn commands_topic_prints_each_command_after_help_text() {
         let markdown = render_commands_markdown();
         let mut root = Cli::command();

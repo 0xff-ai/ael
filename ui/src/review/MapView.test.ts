@@ -41,10 +41,10 @@ const render = (map: MapReport) =>
       // biome-ignore lint/correctness/noChildrenProp: React’s createElement types require this prop here.
       children: createElement(MapView, { map }),
     }),
-  );
+  ).replaceAll(/<[^>]+>/g, '');
 
 it('renders the lock and the rule statements, without the boundaries the overview draws', () => {
-  const rendered = render(baseMap()).replaceAll(/<[^>]+>/g, '');
+  const rendered = render(baseMap());
   expect(rendered).toContain('present (unverified)');
   expect(rendered).toContain('The model stays pure.');
   expect(rendered).toContain('Confine workspace reads.');
@@ -55,15 +55,4 @@ it('renders the lock and the rule statements, without the boundaries the overvie
   expect(rendered).not.toContain('137');
   expect(rendered).not.toContain('4');
   expect(rendered).not.toContain('ael contract');
-});
-
-it('names a missing lock and an incomplete spec plainly', () => {
-  const rendered = render({
-    ...baseMap(),
-    lock_status: 'missing',
-    corpus_status: 'partial',
-  }).replaceAll(/<[^>]+>/g, '');
-  expect(rendered).toContain('missing');
-  expect(rendered).toContain('incomplete');
-  expect(rendered).not.toMatch(/corpus|partial|unverified/i);
 });

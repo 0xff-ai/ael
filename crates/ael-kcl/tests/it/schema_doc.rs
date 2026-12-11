@@ -274,130 +274,123 @@ fn extracts_all_modules_schemas_fields_checks_and_type_aliases_with_non_empty_do
     );
 }
 
+/// `filter` is the read-only entry point behind `ael doc <query>`: it accepts a schema name, a
+/// module/pack name, or a `module.Schema` path, all case-insensitively, and keeps the rendered
+/// document focused on what matched.
 #[test]
 fn filter_matches_schemas_modules_qualified_names_and_type_aliases() {
+    type Module = (String, Vec<String>, Vec<String>, Vec<String>);
     let reference = load_ontology_reference();
-
-    // Schema name (case-insensitive).
-    let comp = reference.filter("Component").expect("filter Component");
-    assert_eq!(comp.modules.len(), 1);
-    assert_eq!(comp.modules[0].module, "ael.arch");
-    assert!(comp.modules[0].type_aliases.is_empty());
-    assert_eq!(comp.modules[0].schemas.len(), 1);
-    assert_eq!(comp.modules[0].schemas[0].name, "Component");
-    assert_eq!(reference.filter("component"), Some(comp.clone()));
-    assert_eq!(reference.filter("ael.Component"), Some(comp));
-
-    // Pack/module name (`security` and `packs.security`).
-    let sec = reference.filter("security").expect("filter security");
-    assert_eq!(sec.modules.len(), 1);
-    assert_eq!(sec.modules[0].module, "packs.security");
-    assert!(!sec.modules[0].type_aliases.is_empty());
-    assert!(!sec.modules[0].schemas.is_empty());
-    assert_eq!(reference.filter("packs.security"), Some(sec));
-
-    // Qualified `module.Schema` (`security.Bind` and `PACKS.SECURITY.bind`).
-    let sec_bind = reference
-        .filter("security.Bind")
-        .expect("filter security.Bind");
-    assert_eq!(sec_bind.modules.len(), 1);
-    assert_eq!(sec_bind.modules[0].module, "packs.security");
-    assert!(sec_bind.modules[0].type_aliases.is_empty());
-    assert_eq!(sec_bind.modules[0].schemas.len(), 1);
-    assert_eq!(sec_bind.modules[0].schemas[0].name, "Bind");
-    assert_eq!(reference.filter("PACKS.SECURITY.bind"), Some(sec_bind));
-
-    // Unqualified ambiguous schema (`Bind`) matches both `ael.impl` and `packs.security`.
-    let both_binds = reference.filter("Bind").expect("filter Bind");
-    let bind_modules: Vec<&str> = both_binds
-        .modules
-        .iter()
-        .map(|m| m.module.as_str())
-        .collect();
-    assert_eq!(bind_modules, vec!["ael.impl", "packs.security"]);
-
-    // Type alias name (`Privilege`).
-    let priv_ref = reference.filter("Privilege").expect("filter Privilege");
-    assert_eq!(priv_ref.modules.len(), 1);
-    assert_eq!(priv_ref.modules[0].module, "packs.security");
-    assert_eq!(priv_ref.modules[0].type_aliases.len(), 1);
-    assert_eq!(priv_ref.modules[0].type_aliases[0].name, "Privilege");
-    assert!(priv_ref.modules[0].schemas.is_empty());
-
-    // Exact case-sensitive PascalCase schema queries prefer the item over same-named lowercase
-    // modules (`Change` -> ONLY `ael.change.Change`, `Ref` -> ONLY `ael.base.Ref`).
-    let change_schema = reference.filter("Change").expect("filter Change");
-    assert_eq!(change_schema.modules.len(), 1);
-    assert_eq!(change_schema.modules[0].module, "ael.change");
-    let change_names: Vec<&str> = change_schema.modules[0]
-        .schemas
-        .iter()
-        .map(|s| s.name.as_str())
-        .collect();
-    assert_eq!(change_names, vec!["Change"]);
-
-    let ref_schema = reference.filter("Ref").expect("filter Ref");
-    assert_eq!(ref_schema.modules.len(), 1);
-    assert_eq!(ref_schema.modules[0].module, "ael.base");
-    let ref_names: Vec<&str> = ref_schema.modules[0]
-        .schemas
-        .iter()
-        .map(|s| s.name.as_str())
-        .collect();
-    assert_eq!(ref_names, vec!["Ref"]);
-
-    // Lowercase module queries continue expanding their full module.
-    let change_mod = reference.filter("change").expect("filter change");
-    assert_eq!(change_mod.modules.len(), 1);
-    assert_eq!(change_mod.modules[0].module, "ael.change");
-    assert!(
-        change_mod.modules[0]
-            .schemas
-            .iter()
-            .any(|s| s.name == "Waiver"),
-        "lowercase `change` must return full `ael.change` module including Waiver"
-    );
-
-    let ref_mod = reference.filter("ref").expect("filter ref");
-    assert!(
-        ref_mod
+    let shape = |query: &str| -> Vec<Module> {
+        reference
+            .filter(query)
+            .unwrap_or_else(|| panic!("filter `{query}` should match"))
             .modules
             .iter()
-            .any(|m| m.module == "ael.ref" && m.functions.len() == 10),
-        "lowercase `ref` must resolve `ael.ref` module with all 10 constructors"
-    );
-    let ref_comp = reference
-        .filter("ref.component")
-        .expect("filter ref.component");
-    assert_eq!(ref_comp.modules.len(), 1);
-    assert_eq!(ref_comp.modules[0].module, "ael.ref");
-    assert_eq!(ref_comp.modules[0].functions.len(), 1);
-    assert_eq!(ref_comp.modules[0].functions[0].name, "component");
+            .map(|module| {
+                let names = |items: &[String]| items.to_vec();
+                (
+                    module.module.clone(),
+                    names(
+                        &module
+                            .schemas
+                            .iter()
+                            .map(|s| s.name.clone())
+                            .collect::<Vec<_>>(),
+                    ),
+                    names(
+                        &module
+                            .type_aliases
+                            .iter()
+                            .map(|a| a.name.clone())
+                            .collect::<Vec<_>>(),
+                    ),
+                    names(
+                        &module
+                            .functions
+                            .iter()
+                            .map(|f| f.name.clone())
+                            .collect::<Vec<_>>(),
+                    ),
+                )
+            })
+            .collect()
+    };
 
-    let impl_sym = reference.filter("impl.symbol").expect("filter impl.symbol");
-    assert_eq!(impl_sym.modules.len(), 1);
-    assert_eq!(impl_sym.modules[0].module, "ael.impl");
-    assert!(
-        impl_sym.modules[0]
-            .functions
-            .iter()
-            .any(|f| f.name == "symbol")
-    );
+    // Schema names match case-insensitively, with or without the module prefix.
+    for query in ["Component", "component", "ael.Component", "COMPONENT"] {
+        assert_eq!(
+            shape(query),
+            vec![("ael.arch".into(), vec!["Component".into()], vec![], vec![])],
+            "{query}"
+        );
+    }
+    // Module and pack names expand to the whole module.
+    for query in ["security", "packs.security"] {
+        let modules = shape(query);
+        let [module] = modules.as_slice() else {
+            panic!("{query} must match exactly one module");
+        };
+        assert_eq!(module.0, "packs.security");
+        assert!(module.1.contains(&"Bind".to_string()));
+        assert!(!module.2.is_empty(), "{query} must keep type aliases");
+    }
+    // Qualified `module.Schema` queries, again case-insensitively.
+    for query in ["security.Bind", "PACKS.SECURITY.bind"] {
+        assert_eq!(
+            shape(query),
+            vec![("packs.security".into(), vec!["Bind".into()], vec![], vec![])],
+            "{query}"
+        );
+    }
+    // A type alias query returns only the alias, and an unqualified ambiguous schema spans modules.
     assert_eq!(
-        reference.filter("arch").expect("filter arch").modules[0].module,
-        "ael.arch"
+        shape("Privilege"),
+        vec![(
+            "packs.security".into(),
+            vec![],
+            vec!["Privilege".into()],
+            vec![]
+        )]
     );
-    assert_eq!(
-        reference.filter("impl").expect("filter impl").modules[0].module,
-        "ael.impl"
-    );
+    let ambiguous: Vec<String> = shape("Bind").into_iter().map(|module| module.0).collect();
+    assert_eq!(ambiguous, vec!["ael.impl", "packs.security"]);
 
-    // Unknown or empty queries return None.
-    assert!(reference.filter("").is_none());
-    assert!(reference.filter("   ").is_none());
-    assert!(reference.filter("NonExistentSchema").is_none());
-    assert!(reference.filter("security.Component").is_none());
-    assert!(reference.filter("unknown.Bind").is_none());
+    // PascalCase schema queries prefer the item over a same-named lowercase module, while the
+    // lowercase module query still expands the full module.
+    for (query, module, schema) in [
+        ("Change", "ael.change", "Change"),
+        ("Ref", "ael.base", "Ref"),
+    ] {
+        assert_eq!(
+            shape(query),
+            vec![(module.into(), vec![schema.into()], vec![], vec![])]
+        );
+    }
+    assert!(shape("change")[0].1.contains(&"Waiver".to_string()));
+    let ref_modules = shape("ref");
+    let ref_ctor_count = ref_modules
+        .iter()
+        .find(|module| module.0 == "ael.ref")
+        .expect("ael.ref module")
+        .3
+        .len();
+    assert_eq!(ref_ctor_count, 10);
+    assert_eq!(shape("arch")[0].0, "ael.arch");
+    assert_eq!(shape("impl")[0].0, "ael.impl");
+
+    // `module.function` selects the single constructor; unknown or empty queries match nothing.
+    assert_eq!(shape("ref.component")[0].3, vec!["component"]);
+    assert_eq!(shape("impl.symbol")[0].3, vec!["symbol"]);
+    for query in [
+        "",
+        "   ",
+        "NonExistentSchema",
+        "security.Component",
+        "unknown.Bind",
+    ] {
+        assert!(reference.filter(query).is_none(), "{query}");
+    }
 }
 
 #[test]
@@ -471,9 +464,9 @@ fn render_markdown_is_deterministic_and_free_of_broken_placeholders() {
 fn render_compact_index_is_concise_complete_and_deterministic() {
     let reference = load_ontology_reference();
     let index = reference.render_compact_index();
-    let second = reference.render_compact_index();
     assert_eq!(
-        index, second,
+        index,
+        reference.render_compact_index(),
         "render_compact_index() must be deterministic"
     );
     assert!(
@@ -482,12 +475,14 @@ fn render_compact_index_is_concise_complete_and_deterministic() {
         index.len()
     );
 
-    // Must not dump full field tables, inherited field tables, or examples blocks.
-    assert!(!index.contains("| Field | Type |"));
-    assert!(!index.contains("**Inherited fields:**"));
-    assert!(!index.contains("**Examples:**"));
-
-    // Must cover every module, schema, type alias, and helper function (`ref.*`, `impl.*`).
+    // It never dumps the full tables or example blocks, yet covers every module, schema,
+    // constructor arg, declared field, type alias definition, and helper function.
+    for forbidden in ["| Field | Type |", "**Inherited fields:**", "**Examples:**"] {
+        assert!(
+            !index.contains(forbidden),
+            "compact index must omit `{forbidden}`"
+        );
+    }
     for module in &reference.modules {
         assert!(
             index.contains(&format!("## `{}`", module.module)),
@@ -497,23 +492,39 @@ fn render_compact_index_is_concise_complete_and_deterministic() {
         for schema in &module.schemas {
             assert!(
                 index.contains(&schema.name),
-                "compact index missing schema `{}.{}`",
+                "missing schema `{}.{}`",
                 module.module,
                 schema.name
             );
             for arg in &schema.args {
                 assert!(
                     index.contains(arg),
-                    "compact index missing constructor arg `{arg}` for `{}.{}`",
+                    "missing constructor arg `{arg}` for `{}.{}`",
+                    module.module,
+                    schema.name
+                );
+            }
+            let declared: Vec<&str> = schema
+                .fields
+                .iter()
+                .filter(|field| field.requirement != FieldRequirement::Auto)
+                .map(|field| field.name.as_str())
+                .collect();
+            if !declared.is_empty() {
+                let block = format!("`{{{}}}`", declared.join(", "));
+                assert!(
+                    index.contains(&block),
+                    "missing declared fields `{block}` on `{}.{}`",
                     module.module,
                     schema.name
                 );
             }
         }
         for alias in &module.type_aliases {
+            let line = format!("- `{}` = `{}`", alias.name, alias.definition);
             assert!(
-                index.contains(&format!("`{}`", alias.name)),
-                "compact index missing type alias `{}.{}`",
+                index.contains(&line),
+                "missing inline definition `{line}` for `{}.{}`",
                 module.module,
                 alias.name
             );
@@ -524,48 +535,6 @@ fn render_compact_index_is_concise_complete_and_deterministic() {
                 index.contains(&format!("{leaf}.{}", func.name)),
                 "compact index missing function `{leaf}.{}`",
                 func.name
-            );
-        }
-    }
-}
-
-#[test]
-fn render_compact_index_exposes_declared_fields_from_ontology() {
-    let reference = load_ontology_reference();
-    let index = reference.render_compact_index();
-    for module in &reference.modules {
-        for schema in &module.schemas {
-            let expected: Vec<&str> = schema
-                .fields
-                .iter()
-                .filter(|f| f.requirement != ael_kcl::FieldRequirement::Auto)
-                .map(|f| f.name.as_str())
-                .collect();
-            if !expected.is_empty() {
-                let block = format!("`{{{}}}`", expected.join(", "));
-                assert!(
-                    index.contains(&block),
-                    "compact index missing declared fields `{block}` on `{}.{}`",
-                    module.module,
-                    schema.name
-                );
-            }
-        }
-    }
-}
-
-#[test]
-fn render_compact_index_exposes_type_alias_definitions_from_ontology() {
-    let reference = load_ontology_reference();
-    let index = reference.render_compact_index();
-    for module in &reference.modules {
-        for alias in &module.type_aliases {
-            let line = format!("- `{}` = `{}`", alias.name, alias.definition);
-            assert!(
-                index.contains(&line),
-                "compact index missing inline definition `{line}` for `{}.{}`",
-                module.module,
-                alias.name
             );
         }
     }

@@ -102,16 +102,13 @@ fn pr_comment_contract_text_requires_review() {
         .diff(&GitRev::head(), &DiffTarget::Worktree)
         .unwrap();
     let comment = assert_comment(&report, "REVIEW REQUIRED (1)");
-    assert!(
-        comment.contains("| 0 | 0 | 1 | 0 | 1 | 0 | 0 |"),
-        "{comment}"
-    );
-    assert!(
-        comment.contains("<summary>Contract text changes (1)</summary>"),
-        "{comment}"
-    );
-    assert!(comment.contains("Keep records online."));
-    assert!(comment.contains("Keep records online during maintenance."));
+    for needle in [
+        "| 0 | 0 | 1 | 0 | 1 | 0 | 0 |",
+        "<summary>Contract text changes (1)</summary>",
+        "Keep records online during maintenance.",
+    ] {
+        assert!(comment.contains(needle), "missing {needle:?}:\n{comment}");
+    }
 }
 
 #[test]

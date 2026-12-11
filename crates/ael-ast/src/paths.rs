@@ -212,39 +212,43 @@ mod tests {
 
     #[test]
     fn glob_matches_and_compiled_glob_set_semantics() {
-        let patterns = vec![
-            "src/*.rs".to_string(),
-            "pkg/**".to_string(),
-            "[unclosed".to_string(),
-        ];
-        let set = CompiledGlobSet::compile(&patterns);
+        // Paths are normalized before matching (`./` and `\`), matching stays case-sensitive,
+        // `*` spans leading dots but not `/`, and `**` spans nested directories.
+        for (pattern, path, expected) in [
+            ("src/*.rs", "src/a.rs", true),
+            ("src/*.rs", "./src\\a.rs", true),
+            ("src/*.rs", "src/.hidden.rs", true),
+            ("src/*.rs", "src/sub/b.rs", false),
+            ("src/*.rs", "SRC/a.rs", false),
+            ("src/**", "src/sub/deep/c.rs", true),
+            ("src/**/*.rs", "src/sub/b.rs", true),
+            ("src/**", "src2/a.rs", false),
+        ] {
+            assert_eq!(glob_matches(pattern, path), expected, "{pattern} vs {path}");
+        }
 
-        // `src/*.rs` matches direct children only, case-sensitively, including leading dots.
-        assert!(glob_matches("src/*.rs", "src/a.rs"));
-        assert!(glob_matches("src/*.rs", "./src\\a.rs"));
-        assert!(glob_matches("src/*.rs", "src/.hidden.rs"));
-        assert!(!glob_matches("src/*.rs", "src/sub/b.rs"));
-        assert!(!glob_matches("src/*.rs", "SRC/a.rs"));
-        assert!(set.is_match("src/a.rs"));
-        assert!(!set.is_match("src/sub/b.rs"));
-
-        // `**` matches both direct children and nested subdirectories.
-        assert!(glob_matches("src/**", "src/a.rs"));
-        assert!(glob_matches("src/**", "src/sub/b.rs"));
-        assert!(glob_matches("src/**", "src/sub/deep/c.rs"));
-        assert!(!glob_matches("src/**", "src2/a.rs"));
-        assert!(glob_matches("src/**/*.rs", "src/a.rs"));
-        assert!(glob_matches("src/**/*.rs", "src/sub/b.rs"));
-        assert!(set.is_match("pkg/a.rs"));
-        assert!(set.is_match("pkg/sub/b.rs"));
-        assert!(!set.is_match("pkg2/a.rs"));
-
-        // Invalid glob patterns still match literally.
+        // Invalid glob patterns fall back to literal matching instead of erroring.
         assert!(glob_matches("[unclosed", "[unclosed"));
         assert!(!glob_matches("[unclosed", "other"));
-        assert!(set.is_match("[unclosed"));
-        assert!(!set.is_match("other"));
+
+        // A compiled set answers exactly like the per-call matcher for every pattern it holds.
+        let patterns = ["src/*.rs", "pkg/**", "[unclosed"];
+        let set = CompiledGlobSet::compile(&patterns.map(str::to_string));
+        for path in [
+            "src/a.rs",
+            "./src\\a.rs",
+            "src/sub/b.rs",
+            "pkg/sub/b.rs",
+            "pkg2/a.rs",
+            "[unclosed",
+            "other",
+        ] {
+            let expected = patterns.iter().any(|pattern| glob_matches(pattern, path));
+            assert_eq!(set.is_match(path), expected, "{path}");
+        }
         assert!(!CompiledGlobSet::default().is_match("src/a.rs"));
+        assert_eq!(CompiledGlobSet::compile(&patterns.map(str::to_string)), set);
+        assert_ne!(CompiledGlobSet::default(), set);
     }
 
     #[test]
@@ -278,6 +282,10 @@ mod tests {
         assert_eq!(normalize_rel_path("src", "../../escape"), None);
 
         assert!(glob_specificity("src/routes/[[]id[]]/**") > glob_specificity("src/**"));
+        // Literal-prefix length dominates; total pattern length only breaks ties between equal
+        // prefixes, so `src/**` still outranks the shorter `src/*`.
+        assert!(glob_specificity("src/routes/**") > glob_specificity("src/**"));
+        assert!(glob_specificity("src/**") > glob_specificity("src/*"));
     }
 
     #[test]

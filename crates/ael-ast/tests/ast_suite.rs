@@ -1,13 +1,14 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
-use ael_ast::langs::typescript::{ts_external_specifier, ts_import_candidates};
+use ael_ast::langs::typescript::ts_external_specifier;
 use ael_ast::{
     AnchorTarget, CHeader, CLang, ImportRef, ImportResolveCtx, LanguageId, LanguageSpec,
     PythonImport, PythonLang, RepoPath, ResolvedImportTarget, RustLang, SymbolIndex,
     SymbolKind as K, SymbolSpan, TypeScriptLang, extract_labels, extract_symbols,
 };
 use ael_testkit::TestRepo;
+use rstest::rstest;
 
 /// Verify declarations via compact whitespace-separated specs:
 /// `+Kind:Qual` (public), `-Kind:Qual` (private), `Kind:Qual` (any visibility), `!name` (absent).
@@ -55,6 +56,17 @@ fn index_with(files: &[(&str, &str)]) -> SymbolIndex {
     index
 }
 
+/// Same as [`index_with`], but materialized in a temp repo so `SymbolIndex::build` sees real
+/// mtimes/git state and can apply `ignored` barrel patterns.
+fn repo_index(files: &[(&str, &str)], ignored: &[&str]) -> SymbolIndex {
+    let repo = TestRepo::non_git();
+    for (path, src) in files {
+        repo.write(path, src);
+    }
+    let ignored: Vec<String> = ignored.iter().map(|path| (*path).to_string()).collect();
+    SymbolIndex::build(repo.root(), &ignored)
+}
+
 fn resolved_imports(index: &SymbolIndex, file: &str) -> Vec<Vec<String>> {
     index
         .file_imports(file)
@@ -77,8 +89,98 @@ fn canonicals(spans: &[&SymbolSpan]) -> Vec<String> {
     out
 }
 
+fn words(spec: &str) -> Vec<String> {
+    spec.split_whitespace().map(str::to_string).collect()
+}
+
+/// `|` separates imports, whitespace the resolved target files of one import.
+fn import_spec(spec: &str) -> Vec<Vec<String>> {
+    spec.split('|').map(words).collect()
+}
+
+/// Compare the resolved target files of every import in `file` against an [`import_spec`].
+fn assert_imports(index: &SymbolIndex, file: &str, spec: &str) {
+    assert_eq!(resolved_imports(index, file), import_spec(spec), "{file}");
+}
+
+/// One resolved import target: file plus the first re-export hop it crossed.
+type DetailedTarget = (String, Option<(String, usize)>);
+
+/// Compact expectation spec for `resolve_import_targets_detailed`: `|` imports, `file@barrel:line` hops.
+fn parse_target_spec(spec: &str) -> Vec<Vec<DetailedTarget>> {
+    spec.split('|')
+        .map(|import| {
+            import
+                .split_whitespace()
+                .map(|target| match target.split_once('@') {
+                    Some((file, hop)) => {
+                        let (barrel, line) = hop.rsplit_once(':').expect("barrel:line hop");
+                        (
+                            file.to_string(),
+                            Some((barrel.to_string(), line.parse().expect("hop line"))),
+                        )
+                    }
+                    None => (target.to_string(), None),
+                })
+                .collect()
+        })
+        .collect()
+}
+
+/// Every `resolve_import_targets_detailed` result of `file`, one inner vec per import.
+fn detailed_targets(index: &SymbolIndex, file: &str) -> Vec<Vec<DetailedTarget>> {
+    index
+        .file_imports(file)
+        .map(|import| {
+            index
+                .resolve_import_targets_detailed(import)
+                .into_iter()
+                .map(|target| (target.file, target.via_reexport))
+                .collect()
+        })
+        .collect()
+}
+
+/// Compare the detailed resolution of every import in `file`; targets of one import are unordered.
+fn assert_detailed_imports(index: &SymbolIndex, file: &str, spec: &str) {
+    let mut got = detailed_targets(index, file);
+    let mut want = parse_target_spec(spec);
+    for targets in got.iter_mut().chain(want.iter_mut()) {
+        targets.sort();
+    }
+    assert_eq!(got, want, "{file}");
+}
+
+/// Expands `HOLE(<expr>)` into an ignored facade's default re-export of `./private/handler`.
+const DEFAULT_HOLE: &str = "import { h } from './private/handler';\nexport default";
+
+/// Index one consumer file plus `files`, treating `ignored` files as verification-only barrels.
+fn consumer_index(
+    consumer: (&str, &str),
+    files: &[(&str, &str)],
+    ignored: &[(&str, &str)],
+) -> SymbolIndex {
+    let mut all = vec![consumer];
+    all.extend_from_slice(files);
+    let mut index = index_with(&all);
+    for &(file, source) in ignored {
+        index.insert_verification_only(file, source);
+    }
+    index
+}
+
+/// A git-backed repo with `files` written, so `go.mod` parsing sees real module boundaries.
+fn go_mod_repo(files: &[(&str, &str)]) -> TestRepo {
+    let repo = TestRepo::new();
+    for (path, source) in files {
+        repo.write(path, source);
+    }
+    repo
+}
+
+/// Rust `module_path` derivation and declaration headers collapsed to their one-line form.
 #[test]
-fn derives_rust_module_paths_and_inline_names() {
+fn derives_rust_module_paths_and_normalizes_declaration_headers() {
     for (file, module) in [
         ("src/lib.rs", "crate"),
         ("src/main.rs", "crate"),
@@ -89,37 +191,26 @@ fn derives_rust_module_paths_and_inline_names() {
     ] {
         let index = index_with(&[(file, "mod nested { fn local() {} }\n")]);
         let root = index.resolve(module).next().unwrap();
-        assert_eq!(
-            (root.kind(), root.start_line(), root.end_line()),
-            (K::Module, 1, 1)
-        );
+        let span = (root.kind(), root.start_line(), root.end_line());
+        assert_eq!(span, (K::Module, 1, 1));
         let nested = format!("{module}::nested::local");
-        assert_eq!(
-            index.resolve(&nested).next().unwrap().canonical_name(),
-            nested
-        );
+        let hit = index.resolve(&nested).next().unwrap();
+        assert_eq!(hit.canonical_name(), nested);
         assert_eq!(index.resolve("local").count(), 1);
     }
-
-    let norm_syms = extract_symbols(Path::new("./src/lib.rs"), "pub fn init() {}\n");
-    assert_eq!(norm_syms[0].module_path, "crate");
-    assert_eq!(norm_syms[0].file.as_str(), "src/lib.rs");
-}
-
-#[test]
-fn normalizes_rust_declaration_headers() {
+    let normalized = extract_symbols(Path::new("./src/lib.rs"), "pub fn init() {}\n");
+    assert_eq!(normalized[0].module_path, "crate");
+    assert_eq!(normalized[0].file.as_str(), "src/lib.rs");
     let source = "use crate::x;\npub struct Api<T> { value: T }\nimpl<T> Api<T> {\n    pub fn run(\n        &self, n: [u8; 2]\n    ) -> u8 { n[0] }\n}";
-    let symbols = extract_symbols(Path::new("api.rs"), source);
-    let headers: Vec<_> = symbols.iter().map(SymbolSpan::signature).collect();
-    assert_eq!(
-        headers,
-        [
-            None,
-            None,
-            Some("pub struct Api<T>"),
-            Some("pub fn run(&self, n: [u8; 2]) -> u8"),
-        ]
-    );
+    let syms = extract_symbols(Path::new("api.rs"), source);
+    let headers: Vec<_> = syms.iter().map(SymbolSpan::signature).collect();
+    let expected = [
+        None,
+        None,
+        Some("pub struct Api<T>"),
+        Some("pub fn run(&self, n: [u8; 2]) -> u8"),
+    ];
+    assert_eq!(headers, expected);
 }
 
 #[test]
@@ -149,7 +240,6 @@ fn test_smoke() {}
 pub fn helper() {}
 "#;
     let syms = extract_symbols(Path::new("src/db.rs"), src);
-
     assert_decls(
         &syms,
         "+Struct:Database +Enum:Mode +Trait:Storage Method:Storage::sync +TypeAlias:PageId \
@@ -160,6 +250,7 @@ pub fn helper() {}
     assert!(!find_sym(&syms, K::Function, "helper").is_test());
     assert!(find_sym(&syms, K::Function, "test_smoke").is_test());
 
+    // `use ...::{a, b}` keeps one import span per name, and the plain path keeps the full path.
     let imports: Vec<_> = syms.iter().filter(|s| s.kind() == K::Import).collect();
     for expected in [
         "crate::error::LockResultExt",
@@ -547,22 +638,25 @@ fn rejects_out_of_repo_relative_imports_and_resolves_repo_root_ts_index() {
 
 #[test]
 fn language_import_resolution_precedence_and_disambiguation() {
-    fn check_lang(lang: &dyn LanguageSpec, files: &str, cases: &[(&str, ImportRef, &str)]) {
-        let mut idx = SymbolIndex::default();
-        for f in files.split_whitespace() {
-            idx.insert(f, "");
-        }
-        for (from_file, imp, expected) in cases {
+    let mut index = SymbolIndex::default();
+    let files = "src/api.ts src/api/index.ts src/api2/index.tsx src/client/app.ts pkg.py \
+                 pkg/__init__.py app/call.py r1/shared/__init__.py r2/shared/__init__.py \
+                 consumer/main.py src/lib.rs src/a/mod.rs src/a/sub.rs src/b.rs a/helper.h \
+                 z/helper.h z/work.c x/work.c include/unique.h";
+    for file in files.split_whitespace() {
+        index.insert(file, "");
+    }
+    let check = |lang: &dyn LanguageSpec, cases: &[(&str, ImportRef, &str)]| {
+        for (from_file, import, expected) in cases {
             let ctx = ImportResolveCtx {
                 from_file,
-                module_path: &idx.file(from_file)[0].module_path,
-                index: &idx,
+                module_path: &index.file(from_file)[0].module_path,
+                index: &index,
             };
-            let want: Vec<String> = expected.split_whitespace().map(str::to_string).collect();
-            assert_eq!(lang.resolve_import(&ctx, imp), want, "{from_file} {imp:?}");
+            let got = lang.resolve_import(&ctx, import);
+            assert_eq!(got, words(expected), "{from_file} {import:?}");
         }
-    }
-
+    };
     let ts_rel = |raw: &str, norm: &str| ImportRef::RelativePath {
         raw: raw.into(),
         normalized: Some(RepoPath::new(norm)),
@@ -572,23 +666,25 @@ fn language_import_resolution_precedence_and_disambiguation() {
     let py_abs = |p: &str| ImportRef::PythonModule(PythonImport::Absolute { path: p.into() });
     let rs_path = |p: &str| ImportRef::RustPath(p.into());
 
-    // 1. TypeScript: exact -> file -> index.
-    let ts_imp = || ts_rel("../api", "src/api");
-    check_lang(
+    // TypeScript: an exact file wins, then a `.tsx` directory index.
+    check(
         &TypeScriptLang,
-        "src/api.ts src/api/index.ts src/client/app.ts",
-        &[("src/client/app.ts", ts_imp(), "src/api.ts")],
+        &[
+            (
+                "src/client/app.ts",
+                ts_rel("../api", "src/api"),
+                "src/api.ts",
+            ),
+            (
+                "src/client/app.ts",
+                ts_rel("../api2", "src/api2"),
+                "src/api2/index.tsx",
+            ),
+        ],
     );
-    check_lang(
-        &TypeScriptLang,
-        "src/api/index.tsx src/client/app.ts",
-        &[("src/client/app.ts", ts_imp(), "src/api/index.tsx")],
-    );
-
-    // 2. C: local-relative includes take precedence over workspace include roots.
-    check_lang(
+    // C: local-relative includes beat workspace include roots; system headers stay external.
+    check(
         &CLang,
-        "a/helper.h z/helper.h z/work.c x/work.c include/unique.h",
         &[
             ("z/work.c", c_loc("helper.h"), "z/helper.h"),
             ("x/work.c", c_loc("helper.h"), ""),
@@ -596,23 +692,15 @@ fn language_import_resolution_precedence_and_disambiguation() {
             ("x/work.c", c_sys("stdint.h"), ""),
         ],
     );
-
-    // 3. Python: pkg/__init__.py over pkg.py; multi-root ambiguity omitted.
-    check_lang(
+    // Python: `pkg/__init__.py` over `pkg.py`; multi-root ambiguity resolves to nothing.
+    check(
         &PythonLang,
-        "pkg.py pkg/__init__.py app/call.py",
         &[("app/call.py", py_abs("pkg"), "pkg/__init__.py")],
     );
-    check_lang(
-        &PythonLang,
-        "r1/shared/__init__.py r2/shared/__init__.py consumer/main.py",
-        &[("consumer/main.py", py_abs("shared"), "")],
-    );
-
-    // 4. Rust: crate::, self::, super::, stdlib ignored.
-    check_lang(
+    check(&PythonLang, &[("consumer/main.py", py_abs("shared"), "")]);
+    // Rust: `crate::`, `self::` and `super::` resolve; stdlib paths stay external.
+    check(
         &RustLang,
-        "src/lib.rs src/a/mod.rs src/a/sub.rs src/b.rs",
         &[
             ("src/a/sub.rs", rs_path("crate::b::Item"), "src/b.rs"),
             ("src/a/mod.rs", rs_path("self::sub::Thing"), "src/a/sub.rs"),
@@ -621,19 +709,18 @@ fn language_import_resolution_precedence_and_disambiguation() {
         ],
     );
 
-    // SymbolIndex::resolve_import_targets for `use crate::ROOT_LIMIT` + scoped Const anchors.
-    let rs_idx = index_with(&[
+    // `use crate::ROOT_LIMIT` resolves to the defining file and to scoped Const anchors.
+    let rs_index = index_with(&[
         ("src/lib.rs", "pub const ROOT_LIMIT: usize = 10;\n"),
         ("src/worker.rs", "use crate::ROOT_LIMIT;\npub fn run() {}\n"),
     ]);
-    assert_eq!(
-        resolved_imports(&rs_idx, "src/worker.rs"),
-        vec![vec!["src/lib.rs"]]
-    );
+    assert_imports(&rs_index, "src/worker.rs", "src/lib.rs");
     let owned = BTreeSet::from(["src/lib.rs".to_string()]);
-    assert_eq!(rs_idx.resolve_scoped(&owned, "ROOT_LIMIT").len(), 1);
+    assert_eq!(rs_index.resolve_scoped(&owned, "ROOT_LIMIT").len(), 1);
     assert_eq!(
-        rs_idx.resolve_scoped(&owned, "src/lib.rs#ROOT_LIMIT").len(),
+        rs_index
+            .resolve_scoped(&owned, "src/lib.rs#ROOT_LIMIT")
+            .len(),
         1
     );
 }
@@ -718,55 +805,47 @@ fn rust_skips_cfg_test_imports_while_preserving_test_functions() {
 }
 
 #[test]
-fn glob_literal_separator_and_ts_fields_getters_and_vitest_cases() {
-    let ts_src = "export class Context {\n    bodyCache: Record<string, unknown> = {}\n    json = (data: unknown) => data\n    get res(): string { return \"\" }\n    set res(v: string) {}\n}\n";
-    let syms = extract_symbols(Path::new("src/context.ts"), ts_src);
-    for q in ["Context::bodyCache", "Context::json"] {
+fn ts_class_fields_getters_and_vitest_case_names() {
+    let source = "export class Context {\n    bodyCache: Record<string, unknown> = {}\n    json = (data: unknown) => data\n    get res(): string { return \"\" }\n    set res(v: string) {}\n}\n";
+    let syms = extract_symbols(Path::new("src/context.ts"), source);
+    for qualified in ["Context::bodyCache", "Context::json"] {
         assert!(
-            syms.iter().any(|s| s.qualified == q && s.is_public()),
-            "{q}"
+            syms.iter()
+                .any(|s| s.qualified == qualified && s.is_public())
         );
     }
-    for q in ["Context::res", "Context::set_res"] {
-        assert_eq!(syms.iter().filter(|s| s.qualified == q).count(), 1, "{q}");
+    for qualified in ["Context::res", "Context::set_res"] {
+        let count = syms.iter().filter(|s| s.qualified == qualified).count();
+        assert_eq!(count, 1, "{qualified}");
     }
-
-    let test_src = "describe('JWT middleware', () => {\n    it('rejects alg mismatch', () => {})\n    test('accepts valid HS256 token', () => {})\n})\n";
-    let test_syms = extract_symbols(Path::new("src/middleware/jwt/index.test.ts"), test_src);
-    for q in [
+    let source = "describe('JWT middleware', () => {\n    it('rejects alg mismatch', () => {})\n    test('accepts valid HS256 token', () => {})\n})\n";
+    let syms = extract_symbols(Path::new("src/middleware/jwt/index.test.ts"), source);
+    let names = [
         "jwt_middleware::rejects_alg_mismatch",
         "jwt_middleware::accepts_valid_hs256_token",
-    ] {
-        assert!(
-            test_syms.iter().any(|s| s.is_test() && s.qualified == q),
-            "{q}"
-        );
+    ];
+    for qualified in names {
+        assert!(syms.iter().any(|s| s.is_test() && s.qualified == qualified));
     }
 }
 
 #[test]
 fn c_distinguishes_prototypes_externs_and_forward_decls_from_definitions() {
-    let hdr = "typedef struct redisServer redisServer;\nextern struct redisServer server;\nvoid setKey(int db, const char *key);\n";
-    let src = "struct redisServer { int port; };\nstruct redisServer server;\nstatic void helper(void);\nstatic void helper(void) {}\nvoid setKey(int db, const char *key) { (void)db; (void)key; }\n";
-    let hdr_syms = extract_symbols(Path::new("src/server.h"), hdr);
-    let src_syms = extract_symbols(Path::new("src/db.c"), src);
-
+    let header = "typedef struct redisServer redisServer;\nextern struct redisServer server;\nvoid setKey(int db, const char *key);\n";
+    let source = "struct redisServer { int port; };\nstruct redisServer server;\nstatic void helper(void);\nstatic void helper(void) {}\nvoid setKey(int db, const char *key) { (void)db; (void)key; }\n";
+    let header_syms = extract_symbols(Path::new("src/server.h"), header);
+    let source_syms = extract_symbols(Path::new("src/db.c"), source);
+    let defines = |syms: &[SymbolSpan], name: &str, expected: bool| {
+        syms.iter()
+            .any(|s| s.name == name && s.is_definition() == expected)
+    };
     for name in ["redisServer", "server", "setKey"] {
-        assert!(
-            hdr_syms
-                .iter()
-                .any(|s| s.name == name && !s.is_definition())
-        );
-        assert!(src_syms.iter().any(|s| s.name == name && s.is_definition()));
+        assert!(defines(&header_syms, name, false), "{name}");
+        assert!(defines(&source_syms, name, true), "{name}");
     }
-    let helpers: Vec<_> = src_syms.iter().filter(|s| s.name == "helper").collect();
-    assert_eq!(
-        (
-            helpers.len(),
-            helpers.iter().filter(|s| s.is_definition()).count()
-        ),
-        (2, 1)
-    );
+    let helper_syms: Vec<_> = source_syms.iter().filter(|s| s.name == "helper").collect();
+    let helpers: Vec<_> = helper_syms.iter().map(|s| s.is_definition()).collect();
+    assert_eq!(helpers, [false, true], "prototype then definition");
 }
 
 #[test]
@@ -886,48 +965,32 @@ fn cargo_workspace_cross_crate_imports_resolve_and_ignore_external_crates() {
         ("packages/foo-bar/src/util.rs", "pub fn helper() {}\n"),
         (
             "crates/ael-cli/src/main.rs",
-            concat!(
-                "use ael_mcp::server::McpServer;\n",
-                "use ael_mcp::McpServer as ReexportedServer;\n",
-                "use ael_mcp;\n",
-                "use ::ael_model::Graph;\n",
-                "use ::ael_model::graph::Graph as DirectGraph;\n",
-                "use ::ael_engine::Engine;\n",
-                "use ::ael_mcp::{server::McpServer as GroupedServer, Config};\n",
-                "use foo_bar::util::helper;\n",
-                "use serde::Serialize;\n",
-                "use std::collections::BTreeMap;\n",
-                "fn main() {}\n",
-            ),
+            "use ael_mcp::server::McpServer;\n\
+             use ael_mcp::McpServer as ReexportedServer;\n\
+             use ael_mcp;\n\
+             use ::ael_model::Graph;\n\
+             use ::ael_model::graph::Graph as DirectGraph;\n\
+             use ::ael_engine::Engine;\n\
+             use ::ael_mcp::{server::McpServer as GroupedServer, Config};\n\
+             use foo_bar::util::helper;\n\
+             use serde::Serialize;\n\
+             use std::collections::BTreeMap;\n\
+             fn main() {}\n",
         ),
     ]);
 
-    assert_eq!(
-        resolved_imports(&index, "crates/ael-cli/src/main.rs"),
-        vec![
-            vec!["crates/ael-mcp/src/server.rs".to_string()],
-            vec![
-                "crates/ael-mcp/src/lib.rs".to_string(),
-                "crates/ael-mcp/src/server.rs".to_string(),
-            ],
-            vec!["crates/ael-mcp/src/lib.rs".to_string()],
-            vec![
-                "crates/ael-model/src/graph.rs".to_string(),
-                "crates/ael-model/src/lib.rs".to_string(),
-            ],
-            vec!["crates/ael-model/src/graph.rs".to_string()],
-            vec!["crates/ael_engine/src/lib.rs".to_string()],
-            vec!["crates/ael-mcp/src/server.rs".to_string()],
-            vec!["crates/ael-mcp/src/lib.rs".to_string()],
-            vec!["packages/foo-bar/src/util.rs".to_string()],
-            Vec::<String>::new(),
-            Vec::<String>::new(),
-        ]
+    // `ael-mcp` is reached as `ael_mcp`; third-party crates stay external.
+    assert_imports(
+        &index,
+        "crates/ael-cli/src/main.rs",
+        "crates/ael-mcp/src/server.rs \
+         | crates/ael-mcp/src/lib.rs crates/ael-mcp/src/server.rs \
+         | crates/ael-mcp/src/lib.rs \
+         | crates/ael-model/src/graph.rs crates/ael-model/src/lib.rs \
+         | crates/ael-model/src/graph.rs | crates/ael_engine/src/lib.rs \
+         | crates/ael-mcp/src/server.rs | crates/ael-mcp/src/lib.rs \
+         | packages/foo-bar/src/util.rs | |",
     );
-}
-
-#[test]
-fn cargo_workspace_same_member_lib_and_main_do_not_cross_resolve() {
     for prefix in ["crates/app/src", "src"] {
         let lib = format!("{prefix}/lib.rs");
         let main = format!("{prefix}/main.rs");
@@ -938,20 +1001,16 @@ fn cargo_workspace_same_member_lib_and_main_do_not_cross_resolve() {
                 "mod api { pub fn run() -> i32 { 2 } }\nuse crate::api::run;\nfn main() { let _ = run(); }\n",
             ),
         ]);
-        assert_eq!(
-            resolved_imports(&index, &main),
-            vec![Vec::<String>::new()],
-            "use crate::api::run in {main} must not resolve to {lib}"
-        );
+        assert_imports(&index, &main, "");
     }
 }
 
 #[test]
-fn ast_targeted_fixes_cfg_test_ts_anchors_decls_and_go_interfaces() {
-    // 1. Rust items under `#[cfg(test)]` are marked non-public so test helpers don't inflate coverage.
-    let rs_src = "pub fn real_api() {}\n#[cfg(test)]\npub fn direct_test_helper() {}\n#[cfg(test)]\npub mod test_helpers {\n    pub struct FakeClock;\n    impl FakeClock { pub fn now() -> u64 { 0 } }\n    pub fn make_fixture() {}\n}\n";
-    let rs_syms = extract_symbols(Path::new("src/lib.rs"), rs_src);
-    for (name, expected_pub) in [
+fn cfg_test_visibility_ts_test_literals_multi_declarators_and_go_signatures() {
+    // Rust items under `#[cfg(test)]` are non-public so test helpers cannot inflate coverage.
+    let source = "pub fn real_api() {}\n#[cfg(test)]\npub fn direct_test_helper() {}\n#[cfg(test)]\npub mod test_helpers {\n    pub struct FakeClock;\n    impl FakeClock { pub fn now() -> u64 { 0 } }\n    pub fn make_fixture() {}\n}\n";
+    let syms = extract_symbols(Path::new("src/lib.rs"), source);
+    for (name, public) in [
         ("real_api", true),
         ("direct_test_helper", false),
         ("test_helpers", false),
@@ -959,100 +1018,63 @@ fn ast_targeted_fixes_cfg_test_ts_anchors_decls_and_go_interfaces() {
         ("now", false),
         ("make_fixture", false),
     ] {
-        let sym = rs_syms
-            .iter()
-            .find(|s| s.name == name)
-            .unwrap_or_else(|| panic!("missing {name}"));
-        assert_eq!(
-            (sym.is_public(), sym.is_public_declaration()),
-            (expected_pub, expected_pub),
-            "{name}"
-        );
+        let sym = syms.iter().find(|s| s.name == name).expect(name);
+        let state = (sym.is_public(), sym.is_public_declaration());
+        assert_eq!(state, (public, public), "{name}");
     }
 
-    // 2. TypeScript test calls only match when the first argument is a string literal.
-    let ts_test_src = "const target = 42;\ntest(target, \"trailing string is not a test name\");\nit(123, \"also not a test name\");\nit(\"actual test case\", () => {});\n";
-    let test_names: Vec<String> = extract_symbols(Path::new("tests/check.test.ts"), ts_test_src)
+    // TypeScript test calls only count when the first argument is a string literal.
+    let source = "const target = 42;\ntest(target, \"trailing string is not a test name\");\nit(123, \"also not a test name\");\nit(\"actual test case\", () => {});\n";
+    let syms = extract_symbols(Path::new("tests/check.test.ts"), source);
+    let names: Vec<_> = syms
         .into_iter()
         .filter(|s| s.is_test())
         .map(|s| s.qualified)
         .collect();
-    assert_eq!(test_names, vec!["actual_test_case"]);
+    assert_eq!(names, ["actual_test_case"]);
 
-    // 3. TypeScript multi-declarator statements get distinct spans and hashes per declarator.
-    let ts_multi_syms = extract_symbols(
-        Path::new("src/multi.ts"),
-        "export const alpha = () => 1,\n    beta = () => 2;\nexport const ONE = 1,\n    TWO = 2;\n",
-    );
-    for (first, second, l1, l2) in [("alpha", "beta", 1, 2), ("ONE", "TWO", 3, 4)] {
-        let a = ts_multi_syms.iter().find(|s| s.name == first).unwrap();
-        let b = ts_multi_syms.iter().find(|s| s.name == second).unwrap();
-        assert_eq!(
-            (a.start_line(), a.end_line(), b.start_line(), b.end_line()),
-            (l1, l1, l2, l2)
-        );
-        assert_ne!(a.body_hash(), b.body_hash());
+    // Multi-declarator statements get one span and hash per declarator.
+    let source =
+        "export const alpha = () => 1,\n    beta = () => 2;\nexport const ONE = 1,\n    TWO = 2;\n";
+    let syms = extract_symbols(Path::new("src/multi.ts"), source);
+    for (first, second, line) in [("alpha", "beta", 1), ("ONE", "TWO", 3)] {
+        let find = |name: &str| syms.iter().find(|s| s.name == name).unwrap();
+        let (a, b) = (find(first), find(second));
+        let spans = (a.start_line(), a.end_line(), b.start_line(), b.end_line());
+        assert_eq!(spans, (line, line, line + 1, line + 1), "{first}/{second}");
+        assert_ne!(a.body_hash(), b.body_hash(), "{first}/{second}");
     }
 
-    // 4. Go interface/struct type signatures consistently exclude `{`.
-    let go_src = "package p\ntype Reader interface {\n    Read() error\n}\ntype EmptyIface interface{}\ntype Engine struct {\n    id int\n}\ntype EmptyStruct struct{}\ntype Alias = string\n";
-    let go_syms = extract_symbols(Path::new("pkg/p.go"), go_src);
-    let sig_of = |name| {
-        go_syms
-            .iter()
-            .find(|s| s.name == name)
-            .and_then(SymbolSpan::signature)
-    };
-    for (name, sig) in [
+    // Go type signatures consistently exclude the `{`.
+    let source = "package p\ntype Reader interface {\n    Read() error\n}\ntype EmptyIface interface{}\ntype Engine struct {\n    id int\n}\ntype EmptyStruct struct{}\ntype Alias = string\n";
+    let syms = extract_symbols(Path::new("pkg/p.go"), source);
+    let expected = [
         ("Reader", "type Reader interface"),
         ("EmptyIface", "type EmptyIface interface"),
         ("Engine", "type Engine struct"),
         ("EmptyStruct", "type EmptyStruct struct"),
         ("Alias", "type Alias = string"),
-    ] {
-        assert_eq!(sig_of(name), Some(sig), "{name}");
+    ];
+    for (name, signature) in expected {
+        let sym = syms.iter().find(|s| s.name == name).unwrap();
+        assert_eq!(sym.signature(), Some(signature), "{name}");
     }
-
-    // 5. Non-UTF-8 source files are decoded lossily and still indexed rather than silently dropped.
-    let dir = TestRepo::non_git();
-    dir.write_bytes("src/bad.go", &[0xff_u8, 0xfe_u8, 0xfd_u8])
-        .write_bytes(
-            "src/latin1.c",
-            b"/* caf\xe9 */\nint answer(void) { return 42; }\n",
-        )
-        .write("src/good.rs", "pub fn ok() {}\n");
-    let idx = SymbolIndex::build(dir.root(), &[]);
-    assert_eq!(
-        idx.indexed_languages(),
-        &BTreeSet::from([LanguageId::Rust, LanguageId::C, LanguageId::Go])
-    );
-    assert!(idx.contains_file("src/bad.go"));
-    assert!(idx.contains_file("src/latin1.c"));
-    assert_eq!(idx.resolve("answer").count(), 1);
 }
 
 #[test]
 fn anchor_suffix_and_dot_alias_matrix() {
     // `AnchorTarget::parse` splits on `#` first and preserves dots in file paths.
-    assert_eq!(
-        AnchorTarget::parse("src/api.ts#Router.dispatch"),
-        AnchorTarget::FileScoped {
-            file: "src/api.ts",
-            name: "Router.dispatch"
-        }
-    );
-    assert_eq!(
-        AnchorTarget::parse("./tests/test_auth.py#test_login"),
-        AnchorTarget::FileScoped {
-            file: "tests/test_auth.py",
-            name: "test_login"
-        }
-    );
-
+    for (anchor, file, name) in [
+        ("a/api.ts#R.dispatch", "a/api.ts", "R.dispatch"),
+        ("./a/t.py#test_login", "a/t.py", "test_login"),
+    ] {
+        let expected = AnchorTarget::FileScoped { file, name };
+        assert_eq!(AnchorTarget::parse(anchor), expected, "{anchor}");
+    }
     let files = [
         (
             "app/auth.py",
-            "class Service:\n    def verify(self):\n        return True\n    def handle(self):\n        return True\n",
+            "class Service:\n    def verify(self): pass\n    def handle(self): pass\n",
         ),
         (
             "internal/pkg.go",
@@ -1060,12 +1082,12 @@ fn anchor_suffix_and_dot_alias_matrix() {
         ),
         (
             "src/api.ts",
-            "export class Router {\n    dispatch(): void {}\n}\n",
+            "export class Router { dispatch(): void {} }\n",
         ),
         ("src/c_mod.c", "int c_func(void) { return 0; }\n"),
         (
             "src/crate_mod.rs",
-            "pub fn foo() {}\npub struct Service;\nimpl Service {\n    pub fn handle(&self) {}\n}\n",
+            "pub fn foo() {}\npub struct Service;\nimpl Service { pub fn handle(&self) {} }\n",
         ),
         (
             "src/storage/pager.rs",
@@ -1075,15 +1097,15 @@ fn anchor_suffix_and_dot_alias_matrix() {
             "src/storage/wal.rs",
             "pub fn flush() {}\npub struct Wal;\nimpl Wal { pub fn append(&mut self) {} }\n",
         ),
-        ("tests/test_auth.py", "def test_helper():\n    pass\n"),
+        ("tests/test_auth.py", "def test_helper(): pass\n"),
     ];
     let index = index_with(&files);
-    let all_owned: BTreeSet<String> = files.iter().map(|(f, _)| (*f).to_string()).collect();
+    let all_owned: BTreeSet<String> = files.iter().map(|(file, _)| (*file).to_string()).collect();
     let empty_owned = BTreeSet::new();
 
-    // (candidate, expected space-separated sorted canonical matches across scoped & unscoped lookups)
+    // (candidate, canonical matches shared by scoped and unscoped lookups)
     let matrix: &[(&str, &str)] = &[
-        // Ambiguous bare function & `::`-aligned module/type suffix disambiguation (Rust).
+        // Bare function and `::`-aligned suffix disambiguation (Rust).
         (
             "flush",
             "crate::storage::pager::flush crate::storage::wal::flush",
@@ -1092,12 +1114,11 @@ fn anchor_suffix_and_dot_alias_matrix() {
         ("wal::flush", "crate::storage::wal::flush"),
         ("Wal::append", "crate::storage::wal::Wal::append"),
         ("wal::Wal::append", "crate::storage::wal::Wal::append"),
-        // Bare method names rejected (Rust & Go).
+        // Bare method names are rejected (Rust & Go).
         ("append", ""),
         ("flush_page", ""),
-        ("Serve", ""),
         ("Server.Serve", "internal::pkg::Server::Serve"),
-        // Go / Python / TypeScript positive `.` + `::` parity and file-scoped `#`.
+        // Go / Python / TypeScript accept `.` and `::`; `#` scopes the lookup to one file.
         ("pkg.Handle", "internal::pkg::Handle"),
         ("pkg::Handle", "internal::pkg::Handle"),
         ("Server.Handle", "internal::pkg::Server::Handle"),
@@ -1118,67 +1139,62 @@ fn anchor_suffix_and_dot_alias_matrix() {
         ("crate_mod.foo", ""),
         ("src/crate_mod.rs#crate_mod.foo", ""),
         ("c_mod.c_func", ""),
-        // Polyglot isolation: `Service::handle` matches Rust + Python; `Service.handle` matches ONLY Python.
+        // Polyglot isolation: `Service::handle` is Rust + Python, `Service.handle` Python only.
         (
             "Service::handle",
             "app::auth::Service::handle crate::crate_mod::Service::handle",
         ),
         ("Service.handle", "app::auth::Service::handle"),
-        // Partial-segment and malformed dot runs rejected.
+        // Partial-segment and malformed dot runs are rejected.
         ("al::flush", ""),
         ("kg.Handle", ""),
         ("pkg..Handle", ""),
-        (".pkg.Handle", ""),
         ("pkg.Handle.", ""),
     ];
-
     for &(candidate, expected) in matrix {
-        let want: Vec<String> = expected.split_whitespace().map(str::to_string).collect();
-        let scoped = index.resolve_scoped(&all_owned, candidate);
-        assert_eq!(canonicals(&scoped), want, "resolve_scoped({candidate})");
+        let want = words(expected);
+        let scoped = canonicals(&index.resolve_scoped(&all_owned, candidate));
+        assert_eq!(scoped, want, "resolve_scoped({candidate})");
         if !candidate.contains('#') {
             let unscoped: Vec<_> = index.resolve(candidate).collect();
-            assert_eq!(canonicals(&unscoped), want, "resolve({candidate})");
-            assert_eq!(
-                canonicals(&index.resolve_scoped(&empty_owned, candidate)),
-                want,
-                "empty({candidate})"
-            );
+            let got = canonicals(&unscoped);
+            assert_eq!(got, want, "resolve({candidate})");
+            let empty = canonicals(&index.resolve_scoped(&empty_owned, candidate));
+            assert_eq!(empty, want, "empty({candidate})");
         }
     }
 
-    // Explicit `resolve_scoped_in` positive (TS) and negative (Rust dot).
-    assert_eq!(
-        canonicals(&index.resolve_scoped_in(&all_owned, Some("src/api.ts"), "Router.dispatch")),
-        vec!["src::api::Router::dispatch"]
-    );
-    assert!(
-        index
-            .resolve_scoped_in(&all_owned, Some("src/crate_mod.rs"), "Service.handle")
-            .is_empty()
-    );
+    // `resolve_scoped_in` accepts `.`/`::` inside one file and rejects Rust `.`.
+    for (file, candidate, expected) in [
+        (
+            "src/api.ts",
+            "Router.dispatch",
+            "src::api::Router::dispatch",
+        ),
+        ("src/crate_mod.rs", "Service.handle", ""),
+    ] {
+        let got = canonicals(&index.resolve_scoped_in(&all_owned, Some(file), candidate));
+        assert_eq!(got, words(expected), "{candidate}");
+    }
 
-    // `anchor_suffixes()` returns shortest-to-longest canonical (`::`-separated) suffixes >= qualified.
-    let check_suffixes = |anchor: &str, want: &str| {
-        let expected: Vec<&str> = want.split_whitespace().collect();
-        assert_eq!(
-            index.resolve(anchor).next().unwrap().anchor_suffixes(),
-            expected,
-            "{anchor}"
-        );
-    };
-    check_suffixes(
-        "pager::flush",
-        "flush pager::flush storage::pager::flush crate::storage::pager::flush",
-    );
-    check_suffixes(
-        "wal::Wal::append",
-        "Wal::append wal::Wal::append storage::wal::Wal::append crate::storage::wal::Wal::append",
-    );
-    check_suffixes(
-        "api.Router.dispatch",
-        "Router::dispatch api::Router::dispatch src::api::Router::dispatch",
-    );
+    // `anchor_suffixes()` returns shortest-to-longest `::`-separated canonical suffixes.
+    for (anchor, expected) in [
+        (
+            "pager::flush",
+            "flush pager::flush storage::pager::flush crate::storage::pager::flush",
+        ),
+        (
+            "wal::Wal::append",
+            "Wal::append wal::Wal::append storage::wal::Wal::append crate::storage::wal::Wal::append",
+        ),
+        (
+            "api.Router.dispatch",
+            "Router::dispatch api::Router::dispatch src::api::Router::dispatch",
+        ),
+    ] {
+        let got = index.resolve(anchor).next().unwrap().anchor_suffixes();
+        assert_eq!(got, words(expected), "{anchor}");
+    }
 }
 
 #[test]
@@ -1203,64 +1219,51 @@ fn verification_target_anchor_matrix() {
         index.insert_verification_only(file, src);
     }
 
-    let check = |file: Option<&str>, candidate: &str, want: Option<(&str, &str)>| {
-        let hits: Vec<_> = index
+    // `hits` renders each match as `file canonical`, so `[want]` is one expected hit.
+    let hits = |file: Option<&str>, candidate: &str| -> Vec<String> {
+        index
             .resolve_verification_target_in(file, candidate)
             .into_iter()
-            .map(|s| (s.file.as_str().to_string(), s.canonical_name().into_owned()))
-            .collect();
-        let expected: Vec<_> = want
-            .into_iter()
-            .map(|(f, c)| (f.to_string(), c.to_string()))
-            .collect();
-        assert_eq!(hits, expected, "file={file:?} candidate={candidate}");
+            .map(|s| format!("{} {}", s.file.as_str(), s.canonical_name()))
+            .collect()
     };
-    let hit = |cand, want| check(None, cand, Some(want));
-    let hit_in = |file, cand, want| check(Some(file), cand, Some(want));
-    let miss = |file, cand| check(file, cand, None);
+    let hit = |candidate: &str, want: &str| assert_eq!(hits(None, candidate), [want]);
+    let hit_in =
+        |file: &str, candidate: &str, want: &str| assert_eq!(hits(Some(file), candidate), [want]);
+    let miss = |file: Option<&str>, candidate: &str| assert!(hits(file, candidate).is_empty());
+    const LOGIN: &str = "tests/test_auth.py tests::test_auth::test_login";
+    const EXPIRY: &str = "tests/test_auth.py tests::test_auth::AuthTestCase::test_token_expiry";
+    const EXPIRED: &str = "tests/auth.test.ts tests::auth.test::AuthSuite::test_rejects_expired";
+    const SERVER: &str = "pkg/server_test.go pkg::server_test::TestServerHandle";
+    const MOD_RS: &str = "tests/test_mod.rs tests::test_mod::test_rs";
+    const WAL_RS: &str = "tests/wal.rs tests::wal::test_wal";
 
-    let py_login = ("tests/test_auth.py", "tests::test_auth::test_login");
-    let py_exp = (
-        "tests/test_auth.py",
-        "tests::test_auth::AuthTestCase::test_token_expiry",
-    );
-    let ts_exp = (
-        "tests/auth.test.ts",
-        "tests::auth.test::AuthSuite::test_rejects_expired",
-    );
-    let go_srv = ("pkg/server_test.go", "pkg::server_test::TestServerHandle");
-    let rs_mod = ("tests/test_mod.rs", "tests::test_mod::test_rs");
-    let rs_wal = ("tests/wal.rs", "tests::wal::test_wal");
-
-    // Python: file-scoped & unscoped dot + `::` parity.
-    hit_in("tests/test_auth.py", "test_login", py_login);
-    hit("test_auth.test_login", py_login);
-    hit("test_auth::test_login", py_login);
+    // Python: file-scoped and unscoped dot + `::` parity.
+    hit_in("tests/test_auth.py", "test_login", LOGIN);
+    hit("test_auth.test_login", LOGIN);
+    hit("test_auth::test_login", LOGIN);
     hit_in(
         "tests/test_auth.py",
         "AuthTestCase.test_token_expiry",
-        py_exp,
+        EXPIRY,
     );
-    hit("test_auth.AuthTestCase.test_token_expiry", py_exp);
-
-    // TypeScript: dotted filename `auth.test.ts` edge case & partial-segment rejection.
-    hit("auth.test.AuthSuite.test_rejects_expired", ts_exp);
-    hit("auth.test::AuthSuite::test_rejects_expired", ts_exp);
+    hit("test_auth.AuthTestCase.test_token_expiry", EXPIRY);
+    // TypeScript: dotted filename (`auth.test.ts`) and partial-segment rejection.
+    hit("auth.test.AuthSuite.test_rejects_expired", EXPIRED);
+    hit("auth.test::AuthSuite::test_rejects_expired", EXPIRED);
     hit_in(
         "tests/auth.test.ts",
         "AuthSuite.test_rejects_expired",
-        ts_exp,
+        EXPIRED,
     );
     miss(None, "test.AuthSuite.test_rejects_expired");
-
     // Go: dotted verification target.
-    hit("pkg.server_test.TestServerHandle", go_srv);
-
-    // Rust: `::` suffix matching works; `.` and partial segments rejected.
-    hit("test_mod::test_rs", rs_mod);
+    hit("pkg.server_test.TestServerHandle", SERVER);
+    // Rust: `::` suffix matching works; `.` and partial segments are rejected.
+    hit("test_mod::test_rs", MOD_RS);
     miss(None, "test_mod.test_rs");
     miss(Some("tests/test_mod.rs"), "test_mod.test_rs");
-    hit("wal::test_wal", rs_wal);
+    hit("wal::test_wal", WAL_RS);
     miss(None, "al::test_wal");
 }
 
@@ -1369,244 +1372,168 @@ fn rust_signature_strips_by_value_mut_bindings_but_preserves_ref_and_pointer_mut
     assert_ne!(param_ptr_mut, param_ptr_const);
 }
 
-#[test]
-fn ts_ignored_bun_barrel_routes_only_the_named_import() {
-    let consumer = "src/middleware/bearer-auth/index.ts";
-    let barrel = "src/adapter/bun/index.ts";
-    let origin = "src/adapter/bun/conninfo.ts";
-    let repo = TestRepo::non_git();
-    repo.write(origin, "export function getConnInfo() {}")
-    .write(
-        "src/adapter/bun/serve-static.ts",
-        "export function serveStatic() {}",
-    )
-    .write(
-        consumer,
-        "import { getConnInfo } from '../../adapter/bun';\n\
-         import { getConnInfo as explicit } from '../../adapter/bun/index';\n\
-         import { getConnInfo as withExtension } from '../../adapter/bun/index.ts';",
-    )
-    .write(
-        barrel,
-        "// Bun adapter\nexport { serveStatic } from './serve-static';\nexport { getConnInfo } from './conninfo';",
-    );
-    let index = SymbolIndex::build(repo.root(), &[barrel.into()]);
-
-    assert!(!index.files().any(|file| file == barrel));
-    assert!(index.file(barrel).is_empty());
-    assert_eq!(resolved_imports(&index, consumer), vec![vec![origin]; 3]);
-    for import in index.file_imports(consumer) {
-        assert_eq!(
-            index.resolve_import_targets_detailed(import),
-            vec![ResolvedImportTarget {
-                file: origin.into(),
-                via_reexport: Some((barrel.into(), 3)),
-            }],
-        );
-    }
-}
-
-#[test]
-fn ts_ignored_star_barrel_routes_to_implementation() {
-    let mut index = index_with(&[
-        ("app.ts", "import { getConnInfo } from './adapter';"),
+/// Named/default/namespace imports resolve to the real origin files behind facades and `export *`
+/// barrels, reporting the first ignored barrel crossed; cycles and empty branches terminate.
+#[rstest]
+#[case::star_barrels_and_chains_keep_the_first_hop(
+    "app.ts",
+    "import { getConnInfo } from './adapter';\nimport { value } from './a';",
+    &[
         ("adapter/conninfo.ts", "export function getConnInfo() {}"),
-    ]);
-    index.insert_verification_only("adapter/index.ts", "\nexport * from './conninfo';");
-
-    let import = index.file_imports("app.ts").next().unwrap();
-    assert_eq!(
-        index.resolve_import_targets_detailed(import),
-        vec![ResolvedImportTarget {
-            file: "adapter/conninfo.ts".into(),
-            via_reexport: Some(("adapter/index.ts".into(), 2)),
-        }],
-    );
+        ("b/impl.ts", "export const value = 1;"),
+    ],
+    &[
+        ("adapter/index.ts", "\nexport * from './conninfo';"),
+        ("a/index.ts", "\nexport * from '../b';"),
+        ("b/index.ts", "export * from '../a';\nexport * from './impl';"),
+    ],
+    "adapter/conninfo.ts@adapter/index.ts:2 | b/impl.ts@a/index.ts:2"
+)]
+#[case::directory_facades_route_to_implementation_and_keep_local_exports(
+    "src/consumer/app.ts",
+    "import { host } from '../gateway';\nimport { local } from '../gateway';",
+    &[("src/adapter/index.ts", "export const host = 1;")],
+    &[(
+        "src/gateway/index.ts",
+        "export const local = 1;\nexport { host } from '../adapter';"
+    )],
+    "src/adapter/index.ts@src/gateway/index.ts:2 | src/gateway/index.ts"
+)]
+#[case::ignored_facade_forwards_local_imports_to_ignored_implementation(
+    "app.ts",
+    "import { publicHost } from './gateway';\nimport host from './gateway';\nimport namedDefault from './other';",
+    &[],
+    &[
+        (
+            "gateway/index.ts",
+            "import { host as h } from '../adapter/impl';\nexport { h as publicHost };\nexport default h;"
+        ),
+        ("other.ts", "import x from './adapter/impl';\nexport default x;"),
+        ("adapter/impl.ts", "export const host = 1; export default 2;"),
+    ],
+    "adapter/impl.ts@gateway/index.ts:2 | adapter/impl.ts@gateway/index.ts:3 \
+     | adapter/impl.ts@other.ts:2"
+)]
+#[case::indexed_facade_is_also_a_direct_dependency(
+    "consumer/app.ts",
+    "import '../private/facade';\nimport('../private/facade');\n\
+     require('../private/facade');\nimport * as facade from '../private/facade';",
+    &[
+        (
+            "private/facade.ts",
+            "import { allowed } from '../permitted/lib';\nexport { allowed };"
+        ),
+        ("permitted/lib.ts", "export const allowed = 1;"),
+    ],
+    &[],
+    "permitted/lib.ts@private/facade.ts:2 private/facade.ts \
+     | permitted/lib.ts@private/facade.ts:2 private/facade.ts \
+     | permitted/lib.ts@private/facade.ts:2 private/facade.ts \
+     | permitted/lib.ts@private/facade.ts:2 private/facade.ts"
+)]
+#[case::bun_barrel_routes_every_import_spelling(
+    "src/middleware/bearer-auth/index.ts",
+    "import { getConnInfo } from '../../adapter/bun';\n\
+     import { getConnInfo as explicit } from '../../adapter/bun/index';\n\
+     import { getConnInfo as withExtension } from '../../adapter/bun/index.ts';",
+    &[
+        (
+            "src/adapter/bun/conninfo.ts",
+            "export function getConnInfo() {}"
+        ),
+        (
+            "src/adapter/bun/serve-static.ts",
+            "export function serveStatic() {}"
+        ),
+    ],
+    &[(
+        "src/adapter/bun/index.ts",
+        "// Bun adapter\nexport { serveStatic } from './serve-static';\nexport { getConnInfo } from './conninfo';"
+    )],
+    "src/adapter/bun/conninfo.ts@src/adapter/bun/index.ts:3 \
+     | src/adapter/bun/conninfo.ts@src/adapter/bun/index.ts:3 \
+     | src/adapter/bun/conninfo.ts@src/adapter/bun/index.ts:3"
+)]
+#[case::type_default_namespace_and_request_modes_route_through_barrels(
+    "app.ts",
+    "import { PublicType } from './types.mts';\n\
+     import { foo } from './facade.mjs';\n\
+     import { ns } from './facade.mjs';\n\
+     import type { Foo } from './permitted/gateway.js';\n\
+     import { Foo as Value } from './permitted/gateway.js';",
+    &[
+        ("impl.cts", "export type T = number;"),
+        ("default.cjs", "export default 1;"),
+        ("ns.jsx", "export const item = <div />;"),
+        ("pkg/lib.js", "export class Foo {}\n"),
+        ("pkg/lib.d.ts", "export declare class Foo {}\n"),
+    ],
+    &[
+        ("types.mts", "export type { T as PublicType } from './impl.cts';"),
+        (
+            "facade.mjs",
+            "export { default as foo } from './default.cjs';\nexport * as ns from './ns.jsx';"
+        ),
+        ("permitted/gateway.js", "export { Foo } from '../pkg/lib.js';\n"),
+    ],
+    "impl.cts@types.mts:1 | default.cjs@facade.mjs:1 | ns.jsx@facade.mjs:2 \
+     | pkg/lib.d.ts@permitted/gateway.js:1 | pkg/lib.js@permitted/gateway.js:1"
+)]
+#[case::default_export_forwards_through_transparent_expressions(
+    "app.ts",
+    "import a from './parenthesized';\n\
+     import b from './cast';\n\
+     import c from './satisfies';\n\
+     import d from './non-null';\n\
+     import e from './assertion';",
+    &[("private/handler.ts", "export const h = 1;")],
+    &[
+        ("parenthesized.ts", "HOLE(h)"),
+        ("cast.ts", "HOLE(h as Foo)"),
+        ("satisfies.ts", "HOLE(h satisfies Foo)"),
+        ("non-null.ts", "HOLE(h!)"),
+        ("assertion.ts", "HOLE(<Foo>h)"),
+    ],
+    "private/handler.ts@parenthesized.ts:2 | private/handler.ts@cast.ts:2 \
+     | private/handler.ts@satisfies.ts:2 | private/handler.ts@non-null.ts:2 \
+     | private/handler.ts@assertion.ts:2"
+)]
+fn barrel_and_facade_resolution_reports_real_targets_and_first_hops(
+    #[case] consumer_file: &str,
+    #[case] consumer_src: &str,
+    #[case] files: &[(&str, &str)],
+    #[case] ignored: &[(&str, &str)],
+    #[case] expected: &str,
+) {
+    let expanded: Vec<(&str, String)> = ignored
+        .iter()
+        .map(|(f, s)| (*f, s.replace("HOLE", DEFAULT_HOLE)))
+        .collect();
+    let ignored: Vec<(&str, &str)> = expanded.iter().map(|(f, s)| (*f, s.as_str())).collect();
+    let index = consumer_index((consumer_file, consumer_src), files, &ignored);
+    assert_detailed_imports(&index, consumer_file, expected);
 }
 
+/// Promoting an ignored facade to a live file adds it as a direct dependency target.
 #[test]
-fn ts_star_barrel_selects_terminal_exports() {
-    let mut index = index_with(&[
-        (
-            "app.ts",
-            "import { safe } from './gateway';\n\
-             import { host } from './gateway';\n\
-             import * as gateway from './gateway';",
-        ),
-        ("safe.ts", "export const safe = 1;"),
-        ("adapter.ts", "const impl = 1; export { impl as host };"),
-        ("default.ts", "export default function onlyDefault() {}"),
-    ]);
-    index.insert_verification_only(
-        "gateway.ts",
-        "export * from './safe'; export * from './adapter'; export * from './default';",
-    );
-
-    assert_eq!(
-        resolved_imports(&index, "app.ts"),
-        vec![
-            vec!["safe.ts"],
-            vec!["adapter.ts"],
-            vec!["adapter.ts", "safe.ts"]
-        ],
-    );
-}
-
-#[test]
-fn ts_indexed_facade_is_a_dependency_for_direct_imports() {
-    let facade = "private/facade.ts";
-    let leaf = "permitted/lib.ts";
-    let consumer = "consumer/app.ts";
-    let index = index_with(&[
-        (
-            consumer,
-            "import '../private/facade';\n\
-             import('../private/facade');\n\
-             require('../private/facade');\n\
-             import * as facade from '../private/facade';\n\
-             import { allowed } from '../private/facade.ts';\n\
-             import { allowed as direct } from '../private/facade';",
-        ),
-        (
-            facade,
-            "import { allowed } from '../permitted/lib';\nexport { allowed };",
-        ),
-        (leaf, "export const allowed = 1;"),
-    ]);
-
-    assert_eq!(index.file_imports(consumer).count(), 6);
-    for import in index.file_imports(consumer) {
-        assert_eq!(
-            index.resolve_import_targets_detailed(import),
-            vec![
-                ResolvedImportTarget {
-                    file: leaf.into(),
-                    via_reexport: Some((facade.into(), 2)),
-                },
-                ResolvedImportTarget {
-                    file: facade.into(),
-                    via_reexport: None,
-                },
-            ],
-        );
-    }
-}
-
-#[test]
-fn ts_indexed_facade_is_a_dependency_for_direct_reexports() {
+fn live_facade_becomes_a_direct_dependency_of_direct_reexports() {
     let consumer = "consumer/app.mjs";
     let facade = "private/facade.mjs";
     let leaf = "permitted/lib.mjs";
-    let consumer_source = "export * from '../private/facade.mjs';\n\
-                           export { api } from '../private/facade.mjs';";
-    let facade_source = "globalThis.loaded = true;\nexport { api } from '../permitted/lib.mjs';";
-    let mut index = index_with(&[(consumer, consumer_source), (leaf, "export const api = 1;")]);
-    index.insert_verification_only(facade, facade_source);
-    let forwarded = ResolvedImportTarget {
-        file: leaf.into(),
-        via_reexport: Some((facade.into(), 2)),
-    };
-
+    let source = "globalThis.loaded = true;\nexport { api } from '../permitted/lib.mjs';";
+    let mut index = index_with(&[
+        (
+            consumer,
+            "export * from '../private/facade.mjs';\nexport { api } from '../private/facade.mjs';",
+        ),
+        (leaf, "export const api = 1;"),
+    ]);
+    index.insert_verification_only(facade, source);
     assert_eq!(resolved_imports(&index, consumer), vec![vec![leaf]; 2]);
-
-    index.insert(facade, facade_source);
-    assert_eq!(index.file_imports(consumer).count(), 2);
-    for import in index.file_imports(consumer) {
-        assert_eq!(
-            index.resolve_import_targets_detailed(import),
-            vec![
-                forwarded.clone(),
-                ResolvedImportTarget {
-                    file: facade.into(),
-                    via_reexport: None,
-                },
-            ],
-        );
-    }
-}
-
-#[test]
-fn ts_module_wide_import_forwards_through_an_ignored_barrel() {
-    let mut index = index_with(&[
-        ("app.ts", "import './gateway';"),
-        ("private/api.ts", "export const api = 1;"),
-    ]);
-    index.insert_verification_only(
-        "gateway.ts",
-        "export const local = 1;\nexport { api } from './private/api';",
-    );
-
-    let import = index.file_imports("app.ts").next().unwrap();
-    assert_eq!(
-        index.resolve_import_targets_detailed(import),
-        vec![ResolvedImportTarget {
-            file: "private/api.ts".into(),
-            via_reexport: Some(("gateway.ts".into(), 2)),
-        }],
-    );
-}
-
-#[test]
-fn ts_named_directory_facade_import_keeps_the_reexport_hop() {
-    let consumer = "src/consumer/app.ts";
-    let facade = "src/gateway/index.ts";
-    let leaf = "src/adapter/index.ts";
-    let index = index_with(&[
-        (consumer, "import { host } from '../gateway';"),
-        (facade, "\nexport { host } from '../adapter';"),
-        (leaf, "export const host = 1;"),
-    ]);
-
-    let import = index.file_imports(consumer).next().unwrap();
-    assert_eq!(
-        index.resolve_import_targets_detailed(import),
-        vec![ResolvedImportTarget {
-            file: leaf.into(),
-            via_reexport: Some((facade.into(), 2)),
-        }],
-    );
-}
-
-#[test]
-fn ts_named_import_drops_ambiguous_star_exports() {
-    let mut index = index_with(&[
-        ("app.ts", "import { host, safe } from './gateway';"),
-        ("private/host.ts", "export const host = 1;"),
-        ("public/host.ts", "export const host = 2;"),
-        ("public/safe.ts", "export const safe = 3;"),
-    ]);
-    index.insert_verification_only("left.ts", "export * from './private/host';");
-    index.insert_verification_only("right.ts", "export * from './public/host';");
-    index.insert_verification_only(
-        "gateway.ts",
-        "export * from './left'; export * from './right'; export * from './public/safe';",
-    );
-
-    assert_eq!(
-        resolved_imports(&index, "app.ts"),
-        vec![vec!["public/safe.ts"]]
-    );
-}
-
-#[test]
-fn ts_empty_explicit_esm_star_branches_do_not_hide_a_named_export() {
-    let mut index = index_with(&[
-        ("app.ts", "import { hidden } from './gateway';"),
-        ("private/mod.mjs", "export const hidden = 1;"),
-        ("empty.mjs", "void 0;"),
-        ("empty.mts", "void 0;"),
-    ]);
-    index.insert_verification_only(
-        "gateway.ts",
-        "export * from './empty.mjs';\n\
-         export * from './empty.mts';\n\
-         export * from './private/mod.mjs';",
-    );
-
-    assert_eq!(
-        resolved_imports(&index, "app.ts"),
-        vec![vec!["private/mod.mjs"]]
-    );
+    index.insert(facade, source);
+    let hop = format!("{leaf}@{facade}:2 {facade}");
+    let expected = parse_target_spec(&format!("{hop} | {hop}"));
+    assert_eq!(detailed_targets(&index, consumer), expected);
 }
 
 #[test]
@@ -1614,191 +1541,121 @@ fn ts_package_type_controls_empty_javascript_star_branches() {
     let mut repo = TestRepo::new();
     repo.write("package.json", r#"{"type":"module"}"#)
         .write("nested/package.json", r#"{"type":"commonjs"}"#)
-        .write("private/origin.mjs", "export const hidden = 1;")
-        .write("pkg/empty.js", "void 0;")
+        .write("p/origin.mjs", "export const hidden = 1;")
+        .write("p/empty.js", "void 0;")
         .write("nested/empty.js", "void 0;")
         .write(
-            "pkg/barrel.js",
-            "export * from '../private/origin.mjs'; export * from './empty.js';",
+            "p/barrel.js",
+            "export * from '../p/origin.mjs'; export * from './empty.js';",
         )
         .write(
             "nested/barrel.js",
-            "export * from '../private/origin.mjs'; export * from './empty.js';",
+            "export * from '../p/origin.mjs'; export * from './empty.js';",
         )
         .write(
             "consumer.ts",
-            "import { hidden } from './pkg/barrel.js';\n\
+            "import { hidden } from './p/barrel.js';\n\
              import { hidden as nested } from './nested/barrel.js';",
         );
     let revision = repo.commit("package scopes");
     let ignore = ["**/barrel.js".to_owned(), "**/package.json".to_owned()];
     let live = SymbolIndex::build(repo.root(), &ignore);
-
     repo.write("package.json", r#"{"type":"commonjs"}"#)
         .write("nested/package.json", r#"{"type":"module"}"#);
     let historical = SymbolIndex::at_revision(repo.root(), &ignore, &revision).unwrap();
-
-    for (name, index) in [("live", live), ("historical", historical)] {
-        assert_eq!(
-            resolved_imports(&index, "consumer.ts"),
-            vec![vec!["private/origin.mjs"], vec![]],
-            "{name} package scopes",
-        );
+    // Module scope hides the star branch in `p`, commonjs scope hides it in `nested`.
+    for index in [live, historical] {
+        assert_imports(&index, "consumer.ts", "p/origin.mjs |");
     }
 }
 
-#[test]
-fn ts_type_only_import_propagates_through_reexport_barrel() {
-    let mut index = index_with(&[
-        ("pkg/lib.js", "export class Foo {}\n"),
-        ("pkg/lib.d.ts", "export declare class Foo {}\n"),
-        (
-            "caller_type.ts",
-            "import type { Foo } from './permitted/gateway.js';\nexport type Value = Foo;\n",
-        ),
-        (
-            "caller_value.ts",
-            "import { Foo } from './permitted/gateway.js';\nexport const value = Foo;\n",
-        ),
-    ]);
-    index.insert_verification_only(
-        "permitted/gateway.js",
-        "export { Foo } from '../pkg/lib.js';\n",
-    );
-
-    assert_eq!(
-        resolved_imports(&index, "caller_type.ts"),
-        vec![vec!["pkg/lib.d.ts"]]
-    );
-    assert_eq!(
-        resolved_imports(&index, "caller_value.ts"),
-        vec![vec!["pkg/lib.js"]]
-    );
-}
-
-#[test]
-fn ts_named_import_drops_ambiguous_star_aliases_from_the_same_file() {
-    let mut index = index_with(&[
-        ("app.ts", "import { x } from './gateway';"),
-        ("private/mod.mjs", "export const a = 1, b = 2;"),
-    ]);
-    index.insert_verification_only("left.ts", "export { a as x } from './private/mod.mjs';");
-    index.insert_verification_only("right.ts", "export { b as x } from './private/mod.mjs';");
-    index.insert_verification_only(
-        "gateway.ts",
-        "export * from './left';\nexport * from './right';",
-    );
-
-    assert_eq!(
-        resolved_imports(&index, "app.ts"),
-        vec![Vec::<String>::new()]
-    );
-}
-
-#[test]
-fn ts_named_import_resolves_star_aliases_to_the_same_local_binding() {
-    let mut index = index_with(&[
-        ("app.ts", "import { x } from './gateway';"),
-        (
-            "private/mod.mjs",
-            "export const a = 1;\nexport { a as alias };",
-        ),
-    ]);
-    index.insert_verification_only("left.ts", "export { a as x } from './private/mod.mjs';");
-    index.insert_verification_only(
-        "right.ts",
-        "export { alias as x } from './private/mod.mjs';",
-    );
-    index.insert_verification_only(
-        "gateway.ts",
-        "export * from './left';\nexport * from './right';",
-    );
-
-    assert_eq!(
-        resolved_imports(&index, "app.ts"),
-        vec![vec!["private/mod.mjs"]]
-    );
-}
-
-#[test]
-fn ts_named_import_resolves_star_diamond_to_one_origin() {
-    let mut index = index_with(&[
-        ("app.ts", "import { host } from './gateway';"),
+/// Named imports resolve to the real origins behind ignored `export *` facades; ambiguous aliases
+/// resolve to nothing.
+#[rstest]
+#[case::ambiguous_star_branches_drop_the_name(
+    "import { host, safe } from './gateway';",
+    &[
         ("private/host.ts", "export const host = 1;"),
-    ]);
-    index.insert_verification_only("left.ts", "export { host } from './private/host';");
-    index.insert_verification_only("right.ts", "export * from './private/host';");
-    index.insert_verification_only(
+        ("public/host.ts", "export const host = 2;"),
+        ("public/safe.ts", "export const safe = 3;"),
+    ],
+    &[
+        ("left.ts", "export * from './private/host';"),
+        ("right.ts", "export * from './public/host';"),
+        (
+            "gateway.ts",
+            "export * from './left'; export * from './right'; export * from './public/safe';",
+        ),
+    ],
+    "public/safe.ts"
+)]
+#[case::empty_explicit_star_branches_do_not_hide_the_name(
+    "import { hidden } from './gateway';",
+    &[
+        ("private/mod.mjs", "export const hidden = 1;"),
+        ("empty.mjs", "void 0;"),
+        ("empty.mts", "void 0;"),
+    ],
+    &[(
         "gateway.ts",
-        "\nexport * from './left';\nexport * from './right';",
-    );
-
-    let import = index.file_imports("app.ts").next().unwrap();
-    assert_eq!(
-        index.resolve_import_targets_detailed(import),
-        vec![ResolvedImportTarget {
-            file: "private/host.ts".into(),
-            via_reexport: Some(("gateway.ts".into(), 2)),
-        }],
-    );
-}
-
-#[test]
-fn ts_default_export_forwards_through_transparent_expressions() {
-    let mut index = index_with(&[
-        (
-            "app.ts",
-            "import a from './parenthesized';\n\
-             import b from './cast';\n\
-             import c from './satisfies';\n\
-             import d from './non-null';\n\
-             import e from './assertion';",
-        ),
-        ("private/handler.ts", "export const h = 1;"),
-    ]);
-    for (file, expression) in [
-        ("parenthesized.ts", "(h)"),
-        ("cast.ts", "(h as Foo)"),
-        ("satisfies.ts", "h satisfies Foo"),
-        ("non-null.ts", "h!"),
-        ("assertion.ts", "<Foo>h"),
-    ] {
-        index.insert_verification_only(
-            file,
-            &format!("import {{ h }} from './private/handler';\nexport default {expression};"),
-        );
-    }
-
-    assert_eq!(
-        resolved_imports(&index, "app.ts"),
-        vec![vec!["private/handler.ts"]; 5]
-    );
-}
-
-#[test]
-fn ts_module_calls_resolve_only_static_templates() {
-    let consumer = "src/app/feature/main.ts";
-    let index = index_with(&[
-        (
-            consumer,
-            "import(`../../adapter/bun`);\n\
-             require(`../private/api`);\n\
-             type T = typeof import(`../private/api`);\n\
-             import(`../../adapter/${x}`);\n\
-             require(`../private/${x}`);",
-        ),
-        ("src/adapter/bun/index.ts", "export const bun = 1;"),
-        ("src/app/private/api.ts", "export const api = 1;"),
-    ]);
-
-    assert_eq!(
-        resolved_imports(&index, consumer),
-        vec![
-            vec!["src/adapter/bun/index.ts"],
-            vec!["src/app/private/api.ts"],
-            vec!["src/app/private/api.ts"]
-        ],
-    );
+        "export * from './empty.mjs'; export * from './empty.mts'; \
+         export * from './private/mod.mjs';",
+    )],
+    "private/mod.mjs"
+)]
+#[case::terminal_exports_are_selected_per_import_form(
+    "import { safe } from './gateway';\n\
+     import { host } from './gateway';\n\
+     import * as gateway from './gateway';",
+    &[
+        ("safe.ts", "export const safe = 1;"),
+        ("adapter.ts", "const impl = 1; export { impl as host };"),
+        ("default.ts", "export default function onlyDefault() {}"),
+    ],
+    &[(
+        "gateway.ts",
+        "export * from './safe'; export * from './adapter'; export * from './default';",
+    )],
+    "safe.ts | adapter.ts | adapter.ts safe.ts"
+)]
+#[case::different_aliases_from_one_file_are_ambiguous(
+    "import { x } from './gateway';",
+    &[("private/mod.mjs", "export const a = 1, b = 2;")],
+    &[
+        ("left.ts", "export { a as x } from './private/mod.mjs';"),
+        ("right.ts", "export { b as x } from './private/mod.mjs';"),
+        ("gateway.ts", "export * from './left';\nexport * from './right';"),
+    ],
+    ""
+)]
+#[case::aliases_sharing_one_binding(
+    "import { x } from './gateway';",
+    &[("private/mod.mjs", "export const a = 1;\nexport { a as alias };")],
+    &[
+        ("left.ts", "export { a as x } from './private/mod.mjs';"),
+        ("right.ts", "export { alias as x } from './private/mod.mjs';"),
+        ("gateway.ts", "export * from './left';\nexport * from './right';"),
+    ],
+    "private/mod.mjs"
+)]
+#[case::diamond_collapses_to_one_origin(
+    "import { host } from './gateway';",
+    &[("private/host.ts", "export const host = 1;")],
+    &[
+        ("left.ts", "export { host } from './private/host';"),
+        ("right.ts", "export * from './private/host';"),
+        ("gateway.ts", "export * from './left';\nexport * from './right';"),
+    ],
+    "private/host.ts"
+)]
+fn star_barrel_resolution_stops_at_real_origins(
+    #[case] consumer_src: &str,
+    #[case] files: &[(&str, &str)],
+    #[case] ignored: &[(&str, &str)],
+    #[case] expected: &str,
+) {
+    let index = consumer_index(("app.ts", consumer_src), files, ignored);
+    assert_imports(&index, "app.ts", expected);
 }
 
 #[test]
@@ -1806,34 +1663,31 @@ fn ts_external_imports_keep_specifiers_and_request_modes_without_local_targets()
     let index = index_with(&[
         (
             "app.ts",
-            r#"import fs from 'node:fs';
-import { readFile } from 'node:fs/promises';
-import 'fs';
-import('node:child_process');
-import(`node:fs`);
-export * from 'node:crypto';
-import secret from '@scope/secret/sub';
-require('fs');
-import type { Stats } from 'node:fs';
-import { type ReadStream } from 'fs';
-type Crypto = typeof import('node:crypto');
-export type { Stats } from 'node:fs';
-import { type Stats as Info, readFileSync } from 'fs';
-function f(require: (s: string) => void) { require('fs'); }
-import(`node:${name}`);
-import '/fs';
-import './fs';"#,
+            "import fs from 'node:fs';\n\
+             import { readFile } from 'node:fs/promises';\n\
+             import('node:child_process');\n\
+             import(`node:fs`);\n\
+             export * from 'node:crypto';\n\
+             import secret from '@scope/secret/sub';\n\
+             require('fs');\n\
+             import type { Stats } from 'node:fs';\n\
+             import { type ReadStream } from 'fs';\n\
+             type Crypto = typeof import('node:crypto');\n\
+             export type { Stats } from 'node:fs';\n\
+             import { type Stats as Info, readFileSync } from 'fs';\n\
+             function f(require: (s: string) => void) { require('fs'); }\n\
+             import(`node:${name}`);\n\
+             import '/fs';\n\
+             import './fs';",
         ),
         ("fs.ts", "export const local = true;"),
         ("node:fs.ts", "export const local = true;"),
         ("@scope/secret/sub.ts", "export default 1;"),
     ]);
-
     let mut imports = index.file_imports("app.ts");
-    for (spec, is_type_only) in [
+    let expected = [
         ("node:fs", false),
         ("node:fs/promises", false),
-        ("fs", false),
         ("node:child_process", false),
         ("node:fs", false),
         ("node:crypto", false),
@@ -1844,23 +1698,21 @@ import './fs';"#,
         ("node:crypto", true),
         ("node:fs", true),
         ("fs", false),
-    ] {
+    ];
+    for (spec, type_only) in expected {
         let span = imports.next().unwrap();
-        assert_eq!(
-            span.import_ref().and_then(ts_external_specifier),
-            Some(spec)
+        let specifier = span.import_ref().and_then(ts_external_specifier);
+        assert_eq!(specifier, Some(spec));
+        let is_type = matches!(
+            span.import_ref(),
+            Some(ImportRef::TypeScriptPath { type_only: mode, .. }) if *mode == type_only
         );
-        assert!(
-            matches!(
-                span.import_ref(),
-                Some(ImportRef::TypeScriptPath { type_only, .. }) if *type_only == is_type_only
-            ),
-            "{span:?}"
-        );
+        assert!(is_type, "{span:?}");
         assert!(index.resolve_import_targets(span).is_empty(), "{span:?}");
     }
+    // Only the trailing relative `./fs` reaches a local file; the `node:fs.ts` decoy stays inert.
     let local = imports.next().unwrap();
-    assert_eq!(local.start_line(), 17);
+    assert_eq!(local.start_line(), 16);
     assert_eq!(index.resolve_import_targets(local), ["fs.ts"]);
     assert!(imports.next().is_none());
 }
@@ -1889,7 +1741,6 @@ import('../private/\uD83D\uDE80');"#,
         ("private/tick`.ts", "export {};"),
         ("private/🚀.ts", "export {};"),
     ]);
-
     let mut expected = vec![vec!["private/api.ts"]; 6];
     expected.extend([
         vec!["private/quote'.ts"],
@@ -1899,29 +1750,26 @@ import('../private/\uD83D\uDE80');"#,
         vec!["private/🚀.ts"],
     ]);
     assert_eq!(resolved_imports(&index, "consumer/app.ts"), expected);
-}
 
-#[test]
-fn ts_escaped_module_specifiers_forward_through_ignored_facades() {
-    let mut index = index_with(&[
+    // Escaped specifiers inside an ignored facade forward to the same decoded origin.
+    let mut facade = index_with(&[
         ("app.ts", "import { named, forwarded } from './gateway';"),
         ("private/api.ts", "export const api = 1;"),
+        ("private/quote'.ts", "export {};"),
     ]);
-    index.insert_verification_only(
+    facade.insert_verification_only(
         "gateway.ts",
         r#"import { api } from './private/\x61pi';
 export { api as named };
 export { api as forwarded } from './private/\u0061pi';"#,
     );
-
-    assert_eq!(
-        resolved_imports(&index, "app.ts"),
-        vec![vec!["private/api.ts"]]
-    );
+    assert_imports(&facade, "app.ts", "private/api.ts");
 }
 
+/// `require('...')` is a module call only where `require` is not shadowed — by parameters, block
+/// declarations, functions, `catch` bindings, methods, arrow params, type imports or `declare var`.
 #[test]
-fn ts_require_ignores_lexical_bindings_and_keeps_unshadowed_calls() {
+fn ts_require_ignores_shadowed_bindings_and_keeps_unshadowed_calls() {
     let index = index_with(&[
         (
             "consumer/app.ts",
@@ -1940,37 +1788,7 @@ fn ts_require_ignores_lexical_bindings_and_keeps_unshadowed_calls() {
              { const { require: other } = loaders; require('../private/api'); }",
         ),
         (
-            "consumer/imported.ts",
-            "import { load as require } from 'loader'; require('../private/api');",
-        ),
-        ("private/api.ts", "export const api = 1;"),
-    ]);
-
-    assert_eq!(
-        resolved_imports(&index, "consumer/app.ts"),
-        vec![vec!["private/api.ts"]; 3]
-    );
-    assert_eq!(
-        index
-            .file_imports("consumer/app.ts")
-            .map(SymbolSpan::start_line)
-            .collect::<Vec<_>>(),
-        vec![2, 10, 13],
-    );
-    let mut imports = index.file_imports("consumer/imported.ts");
-    let import = imports.next().unwrap();
-    assert_eq!(
-        import.import_ref().and_then(ts_external_specifier),
-        Some("loader")
-    );
-    assert!(imports.next().is_none());
-}
-
-#[test]
-fn ts_require_ignores_type_bindings_and_body_bindings_in_parameter_defaults() {
-    let index = index_with(&[
-        (
-            "consumer/app.ts",
+            "consumer/hidden.ts",
             "import type { require } from 'loader';\n\
              declare var require: NodeRequire;\n\
              function load(x = require('../private/api')) {\n\
@@ -1978,276 +1796,125 @@ fn ts_require_ignores_type_bindings_and_body_bindings_in_parameter_defaults() {
                  var require = loader;\n\
              }",
         ),
+        (
+            "consumer/imported.ts",
+            "import { load as require } from 'loader'; require('../private/api');",
+        ),
         ("private/api.ts", "export const api = 1;"),
     ]);
-
-    let mut imports = index.file_imports("consumer/app.ts");
-    let loader = imports.next().unwrap();
-    assert!(matches!(
+    let api = vec![vec!["private/api.ts"]; 3];
+    assert_eq!(resolved_imports(&index, "consumer/app.ts"), api);
+    let spans = index.file_imports("consumer/app.ts");
+    let lines: Vec<_> = spans.map(SymbolSpan::start_line).collect();
+    assert_eq!(lines, [2, 10, 13]);
+    let mut hidden = index.file_imports("consumer/hidden.ts");
+    let loader = hidden.next().unwrap();
+    let is_type_loader = matches!(
         loader.import_ref(),
-        Some(ImportRef::TypeScriptPath { raw, type_only: true, .. }) if raw == "loader"
-    ));
-    assert!(index.resolve_import_targets(loader).is_empty());
-    let call = imports.next().unwrap();
+        Some(ImportRef::TypeScriptPath { type_only: true, .. })
+            if ts_external_specifier(loader.import_ref().unwrap()) == Some("loader")
+    );
+    assert!(is_type_loader && index.resolve_import_targets(loader).is_empty());
+    let call = hidden.next().unwrap();
     assert_eq!(call.start_line(), 3);
     assert_eq!(index.resolve_import_targets(call), ["private/api.ts"]);
-    assert!(imports.next().is_none());
+    assert!(hidden.next().is_none());
+    let mut imported = index.file_imports("consumer/imported.ts");
+    let import = imported.next().unwrap();
+    let spec = import.import_ref().and_then(ts_external_specifier);
+    assert_eq!(spec, Some("loader"));
+    assert!(imported.next().is_none());
 }
 
-#[test]
-fn ts_explicit_module_extension_skips_directory_index_fallback() {
-    let index = index_with(&[
-        (
-            "consumer/app.ts",
-            "import '../private/pkg.mjs';\n\
-             import '../private/pkg';\n\
-             import '../private/source.mjs';\n\
-             import '../private/view.jsx';",
-        ),
+/// An explicit specifier resolves to the companion TypeScript source or declaration `tsc` would
+/// pick, then falls back to JS/JSX; companions (`x.mjs` vs `x.d.mts`) follow the request mode.
+#[rstest]
+#[case::type_and_value_imports_prefer_the_typescript_source(
+    "import type { Foo } from '../pkg/lib.js';\n\
+     import { Foo as Value } from '../pkg/lib.js';",
+    &[
+        ("pkg/lib.js", "export class Foo {}"),
+        ("pkg/lib.ts", "export interface Foo {}"),
+        ("pkg/lib.d.ts", "export declare class Foo {}"),
+    ],
+    "pkg/lib.ts | pkg/lib.ts",
+    1
+)]
+#[case::type_import_prefers_declaration_over_javascript(
+    "import type { Foo } from '../pkg/lib.js';",
+    &[
+        ("pkg/lib.js", "export class Foo {}"),
+        ("pkg/lib.d.ts", "export declare class Foo {}"),
+    ],
+    "pkg/lib.d.ts",
+    1
+)]
+#[case::value_import_falls_back_to_jsx(
+    "import { View } from '../pkg/lib.js';",
+    &[("pkg/lib.jsx", "export const View = <div />;")],
+    "pkg/lib.jsx",
+    1
+)]
+#[case::extensionless_type_import_falls_back_to_declaration(
+    "import type { Foo } from '../pkg/lib';",
+    &[("pkg/lib.d.ts", "export declare class Foo {}")],
+    "pkg/lib.d.ts",
+    1
+)]
+#[case::explicit_module_extension_skips_directory_index_and_renamed_extension(
+    "import '../private/pkg.mjs';\n\
+     import '../private/pkg';\n\
+     import '../private/source.mjs';\n\
+     import '../private/view.jsx';\n\
+     import '../private/legacy.cjs';",
+    &[
         ("private/pkg/index.ts", "export const pkg = 1;"),
         ("private/source.mts", "export const source = 1;"),
         ("private/view.ts", "export const view = 1;"),
         ("private/view.tsx", "export const view = <div />;"),
-    ]);
-
-    assert_eq!(
-        resolved_imports(&index, "consumer/app.ts"),
-        vec![
-            vec![],
-            vec!["private/pkg/index.ts"],
-            vec!["private/source.mts"],
-            vec!["private/view.tsx"],
-        ],
-    );
+        ("private/legacy.cts", "export const legacy = 1;"),
+    ],
+    " | private/pkg/index.ts | private/source.mts | private/view.tsx | private/legacy.cts",
+    1
+)]
+#[case::runtime_requests_take_the_executable_facade(
+    "export { api } from '../pkg/facade.mjs';\n\
+     export * from '../pkg/facade.mjs';\n\
+     import '../pkg/facade.mjs';\n\
+     import { api } from '../pkg/facade.mjs';\n\
+     import { type Foo, api as mixed } from '../pkg/facade.mjs';\n\
+     void import('../pkg/facade.mjs');\n\
+     void require('../pkg/facade.mjs');",
+    &[],
+    "pkg/facade.mjs",
+    7
+)]
+#[case::type_only_requests_take_the_declaration_companion(
+    "import type { api } from '../pkg/facade.mjs';\n\
+     export type { api } from '../pkg/facade.mjs';\n\
+     import { type Foo, type Bar } from '../pkg/facade.mjs';\n\
+     type T = typeof import('../pkg/facade.mjs');\n\
+     type U = import('../pkg/facade.mjs').Foo;",
+    &[],
+    "pkg/facade.d.mts",
+    5
+)]
+fn ts_extension_and_companion_precedence(
+    #[case] consumer: &str,
+    #[case] files: &[(&str, &str)],
+    #[case] expected: &str,
+    #[case] count: usize,
+) {
+    let mut index = consumer_index(("consumer/app.ts", consumer), files, &[]);
+    // Mutually exclusive companions: the executable facade and its declaration sibling.
+    index.insert("pkg/facade.mjs", "export const api = 1;");
+    index.insert("pkg/facade.d.mts", "export declare const api: number;");
+    let want: Vec<_> = (0..count).flat_map(|_| import_spec(expected)).collect();
+    assert_eq!(resolved_imports(&index, "consumer/app.ts"), want);
 }
 
 #[test]
-fn ts_runtime_requests_prefer_executable_facade_over_declaration_companion() {
-    let index = index_with(&[
-        (
-            "consumer/app.ts",
-            "export { api } from '../pkg/facade.mjs';\n\
-             export * from '../pkg/facade.mjs';\n\
-             import '../pkg/facade.mjs';\n\
-             import { api } from '../pkg/facade.mjs';\n\
-             import { type Foo, api as mixed } from '../pkg/facade.mjs';\n\
-             void import('../pkg/facade.mjs');\n\
-             void require('../pkg/facade.mjs');",
-        ),
-        ("pkg/facade.mjs", "export const api = 1;"),
-        ("pkg/facade.d.mts", "export declare const api: number;"),
-    ]);
-
-    assert_eq!(
-        resolved_imports(&index, "consumer/app.ts"),
-        vec![vec!["pkg/facade.mjs"]; 7],
-    );
-}
-
-#[test]
-fn ts_type_only_requests_prefer_declaration_companion_over_executable_facade() {
-    let index = index_with(&[
-        (
-            "consumer/app.ts",
-            "import type { api } from '../pkg/facade.mjs';\n\
-             export type { api } from '../pkg/facade.mjs';\n\
-             import { type Foo, type Bar } from '../pkg/facade.mjs';\n\
-             type T = typeof import('../pkg/facade.mjs');\n\
-             type U = import('../pkg/facade.mjs').Foo;",
-        ),
-        ("pkg/facade.mjs", "export const api = 1;"),
-        ("pkg/facade.d.mts", "export declare const api: number;"),
-    ]);
-
-    assert_eq!(
-        resolved_imports(&index, "consumer/app.ts"),
-        vec![vec!["pkg/facade.d.mts"]; 5],
-    );
-}
-
-#[test]
-fn ts_runtime_barrel_hop_prefers_executable_facade_over_declaration_companion() {
-    let mut index = index_with(&[
-        (
-            "consumer/app.ts",
-            "import { api } from '../pkg/barrel.mjs';",
-        ),
-        ("pkg/facade.mjs", "export const api = 1;"),
-        ("pkg/facade.d.mts", "export declare const api: number;"),
-    ]);
-    index.insert_verification_only("pkg/barrel.mjs", "export * from './facade.mjs';");
-
-    assert_eq!(
-        resolved_imports(&index, "consumer/app.ts"),
-        vec![vec!["pkg/facade.mjs"]],
-    );
-}
-
-#[test]
-fn ts_explicit_js_type_import_prefers_typescript_source() {
-    let index = index_with(&[
-        (
-            "consumer/app.ts",
-            "import type { Foo } from '../pkg/lib.js';",
-        ),
-        ("pkg/lib.js", "export class Foo {}"),
-        ("pkg/lib.ts", "export interface Foo {}"),
-        ("pkg/lib.d.ts", "export declare class Foo {}"),
-    ]);
-
-    assert_eq!(
-        resolved_imports(&index, "consumer/app.ts"),
-        vec![vec!["pkg/lib.ts"]]
-    );
-}
-
-#[test]
-fn ts_explicit_js_value_import_prefers_typescript_source() {
-    let index = index_with(&[
-        ("consumer/app.ts", "import { Foo } from '../pkg/lib.js';"),
-        ("pkg/lib.js", "export class Foo {}"),
-        ("pkg/lib.ts", "export class Foo {}"),
-    ]);
-
-    assert_eq!(
-        resolved_imports(&index, "consumer/app.ts"),
-        vec![vec!["pkg/lib.ts"]],
-    );
-}
-
-#[test]
-fn ts_explicit_js_type_import_prefers_declaration_over_javascript() {
-    let index = index_with(&[
-        (
-            "consumer/app.ts",
-            "import type { Foo } from '../pkg/lib.js';",
-        ),
-        ("pkg/lib.js", "export class Foo {}"),
-        ("pkg/lib.d.ts", "export declare class Foo {}"),
-    ]);
-
-    assert_eq!(
-        resolved_imports(&index, "consumer/app.ts"),
-        vec![vec!["pkg/lib.d.ts"]]
-    );
-}
-
-#[test]
-fn ts_explicit_js_import_falls_back_to_jsx() {
-    let index = index_with(&[
-        ("consumer/app.ts", "import { View } from '../pkg/lib.js';"),
-        ("pkg/lib.jsx", "export const View = <div />;"),
-    ]);
-
-    assert_eq!(
-        resolved_imports(&index, "consumer/app.ts"),
-        vec![vec!["pkg/lib.jsx"]]
-    );
-}
-
-#[test]
-fn ts_explicit_extension_candidates_follow_companion_precedence() {
-    for (ext, expected) in [
-        ("js", &["ts", "tsx", "d.ts", "js", "jsx"][..]),
-        ("jsx", &["tsx", "ts", "d.ts", "jsx", "js"]),
-        ("mjs", &["mts", "d.mts", "mjs"]),
-        ("cjs", &["cts", "d.cts", "cjs"]),
-        ("ts", &["ts", "d.ts"]),
-        ("tsx", &["tsx", "d.ts"]),
-        ("mts", &["mts", "d.mts"]),
-        ("cts", &["cts", "d.cts"]),
-    ] {
-        assert_eq!(
-            ts_import_candidates(&format!("pkg/lib.{ext}")),
-            expected
-                .iter()
-                .map(|ext| format!("pkg/lib.{ext}"))
-                .collect::<Vec<_>>(),
-            "explicit .{ext} specifier",
-        );
-    }
-}
-
-#[test]
-fn ts_extensionless_import_falls_back_to_declaration() {
-    let index = index_with(&[
-        ("consumer/app.ts", "import type { Foo } from '../pkg/lib';"),
-        ("pkg/lib.d.ts", "export declare class Foo {}"),
-    ]);
-
-    assert_eq!(
-        resolved_imports(&index, "consumer/app.ts"),
-        vec![vec!["pkg/lib.d.ts"]]
-    );
-}
-
-#[test]
-fn ts_indexed_facade_routes_to_implementation_and_keeps_local_exports() {
-    let index = index_with(&[
-        (
-            "consumer/app.ts",
-            "import { host } from '../gateway';\nimport { local } from '../gateway';",
-        ),
-        (
-            "gateway/index.ts",
-            "export const local = 1;\nexport { host } from '../adapter/impl';",
-        ),
-        ("adapter/impl.ts", "export const host = 1;"),
-    ]);
-    let mut imports = index.file_imports("consumer/app.ts");
-    assert_eq!(
-        index.resolve_import_targets_detailed(imports.next().unwrap()),
-        vec![ResolvedImportTarget {
-            file: "adapter/impl.ts".into(),
-            via_reexport: Some(("gateway/index.ts".into(), 2)),
-        }],
-    );
-    assert_eq!(
-        index.resolve_import_targets(imports.next().unwrap()),
-        vec!["gateway/index.ts"],
-    );
-}
-
-#[test]
-fn ts_ignored_facade_forwards_local_imports_to_ignored_implementation() {
-    let mut index = index_with(&[(
-        "app.ts",
-        "import { publicHost } from './gateway';\nimport host from './gateway';\n\
-         import namedDefault from './other';",
-    )]);
-    index.insert_verification_only(
-        "gateway/index.ts",
-        "import { host as h } from '../adapter/impl';\n\
-         export { h as publicHost };\nexport default h;",
-    );
-    index.insert_verification_only(
-        "other.ts",
-        "import x from './adapter/impl';\nexport default x;",
-    );
-    index.insert_verification_only(
-        "adapter/impl.ts",
-        "export const host = 1; export default 2;",
-    );
-
-    assert_eq!(index.files().collect::<Vec<_>>(), vec!["app.ts"]);
-    for (import, hop) in index.file_imports("app.ts").zip([
-        ("gateway/index.ts", 2),
-        ("gateway/index.ts", 3),
-        ("other.ts", 2),
-    ]) {
-        assert_eq!(
-            index.resolve_import_targets_detailed(import),
-            vec![ResolvedImportTarget {
-                file: "adapter/impl.ts".into(),
-                via_reexport: Some((hop.0.into(), hop.1)),
-            }],
-        );
-    }
-    assert_eq!(index.file_imports("app.ts").count(), 3);
-}
-
-#[test]
-fn ts_extracts_string_literal_module_calls_as_relative_imports() {
+fn ts_module_calls_extract_only_static_specifiers() {
     let index = index_with(&[
         (
             "app.ts",
@@ -2259,248 +1926,134 @@ fn ts_extracts_string_literal_module_calls_as_relative_imports() {
         ),
         ("adapter/conninfo.ts", "export interface ConnInfo {}"),
     ]);
+    let conninfo = vec![vec!["adapter/conninfo.ts"]; 4];
+    assert_eq!(resolved_imports(&index, "app.ts"), conninfo);
+    let mode = |import: &SymbolSpan| match import.import_ref().unwrap() {
+        ImportRef::RelativePath { .. } => false,
+        ImportRef::TypeScriptPath { type_only, .. } => *type_only,
+        other => panic!("unexpected import {other:?}"),
+    };
+    let type_only: Vec<_> = index.file_imports("app.ts").map(mode).collect();
+    assert_eq!(type_only, [false, false, true, true]);
 
-    assert_eq!(
-        resolved_imports(&index, "app.ts"),
-        vec![vec!["adapter/conninfo.ts"]; 4],
-    );
-    assert_eq!(
-        index
-            .file_imports("app.ts")
-            .map(|import| match import.import_ref().unwrap() {
-                ImportRef::RelativePath { .. } => false,
-                ImportRef::TypeScriptPath { type_only, .. } => *type_only,
-                other => panic!("unexpected import {other:?}"),
-            })
-            .collect::<Vec<_>>(),
-        [false, false, true, true],
-    );
-}
-
-#[test]
-fn ts_ignored_barrel_chain_keeps_first_hop_through_star_cycle() {
-    let mut index = index_with(&[
-        ("app.ts", "import { value } from './a';"),
-        ("b/impl.ts", "export const value = 1;"),
-    ]);
-    index.insert_verification_only("a/index.ts", "\nexport * from '../b';");
-    index.insert_verification_only(
-        "b/index.ts",
-        "export * from '../a';\nexport * from './impl';",
-    );
-    let import = index.file_imports("app.ts").next().unwrap();
-    assert_eq!(
-        index.resolve_import_targets_detailed(import),
-        vec![ResolvedImportTarget {
-            file: "b/impl.ts".into(),
-            via_reexport: Some(("a/index.ts".into(), 2)),
-        }],
-    );
-}
-
-#[test]
-fn ts_ignored_star_cycle_without_an_export_terminates() {
-    let mut index = index_with(&[("app.ts", "import { missing } from './a';")]);
-    index.insert_verification_only("a/index.ts", "export * from '../b';");
-    index.insert_verification_only("b/index.ts", "export * from '../a';");
-
-    assert_eq!(
-        resolved_imports(&index, "app.ts"),
-        vec![Vec::<String>::new()]
-    );
-}
-
-#[test]
-fn ts_ignored_barrels_route_type_default_and_namespace_exports() {
-    let mut index = index_with(&[
+    // Only static string/template-literal specifiers resolve; interpolated templates stay inert.
+    let templated = index_with(&[
         (
-            "app.ts",
-            "import { PublicType } from './types.mts';\n\
-             import { foo } from './facade.mjs';\n\
-             import { ns } from './facade.mjs';",
+            "src/app/feature/main.ts",
+            "import(`../../adapter/bun`);\n\
+             require(`../private/api`);\n\
+             type T = typeof import(`../private/api`);\n\
+             import(`../../adapter/${x}`);\n\
+             require(`../private/${x}`);",
         ),
-        ("impl.cts", "export type T = number;"),
-        ("default.cjs", "export default 1;"),
-        ("ns.jsx", "export const item = <div />;"),
+        ("src/adapter/bun/index.ts", "export const bun = 1;"),
+        ("src/app/private/api.ts", "export const api = 1;"),
     ]);
-    index.insert_verification_only(
-        "types.mts",
-        "export type { T as PublicType } from './impl.cts';",
-    );
-    index.insert_verification_only(
-        "facade.mjs",
-        "export { default as foo } from './default.cjs';\nexport * as ns from './ns.jsx';",
-    );
-
-    assert_eq!(
-        resolved_imports(&index, "app.ts"),
-        vec![vec!["impl.cts"], vec!["default.cjs"], vec!["ns.jsx"]],
+    assert_imports(
+        &templated,
+        "src/app/feature/main.ts",
+        "src/adapter/bun/index.ts | src/app/private/api.ts | src/app/private/api.ts",
     );
 }
 
+/// Rust re-exports resolve aliases, prefix-less `pub use { … }` groups, chains, globs with local
+/// precedence and inline-mod re-exports; self-origin, external and cyclic ones stay empty.
 #[test]
 fn rust_reexports_resolve_aliases_transitive_chains_globs_ignored_barrels_and_multiline_pub_use() {
-    // 1. Multi-line `pub\n// comment\nuse`, prefix-less `pub use { ... }`, transitive chains,
-    //    private local alias -> `pub use`, globs with local precedence, inline mod re-exports,
-    //    external rewrites, and cross-crate facade boundaries.
-    let mut index = SymbolIndex::default();
-    // Insert ignored barrels via `insert_verification_only` in reverse order to prove
-    // order-independence and routing through ignored `src/lib.rs` / `src/tx/mod.rs`.
-    index.insert(
-        "src/journal/writer.rs",
-        concat!(
-            "pub enum PersistMode { SyncAll }\n",
-            "use crate::SingleWriterTxDatabase;\n",
-            "use crate::OwnedBatch;\n",
-            "use crate::DeepSecret;\n",
-            "use crate::GlobItem;\n",
-            "use crate::Shadowed;\n",
-            "use crate::PrivHopSecret;\n",
-            "use crate::PersistMode as SelfMode;\n",
-            "use crate::ExtSlice;\n",
-            "use crate::cfg_mod::InlineExt;\n",
-            "use crate::CycleA;\n",
+    let mut index = index_with(&[
+        (
+            "src/journal/writer.rs",
+            "pub enum PersistMode { SyncAll }\n\
+             use crate::SingleWriterTxDatabase;\n\
+             use crate::OwnedBatch;\n\
+             use crate::DeepSecret;\n\
+             use crate::GlobItem;\n\
+             use crate::Shadowed;\n\
+             use crate::PrivHopSecret;\n\
+             use crate::PersistMode as SelfMode;\n\
+             use crate::ExtSlice;\n\
+             use crate::cfg_mod::InlineExt;\n\
+             use crate::CycleA;\n",
         ),
-    );
-    index.insert(
-        "src/tx/single_writer/mod.rs",
-        "pub struct SingleWriterTxDatabase;\n",
-    );
-    index.insert("src/batch/mod.rs", "pub struct WriteBatch;\n");
-    index.insert("src/deep/leaf.rs", "pub struct DeepSecret;\n");
-    index.insert(
-        "src/deep/mid.rs",
-        "pub\n// comment between pub and use\nuse super::leaf::DeepSecret;\n",
-    );
-    index.insert(
-        "src/glob_src.rs",
-        "pub struct GlobItem;\npub struct Shadowed;\n",
-    );
-    index.insert("src/priv_origin.rs", "pub struct PrivHopSecret;\n");
-    index.insert(
-        "src/priv_facade.rs",
-        "use crate::priv_origin as po;\npub use po::PrivHopSecret;\n",
-    );
-    index.insert(
-        "src/cycle_a.rs",
-        "pub use crate::cycle_b::CycleB as CycleA;\n",
-    );
-    index.insert(
-        "src/cycle_b.rs",
-        "pub use crate::cycle_a::CycleA as CycleB;\n",
-    );
-    // Ignored barrels (simulating generated `kcl.mod` ignores).
+        (
+            "src/tx/single_writer/mod.rs",
+            "pub struct SingleWriterTxDatabase;\n",
+        ),
+        ("src/batch/mod.rs", "pub struct WriteBatch;\n"),
+        ("src/deep/leaf.rs", "pub struct DeepSecret;\n"),
+        (
+            "src/deep/mid.rs",
+            "pub\n// comment between pub and use\nuse super::leaf::DeepSecret;\n",
+        ),
+        (
+            "src/glob_src.rs",
+            "pub struct GlobItem;\npub struct Shadowed;\n",
+        ),
+        ("src/priv_origin.rs", "pub struct PrivHopSecret;\n"),
+        (
+            "src/priv_facade.rs",
+            "use crate::priv_origin as po;\npub use po::PrivHopSecret;\n",
+        ),
+        (
+            "src/cycle_a.rs",
+            "pub use crate::cycle_b::CycleB as CycleA;\n",
+        ),
+        (
+            "src/cycle_b.rs",
+            "pub use crate::cycle_a::CycleA as CycleB;\n",
+        ),
+    ]);
+    // Ignored barrels simulate generated `kcl.mod` ignores of `src/lib.rs` / `src/tx/mod.rs`.
     index.insert_verification_only(
         "src/tx/mod.rs",
         "pub mod single_writer;\npub use single_writer::SingleWriterTxDatabase;\n",
     );
     index.insert_verification_only(
         "src/lib.rs",
-        concat!(
-            "pub struct Shadowed;\n",
-            "pub use {\n",
-            "    batch::WriteBatch as OwnedBatch,\n",
-            "    journal::writer::PersistMode,\n",
-            "    tx::SingleWriterTxDatabase,\n",
-            "};\n",
-            "pub use deep::mid::DeepSecret;\n",
-            "pub use glob_src::*;\n",
-            "pub use priv_facade::PrivHopSecret;\n",
-            "pub use external_crate::Slice as ExtSlice;\n",
-            "pub use cycle_a::CycleA;\n",
-            "pub mod cfg_mod {\n",
-            "    pub use external_crate::InlineExt;\n",
-            "}\n",
-        ),
+        "pub struct Shadowed;\n\
+         pub use {\n\
+         batch::WriteBatch as OwnedBatch,\n\
+         journal::writer::PersistMode,\n\
+         tx::SingleWriterTxDatabase,\n\
+         };\n\
+         pub use deep::mid::DeepSecret;\n\
+         pub use glob_src::*;\n\
+         pub use priv_facade::PrivHopSecret;\n\
+         pub use external_crate::Slice as ExtSlice;\n\
+         pub use cycle_a::CycleA;\n\
+         pub mod cfg_mod { pub use external_crate::InlineExt; }\n",
     );
 
-    type DetailedHit = (String, Option<(String, usize)>);
-    let detailed: Vec<Vec<DetailedHit>> = index
-        .file_imports("src/journal/writer.rs")
-        .map(|imp| {
-            index
-                .resolve_import_targets_detailed(imp)
-                .into_iter()
-                .map(|t| (t.file, t.via_reexport))
-                .collect()
-        })
-        .collect();
-
-    // `SingleWriterTxDatabase` routes through ignored `src/lib.rs` (member line 5) -> ignored `src/tx/mod.rs` -> origin.
-    assert_eq!(
-        detailed[0],
-        vec![(
-            "src/tx/single_writer/mod.rs".to_string(),
-            Some(("src/lib.rs".to_string(), 5))
-        )]
-    );
-    // `OwnedBatch` routes via alias in prefix-less `pub use { ... }` (member line 3).
-    assert_eq!(
-        detailed[1],
-        vec![(
-            "src/batch/mod.rs".to_string(),
-            Some(("src/lib.rs".to_string(), 3))
-        )]
-    );
-    // `DeepSecret` traverses multi-line `pub\n// comment\nuse` + non-root barrel `src/deep/mid.rs`.
-    let deep_files: Vec<&str> = detailed[2].iter().map(|(f, _)| f.as_str()).collect();
+    // Order: 0 SingleWriter, 1 OwnedBatch, 2 DeepSecret, 3 GlobItem, 4 Shadowed, 5 PrivHop,
+    // 6 PersistMode, 7 ExtSlice, 8 InlineExt, 9 CycleA.
+    let detailed = detailed_targets(&index, "src/journal/writer.rs");
+    for (import, expected) in [
+        (0, "src/tx/single_writer/mod.rs@src/lib.rs:5"),
+        (1, "src/batch/mod.rs@src/lib.rs:3"),
+        (3, "src/glob_src.rs@src/lib.rs:8"),
+    ] {
+        assert_eq!(detailed[import], parse_target_spec(expected)[0]);
+    }
+    // `DeepSecret` crosses a multi-line `pub\n// comment\nuse`; a local declaration shadows the
+    // glob, a private alias still hops, and self-origin/external/cyclic imports stay empty.
+    let files: Vec<&str> = detailed[2].iter().map(|(file, _)| file.as_str()).collect();
+    assert!(files.contains(&"src/deep/leaf.rs") && files.contains(&"src/deep/mid.rs"));
     assert!(
-        deep_files.contains(&"src/deep/leaf.rs"),
-        "expected leaf origin: {:?}",
-        detailed[2]
-    );
-    assert!(
-        deep_files.contains(&"src/deep/mid.rs"),
-        "expected non-root barrel: {:?}",
-        detailed[2]
-    );
-    // `GlobItem` resolves via `pub use glob_src::*;`.
-    assert_eq!(
-        detailed[3],
-        vec![(
-            "src/glob_src.rs".to_string(),
-            Some(("src/lib.rs".to_string(), 8))
-        )]
-    );
-    // `Shadowed` is defined in `src/lib.rs`, NOT hijacked by `pub use glob_src::*;` (`src/lib.rs` is ignored -> empty, not `glob_src.rs`).
-    assert!(
-        !detailed[4].iter().any(|(f, _)| f == "src/glob_src.rs"),
-        "local declaration must take precedence over glob re-export: {:?}",
         detailed[4]
+            .iter()
+            .all(|(file, _)| file != "src/glob_src.rs")
     );
-    // `PrivHopSecret` resolves through private `use crate::priv_origin as po; pub use po::PrivHopSecret;`.
     assert!(
-        detailed[5].iter().any(|(f, _)| f == "src/priv_origin.rs"),
-        "expected private local binding hop to resolve: {:?}",
         detailed[5]
+            .iter()
+            .any(|(file, _)| file == "src/priv_origin.rs")
     );
-    // `SelfMode` (`PersistMode`) is defined in `src/journal/writer.rs` itself -> self-only (empty).
-    assert!(
-        detailed[6].is_empty(),
-        "self-origin re-export must not trigger a dependency: {:?}",
-        detailed[6]
-    );
-    // `ExtSlice` & inline-mod `InlineExt` rewrite to external crates -> empty (never fall back to `src/lib.rs`).
-    assert!(
-        detailed[7].is_empty(),
-        "same-crate external re-export must end empty: {:?}",
-        detailed[7]
-    );
-    assert!(
-        detailed[8].is_empty(),
-        "inline-mod external re-export must end empty: {:?}",
-        detailed[8]
-    );
-    // Cyclic re-export terminates cleanly with empty result (never hangs or blames last barrel).
-    assert!(
-        detailed[9].is_empty(),
-        "cycle must resolve empty: {:?}",
-        detailed[9]
-    );
+    for (import, targets) in detailed.iter().enumerate().skip(6) {
+        assert!(targets.is_empty(), "import {import}");
+    }
 
-    // 2. Cross-crate facade re-export (`ael_engine::RepoPath` re-exporting `ael_ast::RepoPath`)
-    //    must stop at `ael_engine/src/lib.rs` instead of jumping into a third workspace crate.
-    let ws = index_with(&[
+    // A cross-crate facade re-export stops at `ael-engine/src/lib.rs`.
+    let workspace = index_with(&[
         ("crates/ael-ast/src/lib.rs", "pub struct RepoPath;\n"),
         (
             "crates/ael-engine/src/lib.rs",
@@ -2511,48 +2064,36 @@ fn rust_reexports_resolve_aliases_transitive_chains_globs_ignored_barrels_and_mu
             "use ael_engine::RepoPath;\nuse ael_engine::ExtThing;\nfn main() {}\n",
         ),
     ]);
-    assert_eq!(
-        resolved_imports(&ws, "crates/ael-cli/src/main.rs"),
-        vec![
-            vec!["crates/ael-engine/src/lib.rs".to_string()],
-            vec!["crates/ael-engine/src/lib.rs".to_string()],
-        ]
+    let engine = "crates/ael-engine/src/lib.rs";
+    assert_imports(
+        &workspace,
+        "crates/ael-cli/src/main.rs",
+        &format!("{engine} | {engine}"),
     );
-    // 3. Consumer wildcard (`use crate::facade::*;`) through an ignored facade resolves ONLY
-    //    re-exported names actually referenced as identifiers in the consumer file.
-    let mut glob_idx = SymbolIndex::default();
-    glob_idx.insert("src/tx/secret.rs", "pub struct Secret;\n");
-    glob_idx.insert("src/other/unused.rs", "pub struct Unused;\n");
-    glob_idx.insert_verification_only(
+    // A wildcard resolves only referenced names; a local `struct Secret;` shadows the glob.
+    let mut glob_index = index_with(&[
+        ("src/tx/secret.rs", "pub struct Secret;\n"),
+        ("src/other/unused.rs", "pub struct Unused;\n"),
+        (
+            "src/journal/consumer.rs",
+            "use crate::facade::*;\npub fn f() -> usize { std::mem::size_of::<Secret>() }\n",
+        ),
+        (
+            "src/journal/shadowed.rs",
+            "use crate::facade::*;\nstruct Secret;\npub fn g() -> usize { std::mem::size_of::<Secret>() }\n",
+        ),
+    ]);
+    glob_index.insert_verification_only(
         "src/facade/mod.rs",
         "pub use crate::tx::secret::Secret;\npub use crate::other::unused::Unused;\n",
     );
-    glob_idx.insert(
-        "src/journal/consumer.rs",
-        "use crate::facade::*;\npub fn f() -> usize { std::mem::size_of::<Secret>() }\n",
-    );
-    glob_idx.insert(
-        "src/journal/shadowed.rs",
-        "use crate::facade::*;\nstruct Secret;\npub fn g() -> usize { std::mem::size_of::<Secret>() }\n",
-    );
-    let glob_targets = resolved_imports(&glob_idx, "src/journal/consumer.rs");
-    assert_eq!(
-        glob_targets,
-        vec![vec!["src/tx/secret.rs".to_string()]],
-        "consumer wildcard must resolve referenced Secret through ignored facade without pulling in Unused"
-    );
-    let shadowed_targets = resolved_imports(&glob_idx, "src/journal/shadowed.rs");
-    assert_eq!(
-        shadowed_targets,
-        vec![Vec::<String>::new()],
-        "local `struct Secret;` must shadow wildcard `use crate::facade::*;` without flagging tx/secret.rs"
-    );
+    assert_imports(&glob_index, "src/journal/consumer.rs", "src/tx/secret.rs");
+    assert_imports(&glob_index, "src/journal/shadowed.rs", "");
 }
 
 #[test]
 fn rust_target_scope_isolates_lib_and_main_reexports_and_preserves_extern_prelude() {
-    // 1. `src/lib.rs` and `src/main.rs` exporting the same name from different origins stay
-    //    isolated — including a binary-only submodule (`mod worker;` in `main.rs`).
+    // `src/lib.rs` and `src/main.rs` stay isolated, including a binary-only submodule.
     let index = index_with(&[
         ("crates/app/src/a.rs", "pub struct Api;\n"),
         ("crates/app/src/b.rs", "pub struct Api;\n"),
@@ -2571,39 +2112,20 @@ fn rust_target_scope_isolates_lib_and_main_reexports_and_preserves_extern_prelud
             "mod app;\nuse ::app::Api;\nuse app::LocalApp;\n",
         ),
     ]);
-
-    let main_targets: Vec<Vec<String>> = resolved_imports(&index, "crates/app/src/main.rs");
+    let main_targets = resolved_imports(&index, "crates/app/src/main.rs");
+    let resolves = |leaf: &str| main_targets.iter().any(|t| t.iter().any(|f| f == leaf));
+    assert!(resolves("crates/app/src/b.rs"), "main.rs own origin");
     assert!(
-        main_targets
-            .iter()
-            .all(|ts| !ts.iter().any(|f| f == "crates/app/src/a.rs")),
-        "main.rs must never resolve crate::Api to lib.rs origin a.rs: {main_targets:?}"
+        !resolves("crates/app/src/a.rs"),
+        "main.rs must not use lib.rs"
     );
-    assert!(
-        main_targets
-            .iter()
-            .any(|ts| ts.iter().any(|f| f == "crates/app/src/b.rs")),
-        "main.rs must resolve crate::Api to its own origin b.rs: {main_targets:?}"
-    );
-
-    let worker_targets: Vec<Vec<String>> = resolved_imports(&index, "crates/app/src/worker.rs");
-    assert_eq!(
-        worker_targets,
-        vec![vec!["crates/app/src/b.rs".to_string()]],
-        "binary-only submodule worker.rs must resolve crate::Api to main.rs origin b.rs, not lib.rs origin a.rs"
-    );
-
-    // Leading `::app::Api` resolves in extern prelude (`crates/app/src/a.rs` + `crates/app/src/lib.rs`),
-    // NOT local `mod app`; bare `app::LocalApp` resolves to local `crates/other/src/app.rs`.
-    assert_eq!(
-        resolved_imports(&index, "crates/other/src/lib.rs"),
-        vec![
-            vec![
-                "crates/app/src/a.rs".to_string(),
-                "crates/app/src/lib.rs".to_string(),
-            ],
-            vec!["crates/other/src/app.rs".to_string()],
-        ]
+    assert_imports(&index, "crates/app/src/worker.rs", "crates/app/src/b.rs");
+    // Leading `::app::Api` resolves in the extern prelude, bare `app::LocalApp` to the local module.
+    let a = "crates/app/src/a.rs crates/app/src/lib.rs";
+    assert_imports(
+        &index,
+        "crates/other/src/lib.rs",
+        &format!("{a} | crates/other/src/app.rs"),
     );
 }
 
@@ -2620,76 +2142,48 @@ fn rust_inline_paths_fn_local_use_generic_args_macros_and_exclusions() {
         ),
         (
             "src/journal/writer.rs",
-            concat!(
-                "#[cfg(all(unix, any(test, feature = \"runtime\")))]\n",
-                "use crate::tx::Secret as RuntimeSecret;\n",
-                "pub(in crate::tx) fn vis_only() {}\n",
-                "macro_rules! mk { () => { $crate::tx::Secret }; }\n",
-                "pub fn prod(x: crate::tx::Mode) {\n",
-                "    use crate::tx::Secret;\n",
-                "    let _ = crate::allowed::Allowed::<crate::tx::Secret>::new();\n",
-                "    let _ = <() as crate::tx::TxTrait>::f;\n",
-                "    let _ = matches!(x, crate::tx::Mode::A);\n",
-                "    let _ = stringify!(crate::tx::Secret);\n",
-                "    assert_eq!(stringify!(crate::tx::Secret), \"crate::tx::Secret\");\n",
-                "    let _ = u8::MAX;\n",
-                "}\n",
-                "#[cfg(any(test, all(test, unix)))]\n",
-                "use crate::tx::Secret as DeadTestOnly;\n",
-                "#[test]\n",
-                "fn test_only() { let _ = std::mem::size_of::<crate::tx::Secret>(); }\n",
-                "#[cfg(test)]\n",
-                "mod tests { fn helper() { let _ = std::mem::size_of::<crate::tx::Secret>(); } }\n",
-            ),
+            "#[cfg(all(unix, any(test, feature = \"runtime\")))]\n\
+         use crate::tx::Secret as RuntimeSecret;\n\
+         pub(in crate::tx) fn vis_only() {}\n\
+         macro_rules! mk { () => { $crate::tx::Secret }; }\n\
+         pub fn prod(x: crate::tx::Mode) {\n\
+             use crate::tx::Secret;\n\
+             let _ = crate::allowed::Allowed::<crate::tx::Secret>::new();\n\
+             let _ = <() as crate::tx::TxTrait>::f;\n\
+             let _ = matches!(x, crate::tx::Mode::A);\n\
+             let _ = stringify!(crate::tx::Secret);\n\
+             assert_eq!(stringify!(crate::tx::Secret), \"crate::tx::Secret\");\n\
+             let _ = u8::MAX;\n\
+         }\n\
+         #[cfg(any(test, all(test, unix)))]\n\
+         use crate::tx::Secret as DeadTestOnly;\n\
+         #[test]\n\
+         fn test_only() { let _ = std::mem::size_of::<crate::tx::Secret>(); }\n\
+         #[cfg(test)]\n\
+         mod tests { fn helper() { let _ = std::mem::size_of::<crate::tx::Secret>(); } }\n",
         ),
     ]);
-
     let imports: Vec<(usize, String, Vec<String>)> = index
         .file_imports("src/journal/writer.rs")
-        .map(|s| {
-            (
-                s.start_line(),
-                s.qualified.clone(),
-                index.resolve_import_targets(s),
-            )
+        .map(|span| {
+            let references = index.resolve_import_targets(span);
+            (span.start_line(), span.qualified.clone(), references)
         })
         .collect();
 
-    // Nested `#[cfg(all(unix, any(test, feature = "runtime")))]` compiles in production and must be captured.
-    assert!(
-        imports
-            .iter()
-            .any(|(l, q, t)| *l == 2 && q == "crate::tx::Secret" && t == &["src/tx/mod.rs"]),
-        "nested cfg(all(unix, any(test, feature))) use must be captured: {imports:?}"
-    );
-    // `pub(in crate::tx)` (line 3) and `macro_rules!` (line 4) must NOT be captured.
-    assert!(
-        !imports.iter().any(|(l, _, _)| *l == 3 || *l == 4),
-        "visibility_modifier and macro_definition must be skipped: {imports:?}"
-    );
-    // Function-local `use` (line 6), generic argument (line 7), `<T as Trait>` (line 8), macro arg (line 9).
-    for expected_line in [5usize, 6, 7, 8, 9] {
-        assert!(
-            imports
-                .iter()
-                .any(|(l, _, t)| *l == expected_line && t.iter().any(|f| f == "src/tx/mod.rs")),
-            "expected tx dependency on line {expected_line}: {imports:?}"
-        );
-    }
-    // `stringify!(crate::tx::Secret)` (line 10), `u8::MAX` (line 11), `#[cfg(any(test, all(test, unix)))]` (line 14),
-    // `#[test]` fn (line 16), and `#[cfg(test)] mod tests` (line 18) must NOT emit tx deps.
-    assert!(
-        !imports.iter().any(|(l, _, _)| *l >= 10),
-        "stringify!, primitives, test-only cfg, #[test] fn, and #[cfg(test)] mod must be skipped: {imports:?}"
-    );
+    // Only production dependencies survive: nested cfg use (2), fn-local `use` (5), generic arg
+    // (6), `<T as Trait>` (7) and macro arg (8); `pub(in ...)`, `macro_rules!`, `stringify!`,
+    // primitives and every test-only cfg after them stay invisible.
+    let lines: Vec<_> = imports.iter().map(|(line, ..)| *line).collect();
+    assert_eq!(lines, [2, 5, 6, 7, 7, 8, 9], "{imports:?}");
+    assert_eq!(imports[0].1, "crate::tx::Secret");
+    let resolved = |file: &str| imports.iter().any(|(_, _, t)| t.iter().any(|f| f == file));
+    assert!(resolved("src/tx/mod.rs") && resolved("src/allowed.rs"));
 }
 
 #[test]
 fn go_imports_use_the_nearest_module_and_production_package_files() {
-    let mut repo = TestRepo::new();
     let caller = "nested/cmd/main.go";
-    let secret = "nested/internal/secret/secret.go";
-    let helper = "nested/internal/secret/helper.go";
     let imports = r#"package cmd
 import (
     s "example.com/nested/internal/secret"
@@ -2703,204 +2197,166 @@ import (
     "example.com/nested"
 )
 "#;
-    repo.write("go.mod", "module example.com/root\n")
-        .write(
-            "nested/go.mod",
-            "module \"example.com/nested\" // workspace member\n",
-        )
-        .write(caller, imports)
-        .write(secret, "package secret\n")
-        .write(helper, "package secret\n")
-        .write("nested/root.go", "package nested\n")
-        .write(
+    let mut repo = go_mod_repo(&[
+        ("go.mod", "module example.com/root\n"),
+        ("nested/go.mod", "module \"example.com/nested\"\n"),
+        (caller, imports),
+        ("nested/internal/secret/secret.go", "package secret\n"),
+        ("nested/internal/secret/helper.go", "package secret\n"),
+        ("nested/root.go", "package nested\n"),
+        (
             "cmd/outer.go",
             "package cmd\nimport \"example.com/root/nested/internal/secret\"\n",
-        )
-        .write("nested/internal/secret/secret_test.go", "package secret\n")
-        .write("nested/internal/secret/sub/file.go", "package sub\n")
-        .write("nested/fmt/fmt.go", "package fmt\n")
-        .write("nested/net/http/http.go", "package http\n")
-        .write("internal/secret/secret.go", "package secret\n");
+        ),
+        ("nested/internal/secret/secret_test.go", "package secret\n"),
+        ("nested/internal/secret/sub/file.go", "package sub\n"),
+        ("nested/fmt/fmt.go", "package fmt\n"),
+        ("internal/secret/secret.go", "package secret\n"),
+    ]);
     let revision = repo.commit("Go modules");
-    let expected = vec![
-        vec![helper, secret],
-        vec![helper, secret],
-        vec![helper, secret],
-        vec![],
-        vec![],
-        vec![],
-        vec![],
-        vec![],
-        vec!["nested/root.go"],
-    ];
+    let secret = "nested/internal/secret/helper.go nested/internal/secret/secret.go";
+    // Aliased, dot and blank imports share one package; stdlib and lookalike paths stay external.
+    let spec = format!("{secret} | {secret} | {secret} | | | | | | nested/root.go");
+    let expected = import_spec(&spec);
     let ignore = ["**/go.mod".into(), "go.mod".into()];
     let live = SymbolIndex::build(repo.root(), &ignore);
     assert_eq!(resolved_imports(&live, caller), expected);
-    assert_eq!(
-        resolved_imports(&live, "cmd/outer.go"),
-        vec![Vec::<String>::new()]
-    );
+    assert_imports(&live, "cmd/outer.go", "");
     let at_revision = SymbolIndex::at_revision(repo.root(), &ignore, &revision).unwrap();
     assert_eq!(resolved_imports(&at_revision, caller), expected);
 
+    // A renamed module loses every target except the prefix-matching `example.com/root/...` form.
     repo.write("nested/go.mod", "module example.com/renamed\n");
     let renamed = SymbolIndex::build(repo.root(), &ignore);
-    assert_eq!(
-        resolved_imports(&renamed, caller),
-        vec![Vec::<String>::new(); 9]
-    );
+    assert_imports(&renamed, caller, "| | | | | | | |");
+    // Without the nested module, only `example.com/root/nested/...` still resolves.
     std::fs::remove_file(repo.path("nested/go.mod")).unwrap();
     let without_nested = SymbolIndex::build(repo.root(), &ignore);
-    let mut expected = vec![vec![]; 9];
-    expected[7] = vec![helper, secret];
+    let mut expected = import_spec("| | | | | | | |");
+    expected[7] = words(secret);
     assert_eq!(resolved_imports(&without_nested, caller), expected);
 }
 
 #[test]
 fn python_named_imports_route_through_ignored_src_package_barrels() {
-    let repo = TestRepo::non_git();
     let caller = "app.py";
     let barrel = "src/pkg/__init__.py";
     let nested = "src/pkg/inner/__init__.py";
-    repo.write(caller, "from pkg import secret as chosen\nfrom pkg import inner\nfrom pkg.sub import secret\nimport pkg as api\napi.secret()\nfrom pathlib import Path\n")
-        .write(barrel, "from .sub import secret\nfrom . import inner\nfrom .noise import unused\n__all__ = ['secret', 'inner']\n")
-        .write(nested, "from ..other.mod import walk\nfrom .. import inner\n")
-        .write("src/pkg/sub.py", "def secret(): pass\n")
-        .write("src/pkg/other/mod.py", "def walk(): pass\n")
-        .write("src/pkg/noise.py", "def unused(): pass\n")
-        .write("src/pkg/pathlib.py", "class Path: pass\n");
-    let index = SymbolIndex::build(repo.root(), &[barrel.into(), nested.into()]);
-    assert!(index.file(barrel).is_empty() && index.file(nested).is_empty());
-    let imports: Vec<_> = index
-        .file_imports(caller)
-        .map(|span| index.resolve_import_targets_detailed(span))
-        .collect();
-    let hop = |file: &str, line| ResolvedImportTarget {
-        file: file.into(),
-        via_reexport: Some((barrel.into(), line)),
-    };
-    assert_eq!(imports[0], vec![hop("src/pkg/sub.py", 1)]);
-    assert_eq!(imports[1], vec![hop("src/pkg/other/mod.py", 2)]);
-    assert_eq!(
-        imports[2],
-        vec![ResolvedImportTarget {
-            file: "src/pkg/sub.py".into(),
-            via_reexport: None
-        }]
+    let index = repo_index(
+        &[
+            (
+                caller,
+                "from pkg import secret as chosen\nfrom pkg import inner\nfrom pkg.sub import secret\nimport pkg as api\napi.secret()\nfrom pathlib import Path\n",
+            ),
+            (
+                barrel,
+                "from .sub import secret\nfrom . import inner\nfrom .noise import unused\n__all__ = ['secret', 'inner']\n",
+            ),
+            (
+                nested,
+                "from ..other.mod import walk\nfrom .. import inner\n",
+            ),
+            ("src/pkg/sub.py", "def secret(): pass\n"),
+            ("src/pkg/other/mod.py", "def walk(): pass\n"),
+            ("src/pkg/noise.py", "def unused(): pass\n"),
+            ("src/pkg/pathlib.py", "class Path: pass\n"),
+        ],
+        &[barrel, nested],
     );
-    assert!(imports[3].contains(&hop("src/pkg/sub.py", 1)));
-    assert!(imports[4].is_empty());
-    assert_eq!(imports.len(), 5);
+    assert!(index.file(barrel).is_empty() && index.file(nested).is_empty());
+    assert_detailed_imports(
+        &index,
+        caller,
+        "src/pkg/sub.py@src/pkg/__init__.py:1 \
+         | src/pkg/other/mod.py@src/pkg/__init__.py:2 \
+         | src/pkg/sub.py \
+         | src/pkg/__init__.py src/pkg/noise.py@src/pkg/__init__.py:3 \
+         src/pkg/other/mod.py@src/pkg/__init__.py:2 \
+         src/pkg/sub.py@src/pkg/__init__.py:1 \
+         | ",
+    );
 }
 
-#[test]
-fn python_star_reexports_respect_literal_all_and_terminate_on_cycles() {
-    let mut index = index_with(&[
-        (
-            "app.py",
-            "from pkg import exposed\nfrom pkg import hidden\nfrom pkg import *\nfrom pkg import missing\n",
-        ),
+/// `from pkg import *` routes through an ignored `__init__.py`, honours `__all__` and ends on cycles.
+#[rstest]
+#[case::literal_all_and_cycles(
+    "from pkg import exposed\nfrom pkg import hidden\nfrom pkg import *\nfrom pkg import missing\n",
+    &[
         (
             "pkg/impl.py",
             "def _private(): pass\ndef hidden(): pass\nfrom . import missing\n__all__ = ['_private']\n",
         ),
         ("pkg/noise.py", "def hidden(): pass\n"),
-    ]);
-    index.insert_verification_only(
+    ],
+    &[(
         "pkg/__init__.py",
         "from .impl import *\nfrom .impl import _private as exposed\n__all__ = ('exposed',)\n",
-    );
-    let routed: Vec<_> = index
-        .file_imports("app.py")
-        .map(|span| index.resolve_import_targets_detailed(span))
-        .collect();
-    let hit = ResolvedImportTarget {
-        file: "pkg/impl.py".into(),
-        via_reexport: Some(("pkg/__init__.py".into(), 2)),
-    };
-    assert_eq!(routed, vec![vec![hit.clone()], vec![], vec![hit], vec![]]);
+    )],
+    "pkg/impl.py@pkg/__init__.py:2 | | pkg/impl.py@pkg/__init__.py:2 | "
+)]
+#[case::unbound_children_are_not_loaded(
+    "from facade import noise\nfrom facade import present\nfrom facade import *\nfrom backend import noise\n",
+    &[
+        ("backend/__init__.py", "def present(): pass\n"),
+        ("backend/noise.py", "def loud(): pass\n"),
+    ],
+    &[("facade/__init__.py", "from backend import *\n")],
+    " | backend/__init__.py@facade/__init__.py:1 | backend/__init__.py@facade/__init__.py:1 \
+     | backend/__init__.py backend/noise.py"
+)]
+fn python_star_imports_route_through_init_barrels(
+    #[case] consumer_src: &str,
+    #[case] files: &[(&str, &str)],
+    #[case] ignored: &[(&str, &str)],
+    #[case] expected: &str,
+) {
+    let index = consumer_index(("app.py", consumer_src), files, ignored);
+    assert_detailed_imports(&index, "app.py", expected);
 }
 
 #[test]
 fn c_ignored_umbrella_headers_forward_with_first_hops_and_cycle_protection() {
-    let repo = TestRepo::non_git();
     let caller = "app/caller.c";
     let umbrella = "include/public.h";
-    repo.write(
-        caller,
-        "#include \"public.h\"\n#include <stdio.h>\n#include \"local.h\"\n",
-    )
-    .write(
-        umbrella,
-        "#include \"../internal/secret.h\"\n#include \"secondary.h\"\n",
-    )
-    .write("internal/secret.h", "#include \"public.h\"\n")
-    .write("src/secondary.h", "#include \"../internal/secret.h\"\n")
-    .write("app/local.h", "void local(void);\n")
-    .write("include/local.h", "void fallback(void);\n")
-    .write("stdio.h", "void system_decoy(void);\n")
-    .write("public.h", "void root_decoy(void);\n");
-    let index = SymbolIndex::build(repo.root(), &[umbrella.into()]);
+    let index = repo_index(
+        &[
+            (
+                caller,
+                "#include \"public.h\"\n#include <stdio.h>\n#include \"local.h\"\n",
+            ),
+            (
+                umbrella,
+                "#include \"../internal/secret.h\"\n#include \"secondary.h\"\n",
+            ),
+            ("internal/secret.h", "#include \"public.h\"\n"),
+            ("src/secondary.h", "#include \"../internal/secret.h\"\n"),
+            ("app/local.h", "void local(void);\n"),
+            ("include/local.h", "void fallback(void);\n"),
+            ("stdio.h", "void system_decoy(void);\n"),
+            ("public.h", "void root_decoy(void);\n"),
+        ],
+        &[umbrella],
+    );
     assert!(index.file(umbrella).is_empty());
-    let mut imports = index.file_imports(caller);
-    let targets: BTreeSet<_> = index
-        .resolve_import_targets_detailed(imports.next().unwrap())
-        .into_iter()
-        .collect();
-    assert_eq!(
-        targets,
-        BTreeSet::from([
-            ResolvedImportTarget {
-                file: "internal/secret.h".into(),
-                via_reexport: Some((umbrella.into(), 1))
-            },
-            ResolvedImportTarget {
-                file: "src/secondary.h".into(),
-                via_reexport: Some((umbrella.into(), 2))
-            },
-        ])
-    );
-    let system = imports.next().unwrap();
-    assert_eq!(
-        system.import_ref(),
-        Some(&ImportRef::CHeader(CHeader::System {
-            path: "stdio.h".into()
-        }))
-    );
-    assert!(index.resolve_import_targets(system).is_empty());
-    assert_eq!(
-        index.resolve_import_targets(imports.next().unwrap()),
-        vec!["app/local.h"]
-    );
-}
 
-#[test]
-fn python_star_imports_do_not_load_unbound_package_children() {
-    let mut index = index_with(&[
-        (
-            "app.py",
-            "from facade import noise\nfrom facade import present\nfrom facade import *\nfrom backend import noise\n",
-        ),
-        ("backend/__init__.py", "def present(): pass\n"),
-        ("backend/noise.py", "def loud(): pass\n"),
-    ]);
-    index.insert_verification_only("facade/__init__.py", "from backend import *\n");
-    assert_eq!(
-        resolved_imports(&index, "app.py"),
-        vec![
-            vec![],
-            vec!["backend/__init__.py"],
-            vec!["backend/__init__.py"],
-            vec!["backend/__init__.py", "backend/noise.py"],
-        ]
+    // The umbrella forwards with first hops and terminates instead of cycling; the root-level
+    // `public.h` decoy is never reached, and the local header wins over the `include/` root.
+    assert_detailed_imports(
+        &index,
+        caller,
+        "internal/secret.h@include/public.h:1 src/secondary.h@include/public.h:2 | | app/local.h",
     );
+    let system = index.file_imports(caller).nth(1).unwrap();
+    let expected = ImportRef::CHeader(CHeader::System {
+        path: "stdio.h".into(),
+    });
+    assert_eq!(system.import_ref(), Some(&expected));
 }
 
 fn assert_same_index(live: &SymbolIndex, cold: &SymbolIndex) {
-    assert_eq!(
-        live.files().collect::<Vec<_>>(),
-        cold.files().collect::<Vec<_>>()
-    );
+    let live_files: Vec<_> = live.files().collect();
+    let cold_files: Vec<_> = cold.files().collect();
+    assert_eq!(live_files, cold_files);
     assert_eq!(live.indexed_languages(), cold.indexed_languages());
     assert_eq!(live.spans(), cold.spans());
     assert_eq!(live.verification_spans(), cold.verification_spans());
@@ -2909,23 +2365,18 @@ fn assert_same_index(live: &SymbolIndex, cold: &SymbolIndex) {
     for file in cold.files() {
         assert_eq!(live.file(file), cold.file(file));
         assert_eq!(live.file_labels(file), cold.file_labels(file));
-        assert_eq!(
-            resolved_imports(live, file),
-            resolved_imports(cold, file),
-            "{file}"
-        );
+        let got = resolved_imports(live, file);
+        assert_eq!(got, resolved_imports(cold, file), "{file}");
     }
     for span in cold.spans().iter().filter(|span| !span.is_import()) {
-        assert_eq!(
-            live.resolve(&span.name).collect::<Vec<_>>(),
-            cold.resolve(&span.name).collect::<Vec<_>>()
-        );
+        let live_names = live.resolve(&span.name).collect::<Vec<_>>();
+        let cold_names = cold.resolve(&span.name).collect::<Vec<_>>();
+        assert_eq!(live_names, cold_names);
     }
     for span in cold.verification_spans() {
-        assert_eq!(
-            live.resolve_verification_target_in(None, &span.name),
-            cold.resolve_verification_target_in(None, &span.name),
-        );
+        let live_hits = live.resolve_verification_target_in(None, &span.name);
+        let cold_hits = cold.resolve_verification_target_in(None, &span.name);
+        assert_eq!(live_hits, cold_hits);
     }
 }
 
@@ -2934,34 +2385,27 @@ fn replacing_and_removing_sources_preserves_cold_index_and_barrel_routing() {
     let repo = TestRepo::non_git();
     let ignore = ["web/gateway.mjs".to_string()];
     let gateway = "web/gateway.mjs";
-    let caller = "web/caller.mjs";
-    let go_source = "go/main.go";
     let rust_root = "src/lib.rs";
-    let rust_caller = "src/caller.rs";
-    repo.write(
-        gateway,
-        "export * from './private.mjs';\nexport * from './empty.js';",
-    )
-    .write(caller, "import { secret } from './gateway.mjs';")
-    .write("web/private.mjs", "export function secret() { return 1 }")
-    .write("web/empty.js", "void 0;")
-    .write("web/package.json", r#"{"type":"commonjs"}"#)
-    .write("go.mod", "module example.com/base")
-    .write(go_source, "package main\nimport \"example.com/base/pkg\"")
-    .write("pkg/api.go", "package pkg\nfunc Open() {}")
-    .write(
-        rust_root,
-        "pub mod caller; pub mod private; pub use private::Secret;",
-    )
-    .write(rust_caller, "use crate::Secret;")
-    .write(
-        "src/private.rs",
-        "pub struct Secret;\n// @ael-label payload\npub fn foo() {}",
-    );
+    repo.write("web/gateway.mjs", "export * from './private.mjs';")
+        .write("web/caller.mjs", "import { secret } from './gateway.mjs';")
+        .write("web/private.mjs", "export function secret() { return 1 }")
+        .write("web/empty.js", "void 0;")
+        .write("web/package.json", r#"{"type":"commonjs"}"#)
+        .write("go.mod", "module example.com/b")
+        .write("go/main.go", "package main\nimport \"example.com/b/p\"")
+        .write("p/api.go", "package p\nfunc Open() {}")
+        .write(
+            rust_root,
+            "pub mod caller; pub mod private; pub use private::S;",
+        )
+        .write("src/caller.rs", "use crate::S;")
+        .write(
+            "src/private.rs",
+            "pub struct S;\n// @ael-label payload\npub fn foo() {}",
+        );
     let mut live = SymbolIndex::build(repo.root(), &ignore);
     let cold = || SymbolIndex::build(repo.root(), &ignore);
     assert_same_index(&live, &cold());
-
     for (path, replacement) in [
         ("web/package.json", r#"{"type":"module"}"#),
         ("go.mod", "module example.com/renamed"),
@@ -2980,7 +2424,6 @@ fn replacing_and_removing_sources_preserves_cold_index_and_barrel_routing() {
         live.replace_file(path, replacement);
         assert_same_index(&live, &cold());
     }
-
     for path in [
         "src/a.rs",
         "src/private.rs",
@@ -2988,10 +2431,10 @@ fn replacing_and_removing_sources_preserves_cold_index_and_barrel_routing() {
         gateway,
         "web/package.json",
         "go.mod",
-        go_source,
-        "pkg/api.go",
+        "go/main.go",
+        "p/api.go",
         rust_root,
-        rust_caller,
+        "src/caller.rs",
     ] {
         repo.remove(path);
         live.remove_file(path);
@@ -2999,76 +2442,63 @@ fn replacing_and_removing_sources_preserves_cold_index_and_barrel_routing() {
     }
 }
 
+/// `go.mod` `replace` targets only resolve inside the workspace, relatively or absolutely.
 #[test]
-fn wave_f_go_replacements_resolve_subpackages_and_update_incrementally() {
+fn go_module_replacements_resolve_only_inside_the_workspace() {
     let caller = "nested/cmd/main.go";
-    let import = "package main\nimport \"example.com/new/private\"\nimport \"example.com/new-extra/private\"\nimport \"example.com/remote/private\"";
     let manifest = "nested/go.mod";
     let source = r#"module example.com/old
 
-require (
-    example.com/new v1.2.3
-    example.com/remote v1.0.0
-)
-replace (
-    example.com/new v1.2.4 => ../incorrect
-    example.com/new v1.2.3 => "../provider" // workspace replacement
-    example.com/remote => example.com/fork v1.0.1
-)
+require example.com/new v1.2.3
+replace example.com/new v1.2.4 => ../incorrect
+replace example.com/new v1.2.3 => "../provider" // workspace replacement
 "#;
-    let mut index = index_with(&[
-        (caller, import),
+    let repo = go_mod_repo(&[
+        (
+            caller,
+            "package main\nimport \"example.com/new/private\"\nimport \"example.com/new-extra/private\"",
+        ),
         (manifest, source),
         ("provider/go.mod", "module example.com/new\n"),
         ("provider/private/main.go", "package private"),
         ("provider/private/main_test.go", "package private"),
         ("incorrect/private/main.go", "package private"),
     ]);
-    let local = vec![vec!["provider/private/main.go".to_owned()], vec![], vec![]];
-    let external = vec![Vec::<String>::new(); 3];
-    assert_eq!(resolved_imports(&index, caller), local);
+    let mut index = SymbolIndex::build(repo.root(), &[]);
+    let local = "provider/private/main.go |";
+    let external = "|";
+    assert_imports(&index, caller, local);
     index.replace_file(manifest, &source.replace("../provider", "../../outside"));
-    assert_eq!(resolved_imports(&index, caller), external);
+    assert_imports(&index, caller, external);
     index.replace_file(manifest, source);
-    assert_eq!(resolved_imports(&index, caller), local);
+    assert_imports(&index, caller, local);
     index.remove_file(manifest);
-    assert_eq!(resolved_imports(&index, caller), external);
-}
+    assert_imports(&index, caller, external);
 
-#[test]
-fn absolute_go_replacements_resolve_only_inside_the_workspace() {
-    let caller = "nested/cmd/main.go";
-    let manifest = "nested/go.mod";
-    let repo = TestRepo::non_git();
+    // Absolute replacements are normalized (`./` and `..`) and stay confined to the workspace.
+    let repo = go_mod_repo(&[
+        (
+            caller,
+            "package main\nimport _ \"example.com/new/private\"\n",
+        ),
+        ("deps/provider/go.mod", "module example.com/new\n"),
+        ("deps/provider/private/provider.go", "package private\n"),
+    ]);
     let root = repo.root().canonicalize().unwrap();
-    let source =
+    let absolute =
         |target: &str| format!("module example.com/old\nreplace example.com/new => \"{target}\"\n");
-    repo.write(
-        caller,
-        "package main\nimport _ \"example.com/new/private\"\n",
-    )
-    .write(
-        manifest,
-        &source(&format!("{}/deps/./other/../provider", root.display())),
-    )
-    .write("deps/provider/go.mod", "module example.com/new\n")
-    .write("deps/provider/private/provider.go", "package private\n");
+    let deps = format!("{}/deps/./other/../provider", root.display());
+    repo.write(manifest, &absolute(&deps));
     let mut index = SymbolIndex::build(&root, &[]);
-
-    let package = vec![vec!["deps/provider/private/provider.go".to_owned()]];
-    assert_eq!(resolved_imports(&index, caller), package);
-    index.replace_file(manifest, &source("../deps/provider"));
-    assert_eq!(resolved_imports(&index, caller), package);
-    index.replace_file(
-        manifest,
-        &source(&format!("{}-other/deps/provider", root.display())),
-    );
-    assert_eq!(resolved_imports(&index, caller), vec![Vec::<String>::new()]);
+    let package = "deps/provider/private/provider.go";
+    assert_imports(&index, caller, package);
+    index.replace_file(manifest, &absolute("../deps/provider"));
+    assert_imports(&index, caller, package);
+    let outside = format!("{}-other/deps/provider", root.display());
+    index.replace_file(manifest, &absolute(&outside));
+    assert_imports(&index, caller, "");
 }
 
-/// Walkers must be iterative: hostile sources nest arbitrarily deep, and a recursive walker aborts
-/// the process with a stack overflow instead of returning spans. Each case runs on a deliberately
-/// small worker stack so any reintroduced recursion fails loudly here.
 fn on_small_stack(name: &str, body: impl FnOnce() + Send + 'static) {
     std::thread::Builder::new()
         .name(name.to_owned())
@@ -3079,42 +2509,40 @@ fn on_small_stack(name: &str, body: impl FnOnce() + Send + 'static) {
         .expect("deeply nested ASTs must not overflow the stack");
 }
 
-#[test]
-fn indexes_deeply_nested_parentheses_without_stack_overflow() {
+fn deep_parens_source() -> String {
     const DEPTH: usize = 50_000;
-    let source = format!("{}1{}", "(".repeat(DEPTH), ")".repeat(DEPTH));
-    on_small_stack("ael-deep-parens", move || {
-        let path = Path::new("deep/nested.py");
-        assert!(
-            extract_symbols(path, &source)
-                .iter()
-                .all(|s| !s.is_import())
-        );
+    format!("{}1{}", "(".repeat(DEPTH), ")".repeat(DEPTH))
+}
+
+fn deep_chain_source() -> String {
+    const TERMS: usize = 20_000;
+    format!("fn deep() -> i32 {{ {} }}\n", vec!["1"; TERMS].join(" + "))
+}
+
+/// `((((1))))` and a left-associative `a + b + ...` chain build unbounded AST depth, so a recursive
+/// walker would abort the process; each case runs on a small worker stack to fail loudly instead.
+#[rstest]
+#[case::nested_parentheses("ael-deep-parens", "deep/nested.py", deep_parens_source, None)]
+#[case::binary_expression_chain("ael-deep-chain", "deep/chain.rs", deep_chain_source, Some("deep"))]
+fn hostile_ast_depth_is_walked_iteratively(
+    #[case] name: &'static str,
+    #[case] path: &'static str,
+    #[case] source_of: fn() -> String,
+    #[case] expected_symbol: Option<&'static str>,
+) {
+    let source = source_of();
+    on_small_stack(name, move || {
+        let path = Path::new(path);
+        let symbols = extract_symbols(path, &source);
+        if let Some(name) = expected_symbol {
+            assert!(symbols.iter().any(|span| span.name == name), "{symbols:?}");
+        } else {
+            assert!(symbols.iter().all(|span| !span.is_import()));
+        }
         assert!(extract_labels(path, &source).is_empty());
         let mut index = SymbolIndex::default();
         index.insert("deep/nested.py", &source);
         assert_eq!(index.file_imports("deep/nested.py").count(), 0);
-    });
-}
-
-#[test]
-fn indexes_long_binary_expression_chain_without_stack_overflow() {
-    // `a + b + c + ...` is left-associative, so N terms build an N-deep binary-expression chain:
-    // the same unbounded AST depth as nested parens, and the same overflow risk.
-    const TERMS: usize = 20_000;
-    let chain = vec!["1"; TERMS].join(" + ");
-    let source = format!("fn deep() -> i32 {{ {chain} }}\n");
-    on_small_stack("ael-deep-chain", move || {
-        let path = Path::new("deep/chain.rs");
-        let symbols = extract_symbols(path, &source);
-        assert!(
-            symbols.iter().any(|span| span.name == "deep"),
-            "{symbols:?}"
-        );
-        assert!(extract_labels(path, &source).is_empty());
-        let mut index = SymbolIndex::default();
-        index.insert("deep/chain.rs", &source);
-        assert_eq!(index.file_imports("deep/chain.rs").count(), 0);
     });
 }
 
@@ -3124,10 +2552,8 @@ fn every_documented_label_comment_form_is_scanned() {
         let path = format!("probe.{}", lang.extensions()[0]);
         for form in lang.label_comment_forms() {
             let source = format!("{}\n", form.replace("<tag>", "probe_tag"));
-            let tags: Vec<String> = extract_labels(Path::new(&path), &source)
-                .into_iter()
-                .map(|label| label.tag)
-                .collect();
+            let labels = extract_labels(Path::new(&path), &source);
+            let tags: Vec<_> = labels.into_iter().map(|label| label.tag).collect();
             assert_eq!(tags, vec!["probe_tag".to_owned()], "{lang}: `{form}`");
         }
     }

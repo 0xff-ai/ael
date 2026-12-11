@@ -403,7 +403,6 @@ fn additional_context(event: &str, context: &str) -> Value {
     json!({"hookSpecificOutput": {"hookEventName": event, "additionalContext": context}})
 }
 
-
 #[cfg(test)]
 mod tests {
     use ael_engine::{CheckOutcome, EvaluatedCheck};
@@ -498,50 +497,6 @@ mod tests {
     }
 
     #[test]
-    fn hook_block_acknowledges_resolved_rules_with_new_errors() {
-        let mut state = HookSessionState::default();
-        let former = diagnostic(
-            Rule::ArchForbiddenDep,
-            Severity::Error,
-            "Forbidden import.",
-            3,
-        );
-        handle_post_tool_use(&evaluated(vec![former]), &mut state).unwrap();
-
-        let response = handle_post_tool_use(&evaluated(vec![error()]), &mut state).unwrap();
-        assert_eq!(response["decision"], "block");
-        let reason = response["reason"].as_str().unwrap();
-        assert_eq!(
-            reason.lines().next().unwrap(),
-            "ael check: resolved arch/forbidden-dep; 1 new error."
-        );
-    }
-
-    #[test]
-    fn hook_block_groups_forbidden_imports_with_identical_advice() {
-        let mut first = diagnostic(
-            Rule::ArchForbiddenDep,
-            Severity::Error,
-            "Forbidden import.",
-            3,
-        );
-        first
-            .fix_in_code
-            .push_str("\nprecedent: src/repo.rs:20 follows this contract.");
-        let mut second = first.clone();
-        second.loc.as_mut().unwrap().line = 7;
-
-        let mut state = HookSessionState::default();
-        let response =
-            handle_post_tool_use(&evaluated(vec![first.clone(), second]), &mut state).unwrap();
-        let reason = response["reason"].as_str().unwrap();
-        assert!(reason.contains("src/lib.rs:3"), "{reason}");
-        assert!(reason.contains("src/lib.rs:7"), "{reason}");
-        assert_eq!(reason.matches(&first.fix_in_code).count(), 1, "{reason}");
-        assert_eq!(reason.matches(&first.escalate_hint).count(), 1, "{reason}");
-    }
-
-    #[test]
     fn hook_groups_forbidden_imports_with_optional_and_distinct_precedents() {
         let dynamic = diagnostic(
             Rule::ArchForbiddenDep,
@@ -593,7 +548,27 @@ mod tests {
     }
 
     #[test]
-    fn hook_resolution_acknowledges_remaining_warnings() {
+    fn hook_acknowledges_resolution_and_stays_quiet_about_warnings() {
+        // A resolved error replaced by a new one leads with the resolution summary.
+        let mut state = HookSessionState::default();
+        handle_post_tool_use(
+            &evaluated(vec![diagnostic(
+                Rule::ArchForbiddenDep,
+                Severity::Error,
+                "Forbidden import.",
+                3,
+            )]),
+            &mut state,
+        )
+        .unwrap();
+        let blocked = handle_post_tool_use(&evaluated(vec![error()]), &mut state).unwrap();
+        assert_eq!(blocked["decision"], "block");
+        assert_eq!(
+            blocked["reason"].as_str().unwrap().lines().next().unwrap(),
+            "ael check: resolved arch/forbidden-dep; 1 new error."
+        );
+
+        // Resolution down to warnings still acknowledges the resolved rule.
         let mut state = HookSessionState::default();
         handle_post_tool_use(&evaluated(vec![error()]), &mut state).unwrap();
         let warning = evaluated(vec![needs_lock(12)]);
@@ -602,12 +577,9 @@ mod tests {
             response["hookSpecificOutput"]["additionalContext"],
             "ael check: resolved drift/signature-changed. No open errors (warnings remain)."
         );
-    }
 
-    #[test]
-    fn hook_stays_quiet_about_warnings_alone() {
+        // Warnings alone never block and never speak.
         let mut state = HookSessionState::default();
-        let warning = evaluated(vec![needs_lock(12)]);
         assert_eq!(handle_post_tool_use(&warning, &mut state), None);
         assert_eq!(handle_stop(&input(false), &warning, &mut state), None);
     }

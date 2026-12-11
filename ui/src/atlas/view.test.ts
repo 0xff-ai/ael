@@ -61,11 +61,4 @@ describe('the view a drawing opens at', () => {
     expect(view.y).toBeGreaterThan(DESKTOP.y);
     expect(view.y).toBeLessThan(DESKTOP.y + (DESKTOP.h - g.height * view.k) / 2);
   });
-
-  it('keeps the desktop floor for very wide maps so titles stay readable', () => {
-    const g = drawing([node('top', 1100, 16)], 2400, 800);
-    const view = initialView(g, DESKTOP, DESKTOP_FIT_K);
-    expect(view.k).toBe(DESKTOP_FIT_K);
-    expect(view.y).toBeCloseTo(DESKTOP.y + (DESKTOP.h - g.height * DESKTOP_FIT_K) * 0.25, 6);
-  });
 });

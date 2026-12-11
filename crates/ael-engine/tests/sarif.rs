@@ -132,14 +132,15 @@ fn validate(report: &CheckReport, repo: &TestRepo) -> Value {
         }
     }
 
+    // Both renderings are the same document; only the pretty one carries newlines and neither
+    // may leak the host checkout path.
     let compact = render_check_sarif_string(report, false).unwrap();
     let pretty = render_check_sarif_string(report, true).unwrap();
-    assert_eq!(serde_json::from_str::<Value>(&compact).unwrap(), sarif);
-    assert_eq!(serde_json::from_str::<Value>(&pretty).unwrap(), sarif);
-    assert!(!compact.contains('\n'));
-    assert!(pretty.contains('\n'));
-    assert!(!pretty.contains(repo.root().to_str().unwrap()));
-    assert_eq!(render_check_sarif(report), sarif);
+    for rendered in [&compact, &pretty] {
+        assert_eq!(serde_json::from_str::<Value>(rendered).unwrap(), sarif);
+        assert!(!rendered.contains(repo.root().to_str().unwrap()));
+    }
+    assert!(!compact.contains('\n') && pretty.contains('\n'));
     sarif
 }
 

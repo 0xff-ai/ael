@@ -516,24 +516,18 @@ mod tests {
         let link_path = ael_dir.join("escape.k");
         symlink(&outside_a, &link_path).unwrap();
         let fp_link_a = Fingerprint::for_spec(repo_root, &ael_dir);
-        assert_ne!(
-            fp_clean, fp_link_a,
-            "adding a symlink under `.ael/` must invalidate spec fingerprint"
-        );
+        assert_ne!(fp_clean, fp_link_a, "a planted symlink must invalidate");
 
         fs::remove_file(&link_path).unwrap();
         symlink(&outside_b, &link_path).unwrap();
         let fp_link_b = Fingerprint::for_spec(repo_root, &ael_dir);
-        assert_ne!(
-            fp_link_a, fp_link_b,
-            "retargeting a symlink under `.ael/` must invalidate spec fingerprint"
-        );
+        assert_ne!(fp_link_a, fp_link_b, "retargeting must invalidate");
 
         fs::remove_file(&link_path).unwrap();
         let fp_after_remove = Fingerprint::for_spec(repo_root, &ael_dir);
         assert_eq!(
             fp_clean, fp_after_remove,
-            "removing the symlink should restore the original fingerprint"
+            "removal restores the fingerprint"
         );
     }
 
@@ -558,10 +552,7 @@ mod tests {
             .insert("oid_new".to_owned(), (next, Workspace::default()));
 
         assert_eq!(cache.entry_count(), MAX_CACHED_GIT_ENTRIES);
-        assert!(
-            cache.workspace("oid_00").is_some(),
-            "recently touched entry retained"
-        );
+        assert!(cache.workspace("oid_00").is_some(), "recent entry retained");
         assert!(cache.workspace("oid_01").is_none(), "oldest entry evicted");
         assert!(cache.workspace("oid_new").is_some());
     }

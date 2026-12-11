@@ -1526,8 +1526,16 @@ mod tests {
         git(root, &["init", "-b", "main"]);
         fs::create_dir_all(root.join("src")).expect("src");
         for i in 0..6 {
-            fs::write(root.join("src/a.rs"), format!("pub fn a() -> i32 {{ {i} }}\n")).expect("a");
-            fs::write(root.join("src/b.rs"), format!("pub fn b() -> i32 {{ {i} }}\n")).expect("b");
+            fs::write(
+                root.join("src/a.rs"),
+                format!("pub fn a() -> i32 {{ {i} }}\n"),
+            )
+            .expect("a");
+            fs::write(
+                root.join("src/b.rs"),
+                format!("pub fn b() -> i32 {{ {i} }}\n"),
+            )
+            .expect("b");
             git(root, &["add", "."]);
             git(root, &["commit", "-m", &format!("c{i}")]);
         }

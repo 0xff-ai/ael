@@ -15,6 +15,10 @@ import {
 } from './keys';
 import type { Edge, EntityBody, ShowEntityDetail } from './schema';
 import {
+  atDocument,
+  atMap,
+  atSpec,
+  carried,
   DENSITIES,
   MARKS,
   marksOf,
@@ -248,12 +252,13 @@ function syntheticGraphGen(allowCycles: boolean) {
         const parent = components[parentIdx];
         if (parent !== undefined) addEdge({ src: comp, dst: parent, rel: 'parent' });
       }
-      // Component implements edges (known or dangling).
+      // Component implements edges (known or dangling), half of them onto the first interface so
+      // that several components implement one and the first in graph order must win.
       if (interfaces.length > 0 && tc.draw(gs.booleans())) {
-        const dst = tc.draw(gs.booleans())
-          ? (interfaces[tc.draw(gs.integers({ minValue: 0, maxValue: interfaces.length - 1 }))] ??
-            danglingIface)
-          : danglingIface;
+        const named = tc.draw(gs.booleans())
+          ? interfaces[0]
+          : interfaces[tc.draw(gs.integers({ minValue: 0, maxValue: interfaces.length - 1 }))];
+        const dst = tc.draw(gs.booleans()) ? (named ?? danglingIface) : danglingIface;
         addEdge({ src: comp, dst, rel: 'implements' });
       }
     }
@@ -406,6 +411,69 @@ describe('Hegel properties: parseKey / keyOf / byKey', () => {
 });
 
 describe('Hegel properties: orderDocument', () => {
+  it('sectionPath finds every entity, ending at the section that places it', () =>
+    hegel.test((tc) => {
+      const graph = tc.draw(syntheticGraphGen(false), 'graph');
+      for (const order of ORDERS) {
+        const sections = orderDocument(graph, order);
+        for (const { entity } of graph.all) {
+          const key = keyOf(entity.key);
+          const path = sectionPath(sections, key);
+          expect(path.length, `${order} ${key}`).toBeGreaterThan(0);
+          expect(sections).toContain(path[0]);
+          for (let i = 1; i < path.length; i++) expect(path[i - 1]?.sections).toContain(path[i]);
+          for (const s of path) {
+            expect(s.id, 'an element id stem').toMatch(/^\S+$/);
+            expect(s.title).not.toBe('');
+          }
+          const last = path[path.length - 1];
+          const lead = last?.lead;
+          const held = last?.items.some((d) => keyOf(d.entity.key) === key) ?? false;
+          expect(
+            (lead !== undefined && keyOf(lead.entity.key) === key) || held,
+            `${order} ${key} is placed by its last section`,
+          ).toBe(true);
+        }
+      }
+    }, HEGEL_SETTINGS));
+
+  it('component order nests an owned entity under the component its edges name', () =>
+    hegel.test((tc) => {
+      const graph = tc.draw(syntheticGraphGen(false), 'graph');
+      const sections = orderDocument(graph, 'component');
+      const components = graph.byKind('component');
+      /** The component an entity belongs to by the graph's edges: its own, or the first implementer. */
+      const home = (key: EntityKey): EntityKey | undefined => {
+        switch (key.kind) {
+          case 'state':
+          case 'operation':
+          case 'config':
+            return graph.outgoing(key, 'component')[0]?.dst;
+          case 'interface':
+            return components.find((c) =>
+              graph.outgoing(c.entity.key, 'implements').some((e) => keyOf(e.dst) === keyOf(key)),
+            )?.entity.key;
+          default:
+            return undefined;
+        }
+      };
+      for (const { entity } of graph.all) {
+        if (entity.key.kind === 'component') continue;
+        const owner = home(entity.key);
+        const path = sectionPath(sections, keyOf(entity.key));
+        const last = path[path.length - 1];
+        if (owner !== undefined && graph.get(owner) !== undefined) {
+          expect(last?.lead?.entity.key, `${keyOf(entity.key)} nests under its owner`).toEqual(
+            owner,
+          );
+          expect(last?.items.map((d) => keyOf(d.entity.key))).toContain(keyOf(entity.key));
+        } else {
+          // No known home: the loose facet, whose sections have no lead.
+          expect(path.every((s) => s.lead === undefined)).toBe(true);
+        }
+      }
+    }, HEGEL_SETTINGS));
+
   it('places every entity exactly once across all 3 orders on acyclic adversarial graphs', () =>
     hegel.test((tc) => {
       const graph = tc.draw(syntheticGraphGen(false), 'graph');
@@ -434,6 +502,32 @@ describe('Hegel properties: orderDocument', () => {
       }
     }, HEGEL_SETTINGS));
 
+  it('file order groups by source path, paths and lines ascending, unlocated entities last', () =>
+    hegel.test((tc) => {
+      const graph = tc.draw(syntheticGraphGen(false), 'graph');
+      const sections = orderDocument(graph, 'file');
+      const named = sections.filter((s) => s.file !== undefined && s.file !== null);
+      const paths = [
+        ...new Set(
+          graph.all.flatMap((d) => (d.entity.loc === undefined ? [] : [d.entity.loc.file])),
+        ),
+      ];
+      expect(named.map((s) => s.file)).toEqual([...paths].sort());
+      for (const s of named) {
+        expect(s.title).toBe(s.file);
+        for (const d of s.items) expect(d.entity.loc?.file).toBe(s.file);
+        const lines = s.items.map((d) => d.entity.loc?.line ?? 0);
+        expect(lines).toEqual([...lines].sort((a, b) => a - b));
+      }
+      // Only entities the engine gave no location need the unplaced section; they keep graph order.
+      const unplaced = sections.filter((s) => s.file === null);
+      expect(unplaced).toHaveLength(sections.length - named.length);
+      expect(unplaced.flatMap((s) => s.items).map((d) => keyOf(d.entity.key))).toEqual(
+        graph.all.filter((d) => d.entity.loc === undefined).map((d) => keyOf(d.entity.key)),
+      );
+      expect(entitiesOf(sections)).toHaveLength(graph.all.length);
+    }, HEGEL_SETTINGS));
+
   it('places every entity exactly once across all 3 orders even on cyclic parent graphs', () =>
     hegel.test((tc) => {
       const graph = tc.draw(syntheticGraphGen(true), 'graph');
@@ -448,5 +542,59 @@ describe('Hegel properties: orderDocument', () => {
         const ids = collectSectionIds(sections);
         expect(new Set(ids).size).toBe(ids.length);
       }
+    }, HEGEL_SETTINGS));
+});
+
+describe('Hegel properties: moves between subjects', () => {
+  const target = 'state.ael_engine::engine_session';
+  /** A control of the map or the check, which no move may carry to another subject. */
+  const foreign = [
+    'base',
+    'head',
+    'strict',
+    'rule',
+    'overlays',
+    'open',
+    'spot',
+    'ports',
+    'budget',
+    'snippets',
+    'tab',
+  ] as const;
+
+  it('carries the theme, marks, order and spec pane, and lands on the subject', () =>
+    hegel.test((tc) => {
+      const base = tc.draw(validShellSearchGen, 'base');
+      const moved = carried(base);
+      expect(Object.keys(moved).sort()).toEqual(
+        ['theme', 'marks', 'order', ...(base.spec === undefined ? [] : ['spec'])].sort(),
+      );
+      for (const k of ['theme', 'marks', 'order'] as const) expect(moved[k]).toEqual(base[k]);
+
+      const reading = { ...base, view: 'read' as const, scope: target, density: 'full' as const };
+      const doc = atDocument(reading, target);
+      expect(doc.view).toBe('read');
+      expect(doc.at).toBe(target);
+      expect(doc.density).toBe('full');
+      // A document keeps its scope only when it was already reading that scope.
+      expect(doc.scope).toBe(target);
+      expect(atDocument({ ...reading, view: 'graph' }, target).scope).toBeUndefined();
+      // The map keeps its own controls only when the move starts on the map.
+      expect(atMap(reading, target).view).toBe('graph');
+      expect(atMap(reading, target).at).toBe(target);
+      for (const k of foreign) {
+        expect(k in doc, `${k} must not ride along to the document`).toBe(false);
+        expect(k in atSpec(reading, target), `${k} must not ride along to the spec`).toBe(false);
+      }
+      for (const k of ['overlays', 'open', 'spot', 'ports', 'budget', 'snippets'] as const) {
+        expect(k in atMap(reading, target), `${k} must not ride along from a document`).toBe(false);
+      }
+      const onMap = atMap(
+        { ...reading, view: 'graph', scope: target, overlays: 'trust', open: 'all' },
+        target,
+      );
+      expect(onMap).toMatchObject({ scope: target, overlays: 'trust', open: 'all' });
+      expect(atSpec(reading, target).view).toBe('spec');
+      expect(atSpec(reading, target).at).toBe(target);
     }, HEGEL_SETTINGS));
 });

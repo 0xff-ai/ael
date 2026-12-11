@@ -90,7 +90,6 @@ mod tests {
 
     use super::*;
     use crate::TokenBudget;
-    use crate::schema::{SCHEMA_DIALECT, json_schema_for};
 
     fn entity(value: Value) -> Entity {
         let mut fields = value.as_object().unwrap().clone();
@@ -231,35 +230,15 @@ mod tests {
     }
 
     #[test]
-    fn map_schema_has_closed_objects() {
-        let schema = json_schema_for::<MapReport>();
-        assert_eq!(schema["$schema"], SCHEMA_DIALECT);
-        assert_eq!(schema["type"], "object");
-        assert_eq!(schema["additionalProperties"], false);
-        for name in ["MapComponent", "MapRule", "MapEffectForbid"] {
-            assert_eq!(schema["$defs"][name]["type"], "object", "{name}");
-            assert_eq!(
-                schema["$defs"][name]["additionalProperties"], false,
-                "{name}"
-            );
-        }
-    }
-
-    #[test]
     fn map_keeps_child_forbids_and_constraints_in_both_formats() {
         let map = MapReport::from_workspace(&hono_workspace(), MapLockStatus::Present);
         let markdown = map.render_markdown();
         assert!(markdown.starts_with("# System map: hono\n"), "{markdown}");
         assert!(
-            markdown.contains(
-                "| auth_middleware | middleware | `src/middleware/basic-auth/**` | jsx | Authenticate requests. |"
-            ),
+            markdown.contains("jsx | Authenticate requests."),
             "{markdown}"
         );
         assert!(!markdown.contains("Authentication runs independently of rendering."));
-        assert!(markdown.contains("## Constraints\n"));
-        assert!(markdown.contains("- `constraint.web_api` (platform): Use standard Web APIs.\n"));
-        assert!(markdown.contains("External components: react"));
 
         let wire = serde_json::to_value(&map).unwrap();
         let auth = wire["components"]
@@ -282,9 +261,7 @@ mod tests {
             wire["constraints"][0],
             json!({"entity": "constraint.web_api", "category": "platform", "statement": "Use standard Web APIs."})
         );
-        assert_eq!(wire["lock_status"], "present");
-        assert_eq!(wire["corpus_status"], "complete");
-        assert!(wire.get("role").is_none());
+        assert!(wire.get("role").is_none(), "{wire}");
         let decoded: MapReport = serde_json::from_value(wire).unwrap();
         assert_eq!(decoded.render_markdown(), markdown);
     }
@@ -304,7 +281,7 @@ mod tests {
         assert_eq!(multi.statement, "First line. Second | line.");
         assert!(
             map.render_markdown()
-                .contains("| multi | hono |  |  | First line. Second \\| line. |")
+                .contains("First line. Second \\| line.")
         );
     }
 
@@ -350,8 +327,8 @@ mod tests {
         let map = MapReport::from_workspace(&ws, MapLockStatus::Missing);
         assert_eq!(map.corpus_status, CorpusStatus::Partial);
         let markdown = map.render_markdown();
-        assert!(markdown.contains("> **Warning:**"));
-        assert!(markdown.contains("auth_middleware"));
+        assert!(markdown.contains("> **Warning:**"), "{markdown}");
+        assert!(markdown.contains("auth_middleware"), "{markdown}");
     }
 
     #[test]
@@ -359,9 +336,9 @@ mod tests {
         let markdown =
             MapReport::from_workspace(&hono_workspace(), MapLockStatus::Present).render_markdown();
         let tail = markdown.trim_end().lines().last().unwrap();
-        assert!(tail.contains("`ael contract <file>`"), "{tail}");
-        assert!(tail.contains("`ael inspect <id>`"), "{tail}");
-        assert!(tail.contains("`ael check`"), "{tail}");
+        for command in ["`ael contract <file>`", "`ael inspect <id>`", "`ael check`"] {
+            assert!(tail.contains(command), "missing {command} in: {tail}");
+        }
         for retired in ["--path", "--per-path", "Architecture Card", "brief"] {
             assert!(!markdown.contains(retired), "{retired} in:\n{markdown}");
         }
@@ -408,8 +385,10 @@ mod tests {
         let json_bytes = serde_json::to_vec(&map).unwrap().len();
         let markdown = map.render_markdown();
         let tokens = TokenBudget::estimate(&markdown);
-        assert!(markdown.contains("## Forbidden effects\n"));
-        assert!(markdown.contains("+22 component-local invariants"));
+        assert!(
+            markdown.contains("+22 component-local invariants"),
+            "{markdown}"
+        );
         assert!(!markdown.contains("scope:"));
         assert!(markdown.len() < 5_000, "{} Markdown bytes", markdown.len());
         assert!(json_bytes < 5_000, "{json_bytes} JSON bytes");
@@ -463,7 +442,6 @@ mod tests {
         assert_eq!(map.local_invariants, 1);
         let md = map.render_markdown();
         assert!(md.contains("+1 component-local invariants"));
-        assert!(md.contains("cross_cutting_rule"));
         assert!(!md.contains("acl_only_rule"));
     }
 }

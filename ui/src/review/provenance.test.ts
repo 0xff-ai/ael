@@ -12,52 +12,38 @@ const history = (r: typeof runCheck) => {
   return r.git;
 };
 
+const commit = (
+  seed: NonNullable<ReturnType<typeof history>['value'][number]>,
+  n: number,
+  date: string,
+) => ({
+  ...seed,
+  hash: String(n).repeat(40),
+  short_hash: String(n).repeat(7),
+  date,
+});
+
 describe('provenanceRows', () => {
-  it('lists commits newest first even when the engine order is reversed', () => {
+  it('lists commits newest first, whatever the engine order', () => {
     const git = history(runCheck);
-    expect(git.value.length).toBeGreaterThanOrEqual(1);
     const seed = git.value[0];
     if (seed === undefined) throw new Error('expected at least one commit');
-    const multi =
-      git.value.length >= 4
-        ? git
-        : {
-            ...git,
-            value: [
-              {
-                ...seed,
-                hash: 'a'.repeat(40),
-                short_hash: 'aaaaaaa',
-                date: '2026-12-01T10:00:00Z',
-              },
-              {
-                ...seed,
-                hash: 'b'.repeat(40),
-                short_hash: 'bbbbbbb',
-                date: '2026-12-03T10:00:00Z',
-              },
-              {
-                ...seed,
-                hash: 'c'.repeat(40),
-                short_hash: 'ccccccc',
-                date: '2026-12-02T10:00:00Z',
-              },
-              {
-                ...seed,
-                hash: 'd'.repeat(40),
-                short_hash: 'ddddddd',
-                date: '2026-12-04T10:00:00Z',
-              },
-            ],
-          };
-    const reversed = { ...multi, value: [...multi.value].reverse() };
-    const rows = provenanceRows(reversed, 'ael_engine::run_check');
-    const direct = provenanceRows(multi, 'ael_engine::run_check');
-    expect(rows.map((r) => r.commit.hash)).toEqual(direct.map((r) => r.commit.hash));
-    for (let i = 1; i < rows.length; i++) {
-      expect(rows[i - 1]?.date.localeCompare(rows[i]?.date ?? '')).toBeGreaterThanOrEqual(0);
-    }
-    expect(rows.every((r) => /^\d{4}-\d{2}-\d{2}$/.test(r.date))).toBe(true);
+    const value = [
+      commit(seed, 1, '2026-12-01T10:00:00Z'),
+      commit(seed, 2, '2026-12-03T10:00:00Z'),
+      commit(seed, 3, '2026-12-02T10:00:00Z'),
+      commit(seed, 4, '2026-12-04T10:00:00Z'),
+    ];
+    const rows = provenanceRows({ ...git, value: [...value].reverse() }, 'ael_engine::run_check');
+    expect(rows.map((r) => r.commit.hash)).toEqual(
+      provenanceRows({ ...git, value }, 'ael_engine::run_check').map((r) => r.commit.hash),
+    );
+    expect(rows.map((r) => r.date)).toEqual([
+      '2026-12-04',
+      '2026-12-03',
+      '2026-12-02',
+      '2026-12-01',
+    ]);
   });
 
   it('names the matched names that differ from the current id', () => {
@@ -78,15 +64,12 @@ describe('provenanceRows', () => {
   });
 });
 
-describe('shortDate', () => {
+describe('shortDate and historySummary', () => {
   it('reads the month and day off the string, with the year only when it is another', () => {
     expect(shortDate('2026-12-06', 2026)).toBe('Dec 6');
     expect(shortDate('2025-01-31', 2026)).toBe('Jan 31, 2025');
     expect(shortDate('garbage', 2026)).toBe('garbage');
   });
-});
-
-describe('historySummary', () => {
   it('says how many changes, the latest and by whom, and tallies the events', () => {
     const rows = provenanceRows(history(runCheck), 'ael_engine::run_check');
     const year = Number(rows[0]?.date.slice(0, 4));

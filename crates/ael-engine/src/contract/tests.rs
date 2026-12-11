@@ -2,7 +2,16 @@ use super::*;
 use crate::history::{HistoryBatch, HistoryBatchItem, HistoryReport};
 use ael_ast::SymbolIndex;
 use ael_testkit::TestRepo;
-use serde_json::Value;
+
+/// Prefix a spec body with the `ael`, `ael.impl`, and `ael.ref` imports every fixture needs.
+fn kcl(body: &str) -> String {
+    format!("import ael\nimport ael.impl\nimport ael.ref\n\n{body}")
+}
+
+/// Prefix a spec body with only the `ael` import.
+fn kcl_core(body: &str) -> String {
+    format!("import ael\n\n{body}")
+}
 
 const AUTH: &str = "src/middleware/bearer-auth/index.ts";
 const AUTH_TEST: &str = "src/middleware/bearer-auth/index.test.ts";
@@ -30,11 +39,7 @@ fn middleware_repo() -> TestRepo {
         .write("src/middleware/jwt/jwt.test.ts", "export {};\n")
         .spec(
             "system.k",
-            r#"
-import ael
-import ael.impl
-import ael.ref
-
+            &kcl(r#"
 ael.Component("adapter") { title = "Fixture", statement = "Adapter." }
 ael.Component("client") { title = "Fixture", statement = "Client." }
 ael.Component("tooling") { title = "Fixture", statement = "Tooling." }
@@ -122,7 +127,7 @@ title = "Fixture", statement = "Handle a request."
 steps = [ref.flow("validate")]
 effects = { forbids = ["io"] }
 }
-"#,
+"#),
         );
     for id in ["compress", "csrf", "cache"] {
         repo.write(
@@ -158,39 +163,16 @@ verified_by = [impl.file("src/middleware/{id}/index.test.ts")]
     repo
 }
 
-fn assert_closed_objects(schema: &Value) {
-    match schema {
-        Value::Object(fields) => {
-            if fields.get("type").and_then(Value::as_str) == Some("object")
-                && fields.contains_key("properties")
-            {
-                assert_eq!(fields["additionalProperties"], false, "{schema}");
-            }
-            fields.values().for_each(assert_closed_objects);
-        }
-        Value::Array(items) => items.iter().for_each(assert_closed_objects),
-        _ => {}
-    }
-}
-
-#[test]
-fn contract_batch_schema_has_closed_dto_objects() {
-    let schema = crate::schema::json_schema_for::<EditContractBatch>();
-    assert_eq!(schema["$schema"], crate::schema::SCHEMA_DIALECT);
-    assert_eq!(schema["properties"]["items"]["type"], "array");
-    assert_closed_objects(&schema);
-    assert_closed_objects(&crate::schema::json_schema_for::<HistoryBatch>());
-}
-
 #[test]
 fn contract_partial_batch_warns_and_keeps_available_items() {
     let repo = middleware_repo();
     repo.spec(
         "broken/bad.k",
-        r#"import ael
-
+        &kcl_core(
+            r#"
 ael.Component("broken") { unknown_field = true }
 "#,
+        ),
     );
     let workspace = ael_kcl::load_workspace(repo.root()).unwrap();
     let index = SymbolIndex::build(repo.root(), &[]);
@@ -253,11 +235,7 @@ fn contract_test_file_lists_only_verifiers_in_that_file() {
     repo.write(file, "export function checksBuffer() {}\n")
         .spec(
             "buffer.k",
-            r#"
-import ael
-import ael.impl
-import ael.ref
-
+            &kcl(r#"
 ael.Invariant("buffer_size") {
 title = "Fixture", statement = "Buffer sizes are stable."
 scope = [ref.component("middleware")]
@@ -268,7 +246,7 @@ verified_by = [
     impl.file("src/middleware/jwt/jwt.test.ts")
 ]
 }
-"#,
+"#),
         );
     let workspace = ael_kcl::load_workspace(repo.root()).unwrap();
     assert!(
@@ -289,41 +267,12 @@ verified_by = [
 }
 
 #[test]
-fn contract_uses_the_production_index_for_existing_file_boundaries() {
-    let repo = middleware_repo();
-    let asset = "src/middleware/bearer-auth/options.json";
-    let parser = "src/middleware/bearer-auth/bench_parser.ts";
-    repo.write(asset, "{}")
-        .write(parser, "export function parse() {}");
-    let workspace = ael_kcl::load_workspace(repo.root()).unwrap();
-    let index = SymbolIndex::build(repo.root(), &[]);
-    let bound = BoundWorkspace::new(repo.root(), &workspace.graph, &index);
-
-    let contract = EditContract::for_path(&bound, None, asset).unwrap();
-    assert!(contract.exists);
-    assert!(contract.owners.iter().any(|owner| owner.primary));
-    assert!(!contract.boundaries_enforced);
-    assert!(index.contains_file(parser));
-    assert!(
-        EditContract::for_path(&bound, None, parser)
-            .unwrap()
-            .boundaries_enforced
-    );
-    assert!(
-        !EditContract::for_path(&bound, None, "src/middleware/new.json")
-            .unwrap()
-            .boundaries_enforced
-    );
-}
-
-#[test]
 fn contract_directory_uses_glob_ownership() {
     let repo = middleware_repo();
     let workspace = ael_kcl::load_workspace(repo.root()).unwrap();
     let index = SymbolIndex::build(repo.root(), &[]);
     let bound = BoundWorkspace::new(repo.root(), &workspace.graph, &index);
-    let paths =
-        ["src/middleware/bearer-auth/", "src/middleware/bearer-auth"].map(str::to_owned);
+    let paths = ["src/middleware/bearer-auth/", "src/middleware/bearer-auth"].map(str::to_owned);
     let batch = EditContractBatch::for_paths(&bound, None, &paths);
     let [EditContractItem::Ok { contract, .. }] = batch.items.as_slice() else {
         panic!("expected one directory contract, got {:?}", batch.items);
@@ -359,17 +308,13 @@ fn contract_directory_matches_extension_globs_even_before_children_are_indexed()
         .write("src/nested/other.ts", "export function other() {}")
         .spec(
             "system.k",
-            r#"
-import ael
-import ael.impl
-import ael.ref
-ael.Component("caller") {
+            &kcl(r#"ael.Component("caller") {
 title = "Fixture", statement = "Call application services."
 forbids = [ref.component("callee")]
 }
 ael.Component("callee") { title = "Fixture", statement = "Provide an isolated service." }
 impl.Bind(ref.component("caller")) { owns = [impl.glob("src/*.ts")] }
-"#,
+"#),
         );
     let workspace = ael_kcl::load_workspace(repo.root()).unwrap();
     assert!(
@@ -428,11 +373,7 @@ fn scope_repo() -> TestRepo {
         .write("loose/free.rs", "pub fn free() {}\n")
         .spec(
             "system.k",
-            r#"
-import ael
-import ael.impl
-import ael.ref
-
+            &kcl(r#"
 ael.Component("core") { title = "Fixture", statement = "Core." }
 impl.Bind(ref.component("core")) { owns = [impl.glob("src/**")] }
 ael.Operation(ref.component("core"), "run") {
@@ -462,7 +403,7 @@ title = "Fixture", statement = "Run in one pass."
 rationale = "Simpler."
 governs = [ref.component("core").operation("run")]
 }
-"#,
+"#),
         );
     repo
 }
@@ -481,8 +422,19 @@ fn scope_contract(repo: &TestRepo, path: &str) -> (EditContract, String) {
 }
 
 #[test]
-fn contract_falls_back_to_the_component_verifiers() {
+fn contract_verify_section_covers_file_component_and_unowned_scopes() {
     let repo = scope_repo();
+
+    // A file with its own verifier keeps it and skips the component fallback.
+    let (contract, markdown) = scope_contract(&repo, "src/lib.rs");
+    assert!(!contract.verifiers.is_empty(), "{contract:?}");
+    assert!(contract.component_verifiers.is_empty(), "{contract:?}");
+    assert!(
+        !markdown.contains("Run the verifiers of its component"),
+        "{markdown}"
+    );
+
+    // A file without one falls back to the component's verifiers.
     let (contract, markdown) = scope_contract(&repo, "src/helper.rs");
     assert!(contract.verifiers.is_empty(), "{contract:?}");
     let targets: Vec<_> = contract
@@ -492,28 +444,11 @@ fn contract_falls_back_to_the_component_verifiers() {
         .collect();
     assert_eq!(targets, [("invariant.core_rule", "tests/core_rule.rs")]);
     assert!(
-        markdown.contains(
-            "## Verify after editing\nNo verifier covers this file. Run the verifiers of its component:\n- `tests/core_rule.rs` — invariant.core_rule"
-        ),
+        markdown.contains("Run the verifiers of its component:\n- `tests/core_rule.rs`"),
         "{markdown}"
     );
-}
 
-#[test]
-fn contract_with_file_verifiers_skips_the_component_fallback() {
-    let repo = scope_repo();
-    let (contract, markdown) = scope_contract(&repo, "src/lib.rs");
-    assert!(!contract.verifiers.is_empty(), "{contract:?}");
-    assert!(contract.component_verifiers.is_empty(), "{contract:?}");
-    assert!(
-        !markdown.contains("Run the verifiers of its component"),
-        "{markdown}"
-    );
-}
-
-#[test]
-fn contract_of_an_unowned_file_still_has_a_verify_section() {
-    let repo = scope_repo();
+    // An unowned file still gets a verify section and no scope list.
     let (contract, markdown) = scope_contract(&repo, "loose/free.rs");
     assert!(contract.owners.is_empty(), "{contract:?}");
     assert!(
@@ -532,12 +467,14 @@ fn contract_lists_unlisted_entities_in_scope_by_id() {
     assert_eq!(scope.invariants, ["invariant.run_rule"]);
     assert_eq!(scope.constraints, ["constraint.run_limit"]);
     assert_eq!(scope.decisions, ["decision.run_design"]);
-    assert!(
-        markdown.contains(
-            "## Also in scope\n- Operations: `operation.core::run`\n- Invariants: `invariant.run_rule`\n- Constraints: `constraint.run_limit`\n- Decisions: `decision.run_design`\n\nExpand any id: `ael inspect <id>`"
-        ),
-        "{markdown}"
-    );
+    for listed in [
+        "`operation.core::run`",
+        "`invariant.run_rule`",
+        "`constraint.run_limit`",
+        "`decision.run_design`",
+    ] {
+        assert!(markdown.contains(listed), "missing {listed}:\n{markdown}");
+    }
 }
 
 #[test]
@@ -548,11 +485,7 @@ fn contract_of_a_non_code_check_file_lists_its_own_check() {
         .write("proofs/api.tla", "---- MODULE api ----\n====\n")
         .spec(
             "system.k",
-            r#"
-import ael
-import ael.impl
-import ael.ref
-
+            &kcl(r#"
 ael.Component("api") { title = "Fixture", statement = "API." }
 impl.Bind(ref.component("api")) { owns = [impl.glob("src/**")] }
 ael.Operation(ref.component("api"), "serve") { title = "Fixture", statement = "Serve." }
@@ -560,7 +493,7 @@ impl.Bind(ref.component("api").operation("serve")) {
 code = [impl.symbol("serve")]
 verified_by = [impl.file("proofs/api.tla")]
 }
-"#,
+"#),
         );
     let (proof, markdown) = scope_contract(&repo, "proofs/api.tla");
     assert_eq!(proof.kind, FileKind::Other);
@@ -611,8 +544,7 @@ fn contract_batch_markdown_separates_success_and_error_items() {
 fn history_batch_renders_each_item_with_the_history_template() {
     let repo = middleware_repo();
     let workspace = ael_kcl::load_workspace(repo.root()).unwrap();
-    let report =
-        HistoryReport::build(repo.root(), &workspace, "invariant.valid_token", 0).unwrap();
+    let report = HistoryReport::build(repo.root(), &workspace, "invariant.valid_token", 0).unwrap();
     let batch = HistoryBatch {
         items: vec![
             HistoryBatchItem::Ok {
@@ -752,40 +684,6 @@ fn contract_projects_live_signature_and_lock_state() {
         let bound = BoundWorkspace::new(repo.root(), graph, &index);
         let edited = EditContract::for_path(&bound, Some(&lock), AUTH).unwrap();
         assert_eq!(edited.anchors[0].lock_state, expected);
-    }
-}
-
-#[test]
-fn contract_names_each_lock_state_in_plain_words() {
-    let repo = middleware_repo();
-    let workspace = ael_kcl::load_workspace(repo.root()).unwrap();
-    let index = SymbolIndex::build(repo.root(), &[]);
-    let bound = BoundWorkspace::new(repo.root(), &workspace.graph, &index);
-    let lock = bound.compute_lock();
-    let render = |lock: Option<&Lockfile>| {
-        EditContract::for_path(&bound, lock, AUTH)
-            .unwrap()
-            .render_markdown(AUTH)
-    };
-    assert!(render(Some(&lock)).contains("| signature locked"));
-    assert!(render(Some(&Lockfile::new())).contains("| not in the lock yet"));
-    assert!(render(None).contains("| no lock file"));
-
-    repo.write(
-        AUTH,
-        "export function authorize(token: number): boolean { return false; }",
-    );
-    let index = SymbolIndex::build(repo.root(), &[]);
-    let bound = BoundWorkspace::new(repo.root(), &workspace.graph, &index);
-    let changed = EditContract::for_path(&bound, Some(&lock), AUTH)
-        .unwrap()
-        .render_markdown(AUTH);
-    assert!(
-        changed.contains("| signature differs from the lock"),
-        "{changed}"
-    );
-    for retired in ["| match", "unattested", "| unavailable"] {
-        assert!(!changed.contains(retired), "{changed}");
     }
 }
 

@@ -1243,21 +1243,10 @@ mod change_rule_tests {
 
     use super::*;
     use crate::tests::make_entity as entity;
+    use rstest::rstest;
 
     #[test]
-    fn change_rules_help_says_rename_following_refs_are_not_changes() {
-        let help = render_change_rules_help()
-            .split_whitespace()
-            .collect::<Vec<_>>()
-            .join(" ");
-        assert!(
-            help.contains("A reference updated to follow a rename is not counted as a change."),
-            "{help}"
-        );
-    }
-
-    #[test]
-    fn change_rules_have_unique_statements_and_no_overlapping_field_rows() {
+    fn change_rule_table_is_unique_complete_and_rendered_within_width() {
         let mut statements = BTreeSet::new();
         let mut claimed = BTreeSet::new();
         for row in CHANGE_RULES {
@@ -1278,13 +1267,7 @@ mod change_rule_tests {
                 }
             }
         }
-        for tier in DiffTier::ALL {
-            assert!(CHANGE_RULES.iter().any(|row| row.tier == tier), "{tier:?}");
-        }
-    }
 
-    #[test]
-    fn change_rules_help_lists_every_tier_and_row_within_width() {
         let help = render_change_rules_help();
         for line in help.lines() {
             assert!(
@@ -1306,54 +1289,63 @@ mod change_rule_tests {
         }
     }
 
-    #[test]
-    fn narrowed_component_visibility_is_classified_breaking_through_the_table() {
-        let before = Graph::build(
-            vec![entity(
-                EntityKind::Component,
-                "api",
-                json!({ "visibility": "public" }),
-            )],
-            Vec::new(),
-        );
-        let after = Graph::build(
-            vec![entity(
-                EntityKind::Component,
-                "api",
-                json!({ "visibility": "internal" }),
-            )],
-            Vec::new(),
-        );
+    /// Field edits are classified only through the `CHANGE_RULES` table, and the resulting diff
+    /// splits review-required rewording from gating structural damage.
+    #[rstest]
+    #[case::narrowed_visibility(
+        EntityKind::Component, "visibility", json!("public"), json!("internal"), DiffTier::Breaking
+    )]
+    #[case::statement_edit(
+        EntityKind::Invariant, "statement", json!("Old wording."), json!("New wording."),
+        DiffTier::ReviewRequired
+    )]
+    fn field_edits_are_classified_through_the_table(
+        #[case] kind: EntityKind,
+        #[case] field: &str,
+        #[case] before_value: serde_json::Value,
+        #[case] after_value: serde_json::Value,
+        #[case] tier: DiffTier,
+    ) {
+        let graph = |value: &serde_json::Value| {
+            Graph::build(
+                vec![entity(kind, "target", json!({ field: value }))],
+                Vec::new(),
+            )
+        };
+        let (before, after) = (graph(&before_value), graph(&after_value));
+        let key = EntityKey::new(kind, "target");
 
-        let row = ChangeRule::for_field(
-            EntityKind::Component,
-            "visibility",
-            Some(&json!("public")),
-            Some(&json!("internal")),
-        )
-        .expect("visibility row");
-        assert_eq!(row.tier, DiffTier::Breaking);
-        assert!(matches!(
-            row.matches,
-            ChangeMatch::Field {
-                when: FieldCondition::VisibilityNarrowed,
-                ..
-            }
-        ));
+        let row = ChangeRule::for_field(kind, field, Some(&before_value), Some(&after_value))
+            .expect("table row");
+        assert_eq!(row.tier, tier);
+        assert_eq!(tier.fails_gate(), tier == DiffTier::Breaking);
 
         let diff = before.diff(&after, &[]);
-        assert_eq!(
-            diff.breaking_changes,
-            vec![BreakingChange::FieldChanged {
-                key: EntityKey::new(EntityKind::Component, "api"),
-                field: "visibility".to_owned(),
-            }]
-        );
-        assert!(diff.contract_text_changes.is_empty());
+        if tier.fails_gate() {
+            assert_eq!(
+                diff.breaking_changes,
+                vec![BreakingChange::FieldChanged {
+                    key,
+                    field: field.to_owned(),
+                }]
+            );
+            assert!(diff.contract_text_changes.is_empty());
+        } else {
+            assert!(diff.breaking_changes.is_empty(), "{diff:?}");
+            assert_eq!(
+                diff.contract_text_changes,
+                vec![ContractTextChange {
+                    key,
+                    title: "Fixture".to_owned(),
+                    before: before_value.as_str().unwrap().to_owned(),
+                    after: after_value.as_str().unwrap().to_owned(),
+                }]
+            );
+        }
     }
 
     #[test]
-    fn warning_check_drift_is_classified_drift_blocker_through_the_table() {
+    fn warning_check_drift_is_a_drift_blocker_through_the_table() {
         let graph = Graph::build(Vec::new(), Vec::new());
         let finding = Diagnostic::with_severity(
             Severity::Warning,
@@ -1375,48 +1367,6 @@ mod change_rule_tests {
                 severity: Severity::Warning,
                 rule: Rule::DriftVerifierModified,
                 message: "verifier changed".to_owned(),
-            }]
-        );
-    }
-
-    #[test]
-    fn invariant_statement_edit_is_classified_review_required_through_the_table() {
-        let before = Graph::build(
-            vec![entity(
-                EntityKind::Invariant,
-                "inv",
-                json!({ "statement": "Old wording." }),
-            )],
-            Vec::new(),
-        );
-        let after = Graph::build(
-            vec![entity(
-                EntityKind::Invariant,
-                "inv",
-                json!({ "statement": "New wording." }),
-            )],
-            Vec::new(),
-        );
-
-        let row = ChangeRule::for_field(
-            EntityKind::Invariant,
-            "statement",
-            Some(&json!("Old wording.")),
-            Some(&json!("New wording.")),
-        )
-        .expect("statement row");
-        assert_eq!(row.tier, DiffTier::ReviewRequired);
-        assert!(!row.tier.fails_gate());
-
-        let diff = before.diff(&after, &[]);
-        assert!(diff.breaking_changes.is_empty(), "{diff:?}");
-        assert_eq!(
-            diff.contract_text_changes,
-            vec![ContractTextChange {
-                key: EntityKey::new(EntityKind::Invariant, "inv"),
-                title: "Fixture".to_owned(),
-                before: "Old wording.".to_owned(),
-                after: "New wording.".to_owned(),
             }]
         );
     }

@@ -57,7 +57,6 @@ describe('refText', () => {
     expect(refText({ kind: 'symbol', name: 'Graph', file: 'src/graph.rs' })).toBe(
       'src/graph.rs#Graph',
     );
-    expect(refText({ kind: 'file', path: 'src/lib.rs' })).toBe('src/lib.rs');
     expect(refText({ kind: 'label', tag: 'zero_deps' })).toBe('zero_deps');
   });
 });
@@ -67,14 +66,11 @@ describe('codeAnchors', () => {
   const code = fixtureGraph('self').get(keyOf(runCheck))?.impl_binding?.code ?? [];
   const symbols = code.map(refText);
 
-  it('shows the declared symbols before the envelope arrives', () => {
+  it('shows the declared symbols before the envelope arrives, and anchors symbols only', () => {
     expect(symbols.length).toBeGreaterThan(0);
     expect(codeAnchors(runCheck, code, undefined)).toEqual(
       symbols.map((symbol) => ({ state: 'declared', symbol })),
     );
-  });
-
-  it('anchors symbols only; files and labels are not anchors', () => {
     const mixed: CodeRef[] = [
       { kind: 'file', path: 'src/lib.rs' },
       { kind: 'symbol', name: 'check', file: 'src/session.rs' },

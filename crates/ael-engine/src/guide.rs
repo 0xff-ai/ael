@@ -153,36 +153,35 @@ impl FromStr for GuideTopic {
 
 #[cfg(test)]
 mod tests {
+    use rstest::rstest;
+
     use super::*;
 
-    #[test]
-    fn kcl_mod_topic_parses_and_documents_manifest_and_barrels() {
-        for spelling in ["kcl.mod", "KCL.MOD"] {
-            assert_eq!(
-                spelling.parse::<GuideTopic>().expect(spelling),
-                GuideTopic::KclMod
-            );
-        }
-        assert_eq!(GuideTopic::KclMod.slug(), "kcl.mod");
+    /// Every fact the rendered `kcl.mod` guide must state once: the manifest template, the
+    /// generated ignore lists, and the failure modes prose cannot drift from.
+    #[rstest]
+    #[case::manifest_template("```toml\n")]
+    #[case::package_table("[package]")]
+    #[case::dependencies_table("[dependencies]")]
+    #[case::pack_table("[ael]")]
+    #[case::unknown_pack_fails("An unknown pack name fails compilation")]
+    #[case::init_ignores_at_any_depth("adds each of these directories wherever it appears")]
+    #[case::init_ignores_tool_files(
+        "TypeScript `.d.ts` files and Vite, Vitest and ESLint config files"
+    )]
+    #[case::barrel_entries("index.ts")]
+    #[case::python_barrel("__init__.py")]
+    #[case::rust_barrel("mod.rs")]
+    fn kcl_mod_guide_states_each_semantic_fact(#[case] needle: &str) {
         let md = GuideTopic::KclMod.markdown();
-        for needle in [
-            "[package]",
-            "[dependencies]",
-            "[ael]",
-            "packs",
-            "ignore",
-            "tests/**",
-            "src/lib.rs",
-            "mod.rs",
-            "index.ts",
-            "__init__.py",
-        ] {
-            assert!(md.contains(needle), "kcl.mod guide missing `{needle}`");
-        }
+        assert!(
+            md.contains(needle),
+            "kcl.mod guide missing `{needle}`:\n{md}"
+        );
     }
 
     #[test]
-    fn kcl_mod_guide_renders_init_template_and_ignore_lists() {
+    fn kcl_mod_guide_renders_the_init_template_and_the_ignore_lists() {
         let md = GuideTopic::KclMod.markdown();
         let manifest = ael_kcl::render_manifest(
             "my_service",
@@ -190,6 +189,7 @@ mod tests {
             &["fixtures/**".to_owned(), "generated/**".to_owned()],
         );
         assert!(md.contains(&format!("```toml\n{manifest}```")), "{md}");
+        assert!(!md.contains("repository root:"), "{md}");
         for dir in EXCLUDED_DIRS {
             assert!(md.contains(&format!("`{dir}/`")), "missing `{dir}/`:\n{md}");
         }
@@ -204,51 +204,39 @@ mod tests {
         }
     }
 
-    #[test]
-    fn kcl_mod_guide_says_an_unknown_pack_fails() {
-        let md = GuideTopic::KclMod.markdown();
-        assert!(
-            md.contains("An unknown pack name fails compilation"),
-            "{md}"
+    #[rstest]
+    #[case::overview(GuideTopic::Overview, "Overview")]
+    #[case::authoring(GuideTopic::Authoring, "Authoring")]
+    #[case::workflow(GuideTopic::Workflow, "Workflow")]
+    #[case::kcl_mod(GuideTopic::KclMod, "AEL manifest (.ael/kcl.mod)")]
+    fn guide_titles_come_from_the_first_heading(#[case] topic: GuideTopic, #[case] title: &str) {
+        assert_eq!(topic.title(), title);
+    }
+
+    #[rstest]
+    #[case::kcl_mod("kcl.mod")]
+    #[case::kcl_mod_upper("KCL.MOD")]
+    fn kcl_mod_topic_parses_either_spelling(#[case] spelling: &str) {
+        assert_eq!(
+            spelling.parse::<GuideTopic>().expect(spelling),
+            GuideTopic::KclMod
         );
+        assert_eq!(GuideTopic::KclMod.slug(), "kcl.mod");
     }
 
-    #[test]
-    fn kcl_mod_guide_says_init_ignores_fixture_dirs_at_any_depth_and_tool_files() {
-        let md = GuideTopic::KclMod.markdown();
-        for fact in [
-            "adds each of these directories wherever it appears",
-            "TypeScript `.d.ts` files and Vite, Vitest and ESLint config files",
-        ] {
-            assert!(md.contains(fact), "missing `{fact}`:\n{md}");
-        }
-        assert!(!md.contains("repository root:"), "{md}");
-    }
-
-    #[test]
-    fn guide_titles_come_from_first_heading() {
-        assert_eq!(GuideTopic::Overview.title(), "Overview");
-        assert_eq!(GuideTopic::Authoring.title(), "Authoring");
-        assert_eq!(GuideTopic::Workflow.title(), "Workflow");
-        assert_eq!(GuideTopic::KclMod.title(), "AEL manifest (.ael/kcl.mod)");
-    }
-
-    #[test]
-    fn removed_guide_aliases_do_not_parse() {
-        for alias in [
-            "index",
-            "brownfield",
-            "create",
-            "review",
-            "kcl_mod",
-            "kclmod",
-            "manifest",
-            "ontology",
-        ] {
-            assert!(
-                alias.parse::<GuideTopic>().is_err(),
-                "`{alias}` must not parse as a guide topic"
-            );
-        }
+    #[rstest]
+    #[case::index("index")]
+    #[case::brownfield("brownfield")]
+    #[case::create("create")]
+    #[case::review("review")]
+    #[case::kcl_mod_snake("kcl_mod")]
+    #[case::kclmod("kclmod")]
+    #[case::manifest("manifest")]
+    #[case::ontology("ontology")]
+    fn removed_guide_aliases_do_not_parse(#[case] alias: &str) {
+        assert!(
+            alias.parse::<GuideTopic>().is_err(),
+            "`{alias}` must not parse as a guide topic"
+        );
     }
 }

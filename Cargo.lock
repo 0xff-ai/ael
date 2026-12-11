@@ -21,6 +21,7 @@ dependencies = [
  "globset",
  "hegeltest",
  "rayon",
+ "rstest",
  "serde",
  "serde_with",
  "strum",
@@ -79,6 +80,7 @@ dependencies = [
  "gix",
  "itertools 0.15.0",
  "petgraph 0.8.3",
+ "rstest",
  "rustix",
  "schemars 1.2.3",
  "serde",
@@ -122,6 +124,7 @@ version = "0.1.0"
 dependencies = [
  "derive_more",
  "hegeltest",
+ "rstest",
  "schemars 1.2.3",
  "serde",
  "serde_json",

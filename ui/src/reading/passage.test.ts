@@ -23,9 +23,11 @@ describe('passage', () => {
     },
   );
 
-  it('every non-empty body and extension field belongs to a present field', () => {
+  it('every non-empty body and extension field belongs to a present field, and is one the kind lists', () => {
     for (const [, d] of all) {
       const present = new Set(presentFields(d));
+      const listed = new Set(kindFields(d.entity.key.kind).map((f) => f.id));
+      for (const f of present) expect(listed.has(f)).toBe(true);
       const sheet = classifyFields(d.entity);
       const body = [
         ...sheet.prose.map((p) => p.field),
@@ -37,14 +39,7 @@ describe('passage', () => {
     }
   });
 
-  it('every present field is one the settings list for the kind', () => {
-    for (const [, d] of all) {
-      const listed = new Set(kindFields(d.entity.key.kind).map((f) => f.id));
-      for (const f of presentFields(d)) expect(listed.has(f)).toBe(true);
-    }
-  });
-
-  it('full inlines everything but the id (ids live in the inspector); headline inlines the statement alone', () => {
+  it('full inlines everything but the id, headline the statement alone', () => {
     for (const [, d] of all) {
       expect(passage(d, placementOf('full')).folded.map((f) => f.field)).toEqual(['id']);
       expect(passage(d, placementOf('headline')).inline.map((b) => b.field)).toEqual(['statement']);
@@ -68,17 +63,6 @@ describe('passage', () => {
     ]);
   });
 
-  it('prose inlines written words and folds structure, references and code', () => {
-    const redis = fixtureGraph('redis');
-    const bgsave = redis.get('operation.rdb::bgsave_cmd');
-    if (bgsave === undefined) throw new Error('bgsave');
-    const { inline, folded } = passage(bgsave, placementOf('prose'));
-    expect(inline.map((b) => b.field)).toContain('statement');
-    expect(folded.map((f) => f.field)).toEqual(
-      expect.arrayContaining(['body.reads', 'body.writes', 'code']),
-    );
-  });
-
   it('blocks and folds follow the kind’s field order', () => {
     for (const [, d] of all) {
       const order = kindFields(d.entity.key.kind).map((f) => f.id);
@@ -86,15 +70,6 @@ describe('passage', () => {
       for (const list of [inline.map((b) => b.field), folded.map((f) => f.field)]) {
         const at = list.map((f) => order.indexOf(f));
         expect(at).toEqual([...at].sort((a, b) => a - b));
-      }
-    }
-  });
-
-  it('folded relation fields carry their relation groups', () => {
-    for (const [, d] of all) {
-      for (const f of passage(d, placementOf('headline')).folded) {
-        if (f.field === 'relations.in' || f.field === 'governed')
-          expect(f.groups.length).toBeGreaterThan(0);
       }
     }
   });

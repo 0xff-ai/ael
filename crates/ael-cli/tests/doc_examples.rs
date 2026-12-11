@@ -386,12 +386,13 @@ fn spec_change_after_the_quick_start_needs_acceptance() {
 }
 
 #[test]
-fn authored_spec_passes_a_plain_check_and_needs_a_lock_before_a_strict_one() {
+fn a_needs_lock_warning_fails_a_strict_check_until_the_lock_is_written() {
     let repo = repo_with_committed_sources();
     let (output, status) = printed(repo.root(), "ael init");
     assert_eq!(status, 0, "{output}");
     repo.write(".ael/system.k", QUICK_START_SYSTEM_K);
 
+    // An authored spec passes a plain check, but strict fails on the missing lock.
     let (plain, status) = printed(repo.root(), "ael check");
     assert_eq!(status, 0, "{plain}");
     let (strict, status) = printed(repo.root(), "ael check --strict");
@@ -401,12 +402,27 @@ fn authored_spec_passes_a_plain_check_and_needs_a_lock_before_a_strict_one() {
         .filter(|line| line.trim_start().starts_with('['))
         .collect();
     let [finding] = findings.as_slice() else {
-        panic!("expected one finding:\n{strict}");
+        panic!("expected one finding:\n{strict}")
     };
     assert!(finding.contains("drift/needs-lock"), "{finding}");
-
     let (locked, status) = printed(repo.root(), "ael lock && ael check --strict");
     assert_eq!(status, 0, "{locked}");
+
+    // A newly bound verifier is the same contract on a locked corpus.
+    let repo = repo_after_the_quick_start();
+    repo.write(
+        "src/http/routes.test.ts",
+        "test(\"handles a body\", () => {});\n",
+    );
+    let spec = repo.path(".ael/system.k");
+    let bound = fs::read_to_string(&spec).expect("read spec")
+        + "\nimpl.Bind(ref.component(\"http\")) {\n    verified_by = [impl.file(\"src/http/routes.test.ts\")]\n}\n";
+    fs::write(&spec, bound).expect("bind the verifier");
+    let (strict, status) = printed(repo.root(), "ael check --yes --strict </dev/null");
+    assert_eq!(status, 1, "{strict}");
+    assert!(strict.contains("drift/needs-lock"), "{strict}");
+    assert_eq!(status_of(&repo, "ael lock"), 0);
+    assert_eq!(status_of(&repo, "ael check --yes --strict"), 0);
 }
 
 #[test]
@@ -444,26 +460,6 @@ fn weakened_locked_test_fails_until_its_new_lock_is_accepted() {
     let commit = "git -c ael.architect=true commit -qam 'Lock the edited test'";
     assert_eq!(status_of(&repo, commit), 0);
     assert_eq!(status_of(&repo, "ael check"), 0);
-}
-
-#[test]
-fn new_verifier_fails_a_strict_check_until_it_is_locked() {
-    let repo = repo_after_the_quick_start();
-    repo.write(
-        "src/http/routes.test.ts",
-        "test(\"handles a body\", () => {});\n",
-    );
-    let spec = repo.path(".ael/system.k");
-    let bound = fs::read_to_string(&spec).expect("read spec")
-        + "\nimpl.Bind(ref.component(\"http\")) {\n    verified_by = [impl.file(\"src/http/routes.test.ts\")]\n}\n";
-    fs::write(&spec, bound).expect("bind the verifier");
-
-    let (strict, status) = printed(repo.root(), "ael check --yes --strict </dev/null");
-    assert_eq!(status, 1, "{strict}");
-    assert!(strict.contains("drift/needs-lock"), "{strict}");
-
-    assert_eq!(status_of(&repo, "ael lock"), 0);
-    assert_eq!(status_of(&repo, "ael check --yes --strict"), 0);
 }
 
 #[test]

@@ -1031,58 +1031,89 @@ mod tests {
 
     #[test]
     fn diff_text_lines_matches_u0_hunk_semantics() {
-        // Pure replacement on line 2.
-        let (old, new) = diff_text_lines("a\nb\nc\n", "a\nB\nc\n");
-        assert_eq!(old, BTreeSet::from([2]));
-        assert_eq!(new, BTreeSet::from([2]));
-
-        // Pure insertion between lines 1 and 2 marks preceding old line 1 and new line 2.
-        let (old, new) = diff_text_lines("a\nb\n", "a\nx\nb\n");
-        assert_eq!(old, BTreeSet::from([1]));
-        assert_eq!(new, BTreeSet::from([2]));
-
-        // Pure insertion at top of file leaves old side empty.
-        let (old, new) = diff_text_lines("a\nb\n", "x\na\nb\n");
-        assert!(old.is_empty());
-        assert_eq!(new, BTreeSet::from([1]));
-
-        // Pure deletion of line 2 marks old line 2 and preceding new line 1.
-        let (old, new) = diff_text_lines("a\nb\nc\n", "a\nc\n");
-        assert_eq!(old, BTreeSet::from([2]));
-        assert_eq!(new, BTreeSet::from([1]));
-
-        // Pure deletion of line 1 leaves new side empty.
-        let (old, new) = diff_text_lines("a\nb\n", "b\n");
-        assert_eq!(old, BTreeSet::from([1]));
-        assert!(new.is_empty());
-
-        // Identical text yields empty sets.
-        let (old, new) = diff_text_lines("same\n", "same\n");
-        assert!(old.is_empty() && new.is_empty());
+        for (case, old_text, new_text, old_lines, new_lines) in [
+            (
+                "replacement",
+                "a\nb\nc\n",
+                "a\nB\nc\n",
+                [2].as_slice(),
+                [2].as_slice(),
+            ),
+            (
+                "insertion between lines",
+                "a\nb\n",
+                "a\nx\nb\n",
+                [1].as_slice(),
+                [2].as_slice(),
+            ),
+            (
+                "insertion at top",
+                "a\nb\n",
+                "x\na\nb\n",
+                [].as_slice(),
+                [1].as_slice(),
+            ),
+            (
+                "deletion of line 2",
+                "a\nb\nc\n",
+                "a\nc\n",
+                [2].as_slice(),
+                [1].as_slice(),
+            ),
+            (
+                "deletion of line 1",
+                "a\nb\n",
+                "b\n",
+                [1].as_slice(),
+                [].as_slice(),
+            ),
+            (
+                "identical",
+                "same\n",
+                "same\n",
+                [].as_slice(),
+                [].as_slice(),
+            ),
+        ] {
+            let (old, new) = diff_text_lines(old_text, new_text);
+            assert_eq!(
+                old,
+                old_lines.iter().copied().collect(),
+                "{case}: old lines"
+            );
+            assert_eq!(
+                new,
+                new_lines.iter().copied().collect(),
+                "{case}: new lines"
+            );
+        }
     }
 
     #[test]
-    fn safe_relative_path_rejects_traversal_and_absolute_paths() {
-        assert!(is_safe_relative_path(Path::new("system.k")));
-        assert!(is_safe_relative_path(Path::new("ext/custom.k")));
-        assert!(!is_safe_relative_path(Path::new("")));
-        assert!(!is_safe_relative_path(Path::new("../escape.k")));
-        assert!(!is_safe_relative_path(Path::new("a/../escape.k")));
-        assert!(!is_safe_relative_path(Path::new("/etc/passwd")));
-        assert!(!is_safe_relative_path(Path::new("./system.k")));
+    fn safe_relative_path_only_accepts_contained_repo_relative_paths() {
+        for accepted in ["system.k", "ext/custom.k"] {
+            assert!(is_safe_relative_path(Path::new(accepted)), "{accepted}");
+        }
+        for rejected in [
+            "",
+            "../escape.k",
+            "a/../escape.k",
+            "/etc/passwd",
+            "./system.k",
+        ] {
+            assert!(!is_safe_relative_path(Path::new(rejected)), "{rejected}");
+        }
     }
 
     #[test]
     fn prefix_helpers_handle_root_and_subdirectories() {
-        assert_eq!(strip_repo_prefix("src/lib.rs", None), Some("src/lib.rs"));
-        assert_eq!(
-            strip_repo_prefix("apps/api/src/lib.rs", Some("apps/api")),
-            Some("src/lib.rs")
-        );
-        assert_eq!(
-            strip_repo_prefix("apps/api2/src/lib.rs", Some("apps/api")),
-            None
-        );
+        for (path, prefix, want) in [
+            ("src/lib.rs", None, Some("src/lib.rs")),
+            ("apps/api/src/lib.rs", Some("apps/api"), Some("src/lib.rs")),
+            ("apps/api2/src/lib.rs", Some("apps/api"), None),
+        ] {
+            assert_eq!(strip_repo_prefix(path, prefix), want, "{path}");
+        }
         assert_eq!(join_repo_prefix(None, ".ael"), ".ael");
         assert_eq!(join_repo_prefix(Some("apps/api"), ".ael"), "apps/api/.ael");
     }
@@ -1101,18 +1132,12 @@ mod tests {
 
     #[test]
     fn git_rev_parse_rejects_empty_and_flag_prefixes() {
-        assert!(matches!(
-            GitRev::parse(""),
-            Err(EngineError::InvalidInput(_))
-        ));
-        assert!(matches!(
-            GitRev::parse("   "),
-            Err(EngineError::InvalidInput(_))
-        ));
-        assert!(matches!(
-            GitRev::parse("--exec=evil"),
-            Err(EngineError::InvalidInput(_))
-        ));
+        for rejected in ["", "   ", "--exec=evil"] {
+            assert!(
+                matches!(GitRev::parse(rejected), Err(EngineError::InvalidInput(_))),
+                "{rejected:?}"
+            );
+        }
         assert_eq!(GitRev::parse(" main ").unwrap().as_str(), "main");
     }
 
@@ -1132,36 +1157,38 @@ mod tests {
         assert_eq!(after, BTreeSet::from([2]));
     }
 
+    fn run_git(dir: &Path, args: &[&str]) {
+        let out = std::process::Command::new("git")
+            .current_dir(dir)
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .env("GIT_CONFIG_GLOBAL", "/dev/null")
+            .args(["-c", "user.name=Test", "-c", "user.email=test@example.com"])
+            .args(args)
+            .output()
+            .expect("git spawn failed");
+        assert!(
+            out.status.success(),
+            "git {} failed: {}",
+            args.join(" "),
+            String::from_utf8_lossy(&out.stderr)
+        );
+    }
+
     #[test]
     fn crlf_worktree_normalization_ignores_line_ending_only_diffs() {
         let dir = TempDir::new().unwrap();
         let root = dir.path();
-        let run_git = |args: &[&str]| {
-            let out = std::process::Command::new("git")
-                .current_dir(root)
-                .args(args)
-                .output()
-                .expect("git spawn failed");
-            assert!(
-                out.status.success(),
-                "git {} failed: {}",
-                args.join(" "),
-                String::from_utf8_lossy(&out.stderr)
-            );
-        };
-        run_git(&["init", "-b", "main"]);
-        run_git(&["config", "user.name", "AEL Test"]);
-        run_git(&["config", "user.email", "test@ael.local"]);
+        run_git(root, &["init", "-b", "main"]);
         fs::create_dir_all(root.join("src")).unwrap();
         fs::write(
             root.join("src/lib.rs"),
             b"pub fn one() -> i32 { 1 }\npub fn two() -> i32 { 2 }\npub fn three() -> i32 { 3 }\n",
         )
         .unwrap();
-        run_git(&["add", "."]);
-        run_git(&["commit", "-m", "initial lf"]);
+        run_git(root, &["add", "."]);
+        run_git(root, &["commit", "-m", "initial lf"]);
 
-        // Rewrite worktree file with CRLF line endings only — no semantic line changes.
+        // A CRLF-only worktree rewrite is not a semantic change.
         fs::write(
             root.join("src/lib.rs"),
             b"pub fn one() -> i32 { 1 }\r\npub fn two() -> i32 { 2 }\r\npub fn three() -> i32 { 3 }\r\n",
@@ -1187,7 +1214,7 @@ mod tests {
             Some(&(BTreeSet::new(), BTreeSet::new()))
         );
 
-        // Now modify line 2 while keeping CRLF line endings — only line 2 must be reported dirty.
+        // A line edit that keeps CRLF endings reports only that line.
         fs::write(
             root.join("src/lib.rs"),
             b"pub fn one() -> i32 { 1 }\r\npub fn two() -> i32 { 22 }\r\npub fn three() -> i32 { 3 }\r\n",
@@ -1219,44 +1246,41 @@ mod tests {
 
     #[test]
     fn analyze_behavior_handles_non_git_bulk_skip_cochange_and_shallow_clone() {
-        // 1. Non-Git directory degrades gracefully.
-        let non_git = tempfile::tempdir().unwrap();
         let indexed = BTreeSet::from(["src/a.rs".to_owned(), "src/b.rs".to_owned()]);
+
+        // 1. Non-Git directory degrades gracefully.
+        let non_git = TempDir::new().unwrap();
         let report = GitRepo::new(non_git.path()).analyze_behavior(&indexed, DEFAULT_GIT_WINDOW);
         assert!(!report.status.git_available);
         assert!(!report.status.has_usable_history());
         assert!(report.cochanges.is_empty());
 
-        // 2. Git repo with 3 co-change commits + 1 bulk commit (>50 files).
-        let dir = tempfile::tempdir().unwrap();
+        // 2. Three co-change commits, then one bulk commit (>50 files) that must be skipped.
+        let dir = TempDir::new().unwrap();
         let root = dir.path();
-        let run_git = |args: &[&str]| {
-            let out = std::process::Command::new("git")
-                .current_dir(root)
-                .env("GIT_CONFIG_NOSYSTEM", "1")
-                .env("GIT_CONFIG_GLOBAL", "/dev/null")
-                .args(["-c", "user.name=Test", "-c", "user.email=test@example.com"])
-                .args(args)
-                .output()
-                .unwrap();
-            assert!(out.status.success(), "git {args:?}: {out:?}");
-        };
-        run_git(&["init", "-q"]);
+        run_git(root, &["init", "-q"]);
         fs::create_dir_all(root.join("src")).unwrap();
         for i in 1..=3 {
-            fs::write(root.join("src/a.rs"), format!("pub fn a() -> i32 {{ {i} }}\n")).unwrap();
-            fs::write(root.join("src/b.rs"), format!("pub fn b() -> i32 {{ {i} }}\n")).unwrap();
-            run_git(&["add", "."]);
-            run_git(&["commit", "-qm", &format!("cochange {i}")]);
+            fs::write(
+                root.join("src/a.rs"),
+                format!("pub fn a() -> i32 {{ {i} }}\n"),
+            )
+            .unwrap();
+            fs::write(
+                root.join("src/b.rs"),
+                format!("pub fn b() -> i32 {{ {i} }}\n"),
+            )
+            .unwrap();
+            run_git(root, &["add", "."]);
+            run_git(root, &["commit", "-qm", &format!("cochange {i}")]);
         }
-        // Bulk commit touching 55 files must be skipped.
         fs::create_dir_all(root.join("bulk")).unwrap();
         for i in 0..55 {
             fs::write(root.join(format!("bulk/f{i}.rs")), "pub fn x() {}\n").unwrap();
         }
         fs::write(root.join("src/a.rs"), "pub fn a() -> i32 { 99 }\n").unwrap();
-        run_git(&["add", "."]);
-        run_git(&["commit", "-qm", "bulk reformat"]);
+        run_git(root, &["add", "."]);
+        run_git(root, &["commit", "-qm", "bulk reformat"]);
 
         let report = GitRepo::new(root).analyze_behavior(&indexed, DEFAULT_GIT_WINDOW);
         assert!(report.status.git_available);
@@ -1268,8 +1292,8 @@ mod tests {
         assert_eq!(report.cochanges[0].shared_commits, 3);
         assert!((report.cochanges[0].jaccard - 1.0).abs() < 1e-6);
 
-        // 3. Shallow clone with < 5 commits sets shallow=true and omits Git sections cleanly.
-        let shallow_dir = tempfile::tempdir().unwrap();
+        // 3. A shallow clone below the usable-history threshold degrades cleanly.
+        let shallow_dir = TempDir::new().unwrap();
         let clone_out = std::process::Command::new("git")
             .args([
                 "clone",
@@ -1289,35 +1313,26 @@ mod tests {
         assert!(!shallow_report.status.has_usable_history());
         assert!(shallow_report.cochanges.is_empty());
 
-        // 4. Shallow clone with >= 5 commits must NOT diff the shallow boundary commit against
-        //    an empty tree (so a file only touched before the boundary has 0 commits, not 1).
-        fs::write(root.join("src/ancient.rs"), "pub fn ancient() {}\n").unwrap();
-        // Reset by creating a fresh repo where ancient.rs is only in commit 1, followed by 5 commits to a.rs.
-        let deep_dir = tempfile::tempdir().unwrap();
+        // 4. A shallow clone with usable history must not diff the shallow boundary commit
+        //    against an empty tree, so an untouched ancient file has 0 commits rather than 1.
+        let deep_dir = TempDir::new().unwrap();
         let droot = deep_dir.path();
-        let run_dgit = |args: &[&str]| {
-            let out = std::process::Command::new("git")
-                .current_dir(droot)
-                .env("GIT_CONFIG_NOSYSTEM", "1")
-                .env("GIT_CONFIG_GLOBAL", "/dev/null")
-                .args(["-c", "user.name=Test", "-c", "user.email=test@example.com"])
-                .args(args)
-                .output()
-                .unwrap();
-            assert!(out.status.success(), "git {args:?}: {out:?}");
-        };
-        run_dgit(&["init", "-q"]);
+        run_git(droot, &["init", "-q"]);
         fs::create_dir_all(droot.join("src")).unwrap();
         fs::write(droot.join("src/ancient.rs"), "pub fn ancient() {}\n").unwrap();
         fs::write(droot.join("src/a.rs"), "pub fn a() -> i32 { 0 }\n").unwrap();
-        run_dgit(&["add", "."]);
-        run_dgit(&["commit", "-qm", "root"]);
+        run_git(droot, &["add", "."]);
+        run_git(droot, &["commit", "-qm", "root"]);
         for i in 1..=6 {
-            fs::write(droot.join("src/a.rs"), format!("pub fn a() -> i32 {{ {i} }}\n")).unwrap();
-            run_dgit(&["add", "."]);
-            run_dgit(&["commit", "-qm", &format!("edit {i}")]);
+            fs::write(
+                droot.join("src/a.rs"),
+                format!("pub fn a() -> i32 {{ {i} }}\n"),
+            )
+            .unwrap();
+            run_git(droot, &["add", "."]);
+            run_git(droot, &["commit", "-qm", &format!("edit {i}")]);
         }
-        let shallow6 = tempfile::tempdir().unwrap();
+        let shallow6 = TempDir::new().unwrap();
         let clone6 = std::process::Command::new("git")
             .args([
                 "clone",

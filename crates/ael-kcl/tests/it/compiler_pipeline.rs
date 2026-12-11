@@ -77,7 +77,7 @@ fn compiler_diagnostics_and_rejections() {
         "import ael\nael.Component(\"core\") { title = \"Fixture\", statement = \"Core.\" }\n";
     const DUP_CHG: &str = "import ael.change\nchange.Change(\"dup_chg\") { title = \"Fixture\", statement = \"A\", rationale = \"B\" }\n";
 
-    let cases: &[RejectionRow<'_>] = &[
+    let mut cases: Vec<RejectionRow<'_>> = vec![
         (
             "sibling_subsystem_dir_import",
             &[
@@ -138,56 +138,6 @@ fn compiler_diagnostics_and_rejections() {
                 "import ael\nimport ..ext\nael.Component(\"root\") { title = \"Fixture\", statement = \"Root.\" }\n",
             )],
             Diag(ModelImportIsolation, "escapes the `.ael/` workspace"),
-        ),
-        (
-            "import_file_stdlib",
-            &[(
-                ".ael/system.k",
-                "import ael\nimport file\n\n\
-                 _data = file.read(\"/etc/hosts\")\n\
-                 ael.Component(\"c\") { title = \"Fixture\", statement = \"C.\" }\n",
-            )],
-            Diag(ModelImportIsolation, ""),
-        ),
-        (
-            "import_json_stdlib",
-            &[(
-                ".ael/system.k",
-                "import ael\nimport json\n\n\
-                 _s = json.encode({a = 1})\n\
-                 ael.Component(\"c\") { title = \"Fixture\", statement = \"C.\" }\n",
-            )],
-            Diag(ModelImportIsolation, ""),
-        ),
-        (
-            "import_yaml_stdlib",
-            &[(
-                ".ael/system.k",
-                "import ael\nimport yaml\n\n\
-                 _s = yaml.encode({a = 1})\n\
-                 ael.Component(\"c\") { title = \"Fixture\", statement = \"C.\" }\n",
-            )],
-            Diag(ModelImportIsolation, ""),
-        ),
-        (
-            "import_crypto_stdlib",
-            &[(
-                ".ael/system.k",
-                "import ael\nimport crypto\n\n\
-                 _h = crypto.sha256(\"hello\")\n\
-                 ael.Component(\"c\") { title = \"Fixture\", statement = \"C.\" }\n",
-            )],
-            Diag(ModelImportIsolation, ""),
-        ),
-        (
-            "import_datetime_stdlib",
-            &[(
-                ".ael/system.k",
-                "import ael\nimport datetime\n\n\
-                 _t = datetime.now()\n\
-                 ael.Component(\"c\") { title = \"Fixture\", statement = \"C.\" }\n",
-            )],
-            Diag(ModelImportIsolation, ""),
         ),
         (
             "duplicate_entity_id",
@@ -335,7 +285,27 @@ fn compiler_diagnostics_and_rejections() {
         ),
     ];
 
-    for (name, files, expected) in cases {
+    // AEL exposes no KCL stdlib modules: every bare stdlib import is rejected by import isolation.
+    let stdlib: Vec<(String, String)> = ["file", "json", "yaml", "crypto", "datetime"]
+        .into_iter()
+        .map(|module| {
+            (
+                module.to_owned(),
+                format!(
+                    "import ael\nimport {module}\n\nael.Component(\"c\") {{ title = \"Fixture\", statement = \"C.\" }}\n"
+                ),
+            )
+        })
+        .collect();
+    let stdlib_files: Vec<[FileEntry<'_>; 1]> = stdlib
+        .iter()
+        .map(|(_, source)| [(".ael/system.k", source.as_str())])
+        .collect();
+    for (row, (module, _)) in stdlib_files.iter().zip(&stdlib) {
+        cases.push((module, row, Diag(ModelImportIsolation, "")));
+    }
+
+    for (name, files, expected) in &cases {
         let repo = workspace(files);
         match *expected {
             Diag(rule, msg_substr) | DiagN(rule, msg_substr, _) => {

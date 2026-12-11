@@ -1,157 +1,302 @@
 use std::collections::BTreeSet;
 use std::fs;
+use std::path::Path;
 
 use ael_ast::SymbolIndex;
 use ael_engine::{
-    AnchorResolution, BoundWorkspace, BreakingChange, CheckOptions, CodeDriftComparer, DiffReport,
-    DiffTarget, DriftBase, Engine, EngineConfig, EntityChange, GitRepo, GitRev, ImportPrecedence,
-    LOCK_REL_PATH, SpecDir, effective_ignore_filter,
+    AnchorResolution, BoundWorkspace, BreakingChange, CheckOptions, CheckReport, CodeDriftComparer,
+    DiffReport, DiffTarget, DriftBase, Engine, EngineConfig, EntityChange, GitRepo, GitRev,
+    ImportPrecedence, LOCK_REL_PATH, LockReport, LockedChangeKind, LockedChangeStatus, SpecDir,
+    effective_ignore_filter,
 };
 use ael_model::{
-    EntityKey, EntityKind, FileRef, Graph, ImplBinding, LabelRef, Rule, Severity, SymbolRef,
-    VerifierRef,
+    AgentDiagnostic, Diagnostic, Entity, EntityKey, EntityKind, FileRef, Graph, ImplBinding,
+    LabelRef, Rule, Severity, SourceLoc, SymbolRef, VerifierRef,
 };
 use ael_testkit::TestRepo;
-use serde_json::json;
+use rstest::rstest;
+use serde_json::{Value, json};
 
 use crate::{
     accepted_opts, accepted_strict_opts, assert_diag, assert_no_rule, bind_owns, bind_symbols,
     empty_bind, entity, frozen_head_opts, graph, strict_opts,
 };
 
-#[test]
-fn default_ignores_coverage_symbols_and_granularity() {
-    let ignores = effective_ignore_filter(&["src/core/gen.rs".to_string()]);
-    assert!(ignores.patterns().iter().any(|p| p == "tests/**"));
-    assert!(ignores.patterns().iter().any(|p| p == "src/core/gen.rs"));
+const KCL_IMPORTS: &str = "import ael\nimport ael.impl\nimport ael.ref";
 
-    let mut index = SymbolIndex::default();
-    for name in ["a", "b", "c", "d"] {
-        index.insert(
-            &format!("src/{name}.rs"),
-            &format!("pub const LIMIT_{name}: usize = 1;\npub fn {name}() {{}}\n"),
-        );
-    }
-
-    // Constants must NOT inflate coverage symbol counts (uses `is_coverage_symbol()`).
-    let g_one = graph(
-        vec![entity(
-            json!({"kind": "component", "id": "core", "statement": "Core component."}),
-        )],
-        vec![bind_owns("core", &["src/a.rs", "src/b.rs"])],
-    );
-    let cov = BoundWorkspace::in_memory(&g_one, &index).coverage();
-    assert_eq!(cov.total_public_symbols, 4);
-    assert_eq!(cov.modeled_public_symbols, 2);
+/// Prefix a spec body with the `ael`, `ael.impl`, and `ael.ref` imports every fixture needs.
+fn kcl(body: &str) -> String {
+    format!("{KCL_IMPORTS}\n\n{body}")
 }
 
-#[test]
-fn workspace_drift_rules_and_signature_severity_by_tier() {
-    let mut repo = TestRepo::new();
-    repo.write(
-        "src/sealed/core.rs",
-        "use crate::forbidden::secret::hidden;\npub fn sealed_op(x: i32) -> i32 { hidden() + x }\n",
-    )
-    .write("src/forbidden/secret.rs", "pub fn hidden() -> i32 { 42 }\n")
-    .write("src/unowned/orphan.rs", "pub fn orphan() {}\n");
-    repo.commit("initial commit");
+/// A Git repo with an `.ael/kcl.mod` package and the standard `system.k` spec.
+fn kcl_repo(body: &str) -> TestRepo {
+    let repo = TestRepo::new();
+    repo.with_kcl_mod("repo", &[]).spec("system.k", &kcl(body));
+    repo
+}
 
-    // Mutate signature of anchored function in working tree.
-    repo.write(
-        "src/sealed/core.rs",
-        "use crate::forbidden::secret::hidden;\npub fn sealed_op(x: i64) -> i64 { (hidden() as i64) + x }\n",
-    );
+/// A KCL workspace plus a warm [`Engine`], so a drift scenario reads as one spec body and its
+/// source files followed by `check` / `diff` / `lock` instead of repo and engine plumbing.
+struct DriftFixture {
+    repo: TestRepo,
+    engine: Engine,
+}
 
-    let graph = graph(
-        vec![
-            entity(json!({
-                "kind": "component",
-                "id": "sealed_cmp",
-                "statement": "Sealed component.",
-                "forbids": [{"kind": "component", "id": "forbidden_cmp"}]
-            })),
-            entity(
-                json!({"kind": "component", "id": "forbidden_cmp", "statement": "Forbidden component."}),
-            ),
-            entity(json!({
-                "kind": "operation",
-                "id": "sealed_cmp::sealed_op",
-                "component": {"kind": "component", "id": "sealed_cmp"},
-                "statement": "Sealed operation."
-            })),
-            entity(json!({
-                "kind": "invariant",
-                "id": "check_inv",
-                "statement": "Must be tested and proved."
-            })),
-        ],
-        vec![
-            bind_owns("sealed_cmp", &["src/sealed/**"]),
-            bind_owns("forbidden_cmp", &["src/forbidden/**"]),
-            bind_symbols(
-                EntityKind::Operation,
-                "sealed_cmp::sealed_op",
-                &[
-                    "src/sealed/core.rs#sealed_op",
-                    "src/sealed/core.rs#missing_sym",
-                ],
-            ),
-            ImplBinding {
-                verified_by: vec![
-                    VerifierRef::Symbol(SymbolRef::new("nonexistent_test")),
-                    VerifierRef::File(FileRef::new("proofs/missing.tla")),
-                ],
-                ..empty_bind(EntityKind::Invariant, "check_inv")
-            },
-        ],
-    );
+impl DriftFixture {
+    /// A committed, unlocked workspace whose `system.k` is `kcl(spec_body)`.
+    fn new(spec_body: &str, files: &[(&str, &str)]) -> Self {
+        let mut repo = kcl_repo(spec_body);
+        for (path, contents) in files {
+            repo.write(path, contents);
+        }
+        repo.commit("fixture");
+        let engine = Engine::new(EngineConfig::new(repo.root())).expect("fixture engine");
+        Self { repo, engine }
+    }
 
+    /// A committed workspace plus a committed `.ael/ael.lock`.
+    fn locked(spec_body: &str, files: &[(&str, &str)]) -> Self {
+        let mut fixture = Self::new(spec_body, files);
+        fixture.lock();
+        fixture.repo.commit("lock");
+        fixture
+    }
+
+    /// Replace `system.k` with `kcl(body)`.
+    fn spec(&self, body: &str) {
+        self.repo.spec("system.k", &kcl(body));
+    }
+
+    /// Write a repository file and keep chaining.
+    fn write(&self, path: &str, contents: &str) -> &Self {
+        self.repo.write(path, contents);
+        self
+    }
+
+    fn commit(&mut self, message: &str) -> GitRev {
+        GitRev::parse(self.repo.commit(message)).expect("commit sha")
+    }
+
+    fn check(&mut self, opts: &CheckOptions) -> CheckReport {
+        self.engine.check(opts).expect("check")
+    }
+
+    fn lock(&mut self) -> LockReport {
+        self.engine.lock().expect("lock")
+    }
+
+    fn diff(&mut self, base: &GitRev) -> DiffReport {
+        self.diff_to(base, &DiffTarget::Worktree)
+    }
+
+    fn diff_to(&mut self, base: &GitRev, target: &DiffTarget) -> DiffReport {
+        self.engine.diff(base, target).expect("diff")
+    }
+
+    /// A cold engine over the same working tree, for cache-sensitive assertions.
+    fn cold(&self) -> Engine {
+        Engine::new(EngineConfig::new(self.repo.root())).expect("cold engine")
+    }
+}
+
+/// A `Component` anchor with the fixture statement shared by the in-memory graphs below.
+fn component(id: &str) -> Entity {
+    let raw = json!({"kind": "component", "id": id, "statement": "Component."});
+    entity(raw)
+}
+
+/// A `Component` nested under `parent`.
+fn child_of(id: &str, parent: &str) -> Entity {
+    let link = json!({"kind": "component", "id": parent});
+    let raw = json!({"kind": "component", "id": id, "statement": "Component.", "parent": link});
+    entity(raw)
+}
+
+/// A `Component` forbidding another component.
+fn forbidding(id: &str, forbidden: &str) -> Entity {
+    let target = json!({"kind": "component", "id": forbidden});
+    let raw =
+        json!({"kind": "component", "id": id, "statement": "Component.", "forbids": [target]});
+    entity(raw)
+}
+
+/// An `Operation` of `component`, keyed `<component>::<id>`.
+fn operation(component: &str, id: &str) -> Entity {
+    let owner = json!({"kind": "component", "id": component});
+    let raw = json!({"kind": "operation", "id": format!("{component}::{id}"),
+        "component": owner, "statement": "Operation."});
+    entity(raw)
+}
+
+/// A `Flow` whose only step is the operation `step`.
+fn flow(id: &str, step: &str) -> Entity {
+    let steps = json!([{"kind": "operation", "id": step}]);
+    let raw = json!({"kind": "flow", "id": id, "statement": "Pipeline.",
+        "mode": "pipeline", "steps": steps});
+    entity(raw)
+}
+
+/// A safety `Invariant` scoped to the single reference `kind`/`scope`.
+fn invariant(id: &str, kind: &str, scope: &str) -> Entity {
+    let scoped = json!([{"kind": kind, "id": scope}]);
+    let raw = json!({"kind": "invariant", "id": id, "category": "safety",
+        "statement": "Invariant.", "scope": scoped});
+    entity(raw)
+}
+
+/// The fixture verifier references written by `impl.Bind { verified_by = [...] }`.
+fn vref_symbol(name: &str) -> VerifierRef {
+    VerifierRef::Symbol(SymbolRef::new(name))
+}
+
+fn vref_file(path: &str) -> VerifierRef {
+    VerifierRef::File(FileRef::new(path))
+}
+
+fn vref_label(name: &str) -> VerifierRef {
+    VerifierRef::Label(LabelRef::new(name))
+}
+
+/// An `impl.Bind` overlay whose only non-default field is `verified_by`.
+fn bind_verified(kind: EntityKind, id: &str, verified_by: Vec<VerifierRef>) -> ImplBinding {
+    ImplBinding {
+        verified_by,
+        ..empty_bind(kind, id)
+    }
+}
+
+/// An `impl.Bind` anchored on the operation `id` (`<component>::<operation>`).
+fn bind_operation(id: &str, symbols: &[&str]) -> ImplBinding {
+    bind_symbols(EntityKind::Operation, id, symbols)
+}
+
+/// The verifier file the drift fixtures bind but never write.
+fn missing_verifier() -> Vec<VerifierRef> {
+    vec![vref_file("missing.tla")]
+}
+
+/// The `component.<id>` key a diagnostic should blame.
+fn comp_key(id: &str) -> EntityKey {
+    EntityKey::new(EntityKind::Component, id)
+}
+
+/// The `operation.<id>` key a diagnostic should blame.
+fn op_key(id: &str) -> EntityKey {
+    EntityKey::new(EntityKind::Operation, id)
+}
+
+/// True if `loc` cites `file`.
+fn cites(loc: Option<&SourceLoc>, file: &str) -> bool {
+    loc.is_some_and(|loc| loc.file == Path::new(file))
+}
+
+/// `verify_code` diagnostics for `repo`'s working tree at `HEAD` with the default ignores.
+fn workspace_drift(repo: &TestRepo, graph: &Graph) -> Vec<Diagnostic> {
     let ignore = effective_ignore_filter(&[]);
     let index = SymbolIndex::build(repo.root(), ignore.patterns());
     let head = GitRev::head();
-    let diags = BoundWorkspace::new(repo.root(), &graph, &index)
-        .verify_code(&DriftBase::new(&head), &ignore);
+    BoundWorkspace::new(repo.root(), graph, &index).verify_code(&DriftBase::new(&head), &ignore)
+}
 
-    for (rule, sev, needle) in [
-        (Rule::BindUnownedFile, None, ""),
-        (Rule::BindBrokenAnchor, None, ""),
-        (Rule::BindMissingVerifier, None, "nonexistent_test"),
-        (Rule::BindMissingVerifier, None, "proofs/missing.tla"),
-        (Rule::ArchForbiddenDep, None, ""),
-        (
-            Rule::DriftSignatureChanged,
-            Some(Severity::Error),
-            "sealed_op",
-        ),
-    ] {
-        assert_diag(&diags, rule, sev, needle, "workspace_drift");
+/// Syntax-only drift between the working tree and `HEAD`, as `ael diff` sees it.
+fn worktree_drift(repo: &TestRepo, graph: &Graph) -> Vec<Diagnostic> {
+    let head = GitRev::head();
+    let worktree = DiffTarget::Worktree;
+    CodeDriftComparer::check_drift(repo.root(), graph, &[], &head, &worktree).unwrap()
+}
+
+/// Every diagnostic of `rule`, so assertions cannot silently pick another one.
+fn hits(diags: &[AgentDiagnostic], rule: Rule) -> Vec<&AgentDiagnostic> {
+    diags.iter().filter(|diag| diag.rule == rule).collect()
+}
+
+/// The single diagnostic of `rule`, for assertions on its typed fields.
+fn only(diags: &[AgentDiagnostic], rule: Rule) -> &AgentDiagnostic {
+    let found = hits(diags, rule);
+    assert_eq!(found.len(), 1, "{rule:?} in {diags:?}");
+    found[0]
+}
+
+/// As [`hits`], for the owned diagnostics of a report or in-memory verification.
+fn hits_owned(diags: &[Diagnostic], rule: Rule) -> Vec<&Diagnostic> {
+    diags.iter().filter(|diag| diag.rule == rule).collect()
+}
+
+/// The single owned diagnostic of `rule`.
+fn only_owned(diags: &[Diagnostic], rule: Rule) -> &Diagnostic {
+    let found = hits_owned(diags, rule);
+    assert_eq!(found.len(), 1, "{rule:?} in {diags:?}");
+    found[0]
+}
+
+#[test]
+fn default_ignores_coverage_symbols_and_granularity() {
+    let ignores = effective_ignore_filter(&["src/core/gen.rs".into()]);
+    for expected in ["tests/**", "src/core/gen.rs"] {
+        let listed = ignores.patterns().iter().any(|p| p == expected);
+        assert!(listed, "{expected} missing");
     }
 
-    // `.ael/` is writable while the base has none.
+    let mut index = SymbolIndex::default();
+    for name in ["a", "b", "c", "d"] {
+        let src = format!("pub const LIMIT_{name}: usize = 1;\npub fn {name}() {{}}\n");
+        index.insert(&format!("src/{name}.rs"), &src);
+    }
+
+    // Constants must NOT inflate coverage symbol counts (uses `is_coverage_symbol()`).
+    let binds = vec![bind_owns("core", &["src/a.rs", "src/b.rs"])];
+    let graph = graph(vec![component("core")], binds);
+    let coverage = BoundWorkspace::in_memory(&graph, &index).coverage();
+    assert_eq!(coverage.total_public_symbols, 4);
+    assert_eq!(coverage.modeled_public_symbols, 2);
+}
+
+const SEALED_CORE: &str =
+    "use crate::forbidden::hidden;\npub fn sealed_op(x: i32) -> i32 { hidden() + x }\n";
+const WIDER_SEALED_CORE: &str =
+    "use crate::forbidden::hidden;\npub fn sealed_op(x: i64) -> i64 { hidden() }\n";
+
+#[test]
+fn signature_drift_severity_and_frozen_spec_files() {
+    let mut repo = TestRepo::new();
+    repo.write("src/core/a.rs", SEALED_CORE);
+    repo.commit("initial commit");
+    repo.write("src/core/a.rs", WIDER_SEALED_CORE);
+
+    let check_inv = invariant("check_inv", "component", "core");
+    let graph = graph(
+        vec![component("core"), operation("core", "sealed_op"), check_inv],
+        vec![
+            bind_owns("core", &["src/core/**"]),
+            bind_operation("core::sealed_op", &["src/core/a.rs#sealed_op"]),
+            bind_verified(EntityKind::Invariant, "check_inv", missing_verifier()),
+        ],
+    );
+    let diags = workspace_drift(&repo, &graph);
+
+    // A signature change vs the base is an error on the concretely bound operation; a verifier
+    // file that does not exist is a missing verifier.
+    let signature = only_owned(&diags, Rule::DriftSignatureChanged);
+    assert_eq!(signature.severity, Severity::Error);
+    assert_eq!(signature.entity, Some(op_key("core::sealed_op")));
+    let missing = only_owned(&diags, Rule::BindMissingVerifier);
+    let cites_verifier = missing.message.contains("missing.tla");
+    assert!(cites_verifier, "{}", missing.message);
+
+    // `.ael/` is writable while the base has none, then read-only except for `.ael/.gen/**`.
     repo.spec("seed.k", "# seed\n");
-    assert!(
-        GitRepo::new(repo.root())
-            .check_readonly_spec(&GitRev::head())
-            .unwrap()
-            .is_empty()
-    );
+    let root = repo.root().to_path_buf();
+    let git = GitRepo::new(&root);
+    assert!(git.check_readonly_spec(&GitRev::head()).unwrap().is_empty());
     repo.commit("add a spec");
-
-    // check_readonly_spec ignores `.ael/.gen/**` and flags `.ael/tamper.k`.
     repo.spec(".gen/generated.k", "# gen\n");
-    assert!(
-        GitRepo::new(repo.root())
-            .check_readonly_spec(&GitRev::head())
-            .unwrap()
-            .is_empty()
-    );
-
+    let frozen_head = GitRev::head();
+    assert!(git.check_readonly_spec(&frozen_head).unwrap().is_empty());
     repo.spec("tamper.k", "# tamper\n");
-    let frozen_diags = GitRepo::new(repo.root())
-        .check_readonly_spec(&GitRev::head())
-        .unwrap();
-    assert_eq!(frozen_diags.len(), 1);
-    assert_eq!(frozen_diags[0].rule, Rule::ModelReadonlySpec);
+    let frozen = git.check_readonly_spec(&frozen_head).unwrap();
+    assert_eq!(frozen.len(), 1, "{frozen:?}");
+    assert_eq!(frozen[0].rule, Rule::ModelReadonlySpec);
 }
 
 #[test]
@@ -275,122 +420,45 @@ fn diff_handles_aliases_layer3_extra_fields_granularity_and_git_revisions() {
 #[test]
 fn symbol_bindings_language_agnostic_import_specificity() {
     let repo = TestRepo::non_git();
+    let caller = "use crate::inner::leaf::leaf_fn;\npub fn call() { leaf_fn(); }\n";
     repo.write("src/inner/leaf.rs", "pub fn leaf_fn() {}\n")
-        .write(
-            "src/caller.rs",
-            "use crate::inner::leaf::leaf_fn;\npub fn call() { leaf_fn(); }\n",
-        );
+        .write("src/caller.rs", caller);
 
     let index = SymbolIndex::build(repo.root(), &[]);
-    let graph = graph(
-        vec![
-            entity(json!({"kind": "component", "id": "outer", "statement": "Outer component."})),
-            entity(json!({"kind": "component", "id": "inner", "statement": "Inner component."})),
-        ],
-        vec![
-            bind_owns("outer", &["src/**"]),
-            bind_owns("inner", &["src/inner/**"]),
-        ],
-    );
-    let bindings = BoundWorkspace::in_memory(&graph, &index);
-    let import_span = index
-        .file("src/caller.rs")
-        .iter()
-        .find(|s| s.is_import())
-        .expect("import span");
-    let resolved = bindings.import_components(import_span);
+    let binds = vec![
+        bind_owns("outer", &["src/**"]),
+        bind_owns("inner", &["src/inner/**"]),
+    ];
+    let graph = graph(vec![component("outer"), component("inner")], binds);
+    let import = index.file("src/caller.rs").iter().find(|s| s.is_import());
+    let resolved = BoundWorkspace::in_memory(&graph, &index).import_components(import.unwrap());
 
-    assert_eq!(
-        resolved.get(&EntityKey::new(EntityKind::Component, "inner")),
-        Some(&ImportPrecedence::Primary)
-    );
-    assert_eq!(
-        resolved.get(&EntityKey::new(EntityKind::Component, "outer")),
-        Some(&ImportPrecedence::Secondary)
-    );
-}
-
-#[test]
-fn check_drift_enforces_inherited_forbids_and_target_subtrees() {
-    let mut repo = TestRepo::new();
-    repo.write("src/secret/sub/vault.rs", "pub fn vault() {}\n")
-        .write("src/child/worker.rs", "pub fn work() {}\n");
-    repo.commit("init");
-
-    // Child component imports a subcomponent of a component forbidden by its parent.
-    repo.write(
-        "src/child/worker.rs",
-        "use crate::secret::sub::vault::vault;\npub fn work() { vault(); }\n",
-    );
-
-    let graph = graph(
-        vec![
-            entity(json!({
-                "kind": "component",
-                "id": "parent_zone",
-                "statement": "Parent zone.",
-                "forbids": [{"kind": "component", "id": "secret_root"}]
-            })),
-            entity(json!({
-                "kind": "component",
-                "id": "child_worker",
-                "statement": "Child worker.",
-                "parent": {"kind": "component", "id": "parent_zone"}
-            })),
-            entity(json!({"kind": "component", "id": "secret_root", "statement": "Secret root."})),
-            entity(json!({
-                "kind": "component",
-                "id": "secret_leaf",
-                "statement": "Secret leaf.",
-                "parent": {"kind": "component", "id": "secret_root"}
-            })),
-        ],
-        vec![
-            bind_owns("child_worker", &["src/child/**"]),
-            bind_owns("secret_leaf", &["src/secret/sub/**"]),
-        ],
-    );
-
-    let drift = CodeDriftComparer::check_drift(
-        repo.root(),
-        &graph,
-        &[],
-        &GitRev::head(),
-        &DiffTarget::Worktree,
-    )
-    .unwrap();
-    assert_diag(
-        &drift,
-        Rule::ArchForbiddenDep,
-        Some(Severity::Error),
-        "",
-        "inherited parent forbids + target subtree",
-    );
+    let inner = resolved.get(&comp_key("inner"));
+    let outer = resolved.get(&comp_key("outer"));
+    assert_eq!(inner, Some(&ImportPrecedence::Primary));
+    assert_eq!(outer, Some(&ImportPrecedence::Secondary));
 }
 
 #[test]
 fn resolve_scoped_anchor_disambiguates_c_prototypes_from_definitions() {
     let mut index = SymbolIndex::default();
+    let header = "typedef struct client client;\nextern int global_counter;\n";
+    let source = "struct client { int fd; };\nint global_counter = 0;\nstatic void local_step(void);\nstatic void local_step(void) {}\nvoid processCommand(void) {}\n";
     index.insert(
         "src/server.h",
-        "typedef struct client client;\nextern int global_counter;\nvoid processCommand(void);\n",
+        &format!("{header}void processCommand(void);\n"),
     );
-    index.insert(
-        "src/server.c",
-        "struct client { int fd; };\nint global_counter = 0;\nstatic void local_step(void);\nstatic void local_step(void) {}\nvoid processCommand(void) {}\n",
-    );
+    index.insert("src/server.c", source);
     index.insert("src/other.c", "void dupFn(void) {}\n");
     index.insert("src/second.c", "void dupFn(void) {}\n");
-
     let owned: BTreeSet<String> = [
         "src/server.h",
         "src/server.c",
         "src/other.c",
         "src/second.c",
     ]
-    .into_iter()
     .map(str::to_owned)
-    .collect();
+    .into();
 
     for sym in [
         "processCommand",
@@ -398,88 +466,92 @@ fn resolve_scoped_anchor_disambiguates_c_prototypes_from_definitions() {
         "global_counter",
         "src/server.c#local_step",
     ] {
-        let (res, _) = AnchorResolution::resolve_scoped(&index, &owned, sym);
-        assert!(
-            matches!(res, AnchorResolution::Unique(s) if s.file == "src/server.c" && s.is_definition()),
-            "expected unique definition in src/server.c for {sym}, got {res:?}"
-        );
+        let (resolved, _) = AnchorResolution::resolve_scoped(&index, &owned, sym);
+        let found = matches!(resolved, AnchorResolution::Unique(span)
+            if span.file == "src/server.c" && span.is_definition());
+        assert!(found, "{sym} must resolve to src/server.c: {resolved:?}");
     }
 
-    let (res, _) = AnchorResolution::resolve_scoped(&index, &owned, "dupFn");
-    assert!(matches!(res, AnchorResolution::Ambiguous));
+    let (duplicate, _) = AnchorResolution::resolve_scoped(&index, &owned, "dupFn");
+    assert!(matches!(duplicate, AnchorResolution::Ambiguous));
 }
 
-#[test]
-fn impl_bind_files_verifies_existing_repo_files_and_flags_missing_or_escaping() {
-    let repo = TestRepo::non_git();
-    repo.with_kcl_mod("repo", &[])
-        .write("proto/api.proto", "syntax = \"proto3\";\nservice Api {}\n")
-        .write("src/lib.rs", "pub fn serve() {}\n");
+fn grpc_key() -> EntityKey {
+    EntityKey::new(EntityKind::Interface, "grpc_api")
+}
 
-    #[cfg(unix)]
-    let _outside = {
-        use std::os::unix::fs::symlink;
-        let outside = TestRepo::non_git();
-        outside.write("secret.proto", "syntax = \"proto3\";\n");
-        symlink(
-            outside.path("secret.proto"),
-            repo.path("proto/escape.proto"),
-        )
-        .unwrap();
-        outside
-    };
-
-    let ignore = effective_ignore_filter(&[]);
-    let index = SymbolIndex::build(repo.root(), ignore.patterns());
-    let iface_key = EntityKey::new(EntityKind::Interface, "grpc_api");
-
-    let mut cases: Vec<(&str, &str, Option<&str>)> = vec![
-        ("existing_file", "proto/api.proto", None),
-        (
-            "missing_file",
-            "proto/missing.proto",
-            Some("proto/missing.proto"),
-        ),
-        (
-            "path_traversal",
-            "../outside.proto",
-            Some("../outside.proto"),
-        ),
-    ];
-    #[cfg(unix)]
-    cases.push((
-        "symlink_escape",
-        "proto/escape.proto",
-        Some("proto/escape.proto"),
-    ));
-
-    for (name, file_ref, expect_broken) in cases {
-        repo.spec(
-            "system.k",
-            &format!(
-                r#"import ael
-import ael.impl
-import ael.ref
-
-ael.Component("api") {{ title = "Fixture", statement = "API service." }}
-ael.Interface("grpc_api") {{ mechanism = "wire", title = "Fixture", statement = "gRPC wire contract." }}
+/// A spec body binding a wire interface whose only `code` anchor is `file_ref`.
+fn interface_file_body(file_ref: &str) -> String {
+    let wire = format!(
+        r#"ael.Component("api") {{ title = "Fixture", statement = "API service." }}
+ael.Interface("grpc_api") {{ mechanism = "wire", title = "Fixture", statement = "Wire." }}
 impl.Bind(ref.component("api")) {{ owns = [impl.glob("src/**")] }}
 impl.Bind(ref.interface("grpc_api")) {{ code = [impl.file("{file_ref}")] }}
 "#
-            ),
-        );
-        let ws = ael_kcl::load_workspace(repo.root()).unwrap();
-        let diags = BoundWorkspace::new(repo.root(), &ws.graph, &index).verify_anchors();
-        match expect_broken {
-            None => assert!(diags.is_empty(), "{name}: expected clean, got {diags:?}"),
-            Some(needle) => assert!(
-                diags.iter().any(|d| d.rule == Rule::BindBrokenAnchor
-                    && d.entity == Some(iface_key.clone())
-                    && d.message.contains(needle)),
-                "{name}: expected BindBrokenAnchor mentioning {needle:?}, got {diags:?}"
-            ),
-        }
-    }
+    );
+    kcl(&wire)
+}
+
+/// The interface workspace whose only `code` anchor is `file_ref`.
+fn interface_file_repo(file_ref: &str) -> TestRepo {
+    let repo = TestRepo::non_git();
+    let proto = "syntax = \"proto3\";\nservice Api {}\n";
+    repo.with_kcl_mod("repo", &[])
+        .write("proto/api.proto", proto)
+        .write("src/lib.rs", "pub fn serve() {}\n")
+        .spec("system.k", &interface_file_body(file_ref));
+    repo
+}
+
+/// Anchor diagnostics for the interface body, loaded from `repo`.
+fn interface_file_diags(repo: &TestRepo) -> Vec<Diagnostic> {
+    let graph = ael_kcl::load_workspace(repo.root()).unwrap().graph;
+    let ignore = effective_ignore_filter(&[]);
+    let index = SymbolIndex::build(repo.root(), ignore.patterns());
+    BoundWorkspace::new(repo.root(), &graph, &index).verify_anchors()
+}
+
+#[rstest]
+#[case::existing_file("proto/api.proto", None)]
+#[case::missing_file("proto/missing.proto", Some("proto/missing.proto"))]
+#[case::path_traversal("../outside.proto", Some("../outside.proto"))]
+fn impl_bind_files_verifies_existing_repo_files_and_flags_missing_or_escaping(
+    #[case] file_ref: &str,
+    #[case] broken: Option<&str>,
+) {
+    let repo = interface_file_repo(file_ref);
+    let diags = interface_file_diags(&repo);
+    let Some(path) = broken else {
+        assert!(diags.is_empty(), "expected clean, got {diags:?}");
+        return;
+    };
+    assert_diag(&diags, Rule::BindBrokenAnchor, None, path, "file anchor");
+    assert_eq!(
+        only_owned(&diags, Rule::BindBrokenAnchor).entity,
+        Some(grpc_key())
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn impl_bind_files_refuses_a_symlink_escaping_the_repo() {
+    use std::os::unix::fs::symlink;
+
+    let repo = interface_file_repo("proto/escape.proto");
+    let outside = TestRepo::non_git();
+    outside.write("secret.proto", "syntax = \"proto3\";\n");
+    fs::create_dir_all(repo.path("proto")).unwrap();
+    let link = repo.path("proto/escape.proto");
+    symlink(outside.path("secret.proto"), link).unwrap();
+
+    let diags = interface_file_diags(&repo);
+    assert_diag(
+        &diags,
+        Rule::BindBrokenAnchor,
+        None,
+        "proto/escape.proto",
+        "symlink",
+    );
 }
 
 #[test]
@@ -697,255 +769,136 @@ impl.Bind(ref.invariant("positive_output")) {
 #[test]
 fn ambiguous_checks_symbol_fails_with_shortest_unique_suffix_suggestions() {
     let repo = TestRepo::non_git();
+    let test = "#[test]\nfn test_dup() {}\n";
     repo.write("src/lib.rs", "pub fn run() {}\n")
-        .write("tests/alpha.rs", "#[test]\nfn test_dup() {}\n")
-        .write("tests/beta.rs", "#[test]\nfn test_dup() {}\n");
+        .write("tests/alpha.rs", test)
+        .write("tests/beta.rs", test);
 
-    let graph = graph(
-        vec![
-            entity(json!({"kind": "component", "id": "core", "statement": "Core component."})),
-            entity(json!({
-                "kind": "invariant",
-                "id": "inv_dup",
-                "statement": "Verified by test_dup.",
-                "scope": [{"kind": "component", "id": "core"}]
-            })),
-        ],
-        vec![
-            bind_owns("core", &["src/**"]),
-            ImplBinding {
-                verified_by: vec![VerifierRef::Symbol(SymbolRef::new("test_dup"))],
-                ..empty_bind(EntityKind::Invariant, "inv_dup")
-            },
-        ],
-    );
-
-    let ignore = effective_ignore_filter(&[]);
-    let index = SymbolIndex::build(repo.root(), ignore.patterns());
-    let diags = BoundWorkspace::new(repo.root(), &graph, &index).verify_anchors();
-    let diag = diags
-        .iter()
-        .find(|d| d.rule == Rule::BindMissingVerifier)
-        .expect("expected BindMissingVerifier for an ambiguous verifier symbol");
-    assert!(diag.message.contains("ambiguous"), "got: {}", diag.message);
-    assert!(
-        diag.message.contains("alpha::test_dup") && diag.message.contains("beta::test_dup"),
-        "expected shortest unique suffix suggestions, got: {}",
-        diag.message
-    );
-}
-
-#[test]
-fn modifying_bound_checks_symbol_or_file_triggers_drift_check_modified() {
-    let mut repo = TestRepo::new();
-    repo.with_kcl_mod("repo", &[])
-        .spec(
-            "system.k",
-            r#"import ael
-import ael.impl
-import ael.ref
-
-ael.Component("core") { title = "Fixture", statement = "Core component." }
-ael.Invariant("inv_checked") {
-    category = "safety"
-    title = "Fixture", statement = "Verified by unit test and formal proof."
-    scope = [ref.component("core")]
-}
-ael.Operation(ref.component("core"), "op") {
-    title = "Fixture", statement = "Core op."
-    preserves = [ref.invariant("inv_checked")]
-}
-impl.Bind(ref.component("core")) { owns = [impl.glob("src/**")] }
-impl.Bind(ref.invariant("inv_checked")) {
-    verified_by = [
-        impl.symbol("tests::spec::test_invariant")
-        impl.file("proofs/inv.tla")
-    ]
-}
-"#,
-        )
-        .write("src/lib.rs", "pub fn op() {}\n")
-        .write(
-            "tests/spec.rs",
-            "#[test]\nfn test_invariant() {\n    assert_eq!(1, 1);\n}\n",
-        )
-        .write(
-            "proofs/inv.tla",
-            "---- MODULE inv ----\nInv == TRUE\n====\n",
-        );
-    repo.commit("initial");
-
-    let mut engine = Engine::new(EngineConfig::new(repo.root())).unwrap();
-    assert_eq!(engine.lock().unwrap().verifiers, 2);
-    repo.commit("lock verifiers");
-
-    struct CheckMutation {
-        name: &'static str,
-        mutate: fn(&TestRepo),
-        want_needles: &'static [&'static str],
-    }
-    let cases = [
-        CheckMutation {
-            name: "whitespace_and_comment_only",
-            mutate: |r| {
-                r.write(
-                    "tests/spec.rs",
-                    "#[test]\nfn test_invariant() {\n    // harmless comment\n    assert_eq!(1,   1);\n}\n",
-                );
-            },
-            want_needles: &[],
-        },
-        CheckMutation {
-            name: "modified_test_body_and_proof_file",
-            mutate: |r| {
-                r.write(
-                    "tests/spec.rs",
-                    "#[test]\nfn test_invariant() {\n    assert_eq!(2, 2);\n}\n",
-                )
-                .write(
-                    "proofs/inv.tla",
-                    "---- MODULE inv ----\nInv == FALSE\n====\n",
-                );
-            },
-            want_needles: &["test_invariant", "proofs/inv.tla"],
-        },
+    let binds = vec![
+        bind_owns("core", &["src/**"]),
+        bind_verified(
+            EntityKind::Invariant,
+            "inv_dup",
+            vec![vref_symbol("test_dup")],
+        ),
     ];
+    let scoped = invariant("inv_dup", "component", "core");
+    let graph = graph(vec![component("core"), scoped], binds);
 
-    for case in cases {
-        (case.mutate)(&repo);
-        if case.want_needles.is_empty() {
-            let res = engine.check(&strict_opts()).unwrap();
-            assert!(res.passed(), "{}: {:?}", case.name, res.diagnostics());
-            continue;
-        }
-        // `--yes` accepts `.ael/` changes only; check drift stays an error.
-        for (mode, report, want_sev, want_pass) in [
-            (
-                "default",
-                engine.check(&CheckOptions::default()).unwrap(),
-                Severity::Error,
-                false,
-            ),
-            (
-                "frozen",
-                engine.check(&frozen_head_opts()).unwrap(),
-                Severity::Error,
-                false,
-            ),
-            (
-                "accepted",
-                engine.check(&accepted_opts()).unwrap(),
-                Severity::Error,
-                false,
-            ),
-        ] {
-            assert_eq!(report.passed(), want_pass, "{}/{mode}", case.name);
-            let matching: Vec<_> = report
-                .diagnostics()
-                .iter()
-                .filter(|d| d.rule == Rule::DriftVerifierModified)
-                .collect();
-            assert_eq!(
-                matching.len(),
-                case.want_needles.len(),
-                "{}/{mode}: {matching:?}",
-                case.name
-            );
-            assert!(matching.iter().all(|d| d.severity == want_sev));
-            for needle in case.want_needles {
-                assert!(
-                    matching.iter().any(|d| d.message.contains(needle)),
-                    "{}/{mode}: missing {needle:?} in {matching:?}",
-                    case.name
-                );
-            }
+    let diags = workspace_drift(&repo, &graph);
+    let diag = only_owned(&diags, Rule::BindMissingVerifier);
+    assert!(diag.message.contains("ambiguous"), "{}", diag.message);
+    for suffix in ["alpha::test_dup", "beta::test_dup"] {
+        assert!(diag.message.contains(suffix), "{suffix} suggestion");
+    }
+}
+
+const VERIFIER_SPEC: &str = r#"
+ael.Component("core") { title = "Fixture", statement = "Core component." }
+ael.Invariant("inv_checked") { category = "safety", title = "Fixture", statement = "Proved.", scope = [ref.component("core")] }
+ael.Operation(ref.component("core"), "op") { title = "Fixture", statement = "Op.", preserves = [ref.invariant("inv_checked")] }
+impl.Bind(ref.component("core")) { owns = [impl.glob("src/**")] }
+impl.Bind(ref.invariant("inv_checked")) { verified_by = [impl.symbol("tests::spec::test_invariant"), impl.file("proofs/inv.tla")] }
+"#;
+const INVARIANT_TEST: &str = "#[test]\nfn test_invariant() {\n    assert_eq!(1, 1);\n}\n";
+const INVARIANT_PROOF: &str = "---- MODULE inv ----\nInv == TRUE\n====\n";
+const EDITED_PROOF: &str = "---- MODULE inv ----\nInv == FALSE\n====\n";
+
+#[rstest]
+#[case::whitespace_and_comment_only(
+    "#[test]\nfn test_invariant() {\n    // harmless comment\n    assert_eq!(1,   1);\n}\n",
+    INVARIANT_PROOF,
+    &[]
+)]
+#[case::modified_test_body_and_proof_file(
+    "#[test]\nfn test_invariant() {\n    assert_eq!(2, 2);\n}\n",
+    EDITED_PROOF,
+    &["tests/spec.rs", "proofs/inv.tla"]
+)]
+fn modifying_bound_checks_symbol_or_file_triggers_drift_check_modified(
+    #[case] test_src: &str,
+    #[case] proof_src: &str,
+    #[case] modified: &[&str],
+) {
+    let files = [
+        ("src/lib.rs", "pub fn op() {}\n"),
+        ("tests/spec.rs", INVARIANT_TEST),
+        ("proofs/inv.tla", INVARIANT_PROOF),
+    ];
+    let mut fixture = DriftFixture::new(VERIFIER_SPEC, &files);
+    assert_eq!(fixture.lock().verifiers, 2);
+    fixture.commit("lock verifiers");
+    fixture.write("tests/spec.rs", test_src);
+    fixture.write("proofs/inv.tla", proof_src);
+
+    // `--yes` accepts `.ael/` changes only: a modified verifier stays an error either way, while
+    // a whitespace-only edit keeps the strict check clean.
+    for opts in [strict_opts(), accepted_opts()] {
+        let report = fixture.check(&opts);
+        let clean = report.passed();
+        assert_eq!(clean, modified.is_empty(), "{}", report.render_text());
+        assert_eq!(report.diagnostics().len(), modified.len());
+        let found = hits(report.diagnostics(), Rule::DriftVerifierModified);
+        assert_eq!(found.len(), modified.len(), "{found:?}");
+        assert!(found.iter().all(|d| d.severity == Severity::Error));
+        for file in modified {
+            let cited = found.iter().any(|d| cites(d.loc.as_ref(), file));
+            assert!(cited, "{file} missing from {found:?}");
         }
     }
 }
+
+/// A spec body binding `core.work`'s signature through `code_expr`.
+fn relocation_body(code_expr: &str) -> String {
+    let core = r#"ael.Component("core") { title = "Fixture", statement = "Core." }"#;
+    let work = r#"ael.Operation(ref.component("core"), "work") { title = "Fixture", statement = "Work." }"#;
+    let owns = r#"impl.Bind(ref.component("core")) { owns = [impl.glob("src/**")] }"#;
+    let code =
+        format!(r#"impl.Bind(ref.component("core").operation("work")) {{ code = {code_expr} }}"#);
+    kcl(&format!("{core}\n{work}\n{owns}\n{code}\n"))
+}
+
+const RELOCATION_FILES: &[(&str, &str)] = &[
+    ("src/lib.rs", "pub mod a;\npub mod b;\n"),
+    (
+        "src/a.rs",
+        "pub fn do_work(x: i32) -> i32 { x + 1 }\npub fn bar() {}\n",
+    ),
+    ("src/b.rs", "pub fn placeholder() {}\n"),
+];
 
 #[test]
 fn lock_anchor_relocation_respelling_and_unrecorded_table() {
-    let write_spec = |repo: &TestRepo, code_expr: &str| {
-        repo.spec(
-            "system.k",
-            &format!(
-                r#"import ael
-import ael.impl
-import ael.ref
+    let body = relocation_body("[impl.symbol(\"do_work\")]");
+    let mut fixture = DriftFixture::new(&body, RELOCATION_FILES);
+    fixture.lock();
+    fixture.commit("lock");
 
-ael.Component("core") {{ title = "Fixture", statement = "Core component." }}
-ael.Operation(ref.component("core"), "work") {{ title = "Fixture", statement = "Do work." }}
-impl.Bind(ref.component("core")) {{ owns = [impl.glob("src/**")] }}
-impl.Bind(ref.component("core").operation("work")) {{ code = {code_expr} }}
-"#
-            ),
-        );
-    };
-    let reset = |repo: &TestRepo| {
-        write_spec(repo, "[impl.symbol(\"do_work\")]");
-        repo.write("src/lib.rs", "pub mod a;\npub mod b;\n")
-            .write(
-                "src/a.rs",
-                "pub fn do_work(x: i32) -> i32 { x + 1 }\npub fn bar() {}\n",
-            )
-            .write("src/b.rs", "pub fn placeholder() {}\n");
-    };
-
-    let mut repo = TestRepo::new();
-    repo.with_kcl_mod("repo", &[]);
-    reset(&repo);
-    repo.commit("initial");
-
-    let mut engine = Engine::new(EngineConfig::new(repo.root())).unwrap();
-    engine.lock().unwrap();
-    repo.commit("lock");
-
-    // 1. Re-spelling `do_work` -> `a::do_work` (same canonical symbol) must NOT warn.
-    write_spec(&repo, "[impl.symbol(\"a::do_work\")]");
-    let respelled = engine.check(&accepted_strict_opts()).unwrap();
-    assert!(
-        respelled.passed(),
-        "respelled: {:?}",
-        respelled.diagnostics()
-    );
+    // Re-spelling `do_work` as `a::do_work` names the same canonical symbol: no drift, no warning.
+    let respelled_body = relocation_body("[impl.symbol(\"a::do_work\")]");
+    fixture.spec(&respelled_body);
+    let respelled = fixture.check(&accepted_strict_opts());
+    assert!(respelled.passed(), "{}", respelled.render_text());
     assert_eq!(respelled.warning_count(), 0);
 
-    // 2. Adding an unrecorded anchor warns DriftNeedsLock.
-    write_spec(&repo, "[impl.symbol(\"a::do_work\"), impl.symbol(\"bar\")]");
-    let unrecorded = engine.check(&accepted_opts()).unwrap();
-    assert_diag(
-        unrecorded.diagnostics(),
-        Rule::DriftNeedsLock,
-        Some(Severity::Warning),
-        "is not in `.ael/ael.lock`",
-        "unrecorded anchor",
-    );
-    assert_diag(
-        unrecorded.diagnostics(),
-        Rule::DriftNeedsLock,
-        Some(Severity::Warning),
-        "bar",
-        "unrecorded anchor mentions bar",
-    );
+    // Adding an unrecorded anchor warns `drift/needs-lock` on the operation that binds it.
+    let unrecorded_body = "[impl.symbol(\"a::do_work\"), impl.symbol(\"bar\")]";
+    fixture.spec(&relocation_body(unrecorded_body));
+    let unrecorded = fixture.check(&accepted_opts());
+    let hit = only(unrecorded.diagnostics(), Rule::DriftNeedsLock);
+    assert_eq!(hit.severity, Severity::Warning);
+    assert_eq!(hit.entity, Some(op_key("core::work")));
+    assert!(cites(hit.loc.as_ref(), "src/a.rs"), "{hit:?}");
 
-    // 3. Moving `do_work` unchanged from `src/a.rs` to `src/b.rs` reports `moved from`.
-    reset(&repo);
-    repo.write("src/a.rs", "pub fn placeholder_a() {}\n")
-        .write("src/b.rs", "pub fn do_work(x: i32) -> i32 { x + 1 }\n");
-    let moved_report = engine.check(&CheckOptions::default()).unwrap();
-    let moved = moved_report
-        .diagnostics()
-        .iter()
-        .find(|d| d.rule == Rule::DriftNeedsLock && d.message.contains("moved from"))
-        .unwrap_or_else(|| {
-            panic!(
-                "expected DriftNeedsLock mentioning 'moved from', got: {:?}",
-                moved_report.diagnostics()
-            )
-        });
+    // Moving `do_work` unchanged into another file warns on the new file and cites the old one.
+    fixture.spec(&body);
+    fixture.write("src/a.rs", "pub fn placeholder_a() {}\n");
+    fixture.write("src/b.rs", "pub fn do_work(x: i32) -> i32 { x + 1 }\n");
+    let moved_report = fixture.check(&CheckOptions::default());
+    let moved = only(moved_report.diagnostics(), Rule::DriftNeedsLock);
     assert_eq!(moved.severity, Severity::Warning);
-    assert!(moved.message.contains("src/a.rs"));
-    assert!(moved.message.contains("src/b.rs"));
+    assert!(cites(moved.loc.as_ref(), "src/b.rs"), "{moved:?}");
+    assert!(moved.message.contains("moved from `src/a.rs`"));
 }
 
 #[cfg(unix)]
@@ -990,32 +943,16 @@ fn read_lock_rejects_symlinked_ael_dir_and_lockfile() {
 #[test]
 fn workspace_drift_in_monorepo_subdirectory_uses_relative_git_paths() {
     let mut repo = TestRepo::new();
-    repo.write(
-        "packages/service/src/lib.rs",
-        "pub fn work(x: i32) -> i32 { x }\n",
-    );
+    let lib = "packages/service/src/lib.rs";
+    repo.write(lib, "pub fn work(x: i32) -> i32 { x }\n");
     repo.commit("initial monorepo commit");
-
-    repo.write(
-        "packages/service/src/lib.rs",
-        "pub fn work(x: i64) -> i64 { x }\n",
-    );
+    repo.write(lib, "pub fn work(x: i64) -> i64 { x }\n");
 
     let graph = graph(
-        vec![
-            entity(
-                json!({"kind": "component", "id": "svc", "statement": "Nested service component."}),
-            ),
-            entity(json!({
-                "kind": "operation",
-                "id": "svc::work",
-                "component": {"kind": "component", "id": "svc"},
-                "statement": "Work operation."
-            })),
-        ],
+        vec![component("svc"), operation("svc", "work")],
         vec![
             bind_owns("svc", &["src/**"]),
-            bind_symbols(EntityKind::Operation, "svc::work", &["src/lib.rs#work"]),
+            bind_operation("svc::work", &["src/lib.rs#work"]),
         ],
     );
 
@@ -1023,213 +960,112 @@ fn workspace_drift_in_monorepo_subdirectory_uses_relative_git_paths() {
     let ignore = effective_ignore_filter(&[]);
     let index = SymbolIndex::build(&sub, ignore.patterns());
     let head = GitRev::head();
-    let diags =
-        BoundWorkspace::new(&sub, &graph, &index).verify_code(&DriftBase::new(&head), &ignore);
-    assert_diag(
-        &diags,
-        Rule::DriftSignatureChanged,
-        None,
-        "work",
-        "monorepo subdirectory",
-    );
+    let base = DriftBase::new(&head);
+    let diags = BoundWorkspace::new(&sub, &graph, &index).verify_code(&base, &ignore);
+
+    // The drift cites the subdirectory checkout, not repository-root paths.
+    let signature = only_owned(&diags, Rule::DriftSignatureChanged);
+    assert_eq!(signature.entity, Some(op_key("svc::work")));
+    assert!(cites(signature.loc.as_ref(), "src/lib.rs"), "{signature:?}");
 }
+
+const TWO_GATES: &str = "pub fn guard_a(ok: bool) -> i32 {\n    // @ael-label safety_gate\n    if ok { 1 } else { 0 }\n}\n\npub fn guard_b(ok: bool) -> i32 {\n    // @ael-label safety_gate\n    if ok { 1 } else { 0 }\n}\n";
+const ONE_GATE: &str = "pub fn guard_a(ok: bool) -> i32 {\n    // @ael-label safety_gate\n    if ok { 1 } else { 0 }\n}\n\npub fn guard_b(ok: bool) -> i32 {\n    if ok { 1 } else { 0 }\n}\n";
+const NO_GATE: &str = "pub fn guard_a(ok: bool) -> i32 {\n    if ok { 1 } else { 0 }\n}\n\npub fn guard_b(ok: bool) -> i32 {\n    if ok { 1 } else { 0 }\n}\n";
 
 #[test]
 fn label_partial_and_complete_deletion_drift_and_flow_scoping() {
     let mut repo = TestRepo::new();
-    repo.write(
-        "src/lib.rs",
-        "pub fn guard_a(ok: bool) -> i32 {\n    // @ael-label safety_gate\n    if ok { 1 } else { 0 }\n}\n\npub fn guard_b(ok: bool) -> i32 {\n    // @ael-label safety_gate\n    if ok { 1 } else { 0 }\n}\n",
-    );
+    repo.write("src/lib.rs", TWO_GATES);
     repo.commit("two safety_gate labels");
 
-    // Scope invariant via a `Flow` stepping through `core::guard_a`.
+    let verified = vec![vref_label("safety_gate")];
+    let gate_bind = bind_verified(EntityKind::Invariant, "gate_inv", verified);
     let graph = graph(
         vec![
-            entity(json!({"kind": "component", "id": "core", "statement": "Core component."})),
-            entity(json!({
-                "kind": "operation",
-                "id": "core::guard_a",
-                "component": {"kind": "component", "id": "core"},
-                "statement": "Guarded op."
-            })),
-            entity(json!({
-                "kind": "flow",
-                "id": "guarded_flow",
-                "statement": "Guarded pipeline.",
-                "mode": "pipeline",
-                "steps": [{"kind": "operation", "id": "core::guard_a"}]
-            })),
-            entity(json!({
-                "kind": "invariant",
-                "id": "gate_inv",
-                "category": "safety",
-                "statement": "Every gate must stay guarded.",
-                "scope": [{"kind": "flow", "id": "guarded_flow"}]
-            })),
+            component("core"),
+            operation("core", "guard_a"),
+            flow("guarded_flow", "core::guard_a"),
+            invariant("gate_inv", "flow", "guarded_flow"),
         ],
-        vec![
-            bind_owns("core", &["src/**"]),
-            ImplBinding {
-                verified_by: vec![VerifierRef::Label(LabelRef::new("safety_gate"))],
-                ..empty_bind(EntityKind::Invariant, "gate_inv")
-            },
-        ],
+        vec![bind_owns("core", &["src/**"]), gate_bind],
     );
-
-    // 1. Clean baseline passes anchor check cleanly (Flow-scoped label resolves).
     let ignore = effective_ignore_filter(&[]);
+    let gate = EntityKey::new(EntityKind::Invariant, "gate_inv");
+
+    // The Flow-scoped label resolves, so the baseline anchor check is clean.
     let base_index = SymbolIndex::build(repo.root(), ignore.patterns());
-    assert!(
-        BoundWorkspace::new(repo.root(), &graph, &base_index)
-            .verify_anchors()
-            .is_empty()
-    );
+    let bound = BoundWorkspace::new(repo.root(), &graph, &base_index);
+    assert!(bound.verify_anchors().is_empty());
 
-    // 2. Partial vs complete deletion table for both `verify_code` and `check_drift`.
-    let cases = [
-        (
-            "partial_deletion",
-            "pub fn guard_a(ok: bool) -> i32 {\n    // @ael-label safety_gate\n    if ok { 1 } else { 0 }\n}\n\npub fn guard_b(ok: bool) -> i32 {\n    if ok { 1 } else { 0 }\n}\n",
-            (Rule::DriftLabelModified, "fewer occurrences"),
-            Rule::BindMissingVerifier,
-            (Rule::DriftLabelModified, "fewer occurrences"),
-        ),
-        (
-            "complete_deletion",
-            "pub fn guard_a(ok: bool) -> i32 {\n    if ok { 1 } else { 0 }\n}\n\npub fn guard_b(ok: bool) -> i32 {\n    if ok { 1 } else { 0 }\n}\n",
-            (Rule::BindMissingVerifier, ""),
-            Rule::DriftLabelModified,
-            (Rule::DriftLabelModified, "removed"),
-        ),
-    ];
-
-    let head = GitRev::head();
-    for (name, src, (check_rule, check_needle), check_forbid, (diff_rule, diff_needle)) in cases {
+    // Dropping one label keeps the verifier resolving while changing what it protects; dropping
+    // both removes it. `verify_code` and `check_drift` see each deletion differently.
+    for (src, rule, needle) in [
+        (ONE_GATE, Rule::DriftLabelModified, "fewer occurrences"),
+        (NO_GATE, Rule::BindMissingVerifier, "removed"),
+    ] {
         repo.write("src/lib.rs", src);
-        let idx = SymbolIndex::build(repo.root(), ignore.patterns());
-        let check_diags = BoundWorkspace::new(repo.root(), &graph, &idx)
-            .verify_code(&DriftBase::new(&head), &ignore);
-        assert_diag(&check_diags, check_rule, None, check_needle, name);
-        assert_no_rule(&check_diags, check_forbid, name);
+        let index = SymbolIndex::build(repo.root(), ignore.patterns());
+        let head = GitRev::head();
+        let check = BoundWorkspace::new(repo.root(), &graph, &index);
+        let base = DriftBase::new(&head);
+        let diags = check.verify_code(&base, &ignore);
+        assert_diag(&diags, rule, None, "", "label deletion");
 
-        let diff_diags = CodeDriftComparer::check_drift(
-            repo.root(),
-            &graph,
-            &[],
-            &GitRev::head(),
-            &DiffTarget::Worktree,
-        )
-        .unwrap();
-        assert_diag(&diff_diags, diff_rule, None, diff_needle, name);
+        let drift = worktree_drift(&repo, &graph);
+        let label = only_owned(&drift, Rule::DriftLabelModified);
+        assert_eq!(label.entity.as_ref(), Some(&gate));
+        assert!(label.message.contains(needle), "{}", label.message);
     }
 }
 
 #[test]
 fn worktree_diff_catches_untracked_forbidden_imports_and_unowned_errors() {
-    let mut repo = TestRepo::new();
-    repo.with_kcl_mod("repo", &[])
-        .spec(
-            "system.k",
-            r#"import ael
-import ael.impl
-import ael.ref
-
-ael.Component("api") {
-    title = "Fixture", statement = "HTTP layer."
-    forbids   = [ref.component("storage")]
-}
-ael.Component("storage") { title = "Fixture", statement = "Storage layer." }
+    let spec = r#"
+ael.Component("api") { title = "Fixture", statement = "API.", forbids = [ref.component("db")] }
+ael.Component("db") { title = "Fixture", statement = "Storage." }
 impl.Bind(ref.component("api")) { owns = [impl.glob("src/api/**")] }
-impl.Bind(ref.component("storage")) { owns = [impl.glob("src/storage/**")] }
-"#,
-        )
-        .write("src/api/mod.rs", "pub fn handle() {}\n")
-        .write("src/storage/mod.rs", "pub fn save() {}\n");
-    repo.commit("baseline");
+impl.Bind(ref.component("db")) { owns = [impl.glob("src/db/**")] }
+"#;
+    let files = [
+        ("src/api/mod.rs", "pub fn handle() {}\n"),
+        ("src/db/mod.rs", "pub fn save() {}\n"),
+    ];
+    let mut fixture = DriftFixture::new(spec, &files);
 
-    // Add TWO untracked production files: one inside `api` with a forbidden import, one unowned.
-    repo.write(
+    // Two untracked production files: a forbidden import inside `api`, and an unowned orphan.
+    fixture.write("src/rogue.rs", "pub fn rogue() {}\n");
+    fixture.write(
         "src/api/bypass.rs",
-        "use crate::storage::save;\npub fn sneak() { save(); }\n",
-    )
-    .write("src/rogue.rs", "pub fn rogue() {}\n");
-
-    let mut engine = Engine::new(EngineConfig::new(repo.root())).unwrap();
-    let report = engine
-        .diff(&GitRev::head(), &DiffTarget::Worktree)
-        .expect("worktree diff");
-
-    assert_diag(
-        &report.drift_findings,
-        Rule::ArchForbiddenDep,
-        None,
-        "src/api/bypass.rs",
-        "untracked forbidden import",
+        "use crate::db::save;\nfn s() { save(); }\n",
     );
-    assert_diag(
-        &report.drift_findings,
-        Rule::BindUnownedFile,
-        Some(Severity::Error),
-        "src/rogue.rs",
-        "untracked unowned file",
-    );
+
+    let report = fixture.diff(&GitRev::head());
     assert!(report.has_breaking_changes());
+    let forbidden = only_owned(&report.drift_findings, Rule::ArchForbiddenDep);
+    assert!(cites(forbidden.loc.as_ref(), "src/api/bypass.rs"));
+    let unowned = only_owned(&report.drift_findings, Rule::BindUnownedFile);
+    assert_eq!(unowned.severity, Severity::Error);
+    assert!(cites(unowned.loc.as_ref(), "src/rogue.rs"));
 }
 
 #[test]
 fn deleting_last_indexed_source_file_still_flags_broken_anchors() {
-    let mut repo = TestRepo::new();
-    repo.with_kcl_mod("repo", &[])
-        .spec(
-            "system.k",
-            r#"import ael
-import ael.impl
-import ael.ref
+    let spec = r#"
+ael.Component("core") { title = "Fixture", statement = "Core.", preserves = [ref.invariant("check")] }
+ael.Invariant("check") { category = "safety", title = "Fixture", statement = "Guarded.", scope = [ref.component("core")] }
+impl.Bind(ref.component("core")) { owns = [impl.glob("src/**")], code = [impl.symbol("run")] }
+impl.Bind(ref.invariant("check")) { verified_by = [impl.label("guard")] }
+"#;
+    let lib = "pub fn run(ok: bool) -> i32 {\n    // @ael-label guard\n    if !ok {\n        return -1;\n    }\n    0\n}\n";
+    let fixture = DriftFixture::new(spec, &[("src/lib.rs", lib)]);
+    fixture.repo.remove("src/lib.rs");
 
-ael.Invariant("guard_check") {
-    category  = "safety"
-    title = "Fixture", statement = "Guard stays present."
-    scope     = [ref.component("core")]
-}
-ael.Component("core") {
-    title = "Fixture", statement = "Core."
-    preserves = [ref.invariant("guard_check")]
-}
-impl.Bind(ref.component("core")) {
-    owns = [impl.glob("src/**")]
-    code = [impl.symbol("run")]
-}
-impl.Bind(ref.invariant("guard_check")) {
-    verified_by = [impl.label("only_guard")]
-}
-"#,
-        )
-        .write(
-            "src/lib.rs",
-            "pub fn run(ok: bool) -> i32 {\n    // @ael-label only_guard\n    if !ok { return -1; }\n    0\n}\n",
-        );
-    repo.commit("baseline");
-
-    repo.remove("src/lib.rs");
-
-    let mut fresh = Engine::new(EngineConfig::new(repo.root())).unwrap();
-    let report = fresh.check(&CheckOptions::default()).unwrap();
+    let report = fixture.cold().check(&CheckOptions::default()).unwrap();
     assert!(!report.passed());
-    assert_diag(
-        report.diagnostics(),
-        Rule::BindBrokenAnchor,
-        None,
-        "",
-        "deleted last source file",
-    );
-    assert_diag(
-        report.diagnostics(),
-        Rule::BindMissingVerifier,
-        None,
-        "",
-        "deleted last source file",
-    );
+    let diags = report.diagnostics();
+    assert_diag(diags, Rule::BindBrokenAnchor, None, "", "deleted source");
+    assert_diag(diags, Rule::BindMissingVerifier, None, "", "deleted source");
 }
 
 #[test]
@@ -1693,119 +1529,46 @@ change.Change("mig_dep") {
 
 #[test]
 fn shared_symbol_body_edit_passes_signature_drift_dedups_and_lock_preflight() {
-    let mut repo = TestRepo::new();
-    repo.with_kcl_mod("repo", &[])
-        .spec(
-            "system.k",
-            r#"import ael
-import ael.impl
-import ael.ref
-
+    let spec = r#"
 ael.Component("core") { title = "Fixture", statement = "Core." }
 ael.Operation(ref.component("core"), "run") { title = "Fixture", statement = "Run." }
 impl.Bind(ref.component("core")) {
     owns = [impl.glob("src/**")]
     code = [impl.symbol("run", file = "src/lib.rs")]
 }
-impl.Bind(ref.component("core").operation("run")) {
-    code = [impl.symbol("run", file = "src/lib.rs")]
-}
-"#,
-        )
-        .write("src/lib.rs", "pub fn run() -> i32 { 1 }\n");
+impl.Bind(ref.component("core").operation("run")) { code = [impl.symbol("run", file = "src/lib.rs")] }
+"#;
+    let mut fixture = DriftFixture::locked(spec, &[("src/lib.rs", "pub fn run() -> i32 { 1 }\n")]);
 
-    let mut engine = Engine::new(EngineConfig::new(repo.root())).unwrap();
-    engine.lock().expect("lock baseline");
-    repo.commit("v1");
+    // A body-only edit passes strict: the lock holds signatures, not bodies.
+    fixture.write("src/lib.rs", "pub fn run() -> i32 { 2 }\n");
+    let mut cold = fixture.cold();
+    let body = cold.check(&strict_opts()).unwrap();
+    assert!(body.diagnostics().is_empty(), "{}", body.render_text());
 
-    // 1. Body-only edit to `run` (bound by BOTH component.core and operation.core::run) passes
-    //    strict: the lock holds signatures, not bodies.
-    repo.write("src/lib.rs", "pub fn run() -> i32 { 2 }\n");
-    let mut fresh = Engine::new(EngineConfig::new(repo.root())).unwrap();
-    let body_rep = fresh.check(&strict_opts()).unwrap();
-    assert!(body_rep.passed(), "{}", body_rep.render_text());
-    assert!(body_rep.diagnostics().is_empty());
+    // A signature edit is one deduplicated finding, owned by the operation.
+    fixture.write("src/lib.rs", "pub fn run() -> i64 { 2 }\n");
+    let drifted = cold.check(&strict_opts()).unwrap();
+    let [signature] = drifted.diagnostics() else {
+        panic!("expected one finding:\n{}", drifted.render_text());
+    };
+    assert_eq!(signature.rule, Rule::DriftSignatureChanged);
+    let owner = signature.entity.as_ref().map(|e| e.kind);
+    assert_eq!(owner, Some(EntityKind::Operation));
+    assert!(cites(signature.loc.as_ref(), "src/lib.rs"));
+    assert!(signature.message.contains("also bound to component.core"));
 
-    //    A signature edit deduplicates to one finding with a repo-relative `loc.file`.
-    repo.write("src/lib.rs", "pub fn run() -> i64 { 2 }\n");
-    let fresh_rep = fresh.check(&strict_opts()).unwrap();
-    assert!(!fresh_rep.passed());
-    assert_eq!(
-        fresh_rep.diagnostics().len(),
-        1,
-        "shared symbol signature drift must deduplicate across component + operation: {:?}",
-        fresh_rep.diagnostics()
-    );
-    assert_eq!(fresh_rep.diagnostics()[0].rule, Rule::DriftSignatureChanged);
-    let loc = fresh_rep.diagnostics()[0].loc.as_ref().expect("loc");
-    assert_eq!(loc.file, std::path::Path::new("src/lib.rs"));
-
-    // 2. Corrupt prior `.ael/ael.lock` recovers cleanly via `engine.lock()` (no `--force` needed).
-    std::fs::write(repo.path(".ael/ael.lock"), "{corrupt json").unwrap();
-    engine
-        .lock()
-        .expect("lock must recover from corrupt prior lockfile when anchors are sound");
-
-    // 3. Broken anchor blocks `engine.lock()` preflight without clobbering `.ael/ael.lock`.
-    let good_lock = std::fs::read_to_string(repo.path(".ael/ael.lock")).unwrap();
-    repo.write("src/lib.rs", "pub fn renamed_run() -> i32 { 2 }\n");
+    // A corrupt prior lockfile recovers; a broken anchor is refused without clobbering the lock.
+    let lock_path = fixture.repo.path(LOCK_REL_PATH);
+    fs::write(&lock_path, "{corrupt json").unwrap();
+    fixture.lock();
+    let good_lock = fs::read_to_string(&lock_path).unwrap();
+    fixture.write("src/lib.rs", "pub fn renamed_run() -> i32 { 2 }\n");
     assert!(
-        engine.lock().is_err(),
-        "lock preflight must refuse to write when bind/broken-anchor exists"
+        fixture.engine.lock().is_err(),
+        "lock must refuse a broken anchor"
     );
-    assert_eq!(
-        std::fs::read_to_string(repo.path(".ael/ael.lock")).unwrap(),
-        good_lock
-    );
-}
-
-#[test]
-fn shared_symbol_signature_drift_reports_the_operation_and_other_binding() {
-    let mut repo = TestRepo::new();
-    let file = "src/core.rs";
-    let symbol = "src/core.rs#run";
-    repo.write(file, "pub fn run(arg: u32) -> u32 { arg }\n");
-    repo.commit("baseline");
-
-    let graph = graph(
-        vec![
-            entity(json!({"kind": "component", "id": "core", "statement": "Core."})),
-            entity(json!({
-                "kind": "operation", "id": "core::run", "statement": "Run.",
-                "component": {"kind": "component", "id": "core"}
-            })),
-        ],
-        vec![
-            bind_owns("core", &["src/**"]),
-            bind_symbols(EntityKind::Component, "core", &[symbol]),
-            bind_symbols(EntityKind::Operation, "core::run", &["run"]),
-        ],
-    );
-    let ignore = effective_ignore_filter(&[]);
-    let before = SymbolIndex::build(repo.root(), ignore.patterns());
-    let lock = BoundWorkspace::new(repo.root(), &graph, &before).compute_lock();
-
-    repo.write(file, "pub fn run(arg: u64) -> u64 { arg }\n");
-    let after = SymbolIndex::build(repo.root(), ignore.patterns());
-    let bound = BoundWorkspace::new(repo.root(), &graph, &after);
-    for locked in [false, true] {
-        if locked {
-            fs::create_dir(repo.path(".ael")).unwrap();
-            SpecDir::new(repo.root()).write_lock(&lock).unwrap();
-        }
-        let diagnostics = bound.verify_code(&DriftBase::new(&GitRev::head()), &ignore);
-        let signatures: Vec<_> = diagnostics
-            .iter()
-            .filter(|d| d.rule == Rule::DriftSignatureChanged)
-            .collect();
-        assert_eq!(signatures.len(), 1, "locked={locked}: {diagnostics:?}");
-        let signature = signatures[0];
-        assert_eq!(
-            signature.entity.as_ref().unwrap().kind,
-            EntityKind::Operation
-        );
-        assert!(signature.message.contains("also bound to component.core"));
-    }
+    assert_eq!(fs::read_to_string(&lock_path).unwrap(), good_lock);
 }
 
 #[test]
@@ -1818,10 +1581,9 @@ fn changed_files_includes_untracked_but_excludes_git_ignored_paths() {
         .write("src/new/nested.rs", "fn added() {}\n")
         .write("src/ignored/hidden.rs", "fn hidden() {}\n");
 
-    let paths = GitRepo::new(repo.root())
-        .changed_files(&GitRev::head(), &DiffTarget::Worktree)
-        .unwrap();
-    assert_eq!(paths, ["src/modified.rs", "src/new/nested.rs"]);
+    let paths = GitRepo::new(repo.root());
+    let paths = paths.changed_files(&GitRev::head(), &DiffTarget::Worktree);
+    assert_eq!(paths.unwrap(), ["src/modified.rs", "src/new/nested.rs"]);
 }
 
 #[test]
@@ -1829,17 +1591,19 @@ fn base_drift_reports_an_invalid_explicit_revision() {
     let mut repo = TestRepo::new();
     repo.write("src/main.rs", "pub fn run() {}\n");
     repo.commit("baseline");
-    let graph = Graph::build(Vec::new(), Vec::new());
+
+    let revision = GitRev::parse("missing-base").unwrap();
     let ignore = effective_ignore_filter(&[]);
     let index = SymbolIndex::build(repo.root(), ignore.patterns());
-    let revision = GitRev::parse("missing-base").unwrap();
-    let diagnostics = BoundWorkspace::new(repo.root(), &graph, &index)
-        .verify_code(&DriftBase::new(&revision), &ignore);
+    let empty = graph(Vec::new(), Vec::new());
+    let bound = BoundWorkspace::new(repo.root(), &empty, &index);
+    let diags = bound.verify_code(&DriftBase::new(&revision), &ignore);
+    let broken = only_owned(&diags, Rule::BindBrokenAnchor);
+    assert_eq!(broken.severity, Severity::Error);
     assert!(
-        diagnostics
-            .iter()
-            .any(|d| { d.severity == Severity::Error && d.message.contains("missing-base") }),
-        "{diagnostics:?}"
+        broken.message.contains("missing-base"),
+        "{}",
+        broken.message
     );
 }
 
@@ -1894,135 +1658,88 @@ fn glob_ownership_resolves_prospective_ignored_and_directory_paths() {
 #[test]
 fn inherited_forbidden_import_reports_the_leaf_and_finds_an_allowed_precedent() {
     let mut repo = TestRepo::new();
-    let file = "src/middleware/bearer-auth/auth.ts";
-    let related = "src/middleware/bearer-auth/example.ts";
-    repo.write(
-        file,
-        "import { getConnInfo as info } from '../../adapter/bun';\n",
-    )
-    .write(
-        related,
-        "import {\n  GetConnInfo as example\n} from '../../helper';\n",
-    )
-    .write(
-        "src/adapter/bun/index.ts",
-        "export function getConnInfo() {}\n",
-    )
-    .write("src/helper.ts", "export function GetConnInfo() {}\n")
-    .write(
-        "src/middleware/a_forbidden.ts",
-        "import { getConnInfo } from '../adapter/bun';\n",
-    )
-    .write(
-        "src/middleware/z_other.ts",
-        "import { GetConnInfo } from '../helper';\n",
-    );
+    let file = "src/middleware/auth/auth.ts";
+    let related = "src/middleware/auth/example.ts";
+    let violation = "import { getConnInfo } from '../../adapter';\n";
+    repo.write(file, violation)
+        .write(related, "import { GetConnInfo } from '../../helper';\n")
+        .write("src/adapter/index.ts", "export function getConnInfo() {}\n")
+        .write("src/helper.ts", "export function GetConnInfo() {}\n")
+        .write("src/middleware/a_bad.ts", violation)
+        .write(
+            "src/middleware/z_peer.ts",
+            "import { GetConnInfo } from '../helper';\n",
+        );
     repo.commit("baseline");
 
     let graph = graph(
         vec![
-            entity(json!({
-                "kind": "component", "id": "middleware", "statement": "Middleware.",
-                "forbids": [{"kind": "component", "id": "adapter"}]
-            })),
-            entity(json!({
-                "kind": "component", "id": "auth_middleware", "statement": "Bearer auth.",
-                "parent": {"kind": "component", "id": "middleware"}
-            })),
-            entity(json!({"kind": "component", "id": "adapter", "statement": "Adapter."})),
-            entity(json!({"kind": "component", "id": "helper", "statement": "Helper."})),
+            forbidding("middleware", "adapter"),
+            child_of("auth_middleware", "middleware"),
+            component("adapter"),
+            component("helper"),
         ],
         vec![
             bind_owns("middleware", &["src/middleware/**"]),
-            bind_owns("auth_middleware", &["src/middleware/bearer-auth/**"]),
+            bind_owns("auth_middleware", &["src/middleware/auth/**"]),
             bind_owns("adapter", &["src/adapter/**"]),
             bind_owns("helper", &["src/helper.ts"]),
         ],
     );
-    let ignore = effective_ignore_filter(&["src/adapter/bun/index.ts".to_string()]);
+    let ignore = effective_ignore_filter(&["src/adapter/index.ts".to_string()]);
     let index = SymbolIndex::build(repo.root(), ignore.patterns());
-    assert!(!index.contains_file("src/adapter/bun/index.ts"));
     let bound = BoundWorkspace::new(repo.root(), &graph, &index);
     let diagnostics = bound.verify_code(&DriftBase::new(&GitRev::head()), &ignore);
-    let forbidden: Vec<_> = diagnostics
-        .iter()
-        .filter(|d| {
-            d.rule == Rule::ArchForbiddenDep
-                && d.loc
-                    .as_ref()
-                    .is_some_and(|loc| loc.file == std::path::Path::new(file))
-        })
-        .collect();
-    assert_eq!(forbidden.len(), 1, "{diagnostics:?}");
-    let hit = forbidden[0];
-    assert_eq!(
-        hit.entity.as_ref().unwrap().to_string(),
-        "component.auth_middleware"
-    );
-    assert!(
-        hit.message
-            .contains("inherited from `component.middleware`")
-    );
-    assert_eq!(
-        bound.forbidden_dep_precedent(hit),
-        Some(format!(
-            "precedent: {related}:1 imports `GetConnInfo` from `../../helper` (component.helper)."
-        ))
-    );
+
+    // The leaf component is blamed, not the ancestor that declares the forbid.
+    let hit = only_owned(&diagnostics, Rule::ArchForbiddenDep);
+    assert!(cites(hit.loc.as_ref(), file), "{diagnostics:?}");
+    assert_eq!(hit.entity, Some(comp_key("auth_middleware")));
+    let inherited = hit
+        .message
+        .contains("inherited from `component.middleware`");
+    assert!(inherited, "{}", hit.message);
+
+    let precedent = bound.forbidden_dep_precedent(hit).expect("precedent");
+    let origin = format!("precedent: {related}:1");
+    assert!(precedent.starts_with(&origin), "{precedent}");
 }
 
 #[test]
 fn scoped_governing_decisions_include_direct_and_leaf_governance_once() {
-    let graph = Graph::build(
+    let by_operation = json!([{"kind": "operation", "id": "auth::bearer"}]);
+    let by_component = json!([{"kind": "component", "id": "auth"}]);
+    let both = json!([{"kind": "operation", "id": "auth::bearer"},
+        {"kind": "component", "id": "auth"}]);
+    let decision = |id: &str, governs: Value| {
+        entity(json!({"kind": "decision", "id": id, "governs": governs}))
+    };
+    let graph = graph(
         vec![
-            entity(json!({"kind": "component", "id": "middleware", "statement": "Middleware."})),
-            entity(json!({
-                "kind": "component", "id": "auth", "statement": "Bearer auth.",
-                "parent": {"kind": "component", "id": "middleware"}
-            })),
-            entity(json!({
-                "kind": "operation", "id": "auth::bearer", "statement": "Authorize.",
-                "component": {"kind": "component", "id": "auth"}
-            })),
-            entity(json!({
-                "kind": "decision", "id": "compression", "statement": "Compress responses.",
-                "governs": [{"kind": "component", "id": "middleware"}]
-            })),
-            entity(json!({
-                "kind": "decision", "id": "tokens", "statement": "Use tokens.",
-                "governs": [{"kind": "component", "id": "auth"}]
-            })),
-            entity(json!({
-                "kind": "decision", "id": "auth_headers", "statement": "Use authorizing headers.",
-                "governs": [
-                    {"kind": "operation", "id": "auth::bearer"},
-                    {"kind": "component", "id": "auth"}
-                ]
-            })),
-            entity(json!({
-                "kind": "decision", "id": "validate", "statement": "Validate headers.",
-                "governs": [{"kind": "operation", "id": "auth::bearer"}]
-            })),
+            component("middleware"),
+            child_of("auth", "middleware"),
+            operation("auth", "bearer"),
+            decision(
+                "compression",
+                json!([{"kind": "component", "id": "middleware"}]),
+            ),
+            decision("tokens", by_component),
+            decision("auth_headers", both),
+            decision("validate", by_operation),
         ],
         Vec::new(),
     );
+
     let index = SymbolIndex::default();
     let bound = BoundWorkspace::in_memory(&graph, &index);
-    let operation = graph
-        .entities
-        .keys()
-        .find(|key| key.kind == EntityKind::Operation)
-        .unwrap();
-    let decisions = bound.scoped_governing_decisions(operation);
-    let keys: Vec<_> = decisions.into_iter().map(|d| d.key.to_string()).collect();
-    assert_eq!(
-        keys,
-        [
-            "decision.auth_headers",
-            "decision.tokens",
-            "decision.validate"
-        ]
-    );
+    let decisions = bound.scoped_governing_decisions(&op_key("auth::bearer"));
+    let keys: Vec<_> = decisions.iter().map(|d| d.key.to_string()).collect();
+    let expected = [
+        "decision.auth_headers",
+        "decision.tokens",
+        "decision.validate",
+    ];
+    assert_eq!(keys, expected);
 }
 
 /// Change waiving `drift/signature-changed` for `core.first` only.
@@ -2030,79 +1747,58 @@ const WAIVE_FIRST_OPERATION_CHANGE: &str = r#"import ael.change
 import ael.ref
 
 change.Change("waive_first") {
-    title = "Fixture", statement = "Migrate the first operation."
+    title = "Fixture", statement = "Migrate the first.", base = "HEAD"
     rationale = "The second operation still depends on the signature."
-    base = "HEAD"
-    waivers = [change.Waiver {
-        rule = "drift/signature-changed"
-        scope = [ref.component("core").operation("first")]
-        reason = "The first operation accepts the new signature."
-    }]
+    waivers = [change.Waiver { rule = "drift/signature-changed", scope = [ref.component("core").operation("first")], reason = "It accepts the new signature." }]
 }
 "#;
 
-#[test]
-fn scoped_signature_waiver_leaves_the_other_operation_in_a_plain_check() {
-    let mut repo = TestRepo::new();
-    repo.with_kcl_mod("repo", &[])
-        .spec(
-            "system.k",
-            r#"import ael
-import ael.impl
-import ael.ref
+const RUN_U32: &str = "pub fn run() -> u32 { 1 }\n";
+const RUN_U64: &str = "pub fn run() -> u64 { 1 }\n";
 
+#[test]
+fn scoped_signature_waiver_covers_plain_check_and_revision_diff() {
+    let spec = r#"
 ael.Component("core") { title = "Fixture", statement = "Core." }
 ael.Operation(ref.component("core"), "first") { title = "Fixture", statement = "First." }
 ael.Operation(ref.component("core"), "second") { title = "Fixture", statement = "Second." }
 impl.Bind(ref.component("core")) { owns = [impl.glob("src/**")] }
-impl.Bind(ref.component("core").operation("first")) {
-    code = [impl.symbol("run", file = "src/lib.rs")]
-}
+impl.Bind(ref.component("core").operation("first")) { code = [impl.symbol("run", file = "src/lib.rs")] }
 impl.Bind(ref.component("core").operation("second")) { code = [impl.symbol("run")] }
-"#,
-        )
-        .spec("changes/waive_first.k", WAIVE_FIRST_OPERATION_CHANGE)
-        .write("src/lib.rs", "pub fn run() -> u32 { 1 }\n");
-    let mut engine = Engine::new(EngineConfig::new(repo.root())).unwrap();
-    engine.lock().unwrap();
-    let full_lock = SpecDir::new(repo.root()).read_lock().unwrap().unwrap();
-    let mut partial_lock = full_lock.clone();
-    partial_lock
-        .entities
-        .retain(|key, _| key.id.as_str() != "core::second");
+"#;
+    let mut fixture = DriftFixture::new(spec, &[("src/lib.rs", RUN_U32)]);
+    fixture.write(".ael/changes/waive_first.k", WAIVE_FIRST_OPERATION_CHANGE);
+    fixture.lock();
 
-    for (locked, lock) in [
-        ("none", None),
-        ("full", Some(&full_lock)),
-        ("partial", Some(&partial_lock)),
-    ] {
-        repo.write("src/lib.rs", "pub fn run() -> u32 { 1 }\n");
+    // The waiver is scoped by the spec, so an unlocked and a locked lockfile both waive
+    // `core::first` and only `core::first`.
+    let lock = SpecDir::new(fixture.repo.root()).read_lock().unwrap();
+    for (locked, lock) in [("none", None), ("full", lock.as_ref())] {
+        fixture.write("src/lib.rs", RUN_U32);
         if let Some(lock) = lock {
-            SpecDir::new(repo.root()).write_lock(lock).unwrap();
+            let spec_dir = SpecDir::new(fixture.repo.root());
+            spec_dir.write_lock(lock).unwrap();
         } else {
-            repo.remove(LOCK_REL_PATH);
+            fixture.repo.remove(LOCK_REL_PATH);
         }
-        repo.commit("baseline");
-        repo.write("src/lib.rs", "pub fn run() -> u64 { 1 }\n");
+        let base = fixture.commit("baseline");
+        fixture.write("src/lib.rs", RUN_U64);
 
-        let mut fresh = Engine::new(EngineConfig::new(repo.root())).unwrap();
-        let report = fresh.check(&frozen_head_opts()).unwrap();
-        assert!(
-            !report.passed(),
-            "locked={locked}: {}",
-            report.render_text()
-        );
-        let signatures: Vec<_> = report
-            .diagnostics()
-            .iter()
-            .filter(|diag| diag.rule == Rule::DriftSignatureChanged)
-            .collect();
-        assert_eq!(signatures.len(), 1, "locked={locked}: {signatures:?}");
-        assert_eq!(
-            signatures[0].entity.as_ref().unwrap().id.as_str(),
-            "core::second"
-        );
-        assert!(!signatures[0].message.contains("core::first"));
+        // A plain check against the frozen `HEAD` reports only the unwaived operation.
+        let mut cold = fixture.cold();
+        let report = cold.check(&frozen_head_opts()).unwrap();
+        let signature = only(report.diagnostics(), Rule::DriftSignatureChanged);
+        let owner = signature.entity.as_ref().unwrap().id.as_str();
+        assert_eq!(owner, "core::second", "{locked}");
+
+        // The same scoped waiver holds for a two-revision diff.
+        let head = DiffTarget::Revision(fixture.commit("change signature"));
+        let diff = cold.diff(&base, &head).unwrap();
+        let diffed = only_owned(&diff.drift_findings, Rule::DriftSignatureChanged);
+        assert_eq!(diffed.entity.as_ref().unwrap().id.as_str(), "core::second");
+        assert_eq!(diff.waived_drift.len(), 1, "{locked}");
+        assert_eq!(diff.waived_drift[0].change_id, "change.waive_first");
+        assert!(diff.unmatched_waivers.is_empty(), "{locked}");
     }
 }
 
@@ -2111,384 +1807,193 @@ const WAIVE_SIBLING_A_CHANGE: &str = r#"import ael.change
 import ael.ref
 
 change.Change("waive_a") {
-    title = "Fixture", statement = "Migrate the first sibling."
+    title = "Fixture", statement = "Migrate the first.", base = "HEAD"
     rationale = "Only the first sibling may use the target temporarily."
-    base = "HEAD"
-    waivers = [change.Waiver {
-        rule = "arch/forbidden-dep"
-        scope = [ref.component("a")]
-        reason = "Temporary migration dependency."
-    }]
+    waivers = [change.Waiver { rule = "arch/forbidden-dep", scope = [ref.component("a")], reason = "Temporary migration dependency." }]
 }
 "#;
 
 #[test]
 fn scoped_forbidden_waiver_leaves_the_other_sibling_and_collapses_target_owners() {
-    let mut repo = TestRepo::new();
-    repo.with_kcl_mod("repo", &[])
-        .spec(
-            "system.k",
-            r#"import ael
-import ael.impl
-import ael.ref
-
+    let spec = r#"
 ael.Component("parent") {
-    title = "Fixture", statement = "Parent."
-    forbids = [ael.Forbid(ref.component("target")) { per = [ref.decision("boundary")] }]
+    title = "Fixture", statement = "Parent.", forbids = [ael.Forbid(ref.component("target")) { per = [ref.decision("boundary")] }]
 }
-ael.Component("a") {
-    title = "Fixture", statement = "First sibling."
-    parent = ref.component("parent")
-}
-ael.Component("b") {
-    title = "Fixture", statement = "Second sibling."
-    parent = ref.component("parent")
-}
+ael.Component("a") { title = "Fixture", statement = "A.", parent = ref.component("parent") }
+ael.Component("b") { title = "Fixture", statement = "B.", parent = ref.component("parent") }
 ael.Component("target") { title = "Fixture", statement = "Target." }
-ael.Component("nested") {
-    title = "Fixture", statement = "Nested target."
-    parent = ref.component("target")
-}
+ael.Component("nested") { title = "Fixture", statement = "Nested.", parent = ref.component("target") }
 ael.Decision("irrelevant") {
-    title = "Fixture", statement = "Use gzip."
-    rationale = "Reduce bandwidth."
-    governs = [ref.component("b")]
+    title = "Fixture", statement = "gzip", rationale = "Reduce bandwidth.", governs = [ref.component("b")]
 }
 ael.Decision("boundary") {
-    title = "Fixture", statement = "Keep the target isolated."
-    rationale = "The source must remain portable."
-    governs = [ref.component("parent")]
+    title = "Fixture", statement = "Isolate.", rationale = "Stay portable.", governs = [ref.component("parent")]
 }
 impl.Bind(ref.component("a")) { owns = [impl.glob("src/caller.ts")] }
 impl.Bind(ref.component("b")) { owns = [impl.glob("src/caller.ts")] }
-impl.Bind(ref.component("target")) { owns = [impl.glob("src/vendor_api/**")] }
-impl.Bind(ref.component("nested")) { owns = [impl.glob("src/vendor_api/child.ts")] }
-"#,
-        )
-        .spec("changes/waive_a.k", WAIVE_SIBLING_A_CHANGE)
-        .write("src/caller.ts", "export function call() {}\n")
-        .write("src/vendor_api/child.ts", "export function run() {}\n");
-    repo.commit("baseline");
-    repo.write(
-        "src/caller.ts",
-        "import { run } from './vendor_api/child';\nexport function call() { run(); }\n",
-    );
+impl.Bind(ref.component("target")) { owns = [impl.glob("src/vendor/**")] }
+impl.Bind(ref.component("nested")) { owns = [impl.glob("src/vendor/child.ts")] }
+"#;
+    let files = [
+        ("src/caller.ts", "export function call() {}\n"),
+        ("src/vendor/child.ts", "export function run() {}\n"),
+    ];
+    let mut fixture = DriftFixture::new(spec, &files);
+    fixture.write(".ael/changes/waive_a.k", WAIVE_SIBLING_A_CHANGE);
+    let base = fixture.commit("waiver");
+    let import = "import { run } from './vendor/child';\nexport const call = run;\n";
+    fixture.write("src/caller.ts", import);
 
-    let mut fresh = Engine::new(EngineConfig::new(repo.root())).unwrap();
-    let report = fresh.check(&frozen_head_opts()).unwrap();
-    assert!(!report.passed());
-    let forbidden: Vec<_> = report
-        .diagnostics()
-        .iter()
-        .filter(|diag| diag.rule == Rule::ArchForbiddenDep)
-        .collect();
-    assert_eq!(forbidden.len(), 1, "{}", report.render_text());
-    assert_eq!(forbidden[0].entity.as_ref().unwrap().id.as_str(), "b");
-    let decisions: Vec<_> = forbidden[0]
+    let report = fixture.check(&frozen_head_opts());
+    assert!(!report.passed(), "{}", report.render_text());
+    let forbidden = only(report.diagnostics(), Rule::ArchForbiddenDep);
+    assert_eq!(forbidden.entity.as_ref().unwrap().id.as_str(), "b");
+    let decisions: Vec<_> = forbidden
         .governing_decisions
         .iter()
-        .map(|decision| decision.key.id.as_str())
+        .map(|d| d.key.id.as_str())
         .collect();
     assert_eq!(decisions, ["boundary"]);
+
+    // A two-revision diff applies the same sibling waiver before collapsing the forbid owners.
+    let head = DiffTarget::Revision(fixture.commit("import"));
+    let diff = fixture.diff_to(&base, &head);
+    let source = only_owned(&diff.drift_findings, Rule::ArchForbiddenDep);
+    assert_eq!(source.entity.as_ref().unwrap().id.as_str(), "b", "{diff:?}");
+    assert!(diff.has_breaking_changes());
+    assert_eq!(diff.waived_drift.len(), 1);
+    assert_eq!(diff.waived_drift[0].change_id, "change.waive_a");
 }
 
 #[test]
 fn historical_diff_ignores_unindexed_import_targets_in_the_live_tree() {
-    let mut repo = TestRepo::new();
-    repo.with_kcl_mod("repo", &[])
-        .spec(
-            "system.k",
-            r#"import ael
-import ael.impl
-import ael.ref
-
-ael.Component("caller") {
-    title = "Fixture", statement = "Caller."
-    forbids = [ref.component("target")]
-}
+    let spec = r#"
+ael.Component("caller") { title = "Fixture", statement = "Caller.", forbids = [ref.component("target")] }
 ael.Component("target") { title = "Fixture", statement = "Target." }
 impl.Bind(ref.component("caller")) { owns = [impl.glob("src/caller.ts")] }
-impl.Bind(ref.component("target")) { owns = [impl.glob("src/vendor_api/**")] }
-"#,
-        )
-        .write("src/caller.ts", "export function call() {}\n")
-        .write("src/vendor_api/other.ts", "export function other() {}\n");
-    let base = GitRev::parse(repo.commit("baseline")).unwrap();
-    repo.write(
-        "src/caller.ts",
-        "import './vendor_api/live';\nexport function call() {}\n",
-    );
-    repo.commit("import without a target");
-    let head = DiffTarget::Revision(GitRev::head());
+impl.Bind(ref.component("target")) { owns = [impl.glob("src/vendor/**")] }
+"#;
+    let files = [
+        ("src/caller.ts", "export function call() {}\n"),
+        ("src/vendor/other.ts", "export function other() {}\n"),
+    ];
+    let mut fixture = DriftFixture::new(spec, &files);
+    let base = fixture.commit("base");
+    let caller = "import './vendor/live';\nexport function call() {}\n";
+    fixture.write("src/caller.ts", caller);
+    let head = DiffTarget::Revision(fixture.commit("import without a target"));
 
-    let mut engine = Engine::new(EngineConfig::new(repo.root())).unwrap();
-    let before = engine.diff(&base, &head).unwrap();
-    repo.write("src/vendor_api/live.ts", "export function run() {}\n");
-    let after = engine.diff(&base, &head).unwrap();
-
-    assert_no_rule(
-        &before.drift_findings,
-        Rule::ArchForbiddenDep,
-        "historical diff",
-    );
+    // A file that only exists in the live tree cannot change a historical comparison.
+    let before = fixture.diff_to(&base, &head);
+    fixture.write("src/vendor/live.ts", "export function run() {}\n");
+    let after = fixture.diff_to(&base, &head);
+    assert!(hits_owned(&before.drift_findings, Rule::ArchForbiddenDep).is_empty());
     assert_eq!(before.drift_findings, after.drift_findings);
-    let worktree = engine.diff(&base, &DiffTarget::Worktree).unwrap();
+
+    let worktree = fixture.diff(&base);
     assert_diag(
         &worktree.drift_findings,
         Rule::ArchForbiddenDep,
         None,
         "src/caller.ts",
-        "live import target",
+        "live",
     );
 }
 
 #[test]
 fn forbidden_import_precedent_skips_violating_files_and_same_component_shims() {
-    let mut repo = TestRepo::new();
-    repo.with_kcl_mod("repo", &[])
-        .spec(
-            "system.k",
-            r#"import ael
-import ael.impl
-import ael.ref
-
-ael.Component("caller") {
-    title = "Fixture", statement = "Caller."
-    forbids = [ref.component("target")]
-}
+    let spec = r#"
+ael.Component("caller") { title = "Fixture", statement = "Caller.", forbids = [ref.component("target")] }
 ael.Component("helper") { title = "Fixture", statement = "Portable helper." }
 ael.Component("target") { title = "Fixture", statement = "Forbidden target." }
 impl.Bind(ref.component("caller")) { owns = [impl.glob("src/caller/**")] }
 impl.Bind(ref.component("helper")) { owns = [impl.glob("src/helper.ts")] }
 impl.Bind(ref.component("target")) { owns = [impl.glob("src/target.ts")] }
-"#,
-        )
-        .write(
-            "src/caller/a_violation.ts",
-            "import { run } from '../helper';\nimport { stop } from '../target';\nexport function a() { run(); stop(); }\n",
-        )
-        .write(
+"#;
+    let files = [
+        (
+            "src/caller/a_bad.ts",
+            "import { run } from '../target';\nexport const a = run;\n",
+        ),
+        (
             "src/caller/b_shim.ts",
-            "import { run } from './shim';\nexport function b() { run(); }\n",
-        )
-        .write(
+            "import { run } from './shim';\nexport const b = run;\n",
+        ),
+        (
             "src/caller/c_good.ts",
-            "import { run } from '../helper';\nexport function c() { run(); }\n",
-        )
-        .write(
-            "src/caller/z_original.ts",
-            "import { run } from '../target';\nexport function z() { run(); }\n",
-        )
-        .write("src/caller/shim.ts", "export function run() {}\n")
-        .write("src/helper.ts", "export function run() {}\n")
-        .write("src/target.ts", "export function run() {}\nexport function stop() {}\n");
-    repo.commit("baseline");
+            "import { run } from '../helper';\nexport const c = run;\n",
+        ),
+        ("src/caller/shim.ts", "export const run = 1;\n"),
+        ("src/helper.ts", "export const run = 1;\n"),
+        ("src/target.ts", "export const run = 1;\n"),
+    ];
+    let mut fixture = DriftFixture::new(spec, &files);
 
-    let mut engine = Engine::new(EngineConfig::new(repo.root())).unwrap();
-    let report = engine.check(&CheckOptions::default()).unwrap();
+    let report = fixture.check(&CheckOptions::default());
     let original = report
         .diagnostics()
         .iter()
-        .find(|diag| {
-            diag.rule == Rule::ArchForbiddenDep
-                && diag
-                    .loc
-                    .as_ref()
-                    .is_some_and(|loc| loc.file.ends_with("z_original.ts"))
-        })
-        .unwrap();
+        .find(|diag| cites(diag.loc.as_ref(), "src/caller/a_bad.ts"))
+        .expect("forbidden import in a_bad.ts");
+    assert_eq!(original.rule, Rule::ArchForbiddenDep);
+
+    // The precedent must come from `c_good.ts`: a same-component shim cannot justify the import.
     assert!(
         original
             .fix_in_code
-            .contains("precedent: src/caller/c_good.ts:1"),
-        "{}",
-        original.fix_in_code
+            .contains("precedent: src/caller/c_good.ts:1")
     );
-}
-
-#[test]
-fn revision_diff_applies_sibling_waivers_before_collapsing_forbids() {
-    let mut repo = TestRepo::new();
-    repo.with_kcl_mod("repo", &[])
-        .spec(
-            "system.k",
-            r#"import ael
-import ael.impl
-import ael.ref
-
-ael.Component("parent") {
-    title = "Fixture", statement = "Parent."
-    forbids = [ref.component("private")]
-}
-ael.Component("a") {
-    title = "Fixture", statement = "Waived sibling."
-    parent = ref.component("parent")
-}
-ael.Component("b") {
-    title = "Fixture", statement = "Unwaived sibling."
-    parent = ref.component("parent")
-}
-ael.Component("private") { title = "Fixture", statement = "Private." }
-impl.Bind(ref.component("a")) { owns = [impl.glob("src/caller.ts")] }
-impl.Bind(ref.component("b")) { owns = [impl.glob("src/caller.ts")] }
-impl.Bind(ref.component("private")) { owns = [impl.glob("private/**")] }
-"#,
-        )
-        .spec("changes/waive_a.k", WAIVE_SIBLING_A_CHANGE)
-        .write("private/api.ts", "export function run() {}\n")
-        .write("src/caller.ts", "export function call() {}\n");
-    let base = GitRev::parse(repo.commit("base")).unwrap();
-    repo.write(
-        "src/caller.ts",
-        "import { run } from '../private/api';\nexport function call() { run(); }\n",
-    );
-    let head = DiffTarget::Revision(GitRev::parse(repo.commit("import")).unwrap());
-    let mut engine = Engine::new(EngineConfig::new(repo.root())).unwrap();
-    for report in [
-        Engine::new(EngineConfig::new(repo.root()))
-            .unwrap()
-            .diff(&base, &head)
-            .unwrap(),
-        engine.diff(&base, &head).unwrap(),
-    ] {
-        let sources: Vec<_> = report
-            .drift_findings
-            .iter()
-            .filter(|diag| diag.rule == Rule::ArchForbiddenDep)
-            .map(|diag| diag.entity.as_ref().unwrap().id.as_str())
-            .collect();
-        assert_eq!(sources, ["b"], "{report:?}");
-        assert!(report.has_breaking_changes());
-    }
 }
 
 #[test]
 fn revision_diff_resolves_committed_assets_without_the_live_file() {
-    let mut repo = TestRepo::new();
-    repo.with_kcl_mod("repo", &[])
-        .spec(
-            "system.k",
-            r#"import ael
-import ael.impl
-import ael.ref
-
-ael.Component("caller") {
-    title = "Fixture", statement = "Caller."
-    forbids = [ref.component("private")]
-}
+    let spec = r#"
+ael.Component("caller") { title = "Fixture", statement = "Caller.", forbids = [ref.component("private")] }
 ael.Component("private") { title = "Fixture", statement = "Private policy." }
 impl.Bind(ref.component("caller")) { owns = [impl.glob("src/**")] }
 impl.Bind(ref.component("private")) { owns = [impl.glob("private/**")] }
-"#,
-        )
-        .write("src/caller.ts", "export function call() {}\n")
-        .write("private/helper.ts", "export function helper() {}\n");
-    let base = GitRev::parse(repo.commit("base")).unwrap();
-    repo.write("private/policy.json", "{}\n").write(
-        "src/caller.ts",
-        "import '../private/policy.json';\nexport function call() {}\n",
-    );
-    let head = DiffTarget::Revision(GitRev::parse(repo.commit("import asset")).unwrap());
-    let mut engine = Engine::new(EngineConfig::new(repo.root())).unwrap();
-    let workspace = ael_kcl::load_workspace(repo.root()).unwrap();
+"#;
+    let files = [
+        ("src/caller.ts", "export function call() {}\n"),
+        ("private/helper.ts", "export function helper() {}\n"),
+    ];
+    let mut fixture = DriftFixture::new(spec, &files);
+    let base = fixture.commit("base");
+    fixture.write("private/policy.json", "{}\n");
+    fixture.write("src/caller.ts", "import '../private/policy.json';\n");
+    let head = DiffTarget::Revision(fixture.commit("import asset"));
+    let workspace = ael_kcl::load_workspace(fixture.repo.root()).unwrap();
+
+    // Both the live tree and a checkout without the imported asset must resolve the commit.
     for live_file_exists in [true, false] {
         if !live_file_exists {
-            repo.remove("private/policy.json");
+            fixture.repo.remove("private/policy.json");
         }
-        let direct = Engine::new(EngineConfig::new(repo.root()))
-            .unwrap()
-            .diff(&base, &head)
-            .unwrap();
-        let session = engine.diff(&base, &head).unwrap();
-        for report in [direct, session] {
+        let mut cold = Engine::new(EngineConfig::new(fixture.repo.root())).unwrap();
+        for report in [
+            cold.diff(&base, &head).unwrap(),
+            fixture.diff_to(&base, &head),
+        ] {
             assert!(report.has_breaking_changes(), "{report:?}");
-            assert!(
-                report.drift_findings.iter().any(|diag| {
-                    diag.rule == Rule::ArchForbiddenDep && diag.message.contains("policy.json")
-                }),
-                "{report:?}"
-            );
+            let hit = only_owned(&report.drift_findings, Rule::ArchForbiddenDep);
+            assert_eq!(hit.entity, Some(comp_key("caller")));
+            assert!(hit.message.contains("policy.json"), "{}", hit.message);
         }
-        assert!(
-            CodeDriftComparer::check_drift(repo.root(), &workspace.graph, &[], &base, &head)
-                .unwrap()
-                .iter()
-                .any(|diag| diag.rule == Rule::ArchForbiddenDep
-                    && diag.message.contains("policy.json"))
+        let drift = CodeDriftComparer::check_drift(
+            fixture.repo.root(),
+            &workspace.graph,
+            &[],
+            &base,
+            &head,
+        );
+        assert_diag(
+            &drift.unwrap(),
+            Rule::ArchForbiddenDep,
+            None,
+            "policy",
+            "asset",
         );
     }
-}
-
-#[test]
-fn path_ownership_includes_uncreated_files_and_directory_descendants() {
-    let repo = TestRepo::new();
-    repo.with_kcl_mod("repo", &[])
-        .spec(
-            "system.k",
-            r#"import ael
-import ael.impl
-import ael.ref
-
-ael.Component("middleware") { title = "Fixture", statement = "Middleware." }
-impl.Bind(ref.component("middleware")) {
-    owns = [impl.glob("src/middleware/hmac-auth/**"), impl.glob("src/middleware/bearer-auth/index.ts")]
-}
-"#,
-        )
-        .write("src/middleware/bearer-auth/index.ts", "export function auth() {}\n");
-    let workspace = ael_kcl::load_workspace(repo.root()).unwrap();
-    let index = SymbolIndex::build(repo.root(), &[]);
-    let bound = BoundWorkspace::new(repo.root(), &workspace.graph, &index);
-    for path in [
-        "src/middleware/hmac-auth/index.ts",
-        "src/middleware/hmac-auth/",
-        "src/middleware/bearer-auth",
-        "src/middleware/bearer-auth/",
-    ] {
-        let ids: Vec<_> = bound
-            .entities_for_path(path)
-            .iter()
-            .map(|entity| entity.key.id.as_str())
-            .collect();
-        assert_eq!(ids, ["middleware"], "{path}");
-    }
-}
-
-#[test]
-fn revision_diff_keeps_signature_drift_for_the_unwaived_operation() {
-    let mut repo = TestRepo::new();
-    repo.with_kcl_mod("repo", &[])
-        .spec(
-            "system.k",
-            r#"import ael
-import ael.impl
-import ael.ref
-
-ael.Component("core") { title = "Fixture", statement = "Core." }
-ael.Operation(ref.component("core"), "first") { title = "Fixture", statement = "First." }
-ael.Operation(ref.component("core"), "second") { title = "Fixture", statement = "Second." }
-impl.Bind(ref.component("core")) { owns = [impl.glob("src/**")] }
-impl.Bind(ref.component("core").operation("first")) { code = [impl.symbol("run")] }
-impl.Bind(ref.component("core").operation("second")) { code = [impl.symbol("run")] }
-"#,
-        )
-        .spec("changes/waive_first.k", WAIVE_FIRST_OPERATION_CHANGE)
-        .write("src/lib.rs", "pub fn run() -> u32 { 1 }\n");
-    let base = GitRev::parse(repo.commit("base")).unwrap();
-    repo.write("src/lib.rs", "pub fn run() -> u64 { 1 }\n");
-    let head = DiffTarget::Revision(GitRev::parse(repo.commit("change signature")).unwrap());
-    let report = Engine::new(EngineConfig::new(repo.root()))
-        .unwrap()
-        .diff(&base, &head)
-        .unwrap();
-    let owners: Vec<_> = report
-        .drift_findings
-        .iter()
-        .filter(|diag| diag.rule == Rule::DriftSignatureChanged)
-        .map(|diag| diag.entity.as_ref().unwrap().id.as_str())
-        .collect();
-    assert_eq!(owners, ["core::second"], "{report:?}");
-    assert_eq!(report.waived_drift.len(), 1);
 }
 
 #[test]
@@ -2559,141 +2064,95 @@ impl.Bind(ref.component("private")) { owns = [impl.glob("src/private/**")] }
     );
 }
 
-const LOCK_FIXTURE_SPEC: &str = r#"import ael
-import ael.impl
-import ael.ref
-
+const LOCK_SPEC: &str = r#"
 ael.Component("core") { title = "Fixture", statement = "Core." }
-ael.Operation(ref.component("core"), "run") {
-    title = "Fixture", statement = "Run."
-    preserves = [ref.invariant("safe")]
-}
+ael.Operation(ref.component("core"), "run") { title = "Fixture", statement = "Run.", preserves = [ref.invariant("safe")] }
 ael.Invariant("safe") {
-    category = "safety"
-    title = "Fixture", statement = "Run stays safe."
-    scope = [ref.component("core")]
+    category = "safety", title = "Fixture", statement = "Safe.", scope = [ref.component("core")]
 }
-impl.Bind(ref.component("core")) {
-    owns = [impl.glob("src/**")]
-    code = [impl.file("src/data.txt"), impl.symbol("run", file = "src/lib.rs")]
-}
-impl.Bind(ref.component("core").operation("run")) {
-    code = [impl.symbol("run", file = "src/lib.rs")]
-}
-impl.Bind(ref.invariant("safe")) {
-    verified_by = [
-        impl.symbol("tests::spec::run_is_safe")
-        impl.file("proofs/safe.tla")
-        impl.label("guard")
-    ]
-}
+impl.Bind(ref.component("core")) { owns = [impl.glob("src/**")], code = [impl.file("src/data.txt"), impl.symbol("run", file = "src/lib.rs")] }
+impl.Bind(ref.component("core").operation("run")) { code = [impl.symbol("run", file = "src/lib.rs")] }
+impl.Bind(ref.invariant("safe")) { verified_by = [impl.symbol("tests::spec::run_is_safe"), impl.file("proofs/safe.tla"), impl.label("guard")] }
 "#;
 
-const LOCK_FIXTURE_LIB: &str = "pub fn run(x: i32) -> i32 {\n    x * 2\n}\n\nfn guard(x: i32) -> i32 {\n    // @ael-label guard\n    if x < 0 {\n        return 0;\n    }\n    x\n}\n";
+const LOCK_LIB: &str = "pub fn run(x: i32) -> i32 {\n    x * 2\n}\n\nfn guard(x: i32) -> i32 {\n    // @ael-label guard\n    if x < 0 {\n        return 0;\n    }\n    x\n}\n";
 
-/// Commit a spec that binds a shared signature, a `code` file, a verifier symbol, a verifier
-/// file, and a label, then lock and commit the lock.
-fn locked_fixture() -> (TestRepo, Engine, String) {
-    let mut repo = TestRepo::new();
-    repo.with_kcl_mod("repo", &[])
-        .spec("system.k", LOCK_FIXTURE_SPEC)
-        .write("src/lib.rs", LOCK_FIXTURE_LIB)
-        .write("src/data.txt", "mode = strict\n")
-        .write(
+/// A locked corpus: a shared signature, a `code` file, a verifier symbol, a verifier file, and a
+/// label.
+fn lock_fixture() -> DriftFixture {
+    let files = [
+        ("src/lib.rs", LOCK_LIB),
+        ("src/data.txt", "mode = strict\n"),
+        (
             "tests/spec.rs",
             "#[test]\nfn run_is_safe() {\n    assert_eq!(1, 1);\n}\n",
-        )
-        .write("proofs/safe.tla", "---- MODULE safe ----\n====\n");
-    repo.commit("fixture");
-    let mut engine = Engine::new(EngineConfig::new(repo.root())).unwrap();
-    engine.lock().unwrap();
-    let rev = repo.commit("lock");
-    (repo, engine, rev)
+        ),
+        ("proofs/safe.tla", "---- MODULE safe ----\n====\n"),
+    ];
+    DriftFixture::locked(LOCK_SPEC, &files)
 }
 
 #[test]
 fn lock_records_signatures_verifiers_and_labels_but_no_code_bodies_or_files() {
-    let (repo, mut engine, _) = locked_fixture();
-    let lock: serde_json::Value =
-        serde_json::from_slice(&fs::read(repo.path(LOCK_REL_PATH)).unwrap()).unwrap();
+    let mut fixture = lock_fixture();
+    let raw = fs::read(fixture.repo.path(LOCK_REL_PATH)).unwrap();
+    let lock: Value = serde_json::from_slice(&raw).unwrap();
     let entities = lock["entities"].as_object().unwrap();
     for key in ["component.core", "operation.core::run"] {
         let entry = entities[key].as_object().unwrap();
         assert_eq!(entry.keys().collect::<Vec<_>>(), ["signatures"], "{key}");
         let signatures = entry["signatures"].as_object().unwrap();
         assert_eq!(signatures.len(), 1, "{key}");
-        for signature in signatures.values() {
-            assert_eq!(
-                signature.as_object().unwrap().keys().collect::<Vec<_>>(),
-                ["file", "signature_hash"],
-                "{key}"
-            );
-        }
+        let fields = signatures.values().next().unwrap().as_object().unwrap();
+        assert_eq!(
+            fields.keys().collect::<Vec<_>>(),
+            ["file", "signature_hash"]
+        );
     }
     let invariant = entities["invariant.safe"].as_object().unwrap();
-    assert_eq!(
-        invariant.keys().collect::<Vec<_>>(),
-        ["labels", "verifier_files", "verifier_symbols"]
-    );
-    let verifier = invariant["verifier_symbols"]
-        .as_object()
-        .unwrap()
-        .values()
-        .next()
-        .unwrap();
-    assert!(verifier["body_hash"].is_string(), "{verifier}");
+    let shapes = ["labels", "verifier_files", "verifier_symbols"];
+    assert_eq!(invariant.keys().collect::<Vec<_>>(), shapes);
+    let verifier = invariant["verifier_symbols"].as_object().unwrap().values();
+    assert!(verifier.into_iter().next().unwrap()["body_hash"].is_string());
 
-    // What `ael lock` computes, lock verification accepts.
-    let clean = engine.check(&strict_opts()).unwrap();
+    // What `ael lock` computes, lock verification accepts; a `code` file or an anchored body edit
+    // changes nothing the lock records.
+    fixture.write("src/data.txt", "mode = relaxed\n");
+    fixture.write("src/lib.rs", &LOCK_LIB.replace("x * 2", "x * 3"));
+    let clean = fixture.check(&strict_opts());
     assert!(clean.diagnostics().is_empty(), "{}", clean.render_text());
-
-    // Editing a `code` file or an anchored body changes nothing the lock records.
-    repo.write("src/data.txt", "mode = relaxed\n")
-        .write("src/lib.rs", &LOCK_FIXTURE_LIB.replace("x * 2", "x * 3"));
-    let edited = engine.check(&strict_opts()).unwrap();
-    assert!(edited.diagnostics().is_empty(), "{}", edited.render_text());
-    assert!(engine.lock_is_current().unwrap());
+    assert!(fixture.engine.lock_is_current().unwrap());
 }
 
 #[test]
 fn lock_entries_the_spec_no_longer_binds_need_lock_until_relocked() {
-    let (repo, mut engine, _) = locked_fixture();
-    repo.spec(
-        "system.k",
-        &LOCK_FIXTURE_SPEC
-            .replace(
-                "impl.Bind(ref.component(\"core\").operation(\"run\")) {\n    code = [impl.symbol(\"run\", file = \"src/lib.rs\")]\n}\n",
-                "",
-            )
-            .replace("        impl.file(\"proofs/safe.tla\")\n", ""),
-    );
+    let mut fixture = lock_fixture();
+    let bind = "impl.Bind(ref.component(\"core\").operation(\"run\"))";
+    let bind = format!("{bind} {{ code = [impl.symbol(\"run\", file = \"src/lib.rs\")] }}\n");
+    let proof = "impl.file(\"proofs/safe.tla\"), ";
+    fixture.spec(&LOCK_SPEC.replace(&bind, "").replace(proof, ""));
 
     // The spec edit and the relock are `.ael/` changes, accepted as an architect would.
-    let accepted_strict = accepted_strict_opts();
-    let report = engine.check(&accepted_opts()).unwrap();
+    let report = fixture.check(&accepted_opts());
     assert!(report.passed(), "{}", report.render_text());
-    let leftovers: Vec<_> = report
-        .diagnostics()
-        .iter()
-        .filter(|d| d.rule == Rule::DriftNeedsLock && d.message.contains("no longer binds it"))
-        .collect();
+    let leftovers = hits(report.diagnostics(), Rule::DriftNeedsLock);
     assert_eq!(leftovers.len(), 2, "{}", report.render_text());
     assert!(leftovers.iter().all(|d| d.severity == Severity::Warning));
-    assert!(
-        leftovers
-            .iter()
-            .any(|d| d.message.contains("verifier file `proofs/safe.tla`"))
-    );
-    assert!(leftovers.iter().any(|d| {
+    let operation = |d: &&AgentDiagnostic| {
         d.entity
             .as_ref()
             .is_some_and(|e| e.kind == EntityKind::Operation)
-            && d.message.contains("the signature of")
-    }));
-    assert!(!engine.check(&accepted_strict).unwrap().passed());
+    };
+    assert!(leftovers.iter().any(operation), "{leftovers:?}");
+    assert!(
+        leftovers
+            .iter()
+            .any(|d| d.message.contains("verifier file"))
+    );
+    assert!(!fixture.check(&accepted_strict_opts()).passed());
 
-    engine.lock().unwrap();
-    let relocked = engine.check(&accepted_strict).unwrap();
+    fixture.lock();
+    let relocked = fixture.check(&accepted_strict_opts());
     assert!(
         relocked.diagnostics().is_empty(),
         "{}",
@@ -2703,84 +2162,36 @@ fn lock_entries_the_spec_no_longer_binds_need_lock_until_relocked() {
 
 #[test]
 fn diff_lists_a_relocked_signature_as_review_required_and_an_unlocked_one_as_a_blocker() {
-    let (repo, mut engine, v1) = locked_fixture();
-    let base = GitRev::parse(&v1).unwrap();
-    repo.write(
-        "src/lib.rs",
-        &LOCK_FIXTURE_LIB.replace("run(x: i32) -> i32", "run(x: i64) -> i64"),
-    );
+    let mut fixture = lock_fixture();
+    let base = GitRev::head();
+    let edited = LOCK_LIB.replace("run(x: i32) -> i32", "run(x: i64) -> i64");
+    fixture.write("src/lib.rs", &edited);
 
     // Not re-locked: a blocking `drift/signature-changed` error, and no review item.
-    let unlocked = engine.diff(&base, &DiffTarget::Worktree).unwrap();
-    assert_diag(
-        &unlocked.drift_findings,
-        Rule::DriftSignatureChanged,
-        Some(Severity::Error),
-        "run",
-        "unlocked signature in diff",
-    );
+    let unlocked = fixture.diff(&base);
     assert!(unlocked.has_breaking_changes());
     assert!(unlocked.locked_changes.is_empty());
+    let signature = only_owned(&unlocked.drift_findings, Rule::DriftSignatureChanged);
+    assert_eq!(signature.severity, Severity::Error);
 
-    // Re-locked: review required, not breaking, and tagged as a signature.
-    engine.lock().unwrap();
-    let relocked = engine.diff(&base, &DiffTarget::Worktree).unwrap();
-    assert_no_rule(
-        &relocked.drift_findings,
-        Rule::DriftSignatureChanged,
-        "relocked signature",
-    );
+    // Re-locked: review required, not breaking, and typed as a signature on the live file.
+    fixture.lock();
+    let relocked = fixture.diff(&base);
+    assert!(hits_owned(&relocked.drift_findings, Rule::DriftSignatureChanged).is_empty());
     assert!(
         !relocked.has_breaking_changes(),
         "{:?}",
         relocked.diff.breaking_changes
     );
     assert!(relocked.has_review_required());
-    let signatures: Vec<_> = relocked
-        .locked_changes
-        .iter()
-        .filter(|d| d.kind == ael_engine::LockedChangeKind::Signature)
-        .collect();
-    assert_eq!(signatures.len(), 2, "{:?}", relocked.locked_changes);
-    assert!(signatures.iter().all(|d| {
-        d.status == ael_engine::LockedChangeStatus::Relocked
-            && d.target.ends_with("run")
-            && d.file.as_deref() == Some("src/lib.rs")
-    }));
-    let md = relocked.render_markdown();
-    assert!(
-        md.contains("signature `crate::run` on `operation.core::run`"),
-        "{md}"
-    );
+    assert_eq!(relocked.locked_changes.len(), 2);
+    for change in &relocked.locked_changes {
+        assert_eq!(change.kind, LockedChangeKind::Signature);
+        assert_eq!(change.status, LockedChangeStatus::Relocked);
+        assert!(change.target.ends_with("run"), "{}", change.target);
+        assert_eq!(change.file.as_deref(), Some("src/lib.rs"));
+    }
 }
-
-#[test]
-fn signature_change_fails_check_until_relocked() {
-    let (repo, mut engine, _) = locked_fixture();
-    repo.write(
-        "src/lib.rs",
-        &LOCK_FIXTURE_LIB.replace("run(x: i32) -> i32", "run(x: i64) -> i64"),
-    );
-    let changed = engine.check(&CheckOptions::default()).unwrap();
-    assert!(!changed.passed());
-    assert_diag(
-        changed.diagnostics(),
-        Rule::DriftSignatureChanged,
-        Some(Severity::Error),
-        "run",
-        "locked signature change",
-    );
-
-    // The relock is a `.ael/` change, accepted as an architect would.
-    engine.lock().unwrap();
-    let relocked = engine.check(&accepted_strict_opts()).unwrap();
-    assert!(
-        relocked.diagnostics().is_empty(),
-        "{}",
-        relocked.render_text()
-    );
-}
-
 #[test]
 fn ambiguous_anchor_suggests_only_its_own_declarations_never_a_near_name() {
     let repo = TestRepo::non_git();

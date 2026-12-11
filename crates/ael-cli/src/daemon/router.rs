@@ -1183,13 +1183,11 @@ mod tests {
     #[test]
     fn named_workspace_parses_name_and_directory() {
         let parsed: NamedWorkspace = "redis=/tmp/a=b".parse().unwrap();
-        assert_eq!(parsed.name, "redis");
-        assert_eq!(parsed.dir, PathBuf::from("/tmp/a=b"));
-    }
-
-    #[test]
-    fn named_workspace_rejects_self_bad_names_and_missing_directories() {
-        for raw in [
+        assert_eq!(
+            (parsed.name.as_str(), parsed.dir),
+            ("redis", PathBuf::from("/tmp/a=b"))
+        );
+        for rejected in [
             "self=/tmp",
             "Redis=/tmp",
             "-x=/tmp",
@@ -1199,8 +1197,8 @@ mod tests {
             "redis=",
         ] {
             assert!(
-                raw.parse::<NamedWorkspace>().is_err(),
-                "{raw} should not parse"
+                rejected.parse::<NamedWorkspace>().is_err(),
+                "{rejected} should not parse"
             );
         }
     }
@@ -1297,19 +1295,20 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn http_router_serves_the_system_map() {
+    async fn http_router_serves_the_model_reports_and_has_no_card_route() {
         let repo = fixture_repo();
         let (addr, server) = workspace_api(&repo).await;
         let map: ael_engine::MapReport = get_api_json(addr, "/api/w/self/map", 200).await;
         assert_eq!(map.components[0].id, "fixture");
         assert_eq!(map.components[0].owns, ["src/**"]);
         server.abort();
-    }
 
-    #[tokio::test]
-    async fn http_router_has_no_card_route() {
-        let repo = fixture_repo();
         let (addr, server) = workspace_api(&repo).await;
+        let scan: ael_engine::RepoScan = get_api_json(addr, "/api/w/self/scan", 200).await;
+        assert!(
+            scan.groups.items.iter().any(|group| group.group == "src"),
+            "{scan:?}"
+        );
         let response = http_get(addr, "/api/w/self/card").await;
         assert!(response.starts_with("HTTP/1.1 404"), "{response}");
         server.abort();
@@ -1355,18 +1354,6 @@ mod tests {
         server.abort();
     }
 
-    #[tokio::test]
-    async fn http_router_serves_repo_scan() {
-        let repo = fixture_repo();
-        let (addr, server) = workspace_api(&repo).await;
-        let scan: ael_engine::RepoScan = get_api_json(addr, "/api/w/self/scan", 200).await;
-        assert!(
-            scan.groups.items.iter().any(|group| group.group == "src"),
-            "{scan:?}"
-        );
-        server.abort();
-    }
-
     /// Serve `repo` on an in-process UDS router; the returned guard shuts it down on drop.
     struct UdsServer {
         client: DaemonClient,
@@ -1402,16 +1389,29 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn api_context_by_key_renders_the_inspect_markdown() {
+    async fn api_context_by_key_serves_the_envelope_and_optional_markdown() {
         let repo = fixture_repo();
         let server = serve_uds(&repo);
-        let resp: Value = server
+
+        // Bare shape: the envelope only, unlimited by default.
+        let bare: Value = server
+            .client
+            .get_json("/api/w/self/context/component.fixture")
+            .await
+            .unwrap();
+        assert!(bare.get("markdown").is_none());
+        assert_eq!(bare["budget"]["kind"], "unlimited");
+        assert_eq!(bare["roots"][0]["id"], "fixture");
+
+        // `format=markdown` adds the rendered inspect output next to the same envelope.
+        let rendered: Value = server
             .client
             .get_json("/api/w/self/context/component.fixture?max_tokens=2500&format=markdown")
             .await
             .unwrap();
-        assert_eq!(resp["envelope"]["budget"]["kind"], "max");
-        let markdown = resp["markdown"].as_str().unwrap();
+        assert_eq!(rendered["envelope"]["budget"]["kind"], "max");
+        assert_eq!(rendered["envelope"]["roots"][0]["id"], "fixture");
+        let markdown = rendered["markdown"].as_str().unwrap();
         assert!(
             markdown.starts_with("# Context: component.fixture"),
             "{markdown}"
@@ -1419,41 +1419,20 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn api_context_ignores_a_file_path_seed() {
+    async fn api_context_requires_entity_keys() {
         let repo = fixture_repo();
         let server = serve_uds(&repo);
-        let err = server
-            .client
-            .get_json::<Value>("/api/w/self/context?path=src/lib.rs&format=markdown")
-            .await
-            .unwrap_err();
-        assert!(format!("{err:#}").contains("key required"), "{err:#}");
-    }
-
-    #[tokio::test]
-    async fn api_context_by_key_keeps_the_bare_envelope_shape() {
-        let repo = fixture_repo();
-        let server = serve_uds(&repo);
-        let resp: Value = server
-            .client
-            .get_json("/api/w/self/context/component.fixture")
-            .await
-            .unwrap();
-        assert!(resp.get("markdown").is_none());
-        assert_eq!(resp["budget"]["kind"], "unlimited");
-        assert_eq!(resp["roots"][0]["id"], "fixture");
-    }
-
-    #[tokio::test]
-    async fn api_context_without_key_is_rejected() {
-        let repo = fixture_repo();
-        let server = serve_uds(&repo);
-        let err = server
-            .client
-            .get_json::<Value>("/api/w/self/context?max_tokens=10")
-            .await
-            .unwrap_err();
-        assert!(format!("{err:#}").contains("key required"), "{err:#}");
+        for query in [
+            "context?path=src/lib.rs&format=markdown",
+            "context?max_tokens=10",
+        ] {
+            let err = server
+                .client
+                .get_json::<Value>(&format!("/api/w/self/{query}"))
+                .await
+                .unwrap_err();
+            assert!(format!("{err:#}").contains("key required"), "{err:#}");
+        }
     }
 
     #[tokio::test]

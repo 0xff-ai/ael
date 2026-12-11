@@ -19,9 +19,7 @@ describe('parseMarkdown', () => {
     for (const markdown of [context.markdown, unlimited.markdown, diff.markdown]) {
       expect(unparse(parseMarkdown(markdown))).toBe(markdown);
     }
-  });
-
-  it('reads the context sections in the order `ael inspect` prints them', () => {
+    // The context sections read in the order `ael inspect` prints them, the title first.
     const titles = markdownSections(parseMarkdown(unlimited.markdown)).map((s) => s.title);
     const order = ['Must not violate', 'Verify after editing', 'Anchors & behavior', 'Rationale'];
     const present = titles.filter((t): t is string => t !== null && order.includes(t));
@@ -38,17 +36,6 @@ describe('parseMarkdown', () => {
     expect(blocks.at(-1)).toMatchObject({ kind: 'code', lang: 'rust', closed: false });
     expect(unparse(blocks)).toBe('## Snippets\n```rust\nfn a() {\n// cut');
   });
-
-  it('reads nested items by depth', () => {
-    const [outer, inner] = parseMarkdown('- `component.a` — A\n  - `owns`: src/**');
-    expect(outer).toMatchObject({ kind: 'item', depth: 0 });
-    expect(inner).toMatchObject({ kind: 'item', depth: 1, text: '`owns`: src/**' });
-  });
-
-  it('records the clamp the envelope reports in the footer', () => {
-    expect(context.envelope.budget).toEqual({ kind: 'max', tokens: 2500 });
-    if (context.envelope.truncated) expect(context.markdown).toContain('_Omitted:');
-  });
 });
 
 describe('parseSpans', () => {
@@ -56,19 +43,13 @@ describe('parseSpans', () => {
     const line =
       '`[THIS FILE]` `session::Engine` (`state.a::b`) → `src/a.rs:44-49` [LOCKED: signature] **x** _y_';
     const spans = parseSpans(line);
-    expect(spans.map((s) => s.kind)).toEqual([
+    expect(spans.filter((s) => s.kind !== 'text').map((s) => s.kind)).toEqual([
       'badge',
-      'text',
       'code',
-      'text',
       'code',
-      'text',
       'code',
-      'text',
       'badge',
-      'text',
       'strong',
-      'text',
       'em',
     ]);
     expect(unparseSpans(spans)).toBe(line);

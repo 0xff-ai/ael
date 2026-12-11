@@ -17,15 +17,10 @@ describe('isUnused', () => {
     ]);
   });
 
-  it('matches on the change id too', () => {
-    const [orphan] = change.waivers.filter((w) => w.rule === 'lint/orphan-requirement');
+  it('matches on the change id and the scope too', () => {
+    const orphan = change.waivers.find((w) => w.rule === 'lint/orphan-requirement');
     if (orphan === undefined) throw new Error('fixture has the orphan waiver');
     expect(isUnused('change.other', orphan, unused)).toBe(false);
-  });
-
-  it('matches on scope', () => {
-    const [orphan] = change.waivers.filter((w) => w.rule === 'lint/orphan-requirement');
-    if (orphan === undefined) throw new Error('fixture has the orphan waiver');
     expect(isUnused(change.id, { ...orphan, scope: [] }, unused)).toBe(false);
   });
 });
