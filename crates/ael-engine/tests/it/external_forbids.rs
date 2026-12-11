@@ -970,3 +970,70 @@ impl.Bind(ref.component("secret")) { owns = [impl.glob("lib/**")] }
     repo.remove("go.work");
     assert_forbidden_imports(&mut engine, "app/main.go", &[]);
 }
+
+#[test]
+fn pnpm_workspace_package_import_triggers_forbidden_dep_and_not_external() {
+    let repo = TestRepo::non_git();
+    repo.with_kcl_mod("repo", &[])
+        .spec(
+            "system.k",
+            r#"import ael
+import ael.impl
+import ael.ref
+
+ael.Component("engine") { title = "Engine", statement = "Simulation engine." }
+ael.Component("client") {
+    title = "Client", statement = "Game client."
+    forbids = [ref.component("engine")]
+}
+impl.Bind(ref.component("engine")) { owns = [impl.glob("packages/engine/src/**")] }
+impl.Bind(ref.component("client")) { owns = [impl.glob("apps/game/src/**")] }
+"#,
+        )
+        .write(
+            "pnpm-workspace.yaml",
+            "packages:\n  - 'packages/*'\n  - 'apps/*'\n  - 'models/*'\n",
+        )
+        .write(
+            "packages/engine/package.json",
+            r#"{ "name": "@scf99/engine", "exports": { ".": "./src/index.ts" } }"#,
+        )
+        .write(
+            "packages/engine/src/index.ts",
+            "export function simulate() { return 42; }\n",
+        )
+        .write(
+            "apps/game/src/view-state.ts",
+            "import { simulate } from '@scf99/engine';\nimport React from 'react';\nexport const state = simulate();\n",
+        );
+
+    let mut engine = Engine::new(EngineConfig::new(repo.root())).unwrap();
+    let report = engine.check(&CheckOptions::default()).unwrap();
+    assert!(
+        report.diagnostics().iter().any(|d| {
+            d.rule == Rule::ArchForbiddenDep
+                && d.loc
+                    .as_ref()
+                    .is_some_and(|l| l.file.to_string_lossy() == "apps/game/src/view-state.ts")
+                && d.message.contains("component.engine")
+        }),
+        "expected arch/forbidden-dep on workspace import, got: {:?}",
+        report.diagnostics()
+    );
+
+    let scan = engine.scan().unwrap();
+    let external: Vec<&str> = scan
+        .external_imports
+        .items
+        .iter()
+        .flat_map(|g| g.imports.iter().map(String::as_str))
+        .collect();
+    assert!(
+        !external.iter().any(|imp| imp.contains("@scf99/engine")),
+        "workspace package should not appear in external imports: {external:?}"
+    );
+    assert!(
+        external.contains(&"react"),
+        "real external package should still appear in external imports: {external:?}"
+    );
+}

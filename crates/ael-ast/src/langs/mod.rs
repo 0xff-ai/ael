@@ -4,6 +4,7 @@ pub mod c;
 pub mod go;
 pub mod python;
 pub mod rust;
+pub(crate) mod ts_resolver;
 pub mod typescript;
 
 use std::path::Path;

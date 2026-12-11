@@ -3,14 +3,17 @@
 use std::borrow::{Borrow, Cow};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
-use std::sync::OnceLock;
+use std::sync::{Arc, OnceLock};
 
 use anyhow::{Context, Result, ensure};
 use fs_err as fs;
 use rayon::prelude::*;
 
 use crate::git::{discover_repo_and_prefix, repo_source_files};
-use crate::langs::typescript::{TypeScriptLang, TypeScriptModule, package_declares_esm};
+use crate::langs::ts_resolver::{
+    TsPackageManifest, TsWorkspaceResolver, parse_pnpm_workspace_packages,
+};
+use crate::langs::typescript::{TypeScriptLang, TypeScriptModule};
 use crate::langs::{
     c, extract_file, extract_symbols, go, language_for_id, python, rust, typescript,
 };
@@ -347,7 +350,10 @@ pub struct SymbolIndex {
     rust: RustRouting,
     rust_files: BTreeMap<String, RustFileRouting>,
     pub(crate) ts_modules: BTreeMap<String, TypeScriptModule>,
-    pub(crate) ts_package_types: BTreeMap<String, bool>,
+    pub(crate) ts_package_manifests: BTreeMap<String, TsPackageManifest>,
+    pub(crate) ts_configs: BTreeMap<String, String>,
+    pub(crate) pnpm_workspace_globs: Option<Vec<String>>,
+    ts_resolver: OnceLock<Arc<TsWorkspaceResolver>>,
     go_modules: BTreeMap<String, go::GoManifest>,
     /// `go.work` files by directory.
     go_workspaces: BTreeMap<String, go::GoWork>,
@@ -454,30 +460,89 @@ impl SymbolIndex {
         let mut visited = BTreeSet::new();
         for file in &files {
             let path = Path::new(file);
-            let names: &[&str] = match LanguageId::from_path(path) {
-                Some(LanguageId::TypeScript) => &["package.json"],
-                Some(LanguageId::Go) => &["go.mod", "go.work"],
-                Some(LanguageId::Python) => &["pyproject.toml"],
-                _ => continue,
-            };
-            for &name in names {
-                for dir in path
-                    .ancestors()
-                    .skip(1)
-                    .take_while(|dir| visited.insert((name, *dir)))
-                {
-                    let manifest = dir.join(name);
-                    if fs::symlink_metadata(repo_root.join(&manifest))
-                        .is_ok_and(|meta| meta.is_file())
+            match LanguageId::from_path(path) {
+                Some(LanguageId::TypeScript) => {
+                    for dir in path
+                        .ancestors()
+                        .skip(1)
+                        .take_while(|dir| visited.insert(("ts", *dir)))
                     {
-                        manifests.push(
-                            manifest
-                                .into_os_string()
-                                .into_string()
-                                .expect("UTF-8 source path"),
-                        );
+                        let pkg_manifest = dir.join("package.json");
+                        if fs::symlink_metadata(repo_root.join(&pkg_manifest))
+                            .is_ok_and(|meta| meta.is_file())
+                        {
+                            manifests.push(
+                                pkg_manifest
+                                    .into_os_string()
+                                    .into_string()
+                                    .expect("UTF-8 source path"),
+                            );
+                        }
+                        if dir.as_os_str().is_empty()
+                            && fs::symlink_metadata(repo_root.join("pnpm-workspace.yaml"))
+                                .is_ok_and(|meta| meta.is_file())
+                        {
+                            manifests.push("pnpm-workspace.yaml".to_owned());
+                        }
+                        if let Ok(entries) = fs::read_dir(repo_root.join(dir)) {
+                            let mut tsconfigs: Vec<String> = entries
+                                .filter_map(Result::ok)
+                                .filter_map(|entry| {
+                                    let file_name = entry.file_name();
+                                    let name = file_name.to_str()?;
+                                    if !is_ts_config_filename(name) {
+                                        return None;
+                                    }
+                                    entry.file_type().ok().filter(|ft| ft.is_file())?;
+                                    dir.join(name).into_os_string().into_string().ok()
+                                })
+                                .collect();
+                            tsconfigs.sort();
+                            manifests.extend(tsconfigs);
+                        }
                     }
                 }
+                Some(LanguageId::Go) => {
+                    for name in ["go.mod", "go.work"] {
+                        for dir in path
+                            .ancestors()
+                            .skip(1)
+                            .take_while(|dir| visited.insert((name, *dir)))
+                        {
+                            let manifest = dir.join(name);
+                            if fs::symlink_metadata(repo_root.join(&manifest))
+                                .is_ok_and(|meta| meta.is_file())
+                            {
+                                manifests.push(
+                                    manifest
+                                        .into_os_string()
+                                        .into_string()
+                                        .expect("UTF-8 source path"),
+                                );
+                            }
+                        }
+                    }
+                }
+                Some(LanguageId::Python) => {
+                    for dir in path
+                        .ancestors()
+                        .skip(1)
+                        .take_while(|dir| visited.insert(("pyproject.toml", *dir)))
+                    {
+                        let manifest = dir.join("pyproject.toml");
+                        if fs::symlink_metadata(repo_root.join(&manifest))
+                            .is_ok_and(|meta| meta.is_file())
+                        {
+                            manifests.push(
+                                manifest
+                                    .into_os_string()
+                                    .into_string()
+                                    .expect("UTF-8 source path"),
+                            );
+                        }
+                    }
+                }
+                _ => continue,
             }
         }
         files.extend(manifests);
@@ -496,6 +561,12 @@ impl SymbolIndex {
         let dir = file.rsplit_once('/').map_or("", |(dir, _)| dir);
         match manifest_name(file) {
             Some("package.json") => self.insert_package_json(file, source),
+            Some("pnpm-workspace.yaml") => {
+                if !file.contains('/') {
+                    self.pnpm_workspace_globs = Some(parse_pnpm_workspace_packages(source));
+                    self.ts_resolver.take();
+                }
+            }
             Some("go.mod") => {
                 self.go_modules
                     .insert(dir.to_owned(), go::GoManifest::parse(source));
@@ -507,6 +578,10 @@ impl SymbolIndex {
             Some("pyproject.toml") => {
                 self.python_projects.insert(dir.to_owned());
                 self.python_providers.take();
+            }
+            Some(name) if is_ts_config_filename(name) => {
+                self.ts_configs.insert(file.to_owned(), source.to_owned());
+                self.ts_resolver.take();
             }
             _ => return false,
         }
@@ -536,14 +611,17 @@ impl SymbolIndex {
 
     pub(crate) fn insert_package_json(&mut self, file: &str, source: &str) {
         let dir = file.rsplit_once('/').map_or("", |(dir, _)| dir);
-        self.ts_package_types
-            .insert(dir.to_owned(), package_declares_esm(source));
+        self.ts_package_manifests
+            .insert(dir.to_owned(), TsPackageManifest::parse(source));
+        self.ts_resolver.take();
     }
 
-    /// True if both indexes observed identical TypeScript/JavaScript package-manifest module types.
+    /// True if both indexes observed identical TypeScript/JavaScript package and workspace manifests.
     #[must_use]
     pub fn has_same_ts_package_types(&self, other: &Self) -> bool {
-        self.ts_package_types == other.ts_package_types
+        self.ts_package_manifests == other.ts_package_manifests
+            && self.pnpm_workspace_globs == other.pnpm_workspace_globs
+            && self.ts_configs == other.ts_configs
     }
 
     /// True if both indexes observed identical Go module and replacement routing metadata.
@@ -609,7 +687,38 @@ impl SymbolIndex {
     }
 
     pub(crate) fn file_is_esm_package(&self, file: &str) -> bool {
-        nearest(&self.ts_package_types, file).is_some_and(|(_, esm)| *esm)
+        nearest(&self.ts_package_manifests, file).is_some_and(|(_, manifest)| manifest.is_esm)
+    }
+
+    pub(crate) fn resolve_ts_workspace_specifier(
+        &self,
+        from_file: &str,
+        specifier: &str,
+        type_only: bool,
+    ) -> Option<String> {
+        if self.ts_package_manifests.is_empty()
+            && self.ts_configs.is_empty()
+            && self.pnpm_workspace_globs.is_none()
+        {
+            return None;
+        }
+        let resolver = self.ts_resolver.get_or_init(|| {
+            let files = self
+                .spans
+                .by_file
+                .keys()
+                .chain(self.ts_modules.keys())
+                .map(String::as_str);
+            Arc::new(TsWorkspaceResolver::new(
+                files,
+                &self.ts_package_manifests,
+                &self.ts_configs,
+                self.pnpm_workspace_globs.as_deref(),
+            ))
+        });
+        let resolved = resolver.resolve(from_file, specifier, type_only)?;
+        (self.contains_file(&resolved) || self.ts_modules.contains_key(&resolved))
+            .then_some(resolved)
     }
 
     /// Index source files and package metadata at a Git `revision` (e.g. `"HEAD"` or a commit SHA)
@@ -746,7 +855,14 @@ impl SymbolIndex {
             let dir = file.rsplit_once('/').map_or("", |(dir, _)| dir);
             match name {
                 "package.json" => {
-                    self.ts_package_types.remove(dir);
+                    self.ts_package_manifests.remove(dir);
+                    self.ts_resolver.take();
+                }
+                "pnpm-workspace.yaml" => {
+                    if !file.contains('/') {
+                        self.pnpm_workspace_globs = None;
+                        self.ts_resolver.take();
+                    }
                 }
                 "go.mod" => {
                     self.go_modules.remove(dir);
@@ -757,6 +873,10 @@ impl SymbolIndex {
                 "pyproject.toml" => {
                     self.python_projects.remove(dir);
                     self.python_providers.take();
+                }
+                n if is_ts_config_filename(n) => {
+                    self.ts_configs.remove(file);
+                    self.ts_resolver.take();
                 }
                 _ => unreachable!("recognized manifest"),
             }
@@ -788,7 +908,9 @@ impl SymbolIndex {
         if let Some(facts) = self.rust_files.remove(file) {
             self.rust.remove(file, facts);
         }
-        self.ts_modules.remove(file);
+        if self.ts_modules.remove(file).is_some() {
+            self.ts_resolver.take();
+        }
         if self.python_modules.remove(file).is_some() {
             self.python_providers.take();
         }
@@ -841,6 +963,7 @@ impl SymbolIndex {
         }
         if let Some(module) = ts_module {
             self.ts_modules.insert(file.clone(), module);
+            self.ts_resolver.take();
         }
         if let Some(module) = python_module {
             self.python_modules.insert(file.clone(), module);
@@ -1399,13 +1522,19 @@ fn nearest<'a, T>(by_dir: &'a BTreeMap<String, T>, file: &str) -> Option<(&'a st
         .map(|(dir, value)| (dir.as_str(), value))
 }
 
+fn is_ts_config_filename(name: &str) -> bool {
+    name == "jsconfig.json" || (name.starts_with("tsconfig") && name.ends_with(".json"))
+}
+
 fn manifest_name(file: &str) -> Option<&str> {
+    if file.split('/').any(|part| EXCLUDED_DIRS.contains(&part)) {
+        return None;
+    }
     let name = file.rsplit('/').next()?;
     (matches!(
         name,
-        "package.json" | "go.mod" | "go.work" | "pyproject.toml"
-    )
-        && !file.split('/').any(|part| EXCLUDED_DIRS.contains(&part)))
+        "package.json" | "go.mod" | "go.work" | "pyproject.toml" | "pnpm-workspace.yaml"
+    ) || is_ts_config_filename(name))
     .then_some(name)
 }
 
@@ -1739,14 +1868,29 @@ mod tests {
         let repo = TestRepo::new();
         let files = [
             ("src/lib.rs", "pub mod api;\npub fn boot() -> i32 { 1 }\n"),
-            ("src/api.rs", "use crate::boot;\npub fn serve() -> i32 { boot() }\n"),
+            (
+                "src/api.rs",
+                "use crate::boot;\npub fn serve() -> i32 { boot() }\n",
+            ),
             ("web/package.json", r#"{"type": "module"}"#),
-            ("web/app.ts", "import { helper } from './util';\nexport function run() { return helper(); }\n"),
+            (
+                "web/app.ts",
+                "import { helper } from './util';\nexport function run() { return helper(); }\n",
+            ),
             ("web/util.ts", "export function helper() { return 7; }\n"),
-            ("py/app.py", "def compute(x: int) -> int:\n    return x + 1\n"),
-            ("c/core.c", "#include \"core.h\"\nint core_init(void) { return 0; }\n"),
+            (
+                "py/app.py",
+                "def compute(x: int) -> int:\n    return x + 1\n",
+            ),
+            (
+                "c/core.c",
+                "#include \"core.h\"\nint core_init(void) { return 0; }\n",
+            ),
             ("c/core.h", "int core_init(void);\n"),
-            ("tests/smoke.rs", "#[test]\nfn smoke_test() { assert_eq!(1, 1); }\n"),
+            (
+                "tests/smoke.rs",
+                "#[test]\nfn smoke_test() { assert_eq!(1, 1); }\n",
+            ),
         ];
         for (path, body) in files {
             repo.write(path, body);
@@ -1766,10 +1910,16 @@ mod tests {
             }
         }
 
-        assert_eq!(parallel.files().collect::<Vec<_>>(), sequential.files().collect::<Vec<_>>());
+        assert_eq!(
+            parallel.files().collect::<Vec<_>>(),
+            sequential.files().collect::<Vec<_>>()
+        );
         assert_eq!(parallel.indexed_languages(), sequential.indexed_languages());
         assert_eq!(parallel.spans(), sequential.spans());
-        assert_eq!(parallel.verification.spans(), sequential.verification.spans());
+        assert_eq!(
+            parallel.verification.spans(),
+            sequential.verification.spans()
+        );
         assert!(parallel.has_same_ts_package_types(&sequential));
         assert!(parallel.has_same_go_modules(&sequential));
     }

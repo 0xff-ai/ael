@@ -2110,8 +2110,12 @@ fn lock_records_signatures_verifiers_and_labels_but_no_code_bodies_or_files() {
         );
     }
     let invariant = entities["invariant.safe"].as_object().unwrap();
-    let shapes = ["labels", "verifier_files", "verifier_symbols"];
-    assert_eq!(invariant.keys().collect::<Vec<_>>(), shapes);
+    let mut invariant_keys: Vec<_> = invariant.keys().collect();
+    invariant_keys.sort();
+    assert_eq!(
+        invariant_keys,
+        ["labels", "verifier_files", "verifier_symbols"]
+    );
     let verifier = invariant["verifier_symbols"].as_object().unwrap().values();
     assert!(verifier.into_iter().next().unwrap()["body_hash"].is_string());
 
@@ -2337,5 +2341,135 @@ fn python_forbidden_import_precedent_reads_the_same_name_through_an_allowed_modu
     assert_eq!(
         facade_precedent(&repo, "api/bad.py"),
         Some("precedent: api/good.py:1 imports `Client` from `facade` (component.facade).".to_owned())
+    );
+}
+
+#[test]
+fn diff_flags_added_kcl_mod_ignore_as_breaking_and_removed_ignore_as_non_breaking() {
+    let mut repo = TestRepo::new();
+    repo.write(
+        ".ael/kcl.mod",
+        "[package]\nname = \"repo\"\n\n[dependencies]\nael = { path = \".gen/ael\" }\n\n[ael]\nignore = [\"legacy/**\"]\n",
+    )
+    .spec(
+        "system.k",
+        r#"import ael
+import ael.impl
+import ael.ref
+
+ael.Component("engine") { title = "Engine", statement = "Engine." }
+impl.Bind(ref.component("engine")) { owns = [impl.glob("packages/engine/src/**")] }
+"#,
+    )
+    .write("packages/engine/src/index.ts", "export const x = 1;\n");
+    let base = GitRev::parse(repo.commit("base")).unwrap();
+
+    // Adding an ignore pattern (even for an unowned path) must be flagged under Breaking changes.
+    repo.write(
+        ".ael/kcl.mod",
+        "[package]\nname = \"repo\"\n\n[dependencies]\nael = { path = \".gen/ael\" }\n\n[ael]\nignore = [\"legacy/**\", \"packages/unowned/**\"]\n",
+    );
+    let head_added =
+        DiffTarget::Revision(GitRev::parse(repo.commit("add ignore pattern")).unwrap());
+    let mut engine = Engine::new(EngineConfig::new(repo.root())).unwrap();
+    let report = engine.diff(&base, &head_added).unwrap();
+    assert!(report.has_breaking_changes(), "{report:?}");
+    assert!(
+        report.diff.breaking_changes.iter().any(|bc| matches!(
+            bc,
+            BreakingChange::ConfigChanged { field, detail }
+                if field == "kcl.mod [ael].ignore" && detail.contains("packages/unowned/**")
+        )),
+        "{:?}",
+        report.diff.breaking_changes
+    );
+    let md = report.render_markdown();
+    assert!(md.contains("## Breaking changes"), "{md}");
+    assert!(md.contains("packages/unowned/**"), "{md}");
+
+    // Removing an ignore pattern tightens coverage and must not be breaking.
+    let mid = GitRev::parse(match &head_added {
+        DiffTarget::Revision(r) => r.as_str().to_owned(),
+        DiffTarget::Worktree => unreachable!(),
+    })
+    .unwrap();
+    repo.write(
+        ".ael/kcl.mod",
+        "[package]\nname = \"repo\"\n\n[dependencies]\nael = { path = \".gen/ael\" }\n\n[ael]\nignore = [\"legacy/**\"]\n",
+    );
+    let head_removed =
+        DiffTarget::Revision(GitRev::parse(repo.commit("remove ignore pattern")).unwrap());
+    let report_removed = engine.diff(&mid, &head_removed).unwrap();
+    assert!(
+        !report_removed.has_breaking_changes(),
+        "{:?}",
+        report_removed.diff.breaking_changes
+    );
+}
+
+#[test]
+fn diff_flags_narrowed_owns_glob_as_breaking_and_allows_widening() {
+    let mut repo = TestRepo::new();
+    repo.with_kcl_mod("repo", &[])
+        .spec(
+            "system.k",
+            r#"import ael
+import ael.impl
+import ael.ref
+
+ael.Component("engine") { title = "Engine", statement = "Engine." }
+impl.Bind(ref.component("engine")) { owns = [impl.glob("packages/engine/src/**")] }
+"#,
+        )
+        .write("packages/engine/src/index.ts", "export const x = 1;\n")
+        .write("packages/engine/src/sim.ts", "export const y = 2;\n");
+    let base = GitRev::parse(repo.commit("base")).unwrap();
+
+    // Narrowing `packages/engine/src/**` -> `packages/engine/src/index.ts` is breaking.
+    repo.spec(
+        "system.k",
+        r#"import ael
+import ael.impl
+import ael.ref
+
+ael.Component("engine") { title = "Engine", statement = "Engine." }
+impl.Bind(ref.component("engine")) { owns = [impl.glob("packages/engine/src/index.ts")] }
+"#,
+    );
+    let narrowed_rev = GitRev::parse(repo.commit("narrow owns")).unwrap();
+    let mut engine = Engine::new(EngineConfig::new(repo.root())).unwrap();
+    let narrowed = engine
+        .diff(&base, &DiffTarget::Revision(narrowed_rev.clone()))
+        .unwrap();
+    assert!(narrowed.has_breaking_changes(), "{narrowed:?}");
+    assert!(
+        narrowed.diff.breaking_changes.iter().any(|bc| matches!(
+            bc,
+            BreakingChange::FieldChanged { key, field }
+                if key.to_string() == "component.engine" && field == "impl.owns"
+        )),
+        "{:?}",
+        narrowed.diff.breaking_changes
+    );
+
+    // Widening back `packages/engine/src/index.ts` -> `packages/engine/src/**` is not breaking.
+    repo.spec(
+        "system.k",
+        r#"import ael
+import ael.impl
+import ael.ref
+
+ael.Component("engine") { title = "Engine", statement = "Engine." }
+impl.Bind(ref.component("engine")) { owns = [impl.glob("packages/engine/src/**")] }
+"#,
+    );
+    let widened_rev = GitRev::parse(repo.commit("widen owns")).unwrap();
+    let widened = engine
+        .diff(&narrowed_rev, &DiffTarget::Revision(widened_rev))
+        .unwrap();
+    assert!(
+        !widened.has_breaking_changes(),
+        "{:?}",
+        widened.diff.breaking_changes
     );
 }
