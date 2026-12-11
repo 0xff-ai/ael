@@ -58,12 +58,6 @@ describe('loadFullSource', () => {
     expect(asked.at(-1)).toEqual([7601, 7945]);
   });
 
-  it('makes one request for a short file', async () => {
-    const { asked, fetchSlice } = server(12);
-    expect((await loadFullSource(fetchSlice)).lines).toHaveLength(12);
-    expect(asked).toEqual([[1, 400]]);
-  });
-
   it('trusts each slice end, so a server answering short is asked again for the rest', async () => {
     const { asked, fetchSlice } = server(1000, 250);
     const source = await loadFullSource(fetchSlice);

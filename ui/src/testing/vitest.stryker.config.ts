@@ -14,7 +14,6 @@ export default defineConfig({
       'src/ael/search.test.ts',
       'src/ael/properties.test.ts',
       'src/ael/source.test.ts',
-      'src/ael/title.test.ts',
       'src/app/frame.test.ts',
       'src/app/queryClient.test.ts',
       'src/atlas/view.test.ts',

@@ -434,6 +434,32 @@ describe('Hegel properties: orderDocument', () => {
       }
     }, HEGEL_SETTINGS));
 
+  it('file order groups by source path, paths and lines ascending, unlocated entities last', () =>
+    hegel.test((tc) => {
+      const graph = tc.draw(syntheticGraphGen(false), 'graph');
+      const sections = orderDocument(graph, 'file');
+      const named = sections.filter((s) => s.file !== undefined && s.file !== null);
+      const paths = [
+        ...new Set(
+          graph.all.flatMap((d) => (d.entity.loc === undefined ? [] : [d.entity.loc.file])),
+        ),
+      ];
+      expect(named.map((s) => s.file)).toEqual([...paths].sort());
+      for (const s of named) {
+        expect(s.title).toBe(s.file);
+        for (const d of s.items) expect(d.entity.loc?.file).toBe(s.file);
+        const lines = s.items.map((d) => d.entity.loc?.line ?? 0);
+        expect(lines).toEqual([...lines].sort((a, b) => a - b));
+      }
+      // Only entities the engine gave no location need the unplaced section; they keep graph order.
+      const unplaced = sections.filter((s) => s.file === null);
+      expect(unplaced).toHaveLength(sections.length - named.length);
+      expect(unplaced.flatMap((s) => s.items).map((d) => keyOf(d.entity.key))).toEqual(
+        graph.all.filter((d) => d.entity.loc === undefined).map((d) => keyOf(d.entity.key)),
+      );
+      expect(entitiesOf(sections)).toHaveLength(graph.all.length);
+    }, HEGEL_SETTINGS));
+
   it('places every entity exactly once across all 3 orders even on cyclic parent graphs', () =>
     hegel.test((tc) => {
       const graph = tc.draw(syntheticGraphGen(true), 'graph');

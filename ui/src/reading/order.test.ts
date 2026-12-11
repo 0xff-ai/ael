@@ -2,38 +2,33 @@ import { describe, expect, it } from 'vitest';
 import type { Graph } from '../ael/graph';
 import { keyOf } from '../ael/keys';
 import { fixtureGraph, WORKSPACES } from '../testing/live';
-import { entitiesOf, ORDERS, orderDocument, type Section, sectionPath } from './order';
+import { entitiesOf, orderDocument, sectionPath } from './order';
 
+// `ael/properties.test.ts` fuzzes the placement of every entity in every order on synthetic
+// graphs (and the parent nesting); these hold the three orders to what the fixtures exercise.
 const graphs = WORKSPACES.map((ws) => [ws, fixtureGraph(ws)] as const);
 
-const keys = (sections: Section[]): string[] =>
+const keys = (sections: ReturnType<typeof orderDocument>): string[] =>
   entitiesOf(sections).map((d) => keyOf(d.entity.key));
 
-const find = (sections: Section[], id: string): Section | undefined => {
-  for (const s of sections) {
-    if (s.id === id) return s;
-    const inner = find(s.sections, id);
-    if (inner !== undefined) return inner;
+/** The component an entity belongs to by the graph's own edges, if any. */
+function ownerOf(graph: Graph, key: string) {
+  const d = graph.get(key);
+  if (d === undefined) return undefined;
+  const k = d.entity.key;
+  if (k.kind === 'state' || k.kind === 'operation' || k.kind === 'config') {
+    return graph.outgoing(k, 'component')[0]?.dst;
+  }
+  if (k.kind === 'interface') {
+    return graph.all.find((c) =>
+      graph.outgoing(c.entity.key, 'implements').some((e) => keyOf(e.dst) === key),
+    )?.entity.key;
   }
   return undefined;
-};
+}
 
 describe('orderDocument', () => {
   describe.each(graphs)('%s', (_, graph) => {
-    it.each(ORDERS)('places every entity exactly once in %s order', (order) => {
-      const placed = keys(orderDocument(graph, order));
-      expect(new Set(placed).size).toBe(placed.length);
-      expect([...placed].sort()).toEqual(graph.all.map((d) => keyOf(d.entity.key)).sort());
-    });
-
-    it.each(ORDERS)('leaves no empty section in %s order', (order) => {
-      const walk = (s: Section): void => {
-        expect(s.lead !== undefined || s.items.length > 0 || s.sections.length > 0).toBe(true);
-        s.sections.forEach(walk);
-      };
-      orderDocument(graph, order).forEach(walk);
-    });
-
     it('layer order is layer › kind, entities in graph order', () => {
       expect(keys(orderDocument(graph, 'layer'))).toEqual(
         graph.all.map((d) => keyOf(d.entity.key)),
@@ -71,51 +66,14 @@ describe('orderDocument', () => {
     });
 
     it('file order groups by source file in line order', () => {
-      for (const s of orderDocument(graph, 'file')) {
+      const sections = orderDocument(graph, 'file');
+      expect(keys(sections)).toHaveLength(graph.all.length);
+      for (const s of sections) {
         const lines = s.items.map((d) => d.entity.loc?.line ?? 0);
         expect(lines).toEqual([...lines].sort((a, b) => a - b));
         expect(s.items.every((d) => (d.entity.loc?.file ?? null) === s.file)).toBe(true);
+        if (s.file !== null) expect(s.title).toBe(s.file);
       }
     });
   });
-
-  it('nests child components under their parent (redis)', () => {
-    const redis = fixtureGraph('redis');
-    const child = redis.all.find((d) => redis.outgoing(d.entity.key, 'parent').length > 0);
-    expect(child).toBeDefined();
-    if (child === undefined) return;
-    const path = sectionPath(orderDocument(redis, 'component'), keyOf(child.entity.key));
-    expect(path).toHaveLength(2);
-  });
-
-  it('section ids are unique within an order', () => {
-    for (const [, graph] of graphs) {
-      for (const order of ORDERS) {
-        const ids: string[] = [];
-        const walk = (s: Section) => {
-          ids.push(s.id);
-          s.sections.forEach(walk);
-        };
-        orderDocument(graph, order).forEach(walk);
-        expect(new Set(ids).size).toBe(ids.length);
-        expect(find(orderDocument(graph, order), ids[0] ?? '')).toBeDefined();
-      }
-    }
-  });
 });
-
-/** The component an entity belongs to by the graph's own edges, if any. */
-function ownerOf(graph: Graph, key: string) {
-  const d = graph.get(key);
-  if (d === undefined) return undefined;
-  const k = d.entity.key;
-  if (k.kind === 'state' || k.kind === 'operation' || k.kind === 'config') {
-    return graph.outgoing(k, 'component')[0]?.dst;
-  }
-  if (k.kind === 'interface') {
-    return graph.all.find((c) =>
-      graph.outgoing(c.entity.key, 'implements').some((e) => keyOf(e.dst) === key),
-    )?.entity.key;
-  }
-  return undefined;
-}
