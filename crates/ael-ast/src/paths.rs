@@ -247,6 +247,8 @@ mod tests {
             assert_eq!(set.is_match(path), expected, "{path}");
         }
         assert!(!CompiledGlobSet::default().is_match("src/a.rs"));
+        assert_eq!(CompiledGlobSet::compile(&patterns.map(str::to_string)), set);
+        assert_ne!(CompiledGlobSet::default(), set);
     }
 
     #[test]
@@ -280,6 +282,10 @@ mod tests {
         assert_eq!(normalize_rel_path("src", "../../escape"), None);
 
         assert!(glob_specificity("src/routes/[[]id[]]/**") > glob_specificity("src/**"));
+        // Literal-prefix length dominates; total pattern length only breaks ties between equal
+        // prefixes, so `src/**` still outranks the shorter `src/*`.
+        assert!(glob_specificity("src/routes/**") > glob_specificity("src/**"));
+        assert!(glob_specificity("src/**") > glob_specificity("src/*"));
     }
 
     #[test]
