@@ -92,6 +92,10 @@ pub enum BreakingChange {
         key: EntityKey,
         field: String,
     },
+    ConfigChanged {
+        field: String,
+        detail: String,
+    },
     Drift {
         severity: Severity,
         rule: Rule,
@@ -104,6 +108,9 @@ impl fmt::Display for BreakingChange {
         match self {
             Self::EntityRemoved { key } => write!(f, "removed `{key}`"),
             Self::FieldChanged { key, field } => write!(f, "breaking change on `{key}.{field}`"),
+            Self::ConfigChanged { field, detail } => {
+                write!(f, "breaking config change on `{field}`: {detail}")
+            }
             Self::Drift {
                 severity,
                 rule,
@@ -174,6 +181,8 @@ pub enum FieldCondition {
     BoundsLoosened,
     /// Visibility after is narrower than before (unset counts as public).
     VisibilityNarrowed,
+    /// An `impl.owns` glob present before is dropped or narrowed.
+    OwnsNarrowed,
     /// The security level on this axis changed (unset counts as the axis default).
     LevelChanged(SecurityAxis),
 }
@@ -187,6 +196,7 @@ impl FieldCondition {
             Self::ItemsRemoved => "an item is removed",
             Self::BoundsLoosened => "a bound is loosened or dropped",
             Self::VisibilityNarrowed => "visibility narrows",
+            Self::OwnsNarrowed => "an ownership glob is dropped or narrowed",
             Self::LevelChanged(SecurityAxis::Integrity) => "integrity level changes",
             Self::LevelChanged(SecurityAxis::Confidentiality) => "confidentiality level changes",
             Self::LevelChanged(SecurityAxis::Privilege) => "privilege level changes",
@@ -202,6 +212,7 @@ impl FieldCondition {
                 before.and_then(Value::as_str),
                 after.and_then(Value::as_str),
             ),
+            Self::OwnsNarrowed => GraphDiffer::owns_narrowed(before, after),
             Self::LevelChanged(SecurityAxis::Integrity) => {
                 GraphDiffer::security_axis_changed::<DataIntegrity>(before, after)
             }
@@ -230,6 +241,11 @@ pub enum ChangeMatch {
     EntryRemoved {
         kinds: &'static [EntityKind],
         list: &'static str,
+    },
+    /// A `.ael/kcl.mod` workspace configuration setting weakened enforcement.
+    WorkspaceConfig {
+        field: &'static str,
+        condition: &'static str,
     },
     /// A code-drift finding at this severity, whatever its rule.
     DriftSeverity(Severity),
@@ -279,6 +295,7 @@ impl ChangeRule {
                     && after.is_none()
             }
             ChangeMatch::EntityRemoved
+            | ChangeMatch::WorkspaceConfig { .. }
             | ChangeMatch::DriftSeverity(_)
             | ChangeMatch::DriftRule(_) => false,
         })
@@ -292,7 +309,8 @@ impl ChangeRule {
             ChangeMatch::DriftRule(rule) => diag.rule == rule,
             ChangeMatch::EntityRemoved
             | ChangeMatch::Field { .. }
-            | ChangeMatch::EntryRemoved { .. } => false,
+            | ChangeMatch::EntryRemoved { .. }
+            | ChangeMatch::WorkspaceConfig { .. } => false,
         })
     }
 }
@@ -462,6 +480,31 @@ pub static CHANGE_RULES: &[ChangeRule] = &[
     ChangeRule {
         tier: DiffTier::Breaking,
         matches: ChangeMatch::Field {
+            kinds: &[EntityKind::Component],
+            fields: &["impl.owns"],
+            when: FieldCondition::OwnsNarrowed,
+        },
+        statement: "Dropping or narrowing a component's `impl.owns` globs removes files from its boundary checks.",
+    },
+    ChangeRule {
+        tier: DiffTier::Breaking,
+        matches: ChangeMatch::WorkspaceConfig {
+            field: "kcl.mod [ael].ignore",
+            condition: "a pattern is added",
+        },
+        statement: "Adding a glob to `[ael] ignore` in `.ael/kcl.mod` excludes paths from production drift and boundary checks.",
+    },
+    ChangeRule {
+        tier: DiffTier::Breaking,
+        matches: ChangeMatch::WorkspaceConfig {
+            field: "kcl.mod [ael].packs",
+            condition: "a pack is removed",
+        },
+        statement: "Removing a pack from `[ael] packs` in `.ael/kcl.mod` disables its architectural rules.",
+    },
+    ChangeRule {
+        tier: DiffTier::Breaking,
+        matches: ChangeMatch::Field {
             kinds: &[EntityKind::State],
             fields: &["component", "form", "persistence", "concurrency", "access"],
             when: FieldCondition::AnyChange,
@@ -550,6 +593,9 @@ impl ChangeMatch {
             } => format!("{}: {} ({})", kinds(on), fields.join(", "), when.describe()),
             Self::EntryRemoved { kinds: on, list } => {
                 format!("{}: {list}[<target>] (the entry is removed)", kinds(on))
+            }
+            Self::WorkspaceConfig { field, condition } => {
+                format!("{field} ({condition})")
             }
             Self::DriftSeverity(severity) => format!(
                 "drift finding at {} severity",
@@ -1163,6 +1209,25 @@ impl<'a> GraphDiffer<'a> {
         parse_vis(after).is_narrower_than(parse_vis(before))
     }
 
+    fn owns_narrowed(before: Option<&Value>, after: Option<&Value>) -> bool {
+        let Some(Value::Array(before_items)) = before else {
+            return false;
+        };
+        if before_items.is_empty() {
+            return false;
+        }
+        let after_globs: Vec<&str> = match after {
+            Some(Value::Array(items)) => items.iter().filter_map(Value::as_str).collect(),
+            _ => Vec::new(),
+        };
+        before_items.iter().any(|item| {
+            let Some(prev) = item.as_str() else {
+                return true;
+            };
+            !after_globs.iter().any(|next| glob_covers_glob(next, prev))
+        })
+    }
+
     fn bounds_loosened(before: Option<&Value>, after: Option<&Value>) -> bool {
         let Some(before_val) = before else {
             // Adding bounds where none existed is non-breaking.
@@ -1235,6 +1300,35 @@ impl<'a> GraphDiffer<'a> {
             _ => value.clone(),
         }
     }
+}
+
+/// Conservative syntactic check for whether ownership glob `broader` covers every path matched by
+/// `narrower`. Returns `true` only when `broader` is unambiguously equal to or broader than
+/// `narrower` so glob widenings (e.g. `src/index.ts` → `src/**`) do not false-positive as breaking.
+fn glob_covers_glob(broader: &str, narrower: &str) -> bool {
+    let b = broader.trim_start_matches("./");
+    let n = narrower.trim_start_matches("./");
+    if b == n || b == "**" {
+        return true;
+    }
+    if let Some(prefix) = b.strip_suffix("/**") {
+        return n == prefix || n.starts_with(&format!("{prefix}/"));
+    }
+    if let Some(prefix) = b.strip_suffix("/*") {
+        return n
+            .strip_prefix(&format!("{prefix}/"))
+            .is_some_and(|leaf| !leaf.contains('/') && !leaf.contains("**"));
+    }
+    if let Some((b_dir, b_file)) = b.rsplit_once('/')
+        && let Some(ext) = b_file.strip_prefix("*.")
+        && !ext.contains(['*', '?', '[', '{', '/'])
+        && let Some((n_dir, n_file)) = n.rsplit_once('/')
+    {
+        return b_dir == n_dir
+            && n_file.ends_with(&format!(".{ext}"))
+            && !n_file.contains(['*', '?', '[', '{']);
+    }
+    false
 }
 
 #[cfg(test)]
@@ -1369,5 +1463,36 @@ mod change_rule_tests {
                 message: "verifier changed".to_owned(),
             }]
         );
+    }
+    #[test]
+    fn narrowed_owns_glob_is_breaking_while_widened_owns_glob_is_not() {
+        let row = ChangeRule::for_field(
+            EntityKind::Component,
+            "impl.owns",
+            Some(&json!(["packages/engine/src/**"])),
+            Some(&json!(["packages/engine/src/index.ts"])),
+        )
+        .expect("narrowing impl.owns must match breaking rule");
+        assert_eq!(row.tier, DiffTier::Breaking);
+
+        let widened = ChangeRule::for_field(
+            EntityKind::Component,
+            "impl.owns",
+            Some(&json!(["packages/engine/src/index.ts"])),
+            Some(&json!(["packages/engine/src/**"])),
+        );
+        assert!(
+            widened.is_none(),
+            "widening impl.owns should not be breaking"
+        );
+
+        let dropped = ChangeRule::for_field(
+            EntityKind::Component,
+            "impl.owns",
+            Some(&json!(["packages/a/**", "packages/b/**"])),
+            Some(&json!(["packages/a/**"])),
+        )
+        .expect("dropping an owns glob must match breaking rule");
+        assert_eq!(dropped.tier, DiffTier::Breaking);
     }
 }
