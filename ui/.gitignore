@@ -7,3 +7,6 @@ public/ael-wasm.wasm
 e2e/artifacts
 test-results
 playwright-report
+.stryker-tmp
+.hegel
+reports

@@ -15,8 +15,14 @@
     "typecheck": "tsc --noEmit -p .",
     "lint": "biome check .",
     "test": "vitest run",
+    "mutants": "stryker run",
     "e2e": "playwright test",
     "scenarios": "node scripts/scenarios.ts"
+  },
+  "pnpm": {
+    "onlyBuiltDependencies": [
+      "koffi"
+    ]
   },
   "dependencies": {
     "@base-ui/react": "^1.9.0",
@@ -37,8 +43,11 @@
   "devDependencies": {
     "@babel/core": "^8.1.4",
     "@biomejs/biome": "^2.6.9",
+    "@hegeldev/hegel": "0.6.5",
     "@playwright/test": "^1.65.2",
     "@rolldown/plugin-babel": "^0.3.2",
+    "@stryker-mutator/core": "^10.1.1",
+    "@stryker-mutator/vitest-runner": "^10.1.1",
     "@tailwindcss/vite": "^4.3.5",
     "@types/node": "^24.19.4",
     "@types/react": "^19.3.3",
