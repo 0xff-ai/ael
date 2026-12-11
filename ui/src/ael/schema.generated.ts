@@ -210,6 +210,7 @@ export type BoundVerifierDto = z.infer<typeof BoundVerifierDto>;
 export const BreakingChange = z.discriminatedUnion('kind', [
   z.strictObject({ key: EntityKey, kind: z.literal('entity_removed') }),
   z.strictObject({ field: z.string(), key: EntityKey, kind: z.literal('field_changed') }),
+  z.strictObject({ detail: z.string(), field: z.string(), kind: z.literal('config_changed') }),
   z.strictObject({ kind: z.literal('drift'), message: z.string(), rule: Rule, severity: Severity }),
 ]);
 export type BreakingChange = z.infer<typeof BreakingChange>;

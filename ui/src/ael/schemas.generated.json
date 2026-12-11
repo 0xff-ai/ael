@@ -2723,6 +2723,23 @@
           {
             "additionalProperties": false,
             "properties": {
+              "detail": {
+                "type": "string"
+              },
+              "field": {
+                "type": "string"
+              },
+              "kind": {
+                "const": "config_changed",
+                "type": "string"
+              }
+            },
+            "required": ["kind", "field", "detail"],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
               "kind": {
                 "const": "drift",
                 "type": "string"
@@ -7303,6 +7320,23 @@
               }
             },
             "required": ["kind", "key", "field"],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "detail": {
+                "type": "string"
+              },
+              "field": {
+                "type": "string"
+              },
+              "kind": {
+                "const": "config_changed",
+                "type": "string"
+              }
+            },
+            "required": ["kind", "field", "detail"],
             "type": "object"
           },
           {

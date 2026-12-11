@@ -94,7 +94,21 @@ impl DiffReport {
 
         let waiver_report = ws_b.apply_waivers(&mut drift_findings);
         dedup(&mut drift_findings);
-        let diff = ws_a.graph.diff(&ws_b.graph, &drift_findings);
+        let mut diff = ws_a.graph.diff(&ws_b.graph, &drift_findings);
+        let before_ignores: BTreeSet<&str> = ws_a.ignore.iter().map(String::as_str).collect();
+        let after_ignores: BTreeSet<&str> = ws_b.ignore.iter().map(String::as_str).collect();
+        for added in after_ignores.difference(&before_ignores) {
+            diff.breaking_changes.push(BreakingChange::ConfigChanged {
+                field: "kcl.mod [ael].ignore".to_owned(),
+                detail: format!("added ignore pattern `{added}`"),
+            });
+        }
+        for removed in ws_a.packs.difference(&ws_b.packs) {
+            diff.breaking_changes.push(BreakingChange::ConfigChanged {
+                field: "kcl.mod [ael].packs".to_owned(),
+                detail: format!("removed pack `{removed}`"),
+            });
+        }
         Self {
             base,
             head,
