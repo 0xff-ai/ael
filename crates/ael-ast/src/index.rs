@@ -4,12 +4,15 @@ use std::borrow::{Borrow, Cow};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::sync::OnceLock;
+use std::sync::{Arc, OnceLock};
 
 use anyhow::{Context, Result, ensure};
 
 use crate::git::{discover_repo_and_prefix, repo_source_files};
-use crate::langs::typescript::{TypeScriptLang, TypeScriptModule, package_declares_esm};
+use crate::langs::ts_resolver::{
+    TsPackageManifest, TsWorkspaceResolver, parse_pnpm_workspace_packages,
+};
+use crate::langs::typescript::{TypeScriptLang, TypeScriptModule};
 use crate::langs::{
     c, extract_file, extract_symbols, go, language_for_id, python, rust, typescript,
 };
@@ -319,7 +322,10 @@ pub struct SymbolIndex {
     rust: RustRouting,
     rust_files: BTreeMap<String, RustFileRouting>,
     pub(crate) ts_modules: BTreeMap<String, TypeScriptModule>,
-    pub(crate) ts_package_types: BTreeMap<String, bool>,
+    pub(crate) ts_package_manifests: BTreeMap<String, TsPackageManifest>,
+    pub(crate) ts_configs: BTreeMap<String, String>,
+    pub(crate) pnpm_workspace_globs: Option<Vec<String>>,
+    ts_resolver: OnceLock<Arc<TsWorkspaceResolver>>,
     go_modules: BTreeMap<String, go::GoManifest>,
     pub(crate) python_modules: BTreeMap<String, python::PythonModule>,
     pub(crate) c_includes: BTreeMap<String, Vec<c::Include>>,
@@ -361,28 +367,67 @@ impl SymbolIndex {
         let mut files = repo_source_files(repo_root);
         let mut manifests = Vec::new();
         let mut visited = BTreeSet::new();
+        let mut visited_ts = BTreeSet::new();
         for file in &files {
             let path = Path::new(file);
-            let name = match LanguageId::from_path(path) {
-                Some(LanguageId::TypeScript) => "package.json",
-                Some(LanguageId::Go) => "go.mod",
-                _ => continue,
-            };
-            for dir in path
-                .ancestors()
-                .skip(1)
-                .take_while(|dir| visited.insert((name, *dir)))
-            {
-                let manifest = dir.join(name);
-                if fs::symlink_metadata(repo_root.join(&manifest)).is_ok_and(|meta| meta.is_file())
-                {
-                    manifests.push(
-                        manifest
-                            .into_os_string()
-                            .into_string()
-                            .expect("UTF-8 source path"),
-                    );
+            match LanguageId::from_path(path) {
+                Some(LanguageId::TypeScript) => {
+                    for dir in path
+                        .ancestors()
+                        .skip(1)
+                        .take_while(|dir| visited_ts.insert((*dir).to_path_buf()))
+                    {
+                        for name in ["package.json", "pnpm-workspace.yaml"] {
+                            let manifest = dir.join(name);
+                            if fs::symlink_metadata(repo_root.join(&manifest))
+                                .is_ok_and(|meta| meta.is_file())
+                            {
+                                manifests.push(
+                                    manifest
+                                        .into_os_string()
+                                        .into_string()
+                                        .expect("UTF-8 source path"),
+                                );
+                            }
+                        }
+                        if let Ok(entries) = fs::read_dir(repo_root.join(dir)) {
+                            let mut tsconfigs: Vec<String> = entries
+                                .filter_map(Result::ok)
+                                .filter_map(|entry| {
+                                    let file_name = entry.file_name();
+                                    let name = file_name.to_str()?;
+                                    if !is_ts_config_filename(name) {
+                                        return None;
+                                    }
+                                    entry.file_type().ok().filter(|ft| ft.is_file())?;
+                                    dir.join(name).into_os_string().into_string().ok()
+                                })
+                                .collect();
+                            tsconfigs.sort();
+                            manifests.extend(tsconfigs);
+                        }
+                    }
                 }
+                Some(LanguageId::Go) => {
+                    for dir in path
+                        .ancestors()
+                        .skip(1)
+                        .take_while(|dir| visited.insert(("go.mod", *dir)))
+                    {
+                        let manifest = dir.join("go.mod");
+                        if fs::symlink_metadata(repo_root.join(&manifest))
+                            .is_ok_and(|meta| meta.is_file())
+                        {
+                            manifests.push(
+                                manifest
+                                    .into_os_string()
+                                    .into_string()
+                                    .expect("UTF-8 source path"),
+                            );
+                        }
+                    }
+                }
+                _ => continue,
             }
         }
         files.extend(manifests);
@@ -400,10 +445,20 @@ impl SymbolIndex {
     fn insert_manifest(&mut self, file: &str, source: &str) -> bool {
         match manifest_name(file) {
             Some("package.json") => self.insert_package_json(file, source),
+            Some("pnpm-workspace.yaml") => {
+                if !file.contains('/') {
+                    self.pnpm_workspace_globs = Some(parse_pnpm_workspace_packages(source));
+                    self.ts_resolver.take();
+                }
+            }
             Some("go.mod") => {
                 let dir = file.rsplit_once('/').map_or("", |(dir, _)| dir);
                 self.go_modules
                     .insert(dir.to_owned(), go::GoManifest::parse(source));
+            }
+            Some(name) if is_ts_config_filename(name) => {
+                self.ts_configs.insert(file.to_owned(), source.to_owned());
+                self.ts_resolver.take();
             }
             _ => return false,
         }
@@ -437,14 +492,17 @@ impl SymbolIndex {
 
     pub(crate) fn insert_package_json(&mut self, file: &str, source: &str) {
         let dir = file.rsplit_once('/').map_or("", |(dir, _)| dir);
-        self.ts_package_types
-            .insert(dir.to_owned(), package_declares_esm(source));
+        self.ts_package_manifests
+            .insert(dir.to_owned(), TsPackageManifest::parse(source));
+        self.ts_resolver.take();
     }
 
-    /// True if both indexes observed identical TypeScript/JavaScript package-manifest module types.
+    /// True if both indexes observed identical TypeScript/JavaScript package and workspace manifests.
     #[must_use]
     pub fn has_same_ts_package_types(&self, other: &Self) -> bool {
-        self.ts_package_types == other.ts_package_types
+        self.ts_package_manifests == other.ts_package_manifests
+            && self.pnpm_workspace_globs == other.pnpm_workspace_globs
+            && self.ts_configs == other.ts_configs
     }
 
     /// True if both indexes observed identical Go module and replacement routing metadata.
@@ -457,9 +515,39 @@ impl SymbolIndex {
         Path::new(file)
             .ancestors()
             .skip(1)
-            .find_map(|dir| self.ts_package_types.get(dir.to_str().unwrap()))
-            .copied()
-            .unwrap_or(false)
+            .find_map(|dir| self.ts_package_manifests.get(dir.to_str().unwrap()))
+            .is_some_and(|manifest| manifest.is_esm)
+    }
+
+    pub(crate) fn resolve_ts_workspace_specifier(
+        &self,
+        from_file: &str,
+        specifier: &str,
+        type_only: bool,
+    ) -> Option<String> {
+        if self.ts_package_manifests.is_empty()
+            && self.ts_configs.is_empty()
+            && self.pnpm_workspace_globs.is_none()
+        {
+            return None;
+        }
+        let resolver = self.ts_resolver.get_or_init(|| {
+            let files = self
+                .spans
+                .by_file
+                .keys()
+                .chain(self.ts_modules.keys())
+                .map(String::as_str);
+            Arc::new(TsWorkspaceResolver::new(
+                files,
+                &self.ts_package_manifests,
+                &self.ts_configs,
+                self.pnpm_workspace_globs.as_deref(),
+            ))
+        });
+        let resolved = resolver.resolve(from_file, specifier, type_only)?;
+        (self.contains_file(&resolved) || self.ts_modules.contains_key(&resolved))
+            .then_some(resolved)
     }
 
     /// Index source files and package metadata at a Git `revision` (e.g. `"HEAD"` or a commit SHA)
@@ -579,10 +667,21 @@ impl SymbolIndex {
             let dir = file.rsplit_once('/').map_or("", |(dir, _)| dir);
             match name {
                 "package.json" => {
-                    self.ts_package_types.remove(dir);
+                    self.ts_package_manifests.remove(dir);
+                    self.ts_resolver.take();
+                }
+                "pnpm-workspace.yaml" => {
+                    if !file.contains('/') {
+                        self.pnpm_workspace_globs = None;
+                        self.ts_resolver.take();
+                    }
                 }
                 "go.mod" => {
                     self.go_modules.remove(dir);
+                }
+                n if is_ts_config_filename(n) => {
+                    self.ts_configs.remove(file);
+                    self.ts_resolver.take();
                 }
                 _ => unreachable!("recognized manifest"),
             }
@@ -614,7 +713,9 @@ impl SymbolIndex {
         if let Some(facts) = self.rust_files.remove(file) {
             self.rust.remove(file, facts);
         }
-        self.ts_modules.remove(file);
+        if self.ts_modules.remove(file).is_some() {
+            self.ts_resolver.take();
+        }
         self.python_modules.remove(file);
         self.c_includes.remove(file);
     }
@@ -631,6 +732,7 @@ impl SymbolIndex {
                 let (spans, labels, module) =
                     TypeScriptLang::extract_indexed(&file, source, production);
                 self.ts_modules.insert(file.clone(), module);
+                self.ts_resolver.take();
                 (spans, labels)
             }
             Some(LanguageId::Python) => {
@@ -1147,10 +1249,17 @@ impl RustFileRouting {
     }
 }
 
+fn is_ts_config_filename(name: &str) -> bool {
+    name == "jsconfig.json" || (name.starts_with("tsconfig") && name.ends_with(".json"))
+}
+
 fn manifest_name(file: &str) -> Option<&str> {
+    if file.split('/').any(|part| EXCLUDED_DIRS.contains(&part)) {
+        return None;
+    }
     let name = file.rsplit('/').next()?;
-    (matches!(name, "package.json" | "go.mod")
-        && !file.split('/').any(|part| EXCLUDED_DIRS.contains(&part)))
+    (matches!(name, "package.json" | "go.mod" | "pnpm-workspace.yaml")
+        || is_ts_config_filename(name))
     .then_some(name)
 }
 

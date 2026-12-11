@@ -2631,8 +2631,10 @@ fn lock_records_signatures_verifiers_and_labels_but_no_code_bodies_or_files() {
         }
     }
     let invariant = entities["invariant.safe"].as_object().unwrap();
+    let mut invariant_keys: Vec<_> = invariant.keys().collect();
+    invariant_keys.sort();
     assert_eq!(
-        invariant.keys().collect::<Vec<_>>(),
+        invariant_keys,
         ["labels", "verifier_files", "verifier_symbols"]
     );
     let verifier = invariant["verifier_symbols"]

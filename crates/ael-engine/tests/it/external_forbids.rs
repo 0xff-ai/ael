@@ -776,3 +776,64 @@ impl.Bind(ref.component("web")) { owns = [impl.glob("app/web/**")] }
         "{messages:?}"
     );
 }
+
+#[test]
+fn pnpm_workspace_package_import_triggers_forbidden_dep_and_not_external() {
+    let repo = TestRepo::non_git();
+    repo.with_kcl_mod("repo", &[])
+        .spec(
+            "system.k",
+            r#"import ael
+import ael.impl
+import ael.ref
+
+ael.Component("engine") { title = "Engine", statement = "Simulation engine." }
+ael.Component("client") {
+    title = "Client", statement = "Game client."
+    forbids = [ref.component("engine")]
+}
+impl.Bind(ref.component("engine")) { owns = [impl.glob("packages/engine/src/**")] }
+impl.Bind(ref.component("client")) { owns = [impl.glob("apps/game/src/**")] }
+"#,
+        )
+        .write(
+            "pnpm-workspace.yaml",
+            "packages:\n  - 'packages/*'\n  - 'apps/*'\n  - 'models/*'\n",
+        )
+        .write(
+            "packages/engine/package.json",
+            r#"{ "name": "@scf99/engine", "exports": { ".": "./src/index.ts" } }"#,
+        )
+        .write(
+            "packages/engine/src/index.ts",
+            "export function simulate() { return 42; }\n",
+        )
+        .write(
+            "apps/game/src/view-state.ts",
+            "import { simulate } from '@scf99/engine';\nimport React from 'react';\nexport const state = simulate();\n",
+        );
+
+    let mut engine = Engine::new(EngineConfig::new(repo.root())).unwrap();
+    let report = engine.check(&CheckOptions::default()).unwrap();
+    assert!(
+        report.diagnostics().iter().any(|d| {
+            d.rule == Rule::ArchForbiddenDep
+                && d.loc
+                    .as_ref()
+                    .is_some_and(|l| l.file.to_string_lossy() == "apps/game/src/view-state.ts")
+                && d.message.contains("component.engine")
+        }),
+        "expected arch/forbidden-dep on workspace import, got: {:?}",
+        report.diagnostics()
+    );
+
+    let scan = engine.scan().unwrap();
+    assert!(
+        scan.clusters.iter().any(|c| c
+            .external_dir_imports
+            .iter()
+            .any(|imp| imp.starts_with("packages/engine"))),
+        "expected scan to record internal workspace edge to packages/engine: {:?}",
+        scan.clusters
+    );
+}

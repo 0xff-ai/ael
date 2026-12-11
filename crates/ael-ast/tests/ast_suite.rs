@@ -3132,3 +3132,136 @@ fn every_documented_label_comment_form_is_scanned() {
         }
     }
 }
+
+#[test]
+fn pnpm_workspace_package_resolves_to_workspace_file_in_checkout_and_git_revision() {
+    let mut repo = TestRepo::new();
+    repo.write(
+        "pnpm-workspace.yaml",
+        "packages: [packages/*, apps/*, models/*]\n",
+    )
+    .write(
+        "packages/engine/package.json",
+        r#"{ "name": "@scf99/engine", "exports": { ".": "./src/index.ts", "./math": "./src/math.ts" } }"#,
+    )
+    .write(
+        "packages/engine/src/index.ts",
+        "export { simulate } from './sim';\n",
+    )
+    .write(
+        "packages/engine/src/sim.ts",
+        "export function simulate() { return 1; }\n",
+    )
+    .write(
+        "packages/engine/src/math.ts",
+        "export function add(a: number, b: number) { return a + b; }\n",
+    )
+    .write(
+        "apps/game/src/view-state.ts",
+        "import { simulate } from '@scf99/engine';\nimport { add } from '@scf99/engine/math';\nimport React from 'react';\n",
+    );
+    repo.commit("initial workspace");
+
+    for index in [
+        SymbolIndex::build(repo.root(), &[]),
+        SymbolIndex::at_revision(repo.root(), &[], "HEAD").unwrap(),
+    ] {
+        let imports: Vec<_> = index.file_imports("apps/game/src/view-state.ts").collect();
+        assert_eq!(imports.len(), 3);
+
+        let root_res = index.resolve_import(imports[0]);
+        assert_eq!(
+            root_res
+                .files
+                .iter()
+                .map(|t| t.file.as_str())
+                .collect::<Vec<_>>(),
+            vec!["packages/engine/src/sim.ts"]
+        );
+        assert!(root_res.external.is_empty(), "{:?}", root_res.external);
+
+        let subpath_res = index.resolve_import(imports[1]);
+        assert_eq!(
+            subpath_res
+                .files
+                .iter()
+                .map(|t| t.file.as_str())
+                .collect::<Vec<_>>(),
+            vec!["packages/engine/src/math.ts"]
+        );
+        assert!(
+            subpath_res.external.is_empty(),
+            "{:?}",
+            subpath_res.external
+        );
+
+        let ext_res = index.resolve_import(imports[2]);
+        assert!(ext_res.files.is_empty());
+        assert_eq!(ext_res.external.len(), 1);
+    }
+}
+
+#[test]
+fn npm_workspaces_tsconfig_paths_and_non_workspace_fixtures() {
+    let repo = TestRepo::non_git();
+    repo.write(
+        "package.json",
+        r#"{ "private": true, "workspaces": ["packages/*", "!packages/legacy"] }"#,
+    )
+    .write(
+        "tsconfig.json",
+        r#"{ "compilerOptions": { "baseUrl": ".", "paths": { "@shared/*": ["packages/shared/src/*"] } } }"#,
+    )
+    .write(
+        "packages/shared/package.json",
+        r#"{ "name": "@acme/shared", "main": "./src/index.ts" }"#,
+    )
+    .write(
+        "packages/shared/src/index.ts",
+        "export const shared = 1;\n",
+    )
+    .write(
+        "packages/shared/src/util.ts",
+        "export const util = 2;\n",
+    )
+    .write(
+        "packages/legacy/package.json",
+        r#"{ "name": "lodash", "main": "./index.ts" }"#,
+    )
+    .write("packages/legacy/index.ts", "export const fake = true;\n")
+    .write(
+        "apps/web/main.ts",
+        "import { shared } from '@acme/shared';\nimport { util } from '@shared/util';\nimport _ from 'lodash';\n",
+    );
+
+    let index = SymbolIndex::build(repo.root(), &[]);
+    let imports: Vec<_> = index.file_imports("apps/web/main.ts").collect();
+    assert_eq!(imports.len(), 3);
+
+    // npm workspace package resolves locally
+    let shared_res = index.resolve_import(imports[0]);
+    assert_eq!(
+        shared_res
+            .files
+            .iter()
+            .map(|t| t.file.as_str())
+            .collect::<Vec<_>>(),
+        vec!["packages/shared/src/index.ts"]
+    );
+    assert!(shared_res.external.is_empty());
+    // tsconfig paths alias resolves locally
+    let util_res = index.resolve_import(imports[1]);
+    assert_eq!(
+        util_res
+            .files
+            .iter()
+            .map(|t| t.file.as_str())
+            .collect::<Vec<_>>(),
+        vec!["packages/shared/src/util.ts"]
+    );
+    assert!(util_res.external.is_empty());
+    // Excluded workspace package does NOT shadow real external npm package `lodash`
+    let lodash_res = index.resolve_import(imports[2]);
+    assert!(lodash_res.files.is_empty(), "{:?}", lodash_res.files);
+    assert_eq!(lodash_res.external.len(), 1);
+}
