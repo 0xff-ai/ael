@@ -8,6 +8,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 use std::sync::OnceLock;
 
+use itertools::Itertools as _;
 use kcl_ast::ast::{
     Arguments, BasicType, Expr, LambdaExpr, LiteralType, Module, Node, SchemaStmt, Stmt, Type,
 };
@@ -925,7 +926,6 @@ fn format_inlined_helper_schema(module: &ModuleDoc, schema: &SchemaDoc) -> Strin
             .checks
             .iter()
             .map(|c| inline_code(&collapse_whitespace(c)))
-            .collect::<Vec<_>>()
             .join("; ");
         let _ = write!(rendered, " (check: {check_blocks})");
     }
@@ -1744,7 +1744,6 @@ fn format_type(ty: &Type) -> String {
                     .type_elements
                     .iter()
                     .map(|elem| format_type(&elem.node))
-                    .collect::<Vec<_>>()
                     .join(" | ")
             }
         }
@@ -1771,7 +1770,6 @@ fn format_type(ty: &Type) -> String {
                 .map(|list| {
                     list.iter()
                         .map(|p| format_type(&p.node))
-                        .collect::<Vec<_>>()
                         .join(", ")
                 })
                 .unwrap_or_default();
@@ -1820,7 +1818,7 @@ fn md_text_cell(text: Option<&str>) -> String {
 }
 
 fn collapse_whitespace(text: &str) -> String {
-    text.split_whitespace().collect::<Vec<_>>().join(" ")
+    text.split_whitespace().join(" ")
 }
 
 fn first_sentence(text: &str) -> Option<String> {

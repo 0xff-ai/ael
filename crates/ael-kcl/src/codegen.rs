@@ -2,11 +2,11 @@
 //! (`.gen/packs/`).
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::fs;
 use std::path::{Component, Path, PathBuf};
 
 use ael_model::PackId;
 use anyhow::{Context, Result, bail};
+use fs_err as fs;
 use walkdir::WalkDir;
 
 use crate::layout::{
@@ -113,10 +113,7 @@ pub fn materialize_packs(
                     })?;
                 }
                 Err(err) if err.kind() == std::io::ErrorKind::NotFound => {}
-                Err(err) => {
-                    return Err(err)
-                        .with_context(|| format!("inspecting {}", pack_subdir.display()));
-                }
+                Err(err) => return Err(err.into()),
             }
         }
     }
@@ -203,9 +200,7 @@ pub(crate) fn prune_gen_dir(
         let meta = match fs::symlink_metadata(path) {
             Ok(meta) => meta,
             Err(err) if err.kind() == std::io::ErrorKind::NotFound => continue,
-            Err(err) => {
-                return Err(err).with_context(|| format!("inspecting {}", path.display()));
-            }
+            Err(err) => return Err(err.into()),
         };
         if entry.file_type().is_symlink() || meta.file_type().is_symlink() {
             bail!("refusing to write through symlink {}", path.display());

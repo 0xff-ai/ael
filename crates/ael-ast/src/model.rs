@@ -339,6 +339,25 @@ pub enum SymbolKind {
 }
 
 impl SymbolKind {
+    /// Canonical lowercase name matching the JSON/JSONL wire representation (e.g. `"function"`, `"typealias"`).
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Module => "module",
+            Self::Function => "function",
+            Self::Method => "method",
+            Self::Struct => "struct",
+            Self::Enum => "enum",
+            Self::Trait => "trait",
+            Self::Interface => "interface",
+            Self::Class => "class",
+            Self::TypeAlias => "typealias",
+            Self::Const => "const",
+            Self::Static => "static",
+            Self::Import => "import",
+        }
+    }
+
     /// Whether this kind represents a named type declaration.
     #[must_use]
     pub const fn is_type(self) -> bool {

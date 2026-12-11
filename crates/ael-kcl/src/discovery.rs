@@ -137,41 +137,12 @@ pub struct DiscoveredEntity {
 }
 
 fn check_alias_collisions(discovered: &[DiscoveredEntity], diagnostics: &mut Vec<Diagnostic>) {
-    let id_set: BTreeSet<&EntityKey> = discovered.iter().map(|item| &item.key).collect();
-    let mut alias_owners: BTreeMap<EntityKey, &EntityKey> = BTreeMap::new();
-
-    for item in discovered {
-        for alias in &item.aliases {
-            let alias_key = EntityKey::from_id(item.key.kind, alias.clone());
-            if id_set.contains(&alias_key) {
-                diagnostics.push(
-                    Diagnostic::new(
-                        Rule::ModelDuplicateId,
-                        format!(
-                            "{} declares alias `{alias}` that collides with existing entity {alias_key}",
-                            item.key
-                        ),
-                    )
-                    .with_entity(item.key.clone())
-                    .with_loc(Some(item.loc.clone())),
-                );
-            } else if let Some(prev) = alias_owners.get(&alias_key) {
-                diagnostics.push(
-                    Diagnostic::new(
-                        Rule::ModelDuplicateId,
-                        format!(
-                            "{} declares duplicate alias `{alias}` already claimed by {prev}",
-                            item.key
-                        ),
-                    )
-                    .with_entity(item.key.clone())
-                    .with_loc(Some(item.loc.clone())),
-                );
-            } else {
-                alias_owners.insert(alias_key, &item.key);
-            }
-        }
-    }
+    ael_model::graph::validate_alias_collisions(
+        discovered
+            .iter()
+            .map(|item| (&item.key, item.aliases.as_slice(), Some(&item.loc))),
+        diagnostics,
+    );
 }
 
 fn extract_entity_id(kind: EntityKind, schema_expr: &SchemaExpr) -> Option<String> {

@@ -12,7 +12,6 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
-use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
@@ -22,6 +21,7 @@ use ael_model::{
     Severity, SourceLoc, Workspace,
 };
 use anyhow::{Context, Result, anyhow, bail};
+use fs_err as fs;
 use kcl_ast::ast::{ExternalPkg, Stmt};
 use kcl_error::{Diagnostic as KclDiagnostic, Level as KclLevel, RenderedError};
 use kcl_parser::{ParseSession, load_program, parse_file_with_global_session};
@@ -66,7 +66,7 @@ pub fn init_workspace_with_ignores(
         return Err(KclError::InitConflict(manifest_path).into());
     }
 
-    fs::create_dir_all(&ael_dir).with_context(|| format!("creating {}", ael_dir.display()))?;
+    fs::create_dir_all(&ael_dir)?;
 
     let raw_name = name
         .map(str::trim)
@@ -87,14 +87,12 @@ pub fn init_workspace_with_ignores(
 
     let manifest = render_manifest(&package_name, &ordered_packs, &ordered_ignores);
 
-    fs::write(&manifest_path, &manifest)
-        .with_context(|| format!("writing {}", manifest_path.display()))?;
+    fs::write(&manifest_path, &manifest)?;
     let mut created_files = vec![manifest_path];
 
     let gitignore_path = ael_dir.join(".gitignore");
     if !gitignore_path.exists() {
-        fs::write(&gitignore_path, ".gen/\n")
-            .with_context(|| format!("writing {}", gitignore_path.display()))?;
+        fs::write(&gitignore_path, ".gen/\n")?;
         created_files.push(gitignore_path);
     }
 
