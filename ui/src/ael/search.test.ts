@@ -1,17 +1,9 @@
 import { describe, expect, it } from 'vitest';
-import {
-  atMap,
-  atSpec,
-  carried,
-  marksOf,
-  overlaysOf,
-  shellSearch,
-  withMark,
-  withOverlay,
-} from './search';
+import { marksOf, overlaysOf, shellSearch, withMark, withOverlay } from './search';
 
 // `properties.test.ts` fuzzes the parse (idempotent on arbitrary input, every valid field kept,
-// URL round trip) and the mark and overlay toggles; these are the named fields' edges.
+// URL round trip), the mark and overlay toggles and the moves between subjects; these are the
+// named fields' edges.
 describe('shellSearch', () => {
   it('defaults to nothing', () => {
     expect(shellSearch.parse({})).toEqual({});
@@ -72,48 +64,5 @@ describe('overlays', () => {
     expect(withOverlay(trust, 'trust', false)).toEqual({ overlays: undefined });
     expect(withOverlay({}, 'boundaries', true)).toEqual({ overlays: 'boundaries,flows' });
     expect(withOverlay({}, 'flows', false)).toEqual({ overlays: 'none' });
-  });
-});
-
-describe('the reader’s place', () => {
-  it('keeps theme, marks and order across subjects, and drops each subject’s own controls', () => {
-    const search = shellSearch.parse({
-      theme: 'dark',
-      marks: 'diff',
-      at: 'state.a',
-      order: 'file',
-      base: 'main',
-      budget: 1500,
-      view: 'read',
-    });
-    expect(carried(search)).toEqual({ theme: 'dark', marks: 'diff', order: 'file' });
-    expect(carried(shellSearch.parse({ theme: 'dark', spec: false }))).toEqual({
-      theme: 'dark',
-      spec: false,
-    });
-    expect(atSpec(search, 'component.vdbe')).toMatchObject({
-      view: 'spec',
-      at: 'component.vdbe',
-    });
-  });
-
-  it('selects on the System Map, keeping the map’s own controls only from the map', () => {
-    const map = shellSearch.parse({
-      view: 'graph',
-      open: 'all',
-      overlays: 'flows',
-      spot: 'state.b',
-    });
-    expect(atMap(map, 'state.a')).toMatchObject({
-      view: 'graph',
-      at: 'state.a',
-      open: 'all',
-      overlays: 'flows',
-      spot: 'state.b',
-    });
-    expect(atMap(shellSearch.parse({ view: 'read', density: 'full' }), 'state.a')).toEqual({
-      view: 'graph',
-      at: 'state.a',
-    });
   });
 });
