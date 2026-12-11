@@ -27,8 +27,10 @@ anyhow = "1"
 askama = { version = "0.16", default-features = false, features = ["derive", "std"] }
 axum = "0.8"
 blake3 = "1.8"
+camino = { version = "1", features = ["serde1"] }
 clap = { version = "4", features = ["derive"] }
-derive_more = { version = "2", features = ["as_ref", "deref", "display"] }
+derive_more = { version = "2", features = ["as_ref", "deref", "deref_mut", "display"] }
+fs-err = "3"
 gix = { version = "0.91", default-features = false, features = ["basic", "status", "sha1", "max-performance"] }
 globset = "0.4"
 http-body-util = "0.1"
@@ -36,11 +38,14 @@ hyper = { version = "1", features = ["client", "http1"] }
 hyper-util = { version = "0.1", features = ["tokio"] }
 indicatif = { version = "0.18.6", default-features = false, features = ["unicode-width"] }
 inquire = { version = "0.9.5", default-features = false, features = ["crossterm"] }
+itertools = "0.15"
 kcl-ast = { git = "https://github.com/kcl-lang/kcl.git", tag = "v0.13.3" }
 kcl-error = { git = "https://github.com/kcl-lang/kcl.git", tag = "v0.13.3" }
 kcl-parser = { git = "https://github.com/kcl-lang/kcl.git", tag = "v0.13.3" }
 kcl-runner = { git = "https://github.com/kcl-lang/kcl.git", tag = "v0.13.3" }
 owo-colors = { version = "4.4.2", features = ["supports-colors"] }
+petgraph = { version = "0.8", default-features = false, features = ["std", "graphmap"] }
+rayon = "1"
 reqwest = { version = "0.12", default-features = false, features = ["rustls-tls"] }
 rustix = { version = "1.1", features = ["fs", "process"] }
 schemars = "1"
@@ -49,6 +54,7 @@ serde_json = "1"
 strsim = "0.11"
 serde_with = "3"
 similar = "2"
+smol_str = { version = "0.3", features = ["serde"] }
 strum = { version = "0.28", features = ["derive"] }
 tempfile = "3"
 thiserror = "2"
