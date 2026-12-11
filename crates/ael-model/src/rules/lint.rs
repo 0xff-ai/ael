@@ -74,11 +74,11 @@ impl RuleRunner<'_> {
                             .get(key)
                             .is_none_or(|b| b.packages.is_empty()) =>
                 {
+                    let aliases: Vec<&str> = entity.aliases.iter().map(|a| a.as_str()).collect();
                     self.emit(
                         Rule::LintExternalAliasesWithoutPackages,
                         format!(
-                            "{key} has aliases {:?}, but `aliases` does not match external imports and `impl.Bind.packages` is empty",
-                            entity.aliases
+                            "{key} has aliases {aliases:?}, but `aliases` does not match external imports and `impl.Bind.packages` is empty"
                         ),
                         entity,
                     );

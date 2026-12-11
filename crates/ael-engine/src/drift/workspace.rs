@@ -47,15 +47,25 @@ pub(crate) struct CodeVerifyOutcome {
     pub forbidden_imports: ForbiddenImports,
 }
 
+/// Mode distinguishing live-workspace drift checks against a base `SymbolIndex` + `LockedCoverage`
+/// from two-revision `ael diff` checks that already hold a bound `before` workspace.
+pub(crate) enum DriftMode<'a> {
+    Workspace {
+        before: &'a SymbolIndex,
+        locked_coverage: &'a LockedCoverage,
+    },
+    Revisions {
+        before: &'a BoundWorkspace<'a>,
+    },
+}
+
 /// Two-snapshot drift comparator unifying live workspace drift checks against `base` and
 /// revision-to-revision `ael diff` code drift checks.
 pub struct CodeDriftComparer<'a> {
     pub(crate) repo_root: &'a Path,
     pub(crate) base: &'a GitRev,
-    pub(crate) before: &'a SymbolIndex,
-    pub(crate) before_bound: Option<&'a BoundWorkspace<'a>>,
+    pub(crate) mode: DriftMode<'a>,
     pub(crate) after: &'a BoundWorkspace<'a>,
-    pub(crate) locked_coverage: Option<&'a LockedCoverage>,
 }
 
 impl<'a> CodeDriftComparer<'a> {
@@ -70,10 +80,11 @@ impl<'a> CodeDriftComparer<'a> {
         Self {
             repo_root,
             base,
-            before,
-            before_bound: None,
+            mode: DriftMode::Workspace {
+                before,
+                locked_coverage,
+            },
             after,
-            locked_coverage: Some(locked_coverage),
         }
     }
 
@@ -88,10 +99,26 @@ impl<'a> CodeDriftComparer<'a> {
         Self {
             repo_root,
             base,
-            before: before_bound.index(),
-            before_bound: Some(before_bound),
+            mode: DriftMode::Revisions {
+                before: before_bound,
+            },
             after: after_bound,
-            locked_coverage: None,
+        }
+    }
+
+    pub(crate) const fn before_index(&self) -> &'a SymbolIndex {
+        match self.mode {
+            DriftMode::Workspace { before, .. } => before,
+            DriftMode::Revisions { before } => before.index(),
+        }
+    }
+
+    const fn locked_coverage(&self) -> Option<&'a LockedCoverage> {
+        match self.mode {
+            DriftMode::Workspace {
+                locked_coverage, ..
+            } => Some(locked_coverage),
+            DriftMode::Revisions { .. } => None,
         }
     }
 
@@ -122,7 +149,7 @@ impl<'a> CodeDriftComparer<'a> {
         let mut files: BTreeSet<_> = self.after.concrete_files().collect();
         if has_labels {
             files.extend(
-                self.before
+                self.before_index()
                     .labels()
                     .iter()
                     .chain(self.after.index().labels())
@@ -151,7 +178,10 @@ impl<'a> CodeDriftComparer<'a> {
         let mut reported = BTreeSet::new();
         let mut out = Vec::new();
         for (span, key) in
-            changed_signature_spans(self.before.file(file), self.after.index().file(file))
+            changed_signature_spans(
+                self.before_index().file(file),
+                self.after.index().file(file),
+            )
         {
             if !self.after.has_concrete_owner(span) || !reported.insert(key.clone()) {
                 continue;
@@ -222,17 +252,16 @@ impl<'a> CodeDriftComparer<'a> {
                 continue;
             }
             let after_scoped = self.after.verifier_scoped_files(&entity.key);
-            let before_scoped = if let Some(bb) = self.before_bound {
-                bb.verifier_scoped_files(&entity.key)
-            } else {
-                lazy_before_bound
-                    .get_or_insert_with(|| BoundWorkspace::new(self.repo_root, graph, self.before))
-                    .verifier_scoped_files(&entity.key)
+            let before_scoped = match self.mode {
+                DriftMode::Revisions { before } => before.verifier_scoped_files(&entity.key),
+                DriftMode::Workspace { before, .. } => lazy_before_bound
+                    .get_or_insert_with(|| BoundWorkspace::new(self.repo_root, graph, before))
+                    .verifier_scoped_files(&entity.key),
             };
 
             for label in labels {
                 let query = label.as_str();
-                if self.locked_coverage.is_some_and(|covered| {
+                if self.locked_coverage().is_some_and(|covered| {
                     covered
                         .labels
                         .contains(&(entity.key.clone(), query.to_string()))
@@ -245,7 +274,7 @@ impl<'a> CodeDriftComparer<'a> {
                     continue;
                 }
                 let after_labels = self.after.index().resolve_label(&after_scoped, query);
-                let before_labels = self.before.resolve_label(&before_scoped, query);
+                let before_labels = self.before_index().resolve_label(&before_scoped, query);
                 if before_labels.is_empty() {
                     continue;
                 }

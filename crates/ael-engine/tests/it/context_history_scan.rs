@@ -2209,18 +2209,22 @@ fn scan_makes_each_nested_go_module_and_named_python_project_a_build_unit() {
 
     let mut engine = ael_engine::Engine::new(ael_engine::EngineConfig::new(repo.root())).unwrap();
     let scan = engine.scan_report(&ael_engine::ScanOptions::default()).unwrap();
-    let units: Vec<(&str, &str, &str)> = scan
+    let units: Vec<(ael_engine::BuildUnitKind, &str, &str)> = scan
         .build_units
         .items
         .iter()
-        .map(|unit| (unit.kind.as_str(), unit.root.as_str(), unit.name.as_str()))
+        .map(|unit| (unit.kind, unit.root.as_str(), unit.name.as_str()))
         .collect();
     assert_eq!(
         units,
         [
-            ("go", ".", "example.com/root"),
-            ("python", "libs/core", "acme-core"),
-            ("go", "server", "example.com/root/server"),
+            (ael_engine::BuildUnitKind::Go, ".", "example.com/root"),
+            (ael_engine::BuildUnitKind::Python, "libs/core", "acme-core"),
+            (
+                ael_engine::BuildUnitKind::Go,
+                "server",
+                "example.com/root/server"
+            ),
         ],
         "a module under an ignored directory and a project without a name are not units"
     );

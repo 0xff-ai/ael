@@ -118,11 +118,7 @@ impl Diagnostic {
         }
 
         AgentDiagnostic {
-            severity: self.severity,
-            rule: self.rule,
-            message: self.message.clone(),
-            entity: self.entity.clone(),
-            loc: self.loc.clone(),
+            diagnostic: self.clone(),
             governing_decisions,
             fix_in_code,
             escalate_hint,
@@ -138,14 +134,22 @@ impl Diagnostic {
 }
 
 /// Decision-backed diagnostic with actionable fix and escalation guidance for agents.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(
+    Debug,
+    Clone,
+    PartialEq,
+    Eq,
+    Serialize,
+    Deserialize,
+    derive_more::Deref,
+    derive_more::DerefMut,
+)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct AgentDiagnostic {
-    pub severity: Severity,
-    pub rule: Rule,
-    pub message: String,
-    pub entity: Option<EntityKey>,
-    pub loc: Option<SourceLoc>,
+    #[serde(flatten)]
+    #[deref]
+    #[deref_mut]
+    pub diagnostic: Diagnostic,
     /// Decisions behind this diagnostic, usually those that govern its entity or that entity's
     /// component. For `arch/forbidden-dep`, the decisions behind the `forbids` entry. For a
     /// changed or unlocked anchor, also the decisions behind the invariants the entity preserves.

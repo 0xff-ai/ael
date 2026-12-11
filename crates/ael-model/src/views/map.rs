@@ -1,0 +1,258 @@
+//! Pure-Rust system map projection shared between `ael-engine` and `ael-wasm`.
+
+use std::collections::BTreeMap;
+
+use serde::{Deserialize, Serialize};
+
+use crate::entity::{ComponentSpec, Effect, EffectSpec, Entity, EntityBody, EntityKey, EntityKind};
+use crate::graph::Graph;
+use crate::workspace::Workspace;
+
+/// Whether all available spec directories compiled successfully.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+pub enum CorpusStatus {
+    Complete,
+    Partial,
+}
+
+/// Whether `.ael/ael.lock` could be read. The map does not compare it with the code.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+pub enum MapLockStatus {
+    Present,
+    Missing,
+    Unreadable,
+}
+
+impl MapLockStatus {
+    /// Human-readable status label rendered in the system map header.
+    #[must_use]
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::Present => "present (unverified)",
+            Self::Missing => "missing",
+            Self::Unreadable => "unreadable",
+        }
+    }
+}
+
+/// One internal component: its place in the tree, its boundaries, and its statement.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+pub struct MapComponent {
+    /// Component ID, without `component.`.
+    pub id: String,
+    /// Parent component ID.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub parent: Option<String>,
+    /// Globs of the files the component owns.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub owns: Vec<String>,
+    /// IDs of the components it declares forbidden.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub forbids: Vec<String>,
+    /// The statement on one line.
+    pub statement: String,
+}
+
+/// A constraint or a system-wide invariant.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+pub struct MapRule {
+    pub entity: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub category: String,
+    /// The statement on one line.
+    pub statement: String,
+    /// Component IDs, and qualified keys of other kinds. Empty when the rule covers the system.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub scope: Vec<String>,
+}
+
+/// Effects an operation or flow forbids.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+pub struct MapEffectForbid {
+    pub entity: String,
+    pub effects: Vec<Effect>,
+}
+
+/// The system map: components with what they own and forbid, then the rules across them.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+pub struct MapReport {
+    /// The single root component's ID, or `Repository` when there are several.
+    pub system: String,
+    pub corpus_status: CorpusStatus,
+    pub total_entities: usize,
+    pub lock_status: MapLockStatus,
+    /// Internal components, each subtree after its parent.
+    pub components: Vec<MapComponent>,
+    /// IDs of external components.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub external_components: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub constraints: Vec<MapRule>,
+    /// System-wide and cross-cutting invariants: unscoped, spanning multiple components, or scoped
+    /// to a single root component.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub invariants: Vec<MapRule>,
+    /// How many invariants are scoped below the system and left out of `invariants`.
+    pub local_invariants: usize,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub forbidden_effects: Vec<MapEffectForbid>,
+}
+
+impl MapReport {
+    /// Project the compiled spec, including the healthy entities of a partial workspace.
+    #[must_use]
+    pub fn from_workspace(ws: &Workspace, lock_status: MapLockStatus) -> Self {
+        let graph = &ws.graph;
+        let roots = graph.root_components();
+        let mut map = Self {
+            system: match roots.as_slice() {
+                [root] => root.key.id.to_string(),
+                _ => "Repository".to_owned(),
+            },
+            corpus_status: if ws.compile_errors().is_empty() {
+                CorpusStatus::Complete
+            } else {
+                CorpusStatus::Partial
+            },
+            total_entities: graph.entities.len(),
+            lock_status,
+            components: Vec::new(),
+            external_components: Vec::new(),
+            constraints: Vec::new(),
+            invariants: Vec::new(),
+            local_invariants: 0,
+            forbidden_effects: Vec::new(),
+        };
+
+        for (key, entity) in &graph.entities {
+            match &entity.body {
+                EntityBody::Component(spec) if spec.is_external() => {
+                    map.external_components.push(key.id.to_string());
+                }
+                EntityBody::Component(spec) => {
+                    map.components
+                        .push(MapComponent::from_spec(graph, entity, spec));
+                }
+                EntityBody::Constraint(spec) => {
+                    map.constraints.push(MapRule::from_entity(
+                        entity,
+                        spec.category.as_ref(),
+                        compact_scope(&spec.scope, &roots),
+                    ));
+                }
+                EntityBody::Invariant(spec) => {
+                    if spec.scope.is_empty()
+                        || spec.scope.len() >= 2
+                        || (roots.len() == 1 && spec.scope.contains(&roots[0].key))
+                    {
+                        map.invariants.push(MapRule::from_entity(
+                            entity,
+                            spec.category.as_ref(),
+                            compact_scope(&spec.scope, &roots),
+                        ));
+                    } else {
+                        map.local_invariants += 1;
+                    }
+                }
+                EntityBody::Operation(spec) => map.record_forbidden_effects(entity, &spec.effects),
+                EntityBody::Flow(spec) => map.record_forbidden_effects(entity, &spec.effects),
+                _ => {}
+            }
+        }
+
+        order_components(&mut map.components);
+        map
+    }
+
+    fn record_forbidden_effects(&mut self, entity: &Entity, spec: &EffectSpec) {
+        if !spec.forbids.is_empty() {
+            self.forbidden_effects.push(MapEffectForbid {
+                entity: entity.key.to_string(),
+                effects: spec.forbids.iter().copied().collect(),
+            });
+        }
+    }
+}
+
+impl MapComponent {
+    fn from_spec(graph: &Graph, entity: &Entity, spec: &ComponentSpec) -> Self {
+        Self {
+            id: entity.key.id.to_string(),
+            parent: spec
+                .parent
+                .as_ref()
+                .map(|parent| parent.key().id.to_string()),
+            owns: graph.owned_globs(&entity.key).to_vec(),
+            forbids: spec
+                .forbids
+                .iter()
+                .map(|forbid| forbid.key().id.to_string())
+                .collect(),
+            statement: one_line(&entity.statement),
+        }
+    }
+}
+
+impl MapRule {
+    fn from_entity(entity: &Entity, category: &str, scope: &[EntityKey]) -> Self {
+        Self {
+            entity: entity.key.to_string(),
+            category: category.to_owned(),
+            statement: one_line(&entity.statement),
+            scope: scope
+                .iter()
+                .map(|key| {
+                    if key.kind == EntityKind::Component {
+                        key.id.to_string()
+                    } else {
+                        key.to_string()
+                    }
+                })
+                .collect(),
+        }
+    }
+}
+
+fn order_components(components: &mut [MapComponent]) {
+    let parents: BTreeMap<_, _> = components
+        .iter()
+        .map(|component| (component.id.clone(), component.parent.clone()))
+        .collect();
+    components.sort_by_cached_key(|component| {
+        let mut path = vec![component.id.clone()];
+        while let Some(Some(parent)) = parents.get(path.last().expect("starts with component ID")) {
+            if path.contains(parent) || !parents.contains_key(parent) {
+                break;
+            }
+            path.push(parent.clone());
+        }
+        path.reverse();
+        path
+    });
+}
+
+fn compact_scope<'a>(scope: &'a [EntityKey], roots: &[&Entity]) -> &'a [EntityKey] {
+    if scope.len() == roots.len() && roots.iter().all(|root| scope.contains(&root.key)) {
+        &[]
+    } else {
+        scope
+    }
+}
+
+/// Collapse runs of ASCII/Unicode whitespace into single spaces for one-line summaries.
+#[must_use]
+pub fn one_line(text: &str) -> String {
+    text.split_whitespace().collect::<Vec<_>>().join(" ")
+}

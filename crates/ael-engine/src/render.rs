@@ -7,6 +7,7 @@ use std::path::Path;
 use ael_ast::LanguageId;
 use ael_model::{ComponentForbid, ComponentUse, ConfigGateSpec, ParsedBound, ParsedTradeoff};
 use askama::Template;
+use itertools::Itertools as _;
 
 /// Write a prominent partial-compile warning banner when `.ael/` had compilation errors.
 ///
@@ -45,11 +46,7 @@ fn format_config_gate(gate: &ConfigGateSpec) -> String {
 /// Format a slice of [`ConfigGateSpec`] entries joined by ` && `.
 #[must_use]
 pub fn format_config_gates(gates: &[ConfigGateSpec]) -> String {
-    gates
-        .iter()
-        .map(format_config_gate)
-        .collect::<Vec<_>>()
-        .join(" && ")
+    gates.iter().map(format_config_gate).join(" && ")
 }
 
 fn format_workload_suffix(bound: &ParsedBound) -> String {
@@ -123,9 +120,8 @@ pub fn md_cell(text: &str) -> String {
 pub(crate) fn code_list<T: fmt::Display>(items: impl IntoIterator<Item = T>) -> String {
     items
         .into_iter()
-        .map(|item| format!("`{item}`"))
-        .collect::<Vec<_>>()
-        .join(", ")
+        .format_with(", ", |item, f| f(&format_args!("`{item}`")))
+        .to_string()
 }
 
 /// Render a [`ParsedTradeoff`] section (`heading = true`) or nested bullet (`heading = false`).
@@ -240,11 +236,7 @@ fn format_ref_list<T: fmt::Display>(items: &[T], backtick: bool) -> String {
     if backtick {
         code_list(items)
     } else {
-        items
-            .iter()
-            .map(ToString::to_string)
-            .collect::<Vec<_>>()
-            .join(", ")
+        items.iter().join(", ")
     }
 }
 

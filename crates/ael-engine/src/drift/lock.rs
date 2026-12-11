@@ -135,25 +135,7 @@ pub(crate) fn lock_signature_entry(span: &SymbolSpan) -> (String, LockedSignatur
     )
 }
 
-/// Section of a [`LockedEntity`] a lock entry lives in.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-enum LockSection {
-    Signature,
-    VerifierSymbol,
-    VerifierFile,
-    Label,
-}
-
-impl LockSection {
-    const fn noun(self) -> &'static str {
-        match self {
-            Self::Signature => "signature of",
-            Self::VerifierSymbol => "verifier symbol",
-            Self::VerifierFile => "verifier file",
-            Self::Label => "label",
-        }
-    }
-}
+use crate::drift::LockedChangeKind;
 
 struct LockVerifier<'a> {
     bound: &'a BoundWorkspace<'a>,
@@ -161,7 +143,7 @@ struct LockVerifier<'a> {
     coverage: LockedCoverage,
     diagnostics: Vec<Diagnostic>,
     /// Lock entries the live bindings matched, so leftover entries can be reported.
-    matched: BTreeSet<(EntityKey, LockSection, String)>,
+    matched: BTreeSet<(EntityKey, LockedChangeKind, String)>,
     /// Entities with a symbol anchor that did not resolve; their leftover signature and verifier
     /// symbol entries are not reported because `bind/broken-anchor` already is.
     unresolved: BTreeSet<EntityKey>,
@@ -299,22 +281,22 @@ impl<'a> LockVerifier<'a> {
             let skip_symbols = !has_source || self.unresolved.contains(entity_key);
             let sections = [
                 (
-                    LockSection::Signature,
+                    LockedChangeKind::Signature,
                     entry.signatures.keys().collect::<Vec<_>>(),
                     skip_symbols,
                 ),
                 (
-                    LockSection::VerifierSymbol,
+                    LockedChangeKind::VerifierSymbol,
                     entry.verifier_symbols.keys().collect(),
                     skip_symbols,
                 ),
                 (
-                    LockSection::VerifierFile,
+                    LockedChangeKind::VerifierFile,
                     entry.verifier_files.keys().collect(),
                     false,
                 ),
                 (
-                    LockSection::Label,
+                    LockedChangeKind::Label,
                     entry.labels.keys().collect(),
                     !has_source,
                 ),
@@ -331,7 +313,7 @@ impl<'a> LockVerifier<'a> {
                         continue;
                     }
                     let target = match section {
-                        LockSection::Label => format!("`@ael-label {key}`"),
+                        LockedChangeKind::Label => format!("`@ael-label {key}`"),
                         _ => format!("`{key}`"),
                     };
                     let loc = graph.entities.get(entity_key).and_then(|e| e.loc.clone());
@@ -357,7 +339,7 @@ impl<'a> LockVerifier<'a> {
         let entity_key = &entity.key;
         self.matched.insert((
             entity_key.clone(),
-            LockSection::VerifierFile,
+            LockedChangeKind::VerifierFile,
             rel_path.to_string(),
         ));
         let (Some(spec_dir), Some(canon_root)) =
@@ -415,7 +397,7 @@ impl<'a> LockVerifier<'a> {
         };
         self.matched.insert((
             entity_key.clone(),
-            LockSection::Signature,
+            LockedChangeKind::Signature,
             locked_key.clone(),
         ));
         self.coverage
@@ -468,7 +450,7 @@ impl<'a> LockVerifier<'a> {
         };
         self.matched.insert((
             entity_key.clone(),
-            LockSection::VerifierSymbol,
+            LockedChangeKind::VerifierSymbol,
             locked_key.clone(),
         ));
         self.coverage
@@ -505,8 +487,11 @@ impl<'a> LockVerifier<'a> {
         }
         let scoped_files = self.bound.verifier_scoped_files(entity_key);
         for label in local_labels {
-            self.matched
-                .insert((entity_key.clone(), LockSection::Label, label.tag.clone()));
+            self.matched.insert((
+                entity_key.clone(),
+                LockedChangeKind::Label,
+                label.tag.clone(),
+            ));
             let all_live = self
                 .bound
                 .index()

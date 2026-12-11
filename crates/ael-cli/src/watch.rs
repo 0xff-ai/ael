@@ -1,5 +1,4 @@
 use std::collections::{BTreeMap, BTreeSet};
-use std::fs;
 use std::io::{self, Write};
 use std::num::{NonZeroU64, NonZeroUsize};
 use std::os::unix::fs::MetadataExt as _;
@@ -13,6 +12,8 @@ use ael_engine::{
 use ael_model::{AgentDiagnostic, Diagnostic, Rule, Severity};
 use anyhow::{Context, Result};
 use clap::Args;
+use fs_err as fs;
+use itertools::Itertools as _;
 use serde::Serialize;
 use tokio::signal::unix::{SignalKind, signal};
 
@@ -343,7 +344,6 @@ impl Event<'_> {
                 .resolved_rules
                 .iter()
                 .map(ToString::to_string)
-                .collect::<Vec<_>>()
                 .join(", ");
             if !cleared.is_empty() && findings.is_empty() {
                 let remaining = if self.status == Status::Clean {

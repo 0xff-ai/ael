@@ -13,7 +13,9 @@ pub mod paths;
 pub mod query;
 
 pub use crate::git::{repo_source_files, symbols_touching_lines, workdir_prefix};
-pub use crate::index::{ImportResolveCtx, SymbolIndex, VerificationIndex};
+pub use crate::index::{
+    FileUpdate, FileUpdateMode, ImportResolveCtx, SymbolIndex, VerificationIndex,
+};
 pub use crate::langs::{
     CLang, LanguageSpec, PythonLang, RustLang, TypeScriptLang, extract_labels, extract_symbols,
     language_for_path,

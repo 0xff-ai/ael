@@ -22,6 +22,7 @@ import {
   SourceSlice,
   WorkspacesReport,
 } from './schema';
+import { EntitySnapshot, FileSnapshot, SnapshotIndex, sliceSourceLines } from './snapshot';
 import { loadGithubWasmBundle, resolveBundleEndpoint, WasmCompileError } from './wasm';
 
 const ErrorBody = z.strictObject({
@@ -80,20 +81,6 @@ function snapshot(path: string): Promise<unknown> {
   snapshotCache.set(path, pending);
   return pending;
 }
-
-const SnapshotIndex = z.object({
-  entities: z.record(z.string(), z.number().int().nonnegative()),
-  files: z.record(
-    z.string(),
-    z.object({ index: z.number().int().nonnegative(), hasSource: z.boolean() }),
-  ),
-});
-const EntitySnapshot = z.object({
-  context: RenderedContext,
-  mandatory: z.array(z.string()),
-  history: HistoryReport,
-});
-const FileSnapshot = z.object({ contract: EditContractBatch });
 
 async function snapshotIndex(ws: string) {
   return SnapshotIndex.parse(await snapshot(`w/${ws}/index`));
@@ -179,18 +166,10 @@ async function staticResponse(path: string): Promise<unknown> {
   if (file === null || entry === undefined) throw unavailable();
   if (endpoint === 'source') {
     if (!entry.hasSource) throw unavailable();
-    const start = Number(params.get('start'));
-    const requestedEnd = Number(params.get('end'));
-    if (
-      !Number.isSafeInteger(start) ||
-      !Number.isSafeInteger(requestedEnd) ||
-      start < 1 ||
-      requestedEnd < start
-    )
-      throw unavailable();
     const lines = z.array(z.string()).parse(await snapshot(`${workspace}/source/${entry.index}`));
-    const end = Math.min(requestedEnd, start + 399, lines.length);
-    return { file, start, end, total: lines.length, lines: lines.slice(start - 1, end) };
+    const slice = sliceSourceLines(file, lines, params);
+    if (slice === undefined) throw unavailable();
+    return slice;
   }
   return FileSnapshot.parse(await snapshot(`${workspace}/file/${entry.index}`)).contract;
 }

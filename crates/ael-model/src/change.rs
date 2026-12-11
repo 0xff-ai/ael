@@ -176,9 +176,8 @@ impl Change {
         }
         if let Some(live_entity) = live.entities.get(live_key) {
             for alias in &live_entity.aliases {
-                if let Ok(alias_key) = EntityKey::try_new(live_key.kind, alias)
-                    && base.entities.contains_key(&alias_key)
-                {
+                let alias_key = EntityKey::from_id(live_key.kind, alias.clone());
+                if base.entities.contains_key(&alias_key) {
                     candidates.insert(alias_key);
                 }
             }

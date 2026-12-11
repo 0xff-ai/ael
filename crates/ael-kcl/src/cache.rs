@@ -125,7 +125,20 @@ fn sync_live_gen_dir(root: &Path, gen_dir: &Path, manifest: &KclManifest) -> Opt
     Some(())
 }
 
-struct Inputs(Vec<(PathBuf, Option<Vec<u8>>)>);
+enum InputEntry {
+    Dir(PathBuf),
+    File { path: PathBuf, bytes: Vec<u8> },
+}
+
+impl InputEntry {
+    fn path(&self) -> &Path {
+        match self {
+            Self::Dir(path) | Self::File { path, .. } => path,
+        }
+    }
+}
+
+struct Inputs(Vec<InputEntry>);
 
 impl Inputs {
     fn read(root: &Path) -> anyhow::Result<(Self, KclManifest)> {
@@ -163,11 +176,11 @@ impl Inputs {
             anyhow::ensure!(relative.to_str().is_some());
             let kind = entry.file_type();
             // Directory structure participates in KCL's file-versus-package resolution.
-            let bytes = if kind.is_dir() {
-                None
+            let entry_item = if kind.is_dir() {
+                InputEntry::Dir(relative.to_path_buf())
             } else {
                 anyhow::ensure!(kind.is_file());
-                Some(if relative == Path::new("kcl.mod") {
+                let bytes = if relative == Path::new("kcl.mod") {
                     manifest_bytes.clone()
                 } else if relative.extension().is_some_and(|ext| ext == "k")
                     || matches!(entry.file_name().to_str(), Some("kcl.mod" | "kcl.mod.lock"))
@@ -176,16 +189,19 @@ impl Inputs {
                     fs::read(entry.path())?
                 } else {
                     Vec::new()
-                })
+                };
+                InputEntry::File {
+                    path: relative.to_path_buf(),
+                    bytes,
+                }
             };
-            files.push((relative.to_path_buf(), bytes));
+            files.push(entry_item);
         }
-        files.sort_unstable_by(|(left, _), (right, _)| left.cmp(right));
-        anyhow::ensure!(
-            files
-                .iter()
-                .any(|(path, bytes)| path == Path::new("kcl.mod") && bytes.is_some())
-        );
+        files.sort_unstable_by(|left, right| left.path().cmp(right.path()));
+        anyhow::ensure!(files.iter().any(|entry| matches!(
+            entry,
+            InputEntry::File { path, .. } if path == Path::new("kcl.mod")
+        )));
         Ok((Self(files), manifest))
     }
 
@@ -208,11 +224,16 @@ impl Inputs {
             hash_field(&mut hasher, path.as_bytes());
             hash_field(&mut hasher, content.as_bytes());
         }
-        for (path, bytes) in &self.0 {
-            hash_field(&mut hasher, path.as_os_str().as_encoded_bytes());
-            hasher.update(&[u8::from(bytes.is_some())]);
-            if let Some(bytes) = bytes {
-                hash_field(&mut hasher, bytes);
+        for entry in &self.0 {
+            hash_field(&mut hasher, entry.path().as_os_str().as_encoded_bytes());
+            match entry {
+                InputEntry::Dir(_) => {
+                    hasher.update(&[0]);
+                }
+                InputEntry::File { bytes, .. } => {
+                    hasher.update(&[1]);
+                    hash_field(&mut hasher, bytes);
+                }
             }
         }
         hasher.finalize().to_hex().to_string()
@@ -221,12 +242,10 @@ impl Inputs {
     fn stage(self, temp: &TempDir) -> io::Result<PathBuf> {
         let root = temp.path().join(".ael");
         fs::create_dir(&root)?;
-        for (path, bytes) in self.0 {
-            let path = root.join(path);
-            if let Some(bytes) = bytes {
-                fs::write(path, bytes)?;
-            } else {
-                fs::create_dir(path)?;
+        for entry in self.0 {
+            match entry {
+                InputEntry::Dir(path) => fs::create_dir(root.join(path))?,
+                InputEntry::File { path, bytes } => fs::write(root.join(path), bytes)?,
             }
         }
         Ok(root)

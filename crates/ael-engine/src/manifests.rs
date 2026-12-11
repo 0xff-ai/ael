@@ -1,18 +1,42 @@
 //! Top-down build manifest (`Cargo.toml`, `package.json`, `go.mod`, `pyproject.toml`) and
 //! `CODEOWNERS` discovery for `ael scan`.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::Path;
 
 use ael_ast::{SymbolIndex, normalize_repo_path};
 use serde::{Deserialize, Serialize};
 
+/// Ecosystem / manifest kind for a discovered [`BuildUnit`].
+#[derive(
+    Debug,
+    Clone,
+    Copy,
+    PartialEq,
+    Eq,
+    PartialOrd,
+    Ord,
+    Hash,
+    Serialize,
+    Deserialize,
+    strum::Display,
+    schemars::JsonSchema,
+)]
+#[serde(rename_all = "snake_case")]
+#[strum(serialize_all = "snake_case")]
+pub enum BuildUnitKind {
+    Cargo,
+    Npm,
+    Go,
+    Python,
+}
+
 /// A build/package unit discovered from repository manifests.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct BuildUnit {
     pub name: String,
-    pub kind: String,
+    pub kind: BuildUnitKind,
     pub root: String,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub exports: Vec<String>,
@@ -64,10 +88,10 @@ impl ManifestFacts {
     /// ignored directory, such as a module under `examples/`, encloses no indexed file and adds
     /// no unit.
     pub fn add_nested_units(&mut self, repo_root: &Path, index: &SymbolIndex) {
-        let mut seen: BTreeSet<(String, String)> = self
+        let mut seen: BTreeSet<(BuildUnitKind, String)> = self
             .units
             .iter()
-            .map(|unit| (unit.kind.clone(), unit.root.clone()))
+            .map(|unit| (unit.kind, unit.root.clone()))
             .collect();
         let holds_files = |root: &str| {
             index.files().any(|file| {
@@ -78,7 +102,14 @@ impl ManifestFacts {
         for (root, module) in index.go_modules() {
             if !root.is_empty() && holds_files(root) {
                 let (name, root) = (module.to_owned(), root.to_owned());
-                push_unit(&mut self.units, &mut seen, name, "go", root, Vec::new());
+                push_unit(
+                    &mut self.units,
+                    &mut seen,
+                    name,
+                    BuildUnitKind::Go,
+                    root,
+                    Vec::new(),
+                );
             }
         }
         for root in index.python_projects() {
@@ -95,7 +126,7 @@ impl ManifestFacts {
                 &mut self.units,
                 &mut seen,
                 name,
-                "python",
+                BuildUnitKind::Python,
                 root.to_owned(),
                 Vec::new(),
             );
@@ -123,9 +154,9 @@ impl ManifestFacts {
 
 fn push_unit(
     units: &mut Vec<BuildUnit>,
-    seen: &mut BTreeSet<(String, String)>,
+    seen: &mut BTreeSet<(BuildUnitKind, String)>,
     name: String,
-    kind: &str,
+    kind: BuildUnitKind,
     root: String,
     exports: Vec<String>,
 ) {
@@ -134,10 +165,10 @@ fn push_unit(
     } else {
         normalize_repo_path(&root).into_owned()
     };
-    if seen.insert((kind.to_owned(), norm_root.clone())) {
+    if seen.insert((kind, norm_root.clone())) {
         units.push(BuildUnit {
             name,
-            kind: kind.to_owned(),
+            kind,
             root: norm_root,
             exports,
         });
@@ -179,7 +210,7 @@ fn expand_member_pattern(repo_root: &Path, pattern: &str) -> Vec<String> {
 fn discover_cargo(
     repo_root: &Path,
     units: &mut Vec<BuildUnit>,
-    seen: &mut BTreeSet<(String, String)>,
+    seen: &mut BTreeSet<(BuildUnitKind, String)>,
 ) {
     let manifest_path = repo_root.join("Cargo.toml");
     let Ok(raw) = fs::read_to_string(&manifest_path) else {
@@ -207,7 +238,7 @@ fn discover_cargo(
                         .unwrap_or_else(|| {
                             rel_dir.rsplit('/').next().unwrap_or(&rel_dir).to_owned()
                         });
-                    push_unit(units, seen, name, "cargo", rel_dir, Vec::new());
+                    push_unit(units, seen, name, BuildUnitKind::Cargo, rel_dir, Vec::new());
                 }
             }
         }
@@ -221,81 +252,104 @@ fn discover_cargo(
             units,
             seen,
             name.to_owned(),
-            "cargo",
+            BuildUnitKind::Cargo,
             ".".to_owned(),
             Vec::new(),
         );
     }
 }
 
-fn package_json_exports(doc: &serde_json::Value) -> Vec<String> {
-    let mut exports = Vec::new();
-    match doc.get("exports") {
-        Some(serde_json::Value::Object(map)) => {
-            for key in map.keys().take(12) {
-                exports.push(key.clone());
-            }
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum PackageExports {
+    Single(String),
+    Map(BTreeMap<String, serde::de::IgnoredAny>),
+    Other(serde::de::IgnoredAny),
+}
+
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum PackageWorkspaces {
+    List(Vec<String>),
+    Object {
+        #[serde(default)]
+        packages: Vec<String>,
+    },
+    Other(serde::de::IgnoredAny),
+}
+
+#[derive(Deserialize)]
+struct PackageJson {
+    #[serde(default)]
+    name: Option<String>,
+    #[serde(default)]
+    exports: Option<PackageExports>,
+    #[serde(default)]
+    workspaces: Option<PackageWorkspaces>,
+}
+
+impl PackageJson {
+    fn export_keys(&self) -> Vec<String> {
+        match &self.exports {
+            Some(PackageExports::Map(map)) => map.keys().take(12).cloned().collect(),
+            Some(PackageExports::Single(s)) => vec![s.clone()],
+            _ => Vec::new(),
         }
-        Some(serde_json::Value::String(s)) => exports.push(s.clone()),
-        _ => {}
     }
-    exports
+
+    fn workspace_patterns(self) -> Vec<String> {
+        match self.workspaces {
+            Some(PackageWorkspaces::List(list)) => list,
+            Some(PackageWorkspaces::Object { packages }) => packages,
+            _ => Vec::new(),
+        }
+    }
 }
 
 fn discover_package_json(
     repo_root: &Path,
     units: &mut Vec<BuildUnit>,
-    seen: &mut BTreeSet<(String, String)>,
+    seen: &mut BTreeSet<(BuildUnitKind, String)>,
 ) {
     let pkg_path = repo_root.join("package.json");
     let Ok(raw) = fs::read_to_string(&pkg_path) else {
         return;
     };
-    let Ok(doc) = serde_json::from_str::<serde_json::Value>(&raw) else {
+    let Ok(doc) = serde_json::from_str::<PackageJson>(&raw) else {
         return;
     };
-    let workspace_patterns: Vec<String> = match doc.get("workspaces") {
-        Some(serde_json::Value::Array(arr)) => arr
-            .iter()
-            .filter_map(serde_json::Value::as_str)
-            .map(str::to_owned)
-            .collect(),
-        Some(serde_json::Value::Object(obj)) => obj
-            .get("packages")
-            .and_then(serde_json::Value::as_array)
-            .into_iter()
-            .flatten()
-            .filter_map(serde_json::Value::as_str)
-            .map(str::to_owned)
-            .collect(),
-        _ => Vec::new(),
-    };
-    for pattern in workspace_patterns {
+    let root_name = doc.name.clone();
+    let root_exports = doc.export_keys();
+    for pattern in doc.workspace_patterns() {
         for rel_dir in expand_member_pattern(repo_root, &pattern) {
             let member_pkg = repo_root.join(&rel_dir).join("package.json");
             if let Ok(mraw) = fs::read_to_string(&member_pkg)
-                && let Ok(mdoc) = serde_json::from_str::<serde_json::Value>(&mraw)
+                && let Ok(mdoc) = serde_json::from_str::<PackageJson>(&mraw)
             {
+                let exports = mdoc.export_keys();
                 let name = mdoc
-                    .get("name")
-                    .and_then(serde_json::Value::as_str)
-                    .map(str::to_owned)
+                    .name
                     .unwrap_or_else(|| rel_dir.rsplit('/').next().unwrap_or(&rel_dir).to_owned());
-                let exports = package_json_exports(&mdoc);
-                push_unit(units, seen, name, "npm", rel_dir, exports);
+                push_unit(units, seen, name, BuildUnitKind::Npm, rel_dir, exports);
             }
         }
     }
-    if let Some(name) = doc.get("name").and_then(serde_json::Value::as_str) {
-        let exports = package_json_exports(&doc);
-        push_unit(units, seen, name.to_owned(), "npm", ".".to_owned(), exports);
+    if let Some(name) = root_name {
+        push_unit(
+            units,
+            seen,
+            name,
+            BuildUnitKind::Npm,
+            ".".to_owned(),
+            root_exports,
+        );
     }
 }
 
 fn discover_go_mod(
     repo_root: &Path,
     units: &mut Vec<BuildUnit>,
-    seen: &mut BTreeSet<(String, String)>,
+    seen: &mut BTreeSet<(BuildUnitKind, String)>,
 ) {
     let go_mod = repo_root.join("go.mod");
     let Ok(raw) = fs::read_to_string(&go_mod) else {
@@ -306,7 +360,14 @@ fn discover_go_mod(
         if let Some(rest) = trimmed.strip_prefix("module ") {
             let name = rest.trim().trim_matches('"').to_owned();
             if !name.is_empty() {
-                push_unit(units, seen, name, "go", ".".to_owned(), Vec::new());
+                push_unit(
+                    units,
+                    seen,
+                    name,
+                    BuildUnitKind::Go,
+                    ".".to_owned(),
+                    Vec::new(),
+                );
             }
             break;
         }
@@ -316,14 +377,21 @@ fn discover_go_mod(
 fn discover_pyproject(
     repo_root: &Path,
     units: &mut Vec<BuildUnit>,
-    seen: &mut BTreeSet<(String, String)>,
+    seen: &mut BTreeSet<(BuildUnitKind, String)>,
 ) {
     let pyproject = repo_root.join("pyproject.toml");
     let Ok(raw) = fs::read_to_string(&pyproject) else {
         return;
     };
     if let Some(name) = pyproject_name(&raw) {
-        push_unit(units, seen, name, "python", ".".to_owned(), Vec::new());
+        push_unit(
+            units,
+            seen,
+            name,
+            BuildUnitKind::Python,
+            ".".to_owned(),
+            Vec::new(),
+        );
     }
 }
 

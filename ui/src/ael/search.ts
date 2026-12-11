@@ -5,12 +5,17 @@
 // are user input: an invalid field is dropped (or falls back to its default) rather than
 // failing the route.
 import { z } from 'zod';
-import { DENSITIES } from '../document/fields';
-import { ORDERS } from '../reading/order';
+import { THEMES, type Theme } from '../theme/theme';
 import { parseKey } from './keys';
 
-export const THEMES = ['light', 'dark'] as const;
-export type Theme = (typeof THEMES)[number];
+export { THEMES, type Theme };
+
+export const DENSITIES = ['headline', 'prose', 'full'] as const;
+export type Density = (typeof DENSITIES)[number];
+
+/** `layer` stays the id (and the URL's default, never written); only the label says facet. */
+export const ORDERS = ['layer', 'component', 'file'] as const;
+export type Order = (typeof ORDERS)[number];
 
 /** Annotations every subject can show. They mark what is on screen and never filter it. */
 export const MARKS = ['health', 'diff', 'locked'] as const;

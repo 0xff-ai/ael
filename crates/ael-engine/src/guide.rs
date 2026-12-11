@@ -5,6 +5,7 @@ use std::sync::LazyLock;
 
 use ael_ast::EXCLUDED_DIRS;
 use ael_model::PackId;
+use itertools::Itertools as _;
 use strum::VariantArray as _;
 
 use crate::drift::DEFAULT_PRODUCTION_IGNORES;
@@ -144,11 +145,7 @@ impl FromStr for GuideTopic {
             )),
             other => Err(EngineError::InvalidInput(format!(
                 "unknown guide topic `{other}` (available: {})",
-                Self::ALL
-                    .iter()
-                    .map(|t| t.slug())
-                    .collect::<Vec<_>>()
-                    .join(", ")
+                Self::ALL.iter().map(|t| t.slug()).join(", ")
             ))),
         }
     }

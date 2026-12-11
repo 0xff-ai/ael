@@ -9,7 +9,6 @@ use ael_ast::paths::dir_of;
 use ael_ast::{ImportRef, LanguageId, SymbolIndex, SymbolSpan, normalize_repo_path};
 use askama::Template;
 use serde::{Deserialize, Serialize};
-use serde_json::json;
 
 use crate::bound::BoundWorkspace;
 use crate::drift::effective_ignore_filter;
@@ -17,7 +16,7 @@ use crate::error::{EngineError, EngineResult};
 use crate::git::{DEFAULT_GIT_WINDOW, GitBehaviorReport, GitHistoryStatus};
 use crate::ignore::suggested_ignore_for_path;
 use crate::manifests::{BuildUnit, ManifestFacts};
-use crate::reconcile::{PagedSection, tarjan_sccs};
+use crate::reconcile::{EdgePrecision, PagedSection, instability, tarjan_sccs};
 use crate::render::code_list;
 
 const SUMMARY_DIRECTORY_LIMIT: usize = 5;
@@ -31,8 +30,20 @@ pub const SCAN_SECTIONS: &[&str] = &[
 ];
 
 /// Grouping granularity for `ael scan`.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(
+    Debug,
+    Clone,
+    Copy,
+    Default,
+    PartialEq,
+    Eq,
+    Serialize,
+    Deserialize,
+    strum::Display,
+    schemars::JsonSchema,
+)]
 #[serde(rename_all = "snake_case")]
+#[strum(serialize_all = "snake_case")]
 pub enum ScanGroupBy {
     /// Use `unit` when a multi-unit manifest exists, otherwise `dir`.
     #[default]
@@ -51,6 +62,18 @@ impl ScanGroupBy {
             Self::Dir => "dir",
             Self::File => "file",
         }
+    }
+}
+
+impl PartialEq<str> for ScanGroupBy {
+    fn eq(&self, other: &str) -> bool {
+        self.as_str() == other
+    }
+}
+
+impl PartialEq<&str> for ScanGroupBy {
+    fn eq(&self, other: &&str) -> bool {
+        self.as_str() == *other
     }
 }
 
@@ -221,7 +244,7 @@ pub struct NeutralOneWayEdge {
     pub to: String,
     pub importing_files: usize,
     pub samples: Vec<String>,
-    pub precision: String,
+    pub precision: EdgePrecision,
 }
 
 /// Raw external package/module/header imports observed in a group.
@@ -276,7 +299,7 @@ pub struct ScanTestLinkRow {
 /// Bounded, neutral repository scan report (`ael scan`).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct RepoScan {
-    pub group_by: String,
+    pub group_by: ScanGroupBy,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub path_prefix: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -591,11 +614,7 @@ impl RepoScan {
         let has_c_files = scoped_files
             .iter()
             .any(|f| LanguageId::from_path(Path::new(f)) == Some(LanguageId::C));
-        let edge_precision = if has_c_files {
-            "file-level (direct-include on C)".to_owned()
-        } else {
-            "file-level".to_owned()
-        };
+        let edge_precision = EdgePrecision::for_c_presence(has_c_files);
 
         // Public type & fn counts per group + overall.
         let mut public_type_count = 0usize;
@@ -710,11 +729,7 @@ impl RepoScan {
             };
             let fan_in = rev_adj.get(grp).map_or(0, BTreeSet::len);
             let fan_out = adj.get(grp).map_or(0, BTreeSet::len);
-            let instability = if fan_in + fan_out == 0 {
-                0.0
-            } else {
-                (fan_out as f64 / (fan_in + fan_out) as f64 * 100.0).round() / 100.0
-            };
+            let instability = instability(fan_in, fan_out);
             let mut owners_set = BTreeSet::new();
             if let Some(bound) = bound {
                 for f in files {
@@ -753,7 +768,7 @@ impl RepoScan {
                     to: to.clone(),
                     importing_files: files.len(),
                     samples: samples.clone(),
-                    precision: edge_precision.clone(),
+                    precision: edge_precision,
                 });
             }
         }
@@ -1014,7 +1029,7 @@ impl RepoScan {
         );
 
         Ok(Self {
-            group_by: resolved_mode.as_str().to_owned(),
+            group_by: resolved_mode,
             path_prefix,
             selected_section: selected_section.clone(),
             languages: languages_set.into_iter().collect(),
@@ -1108,6 +1123,58 @@ impl RepoScan {
     }
 }
 
+#[derive(Serialize)]
+#[serde(tag = "record_type", rename_all = "snake_case")]
+enum ScanJsonlRecord<'a> {
+    Unit {
+        name: &'a str,
+        kind: crate::manifests::BuildUnitKind,
+        root: &'a str,
+        exports: &'a [String],
+    },
+    File {
+        file: &'a str,
+        dir: &'a str,
+        unit: Option<&'a str>,
+        language: &'a str,
+        loc: usize,
+        commits: usize,
+    },
+    Ownership {
+        file: &'a str,
+        component: &'a str,
+    },
+    Import {
+        from: &'a str,
+        to: &'a str,
+        line: usize,
+        via_reexport: bool,
+    },
+    ExternalImport {
+        file: &'a str,
+        target: &'a str,
+        line: usize,
+    },
+    Symbol {
+        file: &'a ael_ast::RepoPath,
+        symbol: &'a str,
+        kind: &'static str,
+        line: usize,
+        internal: bool,
+    },
+    TestLink {
+        test_file: &'a str,
+        prod_file: &'a str,
+        kind: &'static str,
+    },
+    Cochange {
+        file_a: &'a str,
+        file_b: &'a str,
+        shared_commits: usize,
+        jaccard: f64,
+    },
+}
+
 /// Stream normalized relational rows as NDJSON (`--jsonl`) for ad-hoc `jq`/Python/SQLite slicing.
 ///
 /// Emits `record_type` ∈ `unit`, `file`, `import`, `external_import`, `symbol`, `test_link`,
@@ -1135,19 +1202,19 @@ pub fn render_scan_jsonl(
     let scoped_set: BTreeSet<&str> = scoped_files.iter().copied().collect();
 
     let mut out = String::new();
-    let mut emit = |val: serde_json::Value| {
-        let _ = writeln!(out, "{val}");
+    let mut emit = |record: ScanJsonlRecord<'_>| {
+        let line = serde_json::to_string(&record).expect("scan JSONL record is serializable");
+        let _ = writeln!(out, "{line}");
     };
 
     // 1. unit
     for unit in &manifests.units {
-        emit(json!({
-            "record_type": "unit",
-            "name": unit.name,
-            "kind": unit.kind,
-            "root": unit.root,
-            "exports": unit.exports,
-        }));
+        emit(ScanJsonlRecord::Unit {
+            name: &unit.name,
+            kind: unit.kind,
+            root: &unit.root,
+            exports: &unit.exports,
+        });
     }
 
     // 2. file + 3. import + 4. external_import + 8. ownership
@@ -1158,23 +1225,21 @@ pub fn render_scan_jsonl(
         let loc = line_counts.get(file).copied().unwrap_or(0);
         let commits = git.file_commits.get(file).copied().unwrap_or(0);
         let unit = manifests.unit_for_file(file).map(|u| u.name.as_str());
-        emit(json!({
-            "record_type": "file",
-            "file": file,
-            "dir": dir_of(file),
-            "unit": unit,
-            "language": lang,
-            "loc": loc,
-            "commits": commits,
-        }));
+        emit(ScanJsonlRecord::File {
+            file,
+            dir: dir_of(file),
+            unit,
+            language: lang,
+            loc,
+            commits,
+        });
 
         if let Some(bound) = bound {
             for owner in bound.file_components(file) {
-                emit(json!({
-                    "record_type": "ownership",
-                    "file": file,
-                    "component": owner.id.as_str(),
-                }));
+                emit(ScanJsonlRecord::Ownership {
+                    file,
+                    component: owner.id.as_str(),
+                });
             }
         }
 
@@ -1191,13 +1256,12 @@ pub fn render_scan_jsonl(
                 }
                 let dst = normalize_repo_path(&target.file);
                 if dst != file && seen_imports.insert((dst.as_ref().to_owned(), line, transitive)) {
-                    emit(json!({
-                        "record_type": "import",
-                        "from": file,
-                        "to": dst,
-                        "line": line,
-                        "via_reexport": transitive,
-                    }));
+                    emit(ScanJsonlRecord::Import {
+                        from: file,
+                        to: dst.as_ref(),
+                        line,
+                        via_reexport: transitive,
+                    });
                 }
             }
             for ext in &res.external {
@@ -1206,12 +1270,11 @@ pub fn render_scan_jsonl(
                 }
                 let spec = ext.import.specifier();
                 if seen_externals.insert((spec.to_owned(), line)) {
-                    emit(json!({
-                        "record_type": "external_import",
-                        "file": file,
-                        "target": spec,
-                        "line": line,
-                    }));
+                    emit(ScanJsonlRecord::ExternalImport {
+                        file,
+                        target: spec,
+                        line,
+                    });
                 }
             }
         }
@@ -1225,28 +1288,26 @@ pub fn render_scan_jsonl(
         let is_pub = span.is_public_declaration();
         let is_int = opts.internal && is_restricted_internal(span);
         if is_pub || is_int {
-            emit(json!({
-                "record_type": "symbol",
-                "file": span.file,
-                "symbol": span.qualified,
-                "kind": format!("{:?}", span.kind()).to_ascii_lowercase(),
-                "line": span.start_line(),
-                "internal": is_restricted_internal(span),
-            }));
+            emit(ScanJsonlRecord::Symbol {
+                file: &span.file,
+                symbol: &span.qualified,
+                kind: span.kind().as_str(),
+                line: span.start_line(),
+                internal: is_restricted_internal(span),
+            });
         }
     }
 
     // 6. test_link
     let links = test_to_prod_import_links(index);
-    for (test_file, prods) in links {
+    for (test_file, prods) in &links {
         for prod in prods {
             if scoped_set.contains(prod.as_str()) {
-                emit(json!({
-                    "record_type": "test_link",
-                    "test_file": test_file,
-                    "prod_file": prod,
-                    "kind": "import",
-                }));
+                emit(ScanJsonlRecord::TestLink {
+                    test_file,
+                    prod_file: prod,
+                    kind: "import",
+                });
             }
         }
     }
@@ -1257,13 +1318,12 @@ pub fn render_scan_jsonl(
             if scoped_set.contains(pair.file_a.as_str())
                 && scoped_set.contains(pair.file_b.as_str())
             {
-                emit(json!({
-                    "record_type": "cochange",
-                    "file_a": pair.file_a,
-                    "file_b": pair.file_b,
-                    "shared_commits": pair.shared_commits,
-                    "jaccard": pair.jaccard,
-                }));
+                emit(ScanJsonlRecord::Cochange {
+                    file_a: &pair.file_a,
+                    file_b: &pair.file_b,
+                    shared_commits: pair.shared_commits,
+                    jaccard: pair.jaccard,
+                });
             }
         }
     }

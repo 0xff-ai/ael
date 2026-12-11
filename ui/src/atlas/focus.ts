@@ -6,8 +6,8 @@
 import { bodyOf, stepMeta } from '../ael/body';
 import type { Graph } from '../ael/graph';
 import { keyOf } from '../ael/keys';
+import type { DiffMark, MarkData } from '../ael/marks';
 import type { Overlay } from '../ael/search';
-import type { DiffMark, MarkData } from '../app/marks';
 import type { AtlasEdge, AtlasRel, Projection } from './projection';
 
 /** The drawn node (or rail entry) each of `keys` stands as, deduplicated, in input order. */

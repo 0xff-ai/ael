@@ -6,11 +6,11 @@ use std::fmt::Write as _;
 use std::path::PathBuf;
 
 use ael_model::{
-    AgentDiagnostic, Change, ChangeReport, ComponentForbid, ComponentUse, Edge, EdgeRel, Entity,
-    EntityKey, EntityKind, Graph, MergedImplBinding, MergedSecurityBinding, ParsedBound,
-    ParsedTradeoff, Rule, RuleCategory, Severity,
+    AgentDiagnostic, Change, ChangeReport, ComponentForbid, ComponentUse, EdgeRel, Entity,
+    EntityKey, EntityKind, Graph, Rule, RuleCategory, Severity,
 };
 use askama::Template;
+use itertools::Itertools as _;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
@@ -570,7 +570,6 @@ impl<'a> DiagnosticTextView<'a> {
                         dec.rejected_alternatives
                             .iter()
                             .map(|(k, v)| format!("{k}: {v}"))
-                            .collect::<Vec<_>>()
                             .join("; ")
                     }),
                 })
@@ -693,25 +692,7 @@ pub enum ShowQuery {
     All,
 }
 
-/// Detailed entity projection returned inside [`ShowReport::Query`].
-#[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema)]
-pub struct ShowEntityDetail {
-    pub entity: Entity,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[schemars(required)]
-    pub impl_binding: Option<MergedImplBinding>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[schemars(required)]
-    pub security_binding: Option<MergedSecurityBinding>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub bounds: Vec<ParsedBound>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub tradeoffs: Vec<ParsedTradeoff>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub outgoing: Vec<Edge>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub incoming: Vec<Edge>,
-}
+pub use ael_model::views::ShowEntityDetail;
 
 /// Structured output returned by [`crate::Engine::show`].
 #[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema)]

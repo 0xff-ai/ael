@@ -32,12 +32,14 @@ use serde_json::Value;
 
 use crate::daemon::client::{ClientError, ensure_daemon, read_daemon_info, stop_existing_daemon};
 use crate::daemon::protocol::{
-    ApiErrorDetail, CheckFlags, CliCheckRequest, CliContextRequest, CliContractsRequest,
-    CliDiffRequest, CliHistoryRequest, CliLockRequest, CliMapRequest, CliReconcileRequest, CliRpc,
-    CliScanJsonlRequest, CliScanRequest, CliShowRequest, ScanPath,
+    ApiErrorCode, ApiErrorDetail, CheckFlags, CliCheckRequest, CliContextRequest,
+    CliContractsRequest, CliDiffRequest, CliHistoryRequest, CliLockRequest, CliMapRequest,
+    CliReconcileRequest, CliRpc, CliScanJsonlRequest, CliScanRequest, CliShowRequest, DaemonInfo,
+    ScanPath,
 };
 use crate::daemon::{
-    DEFAULT_IDLE_SECS, DaemonRunConfig, NamedWorkspace, block_on, run_daemon_blocking,
+    DEFAULT_IDLE_SECS, DaemonRunConfig, ExposeMode, NamedWorkspace, ServerMode, UiMode, block_on,
+    run_daemon_blocking,
 };
 
 const USAGE_OR_LOOKUP_EXIT_CODE: u8 = 2;
@@ -502,14 +504,14 @@ fn main() -> ExitCode {
             Ok(code) => code,
             Err(err) => {
                 setup::print_error(format_args!("{err:#}"));
-                command_error_exit(&err, false, false)
+                command_error_exit(&err, CommandFailurePolicy::Default)
             }
         },
         Commands::Watch(args) => match watch::run(&cli.root, args) {
             Ok(code) => code,
             Err(err) => {
                 eprintln!("error: {err:#}");
-                command_error_exit(&err, false, false)
+                command_error_exit(&err, CommandFailurePolicy::Default)
             }
         },
         Commands::Serve {
@@ -525,16 +527,38 @@ fn main() -> ExitCode {
             status: false,
             ..
         } => {
-            let http_addr = (!uds_only).then(|| SocketAddr::new(host, port));
+            if uds_only && tailscale {
+                eprintln!(
+                    "error: --tailscale requires an HTTP listener (cannot be combined with --uds-only)"
+                );
+                return ExitCode::from(INTERNAL_ERROR_EXIT_CODE);
+            }
+            let mode = if uds_only {
+                ServerMode::UdsOnly
+            } else {
+                let ui = if api_only {
+                    UiMode::ApiOnly
+                } else if let Some(dir) = ui_dir {
+                    UiMode::Dir(dir)
+                } else {
+                    UiMode::Embedded
+                };
+                ServerMode::Http {
+                    addr: SocketAddr::new(host, port),
+                    ui,
+                    expose: if tailscale {
+                        ExposeMode::Tailscale
+                    } else {
+                        ExposeMode::Local
+                    },
+                }
+            };
             let effective_idle = idle_secs.unwrap_or(if uds_only { DEFAULT_IDLE_SECS } else { 0 });
             match run_daemon_blocking(DaemonRunConfig {
                 root: cli.root,
                 workspaces,
-                http_addr,
-                ui_dir,
-                api_only,
+                mode,
                 idle_secs: effective_idle,
-                tailscale,
                 foreground: !uds_only,
             }) {
                 Ok(()) => ExitCode::SUCCESS,
@@ -545,16 +569,16 @@ fn main() -> ExitCode {
             }
         }
         other => {
-            let inspecting = matches!(
-                other,
+            let policy = match &other {
+                Commands::Hook { .. } => CommandFailurePolicy::Hook,
+                Commands::Lock { .. } => CommandFailurePolicy::Lock,
+                Commands::Reconcile { .. } => CommandFailurePolicy::Reconcile,
                 Commands::Map { .. }
-                    | Commands::Contract(_)
-                    | Commands::Inspect(_)
-                    | Commands::History(_)
-                    | Commands::Reconcile { .. }
-            );
-            let hook = matches!(other, Commands::Hook { .. });
-            let locking = matches!(other, Commands::Lock { .. } | Commands::Reconcile { .. });
+                | Commands::Contract(_)
+                | Commands::Inspect(_)
+                | Commands::History(_) => CommandFailurePolicy::ReadLookup,
+                _ => CommandFailurePolicy::Default,
+            };
             let mut output = Vec::new();
             let result = dispatch(&cli.root, other, use_daemon, &mut output).and_then(|code| {
                 let mut stdout = io::stdout().lock();
@@ -569,11 +593,7 @@ fn main() -> ExitCode {
                 Ok(code) => code,
                 Err(err) => {
                     eprintln!("error: {err:#}");
-                    if hook {
-                        ExitCode::from(INTERNAL_ERROR_EXIT_CODE)
-                    } else {
-                        command_error_exit(&err, inspecting, locking)
-                    }
+                    command_error_exit(&err, policy)
                 }
             }
         }
@@ -640,11 +660,11 @@ fn dispatch(
                 .is_ok();
                 if alive {
                     if json {
-                        let mut val = serde_json::to_value(&info)?;
-                        if let Some(obj) = val.as_object_mut() {
-                            obj.insert("running".to_owned(), serde_json::Value::Bool(true));
-                        }
-                        writeln!(out, "{}", serde_json::to_string_pretty(&val)?)?;
+                        let status = ServeStatus::Running {
+                            running: true,
+                            info,
+                        };
+                        writeln!(out, "{}", serde_json::to_string_pretty(&status)?)?;
                     } else {
                         writeln!(out, "ael server running (pid {})", info.pid)?;
                         writeln!(out, "  root:   {}", info.root.display())?;
@@ -657,12 +677,12 @@ fn dispatch(
                 }
             }
             if json {
-                let stopped = serde_json::json!({
-                    "running": false,
-                    "root": canon,
-                    "socket": serde_json::Value::Null,
-                    "pid": serde_json::Value::Null,
-                });
+                let stopped = ServeStatus::Stopped {
+                    running: false,
+                    root: canon,
+                    socket: None,
+                    pid: None,
+                };
                 writeln!(out, "{}", serde_json::to_string_pretty(&stopped)?)?;
             } else {
                 writeln!(out, "No running ael server for {}", canon.display())?;
@@ -693,7 +713,7 @@ fn dispatch(
             strict,
             base,
         } => {
-            let machine = json || ndjson || sarif;
+            let format = CheckOutputFormat::from_flags(json, ndjson, sarif, pretty);
             let mut request = CliCheckRequest {
                 strict,
                 base,
@@ -701,7 +721,7 @@ fn dispatch(
                 only_new,
             };
             let mut report = call_or_local(root, use_daemon, &request)?;
-            if !machine
+            if matches!(format, CheckOutputFormat::Text)
                 && report.is_readonly_spec_violation()
                 && io::stdin().is_terminal()
                 && io::stderr().is_terminal()
@@ -716,17 +736,22 @@ fn dispatch(
             } else {
                 exit_from_bool(report.passed())
             };
-            if ndjson {
-                for diagnostic in report.diagnostics() {
-                    serde_json::to_writer(&mut *out, diagnostic)?;
-                    writeln!(out)?;
+            match format {
+                CheckOutputFormat::Ndjson => {
+                    for diagnostic in report.diagnostics() {
+                        serde_json::to_writer(&mut *out, diagnostic)?;
+                        writeln!(out)?;
+                    }
                 }
-            } else if sarif {
-                writeln!(out, "{}", render_check_sarif_string(&report, pretty)?)?;
-            } else if json {
-                write_json(out, &report, true)?;
-            } else {
-                write!(out, "{}", report.render_text())?;
+                CheckOutputFormat::Sarif { pretty } => {
+                    writeln!(out, "{}", render_check_sarif_string(&report, pretty)?)?;
+                }
+                CheckOutputFormat::Json => {
+                    write_json(out, &report, true)?;
+                }
+                CheckOutputFormat::Text => {
+                    write!(out, "{}", report.render_text())?;
+                }
             }
             Ok(exit)
         }
@@ -800,7 +825,9 @@ fn dispatch(
             client: HookClient::ClaudeCode { event, base },
         } => match run_claude_hook(root, event, base, use_daemon, out) {
             Ok(()) => Ok(ExitCode::SUCCESS),
-            Err(err) if command_error_code(&err) == Some("missing_corpus") => Ok(ExitCode::SUCCESS),
+            Err(err) if command_error_code(&err) == Some(ApiErrorCode::MissingCorpus) => {
+                Ok(ExitCode::SUCCESS)
+            }
             Err(err) => Err(err),
         },
         Commands::Hook {
@@ -1282,11 +1309,15 @@ fn run_claude_hook(
     hook::write_output(out, response)
 }
 
-fn architect_session_enabled() -> bool {
+fn env_flag(name: &str) -> bool {
     matches!(
-        std::env::var("AEL_ARCHITECT").ok().as_deref(),
+        std::env::var(name).ok().as_deref(),
         Some("1" | "true" | "TRUE" | "yes" | "YES")
     )
+}
+
+fn architect_session_enabled() -> bool {
+    env_flag("AEL_ARCHITECT")
 }
 
 /// Dispatch a CLI request through the worktree's warm daemon over its per-worktree Unix domain
@@ -1311,10 +1342,7 @@ fn call_or_local<R: CliRpc>(root: &Path, use_daemon: bool, request: &R) -> Resul
 }
 
 fn daemon_disabled_by_env() -> bool {
-    matches!(
-        std::env::var("AEL_NO_DAEMON").ok().as_deref(),
-        Some("1" | "true" | "TRUE" | "yes" | "YES")
-    )
+    env_flag("AEL_NO_DAEMON")
 }
 
 fn open_engine(root: &Path) -> Result<Engine> {
@@ -1374,24 +1402,86 @@ fn write_report(
     }
 }
 
-fn command_error_code(err: &anyhow::Error) -> Option<&str> {
+#[derive(Clone, Copy)]
+enum CheckOutputFormat {
+    Text,
+    Json,
+    Ndjson,
+    Sarif { pretty: bool },
+}
+
+impl CheckOutputFormat {
+    const fn from_flags(json: bool, ndjson: bool, sarif: bool, pretty: bool) -> Self {
+        if ndjson {
+            Self::Ndjson
+        } else if sarif {
+            Self::Sarif { pretty }
+        } else if json {
+            Self::Json
+        } else {
+            Self::Text
+        }
+    }
+}
+
+#[derive(serde::Serialize)]
+#[serde(untagged)]
+enum ServeStatus {
+    Running {
+        running: bool,
+        #[serde(flatten)]
+        info: DaemonInfo,
+    },
+    Stopped {
+        running: bool,
+        root: PathBuf,
+        socket: Option<PathBuf>,
+        pid: Option<u32>,
+    },
+}
+
+#[derive(Clone, Copy)]
+enum CommandFailurePolicy {
+    Default,
+    ReadLookup,
+    Lock,
+    Reconcile,
+    Hook,
+}
+
+fn command_error_code(err: &anyhow::Error) -> Option<ApiErrorCode> {
     err.downcast_ref::<EngineError>()
-        .map(EngineError::code)
+        .map(|e| ApiErrorCode::from(e.code()))
         .or_else(|| {
             err.downcast_ref::<ApiErrorDetail>()
-                .map(|detail| detail.code.as_str())
+                .map(|detail| detail.code)
         })
 }
 
-/// `inspecting` and `locking` name the command that failed: a missing corpus is a lookup error
-/// only for the read commands, and a spec that `ael lock` refuses is a failure the user fixes.
-fn command_error_exit(err: &anyhow::Error, inspecting: bool, locking: bool) -> ExitCode {
+/// Map a structured command error to its CLI exit code according to the failing command's policy:
+/// a missing corpus is a lookup error only for read/reconcile commands, and a spec that `ael lock`
+/// or `ael reconcile` refuses is a failure the user fixes.
+fn command_error_exit(err: &anyhow::Error, policy: CommandFailurePolicy) -> ExitCode {
+    if matches!(policy, CommandFailurePolicy::Hook) {
+        return ExitCode::from(INTERNAL_ERROR_EXIT_CODE);
+    }
+    let inspecting = matches!(
+        policy,
+        CommandFailurePolicy::ReadLookup | CommandFailurePolicy::Reconcile
+    );
+    let locking = matches!(
+        policy,
+        CommandFailurePolicy::Lock | CommandFailurePolicy::Reconcile
+    );
     match command_error_code(err) {
-        Some("missing_corpus") if !inspecting => ExitCode::FAILURE,
-        Some("compile_error") if locking => ExitCode::FAILURE,
+        Some(ApiErrorCode::MissingCorpus) if !inspecting => ExitCode::FAILURE,
+        Some(ApiErrorCode::CompileError) if locking => ExitCode::FAILURE,
         Some(
-            "invalid_input" | "file_not_found" | "entity_not_found" | "entity_ambiguous"
-            | "missing_corpus",
+            ApiErrorCode::InvalidInput
+            | ApiErrorCode::FileNotFound
+            | ApiErrorCode::EntityNotFound
+            | ApiErrorCode::EntityAmbiguous
+            | ApiErrorCode::MissingCorpus,
         ) => ExitCode::from(USAGE_OR_LOOKUP_EXIT_CODE),
         _ => ExitCode::from(INTERNAL_ERROR_EXIT_CODE),
     }

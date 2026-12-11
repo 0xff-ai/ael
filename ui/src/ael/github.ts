@@ -1,6 +1,7 @@
 // Pure GitHub repository URL/workspace-ID helpers and browser-side `.ael/` spec fetcher.
 // Uses one GitHub Git Trees API call to discover `.ael/` paths and fetches file contents from
 // `raw.githubusercontent.com` (CORS-enabled and outside the GitHub API rate limit).
+import { z } from 'zod';
 
 export interface GithubRepository {
   owner: string;
@@ -66,16 +67,22 @@ export class GithubFetchError extends Error {
   }
 }
 
-interface TreeEntry {
-  path?: string;
-  type?: string;
-  size?: number;
-}
+const GithubCommitResponse = z.object({
+  sha: z.string().regex(SHA_PATTERN),
+});
 
-interface TreeResponse {
-  tree?: TreeEntry[];
-  truncated?: boolean;
-}
+const GithubTreeEntry = z.object({
+  path: z.string().optional(),
+  type: z.string().optional(),
+  size: z.number().optional(),
+});
+
+const GithubTreeResponse = z.object({
+  tree: z.array(GithubTreeEntry).optional(),
+  truncated: z.boolean().optional(),
+});
+
+type TreeEntry = z.infer<typeof GithubTreeEntry>;
 
 /** Resolve a GitHub branch, tag, or `HEAD` ref to a 40-char commit SHA via the public API. */
 export async function resolveGithubRef(
@@ -122,11 +129,11 @@ export async function resolveGithubRef(
       `GitHub returned ${res.status} while resolving ${parsed.owner}/${parsed.repo}@${ref}.`,
     );
   }
-  const body = (await res.json()) as { sha?: unknown };
-  if (typeof body.sha !== 'string' || !SHA_PATTERN.test(body.sha)) {
+  const parsedBody = GithubCommitResponse.safeParse(await res.json());
+  if (!parsedBody.success) {
     throw new GithubFetchError(502, 'github_error', 'GitHub returned an invalid commit SHA.');
   }
-  return { ...parsed, sha: body.sha };
+  return { ...parsed, sha: parsedBody.data.sha };
 }
 
 function isSpecInputPath(path: string): boolean {
@@ -181,7 +188,11 @@ export async function fetchGithubSpecFiles(
     );
   }
 
-  const data = (await treeRes.json()) as TreeResponse;
+  const parsedTree = GithubTreeResponse.safeParse(await treeRes.json());
+  if (!parsedTree.success) {
+    throw new GithubFetchError(502, 'github_error', 'GitHub returned an invalid tree response.');
+  }
+  const data = parsedTree.data;
   const entries = (data.tree ?? []).filter(
     (entry): entry is Required<Pick<TreeEntry, 'path'>> & TreeEntry =>
       entry.type === 'blob' && typeof entry.path === 'string' && isSpecInputPath(entry.path),

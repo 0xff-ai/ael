@@ -8,12 +8,11 @@ import { PreviewCard } from '@base-ui/react/preview-card';
 import { GraphIcon } from '@phosphor-icons/react';
 import { Link } from '@tanstack/react-router';
 import { type FocusEvent, type ReactNode, useState } from 'react';
-import { type EntityKey, keyOf } from '../ael/keys';
+import { type EntityKey, keyOf, kindPlural } from '../ael/keys';
 import { bodyOf, type ComponentSpec, type ShowEntityDetail } from '../ael/schema';
 import { carried, shellSearch } from '../ael/search';
 import { titleOf } from '../ael/title';
 import { ForbidIcon, KindIcon, Prose, Ref, useScope } from '../atoms';
-import { kindPlural } from '../reading/order';
 import { useCoarse } from '../theme/media';
 import {
   type BoundaryEdge,

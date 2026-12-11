@@ -143,8 +143,9 @@ export const PLACEMENT: Placements = {
  * `headline` is the peek (the statement alone), `prose` the words a person wrote (the reading
  * default), `full` everything (the entity page).
  */
-export const DENSITIES = ['headline', 'prose', 'full'] as const;
-export type Density = (typeof DENSITIES)[number];
+import { DENSITIES, type Density } from '../ael/search';
+
+export { DENSITIES, type Density };
 
 type DensityTable = {
   readonly [K in EntityKind]: { readonly [F in keyof SpecOf<K>]-?: Density };

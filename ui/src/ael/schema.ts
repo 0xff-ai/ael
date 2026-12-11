@@ -7,6 +7,7 @@ import {
   type ResolvedAnchor,
   Rule,
   ShowReport,
+  type SourceAnchor,
 } from './schema.generated';
 
 export * from './schema.generated';
@@ -15,6 +16,8 @@ export {
   Step as FlowStep,
 } from './schema.generated';
 export type EntityRef = EntityKey;
+export type CodeRef = SourceAnchor;
+export type VerifierRef = SourceAnchor;
 export type AnchorLockKind = NonNullable<ResolvedAnchor['locked']>;
 
 type ShowVariant = (typeof ShowReport.options)[number];

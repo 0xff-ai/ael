@@ -8,6 +8,7 @@ use ael_model::{
     Change, Diagnostic, EntityKey, Graph, Rule, Severity, UnusedWaiver, WaivedDiagnostic, Workspace,
 };
 use askama::Template;
+use itertools::Itertools as _;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use similar::{ChangeTag, TextDiff};
@@ -486,12 +487,7 @@ impl<'a> UnusedWaiverView<'a> {
         Self {
             change_id: &u.change_id,
             rule: &u.rule,
-            scope: u
-                .scope
-                .iter()
-                .map(ToString::to_string)
-                .collect::<Vec<_>>()
-                .join(", "),
+            scope: u.scope.iter().join(", "),
             reason: &u.reason,
         }
     }

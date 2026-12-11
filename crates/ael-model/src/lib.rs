@@ -8,6 +8,7 @@ pub mod graph;
 pub mod lock;
 pub mod rule;
 mod rules;
+pub mod views;
 pub mod workspace;
 
 #[cfg(test)]
@@ -22,9 +23,9 @@ pub use entity::{
     DataIntegrity, Effect, EffectSpec, Entity, EntityBody, EntityId, EntityKey, EntityKind,
     FileRef, FlowMode, FlowRef, ForbidRule, GlobRef, ImplBinding, InvariantCategory, InvariantRef,
     LabelRef, Mechanism, MergedImplBinding, MergedSecurityBinding, OperationRef, PackId,
-    Persistence, Privilege, SecurityBinding, StateAccess, StateForm, Step, StepTarget, SymbolRef,
-    TradeoffDirection, TradeoffSide, Transition, VerifierAnchor, VerifierKind, VerifierRef,
-    Visibility, entity_key_map,
+    Persistence, Privilege, SecurityBinding, SourceAnchor, StateAccess, StateForm, Step,
+    StepTarget, SymbolRef, TradeoffDirection, TradeoffSide, Transition, VerifierAnchor,
+    VerifierKind, VerifierRef, Visibility, entity_key_map,
 };
 pub use graph::{
     ConfigGateSpec, Edge, EdgeRel, ForbiddenOrigin, Graph, OpTransitiveClosure, ParsedBound,
@@ -33,4 +34,17 @@ pub use graph::{
 pub use lock::{LockedEntity, LockedFile, LockedLabel, LockedSignature, LockedSymbol, Lockfile};
 pub use rule::{Rule, RuleCategory};
 pub use strum::VariantArray;
+pub use views::{
+    AlsoInScopeDto, AnchorLockKind, AnchoredSymbolDto, BoundVerifierDto, ChangeRelation,
+    CodeSnippet, ComponentDeps, ContextEnvelope, ContractNoteCode, ContractNoteDto, CorpusStatus,
+    CoverageSummary, DEFAULT_HISTORY_COMMIT_LIMIT, DEFAULT_MAX_TOKENS, DecisionRefDto, EditContract,
+    EditContractBatch, EditContractItem, EffectForbidDto, EffectiveForbid, EntityConfigGate,
+    FileKind, ForbidRuleDto, GitCommitSummary, GitHistoryStatus, GitRefSummary, GitRevisions,
+    GitState, HistoryAssumption, HistoryBatch, HistoryBatchItem, HistoryChange,
+    HistoryGitProvenance, HistoryReport, ItemError, ItemErrorCode, LockState, MIN_SHALLOW_COMMITS,
+    MapComponent, MapEffectForbid, MapLockStatus, MapReport, MapRule, OmittedSection,
+    OperationContractDto, OperationFootprint, OwnerRef, ProvenanceCommit, ProvenanceEvent,
+    RenderedContext, ResolvedAnchor, ScopeLevel, ScopedRuleDto, ShowEntityDetail, TokenBudget,
+    UnresolvedAnchor,
+};
 pub use workspace::{Change, Waiver, WaiverRule, Workspace};

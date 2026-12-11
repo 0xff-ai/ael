@@ -23,12 +23,15 @@ ael-model.workspace = true
 anyhow.workspace = true
 axum.workspace = true
 blake3.workspace = true
+camino.workspace = true
 clap = { workspace = true, features = ["env"] }
+fs-err.workspace = true
 http-body-util.workspace = true
 hyper.workspace = true
 hyper-util.workspace = true
 indicatif.workspace = true
 inquire.workspace = true
+itertools.workspace = true
 owo-colors.workspace = true
 reqwest.workspace = true
 rustix.workspace = true

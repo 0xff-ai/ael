@@ -2,12 +2,12 @@
 
 use std::borrow::{Borrow, Cow};
 use std::collections::{BTreeMap, BTreeSet};
-use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
-use std::sync::atomic::{AtomicUsize, Ordering};
 
 use anyhow::{Context, Result, ensure};
+use fs_err as fs;
+use rayon::prelude::*;
 
 use crate::git::{discover_repo_and_prefix, repo_source_files};
 use crate::langs::typescript::{TypeScriptLang, TypeScriptModule, package_declares_esm};
@@ -19,6 +19,25 @@ use crate::model::{
     LabelSpan, LanguageId, ResolvedImportTarget, SymbolKind, SymbolSpan,
 };
 use crate::paths::{CompiledGlobSet, EXCLUDED_DIRS, normalize_repo_path, supported_source};
+
+/// Mode controlling how a [`FileUpdate`] is applied to a [`SymbolIndex`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FileUpdateMode {
+    /// Insert a newly observed production source file into both the production and verification indices.
+    InsertProduction,
+    /// Insert a newly observed ignored/test file into the verification index only.
+    InsertVerificationOnly,
+    /// Replace an existing indexed file, preserving its production vs verification-only membership.
+    Replace,
+}
+
+/// Single file change passed into [`SymbolIndex::apply_batch`].
+#[derive(Debug, Clone)]
+pub struct FileUpdate {
+    pub path: String,
+    pub bytes: Vec<u8>,
+    pub mode: FileUpdateMode,
+}
 
 /// Context passed into [`crate::langs::LanguageSpec::resolve_import`] for language-agnostic
 /// import target resolution without allocating per-import file sets.
@@ -357,8 +376,7 @@ impl SymbolIndex {
         let mut index = Self::for_checkout(repo_root);
         let ignore_set = CompiledGlobSet::compile(ignore_paths);
         let files = Self::source_inputs(repo_root);
-        let workers = worker_count(files.len());
-        if workers <= 1 {
+        if files.len() <= 1 {
             for file in &files {
                 if let Ok(bytes) = fs::read(repo_root.join(file)) {
                     index.insert_discovered_file(
@@ -370,44 +388,52 @@ impl SymbolIndex {
             }
             return index;
         }
-        let prepared = parallel_map(&files, workers, |file| {
-            let bytes = fs::read(repo_root.join(file)).ok()?;
-            let source = String::from_utf8_lossy(&bytes);
-            prepare_discovered_file(file, &source, &ignore_set)
-        });
+        let prepared: Vec<_> = files
+            .par_iter()
+            .filter_map(|file| {
+                let bytes = fs::read(repo_root.join(file)).ok()?;
+                let source = String::from_utf8_lossy(&bytes);
+                prepare_discovered_file(file, &source, &ignore_set)
+            })
+            .collect();
         for item in prepared {
             index.insert_prepared(item, false);
         }
         index
     }
 
-    /// Parse a batch of `(path, bytes, production, replace)` file updates in parallel and insert
-    /// them deterministically in input order.
-    pub fn apply_batch(&mut self, updates: &[(String, Vec<u8>, bool, bool)]) {
-        let workers = worker_count(updates.len());
-        if workers <= 1 {
-            for (path, bytes, production, replace) in updates {
-                let source = String::from_utf8_lossy(bytes);
-                if *replace {
-                    self.replace_file(path, &source);
-                } else if *production {
-                    self.insert(path, &source);
-                } else {
-                    self.insert_verification_only(path, &source);
+    /// Parse a batch of [`FileUpdate`]s in parallel and insert them deterministically in input order.
+    pub fn apply_batch(&mut self, updates: &[FileUpdate]) {
+        if updates.len() <= 1 {
+            for update in updates {
+                let source = String::from_utf8_lossy(&update.bytes);
+                match update.mode {
+                    FileUpdateMode::Replace => self.replace_file(&update.path, &source),
+                    FileUpdateMode::InsertProduction => self.insert(&update.path, &source),
+                    FileUpdateMode::InsertVerificationOnly => {
+                        self.insert_verification_only(&update.path, &source);
+                    }
                 }
             }
             return;
         }
-        let prepared = parallel_map(updates, workers, |(path, bytes, production, replace)| {
-            let source = String::from_utf8_lossy(bytes);
-            let effective_production = if *replace {
-                self.contains_file(path) || !self.verification.items.by_file.contains_key(path)
-            } else {
-                *production
-            };
-            prepare_with_scope(path, &source, effective_production)
-                .map(|item| (item, *replace))
-        });
+        let prepared: Vec<_> = updates
+            .par_iter()
+            .filter_map(|update| {
+                let source = String::from_utf8_lossy(&update.bytes);
+                let (effective_production, is_replace) = match update.mode {
+                    FileUpdateMode::Replace => (
+                        self.contains_file(&update.path)
+                            || !self.verification.items.by_file.contains_key(&update.path),
+                        true,
+                    ),
+                    FileUpdateMode::InsertProduction => (true, false),
+                    FileUpdateMode::InsertVerificationOnly => (false, false),
+                };
+                prepare_with_scope(&update.path, &source, effective_production)
+                    .map(|item| (item, is_replace))
+            })
+            .collect();
         for (item, replace) in prepared {
             self.insert_prepared(item, replace);
         }
@@ -658,17 +684,19 @@ impl SymbolIndex {
                 .with_context(|| format!("reading {file} blob at {rev}"))?;
             blobs.push((file, blob.data.clone()));
         }
-        let workers = worker_count(blobs.len());
-        if workers <= 1 {
+        if blobs.len() <= 1 {
             for (file, data) in &blobs {
                 index.insert_discovered_file(file, &String::from_utf8_lossy(data), &ignore_set);
             }
             return Ok(index);
         }
-        let prepared = parallel_map(&blobs, workers, |(file, data)| {
-            let source = String::from_utf8_lossy(data);
-            prepare_discovered_file(file, &source, &ignore_set)
-        });
+        let prepared: Vec<_> = blobs
+            .par_iter()
+            .filter_map(|(file, data)| {
+                let source = String::from_utf8_lossy(data);
+                prepare_discovered_file(file, &source, &ignore_set)
+            })
+            .collect();
         for item in prepared {
             index.insert_prepared(item, false);
         }
@@ -1433,50 +1461,6 @@ struct ParsedSource {
     go_file: Option<go::GoFile>,
     rust_facts: Option<RustFileRouting>,
     c_includes: Option<Vec<c::Include>>,
-}
-
-fn worker_count(items: usize) -> usize {
-    std::thread::available_parallelism()
-        .map(std::num::NonZeroUsize::get)
-        .unwrap_or(1)
-        .min(items)
-}
-
-fn parallel_map<T: Sync, R: Send>(
-    items: &[T],
-    workers: usize,
-    work: impl Fn(&T) -> Option<R> + Sync,
-) -> Vec<R> {
-    let cursor = AtomicUsize::new(0);
-    let mut batches: Vec<Vec<(usize, R)>> = std::thread::scope(|scope| {
-        let mut handles = Vec::with_capacity(workers);
-        for _ in 0..workers {
-            handles.push(scope.spawn(|| {
-                let mut local = Vec::new();
-                loop {
-                    let idx = cursor.fetch_add(1, Ordering::Relaxed);
-                    let Some(item) = items.get(idx) else {
-                        break;
-                    };
-                    if let Some(result) = work(item) {
-                        local.push((idx, result));
-                    }
-                }
-                local
-            }));
-        }
-        handles
-            .into_iter()
-            .map(|handle| handle.join().expect("AST indexing worker panicked"))
-            .collect()
-    });
-    let total: usize = batches.iter().map(Vec::len).sum();
-    let mut ordered = Vec::with_capacity(total);
-    for batch in &mut batches {
-        ordered.append(batch);
-    }
-    ordered.sort_unstable_by_key(|(idx, _)| *idx);
-    ordered.into_iter().map(|(_, result)| result).collect()
 }
 
 fn prepare_discovered_file(

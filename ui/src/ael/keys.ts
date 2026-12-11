@@ -70,3 +70,6 @@ export const parseKey = (s: string): EntityKey | null => {
 };
 
 export const layerOf = (kind: EntityKind): Layer => LAYER[kind];
+
+export const kindPlural = (kind: EntityKind): string =>
+  `${kind.charAt(0).toUpperCase()}${kind.slice(1)}s`;

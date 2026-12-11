@@ -53,7 +53,7 @@ impl<'a> EntityProvenanceTracer<'a> {
             git: GitRepo::new(repo_root),
             ns: entity.key.kind.as_str(),
             canonical_id: entity.key.id.as_str(),
-            aliases: entity.aliases.iter().map(String::as_str).collect(),
+            aliases: entity.aliases.iter().map(|a| a.as_str()).collect(),
             tracked_names,
         }
     }

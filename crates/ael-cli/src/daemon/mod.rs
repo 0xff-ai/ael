@@ -37,21 +37,46 @@ pub(crate) const DEFAULT_IDLE_SECS: u64 = 900;
 const DEFAULT_WATCHDOG_MS: u64 = 30_000;
 const TAILSCALE_STARTUP_BUF_MAX: usize = 8 * 1024;
 
+/// How the HTTP listener serves Workbench UI assets.
+#[derive(Debug, Clone)]
+pub(crate) enum UiMode {
+    /// Serve `/api/*` only; disable static Workbench UI assets.
+    ApiOnly,
+    /// Serve the embedded Workbench UI bundle.
+    Embedded,
+    /// Serve Workbench UI assets from a directory on disk (e.g. `ui/dist`).
+    Dir(PathBuf),
+}
+
+/// Network exposure mode for the HTTP listener.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ExposeMode {
+    Local,
+    Tailscale,
+}
+
+/// Listener mode for `ael serve` — makes invalid flag combinations (`uds_only + tailscale`,
+/// `api_only + ui_dir`) unrepresentable.
+#[derive(Debug, Clone)]
+pub(crate) enum ServerMode {
+    UdsOnly,
+    Http {
+        addr: SocketAddr,
+        ui: UiMode,
+        expose: ExposeMode,
+    },
+}
+
 /// Configuration for running a per-worktree server (`ael serve`).
 #[derive(Debug, Clone)]
 pub(crate) struct DaemonRunConfig {
     pub(crate) root: PathBuf,
     /// Workspaces served beside `self` (`ael serve --workspace NAME=DIR`).
     pub(crate) workspaces: Vec<NamedWorkspace>,
-    /// Optional TCP bind address for HTTP UI + `/api/*` (e.g. `127.0.0.1:5273`).
-    pub(crate) http_addr: Option<SocketAddr>,
-    /// Optional built UI static assets directory (e.g. `ui/dist`).
-    pub(crate) ui_dir: Option<PathBuf>,
-    pub(crate) api_only: bool,
+    /// UDS-only background mode vs HTTP Workbench/API mode.
+    pub(crate) mode: ServerMode,
     /// Auto-exit after this many idle seconds (`0` disables idle shutdown).
     pub(crate) idle_secs: u64,
-    /// Expose the local HTTP server over Tailscale HTTPS via foreground `tailscale serve`.
-    pub(crate) tailscale: bool,
     /// Foreground interactive mode: stop any existing server for this worktree before binding,
     /// and handle `SIGHUP` gracefully in addition to `SIGINT`/`SIGTERM`.
     pub(crate) foreground: bool,
@@ -89,21 +114,27 @@ async fn run_daemon(cfg: DaemonRunConfig) -> Result<()> {
         .canonicalize()
         .with_context(|| format!("resolving root {}", cfg.root.display()))?;
     let named_workspaces = resolve_named_workspaces(&cfg.workspaces)?;
-    let ui_dir = cfg
-        .ui_dir
-        .as_ref()
-        .map(|dir| {
-            let canonical = dir
-                .canonicalize()
-                .with_context(|| format!("resolving UI directory {}", dir.display()))?;
-            anyhow::ensure!(
-                canonical.is_dir(),
-                "{} is not a UI directory",
-                canonical.display()
-            );
-            Ok::<_, anyhow::Error>(canonical)
-        })
-        .transpose()?;
+    let (http_addr, ui_dir, api_only, expose) = match &cfg.mode {
+        ServerMode::UdsOnly => (None, None, false, ExposeMode::Local),
+        ServerMode::Http { addr, ui, expose } => {
+            let (ui_dir, api_only) = match ui {
+                UiMode::ApiOnly => (None, true),
+                UiMode::Embedded => (None, false),
+                UiMode::Dir(dir) => {
+                    let canonical = dir
+                        .canonicalize()
+                        .with_context(|| format!("resolving UI directory {}", dir.display()))?;
+                    anyhow::ensure!(
+                        canonical.is_dir(),
+                        "{} is not a UI directory",
+                        canonical.display()
+                    );
+                    (Some(canonical), false)
+                }
+            };
+            (Some(*addr), ui_dir, api_only, *expose)
+        }
+    };
 
     if cfg.foreground {
         let _ = stop_existing_daemon(&canonical_root).await;
@@ -135,7 +166,7 @@ async fn run_daemon(cfg: DaemonRunConfig) -> Result<()> {
     let uds_listener = UnixListener::bind(&socket_path)
         .with_context(|| format!("binding Unix socket {}", socket_path.display()))?;
 
-    let (tcp_listener, local_http_url, bound_port) = if let Some(addr) = cfg.http_addr {
+    let (tcp_listener, local_http_url, bound_port) = if let Some(addr) = http_addr {
         let listener = TcpListener::bind(addr)
             .await
             .with_context(|| format!("binding HTTP listener on {addr}"))?;
@@ -146,14 +177,12 @@ async fn run_daemon(cfg: DaemonRunConfig) -> Result<()> {
         (None, None, None)
     };
 
-    let (tailscale_child, advertised_url) = if cfg.tailscale {
-        let Some(bound) = bound_port else {
-            bail!("--tailscale requires an HTTP listener (cannot be combined with --uds-only)");
-        };
-        let (child, ts_url) = start_tailscale_serve(bound).await?;
-        (Some(child), Some(ts_url))
-    } else {
-        (None, local_http_url.clone())
+    let (tailscale_child, advertised_url) = match (expose, bound_port) {
+        (ExposeMode::Tailscale, Some(bound)) => {
+            let (child, ts_url) = start_tailscale_serve(bound).await?;
+            (Some(child), Some(ts_url))
+        }
+        _ => (None, local_http_url.clone()),
     };
 
     let binary_id = current_binary_id();
@@ -165,7 +194,7 @@ async fn run_daemon(cfg: DaemonRunConfig) -> Result<()> {
             socket_path.clone(),
             advertised_url.clone(),
             ui_dir,
-            cfg.api_only,
+            api_only,
             Arc::clone(&shutdown),
         )
         .with_named_workspaces(named_workspaces),
@@ -185,18 +214,38 @@ async fn run_daemon(cfg: DaemonRunConfig) -> Result<()> {
 
     if let Some(local_url) = &local_http_url {
         eprintln!("ael serve listening on {local_url}");
-        if cfg.tailscale
+        if expose == ExposeMode::Tailscale
             && let Some(ts_url) = &advertised_url
         {
             eprintln!("  tailscale: {ts_url}");
         }
         eprintln!("  socket:    {}", socket_path.display());
-        if let Some(dir) = &cfg.ui_dir {
-            eprintln!("  assets:    {}", dir.display());
-        } else if cfg.api_only || !router::has_embedded_ui() {
-            eprintln!("  mode:      api-only (point Vite dev proxy at {local_url})");
-        } else {
-            eprintln!("  assets:    embedded Workbench");
+        match &cfg.mode {
+            ServerMode::Http {
+                ui: UiMode::Dir(dir),
+                ..
+            } => {
+                eprintln!("  assets:    {}", dir.display());
+            }
+            ServerMode::Http {
+                ui: UiMode::ApiOnly,
+                ..
+            } => {
+                eprintln!("  mode:      api-only (point Vite dev proxy at {local_url})");
+            }
+            ServerMode::Http {
+                ui: UiMode::Embedded,
+                ..
+            } if !router::has_embedded_ui() => {
+                eprintln!("  mode:      api-only (point Vite dev proxy at {local_url})");
+            }
+            ServerMode::Http {
+                ui: UiMode::Embedded,
+                ..
+            } => {
+                eprintln!("  assets:    embedded Workbench");
+            }
+            ServerMode::UdsOnly => {}
         }
     }
 

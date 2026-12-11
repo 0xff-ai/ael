@@ -2,7 +2,6 @@
 //! loading, and `.gen/` management.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::fs;
 #[cfg(unix)]
 use std::io::Write as _;
 #[cfg(unix)]
@@ -12,6 +11,7 @@ use std::str::FromStr;
 
 use ael_model::PackId;
 use anyhow::{Context, Result, bail};
+use fs_err as fs;
 use kcl_ast::ast::Module;
 use serde::Deserialize;
 use walkdir::WalkDir;
@@ -97,12 +97,9 @@ impl KclManifest {
             }
             Ok(_) => {}
             Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(Self::default()),
-            Err(err) => {
-                return Err(err).with_context(|| format!("inspecting {}", manifest.display()));
-            }
+            Err(err) => return Err(err.into()),
         }
-        let text = fs::read_to_string(&manifest)
-            .with_context(|| format!("reading {}", manifest.display()))?;
+        let text = fs::read_to_string(&manifest)?;
         toml::from_str(&text).with_context(|| format!("parsing {}", manifest.display()))
     }
 
@@ -173,8 +170,7 @@ impl WorkspaceLayout {
     /// Returns an error if `ael_dir` is a symlink, cannot be resolved/walked, contains a symlink
     /// outside `.gen/` and `.git/`, or `kcl.mod` is invalid TOML.
     pub(crate) fn discover(ael_dir: &Path) -> Result<Self> {
-        let ael_meta = fs::symlink_metadata(ael_dir)
-            .with_context(|| format!("inspecting AEL directory {}", ael_dir.display()))?;
+        let ael_meta = fs::symlink_metadata(ael_dir)?;
         if ael_meta.file_type().is_symlink() {
             bail!(
                 "symlinked `.ael/` directory is not allowed: {}",
@@ -205,8 +201,7 @@ impl WorkspaceLayout {
             let path = entry.path();
             let rel = path.strip_prefix(&ael_dir).unwrap_or(path);
 
-            let symlink_meta = fs::symlink_metadata(path)
-                .with_context(|| format!("inspecting {}", path.display()))?;
+            let symlink_meta = fs::symlink_metadata(path)?;
             if entry.file_type().is_symlink() || symlink_meta.file_type().is_symlink() {
                 bail!(
                     "symlink `{}` is not allowed inside `.ael/` ({})",
@@ -276,7 +271,7 @@ pub(crate) fn reject_if_symlink(path: &Path) -> Result<()> {
         }
         Ok(_) => Ok(()),
         Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(()),
-        Err(err) => Err(err).with_context(|| format!("inspecting {}", path.display())),
+        Err(err) => Err(err.into()),
     }
 }
 
@@ -293,7 +288,7 @@ pub(crate) fn reject_symlinks_under(root: &Path) -> Result<()> {
         Ok(meta) if !meta.is_dir() => return Ok(()),
         Ok(_) => {}
         Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(()),
-        Err(err) => return Err(err).with_context(|| format!("inspecting {}", root.display())),
+        Err(err) => return Err(err.into()),
     }
 
     for entry in WalkDir::new(root).follow_links(false).sort_by_file_name() {
@@ -312,7 +307,7 @@ pub(crate) fn reject_symlinks_under(root: &Path) -> Result<()> {
         let meta = match fs::symlink_metadata(path) {
             Ok(meta) => meta,
             Err(err) if err.kind() == std::io::ErrorKind::NotFound => continue,
-            Err(err) => return Err(err).with_context(|| format!("inspecting {}", path.display())),
+            Err(err) => return Err(err.into()),
         };
         if entry.file_type().is_symlink() || meta.file_type().is_symlink() {
             bail!("refusing to write through symlink {}", path.display());
@@ -339,7 +334,7 @@ pub(crate) fn ensure_real_dir(dir: &Path) -> Result<()> {
         }
         Ok(_) => return Ok(()),
         Err(err) if err.kind() == std::io::ErrorKind::NotFound => {}
-        Err(err) => return Err(err).with_context(|| format!("inspecting {}", dir.display())),
+        Err(err) => return Err(err.into()),
     }
 
     if let Some(parent) = dir.parent()
@@ -351,8 +346,7 @@ pub(crate) fn ensure_real_dir(dir: &Path) -> Result<()> {
     match fs::create_dir(dir) {
         Ok(()) => Ok(()),
         Err(err) if err.kind() == std::io::ErrorKind::AlreadyExists => {
-            let meta = fs::symlink_metadata(dir)
-                .with_context(|| format!("inspecting {}", dir.display()))?;
+            let meta = fs::symlink_metadata(dir)?;
             if meta.file_type().is_symlink() {
                 bail!("refusing to write through symlink {}", dir.display());
             }
@@ -365,15 +359,14 @@ pub(crate) fn ensure_real_dir(dir: &Path) -> Result<()> {
             Ok(())
         }
         Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
-            fs::create_dir_all(dir).with_context(|| format!("creating {}", dir.display()))?;
-            let meta = fs::symlink_metadata(dir)
-                .with_context(|| format!("inspecting {}", dir.display()))?;
+            fs::create_dir_all(dir)?;
+            let meta = fs::symlink_metadata(dir)?;
             if meta.file_type().is_symlink() {
                 bail!("refusing to write through symlink {}", dir.display());
             }
             Ok(())
         }
-        Err(err) => Err(err).with_context(|| format!("creating {}", dir.display())),
+        Err(err) => Err(err.into()),
     }
 }
 
@@ -443,7 +436,7 @@ pub(crate) fn write_if_changed(path: &Path, content: &str) -> Result<()> {
     }
     #[cfg(not(unix))]
     {
-        fs::write(path, content).with_context(|| format!("writing {}", path.display()))?;
+        fs::write(path, content)?;
         Ok(())
     }
     #[cfg(unix)]
@@ -455,7 +448,7 @@ pub(crate) fn write_if_changed(path: &Path, content: &str) -> Result<()> {
 
         let mut staged = tempfile::Builder::new()
             .prefix(&format!(".{file_name}.tmp.{}.", std::process::id()))
-            .permissions(fs::Permissions::from_mode(0o666))
+            .permissions(std::fs::Permissions::from_mode(0o666))
             .tempfile_in(parent)
             .with_context(|| format!("creating a staging file in {}", parent.display()))?;
         staged

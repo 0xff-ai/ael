@@ -6,6 +6,7 @@ use ael_ast::LanguageId;
 use ael_kcl::CompactTemplateState;
 use ael_model::{Rule, RuleCategory, Severity, VariantArray as _};
 use askama::Template;
+use itertools::Itertools as _;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
@@ -396,11 +397,7 @@ pub fn rules_reference(filter: Option<&str>) -> EngineResult<RulesReference> {
         });
     }
 
-    let categories = RuleCategory::VARIANTS
-        .iter()
-        .map(AsRef::as_ref)
-        .collect::<Vec<_>>()
-        .join(", ");
+    let categories = RuleCategory::VARIANTS.iter().map(AsRef::as_ref).join(", ");
     Err(EngineError::InvalidInput(format!(
         "unknown rule or category `{query}` (available categories: {categories}; example rule slug: `security/taint`)"
     )))

@@ -1,7 +1,6 @@
 //! Public-symbol coverage summaries and default production ignore filter.
 
 use ael_ast::IgnoreFilter;
-use serde::{Deserialize, Serialize};
 
 /// Repo-relative path globs excluded from production drift indexing by default.
 ///
@@ -42,9 +41,4 @@ pub fn effective_ignore_filter(custom: &[String]) -> IgnoreFilter {
     IgnoreFilter::new(patterns)
 }
 
-/// Coverage of public declarations in the indexed production source.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
-pub struct CoverageSummary {
-    pub modeled_public_symbols: usize,
-    pub total_public_symbols: usize,
-}
+pub use ael_model::CoverageSummary;

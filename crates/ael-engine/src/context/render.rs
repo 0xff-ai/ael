@@ -6,6 +6,7 @@ use ael_model::{
     ComponentForbid, ComponentUse, ConfigGateSpec, Entity, EntityKey, EntityKind, StepTarget,
 };
 use askama::Template;
+use itertools::Itertools as _;
 use serde_json::Value;
 
 use crate::context::{
@@ -70,11 +71,7 @@ impl ContextEnvelope {
         let title = if self.roots.is_empty() {
             "no match".to_string()
         } else {
-            self.roots
-                .iter()
-                .map(ToString::to_string)
-                .collect::<Vec<_>>()
-                .join(", ")
+            self.roots.iter().join(", ")
         };
 
         let visible_entities: Vec<&Entity> = self
@@ -155,21 +152,19 @@ impl ContextEnvelope {
             if let Some(op) = e.as_operation()
                 && !op.effects.forbids.is_empty()
             {
-                let effs: Vec<&str> = op.effects.forbids.iter().map(AsRef::as_ref).collect();
                 must_not_violate_effects.push(format!(
                     "`{}` forbids effects: [{}]",
                     e.key,
-                    effs.join(", ")
+                    op.effects.forbids.iter().join(", ")
                 ));
                 emitted_effect_entities.insert(&e.key);
             } else if let Some(flow) = e.as_flow()
                 && !flow.effects.forbids.is_empty()
             {
-                let effs: Vec<&str> = flow.effects.forbids.iter().map(AsRef::as_ref).collect();
                 must_not_violate_effects.push(format!(
                     "`{}` forbids effects: [{}]",
                     e.key,
-                    effs.join(", ")
+                    flow.effects.forbids.iter().join(", ")
                 ));
                 emitted_effect_entities.insert(&e.key);
             }
@@ -178,10 +173,9 @@ impl ContextEnvelope {
             if emitted_effect_entities.contains(flow_key) || forbids.is_empty() {
                 continue;
             }
-            let effs: Vec<&str> = forbids.iter().map(AsRef::as_ref).collect();
             must_not_violate_effects.push(format!(
                 "`{flow_key}` forbids effects: [{}]",
-                effs.join(", ")
+                forbids.iter().join(", ")
             ));
         }
 
@@ -208,11 +202,13 @@ impl ContextEnvelope {
                 if let Some(bounds) = self.entity_bounds.get(&e.key)
                     && !bounds.is_empty()
                 {
-                    let formatted: Vec<_> = bounds
-                        .iter()
-                        .map(|b| format_bound_inline(b, false))
-                        .collect();
-                    details.push(format!("`bounds`: {}", formatted.join(", ")));
+                    details.push(format!(
+                        "`bounds`: {}",
+                        bounds
+                            .iter()
+                            .map(|b| format_bound_inline(b, false))
+                            .join(", ")
+                    ));
                 }
                 if let Some(gates) = gates_by_entity.get(&e.key)
                     && !gates.is_empty()
@@ -339,15 +335,17 @@ impl ContextEnvelope {
                                 ));
                             }
                         } else {
-                            let uses: Vec<_> =
-                                deps.uses.iter().map(|u| u.target.to_string()).collect();
-                            details.push(format!("`uses`: {}", uses.join(", ")));
+                            details.push(format!(
+                                "`uses`: {}",
+                                deps.uses.iter().map(|u| &u.target).join(", ")
+                            ));
                         }
                     }
                     if !deps.forbids.is_empty() && !is_root {
-                        let forbids: Vec<_> =
-                            deps.forbids.iter().map(|f| f.target.to_string()).collect();
-                        details.push(format!("`forbids`: {}", forbids.join(", ")));
+                        details.push(format!(
+                            "`forbids`: {}",
+                            deps.forbids.iter().map(|f| &f.target).join(", ")
+                        ));
                     }
                 }
                 append_extra_fields(&cmp.extra, &[], &mut details);
@@ -413,8 +411,7 @@ impl ContextEnvelope {
                 if let Some(bind) = self.impl_bindings.get(&iface.key)
                     && !bind.code.is_empty()
                 {
-                    let anchors: Vec<_> = bind.code.iter().map(ToString::to_string).collect();
-                    details.push(format!("`anchors`: {}", anchors.join(", ")));
+                    details.push(format!("`anchors`: {}", bind.code.iter().join(", ")));
                 }
                 append_extra_fields(&iface.extra, &["protocol"], &mut details);
                 EntitySectionItem {
@@ -440,7 +437,6 @@ impl ContextEnvelope {
                         details.push(format!("`phases`: [{}]", spec.phases.join(", ")));
                     }
                     for t in &spec.transitions {
-                        let via: Vec<_> = t.via.iter().map(ToString::to_string).collect();
                         let condition = t
                             .condition
                             .as_deref()
@@ -450,7 +446,7 @@ impl ContextEnvelope {
                             "`{} -> {}` via [{}]{condition}",
                             t.from,
                             t.to,
-                            via.join(", ")
+                            t.via.iter().join(", ")
                         ));
                     }
                 }
@@ -490,9 +486,10 @@ impl ContextEnvelope {
                         details.push(format!("`post`: {}", spec.post.join("; ")));
                     }
                     if !spec.effects.forbids.is_empty() {
-                        let effs: Vec<&str> =
-                            spec.effects.forbids.iter().map(AsRef::as_ref).collect();
-                        details.push(format!("`effects.forbids`: [{}]", effs.join(", ")));
+                        details.push(format!(
+                            "`effects.forbids`: [{}]",
+                            spec.effects.forbids.iter().join(", ")
+                        ));
                     }
                 }
                 if let Some(fp) = footprints_by_op.get(&op.key) {
@@ -567,8 +564,10 @@ impl ContextEnvelope {
                 let spec = flow.as_flow()?;
                 let mut details = Vec::new();
                 if !spec.effects.forbids.is_empty() {
-                    let effs: Vec<&str> = spec.effects.forbids.iter().map(AsRef::as_ref).collect();
-                    details.push(format!("`effects.forbids`: [{}]", effs.join(", ")));
+                    details.push(format!(
+                        "`effects.forbids`: [{}]",
+                        spec.effects.forbids.iter().join(", ")
+                    ));
                 }
                 if let Some(gates) = gates_by_entity.get(&flow.key)
                     && !gates.is_empty()
@@ -621,11 +620,13 @@ impl ContextEnvelope {
                 if let Some(bounds) = self.entity_bounds.get(&req.key)
                     && !bounds.is_empty()
                 {
-                    let formatted: Vec<_> = bounds
-                        .iter()
-                        .map(|b| format_bound_inline(b, false))
-                        .collect();
-                    details.push(format!("`bounds`: {}", formatted.join(", ")));
+                    details.push(format!(
+                        "`bounds`: {}",
+                        bounds
+                            .iter()
+                            .map(|b| format_bound_inline(b, false))
+                            .join(", ")
+                    ));
                 }
                 append_extra_fields(&req.extra, &["priority"], &mut details);
                 EntitySectionItem {
@@ -651,9 +652,10 @@ impl ContextEnvelope {
                 if let Some(bounds) = self.measure_bounds.get(&msr.key)
                     && !bounds.is_empty()
                 {
-                    let formatted: Vec<_> =
-                        bounds.iter().map(format_measure_bound_inline).collect();
-                    details.push(format!("`bounds`: {}", formatted.join(", ")));
+                    details.push(format!(
+                        "`bounds`: {}",
+                        bounds.iter().map(format_measure_bound_inline).join(", ")
+                    ));
                 }
                 append_extra_fields(&msr.extra, &[], &mut details);
                 Some(EntitySectionItem {
@@ -928,7 +930,7 @@ fn collect_verifiers(env: &ContextEnvelope, excluded: &BTreeSet<&EntityKey>) -> 
                 loc: acc.loc.clone(),
                 badges,
                 has_locked: acc.locked.is_some(),
-                entities: acc.entities.into_iter().collect::<Vec<_>>().join(", "),
+                entities: acc.entities.into_iter().join(", "),
             };
             (acc.best_tier, target, acc.loc, view)
         })
@@ -959,7 +961,6 @@ fn format_extra_value(v: &Value) -> String {
             .iter()
             .map(format_extra_value)
             .filter(|s| !s.is_empty())
-            .collect::<Vec<_>>()
             .join(", "),
         Value::Object(map) => {
             if let (Some(Value::String(kind)), Some(Value::String(id))) =

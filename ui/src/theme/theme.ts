@@ -2,8 +2,10 @@
 // the same rule before first paint; `useTheme` keeps <html data-theme> in sync afterwards.
 import { useNavigate, useSearch } from '@tanstack/react-router';
 import { useEffect } from 'react';
-import { THEMES, type Theme } from '../ael/search';
 import { useMedia } from './media';
+
+export const THEMES = ['light', 'dark'] as const;
+export type Theme = (typeof THEMES)[number];
 
 const isTheme = (value: unknown): value is Theme => THEMES.some((t) => t === value);
 
