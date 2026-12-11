@@ -3,3 +3,6 @@
 /.cache
 /.ael/.gen
 /crates/ael-testkit/fixtures/specs/*/.ael/.gen
+.hegel/
+mutants.out/
+.stryker-tmp/

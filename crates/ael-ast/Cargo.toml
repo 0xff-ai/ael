@@ -26,6 +26,7 @@ walkdir.workspace = true
 
 [dev-dependencies]
 ael-testkit.workspace = true
+hegeltest.workspace = true
 
 [lints]
 workspace = true
