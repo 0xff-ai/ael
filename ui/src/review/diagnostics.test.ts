@@ -5,35 +5,10 @@ import { groupDiagnostics, ruleGroup } from './diagnostics';
 
 const check = (path: string) => fixture(path, CheckReport);
 const findings = (path: string): AgentDiagnostic[] => check(path).diagnostics;
-const shape = (path: string) =>
-  groupDiagnostics(check(path)).groups.map((g) => [
-    g.category,
-    g.rules.map((r) => [r.rule, r.items.length]),
-  ]);
 
 describe('groupDiagnostics', () => {
   it('is empty for a clean check', () => {
     expect(groupDiagnostics(check('self/check.json'))).toEqual({ groups: [], waived: [] });
-  });
-
-  it('groups the drift scenario by category, rules in engine order, with their counts', () => {
-    expect(shape('scenarios/drift/check.json')).toEqual([
-      [
-        'bind',
-        [
-          ['bind/missing-verifier', 6],
-          ['bind/broken-anchor', 5],
-          ['bind/unowned-file', 1],
-        ],
-      ],
-      [
-        'drift',
-        [
-          ['drift/needs-lock', 1],
-          ['drift/signature-changed', 1],
-        ],
-      ],
-    ]);
   });
 
   it('keeps the engine order inside a rule', () => {

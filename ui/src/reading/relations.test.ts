@@ -17,8 +17,9 @@ const detail = (graph: typeof self, key: string) => {
 
 describe('relationGroups', () => {
   it('reads outgoing edges with active verbs and incoming ones with passive phrases', () => {
-    const groups = relationGroups(detail(redis, 'operation.rdb::bgsave_cmd'));
-    const verbs = groups.map((g) => `${g.dir}:${g.verb}:${g.refs.length}`);
+    const verbs = relationGroups(detail(redis, 'operation.rdb::bgsave_cmd')).map(
+      (g) => `${g.dir}:${g.verb}:${g.refs.length}`,
+    );
     expect(verbs).toContain('out:reads:2');
     expect(verbs).toContain('out:writes:1');
     expect(verbs).toContain('out:satisfies:1');
@@ -71,25 +72,21 @@ describe('chipLine', () => {
   const engine = detail(self, 'component.ael_engine');
   const groups = relationGroups(engine);
   const related = new Set(groups.flatMap((g) => g.refs.map(keyOf)));
+  const bgsave = detail(redis, 'operation.rdb::bgsave_cmd');
+  const findings = findingsOf(drift, 'operation.rdb::bgsave_cmd');
 
-  it.each(CONTENTS)('%s: every chip is named in words', (content) => {
+  // UI copy rules: a chip names what it points at in words, never a raw key or a count.
+  it.each(CONTENTS)('%s: every chip is named in words, and none says how many', (content) => {
     const rawEntityKey =
       /\b(requirement|constraint|invariant|measure|component|interface|state|operation|flow|config|decision|tradeoff|assumption)\.[a-z_]+/;
-    for (const chip of chipLine(content, engine, self, []).runs.flatMap((r) => r.chips)) {
-      expect(chip.label.length).toBeGreaterThan(3);
-      expect(chip.label).not.toMatch(rawEntityKey);
-    }
-  });
-
-  it.each(CONTENTS)('%s: no chip says how many', (content) => {
     const number = /(^|\s)\d+(\s|$)/;
-    const bgsave = detail(redis, 'operation.rdb::bgsave_cmd');
-    const findings = findingsOf(drift, 'operation.rdb::bgsave_cmd');
     for (const [d, graph, found] of [
       [engine, self, []],
       [bgsave, redis, findings],
     ] as const) {
       for (const chip of chipLine(content, d, graph, found).runs.flatMap((r) => r.chips)) {
+        expect(chip.label.length).toBeGreaterThan(3);
+        expect(chip.label).not.toMatch(rawEntityKey);
         expect(chip.label).not.toMatch(number);
         expect(chip.text ?? '').not.toMatch(number);
       }
@@ -102,26 +99,22 @@ describe('chipLine', () => {
     expect(new Set(chips.map((c) => c.icon))).toEqual(
       new Set([...related].map((k) => k.split('.')[0])),
     );
+    // One way every relation to that kind runs, else both.
+    const dirs = chips.map((chip) => {
+      const kind = chip.target.slice('kind.'.length);
+      const ways = new Set(
+        groups.filter((g) => g.refs.some((k) => k.kind === kind)).map((g) => g.dir),
+      );
+      expect(chip.dir).toBe(ways.size === 1 ? [...ways][0] : 'both');
+      return chip.dir;
+    });
+    expect(dirs).toContain('both');
   });
 
   it('verb: one chip per relation group, pointing the way the relation reads', () => {
     const chips = chipLine('verb', engine, self, []).runs.flatMap((r) => r.chips);
     expect(chips.map((c) => c.target)).toEqual(groups.map((g) => g.id));
     expect(chips.map((c) => c.dir)).toEqual(groups.map((g) => g.dir));
-  });
-
-  it('kind: the one way every relation to that kind runs, else both', () => {
-    const dirs = chipLine('kind', engine, self, [])
-      .runs.flatMap((r) => r.chips)
-      .map((chip) => {
-        const kind = chip.target.slice('kind.'.length);
-        const ways = new Set(
-          groups.filter((g) => g.refs.some((k) => k.kind === kind)).map((g) => g.dir),
-        );
-        expect(chip.dir).toBe(ways.size === 1 ? [...ways][0] : 'both');
-        return chip.dir;
-      });
-    expect(dirs).toContain('both');
   });
 
   it('names: every name when there are two or fewer, else the first', () => {
@@ -147,8 +140,6 @@ describe('chipLine', () => {
   });
 
   it('puts a state chip first when the entity has findings, named by its rule', () => {
-    const bgsave = detail(redis, 'operation.rdb::bgsave_cmd');
-    const findings = findingsOf(drift, 'operation.rdb::bgsave_cmd');
     const first = chipLine('verb', bgsave, redis, findings).runs[0]?.chips[0];
     expect(first?.tone).toBe('error');
     expect(first?.text).toBe('broken anchor');

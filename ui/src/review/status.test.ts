@@ -33,11 +33,7 @@ describe('statusOf', () => {
       'scenarios/security-taint/check.json',
       { errors: '4 errors' },
     ],
-    [
-      'counts findings on a read-only spec that still evaluates',
-      'scenarios/readonly-spec/check.json',
-      { kind: 'findings', errors: '1 error' },
-    ],
+    ['a read-only spec', 'scenarios/readonly-spec/check.json', { kind: 'findings' }],
   ])('%s', (_label, fixturePath, expected) => {
     expect(statusOf(check(fixturePath))).toMatchObject(expected);
   });

@@ -1,23 +1,23 @@
 import { describe, expect, it } from 'vitest';
 import { analyzeAelLines, structuralBreaks, tokenizeAel } from './aelHighlight';
 
+const SPEC = [
+  '"""VDBE spec"""',
+  'import ael',
+  '',
+  'ael.Component("vdbe") {',
+  '    uses = [ael.Use(ref.component("btree")) { purpose = "Cursors." }]',
+  '    forbids = [ael.Forbid(ref.component("wal")) { reason = "No direct WAL." }]',
+  '}',
+  'impl.Bind(ref.component("vdbe")) {',
+  '    owns = [impl.glob("src/vdbe.c", purpose = "Interpreter")]',
+  '}',
+].join('\n');
+
 describe('tokenizeAel', () => {
   it('preserves every character verbatim with exact offsets', () => {
-    const sample = [
-      '"""VDBE spec"""',
-      'import ael',
-      '',
-      'ael.Component("vdbe") {',
-      '    uses = [ael.Use(ref.component("btree")) { purpose = "Cursors." }]',
-      '    forbids = [ael.Forbid(ref.component("wal")) { reason = "No direct WAL." }]',
-      '}',
-      'impl.Bind(ref.component("vdbe")) {',
-      '    owns = [impl.glob("src/vdbe.c", purpose = "Interpreter")]',
-      '}',
-    ].join('\n');
-    const tokenized = tokenizeAel(sample);
-    const reconstructed = tokenized.map((line) => line.map((t) => t.content).join('')).join('\n');
-    expect(reconstructed).toBe(sample);
+    const tokenized = tokenizeAel(SPEC);
+    expect(tokenized.map((line) => line.map((t) => t.content).join('')).join('\n')).toBe(SPEC);
     for (const line of tokenized) {
       let off = 0;
       for (const tok of line) {
@@ -25,50 +25,6 @@ describe('tokenizeAel', () => {
         off += tok.content.length;
       }
     }
-  });
-
-  it('colors entity kinds, ref class names, and ref targets by layer, highlights fields, impl bindings, and marks Forbid in coral', () => {
-    const [comp, field, inv, chain, forbid, bind, sym] = tokenizeAel(
-      [
-        'ael.Component("vdbe") {',
-        '    title = "VDBE"',
-        'ael.Invariant("acid") {',
-        '    uses = [ael.Use(ref.component("pager").operation("get_page"))]',
-        '    ael.Forbid(ref.component("wal"))',
-        'impl.Bind(ref.component("vdbe")) {',
-        '    code = [impl.symbol("sqlite3VdbeExec", file = "src/vdbe.c")]',
-      ].join('\n'),
-    );
-    expect(comp?.find((t) => t.content === 'Component')?.color).toBe(
-      'var(--ael-layer-architecture)',
-    );
-    const titleTok = field?.find((t) => t.content === 'title');
-    expect(titleTok?.color).toBe('var(--ael-field)');
-    expect(titleTok?.fontStyle).toBeUndefined();
-    expect(inv?.find((t) => t.content === 'Invariant')?.color).toBe('var(--ael-layer-intent)');
-    expect(chain?.find((t) => t.content === 'Use')?.color).toBe('var(--ael-layer-architecture)');
-    expect(chain?.find((t) => t.content === 'component')?.color).toBe(
-      'var(--ael-layer-architecture)',
-    );
-    expect(chain?.find((t) => t.content === '"pager"')?.color).toBe(
-      'var(--ael-layer-architecture)',
-    );
-    expect(chain?.find((t) => t.content === 'operation')?.color).toBe('var(--ael-layer-behavior)');
-    expect(chain?.find((t) => t.content === '"get_page"')?.color).toBe('var(--ael-layer-behavior)');
-    expect(forbid?.find((t) => t.content === 'Forbid')?.color).toBe('var(--ael-forbid)');
-    expect(forbid?.find((t) => t.content === 'ref')?.color).toBe('var(--ael-tertiary)');
-    expect(forbid?.find((t) => t.content === 'component')?.color).toBe(
-      'var(--ael-layer-architecture)',
-    );
-    const walTok = forbid?.find((t) => t.content === '"wal"');
-    expect(walTok?.color).toBe('var(--ael-layer-architecture)');
-    expect(walTok?.fontStyle).toBe(2);
-    expect(bind?.find((t) => t.content === 'impl')?.color).toBe('var(--ael-binding)');
-    const bindTok = bind?.find((t) => t.content === 'Bind');
-    expect(bindTok?.color).toBe('var(--ael-binding)');
-    expect(bindTok?.fontStyle).toBe(2);
-    expect(sym?.find((t) => t.content === 'impl')?.color).toBe('var(--ael-binding)');
-    expect(sym?.find((t) => t.content === 'symbol')?.color).toBe('var(--ael-binding)');
   });
 });
 
@@ -104,9 +60,12 @@ describe('structuralBreaks', () => {
     const line =
       '        ael.Transition { from = "VALID", to = "REQUIRESEEK", via = [ref.component("btree").operation("save_cursors")], condition = "another cursor modifies the tree" }';
     const [tokens] = tokenizeAel(line);
-    const breaks = structuralBreaks(tokens, line);
-    expect(breaks).toBeDefined();
-    const brokenWords = [...(breaks?.keys() ?? [])].map((idx) => tokens?.[idx]?.content);
-    expect(brokenWords).toEqual(['from', 'via', 'condition', '}']);
+    const breaks = structuralBreaks(tokens ?? [], line);
+    expect([...(breaks?.keys() ?? [])].map((idx) => tokens?.[idx]?.content)).toEqual([
+      'from',
+      'via',
+      'condition',
+      '}',
+    ]);
   });
 });

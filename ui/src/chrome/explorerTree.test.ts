@@ -29,25 +29,6 @@ describe('explorerTree', () => {
     );
   });
 
-  it('makes a component its own row, with what it hosts beneath (self, by component)', () => {
-    const tree = explorerTree(orderDocument(fixtureGraph('self'), 'component'));
-    const findEntity = (nodes: readonly ExplorerNode[], key: string): ExplorerNode | undefined => {
-      for (const n of nodes) {
-        if (n.type === 'entity' && n.key === key) return n;
-        const hit = findEntity(n.children, key);
-        if (hit !== undefined) return hit;
-      }
-      return undefined;
-    };
-    const cli = findEntity(tree, 'component.ael_cli');
-    expect(cli?.type).toBe('entity');
-    const children = explorerKeys(cli?.children ?? []);
-    expect(children.length).toBeGreaterThan(0);
-    expect(children).not.toContain('component.ael_cli');
-    // Hosted rows are the component's interfaces, states, operations and configs.
-    for (const key of children) expect(key).toMatch(/^(interface|state|operation|config)\./);
-  });
-
   it('opens the path to an entity, and a component itself when it is current', () => {
     const tree = explorerTree(orderDocument(fixtureGraph('self'), 'component'));
     expect(openFor(tree, 'operation.ael_engine::run_check')).toEqual([

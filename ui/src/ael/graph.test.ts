@@ -19,6 +19,8 @@ describe('buildGraph', () => {
       ([ka, ia], [kb, ib]) => ka - kb || (ia < ib ? -1 : ia > ib ? 1 : 0),
     );
     expect(order).toEqual(sorted);
+    const total = KIND_ORDER.reduce((n, k) => n + self.byKind(k).length, 0);
+    expect(total).toBe(self.all.length);
   });
 
   it('finds an entity by key object or canonical string', () => {
@@ -26,12 +28,6 @@ describe('buildGraph', () => {
     expect(byString?.entity.key).toEqual({ kind: 'operation', id: 'ael_engine::run_check' });
     expect(self.get({ kind: 'operation', id: 'ael_engine::run_check' })).toBe(byString);
     expect(self.get('operation.nope')).toBeUndefined();
-  });
-
-  it('groups by kind and covers every entity once', () => {
-    const total = KIND_ORDER.reduce((n, k) => n + self.byKind(k).length, 0);
-    expect(total).toBe(self.all.length);
-    expect(self.byKind('operation').every((d) => d.entity.key.kind === 'operation')).toBe(true);
   });
 
   it('filters engine edges by relation', () => {

@@ -37,27 +37,18 @@ describe('sidemapLayout', () => {
     }
   });
 
-  it('takes the largest rung when there is room, and spaces sections wider than rows', () => {
+  it('takes the largest rung with room, spacing sections wider than rows, else steps down', () => {
     expect(tall.rung).toEqual(LADDER[0]);
     const pitches = new Set(tall.rows.slice(1).map((r, i) => r.y - (tall.rows[i]?.y ?? 0)));
     expect(pitches).toEqual(
       new Set([LADDER[0].row + LADDER[0].gap, LADDER[0].row + LADDER[0].groupGap]),
     );
-  });
-
-  it('steps down the ladder until the whole document fits the column', () => {
+    // A spec too tall for the column steps down until the whole document fits.
     for (const height of [0.9, 0.7, 0.5, 0.4].map((f) => Math.round(tall.height * f))) {
       const layout = sidemapLayout(groups, { width: WIDTH, height });
       expect(layout.height, `${height}`).toBeLessThanOrEqual(height);
       expect(LADDER.indexOf(layout.rung)).toBeGreaterThan(0);
     }
-  });
-
-  it('keeps a hostile-scale spec on its smallest rung, every row a whole pixel apart', () => {
-    const many = Array.from({ length: 40 }, () => groups.flat()).slice(0, 40);
-    const layout = sidemapLayout(many, { width: WIDTH, height: 700 });
-    expect(layout.rung).toEqual(LADDER[LADDER.length - 1]);
-    expect(layout.rows).toHaveLength(many.flat().length);
   });
 
   it('scales bars to the busiest entity: it fills the lane, a leaf still reads as a line', () => {

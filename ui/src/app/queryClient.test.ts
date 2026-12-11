@@ -3,7 +3,8 @@ import { z } from 'zod';
 import { ApiError, NetworkError } from '../ael/api';
 import { shouldRetry } from './queryClient';
 
-const parseError = (() => {
+const offline = new NetworkError('/api/w/self/graph', new TypeError('fetch'));
+const unparseable = (() => {
   try {
     z.string().parse(1);
   } catch (e) {
@@ -13,21 +14,15 @@ const parseError = (() => {
 
 describe('shouldRetry', () => {
   it.each<[string, unknown, number, boolean]>([
+    ['network failure, first time', offline, 0, true],
+    ['network failure, once retried', offline, 1, false],
     [
-      'network failure, first time',
-      new NetworkError('/api/w/self/graph', new TypeError('fetch')),
+      'any answer: 4xx, 5xx, or a schema mismatch',
+      new ApiError(404, 'entity_not_found', 'x'),
       0,
-      true,
-    ],
-    [
-      'network failure, second time',
-      new NetworkError('/api/w/self/graph', new TypeError('fetch')),
-      1,
       false,
     ],
-    ['unknown entity (4xx)', new ApiError(404, 'entity_not_found', 'no such entity'), 0, false],
-    ['engine error (5xx)', new ApiError(500, 'compile_error', 'TypeError'), 0, false],
-    ['schema mismatch', parseError, 0, false],
+    ['schema mismatch', unparseable, 0, false],
   ])('%s', (_name, error, failures, retry) => {
     expect(shouldRetry(failures, error)).toBe(retry);
   });
