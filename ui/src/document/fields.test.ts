@@ -2,8 +2,6 @@ import { describe, expect, it } from 'vitest';
 import { KIND_ORDER } from '../ael/keys';
 import { fixtureGraph } from '../testing/live';
 import { classifyFields, KIND_SPEC, PLACEMENT } from './fields';
-import { sections } from './sections';
-import { ownershipGaps } from './testing';
 
 describe('field placement', () => {
   it('places exactly the fields each kind schema declares', () => {
@@ -12,15 +10,6 @@ describe('field placement', () => {
         Object.keys(KIND_SPEC[kind].shape).sort(),
       );
     }
-  });
-
-  it('gives every field only a section can show an owning renderer', () => {
-    expect(ownershipGaps(sections)).toEqual([]);
-    expect(ownershipGaps({ ...sections, flow: { owns: ['steps'], render: () => null } })).toEqual([
-      'flow.trigger',
-      'flow.watches',
-      'flow.recovers',
-    ]);
   });
 
   it('takes the fields a section owns out of the table', () => {

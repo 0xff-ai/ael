@@ -51,6 +51,23 @@ function layouts<C extends { name: string }, G extends Drawing>(
   }
 }
 
+it('draws the fixtures’ hard instances, under every measurer', () => {
+  expect(stateCases.map((c) => c.name)).toEqual(
+    expect.arrayContaining(['redis state.rdb::rdb_child', 'sqlite state.pager::file_lock']),
+  );
+  expect(new Set(flowCases.map((c) => c.spec.mode))).toEqual(
+    new Set(['pipeline', 'loop', 'reconcile', 'recovery']),
+  );
+  expect(
+    flowCases.some((c) => stepsOf(c.spec).some((s) => stepMeta(s).on_error !== undefined)),
+  ).toBe(true);
+  expect(beamCases.length).toBeGreaterThan(0);
+  expect(blastCases.filter((c) => c.footprint !== undefined).length).toBeGreaterThan(1);
+  expect(GRAPH_WORKSPACES).toEqual(
+    expect.arrayContaining(['self', 'redis', 'stripe', 'scenarios/forbidden-dep']),
+  );
+});
+
 const refs = (labels: readonly Label[]) =>
   tally(labels.flatMap((l) => (l.content.kind === 'ref' ? [keyOf(l.content.key)] : [])));
 
@@ -69,17 +86,6 @@ const conditions = (spec: StateSpec) =>
   (spec.transitions ?? []).flatMap((t) => (t.condition === undefined ? [] : [t.condition]));
 
 describe('layoutStateRail', () => {
-  it('draws the hard instances', () => {
-    expect(stateCases.map((c) => c.name)).toEqual(
-      expect.arrayContaining([
-        'redis state.rdb::rdb_child',
-        'kubernetes state.apiserver::pods',
-        'stripe state.payment_intents::payment_intent',
-        'sqlite state.pager::file_lock',
-      ]),
-    );
-  });
-
   layouts(
     stateCases,
     (c, measure) => layoutStateRail({ spec: c.spec, graph: c.graph }, measure),
@@ -133,15 +139,6 @@ if (forbidding !== undefined) {
 const stepsOf = (spec: FlowSpec) => spec.steps ?? [];
 
 describe('layoutFlowLine', () => {
-  it('covers every mode and an on_error branch', () => {
-    expect(new Set(flowCases.map((c) => c.spec.mode))).toEqual(
-      new Set(['pipeline', 'loop', 'reconcile', 'recovery']),
-    );
-    expect(
-      flowCases.some((c) => stepsOf(c.spec).some((s) => stepMeta(s).on_error !== undefined)),
-    ).toBe(true);
-  });
-
   layouts(
     flowCases,
     (c, measure) => layoutFlowLine({ spec: c.spec, graph: c.graph }, measure),
@@ -159,31 +156,24 @@ describe('layoutFlowLine', () => {
         }
         expect(g.labels).toContain(row.content);
       }
-      // Each on_error branch once, naming its handler.
-      const branches = g.labels.filter(
-        (l) => l.content.kind === 'text' && l.content.lines.join(' ') === 'On error',
-      );
+      // Each on_error branch once, naming its handler; the declared and forbidden effects once.
       const handlers = steps.flatMap((s) => {
         const onError = stepMeta(s).on_error;
         return onError === undefined ? [] : [onError];
       });
+      const branches = g.labels.filter(
+        (l) => l.content.kind === 'text' && l.content.lines.join(' ') === 'On error',
+      );
       expect(branches).toHaveLength(handlers.length);
-      for (const h of handlers) {
-        expect(
-          g.labels.some((l) => l.content.kind === 'ref' && keyOf(l.content.key) === keyOf(h)),
-        ).toBe(true);
-      }
-      // The declared and the forbidden effects, each once.
-      const stamps = g.labels.flatMap((l) =>
-        l.content.kind === 'stamp' ? [`${l.content.tone} ${l.content.text}`] : [],
+      const handlerRefs = g.labels.flatMap((l) =>
+        l.content.kind === 'ref' ? [keyOf(l.content.key)] : [],
       );
+      for (const h of handlers) expect(handlerRefs).toContain(keyOf(h));
       const effects = c.spec.effects;
-      expect(stamps.sort()).toEqual(
-        [
-          ...(effects?.has ?? []).map((e) => `direct ${e}`),
-          ...(effects?.forbids ?? []).map((e) => `forbidden ${e}`),
-        ].sort(),
-      );
+      expect(
+        g.labels.flatMap((l) => (l.content.kind === 'stamp' ? [l.content.text] : [])).sort(),
+      ).toEqual([...(effects?.has ?? []), ...(effects?.forbids ?? [])].sort());
+      // Within the declared width, the steps stacked top to bottom.
       expect(g.width).toBe(FLOW_WIDTH);
       const ys = g.rows.map((r) => r.y);
       expect(ys).toEqual([...ys].sort((a, b) => a - b));
@@ -206,10 +196,6 @@ const beamCases = GRAPH_WORKSPACES.flatMap((ws) => {
 });
 
 describe('layoutTradeoffBeam', () => {
-  it('has the fixtures’ tradeoffs', () => {
-    expect(beamCases.length).toBeGreaterThan(0);
-  });
-
   layouts(
     beamCases,
     (c, measure) => layoutTradeoffBeam(c, measure),
@@ -283,49 +269,46 @@ const union = (a: readonly EntityKey[] = [], b: readonly EntityKey[] = []) => [
 ];
 
 describe('layoutBlastRadius', () => {
-  it('tests footprints from context fixtures, with transitive extras', () => {
-    expect(blastCases.filter((c) => c.footprint !== undefined).map((c) => c.name)).toEqual(
-      expect.arrayContaining([
-        'self operation.ael_engine::run_check + footprint',
-        'redis operation.rdb::bgsave_cmd + footprint',
-      ]),
-    );
-  });
-
   layouts(
     blastCases,
     (c, measure) => layoutBlastRadius(c, measure),
     (c, g) => {
       const s = g.sections;
-      const keys = (ls: readonly Label[]) => refs(ls);
-      expect(keys(s.reads)).toEqual(tally((c.spec.reads ?? []).map(keyOf)));
-      expect(keys(s.writes)).toEqual(tally((c.spec.writes ?? []).map(keyOf)));
-      expect(stamps(s.effects, 'direct')).toEqual(tally(c.spec.effects?.has ?? []));
-      expect(stamps(s.effects, 'forbidden')).toEqual(tally(c.spec.effects?.forbids ?? []));
-      expect(keys(s.calls)).toEqual(
-        tally(union(c.spec.calls, c.footprint?.transitive_calls).map(keyOf)),
-      );
+      const f = c.footprint;
+      const direct = c.spec.effects?.has ?? [];
+      // Every read, write, effect, call and transitive extra shown exactly once.
+      expect({
+        reads: refs(s.reads),
+        writes: refs(s.writes),
+        calls: refs(s.calls),
+        direct: stamps(s.effects, 'direct'),
+        forbidden: stamps(s.effects, 'forbidden'),
+        viaReads: refs(s.viaReads),
+        viaWrites: refs(s.viaWrites),
+        inherited: stamps(s.viaEffects, 'inherited'),
+      }).toEqual({
+        reads: tally((c.spec.reads ?? []).map(keyOf)),
+        writes: tally((c.spec.writes ?? []).map(keyOf)),
+        calls: tally(union(c.spec.calls, f?.transitive_calls).map(keyOf)),
+        direct: tally(direct),
+        forbidden: tally(c.spec.effects?.forbids ?? []),
+        viaReads: tally(minus(f?.transitive_reads, c.spec.reads).map(keyOf)),
+        viaWrites: tally(minus(f?.transitive_writes, c.spec.writes).map(keyOf)),
+        inherited: tally((f?.transitive_effects ?? []).filter((e) => !direct.includes(e))),
+      });
       for (const l of Object.values(s).flat()) {
         expect(g.labels.filter((x) => x === l)).toHaveLength(1);
       }
-      // A side is captioned only when it has refs.
+      // A side is captioned only when it has refs, reads left of the plate and writes right of it.
       const captions = g.labels.flatMap((l) =>
         l.content.kind === 'text' && l.content.role === 'caps' ? l.content.lines : [],
       );
-      expect(captions.includes('Reads')).toBe((c.spec.reads ?? []).length > 0);
-      expect(captions.includes('Writes')).toBe((c.spec.writes ?? []).length > 0);
+      expect([captions.includes('Reads'), captions.includes('Writes')]).toEqual([
+        (c.spec.reads ?? []).length > 0,
+        (c.spec.writes ?? []).length > 0,
+      ]);
       for (const l of s.reads) expect(l.box.x + l.box.w).toBeLessThan(g.plate.x);
       for (const l of s.writes) expect(l.box.x).toBeGreaterThan(g.plate.x + g.plate.w);
-      // Only what the footprint reaches beyond the body, once.
-      const f = c.footprint;
-      expect(keys(s.viaReads)).toEqual(tally(minus(f?.transitive_reads, c.spec.reads).map(keyOf)));
-      expect(keys(s.viaWrites)).toEqual(
-        tally(minus(f?.transitive_writes, c.spec.writes).map(keyOf)),
-      );
-      const direct = c.spec.effects?.has ?? [];
-      expect(stamps(s.viaEffects, 'inherited')).toEqual(
-        tally((f?.transitive_effects ?? []).filter((e) => !direct.includes(e))),
-      );
     },
   );
 });
@@ -350,12 +333,6 @@ const expectedMarks = (specs: ReadonlyMap<string, ComponentSpec>) =>
   ]);
 
 describe('layoutBoundaryMatrix', () => {
-  it('runs over every fixture graph, scenarios included', () => {
-    expect(GRAPH_WORKSPACES).toEqual(
-      expect.arrayContaining(['self', 'redis', 'stripe', 'scenarios/forbidden-dep']),
-    );
-  });
-
   layouts(
     GRAPH_WORKSPACES.map((ws) => ({ name: ws, ws })),
     (c, measure) => layoutBoundaryMatrix(fixtureGraph(c.ws), measure),

@@ -7,10 +7,6 @@ const check = (path: string) => fixture(path, CheckReport);
 const findings = (path: string): AgentDiagnostic[] => check(path).diagnostics;
 
 describe('groupDiagnostics', () => {
-  it('is empty for a clean check', () => {
-    expect(groupDiagnostics(check('self/check.json'))).toEqual({ groups: [], waived: [] });
-  });
-
   it('keeps the engine order inside a rule', () => {
     const taint = findings('scenarios/security-taint/check.json');
     const [group] = groupDiagnostics(check('scenarios/security-taint/check.json')).groups;
@@ -40,7 +36,8 @@ describe('groupDiagnostics', () => {
     ]);
   });
 
-  it('lists waived findings apart, after the groups', () => {
+  it('lists waived findings apart after the groups, and nothing for a clean check', () => {
+    expect(groupDiagnostics(check('self/check.json'))).toEqual({ groups: [], waived: [] });
     const grouped = groupDiagnostics(check('scenarios/active-change/check.json'));
     expect(grouped.groups).toEqual([]);
     expect(grouped.waived.map((w) => [w.change_id, w.diagnostic.rule])).toEqual([

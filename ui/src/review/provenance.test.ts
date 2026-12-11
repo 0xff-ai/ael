@@ -64,15 +64,12 @@ describe('provenanceRows', () => {
   });
 });
 
-describe('shortDate', () => {
+describe('shortDate and historySummary', () => {
   it('reads the month and day off the string, with the year only when it is another', () => {
     expect(shortDate('2026-12-06', 2026)).toBe('Dec 6');
     expect(shortDate('2025-01-31', 2026)).toBe('Jan 31, 2025');
     expect(shortDate('garbage', 2026)).toBe('garbage');
   });
-});
-
-describe('historySummary', () => {
   it('says how many changes, the latest and by whom, and tallies the events', () => {
     const rows = provenanceRows(history(runCheck), 'ael_engine::run_check');
     const year = Number(rows[0]?.date.slice(0, 4));

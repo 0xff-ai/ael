@@ -89,24 +89,20 @@ it('renders ownership, live operation contracts and verifiers', () => {
     'verifies_rules',
     'src/tests.rs:12',
     'src/session/tests.rs',
-  ]) {
+  ])
     expect(rendered).toContain(value);
-  }
   expect(html).toContain('<wbr');
   expect(rendered).not.toContain('\u00b7');
 });
 
-it('stamps nothing for an ordinary file, and does not repeat a single file’s path', () => {
+it('stamps nothing for an ordinary file, and a prospective one with unenforced boundaries', () => {
   const rendered = text(single());
   expect(rendered).not.toContain('Edit contract');
   expect(rendered).not.toContain('crates/ael-engine/src/lib.rs');
   expect(rendered).not.toMatch(/source|enforced|match/i);
-});
-
-it('stamps a prospective file and unenforced boundaries', () => {
-  const rendered = text(single({ exists: false, boundaries_enforced: false }));
-  expect(rendered).toContain('Prospective');
-  expect(rendered).toContain('Unenforced boundaries');
+  const future = text(single({ exists: false, boundaries_enforced: false }));
+  expect(future).toContain('Prospective');
+  expect(future).toContain('Unenforced boundaries');
 });
 
 it('stamps an anchor only when its lock state departs from a match', () => {

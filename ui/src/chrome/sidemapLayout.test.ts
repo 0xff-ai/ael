@@ -62,7 +62,7 @@ describe('sidemapLayout', () => {
   });
 });
 
-describe('rowAt', () => {
+describe('rowAt and viewportBand', () => {
   it('hits a row over its box and finds nothing deep in a section gap', () => {
     const [first, second] = tall.rows;
     if (first === undefined || second === undefined) throw new Error('rows');
@@ -76,11 +76,7 @@ describe('rowAt', () => {
     const before = tall.rows[boundary - 1];
     if (before === undefined) throw new Error('two sections');
     expect(rowAt(tall, before.y + LADDER[0].row + LADDER[0].groupGap / 2)).toBeUndefined();
-  });
-});
-
-describe('viewportBand', () => {
-  it('spans the first to the last row on screen', () => {
+    // The band spans the first to the last row on screen.
     const [a, , c] = tall.rows;
     if (a === undefined || c === undefined) throw new Error('rows');
     expect(viewportBand(tall, new Set([a.key, c.key]))).toEqual({

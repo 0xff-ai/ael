@@ -41,6 +41,11 @@ describe('highlightOf', () => {
       'component.ael_engine': [4],
     });
     expect(h.keys.has('flow.check_pipeline')).toBe(true);
+    // An invariant lights what it scopes and what preserves it.
+    const aof = highlightOf(fixtureGraph('redis'), system('redis'), 'invariant.aof_always_durable');
+    expect(aof.keys.has('component.aof')).toBe(true);
+    expect(aof.keys.has('flow.before_sleep')).toBe(true);
+    expect(aof.steps.size).toBe(0);
     // A step that is a component is numbered on that component.
     const stripe = highlightOf(
       fixtureGraph('stripe'),
@@ -49,14 +54,6 @@ describe('highlightOf', () => {
     );
     expect(stripe.steps.get('component.card_vault')).toEqual([2]);
     expect(stripe.steps.get('component.api_gateway')).toEqual([4]);
-  });
-
-  it('lights what an invariant scopes and what preserves it', () => {
-    const h = highlightOf(fixtureGraph('redis'), system('redis'), 'invariant.aof_always_durable');
-    expect(h.keys.has('component.aof')).toBe(true);
-    // Preserved by a flow: the rail entry lights too.
-    expect(h.keys.has('flow.before_sleep')).toBe(true);
-    expect(h.steps.size).toBe(0);
   });
 
   it('lights a drawn node’s own edges, their other ends and the rail entries bearing on it', () => {
@@ -159,6 +156,7 @@ describe('visibleEdges', () => {
   it('hides forbids without the boundaries overlay, and nothing else', () => {
     const p = system('self');
     const shown = visibleEdges(p.edges, new Set());
+
     expect(shown.some((e) => e.rel === 'forbids')).toBe(false);
     expect(shown.length).toBe(p.edges.filter((e) => e.rel !== 'forbids').length);
     expect(visibleEdges(p.edges, new Set(['boundaries']))).toEqual(p.edges);

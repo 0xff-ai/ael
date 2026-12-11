@@ -13,25 +13,29 @@ const detail = (id: string, over: Partial<ShowEntityDetail> = {}): ShowEntityDet
 });
 
 const page = <T>(items: T[]) => ({ items, limit: 15, offset: 0, total: items.length });
+const noPage = page([]);
 
+/** An otherwise empty repository scan: no hotspots, symbols or tests read. */
 const emptyScan = (over: Partial<RepoScan> = {}): RepoScan => ({
-  build_units: page([]),
-  cochanges: page([]),
-  external_imports: page([]),
-  file_count: 0,
-  git: { commits_scanned: 0, disabled: false, git_available: true, shallow: false },
-  group_by: 'dir',
-  groups: page([]),
-  has_c_files: false,
-  hotspots: page([]),
-  languages: [],
-  manifests: {},
-  one_way_edges: page([]),
-  public_fn_count: 0,
-  public_type_count: 0,
-  symbols: page([]),
-  tests: page([]),
-  total_lines: 0,
+  ...{
+    build_units: noPage,
+    cochanges: noPage,
+    external_imports: noPage,
+    file_count: 0,
+    git: { commits_scanned: 0, disabled: false, git_available: true, shallow: false },
+    group_by: 'dir' as const,
+    groups: noPage,
+    has_c_files: false,
+    hotspots: noPage,
+    languages: [],
+    manifests: {},
+    one_way_edges: noPage,
+    public_fn_count: 0,
+    public_type_count: 0,
+    symbols: noPage,
+    tests: noPage,
+    total_lines: 0,
+  },
   ...over,
 });
 

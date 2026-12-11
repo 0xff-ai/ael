@@ -35,6 +35,16 @@ const anchor = (over: Partial<SourceAnchor>): SourceAnchor => ({
   ...over,
 });
 
+const contractAnchor = (over: Partial<AnchoredSymbolDto>): AnchoredSymbolDto => ({
+  lock_state: 'match',
+  entities: ['component.pager'],
+  lines: [10, 20],
+  operation: null,
+  signature: null,
+  symbol: 'src::pager::Pager',
+  ...over,
+});
+
 const none = () => undefined;
 
 describe('the `#L` range', () => {
@@ -140,24 +150,14 @@ describe('sourceAnchors', () => {
   });
 
   it('adds what the contract anchors and the resolved anchors leave out, once per entity', () => {
-    const contract: AnchoredSymbolDto[] = [
-      {
-        lock_state: 'match',
-        entities: ['component.pager'],
-        lines: [10, 20],
-        operation: null,
-        signature: 'struct Pager',
-        symbol: 'src::pager::Pager',
-      },
-      {
-        lock_state: 'match',
+    const contract = [
+      contractAnchor({ signature: 'struct Pager' }),
+      contractAnchor({
         entities: ['interface.journal', 'component.pager'],
         lines: [5, 7],
-        operation: null,
         purpose: 'Journal magic.',
-        signature: null,
         symbol: 'src::pager::aJournalMagic',
-      },
+      }),
     ];
     const out = sourceAnchors('src/pager.c', [resolved()], contract, none);
     expect(out.map((a) => [a.start, a.entity, a.symbol])).toEqual([

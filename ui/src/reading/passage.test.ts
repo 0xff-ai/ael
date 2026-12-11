@@ -39,7 +39,7 @@ describe('passage', () => {
     }
   });
 
-  it('full inlines everything but the id; headline the statement alone', () => {
+  it('full inlines everything but the id, headline the statement alone', () => {
     for (const [, d] of all) {
       expect(passage(d, placementOf('full')).folded.map((f) => f.field)).toEqual(['id']);
       expect(passage(d, placementOf('headline')).inline.map((b) => b.field)).toEqual(['statement']);

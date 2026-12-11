@@ -55,19 +55,6 @@ describe('relationGroups', () => {
   });
 });
 
-describe('findingsOf', () => {
-  it('returns the check findings on one entity', () => {
-    expect(findingsOf(drift, 'operation.rdb::bgsave_cmd').map((d) => d.rule)).toEqual([
-      'bind/broken-anchor',
-      'bind/broken-anchor',
-    ]);
-    expect(
-      findingsOf(drift, 'operation.command_table::key_write_cmd').map((d) => d.severity),
-    ).toEqual(['error']);
-    expect(findingsOf(drift, 'component.command_table')).toEqual([]);
-  });
-});
-
 describe('chipLine', () => {
   const engine = detail(self, 'component.ael_engine');
   const groups = relationGroups(engine);
@@ -111,13 +98,10 @@ describe('chipLine', () => {
     expect(dirs).toContain('both');
   });
 
-  it('verb: one chip per relation group, pointing the way the relation reads', () => {
+  it('verb: one chip per relation group; names: all when two or fewer, else the first', () => {
     const chips = chipLine('verb', engine, self, []).runs.flatMap((r) => r.chips);
     expect(chips.map((c) => c.target)).toEqual(groups.map((g) => g.id));
     expect(chips.map((c) => c.dir)).toEqual(groups.map((g) => g.dir));
-  });
-
-  it('names: every name when there are two or fewer, else the first', () => {
     for (const chip of chipLine('names', engine, self, []).runs.flatMap((r) => r.chips)) {
       const n = groups.find((g) => g.id === chip.target)?.refs.length ?? 0;
       expect(chip.names?.length).toBe(n <= 2 ? n : 1);

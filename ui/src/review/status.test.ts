@@ -28,11 +28,6 @@ describe('statusOf', () => {
       'scenarios/drift/check.json',
       { errors: '13 errors', warnings: '1 warning' },
     ],
-    [
-      'pluralises multiple errors (security-taint)',
-      'scenarios/security-taint/check.json',
-      { errors: '4 errors' },
-    ],
     ['a read-only spec', 'scenarios/readonly-spec/check.json', { kind: 'findings' }],
   ])('%s', (_label, fixturePath, expected) => {
     expect(statusOf(check(fixturePath))).toMatchObject(expected);

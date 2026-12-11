@@ -19,9 +19,7 @@ describe('parseMarkdown', () => {
     for (const markdown of [context.markdown, unlimited.markdown, diff.markdown]) {
       expect(unparse(parseMarkdown(markdown))).toBe(markdown);
     }
-  });
-
-  it('reads the context sections in the order `ael inspect` prints them', () => {
+    // The context sections read in the order `ael inspect` prints them, the title first.
     const titles = markdownSections(parseMarkdown(unlimited.markdown)).map((s) => s.title);
     const order = ['Must not violate', 'Verify after editing', 'Anchors & behavior', 'Rationale'];
     const present = titles.filter((t): t is string => t !== null && order.includes(t));

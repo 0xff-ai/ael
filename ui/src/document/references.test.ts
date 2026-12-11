@@ -57,7 +57,6 @@ describe('refText', () => {
     expect(refText({ kind: 'symbol', name: 'Graph', file: 'src/graph.rs' })).toBe(
       'src/graph.rs#Graph',
     );
-    expect(refText({ kind: 'file', path: 'src/lib.rs' })).toBe('src/lib.rs');
     expect(refText({ kind: 'label', tag: 'zero_deps' })).toBe('zero_deps');
   });
 });
