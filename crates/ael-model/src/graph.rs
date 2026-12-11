@@ -7,7 +7,7 @@ use std::str::FromStr;
 use serde::{Deserialize, Serialize};
 use serde_with::{DeserializeFromStr, DisplayFromStr, SerializeDisplay, serde_as};
 
-use crate::diagnostics::{AgentDiagnostic, Diagnostic, GoverningDecision, Severity};
+use crate::diagnostics::{AgentDiagnostic, Diagnostic, GoverningDecision, Severity, SourceLoc};
 use crate::entity::{
     Bound, CodeRef, ComponentForbid, Confidentiality, ConfigGate, ConfigTiming, DataIntegrity,
     Effect, Entity, EntityBody, EntityId, EntityKey, EntityKind, FileRef, ImplBinding,
@@ -270,40 +270,12 @@ impl Graph {
         }
 
         // Validate alias uniqueness and ensure aliases do not collide with canonical ids.
-        let mut alias_index: BTreeMap<EntityKey, EntityKey> = BTreeMap::new();
-        for (key, entity) in &entity_map {
-            for alias in &entity.aliases {
-                let Ok(alias_id) = EntityId::new(alias) else {
-                    continue;
-                };
-                let alias_key = EntityKey::from_id(key.kind, alias_id);
-                if entity_map.contains_key(&alias_key) {
-                    diagnostics.push(
-                        Diagnostic::new(
-                            Rule::ModelDuplicateId,
-                            format!(
-                                "{key} declares alias `{alias}` that collides with existing entity {alias_key}"
-                            ),
-                        )
-                        .with_entity(key.clone())
-                        .with_loc(entity.loc.clone()),
-                    );
-                } else if let Some(prev) = alias_index.get(&alias_key) {
-                    diagnostics.push(
-                        Diagnostic::new(
-                            Rule::ModelDuplicateId,
-                            format!(
-                                "{key} declares duplicate alias `{alias}` already claimed by {prev}"
-                            ),
-                        )
-                        .with_entity(key.clone())
-                        .with_loc(entity.loc.clone()),
-                    );
-                } else {
-                    alias_index.insert(alias_key, key.clone());
-                }
-            }
-        }
+        let alias_index = validate_alias_collisions(
+            entity_map
+                .iter()
+                .map(|(key, entity)| (key, entity.aliases.as_slice(), entity.loc.as_ref())),
+            &mut diagnostics,
+        );
 
         let mut forward: BTreeMap<EntityKey, Vec<Edge>> = BTreeMap::new();
         let mut reverse: BTreeMap<EntityKey, Vec<Edge>> = BTreeMap::new();
@@ -1289,4 +1261,49 @@ impl Graph {
     pub fn enrich_diagnostics(&self, diags: &[Diagnostic]) -> Vec<AgentDiagnostic> {
         diags.iter().map(|d| self.enrich_diagnostic(d)).collect()
     }
+}
+
+/// Validate that declared entity aliases do not collide with any canonical entity key or with
+/// another entity's alias, emitting [`Rule::ModelDuplicateId`] diagnostics and returning the
+/// resolved `alias_key -> canonical_key` index.
+pub fn validate_alias_collisions<'a>(
+    entries: impl IntoIterator<Item = (&'a EntityKey, &'a [EntityId], Option<&'a SourceLoc>)>,
+    diagnostics: &mut Vec<Diagnostic>,
+) -> BTreeMap<EntityKey, EntityKey> {
+    let items: Vec<_> = entries.into_iter().collect();
+    let id_set: BTreeSet<&EntityKey> = items.iter().map(|(key, _, _)| *key).collect();
+    let mut alias_index: BTreeMap<EntityKey, EntityKey> = BTreeMap::new();
+
+    for (key, aliases, loc) in items {
+        for alias in aliases {
+            let alias_key = EntityKey::from_id(key.kind, alias.clone());
+            if id_set.contains(&alias_key) {
+                diagnostics.push(
+                    Diagnostic::new(
+                        Rule::ModelDuplicateId,
+                        format!(
+                            "{key} declares alias `{alias}` that collides with existing entity {alias_key}"
+                        ),
+                    )
+                    .with_entity(key.clone())
+                    .with_loc(loc.cloned()),
+                );
+            } else if let Some(prev) = alias_index.get(&alias_key) {
+                diagnostics.push(
+                    Diagnostic::new(
+                        Rule::ModelDuplicateId,
+                        format!(
+                            "{key} declares duplicate alias `{alias}` already claimed by {prev}"
+                        ),
+                    )
+                    .with_entity(key.clone())
+                    .with_loc(loc.cloned()),
+                );
+            } else {
+                alias_index.insert(alias_key, key.clone());
+            }
+        }
+    }
+
+    alias_index
 }

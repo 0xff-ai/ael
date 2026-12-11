@@ -1,8 +1,14 @@
 //! Strongly typed AEL core domain entities, overlay bindings, kind-constrained references,
 //! ontology enums, and raw JSON map conversion.
 
+mod anchors;
+mod vocab;
+
+pub use anchors::*;
+pub use vocab::*;
+
 use std::borrow::Borrow;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::fmt;
 use std::hash::{Hash, Hasher};
 use std::marker::PhantomData;
@@ -12,7 +18,7 @@ use serde::de::{self, Deserializer};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use serde_with::{DefaultOnNull, DeserializeFromStr, serde_as};
-use strum::{AsRefStr, Display, EnumString, IntoStaticStr, VariantArray};
+use smol_str::SmolStr;
 
 use crate::diagnostics::SourceLoc;
 
@@ -59,31 +65,32 @@ pub(crate) enum RefOrStr {
 #[as_ref(str)]
 #[display("{_0}")]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-pub struct EntityId(String);
+#[cfg_attr(feature = "schema", schemars(with = "String"))]
+pub struct EntityId(SmolStr);
 
 impl EntityId {
     /// Construct a validated non-empty [`EntityId`].
     ///
     /// # Errors
     /// Returns [`ModelParseError::EmptyEntityId`] if `id` is empty.
-    pub fn new(id: impl Into<String>) -> Result<Self, ModelParseError> {
-        let id = id.into();
+    pub fn new(id: impl AsRef<str>) -> Result<Self, ModelParseError> {
+        let id = id.as_ref();
         if id.is_empty() {
             return Err(ModelParseError::EmptyEntityId);
         }
-        Ok(Self(id))
+        Ok(Self(SmolStr::new(id)))
     }
 
     /// Borrow the underlying slug string slice.
     #[must_use]
     pub fn as_str(&self) -> &str {
-        &self.0
+        self.0.as_str()
     }
 }
 
 impl Borrow<str> for EntityId {
     fn borrow(&self) -> &str {
-        &self.0
+        self.0.as_str()
     }
 }
 
@@ -543,7 +550,7 @@ pub struct EntityKey {
 impl EntityKey {
     /// Construct a new entity key (panics if `id` is empty; prefer [`Self::try_new`] on untrusted input).
     #[must_use]
-    pub fn new(kind: EntityKind, id: impl Into<String>) -> Self {
+    pub fn new(kind: EntityKind, id: impl AsRef<str>) -> Self {
         Self::try_new(kind, id).expect("EntityKey id must be non-empty")
     }
 
@@ -551,7 +558,7 @@ impl EntityKey {
     ///
     /// # Errors
     /// Returns [`ModelParseError::EmptyEntityId`] if `id` is empty.
-    pub fn try_new(kind: EntityKind, id: impl Into<String>) -> Result<Self, ModelParseError> {
+    pub fn try_new(kind: EntityKind, id: impl AsRef<str>) -> Result<Self, ModelParseError> {
         Ok(Self {
             kind,
             id: EntityId::new(id)?,
@@ -655,7 +662,7 @@ impl<K: RefKind> TypedRef<K> {
     ///
     /// # Errors
     /// Returns [`ModelParseError::EmptyEntityId`] if `id` is empty.
-    pub fn new(id: impl Into<String>) -> Result<Self, ModelParseError> {
+    pub fn new(id: impl AsRef<str>) -> Result<Self, ModelParseError> {
         Ok(Self::from_id(EntityId::new(id)?))
     }
 
@@ -750,842 +757,6 @@ impl<'de, K: RefKind> Deserialize<'de> for TypedRef<K> {
         }
         Ok(Self::from_id(key.id))
     }
-}
-
-/// Component encapsulation visibility matching `ontology/ael/arch.k`.
-#[derive(
-    Debug,
-    Clone,
-    Copy,
-    Default,
-    PartialEq,
-    Eq,
-    PartialOrd,
-    Ord,
-    Hash,
-    Serialize,
-    Deserialize,
-    AsRefStr,
-    Display,
-    EnumString,
-    IntoStaticStr,
-    VariantArray,
-)]
-#[serde(rename_all = "snake_case")]
-#[strum(serialize_all = "snake_case")]
-#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-pub enum Visibility {
-    #[default]
-    Public,
-    Internal,
-}
-
-impl Visibility {
-    /// True iff `self` exposes strictly less than `other`.
-    #[must_use]
-    pub const fn is_narrower_than(self, other: Self) -> bool {
-        matches!((self, other), (Self::Internal, Self::Public))
-    }
-}
-
-/// Component execution privilege level matching `ontology/packs/security/bind.k`.
-#[derive(
-    Debug,
-    Clone,
-    Copy,
-    Default,
-    PartialEq,
-    Eq,
-    PartialOrd,
-    Ord,
-    Hash,
-    Serialize,
-    Deserialize,
-    AsRefStr,
-    Display,
-    EnumString,
-    IntoStaticStr,
-    VariantArray,
-)]
-#[serde(rename_all = "snake_case")]
-#[strum(serialize_all = "snake_case")]
-#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-pub enum Privilege {
-    Privileged,
-    #[default]
-    Internal,
-    Untrusted,
-}
-
-/// Data integrity classification for interfaces and state matching `ontology/packs/security/bind.k`.
-#[derive(
-    Debug,
-    Clone,
-    Copy,
-    Default,
-    PartialEq,
-    Eq,
-    PartialOrd,
-    Ord,
-    Hash,
-    Serialize,
-    Deserialize,
-    AsRefStr,
-    Display,
-    EnumString,
-    IntoStaticStr,
-    VariantArray,
-)]
-#[serde(rename_all = "snake_case")]
-#[strum(serialize_all = "snake_case")]
-#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-pub enum DataIntegrity {
-    #[default]
-    Trusted,
-    Validated,
-    Untrusted,
-}
-
-/// Data confidentiality classification for interfaces and state matching `ontology/packs/security/bind.k`.
-#[derive(
-    Debug,
-    Clone,
-    Copy,
-    Default,
-    PartialEq,
-    Eq,
-    PartialOrd,
-    Ord,
-    Hash,
-    Serialize,
-    Deserialize,
-    AsRefStr,
-    Display,
-    EnumString,
-    IntoStaticStr,
-    VariantArray,
-)]
-#[serde(rename_all = "snake_case")]
-#[strum(serialize_all = "snake_case")]
-#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-pub enum Confidentiality {
-    Public,
-    #[default]
-    Internal,
-    Secret,
-}
-
-/// Interface communication mechanism matching `ontology/ael/arch.k`.
-#[derive(
-    Debug,
-    Clone,
-    Copy,
-    PartialEq,
-    Eq,
-    PartialOrd,
-    Ord,
-    Hash,
-    Serialize,
-    Deserialize,
-    AsRefStr,
-    Display,
-    EnumString,
-    IntoStaticStr,
-    VariantArray,
-)]
-#[serde(rename_all = "snake_case")]
-#[strum(serialize_all = "snake_case")]
-#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-pub enum Mechanism {
-    Api,
-    Wire,
-    Format,
-    Plugin,
-    Stream,
-}
-
-/// Structural form of a `State` entity matching `ontology/ael/arch.k`.
-#[derive(
-    Debug,
-    Clone,
-    Copy,
-    PartialEq,
-    Eq,
-    PartialOrd,
-    Ord,
-    Hash,
-    Serialize,
-    Deserialize,
-    AsRefStr,
-    Display,
-    EnumString,
-    IntoStaticStr,
-    VariantArray,
-)]
-#[serde(rename_all = "snake_case")]
-#[strum(serialize_all = "snake_case")]
-#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-pub enum StateForm {
-    Store,
-    Log,
-    Stream,
-    Cache,
-    Model,
-    Ir,
-    Pool,
-}
-
-/// Durability tier of a `State` entity matching `ontology/ael/arch.k`.
-#[derive(
-    Debug,
-    Clone,
-    Copy,
-    Default,
-    PartialEq,
-    Eq,
-    PartialOrd,
-    Ord,
-    Hash,
-    Serialize,
-    Deserialize,
-    AsRefStr,
-    Display,
-    EnumString,
-    IntoStaticStr,
-    VariantArray,
-)]
-#[serde(rename_all = "snake_case")]
-#[strum(serialize_all = "snake_case")]
-#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-pub enum Persistence {
-    #[default]
-    Memory,
-    Disk,
-    Replicated,
-    Kernel,
-}
-
-/// Cross-component access policy for a `State` entity matching `ontology/ael/arch.k`.
-#[derive(
-    Debug,
-    Clone,
-    Copy,
-    Default,
-    PartialEq,
-    Eq,
-    PartialOrd,
-    Ord,
-    Hash,
-    Serialize,
-    Deserialize,
-    AsRefStr,
-    Display,
-    EnumString,
-    IntoStaticStr,
-    VariantArray,
-)]
-#[serde(rename_all = "snake_case")]
-#[strum(serialize_all = "snake_case")]
-#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-pub enum StateAccess {
-    #[default]
-    OwnerOnly,
-    SharedRead,
-    SharedWrite,
-}
-
-/// Concurrency discipline for a `State` entity matching `ontology/ael/arch.k`.
-#[derive(
-    Debug,
-    Clone,
-    Copy,
-    PartialEq,
-    Eq,
-    PartialOrd,
-    Ord,
-    Hash,
-    Serialize,
-    Deserialize,
-    AsRefStr,
-    Display,
-    EnumString,
-    IntoStaticStr,
-    VariantArray,
-)]
-#[serde(rename_all = "snake_case")]
-#[strum(serialize_all = "snake_case")]
-#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-pub enum ConcurrencyModel {
-    Immutable,
-    SingleOwner,
-    AppendOnly,
-    Mutex,
-    Rwlock,
-    Atomic,
-    Mvcc,
-}
-
-/// Built-in opt-in AEL pack identifiers enabled via `[ael] packs = [...]`.
-#[derive(
-    Debug,
-    Clone,
-    Copy,
-    PartialEq,
-    Eq,
-    PartialOrd,
-    Ord,
-    Hash,
-    Serialize,
-    Deserialize,
-    AsRefStr,
-    Display,
-    EnumString,
-    IntoStaticStr,
-    VariantArray,
-)]
-#[serde(rename_all = "snake_case")]
-#[strum(serialize_all = "snake_case")]
-#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-pub enum PackId {
-    Security,
-}
-
-/// Runtime hazard classification for `Operation.effects` and `Flow.effects`.
-#[derive(
-    Debug,
-    Clone,
-    Copy,
-    PartialEq,
-    Eq,
-    PartialOrd,
-    Ord,
-    Hash,
-    Serialize,
-    Deserialize,
-    AsRefStr,
-    Display,
-    EnumString,
-    IntoStaticStr,
-    VariantArray,
-)]
-#[serde(rename_all = "snake_case")]
-#[strum(serialize_all = "snake_case")]
-#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-pub enum Effect {
-    Blocking,
-    Allocates,
-    Io,
-    Unsafe,
-}
-
-/// Structured runtime effect declaration specifying asserted (`has`) and forbidden (`forbids`) hazards.
-///
-/// Deserializes from either a bare `[Effect]` list (interpreted as `has`) or `{ has?, forbids? }`.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
-#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-pub struct EffectSpec {
-    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
-    pub has: BTreeSet<Effect>,
-    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
-    pub forbids: BTreeSet<Effect>,
-}
-
-impl EffectSpec {
-    /// True if neither `has` nor `forbids` declares any effects.
-    #[must_use]
-    pub fn is_empty(&self) -> bool {
-        self.has.is_empty() && self.forbids.is_empty()
-    }
-}
-
-impl<'de> Deserialize<'de> for EffectSpec {
-    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        #[serde_as]
-        #[derive(Deserialize)]
-        #[serde(untagged)]
-        enum RawEffectSpec {
-            List(BTreeSet<Effect>),
-            Struct {
-                #[serde(default)]
-                #[serde_as(deserialize_as = "DefaultOnNull")]
-                has: BTreeSet<Effect>,
-                #[serde(default)]
-                #[serde_as(deserialize_as = "DefaultOnNull")]
-                forbids: BTreeSet<Effect>,
-            },
-        }
-        let spec = match RawEffectSpec::deserialize(deserializer)? {
-            RawEffectSpec::List(has) => Self {
-                has,
-                forbids: BTreeSet::new(),
-            },
-            RawEffectSpec::Struct { has, forbids } => Self { has, forbids },
-        };
-        if !spec.has.is_disjoint(&spec.forbids) {
-            return Err(de::Error::custom(
-                "EffectSpec cannot both declare and forbid the same effect",
-            ));
-        }
-        Ok(spec)
-    }
-}
-
-/// Execution mode for a `Flow` entity matching `ontology/ael/behavior.k`.
-#[derive(
-    Debug,
-    Clone,
-    Copy,
-    PartialEq,
-    Eq,
-    PartialOrd,
-    Ord,
-    Hash,
-    Serialize,
-    Deserialize,
-    AsRefStr,
-    Display,
-    EnumString,
-    IntoStaticStr,
-    VariantArray,
-)]
-#[serde(rename_all = "snake_case")]
-#[strum(serialize_all = "snake_case")]
-#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-pub enum FlowMode {
-    Pipeline,
-    Reconcile,
-    Loop,
-    Recovery,
-}
-
-/// Lifecycle timing for a `Config` entity matching `ontology/ael/behavior.k`.
-#[derive(
-    Debug,
-    Clone,
-    Copy,
-    Default,
-    PartialEq,
-    Eq,
-    PartialOrd,
-    Ord,
-    Hash,
-    Serialize,
-    Deserialize,
-    AsRefStr,
-    Display,
-    EnumString,
-    IntoStaticStr,
-    VariantArray,
-)]
-#[serde(rename_all = "snake_case")]
-#[strum(serialize_all = "snake_case")]
-#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-pub enum ConfigTiming {
-    Compile,
-    #[default]
-    Boot,
-    Dynamic,
-}
-
-/// Classification of a `Constraint` entity matching `ontology/ael/intent.k`.
-#[derive(
-    Debug,
-    Clone,
-    Copy,
-    PartialEq,
-    Eq,
-    PartialOrd,
-    Ord,
-    Hash,
-    Serialize,
-    Deserialize,
-    AsRefStr,
-    Display,
-    EnumString,
-    IntoStaticStr,
-    VariantArray,
-)]
-#[serde(rename_all = "snake_case")]
-#[strum(serialize_all = "snake_case")]
-#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-pub enum ConstraintCategory {
-    Platform,
-    Resource,
-    Security,
-    Compatibility,
-    Policy,
-}
-
-/// Classification of an `Invariant` entity matching `ontology/ael/intent.k`.
-#[derive(
-    Debug,
-    Clone,
-    Copy,
-    Default,
-    PartialEq,
-    Eq,
-    PartialOrd,
-    Ord,
-    Hash,
-    Serialize,
-    Deserialize,
-    AsRefStr,
-    Display,
-    EnumString,
-    IntoStaticStr,
-    VariantArray,
-)]
-#[serde(rename_all = "snake_case")]
-#[strum(serialize_all = "snake_case")]
-#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-pub enum InvariantCategory {
-    #[default]
-    Safety,
-    Security,
-    Consistency,
-    Liveness,
-    Budget,
-}
-
-/// Typed verifier kind matching `ontology/ael/impl/bind.k`.
-#[derive(
-    Debug,
-    Clone,
-    Copy,
-    PartialEq,
-    Eq,
-    PartialOrd,
-    Ord,
-    Hash,
-    Serialize,
-    Deserialize,
-    AsRefStr,
-    Display,
-    EnumString,
-    IntoStaticStr,
-    VariantArray,
-)]
-#[serde(rename_all = "snake_case")]
-#[strum(serialize_all = "snake_case")]
-#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-pub enum VerifierKind {
-    Symbol,
-    Label,
-    File,
-}
-
-/// Comparison operator for a quantitative [`Bound`] matching `ontology/ael/base.k`.
-#[derive(
-    Debug,
-    Clone,
-    Copy,
-    PartialEq,
-    Eq,
-    PartialOrd,
-    Ord,
-    Hash,
-    Serialize,
-    Deserialize,
-    AsRefStr,
-    Display,
-    EnumString,
-    IntoStaticStr,
-    VariantArray,
-)]
-#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-pub enum BoundOp {
-    #[serde(rename = "<=")]
-    #[strum(serialize = "<=")]
-    Le,
-    #[serde(rename = "<")]
-    #[strum(serialize = "<")]
-    Lt,
-    #[serde(rename = ">=")]
-    #[strum(serialize = ">=")]
-    Ge,
-    #[serde(rename = ">")]
-    #[strum(serialize = ">")]
-    Gt,
-    #[serde(rename = "==")]
-    #[strum(serialize = "==")]
-    Eq,
-}
-
-/// Direction of impact for a [`TradeoffSide`] matching `ontology/ael/reasoning.k`.
-#[derive(
-    Debug,
-    Clone,
-    Copy,
-    PartialEq,
-    Eq,
-    PartialOrd,
-    Ord,
-    Hash,
-    Serialize,
-    Deserialize,
-    AsRefStr,
-    Display,
-    EnumString,
-    IntoStaticStr,
-    VariantArray,
-)]
-#[serde(rename_all = "snake_case")]
-#[strum(serialize_all = "snake_case")]
-#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-pub enum TradeoffDirection {
-    Improves,
-    Degrades,
-}
-
-/// Lifecycle status of an `Assumption` matching `ontology/ael/reasoning.k`.
-#[derive(
-    Debug,
-    Clone,
-    Copy,
-    Default,
-    PartialEq,
-    Eq,
-    PartialOrd,
-    Ord,
-    Hash,
-    Serialize,
-    Deserialize,
-    AsRefStr,
-    Display,
-    EnumString,
-    IntoStaticStr,
-    VariantArray,
-)]
-#[serde(rename_all = "snake_case")]
-#[strum(serialize_all = "snake_case")]
-#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-pub enum AssumptionStatus {
-    #[default]
-    Active,
-    Challenged,
-}
-
-/// Repository-relative ownership glob pattern (`impl.glob("src/storage/**")`).
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
-#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-pub struct GlobRef {
-    pub pattern: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub purpose: Option<String>,
-}
-
-impl fmt::Display for GlobRef {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(&self.pattern)
-    }
-}
-
-impl GlobRef {
-    /// Construct a repository ownership glob reference.
-    #[must_use]
-    pub fn new(pattern: impl Into<String>) -> Self {
-        Self {
-            pattern: pattern.into(),
-            purpose: None,
-        }
-    }
-}
-
-/// Reference to an AST symbol, optionally disambiguated by repository-relative file path
-/// (`impl.symbol("wal::Wal::append")` or `impl.symbol("append", file = "src/wal.rs")`).
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
-#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[cfg_attr(feature = "schema", schemars(deny_unknown_fields))]
-pub struct SymbolRef {
-    pub name: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[cfg_attr(feature = "schema", schemars(required))]
-    pub file: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub purpose: Option<String>,
-}
-
-impl SymbolRef {
-    /// Construct an unscoped symbol reference.
-    #[must_use]
-    pub fn new(name: impl Into<String>) -> Self {
-        Self {
-            name: name.into(),
-            file: None,
-            purpose: None,
-        }
-    }
-
-    /// Construct a file-disambiguated symbol reference.
-    #[must_use]
-    pub fn in_file(name: impl Into<String>, file: impl Into<String>) -> Self {
-        Self {
-            name: name.into(),
-            file: Some(file.into()),
-            purpose: None,
-        }
-    }
-}
-
-impl fmt::Display for SymbolRef {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match &self.file {
-            Some(file) => write!(f, "{file}#{}", self.name),
-            None => f.write_str(&self.name),
-        }
-    }
-}
-
-/// Reference to an inline `@ael-label <tag>` source marker (`impl.label("wal-fsync")`).
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
-#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[cfg_attr(feature = "schema", schemars(deny_unknown_fields))]
-pub struct LabelRef {
-    pub tag: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub purpose: Option<String>,
-}
-
-impl fmt::Display for LabelRef {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(&self.tag)
-    }
-}
-
-impl LabelRef {
-    /// Construct a label reference.
-    #[must_use]
-    pub fn new(tag: impl Into<String>) -> Self {
-        Self {
-            tag: tag.into(),
-            purpose: None,
-        }
-    }
-
-    /// Borrow the label tag string.
-    #[must_use]
-    pub fn as_str(&self) -> &str {
-        &self.tag
-    }
-}
-
-/// Reference to an exact repository-relative file (`impl.file("migrations/001.sql")`).
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
-#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[cfg_attr(feature = "schema", schemars(deny_unknown_fields))]
-pub struct FileRef {
-    pub path: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub purpose: Option<String>,
-}
-
-impl fmt::Display for FileRef {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(&self.path)
-    }
-}
-
-impl FileRef {
-    /// Construct a file reference.
-    #[must_use]
-    pub fn new(path: impl Into<String>) -> Self {
-        Self {
-            path: path.into(),
-            purpose: None,
-        }
-    }
-}
-
-/// Typed implementation anchor inside `impl.Bind.code` (`impl.symbol(...) | impl.file(...) | impl.label(...)`).
-#[derive(
-    Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, derive_more::Display,
-)]
-#[serde(tag = "kind", rename_all = "snake_case")]
-#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-pub enum CodeRef {
-    #[display("symbol:{_0}")]
-    Symbol(SymbolRef),
-    #[display("file:{_0}")]
-    File(FileRef),
-    #[display("label:{_0}")]
-    Label(LabelRef),
-}
-
-impl CodeRef {
-    /// Optional structured purpose attached to this code anchor.
-    #[must_use]
-    pub fn purpose(&self) -> Option<&str> {
-        match self {
-            Self::Symbol(sym) => sym.purpose.as_deref(),
-            Self::File(file) => file.purpose.as_deref(),
-            Self::Label(label) => label.purpose.as_deref(),
-        }
-    }
-}
-
-/// Typed verification target inside `impl.Bind.verified_by`
-/// (`impl.symbol(...) | impl.label(...) | impl.file(...)`).
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
-#[serde(tag = "kind", rename_all = "snake_case")]
-#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-pub enum VerifierRef {
-    Symbol(SymbolRef),
-    Label(LabelRef),
-    File(FileRef),
-}
-
-impl VerifierRef {
-    /// Optional structured purpose attached to this verification anchor.
-    #[must_use]
-    pub fn purpose(&self) -> Option<&str> {
-        match self {
-            Self::Symbol(sym) => sym.purpose.as_deref(),
-            Self::Label(label) => label.purpose.as_deref(),
-            Self::File(file) => file.purpose.as_deref(),
-        }
-    }
-    /// Canonical [`VerifierKind`] for this verification target.
-    #[must_use]
-    pub const fn kind(&self) -> VerifierKind {
-        match self {
-            Self::Symbol(_) => VerifierKind::Symbol,
-            Self::Label(_) => VerifierKind::Label,
-            Self::File(_) => VerifierKind::File,
-        }
-    }
-
-    /// Display target identifier without kind prefix.
-    #[must_use]
-    pub fn display_target(&self) -> String {
-        match self {
-            Self::Symbol(s) => s.to_string(),
-            Self::Label(l) => l.to_string(),
-            Self::File(f) => f.to_string(),
-        }
-    }
-
-    /// Convert into a normalized [`VerifierAnchor`] summary descriptor.
-    #[must_use]
-    fn to_verifier_anchor(&self) -> VerifierAnchor {
-        VerifierAnchor {
-            kind: self.kind(),
-            target: self.display_target(),
-        }
-    }
-}
-
-impl fmt::Display for VerifierRef {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "{}:{}", self.kind(), self.display_target())
-    }
-}
-
-/// Normalized summary record of a single verifier attached via `impl.Bind`.
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
-#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-pub struct VerifierAnchor {
-    pub kind: VerifierKind,
-    pub target: String,
 }
 
 /// Conditional activation gate referencing one `Config` knob and its active values.
@@ -2731,7 +1902,7 @@ struct BaseEntityFields {
     subtype: Option<String>,
     #[serde(default)]
     #[serde_as(deserialize_as = "DefaultOnNull")]
-    aliases: Vec<String>,
+    aliases: Vec<EntityId>,
     title: String,
     #[serde(default)]
     #[serde_as(deserialize_as = "DefaultOnNull")]
@@ -2754,7 +1925,7 @@ pub struct Entity {
     #[cfg_attr(feature = "schema", schemars(required, default))]
     pub subtype: Option<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub aliases: Vec<String>,
+    pub aliases: Vec<EntityId>,
     pub title: String,
     pub statement: String,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -2781,7 +1952,7 @@ impl<'de> Deserialize<'de> for Entity {
             subtype: Option<String>,
             #[serde(default)]
             #[serde_as(deserialize_as = "DefaultOnNull")]
-            aliases: Vec<String>,
+            aliases: Vec<EntityId>,
             title: String,
             #[serde(default)]
             #[serde_as(deserialize_as = "DefaultOnNull")]
@@ -2912,7 +2083,12 @@ impl Entity {
         if !self.aliases.is_empty() {
             out.insert(
                 "aliases".to_string(),
-                Value::Array(self.aliases.iter().cloned().map(Value::String).collect()),
+                Value::Array(
+                    self.aliases
+                        .iter()
+                        .map(|a| Value::String(a.as_str().to_string()))
+                        .collect(),
+                ),
             );
         }
         out.insert("title".to_string(), Value::String(self.title.clone()));

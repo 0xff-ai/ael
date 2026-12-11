@@ -668,10 +668,8 @@ impl<'a> GraphDiffer<'a> {
                 continue;
             };
             for alias in &after_entity.aliases {
-                if let Ok(candidate_old) = EntityKey::try_new(new_key.kind, alias)
-                    && removed_only.contains(&candidate_old)
-                    && !matched_old.contains(&candidate_old)
-                {
+                let candidate_old = EntityKey::from_id(new_key.kind, alias.clone());
+                if removed_only.contains(&candidate_old) && !matched_old.contains(&candidate_old) {
                     matched_old.insert(candidate_old.clone());
                     matched_new.insert((*new_key).clone());
                     rename_old_to_new.insert(candidate_old, (*new_key).clone());
@@ -689,10 +687,8 @@ impl<'a> GraphDiffer<'a> {
                 continue;
             };
             for alias in &before_entity.aliases {
-                if let Ok(candidate_new) = EntityKey::try_new(old_key.kind, alias)
-                    && added_only.contains(&candidate_new)
-                    && !matched_new.contains(&candidate_new)
-                {
+                let candidate_new = EntityKey::from_id(old_key.kind, alias.clone());
+                if added_only.contains(&candidate_new) && !matched_new.contains(&candidate_new) {
                     matched_old.insert((*old_key).clone());
                     matched_new.insert(candidate_new.clone());
                     rename_old_to_new.insert((*old_key).clone(), candidate_new);
