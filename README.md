@@ -9,7 +9,7 @@
 <h1 align="center">Agentic Engineering Language (AEL)</h1>
 
 <p align="center">
-  Coding agents write code faster than people can understand it. AEL is an open, machine-checked representation of a codebase's intent, architecture, behavior, and reasoning, bound to source code so it stays readable and true as agents change the code.
+  AEL is an open, machine-checked representation of a repository's intent, architecture, behavior, and reasoning that binds coding agents, so people and agents can work on fast-moving codebases with clarity and rigor.
 </p>
 
 <p align="center">
