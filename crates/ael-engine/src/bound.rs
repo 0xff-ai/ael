@@ -38,7 +38,7 @@ impl<'a> AnchorResolution<'a> {
                     .collect();
                 match defs.as_slice() {
                     [single_def] => Self::Unique(single_def),
-                    _ => Self::Ambiguous,
+                    _ => go_build_variant(&defs).map_or(Self::Ambiguous, Self::Unique),
                 }
             }
         }
@@ -128,6 +128,33 @@ impl<'a> AnchorResolution<'a> {
             .collect();
         format!("is ambiguous across {}", locations.join(", "))
     }
+}
+
+/// The declaration an anchor means when every match declares the same name in one Go package,
+/// one per file. A package declares a name once per build, so these are build-constrained
+/// variants (`binding.go` and `binding_nomsgpack.go`); the variant with the shortest file name
+/// stands for them.
+fn go_build_variant<'a>(matches: &[&'a SymbolSpan]) -> Option<&'a SymbolSpan> {
+    let first = matches.first()?;
+    let decl = first.as_decl()?;
+    let same_package = |span: &&SymbolSpan| {
+        span.language() == Some(ael_ast::LanguageId::Go)
+            && span.qualified == first.qualified
+            && span.kind() == first.kind()
+            && ael_ast::dir_of(span.file.as_str()) == ael_ast::dir_of(first.file.as_str())
+            && span
+                .as_decl()
+                .is_some_and(|other| other.package_paths == decl.package_paths)
+    };
+    let files: BTreeSet<&str> = matches.iter().map(|span| span.file.as_str()).collect();
+    (matches.iter().all(same_package) && files.len() == matches.len())
+        .then(|| {
+            matches
+                .iter()
+                .copied()
+                .min_by_key(|span| (span.file.as_str().len(), span.file.as_str()))
+        })
+        .flatten()
 }
 
 /// Precedence of an import's resolved target component owner.

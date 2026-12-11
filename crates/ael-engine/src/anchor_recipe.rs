@@ -82,7 +82,16 @@ impl AnchorScope<'_> {
         spans: impl IntoIterator<Item = &'a SymbolSpan>,
     ) -> Vec<String> {
         let name = missing.name.rsplit([':', '.']).next().expect("symbol name");
-        let declarations = spans.into_iter().filter(|span| span.as_decl().is_some());
+        let declarations: Vec<&SymbolSpan> = spans
+            .into_iter()
+            .filter(|span| span.as_decl().is_some())
+            .collect();
+        // When the name exists but is ambiguous, a near name would point at a different
+        // declaration; only the exact name's own recipes are useful.
+        let exact = declarations.iter().any(|span| span.name == name);
+        let declarations = declarations
+            .into_iter()
+            .filter(|span| !exact || span.name == name);
         rank_recipes(
             name,
             declarations.map(|span| (span.name.as_str(), span)),

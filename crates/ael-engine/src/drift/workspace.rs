@@ -13,7 +13,7 @@ use ael_model::{
 };
 use anyhow::Result;
 
-use crate::bound::{BoundWorkspace, CleanSources, ImportComponentHit};
+use crate::bound::{BoundWorkspace, CleanSources, ImportComponentHit, ImportPrecedence};
 use crate::drift::anchors::{diff_label_scope_hashes, governing_decision};
 use crate::drift::git_drift::changed_signature_spans;
 use crate::drift::lock::{LOCK_REL_PATH, LockedCoverage, find_locked_symbol};
@@ -377,6 +377,19 @@ struct NamedImport<'a> {
     span: &'a SymbolSpan,
     symbol: String,
     specifier: String,
+}
+
+/// What the forbidden-import precedent search reads about each file and import, kept across
+/// diagnostics so that many forbidden imports do not each reread the whole repository.
+#[derive(Default)]
+struct PrecedentCache<'a> {
+    forbidden: Option<ForbiddenMap>,
+    /// The named imports of each file that imports nothing forbidden.
+    named: Option<BTreeMap<&'a str, Vec<NamedImport<'a>>>>,
+    /// Each lowercased imported symbol's positions in `named`, in path order.
+    by_symbol: BTreeMap<String, Vec<(&'a str, usize)>>,
+    owners: BTreeMap<&'a str, BTreeSet<&'a EntityKey>>,
+    components: BTreeMap<*const SymbolSpan, BTreeMap<&'a EntityKey, ImportPrecedence>>,
 }
 
 type ForbiddenMap = BTreeMap<EntityKey, BTreeMap<EntityKey, ForbiddenOrigin>>;
@@ -929,6 +942,29 @@ impl BoundWorkspace<'_> {
         diagnostic: &Diagnostic,
         violating_files: &BTreeSet<&Path>,
     ) -> Option<String> {
+        self.find_precedent(diagnostic, violating_files, &mut PrecedentCache::default())
+    }
+
+    /// [`Self::forbidden_dep_precedent_excluding`] for each of `diagnostics`, reading each
+    /// file's imports and each import's target components once across all of them.
+    pub(crate) fn forbidden_dep_precedents_excluding<'d>(
+        &self,
+        diagnostics: impl IntoIterator<Item = &'d Diagnostic>,
+        violating_files: &BTreeSet<&Path>,
+    ) -> Vec<Option<String>> {
+        let mut cache = PrecedentCache::default();
+        diagnostics
+            .into_iter()
+            .map(|diagnostic| self.find_precedent(diagnostic, violating_files, &mut cache))
+            .collect()
+    }
+
+    fn find_precedent<'s>(
+        &'s self,
+        diagnostic: &Diagnostic,
+        violating_files: &BTreeSet<&Path>,
+        cache: &mut PrecedentCache<'s>,
+    ) -> Option<String> {
         if diagnostic.rule != Rule::ArchForbiddenDep {
             return None;
         }
@@ -936,9 +972,17 @@ impl BoundWorkspace<'_> {
         let loc = diagnostic.loc.as_ref()?;
         let file = loc.file.to_str()?;
         let graph = self.graph();
-        let forbidden = graph.forbidden_component_origins();
-        let forbids = forbidden.get(source)?;
-        let matching_names: BTreeSet<_> = self
+        let PrecedentCache {
+            forbidden,
+            named,
+            by_symbol,
+            owners,
+            components,
+        } = cache;
+        let forbids = forbidden
+            .get_or_insert_with(|| graph.forbidden_component_origins())
+            .get(source)?;
+        let violating: Vec<_> = self
             .named_imports(file)
             .into_iter()
             .filter(|import| import.span.start_line() as u64 == loc.line)
@@ -947,47 +991,104 @@ impl BoundWorkspace<'_> {
                     .keys()
                     .any(|target| *target != source && forbids.contains_key(*target))
             })
+            .collect();
+        let matching_names: BTreeSet<_> = violating
+            .iter()
             .map(|import| import.symbol.to_lowercase())
             .collect();
         if matching_names.is_empty() {
             return None;
         }
+        // A Go import reads many names from one package, and short names such as `New` or
+        // `Exemplar` recur across packages. Another package stands in for the forbidden one only
+        // when it declares every name the forbidden import reads, as a facade does.
+        let is_go =
+            ael_ast::LanguageId::from_path(Path::new(file)) == Some(ael_ast::LanguageId::Go);
+        let facade_names: BTreeSet<&str> = violating
+            .iter()
+            .filter(|_| is_go)
+            .map(|import| import.symbol.as_str())
+            .collect();
+
+        let named = named.get_or_insert_with(|| {
+            let mut named = BTreeMap::new();
+            for candidate in self.index().files() {
+                if violating_files.contains(Path::new(candidate)) {
+                    continue;
+                }
+                let imports = self.named_imports(candidate);
+                for (position, import) in imports.iter().enumerate() {
+                    by_symbol
+                        .entry(import.symbol.to_lowercase())
+                        .or_default()
+                        .push((candidate, position));
+                }
+                named.insert(candidate, imports);
+            }
+            named
+        });
+        // Candidates in path order, then in import order, as a walk of every file would meet them.
+        let mut candidates: Vec<(&str, usize)> = matching_names
+            .iter()
+            .filter_map(|name| by_symbol.get(name))
+            .flatten()
+            .copied()
+            .collect();
+        candidates.sort_unstable();
+        candidates.dedup();
 
         let mut family = graph.component_subtree(source);
         family.extend(graph.component_ancestors(source));
-        for candidate in self.index().files() {
-            let owners = self.file_components(candidate);
-            if candidate == file
-                || violating_files.contains(Path::new(candidate))
-                || !owners.iter().any(|key| family.contains(*key))
+        for (candidate, position) in candidates {
+            if candidate == file {
+                continue;
+            }
+            let owners = owners
+                .entry(candidate)
+                .or_insert_with(|| self.file_components(candidate));
+            if !owners.iter().any(|key| family.contains(*key)) {
+                continue;
+            }
+            let import = &named[candidate][position];
+            let targets = components
+                .entry(std::ptr::from_ref(import.span))
+                .or_insert_with(|| self.import_components(import.span));
+            if targets
+                .keys()
+                .any(|key| *key != source && forbids.contains_key(*key))
+                || !self.declares_all(import.span, &facade_names)
             {
                 continue;
             }
-
-            for import in self.named_imports(candidate) {
-                if !matching_names.contains(&import.symbol.to_lowercase()) {
-                    continue;
-                }
-                let targets = self.import_components(import.span);
-                if targets
-                    .keys()
-                    .any(|key| *key != source && forbids.contains_key(*key))
-                {
-                    continue;
-                }
-                if let Some((target, _)) = targets.into_iter().find(|(target, precedence)| {
-                    *target != source && !owners.contains(target) && precedence.is_primary()
-                }) {
-                    return Some(format!(
-                        "precedent: {candidate}:{} imports `{}` from `{}` ({target}).",
-                        import.span.start_line(),
-                        import.symbol,
-                        import.specifier
-                    ));
-                }
+            if let Some((target, _)) = targets.iter().find(|(target, precedence)| {
+                **target != source && !owners.contains(**target) && precedence.is_primary()
+            }) {
+                return Some(format!(
+                    "precedent: {candidate}:{} imports `{}` from `{}` ({target}).",
+                    import.span.start_line(),
+                    import.symbol,
+                    import.specifier
+                ));
             }
         }
         None
+    }
+
+    /// Whether the files `import` reaches declare each of `names` at package level.
+    fn declares_all(&self, import: &SymbolSpan, names: &BTreeSet<&str>) -> bool {
+        if names.is_empty() {
+            return true;
+        }
+        let index = self.index();
+        let declared: BTreeSet<&str> = index
+            .resolve_import(import)
+            .files
+            .iter()
+            .flat_map(|target| index.file(&target.file))
+            .filter(|span| !span.is_module() && span.is_definition() && span.qualified == span.name)
+            .map(|span| span.name.as_str())
+            .collect();
+        names.is_subset(&declared)
     }
 
     fn named_imports(&self, file: &str) -> Vec<NamedImport<'_>> {
@@ -1008,6 +1109,23 @@ impl BoundWorkspace<'_> {
                             symbol: symbol.to_string(),
                         },
                     )
+                })
+                .collect(),
+            // A Go import names a package and a Python one a module; the symbols are the names
+            // the file reads through it.
+            Some(ael_ast::LanguageId::Go | ael_ast::LanguageId::Python) => spans
+                .flat_map(|span| {
+                    let specifier = match span.import_ref() {
+                        Some(ImportRef::GoPackage(path)) => path.clone(),
+                        Some(ImportRef::PythonModule(module)) => module.dotted(),
+                        _ => String::new(),
+                    };
+                    let names = self.index().import_names(span).unwrap_or_default();
+                    names.into_iter().map(move |symbol| NamedImport {
+                        span,
+                        specifier: specifier.clone(),
+                        symbol,
+                    })
                 })
                 .collect(),
             _ => Vec::new(),

@@ -314,6 +314,7 @@ impl<'a> DeclSpec<'a> {
 pub struct SpanBuilder<'a> {
     file: RepoPath,
     module_path: String,
+    package_paths: Vec<String>,
     source: &'a [u8],
     out: Vec<SymbolSpan>,
 }
@@ -338,6 +339,7 @@ impl<'a> SpanBuilder<'a> {
         Self {
             file,
             module_path,
+            package_paths: Vec::new(),
             source: source.as_bytes(),
             out: vec![mod_span],
         }
@@ -379,6 +381,11 @@ impl<'a> SpanBuilder<'a> {
         });
     }
 
+    /// Name every later declaration through these package paths as well as its module path.
+    pub fn set_package_paths(&mut self, package_paths: Vec<String>) {
+        self.package_paths = package_paths;
+    }
+
     /// Push a concrete declaration span described by `spec`.
     pub fn push_decl(&mut self, spec: DeclSpec<'_>) {
         let DeclSpec {
@@ -406,6 +413,7 @@ impl<'a> SpanBuilder<'a> {
                 is_definition,
                 signature,
                 body_hash: Some(hash_ast_tokens(node, self.source, ALL_COMMENT_KINDS)),
+                package_paths: self.package_paths.clone(),
             }),
         });
     }

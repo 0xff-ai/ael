@@ -392,6 +392,22 @@ fn build_ignore_summary(configured: &[String], suggested: &[String]) -> Option<S
     (!parts.is_empty()).then(|| parts.join(" | "))
 }
 
+/// Append the count of generated files, whose symbols scan leaves out, to the ignore summary.
+fn with_generated_note(summary: Option<String>, generated: usize) -> Option<String> {
+    if generated == 0 {
+        return summary;
+    }
+    let files = if generated == 1 { "file" } else { "files" };
+    let note = format!(
+        "{generated} generated {files} (`// Code generated ... DO NOT EDIT.`) owned and checked, \
+         symbols not counted or listed"
+    );
+    Some(match summary {
+        Some(summary) => format!("{summary} | {note}"),
+        None => note,
+    })
+}
+
 fn is_restricted_internal(span: &SymbolSpan) -> bool {
     span.as_decl().is_some_and(|d| {
         !d.is_public
@@ -584,6 +600,7 @@ impl RepoScan {
             if !scoped_set.contains(span.file.as_str())
                 || span.is_test()
                 || !span.is_public_declaration()
+                || index.is_generated(span.file.as_str())
             {
                 continue;
             }
@@ -835,7 +852,10 @@ impl RepoScan {
         let symbols = if opts.symbols || selected_section.as_deref() == Some("symbols") {
             let mut decls: BTreeMap<&str, Vec<&SymbolSpan>> = BTreeMap::new();
             for span in index.spans() {
-                if !scoped_set.contains(span.file.as_str()) || span.is_test() {
+                if !scoped_set.contains(span.file.as_str())
+                    || span.is_test()
+                    || index.is_generated(span.file.as_str())
+                {
                     continue;
                 }
                 let is_pub = span.is_public_declaration();
@@ -848,15 +868,22 @@ impl RepoScan {
             for file in index.files() {
                 let is_c = LanguageId::from_path(Path::new(file)) == Some(LanguageId::C);
                 for imp in index.file_imports(file) {
-                    for target in index.resolve_import_targets_detailed(imp) {
+                    let resolution = index.resolve_import(imp);
+                    for target in resolution.files {
                         if is_c && target.via_reexport.is_some() {
                             continue;
                         }
                         if target.file == file {
                             continue;
                         }
+                        let names = resolution.names.get(&target.file);
                         for &decl in decls.get(target.file.as_str()).into_iter().flatten() {
-                            let (matched, precise) = import_mentions(imp, &decl.name);
+                            // Go and Python imports read package-level names: `store.Get` is
+                            // not `Client::Get`.
+                            let (matched, precise) = names.map_or_else(
+                                || import_mentions(imp, &decl.name),
+                                |names| (names.contains(&decl.qualified), true),
+                            );
                             if matched {
                                 let entry = importers
                                     .entry((decl.file.as_str(), decl.qualified.as_str()))
@@ -873,8 +900,15 @@ impl RepoScan {
             let mut rows = Vec::new();
             for (file, spans) in decls {
                 let lang = LanguageId::from_path(Path::new(file));
-                let supports_symbol_level =
-                    matches!(lang, Some(LanguageId::Rust | LanguageId::TypeScript));
+                let supports_symbol_level = matches!(
+                    lang,
+                    Some(
+                        LanguageId::Rust
+                            | LanguageId::TypeScript
+                            | LanguageId::Go
+                            | LanguageId::Python
+                    )
+                );
                 for span in spans {
                     let (count, all_precise) = importers
                         .get(&(file, span.qualified.as_str()))
@@ -971,7 +1005,14 @@ impl RepoScan {
         };
 
         let suggested_ignores: Vec<String> = suggested_set.into_iter().collect();
-        let ignore_summary = build_ignore_summary(configured_ignores, &suggested_ignores);
+        let generated = scoped_files
+            .iter()
+            .filter(|file| index.is_generated(file))
+            .count();
+        let ignore_summary = with_generated_note(
+            build_ignore_summary(configured_ignores, &suggested_ignores),
+            generated,
+        );
 
         Ok(Self {
             group_by: resolved_mode.as_str().to_owned(),
@@ -1179,7 +1220,10 @@ pub fn render_scan_jsonl(
 
     // 5. symbol
     for span in index.spans() {
-        if !scoped_set.contains(span.file.as_str()) || span.is_test() {
+        if !scoped_set.contains(span.file.as_str())
+            || span.is_test()
+            || index.is_generated(span.file.as_str())
+        {
             continue;
         }
         let is_pub = span.is_public_declaration();

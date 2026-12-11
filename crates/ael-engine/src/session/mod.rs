@@ -424,9 +424,32 @@ impl Engine {
             .as_ref()
             .map(|imports| imports.files())
             .unwrap_or_default();
+        let bounded: Vec<usize> = diags
+            .iter()
+            .enumerate()
+            .filter(|(_, raw)| {
+                forbidden_imports
+                    .as_ref()
+                    .and_then(|imports| imports.boundary(raw))
+                    .is_some()
+            })
+            .map(|(position, _)| position)
+            .collect();
+        let precedents: BTreeMap<usize, String> = bounded
+            .iter()
+            .copied()
+            .zip(
+                bound.forbidden_dep_precedents_excluding(
+                    bounded.iter().map(|&position| &diags[position]),
+                    &violating_files,
+                ),
+            )
+            .filter_map(|(position, precedent)| Some((position, precedent?)))
+            .collect();
         let agent_diags: Vec<ael_model::AgentDiagnostic> = diags
             .iter()
-            .map(|raw| {
+            .enumerate()
+            .map(|(position, raw)| {
                 let boundary = forbidden_imports
                     .as_ref()
                     .and_then(|imports| imports.boundary(raw));
@@ -451,11 +474,10 @@ impl Engine {
                 };
                 let mut agent = raw.enrich(decisions);
                 if boundary.is_some()
-                    && let Some(precedent) =
-                        bound.forbidden_dep_precedent_excluding(raw, &violating_files)
+                    && let Some(precedent) = precedents.get(&position)
                 {
                     agent.fix_in_code.push('\n');
-                    agent.fix_in_code.push_str(&precedent);
+                    agent.fix_in_code.push_str(precedent);
                 }
                 agent
             })
@@ -896,7 +918,7 @@ impl Engine {
             ael_kcl::load_ignore_patterns(&self.ael_dir).map_err(EngineError::Compile)?;
         let custom_ignore_filter = IgnoreFilter::new(custom_ignore.clone());
         let ignore = effective_ignore_filter(&custom_ignore);
-        let manifests = ManifestFacts::discover(&self.config.repo_root);
+        let mut manifests = ManifestFacts::discover(&self.config.repo_root);
         let all_files = {
             let index = self.live.ensure_index(&self.config.repo_root, &ignore);
             collect_git_behavior_files(&self.config.repo_root, index, &custom_ignore_filter)
@@ -910,11 +932,13 @@ impl Engine {
                 .ensure_loaded(&self.config.repo_root, &self.ael_dir)
             && ws.compile_error_summary().is_none()
         {
+            manifests.add_nested_units(&self.config.repo_root, index);
             let bound = BoundWorkspace::new(&self.config.repo_root, &ws.graph, index);
             return RepoScan::build(index, &manifests, &git, Some(&bound), &custom_ignore, opts);
         }
 
         let index = self.live.ensure_index(&self.config.repo_root, &ignore);
+        manifests.add_nested_units(&self.config.repo_root, index);
         RepoScan::build(index, &manifests, &git, None, &custom_ignore, opts)
     }
 
@@ -927,7 +951,7 @@ impl Engine {
             ael_kcl::load_ignore_patterns(&self.ael_dir).map_err(EngineError::Compile)?;
         let custom_ignore_filter = IgnoreFilter::new(custom_ignore.clone());
         let ignore = effective_ignore_filter(&custom_ignore);
-        let manifests = ManifestFacts::discover(&self.config.repo_root);
+        let mut manifests = ManifestFacts::discover(&self.config.repo_root);
         let all_files = {
             let index = self.live.ensure_index(&self.config.repo_root, &ignore);
             collect_git_behavior_files(&self.config.repo_root, index, &custom_ignore_filter)
@@ -941,6 +965,7 @@ impl Engine {
                 .ensure_loaded(&self.config.repo_root, &self.ael_dir)
             && ws.compile_error_summary().is_none()
         {
+            manifests.add_nested_units(&self.config.repo_root, index);
             let bound = BoundWorkspace::new(&self.config.repo_root, &ws.graph, index);
             return Ok(render_scan_jsonl(
                 index,
@@ -952,6 +977,7 @@ impl Engine {
         }
 
         let index = self.live.ensure_index(&self.config.repo_root, &ignore);
+        manifests.add_nested_units(&self.config.repo_root, index);
         Ok(render_scan_jsonl(index, &manifests, &git, None, opts))
     }
 

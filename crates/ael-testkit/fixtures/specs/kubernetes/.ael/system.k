@@ -357,7 +357,7 @@ impl.Bind(ref.component("apiserver").operation("list_watch")) {
 }
 
 impl.Bind(ref.component("scheduler").operation("bind_pod")) {
-    code = [impl.symbol("bind::Scheduler::bind")]
+    code = [impl.symbol("scheduler::Scheduler::bind")]
 }
 
 # --- Security Pack Bindings ---

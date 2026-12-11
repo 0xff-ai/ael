@@ -2193,6 +2193,170 @@ fn scan_report_scopes_path_internal_symbols_tests_and_jsonl() {
 }
 
 #[test]
+fn scan_makes_each_nested_go_module_and_named_python_project_a_build_unit() {
+    let repo = TestRepo::new();
+    repo.write("go.mod", "module example.com/root\n\ngo 1.22\n")
+        .write("cmd/main.go", "package main\n\nfunc main() {}\n")
+        .write("server/go.mod", "module example.com/root/server\n\ngo 1.22\n")
+        .write("server/api/api.go", "package api\n\nfunc Serve() {}\n")
+        .write("server/store/store.go", "package store\n\nfunc Open() {}\n")
+        .write("examples/demo/go.mod", "module example.com/demo\n")
+        .write("examples/demo/main.go", "package main\n\nfunc main() {}\n")
+        .write("libs/core/pyproject.toml", "[project]\nname = \"acme-core\"\n")
+        .write("libs/core/acme_core/models.py", "def load():\n    return 1\n")
+        .write("libs/tools/pyproject.toml", "[tool.ruff]\nline-length = 100\n")
+        .write("libs/tools/run.py", "def run():\n    return 2\n");
+
+    let mut engine = ael_engine::Engine::new(ael_engine::EngineConfig::new(repo.root())).unwrap();
+    let scan = engine.scan_report(&ael_engine::ScanOptions::default()).unwrap();
+    let units: Vec<(&str, &str, &str)> = scan
+        .build_units
+        .items
+        .iter()
+        .map(|unit| (unit.kind.as_str(), unit.root.as_str(), unit.name.as_str()))
+        .collect();
+    assert_eq!(
+        units,
+        [
+            ("go", ".", "example.com/root"),
+            ("python", "libs/core", "acme-core"),
+            ("go", "server", "example.com/root/server"),
+        ],
+        "a module under an ignored directory and a project without a name are not units"
+    );
+    assert_eq!(scan.group_by, "unit");
+    let groups: Vec<(&str, usize)> = scan
+        .groups
+        .items
+        .iter()
+        .map(|row| (row.group.as_str(), row.files))
+        .collect();
+    assert_eq!(
+        groups.iter().find(|(group, _)| *group == "server"),
+        Some(&("server", 2)),
+        "{groups:?}"
+    );
+    assert!(groups.iter().all(|(group, _)| !group.starts_with("server/")), "{groups:?}");
+
+    let jsonl = engine.scan_jsonl(&ael_engine::ScanOptions::default()).unwrap();
+    let unit_of = |path: &str| {
+        jsonl
+            .lines()
+            .map(|line| serde_json::from_str::<serde_json::Value>(line).unwrap())
+            .find(|row| row["record_type"] == "file" && row["file"] == path)
+            .map(|row| row["unit"].clone())
+    };
+    assert_eq!(unit_of("server/store/store.go"), Some(json!("example.com/root/server")));
+    assert_eq!(unit_of("libs/core/acme_core/models.py"), Some(json!("acme-core")));
+    assert_eq!(unit_of("cmd/main.go"), Some(json!("example.com/root")));
+}
+
+#[test]
+fn scan_counts_go_and_python_importers_per_package_level_name() {
+    let repo = TestRepo::new();
+    repo.write("go.mod", "module example.com/app\n")
+        .write(
+            "store/store.go",
+            "package store\n\nfunc Get() {}\n\ntype Client struct{}\n\nfunc (c *Client) Get() {}\n\ntype Unused struct{}\n",
+        )
+        .write(
+            "api/api.go",
+            "package api\n\nimport \"example.com/app/store\"\n\nfunc Serve() { store.Get() }\n",
+        )
+        .write(
+            "web/web.go",
+            "package web\n\nimport \"example.com/app/store\"\n\nfunc Handle(c *store.Client) { store.Get() }\n",
+        )
+        .write(
+            "py/conf.py",
+            "class Config:\n    def load(self):\n        pass\n\ndef load():\n    pass\n",
+        )
+        .write("py/app.py", "from py.conf import Config\n\ndef run():\n    Config.load()\n");
+
+    let mut engine = ael_engine::Engine::new(ael_engine::EngineConfig::new(repo.root())).unwrap();
+    let scan = engine
+        .scan_report(&ael_engine::ScanOptions {
+            symbols: true,
+            limit: 100,
+            ..Default::default()
+        })
+        .unwrap();
+    let rows: BTreeSet<(&str, usize, &str)> = scan
+        .symbols
+        .as_ref()
+        .unwrap()
+        .items
+        .iter()
+        .filter(|row| matches!(row.file.as_str(), "store/store.go" | "py/conf.py"))
+        .map(|row| (row.symbol.as_str(), row.importer_count, row.precision.as_str()))
+        .collect();
+    assert_eq!(
+        rows,
+        BTreeSet::from([
+            ("Get", 2, "symbol-level"),
+            ("Client", 1, "symbol-level"),
+            ("Client::Get", 0, "symbol-level"),
+            ("Unused", 0, "symbol-level"),
+            ("Config", 1, "symbol-level"),
+            ("Config::load", 0, "symbol-level"),
+            ("load", 0, "symbol-level"),
+        ])
+    );
+}
+
+#[test]
+fn scan_leaves_generated_go_symbols_out_of_counts_and_lists_but_indexes_them() {
+    let repo = TestRepo::new();
+    repo.write("go.mod", "module example.com/app\n")
+        .write(
+            "api/rpc.pb.go",
+            "// Copyright the authors.\n\n// Code generated by protoc-gen-go. DO NOT EDIT.\n// source: rpc.proto\n\npackage api\n\ntype KVServer interface{}\n\nfunc NewKV() {}\n",
+        )
+        .write(
+            "api/serve.go",
+            "package api\n\n// Code generated by nothing. DO NOT EDIT.\nfunc Serve() {}\n",
+        );
+
+    let mut engine = ael_engine::Engine::new(ael_engine::EngineConfig::new(repo.root())).unwrap();
+    let scan = engine
+        .scan_report(&ael_engine::ScanOptions {
+            symbols: true,
+            ..Default::default()
+        })
+        .unwrap();
+    assert_eq!((scan.public_type_count, scan.public_fn_count), (0, 1));
+    let symbols: Vec<&str> = scan
+        .symbols
+        .as_ref()
+        .unwrap()
+        .items
+        .iter()
+        .map(|row| row.symbol.as_str())
+        .collect();
+    assert_eq!(
+        symbols,
+        ["Serve"],
+        "a header after the package clause does not mark a file generated"
+    );
+    let summary = scan.ignore_summary.as_deref().unwrap_or_default();
+    assert!(summary.contains("1 generated file"), "{summary}");
+    assert_eq!(scan.file_count, 2, "generated files stay in scope");
+
+    let jsonl = engine.scan_jsonl(&ael_engine::ScanOptions::default()).unwrap();
+    assert!(!jsonl.contains("\"symbol\":\"KVServer\""), "{jsonl}");
+
+    let index = SymbolIndex::build(repo.root(), &[]);
+    assert!(index.is_generated("api/rpc.pb.go"));
+    assert!(
+        index
+            .file("api/rpc.pb.go")
+            .iter()
+            .any(|span| span.qualified == "KVServer" && span.is_public_declaration()),
+        "generated declarations stay indexed for anchors"
+    );
+}
+
+#[test]
 fn init_auto_ignores_keep_barrels_owned_and_ignore_declarations_configs_and_fixtures() {
     let repo = TestRepo::non_git();
     repo.write(

@@ -182,17 +182,13 @@ impl VerificationIndex {
     #[must_use]
     fn resolve_in(&self, file: Option<&str>, name: &str) -> Vec<&SymbolSpan> {
         if let Some(file) = file {
-            self.items
-                .file(normalize_repo_path(file).as_ref())
-                .iter()
-                .filter(|span| span.matches_anchor(name))
-                .collect()
+            matching_anchor(
+                self.items.file(normalize_repo_path(file).as_ref()).iter(),
+                name,
+            )
         } else {
             let key = canonicalize_dot_lookup_key(name);
-            self.names
-                .resolve(key.as_ref(), &self.items)
-                .filter(|span| span.matches_anchor(name))
-                .collect()
+            matching_anchor(self.names.resolve(key.as_ref(), &self.items), name)
         }
     }
 }
@@ -334,7 +330,14 @@ pub struct SymbolIndex {
     pub(crate) ts_modules: BTreeMap<String, TypeScriptModule>,
     pub(crate) ts_package_types: BTreeMap<String, bool>,
     go_modules: BTreeMap<String, go::GoManifest>,
+    /// `go.work` files by directory.
+    go_workspaces: BTreeMap<String, go::GoWork>,
     pub(crate) python_modules: BTreeMap<String, python::PythonModule>,
+    pub(crate) go_files: BTreeMap<String, go::GoFile>,
+    /// Directories holding a `pyproject.toml`, each the import root of one Python project.
+    python_projects: BTreeSet<String>,
+    /// The projects providing each top-level Python name, built on first use.
+    python_providers: OnceLock<BTreeMap<String, BTreeSet<(String, String)>>>,
     pub(crate) c_includes: BTreeMap<String, Vec<c::Include>>,
     verification: VerificationIndex,
     labels: FileItems<LabelSpan>,
@@ -425,25 +428,29 @@ impl SymbolIndex {
         let mut visited = BTreeSet::new();
         for file in &files {
             let path = Path::new(file);
-            let name = match LanguageId::from_path(path) {
-                Some(LanguageId::TypeScript) => "package.json",
-                Some(LanguageId::Go) => "go.mod",
+            let names: &[&str] = match LanguageId::from_path(path) {
+                Some(LanguageId::TypeScript) => &["package.json"],
+                Some(LanguageId::Go) => &["go.mod", "go.work"],
+                Some(LanguageId::Python) => &["pyproject.toml"],
                 _ => continue,
             };
-            for dir in path
-                .ancestors()
-                .skip(1)
-                .take_while(|dir| visited.insert((name, *dir)))
-            {
-                let manifest = dir.join(name);
-                if fs::symlink_metadata(repo_root.join(&manifest)).is_ok_and(|meta| meta.is_file())
+            for &name in names {
+                for dir in path
+                    .ancestors()
+                    .skip(1)
+                    .take_while(|dir| visited.insert((name, *dir)))
                 {
-                    manifests.push(
-                        manifest
-                            .into_os_string()
-                            .into_string()
-                            .expect("UTF-8 source path"),
-                    );
+                    let manifest = dir.join(name);
+                    if fs::symlink_metadata(repo_root.join(&manifest))
+                        .is_ok_and(|meta| meta.is_file())
+                    {
+                        manifests.push(
+                            manifest
+                                .into_os_string()
+                                .into_string()
+                                .expect("UTF-8 source path"),
+                        );
+                    }
                 }
             }
         }
@@ -466,6 +473,16 @@ impl SymbolIndex {
                 let dir = file.rsplit_once('/').map_or("", |(dir, _)| dir);
                 self.go_modules
                     .insert(dir.to_owned(), go::GoManifest::parse(source));
+            }
+            Some("go.work") => {
+                let dir = file.rsplit_once('/').map_or("", |(dir, _)| dir);
+                self.go_workspaces
+                    .insert(dir.to_owned(), go::GoWork::parse(source));
+            }
+            Some("pyproject.toml") => {
+                let dir = file.rsplit_once('/').map_or("", |(dir, _)| dir);
+                self.python_projects.insert(dir.to_owned());
+                self.python_providers.take();
             }
             _ => return false,
         }
@@ -512,7 +529,69 @@ impl SymbolIndex {
     /// True if both indexes observed identical Go module and replacement routing metadata.
     #[must_use]
     pub fn has_same_go_modules(&self, other: &Self) -> bool {
-        self.go_modules == other.go_modules && self.workspace_root == other.workspace_root
+        self.go_modules == other.go_modules
+            && self.go_workspaces == other.go_workspaces
+            && self.workspace_root == other.workspace_root
+    }
+
+    /// The `go.work` nearest above `file`, with its directory.
+    pub(crate) fn go_workspace_for(&self, file: &str) -> Option<(&str, &go::GoWork)> {
+        Path::new(file).ancestors().skip(1).find_map(|dir| {
+            self.go_workspaces
+                .get_key_value(dir.to_str().unwrap())
+                .map(|(root, work)| (root.as_str(), work))
+        })
+    }
+
+    /// The `go.mod` in `dir`, if any.
+    pub(crate) fn go_module_at(&self, dir: &str) -> Option<&go::GoManifest> {
+        self.go_modules.get(dir)
+    }
+
+    /// True if both indexes observed the same Python project roots.
+    #[must_use]
+    pub fn has_same_python_projects(&self, other: &Self) -> bool {
+        self.python_projects == other.python_projects
+    }
+
+    /// The Python project directory enclosing `file`, the nearest one holding a `pyproject.toml`.
+    pub(crate) fn python_project_for(&self, file: &str) -> Option<&str> {
+        Path::new(file).ancestors().skip(1).find_map(|dir| {
+            self.python_projects
+                .get(dir.to_str().unwrap())
+                .map(String::as_str)
+        })
+    }
+
+    /// The `(project, root)` pairs whose root holds a top-level Python module or package named
+    /// `name`, in path order.
+    pub(crate) fn python_providers(&self, name: &str) -> impl Iterator<Item = (&str, &str)> {
+        self.python_providers
+            .get_or_init(|| python::project_providers(self))
+            .get(name)
+            .into_iter()
+            .flatten()
+            .map(|(project, root)| (project.as_str(), root.as_str()))
+    }
+
+    /// Every directory holding an indexed `pyproject.toml`, in path order; `""` is the root.
+    pub fn python_projects(&self) -> impl Iterator<Item = &str> {
+        self.python_projects.iter().map(String::as_str)
+    }
+
+    /// Whether `file` declares itself generated, as Go's `// Code generated ... DO NOT EDIT.`
+    /// header does. A generated file is still owned, checked and anchorable.
+    #[must_use]
+    pub fn is_generated(&self, file: &str) -> bool {
+        self.go_files.get(file).is_some_and(|go_file| go_file.generated)
+    }
+
+    /// Every directory holding an indexed `go.mod` that names its module, with that module path,
+    /// in path order; `""` is the root.
+    pub fn go_modules(&self) -> impl Iterator<Item = (&str, &str)> {
+        self.go_modules
+            .iter()
+            .filter_map(|(dir, manifest)| Some((dir.as_str(), manifest.module_path()?)))
     }
 
     pub(crate) fn file_is_esm_package(&self, file: &str) -> bool {
@@ -661,6 +740,13 @@ impl SymbolIndex {
                 "go.mod" => {
                     self.go_modules.remove(dir);
                 }
+                "go.work" => {
+                    self.go_workspaces.remove(dir);
+                }
+                "pyproject.toml" => {
+                    self.python_projects.remove(dir);
+                    self.python_providers.take();
+                }
                 _ => unreachable!("recognized manifest"),
             }
             return;
@@ -692,7 +778,10 @@ impl SymbolIndex {
             self.rust.remove(file, facts);
         }
         self.ts_modules.remove(file);
-        self.python_modules.remove(file);
+        if self.python_modules.remove(file).is_some() {
+            self.python_providers.take();
+        }
+        self.go_files.remove(file);
         self.c_includes.remove(file);
     }
 
@@ -731,6 +820,7 @@ impl SymbolIndex {
             labels,
             ts_module,
             python_module,
+            go_file,
             rust_facts,
             c_includes,
         } = parsed;
@@ -743,6 +833,10 @@ impl SymbolIndex {
         }
         if let Some(module) = python_module {
             self.python_modules.insert(file.clone(), module);
+            self.python_providers.take();
+        }
+        if let Some(go_file) = go_file {
+            self.go_files.insert(file.clone(), go_file);
         }
         if let Some(facts) = rust_facts {
             self.rust.insert(&file, &facts);
@@ -1012,9 +1106,7 @@ impl SymbolIndex {
     /// All production declarations matching a canonical or short anchor name.
     pub fn resolve(&self, anchor: &str) -> impl Iterator<Item = &SymbolSpan> {
         let key = canonicalize_dot_lookup_key(anchor);
-        self.by_name
-            .resolve(key.as_ref(), &self.spans)
-            .filter(move |span| span.matches_anchor(anchor))
+        matching_anchor(self.by_name.resolve(key.as_ref(), &self.spans), anchor).into_iter()
     }
 
     /// Structurally resolve a verification target repo-wide with optional explicit file path.
@@ -1052,11 +1144,7 @@ impl SymbolIndex {
         sym: &str,
     ) -> Vec<&SymbolSpan> {
         if let Some(file) = file {
-            return self
-                .file(file)
-                .iter()
-                .filter(|span| span.matches_anchor(sym))
-                .collect();
+            return matching_anchor(self.file(file).iter(), sym);
         }
         self.resolve(sym)
             .filter(|span| owned_files.is_empty() || owned_files.contains(span.file.as_str()))
@@ -1068,6 +1156,29 @@ impl SymbolIndex {
     #[must_use]
     pub fn resolve_import_targets_detailed(&self, span: &SymbolSpan) -> Vec<ResolvedImportTarget> {
         self.resolve_import(span).files
+    }
+
+    /// The names a Go or Python import reads from what it imports: `pkg.Name` and the type
+    /// `pkg.T` in Go; in Python the names `from m import a` binds, or the attributes read from
+    /// the module `import m` binds. `None` when the import can read any name (a dot or star
+    /// import, a module object used whole) or its language does not track names.
+    #[must_use]
+    pub fn import_names(&self, span: &SymbolSpan) -> Option<BTreeSet<String>> {
+        let import = span.import_ref()?;
+        match import {
+            ImportRef::PythonModule(_) => python::import_names(self, span),
+            ImportRef::GoPackage(path) => {
+                let ctx = ImportResolveCtx {
+                    from_file: span.file.as_str(),
+                    module_path: &span.module_path,
+                    index: self,
+                };
+                let lang = language_for_id(LanguageId::Go);
+                let targets = lang.resolve_import_detailed(&ctx, import);
+                go::import_names(self, &span.file, path, &targets)
+            }
+            _ => None,
+        }
     }
 
     /// Resolve workspace and external destinations, retaining the first forwarding hop.
@@ -1095,6 +1206,13 @@ impl SymbolIndex {
             files: lang.resolve_import_detailed(&ctx, import_ref),
             ..ImportResolution::default()
         };
+        if let ImportRef::GoPackage(path) = import_ref
+            && let Some(names) = go::import_names(self, &span.file, path, &resolution.files)
+        {
+            for target in &resolution.files {
+                resolution.names.insert(target.file.clone(), names.clone());
+            }
+        }
         if resolution.files.is_empty() {
             let external = match import_ref {
                 ImportRef::RustPath(raw) => self.external_rust_crate(span, raw),
@@ -1257,9 +1375,34 @@ impl RustFileRouting {
 
 fn manifest_name(file: &str) -> Option<&str> {
     let name = file.rsplit('/').next()?;
-    (matches!(name, "package.json" | "go.mod")
+    (matches!(
+        name,
+        "package.json" | "go.mod" | "go.work" | "pyproject.toml"
+    )
         && !file.split('/').any(|part| EXCLUDED_DIRS.contains(&part)))
     .then_some(name)
+}
+
+/// The spans `anchor` names. A name through a module path wins; package names
+/// ([`SymbolSpan::matches_package_anchor`]) apply only when none matches, so adding them never
+/// changes what an existing anchor resolves to.
+fn matching_anchor<'a>(
+    spans: impl IntoIterator<Item = &'a SymbolSpan>,
+    anchor: &str,
+) -> Vec<&'a SymbolSpan> {
+    let candidates: Vec<&SymbolSpan> = spans.into_iter().collect();
+    let direct: Vec<&SymbolSpan> = candidates
+        .iter()
+        .copied()
+        .filter(|span| span.matches_anchor(anchor))
+        .collect();
+    if !direct.is_empty() {
+        return direct;
+    }
+    candidates
+        .into_iter()
+        .filter(|span| span.matches_package_anchor(anchor))
+        .collect()
 }
 
 fn canonicalize_dot_lookup_key(key: &str) -> Cow<'_, str> {
@@ -1289,6 +1432,7 @@ struct ParsedSource {
     labels: Vec<LabelSpan>,
     ts_module: Option<TypeScriptModule>,
     python_module: Option<python::PythonModule>,
+    go_file: Option<go::GoFile>,
     rust_facts: Option<RustFileRouting>,
     c_includes: Option<Vec<c::Include>>,
 }
@@ -1368,6 +1512,7 @@ fn parse_source_file(file: String, source: &str, production: bool) -> ParsedSour
     let language = LanguageId::from_path(path);
     let mut ts_module = None;
     let mut python_module = None;
+    let mut go_file = None;
     let (spans, labels) = match language {
         Some(LanguageId::TypeScript) => {
             let (spans, labels, module) =
@@ -1378,6 +1523,11 @@ fn parse_source_file(file: String, source: &str, production: bool) -> ParsedSour
         Some(LanguageId::Python) => {
             let (spans, labels, module) = python::PythonLang::extract_indexed(path, source);
             python_module = Some(module);
+            (spans, labels)
+        }
+        Some(LanguageId::Go) => {
+            let (spans, labels, file) = go::GoLang::extract_indexed(path, source, production);
+            go_file = Some(file);
             (spans, labels)
         }
         _ if production => extract_file(path, source),
@@ -1394,6 +1544,7 @@ fn parse_source_file(file: String, source: &str, production: bool) -> ParsedSour
         labels,
         ts_module,
         python_module,
+        go_file,
         rust_facts,
         c_includes,
     }
