@@ -268,6 +268,12 @@ pub(crate) fn resolve_request(ctx: &ImportResolveCtx<'_>, import: &ImportRef) ->
     };
     let mut resolution = ImportResolution::default();
     if let Some(spec) = ts_external_specifier(import) {
+        if let Some(file) = ctx
+            .index
+            .resolve_ts_workspace_specifier(ctx.from_file, spec, type_only)
+        {
+            return resolve_workspace_file(ctx, file, None, bindings, type_only_names, type_only);
+        }
         if !type_only {
             resolution.add(
                 ImportDestination::External(ExternalImport::TypeScriptPackage(spec.to_owned())),
@@ -287,6 +293,25 @@ pub(crate) fn resolve_request(ctx: &ImportResolveCtx<'_>, import: &ImportRef) ->
     let Some(file) = resolve_module(ctx.index, ctx.from_file, &target, type_only) else {
         return resolution;
     };
+    resolve_workspace_file(
+        ctx,
+        file,
+        Some(target.as_str()),
+        bindings,
+        type_only_names,
+        type_only,
+    )
+}
+
+fn resolve_workspace_file(
+    ctx: &ImportResolveCtx<'_>,
+    file: String,
+    target: Option<&str>,
+    bindings: Option<&TypeScriptBindings>,
+    type_only_names: &[String],
+    type_only: bool,
+) -> ImportResolution {
+    let mut resolution = ImportResolution::default();
     // A direct import establishes a dependency even when no export binding is known.
     if ctx
         .index
@@ -310,8 +335,16 @@ pub(crate) fn resolve_request(ctx: &ImportResolveCtx<'_>, import: &ImportRef) ->
     // Other imports and re-exports also depend on the targeted file itself.
     let retain_file = ctx.index.contains_file(&file)
         && (!matches!(bindings, Some(TypeScriptBindings::Import(_)))
-            || Path::new(&file).parent() != Some(Path::new(&target)));
-    resolve_barrel(ctx, file, selections, retain_file, type_only)
+            || target.is_some_and(|t| Path::new(&file).parent() != Some(Path::new(t))));
+    let mut res = resolve_barrel(ctx, file.clone(), selections, retain_file, type_only);
+    if target.is_none()
+        && res.files.is_empty()
+        && res.external.is_empty()
+        && ctx.index.contains_file(&file)
+    {
+        res.add(ImportDestination::File(file), None);
+    }
+    res
 }
 
 fn ts_exports(node: Node<'_>, src: &[u8]) -> Option<TypeScriptExports> {
@@ -1117,18 +1150,30 @@ impl<'a> BarrelResolver<'a> {
                 let route_type_only = type_only || route.type_only || binding_type_only;
                 let specifier = &route.specifier;
                 let mut targets = if is_bare_ts_spec(specifier) {
-                    if route_type_only {
-                        continue;
+                    if let Some(target) = self.ctx.index.resolve_ts_workspace_specifier(
+                        barrel,
+                        specifier,
+                        route_type_only,
+                    ) {
+                        match self.resolve(target, source, route_type_only) {
+                            Some(targets) => targets,
+                            None if named => return None,
+                            None => continue,
+                        }
+                    } else {
+                        if route_type_only {
+                            continue;
+                        }
+                        BTreeMap::from([(
+                            (
+                                ImportDestination::External(ExternalImport::TypeScriptPackage(
+                                    specifier.clone(),
+                                )),
+                                source.binding_name().map(str::to_owned),
+                            ),
+                            (0, None),
+                        )])
                     }
-                    BTreeMap::from([(
-                        (
-                            ImportDestination::External(ExternalImport::TypeScriptPackage(
-                                specifier.clone(),
-                            )),
-                            source.binding_name().map(str::to_owned),
-                        ),
-                        (0, None),
-                    )])
                 } else {
                     let Some(target) =
                         ts_relative_target(dir_of(barrel), specifier).and_then(|spec| {

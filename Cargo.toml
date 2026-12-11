@@ -45,6 +45,7 @@ kcl-error = { git = "https://github.com/kcl-lang/kcl.git", tag = "v0.13.3" }
 kcl-parser = { git = "https://github.com/kcl-lang/kcl.git", tag = "v0.13.3" }
 kcl-runner = { git = "https://github.com/kcl-lang/kcl.git", tag = "v0.13.3" }
 owo-colors = { version = "4.4.2", features = ["supports-colors"] }
+oxc_resolver = "11.25"
 petgraph = { version = "0.8", default-features = false, features = ["std", "graphmap"] }
 rayon = "1"
 reqwest = { version = "0.12", default-features = false, features = ["rustls-tls"] }
