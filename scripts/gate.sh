@@ -64,6 +64,9 @@ if [[ "$SPEC_ONLY" -eq 1 ]]; then
   exit 0
 fi
 
+echo "==> pi extension against the ael binary"
+node npm/scripts/pi-extension.test.mjs
+
 echo "==> ui typecheck, lint & live-engine tests"
 pnpm --dir ui typecheck
 pnpm --dir ui lint

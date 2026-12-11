@@ -671,6 +671,15 @@
         "crates::ael-cli::src::hook::handle_post_tool_use": {
           "file": "crates/ael-cli/src/hook.rs",
           "signature_hash": "46d0a08c026137125cfeba897317b7b1ab3f45869d5cf032221ff8fd125c640f"
+        },
+        "npm::ael::pi::ael::createAelExtension": {
+          "file": "npm/ael/pi/ael.ts",
+          "signature_hash": "9b84d30fe7f7a8aec371efc32089005ff1c8b10069e2c259a69b936b21fb5323"
+        }
+      },
+      "verifier_files": {
+        "npm/scripts/pi-extension.test.mjs": {
+          "content_hash": "66fc8a3f911c284ba2a239d584c0627498c29b6e0da82af395b6148b04597ea4"
         }
       },
       "verifier_symbols": {
@@ -683,6 +692,16 @@
           "file": "crates/ael-cli/tests/hook_safety.rs",
           "signature_hash": "e0e90b0ad5b79fa3ab9badc0013bfb30517257783e6a799d8b45c3237fc10136",
           "body_hash": "5156aed99b79d603a920d8b3b5d27a9e7600289d5214f834a8d372dd2b133c6a"
+        },
+        "crates::ael-cli::tests::pi_hook::pi_hooks_block_a_forbidden_import_until_it_is_resolved": {
+          "file": "crates/ael-cli/tests/pi_hook.rs",
+          "signature_hash": "1700fe558b4857bf930ad193232bbf57818c58764064253a0ac75d217ece6bfb",
+          "body_hash": "97d1bae5f5f2f07bbb0ba2334f0f8ba6d47db91991ada59336d5efadb30bc609"
+        },
+        "crates::ael-cli::tests::pi_hook::pi_install_and_uninstall_leave_an_edited_extension_intact": {
+          "file": "crates/ael-cli/tests/pi_hook.rs",
+          "signature_hash": "c2567e5927a558af0535a032a9f310fe4b6b1f320360bd9e5054dd160d498d17",
+          "body_hash": "321cb4a950e85463bd076a6b67bff47bc867b269e89c08aa192719f385221a95"
         }
       }
     },

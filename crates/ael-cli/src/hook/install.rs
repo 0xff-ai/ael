@@ -1,4 +1,5 @@
-//! Hook installation, uninstallation, preview, and status inspection for Claude Code and Git.
+//! Integration installation, uninstallation, preview, and status inspection for Claude Code, pi
+//! and Git.
 
 use std::collections::BTreeMap;
 use std::env;
@@ -36,26 +37,28 @@ const GIT_SCRIPT: &str = "# ael-original-script: ";
 
 #[derive(clap::Subcommand)]
 pub enum Manage {
-    /// Install AEL hooks without replacing unrelated configuration.
+    /// Install AEL integrations without replacing unrelated configuration.
     ///
     /// `claude-code` also writes the `ael` skill to `.claude/skills/ael/SKILL.md`. It refuses to replace or remove a copy someone has edited.
+    ///
+    /// `pi` writes the AEL extension to `.pi/extensions/ael.ts`, or with `--global` to the pi agent directory (`PI_CODING_AGENT_DIR`, default `~/.pi/agent`). It refuses to replace or remove a copy someone has edited.
     ///
     /// The `git-pre-commit` hook runs `ael check` on the staged snapshot. A commit that changes `.ael/` against a base that has it asks `[y/N]` at a terminal, or needs `git -c ael.architect=true commit`; an accepted spec commit then runs `ael check --yes --strict`.
     Install {
         #[command(flatten)]
         selection: Selection,
-        /// AEL executable path for Claude Code and Git hooks.
+        /// AEL executable path for Claude Code, pi and Git hooks.
         #[arg(long, value_name = "PATH")]
         bin: Option<PathBuf>,
-        /// Base revision for Claude Code checks.
+        /// Base revision for Claude Code and pi checks.
         #[arg(long, value_name = "REV")]
         base: Option<GitRev>,
     },
-    /// Remove AEL-managed hooks.
+    /// Remove AEL-managed integrations.
     Uninstall(Selection),
-    /// Show which AEL hooks are installed.
+    /// Show which AEL integrations are installed.
     Status {
-        /// Check Claude Code settings under HOME.
+        /// Check Claude Code settings under HOME and the global pi extension.
         #[arg(long)]
         global: bool,
         /// Print JSON.
@@ -68,7 +71,7 @@ pub enum Manage {
 pub struct Selection {
     #[arg(value_enum)]
     target: Target,
-    /// Use Claude Code settings under HOME.
+    /// Use Claude Code settings under HOME and the global pi extension.
     #[arg(long)]
     global: bool,
     /// Print the plan without writing files.
@@ -83,16 +86,23 @@ pub struct Selection {
 enum Target {
     ClaudeCode,
     GitPreCommit,
+    Pi,
     All,
 }
 
 pub(super) enum Edit {
     Install {
-        bin: String,
+        /// The `--bin` path; `None` invokes `ael` from `PATH`.
+        bin: Option<String>,
         base: Option<GitRev>,
         preserve_configured: bool,
     },
     Uninstall,
+}
+
+/// The AEL command as a hook's shell runs it.
+fn shell_bin(bin: Option<&str>) -> String {
+    bin.map_or_else(|| "ael".to_owned(), shell_word)
 }
 
 impl Edit {
@@ -116,6 +126,8 @@ pub(crate) enum Integration {
     /// Claude Code hooks and skill.
     Claude,
     Git,
+    /// The pi extension.
+    Pi,
 }
 
 pub(crate) struct IntegrationPreview {
@@ -128,7 +140,7 @@ pub(crate) fn preview_integrations(
     integrations: &[Integration],
 ) -> Result<Vec<IntegrationPreview>> {
     let edit = Edit::Install {
-        bin: "ael".into(),
+        bin: None,
         base: None,
         preserve_configured: true,
     };
@@ -153,7 +165,7 @@ pub(crate) fn install_integrations(
     mut report: impl FnMut(&Path, &str) -> io::Result<()>,
 ) -> Result<()> {
     let edit = Edit::Install {
-        bin: "ael".into(),
+        bin: None,
         base: None,
         preserve_configured: true,
     };
@@ -163,10 +175,12 @@ pub(crate) fn install_integrations(
         let path = &change.file.path;
         report(path.strip_prefix(root).unwrap_or(path), change.action())?;
     }
-    if integrations
-        .iter()
-        .any(|choice| matches!(choice, Integration::Claude | Integration::Git))
-    {
+    if integrations.iter().any(|choice| {
+        matches!(
+            choice,
+            Integration::Claude | Integration::Git | Integration::Pi
+        )
+    }) {
         warn_if_ael_missing();
     }
     Ok(())
@@ -201,9 +215,9 @@ impl Manage {
                         let path = std::path::absolute(path)?;
                         let path = path.to_str().context("--bin must be valid UTF-8")?;
                         ensure!(!path.contains('\n'), "--bin must fit on one line");
-                        shell_word(path)
+                        Some(path.to_owned())
                     }
-                    None => "ael".to_owned(),
+                    None => None,
                 };
                 selection.run(
                     &root,
@@ -230,14 +244,25 @@ impl Manage {
 
 impl Selection {
     fn run(self, root: &Path, edit: &Edit, out: &mut impl Write) -> Result<()> {
-        let mut integrations = Vec::new();
-        if !matches!(self.target, Target::GitPreCommit) {
-            integrations.push(Integration::Claude);
+        let integrations = match self.target {
+            Target::ClaudeCode => vec![Integration::Claude],
+            Target::GitPreCommit => vec![Integration::Git],
+            Target::Pi => vec![Integration::Pi],
+            Target::All => vec![Integration::Claude, Integration::Git],
+        };
+        let mut changes = plan_integrations(root, &integrations, self.global, edit)?;
+        // `all` reaches pi in every repository. One that keeps its own `.pi/extensions/ael.ts`,
+        // or a pi path AEL cannot use, still gets the other integrations.
+        let mut skipped = Vec::new();
+        if matches!(self.target, Target::All) {
+            match plan_integrations(root, &[Integration::Pi], self.global, edit) {
+                Ok(pi) => changes.extend(pi),
+                Err(err) => skipped.push(format!("{err:#}")),
+            }
         }
-        if !matches!(self.target, Target::ClaudeCode) {
-            integrations.push(Integration::Git);
+        for reason in &skipped {
+            eprintln!("warning: skipped the pi extension: {reason}");
         }
-        let changes = plan_integrations(root, &integrations, self.global, edit)?;
         if !self.dry_run {
             apply_changes(&changes)?;
         }
@@ -247,17 +272,18 @@ impl Selection {
             "uninstall"
         };
         if self.json {
-            return write_output(
-                out,
-                Some(json!({
-                    "operation": operation,
-                    "dry_run": self.dry_run,
-                    "changes": changes.iter().map(|plan| json!({
-                        "path": plan.file.path.to_string_lossy(),
-                        "action": plan.action(),
-                    })).collect::<Vec<_>>(),
-                })),
-            );
+            let mut report = json!({
+                "operation": operation,
+                "dry_run": self.dry_run,
+                "changes": changes.iter().map(|plan| json!({
+                    "path": plan.file.path.to_string_lossy(),
+                    "action": plan.action(),
+                })).collect::<Vec<_>>(),
+            });
+            if !skipped.is_empty() {
+                report["skipped"] = json!(skipped);
+            }
+            return write_output(out, Some(report));
         }
         for change in changes {
             let action = match (self.dry_run, change.action()) {
@@ -280,14 +306,7 @@ fn plan_integrations(
 ) -> Result<Vec<Change>> {
     let mut changes = Vec::new();
     let claude_file = |name, follow_final| {
-        let path = claude_path(root, global, name)?;
-        if !global {
-            ConfigFile::read_project(root, path, follow_final)
-        } else if follow_final {
-            ConfigFile::read(path)
-        } else {
-            ConfigFile::read_local(path)
-        }
+        read_config(root, global, claude_path(root, global, name)?, follow_final)
     };
     for integration in integrations {
         match integration {
@@ -313,9 +332,27 @@ fn plan_integrations(
                     root.display()
                 ),
             },
+            Integration::Pi => {
+                let file = read_config(root, global, pi_path(root, global)?, false)?;
+                // Install creates `.pi/extensions/` in a project, `extensions/` in pi's agent folder.
+                let created_dirs = if global { 1 } else { 2 };
+                changes.push(plan_pi(file, edit, created_dirs)?);
+            }
         }
     }
     Ok(changes)
+}
+
+/// Read an integration file as install and uninstall do: a project file must resolve inside the
+/// repository, and only a global one may follow links out of it.
+fn read_config(root: &Path, global: bool, path: PathBuf, follow_final: bool) -> Result<ConfigFile> {
+    if !global {
+        ConfigFile::read_project(root, path, follow_final)
+    } else if follow_final {
+        ConfigFile::read(path)
+    } else {
+        ConfigFile::read_local(path)
+    }
 }
 
 fn apply_changes(changes: &[Change]) -> Result<()> {
@@ -327,13 +364,42 @@ fn apply_changes(changes: &[Change]) -> Result<()> {
 
 fn claude_path(root: &Path, global: bool, file: &str) -> Result<PathBuf> {
     if global {
-        let home = env::var_os("HOME")
-            .filter(|value| !value.is_empty())
-            .context("HOME is unset")?;
-        Ok(PathBuf::from(home).join(file))
+        Ok(home()?.join(file))
     } else {
         Ok(root.join(file))
     }
+}
+
+fn home() -> Result<PathBuf> {
+    let home = env::var_os("HOME")
+        .filter(|value| !value.is_empty())
+        .context("HOME is unset")?;
+    Ok(PathBuf::from(home))
+}
+
+/// The pi extension file: project-local, or in pi's agent directory.
+fn pi_path(root: &Path, global: bool) -> Result<PathBuf> {
+    if !global {
+        return Ok(root.join(PI_EXTENSION_PATH));
+    }
+    let agent_dir = match env::var_os("PI_CODING_AGENT_DIR").filter(|value| !value.is_empty()) {
+        Some(dir) => {
+            // pi expands a leading `~` in this variable (its `normalizePath`), so AEL does too.
+            let dir = match dir.as_bytes() {
+                b"~" => home()?,
+                [b'~', b'/', rest @ ..] => home()?.join(OsStr::from_bytes(rest)),
+                _ => PathBuf::from(dir),
+            };
+            ensure!(
+                dir.is_absolute(),
+                "PI_CODING_AGENT_DIR must be an absolute path: {}",
+                dir.display()
+            );
+            dir
+        }
+        None => home()?.join(".pi/agent"),
+    };
+    Ok(agent_dir.join("extensions/ael.ts"))
 }
 
 pub(super) fn git_hook_path(root: &Path) -> Result<Option<PathBuf>> {
@@ -482,6 +548,7 @@ pub(crate) struct HookStatuses {
     pub(crate) claude_code: HookStatus,
     pub(crate) skill: HookStatus,
     pub(crate) git_pre_commit: HookStatus,
+    pub(crate) pi: HookStatus,
 }
 
 fn status(root: &Path, global: bool, json: bool, out: &mut impl Write) -> Result<()> {
@@ -491,7 +558,8 @@ fn status(root: &Path, global: bool, json: bool, out: &mut impl Write) -> Result
     } else {
         statuses.claude_code.print(out, "Claude Code")?;
         statuses.skill.print(out, "Claude Code skill")?;
-        statuses.git_pre_commit.print(out, "Git pre-commit")
+        statuses.git_pre_commit.print(out, "Git pre-commit")?;
+        statuses.pi.print(out, "pi extension")
     }
 }
 
@@ -500,7 +568,7 @@ pub(crate) fn statuses(root: &Path, global: bool) -> HookStatuses {
     let claude_code = HookStatus::read(
         claude_path(root, global, CLAUDE_SETTINGS).map(Some),
         |path, status| {
-            let file = ConfigFile::read(path)?;
+            let file = read_config(root, global, path, true)?;
             status.events = claude_events(&mut file.json()?, None)?;
             Ok(
                 if status
@@ -521,15 +589,19 @@ pub(crate) fn statuses(root: &Path, global: bool) -> HookStatuses {
     );
     let skill = HookStatus::read(
         claude_path(root, global, CLAUDE_SKILL).map(Some),
-        |path, _| skill_state(&ConfigFile::read_local(path)?),
+        |path, _| skill_state(&read_config(root, global, path, false)?),
     );
     let git_pre_commit = HookStatus::read(git_hook_path(root), |path, _| {
         git_state(&ConfigFile::read_verified_hook(path)?)
+    });
+    let pi = HookStatus::read(pi_path(root, global).map(Some), |path, _| {
+        pi_state(&read_config(root, global, path, false)?)
     });
     HookStatuses {
         claude_code,
         skill,
         git_pre_commit,
+        pi,
     }
 }
 
@@ -681,7 +753,9 @@ fn claude_events(doc: &mut Object, edit: Option<&Edit>) -> Result<EventStates> {
                 continue;
             }
             let registration = match edit {
-                Edit::Install { bin, base, .. } => Some(event.registration(bin, base.as_ref())),
+                Edit::Install { bin, base, .. } => {
+                    Some(event.registration(&shell_bin(bin.as_deref()), base.as_ref()))
+                }
                 Edit::Uninstall => None,
             };
             if state == State::Installed
@@ -761,7 +835,109 @@ pub(super) fn plan_skill(file: ConfigFile, edit: &Edit) -> Result<Change> {
         })),
         Edit::Uninstall => None,
     };
-    Ok(Change { file, next })
+    Ok(Change {
+        file,
+        next,
+        created_dirs: 1,
+    })
+}
+
+const PI_EXTENSION: &str = include_str!("../../../../npm/ael/pi/ael.ts");
+const PI_EXTENSION_PATH: &str = ".pi/extensions/ael.ts";
+const PI_SCOPE: &str = "pi-extension";
+const PI_MARK: &str = "\n// ael-managed-extension: ";
+/// The line of `ael.ts` that install rewrites with `--bin` and `--base`.
+const PI_INSTALL_PREFIX: &str = "const INSTALLED: Install = ";
+const PI_INSTALL_DEFAULT: &str = "{ bin: \"ael\", base: null };";
+
+/// True when an installed extension runs `ael` from `PATH`, because install had no `--bin`.
+pub(crate) fn pi_runs_bare_ael(source: &str) -> bool {
+    pi_settings(source).is_some_and(|settings| settings.bin == "ael")
+}
+
+/// The `--bin` and `--base` on an extension's install line.
+struct PiSettings {
+    bin: String,
+    base: Option<String>,
+}
+
+/// Parse `const INSTALLED: Install = { bin: <JSON string>, base: <JSON string or null> };`.
+fn pi_settings(source: &str) -> Option<PiSettings> {
+    let line = source
+        .lines()
+        .find_map(|line| line.strip_prefix(PI_INSTALL_PREFIX))?;
+    let rest = line.strip_prefix("{ bin: ")?;
+    let mut values = serde_json::Deserializer::from_str(rest).into_iter::<String>();
+    let bin = values.next()?.ok()?;
+    let rest = rest[values.byte_offset()..].strip_prefix(", base: ")?;
+    let mut values = serde_json::Deserializer::from_str(rest).into_iter::<Option<String>>();
+    let base = values.next()?.ok()?;
+    (&rest[values.byte_offset()..] == " };").then_some(PiSettings { bin, base })
+}
+
+/// The extension as installed: the embedded source with the install settings, plus a digest
+/// line, so a later install can replace a copy an older `ael` wrote and still recognize an edit.
+fn mark_pi(body: &str) -> String {
+    format!("{body}{PI_MARK}{}\n", managed_digest(PI_SCOPE, body))
+}
+
+fn pi_extension(bin: Option<&str>, base: Option<&GitRev>) -> String {
+    let settings = format!(
+        "{{ bin: {}, base: {} }};",
+        json!(bin.unwrap_or("ael")),
+        json!(base.map(GitRev::as_str))
+    );
+    let template = format!("{PI_INSTALL_PREFIX}{PI_INSTALL_DEFAULT}");
+    mark_pi(&PI_EXTENSION.replacen(&template, &format!("{PI_INSTALL_PREFIX}{settings}"), 1))
+}
+
+fn pi_state(file: &ConfigFile) -> Result<State> {
+    let managed = file.contents().and_then(|contents| {
+        let text = std::str::from_utf8(&contents.bytes).ok()?;
+        let (body, _) = text.rsplit_once(PI_MARK)?;
+        (mark_pi(body) == text).then_some(text)
+    });
+    match (&file.entry, managed) {
+        (None, _) => Ok(State::Missing),
+        // The digest has no key, so it only marks the file as AEL's. Installed means the file is
+        // exactly what this `ael` writes for the settings on its install line; anything else
+        // under a valid digest, from an older release or crafted, is stale.
+        (_, Some(text)) if pi_reinstalled(text).as_deref() == Some(text) => Ok(State::Installed),
+        (_, Some(_)) => Ok(State::Stale),
+        (Some(_), None) => anyhow::bail!(
+            "{} is not the extension AEL wrote; leaving it intact. Delete it to let AEL manage it.",
+            file.path.display()
+        ),
+    }
+}
+
+/// The extension this `ael` would write for the install settings in `text`.
+fn pi_reinstalled(text: &str) -> Option<String> {
+    let settings = pi_settings(text)?;
+    let base = settings
+        .base
+        .map(|base| base.parse::<GitRev>())
+        .transpose()
+        .ok()?;
+    Some(pi_extension(Some(&settings.bin), base.as_ref()))
+}
+
+/// `created_dirs` counts the folders above the file that install creates and uninstall removes
+/// again once they are empty.
+fn plan_pi(file: ConfigFile, edit: &Edit, created_dirs: usize) -> Result<Change> {
+    pi_state(&file)?;
+    let next = match edit {
+        Edit::Install { bin, base, .. } => Some(ConfigEntry::Regular(FileContents {
+            bytes: pi_extension(bin.as_deref(), base.as_ref()).into_bytes(),
+            mode: file.mode(0o644),
+        })),
+        Edit::Uninstall => None,
+    };
+    Ok(Change {
+        file,
+        next,
+        created_dirs,
+    })
 }
 
 struct GitBlock<'a> {
@@ -868,7 +1044,12 @@ pub(super) fn plan_git(path: PathBuf, edit: &Edit) -> Result<Change> {
                     bytes.extend_from_slice(suffix.as_bytes());
                     metadata = format!("{GIT_SCRIPT}{} {delimiter}\n", script.len());
                 }
-                let body = git_hook_command(bin, &file.path, original.as_deref(), metadata)?;
+                let body = git_hook_command(
+                    &shell_bin(bin.as_deref()),
+                    &file.path,
+                    original.as_deref(),
+                    metadata,
+                )?;
                 bytes.extend_from_slice(GIT_BEGIN);
                 writeln!(bytes, "\n{body}")?;
                 bytes.extend_from_slice(GIT_END);
@@ -891,7 +1072,11 @@ pub(super) fn plan_git(path: PathBuf, edit: &Edit) -> Result<Change> {
         }
     })()
     .with_context(|| format!("planning {}", file.path.display()))?;
-    Ok(Change { file, next })
+    Ok(Change {
+        file,
+        next,
+        created_dirs: 0,
+    })
 }
 
 fn original_git_link(script: &[u8], blocks: &[GitBlock<'_>]) -> Result<Option<PathBuf>> {
@@ -1222,6 +1407,8 @@ pub(super) struct Change {
     file: ConfigFile,
     /// The entry the file should hold afterwards; `None` removes it.
     next: Option<ConfigEntry>,
+    /// How many folders above the file install creates; a removal drops each one that is empty.
+    created_dirs: usize,
 }
 
 impl Change {
@@ -1259,11 +1446,20 @@ impl Change {
         );
         let Some(next) = next else {
             unlinkat(&dir, name, AtFlags::empty()).context("removing file")?;
-            // Only the skill is ever removed; drop its directory once it is empty.
-            if let Some((grandparent, parent_name)) = parent.parent().zip(parent.file_name())
-                && let Ok(grandparent) = open_config_dir(grandparent, false)
-            {
-                let _ = unlinkat(grandparent, parent_name, AtFlags::REMOVEDIR);
+            // Drop the folders install created, innermost first; `rmdir` keeps any with content.
+            let mut created = parent;
+            for _ in 0..self.created_dirs {
+                let (Some(above), Some(created_name)) = (created.parent(), created.file_name())
+                else {
+                    break;
+                };
+                let Ok(above_dir) = open_config_dir(above, false) else {
+                    break;
+                };
+                if unlinkat(above_dir, created_name, AtFlags::REMOVEDIR).is_err() {
+                    break;
+                }
+                created = above;
             }
             return Ok(());
         };
@@ -1315,7 +1511,11 @@ fn plan_json(file: ConfigFile, edit: impl FnOnce(&mut Object) -> Result<()>) -> 
             mode: file.mode(0o600),
         }))
     };
-    Ok(Change { file, next })
+    Ok(Change {
+        file,
+        next,
+        created_dirs: 0,
+    })
 }
 
 // serde_json::Value normally accepts duplicate keys and silently discards earlier values.

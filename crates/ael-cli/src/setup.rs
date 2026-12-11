@@ -123,17 +123,19 @@ enum AgentKind {
     OpenCode,
     GeminiCli,
     GitHubCopilot,
+    Pi,
     AgentsMd,
 }
 
 impl AgentKind {
-    const ALL: [Self; 7] = [
+    const ALL: [Self; 8] = [
         Self::ClaudeCode,
         Self::Codex,
         Self::Cursor,
         Self::OpenCode,
         Self::GeminiCli,
         Self::GitHubCopilot,
+        Self::Pi,
         Self::AgentsMd,
     ];
 
@@ -145,6 +147,7 @@ impl AgentKind {
             Self::OpenCode => "OpenCode",
             Self::GeminiCli => "Gemini CLI",
             Self::GitHubCopilot => "GitHub Copilot",
+            Self::Pi => "pi",
             Self::AgentsMd => "AGENTS.md",
         }
     }
@@ -157,6 +160,7 @@ impl AgentKind {
             Self::OpenCode => &["opencode.json", ".opencode"],
             Self::GeminiCli => &["GEMINI.md", ".gemini"],
             Self::GitHubCopilot => &[".github/copilot-instructions.md"],
+            Self::Pi => &[".pi"],
             Self::AgentsMd => &["AGENTS.md"],
         }
     }
@@ -488,6 +492,8 @@ impl Report<'_> {
             .iter()
             .any(|agent| agent.kind == AgentKind::ClaudeCode)
             || hooks.claude_code.state != State::Missing;
+        let pi = self.agents.iter().any(|agent| agent.kind == AgentKind::Pi)
+            || hooks.pi.state != State::Missing;
         let git_repo = git.path.is_some() || git.error.is_some();
         let mut hook_states = Vec::new();
         if claude {
@@ -500,6 +506,9 @@ impl Report<'_> {
             hook_states.push("Git pre-commit unavailable (see below)".to_owned());
         } else if git_repo {
             hook_states.push(format!("Git pre-commit {}", hook_label(git.state)));
+        }
+        if pi {
+            hook_states.push(format!("pi {}", hook_label(hooks.pi.state)));
         }
         if !hook_states.is_empty() {
             row(out, "Hooks", &hook_states.join(", "))?;
@@ -516,6 +525,12 @@ impl Report<'_> {
             commands.push((
                 "ael hook install git-pre-commit",
                 "Check staged changes before each commit",
+            ));
+        }
+        if pi && hooks.pi.state != State::Installed && hooks.pi.error.is_none() {
+            commands.push((
+                "ael hook install pi",
+                "Check edits during pi sessions (or pi install npm:@0xff-ai/ael)",
             ));
         }
         if !commands.is_empty() || git.error.is_some() {

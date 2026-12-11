@@ -1,4 +1,4 @@
-import { chmod, copyFile, mkdir, readFile, stat, writeFile } from 'node:fs/promises';
+import { chmod, copyFile, cp, mkdir, readFile, stat, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { parseArgs } from 'node:util';
 
@@ -68,3 +68,5 @@ for (const [platform, target, os, cpu, libc] of platforms) {
 }
 await stage('ael', { ...wrapper, version, optionalDependencies }, 'ael.js',
   new URL(wrapper.bin.ael, wrapperDir));
+// The pi extension that `pi install npm:@0xff-ai/ael` loads (package.json `pi.extensions`).
+await cp(new URL('pi/', wrapperDir), join(output, 'ael', 'pi'), { recursive: true });
