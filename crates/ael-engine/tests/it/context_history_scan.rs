@@ -1570,7 +1570,7 @@ impl Ledger {
             "tests/ledger_tests.rs",
             r#"#[test]
 fn test_wal_before_balance() {
- assert_eq!(1, 1);
+    assert_eq!(1, 1);
 }
 "#,
         )

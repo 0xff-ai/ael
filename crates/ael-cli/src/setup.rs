@@ -105,9 +105,7 @@ enum SkillMode {
 
 impl SkillMode {
     fn select(self, agents: &[Agent]) -> Vec<Integration> {
-        let claude = agents
-            .iter()
-            .any(|agent| agent.kind == AgentKind::ClaudeCode);
+        let claude = agents.iter().any(|agent| agent.kind == AgentKind::ClaudeCode);
         match self {
             Self::None => Vec::new(),
             Self::All => vec![Integration::Skill, Integration::ClaudeSkill],

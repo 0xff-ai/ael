@@ -1368,7 +1368,7 @@ ael.Invariant("pure_core") {
 
 #[test]
 fn computes_without_api() {
- assert_eq!(double(200), 400);
+    assert_eq!(double(200), 400);
 }
 "#,
         )
