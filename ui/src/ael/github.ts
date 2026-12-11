@@ -12,7 +12,7 @@ export interface GithubCommit extends GithubRepository {
   sha: string;
 }
 
-export const SHA_PATTERN = /^[a-f0-9]{40}$/;
+export const SHA_PATTERN = /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/;
 const OWNER_PATTERN = /^(?=.{1,39}$)[a-z0-9]+(?:-[a-z0-9]+)*$/i;
 const REPO_PATTERN = /^[a-z0-9_.-]{1,100}$/i;
 
@@ -34,7 +34,7 @@ export function formatGithubWorkspace({ owner, repo, sha }: GithubCommit): strin
 
 /** Decode a `/w/$ws` GitHub workspace ID back to `{ owner, repo, sha }`, if valid. */
 export function parseGithubWorkspace(ws: string): GithubCommit | undefined {
-  const match = /^gh-([a-f0-9]{40})-([a-z0-9-]+)_([a-z0-9_-]+)$/.exec(ws);
+  const match = /^gh-([a-f0-9]{40}(?:[a-f0-9]{24})?)-([a-z0-9-]+)_([a-z0-9_-]+)$/.exec(ws);
   if (!match) return undefined;
   const sha = match[1];
   const owner = match[2];
@@ -84,7 +84,7 @@ const GithubTreeResponse = z.object({
 
 type TreeEntry = z.infer<typeof GithubTreeEntry>;
 
-/** Resolve a GitHub branch, tag, or `HEAD` ref to a 40-char commit SHA via the public API. */
+/** Resolve a GitHub branch, tag, or `HEAD` ref to a full commit SHA (SHA-1 or SHA-256) via the public API. */
 export async function resolveGithubRef(
   owner: string,
   repo: string,

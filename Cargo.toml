@@ -31,7 +31,7 @@ camino = { version = "1", features = ["serde1"] }
 clap = { version = "4", features = ["derive"] }
 derive_more = { version = "2", features = ["as_ref", "deref", "deref_mut", "display"] }
 fs-err = "3"
-gix = { version = "0.91", default-features = false, features = ["basic", "status", "sha1", "max-performance"] }
+gix = { version = "0.91", default-features = false, features = ["basic", "status", "sha1", "sha256", "max-performance"] }
 globset = "0.4"
 hegeltest = "=0.54.5"
 http-body-util = "0.1"
