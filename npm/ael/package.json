@@ -1,6 +1,6 @@
 {
   "name": "@0xff-ai/ael",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "An open, machine-checked representation of a repository's intent, architecture, behavior, and reasoning, bound to source code.",
   "license": "Apache-2.0",
   "repository": "git+https://github.com/0xff-ai/ael.git",
@@ -18,9 +18,9 @@
   "files": ["bin", "README.md", "LICENSE"],
   "engines": { "node": ">=18" },
   "optionalDependencies": {
-    "@0xff-ai/ael-darwin-arm64": "0.1.0",
-    "@0xff-ai/ael-darwin-x64": "0.1.0",
-    "@0xff-ai/ael-linux-x64-gnu": "0.1.0",
-    "@0xff-ai/ael-linux-arm64-gnu": "0.1.0"
+    "@0xff-ai/ael-darwin-arm64": "0.2.0",
+    "@0xff-ai/ael-darwin-x64": "0.2.0",
+    "@0xff-ai/ael-linux-x64-gnu": "0.2.0",
+    "@0xff-ai/ael-linux-arm64-gnu": "0.2.0"
   }
 }
