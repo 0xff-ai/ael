@@ -221,23 +221,33 @@ mod tests {
             .filter(|sub| sub.get_name() != "help")
         {
             let heading = format!("\n## `ael {}`\n", sub.get_name());
- assert!(markdown.contains(&heading), "missing {heading:?}:\n{markdown}");
+            assert!(
+                markdown.contains(&heading),
+                "missing {heading:?}:\n{markdown}"
+            );
         }
- assert!(markdown.contains("\n## `ael hook install`\n"), "{markdown}");
- assert!(markdown.contains("```text\nael check [OPTIONS]\n```"), "{markdown}");
- assert!(!markdown.contains("## `ael help`"), "{markdown}");
+        assert!(markdown.contains("\n## `ael hook install`\n"), "{markdown}");
+        assert!(
+            markdown.contains("```text\nael check [OPTIONS]\n```"),
+            "{markdown}"
+        );
+        assert!(!markdown.contains("## `ael help`"), "{markdown}");
     }
 
     #[test]
     fn commands_topic_lists_global_options_once_and_skips_hidden_args() {
         let markdown = render_commands_markdown();
- assert_eq!(markdown.matches("| `--root <ROOT>` |").count(), 1, "{markdown}");
- assert!(!markdown.contains("| `-h, --help` |"), "{markdown}");
- assert!(!markdown.contains("--max-events"), "{markdown}");
+        assert_eq!(
+            markdown.matches("| `--root <ROOT>` |").count(),
+            1,
+            "{markdown}"
+        );
+        assert!(!markdown.contains("| `-h, --help` |"), "{markdown}");
+        assert!(!markdown.contains("--max-events"), "{markdown}");
         let (_, setup) = markdown.split_once("## `ael setup`\n").unwrap();
         let (setup, _) = setup.split_once("\n## ").unwrap();
- assert!(setup.contains("| `--mode <MODE>` |"), "{setup}");
- assert_eq!(markdown.matches("| `--mode <").count(), 1, "{markdown}");
+        assert!(setup.contains("| `--mode <MODE>` |"), "{setup}");
+        assert_eq!(markdown.matches("| `--mode <").count(), 1, "{markdown}");
     }
 
     #[test]
@@ -250,22 +260,25 @@ mod tests {
             .get_after_long_help()
             .expect("`ael diff` has after-help text")
             .to_string();
- assert!(markdown.contains(&format!("```text\n{after}\n```")), "{markdown}");
+        assert!(
+            markdown.contains(&format!("```text\n{after}\n```")),
+            "{markdown}"
+        );
     }
 
     #[test]
     fn commands_topic_prints_every_exit_code() {
         let markdown = render_commands_markdown();
- assert!(markdown.contains("\n## Exit codes\n"), "{markdown}");
+        assert!(markdown.contains("\n## Exit codes\n"), "{markdown}");
         for (code, _) in EXIT_CODES {
- assert!(markdown.contains(&format!("| `{code}` |")), "{markdown}");
+            assert!(markdown.contains(&format!("| `{code}` |")), "{markdown}");
         }
     }
 
     #[test]
     fn index_lists_the_commands_topic() {
         let report = doc_report(&[], false).expect("index renders");
- assert_eq!(report.sections.len(), 1);
+        assert_eq!(report.sections.len(), 1);
         assert!(
             report.sections[0].markdown.ends_with(INDEX_ENTRY),
             "{}",
@@ -282,7 +295,7 @@ mod tests {
         ];
         let report = doc_report(&topics, false).expect("mixed topics resolve");
         let kinds: Vec<&str> = report.sections.iter().map(|s| s.kind.as_str()).collect();
- assert_eq!(kinds, ["rules", "commands", "guide"]);
- assert_eq!(report.topics, ["rules", "commands", "kcl.mod"]);
+        assert_eq!(kinds, ["rules", "commands", "guide"]);
+        assert_eq!(report.topics, ["rules", "commands", "kcl.mod"]);
     }
 }

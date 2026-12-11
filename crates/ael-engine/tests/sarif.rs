@@ -54,14 +54,22 @@ fn check(repo: &TestRepo, options: &CheckOptions) -> CheckReport {
 
 fn validate(report: &CheckReport, repo: &TestRepo) -> Value {
     let sarif = render_check_sarif(report);
- assert_eq!(sarif["$schema"], "https://json.schemastore.org/sarif-2.1.0.json");
- assert_eq!(sarif["version"], "2.1.0");
- assert_eq!(sarif["runs"].as_array().unwrap().len(), 1);
+    assert_eq!(
+        sarif["$schema"],
+        "https://json.schemastore.org/sarif-2.1.0.json"
+    );
+    assert_eq!(sarif["version"], "2.1.0");
+    assert_eq!(sarif["runs"].as_array().unwrap().len(), 1);
     let run = &sarif["runs"][0];
     let driver = &run["tool"]["driver"];
- assert_eq!(driver["name"], "ael");
- assert_eq!(driver["version"], env!("CARGO_PKG_VERSION"));
- assert!(driver["informationUri"] .as_str() .unwrap() .starts_with("https://"));
+    assert_eq!(driver["name"], "ael");
+    assert_eq!(driver["version"], env!("CARGO_PKG_VERSION"));
+    assert!(
+        driver["informationUri"]
+            .as_str()
+            .unwrap()
+            .starts_with("https://")
+    );
     let rules = driver["rules"].as_array().unwrap();
     let docs = rules_reference(None).unwrap();
     for rule in rules {
@@ -70,9 +78,19 @@ fn validate(report: &CheckReport, repo: &TestRepo) -> Value {
             .iter()
             .find(|doc| rule["id"] == doc.slug)
             .unwrap();
- assert!(!rule["shortDescription"]["text"] .as_str() .unwrap() .is_empty());
- assert!(!rule["fullDescription"]["text"].as_str().unwrap().is_empty());
- assert!(rule["help"]["text"] .as_str() .unwrap() .contains(&doc.fix_in_code));
+        assert!(
+            !rule["shortDescription"]["text"]
+                .as_str()
+                .unwrap()
+                .is_empty()
+        );
+        assert!(!rule["fullDescription"]["text"].as_str().unwrap().is_empty());
+        assert!(
+            rule["help"]["text"]
+                .as_str()
+                .unwrap()
+                .contains(&doc.fix_in_code)
+        );
         assert_eq!(
             rule["defaultConfiguration"]["level"],
             serde_json::to_value(doc.severity).unwrap()
@@ -80,24 +98,36 @@ fn validate(report: &CheckReport, repo: &TestRepo) -> Value {
     }
 
     let results = run["results"].as_array().unwrap();
- assert_eq!(results.len(), report.diagnostics().len());
+    assert_eq!(results.len(), report.diagnostics().len());
     for (result, diagnostic) in results.iter().zip(report.diagnostics()) {
- assert_eq!(result["ruleId"], diagnostic.rule.as_str());
- assert_eq!(rules .iter() .filter(|rule| rule["id"] == result["ruleId"]) .count(), 1);
- assert_eq!(result["level"], serde_json::to_value(diagnostic.severity).unwrap());
+        assert_eq!(result["ruleId"], diagnostic.rule.as_str());
+        assert_eq!(
+            rules
+                .iter()
+                .filter(|rule| rule["id"] == result["ruleId"])
+                .count(),
+            1
+        );
+        assert_eq!(
+            result["level"],
+            serde_json::to_value(diagnostic.severity).unwrap()
+        );
         let hash = result["partialFingerprints"]["primaryLocationLineHash"]
             .as_str()
             .unwrap();
- assert_eq!(hash.len(), 64);
- assert!(hash.bytes().all(|byte| byte.is_ascii_hexdigit()));
+        assert_eq!(hash.len(), 64);
+        assert!(hash.bytes().all(|byte| byte.is_ascii_hexdigit()));
         if let Some(locations) = result.get("locations") {
             for location in locations.as_array().unwrap() {
                 let uri = location["physicalLocation"]["artifactLocation"]["uri"]
                     .as_str()
                     .unwrap();
- assert!(!uri.starts_with('/'));
- assert!(!uri.contains(['\\', ':']));
- assert!(uri.split('/') .all(|segment| !matches!(segment, "" | "." | "..")));
+                assert!(!uri.starts_with('/'));
+                assert!(!uri.contains(['\\', ':']));
+                assert!(
+                    uri.split('/')
+                        .all(|segment| !matches!(segment, "" | "." | ".."))
+                );
             }
         }
     }
@@ -107,10 +137,10 @@ fn validate(report: &CheckReport, repo: &TestRepo) -> Value {
     let compact = render_check_sarif_string(report, false).unwrap();
     let pretty = render_check_sarif_string(report, true).unwrap();
     for rendered in [&compact, &pretty] {
- assert_eq!(serde_json::from_str::<Value>(rendered).unwrap(), sarif);
- assert!(!rendered.contains(repo.root().to_str().unwrap()));
+        assert_eq!(serde_json::from_str::<Value>(rendered).unwrap(), sarif);
+        assert!(!rendered.contains(repo.root().to_str().unwrap()));
     }
- assert!(!compact.contains('\n') && pretty.contains('\n'));
+    assert!(!compact.contains('\n') && pretty.contains('\n'));
     sarif
 }
 
@@ -118,8 +148,8 @@ fn validate(report: &CheckReport, repo: &TestRepo) -> Value {
 fn sarif_evaluated_clean() {
     let repo = workspace();
     let report = check(&repo, &CheckOptions::default());
- assert!(matches!(report.outcome, CheckOutcome::Evaluated(_)));
- assert!(report.diagnostics().is_empty(), "{}", report.render_text());
+    assert!(matches!(report.outcome, CheckOutcome::Evaluated(_)));
+    assert!(report.diagnostics().is_empty(), "{}", report.render_text());
     validate(&report, &repo);
 }
 
@@ -141,18 +171,21 @@ fn sarif_forbidden_dep_preserves_guidance_and_fingerprint_across_commits() {
             .find(|d| d.rule == Rule::ArchForbiddenDep)
             .unwrap();
         let physical = &result["locations"][0]["physicalLocation"];
- assert_eq!(physical["artifactLocation"]["uri"], "src/middleware.ts");
- assert_eq!(physical["region"]["startLine"], line);
+        assert_eq!(physical["artifactLocation"]["uri"], "src/middleware.ts");
+        assert_eq!(physical["region"]["startLine"], line);
         let message = result["message"]["text"].as_str().unwrap();
         for text in [&diagnostic.message, &diagnostic.fix_in_code] {
- assert!(message.contains(text), "{message}");
+            assert!(message.contains(text), "{message}");
         }
- assert!(message.contains(RATIONALE), "{message}");
+        assert!(message.contains(RATIONALE), "{message}");
         let props = &result["properties"];
- assert_eq!(props["entity"], serde_json::to_value(&diagnostic.entity).unwrap());
- assert_eq!(props["fix_in_code"], diagnostic.fix_in_code);
- assert_eq!(props["escalate_hint"], diagnostic.escalate_hint);
- assert_eq!(props["doc"], "ael doc arch/forbidden-dep");
+        assert_eq!(
+            props["entity"],
+            serde_json::to_value(&diagnostic.entity).unwrap()
+        );
+        assert_eq!(props["fix_in_code"], diagnostic.fix_in_code);
+        assert_eq!(props["escalate_hint"], diagnostic.escalate_hint);
+        assert_eq!(props["doc"], "ael doc arch/forbidden-dep");
         assert_eq!(
             props["governing_decisions"],
             serde_json::to_value(&diagnostic.governing_decisions).unwrap()
@@ -166,7 +199,7 @@ fn sarif_forbidden_dep_preserves_guidance_and_fingerprint_across_commits() {
     let original = check_import(&repo, 1);
     repo.write("src/middleware.ts", &format!("// Header.\n\n{import}"));
     repo.commit("move the same import");
- assert_eq!(original, check_import(&repo, 3));
+    assert_eq!(original, check_import(&repo, 3));
 }
 
 #[test]
@@ -180,10 +213,13 @@ fn sarif_readonly_spec_blocked() {
             ..CheckOptions::default()
         },
     );
- assert!(matches!(report.outcome, CheckOutcome::ReadonlySpecBlocked { .. }));
+    assert!(matches!(
+        report.outcome,
+        CheckOutcome::ReadonlySpecBlocked { .. }
+    ));
     let sarif = validate(&report, &repo);
     let result = &sarif["runs"][0]["results"][0];
- assert_eq!(result["ruleId"], "model/readonly-spec");
+    assert_eq!(result["ruleId"], "model/readonly-spec");
     assert_eq!(
         result["locations"][0]["physicalLocation"]["artifactLocation"]["uri"],
         ".ael/kcl.mod"
@@ -220,8 +256,8 @@ fn sarif_normalizes_and_encodes_local_paths_and_omits_host_paths() {
     ] {
         let sarif = validate(&make_report(path), &repo);
         let result = &sarif["runs"][0]["results"][0];
- assert!(result.get("locations").is_none(), "{result}");
- assert!(!result.to_string().contains("host.ts"));
+        assert!(result.get("locations").is_none(), "{result}");
+        assert!(!result.to_string().contains("host.ts"));
     }
 }
 
@@ -251,5 +287,5 @@ fn sarif_fingerprint_is_the_finding_identity_used_by_only_new() {
             .clone()
     };
     // A re-export that moves to another line is the same finding.
- assert_eq!(fingerprint(3), fingerprint(9));
+    assert_eq!(fingerprint(3), fingerprint(9));
 }

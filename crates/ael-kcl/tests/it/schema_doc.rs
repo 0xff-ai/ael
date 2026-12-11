@@ -291,9 +291,27 @@ fn filter_matches_schemas_modules_qualified_names_and_type_aliases() {
                 let names = |items: &[String]| items.to_vec();
                 (
                     module.module.clone(),
-                    names(&module.schemas.iter().map(|s| s.name.clone()).collect::<Vec<_>>()),
-                    names(&module.type_aliases.iter().map(|a| a.name.clone()).collect::<Vec<_>>()),
-                    names(&module.functions.iter().map(|f| f.name.clone()).collect::<Vec<_>>()),
+                    names(
+                        &module
+                            .schemas
+                            .iter()
+                            .map(|s| s.name.clone())
+                            .collect::<Vec<_>>(),
+                    ),
+                    names(
+                        &module
+                            .type_aliases
+                            .iter()
+                            .map(|a| a.name.clone())
+                            .collect::<Vec<_>>(),
+                    ),
+                    names(
+                        &module
+                            .functions
+                            .iter()
+                            .map(|f| f.name.clone())
+                            .collect::<Vec<_>>(),
+                    ),
                 )
             })
             .collect()
@@ -328,7 +346,12 @@ fn filter_matches_schemas_modules_qualified_names_and_type_aliases() {
     // A type alias query returns only the alias, and an unqualified ambiguous schema spans modules.
     assert_eq!(
         shape("Privilege"),
-        vec![("packs.security".into(), vec![], vec!["Privilege".into()], vec![])]
+        vec![(
+            "packs.security".into(),
+            vec![],
+            vec!["Privilege".into()],
+            vec![]
+        )]
     );
     let ambiguous: Vec<String> = shape("Bind").into_iter().map(|module| module.0).collect();
     assert_eq!(ambiguous, vec!["ael.impl", "packs.security"]);
@@ -359,7 +382,13 @@ fn filter_matches_schemas_modules_qualified_names_and_type_aliases() {
     // `module.function` selects the single constructor; unknown or empty queries match nothing.
     assert_eq!(shape("ref.component")[0].3, vec!["component"]);
     assert_eq!(shape("impl.symbol")[0].3, vec!["symbol"]);
-    for query in ["", "   ", "NonExistentSchema", "security.Component", "unknown.Bind"] {
+    for query in [
+        "",
+        "   ",
+        "NonExistentSchema",
+        "security.Component",
+        "unknown.Bind",
+    ] {
         assert!(reference.filter(query).is_none(), "{query}");
     }
 }
@@ -449,7 +478,10 @@ fn render_compact_index_is_concise_complete_and_deterministic() {
     // It never dumps the full tables or example blocks, yet covers every module, schema,
     // constructor arg, declared field, type alias definition, and helper function.
     for forbidden in ["| Field | Type |", "**Inherited fields:**", "**Examples:**"] {
-        assert!(!index.contains(forbidden), "compact index must omit `{forbidden}`");
+        assert!(
+            !index.contains(forbidden),
+            "compact index must omit `{forbidden}`"
+        );
     }
     for module in &reference.modules {
         assert!(
@@ -458,7 +490,12 @@ fn render_compact_index_is_concise_complete_and_deterministic() {
             module.module
         );
         for schema in &module.schemas {
-            assert!(index.contains(&schema.name), "missing schema `{}.{}`", module.module, schema.name);
+            assert!(
+                index.contains(&schema.name),
+                "missing schema `{}.{}`",
+                module.module,
+                schema.name
+            );
             for arg in &schema.args {
                 assert!(
                     index.contains(arg),

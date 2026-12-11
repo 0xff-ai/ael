@@ -544,9 +544,13 @@ fn annotated_refs_anchors_and_scalars_keep_their_wire_form() {
     where
         T: serde::Serialize + serde::de::DeserializeOwned + PartialEq + std::fmt::Debug,
     {
-        let parsed: T = serde_json::from_value(raw.clone()).unwrap_or_else(|e| panic!("{raw}: {e}"));
+        let parsed: T =
+            serde_json::from_value(raw.clone()).unwrap_or_else(|e| panic!("{raw}: {e}"));
         let encoded = wire(&parsed);
-        assert_eq!(serde_json::from_value::<T>(encoded.clone()).unwrap(), parsed);
+        assert_eq!(
+            serde_json::from_value::<T>(encoded.clone()).unwrap(),
+            parsed
+        );
         encoded
     }
     fn decode_error<T: serde::de::DeserializeOwned>(raw: Value) -> String {
@@ -576,20 +580,58 @@ fn annotated_refs_anchors_and_scalars_keep_their_wire_form() {
         "parts": [ro("write"), rs("data"), rcfg("mode")]
     });
     assert_eq!(round_trip::<ComponentUse>(rich_use.clone()), rich_use);
-    assert!(serde_json::from_value::<ComponentUse>(rich_use).unwrap().has_context());
-    assert!(!serde_json::from_value::<ComponentUse>(rc("storage")).unwrap().has_context());
+    assert!(
+        serde_json::from_value::<ComponentUse>(rich_use)
+            .unwrap()
+            .has_context()
+    );
+    assert!(
+        !serde_json::from_value::<ComponentUse>(rc("storage"))
+            .unwrap()
+            .has_context()
+    );
 
     // Untagged decoding must surface the inner validation error, not a blanket variant mismatch.
     for (needle, err) in [
-        ("Forbid.per", decode_error::<ComponentForbid>(json!({ "target": rc("kcl_runtime"), "per": [rc("other")] }))),
-        ("Forbid must declare", decode_error::<ComponentForbid>(json!({ "target": rc("kcl_runtime") }))),
-        ("Forbid reason must be non-empty", decode_error::<ComponentForbid>(json!({ "target": rc("kcl_runtime"), "reason": "   " }))),
-        ("Use.parts", decode_error::<ComponentUse>(json!({ "target": rc("rdb"), "parts": [ri("rdb_format")] }))),
-        ("Use must declare", decode_error::<ComponentUse>(json!({ "target": rc("rdb") }))),
-        ("Use purpose must be non-empty", decode_error::<ComponentUse>(json!({ "target": rc("rdb"), "purpose": "   " }))),
+        (
+            "Forbid.per",
+            decode_error::<ComponentForbid>(
+                json!({ "target": rc("kcl_runtime"), "per": [rc("other")] }),
+            ),
+        ),
+        (
+            "Forbid must declare",
+            decode_error::<ComponentForbid>(json!({ "target": rc("kcl_runtime") })),
+        ),
+        (
+            "Forbid reason must be non-empty",
+            decode_error::<ComponentForbid>(
+                json!({ "target": rc("kcl_runtime"), "reason": "   " }),
+            ),
+        ),
+        (
+            "Use.parts",
+            decode_error::<ComponentUse>(
+                json!({ "target": rc("rdb"), "parts": [ri("rdb_format")] }),
+            ),
+        ),
+        (
+            "Use must declare",
+            decode_error::<ComponentUse>(json!({ "target": rc("rdb") })),
+        ),
+        (
+            "Use purpose must be non-empty",
+            decode_error::<ComponentUse>(json!({ "target": rc("rdb"), "purpose": "   " })),
+        ),
         ("Use.parts", decode_error::<UsePart>(ri("rdb_format"))),
-        ("Step must declare", decode_error::<Step>(json!({ "target": rc("card_vault") }))),
-        ("Step target", decode_error::<Step>(json!({ "target": "Already prose", "action": "Duplicate prose" }))),
+        (
+            "Step must declare",
+            decode_error::<Step>(json!({ "target": rc("card_vault") })),
+        ),
+        (
+            "Step target",
+            decode_error::<Step>(json!({ "target": "Already prose", "action": "Duplicate prose" })),
+        ),
     ] {
         assert!(err.contains(needle), "missing `{needle}` in {err}");
     }
@@ -732,7 +774,10 @@ fn domain_type_invariants_and_unconstrained_config_gate() {
             "operation:payment_intents::confirm",
             Some(key(K::Operation, "payment_intents::confirm")),
         ),
-        ("component:persistence.wal", Some(key(K::Component, "persistence.wal"))),
+        (
+            "component:persistence.wal",
+            Some(key(K::Component, "persistence.wal")),
+        ),
         ("payment_intents::confirm", None),
     ] {
         assert_eq!(EntityKey::from_str(input).ok(), want, "{input}");
@@ -1598,7 +1643,10 @@ fn impl_binding_deserializes_uniform_three_slot_kcl_json() {
     let k = key(K::Component, "payments");
     assert_eq!(
         g.file_refs(&k),
-        vec![&FileRef::new("src/payments/confirm.rs"), &FileRef::new("src/payments/mod.rs")]
+        vec![
+            &FileRef::new("src/payments/confirm.rs"),
+            &FileRef::new("src/payments/mod.rs")
+        ]
     );
     assert_eq!(
         g.symbol_refs(&k),
@@ -1606,11 +1654,24 @@ fn impl_binding_deserializes_uniform_three_slot_kcl_json() {
     );
     assert_eq!(
         g.label_refs(&k),
-        ["g1", "g2", "l1", "l2"].map(LabelRef::new).iter().collect::<Vec<_>>()
+        ["g1", "g2", "l1", "l2"]
+            .map(LabelRef::new)
+            .iter()
+            .collect::<Vec<_>>()
     );
     assert_eq!(
-        g.verifiers_for(&k).iter().map(|c| c.kind).collect::<Vec<_>>(),
-        [VerifierKind::Symbol, VerifierKind::Symbol, VerifierKind::Label, VerifierKind::Label, VerifierKind::File, VerifierKind::File]
+        g.verifiers_for(&k)
+            .iter()
+            .map(|c| c.kind)
+            .collect::<Vec<_>>(),
+        [
+            VerifierKind::Symbol,
+            VerifierKind::Symbol,
+            VerifierKind::Label,
+            VerifierKind::Label,
+            VerifierKind::File,
+            VerifierKind::File
+        ]
     );
 }
 
@@ -1732,7 +1793,10 @@ fn invalid_and_unresolved_binds_do_not_mutate_graph() {
         ))
         .build();
 
-    assert_eq!(g.entities_with(Rule::ModelInvalidBind), vec!["component.ext_lib"]);
+    assert_eq!(
+        g.entities_with(Rule::ModelInvalidBind),
+        vec!["component.ext_lib"]
+    );
     let (inv_k, ext_k, op_k, core_k, iface_k) = (
         key(K::Invariant, "safe_inv"),
         key(K::Component, "ext_lib"),
@@ -1764,7 +1828,10 @@ fn invalid_and_unresolved_binds_do_not_mutate_graph() {
         .build();
     let auth_op = key(K::Operation, "auth::check");
     let missing_inv = key(K::Invariant, "does_not_exist");
-    assert_eq!(g_unres.entities_with(Rule::ModelUnresolvedRef), vec!["operation.auth::check"]);
+    assert_eq!(
+        g_unres.entities_with(Rule::ModelUnresolvedRef),
+        vec!["operation.auth::check"]
+    );
     assert!(!g_unres.has_sanitizes(&auth_op, &missing_inv));
     assert!(g_unres.incoming(&missing_inv).is_empty());
     assert!(!g_unres.security_bindings.contains_key(&auth_op));
@@ -1784,20 +1851,32 @@ fn invalid_and_unresolved_binds_do_not_mutate_graph() {
     let bad_op = key(K::Operation, "core::bad_san");
     let ok_op = key(K::Operation, "core::ok_san");
     let cons_inv = key(K::Invariant, "eventual_sync");
-    assert_eq!(g_m8.entities_with(Rule::ModelInvalidBind), vec!["operation.core::bad_san"]);
+    assert_eq!(
+        g_m8.entities_with(Rule::ModelInvalidBind),
+        vec!["operation.core::bad_san"]
+    );
     assert!(g_m8.msgs_with(Rule::ModelInvalidBind)[0].contains("consistency"));
     assert!(!g_m8.security_bindings.contains_key(&bad_op));
     assert!(!g_m8.has_sanitizes(&bad_op, &cons_inv));
     assert_eq!(g_m8.sanitizes(&ok_op).len(), 1);
-    assert_eq!(g_m8.entities_with(Rule::ArchInvariantCoverage), vec!["invariant.eventual_sync"]);
+    assert_eq!(
+        g_m8.entities_with(Rule::ArchInvariantCoverage),
+        vec!["invariant.eventual_sync"]
+    );
 
     let fake_edge = Edge {
         src: bad_op.clone(),
         rel: EdgeRel::Sanitizes,
         dst: cons_inv.clone(),
     };
-    g_m8.forward.entry(bad_op).or_default().push(fake_edge.clone());
-    g_m8.reverse.entry(cons_inv.clone()).or_default().push(fake_edge);
+    g_m8.forward
+        .entry(bad_op)
+        .or_default()
+        .push(fake_edge.clone());
+    g_m8.reverse
+        .entry(cons_inv.clone())
+        .or_default()
+        .push(fake_edge);
     let mut manual_diags = Vec::new();
     RuleRunner::new(&g_m8, &mut manual_diags).run_all();
     assert!(
@@ -2114,16 +2193,28 @@ fn component_use_rules_and_target_keyed_diff() {
         "rdb_internal",
         json!({ "parent": rc("persistence"), "visibility": "internal" }),
     );
-    let cmp_other = ent(K::Component, "other", json!({ "implements": [ri("other_api")] }));
+    let cmp_other = ent(
+        K::Component,
+        "other",
+        json!({ "implements": [ri("other_api")] }),
+    );
     let iface_rdb = ent(K::Interface, "rdb_format", json!({ "mechanism": "format" }));
     let iface_other = ent(K::Interface, "other_api", json!({ "mechanism": "api" }));
-    let op_bgsave = ent(K::Operation, "rdb::bgsave", json!({ "component": rc("rdb") }));
+    let op_bgsave = ent(
+        K::Operation,
+        "rdb::bgsave",
+        json!({ "component": rc("rdb") }),
+    );
     let op_internal = ent(
         K::Operation,
         "rdb_internal::raw_fd",
         json!({ "component": rc("rdb_internal") }),
     );
-    let op_other = ent(K::Operation, "other::ping", json!({ "component": rc("other") }));
+    let op_other = ent(
+        K::Operation,
+        "other::ping",
+        json!({ "component": rc("other") }),
+    );
     let st_shared = ent(
         K::State,
         "rdb::snapshot_buf",
@@ -2160,7 +2251,10 @@ fn component_use_rules_and_target_keyed_diff() {
         st_private.clone(),
     ];
     let repl_key = EntityKey::new(K::Component, "replication");
-    let g_ok = Graph::build([base.clone(), vec![cmp_repl_ok.clone()]].concat(), Vec::new());
+    let g_ok = Graph::build(
+        [base.clone(), vec![cmp_repl_ok.clone()]].concat(),
+        Vec::new(),
+    );
     assert!(
         !g_ok.has_errors(),
         "valid subtree Use should pass without errors: {:#?}",
@@ -2173,9 +2267,18 @@ fn component_use_rules_and_target_keyed_diff() {
         .collect();
     for expected in [
         (EdgeRel::Uses, EntityKey::new(K::Component, "persistence")),
-        (EdgeRel::Consumes, EntityKey::new(K::Interface, "rdb_format")),
-        (EdgeRel::UsesPart, EntityKey::new(K::Operation, "rdb::bgsave")),
-        (EdgeRel::UsesPart, EntityKey::new(K::State, "rdb::snapshot_buf")),
+        (
+            EdgeRel::Consumes,
+            EntityKey::new(K::Interface, "rdb_format"),
+        ),
+        (
+            EdgeRel::UsesPart,
+            EntityKey::new(K::Operation, "rdb::bgsave"),
+        ),
+        (
+            EdgeRel::UsesPart,
+            EntityKey::new(K::State, "rdb::snapshot_buf"),
+        ),
     ] {
         assert!(out_rels.contains(&expected), "{expected:?} missing");
     }
@@ -2254,10 +2357,7 @@ fn component_use_rules_and_target_keyed_diff() {
         .concat(),
         Vec::new(),
     );
-    let g_rich_small = Graph::build(
-        [small.clone(), vec![cmp_repl_ok]].concat(),
-        Vec::new(),
-    );
+    let g_rich_small = Graph::build([small.clone(), vec![cmp_repl_ok]].concat(), Vec::new());
     let diff_upgrade = g_bare.diff(&g_rich_small, &[]);
     assert!(
         diff_upgrade.breaking_changes.is_empty(),
@@ -2297,23 +2397,35 @@ fn component_use_rules_and_target_keyed_diff() {
 #[test]
 fn inherited_forbid_provenance_and_alias_aware_target_diff() {
     let ent = make_entity;
-    let inv_layer = ent(K::Invariant, "layer_rule", json!({
-        "statement": "Lower layers never depend on upper layers.",
-        "scope": [rc("parent_a")]
-    }));
-    let cmp_parent = ent(K::Component, "parent_a", json!({
-        "forbids": [{
-            "target": rc("upper"),
-            "per": [rinv("layer_rule")],
-            "reason": "Strict downward layering."
-        }],
-        "preserves": [rinv("layer_rule")]
-    }));
-    let cmp_child = ent(K::Component, "child_a", json!({
-        "parent": rc("parent_a"),
-        "uses": [rc("upper_leaf")],
-        "forbids": [rc("other"), { "target": rc("other"), "reason": "Duplicate target" }]
-    }));
+    let inv_layer = ent(
+        K::Invariant,
+        "layer_rule",
+        json!({
+            "statement": "Lower layers never depend on upper layers.",
+            "scope": [rc("parent_a")]
+        }),
+    );
+    let cmp_parent = ent(
+        K::Component,
+        "parent_a",
+        json!({
+            "forbids": [{
+                "target": rc("upper"),
+                "per": [rinv("layer_rule")],
+                "reason": "Strict downward layering."
+            }],
+            "preserves": [rinv("layer_rule")]
+        }),
+    );
+    let cmp_child = ent(
+        K::Component,
+        "child_a",
+        json!({
+            "parent": rc("parent_a"),
+            "uses": [rc("upper_leaf")],
+            "forbids": [rc("other"), { "target": rc("other"), "reason": "Duplicate target" }]
+        }),
+    );
     let g = Graph::build(
         vec![
             inv_layer,
@@ -2347,19 +2459,27 @@ fn inherited_forbid_provenance_and_alias_aware_target_diff() {
 
     // Renaming a target through aliases leaves `uses`/`forbids` churn-free: only the newly added
     // forbid reason is reported, and nothing is breaking.
-    let net_before = ent(K::Component, "net", json!({
-        "uses": [{ "target": rc("rdb"), "purpose": "Reads snapshots." }],
-        "forbids": [rc("rdb")]
-    }));
+    let net_before = ent(
+        K::Component,
+        "net",
+        json!({
+            "uses": [{ "target": rc("rdb"), "purpose": "Reads snapshots." }],
+            "forbids": [rc("rdb")]
+        }),
+    );
     let g_before = Graph::build(
         vec![ent(K::Component, "rdb", json!({})), net_before],
         Vec::new(),
     );
     let snapshotter = ent(K::Component, "snapshotter", json!({ "aliases": ["rdb"] }));
-    let net_after_rename = ent(K::Component, "net", json!({
-        "uses": [{ "target": rc("snapshotter"), "purpose": "Reads snapshots." }],
-        "forbids": [{ "target": rc("snapshotter"), "reason": "Documented why forbidden." }]
-    }));
+    let net_after_rename = ent(
+        K::Component,
+        "net",
+        json!({
+            "uses": [{ "target": rc("snapshotter"), "purpose": "Reads snapshots." }],
+            "forbids": [{ "target": rc("snapshotter"), "reason": "Documented why forbidden." }]
+        }),
+    );
     let g_after_rename = Graph::build(vec![snapshotter.clone(), net_after_rename], Vec::new());
     let diff_rename = g_before.diff(&g_after_rename, &[]);
     assert!(
@@ -2385,10 +2505,17 @@ fn inherited_forbid_provenance_and_alias_aware_target_diff() {
     assert_eq!(net_fields, vec!["forbids[component.snapshotter].reason"]);
 
     // Dropping the forbidden target altogether is still breaking.
-    let net_removed = ent(K::Component, "net", json!({
-        "uses": [{ "target": rc("snapshotter"), "purpose": "Reads snapshots." }]
-    }));
-    let diff_removed = g_after_rename.diff(&Graph::build(vec![snapshotter, net_removed], Vec::new()), &[]);
+    let net_removed = ent(
+        K::Component,
+        "net",
+        json!({
+            "uses": [{ "target": rc("snapshotter"), "purpose": "Reads snapshots." }]
+        }),
+    );
+    let diff_removed = g_after_rename.diff(
+        &Graph::build(vec![snapshotter, net_removed], Vec::new()),
+        &[],
+    );
     assert!(
         diff_removed
             .breaking_changes
@@ -2408,44 +2535,66 @@ fn decisions_for_invariant_does_not_leak_scope_component_decisions() {
         .cmp_child("ledger_writer", "ledger", "internal")
         .op("append_entry", "ledger_writer")
         .inv("wal_before_balance", "safety", &["ledger"])
-        .req("durable_ledger", json!({ "statement": "Committed ledger entries survive crash." }))
-        .entity(K::Constraint, "single_disk", json!({
-            "category": "platform",
-            "statement": "Ledger runs on a single local NVMe volume.",
-            "scope": [rc("ledger")]
-        }))
+        .req(
+            "durable_ledger",
+            json!({ "statement": "Committed ledger entries survive crash." }),
+        )
+        .entity(
+            K::Constraint,
+            "single_disk",
+            json!({
+                "category": "platform",
+                "statement": "Ledger runs on a single local NVMe volume.",
+                "scope": [rc("ledger")]
+            }),
+        )
         // Governing `component.ledger` alone must NOT leak onto its scoped invariant.
-        .decision("audit_log_format", json!({
-            "statement": "Emit JSON audit log lines for ledger mutations.",
-            "rationale": "Simplifies SIEM ingestion.",
-            "rejected_alternatives": { "protobuf_audit": "Requires schema registry." },
-            "governs": [rc("ledger")]
-        }))
+        .decision(
+            "audit_log_format",
+            json!({
+                "statement": "Emit JSON audit log lines for ledger mutations.",
+                "rationale": "Simplifies SIEM ingestion.",
+                "rejected_alternatives": { "protobuf_audit": "Requires schema registry." },
+                "governs": [rc("ledger")]
+            }),
+        )
         // Directly governing the invariant MUST appear.
-        .decision("wal_direct_govern", json!({
-            "statement": "Enforce WAL checksum verification before balance updates.",
-            "rationale": "Prevents torn WAL records from mutating balances.",
-            "governs": [rinv("wal_before_balance")]
-        }))
+        .decision(
+            "wal_direct_govern",
+            json!({
+                "statement": "Enforce WAL checksum verification before balance updates.",
+                "rationale": "Prevents torn WAL records from mutating balances.",
+                "governs": [rinv("wal_before_balance")]
+            }),
+        )
         // Motivated by the invariant MUST appear even though it governs `component.ledger`.
-        .decision("wal_fsync_policy", json!({
-            "statement": "Fsync WAL segment before updating in-memory balances.",
-            "rationale": "Guarantees crash recovery never observes uncommitted balances.",
-            "motivated_by": [rinv("wal_before_balance")],
-            "governs": [rc("ledger")]
-        }))
-        .decision("req_driven_wal", json!({
-            "statement": "Use append-only WAL for ledger durability.",
-            "rationale": "Satisfies crash survival requirement.",
-            "motivated_by": [rreq("durable_ledger")],
-            "governs": [rc("ledger")]
-        }))
-        .decision("con_driven_io", json!({
-            "statement": "Avoid multi-disk RAID assumptions in ledger IO.",
-            "rationale": "Respects single-volume deployment constraint.",
-            "motivated_by": [r(K::Constraint, "single_disk")],
-            "governs": [rc("ledger")]
-        }))
+        .decision(
+            "wal_fsync_policy",
+            json!({
+                "statement": "Fsync WAL segment before updating in-memory balances.",
+                "rationale": "Guarantees crash recovery never observes uncommitted balances.",
+                "motivated_by": [rinv("wal_before_balance")],
+                "governs": [rc("ledger")]
+            }),
+        )
+        .decision(
+            "req_driven_wal",
+            json!({
+                "statement": "Use append-only WAL for ledger durability.",
+                "rationale": "Satisfies crash survival requirement.",
+                "motivated_by": [rreq("durable_ledger")],
+                "governs": [rc("ledger")]
+            }),
+        )
+        .decision(
+            "con_driven_io",
+            json!({
+                "statement": "Avoid multi-disk RAID assumptions in ledger IO.",
+                "rationale": "Respects single-volume deployment constraint.",
+                "motivated_by": [r(K::Constraint, "single_disk")],
+                "governs": [rc("ledger")]
+            }),
+        )
         .build();
 
     let deciding = |kind, id| -> Vec<EntityKey> {
@@ -2464,8 +2613,14 @@ fn decisions_for_invariant_does_not_leak_scope_component_decisions() {
         ],
         "unrelated component.ledger decisions must not leak onto {inv_key}"
     );
-    assert_eq!(deciding(K::Requirement, "durable_ledger"), vec![key(K::Decision, "req_driven_wal")]);
-    assert_eq!(deciding(K::Constraint, "single_disk"), vec![key(K::Decision, "con_driven_io")]);
+    assert_eq!(
+        deciding(K::Requirement, "durable_ledger"),
+        vec![key(K::Decision, "req_driven_wal")]
+    );
+    assert_eq!(
+        deciding(K::Constraint, "single_disk"),
+        vec![key(K::Decision, "con_driven_io")]
+    );
 
     // Component-owned operations still inherit decisions governing their ancestor components.
     let op_decs: BTreeSet<EntityKey> = deciding(K::Operation, "append_entry").into_iter().collect();
@@ -2640,7 +2795,10 @@ fn lock_mismatch_rules_default_to_error_and_needs_lock_to_warning() {
         assert_eq!(rule.default_severity(), Severity::Error, "{rule}");
     }
     assert_eq!(Rule::DriftNeedsLock.default_severity(), Severity::Warning);
-    assert_eq!(Rule::DriftInvariantChanged.default_severity(), Severity::Warning);
+    assert_eq!(
+        Rule::DriftInvariantChanged.default_severity(),
+        Severity::Warning
+    );
     assert!("drift/stale-anchor".parse::<Rule>().is_err());
 }
 

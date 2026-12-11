@@ -82,26 +82,41 @@ fn compiler_diagnostics_and_rejections() {
             "sibling_subsystem_dir_import",
             &[
                 (".ael/storage/wal.k", WAL_K),
-                (".ael/engine/core.k", "import ael\nimport ..storage\nael.Component(\"core\") { title = \"Fixture\", statement = \"Core\" }\n"),
+                (
+                    ".ael/engine/core.k",
+                    "import ael\nimport ..storage\nael.Component(\"core\") { title = \"Fixture\", statement = \"Core\" }\n",
+                ),
             ],
             Diag(ModelImportIsolation, ""),
         ),
         (
             "sibling_subsystem_file_import",
             &[
-                (".ael/subsystems/a.k", "import ael\nimport .b\nael.Component(\"a\") { title = \"Fixture\", statement = \"A\" }\n"),
-                (".ael/subsystems/b.k", "import ael\nael.Component(\"b\") { title = \"Fixture\", statement = \"B\" }\n"),
+                (
+                    ".ael/subsystems/a.k",
+                    "import ael\nimport .b\nael.Component(\"a\") { title = \"Fixture\", statement = \"A\" }\n",
+                ),
+                (
+                    ".ael/subsystems/b.k",
+                    "import ael\nael.Component(\"b\") { title = \"Fixture\", statement = \"B\" }\n",
+                ),
             ],
             Diag(ModelImportIsolation, ""),
         ),
         (
             "live_imports_changes_absolute",
-            &[(".ael/engine/core.k", "import ael\nimport changes.foo\nael.Component(\"core\") { title = \"Fixture\", statement = \"Core\" }\n")],
+            &[(
+                ".ael/engine/core.k",
+                "import ael\nimport changes.foo\nael.Component(\"core\") { title = \"Fixture\", statement = \"Core\" }\n",
+            )],
             Diag(ModelImportIsolation, ""),
         ),
         (
             "live_imports_changes_relative",
-            &[(".ael/engine/core.k", "import ael\nimport ..changes.foo\nael.Component(\"core\") { title = \"Fixture\", statement = \"Core\" }\n")],
+            &[(
+                ".ael/engine/core.k",
+                "import ael\nimport ..changes.foo\nael.Component(\"core\") { title = \"Fixture\", statement = \"Core\" }\n",
+            )],
             Diag(ModelImportIsolation, ""),
         ),
         (
@@ -118,7 +133,10 @@ fn compiler_diagnostics_and_rejections() {
         ),
         (
             "out_of_bounds_relative_import",
-            &[(".ael/system.k", "import ael\nimport ..ext\nael.Component(\"root\") { title = \"Fixture\", statement = \"Root.\" }\n")],
+            &[(
+                ".ael/system.k",
+                "import ael\nimport ..ext\nael.Component(\"root\") { title = \"Fixture\", statement = \"Root.\" }\n",
+            )],
             Diag(ModelImportIsolation, "escapes the `.ael/` workspace"),
         ),
         (
@@ -218,35 +236,50 @@ fn compiler_diagnostics_and_rejections() {
                      [dependencies]\nael = { path = \".gen/ael\" }\n\n\
                      [ael]\npacks = [\"nonexistent\"]\n",
                 ),
-                (".ael/system.k", "import ael\nael.Component(\"c\") { title = \"Fixture\", statement = \"C.\" }\n"),
+                (
+                    ".ael/system.k",
+                    "import ael\nael.Component(\"c\") { title = \"Fixture\", statement = \"C.\" }\n",
+                ),
             ],
             Err(&["unknown pack `nonexistent`"]),
         ),
         (
             "external_path_dep_escaping_ael_dir",
             &[
-                ("outside/kcl.mod", "[package]\nname = \"ext_dep\"\nedition = \"v0.13.3\"\nversion = \"0.1.0\"\n"),
+                (
+                    "outside/kcl.mod",
+                    "[package]\nname = \"ext_dep\"\nedition = \"v0.13.3\"\nversion = \"0.1.0\"\n",
+                ),
                 ("outside/lib.k", "secret = \"nope\"\n"),
                 (
                     ".ael/kcl.mod",
                     "[package]\nname = \"escape_dep\"\nedition = \"v0.13.3\"\nversion = \"0.1.0\"\n\n\
                      [dependencies]\nael = { path = \".gen/ael\" }\next_dep = { path = \"../outside\" }\n",
                 ),
-                (".ael/system.k", "import ael\nimport ext_dep\nael.Component(\"c\") { title = \"Fixture\", statement = ext_dep.secret }\n"),
+                (
+                    ".ael/system.k",
+                    "import ael\nimport ext_dep\nael.Component(\"c\") { title = \"Fixture\", statement = ext_dep.secret }\n",
+                ),
             ],
             Err(&["ext_dep", "outside `.ael/`"]),
         ),
         (
             "external_ael_dep_escaping_ael_dir",
             &[
-                ("outside-ael/kcl.mod", "[package]\nname = \"ael\"\nedition = \"v0.13.3\"\nversion = \"0.1.0\"\n"),
+                (
+                    "outside-ael/kcl.mod",
+                    "[package]\nname = \"ael\"\nedition = \"v0.13.3\"\nversion = \"0.1.0\"\n",
+                ),
                 ("outside-ael/base.k", "# spoofed ontology\n"),
                 (
                     ".ael/kcl.mod",
                     "[package]\nname = \"escape_ael\"\nedition = \"v0.13.3\"\nversion = \"0.1.0\"\n\n\
                      [dependencies]\nael = { path = \"../outside-ael\" }\n",
                 ),
-                (".ael/system.k", "import ael\nael.Component(\"c\") { title = \"Fixture\", statement = \"C.\" }\n"),
+                (
+                    ".ael/system.k",
+                    "import ael\nael.Component(\"c\") { title = \"Fixture\", statement = \"C.\" }\n",
+                ),
             ],
             Err(&["ael", "outside `.ael/`"]),
         ),

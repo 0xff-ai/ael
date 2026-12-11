@@ -554,11 +554,8 @@ impl ReconcileReport {
                 for owner in &owners {
                     *primary_owned_counts.entry(owner.clone()).or_insert(0) += 1;
                 }
-                let all_owners: Vec<EntityKey> = bound
-                    .file_components(file)
-                    .into_iter()
-                    .cloned()
-                    .collect();
+                let all_owners: Vec<EntityKey> =
+                    bound.file_components(file).into_iter().cloned().collect();
                 if all_owners.len() > 1 && has_unrelated_owners(&all_owners) {
                     let all_ids: Vec<String> = all_owners
                         .iter()
@@ -783,12 +780,14 @@ impl ReconcileReport {
         }
         let mut failing_forbids: Vec<FailingForbidRow> = forbid_groups
             .into_iter()
-            .map(|((from, to), (violation_count, samples))| FailingForbidRow {
-                from,
-                to,
-                violation_count,
-                samples,
-            })
+            .map(
+                |((from, to), (violation_count, samples))| FailingForbidRow {
+                    from,
+                    to,
+                    violation_count,
+                    samples,
+                },
+            )
             .collect();
         failing_forbids.sort_by(|a, b| {
             Reverse(a.violation_count)
@@ -863,16 +862,15 @@ impl ReconcileReport {
                     if let Some(owners) = file_owners.get(&pair.file_a) {
                         let comp = &owners[0];
                         if focus_set.is_empty() || focus_set.contains(comp) {
-                            prod_test_by_comp
-                                .entry(comp.clone())
-                                .or_default()
-                                .push(ProdTestCoChangeRow {
+                            prod_test_by_comp.entry(comp.clone()).or_default().push(
+                                ProdTestCoChangeRow {
                                     component: comp.clone(),
                                     prod_file: pair.file_a.clone(),
                                     test_file: pair.file_b.clone(),
                                     shared_commits: pair.shared_commits,
                                     jaccard: pair.jaccard,
-                                });
+                                },
+                            );
                         }
                     }
                 } else if b_is_prod
@@ -882,16 +880,15 @@ impl ReconcileReport {
                 {
                     let comp = &owners[0];
                     if focus_set.is_empty() || focus_set.contains(comp) {
-                        prod_test_by_comp
-                            .entry(comp.clone())
-                            .or_default()
-                            .push(ProdTestCoChangeRow {
+                        prod_test_by_comp.entry(comp.clone()).or_default().push(
+                            ProdTestCoChangeRow {
                                 component: comp.clone(),
                                 prod_file: pair.file_b.clone(),
                                 test_file: pair.file_a.clone(),
                                 shared_commits: pair.shared_commits,
                                 jaccard: pair.jaccard,
-                            });
+                            },
+                        );
                     }
                 }
             }
@@ -1089,9 +1086,7 @@ impl ReconcileReport {
             show_absences: !self.empty_spec && show("absences"),
             show_forbids: !self.empty_spec && show("failing-forbids"),
             show_one_way: !self.empty_spec && show("one-way"),
-            show_cochange: !self.empty_spec
-                && self.git.has_usable_history()
-                && show("cochange"),
+            show_cochange: !self.empty_spec && self.git.has_usable_history() && show("cochange"),
             show_cohesion: !self.empty_spec && show("cohesion"),
         };
         template.render().expect("reconcile template renders")
@@ -1118,15 +1113,15 @@ mod tests {
 
     use crate::{Engine, EngineConfig, ReconcileOptions, init_workspace_with_auto_ignores};
 
-/// Prefix a spec body with the `ael`, `ael.impl`, and `ael.ref` imports every fixture needs.
-fn kcl(body: &str) -> String {
-    format!("import ael\nimport ael.impl\nimport ael.ref\n\n{body}")
-}
+    /// Prefix a spec body with the `ael`, `ael.impl`, and `ael.ref` imports every fixture needs.
+    fn kcl(body: &str) -> String {
+        format!("import ael\nimport ael.impl\nimport ael.ref\n\n{body}")
+    }
 
-/// Prefix a `change.Change` body with the `ael.change` and `ael.ref` imports.
-fn kcl_change(body: &str) -> String {
-    format!("import ael.change\nimport ael.ref\n\n{body}")
-}
+    /// Prefix a `change.Change` body with the `ael.change` and `ael.ref` imports.
+    fn kcl_change(body: &str) -> String {
+        format!("import ael.change\nimport ael.ref\n\n{body}")
+    }
 
     #[test]
     fn reconcile_handles_empty_workspace_without_k_files() {
@@ -1137,13 +1132,16 @@ fn kcl_change(body: &str) -> String {
 
         let mut engine = Engine::new(EngineConfig::new(repo.root())).unwrap();
         let report = engine.reconcile(&ReconcileOptions::default()).unwrap();
- assert!(report.empty_spec);
- assert_eq!(report.component_count, 0);
- assert_eq!(report.unowned_files, 2);
- assert_eq!(report.unowned_prefixes.total, 2);
+        assert!(report.empty_spec);
+        assert_eq!(report.component_count, 0);
+        assert_eq!(report.unowned_files, 2);
+        assert_eq!(report.unowned_prefixes.total, 2);
         let md = report.render_markdown();
- assert!(md.starts_with("# AEL reconcile"), "{md}");
- assert!(md.contains("## Coverage") && !md.contains("## Agreements"), "{md}");
+        assert!(md.starts_with("# AEL reconcile"), "{md}");
+        assert!(
+            md.contains("## Coverage") && !md.contains("## Agreements"),
+            "{md}"
+        );
     }
 
     #[test]
@@ -1155,7 +1153,9 @@ fn kcl_change(body: &str) -> String {
             .write("src/umbrella/server.h", "#include \"../base/ae.h\"\n")
             .write("src/app/main.c", "#include \"../umbrella/server.h\"\n");
         init_workspace_with_auto_ignores(repo.root(), Some("c_demo"), &[], &[]).unwrap();
-        repo.spec("system.k", &kcl(r#"
+        repo.spec(
+            "system.k",
+            &kcl(r#"
 ael.Component("app") {
     title = "App"
     statement = "Application entrypoint."
@@ -1175,12 +1175,13 @@ ael.Component("base") {
 impl.Bind(ref.component("app")) { owns = [impl.glob("src/app/**")] }
 impl.Bind(ref.component("umbrella")) { owns = [impl.glob("src/umbrella/**")] }
 impl.Bind(ref.component("base")) { owns = [impl.glob("src/base/**")] }
-"#));
+"#),
+        );
 
         let mut engine = Engine::new(EngineConfig::new(repo.root())).unwrap();
         let report = engine.reconcile(&ReconcileOptions::default()).unwrap();
- assert!(!report.empty_spec);
- assert!(report.has_c_files);
+        assert!(!report.empty_spec);
+        assert!(report.has_c_files);
         // `app -> base` is transitive-only, so it must NOT appear in direct Divergences!
         assert!(
             report.divergences.items.is_empty(),
@@ -1188,7 +1189,7 @@ impl.Bind(ref.component("base")) { owns = [impl.glob("src/base/**")] }
             report.divergences.items
         );
         // `app -> umbrella` and `umbrella -> base` ARE direct agreements.
- assert_eq!(report.agreements.items.len(), 2);
+        assert_eq!(report.agreements.items.len(), 2);
         // Failing `forbids` MUST retain exact `ael check` transitive semantics and catch `app -> base`!
         assert_eq!(
             report.failing_forbids.items.len(),
@@ -1196,11 +1197,13 @@ impl.Bind(ref.component("base")) { owns = [impl.glob("src/base/**")] }
             "failing forbids must match ael check transitive semantics: {:?}",
             report.failing_forbids.items
         );
- assert_eq!(report.failing_forbids.items[0].from, "app");
- assert_eq!(report.failing_forbids.items[0].to, "base");
+        assert_eq!(report.failing_forbids.items[0].from, "app");
+        assert_eq!(report.failing_forbids.items[0].to, "base");
 
         // Iterative re-reconcile after a `.ael/` edit keeps SymbolIndex warm.
-        repo.spec("system.k", &kcl(r#"
+        repo.spec(
+            "system.k",
+            &kcl(r#"
 ael.Component("app") {
     title = "App"
     statement = "Updated statement."
@@ -1220,9 +1223,10 @@ ael.Component("base") {
 impl.Bind(ref.component("app")) { owns = [impl.glob("src/app/**")] }
 impl.Bind(ref.component("umbrella")) { owns = [impl.glob("src/umbrella/**")] }
 impl.Bind(ref.component("base")) { owns = [impl.glob("src/base/**")] }
-"#));
+"#),
+        );
         let second = engine.reconcile(&ReconcileOptions::default()).unwrap();
- assert_eq!(second.agreements.items.len(), 2);
+        assert_eq!(second.agreements.items.len(), 2);
     }
 
     #[test]
@@ -1236,7 +1240,9 @@ impl.Bind(ref.component("base")) { owns = [impl.glob("src/base/**")] }
         .write("src/util/c.ts", "export const c = 2;\n")
         .write("src/extra/d.ts", "export const d = 3;\n");
         init_workspace_with_auto_ignores(repo.root(), Some("partial_demo"), &[], &[]).unwrap();
-        repo.spec("system.k", &kcl(r#"
+        repo.spec(
+            "system.k",
+            &kcl(r#"
 ael.Component("api") { title = "API", statement = "HTTP layer." }
 ael.Component("core") { title = "Core", statement = "Core domain." }
 ael.Component("util") { title = "Util", statement = "Helpers." }
@@ -1244,12 +1250,13 @@ ael.Component("util") { title = "Util", statement = "Helpers." }
 impl.Bind(ref.component("api")) { owns = [impl.glob("src/api/**")] }
 impl.Bind(ref.component("core")) { owns = [impl.glob("src/core/**")] }
 impl.Bind(ref.component("util")) { owns = [impl.glob("src/util/**")] }
-"#));
+"#),
+        );
 
         let mut engine = Engine::new(EngineConfig::new(repo.root())).unwrap();
         let full = engine.reconcile(&ReconcileOptions::default()).unwrap();
- assert_eq!(full.unowned_files, 1);
- assert_eq!(full.divergences.total, 2);
+        assert_eq!(full.unowned_files, 1);
+        assert_eq!(full.divergences.total, 2);
 
         // Page divergences with limit=1 and verify continuation command.
         let page1 = engine
@@ -1260,7 +1267,7 @@ impl.Bind(ref.component("util")) { owns = [impl.glob("src/util/**")] }
                 ..Default::default()
             })
             .unwrap();
- assert_eq!(page1.divergences.items.len(), 1);
+        assert_eq!(page1.divergences.items.len(), 1);
         assert_eq!(
             page1.divergences.next_command.as_deref(),
             Some("ael reconcile --section divergences --offset 1 --limit 1")
@@ -1286,7 +1293,9 @@ impl.Bind(ref.component("util")) { owns = [impl.glob("src/util/**")] }
         )
         .write("src/db/secret.ts", "export const secret = 1;\n");
         init_workspace_with_auto_ignores(repo.root(), Some("waiver_demo"), &[], &[]).unwrap();
-        repo.spec("system.k", &kcl(r#"
+        repo.spec(
+            "system.k",
+            &kcl(r#"
 ael.Component("app") {
     title = "App"
     statement = "Application layer."
@@ -1299,16 +1308,20 @@ ael.Component("db") {
 
 impl.Bind(ref.component("app")) { owns = [impl.glob("src/app/**")] }
 impl.Bind(ref.component("db")) { owns = [impl.glob("src/db/**")] }
-"#));
+"#),
+        );
         repo.commit("initial");
 
         // Without waiver: Failing forbids reports `app -> db`.
         let mut engine = Engine::new(EngineConfig::new(repo.root())).unwrap();
         let before = engine.reconcile(&ReconcileOptions::default()).unwrap();
- assert_eq!(before.failing_forbids.total, 1);
+        assert_eq!(before.failing_forbids.total, 1);
 
         // With active Change waiver: Failing forbids is empty (matching `ael check`).
-        repo.spec("changes/migrate_db.k", &kcl_change(r#"
+        repo.spec(
+            "changes/migrate_db.k",
+            &kcl_change(
+                r#"
 change.Change("migrate_db") {
     title = "Migrate DB boundary"
     statement = "Temporarily waive legacy app -> db import while migrating."
@@ -1322,7 +1335,9 @@ change.Change("migrate_db") {
         }
     ]
 }
-"#));
+"#,
+            ),
+        );
         let after = engine.reconcile(&ReconcileOptions::default()).unwrap();
         assert_eq!(
             after.failing_forbids.total, 0,
@@ -1341,7 +1356,9 @@ change.Change("migrate_db") {
             )
             .write("src/core/sub/b.ts", "export const b = 2;\n");
         init_workspace_with_auto_ignores(repo.root(), Some("nested_demo"), &[], &[]).unwrap();
-        repo.spec("system.k", &kcl(r#"
+        repo.spec(
+            "system.k",
+            &kcl(r#"
 ael.Component("core") {
     title = "Core"
     statement = "Core parent."
@@ -1361,7 +1378,8 @@ ael.Component("axios") {
 impl.Bind(ref.component("core")) { owns = [impl.glob("src/core/**")] }
 impl.Bind(ref.component("core_sub")) { owns = [impl.glob("src/core/sub/**")] }
 impl.Bind(ref.component("axios")) { packages = ["axios"] }
-"#));
+"#),
+        );
 
         let mut engine = Engine::new(EngineConfig::new(repo.root())).unwrap();
         let report = engine
@@ -1371,7 +1389,11 @@ impl.Bind(ref.component("axios")) { packages = ["axios"] }
             })
             .unwrap();
         // Nested parent+child globs must NOT be flagged as multi-owned or create spurious divergences.
- assert_eq!(report.multi_owned_files, 0, "{:?}", report.multi_owned.items);
+        assert_eq!(
+            report.multi_owned_files, 0,
+            "{:?}",
+            report.multi_owned.items
+        );
         assert!(
             report.divergences.items.is_empty(),
             "nested child must not diverge against parent: {:?}",
@@ -1394,17 +1416,17 @@ impl.Bind(ref.component("axios")) { packages = ["axios"] }
             .iter()
             .find(|r| r.component == "core")
             .unwrap();
- assert_eq!(core_row.owned_files, 1);
- assert_eq!(core_row.cohesion, None);
+        assert_eq!(core_row.owned_files, 1);
+        assert_eq!(core_row.cohesion, None);
         let sub_row = report
             .cohesion
             .items
             .iter()
             .find(|r| r.component == "core_sub")
             .unwrap();
- assert_eq!(sub_row.owned_files, 2);
+        assert_eq!(sub_row.owned_files, 2);
 
- assert!(report.render_markdown().contains("**Git:** disabled"));
+        assert!(report.render_markdown().contains("**Git:** disabled"));
     }
 
     #[test]
@@ -1412,10 +1434,18 @@ impl.Bind(ref.component("axios")) { packages = ["axios"] }
         let repo = TestRepo::new();
         repo.with_kcl_mod("mixed_repo", &[]);
         repo.write("src/core/a.ts", "export const a = 1;\n");
-        repo.write("src/api/index.ts", "import { a } from '../core/a';\nexport const v = a;\n");
+        repo.write(
+            "src/api/index.ts",
+            "import { a } from '../core/a';\nexport const v = a;\n",
+        );
         repo.write("native/b.h", "int b(void);\n");
-        repo.write("native/a.c", "#include \"b.h\"\nint a(void) { return b(); }\n");
-        repo.spec("system.k", &kcl(r#"
+        repo.write(
+            "native/a.c",
+            "#include \"b.h\"\nint a(void) { return b(); }\n",
+        );
+        repo.spec(
+            "system.k",
+            &kcl(r#"
 ael.Component("core") { title = "Core", statement = "Core TS." }
 ael.Component("api") { title = "API", statement = "API TS." }
 ael.Component("catchall") { title = "Catchall", statement = "Sibling catchall." }
@@ -1427,7 +1457,8 @@ impl.Bind(ref.component("api")) { owns = [impl.glob("src/api/**")] }
 impl.Bind(ref.component("catchall")) { owns = [impl.glob("src/**")] }
 impl.Bind(ref.component("native_a")) { owns = [impl.glob("native/a.c")] }
 impl.Bind(ref.component("native_b")) { owns = [impl.glob("native/b.h")] }
-"#));
+"#),
+        );
 
         let mut engine = Engine::new(EngineConfig::new(repo.root())).unwrap();
         let report = engine
@@ -1438,7 +1469,11 @@ impl.Bind(ref.component("native_b")) { owns = [impl.glob("native/b.h")] }
             .unwrap();
 
         // Sibling `catchall` owning `src/**` overlaps `core` and `api` -> must be reported!
- assert_eq!(report.multi_owned_files, 2, "{:?}", report.multi_owned.items);
+        assert_eq!(
+            report.multi_owned_files, 2,
+            "{:?}",
+            report.multi_owned.items
+        );
         assert!(
             report
                 .multi_owned
@@ -1458,7 +1493,7 @@ impl.Bind(ref.component("native_b")) { owns = [impl.glob("native/b.h")] }
             .iter()
             .find(|e| e.from == "api" && e.to == "core")
             .expect("api -> core TS divergence");
- assert_eq!(ts_edge.precision, "file-level");
+        assert_eq!(ts_edge.precision, "file-level");
 
         let c_edge = report
             .divergences
@@ -1466,7 +1501,7 @@ impl.Bind(ref.component("native_b")) { owns = [impl.glob("native/b.h")] }
             .iter()
             .find(|e| e.from == "native_a" && e.to == "native_b")
             .expect("native_a -> native_b C divergence");
- assert_eq!(c_edge.precision, "file-level (direct-include on C)");
+        assert_eq!(c_edge.precision, "file-level (direct-include on C)");
     }
 
     #[test]
@@ -1480,13 +1515,19 @@ impl.Bind(ref.component("native_b")) { owns = [impl.glob("native/b.h")] }
             format!("{kcl_mod}\n[ael]\nignore = [\"src/other.c\"]\n"),
         )
         .unwrap();
-        repo.spec("system.k", &kcl(r#"
+        repo.spec(
+            "system.k",
+            &kcl(r#"
 ael.Component("comp_a") { title = "A", statement = "A component." }
 impl.Bind(ref.component("comp_a")) { owns = [impl.glob("src/a.c")] }
-"#));
+"#),
+        );
         for i in 0..6 {
             repo.write("src/a.c", &format!("int a(void) {{ return {i}; }}\n"));
-            repo.write("src/other.c", &format!("int other(void) {{ return {i}; }}\n"));
+            repo.write(
+                "src/other.c",
+                &format!("int other(void) {{ return {i}; }}\n"),
+            );
             repo.write("tests/integration/a.tcl", &format!("test a_{i} {{}}\n"));
             repo.commit(&format!("commit {i}"));
         }
@@ -1531,7 +1572,9 @@ impl.Bind(ref.component("comp_a")) { owns = [impl.glob("src/a.c")] }
             "src/a.c",
             "#include \"server.h\"\nint a_fn(void) { return b_fn(); }\n",
         );
-        repo.spec("system.k", &kcl(r#"
+        repo.spec(
+            "system.k",
+            &kcl(r#"
 ael.Component("comp_a") {
     title = "A"
     statement = "Calls B through umbrella header."
@@ -1543,7 +1586,8 @@ ael.Component("umbrella") { title = "Umbrella", statement = "Shared header." }
 impl.Bind(ref.component("comp_a")) { owns = [impl.glob("src/a.c")] }
 impl.Bind(ref.component("comp_b")) { owns = [impl.glob("src/b.h")] }
 impl.Bind(ref.component("umbrella")) { owns = [impl.glob("src/server.h")] }
-"#));
+"#),
+        );
 
         let mut engine = Engine::new(EngineConfig::new(repo.root())).unwrap();
         let report = engine
@@ -1558,7 +1602,7 @@ impl.Bind(ref.component("umbrella")) { owns = [impl.glob("src/server.h")] }
             .iter()
             .find(|row| row.from == "comp_a" && row.to == "comp_b")
             .expect("comp_a -> comp_b absence");
- assert_eq!(absence.transitive, 1);
+        assert_eq!(absence.transitive, 1);
 
         assert!(
             report
@@ -1566,5 +1610,4 @@ impl.Bind(ref.component("umbrella")) { owns = [impl.glob("src/server.h")] }
                 .contains("0 direct, 1 transitive *(likely umbrella-header mediated)*")
         );
     }
-
 }

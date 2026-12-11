@@ -71,7 +71,7 @@ fn install(repo: &TestRepo, tmp: &Path) {
         &["hook", "install", "git-pre-commit", "--bin", AEL],
         tmp,
     );
- assert!(out.status.success(), "{}", diagnostics(&out));
+    assert!(out.status.success(), "{}", diagnostics(&out));
 }
 
 fn commit(repo: &TestRepo, tmp: &Path) -> Output {
@@ -87,7 +87,7 @@ fn committed_boundary(tmp: &Path) -> TestRepo {
     let repo = boundary_repo();
     repo.git(&["add", "."]);
     let out = commit(&repo, tmp);
- assert!(out.status.success(), "{}", diagnostics(&out));
+    assert!(out.status.success(), "{}", diagnostics(&out));
     repo
 }
 
@@ -101,8 +101,12 @@ fn diagnostics(out: &Output) -> String {
 }
 
 fn assert_forbidden(out: &Output) {
- assert!(!out.status.success(), "{}", diagnostics(out));
- assert!(diagnostics(out).contains("arch/forbidden-dep"), "{}", diagnostics(out));
+    assert!(!out.status.success(), "{}", diagnostics(out));
+    assert!(
+        diagnostics(out).contains("arch/forbidden-dep"),
+        "{}",
+        diagnostics(out)
+    );
 }
 
 #[test]
@@ -161,22 +165,28 @@ fn regular_hook_stages_generated_source_before_ael_checks_the_index() {
 
     repo.write("generated.txt", FORBIDDEN);
     assert_forbidden(&commit(&repo, tmp.path()));
- assert_eq!(repo.git(&["rev-parse", "HEAD"]).stdout, head);
- assert_eq!(repo.git(&["show", &format!(":{CALLER}")]).stdout, FORBIDDEN.as_bytes());
+    assert_eq!(repo.git(&["rev-parse", "HEAD"]).stdout, head);
+    assert_eq!(
+        repo.git(&["show", &format!(":{CALLER}")]).stdout,
+        FORBIDDEN.as_bytes()
+    );
 
     repo.write("generated.txt", EDIT);
     let clean = commit(&repo, tmp.path());
- assert!(clean.status.success(), "{}", diagnostics(&clean));
- assert_eq!(repo.git(&["show", &format!("HEAD:{CALLER}")]).stdout, EDIT.as_bytes());
+    assert!(clean.status.success(), "{}", diagnostics(&clean));
+    assert_eq!(
+        repo.git(&["show", &format!("HEAD:{CALLER}")]).stdout,
+        EDIT.as_bytes()
+    );
 
     let head = repo.git(&["rev-parse", "HEAD"]).stdout;
     repo.write("generated.txt", FORBIDDEN)
         .write("fail-hook", "");
     let failed = commit(&repo, tmp.path());
- assert!(!failed.status.success(), "{}", diagnostics(&failed));
- assert!(failed.stdout.is_empty(), "{}", diagnostics(&failed));
- assert!(failed.stderr.is_empty(), "{}", diagnostics(&failed));
- assert_eq!(repo.git(&["rev-parse", "HEAD"]).stdout, head);
+    assert!(!failed.status.success(), "{}", diagnostics(&failed));
+    assert!(failed.stdout.is_empty(), "{}", diagnostics(&failed));
+    assert!(failed.stderr.is_empty(), "{}", diagnostics(&failed));
+    assert_eq!(repo.git(&["rev-parse", "HEAD"]).stdout, head);
 
     let out = run(
         &repo,
@@ -184,9 +194,9 @@ fn regular_hook_stages_generated_source_before_ael_checks_the_index() {
         &["hook", "uninstall", "git-pre-commit"],
         tmp.path(),
     );
- assert!(out.status.success(), "{}", diagnostics(&out));
- assert_eq!(fs::read(repo.path(HOOK)).unwrap(), script.as_bytes());
- assert_eq!(fs::read_dir(tmp.path()).unwrap().count(), 0);
+    assert!(out.status.success(), "{}", diagnostics(&out));
+    assert_eq!(fs::read(repo.path(HOOK)).unwrap(), script.as_bytes());
+    assert_eq!(fs::read_dir(tmp.path()).unwrap().count(), 0);
 }
 
 #[test]
@@ -201,7 +211,7 @@ fn regular_hook_keeps_its_non_shell_interpreter() {
     repo.write(CALLER, FORBIDDEN).git(&["add", CALLER]);
     let out = commit(&repo, tmp.path());
     assert_forbidden(&out);
- assert!(diagnostics(&out).contains(script), "{}", diagnostics(&out));
+    assert!(diagnostics(&out).contains(script), "{}", diagnostics(&out));
 }
 
 #[test]
@@ -212,25 +222,30 @@ fn first_commit_checks_staged_sources_and_cleans_up_an_empty_index() {
     install(&repo, tmp.path());
 
     let empty = run(&repo, "git", &["commit", "-m", "fixture"], tmp.path());
- assert!(!empty.status.success(), "{}", diagnostics(&empty));
- assert_eq!(fs::read_dir(tmp.path()).unwrap().count(), 0);
+    assert!(!empty.status.success(), "{}", diagnostics(&empty));
+    assert_eq!(fs::read_dir(tmp.path()).unwrap().count(), 0);
 
     repo.write(CALLER, FORBIDDEN).git(&["add", "."]);
     assert_forbidden(&commit(&repo, tmp.path()));
- assert_eq!(fs::read_dir(tmp.path()).unwrap().count(), 0);
+    assert_eq!(fs::read_dir(tmp.path()).unwrap().count(), 0);
 
     repo.write(CALLER, CLEAN).git(&["add", CALLER]);
     let out = commit(&repo, tmp.path());
- assert!(out.status.success(), "{}", diagnostics(&out));
- assert_eq!(fs::read_dir(tmp.path()).unwrap().count(), 0);
+    assert!(out.status.success(), "{}", diagnostics(&out));
+    assert_eq!(fs::read_dir(tmp.path()).unwrap().count(), 0);
 
     repo.git(&["rm", "--cached", CALLER]);
     repo.write(CALLER, FORBIDDEN);
     let deletion = commit(&repo, tmp.path());
- assert!(deletion.status.success(), "{}", diagnostics(&deletion));
- assert!(!repo .git_raw(&["cat-file", "-e", &format!("HEAD:{CALLER}")]) .status .success());
- assert_eq!(fs::read_to_string(repo.path(CALLER)).unwrap(), FORBIDDEN);
- assert_eq!(fs::read_dir(tmp.path()).unwrap().count(), 0);
+    assert!(deletion.status.success(), "{}", diagnostics(&deletion));
+    assert!(
+        !repo
+            .git_raw(&["cat-file", "-e", &format!("HEAD:{CALLER}")])
+            .status
+            .success()
+    );
+    assert_eq!(fs::read_to_string(repo.path(CALLER)).unwrap(), FORBIDDEN);
+    assert_eq!(fs::read_dir(tmp.path()).unwrap().count(), 0);
 }
 
 #[test]
@@ -331,13 +346,17 @@ fn accepted_spec_commits_run_a_strict_check_and_other_commits_do_not() {
     let initial = fs::read_to_string(repo.path(spec_path)).unwrap() + orphan;
     repo.write(spec_path, &initial).git(&["add", "."]);
     let out = commit(&repo, tmp.path());
- assert!(out.status.success(), "{}", diagnostics(&out));
+    assert!(out.status.success(), "{}", diagnostics(&out));
     install(&repo, tmp.path());
 
     repo.write(CALLER, EDIT).git(&["add", CALLER]);
     let plain = commit(&repo, tmp.path());
- assert!(plain.status.success(), "{}", diagnostics(&plain));
- assert!(diagnostics(&plain).contains("lint/orphan-requirement"), "{}", diagnostics(&plain));
+    assert!(plain.status.success(), "{}", diagnostics(&plain));
+    assert!(
+        diagnostics(&plain).contains("lint/orphan-requirement"),
+        "{}",
+        diagnostics(&plain)
+    );
 
     let edit = initial.replace("Independent caller.", "Caller stays independent.");
     repo.write(spec_path, &edit).git(&["add", spec_path]);
@@ -354,14 +373,14 @@ fn accepted_spec_commits_run_a_strict_check_and_other_commits_do_not() {
         ],
         tmp.path(),
     );
- assert!(!strict.status.success(), "{}", diagnostics(&strict));
+    assert!(!strict.status.success(), "{}", diagnostics(&strict));
     assert!(
         diagnostics(&strict).contains("lint/orphan-requirement")
             && !diagnostics(&strict).contains("model/readonly-spec"),
         "{}",
         diagnostics(&strict)
     );
- assert_eq!(repo.git(&["rev-parse", "HEAD"]).stdout, head);
+    assert_eq!(repo.git(&["rev-parse", "HEAD"]).stdout, head);
 }
 
 #[test]
@@ -374,7 +393,7 @@ fn git_hook_reads_the_base_from_ael_base() {
         .replace("Independent caller.", "Caller stays independent.");
     repo.write(spec_path, &edit).git(&["add", spec_path]);
     let out = commit(&repo, tmp.path());
- assert!(out.status.success(), "{}", diagnostics(&out));
+    assert!(out.status.success(), "{}", diagnostics(&out));
     install(&repo, tmp.path());
 
     repo.write(CALLER, EDIT).git(&["add", CALLER]);
@@ -390,7 +409,11 @@ fn git_hook_reads_the_base_from_ael_base() {
         diagnostics(&against_older_base)
     );
     let against_head = commit(&repo, tmp.path());
- assert!(against_head.status.success(), "{}", diagnostics(&against_head));
+    assert!(
+        against_head.status.success(),
+        "{}",
+        diagnostics(&against_head)
+    );
 }
 
 /// `setsid -c` (util-linux) gives the commit a controlling terminal, so the hook can ask.
@@ -435,11 +458,15 @@ fn spec_commit_at_a_terminal_asks_to_accept() {
             .unwrap();
         let shown = shown.join().unwrap();
 
- assert!(shown.contains("Accept as architect? [y/N]"), "{shown}");
- assert_eq!(out.status.success(), accepted, "{answer:?}: {out:?}\n{shown}");
+        assert!(shown.contains("Accept as architect? [y/N]"), "{shown}");
+        assert_eq!(
+            out.status.success(),
+            accepted,
+            "{answer:?}: {out:?}\n{shown}"
+        );
         let committed = repo.git(&["show", "HEAD:.ael/system.k"]).stdout;
         let want = if accepted { &edit } else { &initial };
- assert_eq!(committed, want.as_bytes(), "{answer:?}");
+        assert_eq!(committed, want.as_bytes(), "{answer:?}");
     }
 }
 
@@ -485,13 +512,13 @@ fn custom_hooks_path_is_the_hook_git_executes() {
     let repo = committed_boundary(tmp.path());
     repo.git(&["config", "core.hooksPath", ".githooks"]);
     install(&repo, tmp.path());
- assert!(!repo.path(HOOK).exists());
- assert!(repo.path(".githooks/pre-commit").is_file());
+    assert!(!repo.path(HOOK).exists());
+    assert!(repo.path(".githooks/pre-commit").is_file());
 
     let status = run(&repo, AEL, &["hook", "status", "--json"], tmp.path());
- assert!(status.status.success(), "{}", diagnostics(&status));
+    assert!(status.status.success(), "{}", diagnostics(&status));
     let status: serde_json::Value = serde_json::from_slice(&status.stdout).unwrap();
- assert_eq!(status["git_pre_commit"]["state"], "installed", "{status}");
+    assert_eq!(status["git_pre_commit"]["state"], "installed", "{status}");
     assert_eq!(
         status["git_pre_commit"]["path"],
         repo.path(".githooks/pre-commit").to_str().unwrap()
@@ -506,9 +533,9 @@ fn custom_hooks_path_is_the_hook_git_executes() {
         &["hook", "uninstall", "git-pre-commit"],
         tmp.path(),
     );
- assert!(out.status.success(), "{}", diagnostics(&out));
+    assert!(out.status.success(), "{}", diagnostics(&out));
     let out = commit(&repo, tmp.path());
- assert!(out.status.success(), "{}", diagnostics(&out));
+    assert!(out.status.success(), "{}", diagnostics(&out));
 }
 
 #[test]

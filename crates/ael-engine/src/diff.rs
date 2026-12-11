@@ -754,9 +754,15 @@ mod tests {
             "breaking_changes",
             "drift_findings",
         ] {
- assert!(obj.contains_key(key), "expected flattened top-level key `{key}` in {obj:?}");
+            assert!(
+                obj.contains_key(key),
+                "expected flattened top-level key `{key}` in {obj:?}"
+            );
         }
- assert!(!obj.contains_key("diff"));
- assert_eq!(report.diff.changes[0].key(), &EntityKey::new(EntityKind::Component, "api"));
+        assert!(!obj.contains_key("diff"));
+        assert_eq!(
+            report.diff.changes[0].key(),
+            &EntityKey::new(EntityKind::Component, "api")
+        );
     }
 }

@@ -403,7 +403,6 @@ fn additional_context(event: &str, context: &str) -> Value {
     json!({"hookSpecificOutput": {"hookEventName": event, "additionalContext": context}})
 }
 
-
 #[cfg(test)]
 mod tests {
     use ael_engine::{CheckOutcome, EvaluatedCheck};
@@ -428,8 +427,8 @@ mod tests {
             base: None,
             preserve_configured: false,
         };
- assert!(plan_git(verified, &edit).is_err());
- assert_eq!(fs::read_dir(outside.path()).unwrap().count(), 0);
+        assert!(plan_git(verified, &edit).is_err());
+        assert_eq!(fs::read_dir(outside.path()).unwrap().count(), 0);
     }
 
     fn input(stop_hook_active: bool) -> ClaudeHookInput {
@@ -440,7 +439,7 @@ mod tests {
             "transcript_path": "/session.jsonl"
         }))
         .unwrap();
- assert_eq!(input.cwd.as_deref(), Some("/repo"));
+        assert_eq!(input.cwd.as_deref(), Some("/repo"));
         input
     }
 
@@ -525,10 +524,10 @@ mod tests {
             handle_post_tool_use(&evaluated(errors), &mut HookSessionState::default()).unwrap();
         let reason = response["reason"].as_str().unwrap();
         for line in [3, 7, 9, 11] {
- assert!(reason.contains(&format!("src/lib.rs:{line}:")), "{reason}");
+            assert!(reason.contains(&format!("src/lib.rs:{line}:")), "{reason}");
         }
         for advice in [&base_fix, &escalation, first, second] {
- assert_eq!(reason.matches(advice).count(), 1, "{reason}");
+            assert_eq!(reason.matches(advice).count(), 1, "{reason}");
         }
     }
 
@@ -541,8 +540,11 @@ mod tests {
             diagnostic(Rule::ArchForbiddenDep, Severity::Error, &message, 3)
         };
         let mut state = HookSessionState::default();
- assert!(handle_post_tool_use(&evaluated(vec![reexport(4)]), &mut state).is_some());
- assert_eq!(handle_post_tool_use(&evaluated(vec![reexport(9)]), &mut state), None);
+        assert!(handle_post_tool_use(&evaluated(vec![reexport(4)]), &mut state).is_some());
+        assert_eq!(
+            handle_post_tool_use(&evaluated(vec![reexport(9)]), &mut state),
+            None
+        );
     }
 
     #[test]
@@ -560,7 +562,7 @@ mod tests {
         )
         .unwrap();
         let blocked = handle_post_tool_use(&evaluated(vec![error()]), &mut state).unwrap();
- assert_eq!(blocked["decision"], "block");
+        assert_eq!(blocked["decision"], "block");
         assert_eq!(
             blocked["reason"].as_str().unwrap().lines().next().unwrap(),
             "ael check: resolved arch/forbidden-dep; 1 new error."
@@ -578,8 +580,8 @@ mod tests {
 
         // Warnings alone never block and never speak.
         let mut state = HookSessionState::default();
- assert_eq!(handle_post_tool_use(&warning, &mut state), None);
- assert_eq!(handle_stop(&input(false), &warning, &mut state), None);
+        assert_eq!(handle_post_tool_use(&warning, &mut state), None);
+        assert_eq!(handle_stop(&input(false), &warning, &mut state), None);
     }
 
     #[test]
@@ -590,7 +592,7 @@ mod tests {
             "source": "startup"
         }))
         .unwrap();
- assert!(!start_input.stop_hook_active);
+        assert!(!start_input.stop_hook_active);
         assert_eq!(
             handle_session_start("# System map: demo\nFollow the contract."),
             json!({"hookSpecificOutput": {
@@ -602,11 +604,11 @@ mod tests {
         let input = input(false);
         let mut state = HookSessionState::default();
         let clean = evaluated(vec![]);
- assert_eq!(handle_post_tool_use(&clean, &mut state), None);
+        assert_eq!(handle_post_tool_use(&clean, &mut state), None);
 
         let mut error = error();
         let response = handle_post_tool_use(&evaluated(vec![error.clone()]), &mut state).unwrap();
- assert_eq!(response["decision"], "block");
+        assert_eq!(response["decision"], "block");
         let reason = response["reason"].as_str().unwrap();
         for detail in [
             "1 new error",
@@ -617,11 +619,14 @@ mod tests {
             &error.escalate_hint,
             &error.doc,
         ] {
- assert!(reason.contains(detail), "{reason}");
+            assert!(reason.contains(detail), "{reason}");
         }
 
         error.loc.as_mut().unwrap().line = 22;
- assert_eq!(handle_post_tool_use(&evaluated(vec![error]), &mut state), None);
+        assert_eq!(
+            handle_post_tool_use(&evaluated(vec![error]), &mut state),
+            None
+        );
         assert_eq!(
             handle_post_tool_use(&clean, &mut state),
             Some(json!({"hookSpecificOutput": {
@@ -629,8 +634,8 @@ mod tests {
                 "additionalContext": "ael check: resolved drift/signature-changed. No open findings."
             }}))
         );
- assert_eq!(handle_post_tool_use(&clean, &mut state), None);
- assert_eq!(handle_stop(&input, &clean, &mut state), None);
+        assert_eq!(handle_post_tool_use(&clean, &mut state), None);
+        assert_eq!(handle_stop(&input, &clean, &mut state), None);
     }
 
     #[test]
@@ -638,15 +643,23 @@ mod tests {
         let report = evaluated(vec![error()]);
         let mut state = HookSessionState::default();
         let block = handle_stop(&input(false), &report, &mut state).unwrap();
- assert_eq!(block["decision"], "block");
- assert!(block["reason"] .as_str() .unwrap() .starts_with("ael check: 1 error remains"));
+        assert_eq!(block["decision"], "block");
+        assert!(
+            block["reason"]
+                .as_str()
+                .unwrap()
+                .starts_with("ael check: 1 error remains")
+        );
         assert_eq!(
             handle_stop(&input(true), &report, &mut state),
             Some(
                 json!({"systemMessage": "AEL: 1 error remains after a blocked stop; not blocking again. Run `ael check` to see them."})
             )
         );
- assert_eq!(handle_stop(&input(true), &evaluated(vec![]), &mut state), None);
+        assert_eq!(
+            handle_stop(&input(true), &evaluated(vec![]), &mut state),
+            None
+        );
     }
 
     #[test]
@@ -660,32 +673,32 @@ mod tests {
         let error_report = evaluated(vec![error()]);
         let clean_report = evaluated(vec![]);
         with_session_state(&path, |state| {
- assert!(handle_post_tool_use(&error_report, state).is_some());
- assert!(handle_stop(&input, &error_report, state).is_some());
+            assert!(handle_post_tool_use(&error_report, state).is_some());
+            assert!(handle_stop(&input, &error_report, state).is_some());
             Ok(())
         })
         .unwrap();
         let saved = fs::read(&path).unwrap();
         let saved: Value = serde_json::from_slice(&saved).unwrap();
- assert_eq!(saved["open_errors"].as_array().unwrap().len(), 1);
- assert_eq!(saved["last_stop_blocked"], true);
- assert_eq!(repo.read_dir().unwrap().count(), 0);
+        assert_eq!(saved["open_errors"].as_array().unwrap().len(), 1);
+        assert_eq!(saved["last_stop_blocked"], true);
+        assert_eq!(repo.read_dir().unwrap().count(), 0);
 
         with_session_state(&path, |state| {
- assert_eq!(handle_post_tool_use(&error_report, state), None);
- assert!(handle_post_tool_use(&clean_report, state).is_some());
- assert_eq!(handle_post_tool_use(&clean_report, state), None);
+            assert_eq!(handle_post_tool_use(&error_report, state), None);
+            assert!(handle_post_tool_use(&clean_report, state).is_some());
+            assert_eq!(handle_post_tool_use(&clean_report, state), None);
             Ok(())
         })
         .unwrap();
         let path = scoped_session_file(&state_dir, &repo, "../../outside").unwrap();
         with_session_state(&path, |state| {
- assert_eq!(*state, HookSessionState::default());
- assert!(handle_stop(&input, &error_report, state).is_some());
+            assert_eq!(*state, HookSessionState::default());
+            assert!(handle_stop(&input, &error_report, state).is_some());
             Ok(())
         })
         .unwrap();
- assert!(!dirs.path().join("state/outside.json").exists());
+        assert!(!dirs.path().join("state/outside.json").exists());
     }
 
     #[test]
@@ -719,10 +732,10 @@ mod tests {
             preserve_configured: false,
         };
         let change = plan_skill(ConfigFile::read_local(path.clone()).unwrap(), &edit).unwrap();
- assert_eq!(change.action(), "updated");
+        assert_eq!(change.action(), "updated");
         change.apply().unwrap();
- assert_eq!(fs::read_to_string(&path).unwrap(), mark_skill(SKILL));
- assert!(skill_state(&ConfigFile::read_local(path).unwrap()).unwrap() == State::Installed);
+        assert_eq!(fs::read_to_string(&path).unwrap(), mark_skill(SKILL));
+        assert!(skill_state(&ConfigFile::read_local(path).unwrap()).unwrap() == State::Installed);
     }
 
     #[test]
@@ -731,12 +744,12 @@ mod tests {
             .strip_prefix("---\n")
             .and_then(|rest| rest.split_once("\n---\n"))
             .expect("SKILL.md has frontmatter");
- assert!(frontmatter.lines().any(|line| line == "name: ael"));
+        assert!(frontmatter.lines().any(|line| line == "name: ael"));
         let description = frontmatter
             .lines()
             .find_map(|line| line.strip_prefix("description: "))
             .expect("SKILL.md has a description");
- assert!(description.contains("`.ael/`"), "{description}");
+        assert!(description.contains("`.ael/`"), "{description}");
         for route in [
             "ael map",
             "ael contract <file>",
@@ -745,24 +758,24 @@ mod tests {
             "ael reconcile",
             "ael doc`",
         ] {
- assert!(body.contains(route), "{route}");
+            assert!(body.contains(route), "{route}");
         }
- assert!(body.split_whitespace().count() <= 220, "{body}");
+        assert!(body.split_whitespace().count() <= 220, "{body}");
     }
 
     #[test]
     fn hook_stdio_uses_one_compact_line_and_silences_empty_output() {
         let input =
             ClaudeHookInput::read(br#"{"session_id":"stdio","unknown":true}"#.as_slice()).unwrap();
- assert_eq!(input.session_id, "stdio");
+        assert_eq!(input.session_id, "stdio");
         let mut output = Vec::new();
         write_output(&mut output, None).unwrap();
- assert!(output.is_empty());
+        assert!(output.is_empty());
 
         let response = handle_session_start("# System map: demo\nRun the contract.");
         write_output(&mut output, Some(response.clone())).unwrap();
- assert_eq!(output.iter().filter(|&&byte| byte == b'\n').count(), 1);
- assert_eq!(output.last(), Some(&b'\n'));
- assert_eq!(serde_json::from_slice::<Value>(&output).unwrap(), response);
+        assert_eq!(output.iter().filter(|&&byte| byte == b'\n').count(), 1);
+        assert_eq!(output.last(), Some(&b'\n'));
+        assert_eq!(serde_json::from_slice::<Value>(&output).unwrap(), response);
     }
 }

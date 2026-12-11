@@ -1166,7 +1166,10 @@ mod tests {
         for (path, status) in [("/api/workspaces", 200), ("/", 200), ("/missing.js", 404)] {
             let response = http_get(addr, path).await;
             let (headers, _) = response.split_once("\r\n\r\n").unwrap();
- assert!(headers.starts_with(&format!("HTTP/1.1 {status}")), "{response}");
+            assert!(
+                headers.starts_with(&format!("HTTP/1.1 {status}")),
+                "{response}"
+            );
             assert!(
                 headers
                     .lines()
@@ -1180,7 +1183,10 @@ mod tests {
     #[test]
     fn named_workspace_parses_name_and_directory() {
         let parsed: NamedWorkspace = "redis=/tmp/a=b".parse().unwrap();
- assert_eq!((parsed.name.as_str(), parsed.dir), ("redis", PathBuf::from("/tmp/a=b")));
+        assert_eq!(
+            (parsed.name.as_str(), parsed.dir),
+            ("redis", PathBuf::from("/tmp/a=b"))
+        );
         for rejected in [
             "self=/tmp",
             "Redis=/tmp",
@@ -1190,7 +1196,10 @@ mod tests {
             "redis",
             "redis=",
         ] {
- assert!(rejected.parse::<NamedWorkspace>().is_err(), "{rejected} should not parse");
+            assert!(
+                rejected.parse::<NamedWorkspace>().is_err(),
+                "{rejected} should not parse"
+            );
         }
     }
 
@@ -1212,10 +1221,10 @@ mod tests {
             BTreeMap::from([("redis".to_owned(), spec.root().canonicalize().unwrap())])
         );
         let err = resolve_named_workspaces(&named(&[("bare", bare.root())])).unwrap_err();
- assert!(err.to_string().contains("has no .ael/"), "{err:#}");
+        assert!(err.to_string().contains("has no .ael/"), "{err:#}");
         let err = resolve_named_workspaces(&named(&[("a", spec.root()), ("a", spec.root())]))
             .unwrap_err();
- assert!(err.to_string().contains("more than once"), "{err:#}");
+        assert!(err.to_string().contains("more than once"), "{err:#}");
     }
 
     #[tokio::test]
@@ -1232,7 +1241,7 @@ mod tests {
         let (addr, server) = serve_http(&state).await;
 
         let listed: Value = get_api_json(addr, "/api/workspaces", 200).await;
- assert_eq!(listed, json!({ "workspaces": ["self", "other"] }));
+        assert_eq!(listed, json!({ "workspaces": ["self", "other"] }));
         server.abort();
     }
 
@@ -1243,8 +1252,8 @@ mod tests {
     ) -> T {
         let raw = http_get(addr, path).await;
         let (headers, body) = raw.split_once("\r\n\r\n").unwrap();
- assert!(headers.starts_with(&format!("HTTP/1.1 {status} ")), "{raw}");
- assert!(headers.contains("content-type: application/json"), "{raw}");
+        assert!(headers.starts_with(&format!("HTTP/1.1 {status} ")), "{raw}");
+        assert!(headers.contains("content-type: application/json"), "{raw}");
         serde_json::from_str(body).unwrap()
     }
 
@@ -1280,7 +1289,7 @@ mod tests {
         check.await.unwrap();
         let (map, graph, revisions, git) = reads.expect("workspace reads queued behind check");
         for response in [map, graph, revisions, git] {
- assert!(response.starts_with("HTTP/1.1 200"), "{response}");
+            assert!(response.starts_with("HTTP/1.1 200"), "{response}");
         }
         server.abort();
     }
@@ -1290,15 +1299,18 @@ mod tests {
         let repo = fixture_repo();
         let (addr, server) = workspace_api(&repo).await;
         let map: ael_engine::MapReport = get_api_json(addr, "/api/w/self/map", 200).await;
- assert_eq!(map.components[0].id, "fixture");
- assert_eq!(map.components[0].owns, ["src/**"]);
+        assert_eq!(map.components[0].id, "fixture");
+        assert_eq!(map.components[0].owns, ["src/**"]);
         server.abort();
 
         let (addr, server) = workspace_api(&repo).await;
         let scan: ael_engine::RepoScan = get_api_json(addr, "/api/w/self/scan", 200).await;
- assert!(scan.groups.items.iter().any(|group| group.group == "src"), "{scan:?}");
+        assert!(
+            scan.groups.items.iter().any(|group| group.group == "src"),
+            "{scan:?}"
+        );
         let response = http_get(addr, "/api/w/self/card").await;
- assert!(response.starts_with("HTTP/1.1 404"), "{response}");
+        assert!(response.starts_with("HTTP/1.1 404"), "{response}");
         server.abort();
     }
 
@@ -1322,8 +1334,8 @@ mod tests {
             else {
                 panic!("expected one successful contract: {batch:?}");
             };
- assert_eq!(reported, file);
- assert_eq!(contract.exists, exists);
+            assert_eq!(reported, file);
+            assert_eq!(contract.exists, exists);
         }
         server.abort();
     }
@@ -1337,7 +1349,7 @@ mod tests {
         for file in ["../etc/passwd", "outside/prospective.rs"] {
             let body: Value =
                 get_api_json(addr, &format!("/api/w/self/contract?file={file}"), 400).await;
- assert_eq!(body["error"]["code"], "bad_request");
+            assert_eq!(body["error"]["code"], "bad_request");
         }
         server.abort();
     }
@@ -1387,9 +1399,9 @@ mod tests {
             .get_json("/api/w/self/context/component.fixture")
             .await
             .unwrap();
- assert!(bare.get("markdown").is_none());
- assert_eq!(bare["budget"]["kind"], "unlimited");
- assert_eq!(bare["roots"][0]["id"], "fixture");
+        assert!(bare.get("markdown").is_none());
+        assert_eq!(bare["budget"]["kind"], "unlimited");
+        assert_eq!(bare["roots"][0]["id"], "fixture");
 
         // `format=markdown` adds the rendered inspect output next to the same envelope.
         let rendered: Value = server
@@ -1397,10 +1409,13 @@ mod tests {
             .get_json("/api/w/self/context/component.fixture?max_tokens=2500&format=markdown")
             .await
             .unwrap();
- assert_eq!(rendered["envelope"]["budget"]["kind"], "max");
- assert_eq!(rendered["envelope"]["roots"][0]["id"], "fixture");
+        assert_eq!(rendered["envelope"]["budget"]["kind"], "max");
+        assert_eq!(rendered["envelope"]["roots"][0]["id"], "fixture");
         let markdown = rendered["markdown"].as_str().unwrap();
- assert!(markdown.starts_with("# Context: component.fixture"), "{markdown}");
+        assert!(
+            markdown.starts_with("# Context: component.fixture"),
+            "{markdown}"
+        );
     }
 
     #[tokio::test]
@@ -1416,7 +1431,7 @@ mod tests {
                 .get_json::<Value>(&format!("/api/w/self/{query}"))
                 .await
                 .unwrap_err();
- assert!(format!("{err:#}").contains("key required"), "{err:#}");
+            assert!(format!("{err:#}").contains("key required"), "{err:#}");
         }
     }
 
@@ -1431,8 +1446,11 @@ mod tests {
             )
             .await
             .unwrap();
- assert_eq!(resp["roots"].as_array().map(Vec::len), Some(2));
- assert!(resp.get("snippets") .is_none_or(|s| s.as_array().is_some_and(Vec::is_empty)));
+        assert_eq!(resp["roots"].as_array().map(Vec::len), Some(2));
+        assert!(
+            resp.get("snippets")
+                .is_none_or(|s| s.as_array().is_some_and(Vec::is_empty))
+        );
     }
 
     #[tokio::test]
@@ -1444,10 +1462,10 @@ mod tests {
             .get_json("/api/w/self/diff?format=markdown")
             .await
             .unwrap();
- assert_eq!(resp["report"]["base"], "HEAD");
+        assert_eq!(resp["report"]["base"], "HEAD");
         let markdown = resp["markdown"].as_str().unwrap();
- assert!(markdown.starts_with("# AEL change review"), "{markdown}");
- assert!(markdown.contains("**Gate:** PASS"), "{markdown}");
+        assert!(markdown.starts_with("# AEL change review"), "{markdown}");
+        assert!(markdown.contains("**Gate:** PASS"), "{markdown}");
     }
 
     #[tokio::test]
@@ -1459,15 +1477,15 @@ mod tests {
             .get_json("/api/w/self/check?strict=true&base=HEAD")
             .await
             .unwrap();
- assert!(resp.get("role").is_none(), "{resp}");
- assert_eq!(resp["strict"], true);
- assert_eq!(resp["status"], "evaluated");
+        assert!(resp.get("role").is_none(), "{resp}");
+        assert_eq!(resp["strict"], true);
+        assert_eq!(resp["status"], "evaluated");
         let err = server
             .client
             .get_json::<Value>("/api/w/self/check?strict=maybe")
             .await
             .unwrap_err();
- assert!(format!("{err:#}").contains("strict must be"), "{err:#}");
+        assert!(format!("{err:#}").contains("strict must be"), "{err:#}");
     }
 
     #[tokio::test]
@@ -1479,9 +1497,9 @@ mod tests {
             .get_json("/api/w/self/revisions")
             .await
             .unwrap();
- assert_eq!(resp["branches"].as_array().map(Vec::len), Some(1));
- assert_eq!(resp["commits"][0]["subject"], "init");
- assert_eq!(resp["tags"], json!([]));
+        assert_eq!(resp["branches"].as_array().map(Vec::len), Some(1));
+        assert_eq!(resp["commits"][0]["subject"], "init");
+        assert_eq!(resp["tags"], json!([]));
     }
 
     #[tokio::test]
@@ -1507,22 +1525,22 @@ mod tests {
                             )
                             .await
                             .unwrap();
- assert_eq!(resp["status"], "evaluated");
+                        assert_eq!(resp["status"], "evaluated");
                     }
                     1 => {
                         let resp: Value = c
                             .post_json_rpc("/_cli/show", &CliShowRequest { kind: None })
                             .await
                             .unwrap();
- assert_eq!(resp["matches"].as_array().map(Vec::len), Some(2));
+                        assert_eq!(resp["matches"].as_array().map(Vec::len), Some(2));
                     }
                     2 => {
                         let resp: Value = c.get_json("/api/w/self/graph").await.unwrap();
- assert_eq!(resp["matches"].as_array().map(Vec::len), Some(2));
+                        assert_eq!(resp["matches"].as_array().map(Vec::len), Some(2));
                     }
                     _ => {
                         let info = c.health().await.unwrap();
- assert_eq!(info.binary_id, "test-bin");
+                        assert_eq!(info.binary_id, "test-bin");
                     }
                 }
             }));
@@ -1551,11 +1569,11 @@ mod tests {
         let (addr, server) = serve_http(&state).await;
 
         let ok_resp = http_get(addr, "/assets/app.js").await;
- assert!(ok_resp.starts_with("HTTP/1.1 200"), "{ok_resp}");
- assert!(ok_resp.contains("ok();"));
+        assert!(ok_resp.starts_with("HTTP/1.1 200"), "{ok_resp}");
+        assert!(ok_resp.contains("ok();"));
 
         let escape_resp = http_get(addr, "/assets/escape.js").await;
- assert!(escape_resp.starts_with("HTTP/1.1 403"), "{escape_resp}");
+        assert!(escape_resp.starts_with("HTTP/1.1 403"), "{escape_resp}");
         assert!(
             !escape_resp.contains("TOP_SECRET_KEY"),
             "symlink escape leaked secret: {escape_resp}"

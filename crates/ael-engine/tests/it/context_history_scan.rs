@@ -5,13 +5,12 @@ use ael_ast::SymbolIndex;
 use ael_engine::context::ContextBuilder;
 use ael_engine::{
     BoundWorkspace, ContextEnvelope, ContextOptions, DEFAULT_HISTORY_COMMIT_LIMIT,
-    HistoryGitProvenance, HistoryReport, ProvenanceEvent, RepoScan,
-    SnippetOptions, TokenBudget, UnresolvedAnchor, effective_ignore_filter,
-    init_workspace_with_auto_ignores,
+    HistoryGitProvenance, HistoryReport, ProvenanceEvent, RepoScan, SnippetOptions, TokenBudget,
+    UnresolvedAnchor, effective_ignore_filter, init_workspace_with_auto_ignores,
 };
 use ael_model::{
-    CodeRef, Confidentiality, DataIntegrity, Effect, EntityKey, EntityKind, FileRef,
-    GlobRef, Graph, ImplBinding, InvariantRef, Privilege, SecurityBinding, VerifierRef, Workspace,
+    CodeRef, Confidentiality, DataIntegrity, Effect, EntityKey, EntityKind, FileRef, GlobRef,
+    Graph, ImplBinding, InvariantRef, Privilege, SecurityBinding, VerifierRef, Workspace,
 };
 use ael_testkit::TestRepo;
 use serde_json::json;
@@ -225,7 +224,10 @@ fn history_walks_decisions_assumptions_notes_and_git_alias_provenance() {
     repo.commit("introduce old_store");
 
     // Rename `old_store` -> `storage` with alias and governing decision + assumption.
-    repo.spec("system.k", &kcl_arch(r#"
+    repo.spec(
+        "system.k",
+        &kcl_arch(
+            r#"
 ael.Component("storage") {
     aliases = ["old_store"]
     title = "Fixture", statement = "Renamed durable storage."
@@ -244,29 +246,49 @@ ael.Decision("use_wal") {
     governs = [ref.component("storage")]
     assumes = [ref.assumption("disk_sync")]
 }
-"#));
+"#,
+        ),
+    );
     repo.commit("rename old_store to storage");
 
     let ws = ael_kcl::load_workspace(repo.root()).unwrap();
     let report =
         HistoryReport::build(repo.root(), &ws, "old_store", DEFAULT_HISTORY_COMMIT_LIMIT).unwrap();
- assert_eq!(report.entity, EntityKey::new(EntityKind::Component, "storage"));
- assert_eq!(report.headline.as_deref(), Some("Renamed durable storage."));
- assert_eq!(report.rationale.as_deref(), Some("Clarity across subsystems."));
- assert_eq!(report.governing_decisions.len(), 1);
- assert_eq!(report.governing_decisions[0].statement, "Append-only WAL.");
- assert_eq!(report.assumptions.len(), 1);
+    assert_eq!(
+        report.entity,
+        EntityKey::new(EntityKind::Component, "storage")
+    );
+    assert_eq!(report.headline.as_deref(), Some("Renamed durable storage."));
+    assert_eq!(
+        report.rationale.as_deref(),
+        Some("Clarity across subsystems.")
+    );
+    assert_eq!(report.governing_decisions.len(), 1);
+    assert_eq!(report.governing_decisions[0].statement, "Append-only WAL.");
+    assert_eq!(report.assumptions.len(), 1);
     assert_eq!(
         report.git.commits().len(),
         2,
         "expected both rename and introduction commits across alias, got {:?}",
         report.git
     );
- assert!(report .git .commits() .iter() .any(|c| c.event == ProvenanceEvent::Renamed));
- assert!(report .git .commits() .iter() .any(|c| c.event == ProvenanceEvent::Introduced));
+    assert!(
+        report
+            .git
+            .commits()
+            .iter()
+            .any(|c| c.event == ProvenanceEvent::Renamed)
+    );
+    assert!(
+        report
+            .git
+            .commits()
+            .iter()
+            .any(|c| c.event == ProvenanceEvent::Introduced)
+    );
 
     let md = report.render_markdown();
- assert!(md.contains("fsync is durable."), "{md}");
+    assert!(md.contains("fsync is durable."), "{md}");
 
     // Non-Git directory gracefully returns HistoryGitProvenance::Unavailable.
     let non_git = TestRepo::non_git();
@@ -276,7 +298,10 @@ ael.Decision("use_wal") {
     };
     let ng_report =
         HistoryReport::build(non_git.root(), &non_git_ws, "component.storage", 5).unwrap();
- assert!(matches!(ng_report.git, HistoryGitProvenance::Unavailable(_)));
+    assert!(matches!(
+        ng_report.git,
+        HistoryGitProvenance::Unavailable(_)
+    ));
 }
 
 #[test]
@@ -351,7 +376,11 @@ fn scan_escapes_globs_and_emits_file_anchors() {
         ael_engine::Engine::new(ael_engine::EngineConfig::new(anchor_repo.root())).unwrap();
     let default_scan = engine.scan().unwrap();
     assert!(default_scan.symbols.is_none());
-    assert!(!default_scan.render_markdown().contains("## Public declarations"));
+    assert!(
+        !default_scan
+            .render_markdown()
+            .contains("## Public declarations")
+    );
 
     let sym_scan = engine
         .scan_report(&ael_engine::ScanOptions {
@@ -360,7 +389,11 @@ fn scan_escapes_globs_and_emits_file_anchors() {
         })
         .unwrap();
     assert_eq!(sym_scan.symbols.as_ref().unwrap().total, 4);
-    assert!(sym_scan.render_markdown().contains("## Public declarations"));
+    assert!(
+        sym_scan
+            .render_markdown()
+            .contains("## Public declarations")
+    );
 }
 
 #[test]
@@ -492,7 +525,11 @@ fn context_renders_forbids_without_pulling_forbidden_peer_invariants() {
         &["component.journal".to_string()],
         &ContextOptions::default(),
     );
- assert!(!env.entities .iter() .any(|e| e.key == EntityKey::new(EntityKind::Component, "tx")));
+    assert!(
+        !env.entities
+            .iter()
+            .any(|e| e.key == EntityKey::new(EntityKind::Component, "tx"))
+    );
     assert!(
         !env.entities
             .iter()
@@ -519,7 +556,9 @@ fn cross_file_anchor_does_not_hijack_glob_owned_component() {
     let graph = Graph::build_with_overlays(
         vec![
             entity(json!({"kind": "component", "id": "core", "statement": "Core component."})),
-            entity(json!({"kind": "component", "id": "routing", "statement": "Routing component."})),
+            entity(
+                json!({"kind": "component", "id": "routing", "statement": "Routing component."}),
+            ),
             entity(json!({
                 "kind": "config",
                 "id": "routing::router_opt",
@@ -546,7 +585,10 @@ fn cross_file_anchor_does_not_hijack_glob_owned_component() {
         .file_components("src/hono.ts")
         .into_iter()
         .collect();
- assert_eq!(file_cmps, vec![&EntityKey::new(EntityKind::Component, "core")]);
+    assert_eq!(
+        file_cmps,
+        vec![&EntityKey::new(EntityKind::Component, "core")]
+    );
     assert!(
         bindings
             .entities_for_path("src/hono.ts")
@@ -741,9 +783,12 @@ fn context_renders_requirement_with_bounds_and_interface_sections() {
         .entity_bounds
         .get(&req_key)
         .expect("entity_bounds must include Requirement bounds");
- assert_eq!(bounds.len(), 1);
- assert_eq!(bounds[0].bound.measure, EntityKey::new(EntityKind::Measure, "latency_p99"));
- assert!(req_env.render_markdown().contains("measure.latency_p99"));
+    assert_eq!(bounds.len(), 1);
+    assert_eq!(
+        bounds[0].bound.measure,
+        EntityKey::new(EntityKind::Measure, "latency_p99")
+    );
+    assert!(req_env.render_markdown().contains("measure.latency_p99"));
 
     // 2. Targeting Interface captures entity + implementer + file anchor and renders IDs.
     let iface_env = build_context(
@@ -752,17 +797,17 @@ fn context_renders_requirement_with_bounds_and_interface_sections() {
         &ContextOptions::default(),
     );
     let iface_key = EntityKey::new(EntityKind::Interface, "wire_proto");
- assert!(iface_env.entities.iter().any(|e| e.key == iface_key));
+    assert!(iface_env.entities.iter().any(|e| e.key == iface_key));
     assert!(
         iface_env
             .entities
             .iter()
             .any(|e| e.key == EntityKey::new(EntityKind::Component, "api"))
     );
- assert!(iface_env.impl_bindings.contains_key(&iface_key));
+    assert!(iface_env.impl_bindings.contains_key(&iface_key));
     let iface_md = iface_env.render_markdown();
- assert!(iface_md.contains("interface.wire_proto"));
- assert!(iface_md.contains("proto/rpc.proto"));
+    assert!(iface_md.contains("interface.wire_proto"));
+    assert!(iface_md.contains("proto/rpc.proto"));
 }
 
 #[test]
@@ -853,7 +898,7 @@ fn budget_shedding_prunes_dangling_bindings_and_measure_bounds() {
             budget: TokenBudget::from_max(220),
         },
     );
- assert!(env.truncated);
+    assert!(env.truncated);
 
     let kept_keys: BTreeSet<&EntityKey> = env.entities.iter().map(|e| &e.key).collect();
     assert!(
@@ -876,7 +921,10 @@ fn budget_shedding_prunes_dangling_bindings_and_measure_bounds() {
         ),
     ] {
         for key in keys {
- assert!(kept_keys.contains(key), "dangling {label} entry for shed entity {key}");
+            assert!(
+                kept_keys.contains(key),
+                "dangling {label} entry for shed entity {key}"
+            );
         }
     }
 }
@@ -929,7 +977,7 @@ fn history_sorts_cross_timezone_commits_by_unix_timestamp_and_resets_deleted_fil
         commits[0].subject, "amend svc",
         "newer UTC commit (+00:00) must sort before older UTC commit (+02:00): {commits:?}"
     );
- assert_eq!(commits[1].subject, "introduce svc");
+    assert_eq!(commits[1].subject, "introduce svc");
     assert!(
         commits[1].date.ends_with("+02:00"),
         "ISO display date timezone must be preserved, got: {}",
@@ -985,10 +1033,10 @@ fn snippet_byte_truncation_matches_end_line_and_respects_tiny_budget() {
                 budget: TokenBudget::Unlimited,
             },
         );
- assert_eq!(env.snippets.len(), 1, "{max_total_bytes}");
+        assert_eq!(env.snippets.len(), 1, "{max_total_bytes}");
         let snip = &env.snippets[0];
- assert!(snip.truncated, "{max_total_bytes}");
- assert!(snip.body.len() <= max_total_bytes, "{snip:?}");
+        assert!(snip.truncated, "{max_total_bytes}");
+        assert!(snip.body.len() <= max_total_bytes, "{snip:?}");
         let source_lines = snip
             .body
             .lines()
@@ -1032,7 +1080,10 @@ fn init_seeds_fixture_generated_and_extra_ignores_but_keeps_barrels_owned() {
     for (path, body) in [
         ("src/app.ts", "export function run() { return 1; }\n"),
         ("src/adapter/bun/index.ts", "export { run } from './run';\n"),
-        ("src/adapter/types.ts", "export type { Result } from './result';\n"),
+        (
+            "src/adapter/types.ts",
+            "export type { Result } from './result';\n",
+        ),
         (
             "src/adapter/ambient.d.ts",
             "declare const ambient: string;\n",
@@ -1052,7 +1103,7 @@ fn init_seeds_fixture_generated_and_extra_ignores_but_keeps_barrels_owned() {
         &["scratch/**".to_owned()],
     )
     .unwrap();
- assert!(!report.created_files.iter().any(|p| p.ends_with("system.k")));
+    assert!(!report.created_files.iter().any(|p| p.ends_with("system.k")));
 
     let ignores = ael_kcl::load_ignore_patterns(&repo.path(".ael")).unwrap();
     let filter = effective_ignore_filter(&ignores);
@@ -1061,7 +1112,7 @@ fn init_seeds_fixture_generated_and_extra_ignores_but_keeps_barrels_owned() {
         "src/adapter/bun/index.ts",
         "src/adapter/types.ts",
     ] {
- assert!(!filter.is_ignored(kept), "{kept} in {ignores:?}");
+        assert!(!filter.is_ignored(kept), "{kept} in {ignores:?}");
     }
     for ignored in [
         "src/adapter/ambient.d.ts",
@@ -1070,11 +1121,11 @@ fn init_seeds_fixture_generated_and_extra_ignores_but_keeps_barrels_owned() {
         "fixtures/sample.ts",
         "vite.config.ts",
     ] {
- assert!(filter.is_ignored(ignored), "{ignored} in {ignores:?}");
+        assert!(filter.is_ignored(ignored), "{ignored} in {ignores:?}");
     }
 
     // A second init refuses cleanly instead of overwriting the manifest.
- assert!(init_workspace_with_auto_ignores(repo.root(), Some("demo"), &[], &[]).is_err());
+    assert!(init_workspace_with_auto_ignores(repo.root(), Some("demo"), &[], &[]).is_err());
 }
 
 #[test]
@@ -1175,11 +1226,17 @@ fn context_renders_security_bindings_state_phases_and_decision_rejected_alternat
         },
     );
     let binding = |kind, id| &env.security_bindings[&EntityKey::new(kind, id)];
- assert_eq!(binding(EntityKind::Component, "vault").privilege, Some(Privilege::Privileged));
+    assert_eq!(
+        binding(EntityKind::Component, "vault").privilege,
+        Some(Privilege::Privileged)
+    );
     let api = binding(EntityKind::Interface, "vault_api");
     assert_eq!(
         (api.integrity, api.confidentiality),
-        (Some(DataIntegrity::Untrusted), Some(Confidentiality::Internal))
+        (
+            Some(DataIntegrity::Untrusted),
+            Some(Confidentiality::Internal)
+        )
     );
     let keys = binding(EntityKind::State, "vault::keys");
     assert_eq!(
@@ -1192,7 +1249,7 @@ fn context_renders_security_bindings_state_phases_and_decision_rejected_alternat
     );
 
     let md = env.render_markdown();
- assert!(md.contains("`phases`: [active, rotating, revoked]"), "{md}");
+    assert!(md.contains("`phases`: [active, rotating, revoked]"), "{md}");
     assert!(
         md.contains(
             "`rejected_alternatives`: `static_master_key`: Cannot rotate without re-encrypting every record."
@@ -1215,8 +1272,8 @@ fn context_renders_security_bindings_state_phases_and_decision_rejected_alternat
         Some("Cannot rotate without re-encrypting every record.")
     );
     let history_md = history.render_markdown();
- assert!(history_md.contains("Rejected alternatives"), "{history_md}");
- assert!(history_md.contains("static_master_key"), "{history_md}");
+    assert!(history_md.contains("Rejected alternatives"), "{history_md}");
+    assert!(history_md.contains("static_master_key"), "{history_md}");
 }
 
 #[test]
@@ -1275,18 +1332,16 @@ fn history_merge_commit_applies_per_file_treesame_and_tracks_only_matching_files
         !subjects.contains(&"merge feature into main"),
         "clean merge commit where .ael/b.k matches parent 2 must be skipped by per-file TREESAME, got: {subjects:?}"
     );
- assert!(subjects.contains(&"update beta on feature"), "{subjects:?}");
- assert!(subjects.contains(&"base commit"), "{subjects:?}");
+    assert!(subjects.contains(&"update beta on feature"), "{subjects:?}");
+    assert!(subjects.contains(&"base commit"), "{subjects:?}");
     let base = report
         .git
         .commits()
         .iter()
         .find(|c| c.subject == "base commit")
         .expect("base commit");
- assert_eq!(base.files, vec![".ael/b.k".to_string()]);
+    assert_eq!(base.files, vec![".ael/b.k".to_string()]);
 }
-
-
 
 #[test]
 fn context_and_show_render_edge_annotations_without_flooding_the_first_hop() {
@@ -1352,7 +1407,9 @@ fn context_and_show_render_edge_annotations_without_flooding_the_first_hop() {
             "statement": "Only card_vault touches raw PANs.",
             "scope": [{ "kind": "component", "id": "card_vault" }]
         })),
-        entity(json!({"kind": "component", "id": "card_vault", "statement": "PCI enclave detokenizing card numbers."})),
+        entity(
+            json!({"kind": "component", "id": "card_vault", "statement": "PCI enclave detokenizing card numbers."}),
+        ),
         entity(json!({
             "kind": "component",
             "id": "billing",
@@ -1375,25 +1432,38 @@ fn context_and_show_render_edge_annotations_without_flooding_the_first_hop() {
         })),
     ];
     let graph = Graph::build(entities, Vec::new());
- assert!(!graph.has_errors(), "{:#?}", graph.diagnostics);
+    assert!(!graph.has_errors(), "{:#?}", graph.diagnostics);
     let bound = BoundWorkspace::new(repo.root(), &graph, &index);
     let key = EntityKey::new;
-    let context = |query: &str| build_context(&bound, &[query.to_owned()], &ContextOptions::default());
+    let context =
+        |query: &str| build_context(&bound, &[query.to_owned()], &ContextOptions::default());
 
     // `Use.via`/`Use.parts` pull the referenced part and interface, never their own hops.
     let env = context("component.replication");
-    for pulled in [key(EntityKind::Operation, "rdb::bgsave"), key(EntityKind::Interface, "rdb_format")] {
- assert!(env.entities.iter().any(|e| e.key == pulled), "{pulled}");
+    for pulled in [
+        key(EntityKind::Operation, "rdb::bgsave"),
+        key(EntityKind::Interface, "rdb_format"),
+    ] {
+        assert!(env.entities.iter().any(|e| e.key == pulled), "{pulled}");
     }
     for not_pulled in [
         key(EntityKind::Invariant, "rdb_internal_inv"),
         key(EntityKind::Operation, "rdb::internal_flush"),
     ] {
-        assert!(!env.entities.iter().any(|e| e.key == not_pulled), "2nd-hop peer internals: {not_pulled}");
+        assert!(
+            !env.entities.iter().any(|e| e.key == not_pulled),
+            "2nd-hop peer internals: {not_pulled}"
+        );
     }
     let md = env.render_markdown();
- assert!(md.contains("via: `interface.rdb_format`; parts: `operation.rdb::bgsave`"), "{md}");
- assert!(!md.contains("Peer-only purpose should stay compact"), "{md}");
+    assert!(
+        md.contains("via: `interface.rdb_format`; parts: `operation.rdb::bgsave`"),
+        "{md}"
+    );
+    assert!(
+        !md.contains("Peer-only purpose should stay compact"),
+        "{md}"
+    );
     assert!(render_show_query(&graph, "replication").contains(
         "--uses--> component.rdb [via: interface.rdb_format; parts: operation.rdb::bgsave] — Streams full RDB snapshots on PSYNC2 fallback."
     ));
@@ -1401,7 +1471,10 @@ fn context_and_show_render_edge_annotations_without_flooding_the_first_hop() {
     // `Forbid.per` never widens the first hop, and both `context` and `show` annotate it.
     let billing = context("component.billing");
     assert!(
-        !billing.entities.iter().any(|e| e.key == key(EntityKind::Constraint, "pci_isolation")),
+        !billing
+            .entities
+            .iter()
+            .any(|e| e.key == key(EntityKind::Constraint, "pci_isolation")),
         "Forbid.per must not pull rule refs into the first hop"
     );
     assert!(billing.render_markdown().contains(
@@ -1412,9 +1485,11 @@ fn context_and_show_render_edge_annotations_without_flooding_the_first_hop() {
     ));
 
     // A `Flow` step renders its action next to the typed target.
-    assert!(context("flow.charge_flow")
-        .render_markdown()
-        .contains("- `component.card_vault` — Detokenizes PAN inside PCI enclave."));
+    assert!(
+        context("flow.charge_flow")
+            .render_markdown()
+            .contains("- `component.card_vault` — Detokenizes PAN inside PCI enclave.")
+    );
 }
 
 #[test]
@@ -1424,7 +1499,9 @@ fn context_test_file_checks_reverse_lookup_locked_badges_and_config_description(
 
     let mut repo = TestRepo::new();
     repo.with_kcl_mod("ledger_repo", &[])
-        .spec("system.k", &kcl(r#"
+        .spec(
+            "system.k",
+            &kcl(r#"
 ael.Component("ledger") {
     title = "Fixture", statement = "Double-entry ledger."
 }
@@ -1472,7 +1549,8 @@ impl.Bind(ref.invariant("wal_before_balance")) {
         impl.file("proofs/wal.tla"),
     ]
 }
-"#))
+"#),
+        )
         .write(
             "src/ledger/mod.rs",
             r#"pub struct Ledger;
@@ -1531,7 +1609,7 @@ fn test_wal_before_balance() {
         "[LOCKED: label]",
         "[LOCKED: signature]",
     ] {
- assert!(test_md.contains(badge), "missing {badge}:\n{test_md}");
+        assert!(test_md.contains(badge), "missing {badge}:\n{test_md}");
     }
 
     // 3. The verifier reverse lookup on the test file also surfaces the invariant.
@@ -1552,7 +1630,10 @@ fn test_wal_before_balance() {
         )
         .unwrap();
     let cmp_md = cmp_env.render_markdown();
- assert!(cmp_md.contains("`json_lines`: Too slow to parse during crash recovery."), "{cmp_md}");
+    assert!(
+        cmp_md.contains("`json_lines`: Too slow to parse during crash recovery."),
+        "{cmp_md}"
+    );
     assert!(
         cmp_md.contains("`description`: Sync every commit to durable disk.")
             && !cmp_md.contains("Second line omitted from 1-line summary."),
@@ -1628,8 +1709,8 @@ impl.Bind(ref.invariant("no_blocking")) {
             },
         )
         .unwrap();
- assert_eq!(env.snippets.len(), 1);
- assert_eq!(env.snippets[0].file, "src/hot.rs");
+    assert_eq!(env.snippets.len(), 1);
+    assert_eq!(env.snippets[0].file, "src/hot.rs");
     assert!(
         env.omitted
             .iter()
@@ -1645,7 +1726,7 @@ impl.Bind(ref.invariant("no_blocking")) {
         "`sla_tier`: tier0",
         "pub fn hot_fn",
     ] {
- assert!(md.contains(needle), "missing {needle:?}:\n{md}");
+        assert!(md.contains(needle), "missing {needle:?}:\n{md}");
     }
 
     // 2. `--max-tokens 0` disables the related anchor cap cleanly.
@@ -1658,16 +1739,22 @@ impl.Bind(ref.invariant("no_blocking")) {
             },
         )
         .unwrap();
- assert!(unlimited.omitted.is_empty(), "{:?}", unlimited.omitted);
+    assert!(unlimited.omitted.is_empty(), "{:?}", unlimited.omitted);
 
     // 3. History prints 1-line commit subject by default and full body only when `full = true`.
     let history = engine.history("component.core", 10).unwrap();
     assert!(
-        history.render_markdown().starts_with("# History: `component.core`"),
+        history
+            .render_markdown()
+            .starts_with("# History: `component.core`"),
         "{}",
         history.render_markdown()
     );
- assert!(!history.render_markdown().contains("Detailed multi-line commit body"));
+    assert!(
+        !history
+            .render_markdown()
+            .contains("Detailed multi-line commit body")
+    );
     assert!(
         history
             .render_markdown_with_options(true)
@@ -1679,17 +1766,20 @@ impl.Bind(ref.invariant("no_blocking")) {
 fn scan_renders_compact_model_aware_table_and_path_filtered_symbols() {
     let repo = TestRepo::new();
     repo.with_kcl_mod("repo", &[])
-        .spec("system.k", &kcl(r#"
+        .spec(
+            "system.k",
+            &kcl(r#"
 ael.Component("auth") { title = "Fixture", statement = "Auth." }
 impl.Bind(ref.component("auth")) { owns = [impl.glob("src/auth/**")] }
-"#))
+"#),
+        )
         .write("src/auth/token.rs", "pub fn verify_token() {}\n")
         .write("src/billing/invoice.rs", "pub fn create_invoice() {}\n")
         .write("tests/auth_test.rs", "#[test]\nfn test_verify_token() {}\n");
 
     let mut engine = ael_engine::Engine::new(ael_engine::EngineConfig::new(repo.root())).unwrap();
     let compact = engine.scan().unwrap().render_markdown();
- assert!(!compact.contains("Candidate forbids"), "{compact}");
+    assert!(!compact.contains("Candidate forbids"), "{compact}");
     assert!(
         !compact.contains("test_verify_token\")"),
         "bare scan must omit the raw test dump:\n{compact}"
@@ -1703,7 +1793,7 @@ impl.Bind(ref.component("auth")) { owns = [impl.glob("src/auth/**")] }
         })
         .unwrap()
         .render_markdown();
- assert!(filtered.contains("verify_token"), "{filtered}");
+    assert!(filtered.contains("verify_token"), "{filtered}");
     assert!(
         !filtered.contains("create_invoice"),
         "path filter must exclude src/billing:\n{filtered}"
@@ -1714,7 +1804,7 @@ impl.Bind(ref.component("auth")) { owns = [impl.glob("src/auth/**")] }
     let broken_scan = engine
         .scan()
         .expect("scan must succeed even with broken .ael/");
- assert!(broken_scan .groups .items .iter() .all(|g| g.owners.is_empty()));
+    assert!(broken_scan.groups.items.iter().all(|g| g.owners.is_empty()));
 }
 
 #[test]
@@ -1807,11 +1897,13 @@ impl.Bind(ref.invariant("wal_order")) {{
     );
     // The root operation's verifier outranks 12 alphabetically earlier peer verifiers.
     assert!(
-        env.resolved_anchors.iter().any(|anchor| anchor.file == "tests/writer_tests.rs"),
+        env.resolved_anchors
+            .iter()
+            .any(|anchor| anchor.file == "tests/writer_tests.rs"),
         "{:?}",
         env.resolved_anchors
     );
- assert!(!env.hard_clamped, "normal context must not hard-clamp");
+    assert!(!env.hard_clamped, "normal context must not hard-clamp");
 }
 
 #[test]
@@ -1893,9 +1985,9 @@ fn scan_report_scopes_path_internal_symbols_tests_and_jsonl() {
             ..Default::default()
         })
         .unwrap();
- assert_eq!(scoped.group_by, "unit");
- assert_eq!(scoped.groups.items.len(), 1);
- assert_eq!(scoped.groups.items[0].group, "crates/journal");
+    assert_eq!(scoped.group_by, "unit");
+    assert_eq!(scoped.groups.items.len(), 1);
+    assert_eq!(scoped.groups.items[0].group, "crates/journal");
 
     let syms = scoped.symbols.as_ref().unwrap();
     assert!(
@@ -1907,10 +1999,10 @@ fn scan_report_scopes_path_internal_symbols_tests_and_jsonl() {
     );
     let tests = scoped.tests.as_ref().unwrap();
     assert!(
-        tests
-            .items
+        tests.items.iter().any(|t| t
+            .sample_symbols
             .iter()
-            .any(|t| t.sample_symbols.iter().any(|s| s.contains("journal_inline_test"))),
+            .any(|s| s.contains("journal_inline_test"))),
         "expected inline test in --tests: {:?}",
         tests.items
     );
@@ -1918,7 +2010,7 @@ fn scan_report_scopes_path_internal_symbols_tests_and_jsonl() {
     // Serde round-trip produces identical Markdown.
     let roundtripped: ael_engine::RepoScan =
         serde_json::from_str(&serde_json::to_string(&scoped).unwrap()).unwrap();
- assert_eq!(roundtripped.render_markdown(), scoped.render_markdown());
+    assert_eq!(roundtripped.render_markdown(), scoped.render_markdown());
 
     // `--jsonl` streams normalized relational rows.
     let jsonl = engine
@@ -1929,11 +2021,16 @@ fn scan_report_scopes_path_internal_symbols_tests_and_jsonl() {
         .unwrap();
     let types: BTreeSet<String> = jsonl
         .lines()
-        .map(|l| serde_json::from_str::<serde_json::Value>(l).unwrap()["record_type"].as_str().unwrap().to_owned())
+        .map(|l| {
+            serde_json::from_str::<serde_json::Value>(l).unwrap()["record_type"]
+                .as_str()
+                .unwrap()
+                .to_owned()
+        })
         .collect();
- assert!(types.contains("unit"), "{types:?}");
- assert!(types.contains("file"), "{types:?}");
- assert!(types.contains("symbol"), "{types:?}");
+    assert!(types.contains("unit"), "{types:?}");
+    assert!(types.contains("file"), "{types:?}");
+    assert!(types.contains("symbol"), "{types:?}");
 
     // A grouped `use` on one line must emit exactly one deduplicated import row, and the
     // markdown must say Git history is disabled at window 0.
@@ -1952,10 +2049,12 @@ fn scan_report_scopes_path_internal_symbols_tests_and_jsonl() {
         .lines()
         .map(|line| serde_json::from_str::<serde_json::Value>(line).unwrap())
         .filter(|row| {
-            row["record_type"] == "import" && row["from"] == "src/caller.rs" && row["to"] == "src/util.rs"
+            row["record_type"] == "import"
+                && row["from"] == "src/caller.rs"
+                && row["to"] == "src/util.rs"
         })
         .count();
- assert_eq!(import_rows, 1, "{jsonl}");
+    assert_eq!(import_rows, 1, "{jsonl}");
     assert!(
         engine
             .scan_report(&ael_engine::ScanOptions {
@@ -2150,13 +2249,14 @@ fn scan_does_not_self_pair_inline_rust_tests_and_discovers_importing_tests() {
         );
 
     let mut engine = ael_engine::Engine::new(ael_engine::EngineConfig::new(repo.root())).unwrap();
-    let anchors = engine
-        .scan_anchors("src/core.rs", None, false, 0)
-        .unwrap();
- assert!(anchors.contains("# inline test symbols:"), "{anchors}");
- assert!(anchors.contains("inline_test"), "{anchors}");
- assert!(anchors.contains("# importing tests:"), "{anchors}");
- assert!(anchors.contains("impl.file(\"tests/integration.rs\")"), "{anchors}");
+    let anchors = engine.scan_anchors("src/core.rs", None, false, 0).unwrap();
+    assert!(anchors.contains("# inline test symbols:"), "{anchors}");
+    assert!(anchors.contains("inline_test"), "{anchors}");
+    assert!(anchors.contains("# importing tests:"), "{anchors}");
+    assert!(
+        anchors.contains("impl.file(\"tests/integration.rs\")"),
+        "{anchors}"
+    );
     assert!(
         !anchors.contains("impl.file(\"src/core.rs\")"),
         "must never emit whole-file self-binding for inline tests:\n{anchors}"
@@ -2168,9 +2268,7 @@ fn scan_does_not_self_pair_inline_rust_tests_and_discovers_importing_tests() {
         "src/caller.rs",
         "use crate::core::compute;\npub fn call() -> i32 { compute() }\n#[cfg(test)]\nmod tests { #[test] fn caller_test() {} }\n",
     );
-    let anchors_after = engine
-        .scan_anchors("src/core.rs", None, false, 0)
-        .unwrap();
+    let anchors_after = engine.scan_anchors("src/core.rs", None, false, 0).unwrap();
     assert!(
         !anchors_after.contains("src/caller.rs"),
         "production file with inline #[cfg(test)] must not be suggested as a verifier:\n{anchors_after}"
@@ -2194,8 +2292,8 @@ fn scan_detects_cycles_instability_neutral_one_way_edges_and_paging() {
     let mut engine = ael_engine::Engine::new(ael_engine::EngineConfig::new(repo.root())).unwrap();
     let scan = engine.scan().unwrap();
     // `src/base` <-> `src/core` form a Tarjan SCC cycle!
- assert_eq!(scan.cycles.len(), 1);
- assert_eq!(scan.cycles[0].groups, vec!["src/base", "src/core"]);
+    assert_eq!(scan.cycles.len(), 1);
+    assert_eq!(scan.cycles[0].groups, vec!["src/base", "src/core"]);
     // Neutral one-way edges (NOT reversed "candidate forbids").
     assert!(
         scan.one_way_edges
@@ -2213,7 +2311,7 @@ fn scan_detects_cycles_instability_neutral_one_way_edges_and_paging() {
         "{:?}",
         scan.one_way_edges.items
     );
- assert!(scan.tests.is_none(), "default scan must omit test dump");
+    assert!(scan.tests.is_none(), "default scan must omit test dump");
 
     // Paging with --limit 2 emits exact continuation command.
     let paged = engine
@@ -2224,8 +2322,8 @@ fn scan_detects_cycles_instability_neutral_one_way_edges_and_paging() {
             ..Default::default()
         })
         .unwrap();
- assert_eq!(paged.groups.items.len(), 2);
- assert_eq!(paged.groups.total, 4);
+    assert_eq!(paged.groups.items.len(), 2);
+    assert_eq!(paged.groups.total, 4);
     assert_eq!(
         paged.groups.next_command.as_deref(),
         Some("ael scan --section groups --offset 2 --limit 2")

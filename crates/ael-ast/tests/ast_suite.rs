@@ -914,14 +914,18 @@ fn cargo_workspace_cross_crate_imports_resolve_and_ignore_external_crates() {
         ),
     ]);
 
-    let files = |paths: &[&str]| -> Vec<String> { paths.iter().map(|path| (*path).to_string()).collect() };
+    let files =
+        |paths: &[&str]| -> Vec<String> { paths.iter().map(|path| (*path).to_string()).collect() };
     assert_eq!(
         resolved_imports(&index, "crates/ael-cli/src/main.rs"),
         vec![
             files(&["crates/ael-mcp/src/server.rs"]),
             files(&["crates/ael-mcp/src/lib.rs", "crates/ael-mcp/src/server.rs"]),
             files(&["crates/ael-mcp/src/lib.rs"]),
-            files(&["crates/ael-model/src/graph.rs", "crates/ael-model/src/lib.rs"]),
+            files(&[
+                "crates/ael-model/src/graph.rs",
+                "crates/ael-model/src/lib.rs"
+            ]),
             files(&["crates/ael-model/src/graph.rs"]),
             files(&["crates/ael_engine/src/lib.rs"]),
             files(&["crates/ael-mcp/src/server.rs"]),
@@ -1025,8 +1029,16 @@ fn ast_targeted_fixes_cfg_test_ts_anchors_decls_and_go_interfaces() {
 fn anchor_suffix_and_dot_alias_matrix() {
     // `AnchorTarget::parse` splits on `#` first and preserves dots in file paths.
     for (anchor, file, name) in [
-        ("src/api.ts#Router.dispatch", "src/api.ts", "Router.dispatch"),
-        ("./tests/test_auth.py#test_login", "tests/test_auth.py", "test_login"),
+        (
+            "src/api.ts#Router.dispatch",
+            "src/api.ts",
+            "Router.dispatch",
+        ),
+        (
+            "./tests/test_auth.py#test_login",
+            "tests/test_auth.py",
+            "test_login",
+        ),
     ] {
         assert_eq!(
             AnchorTarget::parse(anchor),
@@ -1036,13 +1048,31 @@ fn anchor_suffix_and_dot_alias_matrix() {
     }
 
     let files = [
-        ("app/auth.py", "class Service:\n    def verify(self):\n        return True\n    def handle(self):\n        return True\n"),
-        ("internal/pkg.go", "package pkg\ntype Server struct{}\nfunc Handle() {}\nfunc (s *Server) Handle() {}\nfunc (s *Server) Serve() {}\n"),
-        ("src/api.ts", "export class Router {\n    dispatch(): void {}\n}\n"),
+        (
+            "app/auth.py",
+            "class Service:\n    def verify(self):\n        return True\n    def handle(self):\n        return True\n",
+        ),
+        (
+            "internal/pkg.go",
+            "package pkg\ntype Server struct{}\nfunc Handle() {}\nfunc (s *Server) Handle() {}\nfunc (s *Server) Serve() {}\n",
+        ),
+        (
+            "src/api.ts",
+            "export class Router {\n    dispatch(): void {}\n}\n",
+        ),
         ("src/c_mod.c", "int c_func(void) { return 0; }\n"),
-        ("src/crate_mod.rs", "pub fn foo() {}\npub struct Service;\nimpl Service {\n    pub fn handle(&self) {}\n}\n"),
-        ("src/storage/pager.rs", "pub fn flush() {}\npub struct Pager;\nimpl Pager { pub fn flush_page(&self) {} }\n"),
-        ("src/storage/wal.rs", "pub fn flush() {}\npub struct Wal;\nimpl Wal { pub fn append(&mut self) {} }\n"),
+        (
+            "src/crate_mod.rs",
+            "pub fn foo() {}\npub struct Service;\nimpl Service {\n    pub fn handle(&self) {}\n}\n",
+        ),
+        (
+            "src/storage/pager.rs",
+            "pub fn flush() {}\npub struct Pager;\nimpl Pager { pub fn flush_page(&self) {} }\n",
+        ),
+        (
+            "src/storage/wal.rs",
+            "pub fn flush() {}\npub struct Wal;\nimpl Wal { pub fn append(&mut self) {} }\n",
+        ),
         ("tests/test_auth.py", "def test_helper():\n    pass\n"),
     ];
     let index = index_with(&files);
@@ -1856,7 +1886,10 @@ import('../private/\uD83D\uDE80');"#,
 export { api as named };
 export { api as forwarded } from './private/\u0061pi';"#,
     );
-    assert_eq!(resolved_imports(&facade, "app.ts"), vec![vec!["private/api.ts"]]);
+    assert_eq!(
+        resolved_imports(&facade, "app.ts"),
+        vec![vec!["private/api.ts"]]
+    );
 }
 
 /// `require('...')` is a module call only where `require` is not shadowed — by parameters, block
@@ -2176,21 +2209,33 @@ fn rust_reexports_resolve_aliases_transitive_chains_globs_ignored_barrels_and_mu
              use crate::cfg_mod::InlineExt;\n\
              use crate::CycleA;\n",
         ),
-        ("src/tx/single_writer/mod.rs", "pub struct SingleWriterTxDatabase;\n"),
+        (
+            "src/tx/single_writer/mod.rs",
+            "pub struct SingleWriterTxDatabase;\n",
+        ),
         ("src/batch/mod.rs", "pub struct WriteBatch;\n"),
         ("src/deep/leaf.rs", "pub struct DeepSecret;\n"),
         (
             "src/deep/mid.rs",
             "pub\n// comment between pub and use\nuse super::leaf::DeepSecret;\n",
         ),
-        ("src/glob_src.rs", "pub struct GlobItem;\npub struct Shadowed;\n"),
+        (
+            "src/glob_src.rs",
+            "pub struct GlobItem;\npub struct Shadowed;\n",
+        ),
         ("src/priv_origin.rs", "pub struct PrivHopSecret;\n"),
         (
             "src/priv_facade.rs",
             "use crate::priv_origin as po;\npub use po::PrivHopSecret;\n",
         ),
-        ("src/cycle_a.rs", "pub use crate::cycle_b::CycleB as CycleA;\n"),
-        ("src/cycle_b.rs", "pub use crate::cycle_a::CycleA as CycleB;\n"),
+        (
+            "src/cycle_a.rs",
+            "pub use crate::cycle_b::CycleB as CycleA;\n",
+        ),
+        (
+            "src/cycle_b.rs",
+            "pub use crate::cycle_a::CycleA as CycleB;\n",
+        ),
     ]);
     index.insert_verification_only(
         "src/tx/mod.rs",
@@ -2230,14 +2275,15 @@ fn rust_reexports_resolve_aliases_transitive_chains_globs_ignored_barrels_and_mu
     // `src/tx/mod.rs` -> origin; `OwnedBatch` goes through the prefix-less `pub use { ... }` alias
     // on member line 3; `GlobItem` resolves via `pub use glob_src::*;` on line 8.
     for (import, expected) in [
-        (
-            0,
-            "src/tx/single_writer/mod.rs@src/lib.rs:5",
-        ),
+        (0, "src/tx/single_writer/mod.rs@src/lib.rs:5"),
         (1, "src/batch/mod.rs@src/lib.rs:3"),
         (3, "src/glob_src.rs@src/lib.rs:8"),
     ] {
-        assert_eq!(detailed[import], parse_target_spec(expected)[0], "import {import}");
+        assert_eq!(
+            detailed[import],
+            parse_target_spec(expected)[0],
+            "import {import}"
+        );
     }
     // `DeepSecret` traverses multi-line `pub\n// comment\nuse` + non-root barrel `src/deep/mid.rs`.
     let deep_files: Vec<&str> = detailed[2].iter().map(|(file, _)| file.as_str()).collect();
@@ -2247,9 +2293,17 @@ fn rust_reexports_resolve_aliases_transitive_chains_globs_ignored_barrels_and_mu
     );
     // A local declaration shadows `pub use glob_src::*;`; a private local binding still hops to the
     // origin; self-origin, external-crate, and cyclic re-exports all end empty.
-    assert!(!detailed[4].iter().any(|(file, _)| file == "src/glob_src.rs"), "{:?}", detailed[4]);
     assert!(
-        detailed[5].iter().any(|(file, _)| file == "src/priv_origin.rs"),
+        !detailed[4]
+            .iter()
+            .any(|(file, _)| file == "src/glob_src.rs"),
+        "{:?}",
+        detailed[4]
+    );
+    assert!(
+        detailed[5]
+            .iter()
+            .any(|(file, _)| file == "src/priv_origin.rs"),
         "{:?}",
         detailed[5]
     );
@@ -2259,7 +2313,11 @@ fn rust_reexports_resolve_aliases_transitive_chains_globs_ignored_barrels_and_mu
         (8, "inline-mod external"),
         (9, "cyclic"),
     ] {
-        assert!(detailed[import].is_empty(), "{name} re-export: {:?}", detailed[import]);
+        assert!(
+            detailed[import].is_empty(),
+            "{name} re-export: {:?}",
+            detailed[import]
+        );
     }
 
     // 2. Cross-crate facade re-export (`ael_engine::RepoPath` re-exporting `ael_ast::RepoPath`)
@@ -2519,9 +2577,18 @@ fn python_named_imports_route_through_ignored_src_package_barrels() {
     let nested = "src/pkg/inner/__init__.py";
     let index = repo_index(
         &[
-            (caller, "from pkg import secret as chosen\nfrom pkg import inner\nfrom pkg.sub import secret\nimport pkg as api\napi.secret()\nfrom pathlib import Path\n"),
-            (barrel, "from .sub import secret\nfrom . import inner\nfrom .noise import unused\n__all__ = ['secret', 'inner']\n"),
-            (nested, "from ..other.mod import walk\nfrom .. import inner\n"),
+            (
+                caller,
+                "from pkg import secret as chosen\nfrom pkg import inner\nfrom pkg.sub import secret\nimport pkg as api\napi.secret()\nfrom pathlib import Path\n",
+            ),
+            (
+                barrel,
+                "from .sub import secret\nfrom . import inner\nfrom .noise import unused\n__all__ = ['secret', 'inner']\n",
+            ),
+            (
+                nested,
+                "from ..other.mod import walk\nfrom .. import inner\n",
+            ),
             ("src/pkg/sub.py", "def secret(): pass\n"),
             ("src/pkg/other/mod.py", "def walk(): pass\n"),
             ("src/pkg/noise.py", "def unused(): pass\n"),
@@ -2650,7 +2717,9 @@ fn c_ignored_umbrella_headers_forward_with_first_hops_and_cycle_protection() {
     let system = imports.next().unwrap();
     assert_eq!(
         system.import_ref(),
-        Some(&ImportRef::CHeader(CHeader::System { path: "stdio.h".into() }))
+        Some(&ImportRef::CHeader(CHeader::System {
+            path: "stdio.h".into()
+        }))
     );
     assert!(index.resolve_import_targets(system).is_empty());
     assert_eq!(
