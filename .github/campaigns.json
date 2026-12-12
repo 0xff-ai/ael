@@ -1,0 +1,10 @@
+{
+  "campaigns": [
+    {
+      "label": "specgen",
+      "root_issue": 39,
+      "title": "Spec generation",
+      "closed_window_days": 30
+    }
+  ]
+}

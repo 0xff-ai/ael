@@ -25,10 +25,14 @@ Tooling is pinned by `mise.toml` and `rust-toolchain.toml` (`mise install` once;
 
 - **Rust tests:** `mise run test -- -p <crate> -E 'test(<substring>)'`
 - **UI tests:** `mise run ui-test` (builds `ael` first)
-- **Merge gate:** `mise run gate` (pass `-- --no-e2e` while iterating, or `-- --spec-only` for spec/lock checks)
+- **CI checks:** `mise run ci` (pass `-- --no-e2e` while iterating, or `-- --spec-only` for spec/lock checks)
 
 ## Testing rules
 
 - **Test public APIs and end-to-end flows**, not private helpers; assert typed data, structural invariants, and exit codes rather than brittle strings.
 - **Keep Rust tests hermetic:** never compile checked-in `.ael/` fixtures in place—copy them to a `TempDir` first.
 - **Set `AEL_NO_DAEMON=1`** in tests and scripts that invoke `ael` against temporary repositories (except daemon lifecycle tests).
+
+## Campaigns
+
+Continuous improvement campaigns (such as `specgen`) live in `.github/campaigns.json`, each with a pinned root issue whose catalog updates automatically. Check the campaign's root issue (`gh issue view <N>`) before filing a new observation, open one labeled issue per concrete observation (without editing the auto-generated catalog block), and link `Fixes #<N>` in the resolving PR. See [CONTRIBUTING.md](CONTRIBUTING.md) for details.

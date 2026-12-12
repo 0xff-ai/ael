@@ -603,6 +603,11 @@ ael.Component("workbench_tooling") {
     satisfies = [ref.requirement("live_and_browser_workbench")]
 }
 
+ael.Component("repo_automation") {
+    title = "Repository & CI Automation"
+    statement = "Consolidated Bun TypeScript scripts for the local/CI merge gate, release cutting, and GitHub workflow automation."
+}
+
 # ---------------------------------------------------------------------------
 # External Components (library isolation boundaries)
 # ---------------------------------------------------------------------------
@@ -696,6 +701,10 @@ impl.Bind(ref.component("npm_distribution")) {
         impl.glob("npm/ael/bin/**", purpose = "Cross-platform @0xff-ai/ael CLI wrapper binary.")
         impl.glob("npm/scripts/**", purpose = "Release staging script packaging platform binaries and npm README.")
     ]
+}
+
+impl.Bind(ref.component("repo_automation")) {
+    owns = [impl.glob("scripts/**", purpose = "Bun TypeScript merge gate, release cutting, and GitHub workflow automation.")]
 }
 
 impl.Bind(ref.component("kcl_lang")) {
