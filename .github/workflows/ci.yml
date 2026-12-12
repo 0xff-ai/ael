@@ -74,7 +74,7 @@ jobs:
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.bun/install/cache
-          key: ${{ runner.os }}-bun-${{ hashFiles('ui/bun.lock') }}
+          key: ${{ runner.os }}-bun-${{ hashFiles('ui/bun.lock', 'scripts/bun.lock') }}
 
       - name: Cache Playwright browsers
         id: playwright-cache
@@ -83,8 +83,9 @@ jobs:
           path: ~/.cache/ms-playwright
           key: ${{ runner.os }}-playwright-shell-${{ hashFiles('ui/bun.lock') }}
 
-      - name: Install UI dependencies & Playwright Chromium
+      - name: Install scripts, UI dependencies & Playwright Chromium
         run: |
+          mise run scripts-install
           mise run ui-install
           bun run --cwd ui playwright install-deps chromium
           if [[ "${{ steps.playwright-cache.outputs.cache-hit }}" != "true" ]]; then
