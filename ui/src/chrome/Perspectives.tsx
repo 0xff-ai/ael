@@ -8,6 +8,7 @@ import { type ReactNode, useLayoutEffect, useRef } from 'react';
 import { staticDemo } from '../ael/api';
 import { carried, shellSearch } from '../ael/search';
 import { useScope } from '../atoms';
+import { atPerspective, useWorkbenchPerspectives } from '../Workbench';
 import type { Subject } from './Explorer';
 
 /** Only the page a link leads to is current: the router's own match is by prefix. */
@@ -36,10 +37,10 @@ export function Perspectives({
   findings?: number;
 }) {
   const { ws } = useScope();
+  const extraPerspectives = useWorkbenchPerspectives();
   const keep = (prev: unknown) => carried(shellSearch.parse(prev));
   const row = useRef<HTMLDivElement>(null);
-  const system = (view: 'overview' | 'read' | 'graph' | 'spec') =>
-    subject.kind === 'system' && subject.view === view;
+  const system = (view: string) => subject.kind === 'system' && subject.view === view;
   const onEntity = subject.kind === 'entity';
 
   // On a phone the current perspective stays in sight as the row scrolls sideways.
@@ -156,6 +157,21 @@ export function Perspectives({
             .ael
           </Link>
         ))}
+        {extraPerspectives.map((p) =>
+          item(p.label, system(p.id), (className) => (
+            <Link
+              activeOptions={EXACT}
+              to="/w/$ws"
+              params={{ ws }}
+              search={(prev) => atPerspective(shellSearch.parse(prev), p, entity)}
+              aria-current={system(p.id) ? 'page' : undefined}
+              className={className}
+            >
+              {p.icon}
+              {p.label}
+            </Link>
+          )),
+        )}
         {/* A snapshot has no Git history: the revision diff is a dead end there. */}
         {!staticDemo &&
           item('Revision diff', subject.kind === 'change', (className) => (

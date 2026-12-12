@@ -7,7 +7,7 @@ import { Toggle } from '@base-ui/react/toggle';
 import { ToggleGroup } from '@base-ui/react/toggle-group';
 import { ArrowSquareOutIcon, CaretDownIcon, CrosshairIcon, XIcon } from '@phosphor-icons/react';
 import { useQuery } from '@tanstack/react-query';
-import { Link, useNavigate } from '@tanstack/react-router';
+import { Link, useNavigate, useSearch } from '@tanstack/react-router';
 import { useEffect, useMemo, useState } from 'react';
 import { fullSourceQuery, snapshotFilesQuery, staticDemo } from '../ael/api';
 import type { Graph } from '../ael/graph';
@@ -20,6 +20,7 @@ import { GroundingCard } from '../document/Grounding';
 import { SourceViewer } from '../document/SourceViewer';
 import { type LineRange, lineHash } from '../document/sourceModel';
 import { TONE } from '../reading/tone';
+import { atPerspective, useWorkbenchPerspectives } from '../Workbench';
 import { SEGMENT, SEGMENTS } from './controls';
 
 const SPEC_KEY = [
@@ -379,6 +380,8 @@ function EntitySummary({
   onShowSpec: () => void;
 }) {
   const navigate = useNavigate();
+  const activeView = useSearch({ strict: false, select: (s) => (s as { view?: string }).view });
+  const extraPerspectives = useWorkbenchPerspectives();
   const d = graph.get(entity);
   if (d === undefined) return null;
   const title = titleOf(d.entity);
@@ -452,6 +455,19 @@ function EntitySummary({
           >
             Open page
           </Link>
+          {extraPerspectives
+            .filter((p) => p.entityActionLabel !== undefined && activeView !== p.id)
+            .map((p) => (
+              <Link
+                key={p.id}
+                to="/w/$ws"
+                params={{ ws }}
+                search={(prev: unknown) => atPerspective(shellSearch.parse(prev), p, entity)}
+                className={action}
+              >
+                {p.entityActionLabel}
+              </Link>
+            ))}
         </div>
       </section>
     </RefHandlerProvider>

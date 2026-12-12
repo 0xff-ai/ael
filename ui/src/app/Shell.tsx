@@ -45,6 +45,7 @@ import { TopBar } from '../chrome/TopBar';
 import { SectionsProvider, sections } from '../document';
 import { itemId } from '../reading/DocItem';
 import { entitiesOf, orderDocument, type Section } from '../reading/order';
+import { atPerspective, findPerspective, useWorkbenchPerspectives } from '../Workbench';
 import { ShellLayoutProvider } from './document';
 import { EXPLORER, MAIN_WIDTH, oneColumn, SIDEMAP, SPEC_PANE, shellLayout } from './frame';
 import { useEntitiesInView } from './inView';
@@ -107,7 +108,7 @@ function runsOf(sections: readonly Section[]): ShowEntityDetail[][] {
   });
 }
 
-function useSubject(ws: string, search: ShellSearch): Subject {
+function useSubject(ws: string, search: ShellSearch, extraIds: ReadonlySet<string>): Subject {
   const params = useParams({ strict: false }) as { key?: string; _splat?: string };
   const pathname = useLocation({ select: (l) => l.pathname });
   const base = `/w/${encodeURIComponent(ws)}`;
@@ -120,7 +121,10 @@ function useSubject(ws: string, search: ShellSearch): Subject {
   return {
     kind: 'system',
     view:
-      search.view === 'read' || search.view === 'graph' || search.view === 'spec'
+      search.view === 'read' ||
+      search.view === 'graph' ||
+      search.view === 'spec' ||
+      (search.view !== undefined && extraIds.has(search.view))
         ? search.view
         : 'overview',
   };
@@ -129,7 +133,11 @@ function useSubject(ws: string, search: ShellSearch): Subject {
 export function Shell({ ws, search }: { ws: string; search: ShellSearch }) {
   const graph = useGraph(ws);
   const navigate = useNavigate();
-  const subject = useSubject(ws, search);
+  const extraPerspectives = useWorkbenchPerspectives();
+  const extraIds = useMemo(() => new Set(extraPerspectives.map((p) => p.id)), [extraPerspectives]);
+  const subject = useSubject(ws, search, extraIds);
+  const activePerspective =
+    subject.kind === 'system' ? findPerspective(extraPerspectives, subject.view) : undefined;
   const order = search.order ?? 'layer';
   const ordered = useMemo(() => orderDocument(graph, order), [graph, order]);
   const sequence = useMemo(() => entitiesOf(ordered).map((d) => keyOf(d.entity.key)), [ordered]);
@@ -174,14 +182,19 @@ export function Shell({ ws, search }: { ws: string; search: ShellSearch }) {
   const single = oneColumn(layout);
   const marks = useMarkData(ws, graph, search);
   const pageKey = subject.kind === 'entity' ? subject.key : undefined;
-  const mapView = subject.kind === 'system' && subject.view === 'graph';
+  const mapView =
+    subject.kind === 'system' && (subject.view === 'graph' || activePerspective?.usesMap === true);
   const documentView = subject.kind === 'system' && subject.view === 'read';
   const specView = subject.kind === 'system' && subject.view === 'spec';
   const specOpen = !single && !specView && subject.kind !== 'file' && search.spec !== false;
   /** Where the Explorer, the sidemap and Jump take the reader. */
   const place: Place = mapView ? 'map' : specView ? 'spec' : 'document';
   // The entity the reader is at: the page's, else the one the document, map, or `.ael` view is at.
-  const current = pageKey ?? (mapView || documentView || specView ? search.at : undefined);
+  const current =
+    pageKey ??
+    (mapView || documentView || specView || activePerspective !== undefined
+      ? search.at
+      : undefined);
   const [pageWidth, setPageWidth] = useState(0);
   const toggleExplorer = useCallback(() => setDrawer((d) => !d), []);
 
@@ -193,13 +206,16 @@ export function Shell({ ws, search }: { ws: string; search: ShellSearch }) {
         params: { ws },
         search: (prev) => {
           const parsed = shellSearch.parse(prev);
+          if (activePerspective !== undefined) {
+            return atPerspective(parsed, activePerspective, key, mapView);
+          }
           if (place === 'map') return atMap(parsed, key);
           if (place === 'spec') return atSpec(parsed, key);
           return atDocument(parsed, key);
         },
         resetScroll: false,
       }),
-    [navigate, ws, place],
+    [navigate, ws, place, activePerspective, mapView],
   );
   useShellKeys({
     ws,

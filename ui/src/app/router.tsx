@@ -17,9 +17,10 @@ import {
 } from '@tanstack/react-router';
 import { ApiError, graphQuery } from '../ael/api';
 import { formatGithubWorkspace, GithubFetchError, resolveGithubRef } from '../ael/github';
-import { shellSearch, themeSearch } from '../ael/search';
+import { registerViews, shellSearch, themeSearch } from '../ael/search';
 import { warmAtlas } from '../atlas/geometry';
 import { ThemeSync } from '../theme/theme';
+import { findPerspective, type WorkbenchPerspective } from '../Workbench';
 import { queryClient } from './queryClient';
 import { Shell } from './Shell';
 import {
@@ -71,6 +72,8 @@ const shellRoute = createRoute({
   },
 });
 
+let activePerspectives: readonly WorkbenchPerspective[] | undefined;
+
 const systemRoute = createRoute({
   getParentRoute: () => shellRoute,
   path: '/',
@@ -79,7 +82,12 @@ const systemRoute = createRoute({
     if (search.view === undefined || search.view === 'context') {
       throw redirect({ to: '/w/$ws', params, search: { ...search, view: 'graph' }, replace: true });
     }
-    if (search.view === 'graph') warmAtlas();
+    if (
+      search.view === 'graph' ||
+      findPerspective(activePerspectives, search.view)?.usesMap === true
+    ) {
+      warmAtlas();
+    }
   },
   pendingComponent: PagePending,
   errorComponent: PageError,
@@ -172,17 +180,26 @@ const routeTree = rootRoute.addChildren([
   shellRoute.addChildren([systemRoute, entityRoute, fileRoute, changeRoute, checkRoute]),
 ]);
 
-export const router = createRouter({
-  routeTree,
-  basepath: import.meta.env.BASE_URL,
-  context: { queryClient },
-  defaultPreload: 'intent',
-  defaultPendingMs: PENDING_MS,
-  defaultNotFoundComponent: PageNotFound,
-  scrollRestoration: true,
-  // The workspace scrolls in its own column (the shell's), not the window.
-  scrollToTopSelectors: ['#page'],
-});
+export function createWorkbenchRouter(options?: {
+  perspectives?: readonly WorkbenchPerspective[];
+  basepath?: string;
+}) {
+  activePerspectives = options?.perspectives;
+  registerViews(options?.perspectives?.map((p) => p.id) ?? []);
+  return createRouter({
+    routeTree,
+    basepath: options?.basepath ?? import.meta.env.BASE_URL,
+    context: { queryClient },
+    defaultPreload: 'intent',
+    defaultPendingMs: PENDING_MS,
+    defaultNotFoundComponent: PageNotFound,
+    scrollRestoration: true,
+    // The workspace scrolls in its own column (the shell's), not the window.
+    scrollToTopSelectors: ['#page'],
+  });
+}
+
+export const router = createWorkbenchRouter();
 
 declare module '@tanstack/react-router' {
   interface Register {

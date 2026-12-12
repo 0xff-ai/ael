@@ -71,6 +71,8 @@ interface CanvasProps {
   /** The edges drawn at rest (the overlays'); a lit node's own edges show besides. */
   edges: readonly AtlasEdge[];
   highlight: Highlight;
+  /** Keep the entire highlight lit regardless of hover or selection. */
+  fixed?: boolean;
   /** Flow step numbers drawn (the flows overlay). */
   steps: boolean;
   spotlight?: Spotlight;
@@ -372,7 +374,7 @@ export function Canvas(props: CanvasProps) {
   const { forbidsByNode, litKeys } = useMemo(() => {
     const forbids = new Map<string, ForbidRole>();
     if (!highlighting) return { forbidsByNode: forbids, litKeys: props.highlight.keys };
-    if (anchor === undefined) {
+    if (anchor === undefined || props.fixed === true) {
       for (const e of projection.edges) {
         if (e.rel === 'forbids' && props.highlight.edges.has(e.id)) {
           forbids.set(e.dst, 'forbidden');
@@ -400,7 +402,14 @@ export function Canvas(props: CanvasProps) {
       forbids.set(e.dst, usedByAnchor.has(e.dst) ? 'partial' : 'forbidden');
     }
     return { forbidsByNode: forbids, litKeys: activeKeys };
-  }, [highlighting, projection.edges, props.highlight.edges, props.highlight.keys, anchor]);
+  }, [
+    highlighting,
+    projection.edges,
+    props.highlight.edges,
+    props.highlight.keys,
+    props.fixed,
+    anchor,
+  ]);
   const surfaces = useMemo(() => containerSurfaces(g.nodes, atlasNodes), [g.nodes, atlasNodes]);
   const frameTitle =
     projection.level.kind === 'scope'
@@ -469,7 +478,12 @@ export function Canvas(props: CanvasProps) {
               />
             );
           })}
-          <Edges {...props} placed={placed} highlighting={highlighting} anchor={anchor} />
+          <Edges
+            {...props}
+            placed={placed}
+            highlighting={highlighting}
+            anchor={props.fixed === true ? undefined : anchor}
+          />
           {g.frame !== undefined && frameTitle !== undefined && (
             // Over the edges: those entering from above pass under the title.
             <span
@@ -505,7 +519,12 @@ export function Canvas(props: CanvasProps) {
               />
             );
           })}
-          <EdgeLabels {...props} placed={placed} highlighting={highlighting} anchor={anchor} />
+          <EdgeLabels
+            {...props}
+            placed={placed}
+            highlighting={highlighting}
+            anchor={props.fixed === true ? undefined : anchor}
+          />
         </div>
       </section>
       <ZoomControls
