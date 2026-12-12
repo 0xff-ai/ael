@@ -234,6 +234,9 @@ function runCi(root: string, opts: CiOptions): void {
       console.log('==> build ael binary');
       runInherited(['cargo', 'build', '--bin', 'ael'], root);
     }
+
+    console.log('==> Pi extension against the AEL binary');
+    runInherited(['node', 'npm/scripts/pi-extension.test.mjs'], root, { AEL_BIN: debugBin });
   }
 
   const aelBin = opts.specOnly
