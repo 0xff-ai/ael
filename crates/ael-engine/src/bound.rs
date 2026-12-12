@@ -10,7 +10,7 @@ use ael_ast::langs::typescript::ts_import_candidates;
 use ael_ast::model::ExternalImport;
 use ael_ast::{
     CompiledGlobSet, IgnoreFilter, ImportRef, RepoFiles, ResolvedImportTarget, SymbolIndex,
-    SymbolSpan, glob_matches, glob_specificity, normalize_repo_path,
+    SymbolSpan, glob_specificity, normalize_repo_path,
 };
 use ael_model::{EdgeRel, Entity, EntityKey, EntityKind, Graph, SymbolRef, VerifierRef};
 
@@ -493,7 +493,7 @@ impl<'a> BoundWorkspace<'a> {
                 self.graph
                     .owned_globs(key)
                     .iter()
-                    .all(|pattern| files.paths().any(|file| glob_matches(pattern, file)))
+                    .all(|pattern| files.any_match(pattern))
             })
     }
 

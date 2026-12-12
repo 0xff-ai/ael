@@ -21,30 +21,26 @@ fn repo_files_lists_tracked_and_untracked_in_scope_files_including_assets() {
 
     let files = repo_files(repo.root());
 
-    assert_eq!(
-        files.kind("src/lib.rs"),
-        Some(RepoFileKind::Source(LanguageId::Rust)),
-        "tracked language files are listed"
-    );
-    assert_eq!(
-        files.kind("src/lib.test.ts"),
-        Some(RepoFileKind::Test(LanguageId::TypeScript)),
-        "test-shaped language files are classified as tests"
-    );
-    for asset in ["spec/Foo.lean", "kernels/k.cu", "ci/build.yml"] {
-        assert_eq!(
-            files.kind(asset),
-            Some(RepoFileKind::Other),
-            "untracked asset {asset} is listed without a language"
+    for included in [
+        "src/lib.rs",
+        "src/lib.test.ts",
+        "spec/Foo.lean",
+        "kernels/k.cu",
+        "ci/build.yml",
+    ] {
+        assert!(
+            files.contains(included),
+            "{included} is in scope and listed"
         );
     }
     for excluded in ["ignored/secret.rs", "vendor/dep.rs", ".ael/kcl.mod"] {
-        assert_eq!(
-            files.kind(excluded),
-            None,
+        assert!(
+            !files.contains(excluded),
             "{excluded} is ignored or excluded and is not a repository file"
         );
     }
+    assert!(files.any_match("spec/**"));
+    assert!(!files.any_match("missing/**"));
     assert_eq!(
         files.with_prefix("spec/").collect::<Vec<_>>(),
         ["spec/Foo.lean"]
@@ -65,12 +61,9 @@ fn repo_files_outside_git_walks_the_directory_with_the_same_scope_rules() {
 
     let files = repo_files(repo.root());
 
-    assert_eq!(files.kind("spec/Foo.lean"), Some(RepoFileKind::Other));
-    assert_eq!(
-        files.kind("src/lib.rs"),
-        Some(RepoFileKind::Source(LanguageId::Rust))
-    );
-    assert_eq!(files.kind("vendor/dep.rs"), None);
+    assert!(files.contains("spec/Foo.lean"));
+    assert!(files.contains("src/lib.rs"));
+    assert!(!files.contains("vendor/dep.rs"));
 }
 
 #[test]
@@ -85,8 +78,8 @@ fn classification_is_a_pure_function_of_the_path() {
         RepoFileKind::Test(LanguageId::TypeScript)
     );
     assert_eq!(
-        classify_repo_path("cmd/main.go").language(),
-        Some(LanguageId::Go)
+        classify_repo_path("cmd/main.go"),
+        RepoFileKind::Source(LanguageId::Go)
     );
-    assert_eq!(classify_repo_path("ci/build.yml").language(), None);
+    assert_eq!(classify_repo_path("ci/build.yml"), RepoFileKind::Other);
 }

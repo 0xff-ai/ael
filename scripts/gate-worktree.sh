@@ -83,8 +83,10 @@ if [[ " ${GATE_ARGS[*]-} " != *" --spec-only "* && ! -d "$WT/ui/node_modules" ]]
   pnpm --dir "$WT/ui" --config.pm-on-fail=ignore install --frozen-lockfile
 fi
 
-echo "==> build ael binary"
-(cd "$WT" && CARGO_TARGET_DIR="$TARGET_DIR" cargo build --bin ael)
+if [[ " ${GATE_ARGS[*]-} " == *" --spec-only "* ]]; then
+  echo "==> build ael binary"
+  (cd "$WT" && CARGO_TARGET_DIR="$TARGET_DIR" cargo build --bin ael)
+fi
 
 echo "==> scripts/gate.sh ${GATE_ARGS[*]-}"
 status=0

@@ -4,7 +4,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
-use ael_ast::{LabelSpan, LanguageId, glob_matches};
+use ael_ast::{LabelSpan, LanguageId};
 use ael_model::{
     CodeRef, Diagnostic, EdgeRel, EntityKey, EntityKind, GoverningDecision, Graph,
     MergedImplBinding, Rule, SymbolRef, VerifierRef,
@@ -111,11 +111,7 @@ impl BoundWorkspace<'_> {
         for entity in graph.entities.values() {
             if expect_source && entity.key.kind == EntityKind::Component {
                 for pat in graph.owned_globs(&entity.key) {
-                    if !self
-                        .repo_files()
-                        .paths()
-                        .any(|file| glob_matches(pat, file))
-                    {
+                    if !self.repo_files().any_match(pat) {
                         findings.push(
                             Diagnostic::new(
                                 Rule::BindBrokenAnchor,
