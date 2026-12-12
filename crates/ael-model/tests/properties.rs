@@ -17,7 +17,9 @@ fn draw_entity_kind(tc: &TestCase) -> EntityKind {
 }
 
 fn draw_valid_id(tc: &TestCase) -> String {
-    tc.draw(gs::from_regex("[a-z][a-z0-9_.-]{0,18}(::[a-z][a-z0-9_-]{0,10})?"))
+    tc.draw(gs::from_regex(
+        "[a-z][a-z0-9_.-]{0,18}(::[a-z][a-z0-9_-]{0,10})?",
+    ))
 }
 
 fn make_component(id: &str, title: &str, statement: &str, uses: &[&str]) -> Entity {

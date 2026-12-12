@@ -899,11 +899,7 @@ mod tests {
                 true,
                 "their lists are joined and duplicates are dropped",
             ),
-            (
-                "impl.Bind",
-                false,
-                "or by its nearest ancestor with `owns`",
-            ),
+            ("impl.Bind", false, "or by its nearest ancestor with `owns`"),
             (
                 "impl.Bind",
                 false,
@@ -921,11 +917,7 @@ mod tests {
             ("security.Bind", true, "takes in untrusted data when"),
             ("security.Bind", false, "Unset means `\"trusted\"`"),
             ("security.Bind", false, "Unset means `\"internal\"`"),
-            (
-                "security.Bind",
-                false,
-                "is protected from untrusted writes",
-            ),
+            ("security.Bind", false, "is protected from untrusted writes"),
             ("security.Bind", false, "`preserves` does not"),
         ];
 

@@ -2335,12 +2335,18 @@ fn python_forbidden_import_precedent_reads_the_same_name_through_an_allowed_modu
         )
         .write("api/__init__.py", "")
         .write("api/bad.py", "from store.client import Client\n")
-        .write("api/good.py", "import facade\n\ndef run():\n    return facade.Client()\n");
+        .write(
+            "api/good.py",
+            "import facade\n\ndef run():\n    return facade.Client()\n",
+        );
     repo.commit("baseline");
     // A module that only re-exports the store's class would reach the store itself.
     assert_eq!(
         facade_precedent(&repo, "api/bad.py"),
-        Some("precedent: api/good.py:1 imports `Client` from `facade` (component.facade).".to_owned())
+        Some(
+            "precedent: api/good.py:1 imports `Client` from `facade` (component.facade)."
+                .to_owned()
+        )
     );
 }
 

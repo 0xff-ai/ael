@@ -554,11 +554,8 @@ impl ReconcileReport {
                 for owner in &owners {
                     *primary_owned_counts.entry(owner.clone()).or_insert(0) += 1;
                 }
-                let all_owners: Vec<EntityKey> = bound
-                    .file_components(file)
-                    .into_iter()
-                    .cloned()
-                    .collect();
+                let all_owners: Vec<EntityKey> =
+                    bound.file_components(file).into_iter().cloned().collect();
                 if all_owners.len() > 1 && has_unrelated_owners(&all_owners) {
                     let all_ids: Vec<String> = all_owners
                         .iter()
@@ -783,12 +780,14 @@ impl ReconcileReport {
         }
         let mut failing_forbids: Vec<FailingForbidRow> = forbid_groups
             .into_iter()
-            .map(|((from, to), (violation_count, samples))| FailingForbidRow {
-                from,
-                to,
-                violation_count,
-                samples,
-            })
+            .map(
+                |((from, to), (violation_count, samples))| FailingForbidRow {
+                    from,
+                    to,
+                    violation_count,
+                    samples,
+                },
+            )
             .collect();
         failing_forbids.sort_by(|a, b| {
             Reverse(a.violation_count)
@@ -863,16 +862,15 @@ impl ReconcileReport {
                     if let Some(owners) = file_owners.get(&pair.file_a) {
                         let comp = &owners[0];
                         if focus_set.is_empty() || focus_set.contains(comp) {
-                            prod_test_by_comp
-                                .entry(comp.clone())
-                                .or_default()
-                                .push(ProdTestCoChangeRow {
+                            prod_test_by_comp.entry(comp.clone()).or_default().push(
+                                ProdTestCoChangeRow {
                                     component: comp.clone(),
                                     prod_file: pair.file_a.clone(),
                                     test_file: pair.file_b.clone(),
                                     shared_commits: pair.shared_commits,
                                     jaccard: pair.jaccard,
-                                });
+                                },
+                            );
                         }
                     }
                 } else if b_is_prod
@@ -882,16 +880,15 @@ impl ReconcileReport {
                 {
                     let comp = &owners[0];
                     if focus_set.is_empty() || focus_set.contains(comp) {
-                        prod_test_by_comp
-                            .entry(comp.clone())
-                            .or_default()
-                            .push(ProdTestCoChangeRow {
+                        prod_test_by_comp.entry(comp.clone()).or_default().push(
+                            ProdTestCoChangeRow {
                                 component: comp.clone(),
                                 prod_file: pair.file_b.clone(),
                                 test_file: pair.file_a.clone(),
                                 shared_commits: pair.shared_commits,
                                 jaccard: pair.jaccard,
-                            });
+                            },
+                        );
                     }
                 }
             }
@@ -1089,9 +1086,7 @@ impl ReconcileReport {
             show_absences: !self.empty_spec && show("absences"),
             show_forbids: !self.empty_spec && show("failing-forbids"),
             show_one_way: !self.empty_spec && show("one-way"),
-            show_cochange: !self.empty_spec
-                && self.git.has_usable_history()
-                && show("cochange"),
+            show_cochange: !self.empty_spec && self.git.has_usable_history() && show("cochange"),
             show_cohesion: !self.empty_spec && show("cohesion"),
         };
         template.render().expect("reconcile template renders")

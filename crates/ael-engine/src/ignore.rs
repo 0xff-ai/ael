@@ -117,9 +117,7 @@ pub(crate) fn is_test_path(path: &str) -> bool {
                 return true;
             }
             if let Some((stem, _ext)) = part.rsplit_once('.')
-                && (stem.ends_with("_test")
-                    || stem.ends_with(".test")
-                    || stem.ends_with(".spec"))
+                && (stem.ends_with("_test") || stem.ends_with(".test") || stem.ends_with(".spec"))
             {
                 return true;
             }

@@ -177,12 +177,10 @@ impl<'a> CodeDriftComparer<'a> {
     ) -> Vec<(&'a SymbolSpan, String, &'a EntityKey)> {
         let mut reported = BTreeSet::new();
         let mut out = Vec::new();
-        for (span, key) in
-            changed_signature_spans(
-                self.before_index().file(file),
-                self.after.index().file(file),
-            )
-        {
+        for (span, key) in changed_signature_spans(
+            self.before_index().file(file),
+            self.after.index().file(file),
+        ) {
             if !self.after.has_concrete_owner(span) || !reported.insert(key.clone()) {
                 continue;
             }

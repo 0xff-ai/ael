@@ -333,7 +333,10 @@ pub struct RepoScan {
 }
 
 fn matches_prefix(file: &str, prefix: Option<&str>) -> bool {
-    let Some(prefix) = prefix.map(|p| p.trim_end_matches('/')).filter(|p| !p.is_empty()) else {
+    let Some(prefix) = prefix
+        .map(|p| p.trim_end_matches('/'))
+        .filter(|p| !p.is_empty())
+    else {
         return true;
     };
     file == prefix
@@ -788,7 +791,9 @@ impl RepoScan {
                 let imports = if opts.limit == 0 {
                     imps.into_iter().collect()
                 } else {
-                    imps.into_iter().take(MAX_EXTERNAL_TARGETS_PER_ROW).collect()
+                    imps.into_iter()
+                        .take(MAX_EXTERNAL_TARGETS_PER_ROW)
+                        .collect()
                 };
                 GroupExternalImports {
                     group,

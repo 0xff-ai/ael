@@ -15,6 +15,9 @@ for arg in "$@"; do
 done
 
 if [[ "$SPEC_ONLY" -eq 0 ]]; then
+  echo "==> cargo fmt --check"
+  cargo fmt --all -- --check
+
   echo "==> cargo clippy"
   cargo clippy --workspace --all-targets -- -D warnings
 

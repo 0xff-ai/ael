@@ -9,8 +9,7 @@ use ael_model::{
     ComponentForbid, ComponentUse, ConfigGateSpec, ContextEnvelope, ContractNoteCode,
     ContractNoteDto, CorpusStatus, CoverageSummary, DecisionRefDto, Diagnostic, EdgeRel,
     EditContract, EditContractBatch, EditContractItem, Effect, EffectForbidDto, EffectiveForbid,
-    Entity,
-    EntityBody, EntityConfigGate, EntityKey, EntityKind, FileKind, ForbidRuleDto,
+    Entity, EntityBody, EntityConfigGate, EntityKey, EntityKind, FileKind, ForbidRuleDto,
     GitHistoryStatus, GitRevisions, GitState, Graph, HistoryGitProvenance, HistoryReport,
     MapLockStatus, MapReport, OpTransitiveClosure, OperationFootprint, OwnerRef, RenderedContext,
     ScopeLevel, ScopedRuleDto, ShowEntityDetail, SourceLoc, TokenBudget, VerifierRef, Workspace,
@@ -184,7 +183,8 @@ pub(crate) fn build_bundle(root: &Path, ws: &Workspace, git: GitMetadata) -> Wor
         if let Some(lines) = source_lines {
             sources.insert(idx, lines);
         }
-        let contract = build_file_contract(&ws.graph, &compiled_globs, &file, has_source, corpus_status);
+        let contract =
+            build_file_contract(&ws.graph, &compiled_globs, &file, has_source, corpus_status);
         file_index.insert(
             file,
             FileIndexEntry {
@@ -253,7 +253,8 @@ fn relativize_entity(entity: &Entity, root: &Path) -> Entity {
 fn relativize_text(text: &str, root: &Path) -> String {
     let root_str = root.to_string_lossy();
     let with_slash = format!("{root_str}/");
-    text.replace(&with_slash, "").replace(root_str.as_ref(), ".")
+    text.replace(&with_slash, "")
+        .replace(root_str.as_ref(), ".")
 }
 
 fn build_graph_report(root: &Path, ws: &Workspace, compile_errors: &[String]) -> GraphReport {
@@ -323,7 +324,10 @@ fn build_entity_context(
 ) -> (RenderedContext, Vec<String>) {
     let root_keys: BTreeSet<EntityKey> = BTreeSet::from([seed.key.clone()]);
     let mut direct_invariants: BTreeSet<EntityKey> = BTreeSet::new();
-    if matches!(seed.key.kind, EntityKind::Invariant | EntityKind::Constraint) {
+    if matches!(
+        seed.key.kind,
+        EntityKind::Invariant | EntityKind::Constraint
+    ) {
         direct_invariants.insert(seed.key.clone());
     }
 
@@ -335,7 +339,10 @@ fn build_entity_context(
             continue;
         }
         included.insert(edge.dst.clone());
-        if matches!(edge.dst.kind, EntityKind::Invariant | EntityKind::Constraint) {
+        if matches!(
+            edge.dst.kind,
+            EntityKind::Invariant | EntityKind::Constraint
+        ) {
             direct_invariants.insert(edge.dst.clone());
             non_uses_first_hop.insert(edge.dst.clone());
         } else if !matches!(edge.rel, EdgeRel::Uses | EdgeRel::UsesPart) {
@@ -347,7 +354,10 @@ fn build_entity_context(
             continue;
         }
         included.insert(edge.src.clone());
-        if matches!(edge.src.kind, EntityKind::Invariant | EntityKind::Constraint) {
+        if matches!(
+            edge.src.kind,
+            EntityKind::Invariant | EntityKind::Constraint
+        ) {
             direct_invariants.insert(edge.src.clone());
             non_uses_first_hop.insert(edge.src.clone());
         } else if !matches!(edge.rel, EdgeRel::Uses | EdgeRel::UsesPart) {
@@ -388,7 +398,10 @@ fn build_entity_context(
                     )
                 {
                     if is_locus
-                        && matches!(edge.dst.kind, EntityKind::Invariant | EntityKind::Constraint)
+                        && matches!(
+                            edge.dst.kind,
+                            EntityKind::Invariant | EntityKind::Constraint
+                        )
                     {
                         direct_invariants.insert(edge.dst.clone());
                     }
@@ -450,7 +463,10 @@ fn build_entity_context(
             included.insert(state_key.clone());
             non_peer_entities.insert(state_key.clone());
             for edge in graph.incoming(state_key) {
-                if matches!(edge.src.kind, EntityKind::Invariant | EntityKind::Constraint) {
+                if matches!(
+                    edge.src.kind,
+                    EntityKind::Invariant | EntityKind::Constraint
+                ) {
                     if is_local_state {
                         direct_invariants.insert(edge.src.clone());
                     }
@@ -472,7 +488,10 @@ fn build_entity_context(
                     EntityKind::Invariant | EntityKind::Constraint | EntityKind::Assumption
                 ) {
                     if is_self_op
-                        && matches!(edge.dst.kind, EntityKind::Invariant | EntityKind::Constraint)
+                        && matches!(
+                            edge.dst.kind,
+                            EntityKind::Invariant | EntityKind::Constraint
+                        )
                     {
                         direct_invariants.insert(edge.dst.clone());
                     }
@@ -481,7 +500,10 @@ fn build_entity_context(
                 }
             }
             for edge in graph.incoming(callee) {
-                if matches!(edge.src.kind, EntityKind::Invariant | EntityKind::Constraint) {
+                if matches!(
+                    edge.src.kind,
+                    EntityKind::Invariant | EntityKind::Constraint
+                ) {
                     if is_self_op {
                         direct_invariants.insert(edge.src.clone());
                     }
@@ -953,11 +975,7 @@ fn build_file_contract(
                 }
             }
         }
-        if let Some(comp) = graph
-            .entities
-            .get(owner_key)
-            .and_then(|e| e.as_component())
-        {
+        if let Some(comp) = graph.entities.get(owner_key).and_then(|e| e.as_component()) {
             for u in &comp.uses {
                 uses_set.insert(u.target.key().to_string());
             }
@@ -988,9 +1006,7 @@ fn build_file_contract(
             for entity in graph.entities.values() {
                 if !seen_rules.contains(&entity.key) {
                     match &entity.body {
-                        EntityBody::Invariant(spec)
-                            if spec.scope.contains(target_key) =>
-                        {
+                        EntityBody::Invariant(spec) if spec.scope.contains(target_key) => {
                             seen_rules.insert(entity.key.clone());
                             invariants.push(ScopedRuleDto {
                                 entity: entity.key.to_string(),
@@ -1001,9 +1017,7 @@ fn build_file_contract(
                                 via: target_key.to_string(),
                             });
                         }
-                        EntityBody::Constraint(spec)
-                            if spec.scope.contains(target_key) =>
-                        {
+                        EntityBody::Constraint(spec) if spec.scope.contains(target_key) => {
                             seen_rules.insert(entity.key.clone());
                             constraints.push(ScopedRuleDto {
                                 entity: entity.key.to_string(),
@@ -1109,7 +1123,9 @@ mod tests {
             return matches_schema(document, target, wire);
         }
         if let Some(options) = schema["anyOf"].as_array() {
-            return options.iter().any(|opt| matches_schema(document, opt, wire));
+            return options
+                .iter()
+                .any(|opt| matches_schema(document, opt, wire));
         }
         if let Some(options) = schema["oneOf"].as_array() {
             return options

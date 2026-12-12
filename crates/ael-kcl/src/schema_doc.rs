@@ -1767,11 +1767,7 @@ fn format_type(ty: &Type) -> String {
             let params = func
                 .params_ty
                 .as_ref()
-                .map(|list| {
-                    list.iter()
-                        .map(|p| format_type(&p.node))
-                        .join(", ")
-                })
+                .map(|list| list.iter().map(|p| format_type(&p.node)).join(", "))
                 .unwrap_or_default();
             match &func.ret_ty {
                 Some(ret) => format!("({params}) -> {}", format_type(&ret.node)),

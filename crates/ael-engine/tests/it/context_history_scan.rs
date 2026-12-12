@@ -1757,18 +1757,32 @@ fn scan_makes_each_nested_go_module_and_named_python_project_a_build_unit() {
     let repo = TestRepo::new();
     repo.write("go.mod", "module example.com/root\n\ngo 1.22\n")
         .write("cmd/main.go", "package main\n\nfunc main() {}\n")
-        .write("server/go.mod", "module example.com/root/server\n\ngo 1.22\n")
+        .write(
+            "server/go.mod",
+            "module example.com/root/server\n\ngo 1.22\n",
+        )
         .write("server/api/api.go", "package api\n\nfunc Serve() {}\n")
         .write("server/store/store.go", "package store\n\nfunc Open() {}\n")
         .write("examples/demo/go.mod", "module example.com/demo\n")
         .write("examples/demo/main.go", "package main\n\nfunc main() {}\n")
-        .write("libs/core/pyproject.toml", "[project]\nname = \"acme-core\"\n")
-        .write("libs/core/acme_core/models.py", "def load():\n    return 1\n")
-        .write("libs/tools/pyproject.toml", "[tool.ruff]\nline-length = 100\n")
+        .write(
+            "libs/core/pyproject.toml",
+            "[project]\nname = \"acme-core\"\n",
+        )
+        .write(
+            "libs/core/acme_core/models.py",
+            "def load():\n    return 1\n",
+        )
+        .write(
+            "libs/tools/pyproject.toml",
+            "[tool.ruff]\nline-length = 100\n",
+        )
         .write("libs/tools/run.py", "def run():\n    return 2\n");
 
     let mut engine = ael_engine::Engine::new(ael_engine::EngineConfig::new(repo.root())).unwrap();
-    let scan = engine.scan_report(&ael_engine::ScanOptions::default()).unwrap();
+    let scan = engine
+        .scan_report(&ael_engine::ScanOptions::default())
+        .unwrap();
     let units: Vec<(ael_engine::BuildUnitKind, &str, &str)> = scan
         .build_units
         .items
@@ -1800,9 +1814,16 @@ fn scan_makes_each_nested_go_module_and_named_python_project_a_build_unit() {
         Some(&("server", 2)),
         "{groups:?}"
     );
-    assert!(groups.iter().all(|(group, _)| !group.starts_with("server/")), "{groups:?}");
+    assert!(
+        groups
+            .iter()
+            .all(|(group, _)| !group.starts_with("server/")),
+        "{groups:?}"
+    );
 
-    let jsonl = engine.scan_jsonl(&ael_engine::ScanOptions::default()).unwrap();
+    let jsonl = engine
+        .scan_jsonl(&ael_engine::ScanOptions::default())
+        .unwrap();
     let unit_of = |path: &str| {
         jsonl
             .lines()
@@ -1810,8 +1831,14 @@ fn scan_makes_each_nested_go_module_and_named_python_project_a_build_unit() {
             .find(|row| row["record_type"] == "file" && row["file"] == path)
             .map(|row| row["unit"].clone())
     };
-    assert_eq!(unit_of("server/store/store.go"), Some(json!("example.com/root/server")));
-    assert_eq!(unit_of("libs/core/acme_core/models.py"), Some(json!("acme-core")));
+    assert_eq!(
+        unit_of("server/store/store.go"),
+        Some(json!("example.com/root/server"))
+    );
+    assert_eq!(
+        unit_of("libs/core/acme_core/models.py"),
+        Some(json!("acme-core"))
+    );
     assert_eq!(unit_of("cmd/main.go"), Some(json!("example.com/root")));
 }
 
@@ -1852,7 +1879,13 @@ fn scan_counts_go_and_python_importers_per_package_level_name() {
         .items
         .iter()
         .filter(|row| matches!(row.file.as_str(), "store/store.go" | "py/conf.py"))
-        .map(|row| (row.symbol.as_str(), row.importer_count, row.precision.as_str()))
+        .map(|row| {
+            (
+                row.symbol.as_str(),
+                row.importer_count,
+                row.precision.as_str(),
+            )
+        })
         .collect();
     assert_eq!(
         rows,
@@ -1906,7 +1939,9 @@ fn scan_leaves_generated_go_symbols_out_of_counts_and_lists_but_indexes_them() {
     assert!(summary.contains("1 generated file"), "{summary}");
     assert_eq!(scan.file_count, 2, "generated files stay in scope");
 
-    let jsonl = engine.scan_jsonl(&ael_engine::ScanOptions::default()).unwrap();
+    let jsonl = engine
+        .scan_jsonl(&ael_engine::ScanOptions::default())
+        .unwrap();
     assert!(!jsonl.contains("\"symbol\":\"KVServer\""), "{jsonl}");
 
     let index = SymbolIndex::build(repo.root(), &[]);
@@ -1919,4 +1954,3 @@ fn scan_leaves_generated_go_symbols_out_of_counts_and_lists_but_indexes_them() {
         "generated declarations stay indexed for anchors"
     );
 }
-

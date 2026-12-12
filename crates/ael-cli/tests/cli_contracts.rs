@@ -161,9 +161,7 @@ fn check_json_contract(
 
     match expected_rule {
         None => {
-            let eval = report
-                .evaluated()
-                .expect("passing check must be evaluated");
+            let eval = report.evaluated().expect("passing check must be evaluated");
             assert!(report.passed());
             assert_eq!(report.error_count(), 0);
             assert!(eval.diagnostics.is_empty());
@@ -419,7 +417,10 @@ fn edit_contract_json_contract(
             }
         }
         EditContractItem::Error { error, .. } => {
-            panic!("expected Ok edit contract for {}, got {error:?}", targets[0]);
+            panic!(
+                "expected Ok edit contract for {}, got {error:?}",
+                targets[0]
+            );
         }
     }
 
