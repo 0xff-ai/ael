@@ -9,12 +9,16 @@ import { Overview } from '../../chrome/Overview';
 import { SpecPane } from '../../chrome/SpecPane';
 import { MapView } from '../../review/MapView';
 import { RepoScanView } from '../../review/RepoScanView';
+import { findPerspective, useWorkbenchPerspectives } from '../../Workbench';
 import { Document, DocumentRow, SubjectHeader } from '../document';
 import { DelayedReading, ErrorMessage } from '../states';
 import { GraphView } from './Graph';
 import { Monograph } from './Monograph';
 
 export function SystemSubject({ ws, search }: { ws: string; search: ShellSearch }) {
+  const extraPerspectives = useWorkbenchPerspectives();
+  const custom = findPerspective(extraPerspectives, search.view);
+  if (custom !== undefined) return <>{custom.render({ ws, search })}</>;
   if (search.view === 'read') return <Monograph ws={ws} search={search} />;
   if (search.view === 'graph') return <GraphView ws={ws} search={search} />;
   if (search.view === 'spec') return <SpecView ws={ws} search={search} />;

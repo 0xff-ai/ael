@@ -27,7 +27,7 @@ const FileExplorer = lazy(() =>
 );
 
 export type Subject =
-  | { kind: 'system'; view: 'overview' | 'read' | 'graph' | 'spec' }
+  | { kind: 'system'; view: string }
   | { kind: 'entity'; key: string }
   | { kind: 'file'; path: string }
   | { kind: 'change' }

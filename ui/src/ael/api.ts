@@ -66,7 +66,8 @@ async function getJson(path: string): Promise<unknown> {
   return json;
 }
 
-const snapshotRoot = `${import.meta.env.BASE_URL}demo-data/`;
+export const snapshotRoot = `${import.meta.env.BASE_URL}demo-data/`;
+export const workspaceApiBase = (ws: string): string => `/api/w/${encodeURIComponent(ws)}`;
 const unavailable = () =>
   new ApiError(400, 'snapshot_unavailable', 'Unavailable in this snapshot.');
 const snapshotCache = new Map<string, Promise<unknown>>();

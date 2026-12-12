@@ -57,6 +57,15 @@ const revision = z
   .refine((s) => !s.startsWith('-'));
 const flag = z.boolean().optional().catch(undefined);
 
+const BUILT_IN_VIEWS = new Set(['graph', 'overview', 'read', 'context', 'spec']);
+const customViews = new Set<string>();
+
+/** Register custom perspective `?view=<id>` values accepted by `shellSearch`. */
+export function registerViews(ids: readonly string[]): void {
+  customViews.clear();
+  for (const id of ids) customViews.add(id);
+}
+
 export const themeSearch = z.object({
   theme: z.enum(THEMES).optional().catch(undefined),
 });
@@ -77,7 +86,11 @@ export const shellSearch = themeSearch.extend({
   // System: `graph` the atlas (where `/w/$ws` lands), `overview` the verdict and the system's
   // parts, `read` the whole spec as one document, `spec` the full-screen `.ael` source browser;
   // entity: `context` is what `ael inspect` gives an agent.
-  view: z.enum(['graph', 'overview', 'read', 'context', 'spec']).optional().catch(undefined),
+  view: z
+    .string()
+    .refine((v) => BUILT_IN_VIEWS.has(v) || customViews.has(v))
+    .optional()
+    .catch(undefined),
   /** Monograph order. Absent: by layer. */
   order: z.enum(ORDERS).optional().catch(undefined),
   /** Monograph and graph scope: one component and what it owns. */

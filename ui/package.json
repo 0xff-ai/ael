@@ -2,6 +2,10 @@
   "name": "ael-ui",
   "private": true,
   "type": "module",
+  "exports": {
+    ".": "./src/index.ts",
+    "./styles.css": "./src/styles.css"
+  },
   "packageManager": "pnpm@10.26.2",
   "engines": {
     "node": ">=22.18"
