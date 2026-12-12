@@ -1,6 +1,7 @@
-//! The `ael doc commands` topic, rendered from the clap command tree.
+//! The `ael doc` topics only the CLI can serve: `commands`, rendered from the clap command tree,
+//! and `skill`, the agent skill the CLI embeds and installs.
 //!
-//! Only the CLI can see clap, so this topic lives here. `ael_doc` and `ael://doc` do not list it.
+//! The engine sees neither clap nor the skill, so `ael_doc` and `ael://doc` do not list them.
 
 use std::fmt::Write as _;
 
@@ -8,17 +9,21 @@ use ael_engine::render::md_cell;
 use ael_engine::{DocReport, DocSection, EngineError, doc_reference};
 use clap::{Arg, Command, CommandFactory as _};
 
+use crate::hook::SKILL;
 use crate::{Cli, EXIT_CODES};
 
 /// Topic name and section kind of the command reference.
 pub(crate) const COMMANDS_TOPIC: &str = "commands";
 
-/// What the CLI adds to the engine's topic index, which cannot name a topic it does not serve.
-const INDEX_ENTRY: &str = "\n\n## Commands\n- `commands` — every command with its usage and options, as `--help` prints them\n";
+/// Topic name and section kind of the embedded agent skill.
+pub(crate) const SKILL_TOPIC: &str = "skill";
 
-/// Resolve `ael doc` topics: `commands` here, every other topic in the engine, in request order.
+/// What the CLI adds to the engine's topic index, which cannot name a topic it does not serve.
+const INDEX_ENTRY: &str = "\n\n## Commands\n- `commands` — every command with its usage and options, as `--help` prints them\n\n## Agent skill\n- `skill` — the `ael` agent skill that `ael setup` installs, for an agent that has not loaded it\n";
+
+/// Resolve `ael doc` topics: the CLI's own here, every other topic in the engine, in request order.
 pub(crate) fn doc_report(topics: &[String], full: bool) -> Result<DocReport, EngineError> {
-    if !topics.iter().any(|topic| is_commands_topic(topic)) {
+    if !topics.iter().any(|topic| cli_topic(topic).is_some()) {
         let mut report = doc_reference(topics, full)?;
         if topics.iter().all(|topic| topic.trim().is_empty()) {
             for section in &mut report.sections {
@@ -38,13 +43,13 @@ pub(crate) fn doc_report(topics: &[String], full: bool) -> Result<DocReport, Eng
         .map(|topic| topic.trim())
         .filter(|topic| !topic.is_empty())
     {
-        if is_commands_topic(topic) {
+        if let Some((name, render)) = cli_topic(topic) {
             append_engine_topics(&mut report, &mut pending, full)?;
-            report.topics.push(COMMANDS_TOPIC.to_owned());
+            report.topics.push(name.to_owned());
             report.sections.push(DocSection {
-                topic: COMMANDS_TOPIC.to_owned(),
-                kind: COMMANDS_TOPIC.to_owned(),
-                markdown: render_commands_markdown(),
+                topic: name.to_owned(),
+                kind: name.to_owned(),
+                markdown: render(),
                 rules: None,
             });
         } else {
@@ -55,8 +60,17 @@ pub(crate) fn doc_report(topics: &[String], full: bool) -> Result<DocReport, Eng
     Ok(report)
 }
 
-fn is_commands_topic(topic: &str) -> bool {
-    topic.trim().eq_ignore_ascii_case(COMMANDS_TOPIC)
+/// The canonical name of a topic the CLI serves itself, and the function that renders it.
+type CliTopic = (&'static str, fn() -> String);
+
+fn cli_topic(topic: &str) -> Option<CliTopic> {
+    let topics: [CliTopic; 2] = [
+        (COMMANDS_TOPIC, render_commands_markdown),
+        (SKILL_TOPIC, || SKILL.to_owned()),
+    ];
+    topics
+        .into_iter()
+        .find(|(name, _)| topic.trim().eq_ignore_ascii_case(name))
 }
 
 fn append_engine_topics(
@@ -276,7 +290,7 @@ mod tests {
     }
 
     #[test]
-    fn index_lists_the_commands_topic() {
+    fn index_lists_the_cli_topics() {
         let report = doc_report(&[], false).expect("index renders");
         assert_eq!(report.sections.len(), 1);
         assert!(
@@ -284,18 +298,36 @@ mod tests {
             "{}",
             report.sections[0].markdown
         );
+        for topic in [COMMANDS_TOPIC, SKILL_TOPIC] {
+            assert!(
+                INDEX_ENTRY.contains(&format!("\n- `{topic}` — ")),
+                "{topic}"
+            );
+        }
     }
 
     #[test]
-    fn doc_report_keeps_request_order_around_commands() {
+    fn skill_topic_prints_the_embedded_skill_verbatim() {
+        for topic in ["skill", " Skill "] {
+            let report = doc_report(&[topic.to_owned()], false).expect("skill topic resolves");
+            assert_eq!(report.topics, [SKILL_TOPIC]);
+            assert_eq!(report.sections.len(), 1);
+            assert_eq!(report.sections[0].kind, SKILL_TOPIC);
+            assert_eq!(report.render_markdown(), SKILL);
+        }
+    }
+
+    #[test]
+    fn doc_report_keeps_request_order_around_cli_topics() {
         let topics = [
             "rules".to_owned(),
             "Commands".to_owned(),
             "kcl.mod".to_owned(),
+            "skill".to_owned(),
         ];
         let report = doc_report(&topics, false).expect("mixed topics resolve");
         let kinds: Vec<&str> = report.sections.iter().map(|s| s.kind.as_str()).collect();
-        assert_eq!(kinds, ["rules", "commands", "guide"]);
-        assert_eq!(report.topics, ["rules", "commands", "kcl.mod"]);
+        assert_eq!(kinds, ["rules", "commands", "guide", "skill"]);
+        assert_eq!(report.topics, ["rules", "commands", "kcl.mod", "skill"]);
     }
 }
