@@ -1,9 +1,7 @@
 //! The one enumeration of repository files, classified once.
 //!
-//! "Which files are in the repository" and "which files were parsed" are different questions.
-//! [`RepoFiles`] answers the first for every file, including assets such as `.lean`, `.cu`,
-//! `.yml` and `.sql` that have no language adapter. [`crate::SymbolIndex::parsed_files`] answers
-//! the second. Ownership globs, directory ownership, and path resolution must use the former.
+//! [`RepoFiles`] lists every in-scope repository file (including assets without a language
+//! adapter). [`crate::SymbolIndex::parsed_files`] lists only parsed source files.
 
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -13,14 +11,11 @@ use crate::model::LanguageId;
 use crate::paths::normalize_repo_path;
 use crate::query::path_is_test_or_bench;
 
-/// How a repository file is classified. Computed from the path alone.
+/// How a repository file is classified from its path alone.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum RepoFileKind {
-    /// A file with a built-in language adapter whose path does not name a test or benchmark.
     Source(LanguageId),
-    /// A file with a built-in language adapter whose path names a test, spec, or benchmark.
     Test(LanguageId),
-    /// Any other file: assets, configuration, documentation, or a language without an adapter.
     Other,
 }
 
@@ -60,50 +55,28 @@ pub struct RepoFiles {
 }
 
 impl RepoFiles {
-    /// Build the set from repository-relative paths, classifying each once.
+    /// Build the set from repository-relative paths, normalizing and classifying each once.
     #[must_use]
     pub fn from_paths(paths: impl IntoIterator<Item = String>) -> Self {
-        let mut set = Self::default();
-        set.extend_paths(paths);
-        set
-    }
-
-    /// Add repository-relative paths, normalizing separators and classifying each once.
-    pub fn extend_paths(&mut self, paths: impl IntoIterator<Item = String>) {
+        let mut files = BTreeMap::new();
         for path in paths {
             let norm = normalize_repo_path(&path).into_owned();
             let kind = classify_repo_path(&norm);
-            self.files.entry(norm).or_insert(kind);
+            files.entry(norm).or_insert(kind);
         }
+        Self { files }
     }
 
-    /// Number of repository files.
-    #[must_use]
-    pub fn len(&self) -> usize {
-        self.files.len()
-    }
-
-    /// True when no repository file is present.
-    #[must_use]
-    pub fn is_empty(&self) -> bool {
-        self.files.is_empty()
-    }
-
-    /// True iff repository-relative `path` (normalized) is a repository file.
+    /// True iff normalized repository-relative `path` is a repository file.
     #[must_use]
     pub fn contains(&self, path: &str) -> bool {
         self.files.contains_key(normalize_repo_path(path).as_ref())
     }
 
-    /// The classification of repository-relative `path`, if it is a repository file.
+    /// Classification of normalized repository-relative `path`, if present.
     #[must_use]
     pub fn kind(&self, path: &str) -> Option<RepoFileKind> {
         self.files.get(normalize_repo_path(path).as_ref()).copied()
-    }
-
-    /// All repository files in path order, with their classification.
-    pub fn iter(&self) -> impl Iterator<Item = (&str, RepoFileKind)> + '_ {
-        self.files.iter().map(|(path, kind)| (path.as_str(), *kind))
     }
 
     /// All repository-relative paths in path order.
@@ -121,15 +94,15 @@ impl RepoFiles {
 
     /// Repository files that have a built-in language adapter (`Source` or `Test`).
     pub fn language_paths(&self) -> impl Iterator<Item = &str> + '_ {
-        self.iter()
+        self.files
+            .iter()
             .filter(|(_, kind)| kind.language().is_some())
-            .map(|(path, _)| path)
+            .map(|(path, _)| path.as_str())
     }
 }
 
-/// Enumerate every repository file under `repo_root`: tracked files and untracked non-ignored
-/// files, outside `EXCLUDED_DIRS`, with symlinks and submodules omitted. Assets without a
-/// language adapter are included. Outside a Git working tree, this walks the directory.
+/// Enumerate every in-scope repository file under `repo_root` (tracked and untracked
+/// non-ignored, outside `EXCLUDED_DIRS`, symlinks and submodules omitted).
 #[must_use]
 pub fn repo_files(repo_root: &Path) -> RepoFiles {
     RepoFiles::from_paths(repo_scope_files(repo_root))
