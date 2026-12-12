@@ -2,7 +2,7 @@ mod install;
 
 pub use install::Manage;
 pub(crate) use install::{
-    HookStatus, Integration, State, install_integrations, preview_integrations, statuses,
+    HookStatus, Integration, SKILL, State, install_integrations, preview_integrations, statuses,
 };
 
 use std::collections::{BTreeMap, BTreeSet};

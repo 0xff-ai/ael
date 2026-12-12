@@ -231,16 +231,16 @@ impl SetupPlan {
     fn agent_prompt(&self) -> &'static str {
         match self {
             Self::Existing { has_spec: true } => {
-                "Read ael doc onboarding and ael doc authoring, inspect the existing .ael/ spec with ael reconcile, and refine the highest-risk boundaries and invariants with evidence from code and tests."
+                "Run ael doc skill. Read ael doc onboarding and ael doc authoring, inspect the existing .ael/ spec with ael reconcile, and refine the highest-risk boundaries and invariants with evidence from code and tests."
             }
             Self::Existing { has_spec: false } | Self::Agent => {
-                "Read ael doc onboarding and follow its meet-in-the-middle reflexion loop: gather bounded facts with ael scan, write an ownership-only .ael/system.k draft, iterate with ael reconcile, add intent-backed forbids and deepen by risk (R0-R4), then verify with ael check --strict --depth and ael lock."
+                "Run ael doc skill. Read ael doc onboarding and follow its meet-in-the-middle reflexion loop: gather bounded facts with ael scan, write an ownership-only .ael/system.k draft, iterate with ael reconcile, add intent-backed forbids and deepen by risk (R0-R4), then verify with ael check --strict --depth and ael lock."
             }
             Self::Greenfield { .. } => {
-                "Read ael doc authoring. Declare components, forbids, invariants, and decisions in .ael/ before writing code. Run ael check, then use impl.Bind to attach code and verifiers as they land."
+                "Run ael doc skill. Read ael doc authoring. Declare components, forbids, invariants, and decisions in .ael/ before writing code. Run ael check, then use impl.Bind to attach code and verifiers as they land."
             }
             Self::Skip => {
-                "Read ael doc onboarding, run ael scan, and propose conceptual components and boundaries for .ael/system.k."
+                "Run ael doc skill. Read ael doc onboarding, run ael scan, and propose conceptual components and boundaries for .ael/system.k."
             }
         }
     }
@@ -1290,6 +1290,21 @@ mod tests {
             [("Claude Code", "CLAUDE.md"), ("AGENTS.md", "AGENTS.md")]
         );
         assert_eq!(SkillMode::Auto.select(&agents), [Skill, ClaudeSkill]);
+    }
+
+    #[test]
+    fn every_agent_prompt_starts_with_the_skill() {
+        for plan in [
+            SetupPlan::Existing { has_spec: true },
+            SetupPlan::Existing { has_spec: false },
+            SetupPlan::Agent,
+            SetupPlan::Greenfield { starter: true },
+            SetupPlan::Greenfield { starter: false },
+            SetupPlan::Skip,
+        ] {
+            let prompt = plan.agent_prompt();
+            assert!(prompt.starts_with("Run ael doc skill."), "{prompt}");
+        }
     }
 
     #[test]

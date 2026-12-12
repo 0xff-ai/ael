@@ -718,7 +718,7 @@ fn claude_events(doc: &mut Object, edit: Option<&Edit>) -> Result<EventStates> {
     Ok(states)
 }
 
-pub(super) const SKILL: &str = include_str!("../../../../skills/ael/SKILL.md");
+pub(crate) const SKILL: &str = include_str!("../../../../skills/ael/SKILL.md");
 const SKILL_SCOPE: &str = "claude-code-skill";
 const SKILL_MARK: &str = "\n<!-- ael-managed-skill: ";
 
