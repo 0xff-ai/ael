@@ -1341,12 +1341,13 @@ fn ts_path_is_test(path: &Path) -> bool {
     }
     path.file_name()
         .and_then(|n| n.to_str())
-        .is_some_and(|name| {
-            name.ends_with(".test.ts")
-                || name.ends_with(".spec.ts")
-                || name.ends_with(".test.tsx")
-                || name.ends_with(".spec.tsx")
+        .and_then(|name| {
+            LanguageId::TypeScript
+                .extensions()
+                .iter()
+                .find_map(|ext| name.strip_suffix(ext)?.strip_suffix('.'))
         })
+        .is_some_and(|stem| stem.ends_with(".test") || stem.ends_with(".spec"))
 }
 
 fn ts_top_level_exported(node: Node<'_>) -> Option<bool> {
@@ -1389,10 +1390,8 @@ fn extract_ts_var_decl(
             continue;
         };
         let val = child.child_by_field_name("value");
-        if let Some(val) =
-            val.filter(|v| matches!(v.kind(), "arrow_function" | "function_expression"))
-        {
-            let sig = node_header_before(child, src, val.child_by_field_name("body"));
+        if let Some(fn_val) = val.and_then(|v| ts_fn_value_node(v, src)) {
+            let sig = node_header_before(child, src, fn_val.child_by_field_name("body"));
             out.push_decl(
                 DeclSpec::new(child, DeclKind::Function, name)
                     .public(exported)
@@ -1505,9 +1504,7 @@ fn extract_ts_field(
             matches!(t, "private" | "protected")
         });
     let val = member.child_by_field_name("value");
-    let (kind, body) = if let Some(fn_val) =
-        val.filter(|v| matches!(v.kind(), "arrow_function" | "function_expression"))
-    {
+    let (kind, body) = if let Some(fn_val) = val.and_then(|v| ts_fn_value_node(v, src)) {
         (DeclKind::Method, fn_val.child_by_field_name("body"))
     } else {
         (DeclKind::Static, None)
@@ -1522,6 +1519,121 @@ fn extract_ts_field(
     );
 }
 
+fn is_ts_fn_expr(node: Node<'_>) -> bool {
+    matches!(
+        node.kind(),
+        "arrow_function" | "function_expression" | "generator_function"
+    )
+}
+
+fn ts_fn_value_node<'tree>(val: Node<'tree>, src: &[u8]) -> Option<Node<'tree>> {
+    if is_ts_fn_expr(val) {
+        return Some(val);
+    }
+    ts_effect_fn_expr(val, src)
+}
+
+fn ts_effect_fn_expr<'tree>(node: Node<'tree>, src: &[u8]) -> Option<Node<'tree>> {
+    if node.kind() != "call_expression" {
+        return None;
+    }
+    let callee = node.child_by_field_name("function")?;
+    let is_direct = is_effect_fn_callee(callee, src, true);
+    let is_curried = !is_direct
+        && callee.kind() == "call_expression"
+        && callee
+            .child_by_field_name("function")
+            .is_some_and(|inner| is_effect_fn_callee(inner, src, false));
+    if !is_direct && !is_curried {
+        return None;
+    }
+    let args = node.child_by_field_name("arguments")?;
+    let mut fn_arg = first_ts_child(args)?;
+    while fn_arg.kind() == "parenthesized_expression" {
+        let Some(inner) = first_ts_child(fn_arg) else {
+            break;
+        };
+        fn_arg = inner;
+    }
+    is_ts_fn_expr(fn_arg).then_some(fn_arg)
+}
+
+fn is_effect_fn_callee(node: Node<'_>, src: &[u8], allow_untraced: bool) -> bool {
+    let Some(chain) = ts_member_chain(node, src) else {
+        return false;
+    };
+    match chain.as_slice() {
+        ["Effect", "fn"] => true,
+        ["Effect", "fnUntraced"] => allow_untraced,
+        _ => false,
+    }
+}
+
+fn ts_member_chain<'a>(mut node: Node<'_>, src: &'a [u8]) -> Option<Vec<&'a str>> {
+    let mut parts = Vec::new();
+    loop {
+        match node.kind() {
+            "identifier" => {
+                parts.push(node.utf8_text(src).ok()?);
+                parts.reverse();
+                return Some(parts);
+            }
+            "member_expression" => {
+                let prop = node.child_by_field_name("property")?;
+                if prop.kind() != "property_identifier" {
+                    return None;
+                }
+                parts.push(prop.utf8_text(src).ok()?);
+                node = node.child_by_field_name("object")?;
+            }
+            _ => return None,
+        }
+    }
+}
+
+fn is_ts_test_callee(chain: &[&str]) -> bool {
+    match chain {
+        ["Deno", "test"] => true,
+        ["it" | "test", rest @ ..] => {
+            let mut idx = 0;
+            if matches!(
+                rest.get(idx),
+                Some(&("effect" | "scoped" | "live" | "scopedLive"))
+            ) {
+                idx += 1;
+            }
+            let mut saw_prop = false;
+            for &seg in &rest[idx..] {
+                match seg {
+                    "only" | "skip" | "fails" | "concurrent" | "sequential" => {}
+                    "prop" if !saw_prop => saw_prop = true,
+                    _ => return false,
+                }
+            }
+            true
+        }
+        _ => false,
+    }
+}
+
+fn is_ts_suite_callee(func: Node<'_>, src: &[u8]) -> bool {
+    if let Some(chain) = ts_member_chain(func, src) {
+        return match chain.as_slice() {
+            ["describe", rest @ ..] => rest
+                .iter()
+                .all(|seg| matches!(*seg, "only" | "skip" | "concurrent" | "sequential")),
+            _ => false,
+        };
+    }
+    if func.kind() == "call_expression"
+        && let Some(inner_fn) = func.child_by_field_name("function")
+        && let Some(chain) = ts_member_chain(inner_fn, src)
+    {
+        return matches!(chain.as_slice(), ["layer"] | ["it" | "test", "layer"]);
+    }
+    false
+}
+
 fn extract_ts_test_call(
     call: Node<'_>,
     call_fn: Option<Node<'_>>,
@@ -1529,14 +1641,13 @@ fn extract_ts_test_call(
     out: &mut SpanBuilder<'_>,
 ) {
     let src = out.source();
-    let Some(fn_text) = call_fn.and_then(|n| n.utf8_text(src).ok()) else {
+    let Some(fn_node) = call_fn else {
         return;
     };
-    let compact: String = fn_text.split_whitespace().collect();
-    if !matches!(
-        compact.as_str(),
-        "it" | "test" | "it.only" | "test.only" | "it.skip" | "test.skip" | "Deno.test"
-    ) {
+    let Some(chain) = ts_member_chain(fn_node, src) else {
+        return;
+    };
+    if !is_ts_test_callee(&chain) {
         return;
     }
     let Some(raw_title) = test_name.and_then(|n| n.utf8_text(src).ok()) else {
@@ -1548,41 +1659,32 @@ fn extract_ts_test_call(
         return;
     }
 
-    // Collect enclosing `describe("...")` blocks so nested suites get unique qualified test slugs.
-    let mut describes = Vec::new();
+    // Collect enclosing `describe("...")` and `@effect/vitest` `layer(...)("...")` blocks
+    // so nested suites get unique qualified test slugs.
+    let mut suites = Vec::new();
     let mut cur = call.parent();
     while let Some(anc) = cur {
         if anc.kind() == "call_expression"
-            && let Some(anc_fn) = anc
+            && anc
                 .child_by_field_name("function")
+                .is_some_and(|func| is_ts_suite_callee(func, src))
+            && let Some(args) = anc.child_by_field_name("arguments")
+            && let Some(first_str) = first_ts_child(args)
+                .filter(|n| n.kind() == "string")
                 .and_then(|n| n.utf8_text(src).ok())
         {
-            let anc_compact: String = anc_fn.split_whitespace().collect();
-            if matches!(
-                anc_compact.as_str(),
-                "describe" | "describe.only" | "describe.skip"
-            ) && let Some(args) = anc.child_by_field_name("arguments")
-            {
-                let mut w = args.walk();
-                if let Some(first_str) = args
-                    .named_children(&mut w)
-                    .find(|n| n.kind() == "string")
-                    .and_then(|n| n.utf8_text(src).ok())
-                {
-                    let slug = slugify_ts_test_name(strip_quotes(first_str));
-                    if !slug.is_empty() {
-                        describes.push(slug);
-                    }
-                }
+            let slug = slugify_ts_test_name(strip_quotes(first_str));
+            if !slug.is_empty() {
+                suites.push(slug);
             }
         }
         cur = anc.parent();
     }
-    describes.reverse();
-    let qualified = if describes.is_empty() {
+    suites.reverse();
+    let qualified = if suites.is_empty() {
         leaf.clone()
     } else {
-        format!("{}::{leaf}", describes.join("::"))
+        format!("{}::{leaf}", suites.join("::"))
     };
     out.push_decl(
         DeclSpec::new(call, DeclKind::Function, &leaf)
