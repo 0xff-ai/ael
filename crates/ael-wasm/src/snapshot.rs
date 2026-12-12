@@ -10,10 +10,10 @@ use ael_model::{
     ContractNoteDto, CorpusStatus, CoverageSummary, DecisionRefDto, Diagnostic, EdgeRel,
     EditContract, EditContractBatch, EditContractItem, Effect, EffectForbidDto, EffectiveForbid,
     Entity, EntityBody, EntityConfigGate, EntityKey, EntityKind, FileKind, ForbidRuleDto,
-    ForbiddenOrigin,
-    GitHistoryStatus, GitRevisions, GitState, Graph, HistoryGitProvenance, HistoryReport,
-    MapLockStatus, MapReport, OpTransitiveClosure, OperationFootprint, OwnerRef, RenderedContext,
-    ScopeLevel, ScopedRuleDto, ShowEntityDetail, SourceLoc, TokenBudget, VerifierRef, Workspace,
+    ForbiddenOrigin, GitHistoryStatus, GitRevisions, GitState, Graph, HistoryGitProvenance,
+    HistoryReport, MapLockStatus, MapReport, OpTransitiveClosure, OperationFootprint, OwnerRef,
+    RenderedContext, ScopeLevel, ScopedRuleDto, ShowEntityDetail, SourceLoc, TokenBudget,
+    VerifierRef, Workspace,
 };
 use globset::Glob;
 use serde::Serialize;
