@@ -32,14 +32,14 @@ fn asset_match_arms() -> Result<String, Box<dyn std::error::Error>> {
     let pages_marker = dist.join("demo-data");
     if pages_marker.exists() {
         return Err(std::io::Error::other(format!(
-            "ui/dist contains a static GitHub Pages build ({} exists), but `ael` embeds ui/dist as the regular Workbench. Delete ui/dist and rebuild it with `pnpm --dir ui build` (not `pnpm --dir ui run build:pages`, which writes ui/dist-pages).",
+            "ui/dist contains a static GitHub Pages build ({} exists), but `ael` embeds ui/dist as the regular Workbench. Delete ui/dist and rebuild it with `bun run --cwd ui build` (not `bun run --cwd ui build:pages`, which writes ui/dist-pages).",
             pages_marker.display()
         ))
         .into());
     }
     if !dist.join("index.html").is_file() {
         println!(
-            "cargo:warning=ui/dist is absent. Build it with pnpm --dir ui --config.pm-on-fail=ignore build to embed the Workbench."
+            "cargo:warning=ui/dist is absent. Build it with bun run --cwd ui build to embed the Workbench."
         );
         return Ok(String::new());
     }

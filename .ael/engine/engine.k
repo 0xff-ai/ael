@@ -30,7 +30,7 @@ ext.AelContract("workbench_json_schema_registry") {
     contract_surface = "http_api"
     schema_synced = True
     sync_gate = "crates/ael-engine/src/schema.rs (registry_exposes_all_registered_schemas_as_closed_objects, workspace_sources_contain_no_hand_written_schema_impls)"
-    backwards_compat = "Any report struct change requires `cargo build --bin ael && pnpm --dir ui gen:schema && pnpm --dir ui test`."
+    backwards_compat = "Any report struct change requires `cargo build --bin ael && bun run --cwd ui gen:schema && bun run --cwd ui test`."
     preserves = [ref.invariant("closed_derived_wire_schemas")]
 }
 

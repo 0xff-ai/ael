@@ -6,7 +6,7 @@
     ".": "./src/index.ts",
     "./styles.css": "./src/styles.css"
   },
-  "packageManager": "pnpm@10.26.2",
+  "packageManager": "bun@1.4.5",
   "engines": {
     "node": ">=22.18"
   },
@@ -23,11 +23,9 @@
     "e2e": "playwright test",
     "scenarios": "node scripts/scenarios.ts"
   },
-  "pnpm": {
-    "onlyBuiltDependencies": [
-      "koffi"
-    ]
-  },
+  "trustedDependencies": [
+    "koffi"
+  ],
   "dependencies": {
     "@base-ui/react": "^1.9.0",
     "@bjorn3/browser_wasi_shim": "^0.4.2",

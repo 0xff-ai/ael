@@ -80,7 +80,7 @@ ln -s "$TARGET_DIR" "$WT/target"
 
 if [[ " ${GATE_ARGS[*]-} " != *" --spec-only "* && ! -d "$WT/ui/node_modules" ]]; then
   echo "==> install ui dependencies (frozen lockfile)"
-  pnpm --dir "$WT/ui" --config.pm-on-fail=ignore install --frozen-lockfile
+  bun install --cwd "$WT/ui" --frozen-lockfile
 fi
 
 if [[ " ${GATE_ARGS[*]-} " == *" --spec-only "* ]]; then

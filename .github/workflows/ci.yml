@@ -72,30 +72,33 @@ jobs:
           # Pull requests restore main's cache but don't save their own, so they can't evict it.
           save-if: ${{ github.ref == 'refs/heads/main' }}
 
-      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
-          # The version is ui/package.json's `packageManager`; there is no root package.json.
-          package_json_file: ui/package.json
+          bun-version: 1.4.5
 
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24
-          cache: pnpm
-          cache-dependency-path: ui/pnpm-lock.yaml
+
+      - name: Cache Bun packages
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.bun/install/cache
+          key: ${{ runner.os }}-bun-${{ hashFiles('ui/bun.lock') }}
 
       - name: Cache Playwright browsers
         id: playwright-cache
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.cache/ms-playwright
-          key: ${{ runner.os }}-playwright-shell-${{ hashFiles('ui/pnpm-lock.yaml') }}
+          key: ${{ runner.os }}-playwright-shell-${{ hashFiles('ui/bun.lock') }}
 
       - name: Install UI dependencies & Playwright Chromium
         run: |
-          pnpm --dir ui install --frozen-lockfile
-          pnpm --dir ui exec playwright install-deps chromium
+          bun install --cwd ui --frozen-lockfile
+          bun run --cwd ui playwright install-deps chromium
           if [[ "${{ steps.playwright-cache.outputs.cache-hit }}" != "true" ]]; then
-            pnpm --dir ui exec playwright install --only-shell chromium
+            bun run --cwd ui playwright install --only-shell chromium
           fi
 
       # `ui/src/ael/wasm.test.ts` runs the real browser bundle in `target/wasm32-wasip1/`; built

@@ -3,7 +3,7 @@
 // starts from a fresh Git-committed scratch copy of the redis fixture spec; nothing here writes
 // or edits JSON by hand. The script exits non-zero when any scenario's expectation fails.
 //
-// Run from ui/: pnpm scenarios (AEL_BIN names the engine binary when the repo has no build).
+// Run from ui/: bun run scenarios (AEL_BIN names the engine binary when the repo has no build).
 
 import { execFileSync } from 'node:child_process';
 import {

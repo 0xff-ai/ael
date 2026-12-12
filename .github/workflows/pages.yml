@@ -31,21 +31,23 @@ jobs:
         with:
           toolchain: stable
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
-          # The version is ui/package.json's `packageManager`; there is no root package.json.
-          package_json_file: ui/package.json
+          bun-version: 1.4.5
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24
-          cache: pnpm
-          cache-dependency-path: ui/pnpm-lock.yaml
+      - name: Cache Bun packages
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.bun/install/cache
+          key: ${{ runner.os }}-bun-${{ hashFiles('ui/bun.lock') }}
       - name: Cache Playwright browsers
         id: playwright-cache
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.cache/ms-playwright
-          key: ${{ runner.os }}-playwright-chromium-${{ hashFiles('ui/pnpm-lock.yaml') }}
+          key: ${{ runner.os }}-playwright-chromium-${{ hashFiles('ui/bun.lock') }}
       - name: Build AEL
         run: cargo build --locked --release --bin ael
       - name: Export pinned showcase workspaces
@@ -61,14 +63,14 @@ jobs:
         env:
           VITE_BASE_PATH: /ael/
         run: |
-          pnpm --dir ui --config.pm-on-fail=ignore install --frozen-lockfile
-          pnpm --dir ui --config.pm-on-fail=ignore run build:pages
+          bun install --cwd ui --frozen-lockfile
+          bun run --cwd ui build:pages
           if [[ "${{ steps.playwright-cache.outputs.cache-hit }}" == "true" ]]; then
-            pnpm --dir ui --config.pm-on-fail=ignore exec playwright install-deps chromium
+            bun run --cwd ui playwright install-deps chromium
           else
-            pnpm --dir ui --config.pm-on-fail=ignore exec playwright install --with-deps chromium
+            bun run --cwd ui playwright install --with-deps chromium
           fi
-          pnpm --dir ui --config.pm-on-fail=ignore exec playwright test -c playwright.pages.config.ts
+          bun run --cwd ui playwright test -c playwright.pages.config.ts
       - uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0
         with:
           path: ui/dist-pages

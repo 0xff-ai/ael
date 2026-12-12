@@ -92,11 +92,11 @@ if [[ "$SPEC_ONLY" -eq 1 ]]; then
 fi
 
 echo "==> ui typecheck, lint & live-engine tests"
-pnpm --dir ui typecheck
-pnpm --dir ui lint
-pnpm --dir ui test
+bun run --cwd ui typecheck
+bun run --cwd ui lint
+bun run --cwd ui test
 
 if [[ "$RUN_E2E" -eq 1 ]]; then
   echo "==> ui playwright e2e"
-  pnpm --dir ui e2e
+  bun run --cwd ui e2e
 fi
