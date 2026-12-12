@@ -232,6 +232,16 @@ enum HookEvent {
     Stop,
 }
 
+impl HookEvent {
+    const fn claude_name(self) -> &'static str {
+        match self {
+            Self::SessionStart => "SessionStart",
+            Self::PostToolUse => "PostToolUse",
+            Self::Stop => "Stop",
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, ValueEnum)]
 enum CliScanGroupBy {
     Unit,
@@ -1314,11 +1324,20 @@ impl HookRequest {
         }
     }
 
-    /// A session-start section or notice, in the agent's own wire format.
-    fn session_start(&self, context: &str) -> Value {
+    fn stop_hook_active(&self) -> bool {
         match self {
-            Self::Claude(_) => hook::handle_session_start(context),
-            Self::Pi { .. } => hook::Response::Context(context.to_owned()).into_pi(),
+            Self::Claude(input) => input.stop_hook_active,
+            Self::Pi {
+                stop_hook_active, ..
+            } => *stop_hook_active,
+        }
+    }
+
+    /// Render a hook response in the agent's own wire format.
+    fn encode(&self, event: HookEvent, response: hook::Response) -> Value {
+        match self {
+            Self::Claude(_) => response.into_claude(event.claude_name()),
+            Self::Pi { .. } => response.into_pi(),
         }
     }
 }
@@ -1353,7 +1372,7 @@ fn run_agent_hook(
             Ok(map) => {
                 return hook::write_output(
                     out,
-                    Some(request.session_start(&map.render_markdown())),
+                    Some(request.encode(event, hook::Response::Context(map.render_markdown()))),
                 );
             }
             Err(err) => {
@@ -1366,7 +1385,10 @@ fn run_agent_hook(
                             "AEL: `model/readonly-spec` — `.ael/` differs from `{rev}` ({} file(s)). Revert `.ael/` changes or restart the session with `AEL_ARCHITECT=1`.",
                             diags.len()
                         );
-                        return hook::write_output(out, Some(request.session_start(&notice)));
+                        return hook::write_output(
+                            out,
+                            Some(request.encode(event, hook::Response::Context(notice))),
+                        );
                     }
                 }
                 return Err(err);
@@ -1387,18 +1409,11 @@ fn run_agent_hook(
             (HookRequest::Claude(_), HookEvent::PostToolUse) => {
                 hook::handle_post_tool_use(&check, state)
             }
-            (HookRequest::Claude(input), HookEvent::Stop) => {
-                hook::handle_stop(input, &check, state)
+            (_, HookEvent::PostToolUse) => {
+                hook::post_tool_use(&check, state).map(|r| request.encode(event, r))
             }
-            (HookRequest::Pi { .. }, HookEvent::PostToolUse) => {
-                hook::post_tool_use(&check, state).map(hook::Response::into_pi)
-            }
-            (
-                HookRequest::Pi {
-                    stop_hook_active, ..
-                },
-                HookEvent::Stop,
-            ) => hook::stop(*stop_hook_active, &check, state).map(hook::Response::into_pi),
+            (_, HookEvent::Stop) => hook::stop(request.stop_hook_active(), &check, state)
+                .map(|r| request.encode(event, r)),
         })
     })?;
     hook::write_output(out, response)

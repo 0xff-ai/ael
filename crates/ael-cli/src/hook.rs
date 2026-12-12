@@ -200,6 +200,7 @@ pub fn write_output(mut writer: impl Write, response: Option<Value>) -> Result<(
     Ok(())
 }
 
+#[cfg(test)]
 pub fn handle_session_start(map_markdown: &str) -> Value {
     Response::Context(map_markdown.to_owned()).into_claude("SessionStart")
 }
@@ -216,7 +217,8 @@ pub enum Response {
 }
 
 impl Response {
-    fn into_claude(self, event: &str) -> Value {
+    /// Render this response in Claude Code's hook JSON wire format.
+    pub fn into_claude(self, event: &str) -> Value {
         match self {
             Self::Block(reason) => block(reason),
             Self::Context(context) => additional_context(event, &context),
@@ -323,6 +325,7 @@ pub fn post_tool_use(check: &HookCheck, state: &mut HookSessionState) -> Option<
     None
 }
 
+#[cfg(test)]
 pub fn handle_stop(
     input: &ClaudeHookInput,
     check: &HookCheck,
