@@ -759,7 +759,7 @@
       },
       "AssumptionSpec": {
         "additionalProperties": false,
-        "description": "Typed body of an `Assumption` entity (`ontology/ael/reasoning.k`).",
+        "description": "Typed body of an `Assumption` entity (`schema/ael/reasoning.k`).",
         "properties": {
           "if_broken": {
             "default": "",
@@ -774,7 +774,7 @@
         "type": "object"
       },
       "AssumptionStatus": {
-        "description": "Lifecycle status of an `Assumption` matching `ontology/ael/reasoning.k`.",
+        "description": "Lifecycle status of an `Assumption` matching `schema/ael/reasoning.k`.",
         "enum": ["active", "challenged"],
         "type": "string"
       },
@@ -799,7 +799,7 @@
         "type": "object"
       },
       "BoundOp": {
-        "description": "Comparison operator for a quantitative [`Bound`] matching `ontology/ael/base.k`.",
+        "description": "Comparison operator for a quantitative [`Bound`] matching `schema/ael/base.k`.",
         "enum": ["<=", "<", ">=", ">", "=="],
         "type": "string"
       },
@@ -882,7 +882,7 @@
             "type": "object"
           }
         ],
-        "description": "Normalized `Component.forbids` entry matching `ComponentRef | Forbid` in `ontology/ael/arch.k`.\n\nDeserializes from either a bare `ComponentRef` or a structured `ael.Forbid` object carrying\n`per` and/or `reason`. Serializes as a bare `ComponentRef` when unannotated so existing\nunannotated corpora produce identical JSON representations."
+        "description": "Normalized `Component.forbids` entry matching `ComponentRef | Forbid` in `schema/ael/arch.k`.\n\nDeserializes from either a bare `ComponentRef` or a structured `ael.Forbid` object carrying\n`per` and/or `reason`. Serializes as a bare `ComponentRef` when unannotated so existing\nunannotated corpora produce identical JSON representations."
       },
       "ComponentRef": {
         "additionalProperties": false,
@@ -901,7 +901,7 @@
       },
       "ComponentSpec": {
         "additionalProperties": false,
-        "description": "Typed body of a `Component` entity (`ontology/ael/arch.k`).",
+        "description": "Typed body of a `Component` entity (`schema/ael/arch.k`).",
         "properties": {
           "consumes": {
             "items": {
@@ -1000,7 +1000,7 @@
             "type": "object"
           }
         ],
-        "description": "Normalized `Component.uses` entry matching `ComponentRef | Use` in `ontology/ael/arch.k`.\n\nDeserializes from either a bare `ComponentRef` or a structured `ael.Use` object carrying\n`purpose`, `via`, and/or `parts`. Serializes as a bare `ComponentRef` when unannotated so\nexisting unannotated corpora produce identical JSON representations."
+        "description": "Normalized `Component.uses` entry matching `ComponentRef | Use` in `schema/ael/arch.k`.\n\nDeserializes from either a bare `ComponentRef` or a structured `ael.Use` object carrying\n`purpose`, `via`, and/or `parts`. Serializes as a bare `ComponentRef` when unannotated so\nexisting unannotated corpora produce identical JSON representations."
       },
       "ConfigGate": {
         "additionalProperties": false,
@@ -1038,7 +1038,7 @@
             "type": "string"
           },
           "set_at": {
-            "description": "Lifecycle timing for a `Config` entity matching `ontology/ael/behavior.k`.",
+            "description": "Lifecycle timing for a `Config` entity matching `schema/ael/behavior.k`.",
             "enum": ["compile", "boot", "dynamic"],
             "type": "string"
           }
@@ -1063,7 +1063,7 @@
       },
       "ConfigSpec": {
         "additionalProperties": false,
-        "description": "Typed body of a `Config` entity (`ontology/ael/behavior.k`).",
+        "description": "Typed body of a `Config` entity (`schema/ael/behavior.k`).",
         "properties": {
           "component": {
             "$ref": "#/$defs/ComponentRef"
@@ -1086,12 +1086,12 @@
         "type": "object"
       },
       "ConfigTiming": {
-        "description": "Lifecycle timing for a `Config` entity matching `ontology/ael/behavior.k`.",
+        "description": "Lifecycle timing for a `Config` entity matching `schema/ael/behavior.k`.",
         "enum": ["compile", "boot", "dynamic"],
         "type": "string"
       },
       "ConstraintCategory": {
-        "description": "Classification of a `Constraint` entity matching `ontology/ael/intent.k`.",
+        "description": "Classification of a `Constraint` entity matching `schema/ael/intent.k`.",
         "enum": ["platform", "resource", "security", "compatibility", "policy"],
         "type": "string"
       },
@@ -1112,7 +1112,7 @@
       },
       "ConstraintSpec": {
         "additionalProperties": false,
-        "description": "Typed body of a `Constraint` entity (`ontology/ael/intent.k`).",
+        "description": "Typed body of a `Constraint` entity (`schema/ael/intent.k`).",
         "properties": {
           "bounds": {
             "items": {
@@ -1156,7 +1156,7 @@
       },
       "DecisionSpec": {
         "additionalProperties": false,
-        "description": "Typed body of a `Decision` entity (`ontology/ael/reasoning.k`).",
+        "description": "Typed body of a `Decision` entity (`schema/ael/reasoning.k`).",
         "properties": {
           "assumes": {
             "items": {
@@ -1490,7 +1490,7 @@
         "type": "number"
       },
       "FlowMode": {
-        "description": "Execution mode for a `Flow` entity matching `ontology/ael/behavior.k`.",
+        "description": "Execution mode for a `Flow` entity matching `schema/ael/behavior.k`.",
         "enum": ["pipeline", "reconcile", "loop", "recovery"],
         "type": "string"
       },
@@ -1511,7 +1511,7 @@
       },
       "FlowSpec": {
         "additionalProperties": false,
-        "description": "Typed body of a `Flow` entity (`ontology/ael/behavior.k`).",
+        "description": "Typed body of a `Flow` entity (`schema/ael/behavior.k`).",
         "properties": {
           "effects": {
             "$ref": "#/$defs/EffectSpec"
@@ -1582,7 +1582,7 @@
             "$ref": "#/$defs/DecisionRef"
           }
         ],
-        "description": "Governing rule entity referenced by [`ComponentForbid::per`]\n(`ConstraintRef | InvariantRef | DecisionRef`, matching `ontology/ael/arch.k`)."
+        "description": "Governing rule entity referenced by [`ComponentForbid::per`]\n(`ConstraintRef | InvariantRef | DecisionRef`, matching `schema/ael/arch.k`)."
       },
       "InterfaceRef": {
         "additionalProperties": false,
@@ -1601,7 +1601,7 @@
       },
       "InterfaceSpec": {
         "additionalProperties": false,
-        "description": "Typed body of an `Interface` entity (`ontology/ael/arch.k`).",
+        "description": "Typed body of an `Interface` entity (`schema/ael/arch.k`).",
         "properties": {
           "compatibility": {
             "type": "string"
@@ -1623,7 +1623,7 @@
         "type": "object"
       },
       "InvariantCategory": {
-        "description": "Classification of an `Invariant` entity matching `ontology/ael/intent.k`.",
+        "description": "Classification of an `Invariant` entity matching `schema/ael/intent.k`.",
         "enum": ["safety", "security", "consistency", "liveness", "budget"],
         "type": "string"
       },
@@ -1644,7 +1644,7 @@
       },
       "InvariantSpec": {
         "additionalProperties": false,
-        "description": "Typed body of an `Invariant` entity (`ontology/ael/intent.k`).",
+        "description": "Typed body of an `Invariant` entity (`schema/ael/intent.k`).",
         "properties": {
           "assumes": {
             "items": {
@@ -1695,7 +1695,7 @@
       },
       "MeasureSpec": {
         "additionalProperties": false,
-        "description": "Typed body of a `Measure` entity (`ontology/ael/intent.k`).",
+        "description": "Typed body of a `Measure` entity (`schema/ael/intent.k`).",
         "properties": {
           "scope": {
             "items": {
@@ -1712,7 +1712,7 @@
         "type": "object"
       },
       "Mechanism": {
-        "description": "Interface communication mechanism matching `ontology/ael/arch.k`.",
+        "description": "Interface communication mechanism matching `schema/ael/arch.k`.",
         "enum": ["api", "wire", "format", "plugin", "stream"],
         "type": "string"
       },
@@ -1758,17 +1758,17 @@
         "description": "Deterministic merged security binding attached to an entity in [`crate::Graph`].",
         "properties": {
           "confidentiality": {
-            "description": "Data confidentiality classification for interfaces and state matching `ontology/packs/security/bind.k`.",
+            "description": "Data confidentiality classification for interfaces and state matching `schema/packs/security/bind.k`.",
             "enum": ["public", "internal", "secret"],
             "type": "string"
           },
           "integrity": {
-            "description": "Data integrity classification for interfaces and state matching `ontology/packs/security/bind.k`.",
+            "description": "Data integrity classification for interfaces and state matching `schema/packs/security/bind.k`.",
             "enum": ["trusted", "validated", "untrusted"],
             "type": "string"
           },
           "privilege": {
-            "description": "Component execution privilege level matching `ontology/packs/security/bind.k`.",
+            "description": "Component execution privilege level matching `schema/packs/security/bind.k`.",
             "enum": ["privileged", "internal", "untrusted"],
             "type": "string"
           },
@@ -1891,7 +1891,7 @@
       },
       "OperationSpec": {
         "additionalProperties": false,
-        "description": "Typed body of an `Operation` entity (`ontology/ael/behavior.k`).",
+        "description": "Typed body of an `Operation` entity (`schema/ael/behavior.k`).",
         "properties": {
           "calls": {
             "items": {
@@ -2040,7 +2040,7 @@
         "type": "object"
       },
       "Persistence": {
-        "description": "Durability tier of a `State` entity matching `ontology/ael/arch.k`.",
+        "description": "Durability tier of a `State` entity matching `schema/ael/arch.k`.",
         "enum": ["memory", "disk", "replicated", "kernel"],
         "type": "string"
       },
@@ -2061,7 +2061,7 @@
       },
       "RequirementSpec": {
         "additionalProperties": false,
-        "description": "Typed body of a `Requirement` entity (`ontology/ael/intent.k`).",
+        "description": "Typed body of a `Requirement` entity (`schema/ael/intent.k`).",
         "properties": {
           "bounds": {
             "items": {
@@ -2178,12 +2178,12 @@
         ]
       },
       "StateAccess": {
-        "description": "Cross-component access policy for a `State` entity matching `ontology/ael/arch.k`.",
+        "description": "Cross-component access policy for a `State` entity matching `schema/ael/arch.k`.",
         "enum": ["owner_only", "shared_read", "shared_write"],
         "type": "string"
       },
       "StateForm": {
-        "description": "Structural form of a `State` entity matching `ontology/ael/arch.k`.",
+        "description": "Structural form of a `State` entity matching `schema/ael/arch.k`.",
         "enum": ["store", "log", "stream", "cache", "model", "ir", "pool"],
         "type": "string"
       },
@@ -2204,7 +2204,7 @@
       },
       "StateSpec": {
         "additionalProperties": false,
-        "description": "Typed body of a `State` entity (`ontology/ael/arch.k`).",
+        "description": "Typed body of a `State` entity (`schema/ael/arch.k`).",
         "properties": {
           "access": {
             "$ref": "#/$defs/StateAccess",
@@ -2214,7 +2214,7 @@
             "$ref": "#/$defs/ComponentRef"
           },
           "concurrency": {
-            "description": "Concurrency discipline for a `State` entity matching `ontology/ael/arch.k`.",
+            "description": "Concurrency discipline for a `State` entity matching `schema/ael/arch.k`.",
             "enum": [
               "immutable",
               "single_owner",
@@ -2296,7 +2296,7 @@
                     "$ref": "#/$defs/FlowRef"
                   }
                 ],
-                "description": "Typed `on_error` recovery target (`OperationRef | FlowRef`, matching `ontology/ael/behavior.k`)."
+                "description": "Typed `on_error` recovery target (`OperationRef | FlowRef`, matching `schema/ael/behavior.k`)."
               },
               "target": {
                 "$ref": "#/$defs/StepTarget"
@@ -2359,7 +2359,7 @@
         ]
       },
       "TradeoffDirection": {
-        "description": "Direction of impact for a [`TradeoffSide`] matching `ontology/ael/reasoning.k`.",
+        "description": "Direction of impact for a [`TradeoffSide`] matching `schema/ael/reasoning.k`.",
         "enum": ["improves", "degrades"],
         "type": "string"
       },
@@ -2402,7 +2402,7 @@
       },
       "TradeoffSpec": {
         "additionalProperties": false,
-        "description": "Typed body of a `Tradeoff` entity (`ontology/ael/reasoning.k`).",
+        "description": "Typed body of a `Tradeoff` entity (`schema/ael/reasoning.k`).",
         "properties": {
           "assumes": {
             "items": {
@@ -2475,10 +2475,10 @@
             "$ref": "#/$defs/ConfigRef"
           }
         ],
-        "description": "Concrete target-owned entity referenced by [`ComponentUse::parts`]\n(`OperationRef | StateRef | ConfigRef`, matching `ontology/ael/arch.k`)."
+        "description": "Concrete target-owned entity referenced by [`ComponentUse::parts`]\n(`OperationRef | StateRef | ConfigRef`, matching `schema/ael/arch.k`)."
       },
       "Visibility": {
-        "description": "Component encapsulation visibility matching `ontology/ael/arch.k`.",
+        "description": "Component encapsulation visibility matching `schema/ael/arch.k`.",
         "enum": ["public", "internal"],
         "type": "string"
       }
@@ -4024,12 +4024,12 @@
         "type": "object"
       },
       "AssumptionStatus": {
-        "description": "Lifecycle status of an `Assumption` matching `ontology/ael/reasoning.k`.",
+        "description": "Lifecycle status of an `Assumption` matching `schema/ael/reasoning.k`.",
         "enum": ["active", "challenged"],
         "type": "string"
       },
       "BoundOp": {
-        "description": "Comparison operator for a quantitative [`Bound`] matching `ontology/ael/base.k`.",
+        "description": "Comparison operator for a quantitative [`Bound`] matching `schema/ael/base.k`.",
         "enum": ["<=", "<", ">=", ">", "=="],
         "type": "string"
       },
@@ -4545,7 +4545,7 @@
         "type": "object"
       },
       "TradeoffDirection": {
-        "description": "Direction of impact for a [`TradeoffSide`] matching `ontology/ael/reasoning.k`.",
+        "description": "Direction of impact for a [`TradeoffSide`] matching `schema/ael/reasoning.k`.",
         "enum": ["improves", "degrades"],
         "type": "string"
       },
@@ -4620,12 +4620,12 @@
         "type": "object"
       },
       "AssumptionStatus": {
-        "description": "Lifecycle status of an `Assumption` matching `ontology/ael/reasoning.k`.",
+        "description": "Lifecycle status of an `Assumption` matching `schema/ael/reasoning.k`.",
         "enum": ["active", "challenged"],
         "type": "string"
       },
       "BoundOp": {
-        "description": "Comparison operator for a quantitative [`Bound`] matching `ontology/ael/base.k`.",
+        "description": "Comparison operator for a quantitative [`Bound`] matching `schema/ael/base.k`.",
         "enum": ["<=", "<", ">=", ">", "=="],
         "type": "string"
       },
@@ -4976,7 +4976,7 @@
         "type": "object"
       },
       "TradeoffDirection": {
-        "description": "Direction of impact for a [`TradeoffSide`] matching `ontology/ael/reasoning.k`.",
+        "description": "Direction of impact for a [`TradeoffSide`] matching `schema/ael/reasoning.k`.",
         "enum": ["improves", "degrades"],
         "type": "string"
       },
@@ -5980,7 +5980,7 @@
       },
       "AssumptionSpec": {
         "additionalProperties": false,
-        "description": "Typed body of an `Assumption` entity (`ontology/ael/reasoning.k`).",
+        "description": "Typed body of an `Assumption` entity (`schema/ael/reasoning.k`).",
         "properties": {
           "if_broken": {
             "default": "",
@@ -5995,7 +5995,7 @@
         "type": "object"
       },
       "AssumptionStatus": {
-        "description": "Lifecycle status of an `Assumption` matching `ontology/ael/reasoning.k`.",
+        "description": "Lifecycle status of an `Assumption` matching `schema/ael/reasoning.k`.",
         "enum": ["active", "challenged"],
         "type": "string"
       },
@@ -6020,7 +6020,7 @@
         "type": "object"
       },
       "BoundOp": {
-        "description": "Comparison operator for a quantitative [`Bound`] matching `ontology/ael/base.k`.",
+        "description": "Comparison operator for a quantitative [`Bound`] matching `schema/ael/base.k`.",
         "enum": ["<=", "<", ">=", ">", "=="],
         "type": "string"
       },
@@ -6103,7 +6103,7 @@
             "type": "object"
           }
         ],
-        "description": "Normalized `Component.forbids` entry matching `ComponentRef | Forbid` in `ontology/ael/arch.k`.\n\nDeserializes from either a bare `ComponentRef` or a structured `ael.Forbid` object carrying\n`per` and/or `reason`. Serializes as a bare `ComponentRef` when unannotated so existing\nunannotated corpora produce identical JSON representations."
+        "description": "Normalized `Component.forbids` entry matching `ComponentRef | Forbid` in `schema/ael/arch.k`.\n\nDeserializes from either a bare `ComponentRef` or a structured `ael.Forbid` object carrying\n`per` and/or `reason`. Serializes as a bare `ComponentRef` when unannotated so existing\nunannotated corpora produce identical JSON representations."
       },
       "ComponentRef": {
         "additionalProperties": false,
@@ -6122,7 +6122,7 @@
       },
       "ComponentSpec": {
         "additionalProperties": false,
-        "description": "Typed body of a `Component` entity (`ontology/ael/arch.k`).",
+        "description": "Typed body of a `Component` entity (`schema/ael/arch.k`).",
         "properties": {
           "consumes": {
             "items": {
@@ -6221,7 +6221,7 @@
             "type": "object"
           }
         ],
-        "description": "Normalized `Component.uses` entry matching `ComponentRef | Use` in `ontology/ael/arch.k`.\n\nDeserializes from either a bare `ComponentRef` or a structured `ael.Use` object carrying\n`purpose`, `via`, and/or `parts`. Serializes as a bare `ComponentRef` when unannotated so\nexisting unannotated corpora produce identical JSON representations."
+        "description": "Normalized `Component.uses` entry matching `ComponentRef | Use` in `schema/ael/arch.k`.\n\nDeserializes from either a bare `ComponentRef` or a structured `ael.Use` object carrying\n`purpose`, `via`, and/or `parts`. Serializes as a bare `ComponentRef` when unannotated so\nexisting unannotated corpora produce identical JSON representations."
       },
       "ConfigGate": {
         "additionalProperties": false,
@@ -6259,7 +6259,7 @@
             "type": "string"
           },
           "set_at": {
-            "description": "Lifecycle timing for a `Config` entity matching `ontology/ael/behavior.k`.",
+            "description": "Lifecycle timing for a `Config` entity matching `schema/ael/behavior.k`.",
             "enum": ["compile", "boot", "dynamic"],
             "type": "string"
           }
@@ -6284,7 +6284,7 @@
       },
       "ConfigSpec": {
         "additionalProperties": false,
-        "description": "Typed body of a `Config` entity (`ontology/ael/behavior.k`).",
+        "description": "Typed body of a `Config` entity (`schema/ael/behavior.k`).",
         "properties": {
           "component": {
             "$ref": "#/$defs/ComponentRef"
@@ -6307,12 +6307,12 @@
         "type": "object"
       },
       "ConfigTiming": {
-        "description": "Lifecycle timing for a `Config` entity matching `ontology/ael/behavior.k`.",
+        "description": "Lifecycle timing for a `Config` entity matching `schema/ael/behavior.k`.",
         "enum": ["compile", "boot", "dynamic"],
         "type": "string"
       },
       "ConstraintCategory": {
-        "description": "Classification of a `Constraint` entity matching `ontology/ael/intent.k`.",
+        "description": "Classification of a `Constraint` entity matching `schema/ael/intent.k`.",
         "enum": ["platform", "resource", "security", "compatibility", "policy"],
         "type": "string"
       },
@@ -6333,7 +6333,7 @@
       },
       "ConstraintSpec": {
         "additionalProperties": false,
-        "description": "Typed body of a `Constraint` entity (`ontology/ael/intent.k`).",
+        "description": "Typed body of a `Constraint` entity (`schema/ael/intent.k`).",
         "properties": {
           "bounds": {
             "items": {
@@ -6515,7 +6515,7 @@
       },
       "DecisionSpec": {
         "additionalProperties": false,
-        "description": "Typed body of a `Decision` entity (`ontology/ael/reasoning.k`).",
+        "description": "Typed body of a `Decision` entity (`schema/ael/reasoning.k`).",
         "properties": {
           "assumes": {
             "items": {
@@ -6849,7 +6849,7 @@
         "type": "number"
       },
       "FlowMode": {
-        "description": "Execution mode for a `Flow` entity matching `ontology/ael/behavior.k`.",
+        "description": "Execution mode for a `Flow` entity matching `schema/ael/behavior.k`.",
         "enum": ["pipeline", "reconcile", "loop", "recovery"],
         "type": "string"
       },
@@ -6870,7 +6870,7 @@
       },
       "FlowSpec": {
         "additionalProperties": false,
-        "description": "Typed body of a `Flow` entity (`ontology/ael/behavior.k`).",
+        "description": "Typed body of a `Flow` entity (`schema/ael/behavior.k`).",
         "properties": {
           "effects": {
             "$ref": "#/$defs/EffectSpec"
@@ -6941,7 +6941,7 @@
             "$ref": "#/$defs/DecisionRef"
           }
         ],
-        "description": "Governing rule entity referenced by [`ComponentForbid::per`]\n(`ConstraintRef | InvariantRef | DecisionRef`, matching `ontology/ael/arch.k`)."
+        "description": "Governing rule entity referenced by [`ComponentForbid::per`]\n(`ConstraintRef | InvariantRef | DecisionRef`, matching `schema/ael/arch.k`)."
       },
       "InterfaceRef": {
         "additionalProperties": false,
@@ -6960,7 +6960,7 @@
       },
       "InterfaceSpec": {
         "additionalProperties": false,
-        "description": "Typed body of an `Interface` entity (`ontology/ael/arch.k`).",
+        "description": "Typed body of an `Interface` entity (`schema/ael/arch.k`).",
         "properties": {
           "compatibility": {
             "type": "string"
@@ -6982,7 +6982,7 @@
         "type": "object"
       },
       "InvariantCategory": {
-        "description": "Classification of an `Invariant` entity matching `ontology/ael/intent.k`.",
+        "description": "Classification of an `Invariant` entity matching `schema/ael/intent.k`.",
         "enum": ["safety", "security", "consistency", "liveness", "budget"],
         "type": "string"
       },
@@ -7003,7 +7003,7 @@
       },
       "InvariantSpec": {
         "additionalProperties": false,
-        "description": "Typed body of an `Invariant` entity (`ontology/ael/intent.k`).",
+        "description": "Typed body of an `Invariant` entity (`schema/ael/intent.k`).",
         "properties": {
           "assumes": {
             "items": {
@@ -7054,7 +7054,7 @@
       },
       "MeasureSpec": {
         "additionalProperties": false,
-        "description": "Typed body of a `Measure` entity (`ontology/ael/intent.k`).",
+        "description": "Typed body of a `Measure` entity (`schema/ael/intent.k`).",
         "properties": {
           "scope": {
             "items": {
@@ -7071,7 +7071,7 @@
         "type": "object"
       },
       "Mechanism": {
-        "description": "Interface communication mechanism matching `ontology/ael/arch.k`.",
+        "description": "Interface communication mechanism matching `schema/ael/arch.k`.",
         "enum": ["api", "wire", "format", "plugin", "stream"],
         "type": "string"
       },
@@ -7117,17 +7117,17 @@
         "description": "Deterministic merged security binding attached to an entity in [`crate::Graph`].",
         "properties": {
           "confidentiality": {
-            "description": "Data confidentiality classification for interfaces and state matching `ontology/packs/security/bind.k`.",
+            "description": "Data confidentiality classification for interfaces and state matching `schema/packs/security/bind.k`.",
             "enum": ["public", "internal", "secret"],
             "type": "string"
           },
           "integrity": {
-            "description": "Data integrity classification for interfaces and state matching `ontology/packs/security/bind.k`.",
+            "description": "Data integrity classification for interfaces and state matching `schema/packs/security/bind.k`.",
             "enum": ["trusted", "validated", "untrusted"],
             "type": "string"
           },
           "privilege": {
-            "description": "Component execution privilege level matching `ontology/packs/security/bind.k`.",
+            "description": "Component execution privilege level matching `schema/packs/security/bind.k`.",
             "enum": ["privileged", "internal", "untrusted"],
             "type": "string"
           },
@@ -7250,7 +7250,7 @@
       },
       "OperationSpec": {
         "additionalProperties": false,
-        "description": "Typed body of an `Operation` entity (`ontology/ael/behavior.k`).",
+        "description": "Typed body of an `Operation` entity (`schema/ael/behavior.k`).",
         "properties": {
           "calls": {
             "items": {
@@ -7399,7 +7399,7 @@
         "type": "object"
       },
       "Persistence": {
-        "description": "Durability tier of a `State` entity matching `ontology/ael/arch.k`.",
+        "description": "Durability tier of a `State` entity matching `schema/ael/arch.k`.",
         "enum": ["memory", "disk", "replicated", "kernel"],
         "type": "string"
       },
@@ -7420,7 +7420,7 @@
       },
       "RequirementSpec": {
         "additionalProperties": false,
-        "description": "Typed body of a `Requirement` entity (`ontology/ael/intent.k`).",
+        "description": "Typed body of a `Requirement` entity (`schema/ael/intent.k`).",
         "properties": {
           "bounds": {
             "items": {
@@ -7537,12 +7537,12 @@
         ]
       },
       "StateAccess": {
-        "description": "Cross-component access policy for a `State` entity matching `ontology/ael/arch.k`.",
+        "description": "Cross-component access policy for a `State` entity matching `schema/ael/arch.k`.",
         "enum": ["owner_only", "shared_read", "shared_write"],
         "type": "string"
       },
       "StateForm": {
-        "description": "Structural form of a `State` entity matching `ontology/ael/arch.k`.",
+        "description": "Structural form of a `State` entity matching `schema/ael/arch.k`.",
         "enum": ["store", "log", "stream", "cache", "model", "ir", "pool"],
         "type": "string"
       },
@@ -7563,7 +7563,7 @@
       },
       "StateSpec": {
         "additionalProperties": false,
-        "description": "Typed body of a `State` entity (`ontology/ael/arch.k`).",
+        "description": "Typed body of a `State` entity (`schema/ael/arch.k`).",
         "properties": {
           "access": {
             "$ref": "#/$defs/StateAccess",
@@ -7573,7 +7573,7 @@
             "$ref": "#/$defs/ComponentRef"
           },
           "concurrency": {
-            "description": "Concurrency discipline for a `State` entity matching `ontology/ael/arch.k`.",
+            "description": "Concurrency discipline for a `State` entity matching `schema/ael/arch.k`.",
             "enum": [
               "immutable",
               "single_owner",
@@ -7655,7 +7655,7 @@
                     "$ref": "#/$defs/FlowRef"
                   }
                 ],
-                "description": "Typed `on_error` recovery target (`OperationRef | FlowRef`, matching `ontology/ael/behavior.k`)."
+                "description": "Typed `on_error` recovery target (`OperationRef | FlowRef`, matching `schema/ael/behavior.k`)."
               },
               "target": {
                 "$ref": "#/$defs/StepTarget"
@@ -7718,7 +7718,7 @@
         ]
       },
       "TradeoffDirection": {
-        "description": "Direction of impact for a [`TradeoffSide`] matching `ontology/ael/reasoning.k`.",
+        "description": "Direction of impact for a [`TradeoffSide`] matching `schema/ael/reasoning.k`.",
         "enum": ["improves", "degrades"],
         "type": "string"
       },
@@ -7761,7 +7761,7 @@
       },
       "TradeoffSpec": {
         "additionalProperties": false,
-        "description": "Typed body of a `Tradeoff` entity (`ontology/ael/reasoning.k`).",
+        "description": "Typed body of a `Tradeoff` entity (`schema/ael/reasoning.k`).",
         "properties": {
           "assumes": {
             "items": {
@@ -7834,10 +7834,10 @@
             "$ref": "#/$defs/ConfigRef"
           }
         ],
-        "description": "Concrete target-owned entity referenced by [`ComponentUse::parts`]\n(`OperationRef | StateRef | ConfigRef`, matching `ontology/ael/arch.k`)."
+        "description": "Concrete target-owned entity referenced by [`ComponentUse::parts`]\n(`OperationRef | StateRef | ConfigRef`, matching `schema/ael/arch.k`)."
       },
       "Visibility": {
-        "description": "Component encapsulation visibility matching `ontology/ael/arch.k`.",
+        "description": "Component encapsulation visibility matching `schema/ael/arch.k`.",
         "enum": ["public", "internal"],
         "type": "string"
       }
@@ -9360,7 +9360,7 @@
       },
       "AssumptionSpec": {
         "additionalProperties": false,
-        "description": "Typed body of an `Assumption` entity (`ontology/ael/reasoning.k`).",
+        "description": "Typed body of an `Assumption` entity (`schema/ael/reasoning.k`).",
         "properties": {
           "if_broken": {
             "default": "",
@@ -9375,7 +9375,7 @@
         "type": "object"
       },
       "AssumptionStatus": {
-        "description": "Lifecycle status of an `Assumption` matching `ontology/ael/reasoning.k`.",
+        "description": "Lifecycle status of an `Assumption` matching `schema/ael/reasoning.k`.",
         "enum": ["active", "challenged"],
         "type": "string"
       },
@@ -9400,7 +9400,7 @@
         "type": "object"
       },
       "BoundOp": {
-        "description": "Comparison operator for a quantitative [`Bound`] matching `ontology/ael/base.k`.",
+        "description": "Comparison operator for a quantitative [`Bound`] matching `schema/ael/base.k`.",
         "enum": ["<=", "<", ">=", ">", "=="],
         "type": "string"
       },
@@ -9429,7 +9429,7 @@
             "type": "object"
           }
         ],
-        "description": "Normalized `Component.forbids` entry matching `ComponentRef | Forbid` in `ontology/ael/arch.k`.\n\nDeserializes from either a bare `ComponentRef` or a structured `ael.Forbid` object carrying\n`per` and/or `reason`. Serializes as a bare `ComponentRef` when unannotated so existing\nunannotated corpora produce identical JSON representations."
+        "description": "Normalized `Component.forbids` entry matching `ComponentRef | Forbid` in `schema/ael/arch.k`.\n\nDeserializes from either a bare `ComponentRef` or a structured `ael.Forbid` object carrying\n`per` and/or `reason`. Serializes as a bare `ComponentRef` when unannotated so existing\nunannotated corpora produce identical JSON representations."
       },
       "ComponentRef": {
         "additionalProperties": false,
@@ -9448,7 +9448,7 @@
       },
       "ComponentSpec": {
         "additionalProperties": false,
-        "description": "Typed body of a `Component` entity (`ontology/ael/arch.k`).",
+        "description": "Typed body of a `Component` entity (`schema/ael/arch.k`).",
         "properties": {
           "consumes": {
             "items": {
@@ -9547,7 +9547,7 @@
             "type": "object"
           }
         ],
-        "description": "Normalized `Component.uses` entry matching `ComponentRef | Use` in `ontology/ael/arch.k`.\n\nDeserializes from either a bare `ComponentRef` or a structured `ael.Use` object carrying\n`purpose`, `via`, and/or `parts`. Serializes as a bare `ComponentRef` when unannotated so\nexisting unannotated corpora produce identical JSON representations."
+        "description": "Normalized `Component.uses` entry matching `ComponentRef | Use` in `schema/ael/arch.k`.\n\nDeserializes from either a bare `ComponentRef` or a structured `ael.Use` object carrying\n`purpose`, `via`, and/or `parts`. Serializes as a bare `ComponentRef` when unannotated so\nexisting unannotated corpora produce identical JSON representations."
       },
       "ConfigGate": {
         "additionalProperties": false,
@@ -9584,7 +9584,7 @@
       },
       "ConfigSpec": {
         "additionalProperties": false,
-        "description": "Typed body of a `Config` entity (`ontology/ael/behavior.k`).",
+        "description": "Typed body of a `Config` entity (`schema/ael/behavior.k`).",
         "properties": {
           "component": {
             "$ref": "#/$defs/ComponentRef"
@@ -9607,12 +9607,12 @@
         "type": "object"
       },
       "ConfigTiming": {
-        "description": "Lifecycle timing for a `Config` entity matching `ontology/ael/behavior.k`.",
+        "description": "Lifecycle timing for a `Config` entity matching `schema/ael/behavior.k`.",
         "enum": ["compile", "boot", "dynamic"],
         "type": "string"
       },
       "ConstraintCategory": {
-        "description": "Classification of a `Constraint` entity matching `ontology/ael/intent.k`.",
+        "description": "Classification of a `Constraint` entity matching `schema/ael/intent.k`.",
         "enum": ["platform", "resource", "security", "compatibility", "policy"],
         "type": "string"
       },
@@ -9633,7 +9633,7 @@
       },
       "ConstraintSpec": {
         "additionalProperties": false,
-        "description": "Typed body of a `Constraint` entity (`ontology/ael/intent.k`).",
+        "description": "Typed body of a `Constraint` entity (`schema/ael/intent.k`).",
         "properties": {
           "bounds": {
             "items": {
@@ -9677,7 +9677,7 @@
       },
       "DecisionSpec": {
         "additionalProperties": false,
-        "description": "Typed body of a `Decision` entity (`ontology/ael/reasoning.k`).",
+        "description": "Typed body of a `Decision` entity (`schema/ael/reasoning.k`).",
         "properties": {
           "assumes": {
             "items": {
@@ -10025,7 +10025,7 @@
         "type": "number"
       },
       "FlowMode": {
-        "description": "Execution mode for a `Flow` entity matching `ontology/ael/behavior.k`.",
+        "description": "Execution mode for a `Flow` entity matching `schema/ael/behavior.k`.",
         "enum": ["pipeline", "reconcile", "loop", "recovery"],
         "type": "string"
       },
@@ -10046,7 +10046,7 @@
       },
       "FlowSpec": {
         "additionalProperties": false,
-        "description": "Typed body of a `Flow` entity (`ontology/ael/behavior.k`).",
+        "description": "Typed body of a `Flow` entity (`schema/ael/behavior.k`).",
         "properties": {
           "effects": {
             "$ref": "#/$defs/EffectSpec"
@@ -10117,7 +10117,7 @@
             "$ref": "#/$defs/DecisionRef"
           }
         ],
-        "description": "Governing rule entity referenced by [`ComponentForbid::per`]\n(`ConstraintRef | InvariantRef | DecisionRef`, matching `ontology/ael/arch.k`)."
+        "description": "Governing rule entity referenced by [`ComponentForbid::per`]\n(`ConstraintRef | InvariantRef | DecisionRef`, matching `schema/ael/arch.k`)."
       },
       "InterfaceRef": {
         "additionalProperties": false,
@@ -10136,7 +10136,7 @@
       },
       "InterfaceSpec": {
         "additionalProperties": false,
-        "description": "Typed body of an `Interface` entity (`ontology/ael/arch.k`).",
+        "description": "Typed body of an `Interface` entity (`schema/ael/arch.k`).",
         "properties": {
           "compatibility": {
             "type": "string"
@@ -10158,7 +10158,7 @@
         "type": "object"
       },
       "InvariantCategory": {
-        "description": "Classification of an `Invariant` entity matching `ontology/ael/intent.k`.",
+        "description": "Classification of an `Invariant` entity matching `schema/ael/intent.k`.",
         "enum": ["safety", "security", "consistency", "liveness", "budget"],
         "type": "string"
       },
@@ -10179,7 +10179,7 @@
       },
       "InvariantSpec": {
         "additionalProperties": false,
-        "description": "Typed body of an `Invariant` entity (`ontology/ael/intent.k`).",
+        "description": "Typed body of an `Invariant` entity (`schema/ael/intent.k`).",
         "properties": {
           "assumes": {
             "items": {
@@ -10230,7 +10230,7 @@
       },
       "MeasureSpec": {
         "additionalProperties": false,
-        "description": "Typed body of a `Measure` entity (`ontology/ael/intent.k`).",
+        "description": "Typed body of a `Measure` entity (`schema/ael/intent.k`).",
         "properties": {
           "scope": {
             "items": {
@@ -10247,7 +10247,7 @@
         "type": "object"
       },
       "Mechanism": {
-        "description": "Interface communication mechanism matching `ontology/ael/arch.k`.",
+        "description": "Interface communication mechanism matching `schema/ael/arch.k`.",
         "enum": ["api", "wire", "format", "plugin", "stream"],
         "type": "string"
       },
@@ -10268,7 +10268,7 @@
       },
       "OperationSpec": {
         "additionalProperties": false,
-        "description": "Typed body of an `Operation` entity (`ontology/ael/behavior.k`).",
+        "description": "Typed body of an `Operation` entity (`schema/ael/behavior.k`).",
         "properties": {
           "calls": {
             "items": {
@@ -10417,7 +10417,7 @@
         "type": "object"
       },
       "Persistence": {
-        "description": "Durability tier of a `State` entity matching `ontology/ael/arch.k`.",
+        "description": "Durability tier of a `State` entity matching `schema/ael/arch.k`.",
         "enum": ["memory", "disk", "replicated", "kernel"],
         "type": "string"
       },
@@ -10438,7 +10438,7 @@
       },
       "RequirementSpec": {
         "additionalProperties": false,
-        "description": "Typed body of a `Requirement` entity (`ontology/ael/intent.k`).",
+        "description": "Typed body of a `Requirement` entity (`schema/ael/intent.k`).",
         "properties": {
           "bounds": {
             "items": {
@@ -10516,17 +10516,17 @@
             "description": "Deterministic merged security binding attached to an entity in [`crate::Graph`].",
             "properties": {
               "confidentiality": {
-                "description": "Data confidentiality classification for interfaces and state matching `ontology/packs/security/bind.k`.",
+                "description": "Data confidentiality classification for interfaces and state matching `schema/packs/security/bind.k`.",
                 "enum": ["public", "internal", "secret"],
                 "type": "string"
               },
               "integrity": {
-                "description": "Data integrity classification for interfaces and state matching `ontology/packs/security/bind.k`.",
+                "description": "Data integrity classification for interfaces and state matching `schema/packs/security/bind.k`.",
                 "enum": ["trusted", "validated", "untrusted"],
                 "type": "string"
               },
               "privilege": {
-                "description": "Component execution privilege level matching `ontology/packs/security/bind.k`.",
+                "description": "Component execution privilege level matching `schema/packs/security/bind.k`.",
                 "enum": ["privileged", "internal", "untrusted"],
                 "type": "string"
               },
@@ -10612,12 +10612,12 @@
         ]
       },
       "StateAccess": {
-        "description": "Cross-component access policy for a `State` entity matching `ontology/ael/arch.k`.",
+        "description": "Cross-component access policy for a `State` entity matching `schema/ael/arch.k`.",
         "enum": ["owner_only", "shared_read", "shared_write"],
         "type": "string"
       },
       "StateForm": {
-        "description": "Structural form of a `State` entity matching `ontology/ael/arch.k`.",
+        "description": "Structural form of a `State` entity matching `schema/ael/arch.k`.",
         "enum": ["store", "log", "stream", "cache", "model", "ir", "pool"],
         "type": "string"
       },
@@ -10638,7 +10638,7 @@
       },
       "StateSpec": {
         "additionalProperties": false,
-        "description": "Typed body of a `State` entity (`ontology/ael/arch.k`).",
+        "description": "Typed body of a `State` entity (`schema/ael/arch.k`).",
         "properties": {
           "access": {
             "$ref": "#/$defs/StateAccess",
@@ -10648,7 +10648,7 @@
             "$ref": "#/$defs/ComponentRef"
           },
           "concurrency": {
-            "description": "Concurrency discipline for a `State` entity matching `ontology/ael/arch.k`.",
+            "description": "Concurrency discipline for a `State` entity matching `schema/ael/arch.k`.",
             "enum": [
               "immutable",
               "single_owner",
@@ -10730,7 +10730,7 @@
                     "$ref": "#/$defs/FlowRef"
                   }
                 ],
-                "description": "Typed `on_error` recovery target (`OperationRef | FlowRef`, matching `ontology/ael/behavior.k`)."
+                "description": "Typed `on_error` recovery target (`OperationRef | FlowRef`, matching `schema/ael/behavior.k`)."
               },
               "target": {
                 "$ref": "#/$defs/StepTarget"
@@ -10760,7 +10760,7 @@
         "description": "Target executed by a [`Step`] (`OperationRef | FlowRef | ComponentRef | str`)."
       },
       "TradeoffDirection": {
-        "description": "Direction of impact for a [`TradeoffSide`] matching `ontology/ael/reasoning.k`.",
+        "description": "Direction of impact for a [`TradeoffSide`] matching `schema/ael/reasoning.k`.",
         "enum": ["improves", "degrades"],
         "type": "string"
       },
@@ -10803,7 +10803,7 @@
       },
       "TradeoffSpec": {
         "additionalProperties": false,
-        "description": "Typed body of a `Tradeoff` entity (`ontology/ael/reasoning.k`).",
+        "description": "Typed body of a `Tradeoff` entity (`schema/ael/reasoning.k`).",
         "properties": {
           "assumes": {
             "items": {
@@ -10862,10 +10862,10 @@
             "$ref": "#/$defs/ConfigRef"
           }
         ],
-        "description": "Concrete target-owned entity referenced by [`ComponentUse::parts`]\n(`OperationRef | StateRef | ConfigRef`, matching `ontology/ael/arch.k`)."
+        "description": "Concrete target-owned entity referenced by [`ComponentUse::parts`]\n(`OperationRef | StateRef | ConfigRef`, matching `schema/ael/arch.k`)."
       },
       "Visibility": {
-        "description": "Component encapsulation visibility matching `ontology/ael/arch.k`.",
+        "description": "Component encapsulation visibility matching `schema/ael/arch.k`.",
         "enum": ["public", "internal"],
         "type": "string"
       }

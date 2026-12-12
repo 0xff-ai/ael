@@ -97,7 +97,7 @@ ael.Invariant("non_waivable_trust_rules") {
 
 ael.Invariant("ontology_rust_parity") {
     title = "Ontology and model parity"
-    statement = "Embedded ontology/ael/*.k and ontology/packs/**/*.k files match disk byte-for-byte, match every ael-model entity/enum variant, and carry parseable docstrings."
+    statement = "Embedded schema/ael/*.k and schema/packs/**/*.k files match disk byte-for-byte, match every ael-model entity/enum variant, and carry parseable docstrings."
     rationale = "Prevents silent drift between KCL schemas accepted at compile time, Rust deserializers, and `ael doc` output."
     category = "consistency"
     scope = [ref.component("ael_model"), ref.component("ael_kcl")]
