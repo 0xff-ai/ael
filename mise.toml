@@ -11,12 +11,45 @@ shellcheck = "0.12.0"
 "github:sourcefrog/cargo-mutants" = { version = "27.1.0", os = ["linux/x64", "macos/x64"] }
 "cargo:cargo-mutants" = { version = "27.1.0", os = ["linux/arm64", "macos/arm64"] }
 
-# The file tasks `gate` and `gate-worktree` live in scripts/ and run directly without mise too.
-[task_config]
-includes = ["scripts"]
-
 # Every task that runs Rust or the engine sets AEL_NO_DAEMON=1 on its own env. It is deliberately
 # not global: a global value would also disable the daemon for an interactive `ael` in this repo.
+
+[tasks.scripts-install]
+description = "Install scripts/ dependencies from scripts/bun.lock (frozen)"
+run = "bun install --cwd scripts --frozen-lockfile"
+
+[tasks.scripts-check]
+description = "Typecheck and test scripts/"
+env = { AEL_NO_DAEMON = "1" }
+depends = ["scripts-install"]
+run = [
+  "bun run --cwd scripts typecheck",
+  "bun run --cwd scripts test",
+]
+
+[tasks.gate]
+description = "Merge gate: fmt, clippy, nextest, scripts, spec/diff checks, UI checks and e2e"
+env = { AEL_NO_DAEMON = "1" }
+depends = ["scripts-install"]
+run = "bun run scripts/gate.ts"
+
+[tasks.gate-worktree]
+description = "Run the merge gate on uncommitted work as a throwaway commit in a detached worktree"
+env = { AEL_NO_DAEMON = "1" }
+depends = ["scripts-install"]
+run = "bun run scripts/gate.ts --worktree"
+
+[tasks."release:prepare"]
+description = "Run release pre-flight checks and dump commits, merged PRs, and verified issue reporters"
+env = { AEL_NO_DAEMON = "1" }
+depends = ["scripts-install"]
+run = "bun run scripts/release.ts prepare"
+
+[tasks."release:cut"]
+description = "Bump versions, validate parity/build/spec, and optionally commit, tag, and push (--ship)"
+env = { AEL_NO_DAEMON = "1" }
+depends = ["scripts-install"]
+run = "bun run scripts/release.ts cut"
 
 [tasks.ui-install]
 description = "Install ui/ dependencies from ui/bun.lock (frozen)"
@@ -38,12 +71,14 @@ description = "Format the Rust workspace"
 run = "cargo fmt --all"
 
 [tasks.lint]
-description = "Rust fmt check, clippy (-D warnings), shellcheck on scripts/, actionlint on workflows"
+description = "Rust fmt check, clippy (-D warnings), scripts typecheck/test, actionlint on workflows"
 env = { AEL_NO_DAEMON = "1" }
+depends = ["scripts-install"]
 run = [
   "cargo fmt --all -- --check",
   "cargo clippy --workspace --all-targets -- -D warnings",
-  "shellcheck scripts/*.sh",
+  "bun run --cwd scripts typecheck",
+  "bun run --cwd scripts test",
   "actionlint",
 ]
 

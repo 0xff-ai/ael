@@ -7,9 +7,9 @@ AEL is a Unix-only Rust workspace: six production crates and the dev-only `ael-t
 One-time setup: `mise install`. It pins Node, Bun, cargo-nextest, cargo-mutants, shellcheck and actionlint; Rust is pinned by `rust-toolchain.toml`. `mise tasks` lists every task.
 
 - **Inner loop (Rust):** `mise run test -- -p <crate> -E 'test(<substring>)'`
-- **Format and lint:** `mise run fmt`, then `mise run lint` (fmt check, clippy `-D warnings`, shellcheck, actionlint).
-- **Merge gate:** `mise run gate` (or `./scripts/gate.sh`), which CI also runs. Pass `-- --no-e2e` to skip Playwright while iterating.
-- **Gate the working tree:** `mise run gate-worktree -- [--base REV] [-- <gate args>]` runs the gate on uncommitted work as a throwaway commit in a temporary worktree, with a per-checkout `target/gate-worktree/`.
+- **Format and lint:** `mise run fmt`, then `mise run lint` (fmt check, clippy `-D warnings`, scripts typecheck/test, actionlint).
+- **Merge gate:** `mise run gate`, which CI also runs. Pass `-- --no-e2e` to skip Playwright while iterating, or `-- --spec-only` for spec/lock checks only.
+- **Gate the working tree:** `mise run gate-worktree -- [--base REV] [--no-e2e | --spec-only]` runs the gate on uncommitted work as a throwaway commit in a temporary worktree, with a per-checkout `target/gate-worktree/`.
 - **UI unit and live-contract suite:** `mise run ui-test`, which builds `ael` first.
 - **Scoped mutation audits:** `mise run mutants -- -p <crate> -f <file>` (or `--in-diff <patch>`) for Rust; `mise run mutants-ui` for `ui/`.
 

@@ -4,4 +4,4 @@
 # protection requires Code Owner review + the AEL CI status check.
 /.ael/ @raulk
 /.github/ @raulk
-/scripts/gate.sh @raulk
+/scripts/ @raulk

@@ -1,0 +1,22 @@
+{
+  "name": "@0xff-ai/ael-scripts",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "test": "bun test",
+    "gate": "bun run gate.ts",
+    "release": "bun run release.ts"
+  },
+  "dependencies": {
+    "@octokit/rest": "^21.1.1",
+    "commander": "^13.1.0",
+    "semver": "^7.7.1",
+    "zod": "^3.24.2"
+  },
+  "devDependencies": {
+    "@types/bun": "latest",
+    "@types/semver": "^7.7.0",
+    "typescript": "^5.8.2"
+  }
+}
