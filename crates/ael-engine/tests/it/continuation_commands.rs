@@ -105,6 +105,7 @@ fn reconcile_continuation_command_round_trips_through_a_shell() {
     let mut engine = Engine::new(EngineConfig::new(repo.root())).expect("engine");
     let report = engine
         .reconcile(&ReconcileOptions {
+            components: vec!["plain".to_owned()],
             section: Some("coverage".to_owned()),
             limit: 1,
             ..Default::default()
@@ -126,6 +127,8 @@ fn reconcile_continuation_command_round_trips_through_a_shell() {
             "1",
             "--limit",
             "1",
+            "--component",
+            "plain",
         ]
     );
 }

@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { describe, expect, it } from 'vitest';
 import { createWorkbenchRouter } from '../app/router';
 import { workspaceChoices } from './api';
 import { formatGithubWorkspace } from './github';
@@ -14,10 +14,6 @@ function routeWorkspace(path: string, basepath: string): string | undefined {
 }
 
 describe('workspace switcher', () => {
-  afterEach(() => {
-    vi.unstubAllGlobals();
-  });
-
   it('appends the active GitHub workspace the served list does not carry', () => {
     expect(workspaceChoices(['self', 'redis'], GH)).toEqual(['self', 'redis', GH]);
   });
@@ -30,7 +26,6 @@ describe('workspace switcher', () => {
   it('derives the active workspace from the route, not the served pathname', () => {
     // GitHub Pages serves the Workbench under `/ael/`, where the pathname never starts with `/w/`.
     for (const basepath of ['/', '/ael/']) {
-      vi.stubGlobal('location', { pathname: `${basepath}w/${GH}` });
       const active = routeWorkspace(`/w/${GH}`, basepath);
       expect(active).toBe(GH);
       expect(workspaceChoices(['self', 'redis'], active ?? '')).toContain(GH);

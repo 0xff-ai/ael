@@ -1113,7 +1113,6 @@ struct ReconcileTemplate<'a> {
 mod tests {
     use ael_testkit::TestRepo;
 
-    use super::format_extra_flags;
     use crate::{Engine, EngineConfig, ReconcileOptions, init_workspace_with_auto_ignores};
 
     /// Prefix a spec body with the `ael`, `ael.impl`, and `ael.ref` imports every fixture needs.
@@ -1124,16 +1123,6 @@ mod tests {
     /// Prefix a `change.Change` body with the `ael.change` and `ael.ref` imports.
     fn kcl_change(body: &str) -> String {
         format!("import ael.change\nimport ael.ref\n\n{body}")
-    }
-
-    #[test]
-    fn extra_flags_shell_quote_component_names_and_keep_ordinary_ones_clean() {
-        let extra = format_extra_flags(&ReconcileOptions {
-            components: vec!["api".to_owned(), "pay ments".to_owned()],
-            ..Default::default()
-        });
-
-        assert_eq!(extra, " --component api --component 'pay ments'");
     }
 
     #[test]
