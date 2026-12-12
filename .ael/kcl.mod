@@ -11,7 +11,6 @@ packs = { path = ".gen/packs" }
 packs = ["security"]
 ignore = [
     "crates/ael-testkit/**",
-    "npm/scripts/test-npm-wrapper.mjs",
     "ui/playwright.config.ts",
     "ui/playwright.pages.config.ts",
     "ui/src/atlas/testing.ts",

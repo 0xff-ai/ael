@@ -49,7 +49,7 @@ jobs:
       - run: |
           pnpm --dir ui --config.pm-on-fail=ignore install --frozen-lockfile
           pnpm --dir ui --config.pm-on-fail=ignore build
-          node npm/scripts/test-npm-wrapper.mjs
+          node npm/scripts/npm-wrapper.test.mjs
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: workbench
