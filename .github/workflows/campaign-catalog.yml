@@ -1,0 +1,49 @@
+name: Campaign catalog
+
+on:
+  issues:
+    types:
+      - opened
+      - edited
+      - closed
+      - reopened
+      - labeled
+      - unlabeled
+      - deleted
+  schedule:
+    - cron: '17 6 * * *'
+  workflow_dispatch:
+    inputs:
+      label:
+        description: Optional campaign label to sync (leave empty to sync all)
+        required: false
+        type: string
+
+permissions:
+  contents: read
+  issues: write
+
+concurrency:
+  group: campaign-catalog
+  cancel-in-progress: true
+
+jobs:
+  sync:
+    if: github.actor != 'github-actions[bot]'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: jdx/mise-action@138657d3802327733c2c415677eb495ff96a46ca # v5.6.0
+        with:
+          version: 2026.12.6
+
+      - name: Sync campaign root issues
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          INPUT_LABEL: ${{ inputs.label }}
+        run: |
+          mise run scripts-install
+          bun run scripts/ci/sync-campaign-catalog.ts

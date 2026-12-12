@@ -26,3 +26,11 @@ One-time setup: `mise install`. It pins Node, Bun, cargo-nextest, cargo-mutants,
 6. **Pass `AEL_NO_DAEMON=1` in tests and scripts**, so that a short-lived temp repository never starts a background daemon. The exception is a test of the `ael serve` lifecycle.
 7. **Keep Rust tests hermetic.** Never compile the checked-in `.ael/` or `crates/ael-testkit/fixtures/specs/*/.ael/` in place from a Rust test. Copy it to a `TempDir` first. The UI Vitest and Playwright suites are different: they compile the real repository and those fixtures through `ael serve --workspace` on purpose.
 8. **Keep the Rust and UI JSON contract in sync.** After a change to a serialized report struct or to `ael_model::Rule`, run `mise run build-ael`, then `mise run schema`, then `mise run ui-test`. `ui/scripts/engine.ts` refuses a binary older than the Rust sources, and `ui/src/ael/schema.test.ts` compares `Rule` with `ael doc rules --json`.
+
+## Campaigns and observations
+
+Continuous improvement campaigns (such as `specgen`) are registered in `.github/campaigns.json`, each with a pinned root issue whose catalog is maintained automatically.
+
+- **Before filing:** Read the campaign's root issue (`gh issue view <N>`) to check open and recently closed observations. Comment on an existing issue with new evidence rather than opening a duplicate.
+- **Filing:** Open one issue per concrete observation with the campaign label (e.g., `specgen`) and include target repo/commit, symptom, exact snippet or command output, expected behavior, and candidate lever (`skill`, `ael doc`, `cli/engine`, `ast`, or `ui`). Never edit the auto-generated catalog block in the root issue.
+- **Resolving:** Link `Fixes #<N>` in the PR and note which lever changed and how it was verified.
