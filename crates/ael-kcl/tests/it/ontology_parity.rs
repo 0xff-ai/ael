@@ -1,5 +1,5 @@
 //! Ontology-to-Rust parity tests: inspects the live parsed [`ael_kcl::OntologyReference`]
-//! (backed by embedded `ontology/ael/**/*.k` and `ontology/packs/**/*.k`) and verifies that all
+//! (backed by embedded `schema/ael/**/*.k` and `schema/packs/**/*.k`) and verifies that all
 //! 13 core entity schemas, their declared field names, and every string-union type alias / inline
 //! discriminator match `ael-model`'s typed structs and enums.
 
@@ -19,9 +19,9 @@ use walkdir::WalkDir;
 fn ontology_root() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("../..")
-        .join("ontology")
+        .join("schema")
         .canonicalize()
-        .expect("canonicalize ontology/")
+        .expect("canonicalize schema/")
 }
 
 /// Parse a formatted KCL string-literal or string-literal union type (`"a" | "b"`) into variants.
@@ -93,7 +93,7 @@ fn embedded_ontology_and_pack_files_match_disk() {
         .collect();
     assert_eq!(
         embedded, on_disk,
-        "ONTOLOGY_FILES must match ontology/ael/ directory contents"
+        "ONTOLOGY_FILES must match schema/ael/ directory contents"
     );
 
     let packs_dir = ontology_root().join("packs");
@@ -115,7 +115,7 @@ fn embedded_ontology_and_pack_files_match_disk() {
         .collect();
     assert_eq!(
         embedded_packs, packs_on_disk,
-        "PACK_FILES must match ontology/packs/**/*.k contents"
+        "PACK_FILES must match schema/packs/**/*.k contents"
     );
 }
 
@@ -183,7 +183,7 @@ fn all_ontology_string_unions_match_ael_model_enums() {
             assert!(checked.insert($label), "duplicate check for {}", $label);
             let kcl_variants = named_unions.get($label).unwrap_or_else(|| {
                 panic!(
-                    "missing string-union type alias `{}` in ontology/**/*.k",
+                    "missing string-union type alias `{}` in schema/**/*.k",
                     $label
                 )
             });
@@ -213,7 +213,7 @@ fn all_ontology_string_unions_match_ael_model_enums() {
     let actual_named: BTreeSet<&str> = named_unions.keys().copied().collect();
     assert_eq!(
         checked, actual_named,
-        "unexpected or missing string-union type alias in ontology/**/*.k"
+        "unexpected or missing string-union type alias in schema/**/*.k"
     );
 
     let impl_mod = reference

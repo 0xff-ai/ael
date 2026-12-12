@@ -103,7 +103,7 @@ env = { AEL_NO_DAEMON = "1" }
 run = "bun run --cwd ui test"
 
 [tasks.schema]
-description = "Regenerate ui/src/ael/schema.generated.ts from the Rust reports (AGENTS.md rule 8)"
+description = "Regenerate ui/src/ael/schema.generated.ts from the Rust reports"
 depends = ["build-ael", "ui-install"]
 env = { AEL_NO_DAEMON = "1" }
 run = "bun run --cwd ui gen:schema"

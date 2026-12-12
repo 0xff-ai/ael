@@ -1,11 +1,12 @@
 # Contributing to AEL
 
-Thank you for contributing to AEL. Before opening a large pull request—especially one that changes `.ael/`, the ontology, or language-engine semantics—please open an issue first so we can align on scope.
+Thank you for contributing to AEL. Before opening a large pull request—especially one that changes `.ael/`, `schema/`, or language-engine semantics—please open an issue first so we can align on scope.
 
 ## Repository layout
 
 - `crates/` — Unix-only Rust workspace (six production crates plus dev-only `ael-testkit`).
 - `ui/` — Workbench web UI (TypeScript, Vite, Vitest, Playwright).
+- `schema/` — Built-in KCL schemas and packs.
 - `skills/` — Coding agent skills (installed by `ael setup`).
 - `.ael/` — AEL's own architectural specification and lockfile.
 
@@ -24,7 +25,7 @@ mise run ui-test
 mise run ci
 ```
 
-See [AGENTS.md](AGENTS.md) for testing rules (hermetic tests, `AEL_NO_DAEMON=1`, property-based testing with Hegel, and keeping the Rust/UI JSON schema in sync).
+See [AGENTS.md](AGENTS.md) for how to orient with `ael` and the repository's testing rules.
 
 ## The `.ael/` trust model
 

@@ -1,4 +1,4 @@
-//! Closed domain vocabulary enums matching `ontology/ael/*.k`.
+//! Closed domain vocabulary enums matching `schema/ael/*.k`.
 
 use std::collections::BTreeSet;
 
@@ -6,7 +6,7 @@ use serde::{Deserialize, Deserializer, Serialize, de};
 use serde_with::{DefaultOnNull, serde_as};
 use strum::{AsRefStr, Display, EnumString, IntoStaticStr, VariantArray};
 
-/// Component encapsulation visibility matching `ontology/ael/arch.k`.
+/// Component encapsulation visibility matching `schema/ael/arch.k`.
 #[derive(
     Debug,
     Clone,
@@ -42,7 +42,7 @@ impl Visibility {
     }
 }
 
-/// Component execution privilege level matching `ontology/packs/security/bind.k`.
+/// Component execution privilege level matching `schema/packs/security/bind.k`.
 #[derive(
     Debug,
     Clone,
@@ -71,7 +71,7 @@ pub enum Privilege {
     Untrusted,
 }
 
-/// Data integrity classification for interfaces and state matching `ontology/packs/security/bind.k`.
+/// Data integrity classification for interfaces and state matching `schema/packs/security/bind.k`.
 #[derive(
     Debug,
     Clone,
@@ -100,7 +100,7 @@ pub enum DataIntegrity {
     Untrusted,
 }
 
-/// Data confidentiality classification for interfaces and state matching `ontology/packs/security/bind.k`.
+/// Data confidentiality classification for interfaces and state matching `schema/packs/security/bind.k`.
 #[derive(
     Debug,
     Clone,
@@ -129,7 +129,7 @@ pub enum Confidentiality {
     Secret,
 }
 
-/// Interface communication mechanism matching `ontology/ael/arch.k`.
+/// Interface communication mechanism matching `schema/ael/arch.k`.
 #[derive(
     Debug,
     Clone,
@@ -158,7 +158,7 @@ pub enum Mechanism {
     Stream,
 }
 
-/// Structural form of a `State` entity matching `ontology/ael/arch.k`.
+/// Structural form of a `State` entity matching `schema/ael/arch.k`.
 #[derive(
     Debug,
     Clone,
@@ -189,7 +189,7 @@ pub enum StateForm {
     Pool,
 }
 
-/// Durability tier of a `State` entity matching `ontology/ael/arch.k`.
+/// Durability tier of a `State` entity matching `schema/ael/arch.k`.
 #[derive(
     Debug,
     Clone,
@@ -219,7 +219,7 @@ pub enum Persistence {
     Kernel,
 }
 
-/// Cross-component access policy for a `State` entity matching `ontology/ael/arch.k`.
+/// Cross-component access policy for a `State` entity matching `schema/ael/arch.k`.
 #[derive(
     Debug,
     Clone,
@@ -248,7 +248,7 @@ pub enum StateAccess {
     SharedWrite,
 }
 
-/// Concurrency discipline for a `State` entity matching `ontology/ael/arch.k`.
+/// Concurrency discipline for a `State` entity matching `schema/ael/arch.k`.
 #[derive(
     Debug,
     Clone,
@@ -384,7 +384,7 @@ impl<'de> Deserialize<'de> for EffectSpec {
     }
 }
 
-/// Execution mode for a `Flow` entity matching `ontology/ael/behavior.k`.
+/// Execution mode for a `Flow` entity matching `schema/ael/behavior.k`.
 #[derive(
     Debug,
     Clone,
@@ -412,7 +412,7 @@ pub enum FlowMode {
     Recovery,
 }
 
-/// Lifecycle timing for a `Config` entity matching `ontology/ael/behavior.k`.
+/// Lifecycle timing for a `Config` entity matching `schema/ael/behavior.k`.
 #[derive(
     Debug,
     Clone,
@@ -441,7 +441,7 @@ pub enum ConfigTiming {
     Dynamic,
 }
 
-/// Classification of a `Constraint` entity matching `ontology/ael/intent.k`.
+/// Classification of a `Constraint` entity matching `schema/ael/intent.k`.
 #[derive(
     Debug,
     Clone,
@@ -470,7 +470,7 @@ pub enum ConstraintCategory {
     Policy,
 }
 
-/// Classification of an `Invariant` entity matching `ontology/ael/intent.k`.
+/// Classification of an `Invariant` entity matching `schema/ael/intent.k`.
 #[derive(
     Debug,
     Clone,
@@ -501,7 +501,7 @@ pub enum InvariantCategory {
     Budget,
 }
 
-/// Typed verifier kind matching `ontology/ael/impl/bind.k`.
+/// Typed verifier kind matching `schema/ael/impl/bind.k`.
 #[derive(
     Debug,
     Clone,
@@ -528,7 +528,7 @@ pub enum VerifierKind {
     File,
 }
 
-/// Comparison operator for a quantitative [`Bound`] matching `ontology/ael/base.k`.
+/// Comparison operator for a quantitative [`Bound`] matching `schema/ael/base.k`.
 #[derive(
     Debug,
     Clone,
@@ -565,7 +565,7 @@ pub enum BoundOp {
     Eq,
 }
 
-/// Direction of impact for a [`TradeoffSide`] matching `ontology/ael/reasoning.k`.
+/// Direction of impact for a [`TradeoffSide`] matching `schema/ael/reasoning.k`.
 #[derive(
     Debug,
     Clone,
@@ -591,7 +591,7 @@ pub enum TradeoffDirection {
     Degrades,
 }
 
-/// Lifecycle status of an `Assumption` matching `ontology/ael/reasoning.k`.
+/// Lifecycle status of an `Assumption` matching `schema/ael/reasoning.k`.
 #[derive(
     Debug,
     Clone,

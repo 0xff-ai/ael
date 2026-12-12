@@ -208,10 +208,10 @@ impl.Bind(ref.interface("kcl_ontology_schema")) {
     code = [
         impl.symbol("ONTOLOGY_FILES", file = "crates/ael-kcl/src/codegen.rs")
         impl.symbol("PACK_FILES", file = "crates/ael-kcl/src/codegen.rs")
-        impl.file("ontology/ael/base.k")
-        impl.file("ontology/ael/arch.k")
-        impl.file("ontology/ael/impl/bind.k")
-        impl.file("ontology/packs/security/bind.k")
+        impl.file("schema/ael/base.k")
+        impl.file("schema/ael/arch.k")
+        impl.file("schema/ael/impl/bind.k")
+        impl.file("schema/packs/security/bind.k")
     ]
     verified_by = [
         impl.symbol("embedded_ontology_and_pack_files_match_disk", file = "crates/ael-kcl/tests/it/ontology_parity.rs")

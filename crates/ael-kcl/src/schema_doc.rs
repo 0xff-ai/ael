@@ -2,7 +2,7 @@
 //!
 //! Parses every embedded `.k` file with `kcl-parser`, extracts KCL's native NumPy/reST schema
 //! docstrings (`Attributes` and `Examples` sections) alongside type-alias comments, and renders
-//! deterministic Markdown/JSON references that never drift from `ontology/**/*.k`.
+//! deterministic Markdown/JSON references that never drift from `schema/**/*.k`.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
@@ -136,14 +136,14 @@ pub fn load_ontology_reference() -> OntologyReference {
 fn parse_embedded_files() -> Vec<ParsedSourceFile> {
     let ontology = ONTOLOGY_FILES.iter().map(|(rel_path, content)| {
         (
-            format!("ontology/ael/{rel_path}"),
+            format!("schema/ael/{rel_path}"),
             ael_module_name(rel_path),
             *content,
         )
     });
     let packs = PACK_FILES.iter().map(|(pack_id, rel_path, content)| {
         (
-            format!("ontology/packs/{rel_path}"),
+            format!("schema/packs/{rel_path}"),
             format!("packs.{}", pack_id.as_ref()),
             *content,
         )

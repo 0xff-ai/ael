@@ -14,7 +14,7 @@ ext.AelContract("domain_model_ir") {
     contract_surface = "rust_api"
     schema_synced = True
     sync_gate = "ui/src/ael/schema.test.ts and crates/ael-kcl/tests/it/ontology_parity.rs"
-    backwards_compat = "Adding or renaming any EntityKind, enum variant, or Rule requires updating ontology/**/*.k and regenerating ui/src/ael/schema.generated.ts."
+    backwards_compat = "Adding or renaming any EntityKind, enum variant, or Rule requires updating schema/**/*.k and regenerating ui/src/ael/schema.generated.ts."
     preserves = [
         ref.invariant("ontology_rust_parity")
         ref.invariant("non_waivable_trust_rules")

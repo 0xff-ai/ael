@@ -407,7 +407,7 @@ fn render_markdown_is_deterministic_and_free_of_broken_placeholders() {
         );
     }
 
-    // Because every type alias and field in ontology/**/*.k is documented, no table row should end
+    // Because every type alias and field in schema/**/*.k is documented, no table row should end
     // with an empty `—` description cell.
     for line in first.lines() {
         if line.starts_with("| `") {

@@ -872,7 +872,7 @@ impl<'de> Deserialize<'de> for StepTarget {
     }
 }
 
-/// Typed `on_error` recovery target (`OperationRef | FlowRef`, matching `ontology/ael/behavior.k`).
+/// Typed `on_error` recovery target (`OperationRef | FlowRef`, matching `schema/ael/behavior.k`).
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(untagged)]
@@ -1113,7 +1113,7 @@ pub struct TradeoffSide {
     pub measures: Vec<MeasureRef>,
 }
 
-/// Typed body of a `Requirement` entity (`ontology/ael/intent.k`).
+/// Typed body of a `Requirement` entity (`schema/ael/intent.k`).
 #[serde_as]
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
@@ -1123,7 +1123,7 @@ pub struct RequirementSpec {
     pub bounds: Vec<Bound>,
 }
 
-/// Typed body of a `Constraint` entity (`ontology/ael/intent.k`).
+/// Typed body of a `Constraint` entity (`schema/ael/intent.k`).
 #[serde_as]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
@@ -1140,7 +1140,7 @@ pub struct ConstraintSpec {
     pub bounds: Vec<Bound>,
 }
 
-/// Typed body of an `Invariant` entity (`ontology/ael/intent.k`).
+/// Typed body of an `Invariant` entity (`schema/ael/intent.k`).
 #[serde_as]
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
@@ -1162,7 +1162,7 @@ pub struct InvariantSpec {
     pub assumes: Vec<AssumptionRef>,
 }
 
-/// Typed body of a `Measure` entity (`ontology/ael/intent.k`).
+/// Typed body of a `Measure` entity (`schema/ael/intent.k`).
 #[serde_as]
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
@@ -1176,7 +1176,7 @@ pub struct MeasureSpec {
 }
 
 /// Concrete target-owned entity referenced by [`ComponentUse::parts`]
-/// (`OperationRef | StateRef | ConfigRef`, matching `ontology/ael/arch.k`).
+/// (`OperationRef | StateRef | ConfigRef`, matching `schema/ael/arch.k`).
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, derive_more::Display, Serialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(untagged)]
@@ -1228,7 +1228,7 @@ impl<'de> Deserialize<'de> for UsePart {
     }
 }
 
-/// Normalized `Component.uses` entry matching `ComponentRef | Use` in `ontology/ael/arch.k`.
+/// Normalized `Component.uses` entry matching `ComponentRef | Use` in `schema/ael/arch.k`.
 ///
 /// Deserializes from either a bare `ComponentRef` or a structured `ael.Use` object carrying
 /// `purpose`, `via`, and/or `parts`. Serializes as a bare `ComponentRef` when unannotated so
@@ -1350,7 +1350,7 @@ impl<'de> Deserialize<'de> for ComponentUse {
 }
 
 /// Governing rule entity referenced by [`ComponentForbid::per`]
-/// (`ConstraintRef | InvariantRef | DecisionRef`, matching `ontology/ael/arch.k`).
+/// (`ConstraintRef | InvariantRef | DecisionRef`, matching `schema/ael/arch.k`).
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, derive_more::Display, Serialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(untagged)]
@@ -1402,7 +1402,7 @@ impl<'de> Deserialize<'de> for ForbidRule {
     }
 }
 
-/// Normalized `Component.forbids` entry matching `ComponentRef | Forbid` in `ontology/ael/arch.k`.
+/// Normalized `Component.forbids` entry matching `ComponentRef | Forbid` in `schema/ael/arch.k`.
 ///
 /// Deserializes from either a bare `ComponentRef` or a structured `ael.Forbid` object carrying
 /// `per` and/or `reason`. Serializes as a bare `ComponentRef` when unannotated so existing
@@ -1516,7 +1516,7 @@ impl<'de> Deserialize<'de> for ComponentForbid {
     }
 }
 
-/// Typed body of a `Component` entity (`ontology/ael/arch.k`).
+/// Typed body of a `Component` entity (`schema/ael/arch.k`).
 #[serde_as]
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
@@ -1561,7 +1561,7 @@ impl ComponentSpec {
     }
 }
 
-/// Typed body of an `Interface` entity (`ontology/ael/arch.k`).
+/// Typed body of an `Interface` entity (`schema/ael/arch.k`).
 #[serde_as]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
@@ -1578,7 +1578,7 @@ pub struct InterfaceSpec {
     pub preserves: Vec<InvariantRef>,
 }
 
-/// Typed body of a `State` entity (`ontology/ael/arch.k`).
+/// Typed body of a `State` entity (`schema/ael/arch.k`).
 #[serde_as]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
@@ -1614,7 +1614,7 @@ pub struct StateSpec {
     pub preserves: Vec<InvariantRef>,
 }
 
-/// Typed body of an `Operation` entity (`ontology/ael/behavior.k`).
+/// Typed body of an `Operation` entity (`schema/ael/behavior.k`).
 #[serde_as]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
@@ -1655,7 +1655,7 @@ pub struct OperationSpec {
     pub preserves: Vec<InvariantRef>,
 }
 
-/// Typed body of a `Flow` entity (`ontology/ael/behavior.k`).
+/// Typed body of a `Flow` entity (`schema/ael/behavior.k`).
 #[serde_as]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
@@ -1687,7 +1687,7 @@ pub struct FlowSpec {
     pub preserves: Vec<InvariantRef>,
 }
 
-/// Typed body of a `Config` entity (`ontology/ael/behavior.k`).
+/// Typed body of a `Config` entity (`schema/ael/behavior.k`).
 #[serde_as]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
@@ -1704,7 +1704,7 @@ pub struct ConfigSpec {
     pub default: Option<String>,
 }
 
-/// Typed body of a `Decision` entity (`ontology/ael/reasoning.k`).
+/// Typed body of a `Decision` entity (`schema/ael/reasoning.k`).
 #[serde_as]
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
@@ -1723,7 +1723,7 @@ pub struct DecisionSpec {
     pub assumes: Vec<AssumptionRef>,
 }
 
-/// Typed body of a `Tradeoff` entity (`ontology/ael/reasoning.k`).
+/// Typed body of a `Tradeoff` entity (`schema/ael/reasoning.k`).
 #[serde_as]
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
@@ -1739,7 +1739,7 @@ pub struct TradeoffSpec {
     pub assumes: Vec<AssumptionRef>,
 }
 
-/// Typed body of an `Assumption` entity (`ontology/ael/reasoning.k`).
+/// Typed body of an `Assumption` entity (`schema/ael/reasoning.k`).
 #[serde_as]
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
@@ -1752,7 +1752,7 @@ pub struct AssumptionSpec {
     pub status: AssumptionStatus,
 }
 
-/// Raw `impl.Bind(ref)` overlay record collected from KCL evaluation (`ontology/ael/impl/bind.k`).
+/// Raw `impl.Bind(ref)` overlay record collected from KCL evaluation (`schema/ael/impl/bind.k`).
 #[serde_as]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
@@ -1846,7 +1846,7 @@ impl MergedImplBinding {
     }
 }
 
-/// Raw `security.Bind(ref)` overlay record collected from KCL evaluation (`ontology/packs/security/bind.k`).
+/// Raw `security.Bind(ref)` overlay record collected from KCL evaluation (`schema/packs/security/bind.k`).
 #[serde_as]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]

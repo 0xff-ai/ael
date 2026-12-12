@@ -17,36 +17,33 @@ use crate::layout::{
 /// KCL edition pinned by embedded ontology and generated packages.
 pub const KCL_EDITION: &str = "v0.13.3";
 
-/// Embedded `(relative_path, content)` pairs from `ontology/ael/`.
+/// Embedded `(relative_path, content)` pairs from `schema/ael/`.
 pub const ONTOLOGY_FILES: &[(&str, &str)] = &[
-    ("kcl.mod", include_str!("../../../ontology/ael/kcl.mod")),
-    ("base.k", include_str!("../../../ontology/ael/base.k")),
-    ("intent.k", include_str!("../../../ontology/ael/intent.k")),
-    ("arch.k", include_str!("../../../ontology/ael/arch.k")),
-    (
-        "behavior.k",
-        include_str!("../../../ontology/ael/behavior.k"),
-    ),
+    ("kcl.mod", include_str!("../../../schema/ael/kcl.mod")),
+    ("base.k", include_str!("../../../schema/ael/base.k")),
+    ("intent.k", include_str!("../../../schema/ael/intent.k")),
+    ("arch.k", include_str!("../../../schema/ael/arch.k")),
+    ("behavior.k", include_str!("../../../schema/ael/behavior.k")),
     (
         "reasoning.k",
-        include_str!("../../../ontology/ael/reasoning.k"),
+        include_str!("../../../schema/ael/reasoning.k"),
     ),
-    ("ref/ref.k", include_str!("../../../ontology/ael/ref/ref.k")),
+    ("ref/ref.k", include_str!("../../../schema/ael/ref/ref.k")),
     (
         "impl/bind.k",
-        include_str!("../../../ontology/ael/impl/bind.k"),
+        include_str!("../../../schema/ael/impl/bind.k"),
     ),
     (
         "change/change.k",
-        include_str!("../../../ontology/ael/change/change.k"),
+        include_str!("../../../schema/ael/change/change.k"),
     ),
 ];
 
-/// Embedded `(pack_id, relative_path, content)` tuples from `ontology/packs/`.
+/// Embedded `(pack_id, relative_path, content)` tuples from `schema/packs/`.
 pub const PACK_FILES: &[(PackId, &str, &str)] = &[(
     PackId::Security,
     "security/bind.k",
-    include_str!("../../../ontology/packs/security/bind.k"),
+    include_str!("../../../schema/packs/security/bind.k"),
 )];
 
 /// Write all embedded ontology files into `dir`, creating nested subpackage directories if needed

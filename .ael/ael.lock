@@ -213,12 +213,12 @@
         "crates::ael-kcl::tests::it::ontology_parity::all_ontology_string_unions_match_ael_model_enums": {
           "file": "crates/ael-kcl/tests/it/ontology_parity.rs",
           "signature_hash": "5fd1368276074d85f4c97d2534de8d5188a76bac13764a95b56e881c79c32134",
-          "body_hash": "834c04d81749db9ead517b8773923b5740f1d784b6cd0ecd8dcb0721f897cf23"
+          "body_hash": "f080e7ce4e3c8c1bd54382c6cd2ed07ab3295a0061083a12bf73b1a9ca7ef91f"
         },
         "crates::ael-kcl::tests::it::ontology_parity::embedded_ontology_and_pack_files_match_disk": {
           "file": "crates/ael-kcl/tests/it/ontology_parity.rs",
           "signature_hash": "288134660864a6839e5a1103b2af27726d98dbb502ac726bf4ed2b1eb7532bb4",
-          "body_hash": "d77bf87f43ebd6dbd394c384a71936263d721e76f3bcd433e8ca7f766fccd914"
+          "body_hash": "ba3ccc8be3f35b98e1a2fbf681f114881dded38ae4a74a28977e7af325cf04c0"
         }
       }
     },
@@ -386,11 +386,11 @@
       "signatures": {
         "crates::ael-kcl::src::codegen::ONTOLOGY_FILES": {
           "file": "crates/ael-kcl/src/codegen.rs",
-          "signature_hash": "0954fb6c581cbbab5a1a190705b262489b0f0c0ace703b78db48da5b0fe78948"
+          "signature_hash": "ebeb0ebdcd8f09e06a77608464f454360c784c2bcc59152b6cfb6fcb010162f4"
         },
         "crates::ael-kcl::src::codegen::PACK_FILES": {
           "file": "crates/ael-kcl/src/codegen.rs",
-          "signature_hash": "db28500a1b298cd04ba82a809af1a457c3d45aa0de4935839ea83d242b47c883"
+          "signature_hash": "94cc38fde301ebde84102ffaea6b4d59fce23ea212388fda0f96f00f636ef1cb"
         }
       },
       "verifier_symbols": {
@@ -402,7 +402,7 @@
         "crates::ael-kcl::tests::it::ontology_parity::embedded_ontology_and_pack_files_match_disk": {
           "file": "crates/ael-kcl/tests/it/ontology_parity.rs",
           "signature_hash": "288134660864a6839e5a1103b2af27726d98dbb502ac726bf4ed2b1eb7532bb4",
-          "body_hash": "d77bf87f43ebd6dbd394c384a71936263d721e76f3bcd433e8ca7f766fccd914"
+          "body_hash": "ba3ccc8be3f35b98e1a2fbf681f114881dded38ae4a74a28977e7af325cf04c0"
         }
       }
     },
