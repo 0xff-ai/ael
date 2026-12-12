@@ -60,6 +60,8 @@ jobs:
         with:
           toolchain: stable
           components: clippy, rustfmt
+          # The browser WASI contract tests compile this target; without it they skip silently.
+          targets: wasm32-wasip1
 
       - uses: taiki-e/install-action@b1bff72f9b577aab3eca17ec2d85fb5926c2c457 # v2.90.19
         with:
@@ -95,6 +97,15 @@ jobs:
           if [[ "${{ steps.playwright-cache.outputs.cache-hit }}" != "true" ]]; then
             pnpm --dir ui exec playwright install --only-shell chromium
           fi
+
+      # `ui/src/ael/wasm.test.ts` runs the real browser bundle in `target/wasm32-wasip1/`; built
+      # the same way the release job builds it, the suite exercises WASI instead of skipping.
+      - name: Build ael-wasm.wasm for the browser WASI contract tests
+        env:
+          RUSTFLAGS: -Cpanic=abort -Cllvm-args=-wasm-use-legacy-eh=false
+        run: |
+          cargo build --locked --profile wasm-release --target wasm32-wasip1 -p ael-wasm --bin ael-wasm
+          test -s target/wasm32-wasip1/wasm-release/ael-wasm.wasm
 
       - name: Run full gate
         run: ./scripts/gate.sh
