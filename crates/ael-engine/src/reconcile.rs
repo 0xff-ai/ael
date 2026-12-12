@@ -16,6 +16,7 @@ use crate::bound::{BoundWorkspace, ImportPrecedence};
 use crate::error::{EngineError, EngineResult};
 use crate::git::{DEFAULT_GIT_WINDOW, GitBehaviorReport, GitHistoryStatus};
 use crate::ignore::is_cochanged_test_candidate;
+use crate::shell::quote;
 
 /// Default row cap per ranked section in `ael reconcile`.
 pub const DEFAULT_RECONCILE_LIMIT: usize = 20;
@@ -99,7 +100,8 @@ impl<T> PagedSection<T> {
         let next_offset = start + items.len();
         let next_command = (next_offset < total).then(|| {
             format!(
-                "{continuation_prefix} --section {section} --offset {next_offset} --limit {limit}{extra_flags}"
+                "{continuation_prefix} --section {} --offset {next_offset} --limit {limit}{extra_flags}",
+                quote(section)
             )
         });
         Self {
@@ -354,7 +356,7 @@ fn format_extra_flags(opts: &ReconcileOptions) -> String {
     let mut out = String::new();
     for cmp in &opts.components {
         out.push_str(" --component ");
-        out.push_str(cmp);
+        out.push_str(&quote(cmp));
     }
     if opts.git_window != DEFAULT_GIT_WINDOW {
         out.push_str(&format!(" --git-window {}", opts.git_window));
@@ -1111,6 +1113,7 @@ struct ReconcileTemplate<'a> {
 mod tests {
     use ael_testkit::TestRepo;
 
+    use super::format_extra_flags;
     use crate::{Engine, EngineConfig, ReconcileOptions, init_workspace_with_auto_ignores};
 
     /// Prefix a spec body with the `ael`, `ael.impl`, and `ael.ref` imports every fixture needs.
@@ -1121,6 +1124,16 @@ mod tests {
     /// Prefix a `change.Change` body with the `ael.change` and `ael.ref` imports.
     fn kcl_change(body: &str) -> String {
         format!("import ael.change\nimport ael.ref\n\n{body}")
+    }
+
+    #[test]
+    fn extra_flags_shell_quote_component_names_and_keep_ordinary_ones_clean() {
+        let extra = format_extra_flags(&ReconcileOptions {
+            components: vec!["api".to_owned(), "pay ments".to_owned()],
+            ..Default::default()
+        });
+
+        assert_eq!(extra, " --component api --component 'pay ments'");
     }
 
     #[test]

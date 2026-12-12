@@ -1,5 +1,6 @@
 mod assertions;
 mod context_history_scan;
+mod continuation_commands;
 mod drift_change_diff;
 mod external_forbids;
 mod repo_file_universe;
