@@ -3169,3 +3169,366 @@ fn npm_workspaces_tsconfig_paths_and_non_workspace_fixtures() {
     assert!(lodash_res.files.is_empty(), "{:?}", lodash_res.files);
     assert_eq!(lodash_res.external.len(), 1);
 }
+
+#[test]
+fn ts_extracts_generator_expressions_and_effect_fn_definitions() {
+    let source = r#"
+import { Effect } from "effect";
+
+export const plainGen = function* (x: number) {
+  yield x;
+};
+
+export const tracedGen = Effect.fn("Service.traced")(
+  function* (id: string) {
+    return yield* Effect.succeed(id);
+  },
+  Effect.catchTag("Err", () => Effect.succeed("fallback")),
+);
+
+export const tracedArrow = Effect.fn("Service.arrow")((x: number) => Effect.succeed(x + 1));
+
+export const tracedGeneric = Effect.fn("Service.generic")<string>(function* (x: string) {
+  return x;
+});
+
+export const tracedWithOpts = Effect.fn("Service.opts", { attributes: { k: "v" } })(
+  function* (id: string) {
+    return id;
+  },
+);
+
+export const directGen = Effect.fn(function* (a: number) {
+  return a;
+});
+
+export const directArrow = Effect.fn((a: number) => Effect.succeed(a));
+
+export const untracedGen = Effect.fnUntraced(function* (a: number) {
+  return a;
+});
+
+export const untracedArrow = Effect.fnUntraced((a: number) => Effect.succeed(a));
+
+const localEffect = Effect.fn("local")(function* () {
+  return 1;
+});
+
+export const genValue = Effect.gen(function* () {
+  return 1;
+});
+
+export const otherFn = Other.fn("span")(function* () {
+  return 1;
+});
+
+export const curriedOnly = Effect.fn("span");
+
+export const invalidCurriedUntraced = Effect.fnUntraced("span")(function* () {
+  return 1;
+});
+
+export class Repo {
+  find = Effect.fn("Repo.find")(function* (id: string) {
+    return id;
+  });
+  stream = function* (n: number) {
+    yield n;
+  };
+  private secret = Effect.fnUntraced(function* () {
+    return 0;
+  });
+}
+"#;
+
+    let syms = extract_symbols(Path::new("src/service.ts"), source);
+    assert_decls(
+        &syms,
+        "+Function:plainGen +Function:tracedGen +Function:tracedArrow +Function:tracedGeneric \
+         +Function:tracedWithOpts +Function:directGen +Function:directArrow \
+         +Function:untracedGen +Function:untracedArrow -Function:localEffect \
+         +Const:genValue +Const:otherFn +Const:curriedOnly +Const:invalidCurriedUntraced \
+         +Class:Repo +Method:Repo::find +Method:Repo::stream -Method:Repo::secret",
+    );
+
+    // Editing inside the body leaves signature unchanged while changing body_hash,
+    // and formatting wraps do not drift signature; span/param/return edits change signature.
+    let base = r#"
+export const getUser = Effect.fn("User.get")(
+  function* (id: string): Effect.fn.Return<string> {
+    const x = yield* load(id);
+    return x;
+  },
+  Effect.catchTag("DbErr", () => Effect.succeed("")),
+);
+export class Repo {
+  find = Effect.fn("Repo.find")(function* (id: string) {
+    return yield* load(id);
+  });
+  gen = function* (n: number) {
+    yield n;
+  };
+}
+"#;
+    let body_edited = r#"
+export const getUser = Effect.fn("User.get")(function* (
+  id: string,
+): Effect.fn.Return<string> {
+  const x = yield* load(id);
+  return x + "!";
+}, Effect.catchTag("DbErr", () => Effect.succeed("none")));
+export class Repo {
+  find = Effect.fn("Repo.find")(function* (id: string) {
+    return yield* load(id + "!");
+  });
+  gen = function* (n: number) {
+    yield n + 1;
+  };
+}
+"#;
+    let span_changed = r#"
+export const getUser = Effect.fn("User.fetch")(
+  function* (id: string): Effect.fn.Return<string> {
+    const x = yield* load(id);
+    return x;
+  },
+);
+"#;
+    let param_changed = r#"
+export const getUser = Effect.fn("User.get")(
+  function* (id: number): Effect.fn.Return<string> {
+    const x = yield* load(id);
+    return x;
+  },
+);
+"#;
+    let return_changed = r#"
+export const getUser = Effect.fn("User.get")(
+  function* (id: string): Effect.fn.Return<number> {
+    const x = yield* load(id);
+    return x;
+  },
+);
+"#;
+
+    let s_base = extract_symbols(Path::new("src/user.ts"), base);
+    let s_body = extract_symbols(Path::new("src/user.ts"), body_edited);
+    let s_span = extract_symbols(Path::new("src/user.ts"), span_changed);
+    let s_param = extract_symbols(Path::new("src/user.ts"), param_changed);
+    let s_ret = extract_symbols(Path::new("src/user.ts"), return_changed);
+
+    for (kind, name) in [
+        (K::Function, "getUser"),
+        (K::Method, "find"),
+        (K::Method, "gen"),
+    ] {
+        let a = find_sym(&s_base, kind, name);
+        let b = find_sym(&s_body, kind, name);
+        assert!(a.signature().is_some(), "missing signature for {name}");
+        assert_eq!(
+            a.signature(),
+            b.signature(),
+            "{name}: body edit must not change signature"
+        );
+        assert_ne!(
+            a.body_hash(),
+            b.body_hash(),
+            "{name}: body edit must change body_hash"
+        );
+    }
+
+    let base_sig = find_sym(&s_base, K::Function, "getUser").signature();
+    assert_ne!(
+        base_sig,
+        find_sym(&s_span, K::Function, "getUser").signature(),
+        "span name change must change signature"
+    );
+    assert_ne!(
+        base_sig,
+        find_sym(&s_param, K::Function, "getUser").signature(),
+        "parameter type change must change signature"
+    );
+    assert_ne!(
+        base_sig,
+        find_sym(&s_ret, K::Function, "getUser").signature(),
+        "return type change must change signature"
+    );
+}
+
+#[test]
+fn ts_generator_function_scopes_attach_ael_labels() {
+    let cases = [
+        (
+            "Effect.gen",
+            "export const program = Effect.gen(function* () {\n  // @ael-label guard\n  yield* writeWal();\n});\nexport const other = () => 1;\n",
+            "export const program = Effect.gen(function* () {\n  // @ael-label guard\n  /* note */\n  yield*  writeWal() ;\n});\nexport const other = () => 2;\n",
+            "export const program = Effect.gen(function* () {\n  if (!skip) {\n    // @ael-label guard\n    yield* writeWal();\n  }\n});\nexport const other = () => 1;\n",
+        ),
+        (
+            "Effect.fn",
+            "export const commit = Effect.fn(\"commit\")(function* (skip: boolean) {\n  // @ael-label guard\n  yield* writeWal();\n});\nexport const other = () => 1;\n",
+            "export const commit = Effect.fn(\"commit\")(function* (skip: boolean) {\n  // @ael-label guard\n  // harmless comment\n  yield* writeWal() ;\n});\nexport const other = () => 2;\n",
+            "export const commit = Effect.fn(\"commit\")(function* (skip: boolean) {\n  if (!skip) {\n    // @ael-label guard\n    yield* writeWal();\n  }\n});\nexport const other = () => 1;\n",
+        ),
+        (
+            "generator_function",
+            "export const worker = function* (skip: boolean) {\n  // @ael-label guard\n  yield writeWal();\n};\nexport const other = () => 1;\n",
+            "export const worker = function* (skip: boolean) {\n  // @ael-label guard\n  /* ok */\n  yield  writeWal() ;\n};\nexport const other = () => 2;\n",
+            "export const worker = function* (skip: boolean) {\n  if (!skip) {\n    // @ael-label guard\n    yield writeWal();\n  }\n};\nexport const other = () => 1;\n",
+        ),
+    ];
+
+    for (label, base, reformatted, bypassed) in cases {
+        let hash_of = |src| {
+            extract_labels(Path::new("src/tx.ts"), src)[0]
+                .scope_hash
+                .clone()
+        };
+        let (h_base, h_fmt, h_bypass) = (hash_of(base), hash_of(reformatted), hash_of(bypassed));
+        assert_blake3_hex(h_base.as_deref());
+        assert_eq!(
+            h_base, h_fmt,
+            "{label}: comments/whitespace/unrelated edits must not change scope_hash"
+        );
+        assert_ne!(
+            h_base, h_bypass,
+            "{label}: wrapping guarded statement in conditional must change scope_hash"
+        );
+    }
+}
+
+#[test]
+fn ts_extracts_effect_vitest_tests_modifiers_layers_and_test_extensions() {
+    let source = r#"
+import { describe, it, layer, test } from "@effect/vitest";
+import { Effect } from "effect";
+
+describe("UserService", () => {
+  it.effect("loads user", () => Effect.void);
+  it.scoped("acquires resource", () => Effect.void);
+  it.live("uses live clock", () => Effect.void);
+  it.scopedLive("live scoped", () => Effect.void);
+  it.prop("holds invariant", [], () => true);
+  it.effect.prop("effect prop", [], () => Effect.void);
+  it.scoped.prop("scoped prop", [], () => Effect.void);
+  it.live.prop("live prop", [], () => Effect.void);
+  it.scopedLive.prop("scoped live prop", [], () => Effect.void);
+  it.effect.only("focused effect", () => Effect.void);
+  it.scoped.skip("skipped scoped", () => Effect.void);
+  it.live.fails("failing live", () => Effect.fail("boom"));
+  it.concurrent("parallel test", () => {});
+  it.sequential("serial test", () => {});
+  test.effect("test effect", () => Effect.void);
+  test.scoped("test scoped", () => Effect.void);
+  test.live("test live", () => Effect.void);
+  test.scopedLive("test scopedLive", () => Effect.void);
+  test.effect.prop("test effect prop", [], () => Effect.void);
+  test.fails("test fails", () => {});
+  it.todo("pending case");
+  other.effect("not a test", () => Effect.void);
+});
+
+describe.concurrent("Concurrent suite", () => {
+  describe.sequential("Inner serial", () => {
+    it.effect("runs inside modifiers", () => Effect.void);
+  });
+});
+
+layer(TestLive)("UserLive layer", (it) => {
+  it.effect("creates user", () => Effect.void);
+  describe.only("Edge cases", () => {
+    it.scoped("rolls back", () => Effect.void);
+  });
+});
+
+it.layer(DbLive)("DbLive suite", (it) => {
+  it.live("pings db", () => Effect.void);
+  it.layer(NestedLive)("Nested layer", (it) => {
+    it.effect("runs nested", () => Effect.void);
+  });
+});
+
+test.layer(CacheLive)("CacheLive suite", (it) => {
+  it.effect("reads cache", () => Effect.void);
+});
+
+layer(TestLive)((it) => {
+  it.effect("unnamed layer case", () => Effect.void);
+});
+"#;
+
+    let syms = extract_symbols(Path::new("src/user.test.ts"), source);
+    let tests: BTreeSet<String> = syms
+        .iter()
+        .filter(|s| s.is_test())
+        .map(|s| s.qualified.clone())
+        .collect();
+
+    let expected = [
+        "userservice::loads_user",
+        "userservice::acquires_resource",
+        "userservice::uses_live_clock",
+        "userservice::live_scoped",
+        "userservice::holds_invariant",
+        "userservice::effect_prop",
+        "userservice::scoped_prop",
+        "userservice::live_prop",
+        "userservice::scoped_live_prop",
+        "userservice::focused_effect",
+        "userservice::skipped_scoped",
+        "userservice::failing_live",
+        "userservice::parallel_test",
+        "userservice::serial_test",
+        "userservice::test_effect",
+        "userservice::test_scoped",
+        "userservice::test_live",
+        "userservice::test_scopedlive",
+        "userservice::test_effect_prop",
+        "userservice::test_fails",
+        "concurrent_suite::inner_serial::runs_inside_modifiers",
+        "userlive_layer::creates_user",
+        "userlive_layer::edge_cases::rolls_back",
+        "dblive_suite::pings_db",
+        "dblive_suite::nested_layer::runs_nested",
+        "cachelive_suite::reads_cache",
+        "unnamed_layer_case",
+    ]
+    .into_iter()
+    .map(str::to_string)
+    .collect::<BTreeSet<_>>();
+
+    assert_eq!(tests, expected);
+
+    // Generalized JS/TS test file extensions extract tests, while non-test paths do not.
+    let minimal = r#"it.effect("handles case", () => Effect.void);"#;
+    for test_path in [
+        "src/foo.test.mts",
+        "src/foo.spec.mts",
+        "src/foo.test.cts",
+        "src/foo.spec.cts",
+        "src/foo.test.js",
+        "src/foo.spec.js",
+        "src/foo.test.jsx",
+        "src/foo.spec.jsx",
+        "src/foo.test.mjs",
+        "src/foo.spec.mjs",
+        "src/foo.test.cjs",
+        "src/foo.spec.cjs",
+    ] {
+        let extracted = extract_symbols(Path::new(test_path), minimal);
+        assert!(
+            extracted
+                .iter()
+                .any(|s| s.is_test() && s.qualified == "handles_case"),
+            "{test_path}: expected extracted test symbol"
+        );
+    }
+
+    for non_test_path in ["src/foo.ts", "src/foo.mts", "src/foo.js"] {
+        let extracted = extract_symbols(Path::new(non_test_path), minimal);
+        assert!(
+            !extracted.iter().any(SymbolSpan::is_test),
+            "{non_test_path}: non-test path must not emit test symbols"
+        );
+    }
+}
