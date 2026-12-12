@@ -10,6 +10,7 @@ use ael_model::{
     ContractNoteDto, CorpusStatus, CoverageSummary, DecisionRefDto, Diagnostic, EdgeRel,
     EditContract, EditContractBatch, EditContractItem, Effect, EffectForbidDto, EffectiveForbid,
     Entity, EntityBody, EntityConfigGate, EntityKey, EntityKind, FileKind, ForbidRuleDto,
+    ForbiddenOrigin,
     GitHistoryStatus, GitRevisions, GitState, Graph, HistoryGitProvenance, HistoryReport,
     MapLockStatus, MapReport, OpTransitiveClosure, OperationFootprint, OwnerRef, RenderedContext,
     ScopeLevel, ScopedRuleDto, ShowEntityDetail, SourceLoc, TokenBudget, VerifierRef, Workspace,
@@ -129,6 +130,10 @@ pub struct RepoScan {
 // Bundle builder
 // ---------------------------------------------------------------------------
 
+/// Every component's effective `forbids` origins, resolved once per bundle: the map depends on the
+/// graph alone, so no entity context and no file contract recomputes it.
+type ForbiddenOrigins = BTreeMap<EntityKey, BTreeMap<EntityKey, ForbiddenOrigin>>;
+
 pub(crate) fn build_bundle(root: &Path, ws: &Workspace, git: GitMetadata) -> WorkbenchBundle {
     let corpus_status = if ws.compile_errors().is_empty() {
         CorpusStatus::Complete
@@ -144,6 +149,7 @@ pub(crate) fn build_bundle(root: &Path, ws: &Workspace, git: GitMetadata) -> Wor
     let graph = build_graph_report(root, ws, &compile_errors);
     let map = build_map_report(ws, corpus_status);
     let check = build_check_report(root, ws);
+    let forbidden_origins: ForbiddenOrigins = ws.graph.forbidden_component_origins();
 
     let mut entity_index = BTreeMap::new();
     let mut entities = Vec::with_capacity(ws.graph.entities.len());
@@ -153,7 +159,8 @@ pub(crate) fn build_bundle(root: &Path, ws: &Workspace, git: GitMetadata) -> Wor
         let key = entity.key.to_string();
         entity_index.insert(key, idx);
 
-        let (context, mandatory) = build_entity_context(root, &ws.graph, entity, &compile_errors);
+        let (context, mandatory) =
+            build_entity_context(root, &ws.graph, &forbidden_origins, entity, &compile_errors);
         let history = build_entity_history(root, ws, entity, &compile_errors);
         entities.push(EntitySnapshot {
             context,
@@ -183,8 +190,14 @@ pub(crate) fn build_bundle(root: &Path, ws: &Workspace, git: GitMetadata) -> Wor
         if let Some(lines) = source_lines {
             sources.insert(idx, lines);
         }
-        let contract =
-            build_file_contract(&ws.graph, &compiled_globs, &file, has_source, corpus_status);
+        let contract = build_file_contract(
+            &ws.graph,
+            &forbidden_origins,
+            &compiled_globs,
+            &file,
+            has_source,
+            corpus_status,
+        );
         file_index.insert(
             file,
             FileIndexEntry {
@@ -319,6 +332,7 @@ fn build_check_report(root: &Path, ws: &Workspace) -> CheckReport {
 fn build_entity_context(
     root: &Path,
     graph: &Graph,
+    forbidden_origins: &ForbiddenOrigins,
     seed: &Entity,
     compile_errors: &[String],
 ) -> (RenderedContext, Vec<String>) {
@@ -620,7 +634,6 @@ fn build_entity_context(
         }
     }
 
-    let all_forbidden_origins = graph.forbidden_component_origins();
     let mut entity_bounds = BTreeMap::new();
     let mut measure_bounds = BTreeMap::new();
     let mut tradeoffs = Vec::new();
@@ -668,7 +681,7 @@ fn build_entity_context(
                 if !uses.is_empty() || !forbids.is_empty() {
                     component_deps.insert(entity.key.clone(), ComponentDeps { uses, forbids });
                 }
-                if let Some(origin_map) = all_forbidden_origins.get(&entity.key) {
+                if let Some(origin_map) = forbidden_origins.get(&entity.key) {
                     let mut seen_rules = BTreeSet::new();
                     let mut eff_list = Vec::new();
                     for origin in origin_map.values() {
@@ -900,6 +913,7 @@ fn compile_component_globs(graph: &Graph) -> Vec<CompiledOwnerGlob> {
 
 fn build_file_contract(
     graph: &Graph,
+    forbidden_origins: &ForbiddenOrigins,
     globs: &[CompiledOwnerGlob],
     file: &str,
     exists: bool,
@@ -948,7 +962,6 @@ fn build_file_contract(
         .collect();
 
     let owner_keys: Vec<EntityKey> = ranked.iter().map(|(k, _, _)| k.clone()).collect();
-    let all_forbidden = graph.forbidden_component_origins();
     let mut forbids = Vec::new();
     let mut seen_forbids = BTreeSet::new();
     let mut uses_set = BTreeSet::new();
@@ -961,7 +974,7 @@ fn build_file_contract(
     let mut forbidden_effects = Vec::new();
 
     for owner_key in &owner_keys {
-        if let Some(origin_map) = all_forbidden.get(owner_key) {
+        if let Some(origin_map) = forbidden_origins.get(owner_key) {
             for origin in origin_map.values() {
                 let target = origin.entry.target.key().to_string();
                 let declared_by = origin.declared_by.to_string();
