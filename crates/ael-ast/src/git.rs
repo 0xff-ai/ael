@@ -290,6 +290,7 @@ mod tests {
             .write("local_only.rs", "pub fn local_only() {}\n")
             .write("new_dir/nested.rs", "pub fn nested() {}\n")
             .write("target/unignored_gen.rs", "pub fn gen() {}\n")
+            .write(".pi/extensions/ael.ts", "export const pi = true;\n")
             .write("README.md", "# readme\n")
             .write("crates/a/src/untracked.rs", "pub fn a_new() {}\n")
             .write("crates/a/foo.generated.rs", "pub fn a_gen() {}\n")
