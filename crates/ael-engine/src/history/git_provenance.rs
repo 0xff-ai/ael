@@ -340,13 +340,11 @@ impl<'a> EntityProvenanceTracer<'a> {
             let new_text = String::from_utf8_lossy(&new_bytes);
             let diff = TextDiff::from_lines(old_text.as_ref(), new_text.as_ref());
             let old_lines: Vec<&str> = diff
-                .old_slices()
-                .iter()
+                .iter_old_slices()
                 .map(|s| s.trim_end_matches(['\r', '\n']))
                 .collect();
             let new_lines: Vec<&str> = diff
-                .new_slices()
-                .iter()
+                .iter_new_slices()
                 .map(|s| s.trim_end_matches(['\r', '\n']))
                 .collect();
             let file_exists_after = new_id.is_some();

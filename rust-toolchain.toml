@@ -1,0 +1,7 @@
+# Rust is pinned here, and only here: rustup, rust-analyzer and editors read this file.
+# mise does not pin Rust, so there is one source of truth for the toolchain version.
+[toolchain]
+channel = "1.100.1"
+components = ["rustfmt", "clippy"]
+targets = ["wasm32-wasip1"]
+profile = "minimal"

@@ -98,7 +98,7 @@ impl LanguageSpec for TypeScriptLang {
             let mut test_name_node: Option<Node<'_>> = None;
             let mut is_require = false;
 
-            for cap in m.captures {
+            for cap in m.captures() {
                 let cap_name = query.capture_names()[cap.index as usize];
                 match cap_name {
                     "name" => name_node = Some(cap.node),

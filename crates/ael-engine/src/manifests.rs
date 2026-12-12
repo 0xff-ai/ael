@@ -216,7 +216,7 @@ fn discover_cargo(
     let Ok(raw) = fs::read_to_string(&manifest_path) else {
         return;
     };
-    let Ok(doc) = raw.parse::<toml::Value>() else {
+    let Ok(doc) = raw.parse::<toml::Table>() else {
         return;
     };
     if let Some(members) = doc
@@ -228,7 +228,7 @@ fn discover_cargo(
             for rel_dir in expand_member_pattern(repo_root, member) {
                 let member_toml = repo_root.join(&rel_dir).join("Cargo.toml");
                 if let Ok(mraw) = fs::read_to_string(&member_toml)
-                    && let Ok(mdoc) = mraw.parse::<toml::Value>()
+                    && let Ok(mdoc) = mraw.parse::<toml::Table>()
                 {
                     let name = mdoc
                         .get("package")
@@ -397,7 +397,7 @@ fn discover_pyproject(
 
 /// The project name a `pyproject.toml` declares, from `[project]` or `[tool.poetry]`.
 fn pyproject_name(raw: &str) -> Option<String> {
-    let doc = raw.parse::<toml::Value>().ok()?;
+    let doc = raw.parse::<toml::Table>().ok()?;
     doc.get("project")
         .and_then(|p| p.get("name"))
         .and_then(toml::Value::as_str)

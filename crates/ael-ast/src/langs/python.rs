@@ -70,7 +70,7 @@ impl PythonLang {
             let mut item_node: Option<(&str, Node<'_>)> = None;
             let mut name_node: Option<Node<'_>> = None;
 
-            for cap in m.captures {
+            for cap in m.captures() {
                 let cap_name = query.capture_names()[cap.index as usize];
                 match cap_name {
                     "name" => name_node = Some(cap.node),
