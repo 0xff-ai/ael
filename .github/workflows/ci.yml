@@ -56,46 +56,39 @@ jobs:
           echo "AEL_BASE=$TRUSTED_BASE" >> "$GITHUB_ENV"
           echo "Resolved base: $TRUSTED_BASE"
 
-      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
-        with:
-          toolchain: stable
-          components: clippy, rustfmt
-          # The browser WASI contract tests compile this target; without it they skip silently.
-          targets: wasm32-wasip1
+      - name: Install the pinned Rust toolchain
+        # rustup reads rust-toolchain.toml (Rust 1.100.1 with rustfmt, clippy, and wasm32-wasip1).
+        run: rustup show
 
-      - uses: taiki-e/install-action@b1bff72f9b577aab3eca17ec2d85fb5926c2c457 # v2.90.19
+      - uses: jdx/mise-action@138657d3802327733c2c415677eb495ff96a46ca # v5.6.0
         with:
-          tool: nextest
+          # Pins mise itself. mise.toml supplies Node, Bun, cargo-nextest, cargo-mutants, shellcheck and actionlint.
+          version: 2026.12.6
 
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           # Pull requests restore main's cache but don't save their own, so they can't evict it.
           save-if: ${{ github.ref == 'refs/heads/main' }}
 
-      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - name: Cache Bun packages
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          # The version is ui/package.json's `packageManager`; there is no root package.json.
-          package_json_file: ui/package.json
-
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version: 24
-          cache: pnpm
-          cache-dependency-path: ui/pnpm-lock.yaml
+          path: ~/.bun/install/cache
+          key: ${{ runner.os }}-bun-${{ hashFiles('ui/bun.lock') }}
 
       - name: Cache Playwright browsers
         id: playwright-cache
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.cache/ms-playwright
-          key: ${{ runner.os }}-playwright-shell-${{ hashFiles('ui/pnpm-lock.yaml') }}
+          key: ${{ runner.os }}-playwright-shell-${{ hashFiles('ui/bun.lock') }}
 
       - name: Install UI dependencies & Playwright Chromium
         run: |
-          pnpm --dir ui install --frozen-lockfile
-          pnpm --dir ui exec playwright install-deps chromium
+          mise run ui-install
+          bun run --cwd ui playwright install-deps chromium
           if [[ "${{ steps.playwright-cache.outputs.cache-hit }}" != "true" ]]; then
-            pnpm --dir ui exec playwright install --only-shell chromium
+            bun run --cwd ui playwright install --only-shell chromium
           fi
 
       # `ui/src/ael/wasm.test.ts` runs the real browser bundle in `target/wasm32-wasip1/`; built
@@ -108,4 +101,4 @@ jobs:
           test -s target/wasm32-wasip1/wasm-release/ael-wasm.wasm
 
       - name: Run full gate
-        run: ./scripts/gate.sh
+        run: mise run gate

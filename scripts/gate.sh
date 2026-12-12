@@ -1,4 +1,8 @@
 #!/usr/bin/env bash
+#MISE description="Merge gate: fmt, clippy, nextest, spec and semantic-diff checks, UI typecheck, lint, tests and e2e"
+#MISE env={AEL_NO_DAEMON = "1"}
+#USAGE flag "--no-e2e" help="Skip the Playwright e2e suite while iterating"
+#USAGE flag "--spec-only" help="Run only the spec, lock and semantic-diff checks"
 set -euo pipefail
 
 ROOT="${AEL_GATE_ROOT:-$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)}"
@@ -92,11 +96,11 @@ if [[ "$SPEC_ONLY" -eq 1 ]]; then
 fi
 
 echo "==> ui typecheck, lint & live-engine tests"
-pnpm --dir ui typecheck
-pnpm --dir ui lint
-pnpm --dir ui test
+bun run --cwd ui typecheck
+bun run --cwd ui lint
+bun run --cwd ui test
 
 if [[ "$RUN_E2E" -eq 1 ]]; then
   echo "==> ui playwright e2e"
-  pnpm --dir ui e2e
+  bun run --cwd ui e2e
 fi

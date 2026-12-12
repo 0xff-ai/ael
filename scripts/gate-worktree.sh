@@ -1,4 +1,8 @@
 #!/usr/bin/env bash
+#MISE description="Run the merge gate on uncommitted work as a throwaway commit (gate.sh args go after --)"
+#MISE env={AEL_NO_DAEMON = "1"}
+#USAGE flag "--base <rev>" help="Base revision for the semantic diff (default: merge-base with main)"
+#USAGE arg "[gate-args]..." help="Arguments for scripts/gate.sh, e.g. -- --no-e2e"
 # Run scripts/gate.sh on the working tree as a throwaway commit in a detached worktree.
 # Usage: scripts/gate-worktree.sh [--base REV] [-- <gate.sh args>]
 set -euo pipefail
@@ -28,7 +32,7 @@ remove_worktree() {
   git -C "$SRC" worktree remove --force "$WT" >/dev/null 2>&1 || rm -rf "$WT"
   git -C "$SRC" worktree prune >/dev/null 2>&1 || true
 }
-# shellcheck disable=SC2317 # invoked by EXIT trap
+# shellcheck disable=SC2317,SC2329 # invoked by EXIT trap (SC2329 in shellcheck 0.12+)
 cleanup() {
   local status=$?
   trap - EXIT
@@ -80,7 +84,7 @@ ln -s "$TARGET_DIR" "$WT/target"
 
 if [[ " ${GATE_ARGS[*]-} " != *" --spec-only "* && ! -d "$WT/ui/node_modules" ]]; then
   echo "==> install ui dependencies (frozen lockfile)"
-  pnpm --dir "$WT/ui" --config.pm-on-fail=ignore install --frozen-lockfile
+  bun install --cwd "$WT/ui" --frozen-lockfile
 fi
 
 if [[ " ${GATE_ARGS[*]-} " == *" --spec-only "* ]]; then

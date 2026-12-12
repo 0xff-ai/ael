@@ -104,11 +104,11 @@ curl -fsSL https://ael.sh | sh
 
 **Standalone agent skill:** `npx skills add 0xff-ai/ael`
 
-**From source** (requires Rust 1.95+ and `pnpm` for the embedded Workbench UI):
+**From source** (requires Rust 1.95+ and [Bun](https://bun.sh) for the embedded Workbench UI):
 
 ```sh
 git clone https://github.com/0xff-ai/ael.git && cd ael
-pnpm --dir ui install && pnpm --dir ui build
+bun install --cwd ui && bun run --cwd ui build
 cargo install --path crates/ael-cli
 ```
 

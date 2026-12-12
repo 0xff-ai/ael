@@ -1,0 +1,4 @@
+# cargo-mutants configuration (read automatically by `cargo mutants` and `mise run mutants`).
+# Run through nextest and test the whole workspace, as the repository's test suite is nextest-based.
+test_tool = "nextest"
+test_workspace = true

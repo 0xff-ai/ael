@@ -40,36 +40,36 @@ hyper-util = { version = "0.1", features = ["tokio"] }
 indicatif = { version = "0.18.6", default-features = false, features = ["unicode-width"] }
 inquire = { version = "0.9.5", default-features = false, features = ["crossterm"] }
 itertools = "0.15"
-kcl-ast = { git = "https://github.com/kcl-lang/kcl.git", tag = "v0.13.3" }
-kcl-error = { git = "https://github.com/kcl-lang/kcl.git", tag = "v0.13.3" }
-kcl-parser = { git = "https://github.com/kcl-lang/kcl.git", tag = "v0.13.3" }
-kcl-runner = { git = "https://github.com/kcl-lang/kcl.git", tag = "v0.13.3" }
+kcl-ast = { git = "https://github.com/kcl-lang/kcl.git", tag = "v0.13.4" }
+kcl-error = { git = "https://github.com/kcl-lang/kcl.git", tag = "v0.13.4" }
+kcl-parser = { git = "https://github.com/kcl-lang/kcl.git", tag = "v0.13.4" }
+kcl-runner = { git = "https://github.com/kcl-lang/kcl.git", tag = "v0.13.4" }
 owo-colors = { version = "4.4.2", features = ["supports-colors"] }
 oxc_resolver = "11.25"
 petgraph = { version = "0.8", default-features = false, features = ["std", "graphmap"] }
 rayon = "1"
-reqwest = { version = "0.12", default-features = false, features = ["rustls-tls"] }
-rstest = "0.25"
+reqwest = { version = "0.13", default-features = false, features = ["rustls"] }
+rstest = "0.29"
 rustix = { version = "1.1", features = ["fs", "process"] }
 schemars = "1"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 strsim = "0.11"
 serde_with = "3"
-similar = "2"
+similar = "3"
 smol_str = { version = "0.3", features = ["serde"] }
 strum = { version = "0.28", features = ["derive"] }
 tempfile = "3"
 thiserror = "2"
 tokio = { version = "1", features = ["rt-multi-thread"] }
-toml = "0.8"
-tree-sitter = "0.25"
+toml = "1.2"
+tree-sitter = "0.27"
 tree-sitter-c = "0.24"
 tree-sitter-go = "0.25"
 tree-sitter-python = "0.25"
 tree-sitter-rust = "0.24"
 tree-sitter-typescript = "0.23"
-walkdir = "2"
+walkdir = "3"
 
 [workspace.lints.clippy]
 all = { level = "warn", priority = -1 }

@@ -1,0 +1,97 @@
+min_version = "2026.12.6"
+
+# Repository tools. Run `mise install` once after cloning. Rust is pinned in rust-toolchain.toml.
+[tools]
+node = "26.15.0"
+bun = "1.4.5"
+"aqua:nextest-rs/nextest/cargo-nextest" = "0.9.152"
+shellcheck = "0.12.0"
+"aqua:rhysd/actionlint" = "1.7.12"
+# cargo-mutants publishes prebuilt binaries for x86_64 Linux and Intel macOS only; arm64 hosts compile it.
+"github:sourcefrog/cargo-mutants" = { version = "27.1.0", os = ["linux/x64", "macos/x64"] }
+"cargo:cargo-mutants" = { version = "27.1.0", os = ["linux/arm64", "macos/arm64"] }
+
+# The file tasks `gate` and `gate-worktree` live in scripts/ and run directly without mise too.
+[task_config]
+includes = ["scripts"]
+
+# Every task that runs Rust or the engine sets AEL_NO_DAEMON=1 on its own env. It is deliberately
+# not global: a global value would also disable the daemon for an interactive `ael` in this repo.
+
+[tasks.ui-install]
+description = "Install ui/ dependencies from ui/bun.lock (frozen)"
+run = "bun install --cwd ui --frozen-lockfile"
+
+[tasks.build-ael]
+description = "Build the debug ael binary (the UI schema, Vitest and Playwright suites run it)"
+env = { AEL_NO_DAEMON = "1" }
+run = "cargo build --bin ael"
+
+[tasks.ui-build]
+description = "Build the Workbench into ui/dist, which `cargo build --features ael-cli/embed-ui` embeds"
+env = { AEL_NO_DAEMON = "1" }
+depends = ["ui-install"]
+run = "bun run --cwd ui build"
+
+[tasks.fmt]
+description = "Format the Rust workspace"
+run = "cargo fmt --all"
+
+[tasks.lint]
+description = "Rust fmt check, clippy (-D warnings), shellcheck on scripts/, actionlint on workflows"
+env = { AEL_NO_DAEMON = "1" }
+run = [
+  "cargo fmt --all -- --check",
+  "cargo clippy --workspace --all-targets -- -D warnings",
+  "shellcheck scripts/*.sh",
+  "actionlint",
+]
+
+[tasks.test]
+description = "Rust tests with nextest. Extra args go to `cargo nextest run`: mise run test -- -p ael-engine -E 'test(x)'"
+env = { AEL_NO_DAEMON = "1" }
+run = "cargo nextest run"
+
+[tasks.ui-check]
+description = "Typecheck and lint ui/"
+env = { AEL_NO_DAEMON = "1" }
+depends = ["ui-install"]
+run = [
+  "bun run --cwd ui typecheck",
+  "bun run --cwd ui lint",
+]
+
+[tasks.ui-test]
+description = "UI unit and live-contract suite (compiles the real repo through ael)"
+depends = ["build-ael", "ui-install"]
+env = { AEL_NO_DAEMON = "1" }
+run = "bun run --cwd ui test"
+
+[tasks.schema]
+description = "Regenerate ui/src/ael/schema.generated.ts from the Rust reports (AGENTS.md rule 8)"
+depends = ["build-ael", "ui-install"]
+env = { AEL_NO_DAEMON = "1" }
+run = "bun run --cwd ui gen:schema"
+
+[tasks.e2e]
+description = "Playwright e2e against the production build served by ael serve"
+depends = ["build-ael", "ui-install"]
+env = { AEL_NO_DAEMON = "1" }
+run = "bun run --cwd ui e2e"
+
+[tasks.scenarios]
+description = "Drive ael into the states no checked-in workspace shows and save fixtures"
+depends = ["build-ael", "ui-install"]
+env = { AEL_NO_DAEMON = "1" }
+run = "bun run --cwd ui scenarios"
+
+[tasks.mutants]
+description = "Scoped cargo-mutants audit: mise run mutants -- -p <crate> -f <file> (or --in-diff <patch>)"
+env = { AEL_NO_DAEMON = "1", HEGEL_DATABASE = "disabled", HEGEL_SEED = "42", HEGEL_TEST_CASES = "40" }
+run = "cargo mutants --copy-target=true --timeout 60"
+
+[tasks.mutants-ui]
+description = "StrykerJS mutation audit of ui/ (scoped by ui/stryker.config.json)"
+depends = ["build-ael", "ui-install"]
+env = { AEL_NO_DAEMON = "1" }
+run = "bun run --cwd ui mutants"

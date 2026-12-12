@@ -38,17 +38,13 @@ jobs:
             exit 1
           fi
           echo "version=$VERSION" >> "$GITHUB_OUTPUT"
-      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: jdx/mise-action@138657d3802327733c2c415677eb495ff96a46ca # v5.6.0
         with:
-          package_json_file: ui/package.json
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version: '24'
-          cache: pnpm
-          cache-dependency-path: ui/pnpm-lock.yaml
+          # Pins mise itself. mise.toml supplies Node and Bun.
+          version: 2026.12.6
       - run: |
-          pnpm --dir ui --config.pm-on-fail=ignore install --frozen-lockfile
-          pnpm --dir ui --config.pm-on-fail=ignore build
+          mise run ui-install
+          mise run ui-build
           node npm/scripts/npm-wrapper.test.mjs
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -78,10 +74,13 @@ jobs:
         with:
           name: workbench
           path: ui/dist/
-      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
-        with:
-          toolchain: stable
-          targets: ${{ matrix.target }}
+      - name: Install the pinned Rust toolchain and the release target
+        # rustup reads rust-toolchain.toml (Rust 1.100.1); the target is not in its minimal profile.
+        env:
+          TARGET: ${{ matrix.target }}
+        run: |
+          rustup show
+          rustup target add "$TARGET"
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           key: release-${{ matrix.target }}
@@ -107,10 +106,9 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
-        with:
-          toolchain: stable
-          targets: wasm32-wasip1
+      - name: Install the pinned Rust toolchain
+        # rustup reads rust-toolchain.toml (includes wasm32-wasip1).
+        run: rustup show
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           key: release-wasm32-wasip1
@@ -143,9 +141,10 @@ jobs:
         with:
           pattern: '*-*'
           path: binaries/
+      # Kept on setup-node: it writes the npm registry auth that NODE_AUTH_TOKEN and OIDC publishing use.
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: '24'
+          node-version: '26.15.0'
           registry-url: https://registry.npmjs.org
           package-manager-cache: false
       - name: Stage and publish platform packages before the CLI

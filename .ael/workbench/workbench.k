@@ -37,7 +37,7 @@ ext.AelConfig(ref.component("workbench_ui"), "wasm_binary_url") {
 ael.Invariant("strict_zod_schema_parity") {
     title = "UI Zod schemas stay in strict lockstep with Rust reports and Rules"
     statement = "`ui/src/ael/schema.generated.ts` and `ui/src/ael/schemas.generated.json` match fresh `ael schema --all` and `ael doc rules --json` output, and live API/WASM responses pass strict Zod parsing."
-    rationale = "Catches any silent Rust-to-TypeScript wire contract drift in `pnpm --dir ui test` before shipping."
+    rationale = "Catches any silent Rust-to-TypeScript wire contract drift in `bun run --cwd ui test` before shipping."
     category = "consistency"
     scope = [ref.component("workbench_ui"), ref.component("workbench_tooling")]
 }
