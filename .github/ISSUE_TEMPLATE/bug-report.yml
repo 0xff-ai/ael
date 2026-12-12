@@ -1,0 +1,49 @@
+name: Bug report
+description: Report a defect in the AEL CLI, engine, language support, or Workbench UI.
+labels: ["bug"]
+body:
+  - type: input
+    id: version
+    attributes:
+      label: AEL version & OS
+      description: Output of `ael --version` and your OS/arch.
+      placeholder: "e.g., ael 0.x.y, macOS arm64 / Ubuntu 24.04 x86_64"
+    validations:
+      required: true
+
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      options:
+        - CLI / setup / hooks
+        - Engine (check, diff, lock, reconcile)
+        - Language AST / imports / symbols
+        - Workbench UI / WASM
+        - Agent skill / docs
+    validations:
+      required: true
+
+  - type: textarea
+    id: repro
+    attributes:
+      label: Reproduction steps
+      description: Minimal steps, commands, or repo setup to reproduce the issue.
+    validations:
+      required: true
+
+  - type: textarea
+    id: actual
+    attributes:
+      label: Actual behavior & output
+      description: Exact error message, exit code, or screenshot.
+    validations:
+      required: true
+
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected behavior
+      description: What should have happened?
+    validations:
+      required: true

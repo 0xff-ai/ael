@@ -1,0 +1,58 @@
+name: Spec generation observation
+description: Report a concrete observation from generating or auditing an .ael/ spec (verbosity, missed boundaries, broken bindings, or agent friction).
+title: "specgen: "
+labels: ["specgen"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Before filing, check the pinned [specgen campaign catalog](https://github.com/0xff-ai/ael/issues/39) to avoid duplicates. File one concrete observation per issue.
+
+  - type: input
+    id: target
+    attributes:
+      label: Target repo, language, and commit
+      description: Repository (public URL or description), primary language(s), and commit SHA or ref.
+      placeholder: "e.g., redis/redis @ abc1234 (C) or minimal repro"
+    validations:
+      required: true
+
+  - type: dropdown
+    id: lever
+    attributes:
+      label: Candidate lever
+      description: Where do you expect the fix to live?
+      options:
+        - "Unsure / needs triage"
+        - "Agent skill or ael doc guidance (area/skill)"
+        - "CLI or engine: scan / reconcile / check (area/cli, area/engine)"
+        - "Language AST / imports / symbol resolution (area/ast)"
+        - "Workbench UI (area/ui)"
+    validations:
+      required: true
+
+  - type: textarea
+    id: symptom
+    attributes:
+      label: Symptom
+      description: What did the agent generate, miss, or misclassify?
+      placeholder: "Describe the concrete failure mode (e.g., excessive boilerplate on trivial helpers, missed forbidden dependency, wrong glob)."
+    validations:
+      required: true
+
+  - type: textarea
+    id: evidence
+    attributes:
+      label: Evidence
+      description: Paste the exact .ael/ snippet, `ael` command output, or audit excerpt.
+      render: markdown
+    validations:
+      required: true
+
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected behavior
+      description: What should a high-signal spec or tool output look like instead?
+    validations:
+      required: true

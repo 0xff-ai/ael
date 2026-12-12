@@ -1,0 +1,44 @@
+name: PR AEL diff comment
+
+on:
+  workflow_run:
+    workflows: ['CI']
+    types: [completed]
+
+permissions:
+  contents: read
+  actions: read
+  pull-requests: write
+
+concurrency:
+  group: pr-ael-diff-comment-${{ github.event.workflow_run.head_sha }}
+  cancel-in-progress: true
+
+jobs:
+  comment:
+    if: github.event.workflow_run.event == 'pull_request'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: jdx/mise-action@138657d3802327733c2c415677eb495ff96a46ca # v5.6.0
+        with:
+          version: 2026.12.6
+
+      - name: Download AEL diff artifact
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_ID: ${{ github.event.workflow_run.id }}
+          REPO: ${{ github.repository }}
+        run: |
+          mkdir -p /tmp/ael-pr-diff
+          gh run download "$RUN_ID" --repo "$REPO" --name ael-pr-diff --dir /tmp/ael-pr-diff || true
+
+      - name: Post or update sticky PR comment
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          mise run scripts-install
+          bun run scripts/ci/post-ael-diff-comment.ts --artifact-dir /tmp/ael-pr-diff
