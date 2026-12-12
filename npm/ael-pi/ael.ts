@@ -68,8 +68,8 @@ function parseResponse(stdout: string): Response | undefined {
 const errorText = (error: unknown): string =>
   error instanceof Error ? error.message : String(error);
 
-function notify(ctx: ExtensionContext, message: string, level: "info" | "warning"): void {
-  if (ctx.hasUI) ctx.ui.notify(message, level);
+function warn(ctx: ExtensionContext, message: string): void {
+  if (ctx.hasUI) ctx.ui.notify(message, "warning");
 }
 
 export function createAelExtension(bin: string = process.env.AEL_BIN ?? "ael") {
@@ -85,7 +85,7 @@ export function createAelExtension(bin: string = process.env.AEL_BIN ?? "ael") {
     // A broken hook fails open, like a Claude Code hook error: the agent keeps working, and
     // the person sees the first failure until a hook succeeds again.
     function hookFailed(ctx: ExtensionContext, detail: string): undefined {
-      if (!failureShown) notify(ctx, `AEL: ${detail}`, "warning");
+      if (!failureShown) warn(ctx, `AEL: ${detail}`);
       failureShown = true;
       return undefined;
     }
@@ -148,7 +148,7 @@ export function createAelExtension(bin: string = process.env.AEL_BIN ?? "ael") {
         sections[MAP_SECTION] = response.message;
       } else {
         delete sections[MAP_SECTION];
-        if (response !== undefined) notify(ctx, response.message, "warning");
+        if (response !== undefined) warn(ctx, response.message);
       }
     });
 
@@ -165,7 +165,7 @@ export function createAelExtension(bin: string = process.env.AEL_BIN ?? "ael") {
       const response = await hook("post-tool-use", ctx);
       if (response === undefined) return;
       if (response.decision === "notice") {
-        notify(ctx, response.message, "warning");
+        warn(ctx, response.message);
         return;
       }
       return {
@@ -182,7 +182,7 @@ export function createAelExtension(bin: string = process.env.AEL_BIN ?? "ael") {
       const response = await hook("stop", ctx, stopHookActive ? ["--stop-hook-active"] : []);
       if (response === undefined) return;
       if (response.decision !== "block") {
-        notify(ctx, response.message, "warning");
+        warn(ctx, response.message);
         return;
       }
       // The run ends on an assistant message, so `event.context` cannot continue yet; the
