@@ -200,8 +200,41 @@ pub fn write_output(mut writer: impl Write, response: Option<Value>) -> Result<(
     Ok(())
 }
 
+#[cfg(test)]
 pub fn handle_session_start(map_markdown: &str) -> Value {
-    additional_context("SessionStart", map_markdown)
+    Response::Context(map_markdown.to_owned()).into_claude("SessionStart")
+}
+
+/// What an agent hook tells the agent, before an agent's wire format renders it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Response {
+    /// Errors the agent must address before it goes on.
+    Block(String),
+    /// Information for the agent's context.
+    Context(String),
+    /// A message for the person, not for the agent.
+    Notice(String),
+}
+
+impl Response {
+    /// Render this response in Claude Code's hook JSON wire format.
+    pub fn into_claude(self, event: &str) -> Value {
+        match self {
+            Self::Block(reason) => block(reason),
+            Self::Context(context) => additional_context(event, &context),
+            Self::Notice(message) => json!({"systemMessage": message}),
+        }
+    }
+
+    /// The one line `ael hook pi` prints: `{"decision", "message"}`.
+    pub fn into_pi(self) -> Value {
+        let (decision, message) = match self {
+            Self::Block(message) => ("block", message),
+            Self::Context(message) => ("context", message),
+            Self::Notice(message) => ("notice", message),
+        };
+        json!({"decision": decision, "message": message})
+    }
 }
 
 pub struct HookCheck {
@@ -228,6 +261,11 @@ impl HookCheck {
 }
 
 pub fn handle_post_tool_use(check: &HookCheck, state: &mut HookSessionState) -> Option<Value> {
+    post_tool_use(check, state).map(|response| response.into_claude("PostToolUse"))
+}
+
+/// Report the errors an edit added or resolved since the session's last check.
+pub fn post_tool_use(check: &HookCheck, state: &mut HookSessionState) -> Option<Response> {
     let report = &check.delta;
     let mut current = BTreeMap::new();
     let mut added = Vec::new();
@@ -259,7 +297,7 @@ pub fn handle_post_tool_use(check: &HookCheck, state: &mut HookSessionState) -> 
         } else {
             format!("resolved {resolved}; {count} new {noun}")
         };
-        return Some(block(error_reason(heading, added)));
+        return Some(Response::Block(error_reason(heading, added)));
     }
 
     let warn_broken_base =
@@ -276,40 +314,49 @@ pub fn handle_post_tool_use(check: &HookCheck, state: &mut HookSessionState) -> 
             status.push(' ');
             status.push_str(BASE_SPEC_WARNING);
         }
-        return Some(additional_context(
-            "PostToolUse",
-            &format!("ael check: resolved {resolved}. {status}"),
-        ));
+        return Some(Response::Context(format!(
+            "ael check: resolved {resolved}. {status}"
+        )));
     }
 
     if warn_broken_base {
-        return Some(additional_context("PostToolUse", BASE_SPEC_WARNING));
+        return Some(Response::Context(BASE_SPEC_WARNING.to_owned()));
     }
     None
 }
 
+#[cfg(test)]
 pub fn handle_stop(
     input: &ClaudeHookInput,
     check: &HookCheck,
     state: &mut HookSessionState,
 ) -> Option<Value> {
+    stop(input.stop_hook_active, check, state).map(|response| response.into_claude("Stop"))
+}
+
+/// Block a first stop while errors remain open, and only report them after a blocked stop.
+pub fn stop(
+    stop_hook_active: bool,
+    check: &HookCheck,
+    state: &mut HookSessionState,
+) -> Option<Response> {
     let report = &check.delta;
     let errors: Vec<_> = errors(report).collect();
-    state.last_stop_blocked = !input.stop_hook_active && !errors.is_empty();
+    state.last_stop_blocked = !stop_hook_active && !errors.is_empty();
 
     if !errors.is_empty() {
         let (count, noun, verb) = error_count(errors.len());
         return Some(if state.last_stop_blocked {
-            block(error_reason(format!("{count} {noun} {verb}"), errors))
+            Response::Block(error_reason(format!("{count} {noun} {verb}"), errors))
         } else {
-            json!({"systemMessage": format!(
+            Response::Notice(format!(
                 "AEL: {count} {noun} {verb} after a blocked stop; not blocking again. Run `ael check` to see them."
-            )})
+            ))
         });
     }
 
     if check.base_spec_broken {
-        return Some(json!({"systemMessage": BASE_SPEC_WARNING}));
+        return Some(Response::Notice(BASE_SPEC_WARNING.to_owned()));
     }
     None
 }

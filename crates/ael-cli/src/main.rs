@@ -199,7 +199,24 @@ enum HookClient {
     /// Handle a Claude Code lifecycle event.
     ClaudeCode {
         #[arg(value_enum)]
-        event: ClaudeEvent,
+        event: HookEvent,
+        /// Base revision for checks [default: HEAD].
+        #[arg(long, env = "AEL_BASE", value_name = "REV")]
+        base: Option<GitRev>,
+    },
+    /// Handle a pi agent hook, as the AEL pi extension runs it.
+    ///
+    /// Run it in the session's folder. It prints nothing, or one JSON line
+    /// `{"decision": "block" | "context" | "notice", "message": "..."}`.
+    Pi {
+        #[arg(value_enum)]
+        event: HookEvent,
+        /// The pi session id; hook state is kept per session.
+        #[arg(long, value_name = "ID")]
+        session_id: String,
+        /// A blocked stop continued the run, so this stop does not block again.
+        #[arg(long)]
+        stop_hook_active: bool,
         /// Base revision for checks [default: HEAD].
         #[arg(long, env = "AEL_BASE", value_name = "REV")]
         base: Option<GitRev>,
@@ -209,10 +226,20 @@ enum HookClient {
 }
 
 #[derive(Clone, Copy, ValueEnum)]
-enum ClaudeEvent {
+enum HookEvent {
     SessionStart,
     PostToolUse,
     Stop,
+}
+
+impl HookEvent {
+    const fn claude_name(self) -> &'static str {
+        match self {
+            Self::SessionStart => "SessionStart",
+            Self::PostToolUse => "PostToolUse",
+            Self::Stop => "Stop",
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, ValueEnum)]
@@ -823,13 +850,25 @@ fn dispatch(
         }
         Commands::Hook {
             client: HookClient::ClaudeCode { event, base },
-        } => match run_claude_hook(root, event, base, use_daemon, out) {
-            Ok(()) => Ok(ExitCode::SUCCESS),
-            Err(err) if command_error_code(&err) == Some(ApiErrorCode::MissingCorpus) => {
-                Ok(ExitCode::SUCCESS)
-            }
-            Err(err) => Err(err),
-        },
+        } => {
+            let request = HookRequest::Claude(hook::ClaudeHookInput::read(io::stdin().lock())?);
+            agent_hook_exit(run_agent_hook(root, request, event, base, use_daemon, out))
+        }
+        Commands::Hook {
+            client:
+                HookClient::Pi {
+                    event,
+                    session_id,
+                    stop_hook_active,
+                    base,
+                },
+        } => {
+            let request = HookRequest::Pi {
+                session_id,
+                stop_hook_active,
+            };
+            agent_hook_exit(run_agent_hook(root, request, event, base, use_daemon, out))
+        }
         Commands::Hook {
             client: HookClient::Manage(command),
         } => {
@@ -1251,27 +1290,89 @@ fn resolve_claude_hook_root(
     nearest_committed_spec_root(&fallback, base)
 }
 
-fn run_claude_hook(
+/// The agent that runs a hook, with the input that agent gives it.
+enum HookRequest {
+    /// Claude Code writes its hook JSON to stdin and reads Claude Code hook JSON.
+    Claude(hook::ClaudeHookInput),
+    /// The pi extension passes the session id in flags and reads `Response::into_pi`.
+    Pi {
+        session_id: String,
+        stop_hook_active: bool,
+    },
+}
+
+impl HookRequest {
+    /// The session whose open error counts the hook keeps.
+    fn session_id(&self) -> &str {
+        match self {
+            Self::Claude(input) => &input.session_id,
+            Self::Pi { session_id, .. } => session_id,
+        }
+    }
+
+    /// The repository root the hook checks, or `None` when the committed base has no spec.
+    fn root(&self, cli_root: &Path, base: Option<&GitRev>) -> Result<Option<PathBuf>> {
+        match self {
+            Self::Claude(input) => resolve_claude_hook_root(cli_root, input, base),
+            // pi runs the hook in the session folder, which `cd` in a tool call does not move.
+            Self::Pi { .. } => {
+                let anchor = cli_root
+                    .canonicalize()
+                    .context("resolving the pi session folder")?;
+                nearest_committed_spec_root(&anchor, base)
+            }
+        }
+    }
+
+    fn stop_hook_active(&self) -> bool {
+        match self {
+            Self::Claude(input) => input.stop_hook_active,
+            Self::Pi {
+                stop_hook_active, ..
+            } => *stop_hook_active,
+        }
+    }
+
+    /// Render a hook response in the agent's own wire format.
+    fn encode(&self, event: HookEvent, response: hook::Response) -> Value {
+        match self {
+            Self::Claude(_) => response.into_claude(event.claude_name()),
+            Self::Pi { .. } => response.into_pi(),
+        }
+    }
+}
+
+/// A repository without a compiled corpus has nothing to check.
+fn agent_hook_exit(result: Result<()>) -> Result<ExitCode> {
+    match result {
+        Ok(()) => Ok(ExitCode::SUCCESS),
+        Err(err) if command_error_code(&err) == Some(ApiErrorCode::MissingCorpus) => {
+            Ok(ExitCode::SUCCESS)
+        }
+        Err(err) => Err(err),
+    }
+}
+
+fn run_agent_hook(
     root: &Path,
-    event: ClaudeEvent,
+    request: HookRequest,
+    event: HookEvent,
     base: Option<GitRev>,
     use_daemon: bool,
     out: &mut impl Write,
 ) -> Result<()> {
-    let input = hook::ClaudeHookInput::read(io::stdin().lock())?;
-    // Gate all Claude Code hooks on whether the committed Git base has `.ael/**/*.k`,
-    // preferring the nearest committed spec root between the anchored dir and Git top-level.
-    let Some(resolved_root) = resolve_claude_hook_root(root, &input, base.as_ref())? else {
+    // Gate all agent hooks on whether the committed Git base has `.ael/**/*.k`.
+    let Some(resolved_root) = request.root(root, base.as_ref())? else {
         return Ok(());
     };
     let root = resolved_root.as_path();
     let architect = architect_session_enabled();
-    if matches!(event, ClaudeEvent::SessionStart) {
+    if matches!(event, HookEvent::SessionStart) {
         match system_map(root, use_daemon) {
             Ok(map) => {
                 return hook::write_output(
                     out,
-                    Some(hook::handle_session_start(&map.render_markdown())),
+                    Some(request.encode(event, hook::Response::Context(map.render_markdown()))),
                 );
             }
             Err(err) => {
@@ -1284,26 +1385,35 @@ fn run_claude_hook(
                             "AEL: `model/readonly-spec` — `.ael/` differs from `{rev}` ({} file(s)). Revert `.ael/` changes or restart the session with `AEL_ARCHITECT=1`.",
                             diags.len()
                         );
-                        return hook::write_output(out, Some(hook::handle_session_start(&notice)));
+                        return hook::write_output(
+                            out,
+                            Some(request.encode(event, hook::Response::Context(notice))),
+                        );
                     }
                 }
                 return Err(err);
             }
         }
     }
-    let request = CliCheckRequest {
+    let check_request = CliCheckRequest {
         strict: CheckFlags::default(),
         base,
         yes: architect,
         only_new: true,
     };
-    let state_path = hook::session_state_path(root, &input.session_id)?;
+    let state_path = hook::session_state_path(root, request.session_id())?;
     let response = hook::with_session_state(&state_path, |state| {
-        let check = hook::HookCheck::new(call_or_local(root, use_daemon, &request)?);
-        Ok(match event {
-            ClaudeEvent::SessionStart => unreachable!("session start handled above"),
-            ClaudeEvent::PostToolUse => hook::handle_post_tool_use(&check, state),
-            ClaudeEvent::Stop => hook::handle_stop(&input, &check, state),
+        let check = hook::HookCheck::new(call_or_local(root, use_daemon, &check_request)?);
+        Ok(match (&request, event) {
+            (_, HookEvent::SessionStart) => unreachable!("session start handled above"),
+            (HookRequest::Claude(_), HookEvent::PostToolUse) => {
+                hook::handle_post_tool_use(&check, state)
+            }
+            (_, HookEvent::PostToolUse) => {
+                hook::post_tool_use(&check, state).map(|r| request.encode(event, r))
+            }
+            (_, HookEvent::Stop) => hook::stop(request.stop_hook_active(), &check, state)
+                .map(|r| request.encode(event, r)),
         })
     })?;
     hook::write_output(out, response)

@@ -1,0 +1,13 @@
+{
+  "name": "@0xff-ai/ael-pi",
+  "version": "0.2.0",
+  "description": "AEL for pi: checks the agent's edits against the repository's committed .ael/ spec.",
+  "license": "Apache-2.0",
+  "repository": "git+https://github.com/0xff-ai/ael.git",
+  "homepage": "https://ael.sh",
+  "bugs": { "url": "https://github.com/0xff-ai/ael/issues" },
+  "keywords": ["architecture", "static-analysis", "ai-agents", "pi-package"],
+  "type": "module",
+  "files": ["ael.ts", "README.md", "LICENSE"],
+  "pi": { "extensions": ["./ael.ts"] }
+}
