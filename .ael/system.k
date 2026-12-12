@@ -492,7 +492,7 @@ ael.Component("ael_engine") {
 ael.Component("ael_cli") {
     title = "AEL CLI & Daemon"
     parent = ref.component("cli_and_dist")
-    statement = "Command-line entrypoint, per-worktree UDS/HTTP Workbench daemon, Claude Code and Git pre-commit hooks, interactive setup, doctor, and watch loop."
+    statement = "Command-line entrypoint, per-worktree UDS/HTTP Workbench daemon, Claude Code and pi agent hooks, Git pre-commit hooks, interactive setup, doctor, and watch loop."
     uses = [
         ael.Use(ref.component("ael_engine")) {
             purpose = "Delegates all check, lock, contract, map, context, diff, history, scan, reconcile, and doc operations to Engine."
@@ -534,7 +534,7 @@ ael.Component("ael_cli") {
 ael.Component("npm_distribution") {
     title = "npm Distribution"
     parent = ref.component("cli_and_dist")
-    statement = "Cross-platform @0xff-ai/ael CLI shim resolving platform binaries with signal forwarding and release staging scripts for npm tarballs."
+    statement = "Cross-platform @0xff-ai/ael CLI shim resolving platform binaries with signal forwarding, the @0xff-ai/ael-pi extension package, and release staging scripts for npm tarballs."
     forbids = [
         ael.Forbid(ref.component("core")) { per = [ref.decision("browser_runtime_isolation")] }
         ael.Forbid(ref.component("ael_cli")) { per = [ref.decision("browser_runtime_isolation")] }
@@ -694,6 +694,7 @@ impl.Bind(ref.component("workbench_tooling")) {
 impl.Bind(ref.component("npm_distribution")) {
     owns = [
         impl.glob("npm/ael/bin/**", purpose = "Cross-platform @0xff-ai/ael CLI wrapper binary.")
+        impl.glob("npm/ael-pi/**", purpose = "@0xff-ai/ael-pi extension: the pi side of the agent hook protocol, which runs `ael hook pi`.")
         impl.glob("npm/scripts/**", purpose = "Release staging script packaging platform binaries and npm README.")
     ]
 }

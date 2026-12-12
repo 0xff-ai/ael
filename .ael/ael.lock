@@ -671,6 +671,15 @@
         "crates::ael-cli::src::hook::handle_post_tool_use": {
           "file": "crates/ael-cli/src/hook.rs",
           "signature_hash": "46d0a08c026137125cfeba897317b7b1ab3f45869d5cf032221ff8fd125c640f"
+        },
+        "npm::ael-pi::ael::createAelExtension": {
+          "file": "npm/ael-pi/ael.ts",
+          "signature_hash": "beeb898d6e98fd64c5fdd2721021cc4b0c6d6a570503a18b3c84de3af436bc1a"
+        }
+      },
+      "verifier_files": {
+        "npm/scripts/pi-extension.test.mjs": {
+          "content_hash": "0ec04ae8af9d045e4650ac1ed2142a13fe5e1a9d69033506ad685b5017001691"
         }
       },
       "verifier_symbols": {
@@ -683,6 +692,16 @@
           "file": "crates/ael-cli/tests/hook_safety.rs",
           "signature_hash": "e0e90b0ad5b79fa3ab9badc0013bfb30517257783e6a799d8b45c3237fc10136",
           "body_hash": "5156aed99b79d603a920d8b3b5d27a9e7600289d5214f834a8d372dd2b133c6a"
+        },
+        "crates::ael-cli::tests::pi_hook::post_tool_use_blocks_a_new_error_until_the_edit_is_reverted": {
+          "file": "crates/ael-cli/tests/pi_hook.rs",
+          "signature_hash": "8877abdae22884d9befba23b24544ac9ddbc7267af5894f3a5d6be3f4fb79b87",
+          "body_hash": "22bf95d0f70c16ce242b4606d5f8e337f8e01a0c8744ebed5c6ad0f91d4db47c"
+        },
+        "crates::ael-cli::tests::pi_hook::stop_blocks_once_and_then_only_notifies": {
+          "file": "crates/ael-cli/tests/pi_hook.rs",
+          "signature_hash": "44968bb0ad2e83bf151747521d0c6804af6b467f5cc44d8898f102c4f38b1b3b",
+          "body_hash": "f63e0e7733ec0078402db402df8f06085766c94ab1f1bfafa17f881d8b510f12"
         }
       }
     },
