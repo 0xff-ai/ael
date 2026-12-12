@@ -1,0 +1,8 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Spec generation campaign (#39)
+    url: https://github.com/0xff-ai/ael/issues/39
+    about: Check open specgen observations before filing a duplicate.
+  - name: AEL documentation
+    url: https://ael.sh/docs
+    about: Guides, schema reference, rules, and language support.
