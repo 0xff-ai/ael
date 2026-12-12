@@ -6,6 +6,7 @@ AEL is a Unix-only Rust workspace: six production crates and the dev-only `ael-t
 
 - **Inner loop (Rust):** `cargo nextest run -p <crate> -E 'test(<substring>)'`
 - **Merge gate:** `./scripts/gate.sh`, which CI also runs. Pass `--no-e2e` to skip Playwright while iterating.
+- **Gate the working tree:** `./scripts/gate-worktree.sh [--base REV] [-- <gate.sh args>]` runs the gate on uncommitted work as a throwaway commit in a temporary worktree, with a per-checkout `target/gate-worktree/`.
 - **UI unit and live-contract suite:** `cargo build --bin ael && pnpm --dir ui test`
 - **Scoped mutation audits:** `./scripts/mutants.sh -p <crate> -f <file>` (or `--in-diff <patch>`) for Rust; `pnpm --dir ui mutants` for `ui/`.
 

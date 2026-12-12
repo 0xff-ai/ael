@@ -2354,15 +2354,15 @@ fn c_ignored_umbrella_headers_forward_with_first_hops_and_cycle_protection() {
 }
 
 fn assert_same_index(live: &SymbolIndex, cold: &SymbolIndex) {
-    let live_files: Vec<_> = live.files().collect();
-    let cold_files: Vec<_> = cold.files().collect();
+    let live_files: Vec<_> = live.parsed_files().collect();
+    let cold_files: Vec<_> = cold.parsed_files().collect();
     assert_eq!(live_files, cold_files);
     assert_eq!(live.indexed_languages(), cold.indexed_languages());
     assert_eq!(live.spans(), cold.spans());
     assert_eq!(live.verification_spans(), cold.verification_spans());
     assert_eq!(live.labels(), cold.labels());
     assert!(live.has_same_ts_package_types(cold));
-    for file in cold.files() {
+    for file in cold.parsed_files() {
         assert_eq!(live.file(file), cold.file(file));
         assert_eq!(live.file_labels(file), cold.file_labels(file));
         let got = resolved_imports(live, file);

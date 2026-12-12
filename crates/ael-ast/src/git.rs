@@ -8,7 +8,8 @@ use anyhow::{Context, Result, anyhow};
 use walkdir::WalkDir;
 
 use crate::model::SymbolSpan;
-use crate::paths::{EXCLUDED_DIRS, normalize_repo_path, supported_source};
+use crate::paths::{EXCLUDED_DIRS, in_repo_scope, normalize_repo_path};
+use crate::repo_files::repo_files;
 
 /// Return all non-import symbols whose line span intersects any line in `changed_lines`.
 #[must_use]
@@ -81,13 +82,13 @@ fn is_prefix_ancestor_or_eq(dir: &str, prefix: &str) -> bool {
         || (prefix.starts_with(dir) && prefix.as_bytes().get(dir.len()) == Some(&b'/'))
 }
 
-struct UntrackedSourceCollector<'a> {
+struct UntrackedFileCollector<'a> {
     repo_root: &'a Path,
     prefix: &'a str,
     files: &'a mut BTreeSet<String>,
 }
 
-impl gix::dir::walk::Delegate for UntrackedSourceCollector<'_> {
+impl gix::dir::walk::Delegate for UntrackedFileCollector<'_> {
     fn emit(
         &mut self,
         entry: gix::dir::EntryRef<'_>,
@@ -103,7 +104,7 @@ impl gix::dir::walk::Delegate for UntrackedSourceCollector<'_> {
             && let Some(sub_rel) = strip_repo_prefix(rela, self.prefix)
         {
             let norm = normalize_repo_path(sub_rel);
-            if supported_source(norm.as_ref())
+            if in_repo_scope(norm.as_ref())
                 && std::fs::symlink_metadata(self.repo_root.join(norm.as_ref()))
                     .is_ok_and(|m| m.is_file())
             {
@@ -160,7 +161,9 @@ impl gix::dir::walk::Delegate for UntrackedSourceCollector<'_> {
     }
 }
 
-fn gix_repo_source_files(repo_root: &Path) -> Option<Vec<String>> {
+/// Every in-scope regular file under `repo_root` via pure-Rust `gix` (tracked index entries plus
+/// untracked non-ignored files), or `None` when `repo_root` is not inside a Git working tree.
+fn gix_repo_scope_files(repo_root: &Path) -> Option<Vec<String>> {
     let (repo, prefix) = discover_repo_and_prefix(repo_root).ok()?;
     let prefix = prefix?;
     let index = repo.index_or_empty().ok()?;
@@ -180,7 +183,7 @@ fn gix_repo_source_files(repo_root: &Path) -> Option<Vec<String>> {
             continue;
         };
         let norm = normalize_repo_path(rel);
-        if supported_source(norm.as_ref())
+        if in_repo_scope(norm.as_ref())
             && std::fs::symlink_metadata(repo_root.join(norm.as_ref())).is_ok_and(|m| m.is_file())
         {
             files.insert(norm.into_owned());
@@ -197,7 +200,7 @@ fn gix_repo_source_files(repo_root: &Path) -> Option<Vec<String>> {
         .emit_untracked(gix::dir::walk::EmissionMode::Matching)
         .empty_patterns_match_prefix(false);
     let should_interrupt = AtomicBool::new(false);
-    let mut collector = UntrackedSourceCollector {
+    let mut collector = UntrackedFileCollector {
         repo_root,
         prefix: &prefix,
         files: &mut files,
@@ -214,11 +217,10 @@ fn gix_repo_source_files(repo_root: &Path) -> Option<Vec<String>> {
     Some(files.into_iter().collect())
 }
 
-/// List supported source files in `repo_root` via pure-Rust `gix` (tracked index entries plus
-/// untracked non-ignored files), falling back to `WalkDir` outside a Git working tree.
-#[must_use]
-pub fn repo_source_files(repo_root: &Path) -> Vec<String> {
-    if let Some(files) = gix_repo_source_files(repo_root) {
+/// Every in-scope regular file under `repo_root` (outside [`EXCLUDED_DIRS`], not a symlink).
+/// Uses Git's view of the working tree when available and falls back to a directory walk.
+pub(crate) fn repo_scope_files(repo_root: &Path) -> Vec<String> {
+    if let Some(files) = gix_repo_scope_files(repo_root) {
         return files;
     }
 
@@ -241,12 +243,22 @@ pub fn repo_source_files(repo_root: &Path) -> Vec<String> {
         };
         if let Some(file) = relative.to_str() {
             let norm = normalize_repo_path(file);
-            if supported_source(norm.as_ref()) {
+            if in_repo_scope(norm.as_ref()) {
                 files.insert(norm.into_owned());
             }
         }
     }
     files.into_iter().collect()
+}
+
+/// List supported source files in `repo_root`: the language-bearing subset of
+/// [`repo_files`](crate::repo_files::repo_files), in sorted order.
+#[must_use]
+pub fn repo_source_files(repo_root: &Path) -> Vec<String> {
+    repo_files(repo_root)
+        .language_paths()
+        .map(str::to_owned)
+        .collect()
 }
 
 #[cfg(test)]

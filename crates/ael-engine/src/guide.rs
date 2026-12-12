@@ -10,8 +10,8 @@ use strum::VariantArray as _;
 
 use crate::drift::DEFAULT_PRODUCTION_IGNORES;
 use crate::error::{EngineError, EngineResult};
-use crate::render::code_list;
 use crate::ignore::AUTO_IGNORE_DIRS;
+use crate::render::code_list;
 
 const GUIDE_OVERVIEW: &str = include_str!("../guides/overview.md");
 const GUIDE_ONBOARDING: &str = include_str!("../guides/onboarding.md");
@@ -111,7 +111,9 @@ impl GuideTopic {
             Self::Onboarding => {
                 "Brownfield onboarding: meet-in-the-middle reflexion loop, architectural taste, effect lens, and triangulation"
             }
-            Self::Authoring => "How to write `.ael/`: depth by risk (R0-R4), entity sizing, worked slice, and extensions",
+            Self::Authoring => {
+                "How to write `.ael/`: depth by risk (R0-R4), entity sizing, worked slice, and extensions"
+            }
             Self::Workflow => "Spec changes, locking, the CI gate, and multi-PR migrations",
             Self::KclMod => "Manifest: dependencies, packs, ignore globs, and barrel files",
         }

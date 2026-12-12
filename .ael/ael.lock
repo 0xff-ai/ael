@@ -198,7 +198,7 @@
     },
     "invariant.npm_wrapper_signal_and_exit_fidelity": {
       "verifier_files": {
-        "npm/scripts/test-npm-wrapper.mjs": {
+        "npm/scripts/npm-wrapper.test.mjs": {
           "content_hash": "93ec98719febc4fd6e3d13d4d8b0edfc1b44e063df62b2b5fbc937b4d9f9fd2d"
         }
       }
@@ -1064,7 +1064,7 @@
     },
     "operation.npm_distribution::launch_platform_binary": {
       "verifier_files": {
-        "npm/scripts/test-npm-wrapper.mjs": {
+        "npm/scripts/npm-wrapper.test.mjs": {
           "content_hash": "93ec98719febc4fd6e3d13d4d8b0edfc1b44e063df62b2b5fbc937b4d9f9fd2d"
         }
       }
@@ -1077,7 +1077,7 @@
         }
       },
       "verifier_files": {
-        "npm/scripts/test-npm-wrapper.mjs": {
+        "npm/scripts/npm-wrapper.test.mjs": {
           "content_hash": "93ec98719febc4fd6e3d13d4d8b0edfc1b44e063df62b2b5fbc937b4d9f9fd2d"
         }
       }

@@ -144,7 +144,7 @@ pub fn scan_summary(root: &Path) -> ScanSummary {
     let index = SymbolIndex::build(root, filter.patterns());
     let mut directories = BTreeMap::<_, Vec<_>>::new();
     let mut file_count = 0;
-    for file in index.files() {
+    for file in index.parsed_files() {
         directories.entry(dir_of(file)).or_default().push(file);
         file_count += 1;
     }
@@ -333,7 +333,10 @@ pub struct RepoScan {
 }
 
 fn matches_prefix(file: &str, prefix: Option<&str>) -> bool {
-    let Some(prefix) = prefix.map(|p| p.trim_end_matches('/')).filter(|p| !p.is_empty()) else {
+    let Some(prefix) = prefix
+        .map(|p| p.trim_end_matches('/'))
+        .filter(|p| !p.is_empty())
+    else {
         return true;
     };
     file == prefix
@@ -587,7 +590,7 @@ impl RepoScan {
 
         let line_counts = index.file_line_counts();
         let scoped_files: Vec<&str> = index
-            .files()
+            .parsed_files()
             .filter(|f| matches_prefix(f, path_prefix.as_deref()))
             .collect();
         let scoped_set: BTreeSet<&str> = scoped_files.iter().copied().collect();
@@ -788,7 +791,9 @@ impl RepoScan {
                 let imports = if opts.limit == 0 {
                     imps.into_iter().collect()
                 } else {
-                    imps.into_iter().take(MAX_EXTERNAL_TARGETS_PER_ROW).collect()
+                    imps.into_iter()
+                        .take(MAX_EXTERNAL_TARGETS_PER_ROW)
+                        .collect()
                 };
                 GroupExternalImports {
                     group,
@@ -879,7 +884,7 @@ impl RepoScan {
                 }
             }
             let mut importers: BTreeMap<(&str, &str), (BTreeSet<&str>, bool)> = BTreeMap::new();
-            for file in index.files() {
+            for file in index.parsed_files() {
                 let is_c = LanguageId::from_path(Path::new(file)) == Some(LanguageId::C);
                 for imp in index.file_imports(file) {
                     let resolution = index.resolve_import(imp);
@@ -1196,7 +1201,7 @@ pub fn render_scan_jsonl(
         .filter(|p| !p.is_empty());
     let line_counts = index.file_line_counts();
     let scoped_files: Vec<&str> = index
-        .files()
+        .parsed_files()
         .filter(|f| matches_prefix(f, path_prefix.as_deref()))
         .collect();
     let scoped_set: BTreeSet<&str> = scoped_files.iter().copied().collect();

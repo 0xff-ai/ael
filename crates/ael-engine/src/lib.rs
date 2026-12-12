@@ -50,6 +50,7 @@ pub use crate::history::{
     DEFAULT_HISTORY_COMMIT_LIMIT, HistoryBatch, HistoryGitProvenance, HistoryReport,
     ProvenanceEvent,
 };
+pub use crate::ignore::{collect_auto_ignores, init_workspace_with_auto_ignores};
 pub use crate::manifests::{BuildUnit, BuildUnitKind, CodeOwnerRule, ManifestFacts};
 pub use crate::map::MapReport;
 pub use crate::reconcile::{
@@ -59,7 +60,6 @@ pub use crate::reference::{
     DocReport, DocSection, FieldDoc, FieldRequirement, FunctionDoc, InheritedFieldDoc, ModuleDoc,
     OntologyReference, SchemaDoc, TypeAliasDoc, doc_reference, rules_reference,
 };
-pub use crate::ignore::{collect_auto_ignores, init_workspace_with_auto_ignores};
 pub use crate::scan::{
     DEFAULT_SCAN_LIMIT, RepoScan, ScanGroupBy, ScanOptions, ScanSummary, render_scan_jsonl,
     scan_summary,

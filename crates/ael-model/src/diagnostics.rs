@@ -135,14 +135,7 @@ impl Diagnostic {
 
 /// Decision-backed diagnostic with actionable fix and escalation guidance for agents.
 #[derive(
-    Debug,
-    Clone,
-    PartialEq,
-    Eq,
-    Serialize,
-    Deserialize,
-    derive_more::Deref,
-    derive_more::DerefMut,
+    Debug, Clone, PartialEq, Eq, Serialize, Deserialize, derive_more::Deref, derive_more::DerefMut,
 )]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct AgentDiagnostic {

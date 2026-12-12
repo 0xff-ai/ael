@@ -4,7 +4,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
-use ael_ast::{LabelSpan, LanguageId, glob_matches};
+use ael_ast::{LabelSpan, LanguageId};
 use ael_model::{
     CodeRef, Diagnostic, EdgeRel, EntityKey, EntityKind, GoverningDecision, Graph,
     MergedImplBinding, Rule, SymbolRef, VerifierRef,
@@ -103,17 +103,20 @@ impl BoundWorkspace<'_> {
         });
         let graph = self.graph();
         let index = self.index();
+        // Ownership globs are checked against every repository file, not only the parsed files, so
+        // an asset-only match (`.lean`, `.cu`, `.yml`) is accepted. The gate stays on `expect_source`:
+        // a staged snapshot with no source is partial, and its globs may name unstaged files.
 
         let mut findings = Vec::new();
         for entity in graph.entities.values() {
             if expect_source && entity.key.kind == EntityKind::Component {
                 for pat in graph.owned_globs(&entity.key) {
-                    if !index.files().any(|file| glob_matches(pat, file)) {
+                    if !self.repo_files().any_match(pat) {
                         findings.push(
                             Diagnostic::new(
                                 Rule::BindBrokenAnchor,
                                 format!(
-                                    "{} ownership glob `{pat}` matches no indexed file",
+                                    "{} ownership glob `{pat}` matches no repository file",
                                     entity.key
                                 ),
                             )

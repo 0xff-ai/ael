@@ -10,7 +10,10 @@ pub(crate) fn default_timeout() -> Duration {
 }
 
 #[cfg(target_arch = "wasm32")]
-pub(crate) fn load(ael_dir: &std::path::Path, _timeout: Duration) -> anyhow::Result<ael_model::Workspace> {
+pub(crate) fn load(
+    ael_dir: &std::path::Path,
+    _timeout: Duration,
+) -> anyhow::Result<ael_model::Workspace> {
     crate::cache::load(ael_dir)
 }
 

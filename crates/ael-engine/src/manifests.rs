@@ -94,7 +94,7 @@ impl ManifestFacts {
             .map(|unit| (unit.kind, unit.root.clone()))
             .collect();
         let holds_files = |root: &str| {
-            index.files().any(|file| {
+            index.parsed_files().any(|file| {
                 file.strip_prefix(root)
                     .is_some_and(|rest| rest.starts_with('/'))
             })

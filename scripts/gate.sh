@@ -15,6 +15,9 @@ for arg in "$@"; do
 done
 
 if [[ "$SPEC_ONLY" -eq 0 ]]; then
+  echo "==> cargo fmt --check"
+  cargo fmt --all -- --check
+
   echo "==> cargo clippy"
   cargo clippy --workspace --all-targets -- -D warnings
 
@@ -34,7 +37,31 @@ else
   export AEL_BIN="${AEL_BIN:-$ROOT/target/debug/ael}"
 fi
 
-BASE="${AEL_BASE:-HEAD}"
+# Resolve the base revision for the semantic diff. CI exports AEL_BASE as the
+# merge base. Local runs fall back to the merge base with the first default
+# branch that resolves, so the diff also runs on a developer checkout.
+if [[ -n "${AEL_BASE:-}" ]]; then
+  BASE="$AEL_BASE"
+  BASE_REASON="AEL_BASE"
+else
+  BASE="HEAD"
+  BASE_REASON=""
+  for candidate in upstream/main origin/main main; do
+    if git rev-parse --verify --quiet "${candidate}^{commit}" >/dev/null; then
+      if merge_base="$(git merge-base HEAD "$candidate" 2>/dev/null)" && [[ -n "$merge_base" ]]; then
+        BASE="$merge_base"
+        BASE_REASON="merge-base with $candidate; AEL_BASE unset"
+        break
+      fi
+    fi
+  done
+  if [[ -z "$BASE_REASON" ]]; then
+    echo "==> semantic diff skipped: AEL_BASE unset and no upstream/main, origin/main, or main resolves; checking against HEAD"
+  fi
+fi
+if [[ -n "$BASE_REASON" ]]; then
+  echo "==> base: $BASE ($BASE_REASON)"
+fi
 echo "==> self-spec check & lock verification (base: $BASE)"
 # `--yes` accepts a pull request's `.ael/` change; review of `.ael/` is the gate for it.
 AEL_NO_DAEMON=1 "$AEL_BIN" check --yes --strict --base "$BASE"

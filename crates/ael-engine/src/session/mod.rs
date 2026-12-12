@@ -1021,7 +1021,7 @@ impl Engine {
             let (ws, index, _) = self.live.ensure_loaded(&root, &self.ael_dir)?;
             let bound = BoundWorkspace::new(&root, &ws.graph, index);
             let mut owners_map = BTreeMap::new();
-            for f in index.files().chain(index.verification_files()) {
+            for f in index.parsed_files().chain(index.verification_files()) {
                 let owners: Vec<String> = bound
                     .file_components(f)
                     .into_iter()
@@ -1038,7 +1038,7 @@ impl Engine {
 
         let target_files: Vec<String> = if is_dir {
             let mut matched: Vec<String> = index
-                .files()
+                .parsed_files()
                 .filter(|f| {
                     *f == norm.as_str()
                         || f.strip_prefix(norm.as_str())
