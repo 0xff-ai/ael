@@ -211,7 +211,7 @@ The day-to-day loop is three commands:
 
 1. **Orient before editing:** `ael contract <file>` prints the component owner, forbidden imports, governing decisions, and verifiers for that file.
 2. **Verify after editing:** `ael check` validates `.ael/` and compares it against your source ASTs deterministically.
-3. **Lock and review changes:** `ael lock` updates `.ael/ael.lock` when locked signatures or bound tests intentionally change; CI and `CODEOWNERS` gate the diff.
+3. **Lock and review changes:** `ael lock` updates `.ael/ael.lock` when locked signatures or bound tests intentionally change; CI reports the differences for code owners to review.
 
 ### Spec layers
 

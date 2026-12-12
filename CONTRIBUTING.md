@@ -20,8 +20,8 @@ mise run test -- -p <crate> -E 'test(<substring>)'
 # UI unit and live-engine contract tests (builds `ael` first)
 mise run ui-test
 
-# Full merge gate (same command CI runs; pass -- --no-e2e while iterating)
-mise run gate
+# Run all checks (pass -- --no-e2e while iterating)
+mise run ci
 ```
 
 See [AGENTS.md](AGENTS.md) for testing rules (hermetic tests, `AEL_NO_DAEMON=1`, property-based testing with Hegel, and keeping the Rust/UI JSON schema in sync).
