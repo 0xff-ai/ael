@@ -222,7 +222,7 @@ function cutRelease(root: string, version: string, opts: { ship: boolean; bumpOn
   console.log('==> npm wrapper test');
   runInherited(['node', 'npm/scripts/npm-wrapper.test.mjs'], root);
 
-  console.log('==> spec-only merge gate');
+  console.log('==> Check the spec and lockfile');
   runInherited(['bun', 'run', 'scripts/gate.ts', '--spec-only'], root);
 
   if (!opts.ship) {

@@ -5,8 +5,9 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 
-export interface GateOptions {
+export interface CiOptions {
   e2e: boolean;
+  ui: boolean;
   specOnly: boolean;
   worktree: boolean;
   base?: string;
@@ -77,11 +78,11 @@ export function resolveBase(root: string, explicitBase?: string): { base: string
   return { base: 'HEAD', reason: '' };
 }
 
-function runInWorktree(srcRoot: string, opts: GateOptions): void {
-  const targetDir = path.join(srcRoot, 'target', 'gate-worktree');
+function runInWorktree(srcRoot: string, opts: CiOptions): void {
+  const targetDir = path.join(srcRoot, 'target', 'ci-worktree');
   const tmpRoot = (process.env.TMPDIR || os.tmpdir()).replace(/\/+$/, '');
   const hash = crypto.createHash('sha256').update(srcRoot).digest('hex').slice(0, 12);
-  const wt = path.join(tmpRoot, `ael-gate-worktree-${hash}`);
+  const wt = path.join(tmpRoot, `ael-ci-worktree-${hash}`);
 
   let wtCreated = false;
   let patchPath = '';
@@ -132,7 +133,7 @@ function runInWorktree(srcRoot: string, opts: GateOptions): void {
     wtCreated = true;
 
     console.log(`==> snapshot working tree as a throwaway commit in ${wt}`);
-    patchPath = path.join(tmpRoot, `ael-gate-worktree-${hash}-${process.pid}.patch`);
+    patchPath = path.join(tmpRoot, `ael-ci-worktree-${hash}-${process.pid}.patch`);
     const diffRes = capture(['git', 'diff', '--binary', 'HEAD'], srcRoot);
     if (diffRes.exitCode !== 0) {
       console.error(diffRes.stderr);
@@ -155,9 +156,9 @@ function runInWorktree(srcRoot: string, opts: GateOptions): void {
       [
         'git',
         '-c',
-        'user.name=ael-gate-worktree',
+        'user.name=ael-ci-worktree',
         '-c',
-        'user.email=gate-worktree@localhost',
+        'user.email=ci-worktree@localhost',
         '-c',
         'commit.gpgsign=false',
         'commit',
@@ -165,7 +166,7 @@ function runInWorktree(srcRoot: string, opts: GateOptions): void {
         '--allow-empty',
         '--no-verify',
         '-m',
-        'gate-worktree: working tree snapshot',
+        'ci-worktree: working tree snapshot',
       ],
       wt
     );
@@ -176,7 +177,7 @@ function runInWorktree(srcRoot: string, opts: GateOptions): void {
       console.log('==> install scripts dependencies (frozen lockfile)');
       runInherited(['bun', 'install', '--cwd', path.join(wt, 'scripts'), '--frozen-lockfile'], wt);
     }
-    if (!opts.specOnly && !fs.existsSync(path.join(wt, 'ui', 'node_modules'))) {
+    if (opts.ui && !opts.specOnly && !fs.existsSync(path.join(wt, 'ui', 'node_modules'))) {
       console.log('==> install ui dependencies (frozen lockfile)');
       runInherited(['bun', 'install', '--cwd', path.join(wt, 'ui'), '--frozen-lockfile'], wt);
     }
@@ -186,6 +187,7 @@ function runInWorktree(srcRoot: string, opts: GateOptions): void {
     }
 
     const childArgs = ['bun', 'run', path.join(wt, 'scripts', 'gate.ts')];
+    if (!opts.ui) childArgs.push('--no-ui');
     if (!opts.e2e) childArgs.push('--no-e2e');
     if (opts.specOnly) childArgs.push('--spec-only');
     console.log(`==> ${childArgs.join(' ')}`);
@@ -208,7 +210,7 @@ function runInWorktree(srcRoot: string, opts: GateOptions): void {
   }
 }
 
-function runGate(root: string, opts: GateOptions): void {
+function runCi(root: string, opts: CiOptions): void {
   if (!opts.specOnly) {
     console.log('==> cargo fmt --check');
     runInherited(['cargo', 'fmt', '--all', '--', '--check'], root);
@@ -248,7 +250,7 @@ function runGate(root: string, opts: GateOptions): void {
   }
 
   console.log(`==> self-spec check & lock verification (base: ${base})`);
-  // `--yes` accepts a pull request's `.ael/` change; review of `.ael/` is the gate for it.
+  // `--yes` accepts a pull request's `.ael/` change. Code owners review those changes separately.
   runInherited([aelBin, 'check', '--yes', '--strict', '--base', base], root);
 
   const baseOid = capture(['git', 'rev-parse', `${base}^{commit}`], root).stdout.trim();
@@ -282,7 +284,7 @@ function runGate(root: string, opts: GateOptions): void {
     }
   }
 
-  if (opts.specOnly) return;
+  if (opts.specOnly || !opts.ui) return;
 
   console.log('==> ui typecheck, lint & live-engine tests');
   runInherited(['bun', 'run', '--cwd', 'ui', 'typecheck'], root);
@@ -297,20 +299,21 @@ function runGate(root: string, opts: GateOptions): void {
 
 if (import.meta.main) {
   const program = new Command()
-    .name('gate')
-    .description('AEL merge gate: fmt, clippy, nextest, scripts, spec/diff checks, UI checks and e2e')
+    .name('ci')
+    .description('Run the Rust, script, AEL and browser checks')
+    .option('--no-ui', 'Skip the UI and browser checks')
     .option('--no-e2e', 'Skip the Playwright e2e suite while iterating')
     .option('--spec-only', 'Run only the spec, lock, and semantic-diff checks', false)
     .option('--worktree', 'Snapshot uncommitted changes into a throwaway commit in a detached worktree', false)
     .option('--base <rev>', 'Base revision for the semantic diff (default: AEL_BASE or merge-base with main)')
     .parse(process.argv);
 
-  const opts = program.opts<GateOptions>();
+  const opts = program.opts<CiOptions>();
   const root = process.env.AEL_GATE_ROOT || path.resolve(import.meta.dir, '..');
 
   if (opts.worktree) {
     runInWorktree(root, opts);
   } else {
-    runGate(root, opts);
+    runCi(root, opts);
   }
 }

@@ -27,14 +27,14 @@ run = [
   "bun run --cwd scripts test",
 ]
 
-[tasks.gate]
-description = "Merge gate: fmt, clippy, nextest, scripts, spec/diff checks, UI checks and e2e"
+[tasks.ci]
+description = "Run the Rust, script, AEL and browser checks"
 env = { AEL_NO_DAEMON = "1" }
 depends = ["scripts-install"]
 run = "bun run scripts/gate.ts"
 
-[tasks.gate-worktree]
-description = "Run the merge gate on uncommitted work as a throwaway commit in a detached worktree"
+[tasks.ci-worktree]
+description = "Check uncommitted changes in a temporary worktree"
 env = { AEL_NO_DAEMON = "1" }
 depends = ["scripts-install"]
 run = "bun run scripts/gate.ts --worktree"

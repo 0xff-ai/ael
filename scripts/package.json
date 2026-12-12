@@ -5,7 +5,7 @@
   "scripts": {
     "typecheck": "tsc --noEmit",
     "test": "bun test",
-    "gate": "bun run gate.ts",
+    "ci": "bun run gate.ts",
     "release": "bun run release.ts"
   },
   "dependencies": {

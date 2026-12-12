@@ -4,7 +4,7 @@
 
 ## Verification
 
-- [ ] `mise run gate` (or `-- --no-e2e` noted below) passes locally
+- [ ] `mise run ci` (or `-- --no-e2e` noted below) passes locally
 - [ ] If `.ael/` or locked verifiers changed, the architectural rationale is explained above
 - [ ] If serialized report types or `ael_model::Rule` changed, UI schema was regenerated (`mise run schema`)
 
