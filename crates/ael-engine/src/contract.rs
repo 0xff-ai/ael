@@ -5,8 +5,8 @@ use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 
 use ael_ast::{
-    IgnoreFilter, LanguageId, SymbolSpan, dir_of, extract_symbols, glob_matches, glob_specificity,
-    normalize_rel_path, normalize_repo_path, supported_source,
+    IgnoreFilter, RepoFileKind, SymbolSpan, classify_repo_path, dir_of, extract_symbols,
+    glob_matches, glob_specificity, normalize_rel_path, normalize_repo_path, supported_source,
 };
 pub use ael_model::views::{
     AlsoInScopeDto, AnchoredSymbolDto, BoundVerifierDto, ContractNoteCode, ContractNoteDto,
@@ -64,21 +64,13 @@ pub struct EditContract {
     pub inner: ael_model::views::EditContract,
 }
 
-// Language extractors can tag test symbols in files that still enter the production index.
+// Language extractors can tag test symbols in files that still enter the production index. Only
+// ignored test-shaped files are reported as tests; the path classification lives in `ael_ast`.
 fn file_kind_for_path(file: &str, excluded_from_production: bool) -> FileKind {
-    let path = Path::new(file);
-    if LanguageId::from_path(path).is_none() {
-        FileKind::Other
-    } else if excluded_from_production
-        && (ael_ast::query::path_is_test_or_bench(path)
-            || path
-                .file_stem()
-                .and_then(|stem| stem.to_str())
-                .is_some_and(|stem| stem.ends_with(".test") || stem.ends_with(".spec")))
-    {
-        FileKind::Test
-    } else {
-        FileKind::Source
+    match classify_repo_path(file) {
+        RepoFileKind::Other => FileKind::Other,
+        RepoFileKind::Test(_) if excluded_from_production => FileKind::Test,
+        RepoFileKind::Source(_) | RepoFileKind::Test(_) => FileKind::Source,
     }
 }
 
@@ -348,7 +340,7 @@ impl<'b, 'a> ContractWorkspace<'b, 'a> {
             if file.is_empty() {
                 return Err(invalid());
             }
-            let exists = self.bound.index().contains_file(&file)
+            let exists = self.bound.repo_files().contains(&file)
                 || self
                     .bound
                     .index()
@@ -638,29 +630,12 @@ impl<'b, 'a> ContractWorkspace<'b, 'a> {
         } else {
             format!("{directory}/")
         };
-        let mut paths: BTreeSet<_> = self
+        let paths: BTreeSet<_> = self
             .bound
-            .index()
-            .files()
-            .filter(|file| file.starts_with(&prefix))
+            .repo_files()
+            .with_prefix(&prefix)
             .map(str::to_owned)
             .collect();
-        if let Some(root) = &self.root {
-            paths.extend(
-                walkdir::WalkDir::new(root.join(directory))
-                    .into_iter()
-                    .filter_map(Result::ok)
-                    .filter(|entry| entry.file_type().is_file())
-                    .filter_map(|entry| {
-                        entry
-                            .path()
-                            .strip_prefix(root)
-                            .expect("path below root")
-                            .to_str()
-                            .map(str::to_owned)
-                    }),
-            );
-        }
 
         let mut owners = BTreeMap::new();
         for path in paths {
@@ -772,8 +747,10 @@ impl<'b, 'a> ContractWorkspace<'b, 'a> {
     fn colocated_tests(&self, file: &str) -> Vec<String> {
         let directory = dir_of(file);
         let index = self.bound.index();
-        let mut nearby: BTreeSet<_> = index
-            .files()
+        let nearby: BTreeSet<_> = self
+            .bound
+            .repo_files()
+            .paths()
             .chain(
                 index
                     .verification_spans()
@@ -783,23 +760,6 @@ impl<'b, 'a> ContractWorkspace<'b, 'a> {
             .filter(|path| dir_of(path) == directory)
             .map(str::to_owned)
             .collect();
-        if let Some(root) = &self.root
-            && let Ok(entries) = fs::read_dir(root.join(directory))
-        {
-            nearby.extend(
-                entries
-                    .filter_map(Result::ok)
-                    .filter(|entry| entry.file_type().is_ok_and(|kind| kind.is_file()))
-                    .filter_map(|entry| entry.file_name().into_string().ok())
-                    .map(|name| {
-                        if directory == "." {
-                            name
-                        } else {
-                            format!("{directory}/{name}")
-                        }
-                    }),
-            );
-        }
         nearby
             .into_iter()
             .filter(|path| {

@@ -4,12 +4,13 @@
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
+use std::sync::OnceLock;
 
 use ael_ast::langs::typescript::ts_import_candidates;
 use ael_ast::model::ExternalImport;
 use ael_ast::{
-    CompiledGlobSet, IgnoreFilter, ImportRef, ResolvedImportTarget, SymbolIndex, SymbolSpan,
-    glob_specificity, normalize_repo_path,
+    CompiledGlobSet, IgnoreFilter, ImportRef, RepoFiles, ResolvedImportTarget, SymbolIndex,
+    SymbolSpan, glob_matches, glob_specificity, normalize_repo_path,
 };
 use ael_model::{EdgeRel, Entity, EntityKey, EntityKind, Graph, SymbolRef, VerifierRef};
 
@@ -260,7 +261,7 @@ impl ComponentOwnership {
         let mut matched = vec![false; globs.len()];
         let mut direct_files = BTreeMap::<&EntityKey, BTreeSet<String>>::new();
         let mut scopes = BTreeMap::new();
-        for file in index.files() {
+        for file in index.parsed_files() {
             let mut owners = BTreeMap::new();
             for (position, (key, specificity, glob)) in globs.iter().enumerate() {
                 if glob.is_match(file) {
@@ -327,6 +328,9 @@ pub struct BoundWorkspace<'a> {
     graph: &'a Graph,
     index: &'a SymbolIndex,
     ownership: Cow<'a, ComponentOwnership>,
+    /// Lazily computed by [`Self::repo_files`]. Kept out of [`ComponentOwnership`], which is cached
+    /// across checks keyed only by parsed production paths.
+    repo_files: OnceLock<RepoFiles>,
     concrete_owners: BTreeMap<&'a SymbolSpan, BTreeSet<&'a EntityKey>>,
     concrete_file_scopes: BTreeMap<&'a str, BTreeMap<EntityKey, BindingScope>>,
     symbol_anchors_resolve: bool,
@@ -432,6 +436,7 @@ impl<'a> BoundWorkspace<'a> {
             graph,
             index,
             ownership,
+            repo_files: OnceLock::new(),
             concrete_owners,
             concrete_file_scopes,
             symbol_anchors_resolve,
@@ -454,6 +459,42 @@ impl<'a> BoundWorkspace<'a> {
     #[must_use]
     pub const fn index(&self) -> &'a SymbolIndex {
         self.index
+    }
+
+    /// Every repository file this workspace reasons about, classified once.
+    ///
+    /// Precedence: the tree of a historical snapshot if one is bound; otherwise the live repository
+    /// enumerated from `repo_root` (tracked and untracked non-ignored files, including assets with
+    /// no language adapter); otherwise the parsed files, for in-memory workspaces.
+    ///
+    /// Ownership globs, directory ownership, and path resolution use this set. Symbol anchors,
+    /// signatures, imports, and labels use [`SymbolIndex::parsed_files`].
+    #[must_use]
+    pub fn repo_files(&self) -> &RepoFiles {
+        self.repo_files.get_or_init(|| {
+            if let Some(files) = &self.snapshot_files {
+                return RepoFiles::from_paths(files.iter().cloned());
+            }
+            match self.repo_root {
+                Some(root) => ael_ast::repo_files(root),
+                None => RepoFiles::from_paths(self.index.parsed_files().map(str::to_owned)),
+            }
+        })
+    }
+
+    /// Whether every component ownership glob matches at least one repository file.
+    fn owned_globs_match_repo(&self) -> bool {
+        let files = self.repo_files();
+        self.graph
+            .entities
+            .keys()
+            .filter(|key| key.kind == EntityKind::Component)
+            .all(|key| {
+                self.graph
+                    .owned_globs(key)
+                    .iter()
+                    .all(|pattern| files.paths().any(|file| glob_matches(pattern, file)))
+            })
     }
 
     /// Construct a [`GitRepo`] handle when this workspace has a backing repository root.
@@ -515,7 +556,7 @@ impl<'a> BoundWorkspace<'a> {
     }
 
     pub(crate) fn anchors_resolve(&self) -> bool {
-        self.ownership.all_globs_match
+        (self.ownership.all_globs_match || self.owned_globs_match_repo())
             && self.symbol_anchors_resolve
             && self.graph.impl_bindings.iter().all(|(key, binding)| {
                 let files = self.owned_files_for_entity(key);
@@ -899,16 +940,17 @@ impl<'a> BoundWorkspace<'a> {
         } else {
             format!("{norm}/")
         };
+        let repo = self.repo_files();
         let mut keys = BTreeSet::new();
         if explicit_directory
             || (!self.index.contains_file(norm)
-                && (self.index.files().any(|file| file.starts_with(&prefix))
+                && (repo.with_prefix(&prefix).next().is_some()
                     || (Path::new(norm)
                         .components()
                         .all(|part| matches!(part, std::path::Component::Normal(_)))
                         && self.repo_root.is_some_and(|root| root.join(norm).is_dir()))))
         {
-            for file in self.index.files().filter(|file| file.starts_with(&prefix)) {
+            for file in repo.with_prefix(&prefix) {
                 keys.extend(self.path_owners(file));
             }
             let probe = format!("{prefix}__probe__");

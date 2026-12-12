@@ -788,7 +788,7 @@ impl BoundWorkspace<'_> {
     }
 
     pub(crate) fn check_unowned_files(&self, diagnostics: &mut Vec<Diagnostic>) {
-        for file in self.index().files() {
+        for file in self.index().parsed_files() {
             if self.file_components(file).is_empty() {
                 let has_concrete_decl = self
                     .index()
@@ -851,7 +851,7 @@ impl BoundWorkspace<'_> {
             return;
         }
 
-        for file in self.index().files() {
+        for file in self.index().parsed_files() {
             let owners = self.file_components(file);
             for (diagnostic, boundary) in self.file_forbidden_imports(
                 file,
@@ -1026,7 +1026,7 @@ impl BoundWorkspace<'_> {
 
         let named = named.get_or_insert_with(|| {
             let mut named = BTreeMap::new();
-            for candidate in self.index().files() {
+            for candidate in self.index().parsed_files() {
                 if violating_files.contains(Path::new(candidate)) {
                     continue;
                 }

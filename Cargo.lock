@@ -80,6 +80,7 @@ dependencies = [
  "derive_more",
  "fs-err",
  "gix",
+ "hegeltest",
  "itertools 0.15.0",
  "petgraph 0.8.3",
  "rstest",

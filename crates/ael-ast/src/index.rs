@@ -1003,8 +1003,13 @@ impl SymbolIndex {
         &self.indexed_languages
     }
 
-    /// All repository-relative indexed production file paths.
-    pub fn files(&self) -> impl Iterator<Item = &str> {
+    /// Repository-relative paths of files parsed into this index (eligible, non-ignored source
+    /// files only).
+    ///
+    /// This is not the set of repository files: assets with no language adapter, and files that
+    /// are ignored for analysis, are absent. Ownership globs, directory ownership, and path
+    /// resolution need the full set, which `BoundWorkspace::repo_files` provides.
+    pub fn parsed_files(&self) -> impl Iterator<Item = &str> {
         self.spans.by_file.keys().map(String::as_str)
     }
 
@@ -1911,8 +1916,8 @@ mod tests {
         }
 
         assert_eq!(
-            parallel.files().collect::<Vec<_>>(),
-            sequential.files().collect::<Vec<_>>()
+            parallel.parsed_files().collect::<Vec<_>>(),
+            sequential.parsed_files().collect::<Vec<_>>()
         );
         assert_eq!(parallel.indexed_languages(), sequential.indexed_languages());
         assert_eq!(parallel.spans(), sequential.spans());

@@ -411,7 +411,7 @@ impl ReconcileReport {
                 opts.components[0]
             )));
         }
-        let unowned: Vec<String> = index.files().map(str::to_owned).collect();
+        let unowned: Vec<String> = index.parsed_files().map(str::to_owned).collect();
         let unowned_count = unowned.len();
         let has_c_files = index.indexed_languages().contains(&LanguageId::C);
         let extra = format_extra_flags(opts);
@@ -541,7 +541,7 @@ impl ReconcileReport {
         let mut owned_files = 0usize;
         let mut unowned_list = Vec::new();
         let mut multi_owned_all = Vec::new();
-        for file in index.files() {
+        for file in index.parsed_files() {
             let owners: Vec<String> = bound
                 .primary_file_components(file)
                 .into_iter()
@@ -604,7 +604,7 @@ impl ReconcileReport {
         let mut internal_edges_by_comp: BTreeMap<String, usize> = BTreeMap::new();
         let mut external_edges_by_comp: BTreeMap<String, usize> = BTreeMap::new();
 
-        for file in index.files() {
+        for file in index.parsed_files() {
             let is_c = LanguageId::from_path(Path::new(file)) == Some(LanguageId::C);
             let src_owners = bound.primary_file_components(file);
             for span in index.file_imports(file) {

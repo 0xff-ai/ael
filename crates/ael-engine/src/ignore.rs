@@ -144,7 +144,7 @@ pub(crate) fn collect_git_behavior_files(
     index: &SymbolIndex,
     custom_ignore: &IgnoreFilter,
 ) -> BTreeSet<String> {
-    let mut files: BTreeSet<String> = index.files().map(str::to_owned).collect();
+    let mut files: BTreeSet<String> = index.parsed_files().map(str::to_owned).collect();
     for vf in index.verification_files() {
         if !index.contains_file(vf) && is_cochanged_test_candidate(vf, custom_ignore) {
             files.insert(vf.to_owned());

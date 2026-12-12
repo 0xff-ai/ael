@@ -11,6 +11,7 @@ pub mod langs;
 pub mod model;
 pub mod paths;
 pub mod query;
+mod repo_files;
 
 pub use crate::git::{repo_source_files, symbols_touching_lines, workdir_prefix};
 pub use crate::index::{
@@ -29,3 +30,4 @@ pub use crate::paths::{
     glob_specificity, normalize_rel_path, normalize_repo_path, supported_source,
 };
 pub use crate::query::parse_tree;
+pub use crate::repo_files::{RepoFileKind, RepoFiles, classify_repo_path, repo_files};

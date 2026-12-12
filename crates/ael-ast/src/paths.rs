@@ -163,11 +163,17 @@ pub fn escape_glob_path(path: &str) -> String {
     escaped
 }
 
+/// Whether `file` lies outside every [`EXCLUDED_DIRS`] directory. Every repository file listing
+/// (`repo_files`) applies this, whether or not the file has a language adapter.
+#[must_use]
+pub fn in_repo_scope(file: &str) -> bool {
+    !file.split('/').any(|part| EXCLUDED_DIRS.contains(&part))
+}
+
 /// Whether `file` has a supported language extension and is not under an excluded directory.
 #[must_use]
 pub fn supported_source(file: &str) -> bool {
-    LanguageId::from_path(Path::new(file)).is_some()
-        && !file.split('/').any(|part| EXCLUDED_DIRS.contains(&part))
+    LanguageId::from_path(Path::new(file)).is_some() && in_repo_scope(file)
 }
 
 /// Pre-compiled ignore glob filter pairing raw patterns with a [`CompiledGlobSet`] for

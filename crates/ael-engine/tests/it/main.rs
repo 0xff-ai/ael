@@ -2,6 +2,7 @@ mod assertions;
 mod context_history_scan;
 mod drift_change_diff;
 mod external_forbids;
+mod repo_file_universe;
 mod session_and_security;
 
 use std::collections::BTreeSet;

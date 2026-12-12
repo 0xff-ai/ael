@@ -620,7 +620,7 @@ impl CodeDriftComparer<'_> {
             .collect();
         let mut untracked_worktree_files: BTreeSet<String> = BTreeSet::new();
         if matches!(head, DiffTarget::Worktree) {
-            for file in self.after.index().files() {
+            for file in self.after.index().parsed_files() {
                 if !before.contains_file(file)
                     && ignore.is_source_in_scope(file)
                     && !path_set.contains(file)
@@ -712,7 +712,7 @@ impl CodeDriftComparer<'_> {
         }
 
         if ts_changed || go_changed || python_changed {
-            for file in self.after.index().files() {
+            for file in self.after.index().parsed_files() {
                 let routing_changed = match ael_ast::LanguageId::from_path(Path::new(file)) {
                     Some(ael_ast::LanguageId::TypeScript) => ts_changed,
                     Some(ael_ast::LanguageId::Go) => go_changed,
