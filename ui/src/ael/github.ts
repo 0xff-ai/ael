@@ -78,7 +78,7 @@ const GithubTreeEntry = z.object({
 });
 
 const GithubTreeResponse = z.object({
-  tree: z.array(GithubTreeEntry).optional(),
+  tree: z.array(GithubTreeEntry),
   truncated: z.boolean().optional(),
 });
 
@@ -193,7 +193,16 @@ export async function fetchGithubSpecFiles(
     throw new GithubFetchError(502, 'github_error', 'GitHub returned an invalid tree response.');
   }
   const data = parsedTree.data;
-  const entries = (data.tree ?? []).filter(
+  // GitHub caps a recursive listing and says so: the missing entries would silently drop spec
+  // files, so the bundle would compile from a partial `.ael/` tree.
+  if (data.truncated === true) {
+    throw new GithubFetchError(
+      502,
+      'github_truncated',
+      `GitHub truncated the file listing for ${commit.owner}/${commit.repo}@${commit.sha.slice(0, 7)}; its specification is too large to fetch as a complete tree.`,
+    );
+  }
+  const entries = data.tree.filter(
     (entry): entry is Required<Pick<TreeEntry, 'path'>> & TreeEntry =>
       entry.type === 'blob' && typeof entry.path === 'string' && isSpecInputPath(entry.path),
   );
