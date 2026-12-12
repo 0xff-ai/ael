@@ -1,28 +1,34 @@
-# Agent development and testing guide
+# AEL
 
-AEL is a Unix-only Rust workspace: six production crates and the dev-only `ael-testkit`. The Workbench UI is in `ui/`.
+AEL (Agentic Engineering Language) is an open, machine-checked representation of a repository's intent, architecture, behavior, and reasoning. It lives alongside the code in `.ael/`, binds directly to source files, symbols, and tests, and verifies offline with zero LLM calls—keeping fast-moving codebases understandable to the people responsible for them while coding agents change them.
+
+This repository dogfoods AEL. Use `ael` itself rather than relying on prose for architecture, boundaries, and design decisions.
+
+## How to work here
+
+1. **Orient:** Run `ael map` to see the repository's components, forbidden dependencies, constraints, and invariants.
+2. **Before editing a file:** Run `ael contract <file>` to see its owner, forbidden imports, governing decisions, and bound tests. Use `ael inspect <id>` or `ael history <id>` when you need more detail.
+3. **After editing:** Run `ael check`.
+4. **Do not edit `.ael/` or bound tests to silence a failure.** Committed specs and bound verifiers are read-only during routine edits (`ael check` exits `3`). Never pass `--yes` yourself; if a task requires a spec or verifier change, stop and ask.
+
+## Repository layout
+
+- `crates/` — Unix-only Rust workspace (core crates, CLI/daemon, WASI compiler, and dev-only `ael-testkit`).
+- `ui/` — Workbench web UI (TypeScript, Vite, Vitest, Playwright).
+- `schema/` — Built-in KCL schemas and packs.
+- `skills/` — Coding agent skill installed by `ael setup`.
+- `.ael/` — This repository's own specification and lockfile.
 
 ## Commands
 
-One-time setup: `mise install`. It pins Node, Bun, cargo-nextest, cargo-mutants, shellcheck and actionlint; Rust is pinned by `rust-toolchain.toml`. `mise tasks` lists every task.
+Tooling is pinned by `mise.toml` and `rust-toolchain.toml` (`mise install` once; `mise tasks` lists everything):
 
-- **Inner loop (Rust):** `mise run test -- -p <crate> -E 'test(<substring>)'`
-- **Format and lint:** `mise run fmt`, then `mise run lint` (fmt check, clippy `-D warnings`, shellcheck, actionlint).
-- **Merge gate:** `mise run gate` (or `./scripts/gate.sh`), which CI also runs. Pass `-- --no-e2e` to skip Playwright while iterating.
-- **Gate the working tree:** `mise run gate-worktree -- [--base REV] [-- <gate args>]` runs the gate on uncommitted work as a throwaway commit in a temporary worktree, with a per-checkout `target/gate-worktree/`.
-- **UI unit and live-contract suite:** `mise run ui-test`, which builds `ael` first.
-- **Scoped mutation audits:** `mise run mutants -- -p <crate> -f <file>` (or `--in-diff <patch>`) for Rust; `mise run mutants-ui` for `ui/`.
+- **Rust tests:** `mise run test -- -p <crate> -E 'test(<substring>)'`
+- **UI tests:** `mise run ui-test` (builds `ael` first)
+- **Merge gate:** `mise run gate` (pass `-- --no-e2e` while iterating, or `-- --spec-only` for spec/lock checks)
 
 ## Testing rules
 
-1. **Test public APIs and real end-to-end flows only.** Do not test private helper internals or restate constants/derives. Reserve in-module `#[cfg(test)]` strictly for pure algorithms whose invariants cannot be isolated through a crate's public boundary.
-2. **Avoid brittle concrete string or snapshot matching.** Assert typed deserialized DTOs, structural invariants, exit codes, and ARIA roles / URL state / zero console errors in Playwright. *(Exception: agent-facing `ael doc` semantic fact tables, consolidated into a single table test rather than scattered prose-asserting functions.)*
-3. **Parameterize finite matrices and fuzz invariants with Hegel.**
-   - Use focused `#[test]` functions (or `it()` / `test()` in Vitest) for `verified_by` verifier anchors, because `ael-ast` currently indexes `#[test]` / `it()` / `test()` only.
-   - For non-verifier tests, use `#[rstest]` with named `#[case::name(...)]` in Rust (and `it.each` in Vitest) for finite matrices — split only repetitive or slow loops so cheap pure loops do not explode into hundreds of `nextest` processes.
-   - Use **Hegel** (`hegeltest` in Rust, `@hegeldev/hegel` in TypeScript/Vitest) for property-based testing with automatic shrinking. Always disable or redirect `.hegel/` database writes (`database = hegel::Database::Disabled` / `Settings::database(None)` or under `target/`) and use a fixed seed + bounded case count during mutation runs (`HEGEL_SEED`, `HEGEL_TEST_CASES`).
-4. **Verify test strength with mutation testing.** Run `mise run mutants` (`cargo-mutants`, configured in `.cargo/mutants.toml`) for Rust and `mise run mutants-ui` (StrykerJS) for `ui/` as scoped quality audits. Treat surviving mutants as signals for real logic gaps — never delete tests mechanically from mutant output.
-5. **Do not edit a locked verifier or its helpers.** `.ael/ael.lock` records the tests (`verifier_symbols`, e.g. in `crates/ael-engine/tests/it/drift_change_diff.rs`) and whole files (`verifier_files`, e.g. `crates/ael-cli/tests/cli_e2e.rs`) that this repository's spec binds as verifiers. Editing a locked verifier fails `ael check` with `drift/verifier-modified` until `ael lock` records the new version (a `.ael/` change an architect must accept). Keep shared helpers called by locked tests (such as `crates/ael-engine/tests/it/assertions.rs`) intact as well; add a new test instead.
-6. **Pass `AEL_NO_DAEMON=1` in tests and scripts**, so that a short-lived temp repository never starts a background daemon. The exception is a test of the `ael serve` lifecycle.
-7. **Keep Rust tests hermetic.** Never compile the checked-in `.ael/` or `crates/ael-testkit/fixtures/specs/*/.ael/` in place from a Rust test. Copy it to a `TempDir` first. The UI Vitest and Playwright suites are different: they compile the real repository and those fixtures through `ael serve --workspace` on purpose.
-8. **Keep the Rust and UI JSON contract in sync.** After a change to a serialized report struct or to `ael_model::Rule`, run `mise run build-ael`, then `mise run schema`, then `mise run ui-test`. `ui/scripts/engine.ts` refuses a binary older than the Rust sources, and `ui/src/ael/schema.test.ts` compares `Rule` with `ael doc rules --json`.
+- **Test public APIs and end-to-end flows**, not private helpers; assert typed data, structural invariants, and exit codes rather than brittle strings.
+- **Keep Rust tests hermetic:** never compile checked-in `.ael/` fixtures in place—copy them to a `TempDir` first.
+- **Set `AEL_NO_DAEMON=1`** in tests and scripts that invoke `ael` against temporary repositories (except daemon lifecycle tests).
