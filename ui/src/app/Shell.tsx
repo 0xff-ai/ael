@@ -19,7 +19,14 @@ import {
   useState,
   useSyncExternalStore,
 } from 'react';
-import { checkQuery, gitQuery, mapQuery, useGraph, workspacesQuery } from '../ael/api';
+import {
+  checkQuery,
+  gitQuery,
+  mapQuery,
+  useGraph,
+  workspaceChoices,
+  workspacesQuery,
+} from '../ael/api';
 import { keyOf } from '../ael/keys';
 import type { ShowEntityDetail } from '../ael/schema';
 import {
@@ -280,7 +287,9 @@ export function Shell({ ws, search }: { ws: string; search: ShellSearch }) {
     if (scroller !== null) putBack(scroller, anchor);
   }, [pageWidth, scroller]);
 
-  const workspaces = useQuery(workspacesQuery()).data?.workspaces ?? [];
+  // The served workspaces, plus the pinned GitHub workspace this route compiles in the browser.
+  const listed = useQuery(workspacesQuery()).data?.workspaces;
+  const workspaces = useMemo(() => workspaceChoices(listed ?? [], ws), [listed, ws]);
   const git = useQuery(gitQuery(ws)).data;
   const overview = subject.kind === 'system' && subject.view === 'overview';
   const map = useQuery({ ...mapQuery(ws), enabled: overview });

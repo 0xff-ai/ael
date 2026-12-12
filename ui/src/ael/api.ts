@@ -104,23 +104,8 @@ async function githubWasmBundle(ws: string) {
   }
 }
 
-function activeGithubWorkspace(): string | undefined {
-  const path = globalThis.location?.pathname;
-  if (!path) return undefined;
-  const match = /^\/w\/([^/]+)/.exec(path);
-  const ws = match?.[1];
-  return ws !== undefined && isGithubWorkspace(ws) ? ws : undefined;
-}
-
 async function staticResponse(path: string): Promise<unknown> {
-  if (path === '/api/workspaces') {
-    const report = WorkspacesReport.parse(await snapshot('workspaces'));
-    const active = activeGithubWorkspace();
-    if (active !== undefined && !report.workspaces.includes(active)) {
-      return { workspaces: [...report.workspaces, active] };
-    }
-    return report;
-  }
+  if (path === '/api/workspaces') return snapshot('workspaces');
   const url = new URL(path, 'https://snapshot.invalid');
   const match = /^\/api\/(w\/[a-z0-9][a-z0-9_-]*)\/([^/]+)(?:\/([^/]+))?$/.exec(url.pathname);
   if (!match?.[1]) throw unavailable();
@@ -193,6 +178,18 @@ export const workspacesQuery = () =>
     queryKey: ['ael', 'workspaces'],
     queryFn: () => get('/api/workspaces', WorkspacesReport),
   });
+
+/**
+ * The workspace switcher's choices: the workspace list the API reports, plus the route's own
+ * workspace when the list does not carry it.
+ *
+ * A pinned GitHub repository compiles in the browser from its fetched `.ael/` tree, so it is never
+ * part of the served list; it has to come from the route (`/w/$ws`), which is also the only place
+ * that knows it when the Workbench is served under a base path such as `/ael/` on GitHub Pages.
+ */
+export function workspaceChoices(listed: readonly string[], active: string): string[] {
+  return isGithubWorkspace(active) && !listed.includes(active) ? [...listed, active] : [...listed];
+}
 
 export const graphQuery = (ws: string) =>
   queryOptions({

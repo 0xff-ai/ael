@@ -16,6 +16,7 @@ use crate::bound::{BoundWorkspace, ImportPrecedence};
 use crate::error::{EngineError, EngineResult};
 use crate::git::{DEFAULT_GIT_WINDOW, GitBehaviorReport, GitHistoryStatus};
 use crate::ignore::is_cochanged_test_candidate;
+use crate::shell::quote;
 
 /// Default row cap per ranked section in `ael reconcile`.
 pub const DEFAULT_RECONCILE_LIMIT: usize = 20;
@@ -99,7 +100,8 @@ impl<T> PagedSection<T> {
         let next_offset = start + items.len();
         let next_command = (next_offset < total).then(|| {
             format!(
-                "{continuation_prefix} --section {section} --offset {next_offset} --limit {limit}{extra_flags}"
+                "{continuation_prefix} --section {} --offset {next_offset} --limit {limit}{extra_flags}",
+                quote(section)
             )
         });
         Self {
@@ -354,7 +356,7 @@ fn format_extra_flags(opts: &ReconcileOptions) -> String {
     let mut out = String::new();
     for cmp in &opts.components {
         out.push_str(" --component ");
-        out.push_str(cmp);
+        out.push_str(&quote(cmp));
     }
     if opts.git_window != DEFAULT_GIT_WINDOW {
         out.push_str(&format!(" --git-window {}", opts.git_window));

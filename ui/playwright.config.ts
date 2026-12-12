@@ -2,6 +2,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { defineConfig, devices } from '@playwright/test';
 import { aelBin, fixtureWorkspaceArgs } from './scripts/engine.ts';
+import { createRuntimeDir, removeRuntimeDir } from './scripts/playwright-runtime.ts';
 
 // End-to-end runs against its own production build served directly by the real Rust `ael serve`
 // on its own port (never the dev server on 5273), pointed at the real repository.
@@ -13,10 +14,15 @@ const OUT = 'e2e/artifacts/dist';
 const fixtures = fixtureWorkspaceArgs(root)
   .map((arg) => `"${arg}"`)
   .join(' ');
+// So this run's `ael serve` never shares the per-worktree socket and lock a developer's daemon
+// holds. The teardown removes it; the exit hook covers a run that stops earlier.
+const runtimeDir = createRuntimeDir();
+process.once('exit', removeRuntimeDir);
 
 export default defineConfig({
   testDir: 'e2e',
   testIgnore: '**/pages.spec.ts',
+  globalTeardown: './scripts/playwright-runtime.ts',
   outputDir: 'e2e/artifacts/results',
   reporter: [['list'], ['html', { outputFolder: 'e2e/artifacts/report', open: 'never' }]],
   fullyParallel: true,
@@ -39,5 +45,6 @@ export default defineConfig({
     url: `http://127.0.0.1:${PORT}/api/w/self/check`,
     reuseExistingServer: false,
     timeout: 120_000,
+    env: { ...(process.env as Record<string, string>), XDG_RUNTIME_DIR: runtimeDir },
   },
 });

@@ -18,6 +18,7 @@ use crate::ignore::suggested_ignore_for_path;
 use crate::manifests::{BuildUnit, ManifestFacts};
 use crate::reconcile::{EdgePrecision, PagedSection, instability, tarjan_sccs};
 use crate::render::code_list;
+use crate::shell::quote;
 
 const SUMMARY_DIRECTORY_LIMIT: usize = 5;
 
@@ -374,7 +375,7 @@ fn format_scan_extra_flags(opts: &ScanOptions) -> String {
     }
     if let Some(path) = opts.path.as_deref().filter(|p| !p.is_empty()) {
         out.push_str(" --path ");
-        out.push_str(path);
+        out.push_str(&quote(path));
     }
     if opts.symbols {
         out.push_str(" --symbols");

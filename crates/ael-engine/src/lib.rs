@@ -25,6 +25,7 @@ pub mod sarif;
 pub mod scan;
 pub mod schema;
 pub mod session;
+pub(crate) mod shell;
 pub mod spec_fs;
 
 pub use crate::bound::{AnchorResolution, BoundWorkspace, ImportPrecedence};

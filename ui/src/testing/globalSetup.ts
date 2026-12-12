@@ -30,14 +30,20 @@ const REASONED: Record<string, readonly string[]> = {
   ],
 };
 
-function startServer(root: string) {
+function startServer(root: string, runtimeDir: string) {
   const child = spawn(
     aelBin(root),
     [
       ...['--root', root, 'serve', '--host', '127.0.0.1', '--port', '0', '--api-only'],
       ...fixtureWorkspaceArgs(root),
     ],
-    { stdio: ['ignore', 'pipe', 'pipe'], env: { ...process.env, AEL_NO_DAEMON: '1' } },
+    {
+      stdio: ['ignore', 'pipe', 'pipe'],
+      // A private runtime dir keeps this server's socket, lock, and metadata away from the
+      // per-worktree directory a developer's daemon for the same checkout uses: sharing it would
+      // replace (and stop) that daemon as a binary-mismatched server.
+      env: { ...process.env, AEL_NO_DAEMON: '1', XDG_RUNTIME_DIR: runtimeDir },
+    },
   );
 
   const exited = new Promise<void>((resolve) => {
@@ -96,7 +102,15 @@ async function capture(baseUrl: string, endpoint: string, dest: string): Promise
 export default async function setup() {
   const root = repoRoot();
   const tmpDir = realpathSync(mkdtempSync(join(tmpdir(), 'ael-vitest-live-')));
-  const server = startServer(root);
+  // `mkdtempSync` creates it (0700): `$XDG_RUNTIME_DIR/ael/<hash>` must exist to be used.
+  const runtimeDir = realpathSync(mkdtempSync(join(tmpdir(), 'ael-vitest-runtime-')));
+  const server = startServer(root, runtimeDir);
+
+  const stop = async () => {
+    server.child.kill('SIGTERM');
+    await server.exited;
+    rmSync(runtimeDir, { recursive: true, force: true });
+  };
 
   try {
     const baseUrl = await server.ready;
@@ -145,15 +159,13 @@ export default async function setup() {
 
     process.env.AEL_LIVE_CAPTURES = tmpDir;
   } catch (err) {
-    server.child.kill('SIGTERM');
-    await server.exited;
+    await stop();
     rmSync(tmpDir, { recursive: true, force: true });
     throw err;
   }
 
   return async () => {
-    server.child.kill('SIGTERM');
-    await server.exited;
+    await stop();
     rmSync(tmpDir, { recursive: true, force: true });
   };
 }

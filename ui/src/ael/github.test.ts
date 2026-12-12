@@ -1,6 +1,8 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
+  fetchGithubSpecFiles,
   formatGithubWorkspace,
+  GithubFetchError,
   isGithubWorkspace,
   parseGithubWorkspace,
   SHA_PATTERN,
@@ -25,5 +27,72 @@ describe('GitHub SHA-256 support', () => {
       expect(SHA_PATTERN.test(bad)).toBe(false);
       expect(parseGithubWorkspace(`gh-${bad}-0xff-ai_ael`)).toBeUndefined();
     }
+  });
+});
+
+const COMMIT = { owner: '0xff-ai', repo: 'ael', sha: 'a'.repeat(40) };
+
+/** The Git Trees API answers one JSON body; every later call is a raw file fetch. */
+function stubTree(body: unknown) {
+  const fetch = vi.fn(async () => ({ ok: true, status: 200, json: async () => body }));
+  vi.stubGlobal('fetch', fetch);
+  return fetch;
+}
+
+async function captureError(run: () => Promise<unknown>): Promise<GithubFetchError> {
+  const error = await run().then(
+    () => undefined,
+    (reason: unknown) => reason,
+  );
+  expect(error).toBeInstanceOf(GithubFetchError);
+  if (!(error instanceof GithubFetchError)) throw new Error('expected a GithubFetchError');
+  return error;
+}
+
+describe('GitHub spec tree', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it('refuses a truncated tree even when it lists .ael/kcl.mod', async () => {
+    const fetch = stubTree({
+      truncated: true,
+      tree: [
+        { path: '.ael/kcl.mod', type: 'blob' },
+        { path: '.ael/system.k', type: 'blob' },
+      ],
+    });
+
+    const error = await captureError(() => fetchGithubSpecFiles(COMMIT));
+
+    expect(error.code).toBe('github_truncated');
+    expect(error.status).toBe(502);
+    expect(error.message).toContain('truncated');
+    // Only the listing is read: nothing is fetched from raw.githubusercontent.com.
+    expect(fetch).toHaveBeenCalledOnce();
+  });
+
+  it('reports missing_spec for a complete tree without .ael/kcl.mod', async () => {
+    stubTree({
+      truncated: false,
+      tree: [
+        { path: 'README.md', type: 'blob' },
+        { path: '.ael/README.md', type: 'blob' },
+      ],
+    });
+
+    const error = await captureError(() => fetchGithubSpecFiles(COMMIT));
+
+    expect(error.code).toBe('missing_spec');
+    expect(error.status).toBe(404);
+  });
+
+  it('reports github_error when the tree response carries no file list', async () => {
+    stubTree({ truncated: false });
+
+    const error = await captureError(() => fetchGithubSpecFiles(COMMIT));
+
+    expect(error.code).toBe('github_error');
+    expect(error.status).toBe(502);
   });
 });
