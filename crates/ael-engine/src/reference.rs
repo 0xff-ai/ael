@@ -868,7 +868,9 @@ mod tests {
             [
                 "depth/no-transitions",
                 "depth/isolated-phase",
-                "depth/catchall-component"
+                "depth/catchall-component",
+                "depth/unreferenced-config",
+                "depth/file-verifier"
             ]
         );
 
@@ -971,6 +973,15 @@ mod tests {
             DepthAdvisory::CatchallComponent {
                 entity,
                 glob: "src/**".to_owned(),
+            },
+            DepthAdvisory::UnreferencedConfig {
+                entity: "config.fixture::size".parse().unwrap(),
+            },
+            DepthAdvisory::FileVerifier {
+                file: "tests/shared.tcl".to_owned(),
+                entities: 2,
+                sole: 2,
+                missing_purpose: Vec::new(),
             },
         ];
         for (advisory, (slug, _)) in advisories.iter().zip(DepthAdvisory::TABLE) {

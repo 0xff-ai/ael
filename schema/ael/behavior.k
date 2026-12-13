@@ -37,8 +37,8 @@ schema Operation[comp: ComponentRef, slug: str](Entity):
     effects?: [Effect] | EffectSpec # Direct hazards list or `EffectSpec` with transitive `forbids`.
     reads?: [StateRef] # `State` entities read here (checked against `State.access` and `Confidentiality`).
     writes?: [StateRef] # `State` entities mutated here (checked against `State.access` and `DataIntegrity`).
-    pre?: [str] # Caller-side preconditions required before invocation.
-    post?: [str] # Guarantees established on successful return.
+    pre?: [str] # Obligations the caller must satisfy before invocation. Omit if none. Put configuration gates in `when`.
+    post?: [str] # Additional guarantees on success. Omit facts already expressed by the statement or effects. Describe failures in `errors`.
     errors?: {str: str} # Map of error names/codes to failure conditions and caller semantics.
     when?: [ConfigGate] # Config gates under which this operation is enabled.
     satisfies?: [RequirementRef] # `Requirement`s fulfilled by this operation.

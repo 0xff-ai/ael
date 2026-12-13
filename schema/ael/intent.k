@@ -34,7 +34,7 @@ schema Invariant[slug: str](Entity):
     kind = "invariant"
     category: InvariantCategory = "safety" # Guarantee class (`safety` and `security` trigger `lint/unverified-invariant` without `verified_by`).
     scope: [Ref] # Non-empty list of entities over which this invariant holds.
-    when?: [ConfigGate] # Config gates restricting when this invariant is enforced.
+    when?: [ConfigGate] # Settings required for this guarantee. Check alternative modes and failure paths before declaring it unconditional.
     bounds?: [Bound] # Quantitative thresholds backing this invariant.
     assumes?: [AssumptionRef] # Unverified `Assumption`s this guarantee depends on.
 

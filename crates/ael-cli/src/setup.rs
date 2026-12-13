@@ -234,7 +234,7 @@ impl SetupPlan {
                 "Run ael doc skill. Read ael doc onboarding and ael doc authoring, inspect the existing .ael/ spec with ael reconcile, and refine the highest-risk boundaries and invariants with evidence from code and tests."
             }
             Self::Existing { has_spec: false } | Self::Agent => {
-                "Run ael doc skill. Read ael doc onboarding and follow its meet-in-the-middle reflexion loop: gather bounded facts with ael scan, write an ownership-only .ael/system.k draft, iterate with ael reconcile, add intent-backed forbids and deepen by risk (R0-R4), then verify with ael check --strict --depth and ael lock."
+                "Run ael doc skill. Read ael doc onboarding authoring. Draft ownership with ael scan and ael reconcile. For each risky change, check the guarantee against exceptions and actual test assertions. Review ael check --depth before ael lock, then run ael check --strict --depth."
             }
             Self::Greenfield { .. } => {
                 "Run ael doc skill. Read ael doc authoring. Declare components, forbids, invariants, and decisions in .ael/ before writing code. Run ael check, then use impl.Bind to attach code and verifiers as they land."

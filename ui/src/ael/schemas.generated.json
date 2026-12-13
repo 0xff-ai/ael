@@ -368,6 +368,52 @@
             },
             "required": ["kind", "entity", "glob"],
             "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "entity": {
+                "$ref": "#/$defs/EntityKey"
+              },
+              "kind": {
+                "const": "unreferenced_config",
+                "type": "string"
+              }
+            },
+            "required": ["kind", "entity"],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "entities": {
+                "format": "uint",
+                "maximum": 18446744073709551615,
+                "minimum": 0,
+                "type": "integer"
+              },
+              "file": {
+                "type": "string"
+              },
+              "kind": {
+                "const": "file_verifier",
+                "type": "string"
+              },
+              "missing_purpose": {
+                "items": {
+                  "$ref": "#/$defs/EntityKey"
+                },
+                "type": "array"
+              },
+              "sole": {
+                "format": "uint",
+                "maximum": 18446744073709551615,
+                "minimum": 0,
+                "type": "integer"
+              }
+            },
+            "required": ["kind", "file", "entities", "sole", "missing_purpose"],
+            "type": "object"
           }
         ]
       },

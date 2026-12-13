@@ -11,9 +11,9 @@ This guide is about judgment. The facts are in the reference: `ael doc schema` f
 
 ## Procedure
 
-- **Existing code (brownfield):** Follow `ael doc onboarding` for the full meet-in-the-middle reflexion loop (`ael scan` → `ael init` → ownership-only draft → `ael reconcile` → intent-backed `forbids` → deepen by risk R0–R4 → `ael check --strict --depth` and `ael lock`).
+- **Existing code (brownfield):** Follow `ael doc onboarding` for the full meet-in-the-middle reflexion loop (`ael scan` → `ael init` → ownership-only draft → `ael reconcile` → intent-backed `forbids` → deepen by risk R0–R4 → review with `ael check --depth`).
 - **New project (greenfield, spec-first):** Run `ael init`, author `.ael/system.k` before writing code, verify with `ael check`, and add `impl.Bind` as code and tests land.
-- **Review and lock:** Run `ael check --strict --depth`, apply the contract test on each risky file with `ael contract <file>`, run `ael lock`, and re-verify before committing `.ael/`.
+- **Review and lock:** Run `ael check --depth` while drafting. Review `ael contract <file>` and inspect the conditions on each guarantee with `ael inspect <id>`. Review new bindings, run `ael lock`, then `ael check --strict --depth`.
 
 ## Depth by risk
 
@@ -39,7 +39,7 @@ A broad glob is right in one case: a subsystem that grows by adding siblings, su
 
 **State.** Model state when its ownership, lifecycle, derivation, sharing or consistency changes what a correct edit looks like. Otherwise it is an implementation detail.
 
-**Fields.** An entity with only a title and a statement is thin. For a subsystem at R2 or above, go through `ael doc <Kind>` and fill every field that applies. Say whether a write is accepted, applied or durable. Put a config gate on a guarantee that holds only in some modes, so that the spec does not claim "always" where it is not true.
+**Fields.** Record each fact once, in a field that a tool can use. Add prose only when omitting it could mislead a caller or future editor. Keep helper names in anchors. Distinguish acceptance, application and durability of writes. Use `pre` for caller obligations, `post` for additional guarantees on success, `errors` for failure outcomes and `when` for configuration gates. A configuration that limits one guarantee need not disable the entire operation.
 
 **Negative knowledge.** Record what must not happen, and what was tried and rejected: `forbids` with a reason on each intended boundary, `rejected_alternatives` on each decision, and forbidden effects on hot or pure paths.
 
@@ -54,8 +54,8 @@ Know which of the three each claim gets.
 Three rules follow for binding.
 
 - Anchor each guard, state mutation or synchronization point that an entity names. There is no quota.
-- In `verified_by`, bind the smallest existing test that would fail if the claim broke. Do not bind a whole test directory when one test or one `@ael-label` section does the work.
-- When a guarantee has no test yet, make it an `Assumption`, or state the gap in its `description`.
+- Read the assertion before adding `verified_by`. Bind the smallest test that would fail if this claim broke. For a whole-file reference, name that test and its assertion in `purpose`.
+- If no assertion covers a guarantee, report the gap. A nearby test is insufficient. Reserve `Assumption` for premises the system relies on.
 
 ## A worked slice
 
@@ -146,7 +146,7 @@ ael.State(ref.component("accounts"), "balance_cache") {
     consistency = "read-after-commit"
     invalidation = "Updated synchronously after journal append succeeds; rebuilt from journal on boot."
     title = "Balance cache"
-    statement = "In-memory account balance projection derived from the durable ledger journal."
+    statement = "In-memory account balance projection derived from the ledger journal."
 }
 
 ael.Operation(ref.component("accounts"), "apply_posting") {
@@ -166,11 +166,7 @@ ael.Operation(ref.component("ledger"), "post_entry") {
     reads = [ref.component("ledger").state("journal")]
     writes = [ref.component("ledger").state("journal")]
     effects = ["io"]
-    pre = ["Entry contains at least two legs whose signed amounts sum to zero."]
-    post = [
-        "Journal record is durable (under sync_mode=full) before caller receives acknowledgment."
-        "If validation fails before append, neither journal nor balance_cache is mutated."
-    ]
+    pre = ["Entry contains at least two legs."]
     errors = {
         UnbalancedEntry = "Rejected before I/O when debit and credit sums differ; no state changes."
         JournalIoError = "Returned if append or fsync fails; if append succeeded before fsync failed, the caller cannot assume the write is absent and must inspect or reconcile by entry ID."
@@ -181,10 +177,9 @@ ael.Operation(ref.component("ledger"), "post_entry") {
 ael.Operation(ref.component("accounts"), "read_balance") {
     interface = ref.interface("posting_api")
     title = "Read balance"
-    statement = "Serves point-in-time account balances from memory without blocking or disk I/O."
+    statement = "Returns the latest committed balance snapshot."
     reads = [ref.component("accounts").state("balance_cache")]
     effects = { forbids = ["blocking", "io"] }
-    post = ["Returns the latest committed balance snapshot without touching disk."]
 }
 
 ael.Decision("append_only_ledger") {
@@ -209,9 +204,13 @@ impl.Bind(ref.invariant("balanced_double_entry")) {
 }
 ```
 
+The read needs no extra `post`. Its statement gives the result and its effects already forbid blocking and disk I/O. The write distinguishes rejection before append from an uncertain outcome after a sync failure.
+
+**Try to disprove the guarantee before locking.** Could a caller receive an acknowledgment without a sync? With `sync_mode=off`, yes. Keep `post_entry` available in both modes and gate only `durable_before_ack` on `full`. The filesystem honoring the barrier is a separate assumption. The unbalanced-entry test proves nothing about sync. Look for a test of acknowledgment ordering and report the gap if none exists.
+
 ## Repo-local extensions
 
-The core kinds are general. Your stack's own vocabulary goes in `.ael/ext/*.k`: subclass a core kind, add typed fields, and constrain them in a `check:` block that fails at compile time. Typical additions are an execution context, a durability stage, the arity of a command, or a minimum reader version for a format.
+Extend a core kind in `.ael/ext/*.k` with typed fields and compile-time checks. Before adding a field, name an invalid declaration the core schema accepts and show how your `check:` rejects it. A background worker declaring a write to main-thread-only state is a useful counterexample. Requiring a recovery paragraph checks only that someone wrote text. Reuse core fields and point to generated metadata at its source.
 
 A top-level kind takes `[slug: str]` and sets `id = slug`. A kind owned by a component (`State`, `Operation`, `Config`) takes `[comp: ael.ComponentRef, slug: str]` and sets both `id` and `component`:
 
@@ -256,5 +255,5 @@ Stop when all of these hold.
 
 1. `ael check --strict --depth` passes, and no advisory is left that you would act on.
 2. The contracts for risky edits pass the contract test.
-3. Every subsystem at R2 or above has the fields that apply to it.
+3. Each risky guarantee has been checked against failure paths, configuration exceptions and the actual evidence.
 4. One more entity would change no check result, no contract and no recorded reason.

@@ -289,6 +289,22 @@ export const DepthAdvisory = z.discriminatedUnion('kind', [
   z.strictObject({ entity: EntityKey, kind: z.literal('no_transitions') }),
   z.strictObject({ entity: EntityKey, kind: z.literal('isolated_phase'), phase: z.string() }),
   z.strictObject({ entity: EntityKey, glob: z.string(), kind: z.literal('catchall_component') }),
+  z.strictObject({ entity: EntityKey, kind: z.literal('unreferenced_config') }),
+  z.strictObject({
+    entities: z
+      .number()
+      .min(0)
+      .max(18446744073709552000)
+      .refine(Number.isInteger, 'Expected an integer'),
+    file: z.string(),
+    kind: z.literal('file_verifier'),
+    missing_purpose: z.array(EntityKey),
+    sole: z
+      .number()
+      .min(0)
+      .max(18446744073709552000)
+      .refine(Number.isInteger, 'Expected an integer'),
+  }),
 ]);
 export type DepthAdvisory = z.infer<typeof DepthAdvisory>;
 

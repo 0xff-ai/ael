@@ -7,7 +7,7 @@ use std::path::PathBuf;
 
 use ael_model::{
     AgentDiagnostic, Change, ChangeReport, ComponentForbid, ComponentUse, EdgeRel, Entity,
-    EntityKey, EntityKind, Graph, Rule, RuleCategory, Severity,
+    EntityKey, EntityKind, Graph, Rule, RuleCategory, Severity, VerifierRef,
 };
 use askama::Template;
 use itertools::Itertools as _;
@@ -90,9 +90,26 @@ pub struct CheckOptions {
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum DepthAdvisory {
-    NoTransitions { entity: EntityKey },
-    IsolatedPhase { entity: EntityKey, phase: String },
-    CatchallComponent { entity: EntityKey, glob: String },
+    NoTransitions {
+        entity: EntityKey,
+    },
+    IsolatedPhase {
+        entity: EntityKey,
+        phase: String,
+    },
+    CatchallComponent {
+        entity: EntityKey,
+        glob: String,
+    },
+    UnreferencedConfig {
+        entity: EntityKey,
+    },
+    FileVerifier {
+        file: String,
+        entities: usize,
+        sole: usize,
+        missing_purpose: Vec<EntityKey>,
+    },
 }
 
 fn catchall_root_prefix(glob: &str) -> Option<&str> {
@@ -113,7 +130,7 @@ fn catchall_root_prefix(glob: &str) -> Option<&str> {
 impl DepthAdvisory {
     /// Slug and one-sentence statement of every advisory, in report order. `ael doc rules`
     /// prints this table, and [`Self::slug`] reads it.
-    pub const TABLE: [(&'static str, &'static str); 3] = [
+    pub const TABLE: [(&'static str, &'static str); 5] = [
         (
             "depth/no-transitions",
             "Reported when a `State` declares `phases` but no `transitions`.",
@@ -126,6 +143,14 @@ impl DepthAdvisory {
             "depth/catchall-component",
             "Reported when a top-level internal component owns a catch-all glob such as `*`, `**` or `src/**` while another component owns narrower paths beneath it.",
         ),
+        (
+            "depth/unreferenced-config",
+            "No entity refers to this setting. Check whether it limits a guarantee or changes a failure outcome.",
+        ),
+        (
+            "depth/file-verifier",
+            "A file binding lacks a purpose or is the only verifier for multiple entities. Read the assertions and identify which claim each could falsify.",
+        ),
     ];
 
     /// This advisory's slug, taken from [`Self::TABLE`].
@@ -135,6 +160,8 @@ impl DepthAdvisory {
             Self::NoTransitions { .. } => Self::TABLE[0].0,
             Self::IsolatedPhase { .. } => Self::TABLE[1].0,
             Self::CatchallComponent { .. } => Self::TABLE[2].0,
+            Self::UnreferencedConfig { .. } => Self::TABLE[3].0,
+            Self::FileVerifier { .. } => Self::TABLE[4].0,
         }
     }
 
@@ -172,6 +199,11 @@ impl DepthAdvisory {
                     }
                 }
             }
+            if entity.key.kind == EntityKind::Config && graph.incoming(&entity.key).is_empty() {
+                advisories.push(Self::UnreferencedConfig {
+                    entity: entity.key.clone(),
+                });
+            }
             let Some(state) = entity.as_state().filter(|state| !state.phases.is_empty()) else {
                 continue;
             };
@@ -196,8 +228,55 @@ impl DepthAdvisory {
                     }),
             );
         }
+        advisories.extend(file_verifier_advisories(graph));
         advisories
     }
+}
+
+fn file_verifier_advisories(graph: &Graph) -> Vec<DepthAdvisory> {
+    #[derive(Default)]
+    struct Evidence {
+        entities: usize,
+        sole: usize,
+        missing_purpose: Vec<EntityKey>,
+    }
+
+    let mut files = BTreeMap::<&str, Evidence>::new();
+    for key in graph.entities.keys() {
+        let refs = graph.verifier_refs(key);
+        // Multiple bindings to the same file still represent a single source of evidence.
+        let mut purposes = BTreeMap::new();
+        for verifier in refs {
+            if let VerifierRef::File(file) = verifier {
+                let explained = file
+                    .purpose
+                    .as_deref()
+                    .is_some_and(|s| !s.trim().is_empty());
+                *purposes.entry(file.path.as_str()).or_insert(false) |= explained;
+            }
+        }
+        let sole = purposes.len() == 1 && refs.iter().all(|v| matches!(v, VerifierRef::File(_)));
+        for (file, explained) in purposes {
+            let evidence = files.entry(file).or_default();
+            evidence.entities += 1;
+            evidence.sole += usize::from(sole);
+            if !explained {
+                evidence.missing_purpose.push(key.clone());
+            }
+        }
+    }
+
+    files
+        .into_iter()
+        .filter(|(_, e)| e.sole > 1 || !e.missing_purpose.is_empty())
+        .sorted_by_key(|(_, e)| std::cmp::Reverse((e.sole, e.missing_purpose.len())))
+        .map(|(file, e)| DepthAdvisory::FileVerifier {
+            file: file.to_owned(),
+            entities: e.entities,
+            sole: e.sole,
+            missing_purpose: e.missing_purpose,
+        })
+        .collect()
 }
 
 impl std::fmt::Display for DepthAdvisory {
@@ -211,11 +290,77 @@ impl std::fmt::Display for DepthAdvisory {
                 f,
                 "{slug}: {entity} phase {phase:?} has no incoming or outgoing transition"
             ),
+            Self::UnreferencedConfig { entity } => {
+                write!(f, "{slug}: {entity} has no incoming references")
+            }
+            Self::FileVerifier {
+                file,
+                entities,
+                sole,
+                missing_purpose,
+            } => {
+                write!(
+                    f,
+                    "{slug}: {file} (bindings: {entities}, sole verifier for {sole})"
+                )?;
+                if let Some(first) = missing_purpose.first() {
+                    write!(f, " missing purpose for {first}")?;
+                    if missing_purpose.len() > 1 {
+                        write!(f, " and {} more", missing_purpose.len() - 1)?;
+                    }
+                }
+                Ok(())
+            }
             Self::CatchallComponent { entity, glob } => write!(
                 f,
                 "{slug}: {entity} owns top-level catch-all glob {glob:?} while other components own narrower paths beneath it; split distinct concerns into separate components instead of wrapping a directory"
             ),
         }
+    }
+}
+
+// A single draft can have hundreds of file bindings. Keep the highest fan-out
+// visible in text and preserve every affected entity in the structured report.
+fn render_depth(out: &mut String, depth: &[DepthAdvisory]) {
+    const SAMPLE: usize = 5;
+    let mut configs = 0;
+    let mut files = 0;
+    let mut more_purposes = false;
+    for advisory in depth {
+        let show = match advisory {
+            DepthAdvisory::UnreferencedConfig { .. } => {
+                configs += 1;
+                configs <= SAMPLE
+            }
+            DepthAdvisory::FileVerifier {
+                missing_purpose, ..
+            } => {
+                files += 1;
+                more_purposes |= missing_purpose.len() > 1;
+                files <= SAMPLE
+            }
+            _ => true,
+        };
+        if show {
+            let _ = writeln!(out, "  [advisory] {advisory}");
+        }
+    }
+    if configs > 0 {
+        out.push_str(
+            "  Check whether these settings limit a guarantee or change a failure outcome.\n",
+        );
+    }
+    if files > 0 {
+        let _ = writeln!(
+            out,
+            "  For each flagged test file, identify the assertion that would fail for each claim."
+        );
+    }
+    if more_purposes || configs > SAMPLE || files > SAMPLE {
+        let _ = writeln!(
+            out,
+            "  Full details for unreferenced settings ({configs}) and verifier files ({files}) in `ael check --depth --json`."
+        );
     }
 }
 
@@ -499,9 +644,7 @@ impl CheckReport {
             rendered.push('\n');
         }
         if let Some(depth) = self.evaluated().and_then(|eval| eval.depth.as_deref()) {
-            for advisory in depth {
-                let _ = writeln!(rendered, "  [advisory] {advisory}");
-            }
+            render_depth(&mut rendered, depth);
         }
         if !self.passed() && self.shown_passed() {
             rendered.push_str(
