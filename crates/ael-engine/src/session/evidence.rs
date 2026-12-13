@@ -145,15 +145,16 @@ pub(super) fn collect(graph: &Graph) -> Vec<DepthAdvisory> {
         for (file, purposes) in cases {
             let evidence = files.entry(file).or_default();
             evidence.entities += 1;
-            if sole {
-                evidence.sole_for.push(key.clone());
-            }
             if purposes.is_empty() {
                 evidence.missing_purpose.push(key.clone());
             } else if !sole {
                 evidence.also_cited_by.push(key.clone());
-            } else if let Some(claim) = FileClaim::for_entity(graph, entity, purposes) {
-                evidence.claims.push(claim);
+            }
+            if sole {
+                evidence.sole_for.push(key.clone());
+                if let Some(claim) = FileClaim::for_entity(graph, entity, purposes) {
+                    evidence.claims.push(claim);
+                }
             }
         }
     }

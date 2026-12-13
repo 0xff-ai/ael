@@ -350,10 +350,11 @@ impl std::fmt::Display for DepthAdvisory {
                     "{slug}: {file} (cited by {entities}, sole verifier for {sole})"
                 )?;
                 let mut only = sole_for.iter().collect::<BTreeSet<_>>();
+                let mut missing = missing_purpose.iter().collect::<BTreeSet<_>>();
                 for claim in claims {
                     only.remove(&claim.entity);
+                    missing.remove(&claim.entity);
                 }
-                let missing = missing_purpose.iter().collect::<BTreeSet<_>>();
                 for (label, keys) in [
                     (
                         "sole verifier, missing purpose",
@@ -370,7 +371,12 @@ impl std::fmt::Display for DepthAdvisory {
                     write!(f, " | also cited by {}", also_cited_by.iter().format(", "))?;
                 }
                 for claim in claims {
-                    write!(f, "\n    sole verifier for {claim}")?;
+                    let gap = if claim.purposes.is_empty() {
+                        ", missing purpose"
+                    } else {
+                        ""
+                    };
+                    write!(f, "\n    sole verifier{gap} for {claim}")?;
                 }
                 Ok(())
             }

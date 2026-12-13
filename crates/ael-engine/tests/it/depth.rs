@@ -216,6 +216,13 @@ ael.Operation(ref.component("jobs"), "submit") {
 impl.Bind(ref.component("jobs").operation("submit")) {
     verified_by = [impl.file("tests/queue.tcl", purpose = "Reads a pending job by key.")]
 }
+ael.Operation(ref.component("jobs"), "cancel") {
+    title = "Cancel", statement = "Withdraws a pending job."
+    errors = { Started = "A running job continues." }
+}
+impl.Bind(ref.component("jobs").operation("cancel")) {
+    verified_by = [impl.file("tests/queue.tcl")]
+}
 "#,
         );
     let mut engine = Engine::new(EngineConfig::new(repo.root())).unwrap();
@@ -233,8 +240,23 @@ impl.Bind(ref.component("jobs").operation("submit")) {
     let advice = json["depth"].as_array().unwrap();
     assert_eq!(advice.len(), 1, "{text}");
     assert_eq!(advice[0]["file"], "tests/queue.tcl");
-    let claim = &advice[0]["claims"][0];
-    assert_eq!(claim["entity"]["id"], "jobs::submit");
+    assert_eq!(advice[0]["sole"], 2);
+    let claims = advice[0]["claims"].as_array().unwrap();
+    assert_eq!(claims.len(), 2, "{text}");
+    let cancel = claims
+        .iter()
+        .find(|c| c["entity"]["id"] == "jobs::cancel")
+        .unwrap();
+    assert_eq!(cancel["purposes"], serde_json::json!([]));
+    assert_eq!(
+        advice[0]["missing_purpose"],
+        serde_json::json!([cancel["entity"]])
+    );
+    assert_eq!(cancel["errors"]["Started"], "A running job continues.");
+    let claim = claims
+        .iter()
+        .find(|c| c["entity"]["id"] == "jobs::submit")
+        .unwrap();
     assert_eq!(claim["when"][0]["any_of"][0], "open");
     assert_eq!(claim["pre"][0], "Supply a unique key.");
     assert_eq!(claim["post"].as_array().unwrap().len(), 2);
@@ -245,6 +267,10 @@ impl.Bind(ref.component("jobs").operation("submit")) {
     assert_eq!(claim["errors"]["Full"], "Retry later.");
     assert_eq!(claim["purposes"][0], "Reads a pending job by key.");
     for detail in [
+        "operation.jobs::cancel",
+        "Withdraws a pending job.",
+        "A running job continues.",
+        "missing purpose",
         "operation.jobs::submit",
         "config.jobs::mode",
         "Supply a unique key.",
