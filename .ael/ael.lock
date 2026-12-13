@@ -689,7 +689,7 @@
     "operation.ael_cli::run_interactive_setup": {
       "verifier_files": {
         "crates/ael-cli/tests/cli_e2e.rs": {
-          "content_hash": "d8c41cd509c44306aa4364b14f14f7c473b303ceadc0b93bb960b224f989b1f3"
+          "content_hash": "08a18b3a8e2305d61ac0c8bfb7917c773bb572ad090fe44909f621eb0308514b"
         }
       }
     },

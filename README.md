@@ -58,7 +58,7 @@ AEL is versioned alongside the code itself, living under `.ael/`. You can think 
 - **Clear system understanding:** Inspect how a codebase is put together—its system map, forbidden boundaries, health checks, and `.ael/` specs—side by side in a live, source-bound Workbench (`ael serve`), or read decision history (`ael history`) and structured contract diffs (`ael diff`).
 - **Automatic drift checks:** `ael check` verifies the spec directly against syntax trees with zero LLM calls. Whenever an edit breaks a boundary, changes a locked signature, drops an anchor, or touches a bound test, the check fails and tells you what broke and why—without letting an agent quietly edit `.ael/` to make the error go away.
 - **Per-file rules for coding agents:** Before editing, `ael contract <file>` prints the rules and prior decisions for that file, addressing the core problem with prose Markdown docs: drift, verbosity, and the fact that prose cannot fail a build.
-- **Drafted with your agent, not by hand:** `ael setup` installs the AEL skill for your coding agent, reconciles the draft against live imports and Git history, and hands it to you to review.
+- **Drafted with your agent, not by hand:** `ael setup` installs three skills that guide your coding agent through drafting a specification, revising it, and working within its boundaries.
 
 <p>
   <a href="https://ael.sh/w/self">
@@ -81,7 +81,7 @@ AEL is versioned alongside the code itself, living under `.ael/`. You can think 
    ael setup
    ```
 
-   `ael setup` scans your repository, initializes `.ael/kcl.mod`, installs the agent skill, summarizes what it found, and prints a ready-to-paste prompt for your coding agent. To run `ael check` automatically, install hooks separately with `ael hook install claude-code` or `ael hook install git-pre-commit`.
+   `ael setup` scans your repository, initializes `.ael/kcl.mod`, installs the agent skills, summarizes what it found, and prints a ready-to-paste prompt for your coding agent. To run `ael check` automatically, install hooks separately with `ael hook install claude-code` or `ael hook install git-pre-commit`.
 
 2. **Hand the prompt to your coding agent.** Your agent drafts `.ael/` from the codebase, reconciles it against live imports and Git history (`ael reconcile`), and checks it (`ael check`).
 
@@ -93,6 +93,14 @@ AEL is versioned alongside the code itself, living under `.ael/`. You can think 
 
 > Hooks invoke `ael` from `PATH`, so install it globally rather than running through `npx`.
 
+### Agent skills
+
+Run `ael skill list` anywhere. Use `ael skill show init` for the first meaningful specification, `ael skill show edit` to revise or review one, and `ael skill show code` to implement changes under existing contracts. Each command prints the complete workflow shipped with your CLI.
+
+`ael skill install` refreshes all three skills under `.agents/skills/` and also under `.claude/skills/` when the project has `CLAUDE.md` or `.claude/`. Use `--all` for both. Setup accepts `--skills auto|all|none` and defaults to `auto`. Hooks are managed separately.
+
+Preview with `ael skill install --dry-run` or `ael skill uninstall --dry-run`. Installation retires an unchanged legacy `ael` skill only after all three replacements are in place. Uninstall removes unchanged AEL-managed project copies from both directories. Edited and externally managed files stay in place. Run `ael doctor` to find conflicts or a legacy global Claude skill that needs manual review.
+
 <details>
 <summary>Other install methods (shell script, build from source, manual setup)</summary>
 
@@ -102,7 +110,7 @@ AEL is versioned alongside the code itself, living under `.ael/`. You can think 
 curl -fsSL https://ael.sh | sh
 ```
 
-**Standalone agent skill:** `npx skills add 0xff-ai/ael`
+**Externally managed agent skills:** `npx skills add 0xff-ai/ael`
 
 **From source** (requires Rust 1.95+ and [Bun](https://bun.sh) for the embedded Workbench UI):
 

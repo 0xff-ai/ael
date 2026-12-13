@@ -1298,155 +1298,149 @@ fn hook_install_rejects_ambiguous_json_before_writing_other_files() {
     }
 }
 
-const SKILL_SOURCE: &str = include_str!("../../../skills/ael/SKILL.md");
-const SKILL_PATH: &str = ".claude/skills/ael/SKILL.md";
+const LEGACY: &str = ".claude/skills/ael/SKILL.md";
 
-fn hook_status(root: &Path) -> Value {
-    serde_json::from_str(&ael_stdout(root, &["hook", "status", "--json"])).unwrap()
+fn managed_skill(body: &str) -> String {
+    let digest = blake3::hash(format!("claude-code-skill{body}").as_bytes()).to_hex();
+    format!("{body}\n<!-- ael-managed-skill: {} -->\n", &digest[..16])
 }
 
 #[test]
-fn claude_code_install_writes_the_embedded_skill() {
-    let repo = boundary_repo();
-    let root = repo.root();
-    assert_eq!(hook_status(root)["skill"]["state"], "missing");
-
-    let out = ael_stdout(root, &["hook", "install", "claude-code"]);
-    let skill = root.join(SKILL_PATH);
-    assert!(
-        out.contains(&format!("created {}", skill.display())),
-        "{out}"
-    );
-    let installed = fs::read_to_string(&skill).unwrap();
-    let (body, marker) = installed.split_at(SKILL_SOURCE.len());
-    assert_eq!(body, SKILL_SOURCE);
-    assert!(marker.starts_with("\n<!-- ael-managed-skill: "), "{marker}");
-
-    let status = hook_status(root);
-    assert_eq!(status["skill"]["state"], "installed", "{status}");
-    assert_eq!(status["skill"]["path"], skill.to_str().unwrap(), "{status}");
-    let text = ael_stdout(root, &["hook", "status"]);
-    assert!(
-        text.contains(&format!(
-            "Claude Code skill: installed ({})",
-            skill.display()
-        )),
-        "{text}"
-    );
-}
-
-#[test]
-fn reinstalling_claude_code_leaves_the_skill_unchanged() {
-    let repo = boundary_repo();
-    let root = repo.root();
-    ael_stdout(root, &["hook", "install", "claude-code"]);
-    let skill = root.join(SKILL_PATH);
-    let before = fs::read(&skill).unwrap();
-
-    let out = ael_stdout(root, &["hook", "install", "claude-code", "--json"]);
-    let report: Value = serde_json::from_str(&out).unwrap();
-    let change = report["changes"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|change| change["path"] == skill.to_str().unwrap())
-        .unwrap_or_else(|| panic!("no skill change: {report}"));
-    assert_eq!(change["action"], "unchanged", "{report}");
-    assert_eq!(fs::read(&skill).unwrap(), before);
-}
-
-#[test]
-fn uninstalling_claude_code_removes_the_skill_and_its_directory() {
-    let repo = boundary_repo();
-    let root = repo.root();
-    ael_stdout(root, &["hook", "install", "claude-code"]);
-    let skill = root.join(SKILL_PATH);
-
-    let dry = ael_stdout(root, &["hook", "uninstall", "claude-code", "--dry-run"]);
-    assert!(
-        dry.contains(&format!("would remove {}", skill.display())),
-        "{dry}"
-    );
-    assert!(skill.exists());
-
-    let out = ael_stdout(root, &["hook", "uninstall", "claude-code"]);
-    assert!(
-        out.contains(&format!("removed {}", skill.display())),
-        "{out}"
-    );
-    assert!(!skill.parent().unwrap().exists());
-    assert_eq!(hook_status(root)["skill"]["state"], "missing");
-    let again = ael_stdout(root, &["hook", "uninstall", "claude-code"]);
-    assert!(
-        again.contains(&format!("unchanged {}", skill.display())),
-        "{again}"
-    );
-}
-
-#[test]
-fn hook_install_and_uninstall_leave_an_edited_skill_intact() {
-    let repo = boundary_repo();
-    let root = repo.root();
-    ael_stdout(root, &["hook", "install", "claude-code"]);
-    let skill = root.join(SKILL_PATH);
-    let mut edited = fs::read_to_string(&skill).unwrap();
-    edited.push_str("Also run the linter.\n");
-    fs::write(&skill, &edited).unwrap();
-    // A refused uninstall must not remove the hooks from the settings either.
-    let settings = root.join(".claude/settings.json");
-    let settings_before = fs::read(&settings).unwrap();
-
-    for operation in ["install", "uninstall"] {
-        let out = run_ael(root, &["hook", operation, "claude-code"]);
-        assert!(!out.status.success(), "{operation}: {out:?}");
-        let stderr = String::from_utf8_lossy(&out.stderr);
-        assert!(
-            stderr.contains("is not the skill AEL wrote; leaving it intact"),
-            "{stderr}"
-        );
-        assert_eq!(fs::read_to_string(&skill).unwrap(), edited);
-        assert_eq!(fs::read(&settings).unwrap(), settings_before);
+fn skill_reference_and_project_lifecycle() {
+    let repo = TestRepo::non_git();
+    let run = |args: &[&str]| ael_stdout(repo.root(), args);
+    let list = run(&["skill", "list"]);
+    assert_eq!(list.lines().count(), 3);
+    let preview = run(&["skill", "install", "--all", "--dry-run"]);
+    assert!(!repo.path(".agents").exists());
+    assert!(!repo.path(".claude").exists());
+    run(&["skill", "install", "--all"]);
+    for kind in ["init", "edit", "code"] {
+        let name = format!("ael-{kind}");
+        assert!(list.contains(&name));
+        let source = fs::read_to_string(
+            Path::new(env!("CARGO_MANIFEST_DIR")).join(format!("../../skills/{name}/SKILL.md")),
+        )
+        .unwrap();
+        assert_eq!(run(&["skill", "show", kind]), source);
+        assert!(source.starts_with(&format!("---\nname: {name}\n")));
+        for base in [".agents", ".claude"] {
+            let path = format!("{base}/skills/{name}/SKILL.md");
+            assert!(preview.contains(&path));
+            assert_eq!(
+                fs::read_to_string(repo.path(&path)).unwrap(),
+                managed_skill(&source)
+            );
+        }
     }
-    let status = hook_status(root);
-    assert_eq!(status["skill"]["state"], "stale", "{status}");
+    assert_eq!(run(&["skill", "install"]).matches("unchanged").count(), 6);
+    assert_eq!(
+        run(&["skill", "uninstall", "--dry-run"])
+            .matches("would remove")
+            .count(),
+        6
+    );
+    assert_eq!(run(&["skill", "uninstall"]).matches("removed").count(), 6);
+    for base in [".agents", ".claude"] {
+        assert_eq!(
+            repo.path(&format!("{base}/skills"))
+                .read_dir()
+                .unwrap()
+                .count(),
+            0
+        );
+    }
+    let out = run_ael(repo.root(), &["doc", "skill"]);
+    assert_eq!(out.status.code(), Some(2));
+    let err = String::from_utf8(out.stderr).unwrap();
     assert!(
-        status["skill"]["error"]
-            .as_str()
-            .unwrap()
-            .contains("leaving it intact"),
-        "{status}"
+        err.contains("ael skill list") && err.contains("ael skill show <init|edit|code>"),
+        "{err}"
     );
 }
 
 #[test]
-fn global_claude_code_install_writes_the_skill_under_home() {
-    let repo = boundary_repo();
-    let home = tempfile::tempdir().unwrap();
-    let run = |args: &[&str]| {
-        let out = ael(repo.root())
-            .env("HOME", home.path())
-            .args(args)
-            .output()
-            .unwrap();
-        assert!(out.status.success(), "{out:?}");
-        serde_json::from_slice::<Value>(&out.stdout).unwrap_or(Value::Null)
-    };
-    run(&["hook", "install", "claude-code", "--global"]);
-    let skill = home.path().join(SKILL_PATH);
-    assert!(
-        fs::read_to_string(&skill)
-            .unwrap()
-            .starts_with(SKILL_SOURCE)
-    );
-    assert!(!repo.root().join(".claude").exists());
-    let status = run(&["hook", "status", "--global", "--json"]);
-    assert_eq!(status["skill"]["state"], "installed", "{status}");
-    assert_eq!(status["skill"]["path"], skill.to_str().unwrap(), "{status}");
+fn skill_migration_requires_three_safe_replacements() {
+    let old = managed_skill("---\nname: ael\n---\nOriginal\n");
+    let edited = format!("{old}my edits");
+    for conflict in [
+        None,
+        Some(edited.as_bytes()),
+        Some(b"external"),
+        Some(&[0xff]),
+    ] {
+        let repo = TestRepo::non_git();
+        repo.write(LEGACY, &old);
+        let path = repo.path(".claude/skills/ael-edit/SKILL.md");
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(&path, conflict.unwrap_or(old.as_bytes())).unwrap();
+        let preview = ael_stdout(repo.root(), &["skill", "install", "--dry-run"]);
+        assert_eq!(fs::read_to_string(repo.path(LEGACY)).unwrap(), old);
+        let result = ael_stdout(repo.root(), &["skill", "install"]);
+        assert!(repo.path(".claude/skills/ael-code/SKILL.md").exists());
+        if let Some(bytes) = conflict {
+            assert!(result.contains("retained") && preview.contains("retained"));
+            assert_eq!(fs::read_to_string(repo.path(LEGACY)).unwrap(), old);
+            ael_stdout(repo.root(), &["skill", "uninstall"]);
+            assert_eq!(fs::read(path).unwrap(), bytes);
+        } else {
+            assert!(result.lines().last().unwrap().ends_with(LEGACY));
+            assert!(!repo.path(LEGACY).exists());
+            assert!(fs::read_to_string(path).unwrap().contains("name: ael-edit"));
+        }
+    }
+}
 
-    run(&["hook", "uninstall", "claude-code", "--global"]);
-    assert!(!skill.exists());
-    let status = run(&["hook", "status", "--global", "--json"]);
-    assert_eq!(status["skill"]["state"], "missing", "{status}");
+#[test]
+fn skill_commands_preserve_global_legacy_when_home_is_the_project() {
+    let repo = TestRepo::non_git();
+    let old = managed_skill("legacy");
+    repo.write(LEGACY, &old);
+    for action in ["install", "uninstall"] {
+        let args = ["skill", action];
+        success_stdout(
+            ael(repo.root())
+                .env("HOME", repo.root())
+                .args(args)
+                .output()
+                .unwrap(),
+            &args,
+        );
+        assert_eq!(fs::read_to_string(repo.path(LEGACY)).unwrap(), old);
+    }
+}
+
+#[test]
+fn hooks_ignore_project_and_global_skills() {
+    let repo = initialized_doctor_repo();
+    let home = TestRepo::non_git();
+    let old = managed_skill("legacy");
+    home.write(LEGACY, &old);
+    let run = |args: &[&str]| {
+        success_stdout(
+            ael(repo.root())
+                .env("HOME", home.root())
+                .args(args)
+                .output()
+                .unwrap(),
+            args,
+        )
+    };
+    for action in ["install", "uninstall"] {
+        run(&["hook", action, "claude-code", "--global"]);
+        run(&["hook", action, "claude-code"]);
+        assert!(!repo.path(".claude/skills").exists());
+        assert_eq!(fs::read_to_string(home.path(LEGACY)).unwrap(), old);
+        let status: Value = serde_json::from_str(&run(&["hook", "status", "--json"])).unwrap();
+        assert!(status.get("skill").is_none());
+    }
+    let report: Value = serde_json::from_str(&run(&["doctor", "--json"])).unwrap();
+    let detail = doctor_check(&report, "skill")["detail"].as_str().unwrap();
+    assert!(
+        detail.contains("global") && detail.contains(LEGACY),
+        "{detail}"
+    );
+    assert_eq!(fs::read_to_string(home.path(LEGACY)).unwrap(), old);
 }
 
 #[test]
@@ -2053,6 +2047,7 @@ fn missing_ael_dir_hint_help_surface_and_quiet_broken_pipe_handling() {
         listed,
         [
             "setup",
+            "skill",
             "map",
             "contract",
             "inspect",
@@ -2092,6 +2087,7 @@ fn missing_ael_dir_hint_help_surface_and_quiet_broken_pipe_handling() {
         &["check", "--json"],
         &["diff", "--base", "HEAD"],
         &["doc", "authoring"],
+        &["skill", "show", "code"],
         &["scan", "--json"],
         &["--help"],
     ] {
@@ -3125,12 +3121,12 @@ fn setup_yes_defaults_to_authoring_with_an_agent() {
     assert!(output.contains("10 files"), "{output}");
     assert!(output.contains("1 cross-directory import"), "{output}");
     assert!(output.contains("and 5 more directories"), "{output}");
-    assert!(output.contains("ael doc onboarding"), "{output}");
-    assert!(output.contains("ael check --strict --depth"), "{output}");
+    assert!(output.contains("ael skill show init"), "{output}");
+    assert!(repo.path(".agents/skills/ael-code/SKILL.md").exists());
     for path in [
         ".ael/kcl.mod",
         ".ael/.gitignore",
-        ".agents/skills/ael/SKILL.md",
+        ".agents/skills/ael-init/SKILL.md",
     ] {
         assert!(repo.path(path).is_file(), "{path}");
     }
@@ -3147,7 +3143,8 @@ fn setup_yes_builds_a_compiling_greenfield_starter() {
     let output = ael_stdout(repo.root(), &["setup", "--yes"]);
     assert!(output.contains("  0 files in 0 directories"), "{output}");
     assert!(repo.path(".ael/system.k").is_file());
-    assert!(repo.path(".agents/skills/ael/SKILL.md").is_file());
+    assert!(repo.path(".agents/skills/ael-init/SKILL.md").is_file());
+    assert!(ael_stdout(repo.root(), &["setup", "--yes"]).contains("ael skill show init"));
     let check = ael_stdout(repo.root(), &["check"]);
     assert!(check.contains("0 errors"), "{check}");
 }
@@ -3157,11 +3154,10 @@ fn setup_preserves_an_edited_universal_skill() {
     let repo = TestRepo::non_git();
     let args = ["setup", "--yes", "--mode", "skip"];
     ael_stdout(repo.root(), &args);
-    let path = ".agents/skills/ael/SKILL.md";
+    let path = ".agents/skills/ael-init/SKILL.md";
     repo.write(path, "My edited skill\n");
     let output = run_ael(repo.root(), &args);
-    assert!(!output.status.success(), "{output:?}");
-    assert!(String::from_utf8_lossy(&output.stderr).contains("leaving it intact"));
+    assert!(success_stdout(output, &args).contains("externally managed"));
     assert_eq!(
         fs::read_to_string(repo.path(path)).unwrap(),
         "My edited skill\n"
@@ -3190,7 +3186,7 @@ fn setup_rejects_integrations_outside_the_repository() {
             "{path}: {out:?}"
         );
         assert_eq!(fs::read_dir(target).unwrap().count(), 0);
-        assert!(!repo.path(".agents/skills/ael/SKILL.md").exists());
+        assert!(!repo.path(".agents/skills/ael-init/SKILL.md").exists());
     }
 }
 
@@ -3238,7 +3234,7 @@ fn setup_preserves_configured_agent_integrations() {
         assert_eq!(fs::read(repo.path(path)).unwrap(), expected, "{path}");
     }
     assert!(
-        shown.contains("ok .claude/skills/ael/SKILL.md (unchanged)"),
+        shown.contains("ok .claude/skills/ael-init/SKILL.md (created)"),
         "{shown}"
     );
     assert!(
@@ -3481,8 +3477,8 @@ fn setup_previews_integrations_and_declining_apply_writes_nothing() {
         "Coding agents write code faster than people can understand it.",
         "What setup will do",
         "Step 2: Planned changes",
-        ".agents/skills/ael/SKILL.md",
-        ".claude/skills/ael/SKILL.md",
+        ".agents/skills/ael-init/SKILL.md",
+        ".claude/skills/ael-code/SKILL.md",
         "Setup stopped. No files were written.",
     ] {
         assert!(
@@ -3522,7 +3518,7 @@ fn setup_defaults_to_agent_authoring_at_a_terminal() {
         shown.contains("> Author with your agent (recommended)"),
         "{shown}"
     );
-    assert!(shown.contains("ael doc onboarding"), "{shown}");
+    assert!(shown.contains("ael skill show init"), "{shown}");
     assert!(!shown.contains("Open in Workbench"), "{shown}");
     assert!(repo.path(".ael/kcl.mod").is_file());
     assert!(!repo.path(".ael/system.k").exists());
@@ -3774,35 +3770,26 @@ fn doctor_verifies_an_initialized_locked_and_integrated_workspace() {
 }
 
 #[test]
-fn doctor_checks_the_claude_code_skill() {
+fn doctor_checks_project_skills_without_hooks() {
     let repo = initialized_doctor_repo();
-    ael_stdout(repo.root(), &["hook", "install", "claude-code"]);
-    let skill_check = || {
+    ael_stdout(repo.root(), &["skill", "install", "--all"]);
+    let check = || {
         let report: Value = serde_json::from_slice(&run_doctor(&repo, &["--json"], 0)).unwrap();
         doctor_check(&report, "skill").clone()
     };
-    let check = skill_check();
-    assert_eq!(check["status"], "ok", "{check}");
-    assert_eq!(check["label"], "Claude skill", "{check}");
-    assert_eq!(check["detail"], "installed (project)", "{check}");
-
-    let skill = repo.path(SKILL_PATH);
-    fs::remove_file(&skill).unwrap();
-    let check = skill_check();
-    assert_eq!(check["status"], "warn", "{check}");
-    assert_eq!(check["fix"], "ael hook install claude-code", "{check}");
-
-    fs::write(&skill, "---\nname: ael\n---\nMy own notes.\n").unwrap();
-    let check = skill_check();
-    assert_eq!(check["status"], "warn", "{check}");
-    assert!(
-        check["detail"]
-            .as_str()
-            .unwrap()
-            .contains("leaving it intact"),
-        "{check}"
-    );
-    assert!(check.get("fix").is_none(), "{check}");
+    assert_eq!(check()["status"], "ok");
+    repo.write(LEGACY, &managed_skill("legacy"));
+    repo.write(".agents/skills/ael-init/SKILL.md", &managed_skill("old"));
+    repo.write(".claude/skills/ael-code/SKILL.md", "external");
+    fs::remove_file(repo.path(".claude/skills/ael-edit/SKILL.md")).unwrap();
+    let health = check();
+    assert_eq!(health["status"], "warn");
+    for issue in ["legacy", "stale", "externally managed", "missing"] {
+        assert!(
+            health["detail"].as_str().unwrap().contains(issue),
+            "{health}"
+        );
+    }
 }
 
 #[test]

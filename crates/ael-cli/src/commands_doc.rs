@@ -1,7 +1,4 @@
-//! The `ael doc` topics only the CLI can serve: `commands`, rendered from the clap command tree,
-//! and `skill`, the agent skill the CLI embeds and installs.
-//!
-//! The engine sees neither clap nor the skill, so `ael_doc` and `ael://doc` do not list them.
+//! The CLI renders the commands topic from the clap command tree.
 
 use std::fmt::Write as _;
 
@@ -9,82 +6,82 @@ use ael_engine::render::md_cell;
 use ael_engine::{DocReport, DocSection, EngineError, doc_reference};
 use clap::{Arg, Command, CommandFactory as _};
 
-use crate::hook::SKILL;
 use crate::{Cli, EXIT_CODES};
 
 /// Topic name and section kind of the command reference.
-pub(crate) const COMMANDS_TOPIC: &str = "commands";
-
-/// Topic name and section kind of the embedded agent skill.
-pub(crate) const SKILL_TOPIC: &str = "skill";
+const COMMANDS_TOPIC: &str = "commands";
 
 /// What the CLI adds to the engine's topic index, which cannot name a topic it does not serve.
-const INDEX_ENTRY: &str = "\n\n## Commands\n- `commands` — every command with its usage and options, as `--help` prints them\n\n## Agent skill\n- `skill` — the `ael` agent skill that `ael setup` installs, for an agent that has not loaded it\n";
+const INDEX_ENTRY: &str = "\n\n## Commands\n- `commands` — every command with its usage and options, as `--help` prints them\n- Run `ael skill list` to find agent workflows.\n";
 
-/// Resolve `ael doc` topics: the CLI's own here, every other topic in the engine, in request order.
-pub(crate) fn doc_report(topics: &[String], full: bool) -> Result<DocReport, EngineError> {
-    if !topics.iter().any(|topic| cli_topic(topic).is_some()) {
-        let mut report = doc_reference(topics, full)?;
-        if topics.iter().all(|topic| topic.trim().is_empty()) {
-            for section in &mut report.sections {
-                section.markdown.push_str(INDEX_ENTRY);
+enum Topic<'a> {
+    Commands,
+    Engine(&'a str),
+}
+
+impl<'a> Topic<'a> {
+    fn parse(raw: &'a str) -> Option<Self> {
+        match raw.trim() {
+            "" => None,
+            name if name.eq_ignore_ascii_case(COMMANDS_TOPIC) => Some(Self::Commands),
+            name => Some(Self::Engine(name)),
+        }
+    }
+
+    fn append_to(
+        self,
+        report: &mut DocReport,
+        pending: &mut Vec<String>,
+    ) -> Result<(), EngineError> {
+        match self {
+            Self::Engine(name) => pending.push(name.to_owned()),
+            Self::Commands => {
+                append_engine_topics(report, pending)?;
+                report.topics.push(COMMANDS_TOPIC.to_owned());
+                report.sections.push(DocSection {
+                    topic: COMMANDS_TOPIC.to_owned(),
+                    kind: COMMANDS_TOPIC.to_owned(),
+                    markdown: render_commands_markdown(),
+                    rules: None,
+                });
             }
         }
-        return Ok(report);
+        Ok(())
     }
+}
+
+/// Keep adjacent engine topics together so they share compact schema templates.
+fn append_engine_topics(
+    report: &mut DocReport,
+    pending: &mut Vec<String>,
+) -> Result<(), EngineError> {
+    if !pending.is_empty() {
+        let resolved = doc_reference(pending, report.full)?;
+        report.topics.extend(resolved.topics);
+        report.sections.extend(resolved.sections);
+        pending.clear();
+    }
+    Ok(())
+}
+
+pub(crate) fn doc_report(topics: &[String], full: bool) -> Result<DocReport, EngineError> {
     let mut report = DocReport {
         topics: Vec::new(),
         full,
         sections: Vec::new(),
     };
-    let mut pending: Vec<String> = Vec::new();
-    for topic in topics
-        .iter()
-        .map(|topic| topic.trim())
-        .filter(|topic| !topic.is_empty())
-    {
-        if let Some((name, render)) = cli_topic(topic) {
-            append_engine_topics(&mut report, &mut pending, full)?;
-            report.topics.push(name.to_owned());
-            report.sections.push(DocSection {
-                topic: name.to_owned(),
-                kind: name.to_owned(),
-                markdown: render(),
-                rules: None,
-            });
-        } else {
-            pending.push(topic.to_owned());
+    let mut pending = Vec::new();
+    for topic in topics.iter().filter_map(|raw| Topic::parse(raw)) {
+        topic.append_to(&mut report, &mut pending)?;
+    }
+    append_engine_topics(&mut report, &mut pending)?;
+    if report.topics.is_empty() {
+        report = doc_reference(&[], full)?;
+        for section in &mut report.sections {
+            section.markdown.push_str(INDEX_ENTRY);
         }
     }
-    append_engine_topics(&mut report, &mut pending, full)?;
     Ok(report)
-}
-
-/// The canonical name of a topic the CLI serves itself, and the function that renders it.
-type CliTopic = (&'static str, fn() -> String);
-
-fn cli_topic(topic: &str) -> Option<CliTopic> {
-    let topics: [CliTopic; 2] = [
-        (COMMANDS_TOPIC, render_commands_markdown),
-        (SKILL_TOPIC, || SKILL.to_owned()),
-    ];
-    topics
-        .into_iter()
-        .find(|(name, _)| topic.trim().eq_ignore_ascii_case(name))
-}
-
-fn append_engine_topics(
-    report: &mut DocReport,
-    pending: &mut Vec<String>,
-    full: bool,
-) -> Result<(), EngineError> {
-    if pending.is_empty() {
-        return Ok(());
-    }
-    let resolved = doc_reference(&std::mem::take(pending), full)?;
-    report.topics.extend(resolved.topics);
-    report.sections.extend(resolved.sections);
-    Ok(())
 }
 
 /// Render every subcommand, in the order `ael --help` lists them, as Markdown.
@@ -298,23 +295,14 @@ mod tests {
             "{}",
             report.sections[0].markdown
         );
-        for topic in [COMMANDS_TOPIC, SKILL_TOPIC] {
-            assert!(
-                INDEX_ENTRY.contains(&format!("\n- `{topic}` — ")),
-                "{topic}"
-            );
-        }
+        assert!(INDEX_ENTRY.contains("ael skill list"));
     }
 
     #[test]
-    fn skill_topic_prints_the_embedded_skill_verbatim() {
-        for topic in ["skill", " Skill "] {
-            let report = doc_report(&[topic.to_owned()], false).expect("skill topic resolves");
-            assert_eq!(report.topics, [SKILL_TOPIC]);
-            assert_eq!(report.sections.len(), 1);
-            assert_eq!(report.sections[0].kind, SKILL_TOPIC);
-            assert_eq!(report.render_markdown(), SKILL);
-        }
+    fn skill_is_an_unknown_topic() {
+        assert!(
+            matches!(doc_report(&["skill".into()], false),Err(EngineError::UnknownTopic(topic)) if topic=="skill")
+        );
     }
 
     #[test]
@@ -323,11 +311,10 @@ mod tests {
             "rules".to_owned(),
             "Commands".to_owned(),
             "kcl.mod".to_owned(),
-            "skill".to_owned(),
         ];
         let report = doc_report(&topics, false).expect("mixed topics resolve");
         let kinds: Vec<&str> = report.sections.iter().map(|s| s.kind.as_str()).collect();
-        assert_eq!(kinds, ["rules", "commands", "guide", "skill"]);
-        assert_eq!(report.topics, ["rules", "commands", "kcl.mod", "skill"]);
+        assert_eq!(kinds, ["rules", "commands", "guide"]);
+        assert_eq!(report.topics, ["rules", "commands", "kcl.mod"]);
     }
 }

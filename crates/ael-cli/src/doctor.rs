@@ -40,7 +40,7 @@ impl Id {
             Self::SpecChanges => "Git status",
             Self::Lock => "Lock",
             Self::ClaudeCode => "Claude Code",
-            Self::Skill => "Claude skill",
+            Self::Skill => "Agent skills",
             Self::GitPreCommit => "Git pre-commit",
             Self::HookPath => "Hook PATH",
             Self::Daemon => "Daemon",
@@ -374,7 +374,6 @@ fn integration_checks(root: &Path) -> Vec<Check> {
     let ael_missing = !ael_on_path();
     let global = (ael_missing || local.claude_code.state != HookState::Installed)
         .then(|| hook::statuses(root, true));
-    // The skill is installed beside the Claude Code settings, so both are read from one scope.
     let (claude, scope) = if local.claude_code.state != HookState::Installed
         && let Some(global) = &global
         && (global.claude_code.state == HookState::Installed
@@ -385,11 +384,17 @@ fn integration_checks(root: &Path) -> Vec<Check> {
     } else {
         (&local, " (project)")
     };
-    let mut skill = claude.skill.check(Id::Skill, scope, CLAUDE_FIX);
-    if claude.skill.error.is_some() {
-        // Install refuses to replace an edited skill; the detail says what to do instead.
-        skill.fix = None;
-    }
+    let issues = crate::skill::issues(root);
+    let skill = if issues.is_empty() {
+        Check::ok(Id::Skill, "all project skills current")
+    } else {
+        Check::new(
+            Id::Skill,
+            Status::Warn,
+            issues.join("; "),
+            Some("ael skill install"),
+        )
+    };
     let mut results = vec![
         claude.claude_code.check(Id::ClaudeCode, scope, CLAUDE_FIX),
         skill,
