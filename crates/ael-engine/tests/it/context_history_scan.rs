@@ -909,6 +909,7 @@ fn inspect_keeps_exceptions_and_evidence_on_the_claim_they_qualify() {
 ael.Component("service") { title = "Service", statement = "Imports batches." }
 ael.Assumption("barriers") {
     title = "Storage barriers", statement = "The device honors sync requests."
+    status = "challenged"
     if_broken = "Power loss may erase a confirmed batch."
 }
 ael.Invariant("durability") {
@@ -938,6 +939,7 @@ ael.Operation(ref.component("service"), "import") {
         &[
             "Applies only to completed imports.",
             "`assumes`: `assumption.barriers`",
+            "challenged",
             "Power loss may erase a confirmed batch.",
             "An empty batch returns without confirmation.",
             "`preserves`: `invariant.durability`",
@@ -945,6 +947,73 @@ ael.Operation(ref.component("service"), "import") {
         &[],
     );
     assert_eq!(md.matches("[unsafe]").count(), 1, "{md}");
+}
+
+#[test]
+fn inspect_shows_the_qualifications_of_the_requested_entity() {
+    let (_repo, mut engine) = engine_with(
+        &kcl(r#"
+ael.Component("store") {
+    title = "Store", statement = "Serves balances."
+    description = "Offline copies serve the most recent snapshot."
+}
+ael.Config(ref.component("store"), "mode") {
+    title = "Mode", statement = "Selects the balance source."
+    description = "Online reads use the journal.\nOffline reads exclude pending batches."
+}
+ael.State(ref.component("store"), "cache") {
+    title = "Balances", statement = "Caches account balances.", form = "cache"
+    consistency = "Readers share the same snapshot."
+    invalidation = "Discard all entries on reconnect."
+    description = "Empty accounts have no cache entry."
+}
+ael.Requirement("available") {
+    title = "Availability", statement = "Reads remain available offline."
+    description = "Only accounts present at the previous sync are readable."
+}
+ael.Requirement("fresh") {
+    title = "Freshness", statement = "Reads reflect all committed entries."
+}
+ael.Tradeoff("staleness") {
+    title = "Freshness", statement = "Offline reads can return stale balances."
+    description = "A new snapshot ends the stale period."
+    rationale = "Clients can still show the last known balance."
+    sides = [
+        ael.TradeoffSide { item = ref.requirement("available"), direction = "improves", explanation = "No connection needed." }
+        ael.TradeoffSide { item = ref.requirement("fresh"), direction = "degrades", explanation = "Later entries can be missing." }
+    ]
+}
+"#),
+        &[],
+    );
+    for budget in [TokenBudget::default(), TokenBudget::Unlimited] {
+        let env = inspect(
+            &mut engine,
+            &[
+                "component.store",
+                "config.store::mode",
+                "state.store::cache",
+                "requirement.available",
+                "tradeoff.staleness",
+            ],
+            ContextOptions {
+                budget,
+                snippets: None,
+            },
+        );
+        let md = env.render_markdown();
+        for fact in [
+            "Only accounts present at the previous sync are readable.",
+            "Offline reads exclude pending batches.",
+            "Empty accounts have no cache entry.",
+            "Readers share the same snapshot.",
+            "Discard all entries on reconnect.",
+            "Offline copies serve the most recent snapshot.",
+            "A new snapshot ends the stale period.",
+        ] {
+            assert_eq!(md.matches(fact).count(), 1, "{fact}\n{md}");
+        }
+    }
 }
 
 #[test]

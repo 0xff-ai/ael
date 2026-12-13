@@ -97,15 +97,31 @@ impl ContextEnvelope {
             .filter(|entry| is_included(&entry.entity))
             .map(|entry| (&entry.entity, entry.gates.as_slice()))
             .collect();
+        let expanded =
+            |entity: &Entity| self.budget.limit().is_none() || root_set.contains(&entity.key);
         let qualifications = |entity: &Entity| {
             let mut details = Vec::new();
             if let Some(gates) = gates_by_entity.get(&entity.key) {
                 details.push(format!("`when`: {}", format_config_gates(gates)));
             }
-            if let Some(description) = &entity.description {
+            // A condition in the description can change the meaning of the whole claim.
+            let claim = matches!(
+                entity.key.kind,
+                EntityKind::Requirement
+                    | EntityKind::Constraint
+                    | EntityKind::Invariant
+                    | EntityKind::Operation
+                    | EntityKind::Flow
+            );
+            let full = claim || expanded(entity);
+            if let Some(description) = &entity.description
+                && full
+            {
                 details.push(description.clone());
             }
-            if let Some(rationale) = &entity.rationale {
+            if let Some(rationale) = &entity.rationale
+                && (full || entity.key.kind == EntityKind::Decision)
+            {
                 details.push(format!("`rationale`: {rationale}"));
             }
             details
@@ -265,7 +281,7 @@ impl ContextEnvelope {
             .copied()
             .filter(|e| e.key.kind == EntityKind::Component)
             .map(|cmp| {
-                let mut details = Vec::new();
+                let mut details = qualifications(cmp);
                 if let Some(bind) = self.impl_bindings.get(&cmp.key)
                     && !bind.owns.is_empty()
                 {
@@ -320,7 +336,7 @@ impl ContextEnvelope {
                     .as_interface()
                     .map(|spec| format!(" [{}]", spec.mechanism))
                     .unwrap_or_default();
-                let mut details = Vec::new();
+                let mut details = qualifications(iface);
                 if let Some(protocol) = iface.extra.get("protocol") {
                     let val = format_extra_value(protocol);
                     if !val.is_empty() {
@@ -383,8 +399,20 @@ impl ContextEnvelope {
             .copied()
             .filter(|e| e.key.kind == EntityKind::State)
             .map(|st| {
-                let mut details = Vec::new();
+                let mut details = qualifications(st);
                 if let Some(spec) = st.as_state() {
+                    if expanded(st) {
+                        if let Some(source) = &spec.derived_from {
+                            details.push(format!("`derived_from`: `{source}`"));
+                        }
+                        if let Some(policy) = &spec.invalidation {
+                            details.push(format!("`invalidation`: {policy}"));
+                        }
+                        if let Some(consistency) = &spec.consistency {
+                            details.push(format!("`consistency`: {consistency}"));
+                        }
+                        append_refs(&mut details, "preserves", &spec.preserves);
+                    }
                     if !spec.phases.is_empty() {
                         details.push(format!("`phases`: [{}]", spec.phases.join(", ")));
                     }
@@ -527,17 +555,12 @@ impl ContextEnvelope {
             .copied()
             .filter(|e| e.key.kind == EntityKind::Requirement)
             .map(|req| {
-                let mut details = Vec::new();
+                let mut details = qualifications(req);
                 if let Some(priority) = req.extra.get("priority") {
                     let val = format_extra_value(priority);
                     if !val.is_empty() {
                         details.push(format!("`priority`: {val}"));
                     }
-                }
-                if let Some(rationale) = req.rationale.as_deref()
-                    && !rationale.is_empty()
-                {
-                    details.push(format!("`rationale`: {rationale}"));
                 }
                 if let Some(bounds) = self.entity_bounds.get(&req.key)
                     && !bounds.is_empty()
@@ -570,7 +593,7 @@ impl ContextEnvelope {
                 } else {
                     format!(" [{}]", spec.unit)
                 };
-                let mut details = Vec::new();
+                let mut details = qualifications(msr);
                 if let Some(bounds) = self.measure_bounds.get(&msr.key)
                     && !bounds.is_empty()
                 {
@@ -602,26 +625,24 @@ impl ContextEnvelope {
             .iter()
             .copied()
             .map(|item| {
-                let mut details = Vec::new();
-                if let Some(asm) = item.as_assumption()
-                    && !asm.if_broken.is_empty()
-                {
-                    details.push(format!("`if_broken`: {}", asm.if_broken));
+                let mut details = qualifications(item);
+                if let Some(asm) = item.as_assumption() {
+                    if expanded(item) || asm.status == ael_model::AssumptionStatus::Challenged {
+                        details.push(format!("`status`: {}", asm.status));
+                    }
+                    if !asm.if_broken.is_empty() {
+                        details.push(format!("`if_broken`: {}", asm.if_broken));
+                    }
                 }
-                if let Some(dec) = item.as_decision() {
-                    if let Some(rationale) = item.rationale.as_deref()
-                        && !rationale.is_empty()
-                    {
-                        details.push(format!("`rationale`: {rationale}"));
-                    }
-                    if !dec.rejected_alternatives.is_empty() {
-                        let rejected: Vec<String> = dec
-                            .rejected_alternatives
-                            .iter()
-                            .map(|(alt, why)| format!("`{alt}`: {why}"))
-                            .collect();
-                        details.push(format!("`rejected_alternatives`: {}", rejected.join("; ")));
-                    }
+                if let Some(dec) = item.as_decision()
+                    && !dec.rejected_alternatives.is_empty()
+                {
+                    let rejected: Vec<String> = dec
+                        .rejected_alternatives
+                        .iter()
+                        .map(|(alt, why)| format!("`{alt}`: {why}"))
+                        .collect();
+                    details.push(format!("`rejected_alternatives`: {}", rejected.join("; ")));
                 }
                 if let Some(cfg) = item.as_config() {
                     let mut cfg_parts = vec![format!("set_at: {}", cfg.set_at)];
@@ -632,7 +653,8 @@ impl ContextEnvelope {
                         cfg_parts.push(format!("values: [{}]", cfg.values.join(", ")));
                     }
                     details.push(cfg_parts.join(" | "));
-                    if let Some(desc) = item.description.as_deref()
+                    if !expanded(item)
+                        && let Some(desc) = item.description.as_deref()
                         && let Some(first_line) =
                             desc.lines().map(str::trim).find(|l| !l.is_empty())
                     {

@@ -925,6 +925,7 @@ export type MergedSecurityBinding = z.infer<typeof MergedSecurityBinding>;
 export const ParsedTradeoff = z.strictObject({
   assumes: z.array(AssumptionRef).optional(),
   citing_decisions: z.array(EntityKey).optional(),
+  description: z.string().nullable().optional(),
   key: EntityKey,
   rationale: z.string().optional(),
   sides: z.array(TradeoffSide).optional(),

@@ -2300,6 +2300,9 @@
             },
             "type": "array"
           },
+          "description": {
+            "type": ["string", "null"]
+          },
           "key": {
             "$ref": "#/$defs/EntityKey"
           },
@@ -5081,6 +5084,9 @@
             },
             "type": "array"
           },
+          "description": {
+            "type": ["string", "null"]
+          },
           "key": {
             "$ref": "#/$defs/EntityKey"
           },
@@ -5511,6 +5517,9 @@
               "$ref": "#/$defs/EntityKey"
             },
             "type": "array"
+          },
+          "description": {
+            "type": ["string", "null"]
           },
           "key": {
             "$ref": "#/$defs/EntityKey"
@@ -8147,6 +8156,9 @@
               "$ref": "#/$defs/EntityKey"
             },
             "type": "array"
+          },
+          "description": {
+            "type": ["string", "null"]
           },
           "key": {
             "$ref": "#/$defs/EntityKey"
@@ -11165,6 +11177,9 @@
               "$ref": "#/$defs/EntityKey"
             },
             "type": "array"
+          },
+          "description": {
+            "type": ["string", "null"]
           },
           "key": {
             "$ref": "#/$defs/EntityKey"

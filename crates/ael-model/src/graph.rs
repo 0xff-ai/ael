@@ -178,6 +178,8 @@ pub struct ParsedTradeoff {
     pub title: String,
     pub statement: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "schema", schemars(required))]
     pub rationale: Option<String>,
     #[serde(flatten)]
@@ -1082,6 +1084,7 @@ impl Graph {
             key: trd_key.clone(),
             title: entity.title.clone(),
             statement: entity.statement.clone(),
+            description: entity.description.clone(),
             rationale: entity.rationale.clone(),
             spec: trd.clone(),
             citing_decisions,

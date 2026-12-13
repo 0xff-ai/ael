@@ -149,6 +149,9 @@ pub fn render_tradeoff_item(out: &mut String, trd: &ParsedTradeoff, heading: boo
         )
     };
 
+    if let Some(description) = &trd.description {
+        let _ = writeln!(out, "{indent}- {description}");
+    }
     if let Some(rationale) = trd.rationale.as_deref()
         && !rationale.is_empty()
     {
