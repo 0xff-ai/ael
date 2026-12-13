@@ -87,7 +87,7 @@ fn exit_codes_help() -> String {
 #[command(
     name = "ael",
     version,
-    about = "AEL (Agentic Engineering Language): keep code inside its declared architecture, checked offline.",
+    about = "AEL (Agentic Engineering Language): keep code inside its declared architecture, checked deterministically with zero LLM calls.",
     after_help = exit_codes_help()
 )]
 struct Cli {
@@ -413,7 +413,7 @@ enum Commands {
         #[arg(long = "ignore", value_name = "GLOB")]
         ignores: Vec<String>,
     },
-    /// Read guides, compact KCL templates, rules, and command reference offline.
+    /// Read the handbook, compact KCL templates, rules, and command reference.
     Doc {
         /// Handbook (`overview`, `onboarding`, `authoring`, `workflow`), `kcl.mod`, `schema`, `rules`, `languages`, schema/rule names, or `commands`. Omit for index.
         topics: Vec<String>,

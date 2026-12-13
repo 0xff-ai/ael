@@ -1,6 +1,6 @@
 # AEL
 
-AEL (Agentic Engineering Language) is an open, machine-checked representation of a repository's intent, architecture, behavior, and reasoning. It lives alongside the code in `.ael/`, binds directly to source files, symbols, and tests, and verifies offline with zero LLM calls—keeping fast-moving codebases understandable to the people responsible for them while coding agents change them.
+AEL (Agentic Engineering Language) is an open, machine-checked representation of a repository's intent, architecture, behavior, and reasoning. It lives alongside the code in `.ael/`, binds directly to source files, symbols, and tests, and verifies deterministically with zero LLM calls—keeping fast-moving codebases understandable to the people responsible for them while coding agents change them.
 
 This repository dogfoods AEL. Use `ael` itself rather than relying on prose for architecture, boundaries, and design decisions.
 
