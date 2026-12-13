@@ -21,7 +21,7 @@ ael.Requirement("read_only_spec_trust_model") {
 
 ael.Requirement("per_file_edit_contracts") {
     title = "Per-file edit contracts"
-    statement = "Project concise, file-local edit contracts and token-budgeted entity envelopes surfacing owner, forbidden imports, invariants, config gates, decisions, and verifiers."
+    statement = "Project concise, file-local edit contracts and full or essential entity context surfacing owner, forbidden imports, invariants, config gates, decisions, and verifiers."
     rationale = "Coding agents need exact rules for the file they are about to edit without loading the full repository spec."
 }
 
@@ -111,13 +111,6 @@ ael.Measure("kcl_compiler_concurrency_cap") {
     scope = [ref.component("ael_kcl")]
 }
 
-ael.Measure("default_context_token_budget") {
-    title = "Default context envelope token budget"
-    statement = "Default token ceiling for ael inspect / context envelopes before tier shedding (DEFAULT_MAX_TOKENS = 2500)."
-    unit = "tokens"
-    scope = [ref.component("ael_engine")]
-}
-
 # ---------------------------------------------------------------------------
 # Cross-cutting Reasoning: Decisions, Tradeoffs, Assumptions
 # ---------------------------------------------------------------------------
@@ -188,7 +181,7 @@ ael.Decision("sync_engine_async_cli_boundary") {
 
 ael.Decision("cli_first_without_mcp") {
     title = "CLI and skill interface over MCP"
-    statement = "Expose AEL's agent workflow through concise, token-bounded CLI commands, built-in `ael doc`, and three project skills (ael-init, ael-edit, ael-code) available through `ael skill`."
+    statement = "Expose AEL's agent workflow through CLI commands with full and essential inspection scopes, built-in `ael doc`, and three project skills (ael-init, ael-edit, ael-code) available through `ael skill`."
     rationale = "Coding agents already have shell access; a fast daemon-backed CLI works identically across Claude Code, Codex, Cursor, Pi, and CI pipelines with zero protocol boilerplate."
     governs = [ref.component("ael_cli"), ref.component("ael_engine")]
     rejected_alternatives = {
@@ -765,8 +758,4 @@ impl.Bind(ref.invariant("ontology_rust_parity")) {
 
 impl.Bind(ref.measure("kcl_compiler_concurrency_cap")) {
     verified_by = [impl.symbol("slow_kcl_evaluation_returns_a_compile_timeout", file = "crates/ael-kcl/tests/it/compiler_pipeline.rs")]
-}
-
-impl.Bind(ref.measure("default_context_token_budget")) {
-    verified_by = [impl.symbol("binary_search_token_budget_sheds_tiers_and_preserves_roots_and_invariants", file = "crates/ael-engine/tests/it/context_history_scan.rs")]
 }

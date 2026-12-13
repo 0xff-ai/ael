@@ -36,15 +36,14 @@ pub use rule::{Rule, RuleCategory};
 pub use strum::VariantArray;
 pub use views::{
     AlsoInScopeDto, AnchorLockKind, AnchoredSymbolDto, BoundVerifierDto, ChangeRelation,
-    CodeSnippet, ComponentDeps, ContextEnvelope, ContractNoteCode, ContractNoteDto, CorpusStatus,
-    CoverageSummary, DEFAULT_HISTORY_COMMIT_LIMIT, DEFAULT_MAX_TOKENS, DecisionRefDto,
-    EditContract, EditContractBatch, EditContractItem, EffectForbidDto, EffectiveForbid,
-    EntityConfigGate, FileKind, ForbidRuleDto, GitCommitSummary, GitHistoryStatus, GitRefSummary,
-    GitRevisions, GitState, HistoryAssumption, HistoryBatch, HistoryBatchItem, HistoryChange,
+    CodeSnippet, ComponentDeps, ContextEnvelope, ContextScope, ContractNoteCode, ContractNoteDto,
+    CorpusStatus, CoverageSummary, DEFAULT_HISTORY_COMMIT_LIMIT, DecisionRefDto, EditContract,
+    EditContractBatch, EditContractItem, EffectForbidDto, EffectiveForbid, EntityConfigGate,
+    FileKind, ForbidRuleDto, GitCommitSummary, GitHistoryStatus, GitRefSummary, GitRevisions,
+    GitState, HistoryAssumption, HistoryBatch, HistoryBatchItem, HistoryChange,
     HistoryGitProvenance, HistoryReport, ItemError, ItemErrorCode, LockState, MIN_SHALLOW_COMMITS,
-    MapComponent, MapEffectForbid, MapLockStatus, MapReport, MapRule, OmittedSection,
-    OperationContractDto, OperationFootprint, OwnerRef, ProvenanceCommit, ProvenanceEvent,
-    RenderedContext, ResolvedAnchor, ScopeLevel, ScopedRuleDto, ShowEntityDetail, TokenBudget,
-    UnresolvedAnchor,
+    MapComponent, MapEffectForbid, MapLockStatus, MapReport, MapRule, OperationContractDto,
+    OperationFootprint, OwnerRef, ProvenanceCommit, ProvenanceEvent, RenderedContext,
+    ResolvedAnchor, ScopeLevel, ScopedRuleDto, ShowEntityDetail, UnresolvedAnchor,
 };
 pub use workspace::{Change, Waiver, WaiverRule, Workspace};

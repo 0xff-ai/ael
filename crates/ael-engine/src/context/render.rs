@@ -10,8 +10,8 @@ use itertools::Itertools as _;
 use serde_json::Value;
 
 use crate::context::{
-    AnchorLockKind, CodeSnippet, ContextEnvelope, EntityConfigGate, OperationFootprint,
-    ResolvedAnchor, UnresolvedAnchor,
+    AnchorLockKind, ContextEnvelope, EntityConfigGate, OperationFootprint, ResolvedAnchor,
+    UnresolvedAnchor,
 };
 use crate::render::{
     code_fence_lang, code_list, format_bound_inline, format_component_forbid_inline,
@@ -19,53 +19,9 @@ use crate::render::{
     format_measure_bound_inline, render_tradeoff_item,
 };
 
-/// Maximum number of out-of-file anchors shown under a finite token budget (`--max-tokens 0`
-/// disables this cap).
-pub(crate) const MAX_RELATED_ANCHORS_FINITE: usize = 5;
-/// Maximum number of deduplicated verifiers shown under a finite token budget
-/// (`--max-tokens 0` disables this cap).
-pub(crate) const MAX_VERIFIERS_FINITE: usize = 10;
-
 impl ContextEnvelope {
-    /// Render this envelope as compact Markdown, clamped to `self.budget`.
-    #[must_use]
+    /// Render all selected context as Markdown.
     pub fn render_markdown(&self) -> String {
-        let raw = self.render_markdown_unclamped();
-        let (clamped, _) = self.budget.clamp(&raw);
-        clamped
-    }
-
-    pub(crate) fn render_markdown_unclamped(&self) -> String {
-        let empty = BTreeSet::new();
-        self.render_markdown_view(&self.snippets, &empty)
-    }
-
-    /// Count how many out-of-file anchors and verifiers are capped under a finite budget
-    /// so `apply_budget` can record exact entries in [`ContextEnvelope::omitted`].
-    pub(crate) fn capped_section_counts(&self) -> (usize, usize) {
-        if self.budget.limit().is_none() {
-            return (0, 0);
-        }
-        let related_count = self
-            .resolved_anchors
-            .iter()
-            .filter(|a| a.locked != Some(AnchorLockKind::Verifier))
-            .count();
-        let related_omitted = related_count.saturating_sub(MAX_RELATED_ANCHORS_FINITE);
-
-        let verify_total = collect_verifiers(self, &BTreeSet::new()).len();
-        let verifiers_omitted = verify_total.saturating_sub(MAX_VERIFIERS_FINITE);
-        (related_omitted, verifiers_omitted)
-    }
-
-    /// Zero-clone Markdown render over a filtered view of `self` (used by binary-search budgeting).
-    pub(crate) fn render_markdown_view(
-        &self,
-        snippets: &[CodeSnippet],
-        excluded_entities: &BTreeSet<&EntityKey>,
-    ) -> String {
-        let is_included = |key: &EntityKey| !excluded_entities.contains(key);
-        let finite_budget = self.budget.limit().is_some();
         let root_set: BTreeSet<&EntityKey> = self.roots.iter().collect();
 
         let title = if self.roots.is_empty() {
@@ -74,27 +30,9 @@ impl ContextEnvelope {
             self.roots.iter().join(", ")
         };
 
-        let visible_entities: Vec<&Entity> = self
-            .entities
-            .iter()
-            .filter(|e| is_included(&e.key))
-            .collect();
-
-        let resolved_visible: Vec<&ResolvedAnchor> = self
-            .resolved_anchors
-            .iter()
-            .filter(|a| is_included(&a.entity))
-            .collect();
-        let unresolved_visible: Vec<&UnresolvedAnchor> = self
-            .unresolved_anchors
-            .iter()
-            .filter(|a| is_included(&a.entity))
-            .collect();
-
         let gates_by_entity: BTreeMap<&EntityKey, &[ConfigGateSpec]> = self
             .config_gates
             .iter()
-            .filter(|entry| is_included(&entry.entity))
             .map(|entry| (&entry.entity, entry.gates.as_slice()))
             .collect();
         let mut rendered_gate_entities: BTreeSet<&EntityKey> = BTreeSet::new();
@@ -102,9 +40,9 @@ impl ContextEnvelope {
         // 1. Must not violate: effective forbids (direct + ancestor-inherited), effects.forbids,
         //    invariants & constraints (direct obligations first).
         let mut must_not_violate_boundaries = Vec::new();
-        for cmp in visible_entities
+        for cmp in self
+            .entities
             .iter()
-            .copied()
             .filter(|e| e.key.kind == EntityKind::Component)
         {
             let is_root = root_set.contains(&cmp.key);
@@ -148,23 +86,16 @@ impl ContextEnvelope {
 
         let mut must_not_violate_effects = Vec::new();
         let mut emitted_effect_entities: BTreeSet<&EntityKey> = BTreeSet::new();
-        for e in &visible_entities {
-            if let Some(op) = e.as_operation()
-                && !op.effects.forbids.is_empty()
-            {
+        for e in &self.entities {
+            let forbids = e
+                .as_operation()
+                .map(|op| &op.effects.forbids)
+                .or_else(|| e.as_flow().map(|flow| &flow.effects.forbids));
+            if let Some(forbids) = forbids.filter(|effects| !effects.is_empty()) {
                 must_not_violate_effects.push(format!(
                     "`{}` forbids effects: [{}]",
                     e.key,
-                    op.effects.forbids.iter().join(", ")
-                ));
-                emitted_effect_entities.insert(&e.key);
-            } else if let Some(flow) = e.as_flow()
-                && !flow.effects.forbids.is_empty()
-            {
-                must_not_violate_effects.push(format!(
-                    "`{}` forbids effects: [{}]",
-                    e.key,
-                    flow.effects.forbids.iter().join(", ")
+                    forbids.iter().join(", ")
                 ));
                 emitted_effect_entities.insert(&e.key);
             }
@@ -179,9 +110,9 @@ impl ContextEnvelope {
             ));
         }
 
-        let mut inv_entities: Vec<&Entity> = visible_entities
+        let mut inv_entities: Vec<&Entity> = self
+            .entities
             .iter()
-            .copied()
             .filter(|e| matches!(e.key.kind, EntityKind::Invariant | EntityKind::Constraint))
             .collect();
         inv_entities.sort_by_key(|e| {
@@ -227,25 +158,11 @@ impl ContextEnvelope {
             .collect();
 
         // 2. Verify after editing: deduplicated verifiers across visible entities.
-        let all_verifiers = collect_verifiers(self, excluded_entities);
-        let verifiers_omitted = if finite_budget {
-            all_verifiers.len().saturating_sub(MAX_VERIFIERS_FINITE)
-        } else {
-            0
-        };
-        let verifiers: Vec<VerifierView> = if finite_budget {
-            all_verifiers
-                .into_iter()
-                .take(MAX_VERIFIERS_FINITE)
-                .collect()
-        } else {
-            all_verifiers
-        };
+        let verifiers = collect_verifiers(self);
 
-        // 3. Anchors & behavior: related anchors, capped at 5 under a finite budget.
-        let mut related_raw: Vec<&ResolvedAnchor> = resolved_visible
+        let mut related_raw: Vec<&ResolvedAnchor> = self
+            .resolved_anchors
             .iter()
-            .copied()
             .filter(|a| a.locked != Some(AnchorLockKind::Verifier))
             .collect();
         related_raw.sort_by_key(|a| {
@@ -258,23 +175,10 @@ impl ContextEnvelope {
             };
             (root_rank, lock_rank, &a.file, a.start_line, &a.anchor)
         });
-        let related_anchors_omitted = if finite_budget {
-            related_raw.len().saturating_sub(MAX_RELATED_ANCHORS_FINITE)
-        } else {
-            0
-        };
-        let related_anchors: Vec<AnchorRowView<'_>> = if finite_budget {
-            related_raw
-                .into_iter()
-                .take(MAX_RELATED_ANCHORS_FINITE)
-                .map(AnchorRowView::from_anchor)
-                .collect()
-        } else {
-            related_raw
-                .into_iter()
-                .map(AnchorRowView::from_anchor)
-                .collect()
-        };
+        let related_anchors: Vec<_> = related_raw
+            .into_iter()
+            .map(AnchorRowView::from_anchor)
+            .collect();
 
         let shown_has_locked =
             related_anchors.iter().any(|a| a.has_locked) || verifiers.iter().any(|c| c.has_locked);
@@ -292,7 +196,8 @@ impl ContextEnvelope {
             parts.join("; ")
         });
 
-        let snippet_views: Vec<SnippetView<'_>> = snippets
+        let snippet_views: Vec<SnippetView<'_>> = self
+            .snippets
             .iter()
             .map(|s| SnippetView {
                 anchor: &s.anchor,
@@ -306,9 +211,9 @@ impl ContextEnvelope {
             .collect();
 
         // Components.
-        let components: Vec<EntitySectionItem> = visible_entities
+        let components: Vec<EntitySectionItem> = self
+            .entities
             .iter()
-            .copied()
             .filter(|e| e.key.kind == EntityKind::Component)
             .map(|cmp| {
                 let mut details = Vec::new();
@@ -357,9 +262,9 @@ impl ContextEnvelope {
             .collect();
 
         // Interfaces.
-        let interfaces: Vec<EntitySectionItem> = visible_entities
+        let interfaces: Vec<EntitySectionItem> = self
+            .entities
             .iter()
-            .copied()
             .filter(|e| e.key.kind == EntityKind::Interface)
             .map(|iface| {
                 let mech_tag = iface
@@ -397,7 +302,7 @@ impl ContextEnvelope {
                     }
                 }
                 let implementers = code_list(
-                    visible_entities
+                    self.entities
                         .iter()
                         .filter(|e| {
                             e.as_component()
@@ -426,9 +331,9 @@ impl ContextEnvelope {
             .collect();
 
         // States.
-        let states: Vec<EntitySectionItem> = visible_entities
+        let states: Vec<EntitySectionItem> = self
+            .entities
             .iter()
-            .copied()
             .filter(|e| e.key.kind == EntityKind::State)
             .map(|st| {
                 let mut details = Vec::new();
@@ -472,9 +377,9 @@ impl ContextEnvelope {
             .iter()
             .map(|fp| (&fp.operation, fp))
             .collect();
-        let operations: Vec<EntitySectionItem> = visible_entities
+        let operations: Vec<EntitySectionItem> = self
+            .entities
             .iter()
-            .copied()
             .filter(|e| e.key.kind == EntityKind::Operation)
             .map(|op| {
                 let mut details = Vec::new();
@@ -556,9 +461,9 @@ impl ContextEnvelope {
             .collect();
 
         // Flows.
-        let flows: Vec<EntitySectionItem> = visible_entities
+        let flows: Vec<EntitySectionItem> = self
+            .entities
             .iter()
-            .copied()
             .filter(|e| e.key.kind == EntityKind::Flow)
             .filter_map(|flow| {
                 let spec = flow.as_flow()?;
@@ -600,9 +505,9 @@ impl ContextEnvelope {
             .collect();
 
         // Requirements.
-        let requirements: Vec<EntitySectionItem> = visible_entities
+        let requirements: Vec<EntitySectionItem> = self
+            .entities
             .iter()
-            .copied()
             .filter(|e| e.key.kind == EntityKind::Requirement)
             .map(|req| {
                 let mut details = Vec::new();
@@ -637,9 +542,9 @@ impl ContextEnvelope {
             .collect();
 
         // Measures.
-        let measures: Vec<EntitySectionItem> = visible_entities
+        let measures: Vec<EntitySectionItem> = self
+            .entities
             .iter()
-            .copied()
             .filter(|e| e.key.kind == EntityKind::Measure)
             .filter_map(|msr| {
                 let spec = msr.as_measure()?;
@@ -666,9 +571,9 @@ impl ContextEnvelope {
             .collect();
 
         // 4. Rationale: Decisions, Assumptions, Configs, Tradeoffs, remaining gates.
-        let reasoning_entities: Vec<&Entity> = visible_entities
+        let reasoning_entities: Vec<&Entity> = self
+            .entities
             .iter()
-            .copied()
             .filter(|e| {
                 matches!(
                     e.key.kind,
@@ -733,7 +638,6 @@ impl ContextEnvelope {
         let tradeoff_blocks: Vec<String> = self
             .tradeoffs
             .iter()
-            .filter(|trd| is_included(&trd.key))
             .map(|trd| {
                 let mut buf = String::new();
                 render_tradeoff_item(&mut buf, trd, false);
@@ -745,8 +649,7 @@ impl ContextEnvelope {
             .config_gates
             .iter()
             .filter(|entry| {
-                is_included(&entry.entity)
-                    && !rendered_gate_entities.contains(&entry.entity)
+                !rendered_gate_entities.contains(&entry.entity)
                     && !reasoning_entities
                         .iter()
                         .any(|item| item.key == entry.entity)
@@ -770,32 +673,27 @@ impl ContextEnvelope {
             ("Measures", measures),
         ];
         let has_anchors_or_behavior = !related_anchors.is_empty()
-            || !unresolved_visible.is_empty()
+            || !self.unresolved_anchors.is_empty()
             || !snippet_views.is_empty()
             || entity_sections.iter().any(|(_, items)| !items.is_empty());
-
-        let omitted_footer = format_omitted_footer(self);
 
         let tpl = InspectTemplate {
             compile_errors: &self.compile_errors,
             title,
-            empty_entities: visible_entities.is_empty(),
+            empty_entities: self.entities.is_empty(),
             must_not_violate_boundaries,
             must_not_violate_effects,
             invariants,
             verifiers,
-            verifiers_omitted,
             has_anchors_or_behavior,
             related_anchors,
-            related_anchors_omitted,
-            unresolved_anchors: unresolved_visible,
+            unresolved_anchors: &self.unresolved_anchors,
             anchor_legend,
             snippets: snippet_views,
             entity_sections,
             rationale_items,
             tradeoff_blocks,
             remaining_gates,
-            omitted_footer,
         };
         let mut rendered = tpl.render().expect("inspect.md template rendering");
         if !rendered.ends_with('\n') {
@@ -805,29 +703,7 @@ impl ContextEnvelope {
     }
 }
 
-fn format_omitted_footer(env: &ContextEnvelope) -> Option<String> {
-    if !env.omitted.is_empty() {
-        let summary: Vec<String> = env
-            .omitted
-            .iter()
-            .map(|o| format!("{} {}", o.count, o.kind))
-            .collect();
-        return Some(format!(
-            "Omitted: {} — pass `--max-tokens 0` to expand.",
-            summary.join(", ")
-        ));
-    }
-    if env.truncated
-        && let Some(max_tokens) = env.budget.limit()
-    {
-        return Some(format!(
-            "Truncated to `--max-tokens {max_tokens}` — pass `--max-tokens 0` to expand."
-        ));
-    }
-    None
-}
-
-fn collect_verifiers(env: &ContextEnvelope, excluded: &BTreeSet<&EntityKey>) -> Vec<VerifierView> {
+fn collect_verifiers(env: &ContextEnvelope) -> Vec<VerifierView> {
     // Key by (verifier target string, resolved file) so labels resolved in multiple scopes preserve
     // their distinct file locations.
     struct Acc {
@@ -843,20 +719,15 @@ fn collect_verifiers(env: &ContextEnvelope, excluded: &BTreeSet<&EntityKey>) -> 
     // Index ALL resolved verifier/label anchors by (entity, anchor) so multi-location labels stay intact.
     let mut resolved_lookup: BTreeMap<(&EntityKey, &str), Vec<&ResolvedAnchor>> = BTreeMap::new();
     for a in &env.resolved_anchors {
-        if !excluded.contains(&a.entity) {
-            resolved_lookup
-                .entry((&a.entity, a.anchor.as_str()))
-                .or_default()
-                .push(a);
-        }
+        resolved_lookup
+            .entry((&a.entity, a.anchor.as_str()))
+            .or_default()
+            .push(a);
     }
 
     let mut by_key: BTreeMap<(String, String), Acc> = BTreeMap::new();
 
     for entity in &env.entities {
-        if excluded.contains(&entity.key) {
-            continue;
-        }
         let Some(bind) = env.impl_bindings.get(&entity.key) else {
             continue;
         };
@@ -984,18 +855,15 @@ struct InspectTemplate<'a> {
     must_not_violate_effects: Vec<String>,
     invariants: Vec<InvariantRowView<'a>>,
     verifiers: Vec<VerifierView>,
-    verifiers_omitted: usize,
     has_anchors_or_behavior: bool,
     related_anchors: Vec<AnchorRowView<'a>>,
-    related_anchors_omitted: usize,
-    unresolved_anchors: Vec<&'a UnresolvedAnchor>,
+    unresolved_anchors: &'a [UnresolvedAnchor],
     anchor_legend: Option<String>,
     snippets: Vec<SnippetView<'a>>,
     entity_sections: [(&'static str, Vec<EntitySectionItem>); 7],
     rationale_items: Vec<EntitySectionItem>,
     tradeoff_blocks: Vec<String>,
     remaining_gates: Vec<String>,
-    omitted_footer: Option<String>,
 }
 
 struct InvariantRowView<'a> {

@@ -1,7 +1,7 @@
 // The Markdown `ael inspect` and `ael diff` print, read back into blocks so the Workbench can
 // typeset exactly what an agent receives: same sections, same order, same words. Total and
 // lossless: every line lands in exactly one block, a block keeps its raw lines, and anything
-// the reader does not recognise (a line cut by the token budget, an unterminated fence) is a
+// the reader does not recognise is a
 // `text` block shown verbatim. Inline spans are split the same way.
 
 export type MarkdownBlock =
@@ -12,7 +12,7 @@ export type MarkdownBlock =
   | { kind: 'field'; label: string; text: string; raw: string }
   /** `- text`, nested two spaces per level. */
   | { kind: 'item'; depth: number; text: string; raw: string }
-  /** A fenced block; `closed` false when the budget cut it before its fence. */
+  /** A fenced block; `closed` false when the closing fence is missing. */
   | { kind: 'code'; lang: string; body: string; closed: boolean; raw: string }
   /** A line that is one `_…_` emphasis: the notes and footers. */
   | { kind: 'note'; text: string; raw: string }

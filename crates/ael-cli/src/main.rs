@@ -20,7 +20,7 @@ use ael_engine::mermaid::{MermaidOptions, render_architecture_mermaid};
 use ael_engine::sarif::render_check_sarif_string;
 use ael_engine::schema::{RenderedContext, SchemaIndex, schema_by_name, schema_registry};
 use ael_engine::{
-    CheckOptions, DEFAULT_GIT_WINDOW, DEFAULT_HISTORY_COMMIT_LIMIT, DEFAULT_MAX_TOKENS,
+    CheckOptions, ContextScope, DEFAULT_GIT_WINDOW, DEFAULT_HISTORY_COMMIT_LIMIT,
     DEFAULT_RECONCILE_LIMIT, DEFAULT_SCAN_LIMIT, EditContractItem, Engine, EngineConfig,
     EngineError, GitRepo, GitRev, HistoryBatch, KclError, MapReport, ScanGroupBy, ScanOptions,
     init_workspace_with_auto_ignores,
@@ -159,9 +159,9 @@ struct InspectArgs {
     /// Include the source of each matched entity's own anchors.
     #[arg(long)]
     snippets: bool,
-    /// Estimated token budget; a footer lists what was left out (0 = unlimited).
-    #[arg(long, default_value_t = DEFAULT_MAX_TOKENS, value_name = "N")]
-    max_tokens: usize,
+    /// Select full context or just roots, direct invariants, constraints and root decisions.
+    #[arg(long, default_value = "full", value_name = "full|essential", conflicts_with_all = ["kind","all","mermaid"])]
+    scope: ContextScope,
     #[command(flatten)]
     output: OutputArgs,
     /// Draw a Mermaid flowchart of the workspace, or of one component's neighborhood.
@@ -268,7 +268,7 @@ enum Commands {
     /// Look up entities by id, alias or search text, or list them with `--kind` or `--all`.
     ///
     /// For ids, prints each matched entity with its neighborhood: boundaries, invariants,
-    /// verifiers, anchors and rationale, within a token budget. Exit code 2 means nothing
+    /// verifiers, anchors and rationale. Exit code 2 means nothing
     /// matched.
     Inspect(InspectArgs),
     /// Explain entities: their decisions, rejected alternatives, active changes, and the commits
@@ -956,7 +956,7 @@ fn inspect(
         kind,
         all,
         snippets,
-        max_tokens,
+        scope,
         output,
         mermaid,
         with_check,
@@ -977,7 +977,7 @@ fn inspect(
     let request = CliContextRequest {
         targets,
         snippets,
-        max_tokens,
+        scope,
     };
     let RenderedContext { envelope, markdown } = call_or_local(root, use_daemon, &request)?;
     if envelope.roots.is_empty() {

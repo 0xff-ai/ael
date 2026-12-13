@@ -121,20 +121,13 @@ ael.Invariant("closed_derived_wire_schemas") {
     scope = [ref.component("ael_engine")]
 }
 
-ael.Invariant("budget_shedding_preserves_roots_and_invariants") {
-    title = "Token-budget shedding preserves roots and governing invariants"
-    statement = "Binary-search token-budget shedding in `ContextBuilder` drops lower-priority tiers and dangling bindings cleanly while always preserving requested root entities and their governing invariants."
-    rationale = "Agents operating under tight token limits must never silently lose the safety invariants governing the entity they asked to inspect."
+ael.Invariant("context_projection_preserves_roots_and_invariants") {
+    aliases = ["budget_shedding_preserves_roots_and_invariants"]
+    title = "Context projections preserve roots and governing invariants"
+    statement = "Full and essential context include every requested root and its direct governing invariants and constraints."
+    rationale = "Agents need the obligations governing a change even when requesting only essential context."
     category = "safety"
     scope = [ref.component("ael_engine")]
-    bounds = [
-        ael.Bound {
-            measure = ref.measure("default_context_token_budget")
-            op = "<="
-            limit = 2500.0
-            workload = "default ael inspect / context envelope"
-        }
-    ]
 }
 
 ext.AelOp(ref.component("ael_engine"), "run_check") {
@@ -232,8 +225,8 @@ ext.AelOp(ref.component("ael_engine"), "compute_diff") {
 }
 
 ext.AelOp(ref.component("ael_engine"), "build_context_envelope") {
-    title = "Build token-budgeted context envelope"
-    statement = "Expands transitive footprints, decisions, invariants, and source snippets around target entities and sheds lower tiers by binary search to fit the caller's token budget."
+    title = "Build an entity context envelope"
+    statement = "Return requested roots first. Essential context includes their direct invariants, constraints and root decisions. Full context adds the semantic neighborhood and transitive dependencies. Both support bounded source snippets."
     interface = ref.interface("engine_session_api")
     runtime_context = "git_io"
     determinism = "deterministic"
@@ -242,7 +235,7 @@ ext.AelOp(ref.component("ael_engine"), "build_context_envelope") {
         ref.component("ael_engine").state("spec_lockfile_store")
     ]
     effects = { has = ["io"] }
-    preserves = [ref.invariant("budget_shedding_preserves_roots_and_invariants")]
+    preserves = [ref.invariant("context_projection_preserves_roots_and_invariants")]
 }
 
 ael.Decision("dir_fd_spec_containment") {
@@ -329,7 +322,7 @@ impl.Bind(ref.component("ael_engine").operation("compute_diff")) {
 impl.Bind(ref.component("ael_engine").operation("build_context_envelope")) {
     code = [impl.symbol("ContextBuilder::build", file = "crates/ael-engine/src/context/mod.rs")]
     verified_by = [
-        impl.symbol("context_builds_transitive_footprints_snippets_and_respects_token_budget", file = "crates/ael-engine/tests/it/context_history_scan.rs")
+        impl.symbol("context_builds_transitive_footprints_snippets", file = "crates/ael-engine/tests/it/context_history_scan.rs")
     ]
 }
 
@@ -366,9 +359,9 @@ impl.Bind(ref.invariant("closed_derived_wire_schemas")) {
     ]
 }
 
-impl.Bind(ref.invariant("budget_shedding_preserves_roots_and_invariants")) {
+impl.Bind(ref.invariant("context_projection_preserves_roots_and_invariants")) {
     verified_by = [
-        impl.symbol("binary_search_token_budget_sheds_tiers_and_preserves_roots_and_invariants", file = "crates/ael-engine/tests/it/context_history_scan.rs")
+        impl.symbol("context_projection_preserves_roots_and_invariants", file = "crates/ael-engine/tests/it/context_history_scan.rs")
         impl.symbol("hub_context_skips_uses_peer_internals_and_protects_root_owned_states", file = "crates/ael-engine/tests/it/context_history_scan.rs")
     ]
 }

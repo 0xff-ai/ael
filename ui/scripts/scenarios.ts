@@ -69,7 +69,7 @@ const history = (key: string): Step => ({
 const context = (key: string): Step => ({
   op: 'capture',
   name: `context-${fixtureName(key)}`,
-  args: ['inspect', key, '--max-tokens', '0', '--snippets', '--json'],
+  args: ['inspect', key, '--snippets', '--json'],
 });
 
 const rules = (report: Json): string[] => (report.diagnostics ?? []).map((d: Json) => d.rule);

@@ -1139,6 +1139,21 @@
         "required": ["category"],
         "type": "object"
       },
+      "ContextScope": {
+        "description": "Which entities to return around the requested roots.",
+        "oneOf": [
+          {
+            "const": "full",
+            "description": "The complete semantic neighborhood, including transitive operation dependencies.",
+            "type": "string"
+          },
+          {
+            "const": "essential",
+            "description": "Roots, their direct invariants and constraints, and decisions governing the roots.",
+            "type": "string"
+          }
+        ]
+      },
       "DecisionRef": {
         "additionalProperties": false,
         "description": "Kind-constrained reference to an entity whose [`EntityKind`] is enforced at compile time and\nvalidated on deserialization.",
@@ -1781,26 +1796,6 @@
         },
         "type": "object"
       },
-      "OmittedSection": {
-        "additionalProperties": false,
-        "description": "Machine-readable summary of a section omitted or capped under a finite token budget.",
-        "properties": {
-          "count": {
-            "format": "uint",
-            "maximum": 18446744073709551615,
-            "minimum": 0,
-            "type": "integer"
-          },
-          "kind": {
-            "type": "string"
-          },
-          "retrieve": {
-            "type": "string"
-          }
-        },
-        "required": ["kind", "count", "retrieve"],
-        "type": "object"
-      },
       "OperationFootprint": {
         "additionalProperties": false,
         "description": "Transitive execution footprint for an included `Operation`.",
@@ -2325,39 +2320,6 @@
         ],
         "description": "Target executed by a [`Step`] (`OperationRef | FlowRef | ComponentRef | str`)."
       },
-      "TokenBudget": {
-        "description": "Typed token budget replacing sentinel `0` values.",
-        "oneOf": [
-          {
-            "additionalProperties": false,
-            "properties": {
-              "kind": {
-                "const": "unlimited",
-                "type": "string"
-              }
-            },
-            "required": ["kind"],
-            "type": "object"
-          },
-          {
-            "additionalProperties": false,
-            "properties": {
-              "kind": {
-                "const": "max",
-                "type": "string"
-              },
-              "tokens": {
-                "format": "uint",
-                "maximum": 18446744073709551615,
-                "minimum": 1,
-                "type": "integer"
-              }
-            },
-            "required": ["kind", "tokens"],
-            "type": "object"
-          }
-        ]
-      },
       "TradeoffDirection": {
         "description": "Direction of impact for a [`TradeoffSide`] matching `schema/ael/reasoning.k`.",
         "enum": ["improves", "degrades"],
@@ -2485,11 +2447,8 @@
     },
     "$schema": "https://json-schema.org/draft/2020-12/schema",
     "additionalProperties": false,
-    "description": "Deterministic, self-renderable context envelope tailored for an engineering target.\n\nWraps [`ael_model::views::ContextEnvelope`] transparently on the wire while carrying internal\nbudget/rendering metadata used by `ael-engine`.",
+    "description": "Deterministic, self-renderable context envelope tailored for an engineering target.\n\nWraps [`ael_model::views::ContextEnvelope`] transparently on the wire while carrying internal\nrendering metadata used by `ael-engine`.",
     "properties": {
-      "budget": {
-        "$ref": "#/$defs/TokenBudget"
-      },
       "compile_errors": {
         "items": {
           "type": "string"
@@ -2532,16 +2491,6 @@
         },
         "type": "object"
       },
-      "estimated_tokens": {
-        "format": "uint",
-        "maximum": 18446744073709551615,
-        "minimum": 0,
-        "type": "integer"
-      },
-      "hard_clamped": {
-        "default": false,
-        "type": "boolean"
-      },
       "impl_bindings": {
         "additionalProperties": {
           "$ref": "#/$defs/MergedImplBinding"
@@ -2556,12 +2505,6 @@
           "type": "array"
         },
         "type": "object"
-      },
-      "omitted": {
-        "items": {
-          "$ref": "#/$defs/OmittedSection"
-        },
-        "type": "array"
       },
       "operation_footprints": {
         "items": {
@@ -2581,6 +2524,9 @@
         },
         "type": "array"
       },
+      "scope": {
+        "$ref": "#/$defs/ContextScope"
+      },
       "security_bindings": {
         "additionalProperties": {
           "$ref": "#/$defs/MergedSecurityBinding"
@@ -2599,9 +2545,6 @@
         },
         "type": "array"
       },
-      "truncated": {
-        "type": "boolean"
-      },
       "unresolved_anchors": {
         "items": {
           "$ref": "#/$defs/UnresolvedAnchor"
@@ -2609,16 +2552,7 @@
         "type": "array"
       }
     },
-    "required": [
-      "roots",
-      "entities",
-      "resolved_anchors",
-      "unresolved_anchors",
-      "budget",
-      "estimated_tokens",
-      "truncated",
-      "hard_clamped"
-    ],
+    "required": ["roots", "entities", "resolved_anchors", "unresolved_anchors", "scope"],
     "title": "ContextEnvelope",
     "type": "object"
   },
@@ -6362,11 +6296,8 @@
       },
       "ContextEnvelope": {
         "additionalProperties": false,
-        "description": "Deterministic, self-renderable context envelope tailored for an engineering target.\n\nWraps [`ael_model::views::ContextEnvelope`] transparently on the wire while carrying internal\nbudget/rendering metadata used by `ael-engine`.",
+        "description": "Deterministic, self-renderable context envelope tailored for an engineering target.\n\nWraps [`ael_model::views::ContextEnvelope`] transparently on the wire while carrying internal\nrendering metadata used by `ael-engine`.",
         "properties": {
-          "budget": {
-            "$ref": "#/$defs/TokenBudget"
-          },
           "compile_errors": {
             "items": {
               "type": "string"
@@ -6409,16 +6340,6 @@
             },
             "type": "object"
           },
-          "estimated_tokens": {
-            "format": "uint",
-            "maximum": 18446744073709551615,
-            "minimum": 0,
-            "type": "integer"
-          },
-          "hard_clamped": {
-            "default": false,
-            "type": "boolean"
-          },
           "impl_bindings": {
             "additionalProperties": {
               "$ref": "#/$defs/MergedImplBinding"
@@ -6433,12 +6354,6 @@
               "type": "array"
             },
             "type": "object"
-          },
-          "omitted": {
-            "items": {
-              "$ref": "#/$defs/OmittedSection"
-            },
-            "type": "array"
           },
           "operation_footprints": {
             "items": {
@@ -6458,6 +6373,9 @@
             },
             "type": "array"
           },
+          "scope": {
+            "$ref": "#/$defs/ContextScope"
+          },
           "security_bindings": {
             "additionalProperties": {
               "$ref": "#/$defs/MergedSecurityBinding"
@@ -6476,9 +6394,6 @@
             },
             "type": "array"
           },
-          "truncated": {
-            "type": "boolean"
-          },
           "unresolved_anchors": {
             "items": {
               "$ref": "#/$defs/UnresolvedAnchor"
@@ -6486,17 +6401,23 @@
             "type": "array"
           }
         },
-        "required": [
-          "roots",
-          "entities",
-          "resolved_anchors",
-          "unresolved_anchors",
-          "budget",
-          "estimated_tokens",
-          "truncated",
-          "hard_clamped"
-        ],
+        "required": ["roots", "entities", "resolved_anchors", "unresolved_anchors", "scope"],
         "type": "object"
+      },
+      "ContextScope": {
+        "description": "Which entities to return around the requested roots.",
+        "oneOf": [
+          {
+            "const": "full",
+            "description": "The complete semantic neighborhood, including transitive operation dependencies.",
+            "type": "string"
+          },
+          {
+            "const": "essential",
+            "description": "Roots, their direct invariants and constraints, and decisions governing the roots.",
+            "type": "string"
+          }
+        ]
       },
       "DecisionRef": {
         "additionalProperties": false,
@@ -7140,26 +7061,6 @@
         },
         "type": "object"
       },
-      "OmittedSection": {
-        "additionalProperties": false,
-        "description": "Machine-readable summary of a section omitted or capped under a finite token budget.",
-        "properties": {
-          "count": {
-            "format": "uint",
-            "maximum": 18446744073709551615,
-            "minimum": 0,
-            "type": "integer"
-          },
-          "kind": {
-            "type": "string"
-          },
-          "retrieve": {
-            "type": "string"
-          }
-        },
-        "required": ["kind", "count", "retrieve"],
-        "type": "object"
-      },
       "OperationFootprint": {
         "additionalProperties": false,
         "description": "Transitive execution footprint for an included `Operation`.",
@@ -7683,39 +7584,6 @@
           }
         ],
         "description": "Target executed by a [`Step`] (`OperationRef | FlowRef | ComponentRef | str`)."
-      },
-      "TokenBudget": {
-        "description": "Typed token budget replacing sentinel `0` values.",
-        "oneOf": [
-          {
-            "additionalProperties": false,
-            "properties": {
-              "kind": {
-                "const": "unlimited",
-                "type": "string"
-              }
-            },
-            "required": ["kind"],
-            "type": "object"
-          },
-          {
-            "additionalProperties": false,
-            "properties": {
-              "kind": {
-                "const": "max",
-                "type": "string"
-              },
-              "tokens": {
-                "format": "uint",
-                "maximum": 18446744073709551615,
-                "minimum": 1,
-                "type": "integer"
-              }
-            },
-            "required": ["kind", "tokens"],
-            "type": "object"
-          }
-        ]
       },
       "TradeoffDirection": {
         "description": "Direction of impact for a [`TradeoffSide`] matching `schema/ael/reasoning.k`.",

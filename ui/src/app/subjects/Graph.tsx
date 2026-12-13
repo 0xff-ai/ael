@@ -9,14 +9,14 @@ import { XIcon } from '@phosphor-icons/react';
 import { useQuery } from '@tanstack/react-query';
 import { Link, useNavigate } from '@tanstack/react-router';
 import { type ReactNode, type RefObject, useEffect, useMemo, useRef, useState } from 'react';
-import { carriedQuery, staticDemo, useGraph } from '../../ael/api';
+import { carriedQuery, useGraph } from '../../ael/api';
 import type { Graph } from '../../ael/graph';
 import { keyOf } from '../../ael/keys';
+import type { ContextScope } from '../../ael/schema';
 import {
   atDocument,
   atMap,
   carried,
-  DEFAULT_BUDGET,
   OVERLAY_LABEL,
   OVERLAYS,
   type Overlay,
@@ -60,7 +60,7 @@ import { useShellLayout } from '../document';
 import { oneColumn } from '../frame';
 import { useMarks } from '../marks';
 import { DelayedReading } from '../states';
-import { BudgetSlider } from './Context';
+import { ScopeSelect } from './Context';
 
 /** The floating column on the right: the node's card and the cross-cutting entities. */
 const SIDE_W = 320;
@@ -133,7 +133,7 @@ export function GraphView({ ws, search }: { ws: string; search: ShellSearch }) {
     setPicking(false);
     set((prev) => ({ ...atMap(prev, key), spot: key }), false);
   };
-  const spotlight = useSpotlight(ws, shown, spot, search);
+  const spotlight = useSpotlight(ws, shown, spot, search.contextScope ?? 'essential');
 
   const [railOpen, setRailOpen] = useState(false);
   const selectedNode = at === undefined ? undefined : shown.standsFor.get(at);
@@ -178,11 +178,9 @@ export function GraphView({ ws, search }: { ws: string; search: ShellSearch }) {
         drawing={drawing}
         edges={edges}
         // Under the spotlight its classes fade the drawing; the focus only inks its edges.
-        highlight={
-          spotlight.spotlight === undefined ? highlight : { ...highlight, keys: new Set() }
-        }
+        highlight={spotlight === undefined ? highlight : { ...highlight, keys: new Set() }}
         steps={overlays.has('flows')}
-        spotlight={spotlight.spotlight}
+        spotlight={spotlight}
         marks={marks}
         trust={trust}
         selected={selectedNode}
@@ -205,8 +203,8 @@ export function GraphView({ ws, search }: { ws: string; search: ShellSearch }) {
     <CrossCutting
       graph={graph}
       projection={shown}
-      highlight={spotlight.spotlight === undefined ? highlight.keys : new Set()}
-      spotlight={spotlight.spotlight}
+      highlight={spotlight === undefined ? highlight.keys : new Set()}
+      spotlight={spotlight}
       marks={marks}
       selected={at}
       onPick={picking ? pick : undefined}
@@ -307,13 +305,8 @@ export function GraphView({ ws, search }: { ws: string; search: ShellSearch }) {
       {spot !== undefined && (
         <SpotlightBar
           root={spot}
-          search={search}
-          state={spotlight}
-          onBudget={(budget) =>
-            set((prev) => ({ ...prev, budget: budget === DEFAULT_BUDGET ? undefined : budget }))
-          }
-          onSnippets={(on) => set((prev) => ({ ...prev, snippets: on ? undefined : false }))}
-          onDraft={spotlight.setDraft}
+          scope={search.contextScope ?? 'essential'}
+          onScope={(contextScope) => set((prev) => ({ ...prev, contextScope }))}
           onClose={() => set((prev) => ({ ...prev, spot: undefined }))}
         />
       )}
@@ -324,7 +317,7 @@ export function GraphView({ ws, search }: { ws: string; search: ShellSearch }) {
     <Key
       rels={[...new Set(edges.map((e) => e.rel))]}
       hasForbids={shown.edges.some((e) => e.rel === 'forbids')}
-      spotlight={spotlight.spotlight !== undefined}
+      spotlight={spotlight !== undefined}
       trust={trust === undefined ? [] : [...new Set([...trust.glyphs.values()].flat())]}
       crossings={trust !== undefined && trust.crossings.size > 0}
       findings={[...marks.values()].some((m) => m.findings > 0)}
@@ -651,80 +644,41 @@ const pick = (s: ShellSearch): Partial<ShellSearch> => ({
   open: s.open,
   ports: s.ports,
   spot: s.spot,
-  budget: s.budget,
+  contextScope: s.contextScope,
   snippets: s.snippets,
 });
 
 // ---------------------------------------------------------------- spotlight
 
-interface SpotlightState {
-  spotlight?: Spotlight;
-  tokens?: number;
-  budget: number;
-  setDraft: (budget: number | undefined) => void;
-}
-
-/**
- * The three envelopes behind the spotlight: unlimited (the 2-hop envelope), at the budget being
- * dragged (what an agent gets), and at one token (what no budget sheds). Snippets follow the
- * shared `snippets` switch, as in the agent context.
- */
 function useSpotlight(
   ws: string,
   projection: Projection,
   root: string | undefined,
-  search: ShellSearch,
-): SpotlightState {
-  const [draft, setDraft] = useState<number>();
-  const budget = staticDemo ? 0 : (draft ?? search.budget ?? DEFAULT_BUDGET);
-  const snippets = staticDemo || (search.snippets ?? true);
+  scope: ContextScope,
+) {
   const enabled = root !== undefined;
-  const at = (tokens: number) => ({
-    ...carriedQuery(ws, root ?? '', tokens, snippets),
-    enabled,
-  });
-  const envelope = useQuery(at(0)).data;
-  const mandatory = useQuery(at(1)).data;
-  const included = useQuery({
-    ...at(budget),
-    // Keep the last answer while the slider moves, but never another root's.
-    placeholderData: (prev, query) => (query?.queryKey[3] === root ? prev : undefined),
-  }).data;
-  const spotlight = useMemo(
+  const full = useQuery({ ...carriedQuery(ws, root ?? '', 'full'), enabled }).data;
+  const essential = useQuery({ ...carriedQuery(ws, root ?? '', 'essential'), enabled }).data;
+  return useMemo(
     () =>
-      root === undefined ||
-      envelope === undefined ||
-      mandatory === undefined ||
-      included === undefined
+      root === undefined || full === undefined || essential === undefined
         ? undefined
-        : spotlightOf(projection, root, {
-            envelope: envelope.keys,
-            included: included.keys,
-            mandatory: mandatory.keys,
-          }),
-    [projection, root, envelope, mandatory, included],
+        : spotlightOf(projection, root, { full, essential, scope }),
+    [projection, root, full, essential, scope],
   );
-  return { spotlight, tokens: included?.tokens, budget, setDraft };
 }
 
 function SpotlightBar({
   root,
-  search,
-  state,
-  onBudget,
-  onSnippets,
-  onDraft,
+  scope,
+  onScope,
   onClose,
 }: {
   root: string;
-  search: ShellSearch;
-  state: SpotlightState;
-  onBudget: (budget: number) => void;
-  onSnippets: (on: boolean) => void;
-  onDraft: (budget: number | undefined) => void;
+  scope: ContextScope;
+  onScope: (scope: ContextScope) => void;
   onClose: () => void;
 }) {
-  const unlimited = state.budget === 0;
   return (
     <section
       aria-label="Agent spotlight"
@@ -745,24 +699,7 @@ function SpotlightBar({
           <XIcon size={14} aria-hidden />
         </button>
       </div>
-      {!staticDemo && (
-        <>
-          <div className="flex min-w-0 flex-1 items-center gap-3 sm:min-w-[260px]">
-            <BudgetSlider budget={state.budget} onDraft={onDraft} onCommit={onBudget} />
-            <span className="t-label shrink-0 text-right tabular-nums text-ink" aria-live="polite">
-              {state.tokens === undefined ? '' : `${state.tokens.toLocaleString()} / `}
-              {unlimited ? 'unlimited' : `${state.budget.toLocaleString()} tok`}
-            </span>
-          </div>
-          <Toggle
-            pressed={search.snippets ?? true}
-            onPressedChange={onSnippets}
-            className={`${SWITCH} self-start sm:self-auto`}
-          >
-            Snippets
-          </Toggle>
-        </>
-      )}
+      <ScopeSelect value={scope} onChange={onScope} />
     </section>
   );
 }
@@ -772,13 +709,13 @@ function SpotlightBar({
 const SPOT_SWATCH: Record<Exclude<SpotClass, 'out'>, string> = {
   root: 'bg-invert',
   kept: 'bg-yellow',
-  shed: 'border-[1.5px] border-dashed border-rail bg-ground',
+  related: 'border-[1.5px] border-dashed border-rail bg-ground',
 };
 
 const SPOT_LABEL: Record<Exclude<SpotClass, 'out'>, string> = {
   root: 'root',
-  kept: 'in budget',
-  shed: 'shed',
+  kept: 'in scope',
+  related: 'full only',
 };
 
 /** What the drawing's strokes and fills mean, for what is on screen. */
@@ -828,7 +765,7 @@ function Key({
     );
   }
   if (spotlight) {
-    for (const cls of ['root', 'kept', 'shed'] as const) {
+    for (const cls of ['root', 'kept', 'related'] as const) {
       items.push(
         <KeyItem key={cls} label={SPOT_LABEL[cls]}>
           <span aria-hidden className={`inline-block h-3 w-5 ${SPOT_SWATCH[cls]}`} />
@@ -836,7 +773,7 @@ function Key({
       );
     }
     items.push(
-      <KeyItem key="mandatory" label="mandatory">
+      <KeyItem key="essential" label="essential">
         <span aria-hidden className="inline-block h-3 w-5 border-[1.5px] border-ink p-px">
           <span className="block h-full w-full border border-rail" />
         </span>
@@ -930,7 +867,7 @@ function CrossCutting({
               if (d === undefined) return null;
               const title = nodeTitle(graph, key);
               const spot = spotlight === undefined ? undefined : spotClass(spotlight, key);
-              const mandatory = spotlight?.mandatory.has(key) ?? false;
+              const essential = spotlight?.essential.has(key) ?? false;
               const faded =
                 (highlighting && !highlight.has(key)) || spot === 'out' ? 'opacity-35' : '';
               const fill =
@@ -938,13 +875,13 @@ function CrossCutting({
                   ? 'bg-invert text-on-invert'
                   : spot === 'kept'
                     ? 'bg-yellow text-bar'
-                    : spot === 'shed'
+                    : spot === 'related'
                       ? 'text-secondary'
                       : '';
               const m = marks.get(key);
               return (
                 <li key={key} className={`relative ${faded}`}>
-                  {mandatory && (
+                  {essential && (
                     <span
                       aria-hidden
                       className="pointer-events-none absolute inset-0 border-[1.5px] border-ink"
@@ -974,9 +911,9 @@ function CrossCutting({
                       spot === undefined || spot === 'out'
                         ? undefined
                         : spot === 'kept'
-                          ? 'in budget'
+                          ? 'in scope'
                           : spot,
-                      mandatory ? 'mandatory' : undefined,
+                      essential ? 'essential' : undefined,
                       ...markWords(m),
                     ]
                       .filter((w) => w !== undefined)
@@ -994,9 +931,7 @@ function CrossCutting({
                             : undefined
                       }
                     />
-                    <span
-                      className={`min-w-0 flex-1 truncate ${title.mono ? 't-mono' : 't-body'} ${spot === 'shed' ? 'line-through' : ''}`}
-                    >
+                    <span className={`min-w-0 flex-1 truncate ${title.mono ? 't-mono' : 't-body'}`}>
                       {title.text}
                     </span>
                     <Glyphs marks={m} trust={[]} />

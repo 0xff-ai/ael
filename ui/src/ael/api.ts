@@ -8,6 +8,7 @@ import { keyOf } from './keys';
 import {
   CheckReport,
   ContextEnvelope,
+  type ContextScope,
   DiffReport,
   EditContractBatch,
   GitRevisions,
@@ -231,60 +232,48 @@ export const historyQuery = (ws: string, key: string) =>
     queryFn: () => get(`${w(ws)}/history/${encodeURIComponent(key)}`, HistoryReport),
   });
 
-/** Context envelope with snippets, unlimited. */
+/** Context envelope with snippets, full. */
 export const contextQuery = (ws: string, key: string) =>
   queryOptions({
     queryKey: ['ael', ws, 'context', key],
     queryFn: () => get(`${w(ws)}/context/${encodeURIComponent(key)}`, ContextEnvelope),
   });
 
-/**
- * What the context of `key` carries at `maxTokens` (0: unlimited): the entity keys, the
- * estimated tokens and whether the budget shed anything. What the graph's Agent Spotlight reads.
- */
-export const carriedQuery = (ws: string, key: string, maxTokens: number, snippets: boolean) =>
+/** Spotlight membership is independent of source snippets. */
+export const carriedQuery = (ws: string, key: string, scope: ContextScope) =>
   queryOptions({
-    queryKey: ['ael', ws, 'carried', key, maxTokens, snippets],
+    queryKey: ['ael', ws, 'carried', key, scope],
     queryFn: async () => {
-      if (staticDemo && maxTokens === 1) {
+      if (staticDemo && scope === 'essential') {
         if (isGithubWorkspace(ws)) {
           const bundle = await githubWasmBundle(ws);
           const idx = bundle.index.entities[key];
           const entry = idx === undefined ? undefined : bundle.entities[idx];
           if (!entry) throw unavailable();
-          return { keys: entry.mandatory, tokens: 0, truncated: true };
+          return entry.essential;
         }
-        const { mandatory } = await entitySnapshot(ws, key);
-        return { keys: mandatory, tokens: 0, truncated: true };
+        return (await entitySnapshot(ws, key)).essential;
       }
-      const params = query({ max_tokens: maxTokens, snippets: snippets ? 'true' : 'false' });
+      const params = query({ scope, snippets: 'false' });
       const envelope = await get(
         `${w(ws)}/context/${encodeURIComponent(key)}${params}`,
         ContextEnvelope,
       );
-      return {
-        keys: envelope.entities.map((e) => keyOf(e.key)),
-        tokens: envelope.estimated_tokens,
-        truncated: envelope.truncated,
-      };
+      return envelope.entities.map((e) => keyOf(e.key));
     },
   });
 
-/**
- * The context an agent running `ael inspect <key>` gets now: the envelope clamped to `maxTokens`
- * (0: unlimited) and the Markdown it prints. `snippets` is `--snippets`.
- */
 export const renderedContextQuery = (
   ws: string,
   key: string,
-  maxTokens: number,
+  scope: ContextScope,
   snippets: boolean,
 ) =>
   queryOptions({
-    queryKey: ['ael', ws, 'rendered-context', key, maxTokens, snippets],
+    queryKey: ['ael', ws, 'rendered-context', key, scope, snippets],
     queryFn: () => {
       const params = query({
-        max_tokens: maxTokens,
+        scope,
         snippets: snippets ? 'true' : 'false',
         format: 'markdown',
       });
@@ -296,7 +285,7 @@ export const renderedContextQuery = (
 const ANCHOR_CHUNK = 50;
 
 /**
- * The resolved and unresolved anchors of `keys` (unlimited, no snippets), fetched in chunks and
+ * The resolved and unresolved anchors of `keys` (full, no snippets), fetched in chunks and
  * merged. What the `locked` mark reads.
  */
 export const anchorsQuery = (ws: string, keys: readonly string[]) =>
@@ -322,7 +311,7 @@ export const anchorsQuery = (ws: string, keys: readonly string[]) =>
       const envelopes = await Promise.all(
         chunks.map((chunk) =>
           get(
-            `${w(ws)}/context?max_tokens=0&snippets=false&${chunk.map((k) => `key=${encodeURIComponent(k)}`).join('&')}`,
+            `${w(ws)}/context?snippets=false&${chunk.map((k) => `key=${encodeURIComponent(k)}`).join('&')}`,
             ContextEnvelope,
           ),
         ),

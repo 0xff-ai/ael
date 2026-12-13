@@ -534,19 +534,6 @@ export const ConstraintSpec = z.strictObject({
 });
 export type ConstraintSpec = z.infer<typeof ConstraintSpec>;
 
-export const TokenBudget = z.discriminatedUnion('kind', [
-  z.strictObject({ kind: z.literal('unlimited') }),
-  z.strictObject({
-    kind: z.literal('max'),
-    tokens: z
-      .number()
-      .min(1)
-      .max(18446744073709552000)
-      .refine(Number.isInteger, 'Expected an integer'),
-  }),
-]);
-export type TokenBudget = z.infer<typeof TokenBudget>;
-
 export const EntityConfigGate = z.strictObject({
   entity: EntityKey,
   gates: z.array(ConfigGateSpec),
@@ -796,17 +783,6 @@ export const MergedImplBinding = z.strictObject({
 });
 export type MergedImplBinding = z.infer<typeof MergedImplBinding>;
 
-export const OmittedSection = z.strictObject({
-  count: z
-    .number()
-    .min(0)
-    .max(18446744073709552000)
-    .refine(Number.isInteger, 'Expected an integer'),
-  kind: z.string(),
-  retrieve: z.string(),
-});
-export type OmittedSection = z.infer<typeof OmittedSection>;
-
 export const OperationFootprint = z.strictObject({
   calls: z.array(EntityKey).refine(uniqueItems, 'Expected unique items').optional(),
   config_gates: z.array(ConfigGateSpec).optional(),
@@ -842,6 +818,9 @@ export const ResolvedAnchor = z.strictObject({
 });
 export type ResolvedAnchor = z.infer<typeof ResolvedAnchor>;
 
+export const ContextScope = z.enum(['full', 'essential']);
+export type ContextScope = z.infer<typeof ContextScope>;
+
 export const MergedSecurityBinding = z.strictObject({
   confidentiality: z.enum(['public', 'internal', 'secret']).optional(),
   integrity: z.enum(['trusted', 'validated', 'untrusted']).optional(),
@@ -866,29 +845,21 @@ export const UnresolvedAnchor = z.strictObject({ anchor: z.string(), entity: Ent
 export type UnresolvedAnchor = z.infer<typeof UnresolvedAnchor>;
 
 export const ContextEnvelope = z.strictObject({
-  budget: TokenBudget,
   compile_errors: z.array(z.string()).optional(),
   component_deps: safeRecord(ComponentDeps).optional(),
   config_gates: z.array(EntityConfigGate).optional(),
   effective_forbids: safeRecord(z.array(EffectiveForbid)).optional(),
   entities: z.array(Entity),
   entity_bounds: safeRecord(z.array(ParsedBound)).optional(),
-  estimated_tokens: z
-    .number()
-    .min(0)
-    .max(18446744073709552000)
-    .refine(Number.isInteger, 'Expected an integer'),
-  hard_clamped: z.boolean(),
   impl_bindings: safeRecord(MergedImplBinding).optional(),
   measure_bounds: safeRecord(z.array(ParsedBound)).optional(),
-  omitted: z.array(OmittedSection).optional(),
   operation_footprints: z.array(OperationFootprint).optional(),
   resolved_anchors: z.array(ResolvedAnchor),
   roots: z.array(EntityKey),
+  scope: ContextScope,
   security_bindings: safeRecord(MergedSecurityBinding).optional(),
   snippets: z.array(CodeSnippet).optional(),
   tradeoffs: z.array(ParsedTradeoff).optional(),
-  truncated: z.boolean(),
   unresolved_anchors: z.array(UnresolvedAnchor),
 });
 export type ContextEnvelope = z.infer<typeof ContextEnvelope>;

@@ -134,20 +134,16 @@ export default async function setup() {
       }
     }
     endpoints.push(
-      {
-        endpoint: '/api/w/self/context/operation.ael_engine%3A%3Arun_check?max_tokens=400',
-        out: 'self/context-truncated/operation.ael_engine.run_check.json',
-      },
       // The context and the diff as the CLI prints them (`review/markdown.test.ts`).
       {
         endpoint:
-          '/api/w/self/context/operation.ael_engine%3A%3Arun_check?max_tokens=2500&format=markdown',
+          '/api/w/self/context/operation.ael_engine%3A%3Arun_check?scope=essential&format=markdown',
         out: 'self/rendered/inspect.json',
       },
       {
         endpoint:
-          '/api/w/self/context/operation.ael_engine%3A%3Arun_check?max_tokens=0&snippets=false&format=markdown',
-        out: 'self/rendered/inspect-unlimited.json',
+          '/api/w/self/context/operation.ael_engine%3A%3Arun_check?scope=full&snippets=false&format=markdown',
+        out: 'self/rendered/inspect-full.json',
       },
       { endpoint: '/api/w/self/diff?format=markdown', out: 'self/rendered/diff.json' },
     );

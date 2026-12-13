@@ -81,25 +81,27 @@ describe('highlightOf', () => {
 describe('spotlightOf', () => {
   const p = system('self');
   const root = 'operation.ael_engine::run_check';
-  const spot = spotlightOf(p, root, {
-    envelope: [root, 'state.ael_engine::engine_session', 'component.ael_model', 'invariant.x'],
-    included: [root, 'state.ael_engine::engine_session'],
-    mandatory: [root],
-  });
+  const sets = {
+    full: [root, 'state.ael_engine::engine_session', 'component.ael_model', 'invariant.x'],
+    essential: [root],
+  };
+  const spot = spotlightOf(p, root, { ...sets, scope: 'essential' });
 
-  it('classes the root, what the budget shed and what the envelope never reached', () => {
+  it('classes the root, full-only entities and what the envelope never reached', () => {
     // The root’s node reads as the root even when it also stands for kept entities.
     expect(spotClass(spot, 'component.ael_engine')).toBe('root');
-    expect(spotClass(spot, 'component.ael_model')).toBe('shed');
+    expect(spotClass(spot, 'component.ael_model')).toBe('related');
+    const full = spotlightOf(p, root, { ...sets, scope: 'full' });
+    expect(spotClass(full, 'component.ael_model')).toBe('kept');
     expect(spotClass(spot, 'component.ael_cli')).toBe('out');
-    expect([...spot.mandatory]).toEqual(['component.ael_engine']);
+    expect([...spot.essential]).toEqual(['component.ael_engine']);
   });
 
-  it('keeps a node any of whose entities the budget keeps', () => {
+  it('keeps a node any of whose entities are in scope', () => {
     const s = spotlightOf(p, 'component.ael_cli', {
-      envelope: ['component.ael_cli', 'operation.ael_engine::run_check', 'component.ael_engine'],
-      included: ['component.ael_cli', 'operation.ael_engine::run_check'],
-      mandatory: ['component.ael_cli'],
+      full: ['component.ael_cli', 'operation.ael_engine::run_check', 'component.ael_engine'],
+      essential: ['component.ael_cli', 'operation.ael_engine::run_check'],
+      scope: 'essential',
     });
     expect(spotClass(s, 'component.ael_engine')).toBe('kept');
   });

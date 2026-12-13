@@ -143,10 +143,10 @@ async function exportWorkspace(base, id, root) {
     entities[key] = index;
     const encoded = encodeURIComponent(key);
     const context = await read(`context/${encoded}?format=markdown`);
-    const essential = await read(`context/${encoded}?max_tokens=1&snippets=false`);
+    const essential = await read(`context/${encoded}?scope=essential&snippets=false`);
     await save(`entity/${index}`, {
       context,
-      mandatory: essential.entities.map(({ key }) => entityKey(key)),
+      essential: essential.entities.map(({ key }) => entityKey(key)),
       history: await read(`history/${encoded}`),
     });
     for (const anchor of context.envelope.resolved_anchors) {

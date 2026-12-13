@@ -104,7 +104,6 @@ function Blocks({
             ) : (
               <pre className="t-mono-s overflow-x-auto whitespace-pre">{b.body}</pre>
             )}
-            {!b.closed && <span className="t-note">cut by the token budget</span>}
           </div>,
         );
         snippetAt = undefined;

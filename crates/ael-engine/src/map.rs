@@ -89,7 +89,6 @@ mod tests {
     use serde_json::{Value, json};
 
     use super::*;
-    use crate::TokenBudget;
 
     fn entity(value: Value) -> Entity {
         let mut fields = value.as_object().unwrap().clone();
@@ -384,7 +383,6 @@ mod tests {
         );
         let json_bytes = serde_json::to_vec(&map).unwrap().len();
         let markdown = map.render_markdown();
-        let tokens = TokenBudget::estimate(&markdown);
         assert!(
             markdown.contains("+22 component-local invariants"),
             "{markdown}"
@@ -392,7 +390,6 @@ mod tests {
         assert!(!markdown.contains("scope:"));
         assert!(markdown.len() < 5_000, "{} Markdown bytes", markdown.len());
         assert!(json_bytes < 5_000, "{json_bytes} JSON bytes");
-        assert!(tokens < 1_250, "{tokens} estimated tokens");
     }
 
     #[test]
