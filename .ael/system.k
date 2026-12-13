@@ -6,9 +6,10 @@ import ael.ref
 # System-level Intent: Requirements, Constraints, Cross-cutting Invariants, Measures
 # ---------------------------------------------------------------------------
 
-ael.Requirement("offline_deterministic_verification") {
-    title = "Offline verification"
-    statement = "Verify architecture boundaries, code anchors, lockfile signatures, @ael-label sections, and verifiers offline against syntax trees with zero LLM calls."
+ael.Requirement("deterministic_verification") {
+    title = "Deterministic verification"
+    aliases = ["offline_deterministic_verification"]
+    statement = "Verify architecture boundaries, code anchors, lockfile signatures, @ael-label sections, and verifiers deterministically against syntax trees with zero LLM calls."
     rationale = "Teams and CI gates must catch drift deterministically in milliseconds without network access or non-deterministic model output."
 }
 
@@ -202,7 +203,7 @@ ael.Tradeoff("in_memory_rebuild_vs_incremental_cache") {
     via = [ref.component("ael_engine")]
     sides = [
         ael.TradeoffSide {
-            item = ref.requirement("offline_deterministic_verification")
+            item = ref.requirement("deterministic_verification")
             direction = "improves"
             explanation = "Coarse layer invalidation (spec BLAKE3, source mtime/size, immutable Git OIDs) avoids stale partial-graph bugs while skipping untouched layers."
         }
@@ -216,12 +217,12 @@ ael.Tradeoff("in_memory_rebuild_vs_incremental_cache") {
 
 ael.Tradeoff("static_ast_vs_full_lsp") {
     title = "Zero-config Tree-sitter AST vs compiler/LSP semantics"
-    statement = "Use zero-config bundled Tree-sitter grammars for offline symbol, label, and import checking instead of invoking language servers or compilers."
-    rationale = "Guarantees instant offline `ael check` in CI and hooks without pre-warmed build environments, accepting known blind spots on dynamic imports, Rust macros, and Go implicit interfaces."
+    statement = "Use bundled Tree-sitter grammars to check symbols, labels, and imports directly against syntax trees instead of invoking language servers or compilers."
+    rationale = "`ael check` runs in CI and hooks without a pre-warmed build environment. Syntax analysis has known blind spots for dynamic imports, Rust macros, and Go implicit interfaces."
     via = [ref.component("ael_ast")]
     sides = [
         ael.TradeoffSide {
-            item = ref.requirement("offline_deterministic_verification")
+            item = ref.requirement("deterministic_verification")
             direction = "improves"
             explanation = "Works on cold checkouts with zero build setup or language-server startup latency."
         }
@@ -271,7 +272,7 @@ ael.Flow("check_pipeline") {
         }
     ]
     satisfies = [
-        ref.requirement("offline_deterministic_verification")
+        ref.requirement("deterministic_verification")
         ref.requirement("read_only_spec_trust_model")
     ]
     preserves = [
@@ -334,7 +335,7 @@ ael.Component("core") {
         ael.Forbid(ref.component("tokio")) { per = [ref.decision("sync_engine_async_cli_boundary")] }
     ]
     satisfies = [
-        ref.requirement("offline_deterministic_verification")
+        ref.requirement("deterministic_verification")
         ref.requirement("read_only_spec_trust_model")
         ref.requirement("per_file_edit_contracts")
         ref.requirement("meet_in_the_middle_onboarding")
@@ -387,7 +388,7 @@ ael.Component("ael_model") {
         ref.interface("domain_model_ir")
         ref.interface("lockfile_format")
     ]
-    satisfies = [ref.requirement("offline_deterministic_verification")]
+    satisfies = [ref.requirement("deterministic_verification")]
     preserves = [
         ref.invariant("layer_firewall_and_sync_core")
         ref.invariant("non_waivable_trust_rules")
@@ -400,7 +401,7 @@ ael.Component("ael_ast") {
     parent = ref.component("core")
     statement = "Multilingual Tree-sitter symbol, label, and import extraction with parallel deterministic indexing and path/Git helpers."
     uses = [
-        ael.Use(ref.component("tree_sitter")) { purpose = "Parses Rust, TypeScript/JavaScript, C, Go, and Python syntax trees offline." }
+        ael.Use(ref.component("tree_sitter")) { purpose = "Parses Rust, TypeScript/JavaScript, C, Go, and Python syntax trees locally." }
         ael.Use(ref.component("gix")) { purpose = "Discovers Git repositories, worktree prefixes, and tracked source files for indexing." }
     ]
     forbids = [
@@ -410,7 +411,7 @@ ael.Component("ael_ast") {
         ael.Forbid(ref.component("kcl_lang")) { per = [ref.decision("six_crate_workspace")] }
     ]
     implements = [ref.interface("ast_symbol_index_api")]
-    satisfies = [ref.requirement("offline_deterministic_verification")]
+    satisfies = [ref.requirement("deterministic_verification")]
     preserves = [ref.invariant("layer_firewall_and_sync_core")]
 }
 
@@ -436,7 +437,7 @@ ael.Component("ael_kcl") {
         ref.interface("kcl_compiler_api")
     ]
     consumes = [ref.interface("domain_model_ir")]
-    satisfies = [ref.requirement("offline_deterministic_verification")]
+    satisfies = [ref.requirement("deterministic_verification")]
     preserves = [
         ref.invariant("layer_firewall_and_sync_core")
         ref.invariant("ontology_rust_parity")
@@ -461,7 +462,7 @@ ael.Component("ael_engine") {
             purpose = "Compiles .ael/ workspaces, materializes embedded ontology, and extracts live schema documentation."
             via = [ref.interface("kcl_compiler_api")]
         }
-        ael.Use(ref.component("gix")) { purpose = "Reads Git revisions, trees, commit provenance, churn hotspots, and co-change pairs offline." }
+        ael.Use(ref.component("gix")) { purpose = "Reads Git revisions, trees, commit provenance, churn hotspots, and co-change pairs directly from the local Git repository." }
     ]
     forbids = [
         ael.Forbid(ref.component("kcl_lang")) { per = [ref.decision("six_crate_workspace")] }
@@ -478,7 +479,7 @@ ael.Component("ael_engine") {
         ref.interface("kcl_compiler_api")
     ]
     satisfies = [
-        ref.requirement("offline_deterministic_verification")
+        ref.requirement("deterministic_verification")
         ref.requirement("read_only_spec_trust_model")
         ref.requirement("per_file_edit_contracts")
         ref.requirement("meet_in_the_middle_onboarding")

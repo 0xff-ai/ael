@@ -45,9 +45,7 @@ describe('boundaryEdges', () => {
     expect(edges.forbids).toHaveLength(6);
     expect(edges.forbids.every((e) => e.group === 'forbids')).toBe(true);
     expect(edges.forbids.some((e) => (e.notes?.per ?? []).length > 0)).toBe(true);
-    expect(edges.satisfies.map((e) => e.key)).toContain(
-      'requirement.offline_deterministic_verification',
-    );
+    expect(edges.satisfies.map((e) => e.key)).toContain('requirement.deterministic_verification');
   });
 
   it('keeps a bare reference without notes', () => {

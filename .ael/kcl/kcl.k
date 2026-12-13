@@ -189,7 +189,7 @@ ael.Decision("three_pass_isolated_kcl_frontend") {
     rationale = "Separating discovery from evaluation enforces import isolation before KCL runs, isolates broken subsystem directories so healthy ones remain inspectable, and guarantees zero network dependency for ontology imports."
     governs = [ref.component("ael_kcl")]
     rejected_alternatives = {
-        remote_kcl_oci_registry = "Fetching ontology packages over the network violates offline deterministic verification and breaks air-gapped CI."
+        remote_kcl_oci_registry = "Fetching ontology packages over the network violates deterministic, network-independent verification and breaks air-gapped CI."
         single_flat_kcl_eval = "Evaluating `.ael/changes/` together with live entities allows active changes to leak into live subsystem imports and hides per-directory compile spans."
     }
 }
