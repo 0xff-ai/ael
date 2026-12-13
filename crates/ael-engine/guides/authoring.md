@@ -29,7 +29,9 @@ Read `ael doc <Kind>` for field types, defaults and checks. Use `ael doc Documen
 | Why does a boundary exist? | Cite the same `Constraint`, `Decision` or `Invariant` with `Forbid.per` wherever it governs. Add a local `reason` only for a distinct restriction. |
 | What would a different design cost? | Keep the rationale and documented alternatives on a `Decision`. Do not copy the guarantee or invent a rejected alternative. |
 
-A setting can change a result while the operation stays available. In that case, leave the operation ungated. Gate the affected guarantee or describe the outcome where it differs. If two guarantees can fail independently, keep both. For example, limiting who may change a record and limiting which workers may read it are different obligations even when they share one design reason.
+A setting can change a result while the operation stays available. In that case, leave the operation ungated. Gate the affected guarantee or describe the outcome where it differs.
+
+If two guarantees can fail independently, keep both. Suppose only writers can publish and decoders cannot access the journal. Allowing a decoder to read breaks the second rule alone. Allowing an auditor to publish breaks the first alone. Keep each invariant and its `preserves` links. Give their shared reason once on the governing constraint or decision.
 
 `ConfigGate.any_of` lists exact strings. `"2-128"` means that literal value. For a count, describe the supported range on `Config` and state when the restriction applies, such as “while workers are active”. Verify when the setting is read. Omitting `set_at` selects `"boot"`. If the available source cannot establish the timing, leave out the `Config` declaration, keep the condition in the guarantee and report the gap. Never guess a default.
 
@@ -213,9 +215,12 @@ Declare the call to `apply_posting` once, on `post_entry`. Run `ael contract src
 
 Name a specific bad declaration the core schema accepts. Write a valid case and a failing one. Keep an extension only if a check rejects the bad case or a consumer needs the structured value. A nonempty paragraph can still be wrong.
 
-- For worker isolation, check forbidden reads as well as writes. For an operation that performs I/O directly, check its declared effects. A caller that delegates the work can inherit that effect through `calls`.
-- Use `Config.set_at` for runtime changes. A second mutability flag can disagree with it. For wire formats, start with `Interface.compatibility`. Add fields only for independently checked details such as framing or an integrity algorithm.
-- Bind generated command metadata at its source or generator. Keep independent checks on accepted arguments, permissions and propagation exceptions. Before removing a field, show what still rejects each invalid case it caught.
+- **Worker access.** Check forbidden reads as well as writes. Check direct writes, syncs and renames against the local I/O effects. Trace delegated work through `calls`. For an example that accepts both forms of `effects`, see the worker handoff in `ael doc onboarding`.
+- **Settings.** Use `Config.set_at` for runtime changes. A second mutability flag can disagree with it. Check the setting's definition and update path. A read at startup alone tells you nothing about later updates.
+- **Formats.** Put the reader's version limits and upgrade promises in `Interface.compatibility`. Keep framing and corruption rules, including when a checksum is optional. Keep a separate version field if a check needs it, for example to reject a writer that emits version 2 when readers accept only 3 and 4.
+- **Generated tables.** Find the definitions, generator and any defaults added at runtime. Bind the source or generator on the interface with `impl.Bind.code`. If a command family includes a read and a write, one set of argument counts, flags and permissions can misrepresent both. Keep distinct obligations on the affected commands. Check exceptions such as writes that must stay local.
+
+Before removing an extension field, try each bad declaration the old check rejected. Show which check rejects it now. A file binding locates the source. It cannot replace a check on the values inside it.
 
 This API accepts two request headers as retry keys. A retryable endpoint that names `Retry-After` would give clients no way to identify a repeated request. Put the schema in `.ael/ext/endpoint.k`.
 

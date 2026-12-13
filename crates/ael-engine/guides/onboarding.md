@@ -29,7 +29,7 @@ Use incident fixes, tests, contentious decisions, frequent changes and exposed i
 - Trace each normal return, failure and exception before writing a guarantee. A flag that changes one policy need not change another. For example, a switch that disables removal under memory pressure says nothing about whether a stale entry is visible to a reader. Check each separately.
 - Use `Requirement` for an outcome callers rely on, `Constraint` for an imposed limit and `Invariant` for a property the implementation must preserve. Give constraints and invariants a nonempty `scope`. Name all affected components for a shared rule and the local owner for a local one.
 - Record a `Decision` when the evidence explains a choice a future editor might reverse. Use `Assumption` only for a premise the system relies on. Report unknown defaults, disputed intent and missing test coverage as gaps.
-- For a local extension, show the bad declaration it would catch. For example, a worker forbidden to access a store must fail the check for a read as well as for a write. Requiring a sentence about safe access would accept both mistakes.
+- For a local extension, show the bad declaration it would catch. The worker example below checks access to shared state.
 
 ## Check an input boundary
 
@@ -57,6 +57,32 @@ security.Bind(ref.component("ledger").operation("post_entry")) {
 ```
 
 Check again. The finding clears because the declared path now goes through a validation step. AEL checks the declarations. You still need evidence that the implementation rejects invalid batches.
+
+## Check a worker handoff
+
+Suppose the ledger runs decoders and writers inside one component. A decoder may ask a writer to post a batch. It may never read or write the journal directly. Every direct write to this journal uses I/O. Component ownership alone cannot distinguish the two workers.
+
+In a scratch copy of the ledger example, put this rule in `.ael/ext/journal.k`.
+
+```kcl
+import ael
+
+schema JournalOp[comp: ael.ComponentRef, slug: str](ael.Operation):
+    id = "${comp.id}::${slug}" if (comp and len(slug) > 0) else ""
+    component: ael.ComponentRef = comp
+    subtype = "journal_op"
+    executor: "decoder" | "writer"
+    _reads = [s.id for s in (reads or [])]
+    _writes = [s.id for s in (writes or [])]
+    _local = effects if typeof(effects) == "list" else effects?.has or []
+    check:
+        "ledger::journal" not in _reads + _writes if executor == "decoder", "A decoder cannot read or write the journal"
+        "io" in _local if "ledger::journal" in _writes, "A direct journal write requires the io effect"
+```
+
+Use `ext.JournalOp` for a decoder and declare its call to `post_entry` with `calls`. The decoder needs no local `io` effect for that call. Give it a direct read of the journal in `reads`. Run `ael check` and confirm it fails. Try a direct write in `writes` instead. Adding `pre` cannot make either declaration valid.
+
+For a writer, declare the journal write and try `effects = ["io"]` or `effects = { has = ["io"] }`. Both should pass. Remove the effect and check again. This rule covers only `JournalOp` declarations. Trace the implementation to find undeclared access, including work delegated to other operations.
 
 ## Review the draft
 

@@ -84,7 +84,7 @@ schema Interface[slug: str](Entity):
     id = slug
     kind = "interface"
     mechanism: Mechanism # Boundary form (`api`, `wire`, `format`, `plugin`, or `stream`); changes are breaking in `ael diff`.
-    compatibility?: str # Versioning, evolution, or deprecation contract (e.g. `"semver 1.x"`).
+    compatibility?: str # State which versions readers accept and what must keep working across upgrades. Keep each promise here once.
     delivery?: str # Transport or messaging guarantee (e.g. `"at-least-once"`, `"ordered per partition"`).
     preserves?: [InvariantRef] # `Invariant`s guaranteed across every call or message on this interface.
 

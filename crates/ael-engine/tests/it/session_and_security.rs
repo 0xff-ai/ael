@@ -1422,6 +1422,57 @@ fn onboarding_example_requires_validation_before_a_journal_write() {
 }
 
 #[rstest]
+#[case::delegate(
+    "decoder",
+    r#"calls = [ref.component("ledger").operation("post_entry")]"#,
+    None
+)]
+#[case::read("decoder", "reads = [_journal]", Some("decoder"))]
+#[case::write("decoder", r#"writes = [_journal], effects = ["io"]"#, Some("decoder"))]
+#[case::missing("writer", "writes = [_journal]", Some("io effect"))]
+#[case::other(
+    "writer",
+    r#"writes = [_journal], effects = ["allocates"]"#,
+    Some("io effect")
+)]
+#[case::list("writer", r#"writes = [_journal], effects = ["io"]"#, None)]
+#[case::object("writer", r#"writes = [_journal], effects = { has = ["io"] }"#, None)]
+#[case::forbidden(
+    "writer",
+    r#"writes = [_journal], effects = { forbids = ["io"] }"#,
+    Some("io effect")
+)]
+fn onboarding_checks_direct_journal_access_and_io(
+    #[case] executor: &str,
+    #[case] access: &str,
+    #[case] error: Option<&str>,
+) {
+    let repo = ledger_example();
+    let blocks = extract_fenced_kcl_blocks(GuideTopic::Onboarding.markdown());
+    repo.spec("ext/journal.k", &blocks[2]).spec(
+        "ledger/worker.k",
+        &format!(
+            r#"import ael.ref
+import ext
+
+_journal = ref.component("ledger").state("journal")
+ext.JournalOp(ref.component("ledger"), "worker") {{
+    title = "Worker", statement = "Processes a batch."
+    executor = "{executor}"
+    pre = ["The batch contains at least one entry."]
+    {access}
+}}
+"#,
+        ),
+    );
+    let report = check(&repo, &CheckOptions::default());
+    match error {
+        Some(message) => assert_error(&report, Rule::ModelSchema, message),
+        None => assert_passed(&report),
+    }
+}
+
+#[rstest]
 #[case::missing("")]
 #[case::wrong_header(r#"idempotency_header = "Retry-After""#)]
 fn authoring_example_rejects_retries_without_an_accepted_key(#[case] header: &str) {
