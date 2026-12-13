@@ -314,8 +314,8 @@ impl.Bind(ref.component("ael_engine").operation("compute_diff")) {
     code = [impl.symbol("Engine::diff", file = "crates/ael-engine/src/session/mod.rs")]
     verified_by = [
         impl.symbol("diff_handles_aliases_layer3_extra_fields_granularity_and_git_revisions", file = "crates/ael-engine/tests/it/drift_change_diff.rs")
-        impl.symbol("diff_emits_drift_invariant_changed_with_source_loc_relocked_label_and_gate_banner", file = "crates/ael-engine/tests/it/drift_change_diff.rs")
-        impl.symbol("pr_comment_breaking_and_drift_details_escape_pr_content", file = "crates/ael-engine/tests/pr_comment.rs")
+        impl.symbol("diff_emits_drift_invariant_changed_with_source_loc_relocked_label_and_gate_banner", file = "crates/ael-cli/src/render/tests/diff.rs")
+        impl.symbol("pr_comment_breaking_and_drift_details_escape_pr_content", file = "crates/ael-cli/src/render/tests/pr_comment.rs")
     ]
 }
 

@@ -3,6 +3,7 @@
 //! Avoids developer `~/.gitconfig` interference (`commit.gpgsign`, `status.showUntrackedFiles`,
 //! `core.autocrlf`) and eliminates duplicated `run_git` / `init_git_repo` preambles across crates.
 
+pub mod middleware;
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -12,6 +13,14 @@ use gix::bstr::BString;
 use gix::objs::tree::{Entry, EntryKind};
 use gix::objs::{Commit, Tag, Tree};
 use tempfile::TempDir;
+
+pub const KCL_IMPORTS: &str = "import ael\nimport ael.impl\nimport ael.ref";
+
+/// Prefix a spec body with the `ael`, `ael.impl`, and `ael.ref` imports every fixture needs.
+#[must_use]
+pub fn kcl(body: &str) -> String {
+    format!("{KCL_IMPORTS}\n\n{body}")
+}
 
 /// The `.ael/` directory of the spec-only fixture `name` under `fixtures/specs/`.
 ///

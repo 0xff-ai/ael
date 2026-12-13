@@ -5,6 +5,7 @@ mod docs;
 mod doctor;
 mod hook;
 mod install;
+mod render;
 mod setup;
 mod skill;
 mod watch;
@@ -762,14 +763,14 @@ fn dispatch(
                     write_json(out, &report, true)?;
                 }
                 CheckOutputFormat::Text => {
-                    write!(out, "{}", report.render_text())?;
+                    write!(out, "{}", render::check(&report))?;
                 }
             }
             Ok(exit)
         }
         Commands::Lock { json } => {
             let report = call_or_local(root, use_daemon, &CliLockRequest {})?;
-            write_report(out, json, true, &report, || report.render_text())?;
+            write_report(out, json, true, &report, || render::lock(&report))?;
             Ok(ExitCode::SUCCESS)
         }
         Commands::Diff {
@@ -782,9 +783,9 @@ fn dispatch(
             let report = call_or_local(root, use_daemon, &CliDiffRequest { base, head })?;
             write_report(out, json, true, &report, || {
                 if pr_comment {
-                    report.render_pr_comment()
+                    render::pr_comment(&report)
                 } else {
-                    report.render_markdown_with_gate(fail_on_breaking)
+                    render::diff(&report, fail_on_breaking)
                 }
             })?;
             Ok(exit_from_bool(
@@ -794,7 +795,7 @@ fn dispatch(
         Commands::Map { output } => {
             let report = system_map(root, use_daemon)?;
             write_report(out, output.json, output.pretty, &report, || {
-                report.render_markdown()
+                render::map(&report)
             })?;
             Ok(ExitCode::SUCCESS)
         }
@@ -865,7 +866,7 @@ fn dispatch(
             };
             let report = call_or_local(root, use_daemon, &request)?;
             write_report(out, output.json, output.pretty, &report, || {
-                report.render_markdown()
+                render::reconcile(&report)
             })?;
             Ok(ExitCode::SUCCESS)
         }
@@ -904,7 +905,7 @@ fn dispatch(
             }
             let request = CliScanRequest { options };
             let scan = call_or_local(root, use_daemon, &request)?;
-            write_report(out, json, false, &scan, || scan.render_markdown())?;
+            write_report(out, json, false, &scan, || render::scan(&scan))?;
             Ok(ExitCode::SUCCESS)
         }
     }
@@ -930,7 +931,7 @@ fn contract(
     let request = CliContractsRequest { paths };
     let batch = call_or_local(root, use_daemon, &request)?;
     write_report(out, output.json, output.pretty, &batch, || {
-        batch.render_markdown()
+        render::contract(&batch)
     })?;
     let errors = batch.items.iter().filter_map(|item| match item {
         EditContractItem::Error { file, .. } => Some(file.as_str()),
@@ -970,7 +971,7 @@ fn inspect(
         let request = CliShowRequest { kind };
         let report = call_or_local(root, use_daemon, &request)?;
         write_report(out, output.json, output.pretty, &report, || {
-            report.render_markdown()
+            render::show(&report)
         })?;
         return Ok(ExitCode::SUCCESS);
     }
@@ -1013,7 +1014,7 @@ fn history(
         call_or_local(root, use_daemon, &request)?
     };
     write_report(out, output.json, output.pretty, &batch, || {
-        batch.render_markdown(full)
+        render::history(&batch, full)
     })?;
     let errors = batch.items.iter().filter_map(|item| match item {
         HistoryBatchItem::Error { target, .. } => Some(target.as_str()),
@@ -1283,7 +1284,7 @@ fn run_claude_hook(
             Ok(map) => {
                 return hook::write_output(
                     out,
-                    Some(hook::handle_session_start(&map.render_markdown())),
+                    Some(hook::handle_session_start(&render::map(&map))),
                 );
             }
             Err(err) => {

@@ -31,22 +31,16 @@ fn assert_forbidden_imports(engine: &mut Engine, file: &str, expected: &[(u64, &
             .diagnostics()
             .iter()
             .all(|diag| diag.rule != Rule::BindUnownedFile),
-        "{}",
-        report.render_text()
+        "{report:?}"
     );
-    assert_eq!(
-        report.error_count(),
-        expected.len(),
-        "{}",
-        report.render_text()
-    );
+    assert_eq!(report.error_count(), expected.len(), "{report:?}");
     let mut findings: Vec<_> = report
         .diagnostics()
         .iter()
         .filter(|diag| diag.rule == Rule::ArchForbiddenDep)
         .collect();
     findings.sort_by_key(|diag| diag.loc.as_ref().unwrap().line);
-    assert_eq!(findings.len(), expected.len(), "{}", report.render_text());
+    assert_eq!(findings.len(), expected.len(), "{report:?}");
     for (diag, &(line, target, route)) in findings.into_iter().zip(expected) {
         let loc = diag.loc.as_ref().unwrap();
         assert!(loc.file.ends_with(file), "{diag:?}");
@@ -626,9 +620,10 @@ fn empty_kcl_package_shadowing_invalidates_warm_checks() {
         }
         let options = CheckOptions::default();
         let cold = Engine::new(config()).unwrap().check(&options).unwrap();
-        assert_eq!(cold.error_count() > 0, shadowed, "{}", cold.render_text());
+        assert_eq!(cold.error_count() > 0, shadowed, "{cold:?}");
         let warm = warm.check(&options).unwrap();
-        assert_eq!(warm.render_text(), cold.render_text());
+        assert_eq!(warm.passed(), cold.passed());
+        assert_eq!(warm.diagnostics(), cold.diagnostics());
     }
 }
 

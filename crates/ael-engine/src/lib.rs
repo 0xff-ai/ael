@@ -67,5 +67,5 @@ pub use crate::session::{
     KnownFindings, LockReport, ShowEntityDetail, ShowQuery, ShowReport, SourceSlice,
 };
 pub use crate::spec_fs::{SpecDir, SpecPath};
-pub use ael_ast::{EXCLUDED_DIRS, IgnoreFilter, RepoPath};
+pub use ael_ast::{EXCLUDED_DIRS, IgnoreFilter, LanguageId, RepoPath};
 pub use ael_kcl::{InitReport, KclError, init_workspace_with_ignores};

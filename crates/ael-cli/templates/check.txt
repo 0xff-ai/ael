@@ -2,13 +2,13 @@ ael check: {{ entities }} entities | {{ active_changes }} active changes | {{ er
 {%- if !waived.is_empty() %}
 waived:    {{ waived.len() }} active waiver(s) applied
 {%- for w in waived %}
-  - [{{ w.change_id }}] {{ w.rule }}{% if let Some(entity) = w.entity %} on {{ entity }}{% endif %} ({{ w.reason }})
+  - [{{ w.change_id }}] {{ w.diagnostic.rule }}{% if let Some(entity) = w.diagnostic.entity %} on {{ entity }}{% endif %} ({{ w.reason }})
 {%- endfor %}
 {%- endif %}
 {%- if !unused_waivers.is_empty() %}
 unused waivers: {{ unused_waivers.len() }} (may be ready to expire)
 {%- for u in unused_waivers %}
-  - [{{ u.change_id }}] {{ u.rule }} on [{{ u.scope }}] ({{ u.reason }})
+  - [{{ u.change_id }}] {{ u.rule }} on [{{ u.scope|join(", ") }}] ({{ u.reason }})
 {%- endfor %}
 {%- endif %}
 {%- if let Some(cov) = coverage_line %}

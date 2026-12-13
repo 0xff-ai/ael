@@ -32,6 +32,8 @@ and [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- Rust callers of `ael-engine` now consume typed reports directly. The CLI and daemon
+  format those reports as text and Markdown, including pull request comments.
 - **Breaking** — Removed `--max-tokens`, the HTTP `max_tokens` parameter and Rust `TokenBudget`.
   `ael inspect` defaults to full context. Use `--scope essential` for roots, direct invariants,
   constraints and root decisions. Workbench offers the same two scopes in Agent Spotlight.

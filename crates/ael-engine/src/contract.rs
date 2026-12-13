@@ -14,9 +14,7 @@ pub use ael_model::views::{
     OperationContractDto, OwnerRef, ScopeLevel, ScopedRuleDto,
 };
 use ael_model::{EdgeRel, EntityKey, EntityKind, ForbiddenOrigin, Graph, Lockfile, VerifierRef};
-use askama::Template;
 use fs_err as fs;
-use itertools::Itertools as _;
 use serde::{Deserialize, Serialize};
 
 use crate::bound::{AnchorResolution, BoundWorkspace};
@@ -47,7 +45,7 @@ pub enum EditContractItem {
 /// Local obligations for a repository file or directory.
 ///
 /// Wraps [`ael_model::views::EditContract`] transparently on the wire while adding workspace
-/// projection and Askama Markdown rendering.
+/// projection.
 #[derive(
     Debug,
     Clone,
@@ -56,6 +54,10 @@ pub enum EditContractItem {
     schemars::JsonSchema,
     derive_more::Deref,
     derive_more::DerefMut,
+)]
+// Keep the description in the published JSON schema stable.
+#[schemars(
+    description = "Local obligations for a repository file or directory.\n\nWraps [`ael_model::views::EditContract`] transparently on the wire while adding workspace\nprojection and Askama Markdown rendering."
 )]
 pub struct EditContract {
     #[serde(flatten)]
@@ -72,18 +74,6 @@ fn file_kind_for_path(file: &str, excluded_from_production: bool) -> FileKind {
         RepoFileKind::Test(_) if excluded_from_production => FileKind::Test,
         RepoFileKind::Source(_) | RepoFileKind::Test(_) => FileKind::Source,
     }
-}
-
-/// Join rendered batch items with `---` rules, ending in one newline.
-pub(crate) fn join_items(items: impl Iterator<Item = String>) -> String {
-    let mut body = items
-        .map(|mut markdown| {
-            markdown.truncate(markdown.trim_end_matches('\n').len());
-            markdown
-        })
-        .join("\n\n---\n\n");
-    body.push('\n');
-    body
 }
 
 impl EditContract {
@@ -130,62 +120,6 @@ impl EditContract {
         let workspace = ContractWorkspace::new(bound, lock)?;
         let (file, state) = workspace.resolve_path(path)?;
         Ok(workspace.project(&file, state))
-    }
-
-    #[must_use]
-    pub fn render_markdown(&self, file: &str) -> String {
-        let owners = self
-            .owners
-            .iter()
-            .filter(|owner| owner.primary)
-            .map(|owner| {
-                let location = if owner.glob.is_empty() {
-                    "anchor binding".to_owned()
-                } else {
-                    format!("`{}`", owner.glob)
-                };
-                let mut description = format!("owner `{}` ({location})", owner.entity);
-                if let Some(parent) = &owner.parent {
-                    description.push_str(&format!(", child of `{parent}`"));
-                }
-                description
-            })
-            .join(" | ");
-        let history = self
-            .anchors
-            .iter()
-            .find(|anchor| anchor.operation.is_some())
-            .and_then(|anchor| {
-                anchor
-                    .entities
-                    .iter()
-                    .find(|key| key.starts_with("operation."))
-            })
-            .or_else(|| {
-                self.owners
-                    .iter()
-                    .find(|owner| owner.primary)
-                    .map(|owner| &owner.entity)
-            })
-            .or_else(|| {
-                self.anchors
-                    .first()
-                    .and_then(|anchor| anchor.entities.first())
-            });
-        ContractTemplate {
-            file,
-            contract: self,
-            owners: if owners.is_empty() {
-                "unowned"
-            } else {
-                &owners
-            },
-            history: history.map(String::as_str),
-            also_in_scope: self.also_in_scope.groups(),
-            has_operations: self.anchors.iter().any(|anchor| anchor.operation.is_some()),
-        }
-        .render()
-        .expect("rendering edit contract to String is infallible")
     }
 }
 
@@ -240,34 +174,6 @@ impl EditContractBatch {
             items,
         }
     }
-
-    #[must_use]
-    pub fn render_markdown(&self) -> String {
-        let body = join_items(self.items.iter().map(|item| match item {
-            EditContractItem::Ok { file, contract } => contract.render_markdown(file),
-            EditContractItem::Error { file, error } => {
-                format!("# Edit contract: {file}\n\n> {}", error.message)
-            }
-        }));
-        if self.corpus_status == CorpusStatus::Partial {
-            format!(
-                "> Warning: partial spec compilation; rules from unhealthy directories may be missing.\n\n{body}"
-            )
-        } else {
-            body
-        }
-    }
-}
-
-#[derive(Template)]
-#[template(path = "contract.md", escape = "none")]
-struct ContractTemplate<'a> {
-    file: &'a str,
-    contract: &'a EditContract,
-    owners: &'a str,
-    history: Option<&'a str>,
-    also_in_scope: [(&'static str, &'a [String]); 4],
-    has_operations: bool,
 }
 
 struct ContractWorkspace<'b, 'a> {

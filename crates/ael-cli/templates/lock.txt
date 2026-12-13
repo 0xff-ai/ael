@@ -1,0 +1,7 @@
+ael lock: wrote {{ report.path }} — {{ report.entities }} entities ({{ report.signatures }} signatures, {{ report.verifiers }} verifiers, {{ report.labels }} labels)
+{%- if let Some(delta) = report.delta %}
+delta:     {% if delta.items.is_empty() %}no changes{% else %}{{ delta.items.len() }} changed (review each one){% endif %}
+{%- for item in delta.items %}
+  - {{ item }}
+{%- endfor %}
+{%- endif %}

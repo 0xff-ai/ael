@@ -90,7 +90,7 @@ _No semantic AEL changes._
 
 ### Waived in this diff
 {% for w in waived_drift %}
-- `[{{ w.change_id }}]` `{{ w.rule }}`{% if let Some(entity) = w.entity %} on `{{ entity }}`{% endif %} — {{ w.reason }} ({{ w.message }})
+- `[{{ w.change_id }}]` `{{ w.diagnostic.rule }}`{% if let Some(entity) = w.diagnostic.entity %} on `{{ entity }}`{% endif %} — {{ w.reason }} ({{ w.diagnostic.message }})
 {%- endfor %}
 {%- endif %}
 {%- endif %}
@@ -98,6 +98,6 @@ _No semantic AEL changes._
 
 ### Waivers unmatched in this diff
 {% for u in unmatched_waivers %}
-- `[{{ u.change_id }}]` `{{ u.rule }}` on [{{ u.scope }}] — {{ u.reason }} (unmatched in this diff)
+- `[{{ u.change_id }}]` `{{ u.rule }}` on [{{ u.scope|join(", ") }}] — {{ u.reason }} (unmatched in this diff)
 {%- endfor %}
 {%- endif %}

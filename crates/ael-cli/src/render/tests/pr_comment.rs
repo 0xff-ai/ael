@@ -8,8 +8,8 @@ use ael_testkit::TestRepo;
 const MARKER: &str = "<!-- ael-pr-review -->";
 
 fn assert_comment(report: &DiffReport, verdict: &str) -> String {
-    let comment = report.render_pr_comment();
-    assert_eq!(comment, report.render_pr_comment());
+    let comment = crate::render::pr_comment(report);
+    assert_eq!(comment, crate::render::pr_comment(report));
     assert_eq!(comment.matches(MARKER).count(), 1, "{comment}");
     assert_eq!(comment.lines().next(), Some(MARKER));
     assert!(

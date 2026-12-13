@@ -18,8 +18,8 @@ use rstest::rstest;
 use serde_json::{Value, json};
 
 use crate::{
-    accepted_opts, accepted_strict_opts, assert_diag, assert_no_rule, bind_owns, bind_symbols,
-    empty_bind, entity, frozen_head_opts, graph, strict_opts,
+    accepted_opts, accepted_strict_opts, assert_diag, bind_owns, bind_symbols, empty_bind, entity,
+    frozen_head_opts, graph, strict_opts,
 };
 
 const KCL_IMPORTS: &str = "import ael\nimport ael.impl\nimport ael.ref";
@@ -363,11 +363,6 @@ fn diff_handles_aliases_layer3_extra_fields_granularity_and_git_revisions() {
             .iter()
             .any(|fc| fc.field == "custom_tier" && fc.after == Some(json!("gold"))),
         "extension extra field must diff cleanly: {fields:?}"
-    );
-    assert!(
-        report
-            .render_markdown()
-            .contains("Review note (granularity)")
     );
 
     // End-to-end `Engine::diff` against a real Git repo.
@@ -739,7 +734,7 @@ impl.Bind(ref.invariant("positive_output")) {
     repo.commit("drifted state before relock");
     assert_eq!(locker.lock().unwrap().entities, 2);
     let accepted = locker.check(&accepted_strict_opts()).unwrap();
-    assert!(accepted.passed(), "{}", accepted.render_text());
+    assert!(accepted.passed(), "{accepted:?}");
 
     let uncommitted_lock = locker.check(&CheckOptions::default()).unwrap();
     assert!(!uncommitted_lock.passed());
@@ -836,7 +831,7 @@ fn modifying_bound_checks_symbol_or_file_triggers_drift_check_modified(
     for opts in [strict_opts(), accepted_opts()] {
         let report = fixture.check(&opts);
         let clean = report.passed();
-        assert_eq!(clean, modified.is_empty(), "{}", report.render_text());
+        assert_eq!(clean, modified.is_empty(), "{report:?}");
         assert_eq!(report.diagnostics().len(), modified.len());
         let found = hits(report.diagnostics(), Rule::DriftVerifierModified);
         assert_eq!(found.len(), modified.len(), "{found:?}");
@@ -878,7 +873,7 @@ fn lock_anchor_relocation_respelling_and_unrecorded_table() {
     let respelled_body = relocation_body("[impl.symbol(\"a::do_work\")]");
     fixture.spec(&respelled_body);
     let respelled = fixture.check(&accepted_strict_opts());
-    assert!(respelled.passed(), "{}", respelled.render_text());
+    assert!(respelled.passed(), "{respelled:?}");
     assert_eq!(respelled.warning_count(), 0);
 
     // Adding an unrecorded anchor warns `drift/needs-lock` on the operation that binds it.
@@ -1069,213 +1064,6 @@ impl.Bind(ref.invariant("check")) { verified_by = [impl.label("guard")] }
 }
 
 #[test]
-fn diff_emits_drift_invariant_changed_with_source_loc_relocked_label_and_gate_banner() {
-    let mut repo = TestRepo::new();
-    repo.with_kcl_mod("ledger_repo", &[])
-        .spec(
-            "system.k",
-            r#"import ael
-import ael.impl
-import ael.ref
-
-ael.Component("ledger") {
-    title = "Fixture", statement = "Ledger component."
-}
-
-ael.Invariant("wal_before_balance") {
-    category  = "safety"
-    title = "Fixture", statement = "WAL must flush before balance update."
-    scope     = [ref.component("ledger")]
-}
-
-ael.Operation(ref.component("ledger"), "transfer") {
-    title = "Fixture", statement = "Transfer funds."
-    preserves = [ref.invariant("wal_before_balance")]
-}
-
-impl.Bind(ref.component("ledger")) {
-    owns = [impl.glob("src/ledger/**")]
-}
-
-impl.Bind(ref.component("ledger").operation("transfer")) {
-    code = [impl.symbol("Ledger::transfer_count")]
-}
-
-impl.Bind(ref.invariant("wal_before_balance")) {
-    verified_by = [
-        impl.symbol("test_wal_before_balance"),
-        impl.label("wal_barrier"),
-    ]
-}
-"#,
-        )
-        .write(
-            "src/ledger/mod.rs",
-            r#"pub struct Ledger;
-
-impl Ledger {
-    pub fn transfer_count(&self, n: u64) -> u64 {
-        n + 1
-    }
-
-    pub fn guard_wal(&self, n: u64) -> u64 {
-        // @ael-label wal_barrier
-        if n == 0 {
-            return 0;
-        }
-        n
-    }
-}
-"#,
-        )
-        .write(
-            "tests/ledger_tests.rs",
-            "#[test]\nfn test_wal_before_balance() {\n    assert_eq!(1, 1);\n}\n",
-        );
-
-    let mut engine = Engine::new(EngineConfig::new(repo.root())).unwrap();
-    engine.lock().expect("write baseline lock");
-    let v1 = repo.commit("v1 baseline with lock");
-
-    // 1. Edit only `transfer_count` (without touching `@ael-label wal_barrier`):
-    //    emits `drift/invariant-changed` (warning-only, non-breaking).
-    repo.write(
-        "src/ledger/mod.rs",
-        r#"pub struct Ledger;
-
-impl Ledger {
-    pub fn transfer_count(&self, n: u64) -> u64 {
-        n + 2
-    }
-
-    pub fn guard_wal(&self, n: u64) -> u64 {
-        // @ael-label wal_barrier
-        if n == 0 {
-            return 0;
-        }
-        n
-    }
-}
-"#,
-    );
-
-    let warning_diff = engine
-        .diff(&GitRev::parse(&v1).unwrap(), &DiffTarget::Worktree)
-        .unwrap();
-
-    // Invariant drift uses `Rule::DriftInvariantChanged`, cites triggering file + symbol,
-    // and attaches source `loc` in `src/ledger/mod.rs` (not `.ael/system.k`).
-    assert_no_rule(
-        &warning_diff.drift_findings,
-        Rule::ArchInvariantCoverage,
-        "ael diff must not misuse arch/invariant-coverage",
-    );
-    let inv_diag = warning_diff
-        .drift_findings
-        .iter()
-        .find(|d| d.rule == Rule::DriftInvariantChanged)
-        .unwrap_or_else(|| {
-            panic!(
-                "expected drift/invariant-changed, got: {:?}",
-                warning_diff.drift_findings
-            )
-        });
-    assert_eq!(inv_diag.severity, Severity::Warning);
-    assert!(
-        inv_diag.message.contains("src/ledger/mod.rs")
-            && inv_diag.message.contains("Ledger::transfer_count")
-            && inv_diag.message.contains("verified by:"),
-        "unexpected invariant drift message: {}",
-        inv_diag.message
-    );
-    let loc = inv_diag.loc.as_ref().expect("source provenance loc");
-    assert!(
-        loc.file.ends_with("src/ledger/mod.rs"),
-        "loc must point to changed source file, not .ael/system.k: {loc:?}"
-    );
-    assert_eq!(loc.line, 4);
-
-    // `render_markdown_with_gate(true)` prints explicit PASS banner when only warnings exist,
-    // while `render_markdown()` omits the gate banner.
-    assert!(!warning_diff.has_breaking_changes());
-    assert!(!warning_diff.render_markdown().contains("**Gate:**"));
-    let pass_md = warning_diff.render_markdown_with_gate(true);
-    assert!(
-        pass_md.contains("**Gate:** PASS (warnings do not fail --fail-on-breaking)"),
-        "expected PASS gate line in gated markdown:\n{pass_md}"
-    );
-
-    // 2. Now edit the `@ael-label wal_barrier` critical section WITHOUT re-locking:
-    //    `ael diff --fail-on-breaking` MUST block with `drift/label-modified` (Error).
-    repo.write(
-        "src/ledger/mod.rs",
-        r#"pub struct Ledger;
-
-impl Ledger {
-    pub fn transfer_count(&self, n: u64) -> u64 {
-        n + 2
-    }
-
-    pub fn guard_wal(&self, n: u64) -> u64 {
-        // @ael-label wal_barrier
-        if n == 0 {
-            return 42;
-        }
-        n
-    }
-}
-"#,
-    );
-
-    let unlocked_diff = engine
-        .diff(&GitRev::parse(&v1).unwrap(), &DiffTarget::Worktree)
-        .unwrap();
-    assert_diag(
-        &unlocked_diff.drift_findings,
-        Rule::DriftLabelModified,
-        Some(Severity::Error),
-        "wal_barrier",
-        "label drift without a re-lock",
-    );
-    assert!(unlocked_diff.has_breaking_changes());
-    let fail_md = unlocked_diff.render_markdown_with_gate(true);
-    assert!(
-        fail_md.contains("**Gate:** FAIL"),
-        "expected FAIL gate line in gated markdown:\n{fail_md}"
-    );
-
-    // 3. Re-lock `.ael/ael.lock` via `engine.lock()`: a matching re-lock passes automation
-    //    and renders in `Locked changes — review required`.
-    let lock_report = engine.lock().expect("re-lock lockfile");
-    let lock_txt = lock_report.render_text();
-    assert!(
-        lock_txt.contains("delta:     1 changed")
-            && lock_txt.contains("label `wal_barrier` on `invariant.wal_before_balance` (updated)"),
-        "expected the lock delta to list only the label (bodies are not locked):\n{lock_txt}"
-    );
-
-    let relocked_diff = engine
-        .diff(&GitRev::parse(&v1).unwrap(), &DiffTarget::Worktree)
-        .unwrap();
-    assert!(
-        !relocked_diff.has_breaking_changes(),
-        "a matching re-lock must pass automation: {:?}",
-        relocked_diff.diff.breaking_changes
-    );
-    assert_eq!(relocked_diff.locked_changes.len(), 1);
-    assert_eq!(
-        relocked_diff.locked_changes[0].status,
-        ael_engine::LockedChangeStatus::Relocked
-    );
-    let review_md = relocked_diff.render_markdown_with_gate(true);
-    assert!(
-        review_md.contains("Locked changes — review required")
-            && review_md.contains("**Gate:** PASS (review required"),
-        "expected review-required section in gated markdown:\n{review_md}"
-    );
-}
-
-#[test]
 fn base_protected_lock_handles_test_only_edits_fake_relock_stale_restore_and_removed_verifiers() {
     let mut repo = TestRepo::new();
     repo.with_kcl_mod("repo", &[])
@@ -1390,144 +1178,6 @@ impl.Bind(ref.component("core")) { owns = [impl.glob("src/**")] }
 }
 
 #[test]
-fn non_waivable_lock_waiver_fails_check_and_diff_while_waivable_drift_waiver_applies_in_both() {
-    let mut repo = TestRepo::new();
-    repo.with_kcl_mod("repo", &[])
-        .spec(
-            "system.k",
-            r#"import ael
-import ael.impl
-import ael.ref
-
-ael.Component("a") {
-    title = "Fixture", statement = "Component A."
-    forbids = [ref.component("b")]
-    preserves = [ref.invariant("checked")]
-}
-ael.Component("b") { title = "Fixture", statement = "Component B." }
-ael.Invariant("checked") {
-    category = "safety"
-    title = "Fixture", statement = "Checked invariant."
-    scope = [ref.component("a")]
-}
-impl.Bind(ref.component("a")) { owns = [impl.glob("src/a.rs")] }
-impl.Bind(ref.component("b")) { owns = [impl.glob("src/b.rs")] }
-impl.Bind(ref.invariant("checked")) { verified_by = [impl.symbol("test_checked")] }
-"#,
-        )
-        .write("src/a.rs", "pub fn alpha() {}\n")
-        .write("src/b.rs", "pub fn beta() {}\n")
-        .write("tests/check_test.rs", "#[test]\nfn test_checked() {}\n");
-
-    let mut engine = Engine::new(EngineConfig::new(repo.root())).unwrap();
-    engine.lock().expect("lock baseline");
-    let v1 = repo.commit("v1");
-
-    // 1. Waiver targeting `drift/verifier-modified` MUST be rejected in BOTH `check` and `diff`.
-    repo.spec(
-        "changes/bad_waiver.k",
-        r#"import ael.change
-import ael.ref
-
-change.Change("bad_waiver") {
-    title = "Fixture", statement = "Try to waive verifier-modified."
-    rationale = "Should be rejected."
-    base = "HEAD"
-    waivers = [
-        change.Waiver {
-            rule = "drift/verifier-modified"
-            scope = [ref.invariant("checked")]
-            reason = "Not allowed."
-        }
-    ]
-}
-"#,
-    );
-    let chk = engine.check(&accepted_opts()).unwrap();
-    assert!(!chk.passed());
-    assert_diag(
-        chk.diagnostics(),
-        Rule::ModelInvalidWaiver,
-        Some(Severity::Error),
-        "drift/verifier-modified",
-        "check rejects lock rule waiver",
-    );
-    let dff = engine
-        .diff(&GitRev::parse(&v1).unwrap(), &DiffTarget::Worktree)
-        .unwrap();
-    assert!(dff.has_breaking_changes());
-    assert_diag(
-        &dff.drift_findings,
-        Rule::ModelInvalidWaiver,
-        Some(Severity::Error),
-        "drift/verifier-modified",
-        "diff rejects lock rule waiver",
-    );
-
-    // 2. Replace with a valid scoped waiver on `arch/forbidden-dep` plus an unused waiver on
-    //    `drift/signature-changed`: both `check` and `diff` apply the waiver, suppress breaking,
-    //    and report applied + unused waivers cleanly.
-    repo.spec(
-        "changes/bad_waiver.k",
-        r#"import ael.change
-import ael.ref
-
-change.Change("mig_dep") {
-    title = "Fixture", statement = "Temporary forbidden import waiver."
-    rationale = "Migration in flight."
-    base = "HEAD"
-    waivers = [
-        change.Waiver {
-            rule = "arch/forbidden-dep"
-            scope = [ref.component("a")]
-            reason = "Temporary call during split."
-        }
-        change.Waiver {
-            rule = "drift/signature-changed"
-            scope = [ref.component("b")]
-            reason = "Unused placeholder."
-        }
-    ]
-}
-"#,
-    );
-    repo.write(
-        "src/a.rs",
-        "use crate::b::beta;\npub fn alpha() { beta(); }\n",
-    );
-
-    let chk_waived = engine.check(&accepted_opts()).unwrap();
-    assert!(
-        chk_waived.passed(),
-        "waived forbidden-dep should pass check"
-    );
-    let chk_txt = chk_waived.render_text();
-    assert!(
-        chk_txt.contains("waived:")
-            && chk_txt.contains("arch/forbidden-dep")
-            && chk_txt.contains("unused waivers:")
-            && chk_txt.contains("drift/signature-changed"),
-        "expected both applied and unused waivers in check text:\n{chk_txt}"
-    );
-
-    let dff_waived = engine
-        .diff(&GitRev::parse(&v1).unwrap(), &DiffTarget::Worktree)
-        .unwrap();
-    assert!(
-        !dff_waived.has_breaking_changes(),
-        "waived forbidden-dep must not fail diff --fail-on-breaking: {:?}",
-        dff_waived.diff.breaking_changes
-    );
-    assert_eq!(dff_waived.waived_drift.len(), 1);
-    assert_eq!(dff_waived.unmatched_waivers.len(), 1);
-    let dff_md = dff_waived.render_markdown();
-    assert!(
-        dff_md.contains("Waived in this diff") && dff_md.contains("unmatched in this diff"),
-        "expected waived + unmatched waiver sections in diff markdown:\n{dff_md}"
-    );
-}
-
-#[test]
 fn shared_symbol_body_edit_passes_signature_drift_dedups_and_lock_preflight() {
     let spec = r#"
 ael.Component("core") { title = "Fixture", statement = "Core." }
@@ -1544,13 +1194,13 @@ impl.Bind(ref.component("core").operation("run")) { code = [impl.symbol("run", f
     fixture.write("src/lib.rs", "pub fn run() -> i32 { 2 }\n");
     let mut cold = fixture.cold();
     let body = cold.check(&strict_opts()).unwrap();
-    assert!(body.diagnostics().is_empty(), "{}", body.render_text());
+    assert!(body.diagnostics().is_empty(), "{body:?}");
 
     // A signature edit is one deduplicated finding, owned by the operation.
     fixture.write("src/lib.rs", "pub fn run() -> i64 { 2 }\n");
     let drifted = cold.check(&strict_opts()).unwrap();
     let [signature] = drifted.diagnostics() else {
-        panic!("expected one finding:\n{}", drifted.render_text());
+        panic!("expected one finding:\n{drifted:?}");
     };
     assert_eq!(signature.rule, Rule::DriftSignatureChanged);
     let owner = signature.entity.as_ref().map(|e| e.kind);
@@ -1845,7 +1495,7 @@ impl.Bind(ref.component("nested")) { owns = [impl.glob("src/vendor/child.ts")] }
     fixture.write("src/caller.ts", import);
 
     let report = fixture.check(&frozen_head_opts());
-    assert!(!report.passed(), "{}", report.render_text());
+    assert!(!report.passed(), "{report:?}");
     let forbidden = only(report.diagnostics(), Rule::ArchForbiddenDep);
     assert_eq!(forbidden.entity.as_ref().unwrap().id.as_str(), "b");
     let decisions: Vec<_> = forbidden
@@ -2124,7 +1774,7 @@ fn lock_records_signatures_verifiers_and_labels_but_no_code_bodies_or_files() {
     fixture.write("src/data.txt", "mode = relaxed\n");
     fixture.write("src/lib.rs", &LOCK_LIB.replace("x * 2", "x * 3"));
     let clean = fixture.check(&strict_opts());
-    assert!(clean.diagnostics().is_empty(), "{}", clean.render_text());
+    assert!(clean.diagnostics().is_empty(), "{clean:?}");
     assert!(fixture.engine.lock_is_current().unwrap());
 }
 
@@ -2138,9 +1788,9 @@ fn lock_entries_the_spec_no_longer_binds_need_lock_until_relocked() {
 
     // The spec edit and the relock are `.ael/` changes, accepted as an architect would.
     let report = fixture.check(&accepted_opts());
-    assert!(report.passed(), "{}", report.render_text());
+    assert!(report.passed(), "{report:?}");
     let leftovers = hits(report.diagnostics(), Rule::DriftNeedsLock);
-    assert_eq!(leftovers.len(), 2, "{}", report.render_text());
+    assert_eq!(leftovers.len(), 2, "{report:?}");
     assert!(leftovers.iter().all(|d| d.severity == Severity::Warning));
     let operation = |d: &&AgentDiagnostic| {
         d.entity
@@ -2157,11 +1807,7 @@ fn lock_entries_the_spec_no_longer_binds_need_lock_until_relocked() {
 
     fixture.lock();
     let relocked = fixture.check(&accepted_strict_opts());
-    assert!(
-        relocked.diagnostics().is_empty(),
-        "{}",
-        relocked.render_text()
-    );
+    assert!(relocked.diagnostics().is_empty(), "{relocked:?}");
 }
 
 #[test]
@@ -2347,69 +1993,6 @@ fn python_forbidden_import_precedent_reads_the_same_name_through_an_allowed_modu
             "precedent: api/good.py:1 imports `Client` from `facade` (component.facade)."
                 .to_owned()
         )
-    );
-}
-
-#[test]
-fn diff_flags_added_kcl_mod_ignore_as_breaking_and_removed_ignore_as_non_breaking() {
-    let mut repo = TestRepo::new();
-    repo.write(
-        ".ael/kcl.mod",
-        "[package]\nname = \"repo\"\n\n[dependencies]\nael = { path = \".gen/ael\" }\n\n[ael]\nignore = [\"legacy/**\"]\n",
-    )
-    .spec(
-        "system.k",
-        r#"import ael
-import ael.impl
-import ael.ref
-
-ael.Component("engine") { title = "Engine", statement = "Engine." }
-impl.Bind(ref.component("engine")) { owns = [impl.glob("packages/engine/src/**")] }
-"#,
-    )
-    .write("packages/engine/src/index.ts", "export const x = 1;\n");
-    let base = GitRev::parse(repo.commit("base")).unwrap();
-
-    // Adding an ignore pattern (even for an unowned path) must be flagged under Breaking changes.
-    repo.write(
-        ".ael/kcl.mod",
-        "[package]\nname = \"repo\"\n\n[dependencies]\nael = { path = \".gen/ael\" }\n\n[ael]\nignore = [\"legacy/**\", \"packages/unowned/**\"]\n",
-    );
-    let head_added =
-        DiffTarget::Revision(GitRev::parse(repo.commit("add ignore pattern")).unwrap());
-    let mut engine = Engine::new(EngineConfig::new(repo.root())).unwrap();
-    let report = engine.diff(&base, &head_added).unwrap();
-    assert!(report.has_breaking_changes(), "{report:?}");
-    assert!(
-        report.diff.breaking_changes.iter().any(|bc| matches!(
-            bc,
-            BreakingChange::ConfigChanged { field, detail }
-                if field == "kcl.mod [ael].ignore" && detail.contains("packages/unowned/**")
-        )),
-        "{:?}",
-        report.diff.breaking_changes
-    );
-    let md = report.render_markdown();
-    assert!(md.contains("## Breaking changes"), "{md}");
-    assert!(md.contains("packages/unowned/**"), "{md}");
-
-    // Removing an ignore pattern tightens coverage and must not be breaking.
-    let mid = GitRev::parse(match &head_added {
-        DiffTarget::Revision(r) => r.as_str().to_owned(),
-        DiffTarget::Worktree => unreachable!(),
-    })
-    .unwrap();
-    repo.write(
-        ".ael/kcl.mod",
-        "[package]\nname = \"repo\"\n\n[dependencies]\nael = { path = \".gen/ael\" }\n\n[ael]\nignore = [\"legacy/**\"]\n",
-    );
-    let head_removed =
-        DiffTarget::Revision(GitRev::parse(repo.commit("remove ignore pattern")).unwrap());
-    let report_removed = engine.diff(&mid, &head_removed).unwrap();
-    assert!(
-        !report_removed.has_breaking_changes(),
-        "{:?}",
-        report_removed.diff.breaking_changes
     );
 }
 

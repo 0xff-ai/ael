@@ -1,46 +1,46 @@
 {% include "compile_warning.md" -%}
-# History: `{{ entity }}`
-{% if let Some(sub) = subtype %}
+# History: `{{ report.entity }}`
+{% if let Some(sub) = report.subtype %}
 - **Subtype:** `{{ sub }}`
 {%- endif %}
-{%- if let Some(al) = aliases %}
-- **Aliases:** {{ al }}
+{%- if !report.aliases.is_empty() %}
+- **Aliases:** {{ report.aliases|join(", ") }}
 {%- endif %}
-{%- if let Some(owner) = owning_component %}
+{%- if let Some(owner) = report.owning_component %}
 - **Owning component:** `{{ owner }}`
 {%- endif %}
-{%- if let Some(defined_at) = loc %}
-- **Defined at:** `{{ defined_at }}`
+{%- if let Some(defined_at) = report.loc %}
+- **Defined at:** `{{ defined_at.file.display() }}:{{ defined_at.line }}`
 {%- endif %}
-{%- if let Some(stmt) = headline %}
+{%- if let Some(stmt) = report.headline %}
 - **Statement:** {{ stmt }}
 {%- endif %}
-{%- if let Some(desc) = description %}
+{%- if let Some(desc) = report.description %}
 - **Description:** {{ desc }}
 {%- endif %}
-{%- if let Some(rat) = rationale %}
+{%- if let Some(rat) = report.rationale %}
 - **Rationale:** {{ rat }}
 {%- endif %}
-{%- if !rejected_alternatives.is_empty() %}
+{%- if !report.rejected_alternatives.is_empty() %}
 - **Rejected alternatives:**
-{%- for alt in rejected_alternatives %}
-  - `{{ alt.name }}`: {{ alt.reason }}
+{%- for (name, reason) in report.rejected_alternatives %}
+  - `{{ name }}`: {{ reason }}
 {%- endfor %}
 {%- endif %}
 
 ## Governing decisions
-{% if governing_decisions.is_empty() %}
+{% if report.governing_decisions.is_empty() %}
 _No live governing `Decision` entities._
 {%- else %}
-{% for dec in governing_decisions %}
+{% for dec in report.governing_decisions %}
 ### `{{ dec.key }}`
 
 - **Statement:** {{ dec.statement }}
 - **Rationale:** {{ dec.rationale }}
 {%- if !dec.rejected_alternatives.is_empty() %}
 - **Rejected alternatives:**
-{%- for alt in dec.rejected_alternatives %}
-  - `{{ alt.name }}`: {{ alt.reason }}
+{%- for (name, reason) in dec.rejected_alternatives %}
+  - `{{ name }}`: {{ reason }}
 {%- endfor %}
 {%- endif %}
 {% endfor %}
@@ -59,10 +59,10 @@ _No live governing `Decision` entities._
 {{ block }}
 {%- endfor %}
 {%- endif %}
-{%- if !assumptions.is_empty() %}
+{%- if !report.assumptions.is_empty() %}
 
 ## Linked assumptions
-{% for asm in assumptions %}
+{% for asm in report.assumptions %}
 - `{{ asm.key }}` [{{ asm.status }}]: {{ asm.statement }} _(if broken: {{ asm.if_broken }})_
 {%- endfor %}
 {%- endif %}

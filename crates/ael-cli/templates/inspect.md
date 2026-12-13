@@ -34,7 +34,7 @@ _Verifiers are resolved anchors, not executed by `ael` — run your test suite._
 ## Anchors & behavior
 {%- if !related_anchors.is_empty() || !unresolved_anchors.is_empty() %}
 {% for a in related_anchors %}
-- `{{ a.anchor }}` (`{{ a.entity }}`) → `{{ a.file }}:{{ a.start_line }}-{{ a.end_line }}`{{ a.badges }}
+- `{{ a.anchor }}` (`{{ a.entity }}`) → `{{ a.file }}:{{ a.start_line }}-{{ a.end_line }}`{% if let Some(kind) = a.locked %} [LOCKED: {{ kind }}]{% endif %}{% if a.dirty %} [DIRTY]{% endif %}
 {%- endfor %}
 {% for a in unresolved_anchors %}
 - `{{ a.anchor }}` (`{{ a.entity }}`) → [UNRESOLVED — symbol missing or ambiguous]
@@ -49,8 +49,8 @@ _Legend: {{ legend }}._
 ### Snippets
 {% for s in snippets %}
 #### `{{ s.anchor }}` (`{{ s.file }}:{{ s.start_line }}-{{ s.end_line }}`{% if s.truncated %} [TRUNCATED]{% endif %})
-```{{ s.lang }}
-{{ s.body }}
+```{{ self::code_fence_lang(s.file) }}
+{{ s.body.trim_end_matches('\n') }}
 ```
 {% endfor %}
 {%- endif %}
