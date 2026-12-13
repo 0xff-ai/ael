@@ -117,7 +117,7 @@ pub fn md_cell(text: &str) -> String {
 }
 
 /// Join items as inline code, separated by commas.
-pub(crate) fn code_list<T: fmt::Display>(items: impl IntoIterator<Item = T>) -> String {
+pub fn code_list<T: fmt::Display>(items: impl IntoIterator<Item = T>) -> String {
     items
         .into_iter()
         .format_with(", ", |item, f| f(&format_args!("`{item}`")))

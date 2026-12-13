@@ -447,7 +447,7 @@ ael.Component("ael_engine") {
     aliases = ["drift", "evolution"]
     title = "AEL Engine"
     parent = ref.component("core")
-    statement = "Stateful synchronous session engine joining KCL specs, Tree-sitter ASTs, and Git history for check, lock, contract, map, context, diff, history, scan, and reconcile."
+    statement = "Stateful synchronous session engine joining KCL specs, Tree-sitter ASTs, and Git history for check, lock, contract, map, context, diff, history, scan, and reconcile. Supplies live ontology, rule, language, and manifest references."
     uses = [
         ael.Use(ref.component("ael_model")) {
             purpose = "Builds semantic graphs, evaluates static rules, computes diffs, and serializes lockfiles."
@@ -492,10 +492,10 @@ ael.Component("ael_engine") {
 ael.Component("ael_cli") {
     title = "AEL CLI & Daemon"
     parent = ref.component("cli_and_dist")
-    statement = "Command-line entrypoint, per-worktree UDS/HTTP Workbench daemon, Claude Code and Git pre-commit hooks, interactive setup, doctor, and watch loop."
+    statement = "Command-line entrypoint, handbook and reference dispatcher for `ael doc`, per-worktree UDS/HTTP Workbench daemon, Claude Code and Git pre-commit hooks, interactive setup, doctor, and watch loop."
     uses = [
         ael.Use(ref.component("ael_engine")) {
-            purpose = "Delegates all check, lock, contract, map, context, diff, history, scan, reconcile, and doc operations to Engine."
+            purpose = "Delegates all check, lock, contract, map, context, diff, history, scan, and reconcile operations to Engine. Combines live reference data with handbook chapters and command help."
             via = [ref.interface("engine_session_api"), ref.interface("workbench_json_schema_registry")]
         }
         ael.Use(ref.component("ael_model")) {

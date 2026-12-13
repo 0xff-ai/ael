@@ -19,7 +19,7 @@ use std::process::{Command, Output};
 use ael_testkit::TestRepo;
 
 const README: &str = include_str!("../../../README.md");
-const WORKFLOW_GUIDE: &str = include_str!("../../ael-engine/guides/workflow.md");
+const WORKFLOW_GUIDE: &str = include_str!("../../../handbook/workflow.md");
 
 struct Block {
     lang: String,

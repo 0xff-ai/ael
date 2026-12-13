@@ -521,15 +521,29 @@ impl.Bind(ref.component("store")) {
     }
 
     #[test]
-    fn doc_report_schema_matches_ael_doc_json() {
-        for topics in [
-            vec!["rules".to_owned()],
-            vec!["impl.Bind".to_owned()],
-            vec![],
+    fn doc_report_schema_accepts_sections_with_and_without_rules() {
+        for (topic, kind) in [
+            ("rules", "rules"),
+            ("impl.Bind", "schema"),
+            ("index", "index"),
         ] {
+            let rules = (topic == "rules").then(|| crate::rules_reference(None).unwrap());
             assert_report_schema(
                 "DocReport",
-                crate::doc_reference(&topics, true).expect("doc report"),
+                crate::DocReport {
+                    topics: if topic == "index" {
+                        vec![]
+                    } else {
+                        vec![topic.into()]
+                    },
+                    full: true,
+                    sections: vec![crate::DocSection {
+                        topic: topic.into(),
+                        kind: kind.into(),
+                        markdown: String::new(),
+                        rules,
+                    }],
+                },
             );
         }
     }

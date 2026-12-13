@@ -1,27 +1,27 @@
-//! Live ontology schema and rule introspection for the CLI and the Workbench.
+//! Live reference data for the CLI and the Workbench.
 
 use std::fmt::Write as _;
 
-use ael_ast::LanguageId;
-use ael_kcl::CompactTemplateState;
-use ael_model::{Rule, RuleCategory, Severity, VariantArray as _};
-use askama::Template;
+use ael_ast::{EXCLUDED_DIRS, LanguageId};
+use ael_model::{PackId, Rule, RuleCategory, Severity, VariantArray as _};
 use itertools::Itertools as _;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
+use crate::drift::DEFAULT_PRODUCTION_IGNORES;
 use crate::error::{EngineError, EngineResult};
-use crate::guide::GuideTopic;
+use crate::ignore::AUTO_IGNORE_DIRS;
 use crate::render::{code_list, md_cell};
 use crate::session::DepthAdvisory;
 
 pub use ael_kcl::{
-    FieldDoc, FieldRequirement, FunctionDoc, InheritedFieldDoc, ModuleDoc, OntologyReference,
-    SchemaDoc, TypeAliasDoc,
+    CompactTemplateState, FieldDoc, FieldRequirement, FunctionDoc, InheritedFieldDoc, ModuleDoc,
+    OntologyReference, SchemaDoc, TypeAliasDoc, load_ontology_reference as ontology,
 };
 
-/// Single resolved documentation section returned by [`doc_reference`].
+/// One section of an `ael doc` report.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[schemars(description = "Single resolved documentation section returned by [`doc_reference`].")]
 pub struct DocSection {
     pub topic: String,
     pub kind: String,
@@ -69,241 +69,33 @@ impl DocReport {
     }
 }
 
-/// Resolve one or more unified documentation topics (`overview`, `authoring`, `workflow`,
-/// `kcl.mod`, `schema`, `rules`, `languages`, rule categories/slugs, or ontology modules/schemas/types/functions).
-///
-/// When `topics` is empty, returns a compact documentation index (`< 1.5 KB`). When `full` is
-/// `false`, `"schema"` renders the compact schema index, `"rules"` renders a 1-line-per-rule
-/// summary table, and individual schema topics render compact KCL templates with deduplicated
-/// module headings and single-pass helper inlining.
-///
-/// # Errors
-/// Returns [`EngineError::UnknownTopic`] if any requested topic does not match a known guide,
-/// rule category/slug, or ontology schema/type/function/module.
-pub fn doc_reference(topics: &[String], full: bool) -> EngineResult<DocReport> {
-    let normalized: Vec<String> = topics
-        .iter()
-        .map(|t| t.trim())
-        .filter(|t| !t.is_empty())
-        .map(str::to_owned)
-        .collect();
-
-    if normalized.is_empty() {
-        return Ok(DocReport {
-            topics: Vec::new(),
-            full,
-            sections: vec![DocSection {
-                topic: "index".to_owned(),
-                kind: "index".to_owned(),
-                markdown: render_doc_index(),
-                rules: None,
-            }],
-        });
-    }
-
-    let full_ontology = ael_kcl::load_ontology_reference();
-    let mut template_state = CompactTemplateState::default();
-    if !full {
-        for raw_topic in &normalized {
-            if let Some(filtered) = resolve_schema_only_filter(raw_topic, &full_ontology) {
-                for module in &filtered.modules {
-                    for schema in &module.schemas {
-                        template_state.rendered_schemas.insert(schema.name.clone());
-                    }
-                }
-            }
-        }
-    }
-
-    let mut sections = Vec::with_capacity(normalized.len());
-
-    for raw_topic in &normalized {
-        sections.push(resolve_doc_topic(
-            raw_topic,
-            full,
-            &full_ontology,
-            &mut template_state,
-        )?);
-    }
-
-    Ok(DocReport {
-        topics: normalized,
-        full,
-        sections,
-    })
+/// Example configuration and ignore defaults used by initialization and indexing.
+pub struct ManifestReference {
+    pub example: String,
+    pub excluded_dirs: &'static [&'static str],
+    pub production_ignores: &'static [&'static str],
+    pub auto_ignore_dirs: &'static [&'static str],
 }
 
-fn resolve_schema_only_filter(
-    raw_topic: &str,
-    full_ontology: &OntologyReference,
-) -> Option<OntologyReference> {
-    let lower = raw_topic.to_ascii_lowercase();
-    if lower == LANGUAGES_TOPIC {
-        return None;
+/// Build the example with the same generator as `ael init`.
+#[must_use]
+pub fn manifest() -> ManifestReference {
+    ManifestReference {
+        example: ael_kcl::render_manifest(
+            "my_service",
+            &[PackId::Security],
+            &["fixtures/**".to_owned(), "generated/**".to_owned()],
+        ),
+        excluded_dirs: &EXCLUDED_DIRS,
+        production_ignores: DEFAULT_PRODUCTION_IGNORES,
+        auto_ignore_dirs: AUTO_IGNORE_DIRS,
     }
-    if matches!(lower.as_str(), "schema" | "rules") || raw_topic.parse::<GuideTopic>().is_ok() {
-        return None;
-    }
-    if is_exact_schema_name(raw_topic, full_ontology) {
-        return full_ontology.filter(raw_topic);
-    }
-    if rules_reference(Some(raw_topic)).is_ok() {
-        return None;
-    }
-    full_ontology.filter(raw_topic)
 }
-
-fn resolve_doc_topic(
-    raw_topic: &str,
-    full: bool,
-    full_ontology: &OntologyReference,
-    template_state: &mut CompactTemplateState,
-) -> EngineResult<DocSection> {
-    let lower = raw_topic.to_ascii_lowercase();
-
-    if lower == LANGUAGES_TOPIC {
-        template_state.last_module = None;
-        return Ok(DocSection {
-            topic: LANGUAGES_TOPIC.to_owned(),
-            kind: LANGUAGES_TOPIC.to_owned(),
-            markdown: render_languages(),
-            rules: None,
-        });
-    }
-
-    if lower == "schema" {
-        template_state.last_module = None;
-        let markdown = if full {
-            full_ontology.render_markdown()
-        } else {
-            full_ontology.render_compact_index()
-        };
-        return Ok(DocSection {
-            topic: "schema".to_owned(),
-            kind: "schema".to_owned(),
-            markdown,
-            rules: None,
-        });
-    }
-
-    if lower == "rules" {
-        template_state.last_module = None;
-        let reference = rules_reference(None)?;
-        let markdown = if full {
-            reference.render_markdown()
-        } else {
-            reference.render_compact_table()
-        };
-        return Ok(DocSection {
-            topic: "rules".to_owned(),
-            kind: "rules".to_owned(),
-            markdown,
-            rules: Some(reference),
-        });
-    }
-
-    if let Ok(guide) = raw_topic.parse::<GuideTopic>() {
-        template_state.last_module = None;
-        return Ok(DocSection {
-            topic: guide.slug().to_owned(),
-            kind: "guide".to_owned(),
-            markdown: guide.markdown().to_owned(),
-            rules: None,
-        });
-    }
-
-    // Preserve exact case-sensitive PascalCase schema lookups (notably `Bind` vs rule category
-    // `bind`) before falling back to case-insensitive rule categories.
-    if is_exact_schema_name(raw_topic, full_ontology)
-        && let Some(reference) = full_ontology.filter(raw_topic)
-    {
-        let markdown = if full {
-            reference.render_markdown()
-        } else {
-            reference.render_compact_templates(full_ontology, template_state)
-        };
-        return Ok(DocSection {
-            topic: raw_topic.to_owned(),
-            kind: "schema".to_owned(),
-            markdown,
-            rules: None,
-        });
-    }
-
-    if let Ok(rules) = rules_reference(Some(raw_topic)) {
-        template_state.last_module = None;
-        let topic = if rules.rules.len() == 1 {
-            rules.rules[0].slug.clone()
-        } else {
-            lower
-        };
-        return Ok(DocSection {
-            topic,
-            kind: "rules".to_owned(),
-            markdown: rules.render_markdown(),
-            rules: Some(rules),
-        });
-    }
-
-    if let Some(reference) = full_ontology.filter(raw_topic) {
-        let markdown = if full {
-            reference.render_markdown()
-        } else {
-            reference.render_compact_templates(full_ontology, template_state)
-        };
-        return Ok(DocSection {
-            topic: raw_topic.to_owned(),
-            kind: "schema".to_owned(),
-            markdown,
-            rules: None,
-        });
-    }
-
-    Err(EngineError::UnknownTopic(raw_topic.to_owned()))
-}
-
-fn is_exact_schema_name(query: &str, full_ontology: &OntologyReference) -> bool {
-    if !query.chars().next().is_some_and(|c| c.is_ascii_uppercase()) {
-        return false;
-    }
-    full_ontology
-        .modules
-        .iter()
-        .any(|m| m.schemas.iter().any(|s| s.name == query))
-}
-
-struct DocIndexGuide {
-    slug: &'static str,
-    description: &'static str,
-}
-
-#[derive(Template)]
-#[template(path = "doc_index.md", escape = "none")]
-struct DocIndexTemplate {
-    guides: Vec<DocIndexGuide>,
-    categories: String,
-}
-
-fn render_doc_index() -> String {
-    let guides = GuideTopic::ALL
-        .iter()
-        .map(|topic| DocIndexGuide {
-            slug: topic.slug(),
-            description: topic.description(),
-        })
-        .collect();
-    let categories = code_list(RuleCategory::VARIANTS.iter().map(AsRef::<str>::as_ref));
-    DocIndexTemplate { guides, categories }
-        .render()
-        .expect("doc_index.md template renders")
-}
-
-/// Doc topic that lists the supported source languages.
-const LANGUAGES_TOPIC: &str = "languages";
 
 /// Render `ael doc languages` from [`LanguageId`]: extensions, `@ael-label` comment forms,
 /// symbol separators and per-language notes.
-fn render_languages() -> String {
+#[must_use]
+pub fn render_languages() -> String {
     let mut out = String::from(
         "# Languages\n\nAEL parses these languages with Tree-sitter. A file's extension picks its language.\n",
     );
@@ -564,72 +356,8 @@ mod tests {
     }
 
     #[test]
-    fn doc_reference_empty_index_is_compact_and_complete() {
-        let report = doc_reference(&[], false).expect("empty doc index");
-        assert!(report.topics.is_empty());
-        assert!(!report.full);
-        assert_eq!(report.sections.len(), 1);
-        assert_eq!(report.sections[0].kind, "index");
-
-        let md = report.render_markdown();
-        assert!(
-            md.len() < 2 * 1024,
-            "expected compact doc index < 2 KB, got {} bytes",
-            md.len()
-        );
-        for needle in [
-            "`overview`",
-            "`authoring`",
-            "`workflow`",
-            "`kcl.mod`",
-            "`schema`",
-            "`ael`",
-            "`ael.ref`",
-            "`ael.impl`",
-            "`ael.change`",
-            "`packs.security`",
-            "`rules`",
-            "`model`",
-            "`arch`",
-            "`security`",
-            "`bind`",
-            "`drift`",
-            "`lint`",
-            "ael doc authoring",
-            "ael doc Component impl.Bind kcl.mod",
-            "ael doc arch/forbidden-dep",
-            "--full",
-        ] {
-            assert!(md.contains(needle), "doc index missing `{needle}`:\n{md}");
-        }
-    }
-
-    #[test]
-    fn doc_reference_rejects_command_names_and_the_cli_only_commands_topic() {
-        for topic in [
-            "map", "contract", "inspect", "history", "scan", "check", "diff", "lock", "init",
-            "hook", "mcp", "serve", "commands",
-        ] {
-            let err = doc_reference(&[topic.to_owned()], false)
-                .expect_err("command names are not engine doc topics");
-            assert!(
-                matches!(&err, EngineError::UnknownTopic(t) if t == topic),
-                "unexpected error for `{topic}`: {err}"
-            );
-        }
-        let index = doc_reference(&[], false)
-            .expect("doc index")
-            .render_markdown();
-        assert!(!index.contains("`commands`"), "{index}");
-    }
-
-    #[test]
     fn languages_topic_lists_every_language_with_its_notes() {
-        let report = doc_reference(&["languages".to_owned()], false).expect("languages topic");
-        assert_eq!(report.sections.len(), 1);
-        assert_eq!(report.sections[0].topic, "languages");
-        assert_eq!(report.sections[0].kind, "languages");
-        let md = report.render_markdown();
+        let md = render_languages();
         for &lang in LanguageId::ALL {
             assert!(
                 md.contains(&format!("\n## {}\n", lang.display_name())),
@@ -648,133 +376,6 @@ mod tests {
     }
 
     #[test]
-    fn removed_doc_topic_aliases_are_unknown_topics() {
-        for alias in [
-            "index",
-            "brownfield",
-            "create",
-            "review",
-            "kcl_mod",
-            "kclmod",
-            "manifest",
-            "schemas",
-            "ontology",
-        ] {
-            let err = doc_reference(&[alias.to_owned()], false).expect_err(alias);
-            assert!(
-                matches!(err, EngineError::UnknownTopic(_)),
-                "`{alias}` must be an unknown topic, got: {err}"
-            );
-        }
-    }
-
-    #[test]
-    fn doc_reference_schema_compact_vs_full() {
-        let compact = doc_reference(&["schema".to_owned()], false).expect("compact schema");
-        let full = doc_reference(&["schema".to_owned()], true).expect("full schema");
-
-        let compact_md = compact.render_markdown();
-        let full_md = full.render_markdown();
-        assert!(
-            compact_md.len() < full_md.len(),
-            "compact schema ({}) should be shorter than full ({})",
-            compact_md.len(),
-            full_md.len()
-        );
-        assert!(compact_md.contains("Component"));
-        assert!(!compact_md.contains("| Field | Type | Required |"));
-        assert!(full_md.contains("| Field | Type | Required |"));
-    }
-
-    #[test]
-    fn doc_reference_rules_compact_vs_full() {
-        let compact = doc_reference(&["rules".to_owned()], false).expect("compact rules");
-        let full = doc_reference(&["rules".to_owned()], true).expect("full rules");
-
-        let compact_md = compact.render_markdown();
-        let full_md = full.render_markdown();
-        assert!(compact_md.contains("| Rule | Category | Severity | Waivable | Statement |"));
-        assert!(compact_md.contains("`drift/invariant-changed`"));
-        assert!(!compact_md.contains("- **Escalate:**"));
-        assert!(full_md.contains("- **Escalate:**"));
-        assert!(compact_md.len() < full_md.len());
-    }
-
-    #[test]
-    fn doc_reference_kcl_mod_and_variadic_topics() {
-        let kcl_mod = doc_reference(&["kcl.mod".to_owned()], false).expect("kcl.mod guide");
-        assert_eq!(kcl_mod.sections.len(), 1);
-        assert_eq!(kcl_mod.sections[0].kind, "guide");
-        assert_eq!(kcl_mod.sections[0].topic, "kcl.mod");
-        assert!(kcl_mod.render_markdown().contains("[ael]"));
-
-        let multi = doc_reference(
-            &[
-                "Component".to_owned(),
-                "impl.Bind".to_owned(),
-                "kcl.mod".to_owned(),
-            ],
-            false,
-        )
-        .expect("variadic topics");
-        assert_eq!(multi.sections.len(), 3);
-        assert_eq!(multi.sections[0].kind, "schema");
-        assert_eq!(multi.sections[1].kind, "schema");
-        assert_eq!(multi.sections[2].kind, "guide");
-        let multi_md = multi.render_markdown();
-        assert!(multi_md.contains("Component"));
-        assert!(multi_md.contains("impl.Bind") || multi_md.contains("`Bind["));
-        assert!(multi_md.contains("src/lib.rs"));
-        assert!(
-            !multi_md.contains("**Examples:**"),
-            "multi-topic lookup without --full should omit multi-line schema examples"
-        );
-
-        let multi_full = doc_reference(
-            &[
-                "Component".to_owned(),
-                "impl.Bind".to_owned(),
-                "kcl.mod".to_owned(),
-            ],
-            true,
-        )
-        .expect("variadic topics with full");
-        assert!(multi_full.render_markdown().contains("**Examples:**"));
-    }
-
-    #[test]
-    fn doc_reference_resolves_rule_slug_category_and_rejects_unknown() {
-        let drift_rule =
-            doc_reference(&["drift/invariant-changed".to_owned()], false).expect("drift rule");
-        assert_eq!(drift_rule.sections.len(), 1);
-        assert_eq!(drift_rule.sections[0].kind, "rules");
-        assert_eq!(drift_rule.sections[0].topic, "drift/invariant-changed");
-        assert!(
-            drift_rule
-                .render_markdown()
-                .contains("drift/invariant-changed")
-        );
-
-        let bind_cat = doc_reference(&["bind".to_owned()], false).expect("bind rule category");
-        assert_eq!(bind_cat.sections[0].kind, "rules");
-        assert!(bind_cat.render_markdown().contains("bind/unowned-file"));
-
-        let bind_schema = doc_reference(&["Bind".to_owned()], false).expect("Bind schema");
-        assert_eq!(bind_schema.sections[0].kind, "schema");
-        assert!(bind_schema.render_markdown().contains("`Bind["));
-
-        let err = doc_reference(&["does-not-exist".to_owned()], false)
-            .expect_err("unknown topic must fail");
-        assert!(matches!(err, EngineError::UnknownTopic(_)));
-        assert_eq!(err.code(), "invalid_input");
-        assert!(
-            err.to_string()
-                .contains("run 'ael doc' for available topics"),
-            "unexpected error: {err}"
-        );
-    }
-
-    #[test]
     fn every_rule_statement_is_one_plain_sentence() {
         for rule in Rule::ALL {
             let statement = rule.statement();
@@ -790,153 +391,9 @@ mod tests {
         }
     }
 
-    #[test]
-    fn rule_statements_reach_markdown_and_json() {
-        let compact = doc_reference(&["rules".to_owned()], false).expect("compact rules");
-        let full = doc_reference(&["rules".to_owned()], true).expect("full rules");
-        let single = doc_reference(&["arch/visibility".to_owned()], false).expect("one rule");
-        let compact_md = compact.render_markdown();
-        let full_md = full.render_markdown();
-        for rule in Rule::ALL {
-            assert!(
-                compact_md.contains(rule.statement()),
-                "compact table lacks {rule}"
-            );
-            assert!(
-                full_md.contains(rule.statement()),
-                "full reference lacks {rule}"
-            );
-        }
-        assert!(
-            single
-                .render_markdown()
-                .contains(Rule::ArchVisibility.statement())
-        );
-
-        let json = serde_json::to_value(&compact).expect("serialize doc report");
-        let rules = json["sections"][0]["rules"]["rules"]
-            .as_array()
-            .expect("structured rules");
-        assert_eq!(rules.len(), Rule::ALL.len());
-        for (doc, rule) in rules.iter().zip(Rule::ALL) {
-            assert_eq!(doc["slug"], rule.as_str());
-            assert_eq!(doc["statement"], rule.statement());
-        }
-
-        let schema = doc_reference(&["schema".to_owned()], false).expect("schema index");
-        let schema_json = serde_json::to_value(&schema).expect("serialize doc report");
-        assert!(schema_json["sections"][0].get("rules").is_none());
-    }
-
-    #[test]
-    fn depth_advisories_follow_the_rules_in_markdown_and_json() {
-        let compact = doc_reference(&["rules".to_owned()], false).expect("compact rules");
-        let full = doc_reference(&["rules".to_owned()], true).expect("full rules");
-        for md in [compact.render_markdown(), full.render_markdown()] {
-            let heading = md
-                .find("\n## Depth advisories\n")
-                .unwrap_or_else(|| panic!("missing depth advisories section:\n{md}"));
-            for (slug, statement) in DepthAdvisory::TABLE {
-                let line = format!("- `{slug}`: {statement}");
-                let at = md
-                    .find(&line)
-                    .unwrap_or_else(|| panic!("missing `{line}`:\n{md}"));
-                assert!(at > heading, "`{slug}` printed before the section heading");
-            }
-        }
-
-        // ui/src/ael/schema.test.ts reads rule slugs from the first table column.
-        let compact_md = compact.render_markdown();
-        let row_slugs: Vec<&str> = compact_md
-            .lines()
-            .filter_map(|line| line.strip_prefix("| `")?.split_once("` |"))
-            .map(|(slug, _)| slug)
-            .collect();
-        let rule_slugs: Vec<&str> = Rule::ALL.iter().map(|rule| rule.as_str()).collect();
-        assert_eq!(row_slugs, rule_slugs);
-
-        let json = serde_json::to_value(&compact).expect("serialize doc report");
-        let advisories = json["sections"][0]["rules"]["advisories"]
-            .as_array()
-            .expect("structured advisories");
-        let slugs: Vec<&str> = advisories
-            .iter()
-            .filter_map(|advisory| advisory["slug"].as_str())
-            .collect();
-        assert_eq!(
-            slugs,
-            [
-                "depth/no-transitions",
-                "depth/isolated-phase",
-                "depth/catchall-component"
-            ]
-        );
-
-        let category = doc_reference(&["drift".to_owned()], false).expect("drift category");
-        assert!(!category.render_markdown().contains("## Depth advisories"));
-    }
-
-    /// Markdown printed by `ael doc <topic>` (compact) or `ael doc <topic> --full`.
-    fn doc_markdown(topic: &str, full: bool) -> String {
-        doc_reference(&[topic.to_owned()], full)
-            .expect(topic)
-            .render_markdown()
-    }
-
-    /// Semantic facts documented across agent-facing `ael doc` topics.
-    #[test]
-    fn doc_topics_preserve_semantic_facts() {
-        const FACTS: &[(&str, bool, &str)] = &[
-            (
-                "schema",
-                true,
-                "Write `.ael/` as the system is today. Git keeps the history",
-            ),
-            ("Operation", true, "dense algorithm or numeric kernel"),
-            ("Flow", false, "A `ComponentRef` step is not looked inside"),
-            (
-                "impl.Bind",
-                true,
-                "their lists are joined and duplicates are dropped",
-            ),
-            ("impl.Bind", false, "or by its nearest ancestor with `owns`"),
-            (
-                "impl.Bind",
-                false,
-                "A label is looked up only in files that are not ignored",
-            ),
-            ("impl.Symbol", false, "a bare method name never matches"),
-            ("impl.Symbol", false, "a file another component owns"),
-            ("impl.Label", true, "Changes to comments do not count."),
-            (
-                "impl.File",
-                false,
-                "A path or symlink that leaves the repository is rejected.",
-            ),
-            ("security.Bind", true, "must have the same value"),
-            ("security.Bind", true, "takes in untrusted data when"),
-            ("security.Bind", false, "Unset means `\"trusted\"`"),
-            ("security.Bind", false, "Unset means `\"internal\"`"),
-            ("security.Bind", false, "is protected from untrusted writes"),
-            ("security.Bind", false, "`preserves` does not"),
-        ];
-
-        let mut cache = std::collections::BTreeMap::<(&str, bool), String>::new();
-        for &(topic, full, fact) in FACTS {
-            let md = cache
-                .entry((topic, full))
-                .or_insert_with(|| doc_markdown(topic, full));
-            assert!(
-                md.contains(fact),
-                "`ael doc {topic}{}` must say `{fact}`:\n{md}",
-                if full { " --full" } else { "" }
-            );
-        }
-    }
-
     /// The `ael doc languages` section for one language, up to the next heading.
     fn language_section(language: LanguageId) -> String {
-        let md = doc_markdown("languages", false);
+        let md = render_languages();
         let heading = format!("\n## {}\n", language.display_name());
         let rest = md.split(&heading).nth(1).expect("language section");
         rest.split("\n## ").next().unwrap_or(rest).to_owned()

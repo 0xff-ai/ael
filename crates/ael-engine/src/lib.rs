@@ -12,7 +12,6 @@ pub mod diff;
 pub mod drift;
 pub mod error;
 pub mod git;
-pub mod guide;
 pub mod history;
 pub mod ignore;
 pub mod manifests;
@@ -46,7 +45,6 @@ pub use crate::git::{
     CoChangePair, DEFAULT_GIT_WINDOW, DiffTarget, GitBehaviorReport, GitHistoryStatus, GitRepo,
     GitRev, GitState,
 };
-pub use crate::guide::GuideTopic;
 pub use crate::history::{
     DEFAULT_HISTORY_COMMIT_LIMIT, HistoryBatch, HistoryGitProvenance, HistoryReport,
     ProvenanceEvent,
@@ -59,7 +57,7 @@ pub use crate::reconcile::{
 };
 pub use crate::reference::{
     DocReport, DocSection, FieldDoc, FieldRequirement, FunctionDoc, InheritedFieldDoc, ModuleDoc,
-    OntologyReference, SchemaDoc, TypeAliasDoc, doc_reference, rules_reference,
+    OntologyReference, SchemaDoc, TypeAliasDoc, rules_reference,
 };
 pub use crate::scan::{
     DEFAULT_SCAN_LIMIT, RepoScan, ScanGroupBy, ScanOptions, ScanSummary, render_scan_jsonl,
