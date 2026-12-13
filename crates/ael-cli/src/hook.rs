@@ -2,7 +2,7 @@ mod install;
 
 pub use install::Manage;
 pub(crate) use install::{
-    HookStatus, Integration, SKILL, State, install_integrations, preview_integrations, statuses,
+    HookStatus, Integration, State, install_integrations, preview_integrations, statuses,
 };
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -734,13 +734,13 @@ mod tests {
         let change = plan_skill(ConfigFile::read_local(path.clone()).unwrap(), &edit).unwrap();
         assert_eq!(change.action(), "updated");
         change.apply().unwrap();
-        assert_eq!(fs::read_to_string(&path).unwrap(), mark_skill(SKILL));
+        assert_eq!(fs::read_to_string(&path).unwrap(), mark_skill(SKILL_ROUTER));
         assert!(skill_state(&ConfigFile::read_local(path).unwrap()).unwrap() == State::Installed);
     }
 
     #[test]
-    fn embedded_skill_routes_each_job_to_a_command() {
-        let (frontmatter, body) = SKILL
+    fn installed_skill_has_discovery_metadata_and_a_short_body() {
+        let (frontmatter, body) = SKILL_ROUTER
             .strip_prefix("---\n")
             .and_then(|rest| rest.split_once("\n---\n"))
             .expect("SKILL.md has frontmatter");
@@ -750,16 +750,6 @@ mod tests {
             .find_map(|line| line.strip_prefix("description: "))
             .expect("SKILL.md has a description");
         assert!(description.contains("`.ael/`"), "{description}");
-        for route in [
-            "ael map",
-            "ael contract <file>",
-            "ael check",
-            "ael doc onboarding",
-            "ael reconcile",
-            "ael doc`",
-        ] {
-            assert!(body.contains(route), "{route}");
-        }
         assert!(body.split_whitespace().count() <= 220, "{body}");
     }
 

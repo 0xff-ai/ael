@@ -2,8 +2,8 @@ use std::path::Path;
 use std::process::{Command, Output};
 
 use ael_engine::{
-    BreakingChange, CheckReport, DiffReport, EditContractBatch, EditContractItem, EntityChange,
-    MapReport,
+    BreakingChange, CheckReport, DiffReport, DocReport, EditContractBatch, EditContractItem,
+    EntityChange, MapReport,
 };
 use ael_model::{
     CorpusStatus, EntityKey, EntityKind, FileKind, ItemErrorCode, LockState, MapLockStatus, Rule,
@@ -69,6 +69,41 @@ fn run_ael(root: &Path, args: &[&str]) -> Output {
         .args(args)
         .output()
         .expect("spawn ael")
+}
+
+#[test]
+fn installed_skill_reaches_the_same_workflow_as_a_session_without_discovery() {
+    let repo = TestRepo::new();
+    let direct = run_ael(repo.root(), &["doc", "skill", "--json"]);
+    assert!(direct.status.success(), "{direct:?}");
+    let instructions: DocReport = serde_json::from_slice(&direct.stdout).unwrap();
+    let workflow = instructions.render_markdown();
+
+    let install = run_ael(repo.root(), &["hook", "install", "claude-code"]);
+    assert!(install.status.success(), "{install:?}");
+    let installed = std::fs::read_to_string(repo.path(".claude/skills/ael/SKILL.md")).unwrap();
+    let command = installed
+        .split('`')
+        .find_map(|part| part.strip_prefix("ael "))
+        .expect("the installed skill must direct the agent to the CLI");
+    let args: Vec<_> = command.split_whitespace().collect();
+    assert_eq!(args, ["doc", "skill"]);
+    let from_skill = run_ael(repo.root(), &args);
+    assert!(from_skill.status.success(), "{from_skill:?}");
+    assert_eq!(String::from_utf8(from_skill.stdout).unwrap(), workflow);
+    let commands = workflow.split('`').skip(1).step_by(2).collect::<Vec<_>>();
+    assert!(!workflow.contains(command), "recursive handoff");
+    for route in [
+        "ael map",
+        "ael contract <file>",
+        "ael check",
+        "ael doc onboarding authoring",
+        "ael doc authoring",
+        "ael reconcile",
+        "ael doc",
+    ] {
+        assert!(commands.contains(&route), "missing route {route}");
+    }
 }
 
 fn fixture_repo() -> TestRepo {

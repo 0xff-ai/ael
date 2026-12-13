@@ -237,9 +237,8 @@ enum Commands {
     /// Scan the repository and wire up an agent to author its architecture.
     ///
     /// With existing source, creates a clean `.ael/kcl.mod` with auto-detected ignores, installs
-    /// the `ael` agent skill, and ends with a summary of the repository and a prompt for the agent
-    /// to author `.ael/` via the reflexion workflow. Setup installs no hooks: see `ael hook
-    /// install`. Use `--yes` for non-interactive setup.
+    /// the `ael` agent skill, and prints a summary and a prompt for writing the first spec.
+    /// Use `ael hook install` to install hooks separately. Use `--yes` for non-interactive setup.
     Setup(setup::SetupArgs),
     /// Print the system map: each component's ownership, forbids and statement, then the rules
     /// that apply across the system.

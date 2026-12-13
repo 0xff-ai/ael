@@ -718,7 +718,7 @@ fn claude_events(doc: &mut Object, edit: Option<&Edit>) -> Result<EventStates> {
     Ok(states)
 }
 
-pub(crate) const SKILL: &str = include_str!("../../../../skills/ael/SKILL.md");
+pub(super) const SKILL_ROUTER: &str = include_str!("../../../../skills/ael/SKILL.md");
 const SKILL_SCOPE: &str = "claude-code-skill";
 const SKILL_MARK: &str = "\n<!-- ael-managed-skill: ";
 
@@ -732,7 +732,7 @@ pub(super) fn mark_skill(body: &str) -> String {
 }
 
 pub(super) fn skill_state(file: &ConfigFile) -> Result<State> {
-    let installed = mark_skill(SKILL);
+    let installed = mark_skill(SKILL_ROUTER);
     let ours = |bytes: &[u8]| {
         std::str::from_utf8(bytes).is_ok_and(|text| {
             text.rsplit_once(SKILL_MARK)
@@ -756,7 +756,7 @@ pub(super) fn plan_skill(file: ConfigFile, edit: &Edit) -> Result<Change> {
     skill_state(&file)?;
     let next = match edit {
         Edit::Install { .. } => Some(ConfigEntry::Regular(FileContents {
-            bytes: mark_skill(SKILL).into_bytes(),
+            bytes: mark_skill(SKILL_ROUTER).into_bytes(),
             mode: file.mode(0o644),
         })),
         Edit::Uninstall => None,

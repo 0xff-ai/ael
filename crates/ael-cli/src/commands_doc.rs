@@ -1,5 +1,5 @@
 //! The `ael doc` topics only the CLI can serve: `commands`, rendered from the clap command tree,
-//! and `skill`, the agent skill the CLI embeds and installs.
+//! and `skill`, the instructions the installed skill points to.
 //!
 //! The engine sees neither clap nor the skill, so `ael_doc` and `ael://doc` do not list them.
 
@@ -9,7 +9,6 @@ use ael_engine::render::md_cell;
 use ael_engine::{DocReport, DocSection, EngineError, doc_reference};
 use clap::{Arg, Command, CommandFactory as _};
 
-use crate::hook::SKILL;
 use crate::{Cli, EXIT_CODES};
 
 /// Topic name and section kind of the command reference.
@@ -17,9 +16,10 @@ pub(crate) const COMMANDS_TOPIC: &str = "commands";
 
 /// Topic name and section kind of the embedded agent skill.
 pub(crate) const SKILL_TOPIC: &str = "skill";
+const SKILL: &str = include_str!("skill.md");
 
 /// What the CLI adds to the engine's topic index, which cannot name a topic it does not serve.
-const INDEX_ENTRY: &str = "\n\n## Commands\n- `commands` — every command with its usage and options, as `--help` prints them\n\n## Agent skill\n- `skill` — the `ael` agent skill that `ael setup` installs, for an agent that has not loaded it\n";
+const INDEX_ENTRY: &str = "\n\n## Commands\n- `commands` — every command with its usage and options, as `--help` prints them\n\n## Agent skill\n- `skill` — instructions for working with this version of AEL, with or without the installed skill\n";
 
 /// Resolve `ael doc` topics: the CLI's own here, every other topic in the engine, in request order.
 pub(crate) fn doc_report(topics: &[String], full: bool) -> Result<DocReport, EngineError> {

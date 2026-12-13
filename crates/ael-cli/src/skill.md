@@ -1,0 +1,46 @@
+# Working with AEL
+
+Follow the section that matches your task. Read each guide it calls for in
+full. If a command's output cuts off, fetch the remaining lines.
+
+## Change code or maintain an existing spec
+
+1. Run `ael map`. Before editing a file, run `ael contract <file>`. Respect
+   forbidden dependencies, locked signatures and the tests listed there.
+   Use `ael inspect <id>` for related facts and `ael history <id>` for decisions.
+2. For a code change, leave the spec and its verifiers intact. For an authorized
+   spec change, read the closest comparable declaration and its bindings.
+   Change only the affected facts. Reuse existing rules by reference.
+   Check exceptions against the code and evidence against the actual assertions.
+   Look up unfamiliar fields with `ael doc <Kind>`. If you have no comparable
+   example for the behavior you need to describe, read `ael doc authoring`.
+3. Run `ael check`. Review the affected contracts again. For a spec change,
+   also follow the draft checks below.
+
+## Write the first spec
+
+Use this section if you have only a manifest or a starter file. For a proposal,
+stop before writing files. When drafting, run `ael init` if `.ael/kcl.mod` is missing.
+
+- **Existing code.** Read `ael doc onboarding authoring`. Use `ael scan`
+  with `--path` or `--limit`. Draft ownership and compare it with `ael reconcile`.
+  Require evidence of intent before declaring a dependency forbidden.
+- **New project.** Read `ael doc authoring`. Declare boundaries and decisions
+  before implementation. Attach source and tests with `impl.Bind` as they land.
+
+## Check a draft
+
+Run `ael check --depth`. Review every finding and read `ael contract <file>`
+for the code you covered. Correct the draft and check again. Report gaps
+outside the requested scope separately. Never expand ignores to silence them.
+For a draft, stop there. When finalizing reviewed bindings, run `ael lock`
+and then `ael check --strict --depth`. Say which tests you ran. Resolving
+their names does not run them.
+
+## Protect accepted work
+
+Never pass `ael check --yes` yourself. If `model/readonly-spec` blocks a
+requested change, stop and ask the user to restart with `AEL_ARCHITECT=1`
+or accept the change with `git -c ael.architect=true commit`.
+
+Run `ael doc` for the offline reference.

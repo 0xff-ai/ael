@@ -83,7 +83,7 @@ AEL is versioned alongside the code itself, living under `.ael/`. You can think 
 
    `ael setup` scans your repository, initializes `.ael/kcl.mod`, installs the agent skill, summarizes what it found, and prints a ready-to-paste prompt for your coding agent. To run `ael check` automatically, install hooks separately with `ael hook install claude-code` or `ael hook install git-pre-commit`.
 
-2. **Hand the prompt to your coding agent.** Your agent drafts `.ael/` from the codebase, reconciles it against live imports and Git history (`ael reconcile`), and checks it (`ael check`).
+2. **Hand the prompt to your coding agent.** Both the prompt and the installed skill point to `ael doc skill`, which prints the instructions for your CLI version. This works even if the agent started before setup. Your agent drafts `.ael/` from the codebase, reconciles it against live imports and Git history (`ael reconcile`), and checks it (`ael check`).
 
 3. **Open the Workbench** to inspect the system map, forbidden boundaries, and `.ael/` specs side by side, review what was drafted, and commit `.ael/`:
 
@@ -103,6 +103,8 @@ curl -fsSL https://ael.sh | sh
 ```
 
 **Standalone agent skill:** `npx skills add 0xff-ai/ael`
+
+The standalone skill requires the AEL CLI on `PATH`. If `ael doc skill` reports an unknown topic, check `ael --version` and update the CLI.
 
 **From source** (requires Rust 1.95+ and [Bun](https://bun.sh) for the embedded Workbench UI):
 

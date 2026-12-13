@@ -231,16 +231,16 @@ impl SetupPlan {
     fn agent_prompt(&self) -> &'static str {
         match self {
             Self::Existing { has_spec: true } => {
-                "Run ael doc skill. Read ael doc onboarding and ael doc authoring, inspect the existing .ael/ spec with ael reconcile, and refine the highest-risk boundaries and invariants with evidence from code and tests."
+                "Run ael doc skill. Follow its instructions to review the existing .ael/ spec against the code and tests. Use ael reconcile to identify gaps. If you find only a starter, write the first spec."
             }
             Self::Existing { has_spec: false } | Self::Agent => {
-                "Run ael doc skill. Read ael doc onboarding authoring. Draft ownership with ael scan and ael reconcile. For each risky change, check the guarantee against exceptions and actual test assertions. Review ael check --depth before ael lock, then run ael check --strict --depth."
+                "Run ael doc skill. Follow its instructions for existing code. Read ael doc onboarding authoring and write the first spec. Review the bindings before you lock them, then run ael check --strict --depth."
             }
             Self::Greenfield { .. } => {
-                "Run ael doc skill. Read ael doc authoring. Declare components, forbids, invariants, and decisions in .ael/ before writing code. Run ael check, then use impl.Bind to attach code and verifiers as they land."
+                "Run ael doc skill. Follow its instructions for a new project. Write the first spec in .ael/ before implementing it."
             }
             Self::Skip => {
-                "Run ael doc skill. Read ael doc onboarding, run ael scan, and propose conceptual components and boundaries for .ael/system.k."
+                "Run ael doc skill. Read ael doc onboarding and use ael scan to propose components and boundaries. Leave the repository unchanged."
             }
         }
     }
