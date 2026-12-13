@@ -40,11 +40,12 @@ schema Tradeoff[slug: str](Entity):
     --------
     ```kcl
     ael.Tradeoff("fsync_vs_latency") {
-        statement = "Fsync every WAL commit instead of batching asynchronously."
-        rationale = "Zero acknowledged data loss outweighs single-writer latency."
+        title = "Confirmation latency"
+        statement = "In full sync mode, each new commit waits for the journal to sync before confirmation."
+        rationale = "Losing a confirmed entry costs more than delaying the reply."
         sides = [
-            ael.TradeoffSide { item = ref.invariant("wal_before_ack"), direction = "improves", explanation = "Survives power loss." }
-            ael.TradeoffSide { item = ref.requirement("low_latency"), direction = "degrades", explanation = "Adds fsync latency.", measures = [ref.measure("p99_commit")] }
+            ael.TradeoffSide { item = ref.invariant("wal_before_ack"), direction = "improves", explanation = "A failed sync prevents confirmation." }
+            ael.TradeoffSide { item = ref.requirement("low_latency"), direction = "degrades", explanation = "Slow storage delays new confirmations.", measures = [ref.measure("p99_commit")] }
         ]
     }
     ```

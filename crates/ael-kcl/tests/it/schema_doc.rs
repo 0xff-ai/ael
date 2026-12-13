@@ -541,6 +541,25 @@ fn render_compact_index_is_concise_complete_and_deterministic() {
 }
 
 #[test]
+fn rationale_is_required_only_where_the_concrete_schema_demands_it() {
+    let reference = load_ontology_reference();
+    for (module, topic, expected) in [
+        ("ael.reasoning", "Decision", FieldRequirement::Required),
+        ("ael.reasoning", "Tradeoff", FieldRequirement::Required),
+        ("ael.change", "Change", FieldRequirement::Required),
+        ("ael.reasoning", "Assumption", FieldRequirement::Optional),
+    ] {
+        let schema = find_schema(&reference, module, topic);
+        let inherited = schema
+            .inherited_fields
+            .iter()
+            .find(|f| f.field.name == "rationale")
+            .unwrap();
+        assert_eq!(inherited.field.requirement, expected, "{topic}");
+    }
+}
+
+#[test]
 fn selected_topics_and_their_constructors_keep_the_whole_opening_paragraph() {
     let mut reference = load_ontology_reference();
     for schema in reference.modules.iter_mut().flat_map(|m| &mut m.schemas) {

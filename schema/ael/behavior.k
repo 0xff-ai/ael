@@ -52,7 +52,7 @@ schema Step[exec: OperationRef | FlowRef | ComponentRef]:
     --------
     ```kcl
     ael.Step(ref.component("card_vault")) {
-        action = "Detokenizes PAN inside PCI enclave and authorizes via card_network."
+        action = "Resolves the card number inside the PCI boundary and requests authorization from the card network."
         on_error = ref.component("ledger").operation("void_auth")
     }
     ```

@@ -1566,6 +1566,88 @@ fn workflow_migration_example_passes_strict_check_against_main() {
     assert_passed(&report);
 }
 
+fn reference_example(topic: &str) -> String {
+    let report = ael_engine::doc_reference(&[topic.to_owned()], true).unwrap();
+    let [example] = extract_fenced_kcl_blocks(&report.render_markdown())
+        .try_into()
+        .expect("one example per topic");
+    example
+}
+
+#[test]
+fn tradeoff_example_links_the_two_commitments_and_the_latency_measure() {
+    let mut repo = kcl_repo(
+        r#"
+ael.Component("store") {
+    title = "Store", statement = "Records entries."
+    preserves = [ref.invariant("wal_before_ack")]
+    satisfies = [ref.requirement("low_latency")]
+}
+ael.Invariant("wal_before_ack") {
+    title = "Sync", statement = "Confirmation follows successful journal sync."
+    category = "consistency", scope = [ref.component("store")]
+}
+ael.Requirement("low_latency") { title = "Latency", statement = "Confirms entries promptly." }
+ael.Measure("p99_commit") {
+    title = "Commit time", statement = "Measures 99th percentile commit latency."
+    scope = [ref.component("store")], unit = "ms"
+}
+impl.Bind(ref.measure("p99_commit")) { verified_by = [impl.symbol("measure_commit", "tests/time.rs")] }
+"#,
+    );
+    repo.write("tests/time.rs", "#[test] fn measure_commit() {}")
+        .spec("tradeoff.k", &kcl(&reference_example("Tradeoff")));
+    engine(&repo).lock().unwrap();
+    repo.commit("record journal tradeoff");
+    assert_passed(&check(&repo, &strict_opts()));
+    let ael_engine::ShowReport::ByKind { entities, .. } = engine(&repo)
+        .show(&ShowQuery::ByKind(EntityKind::Tradeoff))
+        .unwrap()
+    else {
+        unreachable!()
+    };
+    let tradeoff = entities[0].as_tradeoff().unwrap();
+    assert_eq!(tradeoff.sides.len(), 2);
+    let latency = tradeoff
+        .sides
+        .iter()
+        .find(|side| side.item.key().kind == EntityKind::Requirement)
+        .unwrap();
+    assert_eq!(latency.measures[0].key().id, "p99_commit");
+}
+
+#[test]
+fn change_example_allows_the_existing_billing_dependency_during_migration() {
+    let mut repo = kcl_repo(
+        r#"
+ael.Component("v1_store") { title = "Store", statement = "Stores the ledger." }
+ael.Component("billing") {
+    title = "Billing", statement = "Generates invoices."
+    uses = [ref.component("v1_store")]
+    forbids = [ref.component("v1_store")]
+}
+"#,
+    );
+    repo.commit("record the old billing dependency");
+    repo.git(&["branch", "-M", "main"]);
+    assert_error(
+        &check(&repo, &strict_opts()),
+        Rule::ArchForbiddenDep,
+        "component.billing",
+    );
+    repo.spec(
+        "changes/retire_v1_store.k",
+        &kcl_change(&reference_example("change.Change")),
+    );
+    repo.git(&["checkout", "-b", "migrate"]);
+    repo.commit("migrate billing");
+    let report = check(&repo, &strict_opts());
+    assert_passed(&report);
+    let waived = &report.evaluated().unwrap().change_report.waived;
+    assert_eq!(waived.len(), 1);
+    assert_eq!(waived[0].diagnostic.rule, Rule::ArchForbiddenDep);
+}
+
 /// Topics whose compact templates share modules and helpers with each other.
 const DOC_TOPICS: &[&str] = &["Component", "State", "Operation", "Flow", "impl.Bind"];
 

@@ -16,16 +16,23 @@ schema Waiver:
         len(reason) > 0, "Waiver reason must be non-empty"
 
 schema Change[slug: str](ael.Documented):
-    """Active multi-PR migration envelope under `.ael/changes/*.k` coordinating `deprecates` ratchets and `waivers`.
+    """Track a migration across pull requests in `.ael/changes/*.k`. Use `deprecates` to block new callers and `waivers` for existing exceptions. Delete the file when the migration ends.
 
     Examples
     --------
     ```kcl
     change.Change("retire_v1_store") {
-        statement = "Migrate callers from v1_store to v2_store."
-        rationale = "v1_store lacks snapshot isolation required by the billing ledger."
+        title = "Billing store migration"
+        statement = "Billing moves to a store with snapshot isolation."
+        rationale = "An invoice can otherwise combine balances from different commits."
         deprecates = [ref.component("v1_store")]
-        waivers = [change.Waiver { rule = "arch/forbidden-dep", scope = [ref.component("billing")], reason = "Dual-write bridge." }]
+        waivers = [
+            change.Waiver {
+                rule = "arch/forbidden-dep"
+                scope = [ref.component("billing")]
+                reason = "Billing writes to both stores until the last account moves."
+            }
+        ]
     }
     ```
     """

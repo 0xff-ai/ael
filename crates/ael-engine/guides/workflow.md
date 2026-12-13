@@ -61,8 +61,8 @@ import ael.ref
 
 change.Change("retire_legacy_signer") {
     title = "Retire legacy signer"
-    statement = "Move payment signing from legacy_signer to kms_signer."
-    rationale = "Static signing keys are retired across two PRs."
+    statement = "Payment signing moves to a managed key service."
+    rationale = "The gateway must be able to sign payments without holding a copy of the key."
     base = "main"
     deprecates = [ref.component("legacy_signer")]
     waivers = [

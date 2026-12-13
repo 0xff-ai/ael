@@ -73,13 +73,13 @@ pub struct SchemaDoc {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum FieldRequirement {
-    /// Non-optional field with no default; the author must provide it.
+    /// The declaration or an unconditional schema check requires a value.
     Required,
     /// Non-optional field with a concrete default; the author only sets it to override.
     Defaulted,
     /// Fixed discriminator, helper method, or constructor-derived field populated automatically.
     Auto,
-    /// Optional field (`?`); may be omitted.
+    /// Optional field (`?`). Conditional checks may still require it in some cases.
     Optional,
 }
 
@@ -376,7 +376,7 @@ impl OntologyReference {
         let mut out = String::new();
         out.push_str("# AEL ontology schema index\n");
         out.push_str(
-            "\nUse `ael doc <Topic>` (or multiple topics) for compact KCL templates, or pass `--full` for field tables and examples. All 13 core entities inherit `Documented` (`statement` required, `description`, `rationale`).\n",
+            "\nRun `ael doc <Topic>` for a KCL template. Add `--full` for field tables and examples. Read `ael doc Documented` for shared fields. Give every core entity and `Change` a `title` and a `statement`. Include `rationale` for `Decision`, `Tradeoff` and `Change`.\n",
         );
 
         for module in &self.modules {
@@ -1193,17 +1193,34 @@ fn populate_inherited_fields(modules: &mut [ModuleDoc]) {
                 }
             }
 
-            let mut ordered = Vec::with_capacity(chosen.len());
-            for ancestor in chain.iter().rev() {
-                for field in &ancestor.fields {
-                    if let Some(item) = chosen.remove(&field.name) {
-                        ordered.push(item);
-                    }
+            schema.inherited_fields = chain
+                .iter()
+                .rev()
+                .flat_map(|ancestor| &ancestor.fields)
+                .filter_map(|field| chosen.remove(&field.name))
+                .collect();
+            for inherited in &mut schema.inherited_fields {
+                let field = &mut inherited.field;
+                if field.requirement == FieldRequirement::Optional
+                    && requires_nonempty(&schema.checks, &field.name)
+                {
+                    field.requirement = FieldRequirement::Required;
                 }
             }
-            schema.inherited_fields = ordered;
         }
     }
+}
+
+// Only the unconditional nonempty check in the embedded schemas makes a field
+// mandatory. In particular, a conditional check on an optional value does not.
+fn requires_nonempty(checks: &[String], name: &str) -> bool {
+    let guard = format!("{name} and len({name}) > 0");
+    checks.iter().any(|check| {
+        let predicate = check
+            .split_once(',')
+            .map_or(check.as_str(), |(expr, _)| expr);
+        predicate.trim() == guard
+    })
 }
 
 fn extract_schema_doc(
