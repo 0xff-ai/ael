@@ -5,7 +5,7 @@ Import via `import ael.impl` and construct targets with `impl.glob(...)`, `impl.
 import ael
 
 schema Glob:
-    """Repo-relative path glob claiming source files for a `Component` (`impl.glob(...)`; longest literal prefix wins)."""
+    """Claim source files for a `Component` with `impl.glob(...)`. Use a repo-relative pattern. The longest literal prefix wins."""
     kind: "glob" = "glob"
     pattern: str # Repo-relative glob with `/` separators (e.g. `"crates/storage/src/**"`; no `./` or `/`).
     purpose?: str # Explain a distinct role of these files if the glob and owner leave it unclear.
@@ -15,7 +15,7 @@ schema Glob:
         len(purpose) > 0 if purpose, "Glob purpose must be non-empty when specified"
 
 schema Symbol:
-    """Tree-sitter AST symbol anchor (`impl.symbol(...)`); prefer qualified names like `"wal::append"` or `"pkg.Handler"`."""
+    """Bind an indexed symbol with `impl.symbol(...)`. Prefer a qualified name like `"wal::append"` or `"pkg.Handler"`."""
     kind: "symbol" = "symbol"
     name: str # Symbol name or qualified suffix (`::` or `.` for Go/Python/TS), unique in scope. A method needs at least `Type::method`; a bare method name never matches.
     file?: str # Repo-relative file to search in. Use it to pick between duplicate names, or to anchor code in a file another component owns.
@@ -40,7 +40,7 @@ schema Label:
         len(purpose) > 0 if purpose, "Label purpose must be non-empty when specified"
 
 schema File:
-    """Exact repo-relative file anchor (`impl.file(...)`) for non-AST assets or whole-file proofs."""
+    """Bind a whole file by its exact repo-relative path with `impl.file(...)`. For a test file, name the case and observation in `purpose`. Check that the assertion covers the linked claim."""
     kind: "file" = "file"
     path: str # Repo-relative file path with forward slashes (e.g. `"Cargo.toml"`). It must be a regular file. A path or symlink that leaves the repository is rejected.
     purpose?: str # For a test file, name the case and what it actually asserts. Verify each claim that relies on the file separately.
@@ -90,9 +90,7 @@ label = lambda tag: str, purpose: str = "" -> Label {
 schema Bind[ref: ael.Ref]:
     """Attaches file ownership, external packages, code anchors, or verifiers to an entity.
 
-    Multiple `impl.Bind` blocks on the same `ref` merge deterministically; `ael check` resolves the anchors and `ael lock` records them.
-
-    When several blocks target one entity, their lists are joined and duplicates are dropped.
+    When several blocks target one entity, their lists are joined and duplicates are dropped. `ael check` resolves the anchors and `ael lock` records them.
 
     Examples
     --------

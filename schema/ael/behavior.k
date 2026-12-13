@@ -24,10 +24,9 @@ schema EffectSpec:
 
 schema Operation[comp: ComponentRef, slug: str](Entity):
     """One caller contract owned by a `Component` (`<comp>::<slug>`). Share it across implementations with the same obligations.
+    Check early returns, deferred work and partial failures. Keep a clause only if it changes what a caller or editor needs to know.
 
     Cross-component `calls` require `Component.uses` (`arch/undeclared-call`) and respect `forbids` and `visibility`.
-
-    Check early returns, deferred work and partial failures. Keep a clause only if it changes what a caller or editor needs to know.
 
     For a dense algorithm or numeric kernel, describe the interface, invariants, assumptions and failure modes. Leave the individual steps in the code.
     """

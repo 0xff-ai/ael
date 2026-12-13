@@ -541,6 +541,42 @@ fn render_compact_index_is_concise_complete_and_deterministic() {
 }
 
 #[test]
+fn selected_topics_and_their_constructors_keep_the_whole_opening_paragraph() {
+    let mut reference = load_ontology_reference();
+    for schema in reference.modules.iter_mut().flat_map(|m| &mut m.schemas) {
+        match schema.name.as_str() {
+            "Requirement" => {
+                schema.doc = Some(
+                    "Describe an outcome.\nKeep its conditions.\n\nMore detailed background."
+                        .into(),
+                );
+            }
+            "File" => {
+                schema.doc =
+                    Some("Name one file. Explain its role.\n\nMore detailed background.".into());
+            }
+            _ => {}
+        }
+    }
+
+    let index = reference.render_compact_index();
+    assert!(index.contains("Describe an outcome."));
+    assert!(!index.contains("Keep its conditions."));
+    let mut state = ael_kcl::CompactTemplateState::default();
+    for (topic, instruction) in [
+        ("Requirement", "Describe an outcome. Keep its conditions."),
+        ("impl.Bind", "Name one file. Explain its role."),
+    ] {
+        let output = reference
+            .filter(topic)
+            .unwrap()
+            .render_compact_templates(&reference, &mut state);
+        assert_eq!(output.matches(instruction).count(), 1, "{output}");
+        assert!(!output.contains("More detailed background."));
+    }
+}
+
+#[test]
 fn compact_templates_print_field_comments_and_point_to_documented() {
     let reference = load_ontology_reference();
     let render = |topic: &str| {

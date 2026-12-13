@@ -553,9 +553,8 @@ impl OntologyReference {
         out
     }
 
-    /// Render this filtered reference as compact KCL-shaped templates, collapsing inherited
-    /// ancestor fields and auto-set fields to single comment lines and inlining directly
-    /// referenced helper schemas and type aliases once per call via `state`.
+    /// Render compact KCL templates with the opening paragraph of each requested schema.
+    /// Keep field guidance and inline referenced helpers once per call via `state`.
     #[must_use]
     pub fn render_compact_templates(
         &self,
@@ -635,7 +634,7 @@ impl OntologyReference {
                     "\n### `{compact_sig}` (`{prefix}.{}`, KCL template)",
                     schema.name
                 );
-                if let Some(summary) = schema.doc.as_deref().and_then(first_sentence) {
+                if let Some(summary) = schema.doc.as_deref().and_then(first_paragraph) {
                     let _ = writeln!(out, "\n{summary}");
                 }
 
@@ -903,7 +902,7 @@ fn format_inlined_helper_schema(module: &ModuleDoc, schema: &SchemaDoc) -> Strin
         .find(|f| f.name.eq_ignore_ascii_case(&schema.name))
     {
         let qualified = format!("{prefix}.{}{}", func.name, func.signature);
-        return match schema.doc.as_deref().and_then(first_sentence) {
+        return match schema.doc.as_deref().and_then(first_paragraph) {
             Some(summary) => format!("{} — {summary}", inline_code(&qualified)),
             None => inline_code(&qualified),
         };
@@ -1817,13 +1816,13 @@ fn collapse_whitespace(text: &str) -> String {
     text.split_whitespace().join(" ")
 }
 
-fn first_sentence(text: &str) -> Option<String> {
-    let first_para = text.split("\n\n").next().unwrap_or(text);
-    let collapsed = collapse_whitespace(first_para);
-    if collapsed.is_empty() {
-        return None;
-    }
+fn first_paragraph(text: &str) -> Option<String> {
+    let paragraph = collapse_whitespace(text.split("\n\n").next()?);
+    (!paragraph.is_empty()).then_some(paragraph)
+}
 
+fn first_sentence(text: &str) -> Option<String> {
+    let collapsed = first_paragraph(text)?;
     let bytes = collapsed.as_bytes();
     let mut in_code = false;
     for (idx, ch) in collapsed.char_indices() {

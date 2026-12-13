@@ -11,7 +11,7 @@ type ConstraintCategory = "platform" | "resource" | "security" | "compatibility"
 type InvariantCategory = "safety" | "security" | "consistency" | "liveness" | "budget"
 
 schema Requirement[slug: str](Entity):
-    """Outcome callers rely on today. Link its provider with `satisfies`. Report an isolated test observation separately unless it establishes a real obligation."""
+    """Outcome callers rely on today. Link its provider with `satisfies`. If a test shows only what happened in one case, report that observation. Do not invent a requirement to hold the test."""
     id = slug
     kind = "requirement"
     bounds?: [Bound] # Quantitative SLOs or target thresholds referencing a `Measure`.
