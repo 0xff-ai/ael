@@ -26,7 +26,16 @@
 - `{{ rule.target }}` — declared by `{{ rule.declared_by }}`{% if let Some(reason) = rule.reason %}: {{ reason }}{% endif %}{% if !rule.per.is_empty() %} (per {{ rule.per|join(", ") }}){% endif %}
 {%- endfor %}
 {%- endif %}
-{%- if !contract.uses.is_empty() %}
+{%- if !contract.dependencies.is_empty() %}
+
+## Dependencies
+{%- for dependency in contract.dependencies %}
+- {% if contract.owners.len() > 1 %}`{{ dependency.from }}` → {% endif %}`{{ dependency.to }}`
+  {%- for detail in crate::render::dependency_details(dependency.usage, dependency.purpose.as_deref()) %}
+  - {{ detail }}
+  {%- endfor %}
+{%- endfor %}
+{%- else if !contract.uses.is_empty() %}
 
 Declared dependencies: {{ contract.uses|join(", ") }}
 {%- endif %}

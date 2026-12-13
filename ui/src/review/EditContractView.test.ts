@@ -236,6 +236,43 @@ it.each([true, false])(
   },
 );
 
+it('distinguishes a declared dependency part from a modeled call without repeating the part', () => {
+  const rendered = text(
+    single({
+      uses: ['component.store'],
+      dependencies: [
+        {
+          from: 'component.api',
+          to: 'component.store',
+          purpose: 'Keep accepted jobs.',
+          via: ['interface.jobs'],
+          parts: {
+            'operation.store::put': { declared: true, called_by: ['operation.api::submit'] },
+            'state.store::log': { declared: true },
+            'operation.store::read': { declared: false, called_by: ['operation.api::get'] },
+          },
+        },
+      ],
+    }),
+  );
+  for (const phrase of [
+    'component.api',
+    'component.store',
+    'interface.jobs',
+    'Keep accepted jobs.',
+    'operation.api::submit',
+    'operation.api::get',
+    'operation.store::put',
+    'operation.store::read',
+    'state.store::log',
+  ]) {
+    expect(rendered.split(phrase)).toHaveLength(2);
+  }
+  expect(rendered.match(/declared/gi)).toHaveLength(2);
+  expect(rendered.match(/called by/gi)).toHaveLength(2);
+  expect(text(single({ uses: ['component.legacy'] }))).toContain('component.legacy');
+});
+
 it('distinguishes a declared binding with no source index from a future file', () => {
   const rendered = text(
     single({

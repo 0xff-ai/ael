@@ -3,6 +3,7 @@ use std::fmt::Write as _;
 use std::fs;
 use std::path::{Path, PathBuf};
 
+use ael_model::views::DependencyDto;
 use ael_model::views::contract::{ScopedRules, SymbolBindings};
 use ael_model::views::one_line;
 use ael_model::{
@@ -993,7 +994,7 @@ fn build_file_contract(
     let rules = ScopedRules::for_file(graph, &local, &primary, &ancestors);
     let mut forbids = Vec::new();
     let mut seen_forbids = BTreeSet::new();
-    let mut uses_set = BTreeSet::new();
+    let (uses, dependencies) = DependencyDto::for_file(graph, owner_keys.iter(), &local);
     let mut decisions = Vec::new();
     let mut seen_decisions = BTreeSet::new();
     let verifiers = declared_verifiers(graph, rules.direct_verifier_owners(graph, &local));
@@ -1017,11 +1018,6 @@ fn build_file_contract(
                         per: origin.entry.per.iter().map(ToString::to_string).collect(),
                     });
                 }
-            }
-        }
-        if let Some(comp) = graph.entities.get(owner_key).and_then(|e| e.as_component()) {
-            for u in &comp.uses {
-                uses_set.insert(u.target.key().to_string());
             }
         }
         for dec in graph.decisions_for(owner_key) {
@@ -1071,7 +1067,8 @@ fn build_file_contract(
                 boundaries_enforced: !owner_keys.is_empty(),
                 forbids,
                 forbidden_effects,
-                uses: uses_set.into_iter().collect(),
+                uses,
+                dependencies,
                 anchors,
                 operations,
                 invariants: rules.invariants.into_values().collect(),
@@ -1285,7 +1282,9 @@ impl.Bind(ref.component("core")) {
 import ael.impl
 import ael.ref
 
-ael.Component("queue") { title = "Queue", statement = "Accepts jobs." }
+ael.Component("queue") { title = "Queue", statement = "Accepts jobs.", uses = [ref.component("store")] }
+ael.Component("store") { title = "Store", statement = "Store jobs." }
+ael.Operation(ref.component("store"), "put") { title = "Put", statement = "Save a job." }
 impl.Bind(ref.component("queue")) { owns = [impl.glob("src/**")] }
 ael.Config(ref.component("queue"), "mode") {
     title = "Mode", statement = "Select the confirmation policy."
@@ -1306,6 +1305,7 @@ impl.Bind(ref.invariant("durable")) {
 ael.Operation(ref.component("queue"), "enqueue") {
     title = "Enqueue", statement = "Queue a job."
     preserves = [ref.invariant("durable")]
+    calls = [ref.component("store").operation("put")]
 }
 ael.Operation(ref.component("queue"), "inspect") { title = "Inspect", statement = "Look up a job." }
 impl.Bind(ref.component("queue").operation("enqueue")) {
@@ -1336,6 +1336,13 @@ impl.Bind(ref.component("queue").operation("inspect")) {
             ["operation.queue::enqueue", "operation.queue::inspect"]
         );
         let wire = serde_json::to_value(contract).unwrap();
+        let store = &wire["dependencies"][0];
+        assert_eq!(store["to"], "component.store");
+        assert_eq!(
+            store["parts"]["operation.store::put"]["called_by"][0],
+            "operation.queue::enqueue"
+        );
+        assert!(store.get("via").is_none());
         assert_eq!(wire["invariants"][0]["when"][0]["any_of"][0], "stable");
         assert_eq!(wire["invariants"][0]["scope"], "symbol");
         assert_eq!(wire["assumptions"][0]["key"]["id"], "storage");

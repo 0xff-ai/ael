@@ -961,8 +961,15 @@ export type CrossBoundaryCoChangeRow = z.infer<typeof CrossBoundaryCoChangeRow>;
 export const DecisionRefDto = z.strictObject({ entity: z.string(), via: z.string() });
 export type DecisionRefDto = z.infer<typeof DecisionRefDto>;
 
+export const PartOrigin = z.strictObject({
+  called_by: z.array(z.string()).refine(uniqueItems, 'Expected unique items').optional(),
+  declared: z.boolean(),
+});
+export type PartOrigin = z.infer<typeof PartOrigin>;
+
 export const DeclaredEdgeRow = z.strictObject({
   from: z.string(),
+  parts: safeRecord(PartOrigin).optional(),
   purpose: z.string().nullable().optional(),
   to: z.string(),
   transitive: z
@@ -970,8 +977,18 @@ export const DeclaredEdgeRow = z.strictObject({
     .min(0)
     .max(18446744073709552000)
     .refine(Number.isInteger, 'Expected an integer'),
+  via: z.array(z.string()).optional(),
 });
 export type DeclaredEdgeRow = z.infer<typeof DeclaredEdgeRow>;
+
+export const DependencyDto = z.strictObject({
+  from: z.string(),
+  parts: safeRecord(PartOrigin).optional(),
+  purpose: z.string().nullable().optional(),
+  to: z.string(),
+  via: z.array(z.string()).optional(),
+});
+export type DependencyDto = z.infer<typeof DependencyDto>;
 
 export const DepthAdvisoryDoc = z.strictObject({ slug: z.string(), statement: z.string() });
 export type DepthAdvisoryDoc = z.infer<typeof DepthAdvisoryDoc>;
@@ -1196,6 +1213,7 @@ export const EditContract = z.strictObject({
   component_verifiers: z.array(BoundVerifierDto).optional(),
   constraints: z.array(ScopedRuleDto).optional(),
   decisions: z.array(DecisionRefDto).optional(),
+  dependencies: z.array(DependencyDto).optional(),
   exists: z.boolean(),
   forbidden_effects: z.array(EffectForbidDto).optional(),
   forbids: z.array(ForbidRuleDto).optional(),
@@ -1718,7 +1736,9 @@ export const ReconcileEdgeRow = z.strictObject({
     .min(0)
     .max(18446744073709552000)
     .refine(Number.isInteger, 'Expected an integer'),
+  parts: safeRecord(PartOrigin).optional(),
   precision: EdgePrecision,
+  purpose: z.string().nullable().optional(),
   samples: z.array(z.string()).optional(),
   to: z.string(),
   transitive: z
@@ -1726,6 +1746,7 @@ export const ReconcileEdgeRow = z.strictObject({
     .min(0)
     .max(18446744073709552000)
     .refine(Number.isInteger, 'Expected an integer'),
+  via: z.array(z.string()).optional(),
 });
 export type ReconcileEdgeRow = z.infer<typeof ReconcileEdgeRow>;
 

@@ -6,6 +6,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::entity::{ConfigGate, Effect, EntityBody, EntityKey, EntityKind};
 use crate::graph::{EdgeRel, Graph};
+use crate::views::dependency::DependencyDto;
 use crate::views::history::HistoryAssumption;
 use crate::views::map::CorpusStatus;
 
@@ -80,6 +81,8 @@ pub struct EditContract {
     pub forbidden_effects: Vec<EffectForbidDto>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub uses: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub dependencies: Vec<DependencyDto>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub anchors: Vec<AnchoredSymbolDto>,
     /// One body per operation, keyed by the IDs in `anchors[].entities`.

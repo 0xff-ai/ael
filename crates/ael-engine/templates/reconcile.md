@@ -26,9 +26,9 @@ _Showing {{ report.multi_owned.offset + 1 }}–{{ report.multi_owned.offset + re
 {% if report.agreements.items.is_empty() %}
 None.
 {% else %}
-| From | To | Files |{% if report.has_c_files %} Transitive |{% endif %} Samples |
-| --- | --- | ---: |{% if report.has_c_files %} ---: |{% endif %} --- |{% for row in report.agreements.items %}
-| `{{ row.from }}` | `{{ row.to }}` | {{ row.importing_files }} |{% if report.has_c_files %} {{ row.transitive }} |{% endif %} {{ row.samples.join(", ") }} |{% endfor %}
+| From | To | Files |{% if report.has_c_files %} Transitive |{% endif %} Samples | Dependency |
+| --- | --- | ---: |{% if report.has_c_files %} ---: |{% endif %} --- | --- |{% for row in report.agreements.items %}
+| `{{ row.from }}` | `{{ row.to }}` | {{ row.importing_files }} |{% if report.has_c_files %} {{ row.transitive }} |{% endif %} {{ row.samples.join(", ") }} | {{ crate::render::dependency_cell(row.usage, row.purpose.as_deref()) }} |{% endfor %}
 {% if let Some(cmd) = report.agreements.next_command %}
 _Showing {{ report.agreements.offset + 1 }}–{{ report.agreements.offset + report.agreements.items.len() }} of {{ report.agreements.total }}. Continue: `{{ cmd }}`_
 {% endif %}{% endif %}{% endif %}{% if show_divergences %}
@@ -46,9 +46,9 @@ _Showing {{ report.divergences.offset + 1 }}–{{ report.divergences.offset + re
 {% if report.absences.items.is_empty() %}
 None.
 {% else %}
-| From | To |{% if report.has_c_files %} Transitive |{% endif %} Purpose |
+| From | To |{% if report.has_c_files %} Transitive |{% endif %} Dependency |
 | --- | --- |{% if report.has_c_files %} --- |{% endif %} --- |{% for row in report.absences.items %}
-| `{{ row.from }}` | `{{ row.to }}` |{% if report.has_c_files %} {% if row.transitive > 0 %}0 direct, {{ row.transitive }} transitive *(likely umbrella-header mediated)*{% else %}0{% endif %} |{% endif %} {% if let Some(p) = row.purpose %}{{ p }}{% else %}—{% endif %} |{% endfor %}
+| `{{ row.from }}` | `{{ row.to }}` |{% if report.has_c_files %} {% if row.transitive > 0 %}0 direct, {{ row.transitive }} transitive *(likely umbrella-header mediated)*{% else %}0{% endif %} |{% endif %} {{ crate::render::dependency_cell(row.usage, row.purpose.as_deref()) }} |{% endfor %}
 {% if let Some(cmd) = report.absences.next_command %}
 _Showing {{ report.absences.offset + 1 }}–{{ report.absences.offset + report.absences.items.len() }} of {{ report.absences.total }}. Continue: `{{ cmd }}`_
 {% endif %}{% endif %}{% endif %}{% if show_forbids %}

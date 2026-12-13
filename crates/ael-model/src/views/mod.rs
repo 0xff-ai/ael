@@ -3,6 +3,7 @@
 
 pub mod context;
 pub mod contract;
+pub mod dependency;
 pub mod git;
 pub mod history;
 pub mod map;
@@ -23,6 +24,7 @@ pub use contract::{
     ForbidRuleDto, ItemError, ItemErrorCode, LockState, OperationContractDto, OwnerRef, ScopeLevel,
     ScopedRuleDto,
 };
+pub use dependency::{DependencyDto, DependencyUsage, PartOrigin};
 pub use git::{
     GitCommitSummary, GitHistoryStatus, GitRefSummary, GitRevisions, GitState, MIN_SHALLOW_COMMITS,
 };

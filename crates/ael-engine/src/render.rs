@@ -5,6 +5,7 @@ use std::fmt::{self, Write as _};
 use std::path::Path;
 
 use ael_ast::LanguageId;
+use ael_model::views::DependencyUsage;
 use ael_model::{ComponentForbid, ComponentUse, ConfigGateSpec, ParsedBound, ParsedTradeoff};
 use askama::Template;
 use itertools::Itertools as _;
@@ -193,6 +194,37 @@ pub fn render_tradeoff_item(out: &mut String, trd: &ParsedTradeoff, heading: boo
     }
     if heading {
         out.push('\n');
+    }
+}
+
+/// Each part appears once even when the author supplied both `Use.parts` and `calls`.
+pub(crate) fn dependency_details(usage: &DependencyUsage, purpose: Option<&str>) -> Vec<String> {
+    let mut details = Vec::new();
+    if let Some(reason) = purpose {
+        details.push(reason.to_owned());
+    }
+    if !usage.via.is_empty() {
+        details.push(format!("via {}", code_list(&usage.via)));
+    }
+    for (part, origin) in &usage.parts {
+        let mut sources = Vec::new();
+        if origin.declared {
+            sources.push("declared".to_owned());
+        }
+        if !origin.called_by.is_empty() {
+            sources.push(format!("called by {}", code_list(&origin.called_by)));
+        }
+        details.push(format!("`{part}` ({})", sources.join(", ")));
+    }
+    details
+}
+
+pub(crate) fn dependency_cell(usage: &DependencyUsage, purpose: Option<&str>) -> String {
+    let details = dependency_details(usage, purpose);
+    if details.is_empty() {
+        "—".to_owned()
+    } else {
+        md_cell(&details.join(" · "))
     }
 }
 

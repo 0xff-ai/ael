@@ -8,6 +8,7 @@ use ael_ast::{
     IgnoreFilter, RepoFileKind, SymbolSpan, classify_repo_path, dir_of, extract_symbols,
     glob_matches, glob_specificity, normalize_rel_path, normalize_repo_path, supported_source,
 };
+use ael_model::views::DependencyDto;
 use ael_model::views::contract::ScopedRules;
 pub use ael_model::views::{
     AlsoInScopeDto, AnchoredSymbolDto, BoundVerifierDto, ContractNoteCode, ContractNoteDto,
@@ -100,6 +101,12 @@ impl EditContract {
         );
         listed.extend(self.invariants.iter().map(|rule| rule.entity.as_str()));
         listed.extend(self.constraints.iter().map(|rule| rule.entity.as_str()));
+        listed.extend(
+            self.dependencies
+                .iter()
+                .flat_map(|dep| dep.usage.parts.keys())
+                .map(String::as_str),
+        );
         listed.extend(
             self.decisions
                 .iter()
@@ -480,23 +487,13 @@ impl<'b, 'a> ContractWorkspace<'b, 'a> {
                 )
             })
             .collect();
-        let uses = primary
-            .iter()
-            .flat_map(|key| {
-                &graph.entities[*key]
-                    .as_component()
-                    .expect("component owner")
-                    .uses
-            })
-            .map(|dep| dep.key().to_string())
-            .collect::<BTreeSet<_>>()
-            .into_iter()
-            .collect();
         let FileAnchors {
             anchors,
             operations,
             local_entities,
         } = self.anchors(file);
+        let (uses, dependencies) =
+            DependencyDto::for_file(graph, primary.iter().copied(), &local_entities);
         let rules = ScopedRules::for_file(graph, &local_entities, &primary, &ancestors);
         let mut verifiers = if kind == FileKind::Test {
             Vec::new()
@@ -559,6 +556,7 @@ impl<'b, 'a> ContractWorkspace<'b, 'a> {
                 },
                 forbidden_effects: forbidden_effects(graph, &local_entities),
                 uses,
+                dependencies,
                 anchors,
                 operations,
                 decisions: relevant_decisions(graph, &primary, rules.invariants.keys().copied()),

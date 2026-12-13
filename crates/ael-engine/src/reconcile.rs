@@ -7,6 +7,7 @@ use std::path::Path;
 
 use ael_ast::paths::dir_of;
 use ael_ast::{IgnoreFilter, LanguageId, SymbolIndex, normalize_repo_path};
+use ael_model::views::{DependencyDto, DependencyUsage};
 use ael_model::{EntityKey, EntityKind, Workspace};
 use askama::Template;
 use itertools::Itertools as _;
@@ -211,6 +212,10 @@ pub struct ReconcileEdgeRow {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub samples: Vec<String>,
     pub precision: EdgePrecision,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub purpose: Option<String>,
+    #[serde(flatten)]
+    pub usage: DependencyUsage,
 }
 
 /// Declared `uses` edge with zero direct observed imports.
@@ -222,6 +227,8 @@ pub struct DeclaredEdgeRow {
     pub transitive: usize,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub purpose: Option<String>,
+    #[serde(flatten)]
+    pub usage: DependencyUsage,
 }
 
 /// Declared `forbids` edge currently violated by live imports (exact `ael check` semantics).
@@ -574,16 +581,11 @@ impl ReconcileReport {
             }
         }
 
-        // 2. Declared `uses` edges (with purpose).
-        let mut declared_uses: BTreeMap<(String, String), Option<String>> = BTreeMap::new();
+        // 2. Declared `uses` edges. Calls supply context without changing import classification.
+        let mut declared_uses = BTreeMap::new();
         for (id, key) in &component_keys {
-            if let Some(cmp) = graph.entities.get(key).and_then(|e| e.as_component()) {
-                for use_spec in &cmp.uses {
-                    declared_uses.insert(
-                        (id.clone(), use_spec.target.key().id.as_str().to_owned()),
-                        use_spec.purpose.clone(),
-                    );
-                }
+            for (target, edge) in DependencyDto::for_component(graph, key, None) {
+                declared_uses.insert((id.clone(), target.id.to_string()), edge);
             }
         }
 
@@ -711,7 +713,7 @@ impl ReconcileReport {
         let mut divergences = Vec::new();
         let mut absences = Vec::new();
 
-        for ((from, to), purpose) in &declared_uses {
+        for ((from, to), dependency) in &declared_uses {
             if !touches_focus(from, to) {
                 continue;
             }
@@ -726,13 +728,16 @@ impl ReconcileReport {
                     transitive,
                     samples: acc.samples.clone(),
                     precision: edge_precision(acc.has_c_source),
+                    purpose: dependency.purpose.clone(),
+                    usage: dependency.usage.clone(),
                 });
             } else {
                 absences.push(DeclaredEdgeRow {
                     from: from.clone(),
                     to: to.clone(),
                     transitive,
-                    purpose: purpose.clone(),
+                    purpose: dependency.purpose.clone(),
+                    usage: dependency.usage.clone(),
                 });
             }
         }
@@ -752,6 +757,8 @@ impl ReconcileReport {
                     transitive,
                     samples: acc.samples.clone(),
                     precision: edge_precision(acc.has_c_source),
+                    purpose: None,
+                    usage: DependencyUsage::default(),
                 });
             }
         }
@@ -817,6 +824,8 @@ impl ReconcileReport {
                     transitive,
                     samples: acc.samples.clone(),
                     precision: edge_precision(acc.has_c_source),
+                    purpose: None,
+                    usage: DependencyUsage::default(),
                 });
             }
         }
@@ -1123,6 +1132,197 @@ mod tests {
     /// Prefix a `change.Change` body with the `ael.change` and `ael.ref` imports.
     fn kcl_change(body: &str) -> String {
         format!("import ael.change\nimport ael.ref\n\n{body}")
+    }
+
+    fn dependency_fixture() -> (TestRepo, String) {
+        let repo = TestRepo::non_git();
+        repo.with_kcl_mod("dependency_parts", &[])
+            .write(
+                "src/api.ts",
+                "import { put } from './storage';\nexport function submit() { put(); }\n",
+            )
+            .write("src/retry.ts", "export function retry() {}\n")
+            .write("src/storage.ts", "export function put() {}\n")
+            .write("src/other.ts", "export function read() {}\n");
+        let spec = kcl(r#"
+ael.Component("api") {
+    title = "API", statement = "Accept jobs."
+    uses = [
+        ael.Use(ref.component("storage")) {
+            purpose = "Keep accepted jobs."
+            via = [ref.interface("jobs")]
+            parts = [
+                ref.component("storage").operation("put")
+                ref.component("storage").operation("list")
+                ref.component("storage").state("journal")
+                ref.component("storage").config("retention")
+            ]
+        }
+        ref.component("other")
+    ]
+}
+ael.Component("storage") {
+    title = "Store", statement = "Persist jobs."
+    implements = [ref.interface("jobs")]
+}
+ael.Component("archive") {
+    title = "Archive", statement = "Archive jobs."
+    parent = ref.component("storage")
+}
+ael.Component("other") { title = "Other", statement = "Audit jobs." }
+ael.Interface("jobs") { title = "Jobs", mechanism = "api", statement = "Submit a job." }
+impl.Bind(ref.component("api")) { owns = [impl.glob("src/api.ts"), impl.glob("src/retry.ts")] }
+impl.Bind(ref.component("storage")) { owns = [impl.glob("src/storage.ts")] }
+impl.Bind(ref.component("other")) { owns = [impl.glob("src/other.ts")] }
+ael.Config(ref.component("storage"), "retention") { title = "Retention", statement = "Set the expiration age." }
+ael.State(ref.component("storage"), "journal") { title = "Log", form = "log", statement = "Accepted jobs." }
+ael.Operation(ref.component("storage"), "put") {
+    title = "Save", statement = "Save a job."
+    calls = [ref.component("storage").operation("sync")]
+}
+ael.Operation(ref.component("storage"), "sync") { title = "Sync", statement = "Sync the log." }
+ael.Operation(ref.component("storage"), "list") { title = "List", statement = "Show jobs." }
+ael.Operation(ref.component("archive"), "append") { title = "Archive", statement = "Archive a job." }
+ael.Operation(ref.component("other"), "audit") { title = "Audit", statement = "Record the event." }
+ael.Operation(ref.component("api"), "submit") {
+    title = "Submit", statement = "Take a new job."
+    calls = [
+        ref.component("storage").operation("put")
+        ref.component("archive").operation("append")
+        ref.component("other").operation("audit")
+    ]
+}
+ael.Operation(ref.component("api"), "retry") {
+    title = "Retry", statement = "Resubmit a job."
+    calls = [ref.component("storage").operation("put")]
+}
+impl.Bind(ref.component("api").operation("submit")) { code = [impl.symbol("submit")] }
+impl.Bind(ref.component("api").operation("retry")) { code = [impl.symbol("retry")] }
+"#);
+        (repo, spec)
+    }
+
+    #[test]
+    fn declared_parts_and_direct_calls_keep_their_origins_in_reconcile_and_contract() {
+        let (repo, spec) = dependency_fixture();
+        repo.spec("system.k", &spec);
+        let mut engine = Engine::new(EngineConfig::new(repo.root())).unwrap();
+        let options = ReconcileOptions {
+            git_window: 0,
+            ..Default::default()
+        };
+        let report = engine.reconcile(&options).unwrap();
+        let [agreement] = report.agreements.items.as_slice() else {
+            panic!("{report:?}")
+        };
+        let [absence] = report.absences.items.as_slice() else {
+            panic!("{report:?}")
+        };
+        let store = serde_json::to_value(agreement).unwrap();
+        let other = serde_json::to_value(absence).unwrap();
+        let submit = "operation.api::submit";
+        let put = "operation.storage::put";
+        let append = "operation.archive::append";
+        let parts = &store["parts"];
+        assert_eq!(store["purpose"], "Keep accepted jobs.");
+        assert_eq!(store["via"][0], "interface.jobs");
+        assert_eq!(parts[put]["declared"], true);
+        assert_eq!(
+            parts[put]["called_by"],
+            serde_json::json!(["operation.api::retry", submit])
+        );
+        assert_eq!(parts[append]["declared"], false);
+        assert_eq!(parts[append]["called_by"][0], submit);
+        for id in [
+            "operation.storage::list",
+            "state.storage::journal",
+            "config.storage::retention",
+        ] {
+            assert_eq!(parts[id]["declared"], true);
+            assert!(parts[id].get("called_by").is_none());
+        }
+        assert_eq!(parts.as_object().unwrap().len(), 5);
+        assert_eq!(
+            other["parts"]["operation.other::audit"]["called_by"][0],
+            submit
+        );
+        assert!(other.get("via").is_none());
+        assert_eq!(absence.transitive, 0);
+        let batch = engine.edit_contracts(&["src/api.ts".into()]).unwrap();
+        let contract = &serde_json::to_value(&batch).unwrap()["items"][0]["contract"];
+        assert_eq!(
+            contract["uses"],
+            serde_json::json!(["component.other", "component.storage"])
+        );
+        let dependency = &contract["dependencies"][1];
+        assert_eq!(dependency["from"], "component.api");
+        assert_eq!(dependency["to"], "component.storage");
+        assert_eq!(
+            dependency["parts"][put]["called_by"],
+            serde_json::json!([submit])
+        );
+        assert_eq!(dependency["parts"][append], parts[append]);
+        assert!(dependency["parts"].get("operation.storage::sync").is_none());
+        let markdown = batch.render_markdown();
+        let uses = markdown
+            .split_once("## Dependencies")
+            .unwrap()
+            .1
+            .split("##")
+            .next()
+            .unwrap();
+        assert_eq!(uses.matches(put).count(), 1);
+        assert!(uses.matches("component.api").count() <= 1, "{uses}");
+        for markdown in [report.render_markdown(), batch.render_markdown()] {
+            for name in [
+                "interface.jobs",
+                "state.storage::journal",
+                "config.storage::retention",
+                "declared",
+                "called by",
+            ] {
+                assert!(markdown.contains(name), "{name}\n{markdown}");
+            }
+        }
+        let without_call = spec.replace(
+            "        ref.component(\"archive\").operation(\"append\")\n",
+            "",
+        );
+        repo.spec("system.k", &without_call);
+        let revised = engine.reconcile(&options).unwrap();
+        let after = serde_json::to_value(&revised.agreements.items[0]).unwrap();
+        assert!(after["parts"].get(append).is_none());
+        assert_eq!(after["parts"][put], parts[put]);
+    }
+
+    #[test]
+    fn calls_use_the_nearest_declared_provider_and_never_create_dependencies() {
+        let (repo, spec) = dependency_fixture();
+        // Declare the child separately and leave the auditor undeclared.
+        let split = spec.replace(
+            "        ref.component(\"other\")\n",
+            "        ref.component(\"archive\")\n",
+        );
+        repo.spec("system.k", &split);
+        let mut engine = Engine::new(EngineConfig::new(repo.root())).unwrap();
+        let report = engine.reconcile(&ReconcileOptions::default()).unwrap();
+        let append = "operation.archive::append";
+        assert!(!report.agreements.items[0].usage.parts.contains_key(append));
+        let [archive] = report.absences.items.as_slice() else {
+            panic!("{report:?}")
+        };
+        assert_eq!(archive.to, "archive");
+        assert!(
+            archive.usage.parts[append]
+                .called_by
+                .contains("operation.api::submit")
+        );
+        let batch = engine.edit_contracts(&["src/api.ts".into()]).unwrap();
+        let [crate::EditContractItem::Ok { contract, .. }] = batch.items.as_slice() else {
+            panic!("{batch:?}")
+        };
+        assert_eq!(contract.uses, ["component.archive", "component.storage"]);
+        assert_eq!(contract.dependencies[0].usage, archive.usage);
     }
 
     #[test]

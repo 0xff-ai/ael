@@ -3708,6 +3708,36 @@
         "required": ["entity", "via"],
         "type": "object"
       },
+      "DependencyDto": {
+        "additionalProperties": false,
+        "description": "A declared component edge with the origin of each referenced part.",
+        "properties": {
+          "from": {
+            "type": "string"
+          },
+          "parts": {
+            "additionalProperties": {
+              "$ref": "#/$defs/PartOrigin"
+            },
+            "type": "object"
+          },
+          "purpose": {
+            "type": ["string", "null"]
+          },
+          "to": {
+            "type": "string"
+          },
+          "via": {
+            "description": "Only explicitly declared interfaces. A call alone cannot establish the route.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "required": ["from", "to"],
+        "type": "object"
+      },
       "EditContract": {
         "additionalProperties": false,
         "description": "Local obligations for a repository file or directory.\n\nWraps [`ael_model::views::EditContract`] transparently on the wire while adding workspace\nprojection and Askama Markdown rendering.",
@@ -3748,6 +3778,12 @@
           "decisions": {
             "items": {
               "$ref": "#/$defs/DecisionRefDto"
+            },
+            "type": "array"
+          },
+          "dependencies": {
+            "items": {
+              "$ref": "#/$defs/DependencyDto"
             },
             "type": "array"
           },
@@ -4077,6 +4113,24 @@
           }
         },
         "required": ["entity", "glob", "primary"],
+        "type": "object"
+      },
+      "PartOrigin": {
+        "additionalProperties": false,
+        "description": "A part can be named in `Use.parts`, called by an operation, or both.",
+        "properties": {
+          "called_by": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "uniqueItems": true
+          },
+          "declared": {
+            "type": "boolean"
+          }
+        },
+        "required": ["declared"],
         "type": "object"
       },
       "ScopeLevel": {
@@ -5660,6 +5714,12 @@
           "from": {
             "type": "string"
           },
+          "parts": {
+            "additionalProperties": {
+              "$ref": "#/$defs/PartOrigin"
+            },
+            "type": "object"
+          },
           "purpose": {
             "type": ["string", "null"]
           },
@@ -5672,6 +5732,13 @@
             "maximum": 18446744073709551615,
             "minimum": 0,
             "type": "integer"
+          },
+          "via": {
+            "description": "Only explicitly declared interfaces. A call alone cannot establish the route.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
           }
         },
         "required": ["from", "to", "transitive"],
@@ -5994,6 +6061,24 @@
         "required": ["total", "offset", "limit", "items"],
         "type": "object"
       },
+      "PartOrigin": {
+        "additionalProperties": false,
+        "description": "A part can be named in `Use.parts`, called by an operation, or both.",
+        "properties": {
+          "called_by": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "uniqueItems": true
+          },
+          "declared": {
+            "type": "boolean"
+          }
+        },
+        "required": ["declared"],
+        "type": "object"
+      },
       "ProdTestCoChangeRow": {
         "additionalProperties": false,
         "description": "Production-to-test file pair frequently co-changing in Git history.",
@@ -6034,8 +6119,17 @@
             "minimum": 0,
             "type": "integer"
           },
+          "parts": {
+            "additionalProperties": {
+              "$ref": "#/$defs/PartOrigin"
+            },
+            "type": "object"
+          },
           "precision": {
             "$ref": "#/$defs/EdgePrecision"
+          },
+          "purpose": {
+            "type": ["string", "null"]
           },
           "samples": {
             "items": {
@@ -6052,6 +6146,13 @@
             "maximum": 18446744073709551615,
             "minimum": 0,
             "type": "integer"
+          },
+          "via": {
+            "description": "Only explicitly declared interfaces. A call alone cannot establish the route.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
           }
         },
         "required": ["from", "to", "importing_files", "transitive", "precision"],

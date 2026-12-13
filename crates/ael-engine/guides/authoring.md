@@ -207,6 +207,8 @@ impl.Bind(ref.invariant("balanced_double_entry")) {
 
 The read needs no `post`. The write has one because a caller could otherwise receive confirmation while balances were stale. The two `preserves` links let the reader find the other guarantees. Repeating “confirmation follows sync” in `post` would incorrectly promise a sync in `off` mode. The settlement assertion could pass if the server confirmed before sync. Leave that claim unbound until you have evidence.
 
+Declare the call to `apply_posting` once, on `post_entry`. Run `ael contract src/ledger/posting.rs` to see it under the dependency on accounts. Keep `via` because the ledger relies on the balance API. Use `Use.parts` for other obligations, such as a setting the ledger depends on even when it makes no call.
+
 ## Extend only for a check you need
 
 Name a specific bad declaration the core schema accepts. Write a valid case and a failing one. Keep an extension only if a check rejects the bad case or a consumer needs the structured value. A nonempty paragraph can still be wrong.

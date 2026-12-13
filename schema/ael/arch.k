@@ -36,7 +36,7 @@ schema Use[comp: ComponentRef]:
     target: ComponentRef = comp
     purpose?: str # Concise present-tense explanation of why the caller depends on `target`.
     via?: [InterfaceRef] # Name the interfaces this dependency actually crosses. The target or a child must implement them.
-    parts?: [OperationRef | StateRef | ConfigRef] # Target operations, state or settings relied on beyond the direct calls already declared.
+    parts?: [OperationRef | StateRef | ConfigRef] # Name additional target operations, state or settings. Put direct calls in `Operation.calls`. Both `ael contract` and `ael reconcile` show them.
 
     check:
         len(purpose.strip()) > 0 if purpose is not Undefined and purpose is not None, "Use purpose must be non-empty when set"

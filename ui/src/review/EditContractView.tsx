@@ -176,6 +176,7 @@ function FileContract({ file, contract }: { file: string; contract: EditContract
           </ByOwner>
         </Section>
       )}
+      <Dependencies contract={contract} />
       {contract.anchors && (
         <Section label="Symbols">
           <ul className="flex flex-col gap-3">
@@ -238,6 +239,54 @@ function FileContract({ file, contract }: { file: string; contract: EditContract
       <TestPaths label="Co-located tests" files={contract.tests} />
       <TestPaths label="Under test" files={contract.under_test} />
     </>
+  );
+}
+
+function Dependencies({ contract }: { contract: EditContract }) {
+  const { dependencies, uses } = contract;
+  if (!dependencies?.length && !uses?.length) return null;
+  return (
+    <Section label="Dependencies">
+      {dependencies ? (
+        <ByOwner items={dependencies} owner={(dep) => dep.from}>
+          {(group) => (
+            <ul className="flex flex-col gap-3">
+              {group.map(({ to, purpose, via, parts }) => (
+                <li key={to} className="flex min-w-0 flex-col gap-1.5">
+                  <ContractRefs keys={[to]} />
+                  {purpose && <Prose text={purpose} />}
+                  {via && (
+                    <dl>
+                      <ContractField label="Via">
+                        <ContractRefs keys={via} />
+                      </ContractField>
+                    </dl>
+                  )}
+                  {parts && (
+                    <ul className="flex flex-col gap-1.5">
+                      {Object.entries(parts).map(([id, source]) => (
+                        <li key={id} className="flex flex-wrap items-baseline gap-x-2 gap-y-1">
+                          <ContractRefs keys={[id]} />
+                          {source.declared && <span className="t-label">declared</span>}
+                          {source.called_by && (
+                            <>
+                              <span className="t-label">called by</span>
+                              <ContractRefs keys={source.called_by} />
+                            </>
+                          )}
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                </li>
+              ))}
+            </ul>
+          )}
+        </ByOwner>
+      ) : (
+        <ContractRefs keys={uses ?? []} />
+      )}
+    </Section>
   );
 }
 

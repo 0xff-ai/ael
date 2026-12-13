@@ -16,6 +16,7 @@ For a **scoped draft**, stay within the requested files. Model just that boundar
 Run `ael reconcile` even on a partial draft. Use `--component <id>` to narrow the report. Compare observed imports, unused declarations, cycles, ownership gaps and files that change together with the intent you found.
 
 - If the dependency belongs, add `uses`. Use `ael.Use` to record a reason, a specific interface or a dependency on part of the target. Trace the call before adding `via`. The provider or its child must implement that interface. A bare component reference is enough when that is all you know.
+- Declare direct calls on the caller. `ael reconcile` lists them under the dependency even if the source has no direct import. `ael contract` shows calls from operations bound to that file. Keep `Use.parts` for additional dependencies on state, settings or operations reached indirectly.
 - If the edge is accidental, report it. Redraw a misplaced boundary and reconcile again. For an agreed migration, see `ael doc workflow` for temporary waivers.
 - Add `forbids` only where a documented rule or confirmed design decision rules out a dependency. A missing import cannot establish that intent. Keep the individual prohibitions and reference a shared reason with `per`.
 - Before deleting an apparently unused dependency, check runtime loading, callbacks, generated code and calls from outside the repository. A public command needs no incoming call in the graph.
