@@ -128,11 +128,14 @@ it('shows each operation body once, including a second operation on the same sym
       operations: {
         [enqueue]: {
           ...operation,
+          direct_effects: ['blocking', 'io'],
+          satisfies: ['requirement.receipt'],
           description: 'Retries use the same ticket.',
           rationale: 'Replies can be lost.',
         },
         [inspect]: { ...operation, title: 'Inspect', statement: 'Look up a ticket.' },
       },
+      forbidden_effects: [{ entity: 'flow.submit', title: 'Submit', effects: ['unsafe'] }],
     }),
   );
   for (const phrase of [
@@ -144,6 +147,12 @@ it('shows each operation body once, including a second operation on the same sym
     'Persist the job.',
     'Retries use the same ticket.',
     'Replies can be lost.',
+    'requirement.receipt',
+    'Direct effects',
+    'blocking',
+    'Forbidden effects',
+    'flow.submit',
+    'unsafe',
   ])
     expect(rendered.split(phrase)).toHaveLength(2);
 });

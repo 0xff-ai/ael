@@ -1,6 +1,6 @@
 import type { MapLockStatus, MapReport, MapRule } from '../ael/schema';
-import { Prose, Ref, Stamp } from '../atoms';
-import { ContractField, ContractRefs, ContractText } from './contractParts';
+import { Prose, Stamp } from '../atoms';
+import { ContractField, ContractRefs, ContractText, ForbiddenEffects } from './contractParts';
 import { Section } from './parts';
 
 const LOCK_LABEL: Record<MapLockStatus, string> = {
@@ -39,25 +39,7 @@ export function MapView({ map }: { map: MapReport }) {
           <ContractRefs keys={map.external_components.map(componentKey)} />
         </Section>
       )}
-      {map.forbidden_effects && (
-        <Section label="Forbidden effects">
-          <ul className="flex flex-col gap-1.5">
-            {map.forbidden_effects.map(({ entity, effects }) => (
-              <li
-                key={entity}
-                className="flex flex-wrap items-baseline gap-x-3 gap-y-1.5 wrap-anywhere"
-              >
-                <Ref entityKey={entity} tone="forbid" />
-                {effects.map((effect) => (
-                  <Stamp key={effect} tone="direct">
-                    {effect}
-                  </Stamp>
-                ))}
-              </li>
-            ))}
-          </ul>
-        </Section>
-      )}
+      <ForbiddenEffects rules={map.forbidden_effects} />
     </section>
   );
 }

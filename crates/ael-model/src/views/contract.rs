@@ -196,6 +196,54 @@ pub struct EffectForbidDto {
     pub effects: Vec<Effect>,
 }
 
+impl EffectForbidDto {
+    /// Include callers whose restrictions extend to a local operation or flow.
+    /// Incoming step edges include error handlers.
+    #[must_use]
+    pub fn for_file(graph: &Graph, local: &BTreeSet<&EntityKey>) -> Vec<Self> {
+        let mut reachable = BTreeSet::new();
+        let mut pending: Vec<_> = local
+            .iter()
+            .copied()
+            .filter(|key| matches!(key.kind, EntityKind::Operation | EntityKind::Flow))
+            .collect();
+        while let Some(key) = pending.pop() {
+            if reachable.insert(key) {
+                pending.extend(
+                    graph
+                        .incoming(key)
+                        .iter()
+                        .filter(|edge| {
+                            matches!(
+                                (&edge.rel, edge.src.kind),
+                                (EdgeRel::Steps, EntityKind::Flow)
+                                    | (EdgeRel::Calls, EntityKind::Operation)
+                            )
+                        })
+                        .map(|edge| &edge.src),
+                );
+            }
+        }
+
+        reachable
+            .into_iter()
+            .filter_map(|key| {
+                let entity = graph.entities.get(key)?;
+                let effects = if let Some(op) = entity.as_operation() {
+                    &op.effects
+                } else {
+                    &entity.as_flow()?.effects
+                };
+                (!effects.forbids.is_empty()).then(|| Self {
+                    entity: key.to_string(),
+                    title: entity.title.clone(),
+                    effects: effects.forbids.iter().copied().collect(),
+                })
+            })
+            .collect()
+    }
+}
+
 /// All bindings for one symbol, including distinct purposes declared by the same entity.
 #[derive(Default)]
 pub struct SymbolBindings<'a> {
@@ -303,7 +351,11 @@ impl LockState {
     }
 }
 
-/// Operation contract details attached to an anchored symbol.
+fn reference_ids(values: &[impl ToString]) -> Vec<String> {
+    values.iter().map(ToString::to_string).collect()
+}
+
+/// Caller contract for one operation bound to a file.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct OperationContractDto {
@@ -315,6 +367,11 @@ pub struct OperationContractDto {
     pub rationale: Option<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub when: Vec<ConfigGate>,
+    /// Effects declared here. Restrictions inherited from callers apply to the file separately.
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub direct_effects: BTreeSet<Effect>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub satisfies: Vec<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub preserves: Vec<String>,
     pub pre: Vec<String>,
@@ -344,11 +401,9 @@ impl OperationContractDto {
                         description: entity.description.clone(),
                         rationale: entity.rationale.clone(),
                         when: operation.when.clone(),
-                        preserves: operation
-                            .preserves
-                            .iter()
-                            .map(ToString::to_string)
-                            .collect(),
+                        direct_effects: operation.effects.has.clone(),
+                        satisfies: reference_ids(&operation.satisfies),
+                        preserves: reference_ids(&operation.preserves),
                         pre: operation.pre.clone(),
                         post: operation.post.clone(),
                         errors: operation.errors.clone(),
@@ -441,7 +496,7 @@ impl<'a> ScopedRules<'a> {
                         scope,
                         via: via.to_string(),
                         when: entity.config_gates().to_vec(),
-                        assumes: premises.iter().map(ToString::to_string).collect(),
+                        assumes: reference_ids(premises),
                     }
                 });
             }

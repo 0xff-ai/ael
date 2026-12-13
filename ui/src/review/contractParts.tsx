@@ -1,5 +1,34 @@
 import { Fragment, type ReactNode } from 'react';
-import { Ref } from '../atoms';
+import type { Effect, MapEffectForbid } from '../ael/schema';
+import { Ref, Stamp } from '../atoms';
+import { Section } from './parts';
+
+export function Effects({ values }: { values: readonly Effect[] }) {
+  return values.map((value) => (
+    <Stamp key={value} tone="direct">
+      {value}
+    </Stamp>
+  ));
+}
+
+export function ForbiddenEffects({ rules }: { rules?: readonly MapEffectForbid[] }) {
+  if (!rules?.length) return null;
+  return (
+    <Section label="Forbidden effects">
+      <ul className="flex flex-col gap-1.5">
+        {rules.map(({ entity, effects }) => (
+          <li
+            key={entity}
+            className="flex flex-wrap items-baseline gap-x-3 gap-y-1.5 wrap-anywhere"
+          >
+            <Ref entityKey={entity} tone="forbid" />
+            <Effects values={effects} />
+          </li>
+        ))}
+      </ul>
+    </Section>
+  );
+}
 
 export function ContractText({ children }: { children: string }) {
   return (

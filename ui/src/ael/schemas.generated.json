@@ -4059,10 +4059,18 @@
       },
       "OperationContractDto": {
         "additionalProperties": false,
-        "description": "Operation contract details attached to an anchored symbol.",
+        "description": "Caller contract for one operation bound to a file.",
         "properties": {
           "description": {
             "type": ["string", "null"]
+          },
+          "direct_effects": {
+            "description": "Effects declared here. Restrictions inherited from callers apply to the file separately.",
+            "items": {
+              "$ref": "#/$defs/Effect"
+            },
+            "type": "array",
+            "uniqueItems": true
           },
           "errors": {
             "additionalProperties": {
@@ -4094,6 +4102,12 @@
           },
           "rationale": {
             "type": ["string", "null"]
+          },
+          "satisfies": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
           },
           "statement": {
             "type": "string"

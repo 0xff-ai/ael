@@ -11,7 +11,13 @@ import type {
 } from '../ael/schema';
 import { Anchor, Gate, Prose, Stamp } from '../atoms';
 import { AssumptionRow } from './AssumptionRow';
-import { ContractField, ContractRefs, ContractText } from './contractParts';
+import {
+  ContractField,
+  ContractRefs,
+  ContractText,
+  Effects,
+  ForbiddenEffects,
+} from './contractParts';
 import { Section } from './parts';
 
 const LOCK_STATE: Record<LockState, string> = {
@@ -177,6 +183,7 @@ function FileContract({ file, contract }: { file: string; contract: EditContract
         </Section>
       )}
       <Dependencies contract={contract} />
+      <ForbiddenEffects rules={contract.forbidden_effects} />
       {contract.anchors && (
         <Section label="Symbols">
           <ul className="flex flex-col gap-3">
@@ -382,6 +389,18 @@ function OperationBody({ operation }: { operation: OperationContractDto }) {
       <Conditions gates={operation.when} />
       {operation.description && <Prose text={operation.description} />}
       <dl className="flex flex-col gap-1.5">
+        {operation.direct_effects && (
+          <ContractField label="Direct effects">
+            <div className="flex flex-wrap gap-1.5">
+              <Effects values={operation.direct_effects} />
+            </div>
+          </ContractField>
+        )}
+        {operation.satisfies && (
+          <ContractField label="Satisfies">
+            <ContractRefs keys={operation.satisfies} />
+          </ContractField>
+        )}
         {operation.preserves && (
           <ContractField label="Preserves">
             <ContractRefs keys={operation.preserves} />

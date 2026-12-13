@@ -140,6 +140,9 @@ export type AlsoInScopeDto = z.infer<typeof AlsoInScopeDto>;
 export const LockState = z.enum(['unavailable', 'match', 'unlocked', 'signature_changed']);
 export type LockState = z.infer<typeof LockState>;
 
+export const Effect = z.enum(['blocking', 'allocates', 'io', 'unsafe']);
+export type Effect = z.infer<typeof Effect>;
+
 export const ConfigRef = z.strictObject({ id: EntityId, kind: z.literal('config') });
 export type ConfigRef = z.infer<typeof ConfigRef>;
 
@@ -148,12 +151,14 @@ export type ConfigGate = z.infer<typeof ConfigGate>;
 
 export const OperationContractDto = z.strictObject({
   description: z.string().nullable().optional(),
+  direct_effects: z.array(Effect).refine(uniqueItems, 'Expected unique items').optional(),
   errors: safeRecord(z.string()),
   extra: safeRecord(jsonValue).optional(),
   post: z.array(z.string()),
   pre: z.array(z.string()),
   preserves: z.array(z.string()).optional(),
   rationale: z.string().nullable().optional(),
+  satisfies: z.array(z.string()).optional(),
   statement: z.string(),
   title: z.string(),
   when: z.array(ConfigGate).optional(),
@@ -665,9 +670,6 @@ export const StateSpec = z.strictObject({
   transitions: z.array(Transition).optional(),
 });
 export type StateSpec = z.infer<typeof StateSpec>;
-
-export const Effect = z.enum(['blocking', 'allocates', 'io', 'unsafe']);
-export type Effect = z.infer<typeof Effect>;
 
 export const EffectSpec = z.strictObject({
   forbids: z.array(Effect).refine(uniqueItems, 'Expected unique items').optional(),

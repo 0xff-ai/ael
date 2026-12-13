@@ -1003,7 +1003,6 @@ fn build_file_contract(
     } else {
         Vec::new()
     };
-    let mut forbidden_effects = Vec::new();
 
     for owner_key in &owner_keys {
         if let Some(origin_map) = forbidden_origins.get(owner_key) {
@@ -1025,18 +1024,6 @@ fn build_file_contract(
                 decisions.push(DecisionRefDto {
                     entity: dec.key.to_string(),
                     via: owner_key.to_string(),
-                });
-            }
-        }
-        for entity in graph.entities.values() {
-            if let Some(op) = entity.as_operation()
-                && graph.owning_component(&entity.key).as_ref() == Some(owner_key)
-                && !op.effects.forbids.is_empty()
-            {
-                forbidden_effects.push(EffectForbidDto {
-                    entity: entity.key.to_string(),
-                    title: entity.title.clone(),
-                    effects: op.effects.forbids.iter().copied().collect(),
                 });
             }
         }
@@ -1066,7 +1053,7 @@ fn build_file_contract(
                 owners,
                 boundaries_enforced: !owner_keys.is_empty(),
                 forbids,
-                forbidden_effects,
+                forbidden_effects: EffectForbidDto::for_file(graph, &local),
                 uses,
                 dependencies,
                 anchors,
@@ -1284,7 +1271,10 @@ import ael.ref
 
 ael.Component("queue") { title = "Queue", statement = "Accepts jobs.", uses = [ref.component("store")] }
 ael.Component("store") { title = "Store", statement = "Store jobs." }
-ael.Operation(ref.component("store"), "put") { title = "Put", statement = "Save a job." }
+ael.Operation(ref.component("store"), "put") {
+    title = "Put", statement = "Save a job.", effects = ["io"]
+}
+ael.Requirement("receipt") { title = "Receipt", statement = "Every submission gets a ticket." }
 impl.Bind(ref.component("queue")) { owns = [impl.glob("src/**")] }
 ael.Config(ref.component("queue"), "mode") {
     title = "Mode", statement = "Select the confirmation policy."
@@ -1305,7 +1295,18 @@ impl.Bind(ref.invariant("durable")) {
 ael.Operation(ref.component("queue"), "enqueue") {
     title = "Enqueue", statement = "Queue a job."
     preserves = [ref.invariant("durable")]
+    satisfies = [ref.requirement("receipt")]
+    effects = ["blocking"]
     calls = [ref.component("store").operation("put")]
+}
+ael.Flow("submit") {
+    title = "Submit", statement = "Submit a job.", mode = "pipeline"
+    steps = [ref.component("queue").operation("enqueue")]
+    effects = { forbids = ["unsafe"] }
+}
+ael.Operation(ref.component("queue"), "unrelated") {
+    title = "Poll", statement = "Check an in-memory counter."
+    effects = { forbids = ["io"] }
 }
 ael.Operation(ref.component("queue"), "inspect") { title = "Inspect", statement = "Look up a job." }
 impl.Bind(ref.component("queue").operation("enqueue")) {
@@ -1336,6 +1337,14 @@ impl.Bind(ref.component("queue").operation("inspect")) {
             ["operation.queue::enqueue", "operation.queue::inspect"]
         );
         let wire = serde_json::to_value(contract).unwrap();
+        let [forbid] = contract.forbidden_effects.as_slice() else {
+            panic!("only the calling flow restricts this file");
+        };
+        assert_eq!(forbid.entity, "flow.submit");
+        assert_eq!(forbid.effects, [Effect::Unsafe]);
+        let enqueue = &wire["operations"]["operation.queue::enqueue"];
+        assert_eq!(enqueue["direct_effects"], serde_json::json!(["blocking"]));
+        assert_eq!(enqueue["satisfies"][0], "requirement.receipt");
         let store = &wire["dependencies"][0];
         assert_eq!(store["to"], "component.store");
         assert_eq!(

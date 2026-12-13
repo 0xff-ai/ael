@@ -434,10 +434,16 @@ impl.Bind(ref.component("queue")) {
     owns = [impl.glob("src/**")]
     code = [impl.symbol("route", purpose = "Public entry point.")]
 }
+ael.Requirement("ticket") {
+    title = "Submission receipt", statement = "Callers can track a submitted job."
+}
+impl.Bind(ref.requirement("ticket")) { verified_by = [impl.file("tests/ticket.rs")] }
 ael.Operation(ref.component("queue"), "enqueue") {
     title = "Enqueue", statement = "Queue a job."
     description = "Retries reuse the same ticket."
     rationale = "Clients can lose a reply."
+    satisfies = [ref.requirement("ticket")]
+    effects = { has = ["io", "blocking"], forbids = ["unsafe"] }
     post = ["Return a ticket."]
 }
 impl.Bind(ref.component("queue").operation("enqueue")) {
@@ -470,6 +476,19 @@ impl.Bind(ref.component("queue").operation("inspect")) {
     assert_eq!(data["operations"][inspect]["title"], "Inspect");
     assert_eq!(data["operations"][enqueue]["post"][0], "Return a ticket.");
     assert_eq!(
+        data["operations"][enqueue]["direct_effects"],
+        serde_json::json!(["blocking", "io"])
+    );
+    assert_eq!(
+        data["operations"][enqueue]["satisfies"],
+        serde_json::json!(["requirement.ticket"])
+    );
+    assert!(data["operations"][inspect].get("direct_effects").is_none());
+    assert!(data["operations"][inspect].get("satisfies").is_none());
+    assert_eq!(data["forbidden_effects"][0]["effects"][0], "unsafe");
+    assert!(contract.verifiers.is_empty(), "{markdown}");
+    assert!(!markdown.contains("tests/ticket.rs"), "{markdown}");
+    assert_eq!(
         data["anchors"][0]["purposes"][enqueue],
         serde_json::json!(["Read the job.", "Reject invalid tickets."])
     );
@@ -486,6 +505,9 @@ impl.Bind(ref.component("queue").operation("inspect")) {
         "Retries reuse the same ticket.",
         "Clients can lose a reply.",
         "Return a ticket.",
+        "requirement.ticket",
+        "blocking",
+        "unsafe",
         "Look up a ticket.",
         "Request a new ticket.",
         "Public entry point.",

@@ -554,7 +554,7 @@ impl<'b, 'a> ContractWorkspace<'b, 'a> {
                 } else {
                     Vec::new()
                 },
-                forbidden_effects: forbidden_effects(graph, &local_entities),
+                forbidden_effects: EffectForbidDto::for_file(graph, &local_entities),
                 uses,
                 dependencies,
                 anchors,
@@ -888,51 +888,6 @@ fn also_in_scope(
             .filter(|key| key.kind == EntityKind::Constraint)),
         decisions: ids(&mut decisions.iter().copied()),
     }
-}
-
-fn forbidden_effects(graph: &Graph, local_entities: &BTreeSet<&EntityKey>) -> Vec<EffectForbidDto> {
-    // Flow step edges include on-error handlers. Walking incoming edges also finds callers
-    // whose transitive effect restrictions apply to a local operation.
-    let mut reachable = BTreeSet::new();
-    let mut pending: Vec<_> = local_entities
-        .iter()
-        .copied()
-        .filter(|key| matches!(key.kind, EntityKind::Operation | EntityKind::Flow))
-        .collect();
-    while let Some(key) = pending.pop() {
-        if reachable.insert(key) {
-            pending.extend(
-                graph
-                    .incoming(key)
-                    .iter()
-                    .filter(|edge| {
-                        matches!(
-                            (&edge.rel, edge.src.kind),
-                            (EdgeRel::Steps, EntityKind::Flow)
-                                | (EdgeRel::Calls, EntityKind::Operation)
-                        )
-                    })
-                    .map(|edge| &edge.src),
-            );
-        }
-    }
-
-    reachable
-        .into_iter()
-        .filter_map(|key| {
-            let entity = graph.entities.get(key)?;
-            let effects = if let Some(op) = entity.as_operation() {
-                &op.effects
-            } else {
-                &entity.as_flow()?.effects
-            };
-            (!effects.forbids.is_empty()).then(|| EffectForbidDto {
-                entity: key.to_string(),
-                title: entity.title.clone(),
-                effects: effects.forbids.iter().copied().collect(),
-            })
-        })
-        .collect()
 }
 
 fn bound_verifiers<'a>(
