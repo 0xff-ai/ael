@@ -422,6 +422,83 @@ fn scope_contract(repo: &TestRepo, path: &str) -> (EditContract, String) {
 }
 
 #[test]
+fn contract_groups_bodies_by_operation_and_purposes_by_symbol_and_owner() {
+    let repo = TestRepo::non_git();
+    repo.with_kcl_mod("shared_symbols", &[])
+        .write("src/queue.rs", "pub fn route() {}\npub fn store() {}\n")
+        .spec(
+            "system.k",
+            &kcl(r#"
+ael.Component("queue") { title = "Queue", statement = "Accepts jobs." }
+impl.Bind(ref.component("queue")) {
+    owns = [impl.glob("src/**")]
+    code = [impl.symbol("route", purpose = "Public entry point.")]
+}
+ael.Operation(ref.component("queue"), "enqueue") {
+    title = "Enqueue", statement = "Queue a job."
+    description = "Retries reuse the same ticket."
+    rationale = "Clients can lose a reply."
+    post = ["Return a ticket."]
+}
+impl.Bind(ref.component("queue").operation("enqueue")) {
+    code = [
+        impl.symbol("route", purpose = "Read the job.")
+        impl.symbol("route", "src/queue.rs", purpose = "Reject invalid tickets.")
+        impl.symbol("store", purpose = "Persist the job.")
+    ]
+}
+ael.Operation(ref.component("queue"), "inspect") {
+    title = "Inspect", statement = "Look up a ticket."
+    errors = { expired = "Request a new ticket." }
+}
+impl.Bind(ref.component("queue").operation("inspect")) {
+    code = [impl.symbol("route", purpose = "Read the ticket.")]
+}
+"#),
+        );
+    let (contract, markdown) = scope_contract(&repo, "src/queue.rs");
+    let [route, store] = contract.anchors.as_slice() else {
+        panic!("one entry per symbol: {contract:?}");
+    };
+    let enqueue = "operation.queue::enqueue";
+    let inspect = "operation.queue::inspect";
+    assert_eq!(route.entities, ["component.queue", enqueue, inspect]);
+    assert_eq!(store.entities, [enqueue]);
+    assert_eq!(route.purpose.as_deref(), Some("Public entry point."));
+    assert_eq!(route.operation.as_ref().unwrap().title, "Enqueue");
+    let data = serde_json::to_value(&contract).unwrap();
+    assert_eq!(data["operations"][inspect]["title"], "Inspect");
+    assert_eq!(data["operations"][enqueue]["post"][0], "Return a ticket.");
+    assert_eq!(
+        data["anchors"][0]["purposes"][enqueue],
+        serde_json::json!(["Read the job.", "Reject invalid tickets."])
+    );
+    assert_eq!(
+        data["anchors"][0]["purposes"][inspect][0],
+        "Read the ticket."
+    );
+    assert_eq!(
+        data["anchors"][1]["purposes"][enqueue][0],
+        "Persist the job."
+    );
+    for detail in [
+        "Queue a job.",
+        "Retries reuse the same ticket.",
+        "Clients can lose a reply.",
+        "Return a ticket.",
+        "Look up a ticket.",
+        "Request a new ticket.",
+        "Public entry point.",
+        "Read the job.",
+        "Reject invalid tickets.",
+        "Read the ticket.",
+        "Persist the job.",
+    ] {
+        assert_eq!(markdown.matches(detail).count(), 1, "{detail}\n{markdown}");
+    }
+}
+
+#[test]
 fn contract_verify_section_covers_file_component_and_unowned_scopes() {
     let repo = scope_repo();
 

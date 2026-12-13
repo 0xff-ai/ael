@@ -3549,6 +3549,7 @@
             "type": "array"
           },
           "lines": {
+            "description": "Inclusive source lines, or `[0, 0]` for an explicit file binding without a source index.",
             "items": {
               "format": "uint",
               "maximum": 18446744073709551615,
@@ -3570,10 +3571,22 @@
               {
                 "type": "null"
               }
-            ]
+            ],
+            "description": "First operation in owner order. Use `EditContract.operations` for all bodies."
           },
           "purpose": {
+            "description": "First declared purpose in owner order for clients that read a single purpose.",
             "type": ["string", "null"]
+          },
+          "purposes": {
+            "additionalProperties": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "description": "Distinct purposes per owner. An owner with no purpose has no entry.",
+            "type": "object"
           },
           "signature": {
             "type": ["string", "null"]
@@ -3722,6 +3735,13 @@
               "$ref": "#/$defs/ContractNoteDto"
             },
             "type": "array"
+          },
+          "operations": {
+            "additionalProperties": {
+              "$ref": "#/$defs/OperationContractDto"
+            },
+            "description": "One body per operation, keyed by the IDs in `anchors[].entities`.",
+            "type": "object"
           },
           "owners": {
             "items": {
@@ -3876,6 +3896,9 @@
         "additionalProperties": false,
         "description": "Operation contract details attached to an anchored symbol.",
         "properties": {
+          "description": {
+            "type": ["string", "null"]
+          },
           "errors": {
             "additionalProperties": {
               "type": "string"
@@ -3897,6 +3920,9 @@
               "type": "string"
             },
             "type": "array"
+          },
+          "rationale": {
+            "type": ["string", "null"]
           },
           "statement": {
             "type": "string"

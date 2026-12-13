@@ -95,6 +95,80 @@ it('renders ownership, live operation contracts and verifiers', () => {
   expect(rendered).not.toContain('\u00b7');
 });
 
+it('shows each operation body once, including a second operation on the same symbol', () => {
+  const enqueue = 'operation.queue::enqueue';
+  const inspect = 'operation.queue::inspect';
+  const operation = { title: 'Enqueue', statement: 'Queue a job.', pre: [], post: [], errors: {} };
+  const shared = {
+    lock_state: 'match' as const,
+    entities: [enqueue, inspect],
+    lines: [3, 10],
+    operation,
+    signature: null,
+    symbol: 'queue::route',
+    purpose: 'Read the job.',
+    purposes: {
+      [enqueue]: ['Read the job.', 'Check the ticket.'],
+      [inspect]: ['Read the ticket.'],
+    },
+  };
+  const rendered = text(
+    single({
+      anchors: [
+        shared,
+        {
+          ...shared,
+          symbol: 'queue::store',
+          lines: [12, 16],
+          entities: [enqueue],
+          purpose: 'Persist the job.',
+          purposes: { [enqueue]: ['Persist the job.'] },
+        },
+      ],
+      operations: {
+        [enqueue]: {
+          ...operation,
+          description: 'Retries use the same ticket.',
+          rationale: 'Replies can be lost.',
+        },
+        [inspect]: { ...operation, title: 'Inspect', statement: 'Look up a ticket.' },
+      },
+    }),
+  );
+  for (const phrase of [
+    'Queue a job.',
+    'Look up a ticket.',
+    'Read the job.',
+    'Read the ticket.',
+    'Check the ticket.',
+    'Persist the job.',
+    'Retries use the same ticket.',
+    'Replies can be lost.',
+  ])
+    expect(rendered.split(phrase)).toHaveLength(2);
+});
+
+it('distinguishes a declared binding with no source index from a future file', () => {
+  const rendered = text(
+    single({
+      exists: false,
+      anchors: [
+        {
+          symbol: 'queue::route',
+          entities: ['component.queue'],
+          lines: [0, 0],
+          signature: null,
+          lock_state: 'unavailable',
+          operation: null,
+        },
+      ],
+    }),
+  );
+  expect(rendered).toContain('unresolved');
+  expect(rendered).not.toContain('Prospective');
+  expect(rendered).not.toContain('no lock file');
+});
+
 it('stamps nothing for an ordinary file, and a prospective one with unenforced boundaries', () => {
   const rendered = text(single());
   expect(rendered).not.toContain('Edit contract');

@@ -141,10 +141,12 @@ export const LockState = z.enum(['unavailable', 'match', 'unlocked', 'signature_
 export type LockState = z.infer<typeof LockState>;
 
 export const OperationContractDto = z.strictObject({
+  description: z.string().nullable().optional(),
   errors: safeRecord(z.string()),
   extra: safeRecord(jsonValue).optional(),
   post: z.array(z.string()),
   pre: z.array(z.string()),
+  rationale: z.string().nullable().optional(),
   statement: z.string(),
   title: z.string(),
 });
@@ -161,6 +163,7 @@ export const AnchoredSymbolDto = z.strictObject({
   lock_state: LockState,
   operation: z.union([OperationContractDto, z.null()]),
   purpose: z.string().nullable().optional(),
+  purposes: safeRecord(z.array(z.string())).optional(),
   signature: z.string().nullable(),
   symbol: z.string(),
 });
@@ -1183,6 +1186,7 @@ export const EditContract = z.strictObject({
   invariants: z.array(ScopedRuleDto).optional(),
   kind: FileKind,
   notes: z.array(ContractNoteDto).optional(),
+  operations: safeRecord(OperationContractDto).optional(),
   owners: z.array(OwnerRef),
   tests: z.array(z.string()).optional(),
   under_test: z.array(z.string()).optional(),

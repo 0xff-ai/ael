@@ -3,6 +3,7 @@ use std::fmt::Write as _;
 use std::fs;
 use std::path::{Path, PathBuf};
 
+use ael_model::views::contract::SymbolBindings;
 use ael_model::views::one_line;
 use ael_model::{
     AgentDiagnostic, AlsoInScopeDto, BoundVerifierDto, Change, ChangeReport, ComponentDeps,
@@ -11,9 +12,9 @@ use ael_model::{
     EditContract, EditContractBatch, EditContractItem, Effect, EffectForbidDto, EffectiveForbid,
     Entity, EntityBody, EntityConfigGate, EntityKey, EntityKind, FileKind, ForbidRuleDto,
     ForbiddenOrigin, GitHistoryStatus, GitRevisions, GitState, Graph, HistoryGitProvenance,
-    HistoryReport, MapLockStatus, MapReport, OpTransitiveClosure, OperationFootprint, OwnerRef,
-    RenderedContext, ScopeLevel, ScopedRuleDto, ShowEntityDetail, SourceLoc, TokenBudget,
-    VerifierRef, Workspace,
+    HistoryReport, MapLockStatus, MapReport, OpTransitiveClosure, OperationContractDto,
+    OperationFootprint, OwnerRef, RenderedContext, ScopeLevel, ScopedRuleDto, ShowEntityDetail,
+    SourceLoc, TokenBudget, VerifierRef, Workspace,
 };
 use globset::Glob;
 use serde::Serialize;
@@ -154,6 +155,7 @@ pub(crate) fn build_bundle(root: &Path, ws: &Workspace, git: GitMetadata) -> Wor
     let mut entity_index = BTreeMap::new();
     let mut entities = Vec::with_capacity(ws.graph.entities.len());
     let mut files = collect_spec_files(root);
+    let mut symbols_by_file = BTreeMap::<&str, BTreeMap<&str, SymbolBindings>>::new();
 
     for (idx, entity) in ws.graph.entities.values().enumerate() {
         let key = entity.key.to_string();
@@ -172,6 +174,17 @@ pub(crate) fn build_bundle(root: &Path, ws: &Workspace, git: GitMetadata) -> Wor
             for anchor in binding.code.iter().chain(&binding.verified_by) {
                 if let Some(file) = anchor.file_path() {
                     files.insert(file.to_owned());
+                }
+            }
+            // Without a source index we can only associate symbols that name their file.
+            for sym in binding.symbol_refs() {
+                if let Some(file) = sym.file.as_deref() {
+                    symbols_by_file
+                        .entry(file)
+                        .or_default()
+                        .entry(&sym.name)
+                        .or_default()
+                        .bind(&entity.key, sym.purpose.as_deref());
                 }
             }
         }
@@ -195,6 +208,7 @@ pub(crate) fn build_bundle(root: &Path, ws: &Workspace, git: GitMetadata) -> Wor
             &forbidden_origins,
             &compiled_globs,
             &file,
+            symbols_by_file.remove(file.as_str()).unwrap_or_default(),
             has_source,
             corpus_status,
         );
@@ -916,9 +930,16 @@ fn build_file_contract(
     forbidden_origins: &ForbiddenOrigins,
     globs: &[CompiledOwnerGlob],
     file: &str,
+    symbols: BTreeMap<&str, SymbolBindings<'_>>,
     exists: bool,
     corpus_status: CorpusStatus,
 ) -> EditContractBatch {
+    let local: BTreeSet<_> = symbols.values().flat_map(SymbolBindings::owners).collect();
+    let operations = OperationContractDto::for_entities(graph, local);
+    let anchors = symbols
+        .into_iter()
+        .map(|(name, bindings)| bindings.anchor(name.to_owned(), &operations))
+        .collect();
     let normalized = file.trim_start_matches("./");
     let mut best_by_component: BTreeMap<EntityKey, (&str, usize)> = BTreeMap::new();
     for entry in globs {
@@ -1087,7 +1108,8 @@ fn build_file_contract(
                 forbids,
                 forbidden_effects,
                 uses: uses_set.into_iter().collect(),
-                anchors: Vec::new(),
+                anchors,
+                operations,
                 invariants,
                 constraints,
                 verifiers: Vec::new(),
@@ -1273,6 +1295,57 @@ impl.Bind(ref.component("core")) {
         for file in &bundle.files {
             assert_matches_registered_schema("EditContractBatch", &file.contract);
         }
+    }
+
+    #[test]
+    fn file_contract_keeps_explicit_symbol_bindings_without_claiming_source_resolution() {
+        let repo = TestRepo::non_git();
+        repo.with_kcl_mod("shared", &[]).spec(
+            "system.k",
+            r#"import ael
+import ael.impl
+import ael.ref
+
+ael.Component("queue") { title = "Queue", statement = "Accepts jobs." }
+impl.Bind(ref.component("queue")) { owns = [impl.glob("src/**")] }
+ael.Operation(ref.component("queue"), "enqueue") { title = "Enqueue", statement = "Queue a job." }
+ael.Operation(ref.component("queue"), "inspect") { title = "Inspect", statement = "Look up a job." }
+impl.Bind(ref.component("queue").operation("enqueue")) {
+    code = [impl.symbol("route", "src/queue.rs", purpose = "Read the job."), impl.symbol("store")]
+}
+impl.Bind(ref.component("queue").operation("inspect")) {
+    code = [impl.symbol("route", "src/queue.rs", purpose = "Read the ticket.")]
+}
+"#,
+        );
+        let bundle = crate::build_workbench_bundle(repo.root(), GitMetadata::default()).unwrap();
+        let entry = &bundle.index.files["src/queue.rs"];
+        assert!(!entry.has_source);
+        assert!(bundle.anchors.is_empty());
+        let batch = &bundle.files[entry.index].contract;
+        assert_matches_registered_schema("EditContractBatch", batch);
+        let [EditContractItem::Ok { contract, .. }] = batch.items.as_slice() else {
+            panic!("expected a file contract");
+        };
+        let [anchor] = contract.anchors.as_slice() else {
+            panic!("only the explicit file binding applies");
+        };
+        assert_eq!(anchor.symbol, "route");
+        assert_eq!(anchor.lines, [0, 0]);
+        assert!(anchor.signature.is_none());
+        assert_eq!(
+            anchor.entities,
+            ["operation.queue::enqueue", "operation.queue::inspect"]
+        );
+        let wire = serde_json::to_value(contract).unwrap();
+        assert_eq!(
+            wire["operations"]["operation.queue::inspect"]["title"],
+            "Inspect"
+        );
+        assert_eq!(
+            wire["anchors"][0]["purposes"]["operation.queue::enqueue"][0],
+            "Read the job."
+        );
     }
 
     #[test]

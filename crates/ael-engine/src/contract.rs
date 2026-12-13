@@ -154,13 +154,8 @@ impl EditContract {
         let history = self
             .anchors
             .iter()
-            .find(|anchor| anchor.operation.is_some())
-            .and_then(|anchor| {
-                anchor
-                    .entities
-                    .iter()
-                    .find(|key| key.starts_with("operation."))
-            })
+            .find_map(first_operation)
+            .map(|(id, _)| id)
             .or_else(|| {
                 self.owners
                     .iter()
@@ -172,6 +167,11 @@ impl EditContract {
                     .first()
                     .and_then(|anchor| anchor.entities.first())
             });
+        let operations = if self.operations.is_empty() {
+            self.anchors.iter().filter_map(first_operation).collect()
+        } else {
+            self.operations.iter().collect()
+        };
         ContractTemplate {
             file,
             contract: self,
@@ -182,11 +182,19 @@ impl EditContract {
             },
             history: history.map(String::as_str),
             also_in_scope: self.also_in_scope.groups(),
-            has_operations: self.anchors.iter().any(|anchor| anchor.operation.is_some()),
+            operations,
         }
         .render()
         .expect("rendering edit contract to String is infallible")
     }
+}
+
+fn first_operation(anchor: &AnchoredSymbolDto) -> Option<(&String, &OperationContractDto)> {
+    let id = anchor
+        .entities
+        .iter()
+        .find(|id| id.starts_with("operation."))?;
+    Some((id, anchor.operation.as_ref()?))
 }
 
 impl EditContractBatch {
@@ -267,7 +275,7 @@ struct ContractTemplate<'a> {
     owners: &'a str,
     history: Option<&'a str>,
     also_in_scope: [(&'static str, &'a [String]); 4],
-    has_operations: bool,
+    operations: BTreeMap<&'a String, &'a OperationContractDto>,
 }
 
 struct ContractWorkspace<'b, 'a> {
@@ -276,6 +284,12 @@ struct ContractWorkspace<'b, 'a> {
     root: Option<PathBuf>,
     ignore: IgnoreFilter,
     forbidden: BTreeMap<EntityKey, BTreeMap<EntityKey, ForbiddenOrigin>>,
+}
+
+struct FileAnchors<'a> {
+    anchors: Vec<AnchoredSymbolDto>,
+    operations: BTreeMap<String, OperationContractDto>,
+    local_entities: BTreeSet<&'a EntityKey>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -472,7 +486,11 @@ impl<'b, 'a> ContractWorkspace<'b, 'a> {
             .collect::<BTreeSet<_>>()
             .into_iter()
             .collect();
-        let (anchors, local_entities) = self.anchors(file);
+        let FileAnchors {
+            anchors,
+            operations,
+            local_entities,
+        } = self.anchors(file);
         let scopes = scoped_rules(graph, &local_entities, &primary, &ancestors);
         let direct_invariants = scopes.iter().filter_map(|(&key, &(scope, _))| {
             (key.kind == EntityKind::Invariant && scope == ScopeLevel::Symbol).then_some(key)
@@ -501,14 +519,14 @@ impl<'b, 'a> ContractWorkspace<'b, 'a> {
                 )
             })
             .partition::<Vec<_>, _>(|(kind, _)| *kind == EntityKind::Invariant);
-        let operations = local_entities
+        let operation_keys = local_entities
             .iter()
             .copied()
             .filter(|key| key.kind == EntityKind::Operation);
         let mut verifiers = if kind == FileKind::Test {
             Vec::new()
         } else {
-            bound_verifiers(bound, operations.chain(direct_invariants), None)
+            bound_verifiers(bound, operation_keys.chain(direct_invariants), None)
         };
         // A test file, or a non-code file such as a proof, can itself be a bound verifier.
         if matches!(kind, FileKind::Test | FileKind::Other) {
@@ -567,6 +585,7 @@ impl<'b, 'a> ContractWorkspace<'b, 'a> {
                 forbidden_effects: forbidden_effects(graph, &local_entities),
                 uses,
                 anchors,
+                operations,
                 decisions: relevant_decisions(
                     graph,
                     &primary,
@@ -686,62 +705,39 @@ impl<'b, 'a> ContractWorkspace<'b, 'a> {
             .collect()
     }
 
-    fn anchors(&self, file: &str) -> (Vec<AnchoredSymbolDto>, BTreeSet<&'a EntityKey>) {
-        let mut symbols = BTreeMap::new();
-        let mut local = BTreeSet::new();
-        for span in self
+    fn anchors(&self, file: &str) -> FileAnchors<'a> {
+        let spans: Vec<_> = self
             .bound
             .index()
             .file(file)
             .iter()
             .filter(|span| !span.is_import())
-        {
-            let owners: BTreeSet<_> = self.bound.concrete_owners(span).collect();
-            if owners.is_empty() {
-                continue;
-            }
-            local.extend(owners.iter().copied());
-            let (_, entities) = symbols
-                .entry(span.canonical_name())
-                .or_insert_with(|| (span, BTreeSet::new()));
-            entities.extend(owners);
-        }
-        let mut anchors: Vec<_> = symbols
+            .filter_map(|span| Some((span, self.bound.concrete_bindings(span)?)))
+            .collect();
+        let local_entities: BTreeSet<_> = spans
+            .iter()
+            .flat_map(|(_, bindings)| bindings.owners())
+            .collect();
+        let operations =
+            OperationContractDto::for_entities(self.bound.graph(), local_entities.iter().copied());
+        let mut anchors: Vec<_> = spans
             .into_iter()
-            .map(|(symbol, (span, owners))| {
-                let operation = owners.iter().find_map(|key| {
-                    let entity = &self.bound.graph().entities[key];
-                    let operation = entity.as_operation()?;
-                    Some(OperationContractDto {
-                        title: entity.title.clone(),
-                        statement: entity.statement.clone(),
-                        pre: operation.pre.clone(),
-                        post: operation.post.clone(),
-                        errors: operation.errors.clone(),
-                        extra: entity.extra.clone(),
-                    })
-                });
-                let purpose = owners.iter().find_map(|key| {
-                    self.bound.graph().symbol_refs(key).iter().find_map(|sym| {
-                        let purpose = sym.purpose.as_deref()?;
-                        let (resolution, _) = self.bound.resolve_symbol_for(key, sym);
-                        matches!(resolution, crate::bound::AnchorResolution::Unique(matched) if matched.file == span.file && matched.span == span.span)
-                            .then(|| purpose.to_owned())
-                    })
-                });
+            .map(|(span, bindings)| {
+                let symbol = span.canonical_name();
                 AnchoredSymbolDto {
-                    lock_state: lock_state(self.lock, &owners, &symbol, span),
-                    symbol: symbol.into_owned(),
+                    lock_state: lock_state(self.lock, bindings.owners(), &symbol, span),
                     lines: [span.start_line(), span.end_line()],
-                    entities: owners.into_iter().map(ToString::to_string).collect(),
                     signature: span.signature().map(str::to_owned),
-                    purpose,
-                    operation,
+                    ..bindings.anchor(symbol.into_owned(), &operations)
                 }
             })
             .collect();
         anchors.sort_by(|a, b| a.lines.cmp(&b.lines).then_with(|| a.symbol.cmp(&b.symbol)));
-        (anchors, local)
+        FileAnchors {
+            anchors,
+            operations,
+            local_entities,
+        }
     }
 
     fn colocated_tests(&self, file: &str) -> Vec<String> {
@@ -800,9 +796,9 @@ impl<'b, 'a> ContractWorkspace<'b, 'a> {
     }
 }
 
-fn lock_state(
+fn lock_state<'a>(
     lock: Option<&Lockfile>,
-    owners: &BTreeSet<&EntityKey>,
+    owners: impl Iterator<Item = &'a EntityKey>,
     symbol: &str,
     span: &SymbolSpan,
 ) -> LockState {
@@ -813,11 +809,10 @@ fn lock_state(
         .signature()
         .map(|sig| blake3::hash(sig.as_bytes()).to_hex());
     owners
-        .iter()
         .map(|key| {
             let Some(entry) = lock
                 .entities
-                .get(*key)
+                .get(key)
                 .and_then(|entity| entity.signatures.get(symbol))
             else {
                 return LockState::Unlocked;

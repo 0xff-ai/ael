@@ -108,8 +108,7 @@ export function sourceAnchors(
   contract: readonly AnchoredSymbolDto[],
   detailOf: (key: string) => Pick<ShowEntityDetail, 'impl_binding'> | undefined,
 ): SourceAnchor[] {
-  const out: SourceAnchor[] = [];
-  const seen = new Set<string>();
+  const anchors = new Map<string, SourceAnchor>();
   const id = (entity: string, symbol: string, start: number) => `${entity} ${symbol} ${start}`;
   for (const a of resolved) {
     if (a.file !== file) continue;
@@ -122,9 +121,8 @@ export function sourceAnchors(
         ? 'verifier'
         : 'code';
     const key = id(entity, a.qualified, a.start_line);
-    if (seen.has(key)) continue;
-    seen.add(key);
-    out.push({
+    if (anchors.has(key)) continue;
+    anchors.set(key, {
       entity,
       kind,
       symbol: a.qualified,
@@ -140,20 +138,24 @@ export function sourceAnchors(
     const name = s.symbol.slice(s.symbol.lastIndexOf('::') + 2);
     for (const entity of s.entities) {
       const key = id(entity, s.symbol, start);
-      if (seen.has(key)) continue;
-      seen.add(key);
-      out.push({
+      const purposes = s.purposes?.[entity];
+      const existing = anchors.get(key);
+      if (existing) {
+        if (existing.kind === 'code' && purposes) existing.purpose = purposes.join(' ');
+        continue;
+      }
+      anchors.set(key, {
         entity,
         kind: bindsVerifier(detailOf(entity), file, name) ? 'verifier' : 'code',
         symbol: s.symbol,
         start,
         end: Math.max(start, end),
-        purpose: s.purpose ?? undefined,
+        purpose: s.purposes ? purposes?.join(' ') : (s.purpose ?? undefined),
         dirty: false,
       });
     }
   }
-  return out.filter((a) => a.start >= 1).sort(byPlace);
+  return [...anchors.values()].filter((a) => a.start >= 1).sort(byPlace);
 }
 
 /** The check's findings located in `file`, in line order. */

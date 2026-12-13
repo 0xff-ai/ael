@@ -36,15 +36,34 @@ Declared dependencies: {{ contract.uses|join(", ") }}
 
 ## Locked code in this file
 {%- for anchor in contract.anchors %}
-- `{{ anchor.symbol }}` (lines {{ anchor.lines[0] }}–{{ anchor.lines[1] }}) | {{ anchor.entities|join(", ") }} | {{ anchor.lock_state.label() }}
+- `{{ anchor.symbol }}` {% if *anchor.lines[0] == 0 %}(declared, unresolved){% else %}(lines {{ anchor.lines[0] }}–{{ anchor.lines[1] }}){% endif %} | {{ anchor.entities|join(", ") }} | {{ anchor.lock_state.label() }}
+  {%- if anchor.purposes.is_empty() %}
   {%- if let Some(purpose) = anchor.purpose %}
   - purpose: {{ purpose }}
+  {%- endif %}
+  {%- else %}
+  {%- for (entity, purposes) in anchor.purposes %}
+  {%- for purpose in purposes %}
+  - {% if anchor.entities.len() > 1 %}`{{ entity }}` {% endif %}purpose: {{ purpose }}
+  {%- endfor %}
+  {%- endfor %}
   {%- endif %}
   {%- if let Some(signature) = anchor.signature %}
   - Signature: `{{ signature }}`
   {%- endif %}
-  {%- if let Some(operation) = anchor.operation %}
-  - {{ operation.statement }}
+{%- endfor %}
+{%- endif %}
+{%- if !operations.is_empty() %}
+
+## Operations
+{%- for (id, operation) in operations %}
+- `{{ id }}` — {{ operation.statement }}
+    {%- if let Some(description) = operation.description %}
+  - {{ description }}
+    {%- endif %}
+    {%- if let Some(rationale) = operation.rationale %}
+  - Why — {{ rationale }}
+    {%- endif %}
     {%- for pre in operation.pre %}
   - pre: {{ pre }}
     {%- endfor %}
@@ -57,21 +76,20 @@ Declared dependencies: {{ contract.uses|join(", ") }}
     {%- for (name, value) in operation.extra %}
   - ext `{{ name }}` = `{{ value }}`
     {%- endfor %}
-  {%- endif %}
 {%- endfor %}
 {%- endif %}
 {%- if !contract.invariants.is_empty() %}
 
 ## Invariants
 {%- for rule in contract.invariants %}
-- `{{ rule.entity }}`{% if !has_operations || matches!(rule.scope, ScopeLevel::Symbol) %} ({{ rule.category }}): {{ rule.statement }}{% endif %}
+- `{{ rule.entity }}`{% if operations.is_empty() || matches!(rule.scope, ScopeLevel::Symbol) %} ({{ rule.category }}): {{ rule.statement }}{% endif %}
 {%- endfor %}
 {%- endif %}
 {%- if !contract.constraints.is_empty() %}
 
 ## Constraints
 {%- for rule in contract.constraints %}
-- `{{ rule.entity }}`{% if !has_operations || matches!(rule.scope, ScopeLevel::Symbol) %} ({{ rule.category }}): {{ rule.statement }}{% endif %}
+- `{{ rule.entity }}`{% if operations.is_empty() || matches!(rule.scope, ScopeLevel::Symbol) %} ({{ rule.category }}): {{ rule.statement }}{% endif %}
 {%- endfor %}
 {%- endif %}
 

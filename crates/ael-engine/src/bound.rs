@@ -12,6 +12,7 @@ use ael_ast::{
     CompiledGlobSet, IgnoreFilter, ImportRef, RepoFiles, ResolvedImportTarget, SymbolIndex,
     SymbolSpan, glob_specificity, normalize_repo_path,
 };
+use ael_model::views::contract::SymbolBindings;
 use ael_model::{EdgeRel, Entity, EntityKey, EntityKind, Graph, SymbolRef, VerifierRef};
 
 use crate::drift::CoverageSummary;
@@ -331,7 +332,7 @@ pub struct BoundWorkspace<'a> {
     /// Lazily computed by [`Self::repo_files`]. Kept out of [`ComponentOwnership`], which is cached
     /// across checks keyed only by parsed production paths.
     repo_files: OnceLock<RepoFiles>,
-    concrete_owners: BTreeMap<&'a SymbolSpan, BTreeSet<&'a EntityKey>>,
+    concrete_bindings: BTreeMap<&'a SymbolSpan, SymbolBindings<'a>>,
     concrete_file_scopes: BTreeMap<&'a str, BTreeMap<EntityKey, BindingScope>>,
     symbol_anchors_resolve: bool,
 }
@@ -390,7 +391,7 @@ impl<'a> BoundWorkspace<'a> {
         index: &'a SymbolIndex,
         ownership: Cow<'a, ComponentOwnership>,
     ) -> Self {
-        let mut concrete_owners = BTreeMap::<&SymbolSpan, BTreeSet<&EntityKey>>::new();
+        let mut concrete_bindings = BTreeMap::<&SymbolSpan, SymbolBindings>::new();
         let mut concrete_file_scopes = BTreeMap::<&str, BTreeMap<EntityKey, BindingScope>>::new();
         let mut symbol_anchors_resolve = true;
         let empty_files = BTreeSet::new();
@@ -413,7 +414,10 @@ impl<'a> BoundWorkspace<'a> {
                     symbol_anchors_resolve = false;
                     continue;
                 };
-                concrete_owners.entry(span).or_default().insert(&entity.key);
+                concrete_bindings
+                    .entry(span)
+                    .or_default()
+                    .bind(&entity.key, sym.purpose.as_deref());
                 if let Some(cmp_key) = owning_cmp {
                     let file = span.file.as_str();
                     let scopes = ownership.scopes.get(file);
@@ -437,7 +441,7 @@ impl<'a> BoundWorkspace<'a> {
             index,
             ownership,
             repo_files: OnceLock::new(),
-            concrete_owners,
+            concrete_bindings,
             concrete_file_scopes,
             symbol_anchors_resolve,
         }
@@ -590,7 +594,7 @@ impl<'a> BoundWorkspace<'a> {
     }
 
     pub(crate) fn concrete_files(&self) -> impl Iterator<Item = &str> {
-        self.concrete_owners.keys().map(|span| span.file.as_str())
+        self.concrete_bindings.keys().map(|span| span.file.as_str())
     }
 
     fn file_anchors_resolve(&self) -> bool {
@@ -639,7 +643,7 @@ impl<'a> BoundWorkspace<'a> {
     /// Whether `span` has at least one concrete anchor binding (`Operation`/`Interface`/`State`/`Config`).
     #[must_use]
     pub fn has_concrete_owner(&self, span: &SymbolSpan) -> bool {
-        self.concrete_owners.contains_key(span)
+        self.concrete_bindings.contains_key(span)
     }
 
     /// Resolve the owning `Component` key for `owner`, if present in the graph.
@@ -650,15 +654,17 @@ impl<'a> BoundWorkspace<'a> {
             .and_then(|key| self.graph.entities.get_key_value(&key).map(|(k, _)| k))
     }
 
+    pub(crate) fn concrete_bindings(&self, span: &SymbolSpan) -> Option<&SymbolBindings<'a>> {
+        self.concrete_bindings.get(span)
+    }
+
     pub(crate) fn concrete_owners(
         &self,
         span: &SymbolSpan,
     ) -> impl Iterator<Item = &'a EntityKey> + '_ {
-        self.concrete_owners
-            .get(span)
+        self.concrete_bindings(span)
             .into_iter()
-            .flatten()
-            .copied()
+            .flat_map(SymbolBindings::owners)
     }
 
     fn graph_key(&self, key: &EntityKey) -> &'a EntityKey {
