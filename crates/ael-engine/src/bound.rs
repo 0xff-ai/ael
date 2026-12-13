@@ -12,7 +12,7 @@ use ael_ast::{
     CompiledGlobSet, IgnoreFilter, ImportRef, RepoFiles, ResolvedImportTarget, SymbolIndex,
     SymbolSpan, glob_specificity, normalize_repo_path,
 };
-use ael_model::views::contract::SymbolBindings;
+use ael_model::views::contract::{CodeLabelDto, FileBindings, SymbolBindings};
 use ael_model::{EdgeRel, Entity, EntityKey, EntityKind, Graph, SymbolRef, VerifierRef};
 
 use crate::drift::CoverageSummary;
@@ -333,6 +333,7 @@ pub struct BoundWorkspace<'a> {
     /// across checks keyed only by parsed production paths.
     repo_files: OnceLock<RepoFiles>,
     concrete_bindings: BTreeMap<&'a SymbolSpan, SymbolBindings<'a>>,
+    file_bindings: BTreeMap<Cow<'a, str>, FileBindings<'a>>,
     concrete_file_scopes: BTreeMap<&'a str, BTreeMap<EntityKey, BindingScope>>,
     symbol_anchors_resolve: bool,
 }
@@ -392,6 +393,7 @@ impl<'a> BoundWorkspace<'a> {
         ownership: Cow<'a, ComponentOwnership>,
     ) -> Self {
         let mut concrete_bindings = BTreeMap::<&SymbolSpan, SymbolBindings>::new();
+        let mut file_bindings = BTreeMap::<_, FileBindings>::new();
         let mut concrete_file_scopes = BTreeMap::<&str, BTreeMap<EntityKey, BindingScope>>::new();
         let mut symbol_anchors_resolve = true;
         let empty_files = BTreeSet::new();
@@ -400,6 +402,9 @@ impl<'a> BoundWorkspace<'a> {
             .values()
             .filter(|entity| entity.key.kind.is_anchorable())
         {
+            let Some(binding) = graph.impl_bindings.get(&entity.key) else {
+                continue;
+            };
             let owning_cmp = graph
                 .owning_component(&entity.key)
                 .and_then(|key| graph.entities.get_key_value(&key).map(|(k, _)| k));
@@ -407,7 +412,25 @@ impl<'a> BoundWorkspace<'a> {
                 .map(|cmp| ownership.component_files(cmp))
                 .unwrap_or(&empty_files);
 
-            for sym in graph.symbol_refs(&entity.key) {
+            for file in binding.file_refs() {
+                file_bindings
+                    .entry(normalize_repo_path(&file.path))
+                    .or_default()
+                    .bind(&entity.key, None, file.purpose.as_deref());
+            }
+            for label in binding.code_label_refs() {
+                for span in index.resolve_label(owned_files, label.as_str()) {
+                    let location = CodeLabelDto {
+                        tag: label.tag.clone(),
+                        line: span.line,
+                    };
+                    file_bindings
+                        .entry(Cow::Borrowed(span.file.as_str()))
+                        .or_default()
+                        .bind(&entity.key, Some(location), label.purpose.as_deref());
+                }
+            }
+            for sym in binding.symbol_refs() {
                 let (AnchorResolution::Unique(span), _) =
                     AnchorResolution::resolve_scoped_ref(index, owned_files, sym)
                 else {
@@ -442,6 +465,7 @@ impl<'a> BoundWorkspace<'a> {
             ownership,
             repo_files: OnceLock::new(),
             concrete_bindings,
+            file_bindings,
             concrete_file_scopes,
             symbol_anchors_resolve,
         }
@@ -656,6 +680,11 @@ impl<'a> BoundWorkspace<'a> {
 
     pub(crate) fn concrete_bindings(&self, span: &SymbolSpan) -> Option<&SymbolBindings<'a>> {
         self.concrete_bindings.get(span)
+    }
+
+    /// File and label anchors locate code without claiming ownership or locking a signature.
+    pub(crate) fn file_bindings(&self, path: &str) -> Option<&FileBindings<'a>> {
+        self.file_bindings.get(path)
     }
 
     pub(crate) fn concrete_owners(
@@ -976,6 +1005,11 @@ impl<'a> BoundWorkspace<'a> {
             .file(path)
             .iter()
             .flat_map(|span| self.owners(span))
+            .chain(
+                self.file_bindings(path)
+                    .into_iter()
+                    .flat_map(|sites| sites.entities.iter().copied()),
+            )
             .chain(self.file_components(path))
     }
 

@@ -521,6 +521,162 @@ impl.Bind(ref.component("queue").operation("inspect")) {
 }
 
 #[test]
+fn contract_follows_code_bound_to_files_and_scoped_labels_without_fabricating_symbols() {
+    let repo = TestRepo::non_git();
+    repo.with_kcl_mod("sections", &[])
+        .write(
+            "src/queue.rs",
+            "pub fn save() {\n    // @ael-label receipt\n    commit();\n}\n",
+        )
+        .write(
+            "src/other.rs",
+            "pub fn other() {\n    // @ael-label receipt\n    skip();\n}\n",
+        )
+        .write("tests/queue.rs", "#[test] fn retry() {}\n")
+        .spec(
+            "system.k",
+            &kcl(r#"
+ael.Component("queue") { title = "Queue", statement = "Accepts jobs." }
+impl.Bind(ref.component("queue")) {
+    owns = [impl.glob("src/queue.rs", purpose = "Records job IDs.")]
+}
+ael.Component("other") { title = "Other", statement = "Serves reports." }
+impl.Bind(ref.component("other")) { owns = [impl.glob("src/other.rs")] }
+ael.Operation(ref.component("queue"), "submit") {
+    title = "Submit", statement = "Return the original ticket on retry."
+    preserves = [ref.invariant("recoverable")]
+}
+ael.Invariant("recoverable") {
+    title = "Recovery", statement = "Published tickets survive a restart."
+    scope = [ref.component("queue").operation("submit")]
+}
+impl.Bind(ref.component("queue").operation("submit")) {
+    code = [impl.file("src/queue.rs", purpose = "Records job IDs.")]
+    verified_by = [impl.file("tests/queue.rs", purpose = "Resubmits a job.")]
+}
+ael.Operation(ref.component("queue"), "confirm") {
+    title = "Confirm", statement = "Wait for commit."
+}
+impl.Bind(ref.component("queue").operation("confirm")) {
+    code = [impl.label("receipt", purpose = "Releases the receipt.")]
+}
+"#),
+        );
+    let workspace = ael_kcl::load_workspace(repo.root()).unwrap();
+    let index = SymbolIndex::build(repo.root(), &[]);
+    let bound = BoundWorkspace::new(repo.root(), &workspace.graph, &index);
+    let entities: BTreeSet<_> = bound
+        .entities_for_path("src/queue.rs")
+        .into_iter()
+        .map(|entity| entity.key.to_string())
+        .collect();
+    assert!(entities.contains("operation.queue::submit"));
+    assert!(entities.contains("operation.queue::confirm"));
+    let (contract, md) = scope_contract(&repo, "src/queue.rs");
+    assert!(contract.anchors.is_empty());
+    assert_eq!(contract.operations.len(), 2, "{md}");
+    assert!(contract.also_in_scope.operations.is_empty(), "{md}");
+    let [verifier] = contract.verifiers.as_slice() else {
+        panic!("one direct test expected: {md}");
+    };
+    assert_eq!(verifier.entity, "operation.queue::submit");
+    assert_eq!(verifier.target, "tests/queue.rs");
+    let wire = serde_json::to_value(&contract).unwrap();
+    assert_eq!(wire["invariants"][0]["scope"], "binding");
+    let bindings = wire["code_bindings"].as_array().unwrap();
+    assert_eq!(bindings.len(), 2);
+    assert_eq!(bindings[0]["entity"], "operation.queue::confirm");
+    assert_eq!(bindings[0]["label"]["tag"], "receipt");
+    assert_eq!(bindings[0]["label"]["line"], 2);
+    assert_eq!(bindings[1]["entity"], "operation.queue::submit");
+    assert!(bindings[1].get("label").is_none());
+    assert_eq!(bindings[1]["purpose"], "Records job IDs.");
+    assert_eq!(wire["owners"][0]["purpose"], bindings[1]["purpose"]);
+    for fact in [
+        "Records job IDs.",
+        "Return the original ticket on retry.",
+        "Published tickets survive a restart.",
+        "Resubmits a job.",
+        "@ael-label receipt",
+        "Releases the receipt.",
+        "Wait for commit.",
+    ] {
+        assert_eq!(md.matches(fact).count(), 1, "{md}");
+    }
+    assert!(md.contains("ael history operation.queue::"), "{md}");
+    for file in ["src/other.rs", "tests/queue.rs"] {
+        let (other, md) = scope_contract(&repo, file);
+        assert!(other.operations.is_empty(), "{md}");
+        assert!(
+            serde_json::to_value(other)
+                .unwrap()
+                .get("code_bindings")
+                .is_none()
+        );
+    }
+}
+
+#[test]
+fn contract_keeps_component_checks_when_the_same_rule_applies_through_a_file_binding() {
+    let repo = TestRepo::non_git();
+    repo.with_kcl_mod("module", &[])
+        .write("src/module.h", "int load(void);")
+        .write("tests/abi.rs", "#[test] fn load_old_module() {}")
+        .spec(
+            "system.k",
+            &kcl(r#"
+ael.Component("modules") { title = "Modules", statement = "Runs extensions." }
+impl.Bind(ref.component("modules")) { owns = [impl.glob("src/**")] }
+ael.Interface("abi") { title = "ABI", statement = "Loads modules.", mechanism = "plugin" }
+impl.Bind(ref.interface("abi")) { code = [impl.file("src/module.h")] }
+ael.Invariant("stable") {
+    title = "Stable ABI", statement = "Older modules still load."
+    scope = [ref.interface("abi"), ref.component("modules")]
+}
+impl.Bind(ref.invariant("stable")) { verified_by = [impl.file("tests/abi.rs")] }
+"#),
+        );
+    let (contract, md) = scope_contract(&repo, "src/module.h");
+    let [rule] = contract.invariants.as_slice() else {
+        panic!("one rule expected: {md}");
+    };
+    assert_eq!(rule.via, "interface.abi");
+    assert!(contract.verifiers.is_empty(), "{md}");
+    let [fallback] = contract.component_verifiers.as_slice() else {
+        panic!("missing component test: {md}");
+    };
+    assert_eq!(fallback.entity, rule.entity);
+    assert_eq!(fallback.target, "tests/abi.rs");
+}
+
+#[test]
+fn contract_lists_verifiers_for_an_interface_bound_directly_to_a_file() {
+    let repo = TestRepo::non_git();
+    repo.with_kcl_mod("wire", &[])
+        .write("wire.txt", "v2")
+        .write("tests/compat.rs", "#[test] fn read_old_data() {}")
+        .spec(
+            "system.k",
+            &kcl(r#"
+ael.Interface("format") {
+    title = "Format", statement = "Reads previous messages.", mechanism = "api"
+}
+impl.Bind(ref.interface("format")) {
+    code = [impl.file("wire.txt")]
+    verified_by = [impl.file("tests/compat.rs")]
+}
+"#),
+        );
+    let (contract, md) = scope_contract(&repo, "wire.txt");
+    assert!(contract.owners.is_empty() && !contract.boundaries_enforced);
+    let [verifier] = contract.verifiers.as_slice() else {
+        panic!("missing compatibility check: {md}");
+    };
+    assert_eq!(verifier.entity, "interface.format");
+    assert_eq!(verifier.target, "tests/compat.rs");
+}
+
+#[test]
 fn contract_qualifies_each_operation_and_rule_and_shares_its_assumptions() {
     let repo = TestRepo::non_git();
     repo.with_kcl_mod("qualifications", &[])

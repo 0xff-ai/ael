@@ -282,6 +282,36 @@ it('distinguishes a declared dependency part from a modeled call without repeati
   expect(text(single({ uses: ['component.legacy'] }))).toContain('component.legacy');
 });
 
+it('distinguishes code bound to a whole file from a named section', () => {
+  const rendered = text(
+    single({
+      owners: [
+        {
+          entity: 'component.queue',
+          glob: 'crates/ael-engine/src/lib.rs',
+          primary: true,
+          purpose: 'Records job IDs.',
+        },
+      ],
+      code_bindings: [
+        { entity: 'operation.queue::submit', purpose: 'Records job IDs.' },
+        {
+          entity: 'operation.queue::confirm',
+          label: { tag: 'receipt', line: 12 },
+          purpose: 'Releases the receipt.',
+        },
+      ],
+    }),
+  );
+  expect(rendered).toContain('Whole file');
+  expect(rendered.split('Records job IDs.')).toHaveLength(2);
+  expect(rendered).toContain('@ael-label receipt');
+  expect(rendered).toContain('12');
+  expect(rendered).toContain('Releases the receipt.');
+  expect(rendered).not.toContain('Symbols');
+  expect(rendered).not.toContain('Bound verifiers');
+});
+
 it('distinguishes a declared binding with no source index from a future file', () => {
   const rendered = text(
     single({
@@ -301,6 +331,20 @@ it('distinguishes a declared binding with no source index from a future file', (
   expect(rendered).toContain('unresolved');
   expect(rendered).not.toContain('Prospective');
   expect(rendered).not.toContain('no lock file');
+});
+
+it('does not call an existing file prospective when the snapshot lacks its source', () => {
+  const rendered = text(
+    single({
+      exists: false,
+      boundaries_enforced: false,
+      notes: [{ code: 'source_unavailable', message: 'No source in this snapshot.' }],
+      code_bindings: [{ entity: 'operation.queue::submit' }],
+    }),
+  );
+  expect(rendered).toContain('Source unavailable');
+  expect(rendered).not.toContain('Prospective');
+  expect(rendered).toContain('Unenforced boundaries');
 });
 
 it('stamps nothing for an ordinary file, and a prospective one with unenforced boundaries', () => {

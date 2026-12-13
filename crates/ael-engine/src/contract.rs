@@ -9,7 +9,7 @@ use ael_ast::{
     glob_matches, glob_specificity, normalize_rel_path, normalize_repo_path, supported_source,
 };
 use ael_model::views::DependencyDto;
-use ael_model::views::contract::ScopedRules;
+use ael_model::views::contract::{CodeBindingDto, ScopedRules};
 pub use ael_model::views::{
     AlsoInScopeDto, AnchoredSymbolDto, BoundVerifierDto, ContractNoteCode, ContractNoteDto,
     DecisionRefDto, EffectForbidDto, FileKind, ForbidRuleDto, ItemError, ItemErrorCode, LockState,
@@ -89,10 +89,21 @@ pub(crate) fn join_items(items: impl Iterator<Item = String>) -> String {
 }
 
 impl EditContract {
+    /// Keep a shared file description with its code binding. A labeled section has narrower scope.
+    fn owner_purpose<'a>(&self, owner: &'a OwnerRef) -> Option<&'a str> {
+        let purpose = owner.purpose.as_deref()?;
+        let repeated = self
+            .code_bindings
+            .iter()
+            .any(|site| site.label.is_none() && site.purpose.as_deref() == Some(purpose));
+        (!repeated).then_some(purpose)
+    }
+
     /// Every entity a section of this contract already names.
     fn listed_entities(&self) -> BTreeSet<&str> {
         let mut listed: BTreeSet<&str> = BTreeSet::new();
         listed.extend(self.owners.iter().map(|owner| owner.entity.as_str()));
+        listed.extend(self.code_bindings.iter().map(|site| site.entity.as_str()));
         listed.extend(
             self.anchors
                 .iter()
@@ -164,6 +175,7 @@ impl EditContract {
             .iter()
             .find_map(first_operation)
             .map(|(id, _)| id)
+            .or_else(|| self.operations.keys().next())
             .or_else(|| {
                 self.owners
                     .iter()
@@ -174,7 +186,8 @@ impl EditContract {
                 self.anchors
                     .first()
                     .and_then(|anchor| anchor.entities.first())
-            });
+            })
+            .or_else(|| self.code_bindings.first().map(|site| &site.entity));
         let operations = if self.operations.is_empty() {
             self.anchors.iter().filter_map(first_operation).collect()
         } else {
@@ -301,6 +314,7 @@ struct ContractWorkspace<'b, 'a> {
 
 struct FileAnchors<'a> {
     anchors: Vec<AnchoredSymbolDto>,
+    code_bindings: Vec<CodeBindingDto>,
     operations: BTreeMap<String, OperationContractDto>,
     local_entities: BTreeSet<&'a EntityKey>,
 }
@@ -489,12 +503,14 @@ impl<'b, 'a> ContractWorkspace<'b, 'a> {
             .collect();
         let FileAnchors {
             anchors,
+            code_bindings,
             operations,
             local_entities,
         } = self.anchors(file);
         let (uses, dependencies) =
             DependencyDto::for_file(graph, primary.iter().copied(), &local_entities);
-        let rules = ScopedRules::for_file(graph, &local_entities, &primary, &ancestors);
+        let rules =
+            ScopedRules::for_file(graph, &local_entities, &code_bindings, &primary, &ancestors);
         let mut verifiers = if kind == FileKind::Test {
             Vec::new()
         } else {
@@ -527,7 +543,11 @@ impl<'b, 'a> ContractWorkspace<'b, 'a> {
             }
         }
         let component_verifiers = if verifiers.is_empty() {
-            bound_verifiers(bound, rules.component_verifier_owners(&primary), None)
+            bound_verifiers(
+                bound,
+                rules.component_verifier_owners(graph, &primary),
+                None,
+            )
         } else {
             Vec::new()
         };
@@ -558,6 +578,7 @@ impl<'b, 'a> ContractWorkspace<'b, 'a> {
                 uses,
                 dependencies,
                 anchors,
+                code_bindings,
                 operations,
                 decisions: relevant_decisions(graph, &primary, rules.invariants.keys().copied()),
                 invariants: rules.invariants.into_values().collect(),
@@ -681,10 +702,17 @@ impl<'b, 'a> ContractWorkspace<'b, 'a> {
             .filter(|span| !span.is_import())
             .filter_map(|span| Some((span, self.bound.concrete_bindings(span)?)))
             .collect();
-        let local_entities: BTreeSet<_> = spans
+        let mut local_entities: BTreeSet<_> = spans
             .iter()
             .flat_map(|(_, bindings)| bindings.owners())
             .collect();
+        let code_bindings = self
+            .bound
+            .file_bindings(file)
+            .map_or_else(Vec::new, |bindings| {
+                local_entities.extend(&bindings.entities);
+                bindings.sites.clone()
+            });
         let operations =
             OperationContractDto::for_entities(self.bound.graph(), local_entities.iter().copied());
         let mut anchors: Vec<_> = spans
@@ -702,6 +730,7 @@ impl<'b, 'a> ContractWorkspace<'b, 'a> {
         anchors.sort_by(|a, b| a.lines.cmp(&b.lines).then_with(|| a.symbol.cmp(&b.symbol)));
         FileAnchors {
             anchors,
+            code_bindings,
             operations,
             local_entities,
         }

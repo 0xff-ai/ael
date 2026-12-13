@@ -85,7 +85,10 @@ pub struct EditContract {
     pub dependencies: Vec<DependencyDto>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub anchors: Vec<AnchoredSymbolDto>,
-    /// One body per operation, keyed by the IDs in `anchors[].entities`.
+    /// Code attached to the whole file or a labeled section, independent of symbol ownership.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub code_bindings: Vec<CodeBindingDto>,
+    /// One body per operation, keyed by the IDs in `anchors` and `code_bindings`.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub operations: BTreeMap<String, OperationContractDto>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -241,6 +244,47 @@ impl EffectForbidDto {
                 })
             })
             .collect()
+    }
+}
+
+/// A whole-file binding has no label and carries no implied signature or line number.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+pub struct CodeBindingDto {
+    pub entity: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub label: Option<CodeLabelDto>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub purpose: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+pub struct CodeLabelDto {
+    pub tag: String,
+    pub line: usize,
+}
+
+/// Keep typed keys for graph traversal alongside the binding sites used by the reader.
+#[derive(Default)]
+pub struct FileBindings<'a> {
+    pub entities: BTreeSet<&'a EntityKey>,
+    pub sites: Vec<CodeBindingDto>,
+}
+
+impl<'a> FileBindings<'a> {
+    pub fn bind(
+        &mut self,
+        entity: &'a EntityKey,
+        label: Option<CodeLabelDto>,
+        purpose: Option<&str>,
+    ) {
+        self.entities.insert(entity);
+        self.sites.push(CodeBindingDto {
+            entity: entity.to_string(),
+            label,
+            purpose: purpose.map(str::to_owned),
+        });
     }
 }
 
@@ -415,7 +459,7 @@ impl OperationContractDto {
     }
 }
 
-/// Invariant or constraint scoped to a file's symbol, owning component, or ancestor component.
+/// Invariant or constraint scoped to bound code, the owning component, or an ancestor.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct ScopedRuleDto {
@@ -448,6 +492,7 @@ impl<'a> ScopedRules<'a> {
     pub fn for_file(
         graph: &'a Graph,
         local: &BTreeSet<&EntityKey>,
+        code_bindings: &[CodeBindingDto],
         primary: &BTreeSet<&EntityKey>,
         ancestors: &BTreeSet<EntityKey>,
     ) -> Self {
@@ -486,6 +531,15 @@ impl<'a> ScopedRules<'a> {
                 };
                 rules.entry(&entity.key).or_insert_with(|| {
                     assumptions.extend(premises.iter().map(|item| item.key()));
+                    let via = via.to_string();
+                    let scope = match scope {
+                        ScopeLevel::Symbol
+                            if code_bindings.iter().any(|site| site.entity == via) =>
+                        {
+                            ScopeLevel::Binding
+                        }
+                        _ => scope,
+                    };
                     ScopedRuleDto {
                         entity: entity.key.to_string(),
                         title: entity.title.clone(),
@@ -494,7 +548,7 @@ impl<'a> ScopedRules<'a> {
                         description: entity.description.clone(),
                         rationale: entity.rationale.clone(),
                         scope,
-                        via: via.to_string(),
+                        via,
                         when: entity.config_gates().to_vec(),
                         assumes: reference_ids(premises),
                     }
@@ -512,16 +566,16 @@ impl<'a> ScopedRules<'a> {
     }
 
     /// A rule can apply through scope or a multi-file flow without this file enforcing it.
-    /// Direct verifiers cover local operations and the invariants those operations preserve.
+    /// Direct verifiers cover locally bound code and the invariants its operations preserve.
     pub fn direct_verifier_owners<'s>(
         &'s self,
         graph: &'s Graph,
         local: &'s BTreeSet<&'s EntityKey>,
     ) -> impl Iterator<Item = &'s EntityKey> {
-        let operations = local
+        let bindings = local
             .iter()
             .copied()
-            .filter(|key| key.kind == EntityKind::Operation);
+            .filter(|key| key.kind != EntityKind::Component);
         let preserved = self.invariants.keys().copied().filter(|key| {
             graph.incoming(key).iter().any(|edge| {
                 edge.rel == EdgeRel::Preserves
@@ -529,20 +583,27 @@ impl<'a> ScopedRules<'a> {
                     && local.contains(&edge.src)
             })
         });
-        operations.chain(preserved)
+        bindings.chain(preserved)
     }
 
     /// Fall back to the file's owners and their rules only when direct verifiers are absent.
     pub fn component_verifier_owners<'s>(
         &'s self,
+        graph: &'s Graph,
         primary: &'s BTreeSet<&'s EntityKey>,
     ) -> impl Iterator<Item = &'s EntityKey> {
+        // A more specific path may have won the display slot for the same rule.
         let rules = self
             .invariants
-            .iter()
-            .chain(&self.constraints)
-            .filter(|(_, rule)| rule.scope == ScopeLevel::Component)
-            .map(|(&key, _)| key);
+            .keys()
+            .chain(self.constraints.keys())
+            .copied()
+            .filter(|key| {
+                graph
+                    .outgoing(key)
+                    .iter()
+                    .any(|edge| edge.rel == EdgeRel::Scope && primary.contains(&edge.dst))
+            });
         primary.iter().copied().chain(rules)
     }
 }
@@ -553,6 +614,8 @@ impl<'a> ScopedRules<'a> {
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub enum ScopeLevel {
     Symbol,
+    /// Local code identified by a whole-file or label binding.
+    Binding,
     Component,
     Ancestor,
 }
@@ -592,6 +655,7 @@ pub struct ContractNoteDto {
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub enum ContractNoteCode {
     Unowned,
+    SourceUnavailable,
     TestsNotBoundaryChecked,
     SiblingComponentNotMatched,
     IgnoredFile,

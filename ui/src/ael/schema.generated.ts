@@ -398,6 +398,19 @@ export const CheckReport = z.discriminatedUnion('status', [
 ]);
 export type CheckReport = z.infer<typeof CheckReport>;
 
+export const CodeLabelDto = z.strictObject({
+  line: z.number().min(0).max(18446744073709552000).refine(Number.isInteger, 'Expected an integer'),
+  tag: z.string(),
+});
+export type CodeLabelDto = z.infer<typeof CodeLabelDto>;
+
+export const CodeBindingDto = z.strictObject({
+  entity: z.string(),
+  label: z.union([CodeLabelDto, z.null()]).optional(),
+  purpose: z.string().nullable().optional(),
+});
+export type CodeBindingDto = z.infer<typeof CodeBindingDto>;
+
 export const CodeOwnerRule = z.strictObject({ owners: z.array(z.string()), pattern: z.string() });
 export type CodeOwnerRule = z.infer<typeof CodeOwnerRule>;
 
@@ -931,6 +944,7 @@ export type ContextEnvelope = z.infer<typeof ContextEnvelope>;
 
 export const ContractNoteCode = z.enum([
   'unowned',
+  'source_unavailable',
   'tests_not_boundary_checked',
   'sibling_component_not_matched',
   'ignored_file',
@@ -1168,7 +1182,10 @@ export const HistoryAssumption = z.strictObject({
 });
 export type HistoryAssumption = z.infer<typeof HistoryAssumption>;
 
-export const ScopeLevel = z.enum(['symbol', 'component', 'ancestor']);
+export const ScopeLevel = z.xor([
+  z.enum(['symbol', 'component', 'ancestor']),
+  z.literal('binding'),
+]);
 export type ScopeLevel = z.infer<typeof ScopeLevel>;
 
 export const ScopedRuleDto = z.strictObject({
@@ -1218,6 +1235,7 @@ export const EditContract = z.strictObject({
   anchors: z.array(AnchoredSymbolDto).optional(),
   assumptions: z.array(HistoryAssumption).optional(),
   boundaries_enforced: z.boolean(),
+  code_bindings: z.array(CodeBindingDto).optional(),
   component_verifiers: z.array(BoundVerifierDto).optional(),
   constraints: z.array(ScopedRuleDto).optional(),
   decisions: z.array(DecisionRefDto).optional(),

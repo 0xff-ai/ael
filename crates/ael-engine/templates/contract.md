@@ -13,7 +13,7 @@
 {{ owners }} | {{ contract.kind }} | boundaries {% if !contract.boundaries_enforced %}not {% endif %}enforced
 {%- for owner in contract.owners %}
   {%- if owner.primary %}
-    {%- if let Some(purpose) = owner.purpose %}
+    {%- if let Some(purpose) = contract.owner_purpose(owner) %}
 - `{{ owner.entity }}` (`{{ owner.glob }}`): {{ purpose }}
     {%- endif %}
     {%- for (name, value) in owner.extra %}
@@ -69,6 +69,16 @@ Declared dependencies: {{ contract.uses|join(", ") }}
   {%- endif %}
   {%- if let Some(signature) = anchor.signature %}
   - Signature: `{{ signature }}`
+  {%- endif %}
+{%- endfor %}
+{%- endif %}
+{%- if !contract.code_bindings.is_empty() %}
+
+## Code bindings
+{%- for site in contract.code_bindings %}
+- `{{ site.entity }}` — {% if let Some(label) = site.label %}`@ael-label {{ label.tag }}` (line {{ label.line }}){% else %}Whole file{% endif %}
+  {%- if let Some(purpose) = site.purpose %}
+  - {{ purpose }}
   {%- endif %}
 {%- endfor %}
 {%- endif %}

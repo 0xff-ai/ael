@@ -4,7 +4,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use ael_model::views::DependencyDto;
-use ael_model::views::contract::{ScopedRules, SymbolBindings};
+use ael_model::views::contract::{FileBindings, ScopedRules, SymbolBindings};
 use ael_model::views::one_line;
 use ael_model::{
     AgentDiagnostic, AlsoInScopeDto, BoundVerifierDto, Change, ChangeReport, ComponentDeps,
@@ -155,7 +155,7 @@ pub(crate) fn build_bundle(root: &Path, ws: &Workspace, git: GitMetadata) -> Wor
     let mut entity_index = BTreeMap::new();
     let mut entities = Vec::with_capacity(ws.graph.entities.len());
     let mut files = collect_spec_files(root);
-    let mut symbols_by_file = BTreeMap::<&str, BTreeMap<&str, SymbolBindings>>::new();
+    let mut bindings_by_file = BTreeMap::<&str, DeclaredBindings>::new();
 
     for (idx, entity) in ws.graph.entities.values().enumerate() {
         let key = entity.key.to_string();
@@ -176,12 +176,20 @@ pub(crate) fn build_bundle(root: &Path, ws: &Workspace, git: GitMetadata) -> Wor
                     files.insert(file.to_owned());
                 }
             }
-            // Without a source index we can only associate symbols that name their file.
+            // Without a source index, only code anchors naming their file have a location.
+            for file in binding.file_refs() {
+                bindings_by_file.entry(&file.path).or_default().whole.bind(
+                    &entity.key,
+                    None,
+                    file.purpose.as_deref(),
+                );
+            }
             for sym in binding.symbol_refs() {
                 if let Some(file) = sym.file.as_deref() {
-                    symbols_by_file
+                    bindings_by_file
                         .entry(file)
                         .or_default()
+                        .symbols
                         .entry(&sym.name)
                         .or_default()
                         .bind(&entity.key, sym.purpose.as_deref());
@@ -208,7 +216,7 @@ pub(crate) fn build_bundle(root: &Path, ws: &Workspace, git: GitMetadata) -> Wor
             &forbidden_origins,
             &compiled_globs,
             &file,
-            symbols_by_file.remove(file.as_str()).unwrap_or_default(),
+            bindings_by_file.remove(file.as_str()).unwrap_or_default(),
             has_source,
             corpus_status,
         );
@@ -925,16 +933,24 @@ fn compile_component_globs(graph: &Graph) -> Vec<CompiledOwnerGlob> {
     out
 }
 
+#[derive(Default)]
+struct DeclaredBindings<'a> {
+    symbols: BTreeMap<&'a str, SymbolBindings<'a>>,
+    whole: FileBindings<'a>,
+}
+
 fn build_file_contract(
     graph: &Graph,
     forbidden_origins: &ForbiddenOrigins,
     globs: &[CompiledOwnerGlob],
     file: &str,
-    symbols: BTreeMap<&str, SymbolBindings<'_>>,
+    bindings: DeclaredBindings<'_>,
     exists: bool,
     corpus_status: CorpusStatus,
 ) -> EditContractBatch {
-    let local: BTreeSet<_> = symbols.values().flat_map(SymbolBindings::owners).collect();
+    let DeclaredBindings { symbols, whole } = bindings;
+    let mut local = whole.entities;
+    local.extend(symbols.values().flat_map(SymbolBindings::owners));
     let operations = OperationContractDto::for_entities(graph, local.iter().copied());
     let anchors = symbols
         .into_iter()
@@ -991,7 +1007,7 @@ fn build_file_contract(
         .iter()
         .filter(|key| !ancestors.contains(*key))
         .collect();
-    let rules = ScopedRules::for_file(graph, &local, &primary, &ancestors);
+    let rules = ScopedRules::for_file(graph, &local, &whole.sites, &primary, &ancestors);
     let mut forbids = Vec::new();
     let mut seen_forbids = BTreeSet::new();
     let (uses, dependencies) = DependencyDto::for_file(graph, owner_keys.iter(), &local);
@@ -999,7 +1015,7 @@ fn build_file_contract(
     let mut seen_decisions = BTreeSet::new();
     let verifiers = declared_verifiers(graph, rules.direct_verifier_owners(graph, &local));
     let component_verifiers = if verifiers.is_empty() {
-        declared_verifiers(graph, rules.component_verifier_owners(&primary))
+        declared_verifiers(graph, rules.component_verifier_owners(graph, &primary))
     } else {
         Vec::new()
     };
@@ -1030,6 +1046,12 @@ fn build_file_contract(
     }
 
     let mut notes = Vec::new();
+    if !exists {
+        notes.push(ContractNoteDto {
+            code: ContractNoteCode::SourceUnavailable,
+            message: "This snapshot has no source for the declared path.".to_owned(),
+        });
+    }
     if owners.is_empty() && !file.starts_with(".ael/") {
         notes.push(ContractNoteDto {
             code: ContractNoteCode::Unowned,
@@ -1051,12 +1073,14 @@ fn build_file_contract(
                 kind,
                 exists,
                 owners,
-                boundaries_enforced: !owner_keys.is_empty(),
+                // This compiler has the spec and its declared paths, but no production import index.
+                boundaries_enforced: false,
                 forbids,
                 forbidden_effects: EffectForbidDto::for_file(graph, &local),
                 uses,
                 dependencies,
                 anchors,
+                code_bindings: whole.sites,
                 operations,
                 invariants: rules.invariants.into_values().collect(),
                 constraints: rules.constraints.into_values().collect(),
@@ -1308,6 +1332,10 @@ ael.Operation(ref.component("queue"), "unrelated") {
     title = "Poll", statement = "Check an in-memory counter."
     effects = { forbids = ["io"] }
 }
+impl.Bind(ref.component("queue").operation("unrelated")) {
+    code = [impl.file("src/poll.rs", purpose = "Reads job counters."), impl.label("counter")]
+    verified_by = [impl.file("tests/poll.rs")]
+}
 ael.Operation(ref.component("queue"), "inspect") { title = "Inspect", statement = "Look up a job." }
 impl.Bind(ref.component("queue").operation("enqueue")) {
     code = [impl.symbol("route", "src/queue.rs", purpose = "Read the job."), impl.symbol("store")]
@@ -1318,6 +1346,32 @@ impl.Bind(ref.component("queue").operation("inspect")) {
 "#,
         );
         let bundle = crate::build_workbench_bundle(repo.root(), GitMetadata::default()).unwrap();
+        let poll = &bundle.files[bundle.index.files["src/poll.rs"].index].contract;
+        assert_matches_registered_schema("EditContractBatch", poll);
+        let [EditContractItem::Ok { contract, .. }] = poll.items.as_slice() else {
+            panic!("expected the declared file binding");
+        };
+        assert!(contract.anchors.is_empty());
+        assert_eq!(contract.operations.len(), 1);
+        let poll_wire = serde_json::to_value(contract).unwrap();
+        assert!(!contract.boundaries_enforced);
+        assert!(
+            poll_wire["notes"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|note| { note["code"] == "source_unavailable" })
+        );
+        let sites = poll_wire["code_bindings"].as_array().unwrap();
+        assert_eq!(sites.len(), 1, "a label needs an index");
+        assert_eq!(sites[0]["purpose"], "Reads job counters.");
+        assert_eq!(sites[0]["entity"], "operation.queue::unrelated");
+        assert_eq!(contract.verifiers[0].target, "tests/poll.rs");
+        let test = &bundle.files[bundle.index.files["tests/poll.rs"].index].contract;
+        let [EditContractItem::Ok { contract, .. }] = test.items.as_slice() else {
+            panic!("expected the verifier file");
+        };
+        assert!(contract.operations.is_empty());
         let entry = &bundle.index.files["src/queue.rs"];
         assert!(!entry.has_source);
         assert!(bundle.anchors.is_empty());

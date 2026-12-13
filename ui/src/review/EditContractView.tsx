@@ -87,6 +87,9 @@ function FileContract({ file, contract }: { file: string; contract: EditContract
   const owners = contract.owners.filter((owner) => owner.primary);
   const operations = operationBodies(contract);
   const verifiers = contract.verifiers ?? contract.component_verifiers;
+  const unavailable =
+    contract.notes?.some(({ code }) => code === 'source_unavailable') ||
+    contract.anchors?.some((anchor) => anchor.lines[0] === 0);
   // Only what departs from an ordinary, existing source file under enforced boundaries.
   const exceptions = [
     contract.kind !== 'source' && (
@@ -94,9 +97,9 @@ function FileContract({ file, contract }: { file: string; contract: EditContract
         {FILE_KIND[contract.kind]}
       </span>
     ),
-    !contract.exists && !contract.anchors?.some((anchor) => anchor.lines[0] === 0) && (
-      <Stamp key="prospective" tone="inherited">
-        Prospective
+    !contract.exists && (
+      <Stamp key="source" tone="inherited">
+        {unavailable ? 'Source unavailable' : 'Prospective'}
       </Stamp>
     ),
     !contract.boundaries_enforced && (
@@ -121,7 +124,10 @@ function FileContract({ file, contract }: { file: string; contract: EditContract
                   <ContractRefs keys={[entity]} />
                   <ContractText>{glob}</ContractText>
                 </div>
-                {purpose && <Prose text={purpose} />}
+                {purpose &&
+                  !contract.code_bindings?.some(
+                    (site) => !site.label && site.purpose === purpose,
+                  ) && <Prose text={purpose} />}
                 {extra && (
                   <dl>
                     <ExtensionFields extra={extra} />
@@ -184,6 +190,26 @@ function FileContract({ file, contract }: { file: string; contract: EditContract
       )}
       <Dependencies contract={contract} />
       <ForbiddenEffects rules={contract.forbidden_effects} />
+      {contract.code_bindings && (
+        <Section label="Code bindings">
+          <ul className="flex flex-col gap-2">
+            {contract.code_bindings.map(({ entity, label, purpose }) => (
+              <li key={JSON.stringify([entity, label, purpose])} className="flex flex-col gap-1">
+                <ContractRefs keys={[entity]} />
+                {label ? (
+                  <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1.5">
+                    <ContractText>{`@ael-label ${label.tag}`}</ContractText>
+                    <Anchor state="clean" file={file} start={label.line} end={label.line} />
+                  </div>
+                ) : (
+                  <span className="t-label">Whole file</span>
+                )}
+                {purpose && <Prose text={purpose} />}
+              </li>
+            ))}
+          </ul>
+        </Section>
+      )}
       {contract.anchors && (
         <Section label="Symbols">
           <ul className="flex flex-col gap-3">

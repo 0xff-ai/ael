@@ -3656,6 +3656,46 @@
         "required": ["entity", "kind", "target", "file", "line"],
         "type": "object"
       },
+      "CodeBindingDto": {
+        "additionalProperties": false,
+        "description": "A whole-file binding has no label and carries no implied signature or line number.",
+        "properties": {
+          "entity": {
+            "type": "string"
+          },
+          "label": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/CodeLabelDto"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "purpose": {
+            "type": ["string", "null"]
+          }
+        },
+        "required": ["entity"],
+        "type": "object"
+      },
+      "CodeLabelDto": {
+        "additionalProperties": false,
+        "properties": {
+          "line": {
+            "format": "uint",
+            "maximum": 18446744073709551615,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "tag": {
+            "type": "string"
+          }
+        },
+        "required": ["tag", "line"],
+        "type": "object"
+      },
       "ConfigGate": {
         "additionalProperties": false,
         "description": "Conditional activation gate referencing one `Config` knob and its active values.",
@@ -3693,6 +3733,7 @@
         "description": "Machine-readable code for a [`ContractNoteDto`].",
         "enum": [
           "unowned",
+          "source_unavailable",
           "tests_not_boundary_checked",
           "sibling_component_not_matched",
           "ignored_file"
@@ -3786,6 +3827,13 @@
           "boundaries_enforced": {
             "type": "boolean"
           },
+          "code_bindings": {
+            "description": "Code attached to the whole file or a labeled section, independent of symbol ownership.",
+            "items": {
+              "$ref": "#/$defs/CodeBindingDto"
+            },
+            "type": "array"
+          },
           "component_verifiers": {
             "description": "Verifiers of the owning components and of the rules scoped to them. Filled only when no\nverifier covers this file.",
             "items": {
@@ -3845,7 +3893,7 @@
             "additionalProperties": {
               "$ref": "#/$defs/OperationContractDto"
             },
-            "description": "One body per operation, keyed by the IDs in `anchors[].entities`.",
+            "description": "One body per operation, keyed by the IDs in `anchors` and `code_bindings`.",
             "type": "object"
           },
           "owners": {
@@ -4173,12 +4221,21 @@
       },
       "ScopeLevel": {
         "description": "Specificity level at which a rule applies to a file.",
-        "enum": ["symbol", "component", "ancestor"],
-        "type": "string"
+        "oneOf": [
+          {
+            "enum": ["symbol", "component", "ancestor"],
+            "type": "string"
+          },
+          {
+            "const": "binding",
+            "description": "Local code identified by a whole-file or label binding.",
+            "type": "string"
+          }
+        ]
       },
       "ScopedRuleDto": {
         "additionalProperties": false,
-        "description": "Invariant or constraint scoped to a file's symbol, owning component, or ancestor component.",
+        "description": "Invariant or constraint scoped to bound code, the owning component, or an ancestor.",
         "properties": {
           "assumes": {
             "items": {
