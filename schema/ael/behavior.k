@@ -28,6 +28,8 @@ schema Operation[comp: ComponentRef, slug: str](Entity):
     Cross-component `calls` require `Component.uses` (`arch/undeclared-call`) and respect `forbids` and `visibility`.
 
     Check early returns, deferred work and partial failures. Keep a clause only if it changes what a caller or editor needs to know.
+
+    For a dense algorithm or numeric kernel, describe the interface, invariants, assumptions and failure modes. Leave the individual steps in the code.
     """
     id = "${comp.id}::${slug}" if (comp and len(slug) > 0) else ""
     kind = "operation"
@@ -38,7 +40,7 @@ schema Operation[comp: ComponentRef, slug: str](Entity):
     reads?: [StateRef] # `State` entities read here (checked against `State.access` and `Confidentiality`).
     writes?: [StateRef] # `State` entities mutated here (checked against `State.access` and `DataIntegrity`).
     pre?: [str] # What the caller must do before invoking the operation. Omit internal checks and configuration switches.
-    post?: [str] # Additional outcomes on normal return, including skips or deferrals. Qualify each by the paths where it holds. Omit claims already in the statement, effects or preserved invariants.
+    post?: [str] # Additional outcomes on normal return, including skips or deferrals. Each entry stands alone. State which returns it covers. Omit claims already in the statement, effects or preserved invariants.
     errors?: {str: str} # Map each failure to its consequence and the caller's remedy. Keep normal skips and deferrals out of this field.
     when?: [ConfigGate] # Settings required to enable the operation. If only a guarantee changes, gate that guarantee.
     satisfies?: [RequirementRef] # `Requirement`s fulfilled by this operation.
@@ -103,7 +105,7 @@ schema Config[comp: ComponentRef, slug: str](Entity):
     id = "${comp.id}::${slug}" if (comp and len(slug) > 0) else ""
     kind = "config"
     component: ComponentRef = comp
-    set_at: ConfigTiming = "boot" # When the setting takes effect. Verify the timing. Omission means boot. Use dynamic for runtime changes.
+    set_at: ConfigTiming = "boot" # When the setting takes effect. Omission means boot. Use dynamic for runtime changes. If timing is unknown, describe the condition on the affected guarantee and leave this Config undeclared.
     values?: [str] # Exact choices checked against `default` and `ConfigGate.any_of`. For open values or numeric intervals, describe the domain and omit this list.
     default?: str # Value used when unset. Omit if unknown. Must belong to `values` when declared.
 

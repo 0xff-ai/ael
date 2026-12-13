@@ -7,12 +7,25 @@ For existing code, follow `ael doc onboarding` to establish ownership. For a new
 ## Write one contract
 
 1. **Trace the outcomes.** Follow each return, including a no-op, a skipped step and a deferred attempt. For a write, distinguish acceptance, a completed write, a scheduled sync, a completed sync and a reply. Queuing a reply does not establish delivery. Check each failure under the same modes. If one mode exits, restrict the retry rule to the modes that return.
-2. **Try to break the promise.** Pick the strongest sentence and find a path where it could be false. Change the mode, force an early return or make the last step fail. Check combinations. If a setting permits a skip only while a job runs, test the setting with and without that job. Correct the promise itself. A separate exception elsewhere leaves readers with two conflicting answers.
+2. **Try to break each promise.** Change the mode, force an early return or make the last step fail. Check combinations. If a setting permits a skip only while a job runs, try the setting with and without that job. If callers can force progress, try that too. Read each `post` and `errors` entry on its own. A condition on the first entry does not qualify the next one.
 3. **Choose where the fact belongs.** Start with the operation and its result. Add a field only if removing it would lose a check, an answer, a relationship or a reason. If you move a promise to an invariant, replace the clause with a `preserves` link. Keep the condition on the rule it limits. A setting's statement names what it controls. Leave the outcomes on the operation or invariant.
 4. **Read the assertion.** What could a broken implementation do and still pass this test? If the claimed regression could pass, leave the claim unbound and report the gap. A test name, a comment and a nearby file are leads. None establishes what the test observes.
-5. **Read the result as an editor.** Run `ael contract <file>`. Cover each optional clause in turn. Delete it if another field already answers the same question. Keep independent causes, consequences, exceptions and reasons, even when they take more words.
+5. **Read the result as an editor.** Run `ael contract <file>`. Compare the component, setting, operation, invariant and binding purposes. If two clauses give the same answer, keep the one with the right scope and delete the other. Keep independent causes, consequences, exceptions and reasons, even when they take more words.
 
 For example, “reserves space, advances the cursor and increments a counter” tells an editor how a queue works today. “A full queue rejects the item without evicting an earlier one” distinguishes two observable behaviors. Leave out counters, allocation choices, log messages and call counts unless a caller depends on them. Keep public names, protocol constants and limits when a caller must know them.
+
+## Find the missing condition
+
+Suppose your first draft says “The API waits for a successful journal sync before every confirmation.” Trace the response back through the ledger. Try to make the sentence false.
+
+| Path you find | What changes in the draft |
+| --- | --- |
+| The ledger can confirm a posting in `off` mode without syncing. | Put `when` on the guarantee. The operation still works in both modes. |
+| The server restarts in `full` mode. A retry returns a result saved in `off` mode without another write. | Limit the guarantee to a **new** posting. The mode alone is insufficient. |
+| A new posting in `full` mode reaches the journal, but sync fails. | Keep the missing confirmation and uncertain outcome in `errors`. Tell the caller how to retry safely. |
+| The ledger waits for sync, but the API could send a reply early. | Check both operations. Link each to the same invariant only after confirming the order on both paths. |
+
+Use the paths to correct the draft. Leave the table out of the spec. The worked example below states the guarantee once. Its `when` carries the mode, its statement carries the runtime condition and `assumes` names the storage premise.
 
 ## Choose the fields
 
@@ -25,11 +38,11 @@ Read `ael doc <Kind>` for field types, defaults and checks. Use `ael doc Documen
 | How can it fail? | `errors`. Distinguish rejection, uncertain completion and an unrecoverable failure. Keep the caller's remedy with the failure. |
 | Which configuration enables it? | `when` on the narrowest applicable operation, flow, invariant or constraint. Keep runtime conditions in that entity's statement. |
 | Which code runs or state changes? | `calls`, `reads`, `writes` and `effects`. Declare direct effects where they occur. AEL follows calls to check forbidden effects. |
-| What must stay true across edits? | Give an `Invariant` a nonempty `scope`. Link the entities that enforce it with `preserves`. Use `assumes` for a premise outside their control. |
+| What must stay true across edits? | Give an `Invariant` a nonempty `scope`. Name one operation if only that operation is bound. Link each enforcer with `preserves`. Use `assumes` for a premise outside their control. |
 | Why does a boundary exist? | Cite the same `Constraint`, `Decision` or `Invariant` with `Forbid.per` wherever it governs. Add a local `reason` only for a distinct restriction. |
 | What would a different design cost? | Keep the rationale and documented alternatives on a `Decision`. Do not copy the guarantee or invent a rejected alternative. |
 
-A setting can change a result while the operation stays available. In that case, leave the operation ungated. Gate the affected guarantee or describe the outcome where it differs.
+A setting can change a result while the operation stays available. Gate the affected guarantee or describe the outcome where it differs. A switch that permits a skip gives one reason to skip. Turning it off need not force progress. Check the other guards before writing “only” or “will”.
 
 If two guarantees can fail independently, keep both. Suppose only writers can publish and decoders cannot access the journal. Allowing a decoder to read breaks the second rule alone. Allowing an auditor to publish breaks the first alone. Keep each invariant and its `preserves` links. Give their shared reason once on the governing constraint or decision.
 
@@ -59,7 +72,7 @@ Run `ael inspect <id>` for the claim. Under “Verify after editing” you see t
 
 ## Worked example
 
-A ledger accepts postings through a versioned API. An offline importer also uses the ledger and accounts, so neither can depend on the HTTP server. The ledger updates balances through the interface that accounts implements. The settlement test submits unequal totals and checks that the journal remains unchanged.
+A ledger accepts postings through a versioned API. Every API route that confirms a new posting must honor the same sync policy as the ledger's write operation. An offline importer also uses the ledger and accounts, so neither can depend on the HTTP server. The ledger updates balances through the interface that accounts implements. The settlement test checks that unequal debit and credit totals leave the journal unchanged.
 
 Put this example in `.ael/system.k`. The bindings assume the named Rust declarations under `src/ledger` and `src/accounts`, the HTTP server under `src/api` and the test in `tests/settlement.rs`.
 
@@ -113,7 +126,7 @@ ael.Config(ref.component("ledger"), "sync_mode") {
     set_at = "boot"
     values = ["off", "full"]
     title = "Sync policy"
-    statement = "Selects whether confirmation waits for stable storage."
+    statement = "Selects the journal sync policy for new postings."
 }
 
 ael.Assumption("sync_survives_power_loss") {
@@ -132,8 +145,8 @@ ael.Invariant("balanced_double_entry") {
 ael.Invariant("durable_before_ack") {
     category = "consistency"
     title = "Durable confirmation"
-    statement = "Confirmation follows a successful journal sync."
-    scope = [ref.component("ledger")]
+    statement = "Confirm a new posting only after a successful journal sync so the confirmed posting survives power loss."
+    scope = [ref.component("ledger").operation("post_entry"), ref.component("api")]
     when = [ael.ConfigGate { config = ref.component("ledger").config("sync_mode"), any_of = ["full"] }]
     assumes = [ref.assumption("sync_survives_power_loss")]
 }
@@ -180,7 +193,7 @@ ael.Operation(ref.component("ledger"), "post_entry") {
     post = ["The new balances are visible before confirmation."]
     errors = {
         UnbalancedEntry = "The caller can correct and resubmit the batch without changing its ID."
-        JournalIoError = "An append may have succeeded before sync failed. Look up the entry ID before retrying."
+        JournalIoError = "No confirmation. The append may have succeeded before sync failed. Look up the entry ID before retrying."
     }
     preserves = [ref.invariant("balanced_double_entry"), ref.invariant("durable_before_ack")]
 }
@@ -245,17 +258,24 @@ A component-owned kind sets both `id` and `component`. A top-level kind takes `[
 Use the kind in `.ael/api/endpoints.k`.
 
 ```kcl
+import ael.impl
 import ael.ref
 import ext
 
 ext.Endpoint(ref.component("api"), "put") {
     title = "Submit posting"
-    statement = "Repeating a request with the same key returns the original result."
+    statement = "Repeating a confirmed request with the same key returns the original result."
     calls = [ref.component("ledger").operation("post_entry")]
+    preserves = [ref.invariant("durable_before_ack")]
     idempotent = True
     idempotency_header = "Idempotency-Key"
 }
+impl.Bind(ref.component("api").operation("put")) {
+    code = [impl.symbol("http::put_entry")]
+}
 ```
+
+Run `ael contract src/api/http.rs src/ledger/posting.rs`. Both operations preserve the same guarantee. Check that the gate, the exception for retries and the storage premise are visible in both contracts. The settlement test covers rejection. It cannot catch an early reply.
 
 Change the header to `Retry-After` in a scratch copy. `ael check` must reject it. The check compares declarations. Read the implementation and test the behavior separately.
 

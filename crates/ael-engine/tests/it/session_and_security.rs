@@ -1406,6 +1406,47 @@ fn authoring_example_passes_strict_check_without_a_preexisting_spec() {
 }
 
 #[test]
+fn authoring_example_shares_the_conditional_guarantee_across_the_reply_and_write_paths() {
+    let repo = ledger_example();
+    let batch = engine(&repo)
+        .edit_contracts(&["src/api/http.rs".into(), "src/ledger/posting.rs".into()])
+        .unwrap();
+    assert_eq!(batch.items.len(), 2);
+    for (item, id) in batch
+        .items
+        .iter()
+        .zip(["operation.api::put", "operation.ledger::post_entry"])
+    {
+        let ael_engine::EditContractItem::Ok { contract, .. } = item else {
+            panic!("{item:?}");
+        };
+        let operation = contract
+            .operations
+            .get(id)
+            .unwrap_or_else(|| panic!("missing {id}"));
+        assert!(operation.when.is_empty());
+        let rule = contract
+            .invariants
+            .iter()
+            .find(|rule| rule.entity == "invariant.durable_before_ack")
+            .expect("both sides of confirmation depend on the same rule");
+        assert!(operation.preserves.contains(&rule.entity));
+        assert_eq!(rule.via, id);
+        assert_eq!(rule.when.len(), 1);
+        assert_eq!(rule.when[0].config.to_string(), "config.ledger::sync_mode");
+        assert_eq!(rule.when[0].any_of, ["full"]);
+        assert_eq!(rule.assumes, ["assumption.sync_survives_power_loss"]);
+        assert!(
+            contract
+                .assumptions
+                .iter()
+                .any(|a| a.key.to_string() == rule.assumes[0])
+        );
+        assert!(contract.verifiers.iter().all(|v| v.entity != rule.entity));
+    }
+}
+
+#[test]
 fn onboarding_example_requires_validation_before_a_journal_write() {
     let repo = ledger_example();
     let blocks = extract_fenced_kcl_blocks(GuideTopic::Onboarding.markdown());

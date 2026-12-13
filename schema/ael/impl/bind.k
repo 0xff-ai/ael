@@ -105,7 +105,7 @@ schema Bind[ref: ael.Ref]:
     owns?: [Glob] # File globs claiming repo files (non-external `Component` targets only; unowned files fail `bind/unowned-file`).
     packages?: [str] # Import specifiers for an external `Component`, in addition to its ID.
     code?: [Symbol | File | Label] # Live code anchors (valid on `Component`, `Interface`, `State`, `Operation`, `Flow`, `Config`). A symbol or label is looked up in the files owned by this entity's component, or by its nearest ancestor with `owns`. With none, as for an interface or a flow, every file that is not ignored is searched. A file anchor may name any file in the repository.
-    verified_by?: [Symbol | File | Label] # Read the assertion. If the test could pass while the guarantee fails, leave it unbound and report the gap. AEL resolves anchors without running tests. Symbols resolve in indexed files, including ignored tests. File anchors can name any repo file. Labels resolve in non-ignored files owned by related components, or across the repo when there are none.
+    verified_by?: [Symbol | File | Label] # Read the assertion. If the test could pass while the guarantee fails, leave it unbound and report the gap. AEL resolves anchors without running tests. Symbols resolve in indexed files, including ignored tests. File anchors can name any repo file. A label is looked up only in files that are not ignored. If the entity has related components, only their files are searched for the label.
 
     check:
         (owns and len(owns) > 0) or (packages and len(packages) > 0) or (code and len(code) > 0) or (verified_by and len(verified_by) > 0), "impl.Bind must declare at least one non-empty binding field"

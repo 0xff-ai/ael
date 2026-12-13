@@ -442,7 +442,7 @@ fn render_depth(depth: &[DepthAdvisory]) -> String {
     }
     if configs {
         out.push_str(
-            "  Check whether each setting enables a guarantee or changes an outcome. Keep useful settings even without a gate.\n",
+            "  Check whether each setting enables a guarantee or changes an outcome. Keep useful settings even without a gate. Omitting set_at means boot. Verify the timing before declaring the setting.\n",
         );
     }
     if ranges {

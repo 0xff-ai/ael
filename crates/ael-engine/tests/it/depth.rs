@@ -194,6 +194,12 @@ impl.Bind(ref.component("auditor")) {
     let text = report.render_text();
     assert!(text.contains("explained.tcl"), "{text}");
     assert_eq!(text.matches("ael inspect <id>").count(), 1, "{text}");
+    assert_eq!(text.matches("set_at").count(), 1, "{text}");
+    assert!(
+        text.lines()
+            .any(|line| line.contains("set_at") && line.contains("boot")),
+        "{text}"
+    );
     let plain = engine
         .check(&CheckOptions::default())
         .unwrap()
