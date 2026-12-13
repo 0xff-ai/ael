@@ -638,7 +638,11 @@ impl<'a> View<'a> {
             r.density
         )?;
         if let Some(path) = spill {
-            writeln!(text, "TOPICS (spilled -> {}/)", path.display())?;
+            writeln!(
+                text,
+                "TOPICS (spilled -> {}/; JSONL fields: id, fingerprint, topic, slug, entity, component, file, field, summary, detail)",
+                path.display()
+            )?;
             for (topic, rows) in &self.topics {
                 let top = top_targets(topic, rows);
                 writeln!(

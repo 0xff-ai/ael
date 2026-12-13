@@ -1,6 +1,6 @@
 //! Non-blocking prompts to review implementation details in authored claims.
 
-use ael_ast::SymbolIndex;
+use ael_ast::{SymbolIndex, SymbolKind};
 use ael_model::{EdgeRel, Entity, EntityKind, Graph, StepTarget, Workspace, entity::FlowTrigger};
 use itertools::Itertools as _;
 use serde_json::Value;
@@ -80,14 +80,19 @@ impl KnownSpecTerms {
 pub(super) fn collect(workspace: &Workspace, index: &SymbolIndex, out: &mut Vec<DepthAdvisory>) {
     let terms = KnownSpecTerms::new(&workspace.graph);
     for entity in workspace.graph.entities.values() {
-        let mut visit = scan(index, &terms, |field, symbols, confidence| {
-            out.push(DepthAdvisory::SymbolInProse {
-                entity: entity.key.clone(),
-                field,
-                symbols,
-                confidence,
-            });
-        });
+        let mut visit = scan(
+            index,
+            &terms,
+            Some(entity.key.kind),
+            |field, symbols, confidence| {
+                out.push(DepthAdvisory::SymbolInProse {
+                    entity: entity.key.clone(),
+                    field,
+                    symbols,
+                    confidence,
+                });
+            },
+        );
         visit_documented(
             &entity.title,
             &entity.statement,
@@ -98,7 +103,7 @@ pub(super) fn collect(workspace: &Workspace, index: &SymbolIndex, out: &mut Vec<
         visit_fields(&workspace.graph, entity, visit);
     }
     for change in &workspace.active_changes {
-        let mut visit = scan(index, &terms, |field, symbols, confidence| {
+        let mut visit = scan(index, &terms, None, |field, symbols, confidence| {
             out.push(DepthAdvisory::ChangeSymbolInProse {
                 change: change.id.clone(),
                 field,
@@ -122,6 +127,7 @@ pub(super) fn collect(workspace: &Workspace, index: &SymbolIndex, out: &mut Vec<
 fn scan(
     index: &SymbolIndex,
     terms: &KnownSpecTerms,
+    entity_kind: Option<EntityKind>,
     mut emit: impl FnMut(String, Vec<String>, SymbolConfidence),
 ) -> impl FnMut(&str, &str) {
     move |field, text| {
@@ -143,7 +149,7 @@ fn scan(
             if Some(word) == own {
                 continue;
             }
-            if let Some(tier) = confidence(word, &text[end..], quoted, terms, index) {
+            if let Some(tier) = confidence(word, &text[end..], quoted, terms, index, entity_kind) {
                 let hits = match tier {
                     SymbolConfidence::Indexed => &mut indexed,
                     SymbolConfidence::Heuristic => &mut heuristic,
@@ -165,12 +171,118 @@ fn scan(
     }
 }
 
+fn is_public_api_type(index: &SymbolIndex, word: &str) -> bool {
+    index.resolve(word).any(|span| {
+        span.as_decl().is_some_and(|decl| decl.is_public)
+            && matches!(
+                span.kind(),
+                SymbolKind::Struct
+                    | SymbolKind::Enum
+                    | SymbolKind::Trait
+                    | SymbolKind::Interface
+                    | SymbolKind::Class
+                    | SymbolKind::TypeAlias
+            )
+    })
+}
+
+const COMMON_ENGLISH_TERMS: &[&str] = &[
+    "dispatch",
+    "process",
+    "validate",
+    "compile",
+    "resolve",
+    "connect",
+    "execute",
+    "publish",
+    "request",
+    "respond",
+    "refresh",
+    "compute",
+    "extract",
+    "inspect",
+    "reconcile",
+    "history",
+    "contract",
+    "shutdown",
+    "startup",
+    "recover",
+    "restart",
+    "forward",
+    "deliver",
+    "collect",
+    "protect",
+    "enforce",
+    "convert",
+    "replace",
+    "acquire",
+    "release",
+    "cleanup",
+    "rollback",
+    "snapshot",
+    "migrate",
+    "monitor",
+    "schedule",
+    "trigger",
+    "handler",
+    "manager",
+    "builder",
+    "scanner",
+    "checker",
+    "adapter",
+    "context",
+    "wrapper",
+    "storage",
+    "network",
+    "session",
+    "channel",
+    "command",
+    "message",
+    "payload",
+    "pointer",
+    "counter",
+    "version",
+    "default",
+    "timeout",
+    "latency",
+    "failure",
+    "success",
+    "boolean",
+    "integer",
+    "strings",
+    "options",
+    "records",
+    "headers",
+    "buffers",
+    "sockets",
+    "threads",
+    "workers",
+    "clients",
+    "servers",
+    "masters",
+    "replica",
+    "cluster",
+];
+
+fn is_lowercase_code_function(word: &str, index: &SymbolIndex) -> bool {
+    word.len() >= 7
+        && word
+            .bytes()
+            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit())
+        && !COMMON_ENGLISH_TERMS.contains(&word)
+        && index.resolve(word).any(|span| {
+            span.as_decl().is_some()
+                && matches!(span.kind(), SymbolKind::Function | SymbolKind::Method)
+        })
+}
+
 fn confidence(
     word: &str,
     suffix: &str,
     quoted: bool,
     terms: &KnownSpecTerms,
     index: &SymbolIndex,
+    entity_kind: Option<EntityKind>,
 ) -> Option<SymbolConfidence> {
     use SymbolConfidence::{Heuristic, Indexed};
     let leaf = word.rsplit(['.', '→']).next().unwrap();
@@ -216,6 +328,23 @@ fn confidence(
     }
     if terms.0.contains(word) || POSIX_AND_STD_ALLOWLIST.contains(&word) {
         return None;
+    }
+    if matches!(
+        entity_kind,
+        Some(
+            EntityKind::Interface
+                | EntityKind::State
+                | EntityKind::Component
+                | EntityKind::Constraint
+                | EntityKind::Decision
+                | EntityKind::Requirement
+        )
+    ) && is_public_api_type(index, word)
+    {
+        return None;
+    }
+    if is_lowercase_code_function(word, index) {
+        return Some(Indexed);
     }
     let snake = word.trim_matches('_').contains('_');
     let call = suffix.starts_with('(');

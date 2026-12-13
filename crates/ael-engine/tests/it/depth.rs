@@ -818,3 +818,85 @@ ael.Operation(ref.component("store"), "save") {
     assert_eq!(text.matches("reads, writes").count(), 1);
     assert_eq!(text.matches("implements, consumes").count(), 1);
 }
+
+#[test]
+fn public_contract_types_are_role_specific_and_member_access_stays_visible() {
+    let repo = TestRepo::new();
+    repo.with_kcl_mod("store", &[])
+        .write(
+            "store.rs",
+            "pub struct PublicRecord;\nstruct PrivateRecord;\n",
+        )
+        .spec(
+            "system.k",
+            r#"import ael
+import ael.impl
+import ael.ref
+ael.Component("store") { title = "Store", statement = "Stores records." }
+impl.Bind(ref.component("store")) { owns = [impl.glob("store.rs")] }
+ael.Interface("reader") {
+    title = "Reader", mechanism = "api"
+    statement = "Returns PublicRecord from PrivateRecord using PublicRecord.key."
+}
+ael.Operation(ref.component("store"), "read") {
+    title = "Read", statement = "Reads a record."
+    post = ["Returns PublicRecord."]
+}
+"#,
+        );
+    let report = Engine::new(EngineConfig::new(repo.root()))
+        .unwrap()
+        .check(&CheckOptions {
+            depth: true,
+            ..Default::default()
+        })
+        .unwrap();
+    assert!(report.passed(), "{}", report.render_text());
+    let json = serde_json::to_value(report).unwrap();
+    let hits = |field: &str| {
+        json["depth"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|a| a["kind"] == "symbol_in_prose" && a["field"] == field)
+            .unwrap()
+    };
+    assert_eq!(
+        hits("statement")["symbols"],
+        serde_json::json!(["PrivateRecord", "PublicRecord.key"])
+    );
+    assert_eq!(
+        hits("post[0]")["symbols"],
+        serde_json::json!(["PublicRecord"])
+    );
+}
+
+#[test]
+fn bare_lowercase_helpers_are_indexed_without_flagging_ordinary_verbs() {
+    let repo = TestRepo::new();
+    repo.with_kcl_mod("store", &[])
+        .write(
+            "store.c",
+            "void sdsrange(void) {}\nvoid flush(void) {}\nvoid dispatch(void) {}\n",
+        )
+        .spec(
+            "system.k",
+            r#"import ael
+import ael.impl
+import ael.ref
+ael.Component("store") { title = "Store", statement = "A flush may dispatch a call to sdsrange." }
+impl.Bind(ref.component("store")) { owns = [impl.glob("store.c")] }
+"#,
+        );
+    let report = Engine::new(EngineConfig::new(repo.root()))
+        .unwrap()
+        .check(&CheckOptions {
+            depth: true,
+            ..Default::default()
+        })
+        .unwrap();
+    assert!(report.passed(), "{}", report.render_text());
+    let json = serde_json::to_value(report).unwrap();
+    assert_eq!(json["depth"][0]["symbols"], serde_json::json!(["sdsrange"]));
+    assert_eq!(json["depth"][0]["confidence"], "indexed");
+}

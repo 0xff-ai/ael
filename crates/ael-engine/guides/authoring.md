@@ -2,9 +2,22 @@
 
 Write down what a caller can rely on, what an editor must preserve and why a tempting change would break it. Start with a change you would reject in review. Name the rule it breaks and the evidence you would point to. If a sentence changes no decision, cut it.
 
-For existing code, follow `ael doc onboarding` to establish ownership. For a new project, run `ael init` if needed and write the agreed boundaries in `.ael/system.k` before implementing them. Run `ael check`. Add `impl.Bind` entries as code and tests land.
+## KCL syntax cheat-sheet
+
+Start each file with `import ael`, `import ael.impl` and `import ael.ref` on separate lines. Reference an operation through its component with `ref.component("c").operation("op")`. There is no top-level `ref.operation(...)`.
+
+| Where | KCL syntax |
+| --- | --- |
+| Operation declaration | `ael.Operation(ref.component("c"), "op") { title = "Append", statement = "Adds an entry to the journal." }` |
+| Inside a rule or operation gated by an existing setting | `when = [ael.ConfigGate { config = ref.component("c").config("mode"), any_of = ["write"] }]` |
+| Component ownership | `impl.Bind(ref.component("c")) { owns = [impl.glob("src/journal.c")] }` |
+| Operation implementation and test | `impl.Bind(ref.component("c").operation("op")) { code = [impl.symbol("append", file = "src/journal.c")], verified_by = [impl.symbol("test_append", file = "tests/journal.c")] }` |
+| Inside the component that uses storage | `uses = [ael.Use(ref.component("disk")) { purpose = "Stores entries." }]` |
+| Inside the component that forbids a dependency | `forbids = [ael.Forbid(ref.component("ui")) { reason = "Recovery runs without a display." }]` |
 
 ## Write one contract
+
+For existing code, follow `ael doc onboarding` to establish ownership. For a new project, run `ael init` if needed and write the agreed boundaries in `.ael/system.k` before implementing them. Run `ael check`. Add `impl.Bind` entries as code and tests land.
 
 1. **Trace the outcomes.** Follow each return, including a no-op, a skipped step and a deferred attempt. For a write, distinguish acceptance, a completed write, a scheduled sync, a completed sync and a reply. Queuing a reply does not establish delivery. Check each failure under the same modes. If one mode exits, restrict the retry rule to the modes that return.
 2. **Try to break each promise.** Change the mode, force an early return or make the last step fail. When two conditions can hold together, check which one decides the result. Try neither as well. If a setting permits a skip only while a job runs, try the setting with and without that job. If callers can force progress, try that too. Read each `post` and `errors` entry on its own. A condition on the first entry does not qualify the next one.

@@ -132,7 +132,7 @@ impl Overflow {
         }
         writeln!(
             out,
-            "{} records ({} bytes): {}",
+            "{} records ({} bytes): {} (JSONL fields: kind, tier, entity, component, file, field, summary, detail)",
             result.record_count,
             result.bytes,
             result.path.display()
