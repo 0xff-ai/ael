@@ -226,13 +226,9 @@ impl DepthAdvisory {
                 suffix(confidence)
             ),
             Self::FileVerifier { file, .. } => format!("evidence:{file}"),
-            Self::ProseDensity { entity, reason, .. } => format!(
-                "density:{entity}:{}",
-                match reason {
-                    ProseDensityReason::LongStatement => "long_statement",
-                    ProseDensityReason::ProseOnlyOperation => "prose_only_operation",
-                }
-            ),
+            Self::ProseDensity { entity, reason, .. } => {
+                format!("density:{entity}:{}", reason.as_str())
+            }
             Self::RedundantPurpose { entity, anchor, .. } => {
                 format!("density:purpose:{entity}:{anchor}")
             }
@@ -257,8 +253,19 @@ impl DepthAdvisory {
     }
 
     #[must_use]
-    pub fn finding_fingerprint(&self, graph: &Graph) -> String {
-        let key = match self {
+    pub fn subjects(&self) -> Vec<&EntityKey> {
+        match self {
+            Self::FileVerifier {
+                sole_for,
+                missing_purpose,
+                also_cited_by,
+                ..
+            } => sole_for
+                .iter()
+                .chain(missing_purpose)
+                .chain(also_cited_by)
+                .collect(),
+            Self::ChangeSymbolInProse { .. } => Vec::new(),
             Self::SymbolInProse { entity, .. }
             | Self::ProseDensity { entity, .. }
             | Self::RedundantPurpose { entity, .. }
@@ -271,11 +278,52 @@ impl DepthAdvisory {
                 component: entity, ..
             }
             | Self::DuplicateClaim { source: entity, .. }
-            | Self::ConfigRange { config: entity, .. } => Some(entity),
+            | Self::ConfigRange { config: entity, .. } => vec![entity],
+        }
+    }
+
+    #[must_use]
+    pub fn primary_entity(&self) -> Option<&EntityKey> {
+        match self {
             Self::FileVerifier { .. } | Self::ChangeSymbolInProse { .. } => None,
-        };
-        let payload = match key {
-            Some(k) => serde_json::to_vec(&(graph.entities.get(k), graph.impl_bindings.get(k))),
+            _ => self.subjects().into_iter().next(),
+        }
+    }
+
+    #[must_use]
+    pub const fn is_heuristic(&self) -> bool {
+        matches!(
+            self,
+            Self::SymbolInProse {
+                confidence: SymbolConfidence::Heuristic,
+                ..
+            } | Self::ChangeSymbolInProse {
+                confidence: SymbolConfidence::Heuristic,
+                ..
+            }
+        )
+    }
+
+    #[must_use]
+    pub const fn is_indexed_symbol(&self) -> bool {
+        matches!(
+            self,
+            Self::SymbolInProse {
+                confidence: SymbolConfidence::Indexed,
+                ..
+            } | Self::ChangeSymbolInProse {
+                confidence: SymbolConfidence::Indexed,
+                ..
+            }
+        )
+    }
+
+    #[must_use]
+    pub fn finding_fingerprint(&self, graph: &Graph) -> String {
+        let payload = match self.primary_entity() {
+            Some(k) => {
+                serde_json::to_vec(&(self, graph.entities.get(k), graph.impl_bindings.get(k)))
+            }
             None => serde_json::to_vec(self),
         }
         .expect("finding subjects serialize");
@@ -520,13 +568,14 @@ impl std::fmt::Display for DepthAdvisory {
                 clauses,
             } => write!(
                 f,
-                "{slug}: {entity} {reason:?} ({words} words, {clauses} clauses)"
+                "{slug}: {entity} {} ({words} words, {clauses} clauses)",
+                reason.as_str()
             ),
             Self::RedundantPurpose {
                 entity,
                 anchor,
                 reason,
-            } => write!(f, "{slug}: {entity} {anchor} {reason:?}"),
+            } => write!(f, "{slug}: {entity} {anchor} {}", reason.as_str()),
             Self::DuplicateClaim {
                 source,
                 source_field,
@@ -603,19 +652,7 @@ fn depth_topics(depth: &[&DepthAdvisory]) -> String {
 fn render_depth(depth: &[DepthAdvisory], all_prose: bool, evidence: bool) -> String {
     let depth = depth
         .iter()
-        .filter(|a| {
-            all_prose
-                || !matches!(
-                    a,
-                    DepthAdvisory::SymbolInProse {
-                        confidence: SymbolConfidence::Heuristic,
-                        ..
-                    } | DepthAdvisory::ChangeSymbolInProse {
-                        confidence: SymbolConfidence::Heuristic,
-                        ..
-                    }
-                )
-        })
+        .filter(|a| all_prose || !a.is_heuristic())
         .collect_vec();
     let mut out = String::new();
     if depth.len() > 1 {

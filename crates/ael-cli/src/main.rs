@@ -156,18 +156,10 @@ struct AuditArgs {
     /// Show every open finding instead of delta-only mode after run #1.
     #[arg(long)]
     all: bool,
-    /// Maximum stdout lines before spilling per-topic JSONL files (0 = unlimited).
-    #[arg(long, default_value_t = spill::DEFAULT_MAX_LINES, value_name = "N")]
-    max_lines: usize,
-    /// Print inline without writing per-topic spill files.
-    #[arg(long)]
-    no_spill: bool,
-    /// Print projected Scorecard JSON.
-    #[arg(long)]
-    json: bool,
-    /// Pretty-print JSON output.
-    #[arg(long, requires = "json")]
-    pretty: bool,
+    #[command(flatten)]
+    overflow: Overflow,
+    #[command(flatten)]
+    output: OutputArgs,
 }
 
 #[derive(Subcommand)]
@@ -189,10 +181,8 @@ enum AuditAction {
     Report {
         #[arg(long, value_name = "PATH")]
         out: Option<PathBuf>,
-        #[arg(long)]
-        json: bool,
-        #[arg(long, requires = "json")]
-        pretty: bool,
+        #[command(flatten)]
+        output: OutputArgs,
     },
     /// Clear the current worktree's audit event log and per-run topic directories.
     Reset,
@@ -213,54 +203,36 @@ struct DepthSlice {
     all_prose: bool,
 }
 
-fn subjects(a: &DepthAdvisory) -> Vec<&EntityKey> {
-    use DepthAdvisory as A;
-    match a {
-        A::FileVerifier {
-            sole_for,
-            missing_purpose,
-            also_cited_by,
-            ..
-        } => sole_for
-            .iter()
-            .chain(missing_purpose)
-            .chain(also_cited_by)
-            .collect(),
-        A::ChangeSymbolInProse { .. } => Vec::new(),
-        A::SymbolInProse { entity, .. }
-        | A::ProseDensity { entity, .. }
-        | A::RedundantPurpose { entity, .. }
-        | A::UnqualifiedUniversal { entity, .. }
-        | A::UnreferencedConfig { entity }
-        | A::NoTransitions { entity }
-        | A::IsolatedPhase { entity, .. }
-        | A::CatchallComponent { entity, .. }
-        | A::OverGranularOps {
-            component: entity, ..
-        }
-        | A::DuplicateClaim { source: entity, .. }
-        | A::ConfigRange { config: entity, .. } => vec![entity],
-    }
-}
-
-fn component_id(key: &EntityKey) -> Option<&str> {
+pub(crate) fn component_id(key: &EntityKey) -> Option<&str> {
     if key.kind == EntityKind::Component {
         Some(key.id.as_str())
     } else {
         key.id.split_once("::").map(|(owner, _)| owner)
     }
 }
+
 impl DepthSlice {
+    fn is_filtered(&self) -> bool {
+        !self.only.is_empty()
+            || self.kind.is_some()
+            || self.component.is_some()
+            || self.file.is_some()
+    }
+
+    fn is_evidence_file(&self) -> bool {
+        self.file.is_some() && self.only.contains(&DepthBucket::Evidence)
+    }
+
     fn matches(&self, a: &DepthAdvisory) -> bool {
         if let Some(path) = &self.file
-            && !matches!(a,DepthAdvisory::FileVerifier{file,..} if Path::new(file).ends_with(path))
+            && !matches!(a, DepthAdvisory::FileVerifier { file, .. } if Path::new(file).ends_with(path))
         {
             return false;
         }
         let bucket = DepthBucket::from_str(a.topic(), false).expect("known review topic");
         (self.only.is_empty() || self.only.contains(&bucket))
             && ((self.kind.is_none() && self.component.is_none())
-                || subjects(a).iter().any(|key| {
+                || a.subjects().iter().any(|key| {
                     self.kind.is_none_or(|k| k == key.kind)
                         && self.component.as_deref().is_none_or(|id| {
                             component_id(key) == Some(id.trim_start_matches("component."))
@@ -293,10 +265,11 @@ fn check_records(report: &ael_engine::CheckReport) -> Result<Vec<SpillRecord>> {
     }
     Ok(records)
 }
+
 fn finding_record(a: &DepthAdvisory) -> Result<SpillRecord> {
     use DepthAdvisory as A;
     let mut row = SpillRecord::new(a.slug(), a.to_string(), serde_json::to_value(a)?);
-    if let Some(key) = subjects(a).first() {
+    if let Some(key) = a.subjects().first() {
         row.entity = Some(key.to_string());
         row.component = component_id(key).map(str::to_string);
     }
@@ -324,6 +297,33 @@ fn finding_record(a: &DepthAdvisory) -> Result<SpillRecord> {
     Ok(row)
 }
 
+fn spill_summary(name: &str, item: &Value) -> String {
+    if let Some(file) = item["file"].as_str() {
+        let status = item["status"].as_str().unwrap_or("");
+        if let Some(owner) = item["contract"]["owners"]
+            .as_array()
+            .and_then(|a| a.first())
+            .and_then(|o| o["entity"].as_str())
+        {
+            return format!("{file} ({owner})");
+        }
+        if !status.is_empty() {
+            return format!("{file} ({status})");
+        }
+        return format!("{name}: {file}");
+    }
+    if let (Some(from), Some(to)) = (item["from"].as_str(), item["to"].as_str()) {
+        return format!("{name}: {from} -> {to}");
+    }
+    if let Some(id) = item["id"].as_str().or_else(|| item["entity"].as_str()) {
+        return format!("{name}: {id}");
+    }
+    format!(
+        "{name}: {}",
+        item.to_string().chars().take(120).collect::<String>()
+    )
+}
+
 fn write_view(
     out: &mut impl Write,
     root: &Path,
@@ -339,25 +339,21 @@ fn write_view(
     overflow.write(out, root, command, render(), || {
         let mut value = serde_json::to_value(report)?;
         let mut rows = Vec::new();
-        for (name, section) in value.as_object_mut().unwrap() {
-            let list = if section.is_array() {
-                section.as_array_mut()
-            } else {
-                section.get_mut("items").and_then(Value::as_array_mut)
-            };
-            if let Some(items) = list {
-                for item in std::mem::take(items) {
-                    let mut row = SpillRecord::new(
-                        command,
-                        format!(
-                            "{name}: {}",
-                            item.to_string().chars().take(120).collect::<String>()
-                        ),
-                        item,
-                    );
-                    row.field = Some(name.clone());
-                    row.file = row.detail["file"].as_str().map(str::to_owned);
-                    rows.push(row);
+        if let Some(obj) = value.as_object_mut() {
+            for (name, section) in obj {
+                let list = if section.is_array() {
+                    section.as_array_mut()
+                } else {
+                    section.get_mut("items").and_then(Value::as_array_mut)
+                };
+                if let Some(items) = list {
+                    for item in std::mem::take(items) {
+                        let summary = spill_summary(name, &item);
+                        let mut row = SpillRecord::new(command, summary, item);
+                        row.field = Some(name.clone());
+                        row.file = row.detail["file"].as_str().map(str::to_owned);
+                        rows.push(row);
+                    }
                 }
             }
         }
@@ -432,7 +428,6 @@ struct HistoryArgs {
     #[arg(long, default_value_t = DEFAULT_HISTORY_COMMIT_LIMIT, value_name = "N")]
     commits: usize,
     /// Include whole commit messages.
-    /// Include rationales, dependency details and all fallback verifiers.
     #[arg(long)]
     full: bool,
     #[command(flatten)]
@@ -1027,10 +1022,7 @@ fn dispatch(
                         out,
                         root,
                         "check",
-                        report.render_depth(
-                            slice.all_prose,
-                            slice.file.is_some() && slice.only.contains(&DepthBucket::Evidence),
-                        ),
+                        report.render_depth(slice.all_prose, slice.is_evidence_file()),
                         || check_records(&report),
                     )?;
                 }

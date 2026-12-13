@@ -1,8 +1,7 @@
 use crate::{
-    AuditAction, AuditArgs, CheckFlags, CliCheckRequest, DepthSlice, call_or_local,
+    AuditAction, AuditArgs, CheckFlags, CliCheckRequest, DepthSlice, call_or_local, component_id,
     daemon::client::{ensure_runtime_dir, runtime_dir_for},
-    finding_record,
-    spill::should_spill,
+    spill::{prune_entries, write_jsonl_atomic},
     write_json,
 };
 use ael_engine::session::{DensityMetrics, DepthAdvisory, relations};
@@ -10,14 +9,17 @@ use ael_model::{Rule, Severity};
 use anyhow::Result;
 use serde::{Deserialize, Serialize};
 use std::{
+    cmp::Reverse,
     collections::{BTreeMap, BTreeSet},
-    fs::{self, OpenOptions},
+    fmt::Write as _,
+    fs::{self, File, OpenOptions},
     io::{BufRead, BufReader, Write},
     os::unix::fs::OpenOptionsExt,
     path::Path,
     process::ExitCode,
     time::{SystemTime, UNIX_EPOCH},
 };
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub(crate) struct AuditFindingRecord {
     pub id: String,
@@ -33,7 +35,49 @@ pub(crate) struct AuditFindingRecord {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub field: Option<String>,
     pub summary: String,
-    pub detail: serde_json::Value,
+    pub detail: DepthAdvisory,
+}
+
+impl AuditFindingRecord {
+    fn from_advisory(advisory: &DepthAdvisory, fingerprint: String) -> Self {
+        let subjects = advisory.subjects();
+        let entity = subjects.first().map(ToString::to_string);
+        let component = subjects
+            .first()
+            .and_then(|key| component_id(key))
+            .map(str::to_owned);
+        let file = match advisory {
+            DepthAdvisory::FileVerifier { file, .. } => Some(file.clone()),
+            _ => None,
+        };
+        let field = match advisory {
+            DepthAdvisory::SymbolInProse { field, .. }
+            | DepthAdvisory::ChangeSymbolInProse { field, .. }
+            | DepthAdvisory::UnqualifiedUniversal { field, .. }
+            | DepthAdvisory::DuplicateClaim {
+                source_field: field,
+                ..
+            } => Some(field.clone()),
+            _ => None,
+        };
+        let summary = match advisory {
+            DepthAdvisory::SymbolInProse { symbols, .. }
+            | DepthAdvisory::ChangeSymbolInProse { symbols, .. } => symbols.join(", "),
+            _ => advisory.to_string(),
+        };
+        Self {
+            id: advisory.finding_id(),
+            fingerprint,
+            topic: advisory.topic().into(),
+            slug: advisory.slug().into(),
+            entity,
+            component,
+            file,
+            field,
+            summary,
+            detail: advisory.clone(),
+        }
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -73,11 +117,13 @@ struct Scorecard {
     #[serde(skip)]
     new: BTreeSet<String>,
 }
+
 #[derive(Serialize)]
 struct Disposition {
     fingerprint: String,
     reason: String,
 }
+
 #[derive(Serialize)]
 struct Run {
     run: u64,
@@ -92,6 +138,7 @@ struct Run {
     resolved: usize,
     new: usize,
 }
+
 impl Scorecard {
     fn matches_scan(&self, event: &AuditEvent) -> bool {
         let (
@@ -171,7 +218,9 @@ impl Scorecard {
                 );
                 self.stale.clear();
                 self.kept.retain(|id, d| {
-                    let Some(f) = next.get(id) else { return false };
+                    let Some(f) = next.get(id) else {
+                        return false;
+                    };
                     if d.fingerprint == f.fingerprint {
                         return true;
                     }
@@ -187,7 +236,7 @@ impl Scorecard {
                     coverage_modeled,
                     coverage_total,
                     density,
-                    open: self.open.len() - self.kept.len(),
+                    open: self.open.len().saturating_sub(self.kept.len()),
                     kept: self.kept.len(),
                     resolved: self.resolved.len() - before,
                     new: self.new.len(),
@@ -195,7 +244,8 @@ impl Scorecard {
             }
         }
     }
-    fn report(&self, out: &mut impl Write, json: bool, pretty: bool) -> Result<()> {
+
+    fn write_report(&self, out: &mut impl Write, json: bool, pretty: bool) -> Result<()> {
         if json {
             return write_json(out, self, pretty);
         }
@@ -240,12 +290,13 @@ impl Scorecard {
     }
 }
 
-fn now() -> Result<u64> {
+fn now_ms() -> Result<u64> {
     Ok(SystemTime::now()
         .duration_since(UNIX_EPOCH)?
         .as_millis()
         .try_into()?)
 }
+
 fn scan(root: &Path, daemon: bool, run: u64) -> Result<Option<AuditEvent>> {
     let report = call_or_local(
         root,
@@ -260,57 +311,73 @@ fn scan(root: &Path, daemon: bool, run: u64) -> Result<Option<AuditEvent>> {
             only_new: false,
         },
     )?;
-    if report.diagnostics().iter().any(|d| {
+    let compile_failed = report.diagnostics().iter().any(|d| {
         d.severity == Severity::Error
             && matches!(d.rule, Rule::ModelSchema | Rule::ModelImportIsolation)
-    }) {
+    });
+    let Some(eval) = report.evaluated().filter(|_| !compile_failed) else {
         eprintln!("{}", report.render_text());
         return Ok(None);
-    }
-    let e = report
-        .evaluated()
-        .expect("draft evaluation accepts working tree");
-    let mut findings = Vec::new();
-    for a in e.depth.as_ref().unwrap() {
-        let row = finding_record(a)?;
-        let id = a.finding_id();
-        let summary = match a {
-            DepthAdvisory::SymbolInProse { symbols, .. }
-            | DepthAdvisory::ChangeSymbolInProse { symbols, .. } => symbols.join(", "),
-            _ => row.summary,
-        };
-        findings.push(AuditFindingRecord {
-            fingerprint: e.finding_fingerprints[&id].clone(),
-            id,
-            topic: a.topic().into(),
-            slug: row.kind.into(),
-            entity: row.entity,
-            component: row.component,
-            file: row.file,
-            field: row.field,
-            summary,
-            detail: row.detail,
-        });
-    }
+    };
+    let findings = eval
+        .depth
+        .as_deref()
+        .unwrap_or_default()
+        .iter()
+        .map(|a| {
+            let fp = eval.finding_fingerprints[&a.finding_id()].clone();
+            AuditFindingRecord::from_advisory(a, fp)
+        })
+        .collect();
     Ok(Some(AuditEvent::Scan {
         run,
-        ts_ms: now()?,
-        entities: e.entities,
+        ts_ms: now_ms()?,
+        entities: eval.entities,
         errors: report.error_count(),
         warnings: report.warning_count(),
-        coverage_modeled: e.coverage.modeled_public_symbols,
-        coverage_total: e.coverage.total_public_symbols,
-        density: e.density.clone(),
+        coverage_modeled: eval.coverage.modeled_public_symbols,
+        coverage_total: eval.coverage.total_public_symbols,
+        density: eval.density.clone(),
         findings,
     }))
 }
 
-fn append(log: &mut fs::File, event: &AuditEvent) -> Result<()> {
+fn load_scorecard(dir: &Path, read_only: bool) -> Result<(Scorecard, Option<File>)> {
+    let path = dir.join("events.jsonl");
+    let file = if read_only {
+        path.exists().then(|| File::open(&path)).transpose()?
+    } else {
+        ensure_runtime_dir(dir)?;
+        Some(
+            OpenOptions::new()
+                .read(true)
+                .append(true)
+                .create(true)
+                .mode(0o600)
+                .open(&path)?,
+        )
+    };
+    let mut card = Scorecard::default();
+    if let Some(f) = &file {
+        if read_only {
+            f.lock_shared()?;
+        } else {
+            f.lock()?;
+        }
+        for line in BufReader::new(f).lines() {
+            card.apply(serde_json::from_str(&line?)?);
+        }
+    }
+    Ok((card, file))
+}
+
+fn append(log: &mut File, event: &AuditEvent) -> Result<()> {
     let mut bytes = serde_json::to_vec(event)?;
     bytes.push(b'\n');
     log.write_all(&bytes)?;
     Ok(())
 }
+
 fn usage(message: &str) -> Result<ExitCode> {
     eprintln!("error: {message}");
     Ok(ExitCode::from(2))
@@ -322,63 +389,34 @@ pub(super) fn run(
     daemon: bool,
     out: &mut impl Write,
 ) -> Result<ExitCode> {
-    let dir = runtime_dir_for(&root.canonicalize()?).join("audit");
     if let Some(AuditAction::Keep { reason, .. }) = &args.action
         && reason.chars().filter(|c| !c.is_whitespace()).count() < 12
     {
         return usage("reason needs at least 12 non-whitespace characters");
     }
-    let path = dir.join("events.jsonl");
+    let dir = runtime_dir_for(&root.canonicalize()?).join("audit");
     if matches!(args.action, Some(AuditAction::Reset)) {
         if dir.exists() {
             fs::remove_dir_all(dir)?;
         }
         return Ok(ExitCode::SUCCESS);
     }
-    let mut card = Scorecard::default();
-    let projection = matches!(args.action, Some(AuditAction::Report { .. }));
-    let log = if projection {
-        if path.exists() {
-            Some(fs::File::open(&path)?)
-        } else {
-            None
-        }
-    } else {
-        ensure_runtime_dir(&dir)?;
-        Some(
-            OpenOptions::new()
-                .read(true)
-                .append(true)
-                .create(true)
-                .mode(0o600)
-                .open(&path)?,
-        )
-    };
-    if let Some(file) = &log {
-        if projection {
-            file.lock_shared()?;
-        } else {
-            file.lock()?;
-        }
-        for line in BufReader::new(file).lines() {
-            card.apply(serde_json::from_str(&line?)?);
-        }
-    }
-    if let Some(AuditAction::Report {
-        out: dest,
-        json,
-        pretty,
-    }) = args.action
-    {
+
+    let read_only = matches!(args.action, Some(AuditAction::Report { .. }));
+    let (mut card, log) = load_scorecard(&dir, read_only)?;
+
+    if let Some(AuditAction::Report { out: dest, output }) = args.action {
         card.open.retain(|id, _| !card.kept.contains_key(id));
-        if let Some(dest) = dest {
-            card.report(&mut fs::File::create(dest)?, json, pretty)?;
-        } else {
-            card.report(out, json, pretty)?;
+        match dest {
+            Some(path) => {
+                card.write_report(&mut File::create(path)?, output.json, output.pretty)?
+            }
+            None => card.write_report(out, output.json, output.pretty)?,
         }
         return Ok(ExitCode::SUCCESS);
     }
-    let mut log = log.unwrap();
+
+    let mut log = log.expect("writable audit log");
     let filter = DepthSlice {
         only: args.only,
         kind: args.kind,
@@ -386,11 +424,8 @@ pub(super) fn run(
         component: args.component,
         all_prose: args.all_prose,
     };
-    let sliced = !filter.only.is_empty()
-        || filter.kind.is_some()
-        || filter.component.is_some()
-        || filter.file.is_some();
-    let needs_scan = match args.action {
+    let sliced = filter.is_filtered();
+    let needs_scan = match &args.action {
         None => !sliced || card.trajectory.is_empty(),
         Some(AuditAction::Keep { .. }) => card.trajectory.is_empty(),
         _ => false,
@@ -406,6 +441,7 @@ pub(super) fn run(
             card.apply(event);
         }
     }
+
     match args.action {
         Some(AuditAction::Keep { finding_id, reason }) => {
             let Some(f) = card.open.get(&finding_id) else {
@@ -416,7 +452,7 @@ pub(super) fn run(
             append(
                 &mut log,
                 &AuditEvent::Keep {
-                    ts_ms: now()?,
+                    ts_ms: now_ms()?,
                     finding_id,
                     fingerprint,
                     reason,
@@ -430,7 +466,7 @@ pub(super) fn run(
             append(
                 &mut log,
                 &AuditEvent::Reopen {
-                    ts_ms: now()?,
+                    ts_ms: now_ms()?,
                     finding_id,
                 },
             )?;
@@ -438,82 +474,70 @@ pub(super) fn run(
         None => {
             card.open.retain(|id, f| {
                 !card.kept.contains_key(id)
-                    && (filter.all_prose || f.detail["confidence"] != "heuristic")
-                    && filter.matches(
-                        &serde_json::from_value(f.detail.clone()).expect("serialized advisory"),
-                    )
+                    && (filter.all_prose || !f.detail.is_heuristic())
+                    && filter.matches(&f.detail)
             });
-            if args.json {
-                write_json(out, &card, args.pretty)?;
+            if args.output.json {
+                write_json(out, &card, args.output.pretty)?;
             } else {
                 let view = View::new(&card, &filter, args.all || sliced, unchanged);
-                let inline = view.render(None)?;
-                if should_spill(&inline, args.max_lines, args.no_spill)
-                    || (!args.no_spill
-                        && args.max_lines != 0
-                        && view.delta
-                        && view.remaining() > 25)
-                {
-                    let run = dir.join(format!("run-{}", view.run.run));
-                    spill(&dir, &run, &view.topics)?;
-                    write!(out, "{}", view.render(Some(&run))?)?;
+                let inline = view.render(None);
+                let spill_delta =
+                    args.overflow.allows_spill() && view.delta && view.remaining() > 25;
+                if args.overflow.should_spill(&inline) || spill_delta {
+                    let run_dir = dir.join(format!("run-{}", view.run.run));
+                    spill_topics(&dir, &run_dir, &view.topics)?;
+                    write!(out, "{}", view.render(Some(&run_dir)))?;
                 } else {
                     write!(out, "{inline}")?;
                 }
             }
         }
-        _ => unreachable!(),
+        Some(AuditAction::Report { .. } | AuditAction::Reset) => unreachable!(),
     }
     Ok(ExitCode::SUCCESS)
 }
 
 type Topics<'a> = BTreeMap<&'a str, Vec<&'a AuditFindingRecord>>;
-fn spill(dir: &Path, run: &Path, topics: &Topics) -> Result<()> {
-    ensure_runtime_dir(run)?;
+
+fn spill_topics(dir: &Path, run_dir: &Path, topics: &Topics) -> Result<()> {
+    ensure_runtime_dir(run_dir)?;
     for (topic, findings) in topics {
-        let mut tmp = tempfile::NamedTempFile::new_in(run)?;
-        for f in findings {
-            serde_json::to_writer(&mut tmp, f)?;
-            writeln!(tmp)?;
-        }
-        tmp.persist(run.join(format!("{topic}.jsonl")))?;
+        write_jsonl_atomic(run_dir, &run_dir.join(format!("{topic}.jsonl")), findings)?;
     }
-    let mut runs = fs::read_dir(dir)?
+    let runs = fs::read_dir(dir)?
         .flatten()
         .filter_map(|e| {
-            Some((
-                e.file_name()
-                    .to_str()?
-                    .strip_prefix("run-")?
-                    .parse::<u64>()
-                    .ok()?,
-                e.path(),
-            ))
+            let n = e
+                .file_name()
+                .to_str()?
+                .strip_prefix("run-")?
+                .parse::<u64>()
+                .ok()?;
+            Some((n, e.path()))
         })
-        .collect::<Vec<_>>();
-    runs.sort_unstable();
-    for (_, old) in runs.into_iter().rev().skip(20) {
-        let _ = fs::remove_dir_all(old);
-    }
+        .collect();
+    prune_entries(runs, true);
     Ok(())
 }
 
 fn top_targets(topic: &str, rows: &[&AuditFindingRecord]) -> String {
-    use std::cmp::Reverse;
-
     let mut ranks = BTreeMap::new();
     for row in rows {
-        if topic == "evidence" {
-            let file = row.file.as_deref().unwrap();
-            let sole = row.detail["sole"].as_u64().unwrap();
-            let entities = row.detail["entities"].as_u64().unwrap();
-            ranks.insert(file, (sole, entities));
+        if let DepthAdvisory::FileVerifier {
+            file,
+            sole,
+            entities,
+            ..
+        } = &row.detail
+        {
+            ranks.insert(file.as_str(), (*sole, *entities));
         } else {
             let target = row.entity.as_deref().unwrap_or(&row.id);
             ranks.entry(target).or_insert((0, 0)).0 += 1;
         }
     }
-    let mut targets = ranks.into_iter().collect::<Vec<_>>();
+    let mut targets: Vec<_> = ranks.into_iter().collect();
     targets.sort_by_key(|&(target, rank)| (Reverse(rank), target));
     targets
         .into_iter()
@@ -531,6 +555,54 @@ fn top_targets(topic: &str, rows: &[&AuditFindingRecord]) -> String {
         .join(", ")
 }
 
+fn topic_guidance(topic: &str) -> &'static str {
+    match topic {
+        "prose" => "Keep caller-visible names and bind implementation details.",
+        "density" => "Keep one claim per guarantee. Link related facts.",
+        "architecture" => "Review ownership and operation boundaries.",
+        "evidence" => "Compare each claim with the assertion and its limits.",
+        "config" => "Check which settings qualify outcomes.",
+        "state" => "Check phase reachability and transitions.",
+        _ => "",
+    }
+}
+
+fn write_density_deltas(out: &mut String, cur: &DensityMetrics, prev: &DensityMetrics) {
+    for (label, a, b) in [
+        ("entities", cur.entities, prev.entities),
+        (
+            "edges/entity",
+            cur.edges_per_entity_tenths,
+            prev.edges_per_entity_tenths,
+        ),
+        (
+            "words/stmt",
+            cur.avg_statement_words,
+            prev.avg_statement_words,
+        ),
+        (
+            "ops typed",
+            cur.operations_with_typed_edges,
+            prev.operations_with_typed_edges,
+        ),
+        ("ops", cur.operations, prev.operations),
+        (
+            "prose-only",
+            cur.prose_only_operations,
+            prev.prose_only_operations,
+        ),
+    ] {
+        if a != b {
+            let delta = a as i64 - b as i64;
+            if label == "edges/entity" {
+                let _ = write!(out, " | {:+.1} {label}", delta as f64 / 10.);
+            } else {
+                let _ = write!(out, " | {delta:+} {label}");
+            }
+        }
+    }
+}
+
 struct View<'a> {
     card: &'a Scorecard,
     topics: Topics<'a>,
@@ -539,22 +611,24 @@ struct View<'a> {
     unchanged: bool,
     evidence: bool,
 }
+
 impl<'a> View<'a> {
     fn new(card: &'a Scorecard, filter: &DepthSlice, all: bool, unchanged: bool) -> Self {
         let mut topics = Topics::new();
         for f in card.open.values() {
             topics.entry(&f.topic).or_default().push(f);
         }
-        let run = card.trajectory.last().unwrap();
+        let run = card.trajectory.last().expect("at least one scan");
         Self {
             card,
             topics,
             run,
             delta: run.run > 1 && !all && !unchanged,
             unchanged,
-            evidence: filter.file.is_some() && filter.only.contains(&crate::DepthBucket::Evidence),
+            evidence: filter.is_evidence_file(),
         }
     }
+
     fn remaining(&self) -> usize {
         self.card
             .open
@@ -562,112 +636,84 @@ impl<'a> View<'a> {
             .filter(|id| !self.card.new.contains(*id))
             .count()
     }
-    fn render(&self, spill: Option<&Path>) -> Result<String> {
-        use std::fmt::Write as _;
-        let r = self.run;
-        let c = self.card;
-        let mut text = String::new();
+
+    fn render(&self, spill: Option<&Path>) -> String {
         if self.delta {
-            let prev = &c.trajectory[c.trajectory.len() - 2];
-            let new = c.open.len() - self.remaining();
-            writeln!(
-                text,
-                "AUDIT #{} | -{} resolved | +{new} new | {} kept | {} open | errors={} warnings={}",
-                r.run,
-                r.resolved,
-                c.kept.len(),
-                c.open.len(),
-                r.errors,
-                r.warnings
-            )?;
-            write!(text, "{}", r.density)?;
-            let d = &r.density;
-            let p = &prev.density;
-            for (label, a, b) in [
-                ("entities", d.entities, p.entities),
-                (
-                    "edges/entity",
-                    d.edges_per_entity_tenths,
-                    p.edges_per_entity_tenths,
-                ),
-                ("words/stmt", d.avg_statement_words, p.avg_statement_words),
-                (
-                    "ops typed",
-                    d.operations_with_typed_edges,
-                    p.operations_with_typed_edges,
-                ),
-                ("ops", d.operations, p.operations),
-                (
-                    "prose-only",
-                    d.prose_only_operations,
-                    p.prose_only_operations,
-                ),
-            ] {
-                if a != b {
-                    let delta = a as i64 - b as i64;
-                    if label == "edges/entity" {
-                        write!(text, " | {:+.1} {label}", delta as f64 / 10.)?;
-                    } else {
-                        write!(text, " | {delta:+} {label}")?;
-                    }
-                }
-            }
-            writeln!(text)?;
-            if r.coverage_modeled < prev.coverage_modeled {
-                writeln!(
-                    text,
-                    "[!] COVERAGE DROPPED: {} -> {}",
-                    prev.coverage_modeled, r.coverage_modeled
-                )?;
-            }
-            writeln!(text, "NEW (+{new})")?;
-            for f in c
-                .open
-                .values()
-                .filter(|f| c.new.contains(&f.id))
-                .take(if spill.is_some() { 10 } else { usize::MAX })
-            {
-                writeln!(text, "  {} | {}", f.id, f.summary)?;
-            }
-            if !c.stale.is_empty() {
-                writeln!(text, "STALE KEEPS REOPENED ({})", c.stale.len())?;
-                for id in c
-                    .stale
-                    .iter()
-                    .take(if spill.is_some() { 10 } else { usize::MAX })
-                {
-                    writeln!(text, "  {id}")?;
-                }
-            }
-            writeln!(text, "RESOLVED (-{})", r.resolved)?;
-            for (_, id) in c.resolved.iter().filter(|(n, _)| *n == r.run).take(10) {
-                writeln!(text, "  {id}")?;
-            }
-            if r.resolved > 10 {
-                writeln!(text, "+{} more", r.resolved - 10)?;
-            }
-            write!(text, "REMAINING OPEN ({})", self.remaining())?;
-            for (topic, rows) in &self.topics {
-                let count = rows.iter().filter(|f| !c.new.contains(&f.id)).count();
-                if count > 0 {
-                    write!(text, " {topic}({count})")?;
-                }
-            }
-            writeln!(text)?;
-            if let Some(path) = spill {
-                writeln!(text, "  {}/", path.display())?;
-            } else {
-                for f in c.open.values().filter(|f| !c.new.contains(&f.id)) {
-                    writeln!(text, "  {} | {}", f.id, f.summary)?;
-                }
-            }
-            writeln!(
-                text,
-                "NEXT  `ael audit --all` | `ael audit --only <topic>` | `ael audit report`"
-            )?;
-            return Ok(text);
+            self.render_delta(spill)
+        } else {
+            self.render_full(spill)
         }
-        writeln!(
+    }
+
+    fn render_delta(&self, spill: Option<&Path>) -> String {
+        let (r, c) = (self.run, self.card);
+        let prev = &c.trajectory[c.trajectory.len() - 2];
+        let new = c.open.len() - self.remaining();
+        let cap = if spill.is_some() { 10 } else { usize::MAX };
+        let mut text = String::new();
+        let _ = writeln!(
+            text,
+            "AUDIT #{} | -{} resolved | +{new} new | {} kept | {} open | errors={} warnings={}",
+            r.run,
+            r.resolved,
+            c.kept.len(),
+            c.open.len(),
+            r.errors,
+            r.warnings
+        );
+        let _ = write!(text, "{}", r.density);
+        write_density_deltas(&mut text, &r.density, &prev.density);
+        text.push('\n');
+        if r.coverage_modeled < prev.coverage_modeled {
+            let _ = writeln!(
+                text,
+                "[!] COVERAGE DROPPED: {} -> {}",
+                prev.coverage_modeled, r.coverage_modeled
+            );
+        }
+        let _ = writeln!(text, "NEW (+{new})");
+        for f in c.open.values().filter(|f| c.new.contains(&f.id)).take(cap) {
+            let _ = writeln!(text, "  {} | {}", f.id, f.summary);
+        }
+        if !c.stale.is_empty() {
+            let _ = writeln!(text, "STALE KEEPS REOPENED ({})", c.stale.len());
+            for id in c.stale.iter().take(cap) {
+                let _ = writeln!(text, "  {id}");
+            }
+        }
+        let _ = writeln!(text, "RESOLVED (-{})", r.resolved);
+        for (_, id) in c.resolved.iter().filter(|(n, _)| *n == r.run).take(10) {
+            let _ = writeln!(text, "  {id}");
+        }
+        if r.resolved > 10 {
+            let _ = writeln!(text, "+{} more", r.resolved - 10);
+        }
+        let _ = write!(text, "REMAINING OPEN ({})", self.remaining());
+        for (topic, rows) in &self.topics {
+            let count = rows.iter().filter(|f| !c.new.contains(&f.id)).count();
+            if count > 0 {
+                let _ = write!(text, " {topic}({count})");
+            }
+        }
+        text.push('\n');
+        if let Some(path) = spill {
+            let _ = writeln!(text, "  {}/", path.display());
+        } else {
+            for f in c.open.values().filter(|f| !c.new.contains(&f.id)) {
+                let _ = writeln!(text, "  {} | {}", f.id, f.summary);
+            }
+        }
+        let _ = writeln!(
+            text,
+            "NEXT  `ael audit --all` | `ael audit --only <topic>` | `ael audit report`"
+        );
+        text
+    }
+
+    fn render_full(&self, spill: Option<&Path>) -> String {
+        let (r, c) = (self.run, self.card);
+        let mut text = String::new();
+        let _ = writeln!(
             text,
             "AUDIT #{}{} | open={} | kept={} | errors={} warnings={}\n{}",
             r.run,
@@ -677,67 +723,58 @@ impl<'a> View<'a> {
             r.errors,
             r.warnings,
             r.density
-        )?;
+        );
         if let Some(path) = spill {
-            writeln!(
+            let _ = writeln!(
                 text,
                 "TOPICS (spilled -> {}/; JSONL fields: id, fingerprint, topic, slug, entity, component, file, field, summary, detail)",
                 path.display()
-            )?;
+            );
             for (topic, rows) in &self.topics {
-                let top = top_targets(topic, rows);
-                writeln!(
+                let _ = writeln!(
                     text,
-                    "  {topic:<10} {:>4} open -> {topic}.jsonl | top: {top}",
-                    rows.len()
-                )?;
+                    "  {topic:<10} {:>4} open -> {topic}.jsonl | top: {}",
+                    rows.len(),
+                    top_targets(topic, rows)
+                );
             }
-            writeln!(
+            let _ = writeln!(
                 text,
                 "NEXT  `ael audit --only <topic>` | `ael audit keep <id> --reason \"...\"` | `ael audit report`"
-            )?;
-        } else {
-            for (topic, rows) in &self.topics {
-                let guidance = match *topic {
-                    "prose" => "Keep caller-visible names and bind implementation details.",
-                    "density" => "Keep one claim per guarantee. Link related facts.",
-                    "architecture" => "Review ownership and operation boundaries.",
-                    "evidence" => "Compare each claim with the assertion and its limits.",
-                    "config" => "Check which settings qualify outcomes.",
-                    "state" => "Check phase reachability and transitions.",
-                    _ => unreachable!(),
-                };
-                writeln!(text, "[{topic}] ({}) — {guidance}", rows.len())?;
-                let mut kinds = BTreeSet::new();
-                for f in rows {
-                    writeln!(text, "  {} | {}", f.id, f.summary)?;
-                    if *topic == "prose"
-                        && let Some(key) = &f.entity
-                    {
-                        kinds.insert(
-                            key.parse::<ael_model::EntityKey>()
-                                .expect("entity key")
-                                .kind,
-                        );
-                    }
-                    if self.evidence
-                        && let DepthAdvisory::FileVerifier { claims, .. } =
-                            serde_json::from_value(f.detail.clone())?
-                    {
-                        for claim in claims {
-                            writeln!(text, "    {claim}")?;
-                        }
-                    }
+            );
+            return text;
+        }
+        for (topic, rows) in &self.topics {
+            let _ = writeln!(
+                text,
+                "[{topic}] ({}) — {}",
+                rows.len(),
+                topic_guidance(topic)
+            );
+            let mut kinds = BTreeSet::new();
+            for f in rows {
+                let _ = writeln!(text, "  {} | {}", f.id, f.summary);
+                if *topic == "prose"
+                    && let Some(entity) = f.detail.primary_entity()
+                {
+                    kinds.insert(entity.kind);
                 }
-                for kind in kinds {
-                    writeln!(text, "  {kind}: {}", relations(kind))?;
+                if self.evidence
+                    && let DepthAdvisory::FileVerifier { claims, .. } = &f.detail
+                {
+                    for claim in claims {
+                        let _ = writeln!(text, "    {claim}");
+                    }
                 }
             }
-            writeln!(
-                text,
-                "NEXT  fix spec and re-run `ael audit`, or `ael audit keep <id> --reason \"...\"`"
-            )?;
+            for kind in kinds {
+                let _ = writeln!(text, "  {kind}: {}", relations(kind));
+            }
         }
-        Ok(text)
+        let _ = writeln!(
+            text,
+            "NEXT  fix spec and re-run `ael audit`, or `ael audit keep <id> --reason \"...\"`"
+        );
+        text
     }
 }

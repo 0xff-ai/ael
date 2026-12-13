@@ -15,7 +15,9 @@
 > {{ note.message }}
 {%- endfor %}
 {%- if !full %}
+{%- if !boundaries.is_empty() %}
 {{ boundaries.trim_end() }}
+{%- endif %}
 {%- else %}
 {%- if !contract.forbids.is_empty() %}
 
@@ -130,8 +132,10 @@ OP {{ id }}: {{ operation.statement }}
   - If broken — {{ assumption.if_broken }}
 {%- endfor %}
 {%- endif %}
+{%- if !inherited.is_empty() %}
 
 {{ inherited.trim_end() }}
+{%- endif %}
 {%- if full || !contract.verifiers.is_empty() %}
 {% if full %}## Verify after editing{% else %}VERIFY{% endif %}
 {%- for verifier in contract.verifiers %}
@@ -161,9 +165,7 @@ Under test: {{ contract.under_test|join(", ") }}
 
 Decision: {% for decision in contract.decisions %}{% if !loop.first %}, {% endif %}`{{ decision.entity }}` (via `{{ decision.via }}`){% endfor %}
 {%- endif %}
-{%- if !full && !shared && !contract.also_in_scope.is_empty() %}
-REFS also_in_scope:{% for (_,ids) in also_in_scope %}{% if !ids.is_empty() %} {{ ids.join(",") }}{% endif %}{% endfor %}
-{%- else if full && !contract.also_in_scope.is_empty() %}
+{%- if full && !contract.also_in_scope.is_empty() %}
 
 ## Also in scope
 {%- for (label, ids) in also_in_scope %}

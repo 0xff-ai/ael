@@ -8,6 +8,7 @@ use serde_json::Value;
 use super::DepthAdvisory;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
+use std::borrow::Cow;
 use std::collections::BTreeSet;
 #[derive(
     Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, JsonSchema,
@@ -66,23 +67,20 @@ pub(super) fn config_literals(graph: &Graph) -> impl Iterator<Item = &String> {
     })
 }
 
-struct KnownSpecTerms(BTreeSet<String>);
-impl KnownSpecTerms {
-    fn new(graph: &Graph) -> Self {
-        let mut terms = BTreeSet::new();
-        for e in graph.entities.values() {
-            terms.insert(e.key.id.to_string());
-            if let Some((_, slug)) = e.key.id.rsplit_once("::") {
-                terms.insert(slug.to_owned());
-            }
+fn known_spec_terms(graph: &Graph) -> BTreeSet<String> {
+    let mut terms = BTreeSet::new();
+    for e in graph.entities.values() {
+        terms.insert(e.key.id.to_string());
+        if let Some((_, slug)) = e.key.id.rsplit_once("::") {
+            terms.insert(slug.to_owned());
         }
-        terms.extend(config_literals(graph).cloned());
-        Self(terms)
     }
+    terms.extend(config_literals(graph).cloned());
+    terms
 }
 
 pub(super) fn collect(workspace: &Workspace, index: &SymbolIndex, out: &mut Vec<DepthAdvisory>) {
-    let terms = KnownSpecTerms::new(&workspace.graph);
+    let terms = known_spec_terms(&workspace.graph);
     for entity in workspace.graph.entities.values() {
         let mut visit = scan(
             index,
@@ -130,7 +128,7 @@ pub(super) fn collect(workspace: &Workspace, index: &SymbolIndex, out: &mut Vec<
 
 fn scan(
     index: &SymbolIndex,
-    terms: &KnownSpecTerms,
+    terms: &BTreeSet<String>,
     entity_kind: Option<EntityKind>,
     mut emit: impl FnMut(String, Vec<String>, SymbolConfidence),
 ) -> impl FnMut(&str, &str) {
@@ -141,7 +139,11 @@ fn scan(
             .and_then(|s| s.rsplit(['#', ':']).next());
         let mut indexed = Vec::new();
         let mut heuristic = Vec::new();
-        let text = text.replace("->", "→");
+        let text: Cow<'_, str> = if text.contains("->") {
+            Cow::Owned(text.replace("->", "→"))
+        } else {
+            Cow::Borrowed(text)
+        };
         let mut start = 0;
         for (end, delimiter) in text
             .match_indices(|c: char| !c.is_alphanumeric() && !matches!(c, '_' | '.' | '→'))
@@ -194,7 +196,7 @@ fn confidence(
     word: &str,
     suffix: &str,
     quoted: bool,
-    terms: &KnownSpecTerms,
+    terms: &BTreeSet<String>,
     index: &SymbolIndex,
     entity_kind: Option<EntityKind>,
 ) -> Option<SymbolConfidence> {
@@ -240,7 +242,7 @@ fn confidence(
         }
         return Some(Indexed);
     }
-    if terms.0.contains(word) || POSIX_AND_STD_ALLOWLIST.contains(&word) {
+    if terms.contains(word) || POSIX_AND_STD_ALLOWLIST.contains(&word) {
         return None;
     }
     if matches!(

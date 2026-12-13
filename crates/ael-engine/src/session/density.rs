@@ -1,4 +1,4 @@
-use super::{DepthAdvisory, SymbolConfidence};
+use super::DepthAdvisory;
 use ael_model::{EdgeRel, Entity, EntityKind, Graph};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -22,11 +22,32 @@ pub enum ProseDensityReason {
     LongStatement,
     ProseOnlyOperation,
 }
+
+impl ProseDensityReason {
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::LongStatement => "long_statement",
+            Self::ProseOnlyOperation => "prose_only_operation",
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum RedundantPurposeReason {
     Boilerplate,
     RepeatsStatement,
+}
+
+impl RedundantPurposeReason {
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Boilerplate => "boilerplate",
+            Self::RepeatsStatement => "repeats_statement",
+        }
+    }
 }
 
 const STOP: &[&str] = &[
@@ -157,21 +178,7 @@ pub(super) fn collect(graph: &Graph, out: &mut Vec<DepthAdvisory>) -> DensityMet
         entities,
         typed_edges,
         edges_per_entity_tenths: (typed_edges * 10 + entities / 2) / entities.max(1),
-        indexed_symbol_hits: out
-            .iter()
-            .filter(|a| {
-                matches!(
-                    a,
-                    A::SymbolInProse {
-                        confidence: SymbolConfidence::Indexed,
-                        ..
-                    } | A::ChangeSymbolInProse {
-                        confidence: SymbolConfidence::Indexed,
-                        ..
-                    }
-                )
-            })
-            .count(),
+        indexed_symbol_hits: out.iter().filter(|a| a.is_indexed_symbol()).count(),
         ..Default::default()
     };
     let mut total = 0;

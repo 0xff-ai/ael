@@ -161,7 +161,6 @@ impl EditContract {
         let operations = self.operations.iter().collect();
         ContractTemplate {
             full,
-            shared,
             boundaries: if full || shared {
                 String::new()
             } else {
@@ -288,7 +287,6 @@ struct ContractTemplate<'a> {
     operations: BTreeMap<&'a String, &'a OperationContractDto>,
     rules: [(&'static str, Vec<&'a ScopedRuleDto>); 2],
     full: bool,
-    shared: bool,
     boundaries: String,
     inherited: String,
 }
@@ -1092,16 +1090,30 @@ fn inherited_lines(group: &[&EditContract]) -> String {
             );
         } else {
             for v in fallback {
-                let _ = writeln!(
-                    out,
-                    "- {} {} {} {}",
-                    v.target,
-                    v.file.as_deref().unwrap_or_default(),
-                    v.entity,
-                    v.purpose.as_deref().unwrap_or_default()
-                );
+                let _ = write!(out, "- {}", v.target);
+                if let Some(file) = &v.file {
+                    let _ = write!(out, " ({file})");
+                }
+                let _ = write!(out, " — {}", v.entity);
+                if let Some(purpose) = &v.purpose {
+                    let _ = write!(out, ": {purpose}");
+                }
+                out.push('\n');
             }
         }
+    }
+    let also = group
+        .iter()
+        .flat_map(|c| {
+            c.also_in_scope
+                .groups()
+                .into_iter()
+                .flat_map(|(_, ids)| ids)
+        })
+        .unique()
+        .join(",");
+    if !also.is_empty() {
+        let _ = writeln!(out, "REFS also_in_scope: {also}");
     }
     out
 }
