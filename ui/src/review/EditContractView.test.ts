@@ -148,6 +148,94 @@ it('shows each operation body once, including a second operation on the same sym
     expect(rendered.split(phrase)).toHaveLength(2);
 });
 
+it.each([true, false])(
+  'keeps the conditions of each rule with operations present = %s',
+  (withOperation) => {
+    const gate = (value: string) => ({
+      config: { kind: 'config' as const, id: 'tasks::mode' },
+      any_of: [value],
+    });
+    const rendered = text(
+      single({
+        operations: withOperation
+          ? {
+              'operation.tasks::publish': {
+                title: 'Publish',
+                statement: 'Publish a job.',
+                pre: [],
+                post: [],
+                errors: {},
+                when: [gate('enabled')],
+                preserves: ['invariant.durable'],
+              },
+            }
+          : undefined,
+        invariants: [
+          {
+            entity: 'invariant.durable',
+            title: 'Durable',
+            category: 'safety',
+            scope: 'component',
+            via: 'component.tasks',
+            statement: 'Wait for sync.',
+            description: 'A receipt alone never confirms a job.',
+            when: [gate('synced')],
+            assumes: ['assumption.storage'],
+          },
+        ],
+        constraints: [
+          {
+            entity: 'constraint.offline',
+            title: 'Local only',
+            category: 'policy',
+            scope: 'ancestor',
+            via: 'component.storage',
+            statement: 'Stay on this host.',
+            rationale: 'The offline host cannot reach the broker.',
+            when: [gate('disconnected')],
+          },
+        ],
+        assumptions: [
+          {
+            key: { kind: 'assumption', id: 'storage' },
+            title: 'Barrier',
+            statement: 'The device honors a sync.',
+            status: 'challenged',
+            if_broken: 'Confirmed data can be lost.',
+          },
+        ],
+        component_verifiers: [
+          {
+            entity: 'invariant.durable',
+            kind: 'file',
+            target: 'tests/restart.rs',
+            file: 'tests/restart.rs',
+            line: null,
+            purpose: 'Check the queue after a restart.',
+          },
+        ],
+      }),
+    );
+    for (const phrase of [
+      'Wait for sync.',
+      'A receipt alone never confirms a job.',
+      'The offline host cannot reach the broker.',
+      'synced',
+      'Stay on this host.',
+      'disconnected',
+      'The device honors a sync.',
+      'Confirmed data can be lost.',
+      'challenged',
+      'Check the queue after a restart.',
+    ])
+      expect(rendered.split(phrase)).toHaveLength(2);
+    expect(rendered).toContain('component.tasks');
+    expect(rendered).toContain('component.storage');
+    expect(rendered.includes('enabled')).toBe(withOperation);
+    expect(rendered.includes('Preserves')).toBe(withOperation);
+  },
+);
+
 it('distinguishes a declared binding with no source index from a future file', () => {
   const rendered = text(
     single({

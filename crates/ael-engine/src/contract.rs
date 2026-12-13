@@ -8,6 +8,7 @@ use ael_ast::{
     IgnoreFilter, RepoFileKind, SymbolSpan, classify_repo_path, dir_of, extract_symbols,
     glob_matches, glob_specificity, normalize_rel_path, normalize_repo_path, supported_source,
 };
+use ael_model::views::contract::ScopedRules;
 pub use ael_model::views::{
     AlsoInScopeDto, AnchoredSymbolDto, BoundVerifierDto, ContractNoteCode, ContractNoteDto,
     DecisionRefDto, EffectForbidDto, FileKind, ForbidRuleDto, ItemError, ItemErrorCode, LockState,
@@ -183,6 +184,10 @@ impl EditContract {
             history: history.map(String::as_str),
             also_in_scope: self.also_in_scope.groups(),
             operations,
+            rules: [
+                ("Invariants", &self.invariants),
+                ("Constraints", &self.constraints),
+            ],
         }
         .render()
         .expect("rendering edit contract to String is infallible")
@@ -276,6 +281,7 @@ struct ContractTemplate<'a> {
     history: Option<&'a str>,
     also_in_scope: [(&'static str, &'a [String]); 4],
     operations: BTreeMap<&'a String, &'a OperationContractDto>,
+    rules: [(&'static str, &'a [ScopedRuleDto]); 2],
 }
 
 struct ContractWorkspace<'b, 'a> {
@@ -491,42 +497,15 @@ impl<'b, 'a> ContractWorkspace<'b, 'a> {
             operations,
             local_entities,
         } = self.anchors(file);
-        let scopes = scoped_rules(graph, &local_entities, &primary, &ancestors);
-        let direct_invariants = scopes.iter().filter_map(|(&key, &(scope, _))| {
-            (key.kind == EntityKind::Invariant && scope == ScopeLevel::Symbol).then_some(key)
-        });
-        let (invariants, constraints) = scopes
-            .iter()
-            .map(|(&key, &(scope, via))| {
-                let entity = &graph.entities[key];
-                let category = match &entity.body {
-                    ael_model::EntityBody::Invariant(inv) => inv.category.to_string(),
-                    ael_model::EntityBody::Constraint(constraint) => {
-                        constraint.category.to_string()
-                    }
-                    _ => unreachable!("scoped rule must be an invariant or constraint"),
-                };
-                (
-                    key.kind,
-                    ScopedRuleDto {
-                        entity: key.to_string(),
-                        title: entity.title.clone(),
-                        category,
-                        statement: entity.statement.clone(),
-                        scope,
-                        via: via.to_string(),
-                    },
-                )
-            })
-            .partition::<Vec<_>, _>(|(kind, _)| *kind == EntityKind::Invariant);
-        let operation_keys = local_entities
-            .iter()
-            .copied()
-            .filter(|key| key.kind == EntityKind::Operation);
+        let rules = ScopedRules::for_file(graph, &local_entities, &primary, &ancestors);
         let mut verifiers = if kind == FileKind::Test {
             Vec::new()
         } else {
-            bound_verifiers(bound, operation_keys.chain(direct_invariants), None)
+            bound_verifiers(
+                bound,
+                rules.direct_verifier_owners(graph, &local_entities),
+                None,
+            )
         };
         // A test file, or a non-code file such as a proof, can itself be a bound verifier.
         if matches!(kind, FileKind::Test | FileKind::Other) {
@@ -551,11 +530,7 @@ impl<'b, 'a> ContractWorkspace<'b, 'a> {
             }
         }
         let component_verifiers = if verifiers.is_empty() {
-            let component_rules = scopes
-                .iter()
-                .filter(|(_, (scope, _))| *scope == ScopeLevel::Component)
-                .map(|(&key, _)| key);
-            bound_verifiers(bound, primary.iter().copied().chain(component_rules), None)
+            bound_verifiers(bound, rules.component_verifier_owners(&primary), None)
         } else {
             Vec::new()
         };
@@ -586,16 +561,10 @@ impl<'b, 'a> ContractWorkspace<'b, 'a> {
                 uses,
                 anchors,
                 operations,
-                decisions: relevant_decisions(
-                    graph,
-                    &primary,
-                    scopes
-                        .keys()
-                        .copied()
-                        .filter(|key| key.kind == EntityKind::Invariant),
-                ),
-                invariants: invariants.into_iter().map(|(_, rule)| rule).collect(),
-                constraints: constraints.into_iter().map(|(_, rule)| rule).collect(),
+                decisions: relevant_decisions(graph, &primary, rules.invariants.keys().copied()),
+                invariants: rules.invariants.into_values().collect(),
+                constraints: rules.constraints.into_values().collect(),
+                assumptions: rules.assumptions,
                 verifiers,
                 component_verifiers,
                 tests,
@@ -831,52 +800,6 @@ fn lock_state<'a>(
         })
         .max()
         .expect("anchored symbol has owners")
-}
-
-fn scoped_rules<'a>(
-    graph: &'a Graph,
-    local: &BTreeSet<&'a EntityKey>,
-    primary: &BTreeSet<&'a EntityKey>,
-    ancestors: &'a BTreeSet<EntityKey>,
-) -> BTreeMap<&'a EntityKey, (ScopeLevel, &'a EntityKey)> {
-    let mut scoped = BTreeMap::new();
-    let scopes = local
-        .iter()
-        .filter(|key| key.kind != EntityKind::Component)
-        .map(|&key| (key, ScopeLevel::Symbol))
-        .chain(primary.iter().map(|&key| (key, ScopeLevel::Component)))
-        .chain(ancestors.iter().map(|key| (key, ScopeLevel::Ancestor)));
-    for (via, scope) in scopes {
-        let rules = graph
-            .incoming(via)
-            .iter()
-            .filter(|edge| {
-                edge.rel == EdgeRel::Scope
-                    && (scope != ScopeLevel::Symbol || edge.src.kind != EntityKind::Invariant)
-            })
-            .map(|edge| &edge.src)
-            .chain(
-                graph
-                    .outgoing(via)
-                    .iter()
-                    .filter(|edge| {
-                        edge.rel == EdgeRel::Preserves
-                            && (scope != ScopeLevel::Symbol
-                                || edge.dst.kind != EntityKind::Invariant
-                                || via.kind == EntityKind::Operation)
-                    })
-                    .map(|edge| &edge.dst),
-            );
-        for key in rules {
-            if let Some((key, _)) = graph.entities.get_key_value(key)
-                && matches!(key.kind, EntityKind::Invariant | EntityKind::Constraint)
-            {
-                scoped.entry(key).or_insert((scope, via));
-            }
-        }
-    }
-
-    scoped
 }
 
 /// Operations, rules and decisions reachable from the file's owners and anchors that no other

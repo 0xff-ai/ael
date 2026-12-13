@@ -3,18 +3,17 @@ use std::fmt::Write as _;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use ael_model::views::contract::SymbolBindings;
+use ael_model::views::contract::{ScopedRules, SymbolBindings};
 use ael_model::views::one_line;
 use ael_model::{
     AgentDiagnostic, AlsoInScopeDto, BoundVerifierDto, Change, ChangeReport, ComponentDeps,
     ComponentForbid, ComponentUse, ConfigGateSpec, ContextEnvelope, ContractNoteCode,
     ContractNoteDto, CorpusStatus, CoverageSummary, DecisionRefDto, Diagnostic, EdgeRel,
     EditContract, EditContractBatch, EditContractItem, Effect, EffectForbidDto, EffectiveForbid,
-    Entity, EntityBody, EntityConfigGate, EntityKey, EntityKind, FileKind, ForbidRuleDto,
-    ForbiddenOrigin, GitHistoryStatus, GitRevisions, GitState, Graph, HistoryGitProvenance,
-    HistoryReport, MapLockStatus, MapReport, OpTransitiveClosure, OperationContractDto,
-    OperationFootprint, OwnerRef, RenderedContext, ScopeLevel, ScopedRuleDto, ShowEntityDetail,
-    SourceLoc, TokenBudget, VerifierRef, Workspace,
+    Entity, EntityConfigGate, EntityKey, EntityKind, FileKind, ForbidRuleDto, ForbiddenOrigin,
+    GitHistoryStatus, GitRevisions, GitState, Graph, HistoryGitProvenance, HistoryReport,
+    MapLockStatus, MapReport, OpTransitiveClosure, OperationContractDto, OperationFootprint,
+    OwnerRef, RenderedContext, ShowEntityDetail, SourceLoc, TokenBudget, VerifierRef, Workspace,
 };
 use globset::Glob;
 use serde::Serialize;
@@ -935,7 +934,7 @@ fn build_file_contract(
     corpus_status: CorpusStatus,
 ) -> EditContractBatch {
     let local: BTreeSet<_> = symbols.values().flat_map(SymbolBindings::owners).collect();
-    let operations = OperationContractDto::for_entities(graph, local);
+    let operations = OperationContractDto::for_entities(graph, local.iter().copied());
     let anchors = symbols
         .into_iter()
         .map(|(name, bindings)| bindings.anchor(name.to_owned(), &operations))
@@ -983,15 +982,26 @@ fn build_file_contract(
         .collect();
 
     let owner_keys: Vec<EntityKey> = ranked.iter().map(|(k, _, _)| k.clone()).collect();
+    let ancestors: BTreeSet<_> = owner_keys
+        .iter()
+        .flat_map(|key| graph.component_ancestors(key).into_iter().skip(1))
+        .collect();
+    let primary = owner_keys
+        .iter()
+        .filter(|key| !ancestors.contains(*key))
+        .collect();
+    let rules = ScopedRules::for_file(graph, &local, &primary, &ancestors);
     let mut forbids = Vec::new();
     let mut seen_forbids = BTreeSet::new();
     let mut uses_set = BTreeSet::new();
-    let mut invariants = Vec::new();
-    let mut constraints = Vec::new();
-    let mut seen_rules = BTreeSet::new();
     let mut decisions = Vec::new();
     let mut seen_decisions = BTreeSet::new();
-    let mut component_verifiers = Vec::new();
+    let verifiers = declared_verifiers(graph, rules.direct_verifier_owners(graph, &local));
+    let component_verifiers = if verifiers.is_empty() {
+        declared_verifiers(graph, rules.component_verifier_owners(&primary))
+    } else {
+        Vec::new()
+    };
     let mut forbidden_effects = Vec::new();
 
     for owner_key in &owner_keys {
@@ -1022,52 +1032,6 @@ fn build_file_contract(
                 });
             }
         }
-        for verifier in graph.verifier_refs(owner_key) {
-            component_verifiers.push(verifier_to_dto(owner_key, verifier));
-        }
-
-        let scope_chain: Vec<(EntityKey, ScopeLevel)> =
-            std::iter::once((owner_key.clone(), ScopeLevel::Component))
-                .chain(
-                    graph
-                        .component_ancestors(owner_key)
-                        .into_iter()
-                        .map(|anc| (anc, ScopeLevel::Ancestor)),
-                )
-                .collect();
-
-        for &(ref target_key, scope_level) in &scope_chain {
-            for entity in graph.entities.values() {
-                if !seen_rules.contains(&entity.key) {
-                    match &entity.body {
-                        EntityBody::Invariant(spec) if spec.scope.contains(target_key) => {
-                            seen_rules.insert(entity.key.clone());
-                            invariants.push(ScopedRuleDto {
-                                entity: entity.key.to_string(),
-                                title: entity.title.clone(),
-                                category: spec.category.as_ref().to_owned(),
-                                statement: one_line(&entity.statement),
-                                scope: scope_level,
-                                via: target_key.to_string(),
-                            });
-                        }
-                        EntityBody::Constraint(spec) if spec.scope.contains(target_key) => {
-                            seen_rules.insert(entity.key.clone());
-                            constraints.push(ScopedRuleDto {
-                                entity: entity.key.to_string(),
-                                title: entity.title.clone(),
-                                category: spec.category.as_ref().to_owned(),
-                                statement: one_line(&entity.statement),
-                                scope: scope_level,
-                                via: target_key.to_string(),
-                            });
-                        }
-                        _ => {}
-                    }
-                }
-            }
-        }
-
         for entity in graph.entities.values() {
             if let Some(op) = entity.as_operation()
                 && graph.owning_component(&entity.key).as_ref() == Some(owner_key)
@@ -1110,9 +1074,10 @@ fn build_file_contract(
                 uses: uses_set.into_iter().collect(),
                 anchors,
                 operations,
-                invariants,
-                constraints,
-                verifiers: Vec::new(),
+                invariants: rules.invariants.into_values().collect(),
+                constraints: rules.constraints.into_values().collect(),
+                assumptions: rules.assumptions,
+                verifiers,
                 component_verifiers,
                 tests: Vec::new(),
                 under_test: Vec::new(),
@@ -1122,6 +1087,20 @@ fn build_file_contract(
             }),
         }],
     }
+}
+
+fn declared_verifiers<'a>(
+    graph: &Graph,
+    owners: impl Iterator<Item = &'a EntityKey>,
+) -> Vec<BoundVerifierDto> {
+    owners
+        .flat_map(|owner| {
+            graph
+                .verifier_refs(owner)
+                .iter()
+                .map(move |v| verifier_to_dto(owner, v))
+        })
+        .collect()
 }
 
 fn verifier_to_dto(owner: &EntityKey, verifier: &VerifierRef) -> BoundVerifierDto {
@@ -1308,7 +1287,26 @@ import ael.ref
 
 ael.Component("queue") { title = "Queue", statement = "Accepts jobs." }
 impl.Bind(ref.component("queue")) { owns = [impl.glob("src/**")] }
-ael.Operation(ref.component("queue"), "enqueue") { title = "Enqueue", statement = "Queue a job." }
+ael.Config(ref.component("queue"), "mode") {
+    title = "Mode", statement = "Select the confirmation policy."
+}
+ael.Assumption("storage") {
+    title = "Barriers", statement = "Syncs survive a power loss."
+    if_broken = "The queue can lose confirmed jobs."
+}
+ael.Invariant("durable") {
+    title = "Durable", statement = "Wait for sync."
+    scope = [ref.component("queue").operation("enqueue")]
+    assumes = [ref.assumption("storage")]
+    when = [ael.ConfigGate { config = ref.component("queue").config("mode"), any_of = ["stable"] }]
+}
+impl.Bind(ref.invariant("durable")) {
+    verified_by = [impl.file("tests/sync.rs", purpose = "A receipt survives a restart.")]
+}
+ael.Operation(ref.component("queue"), "enqueue") {
+    title = "Enqueue", statement = "Queue a job."
+    preserves = [ref.invariant("durable")]
+}
 ael.Operation(ref.component("queue"), "inspect") { title = "Inspect", statement = "Look up a job." }
 impl.Bind(ref.component("queue").operation("enqueue")) {
     code = [impl.symbol("route", "src/queue.rs", purpose = "Read the job."), impl.symbol("store")]
@@ -1338,6 +1336,24 @@ impl.Bind(ref.component("queue").operation("inspect")) {
             ["operation.queue::enqueue", "operation.queue::inspect"]
         );
         let wire = serde_json::to_value(contract).unwrap();
+        assert_eq!(wire["invariants"][0]["when"][0]["any_of"][0], "stable");
+        assert_eq!(wire["invariants"][0]["scope"], "symbol");
+        assert_eq!(wire["assumptions"][0]["key"]["id"], "storage");
+        let [verifier] = contract.verifiers.as_slice() else {
+            panic!("expected a declared verifier");
+        };
+        assert_eq!(verifier.entity, "invariant.durable");
+        assert_eq!(verifier.target, "tests/sync.rs");
+        assert_eq!(
+            verifier.purpose.as_deref(),
+            Some("A receipt survives a restart.")
+        );
+        assert!(verifier.line.is_none());
+        assert_eq!(bundle.check.resolved_verifiers, 0);
+        assert_eq!(
+            wire["operations"]["operation.queue::enqueue"]["preserves"][0],
+            "invariant.durable"
+        );
         assert_eq!(
             wire["operations"]["operation.queue::inspect"]["title"],
             "Inspect"

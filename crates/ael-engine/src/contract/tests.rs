@@ -499,6 +499,138 @@ impl.Bind(ref.component("queue").operation("inspect")) {
 }
 
 #[test]
+fn contract_qualifies_each_operation_and_rule_and_shares_its_assumptions() {
+    let repo = TestRepo::non_git();
+    repo.with_kcl_mod("qualifications", &[])
+        .write("src/tasks.rs", "pub fn publish() {}\npub fn confirm() {}\n")
+        .write("src/other.rs", "pub fn list() {}\n")
+        .write("tests/ids.rs", "#[test]\nfn rejects_duplicate() {}\n")
+        .spec(
+            "system.k",
+            &kcl(r#"
+ael.Component("tasks") {
+    title = "Tasks", statement = "Queue jobs."
+    preserves = [ref.invariant("recoverable")]
+}
+impl.Bind(ref.component("tasks")) { owns = [impl.glob("src/**")] }
+ael.Config(ref.component("tasks"), "mode") {
+    title = "Mode", statement = "Select the delivery mode."
+    values = ["offline", "local", "remote"]
+}
+ael.Config(ref.component("tasks"), "confirm") {
+    title = "Confirmation", statement = "Choose when to confirm a job."
+    values = ["early", "synced"]
+}
+ael.Operation(ref.component("tasks"), "publish") {
+    title = "Publish", statement = "Accept a job."
+    when = [ael.ConfigGate { config = ref.component("tasks").config("mode"), any_of = ["local", "remote"] }]
+    preserves = [ref.invariant("durable")]
+}
+impl.Bind(ref.component("tasks").operation("publish")) { code = [impl.symbol("publish")] }
+ael.Operation(ref.component("tasks"), "confirm") {
+    title = "Confirm", statement = "Confirm the job."
+    preserves = [ref.invariant("durable")]
+}
+impl.Bind(ref.component("tasks").operation("confirm")) { code = [impl.symbol("confirm")] }
+ael.Operation(ref.component("tasks"), "deduplicate") {
+    title = "Deduplicate", statement = "Reject duplicate job IDs."
+    preserves = [ref.invariant("unique_ticket")]
+}
+ael.Invariant("unique_ticket") {
+    title = "Tickets", statement = "Job IDs are unique."
+    scope = [
+        ref.component("tasks").operation("publish")
+        ref.component("tasks").operation("deduplicate")
+    ]
+}
+impl.Bind(ref.invariant("unique_ticket")) { verified_by = [impl.file("tests/ids.rs")] }
+ael.Assumption("storage") {
+    title = "Stable medium", statement = "The device honors a sync."
+    status = "challenged", if_broken = "A confirmed job can disappear."
+}
+ael.Invariant("durable") {
+    title = "Durable", statement = "Confirm only after sync."
+    description = "A receipt alone never confirms a job."
+    scope = [ref.component("tasks")]
+    when = [
+        ael.ConfigGate { config = ref.component("tasks").config("confirm"), any_of = ["synced"] }
+        ael.ConfigGate { config = ref.component("tasks").config("mode"), any_of = ["remote"] }
+    ]
+    assumes = [ref.assumption("storage")]
+}
+ael.Invariant("recoverable") {
+    title = "Recovery", statement = "Rebuild the queue on restart."
+    scope = [ref.component("tasks")]
+    assumes = [ref.assumption("storage")]
+}
+ael.Constraint("local_only") {
+    title = "Local", category = "policy", statement = "Keep all jobs on this host."
+    rationale = "The offline host cannot reach the broker."
+    scope = [ref.component("tasks")]
+    when = [ael.ConfigGate { config = ref.component("tasks").config("mode"), any_of = ["offline"] }]
+}
+"#),
+        );
+    for path in ["src/tasks.rs", "src/other.rs"] {
+        let (contract, markdown) = scope_contract(&repo, path);
+        assert!(
+            contract.verifiers.is_empty(),
+            "deduplication is implemented elsewhere"
+        );
+        assert_eq!(
+            markdown.contains("Job IDs are unique."),
+            path == "src/tasks.rs",
+            "{markdown}"
+        );
+        let wire = serde_json::to_value(&contract).unwrap();
+        let durable = &wire["invariants"][0];
+        assert_eq!(durable["entity"], "invariant.durable");
+        assert_eq!(durable["assumes"][0], "assumption.storage");
+        assert_eq!(durable["when"][0]["config"]["id"], "tasks::confirm");
+        assert_eq!(durable["when"][0]["any_of"][0], "synced");
+        assert_eq!(durable["when"][1]["any_of"][0], "remote");
+        assert_eq!(wire["constraints"][0]["when"][0]["any_of"][0], "offline");
+        assert_eq!(wire["assumptions"][0]["status"], "challenged");
+        if path == "src/tasks.rs" {
+            let publish = &wire["operations"]["operation.tasks::publish"];
+            let confirm = &wire["operations"]["operation.tasks::confirm"];
+            assert_eq!(
+                publish["when"][0]["any_of"],
+                serde_json::json!(["local", "remote"])
+            );
+            assert!(confirm.get("when").is_none());
+            for operation in [publish, confirm] {
+                assert_eq!(
+                    operation["preserves"],
+                    serde_json::json!(["invariant.durable"])
+                );
+            }
+            assert_eq!(markdown.matches("preserves").count(), 2, "{markdown}");
+            let operations = markdown.split("## Invariants").next().unwrap();
+            assert!(operations.contains("local") && operations.contains("remote"));
+            assert!(!operations.contains("synced"));
+        } else {
+            assert!(!markdown.contains("Accept a job."), "{markdown}");
+        }
+        for detail in [
+            "Confirm only after sync.",
+            "A receipt alone never confirms a job.",
+            "The offline host cannot reach the broker.",
+            "Rebuild the queue on restart.",
+            "Keep all jobs on this host.",
+            "config.tasks::confirm",
+            "`synced`",
+            "`offline`",
+            "The device honors a sync.",
+            "challenged",
+            "A confirmed job can disappear.",
+        ] {
+            assert_eq!(markdown.matches(detail).count(), 1, "{detail}\n{markdown}");
+        }
+    }
+}
+
+#[test]
 fn contract_verify_section_covers_file_component_and_unowned_scopes() {
     let repo = scope_repo();
 
@@ -718,8 +850,16 @@ fn contract_keeps_only_file_local_operations_and_verifiers() {
         "{markdown}"
     );
     assert!(markdown.contains("Reject invalid tokens."), "{markdown}");
-    assert!(
-        !markdown.contains("Middleware honors ordering."),
+    assert_eq!(
+        markdown.matches("Middleware honors ordering.").count(),
+        1,
+        "{markdown}"
+    );
+    assert_eq!(
+        markdown
+            .matches("The JWT caller pins an algorithm.")
+            .count(),
+        1,
         "{markdown}"
     );
 

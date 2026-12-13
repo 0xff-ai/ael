@@ -1,13 +1,16 @@
 import type { ReactNode } from 'react';
 import type {
   AnchoredSymbolDto,
+  ConfigGate,
   EditContract,
   EditContractBatch,
   FileKind,
   LockState,
   OperationContractDto,
+  ScopedRuleDto,
 } from '../ael/schema';
-import { Anchor, Prose, Stamp } from '../atoms';
+import { Anchor, Gate, Prose, Stamp } from '../atoms';
+import { AssumptionRow } from './AssumptionRow';
 import { ContractField, ContractRefs, ContractText } from './contractParts';
 import { Section } from './parts';
 
@@ -77,6 +80,7 @@ function operationBodies({ operations, anchors }: EditContract) {
 function FileContract({ file, contract }: { file: string; contract: EditContract }) {
   const owners = contract.owners.filter((owner) => owner.primary);
   const operations = operationBodies(contract);
+  const verifiers = contract.verifiers ?? contract.component_verifiers;
   // Only what departs from an ordinary, existing source file under enforced boundaries.
   const exceptions = [
     contract.kind !== 'source' && (
@@ -195,10 +199,21 @@ function FileContract({ file, contract }: { file: string; contract: EditContract
           </ul>
         </Section>
       )}
-      {contract.verifiers && (
-        <Section label="Verified by">
+      <Rules label="Invariants" rules={contract.invariants} />
+      <Rules label="Constraints" rules={contract.constraints} />
+      {contract.assumptions && (
+        <Section label="Assumptions">
+          <div className="flex flex-col gap-3">
+            {contract.assumptions.map((a) => (
+              <AssumptionRow key={a.key.id} a={a} />
+            ))}
+          </div>
+        </Section>
+      )}
+      {verifiers && (
+        <Section label={contract.verifiers ? 'Bound verifiers' : 'Component verifiers'}>
           <ul className="flex flex-col gap-2">
-            {contract.verifiers.map(({ entity, kind, target, file, line, purpose }) => (
+            {verifiers.map(({ entity, kind, target, file, line, purpose }) => (
               <li
                 key={JSON.stringify([entity, kind, target, file, line])}
                 className="flex flex-col gap-1"
@@ -210,7 +225,9 @@ function FileContract({ file, contract }: { file: string; contract: EditContract
                   {file !== null && line !== null && (
                     <Anchor state="clean" file={file} start={line} end={line} />
                   )}
-                  {file !== null && line === null && <ContractText>{file}</ContractText>}
+                  {file !== null && file !== target && line === null && (
+                    <ContractText>{file}</ContractText>
+                  )}
                 </div>
                 {purpose && <Prose text={purpose} />}
               </li>
@@ -221,6 +238,53 @@ function FileContract({ file, contract }: { file: string; contract: EditContract
       <TestPaths label="Co-located tests" files={contract.tests} />
       <TestPaths label="Under test" files={contract.under_test} />
     </>
+  );
+}
+
+function Conditions({ gates }: { gates?: ConfigGate[] }) {
+  if (!gates?.length) return null;
+  return (
+    <div className="flex flex-col gap-1">
+      {gates.map((gate) => (
+        <Gate key={JSON.stringify(gate)} gate={gate} />
+      ))}
+    </div>
+  );
+}
+
+function Rules({ label, rules }: { label: string; rules?: ScopedRuleDto[] }) {
+  if (!rules?.length) return null;
+  return (
+    <Section label={label}>
+      <ul className="flex flex-col gap-3">
+        {rules.map((rule) => (
+          <li key={rule.entity} className="flex min-w-0 flex-col gap-1.5">
+            <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
+              <ContractRefs keys={[rule.entity]} />
+              <span className="t-label">{rule.category}</span>
+            </div>
+            <Prose text={rule.statement} />
+            <Conditions gates={rule.when} />
+            {rule.description && <Prose text={rule.description} />}
+            <dl className="flex flex-col gap-1.5">
+              {rule.rationale && (
+                <ContractField label="Why">
+                  <Prose text={rule.rationale} />
+                </ContractField>
+              )}
+              <ContractField label="Via">
+                <ContractRefs keys={[rule.via]} />
+              </ContractField>
+              {rule.assumes && (
+                <ContractField label="Assumes">
+                  <ContractRefs keys={rule.assumes} />
+                </ContractField>
+              )}
+            </dl>
+          </li>
+        ))}
+      </ul>
+    </Section>
   );
 }
 
@@ -266,8 +330,14 @@ function OperationBody({ operation }: { operation: OperationContractDto }) {
   return (
     <>
       <Prose text={operation.statement} />
+      <Conditions gates={operation.when} />
       {operation.description && <Prose text={operation.description} />}
       <dl className="flex flex-col gap-1.5">
+        {operation.preserves && (
+          <ContractField label="Preserves">
+            <ContractRefs keys={operation.preserves} />
+          </ContractField>
+        )}
         {operation.rationale && (
           <ContractField label="Why">
             <Prose text={operation.rationale} />

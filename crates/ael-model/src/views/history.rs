@@ -13,7 +13,7 @@ use crate::workspace::{Change, Workspace};
 /// Default maximum number of Git provenance commits read by `ael history`.
 pub const DEFAULT_HISTORY_COMMIT_LIMIT: usize = 20;
 
-/// Live `Assumption` linked to an entity or one of its governing `Decision`s.
+/// A referenced assumption and the consequence of relying on it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct HistoryAssumption {
@@ -22,6 +22,19 @@ pub struct HistoryAssumption {
     pub statement: String,
     pub if_broken: String,
     pub status: AssumptionStatus,
+}
+
+impl HistoryAssumption {
+    pub(super) fn from_entity(entity: &Entity) -> Option<Self> {
+        let assumption = entity.as_assumption()?;
+        Some(Self {
+            key: entity.key.clone(),
+            title: entity.title.clone(),
+            statement: entity.statement.clone(),
+            if_broken: assumption.if_broken.clone(),
+            status: assumption.status,
+        })
+    }
 }
 
 /// Relationship between an active `Change` envelope and the target entity.
@@ -297,17 +310,7 @@ fn collect_assumptions(
 
     asm_keys
         .into_iter()
-        .filter_map(|key| {
-            let entity = graph.entities.get(&key)?;
-            let asm = entity.as_assumption()?;
-            Some(HistoryAssumption {
-                key,
-                title: entity.title.clone(),
-                statement: entity.statement.clone(),
-                if_broken: asm.if_broken.clone(),
-                status: asm.status,
-            })
-        })
+        .filter_map(|key| HistoryAssumption::from_entity(graph.entities.get(&key)?))
         .collect()
 }
 

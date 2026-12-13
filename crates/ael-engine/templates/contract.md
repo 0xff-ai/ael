@@ -1,3 +1,8 @@
+{% macro gates(when) -%}
+{%- for gate in when.iter() %}
+  - {% if loop.first %}Only when{% else %}and{% endif %} `{{ gate.config }}` is {% for value in gate.any_of %}{% if !loop.first %} or {% endif %}`{{ value }}`{% endfor %}
+{%- endfor -%}
+{%- endmacro -%}
 # Edit contract: {{ file }}{% if !contract.exists %} (does not exist yet){% endif %}
 
 {{ owners }} | {{ contract.kind }} | boundaries {% if !contract.boundaries_enforced %}not {% endif %}enforced
@@ -58,6 +63,10 @@ Declared dependencies: {{ contract.uses|join(", ") }}
 ## Operations
 {%- for (id, operation) in operations %}
 - `{{ id }}` — {{ operation.statement }}
+    {{- gates(operation.when) }}
+    {%- if !operation.preserves.is_empty() %}
+  - preserves {% for id in operation.preserves %}{% if !loop.first %}, {% endif %}`{{ id }}`{% endfor %}
+    {%- endif %}
     {%- if let Some(description) = operation.description %}
   - {{ description }}
     {%- endif %}
@@ -78,18 +87,31 @@ Declared dependencies: {{ contract.uses|join(", ") }}
     {%- endfor %}
 {%- endfor %}
 {%- endif %}
-{%- if !contract.invariants.is_empty() %}
+{%- for (section, entries) in rules %}
+{%- if !entries.is_empty() %}
 
-## Invariants
-{%- for rule in contract.invariants %}
-- `{{ rule.entity }}`{% if operations.is_empty() || matches!(rule.scope, ScopeLevel::Symbol) %} ({{ rule.category }}): {{ rule.statement }}{% endif %}
+## {{ section }}
+{%- for rule in entries.iter() %}
+- `{{ rule.entity }}` ({{ rule.category }}, via `{{ rule.via }}`) — {{ rule.statement }}
+  {{- gates(rule.when) }}
+  {%- if let Some(description) = rule.description %}
+  - {{ description }}
+  {%- endif %}
+  {%- if let Some(rationale) = rule.rationale %}
+  - Why — {{ rationale }}
+  {%- endif %}
+  {%- if !rule.assumes.is_empty() %}
+  - assumes {% for id in rule.assumes %}{% if !loop.first %}, {% endif %}`{{ id }}`{% endfor %}
+  {%- endif %}
 {%- endfor %}
 {%- endif %}
-{%- if !contract.constraints.is_empty() %}
+{%- endfor %}
+{%- if !contract.assumptions.is_empty() %}
 
-## Constraints
-{%- for rule in contract.constraints %}
-- `{{ rule.entity }}`{% if operations.is_empty() || matches!(rule.scope, ScopeLevel::Symbol) %} ({{ rule.category }}): {{ rule.statement }}{% endif %}
+## Assumptions
+{%- for assumption in contract.assumptions %}
+- `{{ assumption.key }}` ({{ assumption.status }}) — {{ assumption.statement }}
+  - If broken — {{ assumption.if_broken }}
 {%- endfor %}
 {%- endif %}
 

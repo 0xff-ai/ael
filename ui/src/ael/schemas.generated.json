@@ -3598,6 +3598,11 @@
         "required": ["symbol", "lines", "entities", "signature", "lock_state", "operation"],
         "type": "object"
       },
+      "AssumptionStatus": {
+        "description": "Lifecycle status of an `Assumption` matching `schema/ael/reasoning.k`.",
+        "enum": ["active", "challenged"],
+        "type": "string"
+      },
       "BoundVerifierDto": {
         "additionalProperties": false,
         "description": "Bound verifier projected onto a file's edit contract.",
@@ -3625,6 +3630,39 @@
           }
         },
         "required": ["entity", "kind", "target", "file", "line"],
+        "type": "object"
+      },
+      "ConfigGate": {
+        "additionalProperties": false,
+        "description": "Conditional activation gate referencing one `Config` knob and its active values.",
+        "properties": {
+          "any_of": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "config": {
+            "$ref": "#/$defs/ConfigRef"
+          }
+        },
+        "required": ["config", "any_of"],
+        "type": "object"
+      },
+      "ConfigRef": {
+        "additionalProperties": false,
+        "description": "Kind-constrained reference to an entity whose [`EntityKind`] is enforced at compile time and\nvalidated on deserialization.",
+        "properties": {
+          "id": {
+            "$ref": "#/$defs/EntityId"
+          },
+          "kind": {
+            "enum": ["config"],
+            "type": "string"
+          }
+        },
+        "required": ["kind", "id"],
         "type": "object"
       },
       "ContractNoteCode": {
@@ -3681,6 +3719,13 @@
           "anchors": {
             "items": {
               "$ref": "#/$defs/AnchoredSymbolDto"
+            },
+            "type": "array"
+          },
+          "assumptions": {
+            "description": "One definition for each resolved assumption referenced by the file's invariants.",
+            "items": {
+              "$ref": "#/$defs/HistoryAssumption"
             },
             "type": "array"
           },
@@ -3840,6 +3885,43 @@
         "required": ["entity", "title", "effects"],
         "type": "object"
       },
+      "EntityId": {
+        "description": "Validated non-empty canonical entity slug (`Entity.id`).",
+        "type": "string"
+      },
+      "EntityKey": {
+        "additionalProperties": false,
+        "description": "Stable canonical identifier for an entity across renames and file moves.",
+        "properties": {
+          "id": {
+            "$ref": "#/$defs/EntityId"
+          },
+          "kind": {
+            "$ref": "#/$defs/EntityKind"
+          }
+        },
+        "required": ["kind", "id"],
+        "type": "object"
+      },
+      "EntityKind": {
+        "description": "The 13 canonical entity kinds in AEL.",
+        "enum": [
+          "requirement",
+          "constraint",
+          "invariant",
+          "measure",
+          "component",
+          "interface",
+          "state",
+          "operation",
+          "flow",
+          "config",
+          "decision",
+          "tradeoff",
+          "assumption"
+        ],
+        "type": "string"
+      },
       "FileKind": {
         "description": "Classification of a file or directory target in an [`EditContract`].",
         "enum": ["directory", "source", "test", "other"],
@@ -3866,6 +3948,29 @@
           }
         },
         "required": ["target", "declared_by", "reason", "per"],
+        "type": "object"
+      },
+      "HistoryAssumption": {
+        "additionalProperties": false,
+        "description": "A referenced assumption and the consequence of relying on it.",
+        "properties": {
+          "if_broken": {
+            "type": "string"
+          },
+          "key": {
+            "$ref": "#/$defs/EntityKey"
+          },
+          "statement": {
+            "type": "string"
+          },
+          "status": {
+            "$ref": "#/$defs/AssumptionStatus"
+          },
+          "title": {
+            "type": "string"
+          }
+        },
+        "required": ["key", "title", "statement", "if_broken", "status"],
         "type": "object"
       },
       "ItemError": {
@@ -3921,6 +4026,12 @@
             },
             "type": "array"
           },
+          "preserves": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
           "rationale": {
             "type": ["string", "null"]
           },
@@ -3929,6 +4040,12 @@
           },
           "title": {
             "type": "string"
+          },
+          "when": {
+            "items": {
+              "$ref": "#/$defs/ConfigGate"
+            },
+            "type": "array"
           }
         },
         "required": ["title", "statement", "pre", "post", "errors"],
@@ -3971,11 +4088,23 @@
         "additionalProperties": false,
         "description": "Invariant or constraint scoped to a file's symbol, owning component, or ancestor component.",
         "properties": {
+          "assumes": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
           "category": {
             "type": "string"
           },
+          "description": {
+            "type": ["string", "null"]
+          },
           "entity": {
             "type": "string"
+          },
+          "rationale": {
+            "type": ["string", "null"]
           },
           "scope": {
             "$ref": "#/$defs/ScopeLevel"
@@ -3988,6 +4117,12 @@
           },
           "via": {
             "type": "string"
+          },
+          "when": {
+            "items": {
+              "$ref": "#/$defs/ConfigGate"
+            },
+            "type": "array"
           }
         },
         "required": ["entity", "title", "category", "statement", "scope", "via"],
@@ -4224,7 +4359,7 @@
       },
       "HistoryAssumption": {
         "additionalProperties": false,
-        "description": "Live `Assumption` linked to an entity or one of its governing `Decision`s.",
+        "description": "A referenced assumption and the consequence of relying on it.",
         "properties": {
           "if_broken": {
             "type": "string"
@@ -4820,7 +4955,7 @@
       },
       "HistoryAssumption": {
         "additionalProperties": false,
-        "description": "Live `Assumption` linked to an entity or one of its governing `Decision`s.",
+        "description": "A referenced assumption and the consequence of relying on it.",
         "properties": {
           "if_broken": {
             "type": "string"

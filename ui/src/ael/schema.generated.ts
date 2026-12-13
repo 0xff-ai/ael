@@ -140,15 +140,23 @@ export type AlsoInScopeDto = z.infer<typeof AlsoInScopeDto>;
 export const LockState = z.enum(['unavailable', 'match', 'unlocked', 'signature_changed']);
 export type LockState = z.infer<typeof LockState>;
 
+export const ConfigRef = z.strictObject({ id: EntityId, kind: z.literal('config') });
+export type ConfigRef = z.infer<typeof ConfigRef>;
+
+export const ConfigGate = z.strictObject({ any_of: z.array(z.string()), config: ConfigRef });
+export type ConfigGate = z.infer<typeof ConfigGate>;
+
 export const OperationContractDto = z.strictObject({
   description: z.string().nullable().optional(),
   errors: safeRecord(z.string()),
   extra: safeRecord(jsonValue).optional(),
   post: z.array(z.string()),
   pre: z.array(z.string()),
+  preserves: z.array(z.string()).optional(),
   rationale: z.string().nullable().optional(),
   statement: z.string(),
   title: z.string(),
+  when: z.array(ConfigGate).optional(),
 });
 export type OperationContractDto = z.infer<typeof OperationContractDto>;
 
@@ -475,9 +483,6 @@ export type OperationRef = z.infer<typeof OperationRef>;
 export const StateRef = z.strictObject({ id: EntityId, kind: z.literal('state') });
 export type StateRef = z.infer<typeof StateRef>;
 
-export const ConfigRef = z.strictObject({ id: EntityId, kind: z.literal('config') });
-export type ConfigRef = z.infer<typeof ConfigRef>;
-
 export const UsePart = z.union([OperationRef, StateRef, ConfigRef]);
 export type UsePart = z.infer<typeof UsePart>;
 
@@ -520,9 +525,6 @@ export const ComponentSpec = z.strictObject({
   visibility: Visibility,
 });
 export type ComponentSpec = z.infer<typeof ComponentSpec>;
-
-export const ConfigGate = z.strictObject({ any_of: z.array(z.string()), config: ConfigRef });
-export type ConfigGate = z.infer<typeof ConfigGate>;
 
 export const ConfigGateSpec = z.strictObject({
   any_of: z.array(z.string()),
@@ -1132,16 +1134,29 @@ export type Edge = z.infer<typeof Edge>;
 export const EdgePrecision = z.enum(['file-level', 'file-level (direct-include on C)']);
 export type EdgePrecision = z.infer<typeof EdgePrecision>;
 
+export const HistoryAssumption = z.strictObject({
+  if_broken: z.string(),
+  key: EntityKey,
+  statement: z.string(),
+  status: AssumptionStatus,
+  title: z.string(),
+});
+export type HistoryAssumption = z.infer<typeof HistoryAssumption>;
+
 export const ScopeLevel = z.enum(['symbol', 'component', 'ancestor']);
 export type ScopeLevel = z.infer<typeof ScopeLevel>;
 
 export const ScopedRuleDto = z.strictObject({
+  assumes: z.array(z.string()).optional(),
   category: z.string(),
+  description: z.string().nullable().optional(),
   entity: z.string(),
+  rationale: z.string().nullable().optional(),
   scope: ScopeLevel,
   statement: z.string(),
   title: z.string(),
   via: z.string(),
+  when: z.array(ConfigGate).optional(),
 });
 export type ScopedRuleDto = z.infer<typeof ScopedRuleDto>;
 
@@ -1176,6 +1191,7 @@ export type OwnerRef = z.infer<typeof OwnerRef>;
 export const EditContract = z.strictObject({
   also_in_scope: AlsoInScopeDto.optional(),
   anchors: z.array(AnchoredSymbolDto).optional(),
+  assumptions: z.array(HistoryAssumption).optional(),
   boundaries_enforced: z.boolean(),
   component_verifiers: z.array(BoundVerifierDto).optional(),
   constraints: z.array(ScopedRuleDto).optional(),
@@ -1342,15 +1358,6 @@ export const GroupScanRow = z.strictObject({
     .refine(Number.isInteger, 'Expected an integer'),
 });
 export type GroupScanRow = z.infer<typeof GroupScanRow>;
-
-export const HistoryAssumption = z.strictObject({
-  if_broken: z.string(),
-  key: EntityKey,
-  statement: z.string(),
-  status: AssumptionStatus,
-  title: z.string(),
-});
-export type HistoryAssumption = z.infer<typeof HistoryAssumption>;
 
 export const HistoryChange = z.strictObject({
   base: z.string(),
