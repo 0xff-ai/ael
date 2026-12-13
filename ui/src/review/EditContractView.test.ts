@@ -209,6 +209,14 @@ it.each([true, false])(
             description: 'A receipt alone never confirms a job.',
             when: [gate('synced')],
             assumes: ['assumption.storage'],
+            bounds: [
+              {
+                measure: { kind: 'measure', id: 'lag' },
+                op: '<=',
+                limit: 20,
+                workload: 'single job',
+              },
+            ],
           },
         ],
         constraints: [
@@ -247,6 +255,9 @@ it.each([true, false])(
     for (const phrase of [
       'Wait for sync.',
       'A receipt alone never confirms a job.',
+      'measure.lag',
+      '≤ 20',
+      'single job',
       'The offline host cannot reach the broker.',
       'synced',
       'Stay on this host.',

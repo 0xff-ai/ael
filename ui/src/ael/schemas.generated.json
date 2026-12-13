@@ -3769,6 +3769,31 @@
         "enum": ["active", "challenged"],
         "type": "string"
       },
+      "Bound": {
+        "additionalProperties": false,
+        "description": "Quantitative threshold bound to a canonical `Measure`.",
+        "properties": {
+          "limit": {
+            "$ref": "#/$defs/FiniteF64"
+          },
+          "measure": {
+            "$ref": "#/$defs/MeasureRef"
+          },
+          "op": {
+            "$ref": "#/$defs/BoundOp"
+          },
+          "workload": {
+            "type": "string"
+          }
+        },
+        "required": ["measure", "op", "limit"],
+        "type": "object"
+      },
+      "BoundOp": {
+        "description": "Comparison operator for a quantitative [`Bound`] matching `schema/ael/base.k`.",
+        "enum": ["<=", "<", ">=", ">", "=="],
+        "type": "string"
+      },
       "BoundVerifierDto": {
         "additionalProperties": false,
         "description": "Bound verifier projected onto a file's edit contract.",
@@ -4177,6 +4202,11 @@
         "enum": ["directory", "source", "test", "other"],
         "type": "string"
       },
+      "FiniteF64": {
+        "description": "Finite 64-bit floating-point value (rejects `NaN` and `±inf`, enabling total `Eq`/`Ord`/`Hash`).",
+        "format": "double",
+        "type": "number"
+      },
       "ForbidRuleDto": {
         "additionalProperties": false,
         "description": "Forbidden dependency rule projected onto a file's edit contract.",
@@ -4246,6 +4276,21 @@
         "description": "Signature lock status for an [`AnchoredSymbolDto`].",
         "enum": ["unavailable", "match", "unlocked", "signature_changed"],
         "type": "string"
+      },
+      "MeasureRef": {
+        "additionalProperties": false,
+        "description": "Kind-constrained reference to an entity whose [`EntityKind`] is enforced at compile time and\nvalidated on deserialization.",
+        "properties": {
+          "id": {
+            "$ref": "#/$defs/EntityId"
+          },
+          "kind": {
+            "enum": ["measure"],
+            "type": "string"
+          }
+        },
+        "required": ["kind", "id"],
+        "type": "object"
       },
       "OperationContractDto": {
         "additionalProperties": false,
@@ -4382,6 +4427,12 @@
           "assumes": {
             "items": {
               "type": "string"
+            },
+            "type": "array"
+          },
+          "bounds": {
+            "items": {
+              "$ref": "#/$defs/Bound"
             },
             "type": "array"
           },
@@ -5656,6 +5707,64 @@
   },
   "MapReport": {
     "$defs": {
+      "Bound": {
+        "additionalProperties": false,
+        "description": "Quantitative threshold bound to a canonical `Measure`.",
+        "properties": {
+          "limit": {
+            "$ref": "#/$defs/FiniteF64"
+          },
+          "measure": {
+            "$ref": "#/$defs/MeasureRef"
+          },
+          "op": {
+            "$ref": "#/$defs/BoundOp"
+          },
+          "workload": {
+            "type": "string"
+          }
+        },
+        "required": ["measure", "op", "limit"],
+        "type": "object"
+      },
+      "BoundOp": {
+        "description": "Comparison operator for a quantitative [`Bound`] matching `schema/ael/base.k`.",
+        "enum": ["<=", "<", ">=", ">", "=="],
+        "type": "string"
+      },
+      "ConfigGate": {
+        "additionalProperties": false,
+        "description": "Conditional activation gate referencing one `Config` knob and its active values.",
+        "properties": {
+          "any_of": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "config": {
+            "$ref": "#/$defs/ConfigRef"
+          }
+        },
+        "required": ["config", "any_of"],
+        "type": "object"
+      },
+      "ConfigRef": {
+        "additionalProperties": false,
+        "description": "Kind-constrained reference to an entity whose [`EntityKind`] is enforced at compile time and\nvalidated on deserialization.",
+        "properties": {
+          "id": {
+            "$ref": "#/$defs/EntityId"
+          },
+          "kind": {
+            "enum": ["config"],
+            "type": "string"
+          }
+        },
+        "required": ["kind", "id"],
+        "type": "object"
+      },
       "CorpusStatus": {
         "description": "Whether all available spec directories compiled successfully.",
         "enum": ["complete", "partial"],
@@ -5665,6 +5774,15 @@
         "description": "Runtime hazard classification for `Operation.effects` and `Flow.effects`.",
         "enum": ["blocking", "allocates", "io", "unsafe"],
         "type": "string"
+      },
+      "EntityId": {
+        "description": "Validated non-empty canonical entity slug (`Entity.id`).",
+        "type": "string"
+      },
+      "FiniteF64": {
+        "description": "Finite 64-bit floating-point value (rejects `NaN` and `±inf`, enabling total `Eq`/`Ord`/`Hash`).",
+        "format": "double",
+        "type": "number"
       },
       "MapComponent": {
         "additionalProperties": false,
@@ -5726,8 +5844,24 @@
         "additionalProperties": false,
         "description": "A constraint or a system-wide invariant.",
         "properties": {
+          "assumes": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "bounds": {
+            "items": {
+              "$ref": "#/$defs/Bound"
+            },
+            "type": "array"
+          },
           "category": {
             "type": "string"
+          },
+          "description": {
+            "description": "A description can qualify the statement with runtime exceptions.",
+            "type": ["string", "null"]
           },
           "entity": {
             "type": "string"
@@ -5742,9 +5876,30 @@
           "statement": {
             "description": "The statement on one line.",
             "type": "string"
+          },
+          "when": {
+            "items": {
+              "$ref": "#/$defs/ConfigGate"
+            },
+            "type": "array"
           }
         },
         "required": ["entity", "statement"],
+        "type": "object"
+      },
+      "MeasureRef": {
+        "additionalProperties": false,
+        "description": "Kind-constrained reference to an entity whose [`EntityKind`] is enforced at compile time and\nvalidated on deserialization.",
+        "properties": {
+          "id": {
+            "$ref": "#/$defs/EntityId"
+          },
+          "kind": {
+            "enum": ["measure"],
+            "type": "string"
+          }
+        },
+        "required": ["kind", "id"],
         "type": "object"
       }
     },

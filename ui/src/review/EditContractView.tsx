@@ -2,22 +2,22 @@ import type { ReactNode } from 'react';
 import type {
   AlsoInScopeDto,
   AnchoredSymbolDto,
-  ConfigGate,
   EditContract,
   EditContractBatch,
   FileKind,
   LockState,
   OperationContractDto,
-  ScopedRuleDto,
 } from '../ael/schema';
-import { Anchor, Gate, Prose, Stamp } from '../atoms';
+import { Anchor, Prose, Stamp } from '../atoms';
 import { AssumptionRow } from './AssumptionRow';
 import {
+  Conditions,
   ContractField,
   ContractRefs,
   ContractText,
   Effects,
   ForbiddenEffects,
+  Rules,
 } from './contractParts';
 import { Section } from './parts';
 
@@ -344,53 +344,6 @@ function Dependencies({ contract }: { contract: EditContract }) {
       ) : (
         <ContractRefs keys={uses ?? []} />
       )}
-    </Section>
-  );
-}
-
-function Conditions({ gates }: { gates?: ConfigGate[] }) {
-  if (!gates?.length) return null;
-  return (
-    <div className="flex flex-col gap-1">
-      {gates.map((gate) => (
-        <Gate key={JSON.stringify(gate)} gate={gate} />
-      ))}
-    </div>
-  );
-}
-
-function Rules({ label, rules }: { label: string; rules?: ScopedRuleDto[] }) {
-  if (!rules?.length) return null;
-  return (
-    <Section label={label}>
-      <ul className="flex flex-col gap-3">
-        {rules.map((rule) => (
-          <li key={rule.entity} className="flex min-w-0 flex-col gap-1.5">
-            <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
-              <ContractRefs keys={[rule.entity]} />
-              <span className="t-label">{rule.category}</span>
-            </div>
-            <Prose text={rule.statement} />
-            <Conditions gates={rule.when} />
-            {rule.description && <Prose text={rule.description} />}
-            <dl className="flex flex-col gap-1.5">
-              {rule.rationale && (
-                <ContractField label="Why">
-                  <Prose text={rule.rationale} />
-                </ContractField>
-              )}
-              <ContractField label="Via">
-                <ContractRefs keys={[rule.via]} />
-              </ContractField>
-              {rule.assumes && (
-                <ContractField label="Assumes">
-                  <ContractRefs keys={rule.assumes} />
-                </ContractField>
-              )}
-            </dl>
-          </li>
-        ))}
-      </ul>
     </Section>
   );
 }

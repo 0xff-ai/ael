@@ -1203,6 +1203,7 @@ export type ScopeLevel = z.infer<typeof ScopeLevel>;
 
 export const ScopedRuleDto = z.strictObject({
   assumes: z.array(z.string()).optional(),
+  bounds: z.array(Bound).optional(),
   category: z.string(),
   description: z.string().nullable().optional(),
   entity: z.string(),
@@ -1511,10 +1512,14 @@ export const MapLockStatus = z.enum(['present', 'missing', 'unreadable']);
 export type MapLockStatus = z.infer<typeof MapLockStatus>;
 
 export const MapRule = z.strictObject({
+  assumes: z.array(z.string()).optional(),
+  bounds: z.array(Bound).optional(),
   category: z.string().optional(),
+  description: z.string().nullable().optional(),
   entity: z.string(),
   scope: z.array(z.string()).optional(),
   statement: z.string(),
+  when: z.array(ConfigGate).optional(),
 });
 export type MapRule = z.infer<typeof MapRule>;
 

@@ -37,6 +37,10 @@ pub use map::{
     CorpusStatus, MapComponent, MapEffectForbid, MapLockStatus, MapReport, MapRule, one_line,
 };
 
+fn reference_ids(values: &[impl ToString]) -> Vec<String> {
+    values.iter().map(ToString::to_string).collect()
+}
+
 /// Coverage of public declarations in the indexed production source.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]

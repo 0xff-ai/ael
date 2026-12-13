@@ -1,6 +1,12 @@
-import type { MapLockStatus, MapReport, MapRule } from '../ael/schema';
-import { Prose, Stamp } from '../atoms';
-import { ContractField, ContractRefs, ContractText, ForbiddenEffects } from './contractParts';
+import type { MapLockStatus, MapReport } from '../ael/schema';
+import { Stamp } from '../atoms';
+import {
+  ContractField,
+  ContractRefs,
+  ContractText,
+  ForbiddenEffects,
+  Rules,
+} from './contractParts';
 import { Section } from './parts';
 
 const LOCK_LABEL: Record<MapLockStatus, string> = {
@@ -32,8 +38,8 @@ export function MapView({ map }: { map: MapReport }) {
           </ContractField>
         )}
       </dl>
-      <MapRules label="Constraints" rules={map.constraints} />
-      <MapRules label="Invariants" rules={map.invariants} />
+      <Rules label="Constraints" rules={map.constraints} />
+      <Rules label="Invariants" rules={map.invariants} />
       {map.external_components && (
         <Section label="External components">
           <ContractRefs keys={map.external_components.map(componentKey)} />
@@ -41,26 +47,5 @@ export function MapView({ map }: { map: MapReport }) {
       )}
       <ForbiddenEffects rules={map.forbidden_effects} />
     </section>
-  );
-}
-
-function MapRules({ label, rules }: { label: string; rules?: readonly MapRule[] }) {
-  if (rules === undefined || rules.length === 0) return null;
-  return (
-    <Section label={label}>
-      <ul className="flex flex-col gap-2">
-        {rules.map((rule) => (
-          <li key={rule.entity} className="flex min-w-0 flex-col gap-0.5 wrap-anywhere">
-            <ContractRefs keys={[rule.entity]} />
-            <Prose text={rule.statement} />
-            {rule.scope && (
-              <ContractRefs
-                keys={rule.scope.map((key) => (key.includes('.') ? key : componentKey(key)))}
-              />
-            )}
-          </li>
-        ))}
-      </ul>
-    </Section>
   );
 }

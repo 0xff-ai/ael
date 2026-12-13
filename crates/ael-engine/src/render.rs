@@ -6,7 +6,9 @@ use std::path::Path;
 
 use ael_ast::LanguageId;
 use ael_model::views::DependencyUsage;
-use ael_model::{ComponentForbid, ComponentUse, ConfigGateSpec, ParsedBound, ParsedTradeoff};
+use ael_model::{
+    Bound, ComponentForbid, ComponentUse, ConfigGateSpec, ParsedBound, ParsedTradeoff,
+};
 use askama::Template;
 use itertools::Itertools as _;
 
@@ -50,36 +52,34 @@ pub fn format_config_gates(gates: &[ConfigGateSpec]) -> String {
     gates.iter().map(format_config_gate).join(" && ")
 }
 
-fn format_workload_suffix(bound: &ParsedBound) -> String {
+fn format_workload_suffix(bound: &Bound) -> String {
     bound
-        .bound
         .workload
         .as_deref()
         .map(|w| format!(" ({w})"))
         .unwrap_or_default()
 }
 
+pub(crate) fn format_bound(bound: &Bound) -> String {
+    let wl = format_workload_suffix(bound);
+    format!("`{}` {} {}{wl}", bound.measure, bound.op, bound.limit)
+}
+
 /// Format a [`ParsedBound`] as a compact inline expression.
 #[must_use]
 pub fn format_bound_inline(bound: &ParsedBound, show_owner: bool) -> String {
-    let wl = format_workload_suffix(bound);
+    let threshold = format_bound(&bound.bound);
     if show_owner {
-        format!(
-            "`{}` bounds `{}` {} {}{wl}",
-            bound.owner, bound.bound.measure, bound.bound.op, bound.bound.limit
-        )
+        format!("`{}` bounds {threshold}", bound.owner)
     } else {
-        format!(
-            "`{}` {} {}{wl}",
-            bound.bound.measure, bound.bound.op, bound.bound.limit
-        )
+        threshold
     }
 }
 
 /// Format a [`ParsedBound`] under a `Measure` section (displaying the owning entity and threshold).
 #[must_use]
 pub fn format_measure_bound_inline(bound: &ParsedBound) -> String {
-    let wl = format_workload_suffix(bound);
+    let wl = format_workload_suffix(&bound.bound);
     format!(
         "`{}` {} {}{wl}",
         bound.owner, bound.bound.op, bound.bound.limit

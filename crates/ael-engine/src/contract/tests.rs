@@ -676,8 +676,7 @@ impl.Bind(ref.interface("format")) {
     assert_eq!(verifier.target, "tests/compat.rs");
 }
 
-#[test]
-fn contract_qualifies_each_operation_and_rule_and_shares_its_assumptions() {
+fn task_rules() -> TestRepo {
     let repo = TestRepo::non_git();
     repo.with_kcl_mod("qualifications", &[])
         .write("src/tasks.rs", "pub fn publish() {}\npub fn confirm() {}\n")
@@ -726,6 +725,10 @@ ael.Assumption("storage") {
     title = "Stable medium", statement = "The device honors a sync."
     status = "challenged", if_broken = "A confirmed job can disappear."
 }
+ael.Measure("lag") {
+    title = "Lag", statement = "Time from sync to confirmation.", unit = "ms"
+    scope = [ref.component("tasks")]
+}
 ael.Invariant("durable") {
     title = "Durable", statement = "Confirm only after sync."
     description = "A receipt alone never confirms a job."
@@ -735,6 +738,7 @@ ael.Invariant("durable") {
         ael.ConfigGate { config = ref.component("tasks").config("mode"), any_of = ["remote"] }
     ]
     assumes = [ref.assumption("storage")]
+    bounds = [ael.Bound { measure = ref.measure("lag"), op = "<=", limit = 20, workload = "single job" }]
 }
 ael.Invariant("recoverable") {
     title = "Recovery", statement = "Rebuild the queue on restart."
@@ -749,6 +753,53 @@ ael.Constraint("local_only") {
 }
 "#),
         );
+    repo
+}
+
+#[test]
+fn map_keeps_the_scope_and_qualifications_of_each_rule() {
+    let repo = task_rules();
+    let map = crate::Engine::new(crate::EngineConfig::new(repo.root()))
+        .unwrap()
+        .map()
+        .unwrap();
+    let markdown = map.render_markdown();
+    let wire = serde_json::to_value(&map).unwrap();
+    let durable = &wire["invariants"][0];
+    assert_eq!(durable["entity"], "invariant.durable");
+    assert_eq!(durable["when"][0]["config"]["id"], "tasks::confirm");
+    assert_eq!(durable["when"][1]["any_of"][0], "remote");
+    assert_eq!(durable["assumes"][0], "assumption.storage");
+    assert_eq!(durable["bounds"][0]["limit"], 20.0);
+    assert_eq!(wire["constraints"][0]["when"][0]["any_of"][0], "offline");
+    let recovery = &wire["invariants"][1];
+    assert_eq!(recovery["entity"], "invariant.recoverable");
+    assert!(recovery.get("when").is_none() && recovery.get("bounds").is_none());
+    let (local, rest) = markdown.split_once("invariant.durable").unwrap();
+    let (durable, others) = rest.split_once("invariant.recoverable").unwrap();
+    assert!(local.contains("offline") && !local.contains("synced"));
+    for detail in [
+        "A receipt alone never confirms a job.",
+        "config.tasks::confirm",
+        "synced",
+        "remote",
+        "assumption.storage",
+        "measure.lag",
+        "<= 20",
+        "single job",
+    ] {
+        assert_eq!(durable.matches(detail).count(), 1, "{detail}\n{markdown}");
+    }
+    assert!(!others.contains("synced"));
+    assert!(others.contains("operation.tasks::publish"));
+    assert!(others.contains("operation.tasks::deduplicate"));
+    let decoded: crate::map::MapReport = serde_json::from_value(wire).unwrap();
+    assert_eq!(decoded.render_markdown(), markdown);
+}
+
+#[test]
+fn contract_qualifies_each_operation_and_rule_and_shares_its_assumptions() {
+    let repo = task_rules();
     for path in ["src/tasks.rs", "src/other.rs"] {
         let (contract, markdown) = scope_contract(&repo, path);
         assert!(
@@ -767,6 +818,8 @@ ael.Constraint("local_only") {
         assert_eq!(durable["when"][0]["config"]["id"], "tasks::confirm");
         assert_eq!(durable["when"][0]["any_of"][0], "synced");
         assert_eq!(durable["when"][1]["any_of"][0], "remote");
+        assert_eq!(durable["bounds"][0]["measure"]["id"], "lag");
+        assert_eq!(durable["bounds"][0]["limit"], 20.0);
         assert_eq!(wire["constraints"][0]["when"][0]["any_of"][0], "offline");
         assert_eq!(wire["assumptions"][0]["status"], "challenged");
         if path == "src/tasks.rs" {
@@ -799,6 +852,9 @@ ael.Constraint("local_only") {
             "config.tasks::confirm",
             "`synced`",
             "`offline`",
+            "measure.lag",
+            "<= 20",
+            "single job",
             "The device honors a sync.",
             "challenged",
             "A confirmed job can disappear.",

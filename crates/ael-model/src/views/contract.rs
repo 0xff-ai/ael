@@ -7,7 +7,8 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use serde::{Deserialize, Serialize};
 
-use crate::entity::{ConfigGate, Effect, EntityKey, EntityKind};
+use super::reference_ids;
+use crate::entity::{Bound, ConfigGate, Effect, EntityKey, EntityKind};
 use crate::graph::{EdgeRel, Graph};
 use crate::views::dependency::DependencyDto;
 use crate::views::history::HistoryAssumption;
@@ -398,10 +399,6 @@ impl LockState {
     }
 }
 
-fn reference_ids(values: &[impl ToString]) -> Vec<String> {
-    values.iter().map(ToString::to_string).collect()
-}
-
 /// Caller contract for one operation bound to a file.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
@@ -480,6 +477,8 @@ pub struct ScopedRuleDto {
     pub when: Vec<ConfigGate>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub assumes: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub bounds: Vec<Bound>,
 }
 
 /// Specificity level at which a rule applies to a file.

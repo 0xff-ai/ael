@@ -4,7 +4,10 @@ use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
-use crate::entity::{ComponentSpec, Effect, EffectSpec, Entity, EntityBody, EntityKey, EntityKind};
+use super::reference_ids;
+use crate::entity::{
+    Bound, ComponentSpec, ConfigGate, Effect, EffectSpec, Entity, EntityBody, EntityKey, EntityKind,
+};
 use crate::graph::Graph;
 use crate::workspace::Workspace;
 
@@ -72,6 +75,15 @@ pub struct MapRule {
     /// Component IDs, and qualified keys of other kinds. Empty when the rule covers the system.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub scope: Vec<String>,
+    /// A description can qualify the statement with runtime exceptions.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub when: Vec<ConfigGate>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub assumes: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub bounds: Vec<Bound>,
 }
 
 /// Effects an operation or flow forbids.
@@ -211,6 +223,13 @@ impl MapRule {
             entity: entity.key.to_string(),
             category: category.to_owned(),
             statement: one_line(&entity.statement),
+            description: entity.description.as_deref().map(one_line),
+            when: entity.config_gates().to_vec(),
+            assumes: entity
+                .as_invariant()
+                .map(|inv| reference_ids(&inv.assumes))
+                .unwrap_or_default(),
+            bounds: entity.bounds().to_vec(),
             scope: scope
                 .iter()
                 .map(|key| {

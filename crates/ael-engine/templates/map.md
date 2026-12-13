@@ -1,3 +1,4 @@
+{% import "rules.md" as facts -%}
 # System map: {{ map.system }}
 
 {{ map.total_entities }} entities | lock: {{ map.lock_status.label() }}
@@ -24,6 +25,8 @@ External components: {{ map.external_components.join(", ") }}
 {%- for rule in rules.iter() %}
 
 - `{{ rule.entity }}`{% if !rule.category.is_empty() %} ({{ rule.category }}){% endif %}: {{ rule.statement }}
+  {{- facts::references("scope", rule.scope) }}
+  {{- facts::qualifications(rule) }}
 {%- endfor %}
 {%- endif %}
 {%- endfor %}

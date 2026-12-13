@@ -1,13 +1,4 @@
-{% macro gates(when) -%}
-{%- for gate in when.iter() %}
-  - {% if loop.first %}Only when{% else %}and{% endif %} `{{ gate.config }}` is {% for value in gate.any_of %}{% if !loop.first %} or {% endif %}`{{ value }}`{% endfor %}
-{%- endfor -%}
-{%- endmacro -%}
-{% macro references(label, ids) -%}
-{%- if !ids.is_empty() %}
-  - {{ label }} {% for id in ids.iter() %}{% if !loop.first %}, {% endif %}`{{ id }}`{% endfor %}
-{%- endif -%}
-{%- endmacro -%}
+{% import "rules.md" as facts -%}
 # Edit contract: {{ file }}{% if !contract.exists %} (does not exist yet){% endif %}
 
 {{ owners }} | {{ contract.kind }} | boundaries {% if !contract.boundaries_enforced %}not {% endif %}enforced
@@ -87,12 +78,12 @@ Declared dependencies: {{ contract.uses|join(", ") }}
 ## Operations
 {%- for (id, operation) in operations %}
 - `{{ id }}` — {{ operation.statement }}
-    {{- gates(operation.when) }}
+    {{- facts::gates(operation.when) }}
     {%- if !operation.direct_effects.is_empty() %}
   - Direct effects — {{ operation.direct_effects|join(", ") }}
     {%- endif %}
-    {{- references("satisfies", operation.satisfies) }}
-    {{- references("preserves", operation.preserves) }}
+    {{- facts::references("satisfies", operation.satisfies) }}
+    {{- facts::references("preserves", operation.preserves) }}
     {%- if let Some(description) = operation.description %}
   - {{ description }}
     {%- endif %}
@@ -119,14 +110,10 @@ Declared dependencies: {{ contract.uses|join(", ") }}
 ## {{ section }}
 {%- for rule in entries.iter() %}
 - `{{ rule.entity }}` ({{ rule.category }}, via `{{ rule.via }}`) — {{ rule.statement }}
-  {{- gates(rule.when) }}
-  {%- if let Some(description) = rule.description %}
-  - {{ description }}
-  {%- endif %}
+  {{- facts::qualifications(rule) }}
   {%- if let Some(rationale) = rule.rationale %}
   - Why — {{ rationale }}
   {%- endif %}
-  {{- references("assumes", rule.assumes) }}
 {%- endfor %}
 {%- endif %}
 {%- endfor %}

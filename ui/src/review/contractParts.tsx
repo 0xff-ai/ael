@@ -1,6 +1,6 @@
 import { Fragment, type ReactNode } from 'react';
-import type { Effect, MapEffectForbid } from '../ael/schema';
-import { Ref, Stamp } from '../atoms';
+import type { ConfigGate, Effect, MapEffectForbid, MapRule, ScopedRuleDto } from '../ael/schema';
+import { BoundExpr, Gate, Prose, Ref, Stamp } from '../atoms';
 import { Section } from './parts';
 
 export function Effects({ values }: { values: readonly Effect[] }) {
@@ -23,6 +23,76 @@ export function ForbiddenEffects({ rules }: { rules?: readonly MapEffectForbid[]
           >
             <Ref entityKey={entity} tone="forbid" />
             <Effects values={effects} />
+          </li>
+        ))}
+      </ul>
+    </Section>
+  );
+}
+
+export function Conditions({ gates }: { gates?: ConfigGate[] }) {
+  if (!gates?.length) return null;
+  return (
+    <div className="flex flex-col gap-1">
+      {gates.map((gate) => (
+        <Gate key={JSON.stringify(gate)} gate={gate} />
+      ))}
+    </div>
+  );
+}
+
+type Rule = MapRule | ScopedRuleDto;
+
+function RuleScope({ rule }: { rule: Rule }) {
+  if ('via' in rule) {
+    return (
+      <>
+        {rule.rationale && (
+          <ContractField label="Why">
+            <Prose text={rule.rationale} />
+          </ContractField>
+        )}
+        <ContractField label="Via">
+          <ContractRefs keys={[rule.via]} />
+        </ContractField>
+      </>
+    );
+  }
+  if (!rule.scope?.length) return null;
+  return (
+    <ContractField label="Scope">
+      <ContractRefs
+        keys={rule.scope.map((key) => (key.includes('.') ? key : `component.${key}`))}
+      />
+    </ContractField>
+  );
+}
+
+export function Rules({ label, rules }: { label: string; rules?: readonly Rule[] }) {
+  if (!rules?.length) return null;
+  return (
+    <Section label={label}>
+      <ul className="flex flex-col gap-3">
+        {rules.map((rule) => (
+          <li key={rule.entity} className="flex min-w-0 flex-col gap-1.5 wrap-anywhere">
+            <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
+              <ContractRefs keys={[rule.entity]} />
+              {rule.category && <span className="t-label">{rule.category}</span>}
+            </div>
+            <Prose text={rule.statement} />
+            <Conditions gates={rule.when} />
+            {rule.description && <Prose text={rule.description} />}
+            {rule.bounds?.map((bound) => (
+              <BoundExpr key={JSON.stringify(bound)} bound={bound} />
+            ))}
+            <dl className="flex flex-col gap-1.5">
+              <RuleScope rule={rule} />
+              {rule.assumes && (
+                <ContractField label="Assumes">
+                  <ContractRefs keys={rule.assumes} />
+                </ContractField>
+              )}
+            </dl>
           </li>
         ))}
       </ul>
