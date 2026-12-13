@@ -250,3 +250,53 @@ impl.Bind(ref.component("store")) {owns=[impl.glob("store.c"),impl.glob("test.c"
         && r["detail"]["rule"] == r["kind"]
         && r["file"] == r["detail"]["loc"]["file"]));
 }
+
+#[test]
+fn audit_reuses_the_latest_scan_for_slices_and_unchanged_drafts() {
+    let repo = TestRepo::new();
+    let runtime = tempfile::tempdir().unwrap();
+    let draft = r#"import ael
+ael.Component("store") { title = "Store", statement = "Uses server.aof_buf." }
+"#;
+    repo.with_kcl_mod("store", &[]).spec("system.k", draft);
+    let audit = |args: &[&str]| {
+        let output = Command::new(env!("CARGO_BIN_EXE_ael"))
+            .current_dir(repo.root())
+            .env("AEL_NO_DAEMON", "1")
+            .env("XDG_RUNTIME_DIR", runtime.path())
+            .arg("audit")
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{output:?}");
+        String::from_utf8(output.stdout).unwrap()
+    };
+    assert!(audit(&[]).starts_with("AUDIT #1 |"));
+    let log = std::fs::read_dir(runtime.path().join("ael"))
+        .unwrap()
+        .next()
+        .unwrap()
+        .unwrap()
+        .path()
+        .join("audit/events.jsonl");
+    let first = std::fs::read_to_string(&log).unwrap();
+    assert_eq!(first.lines().count(), 1);
+    repo.spec("system.k", &draft.replace("aof_buf", "other_buf"));
+    for args in [
+        ["--only", "prose"],
+        ["--kind", "component"],
+        ["--component", "store"],
+    ] {
+        assert!(audit(&args).contains("server.aof_buf"));
+    }
+    assert!(!audit(&["--file", "test.c"]).contains("server.aof_buf"));
+    assert_eq!(std::fs::read_to_string(&log).unwrap(), first);
+    repo.spec("system.k", draft);
+    assert!(audit(&[]).starts_with("AUDIT #1 (unchanged) |"));
+    assert_eq!(std::fs::read_to_string(&log).unwrap(), first);
+    repo.spec("system.k", &draft.replace("aof_buf", "other_buf"));
+    assert!(audit(&[]).starts_with("AUDIT #2 |"));
+    assert!(audit(&["--only", "prose"]).contains("server.other_buf"));
+    assert!(audit(&[]).starts_with("AUDIT #2 (unchanged) |"));
+    assert_eq!(std::fs::read_to_string(log).unwrap().lines().count(), 2);
+}

@@ -93,6 +93,38 @@ struct Run {
     new: usize,
 }
 impl Scorecard {
+    fn matches_scan(&self, event: &AuditEvent) -> bool {
+        let (
+            Some(last),
+            AuditEvent::Scan {
+                entities,
+                errors,
+                warnings,
+                coverage_modeled,
+                coverage_total,
+                density,
+                findings,
+                ..
+            },
+        ) = (self.trajectory.last(), event)
+        else {
+            return false;
+        };
+        // Before projection, open includes kept findings from the latest scan.
+        last.entities == *entities
+            && last.errors == *errors
+            && last.warnings == *warnings
+            && last.coverage_modeled == *coverage_modeled
+            && last.coverage_total == *coverage_total
+            && last.density == *density
+            && self.open.len() == findings.len()
+            && findings.iter().all(|finding| {
+                self.open
+                    .get(&finding.id)
+                    .is_some_and(|previous| previous.fingerprint == finding.fingerprint)
+            })
+    }
+
     fn apply(&mut self, event: AuditEvent) {
         match event {
             AuditEvent::Keep {
@@ -347,14 +379,32 @@ pub(super) fn run(
         return Ok(ExitCode::SUCCESS);
     }
     let mut log = log.unwrap();
-    if args.action.is_none()
-        || card.trajectory.is_empty() && matches!(args.action, Some(AuditAction::Keep { .. }))
-    {
+    let filter = DepthSlice {
+        only: args.only,
+        kind: args.kind,
+        file: args.file,
+        component: args.component,
+        all_prose: args.all_prose,
+    };
+    let sliced = !filter.only.is_empty()
+        || filter.kind.is_some()
+        || filter.component.is_some()
+        || filter.file.is_some();
+    let needs_scan = match args.action {
+        None => !sliced || card.trajectory.is_empty(),
+        Some(AuditAction::Keep { .. }) => card.trajectory.is_empty(),
+        _ => false,
+    };
+    let mut unchanged = false;
+    if needs_scan {
         let Some(event) = scan(root, daemon, card.trajectory.len() as u64 + 1)? else {
             return Ok(ExitCode::from(2));
         };
-        append(&mut log, &event)?;
-        card.apply(event);
+        unchanged = card.matches_scan(&event);
+        if !unchanged {
+            append(&mut log, &event)?;
+            card.apply(event);
+        }
     }
     match args.action {
         Some(AuditAction::Keep { finding_id, reason }) => {
@@ -386,13 +436,6 @@ pub(super) fn run(
             )?;
         }
         None => {
-            let filter = DepthSlice {
-                only: args.only,
-                kind: args.kind,
-                file: args.file,
-                component: args.component,
-                all_prose: args.all_prose,
-            };
             card.open.retain(|id, f| {
                 !card.kept.contains_key(id)
                     && (filter.all_prose || f.detail["confidence"] != "heuristic")
@@ -403,7 +446,7 @@ pub(super) fn run(
             if args.json {
                 write_json(out, &card, args.pretty)?;
             } else {
-                let view = View::new(&card, &filter, args.all);
+                let view = View::new(&card, &filter, args.all || sliced, unchanged);
                 let inline = view.render(None)?;
                 if should_spill(&inline, args.max_lines, args.no_spill)
                     || (!args.no_spill
@@ -493,10 +536,11 @@ struct View<'a> {
     topics: Topics<'a>,
     run: &'a Run,
     delta: bool,
+    unchanged: bool,
     evidence: bool,
 }
 impl<'a> View<'a> {
-    fn new(card: &'a Scorecard, filter: &DepthSlice, all: bool) -> Self {
+    fn new(card: &'a Scorecard, filter: &DepthSlice, all: bool, unchanged: bool) -> Self {
         let mut topics = Topics::new();
         for f in card.open.values() {
             topics.entry(&f.topic).or_default().push(f);
@@ -506,12 +550,8 @@ impl<'a> View<'a> {
             card,
             topics,
             run,
-            delta: run.run > 1
-                && !all
-                && filter.only.is_empty()
-                && filter.kind.is_none()
-                && filter.component.is_none()
-                && filter.file.is_none(),
+            delta: run.run > 1 && !all && !unchanged,
+            unchanged,
             evidence: filter.file.is_some() && filter.only.contains(&crate::DepthBucket::Evidence),
         }
     }
@@ -629,8 +669,9 @@ impl<'a> View<'a> {
         }
         writeln!(
             text,
-            "AUDIT #{} | open={} | kept={} | errors={} warnings={}\n{}",
+            "AUDIT #{}{} | open={} | kept={} | errors={} warnings={}\n{}",
             r.run,
+            if self.unchanged { " (unchanged)" } else { "" },
             c.open.len(),
             c.kept.len(),
             r.errors,

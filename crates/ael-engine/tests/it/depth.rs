@@ -872,19 +872,24 @@ ael.Operation(ref.component("store"), "read") {
 }
 
 #[test]
-fn bare_lowercase_helpers_are_indexed_without_flagging_ordinary_verbs() {
+fn lowercase_functions_need_code_context_in_prose() {
     let repo = TestRepo::new();
     repo.with_kcl_mod("store", &[])
         .write(
             "store.c",
-            "void sdsrange(void) {}\nvoid flush(void) {}\nvoid dispatch(void) {}\n",
+            "void without(void) {}\nvoid sdsrange(void) {}\nvoid flush(void) {}\nvoid dispatch(void) {}\n",
         )
         .spec(
             "system.k",
             r#"import ael
 import ael.impl
 import ael.ref
-ael.Component("store") { title = "Store", statement = "A flush may dispatch a call to sdsrange." }
+ael.Component("store") {
+    title = "Store"
+    statement = "A flush may dispatch without calling sdsrange."
+    description = "Use `sdsrange` to trim the buffer."
+    rationale = "Calls sdsrange() on retry."
+}
 impl.Bind(ref.component("store")) { owns = [impl.glob("store.c")] }
 "#,
         );
@@ -897,6 +902,70 @@ impl.Bind(ref.component("store")) { owns = [impl.glob("store.c")] }
         .unwrap();
     assert!(report.passed(), "{}", report.render_text());
     let json = serde_json::to_value(report).unwrap();
-    assert_eq!(json["depth"][0]["symbols"], serde_json::json!(["sdsrange"]));
-    assert_eq!(json["depth"][0]["confidence"], "indexed");
+    let hits = json["depth"].as_array().unwrap();
+    assert_eq!(hits.len(), 2, "{hits:?}");
+    for (hit, field) in hits.iter().zip(["description", "rationale"]) {
+        assert_eq!(hit["field"], field);
+        assert_eq!(hit["symbols"], serde_json::json!(["sdsrange"]));
+        assert_eq!(hit["confidence"], "indexed");
+    }
+}
+
+#[test]
+fn universal_review_distinguishes_literals_from_behavior() {
+    let repo = TestRepo::new();
+    repo.with_kcl_mod("store", &[]);
+    let draft = r#"import ael
+import ael.ref
+ael.Component("store") { title = "Store", statement = "Stores data." }
+ael.Operation(ref.component("store"), "save") {
+    title = "Save", statement = "Writes data."
+    post = [
+        "Select 'always' for durability."
+        "Select appendfsync=always."
+        "Select `every` or \"unconditionally\"."
+        "Always flushes."
+        "The 'always' policy always syncs before returning."
+        "Every write is recorded."
+        "Flushes unconditionally."
+    ]
+}
+"#;
+    let review = |source: &str| {
+        repo.spec("system.k", source);
+        let report = Engine::new(EngineConfig::new(repo.root()))
+            .unwrap()
+            .check(&CheckOptions {
+                depth: true,
+                ..Default::default()
+            })
+            .unwrap();
+        assert!(report.passed(), "{}", report.render_text());
+        report
+            .evaluated()
+            .unwrap()
+            .depth
+            .as_ref()
+            .unwrap()
+            .iter()
+            .filter_map(|a| match a {
+                DepthAdvisory::UnqualifiedUniversal { field, .. } => Some(field.clone()),
+                _ => None,
+            })
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(review(draft), ["post[3]", "post[4]", "post[5]", "post[6]"]);
+    let settings = r#"
+ael.Config(ref.component("store"), "mode") {
+    title = "Mode", statement = "Selects a sync policy.", values = ["always", "no"]
+}
+ael.Config(ref.component("store"), "interval") {
+    title = "Interval", statement = "Selects a write interval."
+}
+ael.Operation(ref.component("store"), "notify") {
+    title = "Notify", statement = "Announces changes."
+    when = [ael.ConfigGate { config = ref.component("store").config("interval"), any_of = ["every"] }]
+}
+"#;
+    assert_eq!(review(&format!("{draft}{settings}")), ["post[6]"]);
 }

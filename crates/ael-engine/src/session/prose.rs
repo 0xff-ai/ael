@@ -57,6 +57,15 @@ const POSIX_AND_STD_ALLOWLIST: &[&str] = &[
     "STDOUT",
     "STDERR",
 ];
+
+pub(super) fn config_literals(graph: &Graph) -> impl Iterator<Item = &String> {
+    graph.entities.values().flat_map(|entity| {
+        let values = entity.as_config().into_iter().flat_map(|c| &c.values);
+        let gates = entity.config_gates().iter().flat_map(|gate| &gate.any_of);
+        values.chain(gates)
+    })
+}
+
 struct KnownSpecTerms(BTreeSet<String>);
 impl KnownSpecTerms {
     fn new(graph: &Graph) -> Self {
@@ -66,13 +75,8 @@ impl KnownSpecTerms {
             if let Some((_, slug)) = e.key.id.rsplit_once("::") {
                 terms.insert(slug.to_owned());
             }
-            if let Some(c) = e.as_config() {
-                terms.extend(c.values.iter().cloned());
-            }
-            for g in e.config_gates() {
-                terms.extend(g.any_of.iter().cloned());
-            }
         }
+        terms.extend(config_literals(graph).cloned());
         Self(terms)
     }
 }
@@ -186,96 +190,6 @@ fn is_public_api_type(index: &SymbolIndex, word: &str) -> bool {
     })
 }
 
-const COMMON_ENGLISH_TERMS: &[&str] = &[
-    "dispatch",
-    "process",
-    "validate",
-    "compile",
-    "resolve",
-    "connect",
-    "execute",
-    "publish",
-    "request",
-    "respond",
-    "refresh",
-    "compute",
-    "extract",
-    "inspect",
-    "reconcile",
-    "history",
-    "contract",
-    "shutdown",
-    "startup",
-    "recover",
-    "restart",
-    "forward",
-    "deliver",
-    "collect",
-    "protect",
-    "enforce",
-    "convert",
-    "replace",
-    "acquire",
-    "release",
-    "cleanup",
-    "rollback",
-    "snapshot",
-    "migrate",
-    "monitor",
-    "schedule",
-    "trigger",
-    "handler",
-    "manager",
-    "builder",
-    "scanner",
-    "checker",
-    "adapter",
-    "context",
-    "wrapper",
-    "storage",
-    "network",
-    "session",
-    "channel",
-    "command",
-    "message",
-    "payload",
-    "pointer",
-    "counter",
-    "version",
-    "default",
-    "timeout",
-    "latency",
-    "failure",
-    "success",
-    "boolean",
-    "integer",
-    "strings",
-    "options",
-    "records",
-    "headers",
-    "buffers",
-    "sockets",
-    "threads",
-    "workers",
-    "clients",
-    "servers",
-    "masters",
-    "replica",
-    "cluster",
-];
-
-fn is_lowercase_code_function(word: &str, index: &SymbolIndex) -> bool {
-    word.len() >= 7
-        && word
-            .bytes()
-            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit())
-        && !COMMON_ENGLISH_TERMS.contains(&word)
-        && index.resolve(word).any(|span| {
-            span.as_decl().is_some()
-                && matches!(span.kind(), SymbolKind::Function | SymbolKind::Method)
-        })
-}
-
 fn confidence(
     word: &str,
     suffix: &str,
@@ -342,9 +256,6 @@ fn confidence(
     ) && is_public_api_type(index, word)
     {
         return None;
-    }
-    if is_lowercase_code_function(word, index) {
-        return Some(Indexed);
     }
     let snake = word.trim_matches('_').contains('_');
     let call = suffix.starts_with('(');

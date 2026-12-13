@@ -75,32 +75,36 @@ fn purpose_reason(entity: &Entity, text: &str) -> Option<RedundantPurposeReason>
     }
 }
 
-fn universal(text: &str) -> Option<String> {
+fn universal(text: &str, literals: &BTreeSet<String>) -> Option<String> {
     let lower = text.to_ascii_lowercase();
-    let mut tokens = lower.split(|c: char| !c.is_ascii_alphanumeric() && c != '_');
-    if tokens.clone().any(|w| {
-        matches!(
-            w,
-            "unless"
-                | "except"
-                | "when"
-                | "if"
-                | "while"
-                | "only"
-                | "until"
-                | "after"
-                | "before"
-                | "during"
-        )
-    }) {
-        return None;
+    let mut keyword = None;
+    let mut start = 0;
+    let separator = |c: char| !c.is_ascii_alphanumeric() && c != '_';
+    for (end, delimiter) in lower
+        .match_indices(separator)
+        .chain(std::iter::once((lower.len(), "")))
+    {
+        let word = &lower[start..end];
+        let prefix = &lower[..start];
+        start = end + delimiter.len();
+        match word {
+            // A deadline for the promised action does not limit which calls it covers.
+            "before" if lower[end..].trim_start().split(separator).next() == Some("returning") => {}
+            "unless" | "except" | "when" | "if" | "while" | "only" | "until" | "after"
+            | "before" | "during" => return None,
+            "always" | "every" | "unconditionally" => {
+                let quoted = matches!(delimiter, "'" | "\"" | "`") && prefix.ends_with(delimiter);
+                if !quoted && !prefix.ends_with('=') && !literals.contains(word) {
+                    keyword.get_or_insert(word);
+                }
+            }
+            _ => {}
+        }
     }
-    tokens
-        .find(|w| matches!(*w, "always" | "every" | "unconditionally"))
-        .map(str::to_owned)
+    keyword.map(str::to_owned)
 }
 
-fn claims(graph: &Graph, e: &Entity, out: &mut Vec<DepthAdvisory>) {
+fn claims(graph: &Graph, e: &Entity, literals: &BTreeSet<String>, out: &mut Vec<DepthAdvisory>) {
     let edges = graph.outgoing(&e.key);
     let scoped = e.key.kind == EntityKind::Invariant
         && edges
@@ -117,7 +121,7 @@ fn claims(graph: &Graph, e: &Entity, out: &mut Vec<DepthAdvisory>) {
     for (field, text) in std::iter::once(("statement".to_string(), &e.statement)).chain(posts) {
         if !qualified
             && (scoped || field != "statement")
-            && let Some(keyword) = universal(text)
+            && let Some(keyword) = universal(text, literals)
         {
             out.push(DepthAdvisory::UnqualifiedUniversal {
                 entity: e.key.clone(),
@@ -144,6 +148,9 @@ fn claims(graph: &Graph, e: &Entity, out: &mut Vec<DepthAdvisory>) {
 
 pub(super) fn collect(graph: &Graph, out: &mut Vec<DepthAdvisory>) -> DensityMetrics {
     use DepthAdvisory as A;
+    let literals = super::prose::config_literals(graph)
+        .map(|value| value.to_ascii_lowercase())
+        .collect();
     let entities = graph.entities.len();
     let typed_edges = graph.forward.values().map(Vec::len).sum::<usize>();
     let mut metrics = DensityMetrics {
@@ -209,7 +216,7 @@ pub(super) fn collect(graph: &Graph, out: &mut Vec<DepthAdvisory>) -> DensityMet
                 }
             }
         }
-        claims(graph, e, out);
+        claims(graph, e, &literals, out);
         if let Some(op) = e.as_operation() {
             metrics.operations += 1;
             let (count, bare) = components
