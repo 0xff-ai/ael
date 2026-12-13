@@ -1575,6 +1575,24 @@ fn reference_example(topic: &str) -> String {
 }
 
 #[test]
+fn submission_example_models_capacity_as_a_failure() {
+    let repo =
+        kcl_repo(r#"ael.Component("jobs") { title = "Jobs", statement = "Runs submitted jobs." }"#);
+    repo.spec("submit.k", &kcl(&reference_example("Operation")));
+    assert_passed(&check(&repo, &strict_opts()));
+    let ael_engine::ShowReport::ByKind { entities, .. } = engine(&repo)
+        .show(&ShowQuery::ByKind(EntityKind::Operation))
+        .unwrap()
+    else {
+        unreachable!()
+    };
+    let submit = entities[0].as_operation().unwrap();
+    assert!(submit.pre.is_empty() && submit.when.is_empty());
+    assert!(submit.errors.contains_key("Full"));
+    assert!(!submit.post.is_empty());
+}
+
+#[test]
 fn tradeoff_example_links_the_two_commitments_and_the_latency_measure() {
     let mut repo = kcl_repo(
         r#"

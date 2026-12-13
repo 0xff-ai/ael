@@ -24,11 +24,26 @@ schema EffectSpec:
 
 schema Operation[comp: ComponentRef, slug: str](Entity):
     """One caller contract owned by a `Component` (`<comp>::<slug>`). Share it across implementations with the same obligations.
-    Check early returns, deferred work and partial failures. Keep a clause only if it changes what a caller or editor needs to know.
+    Check early returns, deferred work and partial failures. When conditions overlap, check which one decides the result.
+    For concurrent work, check what the reply establishes about completion. Keep a clause only if it changes what a caller or editor needs to know.
 
     Cross-component `calls` require `Component.uses` (`arch/undeclared-call`) and respect `forbids` and `visibility`.
 
     For a dense algorithm or numeric kernel, describe the interface, invariants, assumptions and failure modes. Leave the individual steps in the code.
+
+    Examples
+    --------
+    ```kcl
+    ael.Operation(ref.component("jobs"), "submit") {
+        title = "Submit a job"
+        statement = "The queue accepts each key at most once. A retry of an accepted key returns the original receipt even when the queue is full or closed."
+        post = ["A receipt confirms acceptance only. The job can finish before or after the reply."]
+        errors = {
+            Full = "The queue rejects a new key without evicting any job. Retry when space is available."
+            Closed = "Retrying a new key on this queue cannot succeed."
+        }
+    }
+    ```
     """
     id = "${comp.id}::${slug}" if (comp and len(slug) > 0) else ""
     kind = "operation"
