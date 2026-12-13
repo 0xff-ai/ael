@@ -193,6 +193,73 @@ impl.Bind(ref.requirement("latency")) {
 }
 
 #[test]
+fn review_pairs_the_only_test_file_with_the_operations_own_conditions_and_outcomes() {
+    let repo = TestRepo::new();
+    repo.with_kcl_mod("jobs", &[])
+        .write("tests/queue.tcl", "test read {}")
+        .spec(
+            "system.k",
+            r#"import ael
+import ael.ref
+import ael.impl
+
+ael.Component("jobs") { title = "Jobs", statement = "Runs submitted jobs." }
+ael.Config(ref.component("jobs"), "mode") {
+    title = "Mode", statement = "Controls admission.", values = ["open", "closed"]
+}
+ael.Operation(ref.component("jobs"), "submit") {
+    title = "Submit", statement = "Requests a slot."
+    when = [ael.ConfigGate { config = ref.component("jobs").config("mode"), any_of = ["open"] }]
+    pre = ["Supply a unique key."]
+    post = ["An idle worker accepts the job.", "A busy worker queues it."]
+    errors = { Duplicate = "The original job stays queued.", Full = "Retry later." }
+}
+impl.Bind(ref.component("jobs").operation("submit")) {
+    verified_by = [impl.file("tests/queue.tcl", purpose = "Reads a pending job by key.")]
+}
+"#,
+        );
+    let mut engine = Engine::new(EngineConfig::new(repo.root())).unwrap();
+    engine.lock().unwrap();
+    let report = engine
+        .check(&CheckOptions {
+            strict: true,
+            depth: true,
+            ..Default::default()
+        })
+        .unwrap();
+    assert!(report.passed(), "{report:?}");
+    let text = report.render_text();
+    let json = serde_json::to_value(report).unwrap();
+    let advice = json["depth"].as_array().unwrap();
+    assert_eq!(advice.len(), 1, "{text}");
+    assert_eq!(advice[0]["file"], "tests/queue.tcl");
+    let claim = &advice[0]["claims"][0];
+    assert_eq!(claim["entity"]["id"], "jobs::submit");
+    assert_eq!(claim["when"][0]["any_of"][0], "open");
+    assert_eq!(claim["pre"][0], "Supply a unique key.");
+    assert_eq!(claim["post"].as_array().unwrap().len(), 2);
+    assert_eq!(
+        claim["errors"]["Duplicate"],
+        "The original job stays queued."
+    );
+    assert_eq!(claim["errors"]["Full"], "Retry later.");
+    assert_eq!(claim["purposes"][0], "Reads a pending job by key.");
+    for detail in [
+        "operation.jobs::submit",
+        "config.jobs::mode",
+        "Supply a unique key.",
+        "An idle worker accepts the job.",
+        "A busy worker queues it.",
+        "The original job stays queued.",
+        "Retry later.",
+        "Reads a pending job by key.",
+    ] {
+        assert_eq!(text.matches(detail).count(), 1, "{detail}\n{text}");
+    }
+}
+
+#[test]
 fn drafting_feedback_distinguishes_unused_settings_and_shared_test_evidence() {
     let repo = TestRepo::new();
     repo.with_kcl_mod("repo", &[])

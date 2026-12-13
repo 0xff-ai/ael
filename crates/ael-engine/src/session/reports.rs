@@ -164,7 +164,7 @@ impl DepthAdvisory {
         ),
         (
             "depth/file-verifier",
-            "Check missing purposes and shared test files. When a file is the only evidence for a requirement, constraint or invariant, compare the stated purpose with the whole claim and read the assertion.",
+            "Check missing purposes and shared test files. When a file is the only evidence for a rule or an operation with conditions or outcomes, compare each claim with the actual assertion.",
         ),
         (
             "depth/symbol-in-prose",

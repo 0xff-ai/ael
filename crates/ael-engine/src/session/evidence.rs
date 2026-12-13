@@ -5,7 +5,7 @@ use std::fmt;
 
 use ael_model::views::one_line;
 use ael_model::{
-    ConfigGateSpec, EdgeRel, Entity, EntityKey, EntityKind, Graph, ParsedBound, VerifierRef,
+    ConfigGateSpec, EdgeRel, Entity, EntityBody, EntityKey, Graph, ParsedBound, VerifierRef,
 };
 use itertools::Itertools as _;
 use schemars::JsonSchema;
@@ -14,7 +14,7 @@ use serde::{Deserialize, Serialize};
 use super::DepthAdvisory;
 use crate::render::{format_bound_inline, format_config_gates};
 
-/// A requirement, constraint or invariant supported only by this file. The purposes
+/// An obligation supported only by this file. The purposes
 /// describe what the author says the file checks. AEL does not infer that from source.
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 pub struct FileClaim {
@@ -30,11 +30,32 @@ pub struct FileClaim {
     pub assumes: Vec<EntityKey>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub bounds: Vec<ParsedBound>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub pre: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub post: Vec<String>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub errors: BTreeMap<String, String>,
     pub purposes: Vec<String>,
 }
 
 impl FileClaim {
-    fn new(graph: &Graph, entity: &Entity, purposes: Vec<&str>) -> Self {
+    fn for_entity(graph: &Graph, entity: &Entity, purposes: Vec<&str>) -> Option<Self> {
+        // A test that observes one outcome can miss another branch of the same operation.
+        let (pre, post, errors) = match &entity.body {
+            EntityBody::Requirement(_) | EntityBody::Invariant(_) | EntityBody::Constraint(_) => {
+                Default::default()
+            }
+            EntityBody::Operation(op)
+                if !op.when.is_empty()
+                    || !op.pre.is_empty()
+                    || !op.post.is_empty()
+                    || !op.errors.is_empty() =>
+            {
+                (op.pre.clone(), op.post.clone(), op.errors.clone())
+            }
+            _ => return None,
+        };
         let targets = |rel| {
             graph
                 .outgoing(&entity.key)
@@ -43,7 +64,7 @@ impl FileClaim {
                 .map(|edge| edge.dst.clone())
                 .collect()
         };
-        Self {
+        Some(Self {
             entity: entity.key.clone(),
             statement: entity.statement.clone(),
             description: entity.description.clone(),
@@ -51,8 +72,11 @@ impl FileClaim {
             when: graph.entity_config_gates(&entity.key),
             assumes: targets(EdgeRel::Assumes),
             bounds: graph.bounds_for_entity(&entity.key),
+            pre,
+            post,
+            errors,
             purposes: purposes.into_iter().map(str::to_owned).collect(),
-        }
+        })
     }
 }
 
@@ -73,6 +97,19 @@ impl fmt::Display for FileClaim {
         }
         for bound in &self.bounds {
             write!(f, "\n      bound {}", format_bound_inline(bound, false))?;
+        }
+        for (field, clauses) in [("pre", &self.pre), ("post", &self.post)] {
+            for clause in clauses {
+                write!(f, "\n      {field} — {}", one_line(clause))?;
+            }
+        }
+        for (name, message) in &self.errors {
+            write!(
+                f,
+                "\n      error {} — {}",
+                one_line(name),
+                one_line(message)
+            )?;
         }
         for purpose in &self.purposes {
             write!(f, "\n      purpose — {}", one_line(purpose))?;
@@ -112,15 +149,8 @@ pub(super) fn collect(graph: &Graph) -> Vec<DepthAdvisory> {
             }
             if purposes.is_empty() {
                 evidence.missing_purpose.push(key.clone());
-            } else if sole
-                && matches!(
-                    key.kind,
-                    EntityKind::Requirement | EntityKind::Invariant | EntityKind::Constraint
-                )
-            {
-                evidence
-                    .claims
-                    .push(FileClaim::new(graph, entity, purposes));
+            } else if sole && let Some(claim) = FileClaim::for_entity(graph, entity, purposes) {
+                evidence.claims.push(claim);
             }
         }
     }

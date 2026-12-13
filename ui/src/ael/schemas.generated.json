@@ -597,7 +597,7 @@
       },
       "FileClaim": {
         "additionalProperties": false,
-        "description": "A requirement, constraint or invariant supported only by this file. The purposes\ndescribe what the author says the file checks. AEL does not infer that from source.",
+        "description": "An obligation supported only by this file. The purposes\ndescribe what the author says the file checks. AEL does not infer that from source.",
         "properties": {
           "assumes": {
             "items": {
@@ -616,6 +616,24 @@
           },
           "entity": {
             "$ref": "#/$defs/EntityKey"
+          },
+          "errors": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "type": "object"
+          },
+          "post": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "pre": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
           },
           "purposes": {
             "items": {
