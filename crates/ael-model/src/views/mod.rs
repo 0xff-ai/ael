@@ -13,9 +13,8 @@ use crate::entity::{Entity, MergedImplBinding, MergedSecurityBinding};
 use crate::graph::{Edge, Graph, ParsedBound, ParsedTradeoff};
 
 pub use context::{
-    AnchorLockKind, CodeSnippet, ComponentDeps, ContextEnvelope, DEFAULT_MAX_TOKENS,
-    EffectiveForbid, EntityConfigGate, OmittedSection, OperationFootprint, RenderedContext,
-    ResolvedAnchor, TokenBudget, UnresolvedAnchor,
+    AnchorLockKind, CodeSnippet, ComponentDeps, ContextEnvelope, ContextScope, EffectiveForbid,
+    EntityConfigGate, OperationFootprint, RenderedContext, ResolvedAnchor, UnresolvedAnchor,
 };
 pub use contract::{
     AlsoInScopeDto, AnchoredSymbolDto, BoundVerifierDto, ContractNoteCode, ContractNoteDto,

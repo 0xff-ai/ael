@@ -1,16 +1,14 @@
 //! Deterministic context envelope builder for coding agents with live symbol coordinates.
 
 mod anchors;
-mod budget;
 mod expand;
 mod render;
 
 use std::collections::{BTreeMap, BTreeSet};
 
 pub use ael_model::views::{
-    AnchorLockKind, CodeSnippet, ComponentDeps, DEFAULT_MAX_TOKENS, EffectiveForbid,
-    EntityConfigGate, OmittedSection, OperationFootprint, ResolvedAnchor, TokenBudget,
-    UnresolvedAnchor,
+    AnchorLockKind, CodeSnippet, ComponentDeps, ContextScope, EffectiveForbid, EntityConfigGate,
+    OperationFootprint, ResolvedAnchor, UnresolvedAnchor,
 };
 use ael_model::{Effect, EntityKey, Lockfile};
 use serde::{Deserialize, Serialize};
@@ -33,17 +31,17 @@ impl Default for SnippetOptions {
     }
 }
 
-/// Controls optional inline snippet resolution and token budget for [`ContextBuilder`].
+/// Controls optional inline snippet resolution and scope for [`ContextBuilder`].
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct ContextOptions {
     pub snippets: Option<SnippetOptions>,
-    pub budget: TokenBudget,
+    pub scope: ContextScope,
 }
 
 /// Deterministic, self-renderable context envelope tailored for an engineering target.
 ///
 /// Wraps [`ael_model::views::ContextEnvelope`] transparently on the wire while carrying internal
-/// budget/rendering metadata used by `ael-engine`.
+/// rendering metadata used by `ael-engine`.
 #[derive(
     Debug,
     Clone,
@@ -66,7 +64,24 @@ pub struct ContextEnvelope {
     pub(crate) enforced_flow_forbids: BTreeMap<EntityKey, Vec<Effect>>,
 }
 
-/// Stateful builder assembling a token-budgeted [`ContextEnvelope`] from a [`BoundWorkspace`].
+impl ContextEnvelope {
+    /// Direct obligations take precedence over transitive ones in Markdown.
+    pub fn direct_invariants(&self) -> &BTreeSet<EntityKey> {
+        &self.direct_invariants
+    }
+
+    /// Minimum semantic distance from any requested root.
+    pub fn entity_distance(&self) -> &BTreeMap<EntityKey, u8> {
+        &self.entity_distance
+    }
+
+    /// Enforced effects can come from flows outside the selected entities.
+    pub fn enforced_flow_forbids(&self) -> &BTreeMap<EntityKey, Vec<Effect>> {
+        &self.enforced_flow_forbids
+    }
+}
+
+/// Stateful builder assembling a context envelope from a bound workspace.
 pub struct ContextBuilder<'a> {
     pub(crate) bound: &'a BoundWorkspace<'a>,
     pub(crate) options: ContextOptions,
@@ -102,8 +117,7 @@ impl<'a> ContextBuilder<'a> {
     }
 
     /// Build a deterministic 2-hop context envelope with live code coordinates, optional inline
-    /// snippets, transitive operation footprints, active config gates, and priority-ordered token
-    /// budgeting.
+    /// snippets, transitive operation footprints and active config gates.
     #[must_use]
     pub fn build(self, queries: &[String]) -> ContextEnvelope {
         let (root_keys, mut envelope) = self.expand_neighborhood(queries);
@@ -118,7 +132,6 @@ impl<'a> ContextBuilder<'a> {
         envelope.unresolved_anchors = unresolved_anchors;
         envelope.snippets = snippets;
         envelope.compile_errors = self.compile_errors;
-        envelope.apply_budget(self.bound.graph(), &root_keys, self.options.budget);
         envelope
     }
 }

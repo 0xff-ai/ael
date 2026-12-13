@@ -4,9 +4,11 @@
 // each subject's own controls. Everything navigational lives here, never in React state. URLs
 // are user input: an invalid field is dropped (or falls back to its default) rather than
 // failing the route.
+
 import { z } from 'zod';
 import { THEMES, type Theme } from '../theme/theme';
 import { parseKey } from './keys';
+import { ContextScope } from './schema';
 
 export { THEMES, type Theme };
 
@@ -39,10 +41,6 @@ export const OVERLAY_LABEL: Record<Overlay, string> = {
 
 /** Overlays on when the URL names none. */
 const DEFAULT_OVERLAYS: ReadonlySet<Overlay> = new Set(['flows']);
-
-/** The CLI's default `ael inspect --max-tokens`. */
-export const DEFAULT_BUDGET = 2500;
-const MAX_BUDGET = 20000;
 
 const entityKey = z.string().refine((s) => parseKey(s) !== null);
 /** Comma-separated entity keys (`all` and `none` stand for themselves). */
@@ -108,7 +106,7 @@ export const shellSearch = themeSearch.extend({
   open: keyList.optional().catch(undefined),
   /** Graph: interfaces drawn (`true`) or left out (`false`). Absent: as many as stay legible. */
   ports: flag,
-  /** Graph: the Agent Spotlight's root entity (its context at `budget`). Absent: off. */
+  /** Graph: the Agent Spotlight's root entity. Absent: off. */
   spot: entityKey.optional().catch(undefined),
   /** Monograph density. Absent: prose. */
   density: z.enum(DENSITIES).optional().catch(undefined),
@@ -126,8 +124,7 @@ export const shellSearch = themeSearch.extend({
     .optional()
     .catch(undefined),
 
-  // Entity context: `ael inspect <key> --max-tokens <budget> [--snippets]`.
-  budget: z.number().int().min(0).max(MAX_BUDGET).optional().catch(undefined),
+  contextScope: ContextScope.optional().catch(undefined),
   /** Absent: snippets on. */
   snippets: flag,
   /** Show the Markdown the CLI prints instead of the rendered context or dossier. */

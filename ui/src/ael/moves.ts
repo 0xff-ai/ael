@@ -4,7 +4,7 @@ import type { ShellSearch } from './search';
 
 /**
  * What survives a move to another subject: the theme, the marks and the reading order (the
- * Explorer follows it). Each subject's own controls (revisions, strictness, budget…) do not go along.
+ * Explorer follows it). Each subject's own controls (revisions, strictness, context scope…) do not go along.
  */
 export const carried = (search: ShellSearch): ShellSearch => ({
   theme: search.theme,
@@ -32,7 +32,7 @@ export const atMap = (search: ShellSearch, key: string | undefined): ShellSearch
         open: search.open,
         ports: search.ports,
         spot: search.spot,
-        budget: search.budget,
+        contextScope: search.contextScope,
         snippets: search.snippets,
       }
     : {}),

@@ -14,6 +14,31 @@ function searchParam(page: Page, key: string): string | null {
 }
 
 test.describe('Workbench journeys', () => {
+  test('Spotlight and agent context switch between essential and full scope', async ({
+    page,
+  }, testInfo) => {
+    const key = 'component.ael_engine';
+    await page.goto(`/w/self?view=graph&spot=${key}`);
+    const scope = page.getByRole('combobox', { name: 'Context scope' });
+    await expect(scope).toHaveValue('essential');
+    await scope.selectOption('full');
+    await expect(page).toHaveURL(/contextScope=full/);
+    await expect(page.getByText('in scope', { exact: true }).first()).toBeVisible();
+    await testInfo.attach('spotlight', { body: await page.screenshot(), contentType: 'image/png' });
+    await page.goto(`/w/self/e/${key}?view=context`);
+    const context = page.getByRole('region', { name: 'Agent context' });
+    await expect(context).toContainText('operation.ael_engine::run_check');
+    await scope.selectOption('essential');
+    await expect(context).toContainText(
+      'invariant.context_projection_preserves_roots_and_invariants',
+    );
+    await expect(context).not.toContainText('operation.ael_engine::run_check');
+    await testInfo.attach('essential context', {
+      body: await page.screenshot(),
+      contentType: 'image/png',
+    });
+  });
+
   test('every system view (graph, overview, read, spec) is reachable via URL without errors', async ({
     page,
   }) => {

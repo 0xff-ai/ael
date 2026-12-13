@@ -11,27 +11,27 @@ import {
 } from './markdown';
 
 const context = fixture('self/rendered/inspect.json', RenderedContext);
-const unlimited = fixture('self/rendered/inspect-unlimited.json', RenderedContext);
+const full = fixture('self/rendered/inspect-full.json', RenderedContext);
 const diff = fixture('self/rendered/diff.json', RenderedDiff);
 
 describe('parseMarkdown', () => {
-  it('is lossless on the context, clamped and unlimited, and the diff', () => {
-    for (const markdown of [context.markdown, unlimited.markdown, diff.markdown]) {
+  it('is lossless on the context, essential and full, and the diff', () => {
+    for (const markdown of [context.markdown, full.markdown, diff.markdown]) {
       expect(unparse(parseMarkdown(markdown))).toBe(markdown);
     }
     // The context sections read in the order `ael inspect` prints them, the title first.
-    const titles = markdownSections(parseMarkdown(unlimited.markdown)).map((s) => s.title);
+    const titles = markdownSections(parseMarkdown(full.markdown)).map((s) => s.title);
     const order = ['Must not violate', 'Verify after editing', 'Anchors & behavior', 'Rationale'];
     const present = titles.filter((t): t is string => t !== null && order.includes(t));
     expect(present).toEqual(order.filter((t) => titles.includes(t)));
     expect(present.length).toBeGreaterThanOrEqual(3);
     // The title comes first, before any section.
-    const [head] = markdownSections(parseMarkdown(unlimited.markdown));
+    const [head] = markdownSections(parseMarkdown(full.markdown));
     expect(head?.title).toBeNull();
     expect(head?.blocks.some((b) => b.kind === 'heading' && b.level === 1)).toBe(true);
   });
 
-  it('keeps a fence the budget cut as an unclosed code block', () => {
+  it('keeps an unterminated fence as an unclosed code block', () => {
     const blocks = parseMarkdown('## Snippets\n```rust\nfn a() {\n// cut');
     expect(blocks.at(-1)).toMatchObject({ kind: 'code', lang: 'rust', closed: false });
     expect(unparse(blocks)).toBe('## Snippets\n```rust\nfn a() {\n// cut');
@@ -56,7 +56,7 @@ describe('parseSpans', () => {
   });
 
   it('round-trips every line of the live Markdown', () => {
-    for (const markdown of [unlimited.markdown, diff.markdown]) {
+    for (const markdown of [full.markdown, diff.markdown]) {
       for (const line of markdown.split('\n')) expect(unparseSpans(parseSpans(line))).toBe(line);
     }
   });

@@ -26,9 +26,6 @@ _No matching entities found._
 {% for verifier in verifiers %}
 - `{{ verifier.target }}`{% if let Some(loc) = verifier.loc %} (`{{ loc }}`){% endif %}{{ verifier.badges }} — verifies {{ verifier.entities }}
 {%- endfor %}
-{%- if verifiers_omitted > 0 %}
-- _+{{ verifiers_omitted }} more verifier(s) — pass `--max-tokens 0`_
-{%- endif %}
 
 _Verifiers are resolved anchors, not executed by `ael` — run your test suite._
 {%- endif %}
@@ -39,9 +36,6 @@ _Verifiers are resolved anchors, not executed by `ael` — run your test suite._
 {% for a in related_anchors %}
 - `{{ a.anchor }}` (`{{ a.entity }}`) → `{{ a.file }}:{{ a.start_line }}-{{ a.end_line }}`{{ a.badges }}
 {%- endfor %}
-{%- if related_anchors_omitted > 0 %}
-- _+{{ related_anchors_omitted }} more related anchor(s) — pass `--max-tokens 0`_
-{%- endif %}
 {% for a in unresolved_anchors %}
 - `{{ a.anchor }}` (`{{ a.entity }}`) → [UNRESOLVED — symbol missing or ambiguous]
 {%- endfor %}
@@ -88,9 +82,5 @@ _Legend: {{ legend }}._
 {% for gate in remaining_gates %}
 - {{ gate }}
 {%- endfor %}
-{%- endif %}
-{%- if let Some(footer) = omitted_footer %}
-
-_{{ footer }}_
 {%- endif %}
 {%- endif %}

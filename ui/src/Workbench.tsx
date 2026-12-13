@@ -55,7 +55,7 @@ export function atPerspective(
           open: search.open,
           ports: search.ports,
           spot: search.spot,
-          budget: search.budget,
+          contextScope: search.contextScope,
           snippets: search.snippets,
         }
       : {}),

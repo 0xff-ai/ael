@@ -492,11 +492,9 @@ async fn api_context_keys(
 /// Most `key` parameters one context request may seed.
 const MAX_CONTEXT_KEYS: usize = 512;
 
-/// Query of the context endpoints: `max_tokens` (absent or `0`: unlimited), `snippets` (default
-/// `true`), and `format=markdown`, which wraps the envelope as `{ envelope, markdown }` with the
-/// Markdown `ael inspect` would print.
+/// Context defaults to full scope with snippets. Markdown wraps the envelope alongside its rendering.
 struct ContextQuery {
-    max_tokens: usize,
+    scope: ael_engine::ContextScope,
     snippets: bool,
     markdown: bool,
 }
@@ -517,7 +515,10 @@ impl ContextQuery {
             Ok(first)
         };
         Ok(Self {
-            max_tokens: parse_token_budget(single("max_tokens")?)?,
+            scope: single("scope")?
+                .unwrap_or("full")
+                .parse()
+                .map_err(|_| ApiRejection::bad_request("scope must be full or essential"))?,
             snippets: parse_flag(single("snippets")?, true, "snippets")?,
             markdown: parse_markdown_format(single("format")?)?,
         })
@@ -532,14 +533,14 @@ async fn context_response(
     query: ContextQuery,
 ) -> Result<Response, ApiRejection> {
     let ContextQuery {
-        max_tokens,
+        scope,
         snippets,
         markdown,
     } = query;
     let request = CliContextRequest {
         targets,
         snippets,
-        max_tokens,
+        scope,
     };
     let (root, rendered) = state
         .run_engine(ws, move |engine| request.evaluate(engine))
@@ -799,31 +800,6 @@ fn validate_entity_key(value: &str) -> Result<(), ApiRejection> {
     Ok(())
 }
 
-fn parse_bounded_uint(
-    raw: &str,
-    allow_zero: bool,
-    err_msg: &'static str,
-) -> Result<usize, ApiRejection> {
-    let valid = (allow_zero && raw == "0")
-        || (!raw.is_empty()
-            && raw.len() <= 7
-            && raw.as_bytes()[0].is_ascii_digit()
-            && raw.as_bytes()[0] != b'0'
-            && raw.bytes().all(|b| b.is_ascii_digit()));
-    if !valid {
-        return Err(ApiRejection::bad_request(err_msg));
-    }
-    raw.parse::<usize>()
-        .map_err(|_| ApiRejection::bad_request(err_msg))
-}
-
-fn parse_token_budget(value: Option<&str>) -> Result<usize, ApiRejection> {
-    match value {
-        None => Ok(0),
-        Some(raw) => parse_bounded_uint(raw, true, "max_tokens must be a non-negative integer"),
-    }
-}
-
 /// `format=markdown` asks for the rendered Markdown beside the JSON; `json` or absent does not.
 fn parse_markdown_format(value: Option<&str>) -> Result<bool, ApiRejection> {
     match value {
@@ -847,12 +823,12 @@ fn parse_flag(value: Option<&str>, default: bool, name: &str) -> Result<bool, Ap
 }
 
 fn parse_positive_line(value: Option<&str>) -> Result<usize, ApiRejection> {
-    let Some(raw) = value else {
-        return Err(ApiRejection::bad_request(
-            "start and end must be 1-based line numbers",
-        ));
-    };
-    parse_bounded_uint(raw, false, "start and end must be 1-based line numbers")
+    let invalid = || ApiRejection::bad_request("start and end must be 1-based line numbers");
+    let raw = value.ok_or_else(invalid)?;
+    if raw.len() > 7 || raw.starts_with('0') || !raw.bytes().all(|b| b.is_ascii_digit()) {
+        return Err(invalid());
+    }
+    raw.parse().map_err(|_| invalid())
 }
 
 fn parse_revision(value: Option<&str>) -> Result<Option<GitRev>, ApiRejection> {
@@ -1395,23 +1371,23 @@ mod tests {
         let repo = fixture_repo();
         let server = serve_uds(&repo);
 
-        // Bare shape: the envelope only, unlimited by default.
+        // Bare shape: the envelope only, full by default.
         let bare: Value = server
             .client
             .get_json("/api/w/self/context/component.fixture")
             .await
             .unwrap();
         assert!(bare.get("markdown").is_none());
-        assert_eq!(bare["budget"]["kind"], "unlimited");
+        assert_eq!(bare["scope"], "full");
         assert_eq!(bare["roots"][0]["id"], "fixture");
 
         // `format=markdown` adds the rendered inspect output next to the same envelope.
         let rendered: Value = server
             .client
-            .get_json("/api/w/self/context/component.fixture?max_tokens=2500&format=markdown")
+            .get_json("/api/w/self/context/component.fixture?scope=essential&format=markdown")
             .await
             .unwrap();
-        assert_eq!(rendered["envelope"]["budget"]["kind"], "max");
+        assert_eq!(rendered["envelope"]["scope"], "essential");
         assert_eq!(rendered["envelope"]["roots"][0]["id"], "fixture");
         let markdown = rendered["markdown"].as_str().unwrap();
         assert!(
@@ -1426,7 +1402,7 @@ mod tests {
         let server = serve_uds(&repo);
         for query in [
             "context?path=src/lib.rs&format=markdown",
-            "context?max_tokens=10",
+            "context?scope=full",
         ] {
             let err = server
                 .client

@@ -23,9 +23,7 @@ describe('shellSearch', () => {
     ['head', 'HEAD;rm'],
     ['strict', 'yes'],
     ['rule', 'Drop Table'],
-    ['budget', -1],
-    ['budget', 1.5],
-    ['budget', 10_000_000],
+    ['contextScope', 'invalid'],
     ['overlays', 'Flows;x'],
     ['spot', 'not a key'],
   ])('drops an invalid %s instead of failing the route', (field, value) => {

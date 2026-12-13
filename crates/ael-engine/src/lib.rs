@@ -29,8 +29,7 @@ pub mod spec_fs;
 
 pub use crate::bound::{AnchorResolution, BoundWorkspace, ImportPrecedence};
 pub use crate::context::{
-    AnchorLockKind, ContextEnvelope, ContextOptions, DEFAULT_MAX_TOKENS, SnippetOptions,
-    TokenBudget, UnresolvedAnchor,
+    AnchorLockKind, ContextEnvelope, ContextOptions, ContextScope, SnippetOptions, UnresolvedAnchor,
 };
 pub use crate::contract::{EditContractBatch, EditContractItem};
 pub use crate::diff::{

@@ -4,10 +4,10 @@ use std::{fmt, path::PathBuf};
 
 use ael_engine::schema::RenderedContext;
 use ael_engine::{
-    CheckOptions, CheckReport, ContextOptions, DEFAULT_GIT_WINDOW, DEFAULT_RECONCILE_LIMIT,
-    DiffReport, DiffTarget, EditContractBatch, Engine, EngineResult, GitRev, HistoryBatch,
-    LockReport, MapReport, ReconcileOptions, ReconcileReport, RepoScan, ScanOptions, ShowQuery,
-    ShowReport, SnippetOptions, TokenBudget,
+    CheckOptions, CheckReport, ContextOptions, ContextScope, DEFAULT_GIT_WINDOW,
+    DEFAULT_RECONCILE_LIMIT, DiffReport, DiffTarget, EditContractBatch, Engine, EngineResult,
+    GitRev, HistoryBatch, LockReport, MapReport, ReconcileOptions, ReconcileReport, RepoScan,
+    ScanOptions, ShowQuery, ShowReport, SnippetOptions,
 };
 use ael_model::EntityKind;
 use clap::Args;
@@ -244,7 +244,7 @@ impl CliRpc for CliHistoryRequest {
 pub(crate) struct CliContextRequest {
     pub(crate) targets: Vec<String>,
     pub(crate) snippets: bool,
-    pub(crate) max_tokens: usize,
+    pub(crate) scope: ContextScope,
 }
 
 impl CliRpc for CliContextRequest {
@@ -255,7 +255,7 @@ impl CliRpc for CliContextRequest {
     fn evaluate(&self, engine: &mut Engine) -> EngineResult<RenderedContext> {
         let opts = ContextOptions {
             snippets: self.snippets.then(SnippetOptions::default),
-            budget: TokenBudget::from_max(self.max_tokens),
+            scope: self.scope,
         };
         let envelope = engine.context(&self.targets, &opts)?;
         Ok(RenderedContext {

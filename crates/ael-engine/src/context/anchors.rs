@@ -1,9 +1,10 @@
 //! Live code anchor resolution (reusing [`crate::bound::BoundWorkspace`] and batched Git
 //! dirty-line detection) and bounded snippet extraction on [`ContextBuilder`].
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 use std::fmt::Write as _;
 use std::fs;
+use std::io::Read as _;
 
 use ael_model::{Entity, VerifierRef};
 
@@ -11,6 +12,7 @@ use crate::bound::AnchorResolution;
 use crate::context::{
     AnchorLockKind, CodeSnippet, ContextBuilder, ResolvedAnchor, SnippetOptions, UnresolvedAnchor,
 };
+use crate::session::MAX_SOURCE_BYTES;
 
 impl ContextBuilder<'_> {
     pub(crate) fn resolve_anchors(
@@ -198,7 +200,10 @@ impl ContextBuilder<'_> {
         });
 
         let mut seen_spans = BTreeSet::new();
-        let mut file_cache: BTreeMap<String, Vec<String>> = BTreeMap::new();
+        // Anchors are grouped by file within each priority. Keep only the current file.
+        let mut current_file = None;
+        let mut source = String::new();
+        let mut lines = Vec::new();
         let mut out = Vec::new();
         let mut used_bytes = 0usize;
         let max_lines = options.max_lines.max(1);
@@ -212,15 +217,30 @@ impl ContextBuilder<'_> {
                 continue;
             }
 
-            let lines = match file_cache.entry(anchor.file.clone()) {
-                std::collections::btree_map::Entry::Occupied(entry) => entry.into_mut(),
-                std::collections::btree_map::Entry::Vacant(entry) => {
-                    let Ok(text) = fs::read_to_string(repo_root.join(&anchor.file)) else {
-                        continue;
-                    };
-                    entry.insert(text.lines().map(str::to_string).collect())
+            if current_file != Some(&anchor.file) {
+                current_file = Some(&anchor.file);
+                lines = Vec::new();
+                source.clear();
+                let Ok(file) = fs::File::open(repo_root.join(&anchor.file)) else {
+                    continue;
+                };
+                if !file
+                    .metadata()
+                    .is_ok_and(|m| m.is_file() && m.len() <= MAX_SOURCE_BYTES)
+                {
+                    continue;
                 }
-            };
+                // Bound the read even if the file grows after the metadata check.
+                if file
+                    .take(MAX_SOURCE_BYTES + 1)
+                    .read_to_string(&mut source)
+                    .is_err()
+                    || source.len() as u64 > MAX_SOURCE_BYTES
+                {
+                    continue;
+                }
+                lines = source.lines().collect();
+            }
 
             if lines.is_empty() || anchor.start_line == 0 || anchor.start_line > lines.len() {
                 continue;

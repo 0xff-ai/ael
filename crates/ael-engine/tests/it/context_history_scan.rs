@@ -4,10 +4,10 @@ use std::fmt::Write as _;
 use ael_ast::SymbolIndex;
 use ael_engine::context::ContextBuilder;
 use ael_engine::{
-    AnchorLockKind, BoundWorkspace, ContextEnvelope, ContextOptions, DEFAULT_HISTORY_COMMIT_LIMIT,
-    Engine, EngineConfig, HistoryGitProvenance, HistoryReport, ProvenanceEvent, RepoScan,
-    ScanOptions, ShowEntityDetail, ShowReport, SnippetOptions, TokenBudget, UnresolvedAnchor,
-    effective_ignore_filter, init_workspace_with_auto_ignores,
+    AnchorLockKind, BoundWorkspace, ContextEnvelope, ContextOptions, ContextScope,
+    DEFAULT_HISTORY_COMMIT_LIMIT, Engine, EngineConfig, HistoryGitProvenance, HistoryReport,
+    ProvenanceEvent, RepoScan, ScanOptions, ShowEntityDetail, ShowReport, SnippetOptions,
+    UnresolvedAnchor, effective_ignore_filter, init_workspace_with_auto_ignores,
 };
 use ael_model::{
     CodeRef, Confidentiality, DataIntegrity, Effect, EntityKey, EntityKind, FileRef, GlobRef,
@@ -42,7 +42,7 @@ fn ctx(bound: &BoundWorkspace<'_>, query: &str) -> ContextEnvelope {
     ctx_with(bound, query, ContextOptions::default())
 }
 
-/// Build the envelope for one query with explicit snippet and budget options.
+/// Build the envelope for one query with explicit snippet and scope options.
 fn ctx_with(bound: &BoundWorkspace<'_>, query: &str, options: ContextOptions) -> ContextEnvelope {
     build_context(bound, &[query.to_owned()], &options)
 }
@@ -139,7 +139,7 @@ fn component_spec(id: &str, statement: &str) -> String {
 }
 
 #[test]
-fn context_builds_transitive_footprints_snippets_and_respects_token_budget() {
+fn context_builds_transitive_footprints_snippets() {
     let repo = TestRepo::non_git();
     let mut long_fn = String::from("pub fn entry_fn() {\n");
     for i in 0..35 {
@@ -190,7 +190,7 @@ fn context_builds_transitive_footprints_snippets_and_respects_token_budget() {
                 "id": "durability",
                 "category": "safety",
                 "statement": "Ledger writes must flush before ack.",
-                "scope": [{"kind": "state", "id": "core::ledger"}]
+                "scope": [{"kind": "operation", "id": "core::leaf"}, {"kind": "state", "id": "core::ledger"}]
             })),
         ],
         vec![
@@ -219,11 +219,10 @@ fn context_builds_transitive_footprints_snippets_and_respects_token_budget() {
             max_lines: 6,
             max_total_bytes: 1024,
         }),
-        budget: TokenBudget::DEFAULT,
+        scope: ContextScope::Full,
     };
     let bound = BoundWorkspace::new(repo.root(), &graph, &index);
     let env = build_context(&bound, &["operation.core::entry".into()], &opts);
-    assert!(!env.truncated);
     assert_eq!(env.snippets.len(), 1); // scoped to direct anchors of `operation.core::entry` (entry_fn deduplicated across 2 anchors)
     let entry_fp = env
         .operation_footprints
@@ -246,17 +245,16 @@ fn context_builds_transitive_footprints_snippets_and_respects_token_budget() {
     assert!(!md.contains("- `operation.core::entry` `when`:"));
     assert!(!md.contains("- `operation.core::leaf` `when`:"));
 
-    // Tight budget triggers shedding and clamping while respecting `max_tokens`.
-    let tight = build_context(
+    // A callee's invariant is transitive for the caller.
+    let essential = ctx_with(
         &bound,
-        &["operation.core::entry".into()],
-        &ContextOptions {
-            snippets: Some(SnippetOptions::default()),
-            budget: TokenBudget::from_max(90),
+        "operation.core::entry",
+        ContextOptions {
+            scope: ContextScope::Essential,
+            snippets: None,
         },
     );
-    assert!(tight.truncated);
-    assert!(TokenBudget::estimate(&tight.render_markdown()) <= 90);
+    assert!(!present(&essential).contains(&key(EntityKind::Invariant, "durability")));
 
     // Unresolved anchor reporting.
     let broken_graph = Graph::build_with_overlays(
@@ -384,24 +382,31 @@ fn scan_escapes_globs_and_emits_file_anchors() {
 }
 
 #[test]
-fn binary_search_token_budget_sheds_tiers_and_preserves_roots_and_invariants() {
+fn context_projection_preserves_roots_and_invariants() {
     let repo = TestRepo::non_git();
     let mut entities = vec![
         entity(json!({"kind": "component", "id": "root", "statement": "Primary root component"})),
         entity(json!({
             "kind": "invariant",
             "id": "core_safety",
-            "statement": "Root invariant must never be shed under budget pressure",
+            "statement": "Root invariant applies to every state",
+            "scope": [{ "kind": "component", "id": "root" }]
+        })),
+        entity(json!({
+            "kind": "constraint",
+            "id": "storage",
+            "category": "compatibility",
+            "statement": "Support local storage.",
             "scope": [{ "kind": "component", "id": "root" }]
         })),
     ];
-    for i in 0..24 {
+    for i in 0..2 {
         entities.push(entity(json!({
             "kind": "state",
             "id": format!("root::state_{i:02}"),
             "component": { "kind": "component", "id": "root" },
             "form": "store",
-            "statement": format!("Detailed architectural state store #{i} with enough prose to consume token budget cleanly across multiple lines.")
+            "statement": format!("Detailed architectural state store #{i}.")
         })));
     }
     let graph = Graph::build_with_overlays(
@@ -413,75 +418,28 @@ fn binary_search_token_budget_sheds_tiers_and_preserves_roots_and_invariants() {
     );
     let index = SymbolIndex::default();
 
-    let env = build_context(
-        &BoundWorkspace::new(repo.root(), &graph, &index),
-        &["component.root".to_string()],
-        &ContextOptions {
-            snippets: None,
-            budget: TokenBudget::from_max(260),
-        },
-    );
-    assert!(env.truncated);
-    assert!(env.estimated_tokens <= 260, "got {}", env.estimated_tokens);
-    assert!(
-        env.entities
-            .iter()
-            .any(|e| e.key == EntityKey::new(EntityKind::Component, "root"))
-    );
-    assert!(
-        env.entities
-            .iter()
-            .any(|e| e.key == EntityKey::new(EntityKind::Invariant, "core_safety"))
-    );
-    let kept_states = env
-        .entities
-        .iter()
-        .filter(|e| e.key.kind == EntityKind::State)
-        .count();
-    assert!(
-        kept_states > 0 && kept_states < 24,
-        "expected partial shedding of states, kept {kept_states}"
-    );
-
-    // Budget shedding must also drop verbose non-root Requirements before clamping hides the root.
-    let mut req_entities = vec![entity(json!({
-        "kind": "component",
-        "id": "focus",
-        "statement": "Primary requested component.",
-        "satisfies": (0..8)
-            .map(|i| json!({"kind": "requirement", "id": format!("req_{i:02}")}))
-            .collect::<Vec<_>>()
-    }))];
-    for i in 0..8 {
-        req_entities.push(entity(json!({
-            "kind": "requirement",
-            "id": format!("req_{i:02}"),
-            "statement": format!("Verbose requirement #{i} repeating lots of context words to consume budget space rapidly across paragraphs and clauses.")
-        })));
+    let bound = BoundWorkspace::new(repo.root(), &graph, &index);
+    let roots = ["component.root".into(), "state.root::state_01".into()];
+    for scope in [ContextScope::Full, ContextScope::Essential] {
+        let env = build_context(
+            &bound,
+            &roots,
+            &ContextOptions {
+                scope,
+                snippets: None,
+            },
+        );
+        let keys = present(&env);
+        assert!(keys.contains(&key(EntityKind::Component, "root")));
+        assert!(keys.contains(&key(EntityKind::State, "root::state_01")));
+        assert!(keys.contains(&key(EntityKind::Invariant, "core_safety")));
+        assert!(keys.contains(&key(EntityKind::Constraint, "storage")));
+        assert_eq!(
+            keys.contains(&key(EntityKind::State, "root::state_00")),
+            scope == ContextScope::Full
+        );
+        assert!(env.entities[..2].iter().all(|e| env.roots.contains(&e.key)));
     }
-    let req_graph = Graph::build(req_entities, Vec::new());
-    let req_env = build_context(
-        &BoundWorkspace::new(repo.root(), &req_graph, &index),
-        &["component.focus".to_string()],
-        &ContextOptions {
-            snippets: None,
-            budget: TokenBudget::from_max(120),
-        },
-    );
-    let req_md = req_env.render_markdown();
-    assert!(
-        req_md.contains("component.focus"),
-        "requested root must remain visible under tight budget:\n{req_md}"
-    );
-    let kept_reqs = req_env
-        .entities
-        .iter()
-        .filter(|e| e.key.kind == EntityKind::Requirement)
-        .count();
-    assert!(
-        kept_reqs < 8,
-        "non-root requirements must shed, kept {kept_reqs}"
-    );
 }
 
 #[test]
@@ -530,14 +488,14 @@ fn hub_context_skips_uses_peer_internals_and_protects_root_owned_states() {
         entity(json!({
             "kind": "component",
             "id": "peer_b",
-            "statement": "Persistence peer with lengthy summary to consume budget cleanly across lines."
+            "statement": "Persistence peer."
         })),
     ];
     for i in 0..8 {
         entities.push(entity(json!({
             "kind": "component",
             "id": format!("extra_peer_{i}"),
-            "statement": format!("Extra peer #{i} with enough description prose to trigger Phase A shedding under tight budget."),
+            "statement": format!("Extra peer #{i}."),
             "uses": [{ "kind": "component", "id": "dispatch" }]
         })));
     }
@@ -545,13 +503,13 @@ fn hub_context_skips_uses_peer_internals_and_protects_root_owned_states() {
     let index = SymbolIndex::default();
 
     let bound = BoundWorkspace::new(repo.root(), &graph, &index);
-    // 1. Unbounded: peer_a's internal decision and private invariant are NOT pulled.
+    // Full scope: peer_a's internal decision and private invariant are NOT pulled.
     let full = build_context(
         &bound,
         &["component.dispatch".to_string()],
         &ContextOptions {
             snippets: None,
-            budget: TokenBudget::Unlimited,
+            scope: ContextScope::Full,
         },
     );
     assert!(
@@ -574,40 +532,18 @@ fn hub_context_skips_uses_peer_internals_and_protects_root_owned_states() {
         "uses-only peer's internal decision must not flood hub context"
     );
 
-    // 2. Under tight budget: peer components are shed before root-owned state or root decision.
-    let tight = build_context(
+    let essential = ctx_with(
         &bound,
-        &["component.dispatch".to_string()],
-        &ContextOptions {
+        "component.dispatch",
+        ContextOptions {
+            scope: ContextScope::Essential,
             snippets: None,
-            budget: TokenBudget::from_max(220),
         },
     );
-    assert!(tight.truncated);
-    assert!(tight.estimated_tokens <= 220);
-    assert!(
-        tight
-            .entities
-            .iter()
-            .any(|e| e.key == EntityKey::new(EntityKind::State, "dispatch::dispatch_state")),
-        "root-owned state must survive Phase A peer shedding"
-    );
-    assert!(
-        tight
-            .entities
-            .iter()
-            .any(|e| e.key == EntityKey::new(EntityKind::Decision, "dispatch_dec")),
-        "root decision must survive budget shedding"
-    );
-    let kept_components = tight
-        .entities
-        .iter()
-        .filter(|e| e.key.kind == EntityKind::Component)
-        .count();
-    assert!(
-        kept_components < 11,
-        "expected peer components to be shed first, kept {kept_components}"
-    );
+    let keys = present(&essential);
+    assert!(keys.contains(&key(EntityKind::Decision, "dispatch_dec")));
+    assert!(!keys.contains(&key(EntityKind::State, "dispatch::dispatch_state")));
+    assert!(!keys.contains(&key(EntityKind::Component, "peer_a")));
 }
 
 #[test]
@@ -764,7 +700,7 @@ ael.Flow("charge_flow") {
 }
 
 #[test]
-fn context_projects_bounds_and_sheds_dangling_bindings() {
+fn context_projects_bounds_without_dangling_bindings() {
     let repo = TestRepo::non_git();
     let mut entities = vec![
         entity(json!({"kind": "component", "id": "root", "statement": "Root component."})),
@@ -815,7 +751,7 @@ fn context_projects_bounds_and_sheds_dangling_bindings() {
                 "id": metric,
                 "unit": "ms",
                 "scope": [{"kind": "component", "id": "root"}],
-                "statement": format!("Performance measure #{i} consuming token budget.")
+                "statement": format!("Performance measure #{i}.")
             })),
             entity(json!({
                 "kind": "requirement",
@@ -830,7 +766,7 @@ fn context_projects_bounds_and_sheds_dangling_bindings() {
             entity(json!({
                 "kind": "component",
                 "id": peer,
-                "statement": format!("Peer component #{i} forcing shedding."),
+                "statement": format!("Peer component #{i}."),
                 "uses": [{"kind": "component", "id": "root"}]
             })),
         ]);
@@ -869,25 +805,23 @@ fn context_projects_bounds_and_sheds_dangling_bindings() {
         [CodeRef::File(FileRef::new("proto/rpc.proto"))]
     );
 
-    // Shedding never leaves bindings or bounds pointing at entities it dropped.
     let env = ctx_with(
         &bound,
         "component.root",
         ContextOptions {
             snippets: None,
-            budget: TokenBudget::from_max(220),
+            scope: ContextScope::Essential,
         },
     );
-    assert!(env.truncated);
     let kept = present(&env);
-    assert!(kept.len() < 25, "expected shedding, kept {}", kept.len());
+    assert_eq!(kept, BTreeSet::from([key(EntityKind::Component, "root")]));
     let mut dangling: Vec<&EntityKey> = Vec::new();
     dangling.extend(env.impl_bindings.keys().filter(|k| !kept.contains(*k)));
     dangling.extend(env.security_bindings.keys().filter(|k| !kept.contains(*k)));
     dangling.extend(env.measure_bounds.keys().filter(|k| !kept.contains(*k)));
     assert!(
         dangling.is_empty(),
-        "dangling entries for shed entities: {dangling:?}"
+        "dangling entries for excluded entities: {dangling:?}"
     );
 }
 
@@ -932,7 +866,7 @@ fn snippet_byte_truncation_matches_end_line_and_respects_tiny_budget() {
                     max_lines: 40,
                     max_total_bytes,
                 }),
-                budget: TokenBudget::Unlimited,
+                scope: ContextScope::Full,
             },
         );
         assert_eq!(env.snippets.len(), 1, "{max_total_bytes}");
@@ -949,6 +883,19 @@ fn snippet_byte_truncation_matches_end_line_and_respects_tiny_budget() {
             "{snip:?}"
         );
     }
+
+    // A file can grow after indexing. Skip its snippet without losing its anchor.
+    repo.write("src/lib.rs", &"x".repeat(2 * 1024 * 1024 + 1));
+    let env = ctx_with(
+        &bound,
+        "operation.core::demo",
+        ContextOptions {
+            snippets: Some(SnippetOptions::default()),
+            ..ContextOptions::default()
+        },
+    );
+    assert!(!env.resolved_anchors.is_empty());
+    assert!(env.snippets.is_empty());
 }
 
 #[test]
@@ -992,7 +939,7 @@ security.Bind(ref.component("vault").operation("unseal")) { sanitizes = [ref.inv
     );
     let opts = ContextOptions {
         snippets: None,
-        budget: TokenBudget::Unlimited,
+        scope: ContextScope::Full,
     };
     let env = inspect(&mut engine, &["component.vault"], opts);
     let binding = |kind, id| &env.security_bindings[&key(kind, id)];
@@ -1135,7 +1082,7 @@ impl.Bind(ref.invariant("wal_before_balance")) {
 }
 
 #[test]
-fn inspect_scopes_snippets_caps_related_anchors_and_enforced_effects() {
+fn inspect_scopes_snippets_includes_related_anchors_and_enforced_effects() {
     let (_repo, mut engine) = engine_with(
         &kcl(r#"import ext.ops
 
@@ -1166,7 +1113,7 @@ impl.Bind(ref.invariant("no_blocking")) {
 
 ael.Flow("hot_loop") {
     mode = "loop"
-    title = "Fixture", statement = "Latency-critical loop whose long explanation is shed under a tight budget without dropping its forbidden effect."
+    title = "Fixture", statement = "Latency-critical loop."
     steps = [ref.component("core").operation("hot_path")]
     effects = ael.EffectSpec { forbids = ["io"] }
 }
@@ -1189,23 +1136,15 @@ ael.Flow("hot_loop") {
     );
     engine.lock().unwrap();
 
-    // `--snippets` renders ONLY the operation's own anchor, caps related anchors at 5, and
-    // records the remainder in the `omitted` ledger.
     let opts = ContextOptions {
         snippets: Some(SnippetOptions::default()),
-        budget: TokenBudget::DEFAULT,
+        scope: ContextScope::Full,
     };
     let env = inspect(&mut engine, &["operation.core::hot_path"], opts);
     assert_eq!(env.snippets.len(), 1);
     assert_eq!(env.snippets[0].file, "src/hot.rs");
     assert!(env.snippets[0].body.contains("pub fn hot_fn"));
-    assert!(
-        env.omitted
-            .iter()
-            .any(|o| o.kind == "related anchors" && o.count == 3),
-        "expected 3 omitted related anchors: {:?}",
-        env.omitted
-    );
+    assert!(env.render_markdown().contains("h7"));
     assert_md(
         &env.render_markdown(),
         &[
@@ -1217,18 +1156,9 @@ ael.Flow("hot_loop") {
         &[],
     );
 
-    // `--max-tokens 0` disables the related anchor cap cleanly.
     let opts = ContextOptions {
         snippets: None,
-        budget: TokenBudget::Unlimited,
-    };
-    let unlimited = inspect(&mut engine, &["operation.core::hot_path"], opts);
-    assert!(unlimited.omitted.is_empty(), "{:?}", unlimited.omitted);
-
-    // An enforced `Flow.effects.forbids` survives budget shedding.
-    let opts = ContextOptions {
-        snippets: None,
-        budget: TokenBudget::from_max(250),
+        scope: ContextScope::Essential,
     };
     let tight = inspect(&mut engine, &["flow.hot_loop"], opts);
     assert!(present(&tight).contains(&key(EntityKind::Flow, "hot_loop")));
@@ -1237,7 +1167,7 @@ ael.Flow("hot_loop") {
 }
 
 #[test]
-fn inspect_renders_inherited_forbids_and_ranks_root_checks_ahead_of_cap() {
+fn inspect_renders_inherited_forbids_and_ranks_root_checks_first() {
     let peers: Vec<String> = (0..12).map(|i| format!("aaa_peer_test_{i:02}")).collect();
     let extra_tests: String = peers
         .iter()
@@ -1317,7 +1247,7 @@ impl.Bind(ref.invariant("wal_order")) {{
         "{:?}",
         env.resolved_anchors
     );
-    assert!(!env.hard_clamped, "normal context must not hard-clamp");
+    assert!(env.render_markdown().contains("aaa_peer_test_11"));
 }
 
 #[test]

@@ -11,7 +11,7 @@ export const SnapshotIndex = z.object({
 
 export const EntitySnapshot = z.object({
   context: RenderedContext,
-  mandatory: z.array(z.string()),
+  essential: z.array(z.string()),
   history: HistoryReport,
 });
 

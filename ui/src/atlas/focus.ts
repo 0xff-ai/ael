@@ -1,5 +1,5 @@
 // What the atlas emphasises on top of a fixed drawing: the entity in focus and what it touches,
-// a flow's steps in order, the Agent Spotlight's budget classes, marks rolled up onto drawn
+// a flow's steps in order, the Agent Spotlight's scope classes, marks rolled up onto drawn
 // nodes, and which edges the overlays show. Pure, and none of it feeds the layout, so turning
 // any of it on or off never moves a node.
 
@@ -7,6 +7,7 @@ import { bodyOf, stepMeta } from '../ael/body';
 import type { Graph } from '../ael/graph';
 import { keyOf } from '../ael/keys';
 import type { DiffMark, MarkData } from '../ael/marks';
+import type { ContextScope } from '../ael/schema';
 import type { Overlay } from '../ael/search';
 import type { AtlasEdge, AtlasRel, Projection } from './projection';
 
@@ -107,44 +108,31 @@ const isRail = (p: Projection, key: string): boolean => p.rail.some((g) => g.key
 
 // ---------------------------------------------------------------- spotlight
 
-export type SpotClass = 'root' | 'kept' | 'shed' | 'out';
+export type SpotClass = 'root' | 'kept' | 'related' | 'out';
 
-/** The three envelopes a spotlight reads: unlimited, at the budget, and at one token. */
 interface SpotEnvelopes {
-  envelope: Iterable<string>;
-  included: Iterable<string>;
-  mandatory: Iterable<string>;
+  full: readonly string[];
+  essential: readonly string[];
+  scope: ContextScope;
 }
 
 export interface Spotlight {
   root: string;
   /** Per drawn node or rail entry: the strongest class of anything standing as it. */
   classes: ReadonlyMap<string, SpotClass>;
-  /** Drawn nodes and rail entries standing for an entity no budget can shed. */
-  mandatory: ReadonlySet<string>;
+  essential: ReadonlySet<string>;
 }
 
-const STRENGTH: Record<SpotClass, number> = { root: 3, kept: 2, shed: 1, out: 0 };
-
-/**
- * The spotlight on `root`: what the 2-hop envelope holds, what a budget keeps of it, and what it
- * sheds (the envelope minus the kept set), rolled up onto what is drawn. `mandatory` is what a
- * one-token budget still keeps: the root, its decisions, and its direct invariants and
- * constraints, which the engine never sheds.
- */
 export function spotlightOf(p: Projection, root: string, sets: SpotEnvelopes): Spotlight {
-  const kept = new Set(sets.included);
   const classes = new Map<string, SpotClass>();
-  const raise = (key: string, cls: SpotClass) => {
-    const at = p.standsFor.get(key);
-    if (at === undefined) return;
-    const was = classes.get(at);
-    if (was === undefined || STRENGTH[cls] > STRENGTH[was]) classes.set(at, cls);
-  };
-  for (const key of sets.envelope) raise(key, kept.has(key) ? 'kept' : 'shed');
-  for (const key of kept) raise(key, 'kept');
-  raise(root, 'root');
-  return { root, classes, mandatory: new Set(rollUp(p, sets.mandatory)) };
+  const essential = new Set(rollUp(p, sets.essential));
+  // Write weaker highlights first so the strongest wins when entities share a node.
+  for (const key of rollUp(p, sets.full))
+    classes.set(key, sets.scope === 'full' ? 'kept' : 'related');
+  for (const key of essential) classes.set(key, 'kept');
+  const at = p.standsFor.get(root);
+  if (at !== undefined) classes.set(at, 'root');
+  return { root, classes, essential };
 }
 
 /** A drawn node's or rail entry's class: anything the envelope never reached is `out`. */

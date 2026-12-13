@@ -2950,7 +2950,7 @@ fn map_inspect_history_and_diff_cli_dispatch() {
     // Exercise one hermetic real-`git` CLI interop commit so bidirectional gix <-> git CLI state stays covered.
     repo.git(&["commit", "--allow-empty", "-qm", "chore: git cli interop"]);
 
-    // `map`, `inspect` (`--kind`, `--all`, `--snippets`, `--max-tokens`), and `history`
+    // `map`, `inspect` (`--kind`, `--all`, `--snippets`, `--scope`), and `history`
     let map_json: Value = serde_json::from_str(&ael_stdout(root, &["map", "--json"])).unwrap();
     assert_eq!(map_json["components"][0]["id"], "fixture");
 
@@ -2970,19 +2970,19 @@ fn map_inspect_history_and_diff_cli_dispatch() {
     assert!(ctx_md.contains("component.fixture"), "{ctx_md}");
     assert!(ctx_md.contains("pub fn tick"), "{ctx_md}");
 
-    let ctx_tight: Value = serde_json::from_str(&ael_stdout(
+    let essential: Value = serde_json::from_str(&ael_stdout(
         root,
         &[
             "inspect",
             "operation.fixture::tick",
             "--snippets",
-            "--max-tokens",
-            "20",
+            "--scope",
+            "essential",
             "--json",
         ],
     ))
     .unwrap();
-    assert_eq!(ctx_tight["truncated"], true);
+    assert_eq!(essential["scope"], "essential");
 
     let history_json: Value = serde_json::from_str(&ael_stdout(
         root,
@@ -4425,11 +4425,10 @@ fn ael_ui_http_api_serves_reports_relativizes_paths_and_enforces_boundaries() {
     let (status, _, body) = http_request(
         &addr,
         "GET",
-        "/api/w/self/context/operation.fixture%3A%3Atick?max_tokens=400",
+        "/api/w/self/context/operation.fixture%3A%3Atick?scope=essential",
     );
     assert_eq!(status, 200);
-    assert_eq!(body["budget"]["kind"], "max");
-    assert_eq!(body["budget"]["tokens"], 400);
+    assert_eq!(body["scope"], "essential");
 
     let (status, _, body) = http_request(&addr, "GET", "/api/w/self/diff?a=HEAD~1&b=HEAD");
     assert_eq!(status, 200);
@@ -4462,7 +4461,7 @@ fn ael_ui_http_api_serves_reports_relativizes_paths_and_enforces_boundaries() {
     let (status, _, body) = http_request(
         &addr,
         "GET",
-        "/api/w/self/context/operation.fixture%3A%3Atick?max_tokens=-1",
+        "/api/w/self/context/operation.fixture%3A%3Atick?scope=unknown",
     );
     assert_eq!(status, 400);
     assert_eq!(body["error"]["code"], "bad_request");
@@ -5274,7 +5273,7 @@ ael.Invariant("engine_single") {
 }
 ael.Flow("hot_loop") {
     mode = "loop"
-    title = "Fixture", statement = "Latency-critical main tick loop with a long explanation that a tight token budget sheds before anything it enforces."
+    title = "Fixture", statement = "Latency-critical main tick loop."
     steps = [ref.component("engine").operation("tick")]
     effects = ael.EffectSpec { forbids = ["io"] }
 }
@@ -5290,12 +5289,11 @@ ael.Flow("hot_loop") {
         "inspect",
         "component.engine",
         "operation.engine::tick",
-        "--max-tokens",
-        "120",
+        "--scope",
+        "essential",
     ];
     let printed = success_stdout(run_ael(root, &args), &args);
-    // The budget sheds the flow, so its forbids line and the invariant order come from state
-    // that the JSON envelope does not carry.
+    // The enforcing flow is outside essential scope, but its obligations still apply.
     assert!(!printed.contains("### Flows"), "{printed}");
     for expected in [
         "invariant.tick_bounded",

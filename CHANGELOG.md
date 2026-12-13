@@ -32,6 +32,9 @@ and [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- **Breaking** — Removed `--max-tokens`, the HTTP `max_tokens` parameter and Rust `TokenBudget`.
+  `ael inspect` defaults to full context. Use `--scope essential` for roots, direct invariants,
+  constraints and root decisions. Workbench offers the same two scopes in Agent Spotlight.
 - Moved the four guides into [handbook/](handbook/) and unified `ael doc` inside the CLI.
 - Use `ael skill` to list, read, install, or remove `ael-init`, `ael-edit`, and `ael-code`.
   `ael hook` leaves skills alone. Use `ael skill show init|edit|code` in place of `ael doc skill`.

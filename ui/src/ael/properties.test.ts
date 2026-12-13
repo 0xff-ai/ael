@@ -88,7 +88,7 @@ const validShellSearchGen: gs.PrintableGenerator<ShellSearch> = gs.composite((tc
   if (tc.draw(gs.booleans())) out.head = tc.draw(revisionGen);
   if (tc.draw(gs.booleans())) out.strict = tc.draw(gs.booleans());
   if (tc.draw(gs.booleans())) out.rule = tc.draw(ruleGen);
-  if (tc.draw(gs.booleans())) out.budget = tc.draw(gs.integers({ minValue: 0, maxValue: 20_000 }));
+  if (tc.draw(gs.booleans())) out.contextScope = tc.draw(gs.booleans()) ? 'essential' : 'full';
   if (tc.draw(gs.booleans())) out.snippets = tc.draw(gs.booleans());
   if (tc.draw(gs.booleans())) out.raw = tc.draw(gs.booleans());
   if (tc.draw(gs.booleans())) out.spec = tc.draw(gs.booleans());
@@ -112,7 +112,7 @@ const SHELL_KEYS = [
   'head',
   'strict',
   'rule',
-  'budget',
+  'contextScope',
   'snippets',
   'raw',
   'spec',
@@ -311,10 +311,6 @@ describe('Hegel properties: shellSearch', () => {
       const qs = defaultStringifySearch(valid);
       const reparsed = shellSearch.parse(defaultParseSearch(qs));
       expect(reparsed).toEqual(valid);
-      if (valid.budget !== undefined) {
-        expect(typeof reparsed.budget).toBe('number');
-        expect(reparsed.budget).toBe(valid.budget);
-      }
     }, HEGEL_SETTINGS));
 
   it('withMark and marksOf preserve canonical order and toggle cleanly', () =>
@@ -557,7 +553,7 @@ describe('Hegel properties: moves between subjects', () => {
     'open',
     'spot',
     'ports',
-    'budget',
+    'contextScope',
     'snippets',
     'tab',
   ] as const;
@@ -586,7 +582,7 @@ describe('Hegel properties: moves between subjects', () => {
         expect(k in doc, `${k} must not ride along to the document`).toBe(false);
         expect(k in atSpec(reading, target), `${k} must not ride along to the spec`).toBe(false);
       }
-      for (const k of ['overlays', 'open', 'spot', 'ports', 'budget', 'snippets'] as const) {
+      for (const k of ['overlays', 'open', 'spot', 'ports', 'contextScope', 'snippets'] as const) {
         expect(k in atMap(reading, target), `${k} must not ride along from a document`).toBe(false);
       }
       const onMap = atMap(

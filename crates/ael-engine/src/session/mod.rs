@@ -48,6 +48,7 @@ pub use self::reports::{
     ShowReport, SourceSlice,
 };
 
+pub(crate) const MAX_SOURCE_BYTES: u64 = 2 * 1024 * 1024;
 const MAX_CHECK_BASELINES: usize = 8;
 type ChangeBaseResolutions = BTreeMap<GitRev, Result<String, String>>;
 
@@ -626,7 +627,7 @@ impl Engine {
         Ok(crate::history::HistoryBatch { items })
     }
 
-    /// Build a deterministic, self-renderable token-budgeted [`ContextEnvelope`] for `queries`.
+    /// Build a deterministic, self-renderable [`ContextEnvelope`] for `queries`.
     ///
     /// # Errors
     /// Returns an error if `.ael/` is missing or fails to compile.
@@ -1264,7 +1265,6 @@ impl Engine {
         end: usize,
     ) -> EngineResult<SourceSlice> {
         const MAX_SOURCE_LINES: usize = 400;
-        const MAX_SOURCE_BYTES: u64 = 2 * 1024 * 1024;
 
         let rel = self.confine_workspace_file(file)?;
         if start == 0 || end == 0 {

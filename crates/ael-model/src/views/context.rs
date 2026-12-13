@@ -1,7 +1,6 @@
-//! Pure-Rust context envelope wire DTOs shared between `ael-engine` and `ael-wasm`.
+//! Context projection and wire DTOs shared between `ael-engine` and `ael-wasm`.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::num::NonZeroUsize;
 
 use serde::{Deserialize, Serialize};
 
@@ -10,123 +9,320 @@ use crate::entity::{
     MergedSecurityBinding,
 };
 use crate::graph::{ConfigGateSpec, ParsedBound, ParsedTradeoff};
+use crate::{EdgeRel, EntityKind, ForbiddenOrigin, Graph, OpTransitiveClosure};
 
-/// Default token budget for [`ContextEnvelope`] rendering (`2500` tokens).
-pub const DEFAULT_MAX_TOKENS: usize = 2500;
-
-/// Typed token budget replacing sentinel `0` values.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(tag = "kind", content = "tokens", rename_all = "snake_case")]
+/// Which entities to return around the requested roots.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, strum::EnumString)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-pub enum TokenBudget {
-    Unlimited,
-    Max(NonZeroUsize),
+#[serde(rename_all = "lowercase")]
+#[strum(serialize_all = "lowercase")]
+pub enum ContextScope {
+    /// The complete semantic neighborhood, including transitive operation dependencies.
+    #[default]
+    Full,
+    /// Roots, their direct invariants and constraints, and decisions governing the roots.
+    Essential,
 }
 
-impl TokenBudget {
-    /// Default token budget (`2500` tokens).
-    pub const DEFAULT: Self = Self::Max(match NonZeroUsize::new(DEFAULT_MAX_TOKENS) {
-        Some(n) => n,
-        None => unreachable!(),
-    });
+/// Shared by native context construction and the offline Workbench snapshot.
+pub struct ContextNeighborhood {
+    pub direct_invariants: BTreeSet<EntityKey>,
+    pub entity_distance: BTreeMap<EntityKey, u8>,
+    pub closures: BTreeMap<EntityKey, OpTransitiveClosure>,
+    roots: BTreeSet<EntityKey>,
+    included: BTreeSet<EntityKey>,
+    essential: BTreeSet<EntityKey>,
+}
 
-    /// Deterministic character-based token estimate (`ceil(chars / 4)`).
-    #[must_use]
-    pub fn estimate(text: &str) -> usize {
-        text.chars().count().div_ceil(4)
-    }
-
-    /// Convert a `usize` flag value (`0` = unlimited, `> 0` = bounded).
-    #[must_use]
-    pub const fn from_max(max_tokens: usize) -> Self {
-        match NonZeroUsize::new(max_tokens) {
-            Some(n) => Self::Max(n),
-            None => Self::Unlimited,
-        }
-    }
-
-    /// Numeric limit if bounded.
-    #[must_use]
-    pub const fn limit(self) -> Option<usize> {
-        match self {
-            Self::Unlimited => None,
-            Self::Max(n) => Some(n.get()),
-        }
-    }
-
-    /// Clamp `text` to this budget, returning `(clamped_text, was_truncated)`.
-    /// When `text` ends with an `_Omitted: ..._` or `_Truncated to ..._` footer line and the
-    /// budget can accommodate both the truncation marker and footer, clamps the body and preserves
-    /// the footer so agents still see how to expand omitted sections.
-    #[must_use]
-    pub fn clamp(self, text: &str) -> (String, bool) {
-        let Some(max_tokens) = self.limit() else {
-            return (text.to_string(), false);
+impl ContextNeighborhood {
+    /// Roots precede all other entities in both projections.
+    pub fn keys(&self, scope: ContextScope) -> impl Iterator<Item = &EntityKey> {
+        let keys = match scope {
+            ContextScope::Full => &self.included,
+            ContextScope::Essential => &self.essential,
         };
-        if Self::estimate(text) <= max_tokens {
-            return (text.to_string(), false);
+        self.roots.iter().chain(keys.difference(&self.roots))
+    }
+
+    pub fn new(graph: &Graph, root_keys: BTreeSet<EntityKey>) -> Self {
+        // Track minimum semantic distance from roots (`0` = root, `1` = direct owned/obligation,
+        // `2` = peer/flow/transitive).
+        let mut entity_distance: BTreeMap<EntityKey, u8> = BTreeMap::new();
+        for root in &root_keys {
+            record_dist(&mut entity_distance, root, 0);
         }
-        let max_chars = max_tokens.saturating_mul(4);
-        let marker = "\n... [TRUNCATED]\n";
-        let marker_chars = marker.chars().count();
 
-        let (body, trailing_footer) = split_trailing_footer(text);
-        let footer_chars = trailing_footer.map_or(0, |f| f.chars().count());
+        // Direct invariants & constraints applicable to roots (queried, preserved by a root, or
+        // scoping one).
+        let mut direct_invariants: BTreeSet<EntityKey> = BTreeSet::new();
+        for root in &root_keys {
+            if matches!(root.kind, EntityKind::Invariant | EntityKind::Constraint) {
+                direct_invariants.insert(root.clone());
+            }
+        }
 
-        if let Some(footer) = trailing_footer
-            && max_chars > marker_chars + footer_chars + 16
+        // 1-hop semantic neighborhood + config dependents. `Forbids` / `ForbidsPer` edges stay
+        // out of the expansion: effective forbids come from `graph.forbidden_component_origins()`.
+        let mut included: BTreeSet<EntityKey> = root_keys.clone();
+        let mut non_peer_entities: BTreeSet<EntityKey> = root_keys.clone();
+        for root in &root_keys {
+            let neighbors = graph
+                .outgoing(root)
+                .iter()
+                .map(|edge| (&edge.rel, &edge.dst))
+                .chain(
+                    graph
+                        .incoming(root)
+                        .iter()
+                        .map(|edge| (&edge.rel, &edge.src)),
+                );
+            for (rel, other) in neighbors {
+                if matches!(rel, EdgeRel::Forbids | EdgeRel::ForbidsPer) {
+                    continue;
+                }
+                included.insert(other.clone());
+                if matches!(other.kind, EntityKind::Invariant | EntityKind::Constraint) {
+                    direct_invariants.insert(other.clone());
+                    record_dist(&mut entity_distance, other, 1);
+                    non_peer_entities.insert(other.clone());
+                } else if matches!(rel, EdgeRel::Uses | EdgeRel::UsesPart) {
+                    record_dist(&mut entity_distance, other, 2);
+                } else {
+                    non_peer_entities.insert(other.clone());
+                    record_dist(&mut entity_distance, other, 1);
+                }
+            }
+
+            if root.kind == EntityKind::Config {
+                let dependents = graph.config_dependents_of(root);
+                for dep in &dependents {
+                    record_dist(&mut entity_distance, dep, 1);
+                }
+                included.extend(dependents.iter().cloned());
+                non_peer_entities.extend(dependents);
+            }
+        }
+
+        // Peer components reached only through uses do not contribute their internals.
+        let first_hop: Vec<_> = non_peer_entities.iter().cloned().collect();
+        for key in &first_hop {
+            if matches!(
+                key.kind,
+                EntityKind::Component
+                    | EntityKind::Operation
+                    | EntityKind::State
+                    | EntityKind::Flow
+            ) {
+                // Direct obligation if `key` is a root or directly owned by a root component.
+                let is_locus = root_keys.contains(key)
+                    || graph
+                        .owning_component(key)
+                        .is_some_and(|owner| root_keys.contains(&owner));
+                let hop_dist = if is_locus { 1 } else { 2 };
+
+                let mut include = |other: &EntityKey| {
+                    if is_locus
+                        && matches!(other.kind, EntityKind::Invariant | EntityKind::Constraint)
+                    {
+                        direct_invariants.insert(other.clone());
+                    }
+                    non_peer_entities.insert(other.clone());
+                    record_dist(&mut entity_distance, other, hop_dist);
+                    included.insert(other.clone());
+                };
+
+                for edge in graph.outgoing(key) {
+                    if !matches!(edge.rel, EdgeRel::Forbids | EdgeRel::ForbidsPer)
+                        && matches!(
+                            edge.dst.kind,
+                            EntityKind::Invariant | EntityKind::Assumption | EntityKind::Constraint
+                        )
+                    {
+                        include(&edge.dst);
+                    }
+                }
+                for edge in graph.incoming(key) {
+                    if !matches!(edge.rel, EdgeRel::Forbids | EdgeRel::ForbidsPer)
+                        && matches!(
+                            edge.src.kind,
+                            EntityKind::Invariant
+                                | EntityKind::Constraint
+                                | EntityKind::Decision
+                                | EntityKind::Flow
+                        )
+                    {
+                        include(&edge.src);
+                    }
+                }
+            }
+            if matches!(
+                key.kind,
+                EntityKind::Requirement
+                    | EntityKind::Constraint
+                    | EntityKind::Invariant
+                    | EntityKind::Config
+                    | EntityKind::Component
+            ) {
+                let neighbors = graph
+                    .incoming(key)
+                    .iter()
+                    .map(|edge| &edge.src)
+                    .chain(graph.outgoing(key).iter().map(|edge| &edge.dst));
+                for other in neighbors {
+                    if matches!(other.kind, EntityKind::Measure | EntityKind::Tradeoff) {
+                        non_peer_entities.insert(other.clone());
+                        record_dist(&mut entity_distance, other, 2);
+                        included.insert(other.clone());
+                    }
+                }
+            }
+        }
+
+        // Memoize transitive operation closures so each locus op is computed at most once.
+        let mut closure_cache: BTreeMap<EntityKey, OpTransitiveClosure> = BTreeMap::new();
+        for op_key in first_hop
+            .iter()
+            .filter(|key| key.kind == EntityKind::Operation)
         {
-            let budget_chars = max_chars - marker_chars - footer_chars;
-            let cut_byte = body
-                .char_indices()
-                .nth(budget_chars)
-                .map_or(body.len(), |(idx, _)| idx);
-            let prefix = &body[..cut_byte];
-            let line_cut = prefix.rfind('\n').unwrap_or(prefix.len());
-            let mut out = String::with_capacity(line_cut + marker.len() + footer.len());
-            out.push_str(&prefix[..line_cut]);
-            out.push_str(marker);
-            out.push_str(footer);
-            return (out, true);
+            let closure = graph.transitive_closure_for_op(op_key);
+            for state_key in closure.reads.iter().chain(closure.writes.iter()) {
+                let is_local_state = graph
+                    .owning_component(state_key)
+                    .is_some_and(|owner| root_keys.contains(&owner));
+                let state_dist = if is_local_state { 1 } else { 2 };
+                included.insert(state_key.clone());
+                non_peer_entities.insert(state_key.clone());
+                record_dist(&mut entity_distance, state_key, state_dist);
+                for edge in graph.incoming(state_key) {
+                    if matches!(
+                        edge.src.kind,
+                        EntityKind::Invariant | EntityKind::Constraint
+                    ) {
+                        if is_local_state {
+                            direct_invariants.insert(edge.src.clone());
+                        }
+                        included.insert(edge.src.clone());
+                        non_peer_entities.insert(edge.src.clone());
+                        record_dist(&mut entity_distance, &edge.src, state_dist);
+                    }
+                }
+            }
+            for gate in &closure.config_gates {
+                let cfg_key: EntityKey = gate.gate.config.clone().into();
+                included.insert(cfg_key.clone());
+                non_peer_entities.insert(cfg_key.clone());
+                record_dist(&mut entity_distance, &cfg_key, 1);
+            }
+            for callee in closure.called_ops.iter().chain(std::iter::once(op_key)) {
+                let is_self_op = callee == op_key;
+                let callee_dist = if is_self_op { 1 } else { 2 };
+                for edge in graph.outgoing(callee) {
+                    if matches!(
+                        edge.dst.kind,
+                        EntityKind::Invariant | EntityKind::Constraint | EntityKind::Assumption
+                    ) {
+                        included.insert(edge.dst.clone());
+                        non_peer_entities.insert(edge.dst.clone());
+                        record_dist(&mut entity_distance, &edge.dst, callee_dist);
+                    }
+                }
+                for edge in graph.incoming(callee) {
+                    if matches!(
+                        edge.src.kind,
+                        EntityKind::Invariant | EntityKind::Constraint
+                    ) {
+                        included.insert(edge.src.clone());
+                        non_peer_entities.insert(edge.src.clone());
+                        record_dist(&mut entity_distance, &edge.src, callee_dist);
+                    }
+                }
+                for dec in graph.decisions_for(callee) {
+                    included.insert(dec.key.clone());
+                    non_peer_entities.insert(dec.key.clone());
+                    record_dist(&mut entity_distance, &dec.key, callee_dist);
+                }
+            }
+            closure_cache.insert(op_key.clone(), closure);
         }
 
-        if max_chars <= marker_chars {
-            let clamped: String = text.chars().take(max_chars).collect();
-            return (clamped, true);
+        // Governing decisions, gated configs, invariant assumptions, and tradeoff internals.
+        let mut essential = direct_invariants.clone();
+        let entity_snapshot: Vec<EntityKey> = included.iter().cloned().collect();
+        for key in &entity_snapshot {
+            let key_dist = entity_distance.get(key).copied().unwrap_or(2);
+            if non_peer_entities.contains(key) {
+                for dec in graph.decisions_for(key) {
+                    if root_keys.contains(key) {
+                        essential.insert(dec.key.clone());
+                    }
+                    let dec_dist = if root_keys.contains(key) || direct_invariants.contains(key) {
+                        1
+                    } else {
+                        2
+                    };
+                    included.insert(dec.key.clone());
+                    record_dist(&mut entity_distance, &dec.key, dec_dist);
+                }
+            }
+            for gate in graph.entity_config_gates(key) {
+                let cfg_key: EntityKey = gate.gate.config.into();
+                included.insert(cfg_key.clone());
+                record_dist(&mut entity_distance, &cfg_key, key_dist.min(2));
+            }
+            if key.kind == EntityKind::Invariant {
+                for edge in graph.outgoing(key) {
+                    if edge.dst.kind == EntityKind::Assumption {
+                        included.insert(edge.dst.clone());
+                        record_dist(
+                            &mut entity_distance,
+                            &edge.dst,
+                            if direct_invariants.contains(key) {
+                                1
+                            } else {
+                                2
+                            },
+                        );
+                    }
+                }
+            }
+            if key.kind == EntityKind::Tradeoff
+                && let Some(trd) = graph.tradeoff(key)
+            {
+                for v in trd.spec.via {
+                    included.insert(v.clone());
+                    record_dist(&mut entity_distance, &v, 2);
+                }
+                for a in trd.spec.assumes {
+                    let k: EntityKey = a.into();
+                    included.insert(k.clone());
+                    record_dist(&mut entity_distance, &k, 2);
+                }
+                for side in trd.spec.sides {
+                    for m in side.measures {
+                        let k: EntityKey = m.into();
+                        included.insert(k.clone());
+                        record_dist(&mut entity_distance, &k, 2);
+                    }
+                }
+            }
         }
-        let budget_chars = max_chars - marker_chars;
-        let cut_byte = text
-            .char_indices()
-            .nth(budget_chars)
-            .map_or(text.len(), |(idx, _)| idx);
-        let prefix = &text[..cut_byte];
-        let line_cut = prefix.rfind('\n').unwrap_or(prefix.len());
-        let mut out = String::with_capacity(line_cut + marker.len());
-        out.push_str(&prefix[..line_cut]);
-        out.push_str(marker);
-        (out, true)
+
+        essential.retain(|key| graph.entities.contains_key(key));
+        Self {
+            roots: root_keys,
+            included,
+            essential,
+            direct_invariants,
+            entity_distance,
+            closures: closure_cache,
+        }
     }
 }
 
-fn split_trailing_footer(text: &str) -> (&str, Option<&str>) {
-    let trimmed = text.trim_end_matches('\n');
-    let Some(last_nl) = trimmed.rfind('\n') else {
-        return (text, None);
-    };
-    let last_line = &trimmed[last_nl + 1..];
-    if (last_line.starts_with("_Omitted: ") || last_line.starts_with("_Truncated to "))
-        && last_line.ends_with('_')
-    {
-        (&text[..last_nl], Some(&text[last_nl..]))
-    } else {
-        (text, None)
-    }
-}
-
-impl Default for TokenBudget {
-    fn default() -> Self {
-        Self::DEFAULT
-    }
+fn record_dist(map: &mut BTreeMap<EntityKey, u8>, key: &EntityKey, dist: u8) {
+    map.entry(key.clone())
+        .and_modify(|d| *d = (*d).min(dist))
+        .or_insert(dist);
 }
 
 /// Transitive execution footprint for an included `Operation`.
@@ -249,15 +445,6 @@ pub struct EffectiveForbid {
     pub reason: Option<String>,
 }
 
-/// Machine-readable summary of a section omitted or capped under a finite token budget.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-pub struct OmittedSection {
-    pub kind: String,
-    pub count: usize,
-    pub retrieve: String,
-}
-
 /// Deterministic, self-renderable context envelope tailored for an engineering target.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
@@ -331,15 +518,113 @@ pub struct ContextEnvelope {
         schemars(with = "BTreeMap<String, MergedSecurityBinding>")
     )]
     pub security_bindings: BTreeMap<EntityKey, MergedSecurityBinding>,
-    pub budget: TokenBudget,
-    pub estimated_tokens: usize,
-    pub truncated: bool,
-    #[serde(default)]
-    pub hard_clamped: bool,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub omitted: Vec<OmittedSection>,
+    pub scope: ContextScope,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub compile_errors: Vec<String>,
+}
+
+/// Effective forbid origins can be resolved once and reused across a workspace snapshot.
+pub type ForbiddenOrigins = BTreeMap<EntityKey, BTreeMap<EntityKey, ForbiddenOrigin>>;
+
+impl ContextEnvelope {
+    /// Project graph metadata for the selected entities. Callers supply their own
+    /// operation footprints, config gates, and source information.
+    pub fn from_entities(
+        graph: &Graph,
+        forbidden_origins: &ForbiddenOrigins,
+        roots: Vec<EntityKey>,
+        entities: Vec<Entity>,
+        scope: ContextScope,
+    ) -> Self {
+        let mut entity_bounds = BTreeMap::new();
+        let mut measure_bounds = BTreeMap::new();
+        let mut tradeoffs = Vec::new();
+        let mut component_deps = BTreeMap::new();
+        let mut effective_forbids: BTreeMap<EntityKey, Vec<EffectiveForbid>> = BTreeMap::new();
+        let mut impl_bindings: BTreeMap<EntityKey, MergedImplBinding> = BTreeMap::new();
+        let mut security_bindings: BTreeMap<EntityKey, MergedSecurityBinding> = BTreeMap::new();
+
+        for entity in &entities {
+            if let Some(b) = graph.impl_bindings.get(&entity.key) {
+                impl_bindings.insert(entity.key.clone(), b.clone());
+            }
+            if let Some(b) = graph.security_bindings.get(&entity.key) {
+                security_bindings.insert(entity.key.clone(), b.clone());
+            }
+            match entity.key.kind {
+                EntityKind::Requirement | EntityKind::Invariant | EntityKind::Constraint => {
+                    let bounds = graph.bounds_for_entity(&entity.key);
+                    if !bounds.is_empty() {
+                        entity_bounds.insert(entity.key.clone(), bounds);
+                    }
+                }
+                EntityKind::Measure => {
+                    let bounds = graph.bounds_for_measure(&entity.key);
+                    if !bounds.is_empty() {
+                        measure_bounds.insert(entity.key.clone(), bounds);
+                    }
+                }
+                EntityKind::Tradeoff => {
+                    if let Some(trd) = graph.tradeoff(&entity.key) {
+                        tradeoffs.push(trd);
+                    }
+                }
+                EntityKind::Component => {
+                    let component = entity.as_component().expect("component body");
+                    let mut uses = component.uses.clone();
+                    uses.sort_by(|a, b| a.target.cmp(&b.target));
+                    let mut forbids = component.forbids.clone();
+                    forbids.sort_by(|a, b| a.target.cmp(&b.target));
+                    if !uses.is_empty() || !forbids.is_empty() {
+                        component_deps.insert(entity.key.clone(), ComponentDeps { uses, forbids });
+                    }
+
+                    // Populate effective (direct + ancestor-inherited) forbids deduplicated by
+                    // `(declared_by, declared_target)` so child components never miss parent rules.
+                    if let Some(origin_map) = forbidden_origins.get(&entity.key) {
+                        let mut seen_rules = BTreeSet::new();
+                        let mut eff_list = Vec::new();
+                        for origin in origin_map.values() {
+                            let declared_target = origin.entry.target.key();
+                            if seen_rules.insert((&origin.declared_by, declared_target.clone())) {
+                                let declared_by = (origin.declared_by != entity.key)
+                                    .then(|| origin.declared_by.clone());
+                                eff_list.push(EffectiveForbid {
+                                    target: declared_target,
+                                    declared_by,
+                                    reason: origin.entry.reason.clone(),
+                                });
+                            }
+                        }
+                        eff_list.sort();
+                        if !eff_list.is_empty() {
+                            effective_forbids.insert(entity.key.clone(), eff_list);
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+
+        Self {
+            roots,
+            entities,
+            scope,
+            entity_bounds,
+            measure_bounds,
+            tradeoffs,
+            component_deps,
+            effective_forbids,
+            impl_bindings,
+            security_bindings,
+            operation_footprints: Vec::new(),
+            config_gates: Vec::new(),
+            resolved_anchors: Vec::new(),
+            unresolved_anchors: Vec::new(),
+            snippets: Vec::new(),
+            compile_errors: Vec::new(),
+        }
+    }
 }
 
 /// An entity context paired with the Markdown `ael inspect` prints for it.

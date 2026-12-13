@@ -642,7 +642,7 @@ function frameDim(p: CanvasProps, key: string, highlighting: boolean): string {
 const SPOT_FILL: Record<SpotClass, string> = {
   root: 'bg-invert text-on-invert',
   kept: 'bg-yellow text-bar',
-  shed: 'bg-ground text-secondary',
+  related: 'bg-ground text-secondary',
   out: 'bg-ground text-ink',
 };
 
@@ -689,7 +689,7 @@ function NodeView({
   const marks = p.marks.get(key);
   const trust = p.trust?.glyphs.get(key) ?? [];
   const steps = p.steps ? p.highlight.steps.get(key) : undefined;
-  const mandatory = p.spotlight?.mandatory.has(key) ?? false;
+  const essential = p.spotlight?.essential.has(key) ?? false;
   const selected = p.selected === key;
   const lit = highlighting && litKeys.has(key);
   const forbidden = forbidRole === 'forbidden';
@@ -721,7 +721,7 @@ function NodeView({
       ? 'border-dashed border-forbid'
       : node.stub
         ? 'border-dashed border-rail'
-        : spot === 'shed'
+        : spot === 'related'
           ? `border-dashed ${LAYER_BORDER[layerOf(kind)]}`
           : LAYER_BORDER[layerOf(kind)];
   const fill = container
@@ -742,7 +742,7 @@ function NodeView({
     node.parts === undefined ? undefined : partsText(node.parts),
     forbidden ? 'forbidden' : forbidRole === 'partial' ? 'contains forbidden component' : undefined,
     spot === undefined || spot === 'out' ? undefined : spot === 'root' ? 'spotlight root' : spot,
-    mandatory ? 'mandatory' : undefined,
+    essential ? 'essential' : undefined,
     ...markWords(marks),
     ...trust,
     steps === undefined ? undefined : `step ${steps.join(', ')}`,
@@ -789,7 +789,7 @@ function NodeView({
           <span
             // biome-ignore lint/suspicious/noArrayIndexKey: a title's lines never reorder
             key={i}
-            className={`truncate leading-[18px] ${card.mono ? 't-mono' : 't-strong'} ${spot === 'shed' ? 'line-through' : ''}`}
+            className={`truncate leading-[18px] ${card.mono ? 't-mono' : 't-strong'}`}
           >
             {line}
           </span>
@@ -884,7 +884,7 @@ function NodeView({
         if (e.pointerType !== 'touch') onHover(undefined);
       }}
     >
-      {mandatory && (
+      {essential && (
         <span
           aria-hidden
           className="pointer-events-none absolute -inset-[5px] border-[1.5px] border-ink"
