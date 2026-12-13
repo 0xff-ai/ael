@@ -1,7 +1,7 @@
 //! Thin CLI wrapper around the per-worktree AEL daemon and [`ael_engine::Engine`].
 
-mod commands_doc;
 mod daemon;
+mod docs;
 mod doctor;
 mod hook;
 mod install;
@@ -415,7 +415,7 @@ enum Commands {
     },
     /// Read guides, compact KCL templates, rules, and command reference offline.
     Doc {
-        /// Guides (`overview`, `onboarding`, `authoring`, `workflow`, `kcl.mod`), `schema`, `rules`, `languages`, schema/rule names, or `commands`. Omit for index.
+        /// Handbook (`overview`, `onboarding`, `authoring`, `workflow`), `kcl.mod`, `schema`, `rules`, `languages`, schema/rule names, or `commands`. Omit for index.
         topics: Vec<String>,
         /// Show full schema tables, examples, and unabridged rule guidance.
         #[arg(long)]
@@ -701,7 +701,7 @@ fn dispatch(
             command.run(root, out)?;
             Ok(ExitCode::SUCCESS)
         }
-        Commands::Doc { topics, full, json } => match commands_doc::doc_report(&topics, full) {
+        Commands::Doc { topics, full, json } => match docs::doc_report(&topics, full) {
             Ok(report) => {
                 write_report(out, json, true, &report, || report.render_markdown())?;
                 Ok(ExitCode::SUCCESS)

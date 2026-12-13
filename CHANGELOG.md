@@ -32,6 +32,7 @@ and [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- Moved the four guides into [handbook/](handbook/) and unified `ael doc` inside the CLI.
 - Use `ael skill` to list, read, install, or remove `ael-init`, `ael-edit`, and `ael-code`.
   `ael hook` leaves skills alone. Use `ael skill show init|edit|code` in place of `ael doc skill`.
 

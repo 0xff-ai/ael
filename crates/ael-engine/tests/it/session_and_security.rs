@@ -3,8 +3,8 @@ use std::fs;
 use ael_ast::{SymbolIndex, SymbolKind};
 use ael_engine::{
     AnchorResolution, CheckOptions, CheckReport, ContextOptions, DEFAULT_HISTORY_COMMIT_LIMIT,
-    DiffTarget, Engine, EngineConfig, EngineError, GitRepo, GitRev, GuideTopic, KnownFindings,
-    ShowQuery, SpecDir, SpecPath,
+    DiffTarget, Engine, EngineConfig, EngineError, GitRepo, GitRev, KnownFindings, ShowQuery,
+    SpecDir, SpecPath,
 };
 use ael_model::{AgentDiagnostic, EntityKind, Rule, Severity, SymbolRef};
 use ael_testkit::TestRepo;
@@ -1314,16 +1314,8 @@ fn extract_fenced_kcl_blocks(markdown: &str) -> Vec<String> {
     blocks
 }
 
-#[rstest]
-#[case::authoring(GuideTopic::Authoring, 3)]
-#[case::workflow(GuideTopic::Workflow, 1)]
-#[case::overview(GuideTopic::Overview, 0)]
-fn guides_publish_the_kcl_blocks_the_engine_instantiates(
-    #[case] topic: GuideTopic,
-    #[case] blocks: usize,
-) {
-    assert_eq!(extract_fenced_kcl_blocks(topic.markdown()).len(), blocks);
-}
+const AUTHORING: &str = include_str!("../../../../handbook/authoring.md");
+const WORKFLOW: &str = include_str!("../../../../handbook/workflow.md");
 
 /// Host entities that the `authoring.md` vertical-slice blocks name.
 const ACCOUNTS_SPEC: &str = r#"
@@ -1360,7 +1352,8 @@ impl.Bind(ref.component("gateway")) { owns = [impl.glob("src/gateway.rs")] }
 
 #[test]
 fn guide_kcl_blocks_compile_and_pass_strict_check_with_negative_extension_check() {
-    let blocks = extract_fenced_kcl_blocks(GuideTopic::Authoring.markdown());
+    let blocks = extract_fenced_kcl_blocks(AUTHORING);
+    assert_eq!(blocks.len(), 3);
     let settlement = "#[test]\nfn rejects_unbalanced_entry() {}\n";
 
     // 1. All three authoring.md blocks in one hermetic workspace with the files they name.
@@ -1405,7 +1398,8 @@ ext.Endpoint(ref.component("api"), "bad_put") {
     assert_error(&report, Rule::ModelSchema, "idempotency_header");
 
     // 3. The workflow.md migration block compiles against its host entities and passes `--strict --yes`.
-    let workflow = extract_fenced_kcl_blocks(GuideTopic::Workflow.markdown());
+    let workflow = extract_fenced_kcl_blocks(WORKFLOW);
+    assert_eq!(workflow.len(), 1);
     let mut repo = spec_repo(
         "guide_workflow",
         &kcl(WORKFLOW_HOSTS_SPEC),
@@ -1426,59 +1420,6 @@ ext.Endpoint(ref.component("api"), "bad_put") {
         })
         .expect("workflow guide Change block");
     assert_passed(&report);
-}
-
-/// Topics whose compact templates share modules and helpers with each other.
-const DOC_TOPICS: &[&str] = &["Component", "State", "Operation", "Flow", "impl.Bind"];
-
-fn compact_doc() -> ael_engine::DocReport {
-    let topics = DOC_TOPICS
-        .iter()
-        .map(|topic| (*topic).to_owned())
-        .collect::<Vec<_>>();
-    ael_engine::doc_reference(&topics, false).expect("variadic compact templates")
-}
-
-#[rstest]
-#[case::auto_set("# auto-set:")]
-#[case::inherits("# inherits Entity:")]
-#[case::check("# check:")]
-#[case::glob_helper("impl.glob(")]
-#[case::symbol_helper("impl.symbol(")]
-fn compact_doc_templates_render_each_extension_anchor(#[case] needle: &str) {
-    let md = compact_doc().render_markdown();
-    assert!(md.contains(needle), "missing {needle:?}:\n{md}");
-}
-
-#[test]
-fn doc_compact_templates_deduplicate_modules_and_reject_unknown_topics() {
-    let report = compact_doc();
-    assert!(!report.full);
-    assert_eq!(report.topics.len(), DOC_TOPICS.len());
-    assert!(
-        report
-            .sections
-            .iter()
-            .all(|section| section.kind == "schema")
-    );
-    let md = report.render_markdown();
-    assert!(!md.contains("# AEL ontology schema reference"));
-    // Each shared module heading and helper block is inlined exactly once.
-    for deduplicated in ["## Module `ael.arch`", "- `EffectSpec`"] {
-        assert_eq!(
-            md.matches(deduplicated).count(),
-            1,
-            "{deduplicated:?}:\n{md}"
-        );
-    }
-
-    // `schema` is live-extracted from KCL, so the guide parser redirects instead of parsing it.
-    let redirect = "schema".parse::<GuideTopic>().unwrap_err().to_string();
-    assert!(redirect.contains("ael doc schema"), "{redirect}");
-    let bogus = ["bogus-topic".to_owned()];
-    let err = ael_engine::doc_reference(&bogus, false).expect_err("unknown topic");
-    assert!(matches!(err, EngineError::UnknownTopic(ref topic) if topic == "bogus-topic"));
-    assert_eq!(err.code(), "invalid_input");
 }
 
 /// Four calls to the crate root's `TxDb::open` in one function body.
