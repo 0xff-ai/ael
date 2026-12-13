@@ -23,11 +23,11 @@ schema EffectSpec:
         } if (has and forbids), "EffectSpec cannot both declare and forbid the same effect"
 
 schema Operation[comp: ComponentRef, slug: str](Entity):
-    """Coarse boundary entry point or operation family owned by a `Component` (`<comp>::<slug>`).
+    """One caller contract owned by a `Component` (`<comp>::<slug>`). Share it across implementations with the same obligations.
 
     Cross-component `calls` require `Component.uses` (`arch/undeclared-call`) and respect `forbids` and `visibility`.
 
-    Do not model a dense algorithm or numeric kernel step by step. Declare its interface, invariants, assumptions and failure modes instead.
+    Check early returns, deferred work and partial failures. Keep a clause only if it changes what a caller or editor needs to know.
     """
     id = "${comp.id}::${slug}" if (comp and len(slug) > 0) else ""
     kind = "operation"
@@ -37,12 +37,12 @@ schema Operation[comp: ComponentRef, slug: str](Entity):
     effects?: [Effect] | EffectSpec # Direct hazards list or `EffectSpec` with transitive `forbids`.
     reads?: [StateRef] # `State` entities read here (checked against `State.access` and `Confidentiality`).
     writes?: [StateRef] # `State` entities mutated here (checked against `State.access` and `DataIntegrity`).
-    pre?: [str] # Obligations the caller must satisfy before invocation. Omit if none. Put configuration gates in `when`.
-    post?: [str] # Additional guarantees on success. Omit facts already expressed by the statement or effects. Describe failures in `errors`.
-    errors?: {str: str} # Map of error names/codes to failure conditions and caller semantics.
-    when?: [ConfigGate] # Config gates under which this operation is enabled.
+    pre?: [str] # What the caller must do before invoking the operation. Omit internal checks and configuration switches.
+    post?: [str] # Additional outcomes on normal return, including skips or deferrals. Qualify each by the paths where it holds. Omit claims already in the statement, effects or preserved invariants.
+    errors?: {str: str} # Map each failure to its consequence and the caller's remedy. Keep normal skips and deferrals out of this field.
+    when?: [ConfigGate] # Settings required to enable the operation. If only a guarantee changes, gate that guarantee.
     satisfies?: [RequirementRef] # `Requirement`s fulfilled by this operation.
-    preserves?: [InvariantRef] # `Invariant`s actively upheld by this operation.
+    preserves?: [InvariantRef] # Link the invariants this operation upholds. Keep each guarantee and its conditions on the invariant.
 
 schema Step[exec: OperationRef | FlowRef | ComponentRef]:
     """Qualified `Flow.steps` entry attaching an `action` summary and/or `on_error` recovery target.
@@ -74,7 +74,7 @@ schema Flow[slug: str](Entity):
     recovers?: [Ref] # Entities restored to a safe state (required when `mode == "recovery"`).
     steps: [OperationRef | FlowRef | ComponentRef | str | Step] # Non-empty ordered steps (bare refs, prose strings, or `ael.Step(...)`).
     effects?: [Effect] | EffectSpec # Hazards declared or transitively forbidden across all steps and `on_error` handlers. A `ComponentRef` step is not looked inside, so its operations' effects are not checked.
-    when?: [ConfigGate] # Config gates under which this flow runs.
+    when?: [ConfigGate] # Settings that select this path. Give mutually exclusive recovery paths separate gates.
     satisfies?: [RequirementRef] # `Requirement`s fulfilled by this flow.
     preserves?: [InvariantRef] # `Invariant`s upheld by this flow's ordering or recovery semantics.
 
@@ -83,7 +83,7 @@ schema Flow[slug: str](Entity):
         (recovers and len(recovers) > 0) if mode == "recovery", "Recovery flows must declare recovered targets"
 
 schema Config[comp: ComponentRef, slug: str](Entity):
-    """Configuration knob that alters behavior, invariants, or tradeoffs.
+    """A setting that changes behavior. Record a known setting even if it changes an outcome without disabling an operation.
 
     Referenced by `ConfigGate`. Both `values` and `default` may be omitted for open-ended
     caller-supplied config strings (e.g. a policy knob with one special value and a catch-all fallback).
@@ -92,19 +92,20 @@ schema Config[comp: ComponentRef, slug: str](Entity):
     --------
     ```kcl
     ael.Config(ref.component("storage"), "sync_mode") {
+        title = "Sync policy"
         set_at = "boot"
         values = ["off", "normal", "full"]
         default = "full"
-        statement = "Controls whether commits fsync the WAL before acknowledging callers."
+        statement = "Selects how long confirmation waits for stable storage."
     }
     ```
     """
     id = "${comp.id}::${slug}" if (comp and len(slug) > 0) else ""
     kind = "config"
     component: ComponentRef = comp
-    set_at: ConfigTiming = "boot" # When bound: `"compile"`, `"boot"` (default), or `"dynamic"`.
-    values?: [str] # Valid enumerated values (validated against `default` and `ConfigGate.any_of`; omit for open-ended strings).
-    default?: str # Default value when unset (must belong to `values` if declared; omit for open-ended or unset knobs).
+    set_at: ConfigTiming = "boot" # When the setting takes effect. Verify the timing. Omission means boot. Use dynamic for runtime changes.
+    values?: [str] # Exact choices checked against `default` and `ConfigGate.any_of`. For open values or numeric intervals, describe the domain and omit this list.
+    default?: str # Value used when unset. Omit if unknown. Must belong to `values` when declared.
 
     check:
         default in values if (default and values), "Default value must belong to declared values"

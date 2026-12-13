@@ -28,17 +28,15 @@ schema Use[comp: ComponentRef]:
     Examples
     --------
     ```kcl
-    ael.Use(ref.component("rdb")) {
-        purpose = "Streams full RDB snapshots on PSYNC2 fallback."
-        via = [ref.interface("rdb_format")]
-        parts = [ref.component("rdb").operation("bgsave_cmd")]
+    ael.Use(ref.component("accounts")) {
+        via = [ref.interface("balance_api")]
     }
     ```
     """
     target: ComponentRef = comp
     purpose?: str # Concise present-tense explanation of why the caller depends on `target`.
-    via?: [InterfaceRef] # Interfaces implemented by `target` (or its subtree) crossed by this dependency.
-    parts?: [OperationRef | StateRef | ConfigRef] # Target-owned `Operation`, `State`, or `Config` parts relied on.
+    via?: [InterfaceRef] # Name the interfaces this dependency actually crosses. The target or a child must implement them.
+    parts?: [OperationRef | StateRef | ConfigRef] # Target operations, state or settings relied on beyond the direct calls already declared.
 
     check:
         len(purpose.strip()) > 0 if purpose is not Undefined and purpose is not None, "Use purpose must be non-empty when set"
@@ -50,15 +48,14 @@ schema Forbid[comp: ComponentRef]:
     Examples
     --------
     ```kcl
-    ael.Forbid(ref.component("kcl_runtime")) {
-        per = [ref.invariant("model_zero_kcl_deps")]
-        reason = "Model crate must remain KCL-agnostic."
+    ael.Forbid(ref.component("api")) {
+        per = [ref.constraint("offline_import")]
     }
     ```
     """
     target: ComponentRef = comp
-    per?: [ConstraintRef | InvariantRef | DecisionRef] # Governing `Constraint`, `Invariant`, or `Decision` establishing this boundary.
-    reason?: str # Concise explanation surfaced in `arch/forbidden-dep` diagnostics.
+    per?: [ConstraintRef | InvariantRef | DecisionRef] # Link a shared rule here so each prohibition keeps the same rationale.
+    reason?: str # Give a reason specific to this boundary. Omit it if `per` already explains the prohibition.
 
     check:
         len(reason.strip()) > 0 if reason is not Undefined and reason is not None, "Forbid reason must be non-empty when set"

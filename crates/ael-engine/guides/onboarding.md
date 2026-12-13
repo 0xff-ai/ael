@@ -1,69 +1,66 @@
 # Brownfield onboarding
 
-An AEL spec is a set of automated fitness functions and edit contracts—not a mirror of directories or an inventory of functions. Every entity in `.ael/` must protect against a plausible future PR breaking something costly.
+Start with the change a maintainer would most want to catch. Follow it from the caller to the code that enforces the rule and the assertion that would fail. Use `ael doc authoring` for the worked example and the checks to make before you finish.
 
-## Meet-in-the-middle reflexion loop
+For a **scoped draft**, stay within the requested files. Model just that boundary. Report unrelated unowned files separately. Leave the manifest and ignore list intact. A partial draft can be useful while the repository still fails `ael check`.
 
-Never start by copying folders into components or turning observed one-way imports into `forbids`.
+## Find the owners
 
-1. **Form a top-down hypothesis first (C4 context & containers).** Read READMEs, design docs/ADRs, build manifests, deploy units, entrypoints, `CODEOWNERS`, and CI workflows. Write down your proposed conceptual components, intended dependency directions, and suspected high-risk paths, noting the source for each.
-2. **Gather bounded bottom-up facts.** Run `ael scan` (always bounded; pass `--path` and `--limit`, and use `--group-by file` on flat directories such as C repos). Follow truncated tables with `--section <name> --offset <N>`. Use `ael scan --jsonl` if you want custom `jq`/script slicing.
-3. **Write an ownership-only draft.** Run `ael init` if `.ael/kcl.mod` is missing, then author `.ael/system.k` with your conceptual components and `owns` globs (plus `[ael] ignore` for vendored/generated files). Group related subsystems under parent `Component`s (`parent = ref.component(...)`; no `owns` needed on parents; children inherit `forbids` and may set `visibility = "internal"`). Never invent catch-all components like `other` or `root` owning `src/**`.
-4. **Reconcile in the middle.** Run `ael reconcile`. Inspect every divergence (undeclared import), absence (unobserved `uses`), unowned prefix, cycle, and cross-boundary Git co-change pair. For each divergence decide:
-   - *Intended:* add `uses` with a concrete `purpose`. Name the interface in `via` when you can trace the crossing to an interface the provider implements.
-   - *Accidental debt:* record it; if enforcing a `forbids` boundary while migrating, add a waiver in `.ael/changes/<slug>.k` (`import ael.change`, `Waiver { rule = "arch/forbidden-dep", scope, reason }`).
-   - *Wrong boundary:* redraw components and re-run `ael reconcile`.
-5. **Add `forbids` only from stated intent.** An observed one-way import edge is evidence, not intent. Every `forbids` needs a concrete `reason` or governing `Decision`.
-6. **Deepen by risk (R0–R4).** Start with a costly change suggested by Git hotspots, co-change or trust boundaries. Follow `ael doc authoring`. Trace the success path, alternative configurations and failures before promising an outcome. Check callers and Go implicit interfaces with the LSP when available.
-7. **Inspect evidence as you go.** Use `ael scan --path <file> --anchors`. For non-indexed suites such as Tcl or Bats, read the test and give `impl.file` a `purpose` naming the assertion and what would break it. A file growing before a reply establishes ordering in that run. It cannot prove the data survived power loss.
-8. **Review the draft.** Run `ael check --depth` after each risky path. For a setting without references, check whether it limits a guarantee or changes a failure outcome. For a shared test file, verify each claim independently. Leave meaningful settings and legitimate shared tests in place even if an advisory remains.
+1. Read the relevant public promises, design decisions and source. Check entry points, build manifests, deployment units, CI and `CODEOWNERS` for responsibility. Where the code and the stated intent differ, report the discrepancy with both locations. Do not promise behavior the code lacks.
+2. Run `ael scan --path <prefix> --limit 15`. Use `--group-by file` in a flat directory. Continue a table with `--section <name> --offset <N>`. Use `--anchors` on a file to find exact code and test names. Check callers directly where imports miss a relationship.
+3. Run `ael init` if `.ael/kcl.mod` is missing and you are writing a spec. Start `.ael/system.k` with components and `impl.Bind` ownership. Split where ownership, a dependency rule or a trust boundary changes. A parent can group components without owning files. Children inherit prohibitions. Use `visibility = "internal"` to restrict access from outside the parent.
+4. Choose globs a maintainer would apply to the next file. For example, `src/plugins/**` can own future plugins with narrower globs for children. In a flat source tree, list the files that belong together. Never invent a catch-all component or ignore unowned code to make a check pass. Review generated and vendored files against the project's coverage policy.
 
-## Architectural taste
+## Check the dependencies
 
-- **Hide changeable decisions (Parnas):** Cut components around secrets costly to leak (storage layout, wire format, auth policy, scheduler), not folder accidents.
-- **Package discipline (Martin & Conway):** Eliminate unintentional cycles; depend in the direction of stability (`I = Ce/(Ca+Ce)`); code that changes together (`cochange`) or shares an owner (`CODEOWNERS`) usually belongs together.
-- **Deep modules & seams (Ousterhout & Feathers):** Split operations when the caller obligation, failure outcome or recovery differs. A single entrypoint can cover a simple tool. A durability path can need separate append, sync and recovery contracts. Skip trivial wrappers.
-- **Negative knowledge first (matklad):** `forbids`, `effects.forbids`, and `rejected_alternatives` prevent more mistakes than prose describing current behavior. Use layered, hexagonal, or functional-core/imperative-shell rules as templates for `forbids`.
-- **Contract & deletion tests:** Keep an entity only if `ael contract <file>` answers a costly question for a stranger (owner, invariants + `ConfigGate`, failure semantics, forbidden imports, verifier) or changes a check result or evidenced rationale.
+Run `ael reconcile` even on a partial draft. Use `--component <id>` to narrow the report. Compare observed imports, unused declarations, cycles, ownership gaps and files that change together with the intent you found.
 
-## Effect and trust-boundary lens
+- If the dependency belongs, add `uses`. Use `ael.Use` to record a reason, a specific interface or a dependency on part of the target. Trace the call before adding `via`. The provider or its child must implement that interface. A bare component reference is enough when that is all you know.
+- If the edge is accidental, report it. Redraw a misplaced boundary and reconcile again. For an agreed migration, see `ael doc workflow` for temporary waivers.
+- Add `forbids` only where a documented rule or confirmed design decision rules out a dependency. A missing import cannot establish that intent. Keep the individual prohibitions and reference a shared reason with `per`.
+- Before deleting an apparently unused dependency, check runtime loading, callbacks, generated code and calls from outside the repository. A public command needs no incoming call in the graph.
 
-For inputs crossing trust boundaries, inspect `ael doc security.Bind security/taint`. If applicable, enable the security pack and identify the untrusted interface and the validation that protects the privileged operation.
+## Follow the costly changes
 
-External imports alone do not reveal all side effects—many are language syntax, globals, or syscalls. Check **both**:
+Use incident fixes, tests, contentious decisions, frequent changes and exposed inputs to choose the next contract. A utility may need only ownership. A storage change may require separate promises for append, sync and recovery. Let the differences in obligations determine the detail.
 
-| Category | Visible in `ael scan` raw external imports | Grep directly (`rg -n`) |
-| --- | --- | --- |
-| **Filesystem / durability** | `std::fs`, `node:fs`, `fs/promises`, `os`/`pathlib`, `<fcntl.h>` | `open(`, `fsync`, `fdatasync`, `mmap` |
-| **Network / HTTP / RPC** | `tokio::net`, `hyper`, `reqwest`, `net/http`, `http`, `<sys/socket.h>` | `fetch(`, `WebSocket`, `XMLHttpRequest` |
-| **Process / OS / env / clock** | `std::process`, `child_process`, `os/exec`, `subprocess`, `std::env` | `process.env`, `Date.now`, `SystemTime::now`, `execve` |
-| **Persistence / DB / queues** | SQL drivers, KV/WAL crates, Redis/Kafka/S3 SDKs | — |
-| **Security / crypto / auth** | TLS, JWT/HMAC, key-management, secret-store packages | `crypto.subtle` |
-| **Memory / FFI boundary** | `libc`, `bindgen`, `napi`, `ctypes` | `unsafe`, `extern "C"`, `import "C"` |
+- Look for effects in the implementation as well as imports. A filesystem write, a clock read or a call through a process boundary can hide behind a local helper. Keep the effect or externally visible outcome. Bind the helper if its identity matters.
+- Trace each normal return, failure and exception before writing a guarantee. A flag that changes one policy need not change another. For example, a switch that disables removal under memory pressure says nothing about whether a stale entry is visible to a reader. Check each separately.
+- Use `Requirement` for an outcome callers rely on, `Constraint` for an imposed limit and `Invariant` for a property the implementation must preserve. Give constraints and invariants a nonempty `scope`. Name all affected components for a shared rule and the local owner for a local one.
+- Record a `Decision` when the evidence explains a choice a future editor might reverse. Use `Assumption` only for a premise the system relies on. Report unknown defaults, disputed intent and missing test coverage as gaps.
+- For a local extension, show the bad declaration it would catch. For example, a worker forbidden to access a store must fail the check for a read as well as for a write. Requiring a sentence about safe access would accept both mistakes.
 
-## Triangulating subjective entities
+## Check an input boundary
 
-Cross-check **intent streams** (docs, ADRs, CI workflows, manifests, commit messages) against **execution streams** (production code + tests) so stale docs do not enter `.ael/` and incidental code quirks do not overfit it:
+When an external input can reach protected state, trace the validation before deciding whether to enable the security pack. Run `ael doc security.Bind security/taint`. Reuse an existing check if it already protects the boundary. Do not turn the pack on merely because a repository accepts input.
 
-| Intent | Execution | Action |
-| --- | --- | --- |
-| Present | In code + guarded by test | Emit as `Requirement` / `Constraint` / `Invariant` / `Measure` + `verified_by` |
-| Present | In code, no test | Identify the gap in **Open questions**. Keep required guarantees visible. Use an `Assumption` only for an actual premise. |
-| Present | Missing or contradicted in code | Do not encode it in `.ael/`. Ask the human if interactive; otherwise list it under **Open questions**. Use `status = "challenged"` only together with a `.ael/changes/<slug>.k` `Change` that is `motivated_by` it. |
-| Absent | In code + regression test / `SAFETY:` guard | Promote only if it passes the filter below; otherwise list in **Open questions** |
-| Absent | In code only | Drop as implementation detail (on R3/R4 paths only, flag as `Assumption` or list in **Open questions**) |
+For example, the ledger in `ael doc authoring` accepts batches from outside the service. In a scratch copy of that example, include `"security"` in `[ael] packs` in `.ael/kcl.mod`. Put the following in `.ael/boundary.k`.
 
-**Highest-signal sources and anti-overfitting filters:**
-- **`Constraint`:** CI jobs, manifests (`no_std`, MSRV, edge runtime), lints, wire schemas. *Keep only if it would survive an internal rewrite.*
-- **`Requirement`:** Public API/CLI, E2E tests, README promises. *Keep only if external callers depend on it.*
-- **`Invariant`:** Regression/crash/fuzz tests, `SAFETY:`/`INVARIANT:` comments, `fix:` commits. *Keep only if a clean PR could pass the compiler and local unit tests while silently breaking it.* Leave genuinely system-wide or cross-cutting invariants unscoped (or scoped to the 2+ components they span) in `system.k`, and set a single-component `scope = [ref.component("<id>")]` on every subsystem-local invariant so `ael map` stays compact while `ael contract <file>` surfaces every local invariant.
-- **`Measure` + `Bound`:** Benchmarks, CI budgets, explicit timeouts/quotas, SLAs. *Never invent numbers.*
-- **`Decision`:** Reverted commits, long `fix:` messages, ADRs, `// Why not` comments. *Never hallucinate `rejected_alternatives`.*
+```kcl
+import ael.ref
+import packs.security as security
 
-**Human questions.** Do not pause unless the user asked for an interactive onboarding. Otherwise finish the spec and end with an **Open questions** section of at most 8 items: doc/code contradictions, accidental vs. intended edges, untested high-risk guards, and compatibility seams.
+security.Bind(ref.interface("posting_api")) { integrity = "untrusted" }
+security.Bind(ref.component("ledger").state("journal")) { integrity = "validated" }
+```
 
-## Guardrails and stop rules
+Run `ael check`. The `security/taint` finding shows a path from the interface to the journal. `preserves` alone does not declare the validation step. If the operation checks totals before writing on every path, record that fact in `.ael/validation.k`.
 
-- Always bound `ael scan` with `--path` and/or `--limit`. Prefer `ael scan --path <file> --anchors` over hand-writing symbol paths.
-- Batch `ael doc Component State Operation Flow Config Decision impl.Bind` before authoring `.ael/` to get types, defaults, and `check:` rules in one call; read `ael doc languages` for language-specific anchor rules.
-- Read `ael contract <file>` on risky paths and inspect the underlying entities with `ael inspect <id>` for conditions and assumptions. Review new bindings before `ael lock`, then run `ael check --strict --depth`. Stop when another detail would change no check, contract or evidenced rationale.
+```kcl
+import ael.ref
+import packs.security as security
+
+security.Bind(ref.component("ledger").operation("post_entry")) {
+    sanitizes = [ref.invariant("balanced_double_entry")]
+}
+```
+
+Check again. The finding clears because the declared path now goes through a validation step. AEL checks the declarations. You still need evidence that the implementation rejects invalid batches.
+
+## Review the draft
+
+Run `ael check --depth`. Read every finding, including `.depth` in JSON if the terminal cuts off. For each unused setting, ask whether it controls eligibility or changes an outcome. Keep meaningful settings without manufacturing a gate. For a shared test file, read the assertion for each binding. If it could pass while the guarantee fails, leave that claim unbound.
+
+Read `ael contract <file>` for the paths you covered. Use `ael inspect <id>` to follow related facts. Remove repeated claims and internal steps that change no decision. Keep conditions, reasons, independent checks and recovery instructions. Check the revised draft again.
+
+Report a concrete change the spec catches, a limit of the evidence and any open questions with source locations. Distinguish references AEL resolved from tests you ran. Review bindings before locking a finished spec. Follow `ael doc workflow` for acceptance.

@@ -1325,14 +1325,6 @@ fn guides_publish_the_kcl_blocks_the_engine_instantiates(
     assert_eq!(extract_fenced_kcl_blocks(topic.markdown()).len(), blocks);
 }
 
-/// Host entities that the `authoring.md` vertical-slice blocks name.
-const ACCOUNTS_SPEC: &str = r#"
-ael.Component("accounts") { title = "Fixture", statement = "Maintains cached account balances derived from committed ledger postings." }
-ael.Component("api") { title = "Fixture", statement = "Receives external client posting requests." }
-impl.Bind(ref.component("accounts")) { owns = [impl.glob("src/accounts/**")] }
-impl.Bind(ref.component("api")) { owns = [impl.glob("src/api/**")] }
-"#;
-
 /// A single API component for the negative extension check.
 const API_SPEC: &str = r#"
 ael.Component("api") { title = "Fixture", statement = "Receives external client write requests." }
@@ -1358,25 +1350,32 @@ impl.Bind(ref.component("legacy_signer")) { owns = [impl.glob("src/legacy_signer
 impl.Bind(ref.component("gateway")) { owns = [impl.glob("src/gateway.rs")] }
 "#;
 
-#[test]
-fn guide_kcl_blocks_compile_and_pass_strict_check_with_negative_extension_check() {
+fn ledger_example() -> TestRepo {
     let blocks = extract_fenced_kcl_blocks(GuideTopic::Authoring.markdown());
-    let settlement = "#[test]\nfn rejects_unbalanced_entry() {}\n";
-
-    // 1. All three authoring.md blocks in one hermetic workspace with the files they name.
-    let mut repo = spec_repo(
+    let repo = spec_repo(
         "guide_authoring",
-        &kcl(ACCOUNTS_SPEC),
+        &blocks[0],
         &[
-            ("src/ledger/posting.rs", "pub struct Ledger;\n"),
+            (
+                "src/ledger/posting.rs",
+                "pub struct Ledger;\npub fn post_entry() {}\n",
+            ),
             ("src/accounts/balance.rs", "pub fn read_balance() {}\n"),
             ("src/api/http.rs", "pub fn put_entry() {}\n"),
-            ("tests/settlement.rs", settlement),
+            (
+                "tests/settlement.rs",
+                "#[test]\nfn rejects_unbalanced_entry() {}\n",
+            ),
         ],
     );
-    repo.spec("ledger/ledger.k", &blocks[0])
-        .spec("ext/endpoint.k", &blocks[1])
+    repo.spec("ext/endpoint.k", &blocks[1])
         .spec("api/endpoints.k", &blocks[2]);
+    repo
+}
+
+#[test]
+fn authoring_example_passes_strict_check_without_a_preexisting_spec() {
+    let mut repo = ledger_example();
     repo.commit("init authoring guide workspace");
     let mut locked = engine(&repo);
     locked.lock().expect("authoring guide blocks");
@@ -1384,7 +1383,49 @@ fn guide_kcl_blocks_compile_and_pass_strict_check_with_negative_extension_check(
     let report = locked.check(&strict_opts()).expect("authoring blocks");
     assert_passed(&report);
 
-    // 2. The Endpoint `check:` rejects `idempotent = True` without `idempotency_header`.
+    let batch = locked
+        .edit_contracts(&[
+            "src/accounts/balance.rs".into(),
+            "src/ledger/posting.rs".into(),
+        ])
+        .unwrap();
+    let operation = |index: usize| {
+        let ael_engine::EditContractItem::Ok { contract, .. } = &batch.items[index] else {
+            panic!("{batch:?}");
+        };
+        contract
+            .anchors
+            .iter()
+            .find_map(|anchor| anchor.operation.as_ref())
+            .expect("the example must expose the operation in the file contract")
+    };
+    let read = operation(0);
+    assert!(read.pre.is_empty() && read.post.is_empty());
+    let write = operation(1);
+    assert!(!write.post.is_empty() && write.errors.contains_key("JournalIoError"));
+}
+
+#[test]
+fn onboarding_example_requires_validation_before_a_journal_write() {
+    let repo = ledger_example();
+    let blocks = extract_fenced_kcl_blocks(GuideTopic::Onboarding.markdown());
+    repo.with_kcl_mod("guide_authoring", &["security"])
+        .spec("boundary.k", &blocks[0]);
+    assert_error(
+        &check(&repo, &CheckOptions::default()),
+        Rule::SecurityTaint,
+        "journal",
+    );
+
+    repo.spec("validation.k", &blocks[1]);
+    assert_passed(&check(&repo, &CheckOptions::default()));
+}
+
+#[rstest]
+#[case::missing("")]
+#[case::wrong_header(r#"idempotency_header = "Retry-After""#)]
+fn authoring_example_rejects_retries_without_an_accepted_key(#[case] header: &str) {
+    let blocks = extract_fenced_kcl_blocks(GuideTopic::Authoring.markdown());
     let negative = spec_repo(
         "guide_neg",
         &kcl(API_SPEC),
@@ -1392,19 +1433,24 @@ fn guide_kcl_blocks_compile_and_pass_strict_check_with_negative_extension_check(
     );
     negative.spec("ext/endpoint.k", &blocks[1]).spec(
         "api/bad_endpoint.k",
-        r#"import ael.ref
+        &format!(
+            r#"import ael.ref
 import ext
 
-ext.Endpoint(ref.component("api"), "bad_put") {
+ext.Endpoint(ref.component("api"), "bad_put") {{
     title = "Fixture", statement = "Missing idempotency header.", idempotent = True
-}
+    {header}
+}}
 "#,
+        ),
     );
     let report = check(&negative, &CheckOptions::default());
     assert!(!report.passed());
     assert_error(&report, Rule::ModelSchema, "idempotency_header");
+}
 
-    // 3. The workflow.md migration block compiles against its host entities and passes `--strict --yes`.
+#[test]
+fn workflow_migration_example_passes_strict_check_against_main() {
     let workflow = extract_fenced_kcl_blocks(GuideTopic::Workflow.markdown());
     let mut repo = spec_repo(
         "guide_workflow",

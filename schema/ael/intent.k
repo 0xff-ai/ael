@@ -29,14 +29,14 @@ schema Constraint[slug: str](Entity):
         len(scope) > 0, "Constraints must declare a non-empty scope"
 
 schema Invariant[slug: str](Entity):
-    """Property that must always hold. Must be preserved by an in-scope entity (`arch/invariant-coverage`)."""
+    """Property that must hold throughout its scope under the declared conditions. Link an enforcer with `preserves` (`arch/invariant-coverage`)."""
     id = slug
     kind = "invariant"
     category: InvariantCategory = "safety" # Guarantee class (`safety` and `security` trigger `lint/unverified-invariant` without `verified_by`).
     scope: [Ref] # Non-empty list of entities over which this invariant holds.
-    when?: [ConfigGate] # Settings required for this guarantee. Check alternative modes and failure paths before declaring it unconditional.
+    when?: [ConfigGate] # Settings required for this guarantee. Check the other modes, early returns and failures. State any additional runtime condition in the guarantee itself.
     bounds?: [Bound] # Quantitative thresholds backing this invariant.
-    assumes?: [AssumptionRef] # Unverified `Assumption`s this guarantee depends on.
+    assumes?: [AssumptionRef] # Premises the guarantee relies on. Report missing tests separately.
 
     check:
         len(scope) > 0, "Invariants must declare a non-empty scope"

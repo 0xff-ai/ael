@@ -109,10 +109,10 @@ impl GuideTopic {
                 "Why a typed spec, what binding means, the trust model, and what AEL does not prove"
             }
             Self::Onboarding => {
-                "Brownfield onboarding: meet-in-the-middle reflexion loop, architectural taste, effect lens, and triangulation"
+                "Find owners, check dependencies and trace a trust boundary in existing code"
             }
             Self::Authoring => {
-                "How to write `.ael/`: depth by risk (R0-R4), entity sizing, worked slice, and extensions"
+                "Write and check a contract, with a worked example and a local extension"
             }
             Self::Workflow => "Spec changes, locking, the CI gate, and multi-PR migrations",
             Self::KclMod => "Manifest: dependencies, packs, ignore globs, and barrel files",
