@@ -41,7 +41,7 @@ If two guarantees can fail independently, keep both. Suppose only writers can pu
 - Keep a simple read simple. A wrapper with the same obligations as its target can share that operation's code bindings. Split a write from recovery if they have different triggers, failure outcomes or evidence.
 - If startup selects between a snapshot and a journal, give each path its own `Flow.when`. List the steps and `recovers` targets for that path. A journal may contain a snapshot, so the snapshot reader itself can still run on both paths. Run `ael inspect flow.<id>` for each branch. Check the trigger, restored state and failure behavior. Use `on_error` only if failure actually invokes another operation or flow.
 - Declare `State` when ownership, sharing, lifetime, consistency or transitions constrain an edit. Use `Interface` for a public API, wire protocol or file format. Record the compatibility promise once. For a quantitative guarantee, take the value and unit from a real limit or benchmark.
-- Put locators in `impl.Bind`. Use `ael scan --path <file> --anchors` to get exact names and `ael doc languages` to check what the language supports. Add `purpose` when it distinguishes the roles of the anchors. “Implements the operation” adds nothing.
+- Put locators in `impl.Bind`. Use `ael scan --path <file> --anchors` to get exact names and `ael doc languages` to check what the language supports. Add `purpose` when it distinguishes the roles of the anchors. “Validates the batch before admission” tells a reader where to look. Omit branch names, helper calls and comments like “Implements the operation.”
 
 ## Check the evidence
 

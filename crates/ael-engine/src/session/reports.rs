@@ -451,7 +451,7 @@ fn render_depth(depth: &[DepthAdvisory]) -> String {
         );
     }
     if !groups.is_empty() {
-        out.push_str("  Drop internal steps. Keep names only when the reader needs them. Use impl.Bind to locate code on the owning component or operation.\n");
+        out.push_str("  Drop internal steps. Keep names only when the reader needs them. Use impl.Bind for locations and purpose to explain each anchor's role.\n");
     }
     for (kind, rows) in groups {
         let _ = writeln!(

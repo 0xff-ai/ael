@@ -3,12 +3,13 @@
 use ael_ast::SymbolIndex;
 use ael_model::{EdgeRel, Entity, EntityKind, Graph, StepTarget, entity::FlowTrigger};
 use itertools::Itertools as _;
+use serde_json::Value;
 
 use super::DepthAdvisory;
 
 pub(super) fn collect(graph: &Graph, index: &SymbolIndex, out: &mut Vec<DepthAdvisory>) {
     for entity in graph.entities.values() {
-        visit_fields(entity, |field, text| {
+        visit_fields(graph, entity, |field, text| {
             let symbols: Vec<_> = text
                 .split(|c: char| !c.is_alphanumeric() && !matches!(c, '_' | '.'))
                 .map(|word| word.trim_matches('.'))
@@ -39,7 +40,7 @@ fn looks_like_symbol(word: &str, index: &SymbolIndex) -> bool {
         || (name.chars().skip(1).any(char::is_uppercase) && index.resolve(leaf).next().is_some())
 }
 
-fn visit_fields(entity: &Entity, mut visit: impl FnMut(&str, &str)) {
+fn visit_fields(graph: &Graph, entity: &Entity, mut visit: impl FnMut(&str, &str)) {
     visit("title", &entity.title);
     visit("statement", &entity.statement);
     if let Some(text) = &entity.description {
@@ -54,6 +55,11 @@ fn visit_fields(entity: &Entity, mut visit: impl FnMut(&str, &str)) {
         }
     }
     if let Some(component) = entity.as_component() {
+        if let Some(text) = &component.runtime
+            && has_multiple_words(text)
+        {
+            visit("runtime", text);
+        }
         for (i, dependency) in component.uses.iter().enumerate() {
             if let Some(text) = &dependency.purpose {
                 visit(&format!("uses[{i}].purpose"), text);
@@ -121,6 +127,46 @@ fn visit_fields(entity: &Entity, mut visit: impl FnMut(&str, &str)) {
         for (i, side) in tradeoff.sides.iter().enumerate() {
             visit(&format!("sides[{i}].explanation"), &side.explanation);
         }
+    }
+    if let Some(binding) = graph.impl_bindings.get(&entity.key) {
+        for (glob, purpose) in &binding.own_purposes {
+            visit(&format!("impl.Bind.owns[{glob}].purpose"), purpose);
+        }
+        for (role, anchors) in [
+            ("code", &binding.code),
+            ("verified_by", &binding.verified_by),
+        ] {
+            for anchor in anchors {
+                if let Some(text) = anchor.purpose() {
+                    visit(&format!("impl.Bind.{role}[{anchor}].purpose"), text);
+                }
+            }
+        }
+    }
+    for (field, value) in &entity.extra {
+        visit_extra(field, value, &mut visit);
+    }
+}
+
+// Runtime and extension strings can be identifiers or enum values on their own.
+fn has_multiple_words(text: &str) -> bool {
+    text.split_whitespace().nth(1).is_some()
+}
+
+fn visit_extra(field: &str, value: &Value, visit: &mut impl FnMut(&str, &str)) {
+    match value {
+        Value::Object(entries) => {
+            for (name, value) in entries {
+                visit_extra(&format!("{field}.{name}"), value, visit);
+            }
+        }
+        Value::Array(values) => {
+            for (i, value) in values.iter().enumerate() {
+                visit_extra(&format!("{field}[{i}]"), value, visit);
+            }
+        }
+        Value::String(text) if has_multiple_words(text) => visit(field, text),
+        _ => {}
     }
 }
 

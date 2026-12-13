@@ -268,10 +268,11 @@ ael.Component("store") { title = "Store", statement = "Runs flush_buffer." }
 }
 
 #[test]
-fn names_in_relationships_and_state_policies_are_reviewable_but_anchors_are_not() {
+fn review_includes_relationship_and_binding_prose_but_skips_anchor_targets() {
     let repo = TestRepo::new();
     repo.with_kcl_mod("repo", &[])
         .write("src/lib.rs", "pub fn update_cache() {}")
+        .write("tests/read_cache.tcl", "test hits {}")
         .spec(
             "system.k",
             r#"import ael
@@ -279,6 +280,7 @@ import ael.ref
 import ael.impl
 ael.Component("api") {
     title = "API", statement = "Reads account balances."
+    runtime = "Runs inside process_pool."
     uses = [ael.Use(ref.component("store")) { purpose = "Reads balance_cache." }]
     forbids = [ael.Forbid(ref.component("ui")) { reason = "Bypasses render_page." }]
 }
@@ -295,8 +297,9 @@ ael.Interface("snapshot") {
     delivery = "Calls send_bytes."
 }
 impl.Bind(ref.component("store")) {
-    owns = [impl.glob("src/lib.rs")]
+    owns = [impl.glob("src/lib.rs", purpose = "Routes read_requests.")]
     code = [impl.symbol("update_cache", purpose = "Called from sync_balances.")]
+    verified_by = [impl.file("tests/read_cache.tcl", purpose = "Checks cache_hits.")]
 }
 "#,
         );
@@ -316,23 +319,86 @@ impl.Bind(ref.component("store")) {
         .unwrap()
         .iter()
         .filter_map(|finding| match finding {
-            DepthAdvisory::SymbolInProse { field, .. } => Some(field.as_str()),
+            DepthAdvisory::SymbolInProse { field, symbols, .. } => {
+                Some((field.as_str(), symbols.join(", ")))
+            }
             _ => None,
         })
-        .collect::<std::collections::BTreeSet<_>>();
+        .collect::<std::collections::BTreeMap<_, _>>();
     assert_eq!(
         fields,
         [
-            "uses[0].purpose",
-            "forbids[0].reason",
-            "invalidation",
-            "consistency",
-            "compatibility",
-            "delivery",
+            ("runtime", "process_pool"),
+            ("impl.Bind.owns[src/lib.rs].purpose", "read_requests"),
+            (
+                "impl.Bind.code[symbol:update_cache].purpose",
+                "sync_balances"
+            ),
+            (
+                "impl.Bind.verified_by[file:tests/read_cache.tcl].purpose",
+                "cache_hits"
+            ),
+            ("uses[0].purpose", "balance_cache"),
+            ("forbids[0].reason", "render_page"),
+            ("invalidation", "update_cache"),
+            ("consistency", "committed_version"),
+            ("compatibility", "old_format"),
+            ("delivery", "send_bytes"),
         ]
         .into_iter()
+        .map(|(field, name)| (field, name.to_owned()))
         .collect()
     );
+}
+
+#[test]
+fn nested_extension_prose_is_reviewed_without_treating_structured_values_as_prose() {
+    let repo = TestRepo::new();
+    repo.with_kcl_mod("repo", &[])
+        .spec(
+            "ext/records.k",
+            r#"import ael
+
+schema Stage:
+    kind: "file_write" | "flush_buffer"
+    recovery: str
+
+schema Store[slug: str](ael.Component):
+    id = slug
+    subtype = "record_store"
+    stages: [Stage]
+    executor: str
+"#,
+        )
+        .spec(
+            "system.k",
+            r#"import ext
+
+ext.Store("store") {
+    title = "Store", statement = "Publishes a record."
+    executor = "io_thread", runtime = "in_process"
+    stages = [
+        {kind = "file_write", recovery = "Keep the old record."}
+        {kind = "flush_buffer", recovery = "Set error_flag and return."}
+    ]
+}
+"#,
+        );
+    let mut engine = Engine::new(EngineConfig::new(repo.root())).unwrap();
+    let report = engine
+        .check(&CheckOptions {
+            depth: true,
+            ..Default::default()
+        })
+        .unwrap();
+    assert!(report.passed(), "{report:?}");
+    let Some([DepthAdvisory::SymbolInProse { field, symbols, .. }]) =
+        report.evaluated().unwrap().depth.as_deref()
+    else {
+        panic!("{}", report.render_text());
+    };
+    assert_eq!(field, "stages[1].recovery");
+    assert_eq!(symbols, &["error_flag"]);
 }
 
 #[test]
@@ -384,7 +450,12 @@ ael.Operation(ref.component("store"), "save") {
     );
     let payload = serde_json::to_value(report).unwrap();
     let findings = payload["depth"].as_array().unwrap();
-    assert_eq!(findings.len(), 6, "{text}");
+    assert_eq!(findings.len(), 7, "{text}");
+    let purpose = findings
+        .iter()
+        .find(|f| f["field"] == "impl.Bind.owns[store.c].purpose")
+        .unwrap();
+    assert_eq!(purpose["symbols"], serde_json::json!(["flushBuffer"]));
     let post = findings.iter().find(|f| f["field"] == "post[0]").unwrap();
     assert_eq!(post["symbols"], serde_json::json!(["flushBuffer"]));
     let post = findings.iter().find(|f| f["field"] == "post[1]").unwrap();
