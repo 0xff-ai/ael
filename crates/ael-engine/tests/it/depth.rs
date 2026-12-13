@@ -522,6 +522,54 @@ ext.Store("store") {
 }
 
 #[test]
+fn prose_review_distinguishes_explicit_calls_from_ordinary_words_and_notation() {
+    let repo = TestRepo::new();
+    repo.with_kcl_mod("calls", &[])
+        .write("queue.c", "void dispatch(int n) {}\nvoid flush(void) {}\n")
+        .spec(
+            "system.k",
+            r#"import ael
+import ael.impl
+import ael.ref
+
+ael.Component("queue") {
+    title = "Queue"
+    statement = "A flush may dispatch a batch in O(n) time."
+}
+impl.Bind(ref.component("queue")) { owns = [impl.glob("queue.c")] }
+ael.Operation(ref.component("queue"), "submit") {
+    title = "Submit a batch"
+    statement = "Calls dispatch(count) — flush() then flush() and spool.ready()."
+    description = "See write(2). Accepts item(s) up to max(bytes, limit)."
+    post = ["Checks isEmpty() before retry_count"]
+}
+"#,
+        );
+    let report = Engine::new(EngineConfig::new(repo.root()))
+        .unwrap()
+        .check(&CheckOptions {
+            strict: true,
+            depth: true,
+            ..Default::default()
+        })
+        .unwrap();
+    assert!(report.passed(), "{report:?}");
+    let payload = serde_json::to_value(&report).unwrap();
+    let fields = payload["depth"].as_array().unwrap();
+    assert_eq!(fields.len(), 2, "{}", report.render_text());
+    assert_eq!(fields[0]["field"], "statement");
+    assert_eq!(
+        fields[0]["symbols"],
+        serde_json::json!(["dispatch", "flush", "spool.ready"])
+    );
+    assert_eq!(fields[1]["field"], "post[0]");
+    assert_eq!(
+        fields[1]["symbols"],
+        serde_json::json!(["isEmpty", "retry_count"])
+    );
+}
+
+#[test]
 fn drafting_groups_symbol_mentions_by_kind_and_preserves_every_field() {
     let repo = TestRepo::new();
     repo.with_kcl_mod("repo", &[])

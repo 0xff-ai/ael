@@ -10,13 +10,7 @@ use super::DepthAdvisory;
 pub(super) fn collect(graph: &Graph, index: &SymbolIndex, out: &mut Vec<DepthAdvisory>) {
     for entity in graph.entities.values() {
         visit_fields(graph, entity, |field, text| {
-            let symbols: Vec<_> = text
-                .split(|c: char| !c.is_alphanumeric() && !matches!(c, '_' | '.'))
-                .map(|word| word.trim_matches('.'))
-                .filter(|word| looks_like_symbol(word, index))
-                .unique()
-                .map(str::to_owned)
-                .collect();
+            let symbols = symbols_in(text, index);
             if !symbols.is_empty() {
                 out.push(DepthAdvisory::SymbolInProse {
                     entity: entity.key.clone(),
@@ -28,16 +22,33 @@ pub(super) fn collect(graph: &Graph, index: &SymbolIndex, out: &mut Vec<DepthAdv
     }
 }
 
-// Members and locals often have no declaration in the symbol index. Accept
-// snake_case as a hint, but require a declaration for mixed-case product names.
-fn looks_like_symbol(word: &str, index: &SymbolIndex) -> bool {
+fn symbols_in(text: &str, index: &SymbolIndex) -> Vec<String> {
+    let separator = |c: char| !c.is_alphanumeric() && !matches!(c, '_' | '.');
+    let mut start = 0;
+    text.match_indices(separator)
+        .chain(std::iter::once((text.len(), "")))
+        .filter_map(|(end, delimiter)| {
+            let word = text[start..end].trim_matches('.');
+            start = end + delimiter.len();
+            looks_like_symbol(word, &text[end..], index).then_some(word)
+        })
+        .unique()
+        .map(str::to_owned)
+        .collect()
+}
+
+// Members and macros need not be indexed. An empty argument list is a strong
+// hint. For other calls require a declaration to avoid e.g. O(n) and write(2).
+fn looks_like_symbol(word: &str, suffix: &str, index: &SymbolIndex) -> bool {
     let leaf = word.rsplit('.').next().unwrap();
     let name = leaf.trim_matches('_');
     if !name.starts_with(char::is_alphabetic) {
         return false;
     }
     name.contains('_')
-        || (name.chars().skip(1).any(char::is_uppercase) && index.resolve(leaf).next().is_some())
+        || suffix.starts_with("()")
+        || ((suffix.starts_with('(') || name.chars().skip(1).any(char::is_uppercase))
+            && index.resolve(leaf).next().is_some())
 }
 
 fn visit_fields(graph: &Graph, entity: &Entity, mut visit: impl FnMut(&str, &str)) {
