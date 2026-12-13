@@ -10,7 +10,7 @@ For existing code, follow `ael doc onboarding` to establish ownership. For a new
 2. **Try to break each promise.** Change the mode, force an early return or make the last step fail. Check combinations. If a setting permits a skip only while a job runs, try the setting with and without that job. If callers can force progress, try that too. Read each `post` and `errors` entry on its own. A condition on the first entry does not qualify the next one.
 3. **Choose where the fact belongs.** Start with the operation and its result. Add a field only if removing it would lose a check, an answer, a relationship or a reason. If you move a promise to an invariant, replace the clause with a `preserves` link. Keep the condition on the rule it limits. A setting's statement names what it controls. Leave the outcomes on the operation or invariant.
 4. **Read the assertion.** What could a broken implementation do and still pass this test? If the claimed regression could pass, leave the claim unbound and report the gap. A test name, a comment and a nearby file are leads. None establishes what the test observes.
-5. **Read the result as an editor.** Run `ael contract <file>`. Compare the component, setting, operation, invariant and binding purposes. If two clauses give the same answer, keep the one with the right scope and delete the other. Keep independent causes, consequences, exceptions and reasons, even when they take more words.
+5. **Read the result as an editor.** Compare `ael contract <file>` with the draft. Check the component, setting, operation, invariant and binding purposes. Use `ael inspect <id>` for details the contract leaves out. If two clauses give the same answer, keep the one with the right scope and delete the other. Keep independent causes, consequences, exceptions and reasons, even when they take more words.
 
 For example, “reserves space, advances the cursor and increments a counter” tells an editor how a queue works today. “A full queue rejects the item without evicting an earlier one” distinguishes two observable behaviors. Leave out counters, allocation choices, log messages and call counts unless a caller depends on them. Keep public names, protocol constants and limits when a caller must know them.
 
@@ -68,7 +68,9 @@ For an ordering claim, look for a test that holds the write open and fails if a 
 
 Use the smallest relevant `verified_by` anchor. If a suite has no indexed test symbols, use `impl.file` with a `purpose` that names the case and the observation. For example, “Rejects an unbalanced batch and checks that the journal is unchanged.”
 
-Run `ael inspect <id>` for the claim. Under “Verify after editing” you see the purposes you wrote. Check each against the actual assertion. A test that checks only the rejection code can pass after a partial write. Leave the journal guarantee unbound to that test. If a required invariant lacks evidence, keep the invariant, leave the warning visible and report what is missing. Do not change its category or turn it into an assumption to pass a check.
+When a requirement, constraint or invariant relies on a single file, `ael check --depth` shows the claim beside the purposes you wrote. A sound binding still appears. For other bindings, run `ael inspect <id>` and read “Verify after editing”.
+
+Check each purpose against the assertion. A test that checks only the rejection code can pass after a partial write. Leave the journal guarantee unbound to that test. If a required invariant lacks evidence, keep the invariant, leave the warning visible and report what is missing. Do not change its category or turn it into an assumption to pass a check.
 
 ## Worked example
 

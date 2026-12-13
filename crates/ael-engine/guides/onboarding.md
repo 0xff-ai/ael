@@ -86,7 +86,7 @@ For a writer, declare the journal write and try `effects = ["io"]` or `effects =
 
 ## Review the draft
 
-Run `ael check --depth`. Read every finding, including `.depth` in JSON if the terminal cuts off. For each unused setting, ask whether it controls eligibility or changes an outcome. Keep meaningful settings without manufacturing a gate. For a shared test file, read the assertion for each binding. If it could pass while the guarantee fails, leave that claim unbound.
+Run `ael check --depth`. Read every finding, including `.depth` in JSON if the terminal cuts off. For each unused setting, ask whether it controls eligibility or changes an outcome. Keep meaningful settings without manufacturing a gate. For each test file, read the assertion behind each binding. If it could pass while the guarantee fails, leave that claim unbound.
 
 Read `ael contract <file>` for the paths you covered. Use `ael inspect <id>` to follow related facts. Remove repeated claims and internal steps that change no decision. Keep conditions, reasons, independent checks and recovery instructions. Check the revised draft again.
 

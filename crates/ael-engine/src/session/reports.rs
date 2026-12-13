@@ -7,13 +7,14 @@ use std::path::PathBuf;
 
 use ael_model::{
     AgentDiagnostic, Change, ChangeReport, ComponentForbid, ComponentUse, EdgeRel, Entity,
-    EntityKey, EntityKind, Graph, Rule, RuleCategory, Severity, VerifierRef,
+    EntityKey, EntityKind, Graph, Rule, RuleCategory, Severity,
 };
 use askama::Template;
 use itertools::Itertools as _;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
+use super::FileClaim;
 use crate::diff::UnusedWaiverView;
 use crate::drift::CoverageSummary;
 use crate::git::GitRev;
@@ -116,6 +117,8 @@ pub enum DepthAdvisory {
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         sole_for: Vec<EntityKey>,
         missing_purpose: Vec<EntityKey>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        claims: Vec<FileClaim>,
     },
     ConfigRange {
         config: EntityKey,
@@ -161,7 +164,7 @@ impl DepthAdvisory {
         ),
         (
             "depth/file-verifier",
-            "A file binding lacks a purpose or is the only verifier for multiple entities. Read the assertions and identify which claim each could falsify.",
+            "Check missing purposes and shared test files. When a file is the only evidence for a requirement, constraint or invariant, compare the stated purpose with the whole claim and read the assertion.",
         ),
         (
             "depth/symbol-in-prose",
@@ -250,7 +253,7 @@ impl DepthAdvisory {
                     }),
             );
         }
-        advisories.extend(file_verifier_advisories(graph));
+        advisories.extend(super::evidence::collect(graph));
         advisories.extend(config_range_advisories(graph));
         advisories
     }
@@ -304,55 +307,6 @@ fn looks_like_integer_range(value: &str) -> bool {
         (Ok(start), Ok(end)) if start < end)
 }
 
-fn file_verifier_advisories(graph: &Graph) -> Vec<DepthAdvisory> {
-    #[derive(Default)]
-    struct Evidence {
-        entities: usize,
-        sole_for: Vec<EntityKey>,
-        missing_purpose: Vec<EntityKey>,
-    }
-
-    let mut files = BTreeMap::<&str, Evidence>::new();
-    for key in graph.entities.keys() {
-        let refs = graph.verifier_refs(key);
-        // Multiple bindings to the same file still represent a single source of evidence.
-        let mut purposes = BTreeMap::new();
-        for verifier in refs {
-            if let VerifierRef::File(file) = verifier {
-                let explained = file
-                    .purpose
-                    .as_deref()
-                    .is_some_and(|s| !s.trim().is_empty());
-                *purposes.entry(file.path.as_str()).or_insert(false) |= explained;
-            }
-        }
-        let sole = purposes.len() == 1 && refs.iter().all(|v| matches!(v, VerifierRef::File(_)));
-        for (file, explained) in purposes {
-            let evidence = files.entry(file).or_default();
-            evidence.entities += 1;
-            if sole {
-                evidence.sole_for.push(key.clone());
-            }
-            if !explained {
-                evidence.missing_purpose.push(key.clone());
-            }
-        }
-    }
-
-    files
-        .into_iter()
-        .filter(|(_, e)| e.sole_for.len() > 1 || !e.missing_purpose.is_empty())
-        .sorted_by_key(|(_, e)| std::cmp::Reverse((e.sole_for.len(), e.missing_purpose.len())))
-        .map(|(file, e)| DepthAdvisory::FileVerifier {
-            file: file.to_owned(),
-            entities: e.entities,
-            sole: e.sole_for.len(),
-            sole_for: e.sole_for,
-            missing_purpose: e.missing_purpose,
-        })
-        .collect()
-}
-
 impl std::fmt::Display for DepthAdvisory {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         let slug = self.slug();
@@ -380,12 +334,16 @@ impl std::fmt::Display for DepthAdvisory {
                 sole,
                 sole_for,
                 missing_purpose,
+                claims,
             } => {
                 write!(
                     f,
                     "{slug}: {file} (cited by {entities}, sole verifier for {sole})"
                 )?;
-                let only = sole_for.iter().collect::<BTreeSet<_>>();
+                let mut only = sole_for.iter().collect::<BTreeSet<_>>();
+                for claim in claims {
+                    only.remove(&claim.entity);
+                }
                 let missing = missing_purpose.iter().collect::<BTreeSet<_>>();
                 for (label, keys) in [
                     (
@@ -398,6 +356,9 @@ impl std::fmt::Display for DepthAdvisory {
                     if !keys.is_empty() {
                         write!(f, " | {label} for {}", keys.iter().format(", "))?;
                     }
+                }
+                for claim in claims {
+                    write!(f, "\n    sole verifier for {claim}")?;
                 }
                 Ok(())
             }
@@ -442,7 +403,7 @@ fn render_depth(depth: &[DepthAdvisory]) -> String {
     }
     if configs {
         out.push_str(
-            "  Check whether each setting enables a guarantee or changes an outcome. Keep useful settings even without a gate. Omitting set_at means boot. Verify the timing before declaring the setting.\n",
+            "  Check whether each setting enables a guarantee or changes an outcome. Keep useful settings even without a gate. Omitting set_at means boot. If the timing is unknown, describe the condition on the rule and leave the setting undeclared.\n",
         );
     }
     if ranges {

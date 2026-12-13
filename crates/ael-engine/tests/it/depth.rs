@@ -85,6 +85,114 @@ ael.Operation(ref.component("pool"), "listen") {
 }
 
 #[test]
+fn depth_pairs_a_sole_file_purpose_with_the_qualified_promise_it_is_meant_to_test() {
+    let repo = TestRepo::new();
+    repo.with_kcl_mod("claims", &[])
+        .write("tests/read.tcl", "test read {}")
+        .write("tests/write.tcl", "test write {}")
+        .write("tests/latency.rs", "#[test] fn measure_read() {}")
+        .spec(
+            "system.k",
+            r#"import ael
+import ael.ref
+import ael.impl
+
+ael.Component("store") { title = "Store", statement = "Keeps entries." }
+ael.Operation(ref.component("store"), "save") {
+    title = "Store", statement = "Saves an entry."
+    preserves = [ref.invariant("durable")]
+}
+ael.Operation(ref.component("store"), "get") {
+    title = "Read", statement = "Reads an entry."
+    satisfies = [ref.requirement("latency")]
+}
+ael.Config(ref.component("store"), "mode") {
+    title = "Mode", statement = "Controls sync.", values = ["fast", "safe"]
+}
+ael.Assumption("power") {
+    title = "Power", statement = "Completed syncs survive power loss."
+    if_broken = "The journal can lose data."
+}
+ael.Invariant("durable") {
+    title = "Receipts", statement = "New entries survive a restart."
+    description = "Retries return the original receipt."
+    scope = [ref.component("store")]
+    when = [ael.ConfigGate { config = ref.component("store").config("mode"), any_of = ["safe"] }]
+    assumes = [ref.assumption("power")]
+}
+impl.Bind(ref.invariant("durable")) {
+    verified_by = [
+        impl.file("tests/write.tcl", purpose = "Checks the receipt ID.")
+        impl.file("tests/write.tcl", purpose = "Reads the entry after writing it.")
+    ]
+}
+ael.Measure("delay") {
+    title = "Latency", statement = "Time to read one entry.", unit = "ms"
+    scope = [ref.component("store")]
+}
+impl.Bind(ref.measure("delay")) { verified_by = [impl.symbol("measure_read", "tests/latency.rs")] }
+ael.Requirement("latency") {
+    title = "Read delay", statement = "A read completes within the latency budget."
+    bounds = [ael.Bound { measure = ref.measure("delay"), op = "<=", limit = 20, workload = "warm cache" }]
+}
+impl.Bind(ref.requirement("latency")) {
+    verified_by = [impl.file("tests/read.tcl", purpose = "Checks the returned value.")]
+}
+"#,
+        );
+    let mut engine = Engine::new(EngineConfig::new(repo.root())).unwrap();
+    engine.lock().unwrap();
+    let strict = CheckOptions {
+        strict: true,
+        ..Default::default()
+    };
+    let plain = engine.check(&strict).unwrap();
+    assert!(plain.passed(), "{plain:?}");
+    assert!(!plain.render_text().contains("Checks the receipt ID."));
+    let report = engine
+        .check(&CheckOptions {
+            depth: true,
+            ..strict
+        })
+        .unwrap();
+    assert!(report.passed(), "{report:?}");
+    let text = report.render_text();
+    let json = serde_json::to_value(report).unwrap();
+    let advice = json["depth"].as_array().unwrap();
+    assert_eq!(advice.len(), 2, "{text}");
+    let write = advice
+        .iter()
+        .find(|a| a["file"] == "tests/write.tcl")
+        .unwrap();
+    assert_eq!(write["sole"], 1);
+    assert_eq!(write["missing_purpose"], serde_json::json!([]));
+    let claim = &write["claims"][0];
+    assert_eq!(claim["entity"]["id"], "durable");
+    assert_eq!(claim["purposes"].as_array().unwrap().len(), 2);
+    assert_eq!(claim["when"][0]["any_of"][0], "safe");
+    assert_eq!(claim["assumes"][0]["id"], "power");
+    for detail in [
+        "invariant.durable",
+        "New entries survive a restart.",
+        "Retries return the original receipt.",
+        "component.store",
+        "config.store::mode",
+        "safe",
+        "assumption.power",
+        "Checks the receipt ID.",
+        "Reads the entry after writing it.",
+        "requirement.latency",
+        "A read completes within the latency budget.",
+        "measure.delay",
+        "<= 20",
+        "warm cache",
+        "Checks the returned value.",
+    ] {
+        assert_eq!(text.matches(detail).count(), 1, "{detail}\n{text}");
+    }
+}
+
+#[test]
 fn drafting_feedback_distinguishes_unused_settings_and_shared_test_evidence() {
     let repo = TestRepo::new();
     repo.with_kcl_mod("repo", &[])

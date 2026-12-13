@@ -36,10 +36,12 @@ the output cuts off. Report gaps outside the requested scope separately.
 Never expand ignores to silence them.
 
 Read `ael contract <file>` for the code you covered. Cut repeated guarantees
-and internal steps. Test each promise against early returns and exceptions.
+and internal steps. Check every return path, including forced and deferred
+work. Keep each condition with the promise it limits.
 
 Run `ael inspect <id>` for each claim you link to a test. Read the actual
-assertion. If the test could pass while the claim fails, remove the link.
+assertion. A test of one branch cannot establish what happens on the others.
+If the test could pass while the claim fails, remove the draft link.
 Rewording `purpose` leaves the same claim attached. If asked what the test
 shows, report the observation and its limits. That answer needs no new
 requirement. Correct the draft and check again.

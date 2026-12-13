@@ -988,6 +988,7 @@ mod tests {
                     "component.writer".parse().unwrap(),
                 ],
                 missing_purpose: Vec::new(),
+                claims: Vec::new(),
             },
             DepthAdvisory::SymbolInProse {
                 entity: "component.fixture".parse().unwrap(),

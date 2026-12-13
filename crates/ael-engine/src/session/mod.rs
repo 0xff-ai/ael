@@ -9,6 +9,7 @@
 //!   or tags immediately resolve to their new commits without clearing unrelated snapshots).
 
 mod cache;
+mod evidence;
 mod prose;
 mod reports;
 
@@ -43,6 +44,7 @@ use crate::scan::{
 use crate::session::cache::{CheckInputs, GitRevCache, LiveCache};
 use crate::spec_fs::SpecDir;
 
+pub use self::evidence::FileClaim;
 pub use self::reports::{
     CheckOptions, CheckOutcome, CheckReport, DepthAdvisory, EngineConfig, EvaluatedCheck,
     FindingId, KnownFindings, LockDelta, LockReport, RefreshStatus, ShowEntityDetail, ShowQuery,

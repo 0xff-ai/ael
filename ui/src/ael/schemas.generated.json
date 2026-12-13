@@ -240,6 +240,11 @@
         ],
         "type": "object"
       },
+      "BoundOp": {
+        "description": "Comparison operator for a quantitative [`Bound`] matching `schema/ael/base.k`.",
+        "enum": ["<=", "<", ">=", ">", "=="],
+        "type": "string"
+      },
       "Change": {
         "additionalProperties": false,
         "description": "Active multi-PR migration envelope loaded from `.ael/changes/<slug>.k`.",
@@ -297,6 +302,47 @@
           "deprecates",
           "waivers"
         ],
+        "type": "object"
+      },
+      "ConfigGateSpec": {
+        "additionalProperties": false,
+        "description": "Resolved `when` configuration gate attached to an entity or transitive operation footprint.",
+        "properties": {
+          "any_of": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "config": {
+            "$ref": "#/$defs/ConfigRef"
+          },
+          "default_value": {
+            "type": "string"
+          },
+          "set_at": {
+            "description": "Lifecycle timing for a `Config` entity matching `schema/ael/behavior.k`.",
+            "enum": ["compile", "boot", "dynamic"],
+            "type": "string"
+          }
+        },
+        "required": ["config", "any_of"],
+        "type": "object"
+      },
+      "ConfigRef": {
+        "additionalProperties": false,
+        "description": "Kind-constrained reference to an entity whose [`EntityKind`] is enforced at compile time and\nvalidated on deserialization.",
+        "properties": {
+          "id": {
+            "$ref": "#/$defs/EntityId"
+          },
+          "kind": {
+            "enum": ["config"],
+            "type": "string"
+          }
+        },
+        "required": ["kind", "id"],
         "type": "object"
       },
       "CoverageSummary": {
@@ -409,6 +455,12 @@
           {
             "additionalProperties": false,
             "properties": {
+              "claims": {
+                "items": {
+                  "$ref": "#/$defs/FileClaim"
+                },
+                "type": "array"
+              },
               "entities": {
                 "format": "uint",
                 "maximum": 18446744073709551615,
@@ -543,6 +595,58 @@
         ],
         "type": "string"
       },
+      "FileClaim": {
+        "additionalProperties": false,
+        "description": "A requirement, constraint or invariant supported only by this file. The purposes\ndescribe what the author says the file checks. AEL does not infer that from source.",
+        "properties": {
+          "assumes": {
+            "items": {
+              "$ref": "#/$defs/EntityKey"
+            },
+            "type": "array"
+          },
+          "bounds": {
+            "items": {
+              "$ref": "#/$defs/ParsedBound"
+            },
+            "type": "array"
+          },
+          "description": {
+            "type": ["string", "null"]
+          },
+          "entity": {
+            "$ref": "#/$defs/EntityKey"
+          },
+          "purposes": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "scope": {
+            "items": {
+              "$ref": "#/$defs/EntityKey"
+            },
+            "type": "array"
+          },
+          "statement": {
+            "type": "string"
+          },
+          "when": {
+            "items": {
+              "$ref": "#/$defs/ConfigGateSpec"
+            },
+            "type": "array"
+          }
+        },
+        "required": ["entity", "statement", "purposes"],
+        "type": "object"
+      },
+      "FiniteF64": {
+        "description": "Finite 64-bit floating-point value (rejects `NaN` and `±inf`, enabling total `Eq`/`Ord`/`Hash`).",
+        "format": "double",
+        "type": "number"
+      },
       "GoverningDecision": {
         "additionalProperties": false,
         "description": "Summary of an active `Decision` governing an entity or its owning component hierarchy.",
@@ -594,6 +698,44 @@
           }
         },
         "required": ["errors", "warnings", "spec_errors"],
+        "type": "object"
+      },
+      "MeasureRef": {
+        "additionalProperties": false,
+        "description": "Kind-constrained reference to an entity whose [`EntityKind`] is enforced at compile time and\nvalidated on deserialization.",
+        "properties": {
+          "id": {
+            "$ref": "#/$defs/EntityId"
+          },
+          "kind": {
+            "enum": ["measure"],
+            "type": "string"
+          }
+        },
+        "required": ["kind", "id"],
+        "type": "object"
+      },
+      "ParsedBound": {
+        "additionalProperties": false,
+        "description": "Quantitative threshold bound declared on a `Requirement`, `Constraint`, or `Invariant`.",
+        "properties": {
+          "limit": {
+            "$ref": "#/$defs/FiniteF64"
+          },
+          "measure": {
+            "$ref": "#/$defs/MeasureRef"
+          },
+          "op": {
+            "$ref": "#/$defs/BoundOp"
+          },
+          "owner": {
+            "$ref": "#/$defs/EntityKey"
+          },
+          "workload": {
+            "type": "string"
+          }
+        },
+        "required": ["owner", "measure", "op", "limit"],
         "type": "object"
       },
       "Rule": {

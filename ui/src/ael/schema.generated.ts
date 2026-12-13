@@ -301,6 +301,35 @@ export const CoverageSummary = z.strictObject({
 });
 export type CoverageSummary = z.infer<typeof CoverageSummary>;
 
+export const ParsedBound = z.strictObject({
+  limit: FiniteF64,
+  measure: MeasureRef,
+  op: BoundOp,
+  owner: EntityKey,
+  workload: z.string().optional(),
+});
+export type ParsedBound = z.infer<typeof ParsedBound>;
+
+export const ConfigGateSpec = z.strictObject({
+  any_of: z.array(z.string()),
+  config: ConfigRef,
+  default_value: z.string().optional(),
+  set_at: z.enum(['compile', 'boot', 'dynamic']).optional(),
+});
+export type ConfigGateSpec = z.infer<typeof ConfigGateSpec>;
+
+export const FileClaim = z.strictObject({
+  assumes: z.array(EntityKey).optional(),
+  bounds: z.array(ParsedBound).optional(),
+  description: z.string().nullable().optional(),
+  entity: EntityKey,
+  purposes: z.array(z.string()),
+  scope: z.array(EntityKey).optional(),
+  statement: z.string(),
+  when: z.array(ConfigGateSpec).optional(),
+});
+export type FileClaim = z.infer<typeof FileClaim>;
+
 export const DepthAdvisory = z.discriminatedUnion('kind', [
   z.strictObject({ entity: EntityKey, kind: z.literal('no_transitions') }),
   z.strictObject({ entity: EntityKey, kind: z.literal('isolated_phase'), phase: z.string() }),
@@ -313,6 +342,7 @@ export const DepthAdvisory = z.discriminatedUnion('kind', [
     symbols: z.array(z.string()),
   }),
   z.strictObject({
+    claims: z.array(FileClaim).optional(),
     entities: z
       .number()
       .min(0)
@@ -549,14 +579,6 @@ export const ComponentSpec = z.strictObject({
   visibility: Visibility,
 });
 export type ComponentSpec = z.infer<typeof ComponentSpec>;
-
-export const ConfigGateSpec = z.strictObject({
-  any_of: z.array(z.string()),
-  config: ConfigRef,
-  default_value: z.string().optional(),
-  set_at: z.enum(['compile', 'boot', 'dynamic']).optional(),
-});
-export type ConfigGateSpec = z.infer<typeof ConfigGateSpec>;
 
 export const ConfigTiming = z.enum(['compile', 'boot', 'dynamic']);
 export type ConfigTiming = z.infer<typeof ConfigTiming>;
@@ -806,15 +828,6 @@ export const Entity = z.strictObject({
   title: z.string(),
 });
 export type Entity = z.infer<typeof Entity>;
-
-export const ParsedBound = z.strictObject({
-  limit: FiniteF64,
-  measure: MeasureRef,
-  op: BoundOp,
-  owner: EntityKey,
-  workload: z.string().optional(),
-});
-export type ParsedBound = z.infer<typeof ParsedBound>;
 
 export const SourceAnchor = z.discriminatedUnion('kind', [
   z.strictObject({
