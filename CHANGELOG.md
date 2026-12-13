@@ -30,6 +30,11 @@ and [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Changed
+
+- Use `ael skill` to list, read, install, or remove `ael-init`, `ael-edit`, and `ael-code`.
+  `ael hook` leaves skills alone. Use `ael skill show init|edit|code` in place of `ael doc skill`.
+
 ## [0.2.0] - 2026-12-11
 
 ### Added

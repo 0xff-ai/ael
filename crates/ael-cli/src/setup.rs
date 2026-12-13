@@ -24,7 +24,9 @@ use crate::daemon::{
     DaemonRunConfig, ExposeMode, ServerMode, UiMode, block_on, router::has_embedded_ui,
     run_daemon_blocking,
 };
-use crate::hook::{Integration, State, install_integrations, preview_integrations, statuses};
+use crate::hook::{State, statuses};
+use crate::install::apply_changes;
+use crate::skill::{self, SkillPlan};
 use crate::{DEFAULT_SERVE_PORT, USAGE_OR_LOOKUP_EXIT_CODE, open_engine};
 
 const STARTER_SYSTEM_K: &str = "import ael\n\nael.Component(\"core\") {\n    title = \"Core\"\n    statement = \"Starter root component.\"\n}\n";
@@ -48,7 +50,7 @@ pub(crate) struct SetupArgs {
     /// Choose how to initialize the architecture.
     #[arg(long, value_enum, default_value = "auto")]
     mode: InitMode,
-    /// Install the agent skill for detected harnesses, for all supported harnesses, or not at all.
+    /// Install the agent skills for detected harnesses, for all supported harnesses, or not at all.
     ///
     /// Hooks are separate: see `ael hook install`.
     #[arg(long, value_enum, default_value = "auto")]
@@ -103,20 +105,6 @@ enum SkillMode {
     All,
 }
 
-impl SkillMode {
-    fn select(self, agents: &[Agent]) -> Vec<Integration> {
-        let claude = agents
-            .iter()
-            .any(|agent| agent.kind == AgentKind::ClaudeCode);
-        match self {
-            Self::None => Vec::new(),
-            Self::All => vec![Integration::Skill, Integration::ClaudeSkill],
-            Self::Auto if claude => vec![Integration::Skill, Integration::ClaudeSkill],
-            Self::Auto => vec![Integration::Skill],
-        }
-    }
-}
-
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum AgentKind {
     ClaudeCode,
@@ -153,7 +141,7 @@ impl AgentKind {
 
     const fn cues(self) -> &'static [&'static str] {
         match self {
-            Self::ClaudeCode => &["CLAUDE.md", ".claude"],
+            Self::ClaudeCode => skill::CLAUDE_CUES,
             Self::Codex => &[".codex"],
             Self::Cursor => &[".cursor", ".cursorrules"],
             Self::OpenCode => &["opencode.json", ".opencode"],
@@ -231,16 +219,16 @@ impl SetupPlan {
     fn agent_prompt(&self) -> &'static str {
         match self {
             Self::Existing { has_spec: true } => {
-                "Run ael doc skill. Read ael doc onboarding and ael doc authoring, inspect the existing .ael/ spec with ael reconcile, and refine the highest-risk boundaries and invariants with evidence from code and tests."
+                "Run ael skill show edit. Review the existing specification against the code and tests, then report gaps."
             }
             Self::Existing { has_spec: false } | Self::Agent => {
-                "Run ael doc skill. Read ael doc onboarding and follow its meet-in-the-middle reflexion loop: gather bounded facts with ael scan, write an ownership-only .ael/system.k draft, iterate with ael reconcile, add intent-backed forbids and deepen by risk (R0-R4), then verify with ael check --strict --depth and ael lock."
+                "Run ael skill show init. Establish the first meaningful specification for this repository."
             }
             Self::Greenfield { .. } => {
-                "Run ael doc skill. Read ael doc authoring. Declare components, forbids, invariants, and decisions in .ael/ before writing code. Run ael check, then use impl.Bind to attach code and verifiers as they land."
+                "Run ael skill show init. Design the first specification from the project goals before writing code."
             }
             Self::Skip => {
-                "Run ael doc skill. Read ael doc onboarding, run ael scan, and propose conceptual components and boundaries for .ael/system.k."
+                "Run ael skill show init. Propose the first specification for review without writing files."
             }
         }
     }
@@ -281,7 +269,13 @@ fn run_wizard(root: &Path, args: SetupArgs) -> Result<ExitCode> {
     let agents = Agent::detect(&root);
     let plan = choose_spec(workspace, &summary, &args, render)?;
     let has_spec = plan.has_spec();
-    let skills = args.skills.select(&agents);
+    let skills = match args.skills {
+        SkillMode::None => SkillPlan::default(),
+        mode => SkillPlan::install(&root, mode == SkillMode::All)?,
+    };
+    for note in &skills.notes {
+        println!("{note}");
+    }
     if !args.yes && !confirm_planned_changes(&root, &plan, &skills, render)? {
         eprintln!("\nSetup stopped. No files were written.");
         return Ok(ExitCode::SUCCESS);
@@ -295,10 +289,14 @@ fn run_wizard(root: &Path, args: SetupArgs) -> Result<ExitCode> {
     {
         let mut out = io::stdout().lock();
         let mut skill_paths = Vec::new();
-        install_integrations(&root, &skills, |path, action| {
-            skill_paths.push(path.display().to_string());
-            write_ok(&mut out, path.display(), action)
-        })?;
+        apply_changes(&skills.changes)?;
+        for change in &skills.changes {
+            let path = change.file.path.strip_prefix(&root).unwrap();
+            if change.next.is_some() {
+                skill_paths.push(path.display().to_string());
+            }
+            write_ok(&mut out, path.display(), change.action())?;
+        }
         let report = Report {
             summary: &summary,
             spec,
@@ -477,7 +475,7 @@ impl Report<'_> {
         };
         row(out, "Agents", &agents)?;
         let skills = if self.skills.is_empty() {
-            "not installed (--skills none)".to_owned()
+            "none installed".to_owned()
         } else {
             self.skills.join(", ")
         };
@@ -843,7 +841,7 @@ fn print_splash(interactive: bool) -> io::Result<()> {
         )?;
         writeln!(
             out,
-            "  2. Preview every file change, including the agent skill"
+            "  2. Preview every file change, including the agent skills"
         )?;
         writeln!(
             out,
@@ -858,7 +856,7 @@ fn print_splash(interactive: bool) -> io::Result<()> {
 fn confirm_planned_changes(
     root: &Path,
     plan: &SetupPlan,
-    integrations: &[Integration],
+    skill_plan: &SkillPlan,
     render: RenderConfig<'_>,
 ) -> Result<bool> {
     let workspace: &[&str] = match plan {
@@ -873,16 +871,13 @@ fn confirm_planned_changes(
         ],
         SetupPlan::Existing { .. } | SetupPlan::Skip => &[],
     };
-    let skills: Vec<(String, &'static str)> = preview_integrations(root, integrations)?
-        .into_iter()
-        .filter(|preview| preview.action != "unchanged")
-        .map(|preview| {
-            let action = if preview.action == "created" {
-                "create"
-            } else {
-                "update"
-            };
-            (preview.path.display().to_string(), action)
+    let skills: Vec<_> = skill_plan
+        .changes
+        .iter()
+        .filter_map(|change| {
+            let action = change.planned_action()?;
+            let path = change.file.path.strip_prefix(root).unwrap();
+            Some((path.display().to_string(), action))
         })
         .collect();
     if workspace.is_empty() && skills.is_empty() {
@@ -917,8 +912,8 @@ fn confirm_planned_changes(
             }
             write_change_group(
                 &mut out,
-                "Agent skill",
-                "Teaches your coding agent to read `ael contract <file>` before editing and run `ael check` after.",
+                "Agent skills",
+                "Guide your agent through first specifications, revisions, and code changes.",
             )?;
             for (path, action) in &skills {
                 write_planned_change(&mut out, path, action, width, planned_note(path))?;
@@ -1111,6 +1106,11 @@ fn contains_spec(dir: &Path) -> io::Result<bool> {
         let path = entry.path();
         let kind = entry.file_type()?;
         if kind.is_file() && path.extension().is_some_and(|ext| ext == "k") {
+            if entry.file_name() == "system.k"
+                && std::fs::read(&path)? == STARTER_SYSTEM_K.as_bytes()
+            {
+                continue;
+            }
             return Ok(true);
         }
         if kind.is_dir()
@@ -1269,14 +1269,10 @@ mod tests {
     }
 
     #[test]
-    fn skills_follow_detected_agents() {
-        use Integration::*;
+    fn detects_project_instructions() {
         let repo = TestRepo::non_git();
         let agents = Agent::detect(repo.root());
         assert!(agents.is_empty());
-        assert_eq!(SkillMode::Auto.select(&agents), [Skill]);
-        assert_eq!(SkillMode::All.select(&agents), [Skill, ClaudeSkill]);
-        assert!(SkillMode::None.select(&agents).is_empty());
 
         repo.write("CLAUDE.md", "Project instructions\n");
         repo.write("AGENTS.md", "Agent instructions\n");
@@ -1289,7 +1285,6 @@ mod tests {
             found,
             [("Claude Code", "CLAUDE.md"), ("AGENTS.md", "AGENTS.md")]
         );
-        assert_eq!(SkillMode::Auto.select(&agents), [Skill, ClaudeSkill]);
     }
 
     #[test]
@@ -1303,7 +1298,15 @@ mod tests {
             SetupPlan::Skip,
         ] {
             let prompt = plan.agent_prompt();
-            assert!(prompt.starts_with("Run ael doc skill."), "{prompt}");
+            let expected = if matches!(plan, SetupPlan::Existing { has_spec: true }) {
+                "edit"
+            } else {
+                "init"
+            };
+            assert!(
+                prompt.starts_with(&format!("Run ael skill show {expected}.")),
+                "{prompt}"
+            );
         }
     }
 

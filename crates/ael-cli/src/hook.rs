@@ -1,16 +1,15 @@
 mod install;
 
+use crate::install::resolve_state_path;
 pub use install::Manage;
-pub(crate) use install::{
-    HookStatus, Integration, SKILL, State, install_integrations, preview_integrations, statuses,
-};
+pub(crate) use install::{HookStatus, State, statuses};
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::env;
-use std::fs::{self, DirBuilder, File};
-use std::io::{self, Read, Write};
+use std::fs::{DirBuilder, File};
+use std::io::{Read, Write};
 use std::os::unix::fs::DirBuilderExt;
-use std::path::{Component, Path, PathBuf};
+use std::path::{Path, PathBuf};
 
 use ael_engine::{CheckReport, FindingId};
 use ael_model::{AgentDiagnostic, Rule, Severity};
@@ -96,32 +95,6 @@ fn scoped_session_file(path: &Path, worktree_root: &Path, session_id: &str) -> R
     let workspace = blake3::hash(root.as_os_str().as_encoded_bytes());
     let session = safe_session_name(session_id);
     Ok(dir.join(format!("{workspace}-{session}.json")))
-}
-
-fn resolve_state_path(path: &Path) -> io::Result<PathBuf> {
-    // Resolve links in existing ancestors even before the sessions directory is created.
-    match path.canonicalize() {
-        Ok(resolved) => Ok(resolved),
-        Err(error)
-            if error.kind() == io::ErrorKind::NotFound
-                && fs::symlink_metadata(path)
-                    .is_err_and(|e| e.kind() == io::ErrorKind::NotFound) =>
-        {
-            let Some(parent) = path.parent() else {
-                return Err(error);
-            };
-            let mut resolved = resolve_state_path(parent)?;
-            match path.components().next_back() {
-                Some(Component::Normal(name)) => resolved.push(name),
-                Some(Component::ParentDir) => {
-                    resolved.pop();
-                }
-                _ => return Err(error),
-            }
-            Ok(resolved)
-        }
-        Err(error) => Err(error),
-    }
 }
 
 /// Serialize updates for this session across concurrent hook processes.
@@ -407,6 +380,7 @@ fn additional_context(event: &str, context: &str) -> Value {
 mod tests {
     use ael_engine::{CheckOutcome, EvaluatedCheck};
     use ael_model::{AgentDiagnostic, Diagnostic, EntityKey, Rule, Severity, SourceLoc};
+    use std::fs;
     use tempfile::TempDir;
 
     use super::install::*;
@@ -425,7 +399,6 @@ mod tests {
         let edit = Edit::Install {
             bin: "ael".into(),
             base: None,
-            preserve_configured: false,
         };
         assert!(plan_git(verified, &edit).is_err());
         assert_eq!(fs::read_dir(outside.path()).unwrap().count(), 0);
@@ -710,57 +683,6 @@ mod tests {
         std::os::unix::fs::symlink(&repo, &alias).unwrap();
         assert!(scoped_session_file(&alias.join("ael/sessions"), &repo, "session-1").is_err());
         assert_eq!(repo.read_dir().unwrap().count(), 0);
-    }
-
-    #[test]
-    fn skill_install_replaces_a_copy_an_older_ael_wrote() {
-        let dir = TempDir::new().unwrap();
-        let path = dir.path().join(CLAUDE_SKILL);
-        fs::create_dir_all(path.parent().unwrap()).unwrap();
-        fs::write(
-            &path,
-            mark_skill("---\nname: ael\n---\nAn older routing list.\n"),
-        )
-        .unwrap();
-        assert!(
-            skill_state(&ConfigFile::read_local(path.clone()).unwrap()).unwrap() == State::Stale
-        );
-
-        let edit = Edit::Install {
-            bin: "ael".into(),
-            base: None,
-            preserve_configured: false,
-        };
-        let change = plan_skill(ConfigFile::read_local(path.clone()).unwrap(), &edit).unwrap();
-        assert_eq!(change.action(), "updated");
-        change.apply().unwrap();
-        assert_eq!(fs::read_to_string(&path).unwrap(), mark_skill(SKILL));
-        assert!(skill_state(&ConfigFile::read_local(path).unwrap()).unwrap() == State::Installed);
-    }
-
-    #[test]
-    fn embedded_skill_routes_each_job_to_a_command() {
-        let (frontmatter, body) = SKILL
-            .strip_prefix("---\n")
-            .and_then(|rest| rest.split_once("\n---\n"))
-            .expect("SKILL.md has frontmatter");
-        assert!(frontmatter.lines().any(|line| line == "name: ael"));
-        let description = frontmatter
-            .lines()
-            .find_map(|line| line.strip_prefix("description: "))
-            .expect("SKILL.md has a description");
-        assert!(description.contains("`.ael/`"), "{description}");
-        for route in [
-            "ael map",
-            "ael contract <file>",
-            "ael check",
-            "ael doc onboarding",
-            "ael reconcile",
-            "ael doc`",
-        ] {
-            assert!(body.contains(route), "{route}");
-        }
-        assert!(body.split_whitespace().count() <= 220, "{body}");
     }
 
     #[test]

@@ -213,7 +213,7 @@ ext.AelOp(ref.component("ael_cli"), "enforce_agent_and_git_hooks") {
 
 ext.AelOp(ref.component("ael_cli"), "run_interactive_setup") {
     title = "Interactive repository setup wizard"
-    statement = "Inspects repository layout, initializes `.ael/kcl.mod` with auto-ignores, previews every file before writing, installs the universal/Claude agent skill, and prints a ready-to-paste onboarding prompt."
+    statement = "Inspects repository layout, initializes `.ael/kcl.mod` with auto-ignores, previews every file before writing, installs project skills for initialization, specification editing and coding, and prints a prompt for the selected task."
     interface = ref.interface("agent_hook_protocol")
     runtime_context = "hook_gate"
     determinism = "external_state"

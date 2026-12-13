@@ -4,7 +4,9 @@ mod commands_doc;
 mod daemon;
 mod doctor;
 mod hook;
+mod install;
 mod setup;
+mod skill;
 mod watch;
 
 use std::collections::HashSet;
@@ -237,10 +239,13 @@ enum Commands {
     /// Scan the repository and wire up an agent to author its architecture.
     ///
     /// With existing source, creates a clean `.ael/kcl.mod` with auto-detected ignores, installs
-    /// the `ael` agent skill, and ends with a summary of the repository and a prompt for the agent
+    /// the AEL agent skills, and ends with a summary of the repository and a prompt for the agent
     /// to author `.ael/` via the reflexion workflow. Setup installs no hooks: see `ael hook
     /// install`. Use `--yes` for non-interactive setup.
     Setup(setup::SetupArgs),
+    /// Read agent workflows or manage project skills.
+    #[command(subcommand)]
+    Skill(skill::Command),
     /// Print the system map: each component's ownership, forbids and statement, then the rules
     /// that apply across the system.
     ///
@@ -410,7 +415,7 @@ enum Commands {
     },
     /// Read guides, compact KCL templates, rules, and command reference offline.
     Doc {
-        /// Guides (`overview`, `onboarding`, `authoring`, `workflow`, `kcl.mod`), `schema`, `rules`, `languages`, schema/rule names, `commands`, or `skill`. Omit for index.
+        /// Guides (`overview`, `onboarding`, `authoring`, `workflow`, `kcl.mod`), `schema`, `rules`, `languages`, schema/rule names, or `commands`. Omit for index.
         topics: Vec<String>,
         /// Show full schema tables, examples, and unabridged rule guidance.
         #[arg(long)]
@@ -692,13 +697,20 @@ fn dispatch(
         Commands::Serve { .. } | Commands::Watch(_) | Commands::Setup(_) => {
             unreachable!("main runs serve, watch and setup directly")
         }
+        Commands::Skill(command) => {
+            command.run(root, out)?;
+            Ok(ExitCode::SUCCESS)
+        }
         Commands::Doc { topics, full, json } => match commands_doc::doc_report(&topics, full) {
             Ok(report) => {
                 write_report(out, json, true, &report, || report.render_markdown())?;
                 Ok(ExitCode::SUCCESS)
             }
-            Err(err @ EngineError::UnknownTopic(_)) => {
+            Err(ref err @ EngineError::UnknownTopic(ref topic)) => {
                 eprintln!("error: {err}");
+                if topic.trim().eq_ignore_ascii_case("skill") {
+                    eprintln!("Use `ael skill list` or `ael skill show <init|edit|code>`.");
+                }
                 Ok(ExitCode::from(USAGE_OR_LOOKUP_EXIT_CODE))
             }
             Err(err) => Err(err.into()),

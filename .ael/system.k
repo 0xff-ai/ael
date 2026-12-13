@@ -187,7 +187,7 @@ ael.Decision("sync_engine_async_cli_boundary") {
 
 ael.Decision("cli_first_without_mcp") {
     title = "CLI and skill interface over MCP"
-    statement = "Expose AEL's agent workflow through concise, token-bounded CLI commands, built-in `ael doc`, and an installed SKILL.md rather than an MCP server."
+    statement = "Expose AEL's agent workflow through concise, token-bounded CLI commands, built-in `ael doc`, and three project skills (ael-init, ael-edit, ael-code) available through `ael skill`."
     rationale = "Coding agents already have shell access; a fast daemon-backed CLI works identically across Claude Code, Codex, Cursor, Pi, and CI pipelines with zero protocol boilerplate."
     governs = [ref.component("ael_cli"), ref.component("ael_engine")]
     rejected_alternatives = {

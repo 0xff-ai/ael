@@ -1,0 +1,303 @@
+//! Ordered installation with atomic replacement of individual files.
+//! An error stops the plan without rolling back earlier changes.
+
+use anyhow::{Context, Result, ensure};
+use rustix::fs::{
+    AtFlags, FileType, FlockOperation, Mode, OFlags, RawMode, fchmod, flock, mkdirat, open, openat,
+    readlinkat, renameat, statat, symlinkat, unlinkat,
+};
+use rustix::io::Errno;
+use std::ffi::OsStr;
+use std::fs::{self, File};
+use std::io::{self, Read, Write};
+use std::os::fd::{AsFd, OwnedFd};
+use std::os::unix::ffi::OsStrExt;
+use std::os::unix::fs::PermissionsExt;
+use std::path::{Component, Path, PathBuf};
+
+pub(crate) fn resolve_state_path(path: &Path) -> io::Result<PathBuf> {
+    // Resolve links in existing ancestors even when the destination does not exist yet.
+    match path.canonicalize() {
+        Ok(resolved) => Ok(resolved),
+        Err(error)
+            if error.kind() == io::ErrorKind::NotFound
+                && fs::symlink_metadata(path)
+                    .is_err_and(|e| e.kind() == io::ErrorKind::NotFound) =>
+        {
+            let Some(parent) = path.parent() else {
+                return Err(error);
+            };
+            let mut resolved = resolve_state_path(parent)?;
+            match path.components().next_back() {
+                Some(Component::Normal(name)) => resolved.push(name),
+                Some(Component::ParentDir) => {
+                    resolved.pop();
+                }
+                _ => return Err(error),
+            }
+            Ok(resolved)
+        }
+        Err(error) => Err(error),
+    }
+}
+
+pub(crate) fn apply_changes(changes: &[Change]) -> Result<()> {
+    for change in changes {
+        change.apply()?;
+    }
+    Ok(())
+}
+
+pub(crate) fn managed_digest(scope: &str, body: &str) -> String {
+    let digest = blake3::Hasher::new()
+        .update(scope.as_bytes())
+        .update(body.as_bytes())
+        .finalize()
+        .to_hex();
+    digest[..16].to_owned()
+}
+
+#[derive(Clone, PartialEq, Eq)]
+pub(crate) struct FileContents {
+    pub(crate) bytes: Vec<u8>,
+    pub(crate) mode: u32,
+}
+
+#[derive(Clone, PartialEq, Eq)]
+pub(crate) enum ConfigEntry {
+    Regular(FileContents),
+    Link(PathBuf),
+}
+
+pub(crate) struct ConfigFile {
+    pub(crate) path: PathBuf,
+    pub(crate) destination: PathBuf,
+    pub(crate) entry: Option<ConfigEntry>,
+}
+
+impl ConfigFile {
+    pub(crate) fn read(path: PathBuf) -> Result<Self> {
+        let destination = resolve_state_path(&std::path::absolute(&path)?)
+            .with_context(|| format!("resolving {}", path.display()))?;
+        Self::at_destination(path, destination)
+    }
+
+    pub(crate) fn read_local(path: PathBuf) -> Result<Self> {
+        let parent = path.parent().expect("configuration files have a parent");
+        let parent = resolve_state_path(&std::path::absolute(parent)?)
+            .with_context(|| format!("resolving {}", parent.display()))?;
+        let destination = parent.join(path.file_name().unwrap());
+        Self::at_destination(path, destination)
+    }
+
+    pub(crate) fn read_verified_hook(path: PathBuf) -> Result<Self> {
+        // git_hook_path already resolved and checked the directory. Reopen it without following
+        // links, and preserve the final hook entry so installation can wrap and restore symlinks.
+        Self::at_destination(path.clone(), path)
+    }
+
+    pub(crate) fn read_project(root: &Path, path: PathBuf, follow_final: bool) -> Result<Self> {
+        let relative = path
+            .strip_prefix(root)
+            .expect("configuration is under its project");
+        let mut destination = root.to_path_buf();
+        let mut components = relative.components().peekable();
+        while let Some(component) = components.next() {
+            destination.push(component);
+            let resolved = resolve_state_path(&destination)
+                .with_context(|| format!("resolving {}", path.display()))?;
+            ensure!(
+                resolved.starts_with(root),
+                "{} resolves outside the repository",
+                destination.display()
+            );
+            if follow_final || components.peek().is_some() {
+                destination = resolved;
+            }
+        }
+        Self::at_destination(path, destination)
+    }
+
+    fn at_destination(path: PathBuf, destination: PathBuf) -> Result<Self> {
+        let parent = destination
+            .parent()
+            .expect("configuration files have a parent");
+        let entry = match open_config_dir(parent, false) {
+            Ok(dir) => read_config_at(&dir, destination.file_name().unwrap()),
+            Err(Errno::NOENT) => Ok(None),
+            Err(err) => Err(err.into()),
+        }
+        .with_context(|| format!("reading {}", path.display()))?;
+        Ok(Self {
+            path,
+            destination,
+            entry,
+        })
+    }
+
+    pub(crate) fn contents(&self) -> Option<&FileContents> {
+        match &self.entry {
+            Some(ConfigEntry::Regular(contents)) => Some(contents),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn mode(&self, default: u32) -> u32 {
+        self.contents().map_or(default, |file| file.mode)
+    }
+}
+
+fn open_config_dir(path: &Path, create: bool) -> rustix::io::Result<OwnedFd> {
+    let flags = OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC;
+    let mut components = path.components();
+    let root = components.next().expect("absolute configuration directory");
+    debug_assert_eq!(root, Component::RootDir);
+    let mut dir = open(root.as_os_str(), flags, Mode::empty())?;
+    // Walk the resolved destination by descriptor so a swapped parent cannot redirect the write.
+    for name in components.map(|component| component.as_os_str()) {
+        dir = match openat(&dir, name, flags, Mode::empty()) {
+            Err(Errno::NOENT) if create => {
+                match mkdirat(&dir, name, Mode::from_raw_mode(0o777)) {
+                    Ok(()) | Err(Errno::EXIST) => {}
+                    Err(err) => return Err(err),
+                }
+                openat(&dir, name, flags, Mode::empty())?
+            }
+            result => result?,
+        };
+    }
+    Ok(dir)
+}
+
+fn read_config_at(dir: impl AsFd, name: &OsStr) -> Result<Option<ConfigEntry>> {
+    let stat = match statat(&dir, name, AtFlags::SYMLINK_NOFOLLOW) {
+        Ok(stat) => stat,
+        Err(Errno::NOENT) => return Ok(None),
+        Err(err) => return Err(err.into()),
+    };
+    match FileType::from_raw_mode(stat.st_mode) {
+        FileType::Symlink => {
+            let target = readlinkat(dir, name, Vec::new())?;
+            Ok(Some(ConfigEntry::Link(
+                OsStr::from_bytes(target.to_bytes()).into(),
+            )))
+        }
+        FileType::RegularFile => {
+            let mut file = File::from(openat(
+                dir,
+                name,
+                OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::NONBLOCK | OFlags::CLOEXEC,
+                Mode::empty(),
+            )?);
+            let metadata = file.metadata()?;
+            ensure!(metadata.is_file(), "expected a regular file");
+            let mut bytes = Vec::new();
+            file.read_to_end(&mut bytes)?;
+            Ok(Some(ConfigEntry::Regular(FileContents {
+                bytes,
+                mode: metadata.permissions().mode() & 0o7777,
+            })))
+        }
+        _ => anyhow::bail!("expected a regular file"),
+    }
+}
+
+pub(crate) struct Change {
+    pub(crate) file: ConfigFile,
+    /// The entry the file should hold afterwards; `None` removes it.
+    pub(crate) next: Option<ConfigEntry>,
+}
+
+impl Change {
+    pub(crate) fn report(&self, out: &mut impl Write, dry_run: bool) -> io::Result<()> {
+        let path = self.file.path.display();
+        if dry_run && let Some(action) = self.planned_action() {
+            return writeln!(out, "would {action} {path}");
+        }
+        writeln!(out, "{} {path}", self.action())
+    }
+
+    pub(crate) fn planned_action(&self) -> Option<&'static str> {
+        match self.action() {
+            "unchanged" => None,
+            "created" => Some("create"),
+            "removed" => Some("remove"),
+            _ => Some("update"),
+        }
+    }
+
+    pub(crate) fn action(&self) -> &'static str {
+        match (&self.file.entry, &self.next) {
+            (current, next) if current == next => "unchanged",
+            (None, Some(_)) => "created",
+            (Some(_), None) => "removed",
+            _ => "updated",
+        }
+    }
+
+    fn apply(&self) -> Result<()> {
+        if self.file.entry == self.next {
+            return Ok(());
+        }
+        self.replace(self.next.as_ref())
+            .with_context(|| format!("updating {}", self.file.path.display()))
+    }
+
+    fn replace(&self, next: Option<&ConfigEntry>) -> Result<()> {
+        let path = &self.file.destination;
+        let parent = path.parent().expect("configuration files have a parent");
+        let name = path.file_name().unwrap();
+        let dir = open_config_dir(parent, true)?;
+        // Lock the directory so replacements serialize without a sidecar in the project.
+        flock(&dir, FlockOperation::LockExclusive)?;
+        let current = read_config_at(&dir, name)?;
+        if current.as_ref() == next {
+            return Ok(());
+        }
+        ensure!(
+            current == self.file.entry,
+            "configuration changed during planning; rerun the command"
+        );
+        let Some(next) = next else {
+            unlinkat(&dir, name, AtFlags::empty()).context("removing file")?;
+            // Only the skill is ever removed; drop its directory once it is empty.
+            if let Some((grandparent, parent_name)) = parent.parent().zip(parent.file_name())
+                && let Ok(grandparent) = open_config_dir(grandparent, false)
+            {
+                let _ = unlinkat(grandparent, parent_name, AtFlags::REMOVEDIR);
+            }
+            return Ok(());
+        };
+        let mut pending = name.to_os_string();
+        pending.push(format!(".ael-{}.tmp", std::process::id()));
+        let written = match next {
+            ConfigEntry::Regular(next) => {
+                let mut file = File::from(openat(
+                    &dir,
+                    &pending,
+                    OFlags::WRONLY
+                        | OFlags::CREATE
+                        | OFlags::EXCL
+                        | OFlags::NOFOLLOW
+                        | OFlags::CLOEXEC,
+                    Mode::from_raw_mode(0o600),
+                )?);
+                file.write_all(&next.bytes).and_then(|()| {
+                    let mode = RawMode::try_from(next.mode & 0o7777)
+                        .expect("file permission bits fit in RawMode");
+                    fchmod(&file, Mode::from_raw_mode(mode)).map_err(Into::into)
+                })
+            }
+            ConfigEntry::Link(target) => {
+                symlinkat(target, &dir, &pending)?;
+                Ok(())
+            }
+        };
+        let result =
+            written.and_then(|()| renameat(&dir, &pending, &dir, name).map_err(Into::into));
+        if result.is_err() {
+            let _ = unlinkat(&dir, &pending, AtFlags::empty());
+        }
+        result.context("publishing replacement")
+    }
+}
