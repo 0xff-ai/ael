@@ -156,7 +156,7 @@ impl.Bind(ref.requirement("latency")) {
         })
         .unwrap();
     assert!(report.passed(), "{report:?}");
-    let text = report.render_text();
+    let text = report.render_depth(false, true);
     let json = serde_json::to_value(report).unwrap();
     let advice = json["depth"].as_array().unwrap();
     assert_eq!(advice.len(), 2, "{text}");
@@ -235,7 +235,7 @@ impl.Bind(ref.component("jobs").operation("cancel")) {
         })
         .unwrap();
     assert!(report.passed(), "{report:?}");
-    let text = report.render_text();
+    let text = report.render_depth(false, true);
     let json = serde_json::to_value(report).unwrap();
     let advice = json["depth"].as_array().unwrap();
     assert_eq!(advice.len(), 1, "{text}");
@@ -484,7 +484,7 @@ ael.Component("store") { title = "Store", statement = "Runs flush_buffer." }
     let report = engine.check(&options).unwrap();
     assert!(!report.passed());
     assert_eq!(report.error_count(), 2);
-    let text = report.render_text();
+    let text = report.render_depth(true, false);
     let (review, files) = text.split_once("[ERROR]").unwrap();
     assert!(review.contains("store.statement: flush_buffer"), "{text}");
     for path in ["src/other.rs", "src/another.rs"] {
@@ -628,7 +628,7 @@ change.Change("move_billing") {
         })
         .unwrap();
     assert!(report.passed(), "{report:?}");
-    let text = report.render_text();
+    let text = report.render_depth(true, false);
     let payload = serde_json::to_value(report).unwrap();
     let findings = payload["depth"].as_array().unwrap();
     assert_eq!(findings.len(), 5, "{text}");
@@ -779,7 +779,7 @@ ael.Operation(ref.component("store"), "save") {
         })
         .unwrap();
     assert!(report.passed(), "{report:?}");
-    let text = report.render_text();
+    let text = report.render_depth(true, false);
     assert_eq!(text.matches("depth/symbol-in-prose").count(), 2, "{text}");
     let (summary, _) = text.split_once("[advisory]").unwrap();
     assert!(summary.contains("7 prose fields"), "{summary}");
@@ -797,7 +797,12 @@ ael.Operation(ref.component("store"), "save") {
     );
     let payload = serde_json::to_value(report).unwrap();
     let findings = payload["depth"].as_array().unwrap();
-    assert_eq!(findings.len(), 7, "{text}");
+    assert_eq!(findings.len(), 8, "{text}");
+    assert!(
+        findings
+            .iter()
+            .any(|a| a["reason"] == "prose_only_operation")
+    );
     let purpose = findings
         .iter()
         .find(|f| f["field"] == "impl.Bind.owns[store.c].purpose")

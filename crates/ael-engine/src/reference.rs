@@ -872,7 +872,12 @@ mod tests {
                 "depth/unreferenced-config",
                 "depth/file-verifier",
                 "depth/symbol-in-prose",
-                "depth/config-range"
+                "depth/config-range",
+                "depth/prose-density",
+                "depth/redundant-purpose",
+                "depth/duplicate-claim",
+                "depth/unqualified-universal",
+                "depth/over-granular-ops"
             ]
         );
 
@@ -995,11 +1000,39 @@ mod tests {
                 entity: "component.fixture".parse().unwrap(),
                 field: "statement".to_owned(),
                 symbols: vec!["run_check".to_owned()],
+                confidence: Default::default(),
             },
             DepthAdvisory::ConfigRange {
                 config: "config.fixture::size".parse().unwrap(),
                 value: "2-128".to_owned(),
                 locations: vec!["config.fixture::size.values[0]".to_owned()],
+            },
+            DepthAdvisory::ProseDensity {
+                entity: "component.fixture".parse().unwrap(),
+                reason: crate::session::ProseDensityReason::LongStatement,
+                words: 51,
+                clauses: 1,
+            },
+            DepthAdvisory::RedundantPurpose {
+                entity: "component.fixture".parse().unwrap(),
+                anchor: "src".into(),
+                reason: crate::session::RedundantPurposeReason::Boilerplate,
+            },
+            DepthAdvisory::DuplicateClaim {
+                source: "component.fixture".parse().unwrap(),
+                source_field: "statement".into(),
+                target: "config.fixture::size".parse().unwrap(),
+                overlap_pct: 80,
+            },
+            DepthAdvisory::UnqualifiedUniversal {
+                entity: "operation.fixture::run".parse().unwrap(),
+                field: "post[0]".into(),
+                keyword: "always".into(),
+            },
+            DepthAdvisory::OverGranularOps {
+                component: "component.fixture".parse().unwrap(),
+                operation_count: 5,
+                bare_single_symbol_ops: 4,
             },
         ];
         assert_eq!(advisories.len(), DepthAdvisory::TABLE.len());

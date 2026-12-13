@@ -459,6 +459,8 @@ mod tests {
                 coverage_label: String::new(),
                 resolved_verifiers: 0,
                 total_verifiers: 0,
+                density: Default::default(),
+                finding_fingerprints: Default::default(),
                 depth: None,
             })),
             known: None,

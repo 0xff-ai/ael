@@ -111,6 +111,9 @@ impl fmt::Display for FileClaim {
                 one_line(message)
             )?;
         }
+        if self.purposes.is_empty() {
+            write!(f, "\n      missing purpose")?;
+        }
         for purpose in &self.purposes {
             write!(f, "\n      purpose — {}", one_line(purpose))?;
         }

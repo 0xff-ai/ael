@@ -9,8 +9,10 @@
 //!   or tags immediately resolve to their new commits without clearing unrelated snapshots).
 
 mod cache;
+mod density;
 mod evidence;
 mod prose;
+pub use prose::relations;
 mod reports;
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
@@ -50,6 +52,8 @@ pub use self::reports::{
     FindingId, KnownFindings, LockDelta, LockReport, RefreshStatus, ShowEntityDetail, ShowQuery,
     ShowReport, SourceSlice,
 };
+pub use density::{DensityMetrics, ProseDensityReason, RedundantPurposeReason};
+pub use prose::SymbolConfidence;
 
 const MAX_CHECK_BASELINES: usize = 8;
 type ChangeBaseResolutions = BTreeMap<GitRev, Result<String, String>>;
@@ -217,6 +221,11 @@ impl Engine {
             let mut depth = DepthAdvisory::collect(&workspace.graph);
             let index = self.live.index().expect("evaluated source index");
             prose::collect(workspace, index, &mut depth);
+            eval.density = density::collect(&workspace.graph, &mut depth);
+            eval.finding_fingerprints = depth
+                .iter()
+                .map(|a| (a.finding_id(), a.finding_fingerprint(&workspace.graph)))
+                .collect();
             eval.depth = Some(depth);
         }
         if opts.only_new {
@@ -494,6 +503,8 @@ impl Engine {
                 coverage_label,
                 resolved_verifiers,
                 total_verifiers,
+                density: Default::default(),
+                finding_fingerprints: Default::default(),
                 depth: None,
             })),
             known: None,

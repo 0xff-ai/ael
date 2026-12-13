@@ -14,7 +14,9 @@ use itertools::Itertools as _;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-use super::FileClaim;
+use super::{
+    DensityMetrics, FileClaim, ProseDensityReason, RedundantPurposeReason, SymbolConfidence,
+};
 use crate::diff::UnusedWaiverView;
 use crate::drift::CoverageSummary;
 use crate::git::GitRev;
@@ -109,11 +111,42 @@ pub enum DepthAdvisory {
         entity: EntityKey,
         field: String,
         symbols: Vec<String>,
+        #[serde(default)]
+        confidence: SymbolConfidence,
     },
     ChangeSymbolInProse {
         change: String,
         field: String,
         symbols: Vec<String>,
+        #[serde(default)]
+        confidence: SymbolConfidence,
+    },
+    ProseDensity {
+        entity: EntityKey,
+        reason: ProseDensityReason,
+        words: usize,
+        clauses: usize,
+    },
+    RedundantPurpose {
+        entity: EntityKey,
+        anchor: String,
+        reason: RedundantPurposeReason,
+    },
+    DuplicateClaim {
+        source: EntityKey,
+        source_field: String,
+        target: EntityKey,
+        overlap_pct: usize,
+    },
+    UnqualifiedUniversal {
+        entity: EntityKey,
+        field: String,
+        keyword: String,
+    },
+    OverGranularOps {
+        component: EntityKey,
+        operation_count: usize,
+        bare_single_symbol_ops: usize,
     },
     FileVerifier {
         file: String,
@@ -151,9 +184,107 @@ fn catchall_root_prefix(glob: &str) -> Option<&str> {
 }
 
 impl DepthAdvisory {
+    #[must_use]
+    pub fn topic(&self) -> &'static str {
+        match self {
+            Self::SymbolInProse { .. } | Self::ChangeSymbolInProse { .. } => "prose",
+            Self::FileVerifier { .. } => "evidence",
+            Self::NoTransitions { .. } | Self::IsolatedPhase { .. } => "state",
+            Self::UnreferencedConfig { .. } | Self::ConfigRange { .. } => "config",
+            Self::CatchallComponent { .. } | Self::OverGranularOps { .. } => "architecture",
+            Self::ProseDensity { .. }
+            | Self::RedundantPurpose { .. }
+            | Self::DuplicateClaim { .. }
+            | Self::UnqualifiedUniversal { .. } => "density",
+        }
+    }
+
+    #[must_use]
+    pub fn finding_id(&self) -> String {
+        let suffix = |confidence: &SymbolConfidence| {
+            if *confidence == SymbolConfidence::Heuristic {
+                ":heuristic"
+            } else {
+                ""
+            }
+        };
+        match self {
+            Self::SymbolInProse {
+                entity,
+                field,
+                confidence,
+                ..
+            } => format!("prose:{entity}:{field}{}", suffix(confidence)),
+            Self::ChangeSymbolInProse {
+                change,
+                field,
+                confidence,
+                ..
+            } => format!(
+                "prose:change.{}:{field}{}",
+                change.trim_start_matches("change."),
+                suffix(confidence)
+            ),
+            Self::FileVerifier { file, .. } => format!("evidence:{file}"),
+            Self::ProseDensity { entity, reason, .. } => format!(
+                "density:{entity}:{}",
+                match reason {
+                    ProseDensityReason::LongStatement => "long_statement",
+                    ProseDensityReason::ProseOnlyOperation => "prose_only_operation",
+                }
+            ),
+            Self::RedundantPurpose { entity, anchor, .. } => {
+                format!("density:purpose:{entity}:{anchor}")
+            }
+            Self::DuplicateClaim {
+                source,
+                source_field,
+                target,
+                ..
+            } => format!("density:dup:{source}:{source_field}:{target}"),
+            Self::UnqualifiedUniversal { entity, field, .. } => {
+                format!("density:universal:{entity}:{field}")
+            }
+            Self::OverGranularOps { component, .. } => format!("density:granular:{component}"),
+            Self::UnreferencedConfig { entity } => format!("config:unreferenced:{entity}"),
+            Self::ConfigRange { config, value, .. } => format!("config:range:{config}:{value}"),
+            Self::NoTransitions { entity } => format!("state:no_transitions:{entity}"),
+            Self::IsolatedPhase { entity, phase } => {
+                format!("state:isolated_phase:{entity}:{phase}")
+            }
+            Self::CatchallComponent { entity, glob } => format!("arch:catchall:{entity}:{glob}"),
+        }
+    }
+
+    #[must_use]
+    pub fn finding_fingerprint(&self, graph: &Graph) -> String {
+        let key = match self {
+            Self::SymbolInProse { entity, .. }
+            | Self::ProseDensity { entity, .. }
+            | Self::RedundantPurpose { entity, .. }
+            | Self::UnqualifiedUniversal { entity, .. }
+            | Self::UnreferencedConfig { entity }
+            | Self::NoTransitions { entity }
+            | Self::IsolatedPhase { entity, .. }
+            | Self::CatchallComponent { entity, .. }
+            | Self::OverGranularOps {
+                component: entity, ..
+            }
+            | Self::DuplicateClaim { source: entity, .. }
+            | Self::ConfigRange { config: entity, .. } => Some(entity),
+            Self::FileVerifier { .. } | Self::ChangeSymbolInProse { .. } => None,
+        };
+        let payload = match key {
+            Some(k) => serde_json::to_vec(&(graph.entities.get(k), graph.impl_bindings.get(k))),
+            None => serde_json::to_vec(self),
+        }
+        .expect("finding subjects serialize");
+        blake3::hash(&payload).to_hex()[..16].to_owned()
+    }
+
     /// Slug and one-sentence statement of every advisory, in report order. `ael doc rules`
     /// prints this table, and [`Self::slug`] reads it.
-    pub const TABLE: [(&'static str, &'static str); 7] = [
+    pub const TABLE: [(&'static str, &'static str); 12] = [
         (
             "depth/no-transitions",
             "Reported when a `State` declares `phases` but no `transitions`.",
@@ -182,6 +313,26 @@ impl DepthAdvisory {
             "depth/config-range",
             "A setting or gate looks like an integer interval. Keep the string only if the program accepts it as one value.",
         ),
+        (
+            "depth/prose-density",
+            "Shorten long statements and connect operation outcomes to typed facts.",
+        ),
+        (
+            "depth/redundant-purpose",
+            "Describe the role of this binding without repeating its claim.",
+        ),
+        (
+            "depth/duplicate-claim",
+            "Reference the linked claim instead of copying it.",
+        ),
+        (
+            "depth/unqualified-universal",
+            "Check whether this promise holds on every path.",
+        ),
+        (
+            "depth/over-granular-ops",
+            "Group implementation steps into caller-visible operations.",
+        ),
     ];
 
     /// This advisory's slug, taken from [`Self::TABLE`].
@@ -195,6 +346,11 @@ impl DepthAdvisory {
             Self::FileVerifier { .. } => Self::TABLE[4].0,
             Self::SymbolInProse { .. } | Self::ChangeSymbolInProse { .. } => Self::TABLE[5].0,
             Self::ConfigRange { .. } => Self::TABLE[6].0,
+            Self::ProseDensity { .. } => Self::TABLE[7].0,
+            Self::RedundantPurpose { .. } => Self::TABLE[8].0,
+            Self::DuplicateClaim { .. } => Self::TABLE[9].0,
+            Self::UnqualifiedUniversal { .. } => Self::TABLE[10].0,
+            Self::OverGranularOps { .. } => Self::TABLE[11].0,
         }
     }
 
@@ -343,47 +499,61 @@ impl std::fmt::Display for DepthAdvisory {
                 sole_for,
                 missing_purpose,
                 also_cited_by,
-                claims,
+                ..
             } => {
+                let ids = sole_for
+                    .iter()
+                    .chain(missing_purpose)
+                    .chain(also_cited_by)
+                    .unique()
+                    .format(", ");
                 write!(
                     f,
-                    "{slug}: {file} (cited by {entities}, sole verifier for {sole})"
-                )?;
-                let mut only = sole_for.iter().collect::<BTreeSet<_>>();
-                let mut missing = missing_purpose.iter().collect::<BTreeSet<_>>();
-                for claim in claims {
-                    only.remove(&claim.entity);
-                    missing.remove(&claim.entity);
-                }
-                for (label, keys) in [
-                    (
-                        "sole verifier, missing purpose",
-                        only.intersection(&missing).collect_vec(),
-                    ),
-                    ("sole verifier", only.difference(&missing).collect_vec()),
-                    ("missing purpose", missing.difference(&only).collect_vec()),
-                ] {
-                    if !keys.is_empty() {
-                        write!(f, " | {label} for {}", keys.iter().format(", "))?;
-                    }
-                }
-                if !also_cited_by.is_empty() {
-                    write!(f, " | also cited by {}", also_cited_by.iter().format(", "))?;
-                }
-                for claim in claims {
-                    let gap = if claim.purposes.is_empty() {
-                        ", missing purpose"
-                    } else {
-                        ""
-                    };
-                    write!(f, "\n    sole verifier{gap} for {claim}")?;
-                }
-                Ok(())
+                    "{slug}: {file} (cited={entities}, sole={sole}, missing_purpose={}) | {ids}",
+                    missing_purpose.len()
+                )
             }
+            Self::ProseDensity {
+                entity,
+                reason,
+                words,
+                clauses,
+            } => write!(
+                f,
+                "{slug}: {entity} {reason:?} ({words} words, {clauses} clauses)"
+            ),
+            Self::RedundantPurpose {
+                entity,
+                anchor,
+                reason,
+            } => write!(f, "{slug}: {entity} {anchor} {reason:?}"),
+            Self::DuplicateClaim {
+                source,
+                source_field,
+                target,
+                overlap_pct,
+            } => write!(
+                f,
+                "{slug}: {source}.{source_field} overlaps {target} by {overlap_pct}%"
+            ),
+            Self::UnqualifiedUniversal {
+                entity,
+                field,
+                keyword,
+            } => write!(f, "{slug}: {entity}.{field} uses {keyword}"),
+            Self::OverGranularOps {
+                component,
+                operation_count,
+                bare_single_symbol_ops,
+            } => write!(
+                f,
+                "{slug}: {component} {bare_single_symbol_ops}/{operation_count} bare operations"
+            ),
             Self::SymbolInProse {
                 entity,
                 field,
                 symbols,
+                ..
             } => {
                 write!(f, "{slug}: {entity}.{field}: {}", symbols.join(", "))
             }
@@ -391,6 +561,7 @@ impl std::fmt::Display for DepthAdvisory {
                 change,
                 field,
                 symbols,
+                ..
             } => {
                 write!(f, "{slug}: {change}.{field}: {}", symbols.join(", "))
             }
@@ -402,7 +573,7 @@ impl std::fmt::Display for DepthAdvisory {
     }
 }
 
-fn depth_topics(depth: &[DepthAdvisory]) -> String {
+fn depth_topics(depth: &[&DepthAdvisory]) -> String {
     let mut counts = BTreeMap::<_, usize>::new();
     for advisory in depth {
         let subject = match advisory {
@@ -412,6 +583,11 @@ fn depth_topics(depth: &[DepthAdvisory]) -> String {
             DepthAdvisory::UnreferencedConfig { .. } => "unreferenced setting",
             DepthAdvisory::ConfigRange { .. } => "possible range",
             DepthAdvisory::FileVerifier { .. } => "test file",
+            DepthAdvisory::ProseDensity { .. }
+            | DepthAdvisory::RedundantPurpose { .. }
+            | DepthAdvisory::DuplicateClaim { .. }
+            | DepthAdvisory::UnqualifiedUniversal { .. }
+            | DepthAdvisory::OverGranularOps { .. } => "density finding",
             DepthAdvisory::SymbolInProse { .. } | DepthAdvisory::ChangeSymbolInProse { .. } => {
                 "prose field"
             }
@@ -424,10 +600,31 @@ fn depth_topics(depth: &[DepthAdvisory]) -> String {
         .join(", ")
 }
 
-fn render_depth(depth: &[DepthAdvisory]) -> String {
-    let mut out = String::new();
+fn render_depth(
+    depth: &[DepthAdvisory],
+    m: &DensityMetrics,
+    all_prose: bool,
+    evidence: bool,
+) -> String {
+    let depth = depth
+        .iter()
+        .filter(|a| {
+            all_prose
+                || !matches!(
+                    a,
+                    DepthAdvisory::SymbolInProse {
+                        confidence: SymbolConfidence::Heuristic,
+                        ..
+                    } | DepthAdvisory::ChangeSymbolInProse {
+                        confidence: SymbolConfidence::Heuristic,
+                        ..
+                    }
+                )
+        })
+        .collect_vec();
+    let mut out = format!("{m}\n");
     if depth.len() > 1 {
-        let topics = depth_topics(depth);
+        let topics = depth_topics(&depth);
         let _ = writeln!(
             out,
             "  Draft review — {topics}. If the list cuts off, add --json and read .depth."
@@ -442,6 +639,7 @@ fn render_depth(depth: &[DepthAdvisory]) -> String {
                 entity,
                 field,
                 symbols,
+                ..
             } => {
                 groups
                     .entry(Some(entity.kind))
@@ -453,6 +651,7 @@ fn render_depth(depth: &[DepthAdvisory]) -> String {
                 change,
                 field,
                 symbols,
+                ..
             } => {
                 groups
                     .entry(None)
@@ -464,7 +663,17 @@ fn render_depth(depth: &[DepthAdvisory]) -> String {
             DepthAdvisory::ConfigRange { .. } => ranges = true,
             _ => {}
         }
-        let _ = writeln!(out, "  [advisory] {advisory}");
+        if evidence
+            && let DepthAdvisory::FileVerifier { file, claims, .. } = advisory
+            && !claims.is_empty()
+        {
+            let _ = writeln!(out, "  [advisory] depth/file-verifier: {file}");
+            for claim in claims {
+                let _ = writeln!(out, "    {claim}");
+            }
+        } else {
+            let _ = writeln!(out, "  [advisory] {advisory}");
+        }
     }
     if configs {
         out.push_str(
@@ -504,6 +713,10 @@ fn render_depth(depth: &[DepthAdvisory]) -> String {
 /// Full evaluation payload when a workspace was compiled and verified.
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 pub struct EvaluatedCheck {
+    #[serde(default, skip_serializing_if = "DensityMetrics::is_empty")]
+    pub density: DensityMetrics,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub finding_fingerprints: BTreeMap<String, String>,
     pub entities: usize,
     pub active_changes: Vec<Change>,
     #[serde(flatten)]
@@ -710,6 +923,10 @@ impl CheckReport {
     /// Render a concise, human-readable text report for the CLI.
     #[must_use]
     pub fn render_text(&self) -> String {
+        self.render_depth(false, false)
+    }
+    #[must_use]
+    pub fn render_depth(&self, all_prose: bool, evidence: bool) -> String {
         let tpl = match &self.outcome {
             CheckOutcome::ReadonlySpecBlocked { diagnostics } => CheckTemplate {
                 entities: 0,
@@ -773,7 +990,10 @@ impl CheckReport {
                     unused_waivers,
                     coverage_line,
                     verifiers_line,
-                    depth: eval.depth.as_deref().map(render_depth),
+                    depth: eval
+                        .depth
+                        .as_deref()
+                        .map(|d| render_depth(d, &eval.density, all_prose, evidence)),
                     diagnostics: diagnostic_text_views(&eval.diagnostics),
                 }
             }

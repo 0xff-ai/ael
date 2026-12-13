@@ -6,14 +6,86 @@ use itertools::Itertools as _;
 use serde_json::Value;
 
 use super::DepthAdvisory;
+use schemars::JsonSchema;
+use serde::{Deserialize, Serialize};
+use std::collections::BTreeSet;
+#[derive(
+    Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, JsonSchema,
+)]
+#[serde(rename_all = "snake_case")]
+pub enum SymbolConfidence {
+    #[default]
+    Indexed,
+    Heuristic,
+}
+
+const POSIX_AND_STD_ALLOWLIST: &[&str] = &[
+    "O_NOFOLLOW",
+    "O_NONBLOCK",
+    "O_APPEND",
+    "O_CREAT",
+    "O_EXCL",
+    "O_RDONLY",
+    "O_WRONLY",
+    "O_RDWR",
+    "SIGINT",
+    "SIGTERM",
+    "SIGHUP",
+    "SIGKILL",
+    "SIGUSR1",
+    "SIGUSR2",
+    "EAGAIN",
+    "EBUSY",
+    "ECANCELED",
+    "EPERM",
+    "ERANGE",
+    "EEXIST",
+    "ENOENT",
+    "EINVAL",
+    "ENOMEM",
+    "EIO",
+    "XDG_RUNTIME_DIR",
+    "XDG_STATE_HOME",
+    "XDG_CONFIG_HOME",
+    "XDG_CACHE_HOME",
+    "RTLD_NOW",
+    "RTLD_LOCAL",
+    "RTLD_GLOBAL",
+    "NULL",
+    "EOF",
+    "STDIN",
+    "STDOUT",
+    "STDERR",
+];
+struct KnownSpecTerms(BTreeSet<String>);
+impl KnownSpecTerms {
+    fn new(graph: &Graph) -> Self {
+        let mut terms = BTreeSet::new();
+        for e in graph.entities.values() {
+            terms.insert(e.key.id.to_string());
+            if let Some((_, slug)) = e.key.id.rsplit_once("::") {
+                terms.insert(slug.to_owned());
+            }
+            if let Some(c) = e.as_config() {
+                terms.extend(c.values.iter().cloned());
+            }
+            for g in e.config_gates() {
+                terms.extend(g.any_of.iter().cloned());
+            }
+        }
+        Self(terms)
+    }
+}
 
 pub(super) fn collect(workspace: &Workspace, index: &SymbolIndex, out: &mut Vec<DepthAdvisory>) {
+    let terms = KnownSpecTerms::new(&workspace.graph);
     for entity in workspace.graph.entities.values() {
-        let mut visit = scan(index, |field, symbols| {
+        let mut visit = scan(index, &terms, |field, symbols, confidence| {
             out.push(DepthAdvisory::SymbolInProse {
                 entity: entity.key.clone(),
                 field,
                 symbols,
+                confidence,
             });
         });
         visit_documented(
@@ -26,11 +98,12 @@ pub(super) fn collect(workspace: &Workspace, index: &SymbolIndex, out: &mut Vec<
         visit_fields(&workspace.graph, entity, visit);
     }
     for change in &workspace.active_changes {
-        let mut visit = scan(index, |field, symbols| {
+        let mut visit = scan(index, &terms, |field, symbols, confidence| {
             out.push(DepthAdvisory::ChangeSymbolInProse {
                 change: change.id.clone(),
                 field,
                 symbols,
+                confidence,
             });
         });
         visit_documented(
@@ -46,13 +119,118 @@ pub(super) fn collect(workspace: &Workspace, index: &SymbolIndex, out: &mut Vec<
     }
 }
 
-fn scan(index: &SymbolIndex, mut emit: impl FnMut(String, Vec<String>)) -> impl FnMut(&str, &str) {
+fn scan(
+    index: &SymbolIndex,
+    terms: &KnownSpecTerms,
+    mut emit: impl FnMut(String, Vec<String>, SymbolConfidence),
+) -> impl FnMut(&str, &str) {
     move |field, text| {
-        let symbols = symbols_in(text, index);
-        if !symbols.is_empty() {
-            emit(field.to_owned(), symbols);
+        let own = field
+            .strip_prefix("impl.Bind.code[symbol:")
+            .and_then(|s| s.strip_suffix("].purpose"))
+            .and_then(|s| s.rsplit(['#', ':']).next());
+        let mut indexed = Vec::new();
+        let mut heuristic = Vec::new();
+        let text = text.replace("->", "→");
+        let mut start = 0;
+        for (end, delimiter) in text
+            .match_indices(|c: char| !c.is_alphanumeric() && !matches!(c, '_' | '.' | '→'))
+            .chain(std::iter::once((text.len(), "")))
+        {
+            let quoted = text[..start].ends_with('`');
+            let word = text[start..end].trim_matches('.');
+            start = end + delimiter.len();
+            if Some(word) == own {
+                continue;
+            }
+            if let Some(tier) = confidence(word, &text[end..], quoted, terms, index) {
+                let hits = match tier {
+                    SymbolConfidence::Indexed => &mut indexed,
+                    SymbolConfidence::Heuristic => &mut heuristic,
+                };
+                let token = word.replace('→', "->");
+                if !hits.contains(&token) {
+                    hits.push(token);
+                }
+            }
+        }
+        for (tier, hits) in [
+            (SymbolConfidence::Indexed, indexed),
+            (SymbolConfidence::Heuristic, heuristic),
+        ] {
+            if !hits.is_empty() {
+                emit(field.to_owned(), hits, tier);
+            }
         }
     }
+}
+
+fn confidence(
+    word: &str,
+    suffix: &str,
+    quoted: bool,
+    terms: &KnownSpecTerms,
+    index: &SymbolIndex,
+) -> Option<SymbolConfidence> {
+    use SymbolConfidence::{Heuristic, Indexed};
+    let leaf = word.rsplit(['.', '→']).next().unwrap();
+    if !leaf
+        .trim_start_matches('_')
+        .starts_with(char::is_alphabetic)
+    {
+        return None;
+    }
+    if leaf != word {
+        if word.rsplit_once('.').is_some_and(|(_, ext)| ext == leaf)
+            && matches!(
+                leaf,
+                "lock"
+                    | "sock"
+                    | "mod"
+                    | "rs"
+                    | "c"
+                    | "h"
+                    | "ts"
+                    | "tsx"
+                    | "js"
+                    | "mjs"
+                    | "py"
+                    | "go"
+                    | "k"
+                    | "tcl"
+                    | "md"
+                    | "json"
+                    | "jsonl"
+                    | "toml"
+                    | "yml"
+                    | "yaml"
+                    | "sh"
+                    | "wasm"
+                    | "txt"
+                    | "conf"
+            )
+        {
+            return None;
+        }
+        return Some(Indexed);
+    }
+    if terms.0.contains(word) || POSIX_AND_STD_ALLOWLIST.contains(&word) {
+        return None;
+    }
+    let snake = word.trim_matches('_').contains('_');
+    let call = suffix.starts_with('(');
+    if (quoted || snake || call || word.chars().skip(1).any(char::is_uppercase))
+        && index.resolve(word).next().is_some()
+    {
+        return Some(Indexed);
+    }
+    if suffix.starts_with("()") {
+        return Some(Heuristic);
+    }
+    if snake && word.bytes().all(|c| !c.is_ascii_lowercase()) {
+        return Some(Indexed);
+    }
+    snake.then_some(Heuristic)
 }
 
 fn visit_documented(
@@ -70,35 +248,6 @@ fn visit_documented(
     if let Some(text) = rationale {
         visit("rationale", text);
     }
-}
-
-fn symbols_in(text: &str, index: &SymbolIndex) -> Vec<String> {
-    let separator = |c: char| !c.is_alphanumeric() && !matches!(c, '_' | '.');
-    let mut start = 0;
-    text.match_indices(separator)
-        .chain(std::iter::once((text.len(), "")))
-        .filter_map(|(end, delimiter)| {
-            let word = text[start..end].trim_matches('.');
-            start = end + delimiter.len();
-            looks_like_symbol(word, &text[end..], index).then_some(word)
-        })
-        .unique()
-        .map(str::to_owned)
-        .collect()
-}
-
-// Members and macros need not be indexed. An empty argument list is a strong
-// hint. For other calls require a declaration to avoid e.g. O(n) and write(2).
-fn looks_like_symbol(word: &str, suffix: &str, index: &SymbolIndex) -> bool {
-    let leaf = word.rsplit('.').next().unwrap();
-    let name = leaf.trim_matches('_');
-    if !name.starts_with(char::is_alphabetic) {
-        return false;
-    }
-    name.contains('_')
-        || suffix.starts_with("()")
-        || ((suffix.starts_with('(') || name.chars().skip(1).any(char::is_uppercase))
-            && index.resolve(leaf).next().is_some())
 }
 
 fn visit_fields(graph: &Graph, entity: &Entity, mut visit: impl FnMut(&str, &str)) {
@@ -223,7 +372,8 @@ fn visit_extra(field: &str, value: &Value, visit: &mut impl FnMut(&str, &str)) {
     }
 }
 
-pub(super) fn relations(kind: EntityKind) -> String {
+#[must_use]
+pub fn relations(kind: EntityKind) -> String {
     kind.known_fields()
         .iter()
         .copied()
