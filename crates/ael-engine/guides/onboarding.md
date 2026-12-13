@@ -86,8 +86,8 @@ For a writer, declare the journal write and try `effects = ["io"]` or `effects =
 
 ## Review the draft
 
-Run `ael check --depth`. Read every finding, including `.depth` in JSON if the terminal cuts off. For each unused setting, ask whether it controls eligibility or changes an outcome. Keep meaningful settings without manufacturing a gate. For each test file, read the assertion behind each binding. If it could pass while the guarantee fails, leave that claim unbound.
+Run `ael audit`. Read each topic with `--only <topic>` or open the listed JSONL file. For each unused setting, ask whether it controls eligibility or changes an outcome. Keep meaningful settings without manufacturing a gate. For each test file, read the assertion behind each binding. If it could pass while the guarantee fails, leave that claim unbound.
 
-Read `ael contract <file>` for the paths you covered. Use `ael inspect <id>` to follow related facts. Remove repeated claims and internal steps that change no decision. Keep conditions, reasons, independent checks and recovery instructions. Check the revised draft again.
+Read `ael contract <file>` for the paths you covered. Use `ael inspect <id>` to follow related facts. Remove repeated claims and internal steps that change no decision. Keep conditions, reasons, independent checks and recovery instructions. Run `ael audit` again. Check what changed and whether coverage fell.
 
 Report a concrete change the spec catches, a limit of the evidence and any open questions with source locations. Distinguish references AEL resolved from tests you ran. Review bindings before locking a finished spec. Follow `ael doc workflow` for acceptance.

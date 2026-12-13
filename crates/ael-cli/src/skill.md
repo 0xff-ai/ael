@@ -31,9 +31,12 @@ stop before writing files. When drafting, run `ael init` if `.ael/kcl.mod` is mi
 
 ## Check a draft
 
-Run `ael check --depth`. Read all advisories, including `.depth` in JSON if
-the output cuts off. Report gaps outside the requested scope separately.
-Never expand ignores to silence them.
+Run `ael audit`. Review each open topic with `ael audit --only <topic>`
+or read its spilled JSONL. Narrow by `--component <id>` or inspect claims
+with `--only evidence --file <path>`. Fix defects. For a justified exception,
+run `ael audit keep <id> --reason "..."`. Re-run `ael audit` after edits.
+Check coverage and review exceptions with `ael audit report`. Use `ael check`
+for structural and lock checks. Never expand ignores to silence findings.
 
 Read `ael contract <file>` for the code you covered. Cut repeated guarantees
 and internal steps. Check every return path, including forced and deferred

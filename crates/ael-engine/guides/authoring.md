@@ -58,6 +58,17 @@ If two guarantees can fail independently, keep both. Suppose only writers can pu
 - Declare `State` when ownership, sharing, lifetime, consistency or transitions constrain an edit. Use `Interface` for a public API, wire protocol or file format. Record the compatibility promise once. For a quantitative guarantee, take the value and unit from a real limit or benchmark.
 - Put locators in `impl.Bind`. Use `ael scan --path <file> --anchors` to get exact names and `ael doc languages` to check what the language supports. Add `purpose` when it distinguishes the roles of the anchors. If the operation already says “Accepts a batch”, leave that sentence out of `purpose`. “Validates the batch before admission” tells a reader where to look. Omit branch names, helper calls and comments like “Implements the operation.”
 
+## Review the draft
+
+Run `ael audit`. The density line shows links per entity, statement length and how many operations declare typed behavior. Use it to spot gaps. A higher count alone proves nothing.
+
+- For `prose-density`, shorten long claims and link states, conditions and guarantees that the code supports.
+- For `redundant-purpose` or `duplicate-claim`, keep the guarantee once. Explain what each binding contributes.
+- For `unqualified-universal`, check exceptions and name the condition that limits the promise.
+- For `over-granular-ops`, group internal steps by caller-visible outcome.
+
+Use `ael audit --only density` or read the listed JSONL. Fix the draft and run `ael audit` again. Check resolved findings against coverage. Record justified exceptions with `ael audit keep <id> --reason "..."`. An edit to the subject reopens the finding. Review reasons with `ael audit report`. Run `ael check` separately for structural errors.
+
 ## Check the evidence
 
 Read the observations in time order. Suppose a test samples a queue length, waits for a reply and checks `before != after`. A decrease passes. A change after the reply also passes. The test establishes a difference between the samples. It cannot establish growth, cause or ordering.
@@ -70,7 +81,7 @@ For an ordering claim, look for a test that holds the write open and fails if a 
 
 Use the smallest relevant `verified_by` anchor. If a suite has no indexed test symbols, use `impl.file` with a `purpose` that names the case and the observation. For example, “Rejects an unbalanced batch and checks that the journal is unchanged.”
 
-When a requirement, constraint or invariant relies on one test file, `ael check --depth` shows the claim even if the file has no `purpose` yet. It also shows operations with explicit conditions or outcomes. Check the assertion before adding a purpose. Keep sound bindings even when listed. For other bindings, run `ael inspect <id>` and read “Verify after editing”.
+When a requirement, constraint or invariant relies on one test file, `ael audit --only evidence --file <path>` shows the claim even if the file has no `purpose` yet. It also shows operations with explicit conditions or outcomes. Check the assertion before adding a purpose. Keep sound bindings even when listed. For other bindings, run `ael inspect <id>` and read “Verify after editing”.
 
 Identify the operation whose result the test checks. A test can submit a job to fill a queue, then assert that the next submission fails. That checks rejection when full. It says nothing about the first job's receipt or completion. Leave those claims unbound to this test.
 
@@ -287,6 +298,6 @@ Change the header to `Retry-After` in a scratch copy. `ael check` must reject it
 
 ## Review and finish
 
-Run `ael check --depth`. Read every finding. Remove internal names from prose when a binding already locates the code. Keep an essential public name unchanged. Review the rendered contract again after revising. Can a reader find the owner, boundaries, outcomes, conditions, evidence and any remaining gap?
+Run `ael audit`. Read every finding. Remove internal names from prose when a binding already locates the code. Keep an essential public name unchanged. Review the rendered contract again after revising. Can a reader find the owner, boundaries, outcomes, conditions, evidence and any remaining gap?
 
 For a scoped draft, report uncovered files separately. Do not expand ignores. When finalizing, review the bindings, run `ael lock` and then `ael check --strict --depth`. See `ael doc workflow` for review and acceptance. Report resolved references, tests you actually ran and claims you checked by reading separately. Stop adding detail when it would change no check, answer or design decision.

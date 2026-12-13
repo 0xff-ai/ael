@@ -30,6 +30,18 @@ and [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+
+- Review drafts with `ael audit`, record exceptions with `ael audit keep`,
+  and review progress with `ael audit report` ([b383477](https://github.com/0xff-ai/ael/commit/b383477)).
+
+### Changed
+
+- Read compact maps, contracts, inspections and reconciliation reports. Long
+  outputs spill to JSONL. Use `--no-spill` for inline output ([b383477](https://github.com/0xff-ai/ael/commit/b383477)).
+- **Breaking** — Replace `anchors[].operation` and `anchors[].purpose` with
+  `operations[id]` and `anchors[].purposes[id]`. Regenerate JSON/Zod clients and re-run `ael lock` ([dbd2fa8](https://github.com/0xff-ai/ael/commit/dbd2fa8)).
+
 ## [0.2.0] - 2026-12-11
 
 ### Added
