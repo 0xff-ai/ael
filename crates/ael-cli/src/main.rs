@@ -1,12 +1,12 @@
 //! Thin CLI wrapper around the per-worktree AEL daemon and [`ael_engine::Engine`].
 
-mod audit;
 mod commands_doc;
 mod daemon;
 mod doctor;
 mod hook;
 mod setup;
 mod spill;
+mod vet;
 use ael_engine::session::{DepthAdvisory, SymbolConfidence};
 use spill::{Overflow, SpillRecord};
 mod watch;
@@ -135,9 +135,9 @@ enum DepthBucket {
     Architecture,
 }
 #[derive(Args)]
-struct AuditArgs {
+struct VetArgs {
     #[command(subcommand)]
-    action: Option<AuditAction>,
+    action: Option<VetAction>,
     /// Filter to one or more review topics (repeatable).
     #[arg(long, value_enum)]
     only: Vec<DepthBucket>,
@@ -163,7 +163,7 @@ struct AuditArgs {
 }
 
 #[derive(Subcommand)]
-enum AuditAction {
+enum VetAction {
     /// Deliberately keep a non-blocking finding with a mandatory written reason (auto-reopens if the entity changes).
     Keep {
         #[arg(value_name = "FINDING_ID")]
@@ -177,14 +177,14 @@ enum AuditAction {
         #[arg(value_name = "FINDING_ID")]
         finding_id: String,
     },
-    /// Project the append-only audit event log into a consolidated Scorecard for human review or evals.
+    /// Project the append-only vet event log into a consolidated Scorecard for human review or evals.
     Report {
         #[arg(long, value_name = "PATH")]
         out: Option<PathBuf>,
         #[command(flatten)]
         output: OutputArgs,
     },
-    /// Clear the current worktree's audit event log and per-run topic directories.
+    /// Clear the current worktree's vet event log and per-run topic directories.
     Reset,
 }
 
@@ -551,8 +551,8 @@ enum Commands {
         #[arg(long, env = "AEL_BASE", value_name = "REV")]
         base: Option<GitRev>,
     },
-    /// Review a draft and track findings across edits.
-    Audit(AuditArgs),
+    /// Vet a draft spec and track findings across edits.
+    Vet(VetArgs),
     /// Compare two snapshots: structural breaks, drift, and review-required deltas.
     ///
     /// Signatures, verifiers, and labels re-locked in `.ael/ael.lock`, and removed or repointed
@@ -862,7 +862,7 @@ fn dispatch(
     out: &mut impl Write,
 ) -> Result<ExitCode> {
     match command {
-        Commands::Audit(args) => audit::run(root, args, use_daemon, out),
+        Commands::Vet(args) => vet::run(root, args, use_daemon, out),
         Commands::Doctor { json, pretty } => doctor::run(root, json, pretty, use_daemon, out),
         Commands::Init {
             name,

@@ -32,8 +32,8 @@ and [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
-- Review drafts with `ael audit`, record exceptions with `ael audit keep`,
-  and review progress with `ael audit report` ([b383477](https://github.com/0xff-ai/ael/commit/b383477)).
+- Vet drafts with `ael vet`, record exceptions with `ael vet keep`,
+  and review progress with `ael vet report` ([b383477](https://github.com/0xff-ai/ael/commit/b383477)).
 
 ### Changed
 

@@ -2058,7 +2058,7 @@ fn missing_ael_dir_hint_help_surface_and_quiet_broken_pipe_handling() {
             "inspect",
             "history",
             "check",
-            "audit",
+            "vet",
             "diff",
             "watch",
             "lock",

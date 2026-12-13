@@ -177,7 +177,7 @@ impl Overflow {
         }
         match command {
             "check" if counts.keys().any(|kind| kind.starts_with("depth/")) => {
-                writeln!(out, "ael audit")?;
+                writeln!(out, "ael vet")?;
                 return Ok(());
             }
             "check" => {}

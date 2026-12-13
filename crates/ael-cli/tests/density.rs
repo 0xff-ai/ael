@@ -61,16 +61,16 @@ fn map_tree_and_spill() {
     }
 }
 #[test]
-fn audit_invalidates_only_changed_keeps() {
+fn vet_invalidates_only_changed_keeps() {
     let repo = TestRepo::new();
     repo.with_kcl_mod("store", &[]);
     let runtime = tempfile::tempdir().unwrap();
-    let audit = |args: &[&str], code: i32| {
+    let vet = |args: &[&str], code: i32| {
         let result = Command::new(env!("CARGO_BIN_EXE_ael"))
             .current_dir(repo.root())
             .env("AEL_NO_DAEMON", "1")
             .env("XDG_RUNTIME_DIR", runtime.path())
-            .arg("audit")
+            .arg("vet")
             .args(args)
             .output()
             .unwrap();
@@ -82,12 +82,12 @@ ael.Component("store") {title="Store", statement="Reads server.aof_buf.", descri
 "#;
     repo.spec("system.k", initial);
     let id = "prose:component.store:statement";
-    let digest = audit(&["--max-lines", "1"], 0);
+    let digest = vet(&["--max-lines", "1"], 0);
     assert!(digest.contains("TOPICS (spilled"));
     assert!(digest.contains("top: component.store (2)"), "{digest}");
-    audit(&["keep", id, "--reason", "too short"], 2);
-    audit(&["keep", id, "--reason", "External interface name"], 0);
-    assert!(audit(&["report"], 0).contains("External interface name"));
+    vet(&["keep", id, "--reason", "too short"], 2);
+    vet(&["keep", id, "--reason", "External interface name"], 0);
+    assert!(vet(&["report"], 0).contains("External interface name"));
     repo.spec(
         "system.k",
         &initial
@@ -95,18 +95,18 @@ ael.Component("store") {title="Store", statement="Reads server.aof_buf.", descri
             .replace("Uses CLIENT_MULTI.", "Uses flags.")
             .replace("title=\"Store\"", "title=\"Store CLIENT_FLAG\""),
     );
-    let delta = audit(&[], 0);
+    let delta = vet(&[], 0);
     assert!(
         delta.contains("-1 resolved | +1 new") && delta.contains("STALE KEEPS REOPENED (1)"),
         "{delta}"
     );
-    assert!(audit(&["report"], 0).contains("OPEN (2)"));
-    audit(&["reset"], 0);
-    assert!(audit(&[], 0).starts_with("AUDIT #1"));
+    assert!(vet(&["report"], 0).contains("OPEN (2)"));
+    vet(&["reset"], 0);
+    assert!(vet(&[], 0).starts_with("VET #1"));
 }
 
 #[test]
-fn audit_projects_linked_claims_and_qualified_purposes() {
+fn vet_projects_linked_claims_and_qualified_purposes() {
     let repo = TestRepo::new();
     let mut spec = String::from(
         r#"import ael
@@ -142,7 +142,7 @@ impl.Bind(ref.component("store").operation("save")) {
         .current_dir(repo.root())
         .env("AEL_NO_DAEMON", "1")
         .env("XDG_RUNTIME_DIR", runtime.path())
-        .args(["audit", "--json"])
+        .args(["vet", "--json"])
         .output()
         .unwrap();
     assert!(output.status.success(), "{output:?}");
@@ -226,7 +226,7 @@ impl.Bind(ref.component("store")) {owns=[impl.glob("store.c"),impl.glob("test.c"
         "drift/needs-lock: 1",
         "[WARNING] drift/needs-lock:",
         "server.aof_buf",
-        "ael audit",
+        "ael vet",
     ] {
         assert!(digest.contains(expected), "{digest}");
     }
@@ -252,33 +252,33 @@ impl.Bind(ref.component("store")) {owns=[impl.glob("store.c"),impl.glob("test.c"
 }
 
 #[test]
-fn audit_reuses_the_latest_scan_for_slices_and_unchanged_drafts() {
+fn vet_reuses_the_latest_scan_for_slices_and_unchanged_drafts() {
     let repo = TestRepo::new();
     let runtime = tempfile::tempdir().unwrap();
     let draft = r#"import ael
 ael.Component("store") { title = "Store", statement = "Uses server.aof_buf." }
 "#;
     repo.with_kcl_mod("store", &[]).spec("system.k", draft);
-    let audit = |args: &[&str]| {
+    let vet = |args: &[&str]| {
         let output = Command::new(env!("CARGO_BIN_EXE_ael"))
             .current_dir(repo.root())
             .env("AEL_NO_DAEMON", "1")
             .env("XDG_RUNTIME_DIR", runtime.path())
-            .arg("audit")
+            .arg("vet")
             .args(args)
             .output()
             .unwrap();
         assert!(output.status.success(), "{output:?}");
         String::from_utf8(output.stdout).unwrap()
     };
-    assert!(audit(&[]).starts_with("AUDIT #1 |"));
+    assert!(vet(&[]).starts_with("VET #1 |"));
     let log = std::fs::read_dir(runtime.path().join("ael"))
         .unwrap()
         .next()
         .unwrap()
         .unwrap()
         .path()
-        .join("audit/events.jsonl");
+        .join("vet/events.jsonl");
     let first = std::fs::read_to_string(&log).unwrap();
     assert_eq!(first.lines().count(), 1);
     repo.spec("system.k", &draft.replace("aof_buf", "other_buf"));
@@ -287,16 +287,16 @@ ael.Component("store") { title = "Store", statement = "Uses server.aof_buf." }
         ["--kind", "component"],
         ["--component", "store"],
     ] {
-        assert!(audit(&args).contains("server.aof_buf"));
+        assert!(vet(&args).contains("server.aof_buf"));
     }
-    assert!(!audit(&["--file", "test.c"]).contains("server.aof_buf"));
+    assert!(!vet(&["--file", "test.c"]).contains("server.aof_buf"));
     assert_eq!(std::fs::read_to_string(&log).unwrap(), first);
     repo.spec("system.k", draft);
-    assert!(audit(&[]).starts_with("AUDIT #1 (unchanged) |"));
+    assert!(vet(&[]).starts_with("VET #1 (unchanged) |"));
     assert_eq!(std::fs::read_to_string(&log).unwrap(), first);
     repo.spec("system.k", &draft.replace("aof_buf", "other_buf"));
-    assert!(audit(&[]).starts_with("AUDIT #2 |"));
-    assert!(audit(&["--only", "prose"]).contains("server.other_buf"));
-    assert!(audit(&[]).starts_with("AUDIT #2 (unchanged) |"));
+    assert!(vet(&[]).starts_with("VET #2 |"));
+    assert!(vet(&["--only", "prose"]).contains("server.other_buf"));
+    assert!(vet(&[]).starts_with("VET #2 (unchanged) |"));
     assert_eq!(std::fs::read_to_string(log).unwrap().lines().count(), 2);
 }

@@ -1,5 +1,5 @@
 use crate::{
-    AuditAction, AuditArgs, CheckFlags, CliCheckRequest, DepthSlice, call_or_local, component_id,
+    CheckFlags, CliCheckRequest, DepthSlice, VetAction, VetArgs, call_or_local, component_id,
     daemon::client::{ensure_runtime_dir, runtime_dir_for},
     spill::{prune_entries, write_jsonl_atomic},
     write_json,
@@ -21,7 +21,7 @@ use std::{
 };
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
-pub(crate) struct AuditFindingRecord {
+pub(crate) struct VetFindingRecord {
     pub id: String,
     pub fingerprint: String,
     pub topic: String,
@@ -38,7 +38,7 @@ pub(crate) struct AuditFindingRecord {
     pub detail: DepthAdvisory,
 }
 
-impl AuditFindingRecord {
+impl VetFindingRecord {
     fn from_advisory(advisory: &DepthAdvisory, fingerprint: String) -> Self {
         let subjects = advisory.subjects();
         let entity = subjects.first().map(ToString::to_string);
@@ -82,7 +82,7 @@ impl AuditFindingRecord {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "event", rename_all = "snake_case")]
-pub(crate) enum AuditEvent {
+pub(crate) enum VetEvent {
     Scan {
         run: u64,
         ts_ms: u64,
@@ -92,7 +92,7 @@ pub(crate) enum AuditEvent {
         coverage_modeled: usize,
         coverage_total: usize,
         density: DensityMetrics,
-        findings: Vec<AuditFindingRecord>,
+        findings: Vec<VetFindingRecord>,
     },
     Keep {
         ts_ms: u64,
@@ -111,7 +111,7 @@ struct Scorecard {
     trajectory: Vec<Run>,
     kept: BTreeMap<String, Disposition>,
     resolved: Vec<(u64, String)>,
-    open: BTreeMap<String, AuditFindingRecord>,
+    open: BTreeMap<String, VetFindingRecord>,
     #[serde(skip)]
     stale: Vec<String>,
     #[serde(skip)]
@@ -140,10 +140,10 @@ struct Run {
 }
 
 impl Scorecard {
-    fn matches_scan(&self, event: &AuditEvent) -> bool {
+    fn matches_scan(&self, event: &VetEvent) -> bool {
         let (
             Some(last),
-            AuditEvent::Scan {
+            VetEvent::Scan {
                 entities,
                 errors,
                 warnings,
@@ -172,9 +172,9 @@ impl Scorecard {
             })
     }
 
-    fn apply(&mut self, event: AuditEvent) {
+    fn apply(&mut self, event: VetEvent) {
         match event {
-            AuditEvent::Keep {
+            VetEvent::Keep {
                 finding_id,
                 fingerprint,
                 reason,
@@ -188,10 +188,10 @@ impl Scorecard {
                     },
                 );
             }
-            AuditEvent::Reopen { finding_id, .. } => {
+            VetEvent::Reopen { finding_id, .. } => {
                 self.kept.remove(&finding_id);
             }
-            AuditEvent::Scan {
+            VetEvent::Scan {
                 run,
                 entities,
                 errors,
@@ -251,7 +251,7 @@ impl Scorecard {
         }
         writeln!(
             out,
-            "# AEL Audit Scorecard\nTRAJECTORY ({} runs)",
+            "# AEL Vet Scorecard\nTRAJECTORY ({} runs)",
             self.trajectory.len()
         )?;
         for r in &self.trajectory {
@@ -297,7 +297,7 @@ fn now_ms() -> Result<u64> {
         .try_into()?)
 }
 
-fn scan(root: &Path, daemon: bool, run: u64) -> Result<Option<AuditEvent>> {
+fn scan(root: &Path, daemon: bool, run: u64) -> Result<Option<VetEvent>> {
     let report = call_or_local(
         root,
         daemon,
@@ -326,10 +326,10 @@ fn scan(root: &Path, daemon: bool, run: u64) -> Result<Option<AuditEvent>> {
         .iter()
         .map(|a| {
             let fp = eval.finding_fingerprints[&a.finding_id()].clone();
-            AuditFindingRecord::from_advisory(a, fp)
+            VetFindingRecord::from_advisory(a, fp)
         })
         .collect();
-    Ok(Some(AuditEvent::Scan {
+    Ok(Some(VetEvent::Scan {
         run,
         ts_ms: now_ms()?,
         entities: eval.entities,
@@ -371,7 +371,7 @@ fn load_scorecard(dir: &Path, read_only: bool) -> Result<(Scorecard, Option<File
     Ok((card, file))
 }
 
-fn append(log: &mut File, event: &AuditEvent) -> Result<()> {
+fn append(log: &mut File, event: &VetEvent) -> Result<()> {
     let mut bytes = serde_json::to_vec(event)?;
     bytes.push(b'\n');
     log.write_all(&bytes)?;
@@ -385,27 +385,27 @@ fn usage(message: &str) -> Result<ExitCode> {
 
 pub(super) fn run(
     root: &Path,
-    args: AuditArgs,
+    args: VetArgs,
     daemon: bool,
     out: &mut impl Write,
 ) -> Result<ExitCode> {
-    if let Some(AuditAction::Keep { reason, .. }) = &args.action
+    if let Some(VetAction::Keep { reason, .. }) = &args.action
         && reason.chars().filter(|c| !c.is_whitespace()).count() < 12
     {
         return usage("reason needs at least 12 non-whitespace characters");
     }
-    let dir = runtime_dir_for(&root.canonicalize()?).join("audit");
-    if matches!(args.action, Some(AuditAction::Reset)) {
+    let dir = runtime_dir_for(&root.canonicalize()?).join("vet");
+    if matches!(args.action, Some(VetAction::Reset)) {
         if dir.exists() {
             fs::remove_dir_all(dir)?;
         }
         return Ok(ExitCode::SUCCESS);
     }
 
-    let read_only = matches!(args.action, Some(AuditAction::Report { .. }));
+    let read_only = matches!(args.action, Some(VetAction::Report { .. }));
     let (mut card, log) = load_scorecard(&dir, read_only)?;
 
-    if let Some(AuditAction::Report { out: dest, output }) = args.action {
+    if let Some(VetAction::Report { out: dest, output }) = args.action {
         card.open.retain(|id, _| !card.kept.contains_key(id));
         match dest {
             Some(path) => {
@@ -416,7 +416,7 @@ pub(super) fn run(
         return Ok(ExitCode::SUCCESS);
     }
 
-    let mut log = log.expect("writable audit log");
+    let mut log = log.expect("writable vet log");
     let filter = DepthSlice {
         only: args.only,
         kind: args.kind,
@@ -427,7 +427,7 @@ pub(super) fn run(
     let sliced = filter.is_filtered();
     let needs_scan = match &args.action {
         None => !sliced || card.trajectory.is_empty(),
-        Some(AuditAction::Keep { .. }) => card.trajectory.is_empty(),
+        Some(VetAction::Keep { .. }) => card.trajectory.is_empty(),
         _ => false,
     };
     let mut unchanged = false;
@@ -443,7 +443,7 @@ pub(super) fn run(
     }
 
     match args.action {
-        Some(AuditAction::Keep { finding_id, reason }) => {
+        Some(VetAction::Keep { finding_id, reason }) => {
             let Some(f) = card.open.get(&finding_id) else {
                 return usage("unknown finding ID");
             };
@@ -451,7 +451,7 @@ pub(super) fn run(
             writeln!(out, "KEPT {finding_id} (fp:{fingerprint}): \"{reason}\"")?;
             append(
                 &mut log,
-                &AuditEvent::Keep {
+                &VetEvent::Keep {
                     ts_ms: now_ms()?,
                     finding_id,
                     fingerprint,
@@ -459,13 +459,13 @@ pub(super) fn run(
                 },
             )?;
         }
-        Some(AuditAction::Reopen { finding_id }) => {
+        Some(VetAction::Reopen { finding_id }) => {
             if !card.kept.contains_key(&finding_id) {
                 return usage("no active keep for finding ID");
             }
             append(
                 &mut log,
-                &AuditEvent::Reopen {
+                &VetEvent::Reopen {
                     ts_ms: now_ms()?,
                     finding_id,
                 },
@@ -493,12 +493,12 @@ pub(super) fn run(
                 }
             }
         }
-        Some(AuditAction::Report { .. } | AuditAction::Reset) => unreachable!(),
+        Some(VetAction::Report { .. } | VetAction::Reset) => unreachable!(),
     }
     Ok(ExitCode::SUCCESS)
 }
 
-type Topics<'a> = BTreeMap<&'a str, Vec<&'a AuditFindingRecord>>;
+type Topics<'a> = BTreeMap<&'a str, Vec<&'a VetFindingRecord>>;
 
 fn spill_topics(dir: &Path, run_dir: &Path, topics: &Topics) -> Result<()> {
     ensure_runtime_dir(run_dir)?;
@@ -521,7 +521,7 @@ fn spill_topics(dir: &Path, run_dir: &Path, topics: &Topics) -> Result<()> {
     Ok(())
 }
 
-fn top_targets(topic: &str, rows: &[&AuditFindingRecord]) -> String {
+fn top_targets(topic: &str, rows: &[&VetFindingRecord]) -> String {
     let mut ranks = BTreeMap::new();
     for row in rows {
         if let DepthAdvisory::FileVerifier {
@@ -653,7 +653,7 @@ impl<'a> View<'a> {
         let mut text = String::new();
         let _ = writeln!(
             text,
-            "AUDIT #{} | -{} resolved | +{new} new | {} kept | {} open | errors={} warnings={}",
+            "VET #{} | -{} resolved | +{new} new | {} kept | {} open | errors={} warnings={}",
             r.run,
             r.resolved,
             c.kept.len(),
@@ -705,7 +705,7 @@ impl<'a> View<'a> {
         }
         let _ = writeln!(
             text,
-            "NEXT  `ael audit --all` | `ael audit --only <topic>` | `ael audit report`"
+            "NEXT  `ael vet --all` | `ael vet --only <topic>` | `ael vet report`"
         );
         text
     }
@@ -715,7 +715,7 @@ impl<'a> View<'a> {
         let mut text = String::new();
         let _ = writeln!(
             text,
-            "AUDIT #{}{} | open={} | kept={} | errors={} warnings={}\n{}",
+            "VET #{}{} | open={} | kept={} | errors={} warnings={}\n{}",
             r.run,
             if self.unchanged { " (unchanged)" } else { "" },
             c.open.len(),
@@ -740,7 +740,7 @@ impl<'a> View<'a> {
             }
             let _ = writeln!(
                 text,
-                "NEXT  `ael audit --only <topic>` | `ael audit keep <id> --reason \"...\"` | `ael audit report`"
+                "NEXT  `ael vet --only <topic>` | `ael vet keep <id> --reason \"...\"` | `ael vet report`"
             );
             return text;
         }
@@ -773,7 +773,7 @@ impl<'a> View<'a> {
         }
         let _ = writeln!(
             text,
-            "NEXT  fix spec and re-run `ael audit`, or `ael audit keep <id> --reason \"...\"`"
+            "NEXT  fix spec and re-run `ael vet`, or `ael vet keep <id> --reason \"...\"`"
         );
         text
     }
