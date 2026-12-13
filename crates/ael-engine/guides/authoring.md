@@ -53,7 +53,9 @@ Would you keep the obligation if this test disappeared? If the test is the only 
 
 For an ordering claim, look for a test that holds the write open and fails if a reply arrives before release. Check which event it holds. A pending write and a pending sync test different promises.
 
-Use the smallest relevant `verified_by` anchor. If a suite has no indexed test symbols, use `impl.file` with a `purpose` that names the case and the observation. For example, “Rejects an unbalanced batch and checks that the journal is unchanged.” Check every claim that shares the file separately. If a required invariant lacks evidence, keep the invariant, leave the warning visible and report what is missing. Do not change its category or turn it into an assumption to pass a check.
+Use the smallest relevant `verified_by` anchor. If a suite has no indexed test symbols, use `impl.file` with a `purpose` that names the case and the observation. For example, “Rejects an unbalanced batch and checks that the journal is unchanged.”
+
+Run `ael inspect <id>` for the claim. Under “Verify after editing” you see the purposes you wrote. Check each against the actual assertion. A test that checks only the rejection code can pass after a partial write. Leave the journal guarantee unbound to that test. If a required invariant lacks evidence, keep the invariant, leave the warning visible and report what is missing. Do not change its category or turn it into an assumption to pass a check.
 
 ## Worked example
 

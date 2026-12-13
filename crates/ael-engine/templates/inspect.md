@@ -24,13 +24,16 @@ _No matching entities found._
 
 ## Verify after editing
 {% for verifier in verifiers %}
-- `{{ verifier.target }}`{% if let Some(loc) = verifier.loc %} (`{{ loc }}`){% endif %}{{ verifier.badges }} — verifies {{ verifier.entities }}
+- `{{ verifier.target }}`{% if let Some(loc) = verifier.loc %} (`{{ loc }}`){% endif %}{{ verifier.badges }}
+{%- for (claim, purpose) in verifier.claims %}
+  - `{{ claim }}`{% if let Some(text) = purpose %} — {{ text }}{% endif %}
+{%- endfor %}
 {%- endfor %}
 {%- if verifiers_omitted > 0 %}
 - _+{{ verifiers_omitted }} more verifier(s) — pass `--max-tokens 0`_
 {%- endif %}
 
-_Verifiers are resolved anchors, not executed by `ael` — run your test suite._
+_AEL lists the declared bindings. Check each assertion against the full claim and run the relevant tests separately._
 {%- endif %}
 {%- if has_anchors_or_behavior %}
 

@@ -948,6 +948,64 @@ ael.Operation(ref.component("service"), "import") {
 }
 
 #[test]
+fn inspect_pairs_each_verifier_purpose_with_its_claim() {
+    let (_repo, mut engine) = engine_with(
+        &kcl(r#"
+ael.Requirement("reject") { title = "Reject", statement = "Reject unbalanced batches." }
+ael.Requirement("atomic") { title = "Atomic", statement = "A rejected batch leaves no entries." }
+impl.Bind(ref.requirement("reject")) {
+    verified_by = [
+        impl.file("tests/batch.tcl", purpose = "Checks the response code.")
+        impl.file("tests/batch.tcl", purpose = "Checks the reported imbalance.")
+        impl.symbol("reject_invalid", file = "tests/import.rs", purpose = "Checks the error type.")
+    ]
+}
+impl.Bind(ref.requirement("atomic")) {
+    verified_by = [impl.file("tests/batch.tcl", purpose = "Reads the journal after rejection.")]
+}
+"#),
+        &[
+            ("tests/batch.tcl", "test reject {}"),
+            ("tests/import.rs", "#[test]\nfn reject_invalid() {}\n"),
+        ],
+    );
+    for budget in [TokenBudget::default(), TokenBudget::Unlimited] {
+        let env = inspect(
+            &mut engine,
+            &["requirement.reject", "requirement.atomic"],
+            ContextOptions {
+                budget,
+                snippets: None,
+            },
+        );
+        let md = env.render_markdown();
+        assert_eq!(md.matches("tests/batch.tcl").count(), 1, "{md}");
+        for (claim, purpose) in [
+            ("requirement.reject", "Checks the response code."),
+            ("requirement.reject", "Checks the reported imbalance."),
+            ("requirement.reject", "Checks the error type."),
+            ("requirement.atomic", "Reads the journal after rejection."),
+        ] {
+            let rows = md
+                .lines()
+                .filter(|line| line.contains(purpose))
+                .collect::<Vec<_>>();
+            assert_eq!(rows.len(), 1, "{md}");
+            assert_eq!(rows[0].split('`').nth(1), Some(claim), "{md}");
+        }
+        assert_md(
+            &md,
+            &[
+                "Reject unbalanced batches.",
+                "A rejected batch leaves no entries.",
+                "tests/import.rs:2-2",
+            ],
+            &[],
+        );
+    }
+}
+
+#[test]
 fn context_projects_bounds_and_sheds_dangling_bindings() {
     let repo = TestRepo::non_git();
     let mut entities = vec![

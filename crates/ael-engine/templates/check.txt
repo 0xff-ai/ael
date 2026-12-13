@@ -17,7 +17,7 @@ coverage:  {{ cov }}
 {%- if let Some(chk) = verifiers_line %}
 verified by: {{ chk }}
 {%- if depth.is_some() %}
-  Compare the assertion with the full claim, including direction and timing. Remove a binding if the test could pass while the claim fails.
+  Run ael inspect <id> for each claim whose evidence changed. Compare the assertion with the full claim, including direction and timing. Remove the binding if the test could still pass with the claim broken.
 {%- endif %}
 {%- endif %}
 {%- if let Some(review) = depth && !review.is_empty() %}

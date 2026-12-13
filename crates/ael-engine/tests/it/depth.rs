@@ -193,6 +193,12 @@ impl.Bind(ref.component("auditor")) {
         .unwrap();
     let text = report.render_text();
     assert!(text.contains("explained.tcl"), "{text}");
+    assert_eq!(text.matches("ael inspect <id>").count(), 1, "{text}");
+    let plain = engine
+        .check(&CheckOptions::default())
+        .unwrap()
+        .render_text();
+    assert!(!plain.contains("ael inspect <id>"), "{plain}");
     for i in 0..10 {
         assert!(text.contains(&format!("case{i}.tcl")), "{text}");
         assert!(text.contains(&format!("config.case{i}::limit")), "{text}");

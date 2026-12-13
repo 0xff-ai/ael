@@ -5,7 +5,7 @@ use std::fmt::{Display, Write as _};
 
 use ael_model::{
     ComponentForbid, ComponentUse, ConfigGateSpec, Entity, EntityBody, EntityKey, EntityKind, Step,
-    StepTarget, entity::FlowTrigger,
+    StepTarget, VerifierRef, entity::FlowTrigger,
 };
 use askama::Template;
 use itertools::Itertools as _;
@@ -815,116 +815,100 @@ fn format_omitted_footer(env: &ContextEnvelope) -> Option<String> {
     None
 }
 
-fn collect_verifiers(env: &ContextEnvelope, excluded: &BTreeSet<&EntityKey>) -> Vec<VerifierView> {
-    // Key by (verifier target string, resolved file) so labels resolved in multiple scopes preserve
-    // their distinct file locations.
-    struct Acc {
-        loc: Option<String>,
+fn collect_verifiers<'a>(
+    env: &'a ContextEnvelope,
+    excluded: &BTreeSet<&EntityKey>,
+) -> Vec<VerifierView<'a>> {
+    struct Evidence<'a> {
         locked: Option<AnchorLockKind>,
         dirty: bool,
         best_tier: u8,
-        entities: BTreeSet<String>,
+        claims: BTreeSet<(&'a EntityKey, Option<&'a str>)>,
     }
 
-    let root_set: BTreeSet<&EntityKey> = env.roots.iter().collect();
-
-    // Index ALL resolved verifier/label anchors by (entity, anchor) so multi-location labels stay intact.
-    let mut resolved_lookup: BTreeMap<(&EntityKey, &str), Vec<&ResolvedAnchor>> = BTreeMap::new();
-    for a in &env.resolved_anchors {
-        if !excluded.contains(&a.entity) {
-            resolved_lookup
-                .entry((&a.entity, a.anchor.as_str()))
-                .or_default()
-                .push(a);
-        }
-    }
-
-    let mut by_key: BTreeMap<(String, String), Acc> = BTreeMap::new();
+    let roots: BTreeSet<_> = env.roots.iter().collect();
+    let locations = env
+        .resolved_anchors
+        .iter()
+        .filter(|a| !excluded.contains(&a.entity))
+        .map(|a| ((&a.entity, a.anchor.as_str()), a))
+        .into_group_map();
+    let mut groups = BTreeMap::new();
 
     for entity in &env.entities {
-        if excluded.contains(&entity.key) {
+        let key = &entity.key;
+        if excluded.contains(key) {
             continue;
         }
-        let Some(bind) = env.impl_bindings.get(&entity.key) else {
+        let Some(binding) = env.impl_bindings.get(key) else {
             continue;
         };
-        let entity_tier: u8 = if root_set.contains(&entity.key) {
+        let tier = if roots.contains(key) {
             1
-        } else if env.direct_invariants.contains(&entity.key) {
+        } else if env.direct_invariants.contains(key) {
             2
         } else {
             3
         };
 
-        for verifier in bind.verifier_anchors() {
-            let target_key = format!("{}:{}", verifier.kind, verifier.target);
-            let lookup_name = if verifier.kind == ael_model::VerifierKind::Label {
-                format!("@ael-label {}", verifier.target)
-            } else {
-                verifier.target.clone()
-            };
-
-            if let Some(matches) = resolved_lookup.get(&(&entity.key, lookup_name.as_str())) {
-                for ra in matches {
-                    let tier = entity_tier;
-                    let dedup_key = (target_key.clone(), ra.file.clone());
-                    let entry = by_key.entry(dedup_key).or_insert_with(|| Acc {
-                        loc: Some(format!("{}:{}-{}", ra.file, ra.start_line, ra.end_line)),
-                        locked: ra.locked,
-                        dirty: ra.dirty,
+        for verifier in &binding.verified_by {
+            // A label can resolve in several files. One location can support
+            // different observations, even for the same claim.
+            let mut record = |anchor: Option<&ResolvedAnchor>| {
+                let loc = anchor.map(|a| format!("{}:{}-{}", a.file, a.start_line, a.end_line));
+                let group = groups
+                    .entry((verifier.to_string(), loc))
+                    .or_insert_with(|| Evidence {
+                        locked: None,
+                        dirty: false,
                         best_tier: tier,
-                        entities: BTreeSet::new(),
+                        claims: BTreeSet::new(),
                     });
-                    entry.best_tier = entry.best_tier.min(tier);
-                    entry.entities.insert(format!("`{}`", entity.key));
-                    if ra.locked.is_some() {
-                        entry.locked = ra.locked;
-                    }
-                    entry.dirty |= ra.dirty;
+                group.best_tier = group.best_tier.min(tier);
+                group.claims.insert((key, verifier.purpose()));
+                if let Some(a) = anchor {
+                    group.locked = a.locked.or(group.locked);
+                    group.dirty |= a.dirty;
+                }
+            };
+            let name = match verifier {
+                VerifierRef::File(_) => {
+                    record(None);
+                    continue;
+                }
+                VerifierRef::Label(label) => format!("@ael-label {}", label.tag),
+                VerifierRef::Symbol(symbol) => symbol.to_string(),
+            };
+            if let Some(matches) = locations.get(&(key, name.as_str())) {
+                for anchor in matches {
+                    record(Some(anchor));
                 }
             } else {
-                let file_str = if verifier.kind == ael_model::VerifierKind::File {
-                    verifier.target.clone()
-                } else {
-                    String::new()
-                };
-                let tier = entity_tier;
-                let dedup_key = (target_key.clone(), file_str.clone());
-                let entry = by_key.entry(dedup_key).or_insert_with(|| Acc {
-                    loc: (!file_str.is_empty()).then_some(file_str),
-                    locked: None,
-                    dirty: false,
-                    best_tier: tier,
-                    entities: BTreeSet::new(),
-                });
-                entry.best_tier = entry.best_tier.min(tier);
-                entry.entities.insert(format!("`{}`", entity.key));
+                record(None);
             }
         }
     }
 
-    let mut ranked: Vec<(u8, String, Option<String>, VerifierView)> = by_key
+    groups
         .into_iter()
-        .map(|((target, _), acc)| {
+        .sorted_by_key(|(_, group)| group.best_tier)
+        .map(|((target, loc), group)| {
             let mut badges = String::new();
-            if let Some(kind) = acc.locked {
-                badges.push_str(&format!(" [LOCKED: {kind}]"));
+            if let Some(kind) = group.locked {
+                let _ = write!(badges, " [LOCKED: {kind}]");
             }
-            if acc.dirty {
+            if group.dirty {
                 badges.push_str(" [DIRTY]");
             }
-            let view = VerifierView {
-                target: target.clone(),
-                loc: acc.loc.clone(),
+            VerifierView {
+                target,
+                loc,
                 badges,
-                has_locked: acc.locked.is_some(),
-                entities: acc.entities.into_iter().join(", "),
-            };
-            (acc.best_tier, target, acc.loc, view)
+                has_locked: group.locked.is_some(),
+                claims: group.claims,
+            }
         })
-        .collect();
-    ranked.sort_by(|a, b| (a.0, &a.1, &a.2).cmp(&(b.0, &b.1, &b.2)));
-    ranked.into_iter().map(|(_, _, _, view)| view).collect()
+        .collect()
 }
 
 fn append_extra_fields(extra: &BTreeMap<String, Value>, skip_keys: &[&str], out: &mut Vec<String>) {
@@ -971,7 +955,7 @@ struct InspectTemplate<'a> {
     must_not_violate_boundaries: Vec<String>,
     must_not_violate_effects: Vec<String>,
     invariants: Vec<InvariantRowView<'a>>,
-    verifiers: Vec<VerifierView>,
+    verifiers: Vec<VerifierView<'a>>,
     verifiers_omitted: usize,
     has_anchors_or_behavior: bool,
     related_anchors: Vec<AnchorRowView<'a>>,
@@ -993,12 +977,12 @@ struct InvariantRowView<'a> {
     details: Vec<String>,
 }
 
-struct VerifierView {
+struct VerifierView<'a> {
     target: String,
     loc: Option<String>,
     badges: String,
     has_locked: bool,
-    entities: String,
+    claims: BTreeSet<(&'a EntityKey, Option<&'a str>)>,
 }
 
 struct AnchorRowView<'a> {

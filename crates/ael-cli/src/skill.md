@@ -36,9 +36,13 @@ the output cuts off. Report gaps outside the requested scope separately.
 Never expand ignores to silence them.
 
 Read `ael contract <file>` for the code you covered. Cut repeated guarantees
-and internal steps. Check every claim against the exceptions. Compare each
-test assertion with the claim it verifies. A narrower `purpose` cannot fix
-an unsupported claim. Correct the draft and check again.
+and internal steps. Test each promise against early returns and exceptions.
+
+Run `ael inspect <id>` for each claim you link to a test. Read the actual
+assertion. If the test could pass while the claim fails, remove the link.
+Rewording `purpose` leaves the same claim attached. If asked what the test
+shows, report the observation and its limits. That answer needs no new
+requirement. Correct the draft and check again.
 
 For a draft, stop there. When finalizing reviewed bindings, run `ael lock`
 and then `ael check --strict --depth`. Say which tests you ran. Resolving
