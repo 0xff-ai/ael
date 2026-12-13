@@ -433,6 +433,12 @@
                 "maximum": 18446744073709551615,
                 "minimum": 0,
                 "type": "integer"
+              },
+              "sole_for": {
+                "items": {
+                  "$ref": "#/$defs/EntityKey"
+                },
+                "type": "array"
               }
             },
             "required": ["kind", "file", "entities", "sole", "missing_purpose"],

@@ -982,6 +982,10 @@ mod tests {
                 file: "tests/shared.tcl".to_owned(),
                 entities: 2,
                 sole: 2,
+                sole_for: vec![
+                    "component.reader".parse().unwrap(),
+                    "component.writer".parse().unwrap(),
+                ],
                 missing_purpose: Vec::new(),
             },
             DepthAdvisory::SymbolInProse {

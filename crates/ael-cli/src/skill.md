@@ -30,9 +30,15 @@ stop before writing files. When drafting, run `ael init` if `.ael/kcl.mod` is mi
 
 ## Check a draft
 
-Run `ael check --depth`. Review every finding and read `ael contract <file>`
-for the code you covered. Correct the draft and check again. Report gaps
-outside the requested scope separately. Never expand ignores to silence them.
+Run `ael check --depth`. Read all advisories, including `.depth` in JSON if
+the output cuts off. Report gaps outside the requested scope separately.
+Never expand ignores to silence them.
+
+Read `ael contract <file>` for the code you covered. Cut repeated guarantees
+and internal steps. Check every claim against the exceptions. Compare each
+test assertion with the claim it verifies. A narrower `purpose` cannot fix
+an unsupported claim. Correct the draft and check again.
+
 For a draft, stop there. When finalizing reviewed bindings, run `ael lock`
 and then `ael check --strict --depth`. Say which tests you ran. Resolving
 their names does not run them.

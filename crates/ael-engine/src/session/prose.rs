@@ -48,6 +48,31 @@ fn visit_fields(entity: &Entity, mut visit: impl FnMut(&str, &str)) {
     if let Some(text) = &entity.rationale {
         visit("rationale", text);
     }
+    for (i, bound) in entity.bounds().iter().enumerate() {
+        if let Some(text) = &bound.workload {
+            visit(&format!("bounds[{i}].workload"), text);
+        }
+    }
+    if let Some(component) = entity.as_component() {
+        for (i, dependency) in component.uses.iter().enumerate() {
+            if let Some(text) = &dependency.purpose {
+                visit(&format!("uses[{i}].purpose"), text);
+            }
+        }
+        for (i, forbid) in component.forbids.iter().enumerate() {
+            if let Some(text) = &forbid.reason {
+                visit(&format!("forbids[{i}].reason"), text);
+            }
+        }
+    }
+    if let Some(interface) = entity.as_interface() {
+        if let Some(text) = &interface.compatibility {
+            visit("compatibility", text);
+        }
+        if let Some(text) = &interface.delivery {
+            visit("delivery", text);
+        }
+    }
     if let Some(op) = entity.as_operation() {
         for (field, entries) in [("pre", &op.pre), ("post", &op.post)] {
             for (i, text) in entries.iter().enumerate() {
@@ -72,6 +97,12 @@ fn visit_fields(entity: &Entity, mut visit: impl FnMut(&str, &str)) {
         }
     }
     if let Some(state) = entity.as_state() {
+        if let Some(text) = &state.invalidation {
+            visit("invalidation", text);
+        }
+        if let Some(text) = &state.consistency {
+            visit("consistency", text);
+        }
         for (i, transition) in state.transitions.iter().enumerate() {
             if let Some(text) = &transition.condition {
                 visit(&format!("transitions[{i}].condition"), text);
@@ -84,6 +115,11 @@ fn visit_fields(entity: &Entity, mut visit: impl FnMut(&str, &str)) {
     if let Some(decision) = entity.as_decision() {
         for (key, text) in &decision.rejected_alternatives {
             visit(&format!("rejected_alternatives.{key}"), text);
+        }
+    }
+    if let Some(tradeoff) = entity.as_tradeoff() {
+        for (i, side) in tradeoff.sides.iter().enumerate() {
+            visit(&format!("sides[{i}].explanation"), &side.explanation);
         }
     }
 }

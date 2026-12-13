@@ -6,13 +6,13 @@ For existing code, follow `ael doc onboarding` to establish ownership. For a new
 
 ## Write one contract
 
-1. **Trace the outcomes.** Follow each return, including a no-op, a skipped step and a deferred attempt. For a write, distinguish acceptance, a completed write, a scheduled sync, a completed sync and a reply. Record only the order you can establish. Name what remains after a partial failure and what a caller can safely retry.
+1. **Trace the outcomes.** Follow each return, including a no-op, a skipped step and a deferred attempt. For a write, distinguish acceptance, a completed write, a scheduled sync, a completed sync and a reply. Queuing a reply does not establish delivery. Check each failure under the same modes. If one mode exits, restrict the retry rule to the modes that return.
 2. **Try to break the promise.** Pick the strongest sentence and find a path where it could be false. Change the mode, force an early return or make the last step fail. Check combinations. If a setting permits a skip only while a job runs, test the setting with and without that job. Correct the promise itself. A separate exception elsewhere leaves readers with two conflicting answers.
-3. **Choose where the fact belongs.** Give the result in `statement`. Add a field only if removing it would lose a check, an answer, a relationship or a reason. Link an invariant with `preserves` instead of repeating it under `post`. Keep the condition on the rule it limits.
+3. **Choose where the fact belongs.** Start with the operation and its result. Add a field only if removing it would lose a check, an answer, a relationship or a reason. If you move a promise to an invariant, replace the clause with a `preserves` link. Keep the condition on the rule it limits. A setting's statement names what it controls. Leave the outcomes on the operation or invariant.
 4. **Read the assertion.** What could a broken implementation do and still pass this test? If the claimed regression could pass, leave the claim unbound and report the gap. A test name, a comment and a nearby file are leads. None establishes what the test observes.
 5. **Read the result as an editor.** Run `ael contract <file>`. Cover each optional clause in turn. Delete it if another field already answers the same question. Keep independent causes, consequences, exceptions and reasons, even when they take more words.
 
-For example, “reserves space, advances the cursor and increments a counter” tells an editor how a queue works today. “A full queue rejects the item without evicting an earlier one” distinguishes two observable behaviors. Bind the implementation with `impl.symbol`. Keep public names, protocol constants and limits when a caller must know them.
+For example, “reserves space, advances the cursor and increments a counter” tells an editor how a queue works today. “A full queue rejects the item without evicting an earlier one” distinguishes two observable behaviors. Leave out counters, allocation choices, log messages and call counts unless a caller depends on them. Keep public names, protocol constants and limits when a caller must know them.
 
 ## Choose the fields
 
@@ -31,7 +31,7 @@ Read `ael doc <Kind>` for field types, defaults and checks. Use `ael doc Documen
 
 A setting can change a result while the operation stays available. In that case, leave the operation ungated. Gate the affected guarantee or describe the outcome where it differs. If two guarantees can fail independently, keep both. For example, limiting who may change a record and limiting which workers may read it are different obligations even when they share one design reason.
 
-`ConfigGate.any_of` lists exact strings. `"2-128"` means that literal value. For a count, describe the supported range on `Config` and state when the restriction applies, such as “while workers are active”. Verify when the setting is read. Omitting `set_at` selects `"boot"`. If you cannot establish that fact, describe the observed condition and flag the missing evidence. Never guess a default.
+`ConfigGate.any_of` lists exact strings. `"2-128"` means that literal value. For a count, describe the supported range on `Config` and state when the restriction applies, such as “while workers are active”. Verify when the setting is read. Omitting `set_at` selects `"boot"`. If the available source cannot establish the timing, leave out the `Config` declaration, keep the condition in the guarantee and report the gap. Never guess a default.
 
 ## Decide how much to describe
 
@@ -42,7 +42,11 @@ A setting can change a result while the operation stays available. In that case,
 
 ## Check the evidence
 
-Read the observations in time order. Suppose a test records a file size, waits for a reply, then asserts that the size differs. Writing **after** the reply but before the second sample would also pass. The assertion cannot establish ordering, growth or durable storage. Bind a size change only if that is itself a useful claim.
+Read the observations in time order. Suppose a test samples a queue length, waits for a reply and checks `before != after`. A decrease passes. A change after the reply also passes. The test establishes a difference between the samples. It cannot establish growth, cause or ordering.
+
+If asked what a test shows, first answer in your report. Give the observation and its limits. That completes the request even if there is no binding.
+
+Would you keep the obligation if this test disappeared? If the test is the only evidence of intent, decide whether a caller actually relies on the behavior. Do not create a requirement or invariant just to hold a test. Before linking it, hide `purpose` and read the target's full statement. If the assertion could pass while the claim fails, leave out the binding.
 
 For an ordering claim, look for a test that holds the write open and fails if a reply arrives before release. Check which event it holds. A pending write and a pending sync test different promises.
 

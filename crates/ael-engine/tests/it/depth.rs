@@ -50,6 +50,7 @@ impl.Bind(ref.component("store").operation("write")) {
             entities,
             sole,
             missing_purpose,
+            ..
         },
     ] = depth.as_slice()
     else {
@@ -92,6 +93,14 @@ impl.Bind(ref.component("{id}").operation("run")) {{
 "#
         ));
     }
+    spec.push_str(
+        r#"
+ael.Component("auditor") { title = "Auditor", statement = "Audits both paths." }
+impl.Bind(ref.component("auditor")) {
+    verified_by = [impl.file("shared.tcl", purpose = "Checks the audit entry.")]
+}
+"#,
+    );
     repo.spec("system.k", &spec);
     let mut engine = Engine::new(EngineConfig::new(repo.root())).unwrap();
     let report = engine
@@ -110,11 +119,138 @@ impl.Bind(ref.component("{id}").operation("run")) {{
         .lines()
         .find(|line| line.contains("shared.tcl"))
         .unwrap();
+    let explained = text
+        .lines()
+        .find(|line| line.contains("explained.tcl"))
+        .unwrap();
+    for id in ["reader", "writer", "auditor"] {
+        assert_eq!(
+            shared.matches(&format!("component.{id}")).count(),
+            1,
+            "{text}"
+        );
+    }
     for id in ["reader", "writer"] {
-        assert!(shared.contains(&format!("component.{id}")), "{text}");
+        assert!(
+            explained.contains(&format!("operation.{id}::run")),
+            "{text}"
+        );
     }
     let payload = serde_json::to_value(report).unwrap();
     assert_eq!(payload["depth"].as_array().unwrap().len(), 22);
+    let evidence = payload["depth"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|item| item["file"] == "explained.tcl")
+        .unwrap();
+    assert_eq!(
+        evidence["sole_for"],
+        serde_json::json!([
+            { "kind": "operation", "id": "reader::run" },
+            { "kind": "operation", "id": "writer::run" },
+        ])
+    );
+}
+
+#[test]
+fn scoped_draft_shows_feedback_before_unowned_files_without_losing_errors() {
+    let repo = TestRepo::new();
+    repo.with_kcl_mod("repo", &[])
+        .write("src/other.rs", "pub fn unrelated() {}")
+        .write("src/another.rs", "pub fn elsewhere() {}")
+        .spec(
+            "system.k",
+            r#"import ael
+ael.Component("store") { title = "Store", statement = "Runs flush_buffer." }
+"#,
+        );
+    let mut engine = Engine::new(EngineConfig::new(repo.root())).unwrap();
+    let options = CheckOptions {
+        depth: true,
+        ..Default::default()
+    };
+    let report = engine.check(&options).unwrap();
+    assert!(!report.passed());
+    assert_eq!(report.error_count(), 2);
+    let text = report.render_text();
+    let (review, files) = text.split_once("[ERROR]").unwrap();
+    assert!(review.contains("store.statement: flush_buffer"), "{text}");
+    for path in ["src/other.rs", "src/another.rs"] {
+        assert!(files.contains(path), "{text}");
+    }
+    assert_eq!(files.matches("doc: ael doc bind/unowned-file").count(), 1);
+    let plain = engine.check(&CheckOptions::default()).unwrap();
+    assert_eq!(plain.error_count(), report.error_count());
+    assert!(!plain.render_text().contains("flush_buffer"));
+}
+
+#[test]
+fn names_in_relationships_and_state_policies_are_reviewable_but_anchors_are_not() {
+    let repo = TestRepo::new();
+    repo.with_kcl_mod("repo", &[])
+        .write("src/lib.rs", "pub fn update_cache() {}")
+        .spec(
+            "system.k",
+            r#"import ael
+import ael.ref
+import ael.impl
+ael.Component("api") {
+    title = "API", statement = "Reads account balances."
+    uses = [ael.Use(ref.component("store")) { purpose = "Reads balance_cache." }]
+    forbids = [ael.Forbid(ref.component("ui")) { reason = "Bypasses render_page." }]
+}
+ael.Component("ui") { title = "UI", statement = "Shows balances." }
+ael.Component("store") { title = "Store", statement = "Stores balances." }
+ael.State(ref.component("store"), "balances") {
+    title = "Balances", statement = "Caches account balances.", form = "cache"
+    invalidation = "Refreshed by update_cache."
+    consistency = "Reads the last committed_version."
+}
+ael.Interface("snapshot") {
+    title = "Snapshot", statement = "Exchanges balances.", mechanism = "format"
+    compatibility = "Retains old_format."
+    delivery = "Calls send_bytes."
+}
+impl.Bind(ref.component("store")) {
+    owns = [impl.glob("src/lib.rs")]
+    code = [impl.symbol("update_cache", purpose = "Called from sync_balances.")]
+}
+"#,
+        );
+    let mut engine = Engine::new(EngineConfig::new(repo.root())).unwrap();
+    let report = engine
+        .check(&CheckOptions {
+            depth: true,
+            ..Default::default()
+        })
+        .unwrap();
+    assert!(report.passed(), "{report:?}");
+    let fields = report
+        .evaluated()
+        .unwrap()
+        .depth
+        .as_ref()
+        .unwrap()
+        .iter()
+        .filter_map(|finding| match finding {
+            DepthAdvisory::SymbolInProse { field, .. } => Some(field.as_str()),
+            _ => None,
+        })
+        .collect::<std::collections::BTreeSet<_>>();
+    assert_eq!(
+        fields,
+        [
+            "uses[0].purpose",
+            "forbids[0].reason",
+            "invalidation",
+            "consistency",
+            "compatibility",
+            "delivery",
+        ]
+        .into_iter()
+        .collect()
+    );
 }
 
 #[test]

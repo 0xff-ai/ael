@@ -310,6 +310,7 @@ export const DepthAdvisory = z.discriminatedUnion('kind', [
       .min(0)
       .max(18446744073709552000)
       .refine(Number.isInteger, 'Expected an integer'),
+    sole_for: z.array(EntityKey).optional(),
   }),
 ]);
 export type DepthAdvisory = z.infer<typeof DepthAdvisory>;

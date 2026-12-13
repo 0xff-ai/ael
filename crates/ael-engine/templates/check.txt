@@ -16,6 +16,12 @@ coverage:  {{ cov }}
 {%- endif %}
 {%- if let Some(chk) = verifiers_line %}
 verified by: {{ chk }}
+{%- if depth.is_some() %}
+  Compare the assertion with the full claim, including direction and timing. Remove a binding if the test could pass while the claim fails.
+{%- endif %}
+{%- endif %}
+{%- if let Some(review) = depth && !review.is_empty() %}
+{{ review.trim_end() }}
 {%- endif %}
 {%- for d in diagnostics %}
   [{{ d.severity }}] {{ d.rule }}: {{ d.message }}{% if let Some(loc) = d.loc %} ({{ loc }}){% endif %}

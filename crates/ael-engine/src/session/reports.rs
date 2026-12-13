@@ -113,6 +113,8 @@ pub enum DepthAdvisory {
         file: String,
         entities: usize,
         sole: usize,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        sole_for: Vec<EntityKey>,
         missing_purpose: Vec<EntityKey>,
     },
 }
@@ -158,7 +160,7 @@ impl DepthAdvisory {
         ),
         (
             "depth/symbol-in-prose",
-            "Review possible implementation identifiers in prose. Keep only essential details and prefer behavioral claims or typed relations.",
+            "Check whether the name matters to a caller. Drop internal steps, bind the code or use an existing relation.",
         ),
     ];
 
@@ -247,7 +249,7 @@ fn file_verifier_advisories(graph: &Graph) -> Vec<DepthAdvisory> {
     #[derive(Default)]
     struct Evidence {
         entities: usize,
-        sole: usize,
+        sole_for: Vec<EntityKey>,
         missing_purpose: Vec<EntityKey>,
     }
 
@@ -269,7 +271,9 @@ fn file_verifier_advisories(graph: &Graph) -> Vec<DepthAdvisory> {
         for (file, explained) in purposes {
             let evidence = files.entry(file).or_default();
             evidence.entities += 1;
-            evidence.sole += usize::from(sole);
+            if sole {
+                evidence.sole_for.push(key.clone());
+            }
             if !explained {
                 evidence.missing_purpose.push(key.clone());
             }
@@ -278,12 +282,13 @@ fn file_verifier_advisories(graph: &Graph) -> Vec<DepthAdvisory> {
 
     files
         .into_iter()
-        .filter(|(_, e)| e.sole > 1 || !e.missing_purpose.is_empty())
-        .sorted_by_key(|(_, e)| std::cmp::Reverse((e.sole, e.missing_purpose.len())))
+        .filter(|(_, e)| e.sole_for.len() > 1 || !e.missing_purpose.is_empty())
+        .sorted_by_key(|(_, e)| std::cmp::Reverse((e.sole_for.len(), e.missing_purpose.len())))
         .map(|(file, e)| DepthAdvisory::FileVerifier {
             file: file.to_owned(),
             entities: e.entities,
-            sole: e.sole,
+            sole: e.sole_for.len(),
+            sole_for: e.sole_for,
             missing_purpose: e.missing_purpose,
         })
         .collect()
@@ -307,18 +312,26 @@ impl std::fmt::Display for DepthAdvisory {
                 file,
                 entities,
                 sole,
+                sole_for,
                 missing_purpose,
             } => {
                 write!(
                     f,
-                    "{slug}: {file} (bindings: {entities}, sole verifier for {sole})"
+                    "{slug}: {file} (cited by {entities}, sole verifier for {sole})"
                 )?;
-                if !missing_purpose.is_empty() {
-                    write!(
-                        f,
-                        " missing purpose for {}",
-                        missing_purpose.iter().format(", ")
-                    )?;
+                let only = sole_for.iter().collect::<BTreeSet<_>>();
+                let missing = missing_purpose.iter().collect::<BTreeSet<_>>();
+                for (label, keys) in [
+                    (
+                        "sole verifier, missing purpose",
+                        only.intersection(&missing).collect_vec(),
+                    ),
+                    ("sole verifier", only.difference(&missing).collect_vec()),
+                    ("missing purpose", missing.difference(&only).collect_vec()),
+                ] {
+                    if !keys.is_empty() {
+                        write!(f, " | {label} for {}", keys.iter().format(", "))?;
+                    }
                 }
                 Ok(())
             }
@@ -337,10 +350,10 @@ impl std::fmt::Display for DepthAdvisory {
     }
 }
 
-fn render_depth(out: &mut String, depth: &[DepthAdvisory]) {
+fn render_depth(depth: &[DepthAdvisory]) -> String {
+    let mut out = String::new();
     let mut groups = BTreeMap::new();
     let mut configs = false;
-    let mut files = false;
     for advisory in depth {
         match advisory {
             DepthAdvisory::SymbolInProse {
@@ -355,18 +368,17 @@ fn render_depth(out: &mut String, depth: &[DepthAdvisory]) {
                 continue;
             }
             DepthAdvisory::UnreferencedConfig { .. } => configs = true,
-            DepthAdvisory::FileVerifier { .. } => files = true,
             _ => {}
         }
         let _ = writeln!(out, "  [advisory] {advisory}");
     }
     if configs {
         out.push_str(
-            "  Check whether these settings limit a guarantee or change a failure outcome.\n",
+            "  Check whether each setting enables a guarantee or changes an outcome. Keep useful settings even without a gate.\n",
         );
     }
-    if files {
-        out.push_str("  Omit a binding if the assertion could pass while the claim fails.\n");
+    if !groups.is_empty() {
+        out.push_str("  Drop internal steps. Keep names only when the reader needs them. Use impl.Bind to locate code on the owning component or operation.\n");
     }
     for (kind, rows) in groups {
         let _ = writeln!(
@@ -378,13 +390,12 @@ fn render_depth(out: &mut String, depth: &[DepthAdvisory]) {
         for (id, field, symbols) in rows {
             let _ = writeln!(out, "    {id}.{field}: {}", symbols.join(", "));
         }
-        out.push_str("    Necessary detail? Prefer behavior");
         let relations = super::prose::relations(kind);
         if !relations.is_empty() {
-            let _ = write!(out, " or relations: {relations}");
+            let _ = writeln!(out, "    Consider {relations}.");
         }
-        out.push_str(".\n");
     }
+    out
 }
 
 /// Full evaluation payload when a workspace was compiled and verified.
@@ -606,6 +617,7 @@ impl CheckReport {
                 unused_waivers: Vec::new(),
                 coverage_line: None,
                 verifiers_line: None,
+                depth: None,
                 diagnostics: diagnostics
                     .iter()
                     .map(DiagnosticTextView::from_diag)
@@ -628,7 +640,7 @@ impl CheckReport {
                     .flatten();
                 let verifiers_line = (eval.total_verifiers > 0).then(|| {
                     format!(
-                        "{}/{} anchors resolved (not executed; run your test suite)",
+                        "{}/{} anchors resolved (not executed)",
                         eval.resolved_verifiers, eval.total_verifiers
                     )
                 });
@@ -658,6 +670,7 @@ impl CheckReport {
                     unused_waivers,
                     coverage_line,
                     verifiers_line,
+                    depth: eval.depth.as_deref().map(render_depth),
                     diagnostics: diagnostic_text_views(&eval.diagnostics),
                 }
             }
@@ -665,9 +678,6 @@ impl CheckReport {
         let mut rendered = tpl.render().expect("check.txt template rendering");
         if !rendered.ends_with('\n') {
             rendered.push('\n');
-        }
-        if let Some(depth) = self.evaluated().and_then(|eval| eval.depth.as_deref()) {
-            render_depth(&mut rendered, depth);
         }
         if !self.passed() && self.shown_passed() {
             rendered.push_str(
@@ -689,6 +699,7 @@ struct CheckTemplate<'a> {
     unused_waivers: Vec<UnusedWaiverView<'a>>,
     coverage_line: Option<String>,
     verifiers_line: Option<String>,
+    depth: Option<String>,
     diagnostics: Vec<DiagnosticTextView<'a>>,
 }
 
@@ -818,7 +829,9 @@ fn diagnostic_text_views(diagnostics: &[AgentDiagnostic]) -> Vec<DiagnosticTextV
             .insert(route.file);
     }
     let mut emitted = BTreeSet::new();
+    let mut ownership_help = BTreeSet::new();
     diagnostics.iter().zip(routes).filter_map(|(diag, route)| {
+        let mut view = DiagnosticTextView::from_diag(diag);
         let Some((route, count)) = route
             .map(|route| {
                 let count = files_by_route[&route.key()].len();
@@ -826,12 +839,18 @@ fn diagnostic_text_views(diagnostics: &[AgentDiagnostic]) -> Vec<DiagnosticTextV
             })
             .filter(|(_, count)| *count > 1)
         else {
-            return Some(DiagnosticTextView::from_diag(diag));
+            if diag.rule == Rule::BindUnownedFile
+                && !ownership_help.insert((view.fix_in_code, view.escalate_hint, view.doc))
+            {
+                view.fix_in_code = "";
+                view.escalate_hint = "";
+                view.doc = "";
+            }
+            return Some(view);
         };
         if !emitted.insert(route.key()) {
             return None;
         }
-        let mut view = DiagnosticTextView::from_diag(diag);
         view.message = format!(
             "{} -> {} ({count} files via {})",
             route.source, route.target, route.route,

@@ -260,8 +260,8 @@ define_rules! {
         slug: "bind/unowned-file",
         category: Bind,
         statement: "Fires when a source file that `[ael] ignore` does not exclude matches no component's `owns` glob.",
-        fix: "Assign the source file to an owning `impl.Bind(ref.component(\"<id>\")) { owns = [impl.glob(\"...\")] }` glob or move the file inside an existing component's owned paths.",
-        escalate: "Escalate to an architect if a new component or `[ael] ignore` pattern in `.ael/kcl.mod` is required.",
+        fix: "Check who owns the file. Move it under that component or declare its path in `impl.Bind(ref.component(\"<id>\")) { owns = [impl.glob(\"...\")] }`.",
+        escalate: "For a scoped draft, report other unowned files separately. Do not expand ignores to silence this error.",
     },
     BindBrokenAnchor => {
         slug: "bind/broken-anchor",
@@ -323,8 +323,8 @@ define_rules! {
         slug: "lint/unverified-invariant",
         category: Lint,
         statement: "Fires when a `safety` or `security` invariant has no `verified_by` entry in any `impl.Bind`.",
-        fix: "Attach at least one verifier via `impl.Bind(ref.invariant(\"<id>\")) { verified_by = [impl.symbol(\"...\")] }` (or `impl.label`/`impl.file`) to the safety/security `Invariant`.",
-        escalate: "Escalate if the invariant category or verification strategy should be reconsidered.",
+        fix: "Read the assertion before adding `impl.Bind(ref.invariant(\"<id>\")) { verified_by = [impl.symbol(\"...\")] }`. For a test file, name the case and assertion in `purpose`.",
+        escalate: "If the test could pass while the guarantee fails, leave it unbound and report the gap. Keep the invariant and its category.",
     },
     LintUnverifiedMeasure => {
         slug: "lint/unverified-measure",
