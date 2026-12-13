@@ -253,9 +253,7 @@ impl ContextEnvelope {
             .chain(anchors.verifiers.iter().map(|v| &v.badges));
         let mut legend = Vec::new();
         if badges.clone().any(|b| b.locked.is_some()) {
-            legend.push(
-                "`[LOCKED: signature|verifier|label]` marks an entry in `.ael/ael.lock`. Changes to a locked signature or verifier require review before `ael lock`.",
-            );
+            legend.push("Review changes to entries marked `LOCKED` before updating `.ael/ael.lock` with `ael lock`.");
         }
         if badges.any(|b| b.dirty) {
             legend.push("`[DIRTY]` marks lines changed since `HEAD`.");
@@ -781,6 +779,28 @@ fn format_omitted_footer(env: &ContextEnvelope) -> Option<String> {
         ));
     }
     None
+}
+
+fn anchor_span(location: &ResolvedAnchor) -> String {
+    let ResolvedAnchor {
+        anchor,
+        file,
+        start_line,
+        end_line,
+        ..
+    } = location;
+    if anchor
+        .strip_prefix(file)
+        .is_some_and(|suffix| suffix.starts_with('#'))
+    {
+        if start_line == end_line {
+            format!("line {start_line}")
+        } else {
+            format!("lines {start_line}-{end_line}")
+        }
+    } else {
+        format!("`{file}:{start_line}-{end_line}`")
+    }
 }
 
 fn collect_bindings<'a>(

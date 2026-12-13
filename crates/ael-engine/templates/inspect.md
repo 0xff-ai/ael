@@ -30,10 +30,10 @@ _No matching entities found._
 {%- endfor %}
 {%- endfor %}
 {%- if anchors.verifiers_omitted > 0 %}
-- _+{{ anchors.verifiers_omitted }} more verifier(s) — pass `--max-tokens 0`_
+- ...
 {%- endif %}
 
-_AEL lists the declared bindings. Check each assertion against the full claim and run the relevant tests separately._
+_Check each assertion against the full claim. Run the tests separately._
 {%- endif %}
 {%- if let Some(legend) = anchor_legend %}
 
@@ -44,13 +44,13 @@ _{{ legend }}_
 ## Anchors & behavior
 {%- if !anchors.related_anchors.is_empty() || !unresolved_anchors.is_empty() %}
 {% for a in anchors.related_anchors %}
-- `{{ a.location.anchor }}` (`{{ a.location.entity }}`) → `{{ a.location.file }}:{{ a.location.start_line }}-{{ a.location.end_line }}`{{ a.badges }}
+- `{{ a.location.anchor }}` ({{ self::anchor_span(a.location) }}) — `{{ a.location.entity }}`{{ a.badges }}
 {%- for purpose in a.purposes %}
   - {{ purpose }}
 {%- endfor %}
 {%- endfor %}
 {%- if anchors.related_anchors_omitted > 0 %}
-- _+{{ anchors.related_anchors_omitted }} more related anchor(s) — pass `--max-tokens 0`_
+- ...
 {%- endif %}
 {%- for a in unresolved_anchors %}
 - `{{ a.anchor }}` (`{{ a.entity }}`) → [UNRESOLVED — symbol missing or ambiguous]

@@ -1054,6 +1054,11 @@ impl.Bind(ref.requirement("atomic")) {
             1,
             "{md}"
         );
+        let verifier = md
+            .lines()
+            .find(|line| line.contains("#reject_invalid"))
+            .unwrap();
+        assert_eq!(verifier.matches("tests/import.rs:2-2").count(), 1, "{md}");
         for (claim, purpose) in [
             ("requirement.reject", "Checks the response code."),
             ("requirement.reject", "Checks the reported imbalance."),
@@ -1108,6 +1113,13 @@ impl.Bind(ref.component("store")) {
         let (evidence, code) = md.split_once("## Anchors & behavior").unwrap();
         assert_eq!(code.matches("src/store.rs#submit").count(), 1, "{md}");
         assert_eq!(code.matches("@ael-label boundary").count(), 1, "{md}");
+        for marker in ["#submit", "@ael-label boundary"] {
+            let row = code.lines().find(|line| line.contains(marker)).unwrap();
+            assert_eq!(row.matches("src/store.rs").count(), 1, "{row}");
+            if marker == "#submit" {
+                assert!(row.contains("1-3"), "{row}");
+            }
+        }
         assert_md(
             code,
             &[
@@ -1632,6 +1644,7 @@ ael.Flow("hot_loop") {
         "expected 3 omitted related anchors: {:?}",
         env.omitted
     );
+    assert_eq!(env.render_markdown().matches("--max-tokens 0").count(), 1);
     assert_md(
         &env.render_markdown(),
         &[
