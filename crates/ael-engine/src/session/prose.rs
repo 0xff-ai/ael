@@ -1,24 +1,74 @@
 //! Non-blocking prompts to review implementation details in authored claims.
 
 use ael_ast::SymbolIndex;
-use ael_model::{EdgeRel, Entity, EntityKind, Graph, StepTarget, entity::FlowTrigger};
+use ael_model::{EdgeRel, Entity, EntityKind, Graph, StepTarget, Workspace, entity::FlowTrigger};
 use itertools::Itertools as _;
 use serde_json::Value;
 
 use super::DepthAdvisory;
 
-pub(super) fn collect(graph: &Graph, index: &SymbolIndex, out: &mut Vec<DepthAdvisory>) {
-    for entity in graph.entities.values() {
-        visit_fields(graph, entity, |field, text| {
-            let symbols = symbols_in(text, index);
-            if !symbols.is_empty() {
-                out.push(DepthAdvisory::SymbolInProse {
-                    entity: entity.key.clone(),
-                    field: field.to_owned(),
-                    symbols,
-                });
-            }
+pub(super) fn collect(workspace: &Workspace, index: &SymbolIndex, out: &mut Vec<DepthAdvisory>) {
+    for entity in workspace.graph.entities.values() {
+        let mut visit = scan(index, |field, symbols| {
+            out.push(DepthAdvisory::SymbolInProse {
+                entity: entity.key.clone(),
+                field,
+                symbols,
+            });
         });
+        visit_documented(
+            &entity.title,
+            &entity.statement,
+            entity.description.as_deref(),
+            entity.rationale.as_deref(),
+            &mut visit,
+        );
+        visit_fields(&workspace.graph, entity, visit);
+    }
+    for change in &workspace.active_changes {
+        let mut visit = scan(index, |field, symbols| {
+            out.push(DepthAdvisory::ChangeSymbolInProse {
+                change: change.id.clone(),
+                field,
+                symbols,
+            });
+        });
+        visit_documented(
+            &change.title,
+            &change.statement,
+            change.description.as_deref(),
+            Some(&change.rationale),
+            &mut visit,
+        );
+        for (i, waiver) in change.waivers.iter().enumerate() {
+            visit(&format!("waivers[{i}].reason"), &waiver.reason);
+        }
+    }
+}
+
+fn scan(index: &SymbolIndex, mut emit: impl FnMut(String, Vec<String>)) -> impl FnMut(&str, &str) {
+    move |field, text| {
+        let symbols = symbols_in(text, index);
+        if !symbols.is_empty() {
+            emit(field.to_owned(), symbols);
+        }
+    }
+}
+
+fn visit_documented(
+    title: &str,
+    statement: &str,
+    description: Option<&str>,
+    rationale: Option<&str>,
+    mut visit: impl FnMut(&str, &str),
+) {
+    visit("title", title);
+    visit("statement", statement);
+    if let Some(text) = description {
+        visit("description", text);
+    }
+    if let Some(text) = rationale {
+        visit("rationale", text);
     }
 }
 
@@ -52,14 +102,6 @@ fn looks_like_symbol(word: &str, suffix: &str, index: &SymbolIndex) -> bool {
 }
 
 fn visit_fields(graph: &Graph, entity: &Entity, mut visit: impl FnMut(&str, &str)) {
-    visit("title", &entity.title);
-    visit("statement", &entity.statement);
-    if let Some(text) = &entity.description {
-        visit("description", text);
-    }
-    if let Some(text) = &entity.rationale {
-        visit("rationale", text);
-    }
     for (i, bound) in entity.bounds().iter().enumerate() {
         if let Some(text) = &bound.workload {
             visit(&format!("bounds[{i}].workload"), text);

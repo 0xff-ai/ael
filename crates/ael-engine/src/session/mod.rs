@@ -216,7 +216,7 @@ impl Engine {
             let workspace = self.live.workspace().expect("evaluated workspace");
             let mut depth = DepthAdvisory::collect(&workspace.graph);
             let index = self.live.index().expect("evaluated source index");
-            prose::collect(&workspace.graph, index, &mut depth);
+            prose::collect(workspace, index, &mut depth);
             eval.depth = Some(depth);
         }
         if opts.only_new {

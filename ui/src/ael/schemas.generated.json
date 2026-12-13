@@ -455,6 +455,29 @@
           {
             "additionalProperties": false,
             "properties": {
+              "change": {
+                "type": "string"
+              },
+              "field": {
+                "type": "string"
+              },
+              "kind": {
+                "const": "change_symbol_in_prose",
+                "type": "string"
+              },
+              "symbols": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              }
+            },
+            "required": ["kind", "change", "field", "symbols"],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
               "claims": {
                 "items": {
                   "$ref": "#/$defs/FileClaim"

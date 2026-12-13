@@ -539,6 +539,74 @@ impl.Bind(ref.component("store")) {
 }
 
 #[test]
+fn migration_prose_and_waiver_reasons_are_reviewed_without_scanning_references() {
+    let repo = TestRepo::new();
+    repo.with_kcl_mod("migration", &[])
+        .write("store.c", "void copyBalance(void) {}\n")
+        .spec(
+            "system.k",
+            r#"import ael
+import ael.ref
+import ael.impl
+ael.Component("old_store") { title = "Store", statement = "Keeps balances." }
+impl.Bind(ref.component("old_store")) { owns = [impl.glob("store.c")] }
+ael.Component("billing_api") {
+    title = "Billing", statement = "Reads account balances."
+    uses = [ref.component("old_store")]
+    forbids = [ref.component("old_store")]
+}
+"#,
+        )
+        .spec(
+            "changes/move_billing.k",
+            r#"import ael.change
+import ael.ref
+change.Change("move_billing") {
+    title = "Remove read_balance"
+    statement = "Switch from get_total to current_total."
+    description = "Keep copyBalance until the transfer finishes."
+    rationale = "balance_cache may lag behind the ledger."
+    motivated_by = [ref.component("old_store")]
+    waivers = [
+        change.Waiver {
+            rule = "arch/forbidden-dep"
+            scope = [ref.component("billing_api")]
+            reason = "The last customer still needs the old_reader."
+        }
+    ]
+}
+"#,
+        );
+    let report = Engine::new(EngineConfig::new(repo.root()))
+        .unwrap()
+        .check(&CheckOptions {
+            strict: true,
+            depth: true,
+            ..Default::default()
+        })
+        .unwrap();
+    assert!(report.passed(), "{report:?}");
+    let text = report.render_text();
+    let payload = serde_json::to_value(report).unwrap();
+    let findings = payload["depth"].as_array().unwrap();
+    assert_eq!(findings.len(), 5, "{text}");
+    for (field, symbols) in [
+        ("title", vec!["read_balance"]),
+        ("statement", vec!["get_total", "current_total"]),
+        ("description", vec!["copyBalance"]),
+        ("rationale", vec!["balance_cache"]),
+        ("waivers[0].reason", vec!["old_reader"]),
+    ] {
+        let item = findings.iter().find(|f| f["field"] == field).unwrap();
+        assert_eq!(item["change"], "change.move_billing");
+        assert_eq!(item["symbols"], serde_json::json!(symbols));
+        let row = format!("move_billing.{field}: {}", symbols.join(", "));
+        assert_eq!(text.matches(&row).count(), 1, "{text}");
+    }
+    assert_eq!(text.matches("motivated_by, deprecates").count(), 1);
+}
+
+#[test]
 fn nested_extension_prose_is_reviewed_without_treating_structured_values_as_prose() {
     let repo = TestRepo::new();
     repo.with_kcl_mod("repo", &[])

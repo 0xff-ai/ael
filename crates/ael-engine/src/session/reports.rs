@@ -110,6 +110,11 @@ pub enum DepthAdvisory {
         field: String,
         symbols: Vec<String>,
     },
+    ChangeSymbolInProse {
+        change: String,
+        field: String,
+        symbols: Vec<String>,
+    },
     FileVerifier {
         file: String,
         entities: usize,
@@ -185,7 +190,7 @@ impl DepthAdvisory {
             Self::CatchallComponent { .. } => Self::TABLE[2].0,
             Self::UnreferencedConfig { .. } => Self::TABLE[3].0,
             Self::FileVerifier { .. } => Self::TABLE[4].0,
-            Self::SymbolInProse { .. } => Self::TABLE[5].0,
+            Self::SymbolInProse { .. } | Self::ChangeSymbolInProse { .. } => Self::TABLE[5].0,
             Self::ConfigRange { .. } => Self::TABLE[6].0,
         }
     }
@@ -369,6 +374,13 @@ impl std::fmt::Display for DepthAdvisory {
             } => {
                 write!(f, "{slug}: {entity}.{field}: {}", symbols.join(", "))
             }
+            Self::ChangeSymbolInProse {
+                change,
+                field,
+                symbols,
+            } => {
+                write!(f, "{slug}: {change}.{field}: {}", symbols.join(", "))
+            }
             Self::CatchallComponent { entity, glob } => write!(
                 f,
                 "{slug}: {entity} owns top-level catch-all glob {glob:?} while other components own narrower paths beneath it; split distinct concerns into separate components instead of wrapping a directory"
@@ -390,9 +402,20 @@ fn render_depth(depth: &[DepthAdvisory]) -> String {
                 symbols,
             } => {
                 groups
-                    .entry(entity.kind)
+                    .entry(Some(entity.kind))
                     .or_insert_with(Vec::new)
-                    .push((&entity.id, field, symbols));
+                    .push((entity.id.as_str(), field, symbols));
+                continue;
+            }
+            DepthAdvisory::ChangeSymbolInProse {
+                change,
+                field,
+                symbols,
+            } => {
+                groups
+                    .entry(None)
+                    .or_insert_with(Vec::new)
+                    .push((change.as_str(), field, symbols));
                 continue;
             }
             DepthAdvisory::UnreferencedConfig { .. } => configs = true,
@@ -412,19 +435,23 @@ fn render_depth(depth: &[DepthAdvisory]) -> String {
         );
     }
     if !groups.is_empty() {
-        out.push_str("  Drop internal steps. Keep names only when the reader needs them. Use impl.Bind for locations and purpose to explain each anchor's role.\n");
+        out.push_str("  Drop internal steps. Keep names only when the reader needs them. Put source locations in impl.Bind on the relevant entity. Use purpose to distinguish roles.\n");
     }
     for (kind, rows) in groups {
+        let label = kind.map_or("change", EntityKind::as_str);
         let _ = writeln!(
             out,
-            "  [advisory] {} {kind} ({})",
+            "  [advisory] {} {label} ({})",
             DepthAdvisory::TABLE[5].0,
             rows.len()
         );
         for (id, field, symbols) in rows {
             let _ = writeln!(out, "    {id}.{field}: {}", symbols.join(", "));
         }
-        let relations = super::prose::relations(kind);
+        let relations = kind.map_or_else(
+            || "motivated_by, deprecates or the scope of an existing waiver".to_owned(),
+            super::prose::relations,
+        );
         if !relations.is_empty() {
             let _ = writeln!(out, "    Consider {relations}.");
         }

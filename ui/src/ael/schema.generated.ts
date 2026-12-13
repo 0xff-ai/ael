@@ -345,6 +345,12 @@ export const DepthAdvisory = z.discriminatedUnion('kind', [
     symbols: z.array(z.string()),
   }),
   z.strictObject({
+    change: z.string(),
+    field: z.string(),
+    kind: z.literal('change_symbol_in_prose'),
+    symbols: z.array(z.string()),
+  }),
+  z.strictObject({
     claims: z.array(FileClaim).optional(),
     entities: z
       .number()

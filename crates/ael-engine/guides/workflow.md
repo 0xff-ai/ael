@@ -77,4 +77,6 @@ change.Change("retire_legacy_signer") {
 
 A waiver covers the findings attributed to the entities in its `scope`. The operation scope above covers what the operation declares, such as its `calls` and `reads`. A forbidden import is attributed to the component that owns the file, so waiving one takes `scope = [ref.component("gateway")]`.
 
+Run `ael check --depth`. Read each flagged name in the migration and its waiver reasons. Keep a public name when it identifies what callers need to change. Use `deprecates` to block new callers and `motivated_by` to link the reason for the move. Keep the condition for removing each waiver in its `reason`.
+
 Not every rule can be waived. `ael doc rules` says which.
