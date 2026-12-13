@@ -1280,7 +1280,7 @@ fn run_claude_hook(
                         && !diags.is_empty()
                     {
                         let notice = format!(
-                            "AEL: `model/readonly-spec` — `.ael/` differs from `{rev}` ({} file(s)). Revert `.ael/` changes or restart the session with `AEL_ARCHITECT=1`.",
+                            "AEL: `model/readonly-spec` — `.ael/` differs from `{rev}` ({} file(s)). Ask the user to review the changes. Run `ael doc model/readonly-spec` for acceptance options.",
                             diags.len()
                         );
                         return hook::write_output(out, Some(hook::handle_session_start(&notice)));

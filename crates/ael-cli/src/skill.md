@@ -52,8 +52,10 @@ their names does not run them.
 
 ## Protect accepted work
 
-Never pass `ael check --yes` yourself. If `model/readonly-spec` blocks a
-requested change, stop and ask the user to restart with `AEL_ARCHITECT=1`
-or accept the change with `git -c ael.architect=true commit`.
+If `ael check` exits 3, read `ael doc model/readonly-spec`. Stop editing the
+spec. Show the user which files changed and ask them to review the changes.
+Leave their edits intact. Never pass `ael check --yes` yourself or accept a
+prompt for them. The user can accept an intentional change at the terminal
+prompt for one run of `ael check`.
 
 Run `ael doc` for the offline reference.

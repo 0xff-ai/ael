@@ -100,6 +100,7 @@ fn installed_skill_reaches_the_same_workflow_as_a_session_without_discovery() {
         "ael doc onboarding authoring",
         "ael doc authoring",
         "ael reconcile",
+        "ael doc model/readonly-spec",
         "ael doc",
     ] {
         assert!(commands.contains(&route), "missing route {route}");
