@@ -4,8 +4,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::{Display, Write as _};
 
 use ael_model::{
-    ComponentForbid, ComponentUse, ConfigGateSpec, Entity, EntityBody, EntityKey, EntityKind, Step,
-    StepTarget, VerifierRef, entity::FlowTrigger,
+    ComponentForbid, ComponentUse, ConfigGateSpec, Entity, EntityBody, EntityKey, EntityKind,
+    SourceAnchor, Step, StepTarget, entity::FlowTrigger,
 };
 use askama::Template;
 use itertools::Itertools as _;
@@ -42,32 +42,35 @@ impl ContextEnvelope {
         self.render_markdown_view(&self.snippets, &empty)
     }
 
-    /// Count how many out-of-file anchors and verifiers are capped under a finite budget
-    /// so `apply_budget` can record exact entries in [`ContextEnvelope::omitted`].
-    pub(crate) fn capped_section_counts(&self) -> (usize, usize) {
+    /// Omitted binding details in the final, budgeted view.
+    pub(crate) fn capped_section_counts(&self) -> (usize, usize, usize) {
         if self.budget.limit().is_none() {
-            return (0, 0);
+            return (0, 0, 0);
         }
-        let related_count = self
-            .resolved_anchors
-            .iter()
-            .filter(|a| a.locked != Some(AnchorLockKind::Verifier))
-            .count();
-        let related_omitted = related_count.saturating_sub(MAX_RELATED_ANCHORS_FINITE);
-
-        let verify_total = collect_verifiers(self, &BTreeSet::new()).len();
-        let verifiers_omitted = verify_total.saturating_sub(MAX_VERIFIERS_FINITE);
-        (related_omitted, verifiers_omitted)
+        let anchors = collect_bindings(self, &BTreeSet::new());
+        (
+            anchors.related_anchors_omitted,
+            anchors.verifiers_omitted,
+            anchors.purposes_omitted,
+        )
     }
 
-    /// Zero-clone Markdown render over a filtered view of `self` (used by binary-search budgeting).
+    pub(super) fn visible_verifier_purposes(&self) -> usize {
+        collect_bindings(self, &BTreeSet::new())
+            .verifiers
+            .iter()
+            .flat_map(|v| &v.claims)
+            .filter(|(_, purpose)| purpose.is_some())
+            .count()
+    }
+
+    /// Render over a filtered view of `self` during the token budget search.
     pub(crate) fn render_markdown_view(
         &self,
         snippets: &[CodeSnippet],
         excluded_entities: &BTreeSet<&EntityKey>,
     ) -> String {
         let is_included = |key: &EntityKey| !excluded_entities.contains(key);
-        let finite_budget = self.budget.limit().is_some();
         let root_set: BTreeSet<&EntityKey> = self.roots.iter().collect();
 
         let title = if self.roots.is_empty() {
@@ -82,11 +85,6 @@ impl ContextEnvelope {
             .filter(|e| is_included(&e.key))
             .collect();
 
-        let resolved_visible: Vec<&ResolvedAnchor> = self
-            .resolved_anchors
-            .iter()
-            .filter(|a| is_included(&a.entity))
-            .collect();
         let unresolved_visible: Vec<&UnresolvedAnchor> = self
             .unresolved_anchors
             .iter()
@@ -231,71 +229,22 @@ impl ContextEnvelope {
             })
             .collect();
 
-        // 2. Verify after editing: deduplicated verifiers across visible entities.
-        let all_verifiers = collect_verifiers(self, excluded_entities);
-        let verifiers_omitted = if finite_budget {
-            all_verifiers.len().saturating_sub(MAX_VERIFIERS_FINITE)
-        } else {
-            0
-        };
-        let verifiers: Vec<VerifierView> = if finite_budget {
-            all_verifiers
-                .into_iter()
-                .take(MAX_VERIFIERS_FINITE)
-                .collect()
-        } else {
-            all_verifiers
-        };
-
-        // 3. Anchors & behavior: related anchors, capped at 5 under a finite budget.
-        let mut related_raw: Vec<&ResolvedAnchor> = resolved_visible
+        let anchors = collect_bindings(self, excluded_entities);
+        let mut badges = anchors
+            .related_anchors
             .iter()
-            .copied()
-            .filter(|a| a.locked != Some(AnchorLockKind::Verifier))
-            .collect();
-        related_raw.sort_by_key(|a| {
-            let root_rank = u8::from(!root_set.contains(&a.entity));
-            let lock_rank = match a.locked {
-                Some(AnchorLockKind::Signature) => 0u8,
-                Some(AnchorLockKind::Label) => 1,
-                None => 2,
-                Some(AnchorLockKind::Verifier) => 3,
-            };
-            (root_rank, lock_rank, &a.file, a.start_line, &a.anchor)
-        });
-        let related_anchors_omitted = if finite_budget {
-            related_raw.len().saturating_sub(MAX_RELATED_ANCHORS_FINITE)
-        } else {
-            0
-        };
-        let related_anchors: Vec<AnchorRowView<'_>> = if finite_budget {
-            related_raw
-                .into_iter()
-                .take(MAX_RELATED_ANCHORS_FINITE)
-                .map(AnchorRowView::from_anchor)
-                .collect()
-        } else {
-            related_raw
-                .into_iter()
-                .map(AnchorRowView::from_anchor)
-                .collect()
-        };
-
-        let shown_has_locked =
-            related_anchors.iter().any(|a| a.has_locked) || verifiers.iter().any(|c| c.has_locked);
-        let shown_has_dirty = related_anchors.iter().any(|a| a.has_dirty);
-        let anchor_legend = (shown_has_locked || shown_has_dirty).then(|| {
-            let mut parts = Vec::new();
-            if shown_has_locked {
-                parts.push(
-                    "`[LOCKED: signature|verifier|label]` = recorded in `.ael/ael.lock`; a change fails `ael check` until an architect runs `ael lock`",
-                );
-            }
-            if shown_has_dirty {
-                parts.push("`[DIRTY]` = modified vs `HEAD`");
-            }
-            parts.join("; ")
-        });
+            .map(|a| &a.badges)
+            .chain(anchors.verifiers.iter().map(|v| &v.badges));
+        let mut legend = Vec::new();
+        if badges.clone().any(|b| b.locked.is_some()) {
+            legend.push(
+                "`[LOCKED: signature|verifier|label]` marks an entry in `.ael/ael.lock`. Changes to a locked signature or verifier require review before `ael lock`.",
+            );
+        }
+        if badges.any(|b| b.dirty) {
+            legend.push("`[DIRTY]` marks lines changed since `HEAD`.");
+        }
+        let anchor_legend = (!legend.is_empty()).then(|| legend.join(" "));
 
         let snippet_views: Vec<SnippetView<'_>> = snippets
             .iter()
@@ -735,7 +684,7 @@ impl ContextEnvelope {
             ("Requirements", requirements),
             ("Measures", measures),
         ];
-        let has_anchors_or_behavior = !related_anchors.is_empty()
+        let has_anchors_or_behavior = !anchors.related_anchors.is_empty()
             || !unresolved_visible.is_empty()
             || !snippet_views.is_empty()
             || entity_sections.iter().any(|(_, items)| !items.is_empty());
@@ -749,11 +698,8 @@ impl ContextEnvelope {
             must_not_violate_boundaries,
             must_not_violate_effects,
             invariants,
-            verifiers,
-            verifiers_omitted,
+            anchors,
             has_anchors_or_behavior,
-            related_anchors,
-            related_anchors_omitted,
             unresolved_anchors: unresolved_visible,
             anchor_legend,
             snippets: snippet_views,
@@ -815,100 +761,152 @@ fn format_omitted_footer(env: &ContextEnvelope) -> Option<String> {
     None
 }
 
-fn collect_verifiers<'a>(
+fn collect_bindings<'a>(
     env: &'a ContextEnvelope,
     excluded: &BTreeSet<&EntityKey>,
-) -> Vec<VerifierView<'a>> {
-    struct Evidence<'a> {
-        locked: Option<AnchorLockKind>,
-        dirty: bool,
-        best_tier: u8,
-        claims: BTreeSet<(&'a EntityKey, Option<&'a str>)>,
-    }
-
+) -> AnchorViews<'a> {
     let roots: BTreeSet<_> = env.roots.iter().collect();
     let locations = env
         .resolved_anchors
         .iter()
         .filter(|a| !excluded.contains(&a.entity))
-        .map(|a| ((&a.entity, a.anchor.as_str()), a))
+        .map(|a| ((&a.entity, a.anchor.clone(), a.purpose.as_deref()), a))
         .into_group_map();
-    let mut groups = BTreeMap::new();
+    // A symbol or label can have both roles, with different purposes. The lock
+    // records accepted bindings and cannot tell us their roles in a draft.
+    let resolve = |key: &'a EntityKey, target: &'a SourceAnchor| {
+        let name = match target {
+            SourceAnchor::File(_) => return None,
+            SourceAnchor::Label(label) => format!("@ael-label {}", label.tag),
+            SourceAnchor::Symbol(symbol) => symbol.to_string(),
+        };
+        locations.get(&(key, name, target.purpose()))
+    };
 
-    for entity in &env.entities {
-        let key = &entity.key;
+    let mut code = BTreeMap::new();
+    let mut evidence = BTreeMap::new();
+    let hide_purposes = env
+        .omitted
+        .iter()
+        .any(|o| o.kind == super::budget::VERIFIER_PURPOSES);
+    for (key, binding) in &env.impl_bindings {
         if excluded.contains(key) {
             continue;
         }
-        let Some(binding) = env.impl_bindings.get(key) else {
-            continue;
-        };
-        let tier = if roots.contains(key) {
+        let is_root = roots.contains(key);
+        for target in &binding.code {
+            let Some(matches) = resolve(key, target) else {
+                continue;
+            };
+            for &a in matches {
+                let rank = match a.locked {
+                    Some(AnchorLockKind::Signature) => 0,
+                    Some(AnchorLockKind::Label) => 1,
+                    None => 2,
+                    Some(AnchorLockKind::Verifier) => continue,
+                };
+                let position = (
+                    !is_root,
+                    rank,
+                    &a.file,
+                    a.start_line,
+                    &a.anchor,
+                    a.end_line,
+                    key,
+                );
+                let row = code.entry(position).or_insert_with(|| AnchorRowView {
+                    location: a,
+                    badges: AnchorBadges {
+                        locked: a.locked,
+                        dirty: a.dirty,
+                    },
+                    purposes: BTreeSet::new(),
+                });
+                if let Some(purpose) = target.purpose() {
+                    row.purposes.insert(purpose);
+                }
+            }
+        }
+
+        let tier = if is_root {
             1
         } else if env.direct_invariants.contains(key) {
             2
         } else {
             3
         };
-
         for verifier in &binding.verified_by {
-            // A label can resolve in several files. One location can support
-            // different observations, even for the same claim.
-            let mut record = |anchor: Option<&ResolvedAnchor>| {
-                let loc = anchor.map(|a| format!("{}:{}-{}", a.file, a.start_line, a.end_line));
-                let group = groups
+            // Keep each resolved label location. File bindings and unresolved
+            // symbols still carry a claim, even without a source span.
+            let mut record = |anchor: Option<&'a ResolvedAnchor>| {
+                let loc = anchor.map(|a| (&a.file, a.start_line, a.end_line));
+                let group = evidence
                     .entry((verifier.to_string(), loc))
-                    .or_insert_with(|| Evidence {
-                        locked: None,
-                        dirty: false,
+                    .or_insert_with(|| VerifierView {
+                        target: verifier,
+                        location: anchor,
+                        badges: AnchorBadges::default(),
                         best_tier: tier,
                         claims: BTreeSet::new(),
                     });
                 group.best_tier = group.best_tier.min(tier);
-                group.claims.insert((key, verifier.purpose()));
+                group
+                    .claims
+                    .insert((key, verifier.purpose().filter(|_| !hide_purposes)));
                 if let Some(a) = anchor {
-                    group.locked = a.locked.or(group.locked);
-                    group.dirty |= a.dirty;
+                    group.badges.locked = a.locked.or(group.badges.locked);
+                    group.badges.dirty |= a.dirty;
                 }
             };
-            let name = match verifier {
-                VerifierRef::File(_) => {
-                    record(None);
-                    continue;
-                }
-                VerifierRef::Label(label) => format!("@ael-label {}", label.tag),
-                VerifierRef::Symbol(symbol) => symbol.to_string(),
-            };
-            if let Some(matches) = locations.get(&(key, name.as_str())) {
-                for anchor in matches {
-                    record(Some(anchor));
-                }
-            } else {
+            let mut matches = resolve(key, verifier)
+                .into_iter()
+                .flatten()
+                .copied()
+                .filter(|a| a.locked != Some(AnchorLockKind::Signature))
+                .peekable();
+            if matches.peek().is_none() {
                 record(None);
+            }
+            for anchor in matches {
+                record(Some(anchor));
             }
         }
     }
 
-    groups
-        .into_iter()
-        .sorted_by_key(|(_, group)| group.best_tier)
-        .map(|((target, loc), group)| {
-            let mut badges = String::new();
-            if let Some(kind) = group.locked {
-                let _ = write!(badges, " [LOCKED: {kind}]");
-            }
-            if group.dirty {
-                badges.push_str(" [DIRTY]");
-            }
-            VerifierView {
-                target,
-                loc,
-                badges,
-                has_locked: group.locked.is_some(),
-                claims: group.claims,
-            }
-        })
-        .collect()
+    let mut related_anchors: Vec<_> = code.into_values().collect();
+    let mut verifiers: Vec<_> = evidence
+        .into_values()
+        .sorted_by_key(|v| v.best_tier)
+        .collect();
+    let (related_anchors_omitted, verifiers_omitted) = if env.budget.limit().is_some() {
+        (
+            cap_rows(&mut related_anchors, MAX_RELATED_ANCHORS_FINITE),
+            cap_rows(&mut verifiers, MAX_VERIFIERS_FINITE),
+        )
+    } else {
+        (0, 0)
+    };
+    // Drop optional code explanations before displacing claims or test evidence.
+    let mut purposes_omitted = 0;
+    if env.truncated {
+        for row in &mut related_anchors {
+            purposes_omitted += row.purposes.len();
+            row.purposes.clear();
+        }
+    }
+    AnchorViews {
+        related_anchors,
+        related_anchors_omitted,
+        purposes_omitted,
+        verifiers,
+        verifiers_omitted,
+    }
+}
+
+fn cap_rows<T>(rows: &mut Vec<T>, limit: usize) -> usize {
+    let omitted = rows.len().saturating_sub(limit);
+    rows.truncate(limit);
+    omitted
 }
 
 fn append_extra_fields(extra: &BTreeMap<String, Value>, skip_keys: &[&str], out: &mut Vec<String>) {
@@ -955,11 +953,8 @@ struct InspectTemplate<'a> {
     must_not_violate_boundaries: Vec<String>,
     must_not_violate_effects: Vec<String>,
     invariants: Vec<InvariantRowView<'a>>,
-    verifiers: Vec<VerifierView<'a>>,
-    verifiers_omitted: usize,
+    anchors: AnchorViews<'a>,
     has_anchors_or_behavior: bool,
-    related_anchors: Vec<AnchorRowView<'a>>,
-    related_anchors_omitted: usize,
     unresolved_anchors: Vec<&'a UnresolvedAnchor>,
     anchor_legend: Option<String>,
     snippets: Vec<SnippetView<'a>>,
@@ -977,44 +972,43 @@ struct InvariantRowView<'a> {
     details: Vec<String>,
 }
 
+struct AnchorViews<'a> {
+    related_anchors: Vec<AnchorRowView<'a>>,
+    related_anchors_omitted: usize,
+    purposes_omitted: usize,
+    verifiers: Vec<VerifierView<'a>>,
+    verifiers_omitted: usize,
+}
+
 struct VerifierView<'a> {
-    target: String,
-    loc: Option<String>,
-    badges: String,
-    has_locked: bool,
+    target: &'a SourceAnchor,
+    location: Option<&'a ResolvedAnchor>,
+    badges: AnchorBadges,
+    best_tier: u8,
     claims: BTreeSet<(&'a EntityKey, Option<&'a str>)>,
 }
 
 struct AnchorRowView<'a> {
-    anchor: &'a str,
-    entity: &'a EntityKey,
-    file: &'a str,
-    start_line: usize,
-    end_line: usize,
-    badges: String,
-    has_locked: bool,
-    has_dirty: bool,
+    location: &'a ResolvedAnchor,
+    badges: AnchorBadges,
+    purposes: BTreeSet<&'a str>,
 }
 
-impl<'a> AnchorRowView<'a> {
-    fn from_anchor(a: &'a ResolvedAnchor) -> Self {
-        let mut badges = String::new();
-        if let Some(kind) = a.locked {
-            badges.push_str(&format!(" [LOCKED: {kind}]"));
+#[derive(Default)]
+struct AnchorBadges {
+    locked: Option<AnchorLockKind>,
+    dirty: bool,
+}
+
+impl Display for AnchorBadges {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        if let Some(kind) = self.locked {
+            write!(f, " [LOCKED: {kind}]")?;
         }
-        if a.dirty {
-            badges.push_str(" [DIRTY]");
+        if self.dirty {
+            f.write_str(" [DIRTY]")?;
         }
-        Self {
-            anchor: &a.anchor,
-            entity: &a.entity,
-            file: &a.file,
-            start_line: a.start_line,
-            end_line: a.end_line,
-            badges,
-            has_locked: a.locked.is_some(),
-            has_dirty: a.dirty,
-        }
+        Ok(())
     }
 }
 

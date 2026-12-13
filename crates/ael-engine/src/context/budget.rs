@@ -7,6 +7,8 @@ use ael_model::{EntityKey, EntityKind, Graph};
 
 use crate::context::{CodeSnippet, ContextEnvelope, OmittedSection, TokenBudget};
 
+pub(super) const VERIFIER_PURPOSES: &str = "verifier purposes";
+
 impl ContextEnvelope {
     /// Enforce `budget` on this envelope by shedding distance-2 non-seed entities and rationale
     /// before local locus context or explicitly requested snippets, converging with the exact
@@ -18,6 +20,7 @@ impl ContextEnvelope {
         budget: TokenBudget,
     ) {
         self.omitted.clear();
+        self.truncated = false;
         let initial_md = self.render_markdown_unclamped();
         let initial_tokens = TokenBudget::estimate(&initial_md);
         let Some(max_tokens) = budget.limit() else {
@@ -136,7 +139,25 @@ impl ContextEnvelope {
             );
         }
 
-        let raw = self.render_markdown_unclamped();
+        let mut raw = self.render_markdown_unclamped();
+        // A long test description can push the claim it supports out of view.
+        // Leave both the test and the claim visible when this avoids a hard cut.
+        if TokenBudget::estimate(&raw) > max_tokens {
+            let count = self.visible_verifier_purposes();
+            if count > 0 {
+                self.omitted.push(OmittedSection {
+                    kind: VERIFIER_PURPOSES.to_owned(),
+                    count,
+                    retrieve: "--max-tokens 0".to_owned(),
+                });
+                let compact = self.render_markdown_unclamped();
+                if TokenBudget::estimate(&compact) <= max_tokens {
+                    raw = compact;
+                } else {
+                    self.omitted.pop();
+                }
+            }
+        }
         let (final_md, clamped) = self.budget.clamp(&raw);
         self.hard_clamped = clamped;
         self.estimated_tokens = TokenBudget::estimate(&final_md);
@@ -148,10 +169,11 @@ impl ContextEnvelope {
         dropped_snippets_count: usize,
         dropped_entities_count: usize,
     ) {
-        let (related_omitted, verifiers_omitted) = self.capped_section_counts();
+        let (related_omitted, verifiers_omitted, purposes_omitted) = self.capped_section_counts();
         self.omitted = [
             ("related anchors", related_omitted, "--max-tokens 0"),
             ("verifiers", verifiers_omitted, "--max-tokens 0"),
+            ("code purposes", purposes_omitted, "--max-tokens 0"),
             (
                 "rationale entities",
                 dropped_rationale_count,

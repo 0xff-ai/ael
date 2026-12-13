@@ -10,48 +10,51 @@ _No matching entities found._
 {% for line in must_not_violate_boundaries %}
 - {{ line }}
 {%- endfor %}
-{% for line in must_not_violate_effects %}
+{%- for line in must_not_violate_effects %}
 - {{ line }}
 {%- endfor %}
-{% for inv in invariants %}
+{%- for inv in invariants %}
 - `{{ inv.key }}`{{ inv.category }}: {{ inv.statement }}
 {%- for detail in inv.details %}
   - {{ detail }}
 {%- endfor %}
 {%- endfor %}
 {%- endif %}
-{%- if !verifiers.is_empty() %}
+{%- if !anchors.verifiers.is_empty() %}
 
 ## Verify after editing
-{% for verifier in verifiers %}
-- `{{ verifier.target }}`{% if let Some(loc) = verifier.loc %} (`{{ loc }}`){% endif %}{{ verifier.badges }}
+{% for verifier in anchors.verifiers %}
+- `{{ verifier.target }}`{% if let Some(a) = verifier.location %} (`{{ a.file }}:{{ a.start_line }}-{{ a.end_line }}`){% endif %}{{ verifier.badges }}
 {%- for (claim, purpose) in verifier.claims %}
   - `{{ claim }}`{% if let Some(text) = purpose %} — {{ text }}{% endif %}
 {%- endfor %}
 {%- endfor %}
-{%- if verifiers_omitted > 0 %}
-- _+{{ verifiers_omitted }} more verifier(s) — pass `--max-tokens 0`_
+{%- if anchors.verifiers_omitted > 0 %}
+- _+{{ anchors.verifiers_omitted }} more verifier(s) — pass `--max-tokens 0`_
 {%- endif %}
 
 _AEL lists the declared bindings. Check each assertion against the full claim and run the relevant tests separately._
 {%- endif %}
+{%- if let Some(legend) = anchor_legend %}
+
+_{{ legend }}_
+{%- endif %}
 {%- if has_anchors_or_behavior %}
 
 ## Anchors & behavior
-{%- if !related_anchors.is_empty() || !unresolved_anchors.is_empty() %}
-{% for a in related_anchors %}
-- `{{ a.anchor }}` (`{{ a.entity }}`) → `{{ a.file }}:{{ a.start_line }}-{{ a.end_line }}`{{ a.badges }}
+{%- if !anchors.related_anchors.is_empty() || !unresolved_anchors.is_empty() %}
+{% for a in anchors.related_anchors %}
+- `{{ a.location.anchor }}` (`{{ a.location.entity }}`) → `{{ a.location.file }}:{{ a.location.start_line }}-{{ a.location.end_line }}`{{ a.badges }}
+{%- for purpose in a.purposes %}
+  - {{ purpose }}
 {%- endfor %}
-{%- if related_anchors_omitted > 0 %}
-- _+{{ related_anchors_omitted }} more related anchor(s) — pass `--max-tokens 0`_
+{%- endfor %}
+{%- if anchors.related_anchors_omitted > 0 %}
+- _+{{ anchors.related_anchors_omitted }} more related anchor(s) — pass `--max-tokens 0`_
 {%- endif %}
-{% for a in unresolved_anchors %}
+{%- for a in unresolved_anchors %}
 - `{{ a.anchor }}` (`{{ a.entity }}`) → [UNRESOLVED — symbol missing or ambiguous]
 {%- endfor %}
-{%- if let Some(legend) = anchor_legend %}
-
-_Legend: {{ legend }}._
-{%- endif %}
 {%- endif %}
 {%- if !snippets.is_empty() %}
 

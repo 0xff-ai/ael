@@ -980,6 +980,11 @@ impl.Bind(ref.requirement("atomic")) {
         );
         let md = env.render_markdown();
         assert_eq!(md.matches("tests/batch.tcl").count(), 1, "{md}");
+        assert_eq!(
+            md.matches("tests/import.rs#reject_invalid").count(),
+            1,
+            "{md}"
+        );
         for (claim, purpose) in [
             ("requirement.reject", "Checks the response code."),
             ("requirement.reject", "Checks the reported imbalance."),
@@ -1002,6 +1007,116 @@ impl.Bind(ref.requirement("atomic")) {
             ],
             &[],
         );
+    }
+}
+
+#[test]
+fn inspect_groups_code_purposes_separately_from_test_purposes_before_and_after_lock() {
+    let (_repo, mut engine) = engine_with(
+        &kcl(r#"
+ael.Component("store") { title = "Store", statement = "Keeps accepted batches." }
+impl.Bind(ref.component("store")) {
+    owns = [impl.glob("src/**")]
+    code = [
+        impl.symbol("submit", file = "src/store.rs", purpose = "Validates the batch.")
+        impl.symbol("submit", file = "src/store.rs", purpose = "Chooses the storage path.")
+        impl.label("boundary", purpose = "Checks the limit.")
+    ]
+    verified_by = [impl.label("boundary", purpose = "Asserts the batch fits.")]
+}
+"#),
+        &[(
+            "src/store.rs",
+            "pub fn submit() {\n    // @ael-label boundary\n}\n",
+        )],
+    );
+    for locked in [false, true] {
+        if locked {
+            engine.lock().unwrap();
+        }
+        let env = inspect(&mut engine, &["component.store"], ContextOptions::default());
+        let md = env.render_markdown();
+        let (evidence, code) = md.split_once("## Anchors & behavior").unwrap();
+        assert_eq!(code.matches("src/store.rs#submit").count(), 1, "{md}");
+        assert_eq!(code.matches("@ael-label boundary").count(), 1, "{md}");
+        assert_md(
+            code,
+            &[
+                "Validates the batch.",
+                "Chooses the storage path.",
+                "Checks the limit.",
+            ],
+            &["Asserts the batch fits."],
+        );
+        assert_md(
+            evidence,
+            &["Asserts the batch fits."],
+            &["Checks the limit."],
+        );
+        assert_eq!(code.contains("[LOCKED: signature]"), locked, "{md}");
+    }
+}
+
+#[test]
+fn inspect_preserves_claims_and_locations_under_pressure_from_long_purposes() {
+    let code = "Chooses the storage path. ".repeat(120);
+    let evidence = "Reads back the submitted batch. ".repeat(50);
+    let spec = kcl(&format!(
+        r#"
+ael.Requirement("readback") {{ title = "Readback", statement = "Committed batches are visible." }}
+ael.Component("store") {{
+    title = "Store", statement = "Keeps accepted batches."
+    satisfies = [ref.requirement("readback")]
+}}
+impl.Bind(ref.component("store")) {{
+    code = [impl.symbol("submit", file = "src/store.rs", purpose = "{code}")]
+}}
+impl.Bind(ref.requirement("readback")) {{
+    verified_by = [impl.file("tests/submit.tcl", purpose = "{evidence}")]
+}}
+"#
+    ));
+    let (_repo, mut engine) = engine_with(
+        &spec,
+        &[
+            ("src/store.rs", "pub fn submit() {}\n"),
+            ("tests/submit.tcl", "test readback {}"),
+        ],
+    );
+    for (limit, hidden) in [
+        (0, &[][..]),
+        (900, &["code purposes"][..]),
+        (300, &["code purposes", "verifier purposes"][..]),
+    ] {
+        let env = inspect(
+            &mut engine,
+            &["component.store", "requirement.readback"],
+            ContextOptions {
+                budget: TokenBudget::from_max(limit),
+                snippets: None,
+            },
+        );
+        let md = env.render_markdown();
+        assert!(!env.hard_clamped, "{md}");
+        assert_md(
+            &md,
+            &[
+                "Committed batches are visible.",
+                "src/store.rs#submit",
+                "tests/submit.tcl",
+            ],
+            &[],
+        );
+        for (kind, text) in [("code purposes", &code), ("verifier purposes", &evidence)] {
+            let omitted = hidden.contains(&kind);
+            assert_eq!(md.contains(text.trim()), !omitted, "{md}");
+            assert_eq!(
+                env.omitted.iter().any(|o| o.kind == kind && o.count == 1),
+                omitted,
+                "{md}"
+            );
+        }
+        assert_eq!(md.contains("--max-tokens 0"), !hidden.is_empty(), "{md}");
     }
 }
 
