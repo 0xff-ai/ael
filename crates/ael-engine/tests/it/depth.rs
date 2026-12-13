@@ -406,6 +406,10 @@ impl.Bind(ref.component("auditor")) {
         .unwrap();
     let text = report.render_text();
     assert!(text.contains("explained.tcl"), "{text}");
+    let (summary, _) = text.split_once("[advisory]").unwrap();
+    assert!(summary.contains("10 unreferenced settings"), "{summary}");
+    assert!(summary.contains("12 test files"), "{summary}");
+    assert!(summary.contains(".depth") && summary.contains("--json"));
     assert_eq!(text.matches("ael inspect <id>").count(), 1, "{text}");
     assert_eq!(text.matches("set_at").count(), 1, "{text}");
     assert!(
@@ -777,6 +781,8 @@ ael.Operation(ref.component("store"), "save") {
     assert!(report.passed(), "{report:?}");
     let text = report.render_text();
     assert_eq!(text.matches("depth/symbol-in-prose").count(), 2, "{text}");
+    let (summary, _) = text.split_once("[advisory]").unwrap();
+    assert!(summary.contains("7 prose fields"), "{summary}");
     assert!(
         text.contains("store::append.pre[0]: server.aof_buf"),
         "{text}"

@@ -70,7 +70,7 @@ For an ordering claim, look for a test that holds the write open and fails if a 
 
 Use the smallest relevant `verified_by` anchor. If a suite has no indexed test symbols, use `impl.file` with a `purpose` that names the case and the observation. For example, “Rejects an unbalanced batch and checks that the journal is unchanged.”
 
-When a requirement, constraint or invariant relies on one test file, `ael check --depth` shows the claim beside the purposes you wrote. It also shows operations with explicit conditions or outcomes. A sound binding still appears. For other bindings, run `ael inspect <id>` and read “Verify after editing”.
+When a requirement, constraint or invariant relies on one test file, `ael check --depth` shows the claim even if the file has no `purpose` yet. It also shows operations with explicit conditions or outcomes. Check the assertion before adding a purpose. Keep sound bindings even when listed. For other bindings, run `ael inspect <id>` and read “Verify after editing”.
 
 Identify the operation whose result the test checks. A test can submit a job to fill a queue, then assert that the next submission fails. That checks rejection when full. It says nothing about the first job's receipt or completion. Leave those claims unbound to this test.
 

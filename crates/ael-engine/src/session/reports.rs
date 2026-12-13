@@ -402,8 +402,37 @@ impl std::fmt::Display for DepthAdvisory {
     }
 }
 
+fn depth_topics(depth: &[DepthAdvisory]) -> String {
+    let mut counts = BTreeMap::<_, usize>::new();
+    for advisory in depth {
+        let subject = match advisory {
+            DepthAdvisory::NoTransitions { .. } => "empty transition list",
+            DepthAdvisory::IsolatedPhase { .. } => "isolated phase",
+            DepthAdvisory::CatchallComponent { .. } => "catch-all component",
+            DepthAdvisory::UnreferencedConfig { .. } => "unreferenced setting",
+            DepthAdvisory::ConfigRange { .. } => "possible range",
+            DepthAdvisory::FileVerifier { .. } => "test file",
+            DepthAdvisory::SymbolInProse { .. } | DepthAdvisory::ChangeSymbolInProse { .. } => {
+                "prose field"
+            }
+        };
+        *counts.entry(subject).or_default() += 1;
+    }
+    counts
+        .into_iter()
+        .map(|(subject, n)| format!("{n} {subject}{}", if n == 1 { "" } else { "s" }))
+        .join(", ")
+}
+
 fn render_depth(depth: &[DepthAdvisory]) -> String {
     let mut out = String::new();
+    if depth.len() > 1 {
+        let topics = depth_topics(depth);
+        let _ = writeln!(
+            out,
+            "  Draft review — {topics}. If the list cuts off, add --json and read .depth."
+        );
+    }
     let mut groups = BTreeMap::new();
     let mut configs = false;
     let mut ranges = false;
