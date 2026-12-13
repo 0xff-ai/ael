@@ -266,19 +266,19 @@ fn spec_changes_against_a_base_with_ael_need_acceptance() {
     for file in [".ael/system.k", ".ael/extra.k"] {
         assert_diag(
             report.diagnostics(),
-            Rule::ModelReadonlySpec,
+            Rule::SpecReadonly,
             Some(Severity::Error),
             file,
             file,
         );
     }
 
-    // Accepting the change clears `model/readonly-spec` and the check passes.
+    // Accepting the change clears `spec/readonly` and the check passes.
     let accepted = engine.check(&accepted_opts()).unwrap();
     assert!(accepted.passed(), "{accepted:?}");
     assert_no_rule(
         accepted.diagnostics(),
-        Rule::ModelReadonlySpec,
+        Rule::SpecReadonly,
         "accepted change",
     );
 
@@ -291,7 +291,7 @@ fn spec_changes_against_a_base_with_ael_need_acceptance() {
             .check(&CheckOptions::default())
             .unwrap()
             .diagnostics(),
-        Rule::ModelReadonlySpec,
+        Rule::SpecReadonly,
         Some(Severity::Error),
         ".ael/extra.k",
         "deleted spec file",
@@ -322,7 +322,7 @@ fn accepting_a_spec_change_downgrades_nothing_else() {
         report
             .diagnostics()
             .iter()
-            .filter(|d| d.rule != Rule::ModelReadonlySpec)
+            .filter(|d| d.rule != Rule::SpecReadonly)
             .map(|d| (d.rule, d.severity, d.message.clone()))
             .collect::<Vec<_>>()
     };
@@ -339,13 +339,13 @@ fn accepting_a_spec_that_fails_to_compile_shows_its_errors() {
 
     let plain = engine.check(&CheckOptions::default()).unwrap();
     assert!(plain.is_readonly_spec_violation());
-    let schema_errors = error_count_of(&plain, Rule::ModelSchema);
+    let schema_errors = error_count_of(&plain, Rule::SpecSchema);
     assert!(schema_errors > 0, "{plain:?}");
 
     // `--yes` accepts the `.ael/` change but neither hides nor adds schema errors.
     let accepted = engine.check(&accepted_opts()).unwrap();
     assert!(!accepted.passed() && !accepted.is_readonly_spec_violation());
-    assert_eq!(error_count_of(&accepted, Rule::ModelSchema), schema_errors);
+    assert_eq!(error_count_of(&accepted, Rule::SpecSchema), schema_errors);
 }
 
 #[test]
@@ -363,7 +363,7 @@ fn a_spec_change_that_cannot_load_blocks_the_check_until_accepted() {
     assert!(
         diagnostics
             .iter()
-            .any(|d| d.rule == Rule::ModelReadonlySpec && d.message.contains(".ael/kcl.mod")),
+            .any(|d| d.rule == Rule::SpecReadonly && d.message.contains(".ael/kcl.mod")),
         "{blocked:?}"
     );
 
@@ -383,11 +383,7 @@ fn spec_is_writable_when_the_base_has_no_ael() {
 
     let report = check(&repo, &frozen_head_opts());
     assert!(report.passed(), "{report:?}");
-    assert_no_rule(
-        report.diagnostics(),
-        Rule::ModelReadonlySpec,
-        "no base spec",
-    );
+    assert_no_rule(report.diagnostics(), Rule::SpecReadonly, "no base spec");
 }
 
 #[test]
@@ -431,12 +427,12 @@ fn spec_fs_containment_and_spec_mutations() {
         &["system", "core.k"]
     );
 
-    // 2. Structured EngineError variants & codes (`MissingCorpus` on empty dir).
+    // 2. Structured EngineError variants & codes (`MissingSpec` on empty dir).
     let empty = TestRepo::non_git();
     let mut empty_engine = Engine::new(EngineConfig::new(empty.root())).unwrap();
     let missing_err = empty_engine.map().unwrap_err();
-    assert!(matches!(missing_err, EngineError::MissingCorpus));
-    assert_eq!(missing_err.code(), "missing_corpus");
+    assert!(matches!(missing_err, EngineError::MissingSpec));
+    assert_eq!(missing_err.code(), "missing_spec");
 
     let repo = TestRepo::non_git();
     write_minimal_workspace(&repo);
@@ -877,8 +873,8 @@ fn readonly_spec_cannot_be_bypassed_by_git_index_flags_or_untracked_config() {
             clean_report
                 .diagnostics()
                 .iter()
-                .all(|d| d.rule != Rule::ModelReadonlySpec),
-            "{}: clean nested .ael/sub/ must not trigger model/readonly-spec: {:?}",
+                .all(|d| d.rule != Rule::SpecReadonly),
+            "{}: clean nested .ael/sub/ must not trigger spec/readonly: {:?}",
             case.name,
             clean_report.diagnostics()
         );
@@ -890,7 +886,7 @@ fn readonly_spec_cannot_be_bypassed_by_git_index_flags_or_untracked_config() {
         assert!(!report.passed(), "{}: must fail", case.name);
         assert_diag(
             report.diagnostics(),
-            Rule::ModelReadonlySpec,
+            Rule::SpecReadonly,
             Some(Severity::Error),
             case.needle,
             case.name,
@@ -947,7 +943,7 @@ impl.Bind(ref.component("healthy")) { owns = [impl.glob("src/healthy.rs")] }
     let wire = serde_json::to_value(&show).unwrap();
     assert!(wire.get("compile_errors").is_none());
 
-    // A sibling directory with a `model/schema` error leaves the healthy directories queryable.
+    // A sibling directory with a `spec/schema` error leaves the healthy directories queryable.
     repo.spec("broken/bad.k", &kcl(DUPLICATE_TRADEOFF_SIDES));
 
     // 1. `lock` refuses to overwrite `.ael/ael.lock` from a partial graph.
@@ -956,7 +952,7 @@ impl.Bind(ref.component("healthy")) { owns = [impl.glob("src/healthy.rs")] }
     let lock_now = fs::read_to_string(repo.path(".ael/ael.lock")).unwrap();
     assert_eq!(lock_now, lock);
 
-    // 2. `diff` refuses a worktree with `model/schema` errors and names it.
+    // 2. `diff` refuses a worktree with `spec/schema` errors and names it.
     let refuse = |engine: &mut Engine| engine.diff(&GitRev::head(), &DiffTarget::Worktree);
     let wt_err = refuse(&mut engine).expect_err("broken worktree");
     assert!(matches!(wt_err, EngineError::Compile(_)), "{wt_err:?}");
@@ -976,10 +972,10 @@ impl.Bind(ref.component("healthy")) { owns = [impl.glob("src/healthy.rs")] }
         assert_eq!(errors.len(), 1, "{errors:?}");
     }
 
-    // 4. `check` locates the `model/schema` error.
-    let report = engine.check(&CheckOptions::default()).expect("ModelSchema");
+    // 4. `check` locates the `spec/schema` error.
+    let report = engine.check(&CheckOptions::default()).expect("SpecSchema");
     assert!(!report.passed());
-    assert_error(&report, Rule::ModelSchema, "distinct items");
+    assert_error(&report, Rule::SpecSchema, "distinct items");
 
     // 5. A committed broken base makes `diff` refuse and `arch/deprecated-caller` report it.
     repo.commit("base with broken dir");
@@ -991,7 +987,7 @@ impl.Bind(ref.component("healthy")) { owns = [impl.glob("src/healthy.rs")] }
     repo.spec("changes/dep.k", &kcl_change(DEPRECATE_HEALTHY_CHANGE));
     let report = engine.check(&CheckOptions::default()).expect("broken base");
     assert!(!report.passed());
-    assert_error(&report, Rule::ArchDeprecatedCaller, "model/schema");
+    assert_error(&report, Rule::ArchDeprecatedCaller, "spec/schema");
 }
 
 #[cfg(unix)]
@@ -1090,7 +1086,7 @@ pub fn entry() {
     repo.commit("rust workspace forbidden dep");
 
     let report = check(&repo, &CheckOptions::default());
-    assert_no_rule(report.diagnostics(), Rule::ModelSchema, "clean schema");
+    assert_no_rule(report.diagnostics(), Rule::SpecSchema, "clean schema");
     assert_eq!(
         error_count_of(&report, Rule::ArchForbiddenDep),
         2,
@@ -1352,7 +1348,7 @@ ext.Endpoint(ref.component("api"), "bad_put") {
     );
     let report = check(&negative, &CheckOptions::default());
     assert!(!report.passed());
-    assert_error(&report, Rule::ModelSchema, "idempotency_header");
+    assert_error(&report, Rule::SpecSchema, "idempotency_header");
 
     // 3. The workflow.md migration block compiles against its host entities and passes `--strict --yes`.
     let workflow = extract_fenced_kcl_blocks(WORKFLOW);
@@ -1549,7 +1545,7 @@ impl.Bind(ref.component("core").operation("run")) { code = [impl.symbol("run")] 
     let [missing] = unlocked.diagnostics() else {
         panic!("{unlocked:?}");
     };
-    assert_eq!(missing.rule, Rule::DriftNeedsLock);
+    assert_eq!(missing.rule, Rule::LockNeedsUpdate);
     let needs_lock = missing.message.contains("`.ael/ael.lock` is missing");
     assert!(needs_lock, "{}", missing.message);
 
@@ -2000,7 +1996,7 @@ impl.Bind(ref.component("private")) { owns = [impl.glob("src/private/**")] }
     fs::rename(repo.root().join(CALLER), renamed).unwrap();
     assert!(warm_has(&repo, &mut engine, Rule::BindUnownedFile));
     repo.spec("system.k", &rename);
-    assert!(warm_has(&repo, &mut engine, Rule::ModelReadonlySpec));
+    assert!(warm_has(&repo, &mut engine, Rule::SpecReadonly));
     let accepted = CheckOptions {
         yes: true,
         ..frozen_head_opts()
@@ -2011,19 +2007,19 @@ impl.Bind(ref.component("private")) { owns = [impl.glob("src/private/**")] }
         .remove("src/renamed.mjs")
         .write(CALLER, CLEAN_CALLER)
         .write(BARREL, EMPTY_BARREL);
-    let readonly = warm_has(&repo, &mut engine, Rule::ModelReadonlySpec);
+    let readonly = warm_has(&repo, &mut engine, Rule::SpecReadonly);
     assert!(!readonly);
 
     // Committing the updated spec makes it the base, and reverting it is a spec change again.
     let updated = SPEC.replace("Caller.", "Updated caller.");
     repo.spec("system.k", &updated);
-    assert!(warm_has(&repo, &mut engine, Rule::ModelReadonlySpec));
+    assert!(warm_has(&repo, &mut engine, Rule::SpecReadonly));
     repo.commit("update trusted corpus");
     assert!(assert_warm_cold_parity(&repo, &mut engine, &opts).passed());
     repo.spec("system.k", SPEC);
-    assert!(warm_has(&repo, &mut engine, Rule::ModelReadonlySpec));
+    assert!(warm_has(&repo, &mut engine, Rule::SpecReadonly));
     repo.spec("system.k", &updated);
-    assert!(!warm_has(&repo, &mut engine, Rule::ModelReadonlySpec));
+    assert!(!warm_has(&repo, &mut engine, Rule::SpecReadonly));
 }
 
 #[test]

@@ -261,7 +261,6 @@ fn graph_build_is_order_independent_for_unique_keys(tc: TestCase) {
     assert_eq!(g1.entities, g2.entities);
     assert_eq!(g1.forward, g2.forward);
     assert_eq!(g1.reverse, g2.reverse);
-    assert_eq!(g1.alias_index, g2.alias_index);
     assert_eq!(rule_multiset(&g1), rule_multiset(&g2));
 }
 
@@ -288,7 +287,7 @@ fn graph_build_duplicate_key_diagnostic_multiset_is_order_independent(tc: TestCa
     assert_eq!(rule_multiset(&g1), rule_multiset(&g2));
     assert_eq!(
         rule_multiset(&g1)
-            .get(&Rule::ModelDuplicateId)
+            .get(&Rule::SpecDuplicateId)
             .copied()
             .unwrap_or(0),
         expected_dups

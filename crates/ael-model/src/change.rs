@@ -60,7 +60,7 @@ impl Change {
                 if !graph.entities.contains_key(target) {
                     diagnostics.push(
                         Diagnostic::new(
-                            Rule::ModelUnresolvedRef,
+                            Rule::SpecUnresolvedRef,
                             format!(
                                 "{} references unresolved target {target} in `{field}`",
                                 self.id
@@ -79,7 +79,7 @@ impl Change {
             if waiver.scope.is_empty() {
                 diagnostics.push(
                     Diagnostic::new(
-                        Rule::ModelInvalidWaiver,
+                        Rule::SpecInvalidWaiver,
                         format!(
                             "{} declares waiver for `{}` with an empty `scope`",
                             self.id, waiver.rule
@@ -92,7 +92,7 @@ impl Change {
                 if !graph.entities.contains_key(scope_key) {
                     diagnostics.push(
                         Diagnostic::new(
-                            Rule::ModelUnresolvedRef,
+                            Rule::SpecUnresolvedRef,
                             format!(
                                 "{} declares waiver referencing unresolved scope entity {}",
                                 self.id, scope_key
@@ -111,14 +111,14 @@ impl Change {
     /// `base` graph for this active [`Change`].
     ///
     /// Any inbound edge `(src, rel, deprecated_key)` in `live` that was absent in `base` (accounting
-    /// for entity aliases across renames) triggers a non-waivable [`Rule::ArchDeprecatedCaller`] error.
+    /// for entity renames) triggers a non-waivable [`Rule::ArchDeprecatedCaller`] error.
     #[must_use]
     pub fn evaluate_deprecations(&self, live: &Graph, base: &Graph) -> Vec<Diagnostic> {
         let mut diagnostics = Vec::new();
 
+        let renames = live.renames_to(base);
         for deprecated_key in &self.deprecates {
-            let base_dst_candidates = Self::matching_base_keys(live, base, deprecated_key);
-
+            let base_dst = renames.get(deprecated_key).unwrap_or(deprecated_key);
             for edge in live.incoming(deprecated_key) {
                 // Negative prohibitions and governance/scoping annotations are not callers.
                 if matches!(
@@ -132,14 +132,11 @@ impl Change {
                 ) {
                     continue;
                 }
-                let base_src_candidates = Self::matching_base_keys(live, base, &edge.src);
-
-                let existed_in_base = base_dst_candidates.iter().any(|base_dst| {
-                    base.incoming(base_dst).iter().any(|base_edge| {
-                        base_edge.rel == edge.rel && base_src_candidates.contains(&base_edge.src)
-                    })
-                });
-
+                let base_src = renames.get(&edge.src).unwrap_or(&edge.src);
+                let existed_in_base = base
+                    .incoming(base_dst)
+                    .iter()
+                    .any(|base_edge| base_edge.rel == edge.rel && &base_edge.src == base_src);
                 if !existed_in_base {
                     let loc = live
                         .entities
@@ -167,25 +164,6 @@ impl Change {
         }
 
         diagnostics
-    }
-
-    fn matching_base_keys(live: &Graph, base: &Graph, live_key: &EntityKey) -> BTreeSet<EntityKey> {
-        let mut candidates = BTreeSet::new();
-        if base.entities.contains_key(live_key) {
-            candidates.insert(live_key.clone());
-        }
-        if let Some(live_entity) = live.entities.get(live_key) {
-            for alias in &live_entity.aliases {
-                let alias_key = EntityKey::from_id(live_key.kind, alias.clone());
-                if base.entities.contains_key(&alias_key) {
-                    candidates.insert(alias_key);
-                }
-            }
-        }
-        if let Some(base_canonical) = base.alias_index.get(live_key) {
-            candidates.insert(base_canonical.clone());
-        }
-        candidates
     }
 }
 

@@ -14,7 +14,7 @@ type DataIntegrity = "trusted" | "validated" | "untrusted"
 # Interface or State data sensitivity (`public`, `internal`, or `secret`).
 type Confidentiality = "public" | "internal" | "secret"
 
-schema Bind[ref: ael.Ref]:
+schema Label[ref: ael.Ref]:
     """Attaches `privilege`, `integrity`, `confidentiality`, or `sanitizes` annotations to an entity (`security/taint`).
 
     Several blocks may target one entity. Their `sanitizes` lists are joined, and a repeated `privilege`, `integrity` or `confidentiality` must have the same value.
@@ -24,9 +24,9 @@ schema Bind[ref: ael.Ref]:
     Examples
     --------
     ```kcl
-    security.Bind(ref.component("vault")) { privilege = "privileged" }
-    security.Bind(ref.interface("public_http")) { integrity = "untrusted" }
-    security.Bind(ref.component("gateway").operation("verify_jwt")) { sanitizes = [ref.invariant("auth_required")] }
+    security.Label(ref.component("vault")) { privilege = "privileged" }
+    security.Label(ref.interface("public_http")) { integrity = "untrusted" }
+    security.Label(ref.component("gateway").operation("verify_jwt")) { sanitizes = [ref.invariant("auth_required")] }
     ```
     """
     target: ael.Ref = ref
@@ -36,7 +36,7 @@ schema Bind[ref: ael.Ref]:
     sanitizes?: [ael.InvariantRef] # In-scope `"security"`/`"safety"` `Invariant`s enforced by an `Operation` to discharge taint. Only `sanitizes` clears taint; `preserves` does not.
 
     check:
-        (privilege or integrity or confidentiality or (sanitizes and len(sanitizes) > 0)), "security.Bind must declare at least one of privilege, integrity, confidentiality, or non-empty sanitizes"
-        target.kind == "component" if privilege, "security.Bind.privilege is only valid on component targets"
-        target.kind in ["interface", "state"] if (integrity or confidentiality), "security.Bind.integrity and confidentiality are only valid on interface or state targets"
-        target.kind == "operation" if (sanitizes and len(sanitizes) > 0), "security.Bind.sanitizes is only valid on operation targets"
+        (privilege or integrity or confidentiality or (sanitizes and len(sanitizes) > 0)), "security.Label must declare at least one of privilege, integrity, confidentiality, or non-empty sanitizes"
+        target.kind == "component" if privilege, "security.Label.privilege is only valid on component targets"
+        target.kind in ["interface", "state"] if (integrity or confidentiality), "security.Label.integrity and confidentiality are only valid on interface or state targets"
+        target.kind == "operation" if (sanitizes and len(sanitizes) > 0), "security.Label.sanitizes is only valid on operation targets"

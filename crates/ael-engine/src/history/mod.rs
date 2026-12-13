@@ -1,4 +1,4 @@
-//! Live `Decision` and Git commit provenance walker across entity aliases (`ael history`).
+//! Live `Decision` and Git commit provenance walker across entity renames (`ael history`).
 
 mod git_provenance;
 
@@ -41,7 +41,7 @@ pub struct HistoryReport {
 }
 
 impl HistoryReport {
-    /// Build a live-decision and Git provenance report for `query` (canonical key, alias, or
+    /// Build a live-decision and Git provenance report for `query` (canonical key or
     /// unambiguous query).
     ///
     /// # Errors

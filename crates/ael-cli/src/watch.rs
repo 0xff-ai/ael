@@ -85,10 +85,10 @@ async fn stream(engine: &mut Engine, args: WatchArgs) -> Result<()> {
         let started = Instant::now();
         let evaluation = match engine.check(&options) {
             Ok(report) => Evaluation::Checked(report),
-            Err(err @ (EngineError::Compile(_) | EngineError::MissingCorpus)) => {
+            Err(err @ (EngineError::Compile(_) | EngineError::MissingSpec)) => {
                 let mut diagnostic =
-                    Diagnostic::new(Rule::ModelSchema, format!("{err:#}")).enrich(Vec::new());
-                if matches!(err, EngineError::MissingCorpus) {
+                    Diagnostic::new(Rule::SpecSchema, format!("{err:#}")).enrich(Vec::new());
+                if matches!(err, EngineError::MissingSpec) {
                     diagnostic.fix_in_code = "Restore the workspace's `.ael/` directory.".into();
                 }
                 Evaluation::SpecFailed(diagnostic)

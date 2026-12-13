@@ -404,7 +404,7 @@ fn a_needs_lock_warning_fails_a_strict_check_until_the_lock_is_written() {
     let [finding] = findings.as_slice() else {
         panic!("expected one finding:\n{strict}")
     };
-    assert!(finding.contains("drift/needs-lock"), "{finding}");
+    assert!(finding.contains("lock/needs-update"), "{finding}");
     let (locked, status) = printed(repo.root(), "ael lock && ael check --strict");
     assert_eq!(status, 0, "{locked}");
 
@@ -420,7 +420,7 @@ fn a_needs_lock_warning_fails_a_strict_check_until_the_lock_is_written() {
     fs::write(&spec, bound).expect("bind the verifier");
     let (strict, status) = printed(repo.root(), "ael check --yes --strict </dev/null");
     assert_eq!(status, 1, "{strict}");
-    assert!(strict.contains("drift/needs-lock"), "{strict}");
+    assert!(strict.contains("lock/needs-update"), "{strict}");
     assert_eq!(status_of(&repo, "ael lock"), 0);
     assert_eq!(status_of(&repo, "ael check --yes --strict"), 0);
 }

@@ -36,8 +36,9 @@ describe('jumpResults', () => {
     );
   });
 
-  it('finds an entity by a former name', () => {
-    expect(labels(self, 'check_drift')).toContain('operation.ael_engine::run_check');
+  it('finds reminders by category and slug', () => {
+    expect(labels(self, 'lock/needs')).toEqual(['rule:lock/needs-update']);
+    expect(labels(self, 'rerun required')).toEqual(['rule:verify/rerun-required']);
   });
 
   it('lists a whole kind when the query names it', () => {

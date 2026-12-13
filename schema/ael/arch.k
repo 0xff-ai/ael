@@ -1,7 +1,7 @@
 """Architecture Facet — Boundaries and state (`Use`, `Forbid`, `Component`, `Interface`, `State`, `Transition`).
 
 Models static subsystems, permitted/forbidden dependency boundaries, interfaces, and shared/durable state.
-Attach file globs, symbol anchors, and security tiers separately via `impl.Bind` and `security.Bind`.
+Attach file globs, symbol anchors, and security tiers separately via `impl.Bind` and `security.Label`.
 """
 
 # Component encapsulation boundary (`public` or `internal` to `parent` subtree).

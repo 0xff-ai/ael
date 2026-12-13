@@ -1,5 +1,5 @@
 //! Pass-1 KCL AST declaration scanner, extension schema hierarchy resolver,
-//! and static `id`/`alias` collision detection.
+//! and static `id` collision detection.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -56,8 +56,8 @@ impl SchemaHierarchy {
     }
 
     /// Scan parsed KCL modules for entity declarations, resolving repo-local extension subclasses
-    /// through `self` and emitting [`Rule::ModelDuplicateId`] diagnostics for duplicate
-    /// `id` or colliding `aliases` within an [`EntityKind`].
+    /// through `self` and emitting [`Rule::SpecDuplicateId`] diagnostics for duplicate
+    /// `id` within an [`EntityKind`].
     #[must_use]
     pub fn discover_entities(
         &self,
@@ -96,10 +96,6 @@ impl SchemaHierarchy {
                 let Ok(id) = EntityId::try_from(raw_id) else {
                     continue;
                 };
-                let aliases = extract_config_string_list(&schema_expr.config.node, "aliases")
-                    .into_iter()
-                    .filter_map(|raw| EntityId::try_from(raw).ok())
-                    .collect();
                 let loc = SourceLoc {
                     file: parsed.path.clone(),
                     line,
@@ -109,7 +105,7 @@ impl SchemaHierarchy {
                 if !seen_ids.insert(key.clone()) {
                     diagnostics.push(
                         Diagnostic::new(
-                            Rule::ModelDuplicateId,
+                            Rule::SpecDuplicateId,
                             format!("duplicate entity id `{}` for kind `{kind}`", key.id),
                         )
                         .with_entity(key.clone())
@@ -117,12 +113,11 @@ impl SchemaHierarchy {
                     );
                 }
 
-                out.push(DiscoveredEntity { key, aliases, loc });
+                out.push(DiscoveredEntity { key, loc });
             }
         }
 
         out.sort_by(|a, b| a.key.cmp(&b.key));
-        check_alias_collisions(&out, diagnostics);
 
         out
     }
@@ -132,17 +127,7 @@ impl SchemaHierarchy {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DiscoveredEntity {
     pub key: EntityKey,
-    pub aliases: Vec<EntityId>,
     pub loc: SourceLoc,
-}
-
-fn check_alias_collisions(discovered: &[DiscoveredEntity], diagnostics: &mut Vec<Diagnostic>) {
-    ael_model::graph::validate_alias_collisions(
-        discovered
-            .iter()
-            .map(|item| (&item.key, item.aliases.as_slice(), Some(&item.loc))),
-        diagnostics,
-    );
 }
 
 fn extract_entity_id(kind: EntityKind, schema_expr: &SchemaExpr) -> Option<String> {
@@ -236,17 +221,4 @@ fn find_config_value<'a>(expr: &'a Expr, key_name: &str) -> Option<&'a Expr> {
         }
     }
     None
-}
-
-fn extract_config_string_list(expr: &Expr, key_name: &str) -> Vec<String> {
-    let Some(Expr::List(list)) = find_config_value(expr, key_name) else {
-        return Vec::new();
-    };
-    list.elts
-        .iter()
-        .filter_map(|elt| match &elt.node {
-            Expr::StringLit(lit) => Some(lit.value.clone()),
-            _ => None,
-        })
-        .collect()
 }

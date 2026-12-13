@@ -127,15 +127,15 @@ fn extracts_all_modules_schemas_fields_checks_and_type_aliases_with_non_empty_do
     assert_eq!(state_schema.args, vec!["comp: ComponentRef", "slug: str"]);
     assert!(!state_schema.checks.is_empty());
 
-    let security_bind = find_schema(&reference, "packs.security", "Bind");
-    assert_eq!(security_bind.args, vec!["ref: ael.Ref"]);
-    assert!(!security_bind.checks.is_empty());
+    let security_label = find_schema(&reference, "packs.security", "Label");
+    assert_eq!(security_label.args, vec!["ref: ael.Ref"]);
+    assert!(!security_label.checks.is_empty());
     assert!(
-        security_bind
+        security_label
             .examples
             .as_deref()
             .is_some_and(|e| !e.trim().is_empty()),
-        "expected non-empty examples on packs.security.Bind"
+        "expected non-empty examples on packs.security.Label"
     );
 
     let comp_ref = find_schema(&reference, "ael.base", "ComponentRef");
@@ -236,7 +236,6 @@ fn extracts_all_modules_schemas_fields_checks_and_type_aliases_with_non_empty_do
             ("Documented", "statement", FieldRequirement::Required),
             ("Documented", "description", FieldRequirement::Optional),
             ("Documented", "rationale", FieldRequirement::Optional),
-            ("Entity", "aliases", FieldRequirement::Optional),
             ("Entity", "subtype", FieldRequirement::Optional),
         ]
     );
@@ -332,18 +331,23 @@ fn filter_matches_schemas_modules_qualified_names_and_type_aliases() {
             panic!("{query} must match exactly one module");
         };
         assert_eq!(module.0, "packs.security");
-        assert!(module.1.contains(&"Bind".to_string()));
+        assert!(module.1.contains(&"Label".to_string()));
         assert!(!module.2.is_empty(), "{query} must keep type aliases");
     }
     // Qualified `module.Schema` queries, again case-insensitively.
-    for query in ["security.Bind", "PACKS.SECURITY.bind"] {
+    for query in ["security.Label", "PACKS.SECURITY.label"] {
         assert_eq!(
             shape(query),
-            vec![("packs.security".into(), vec!["Bind".into()], vec![], vec![])],
+            vec![(
+                "packs.security".into(),
+                vec!["Label".into()],
+                vec![],
+                vec![]
+            )],
             "{query}"
         );
     }
-    // A type alias query returns only the alias, and an unqualified ambiguous schema spans modules.
+    // A type alias query returns only the alias, and Bind belongs to impl.
     assert_eq!(
         shape("Privilege"),
         vec![(
@@ -353,8 +357,8 @@ fn filter_matches_schemas_modules_qualified_names_and_type_aliases() {
             vec![]
         )]
     );
-    let ambiguous: Vec<String> = shape("Bind").into_iter().map(|module| module.0).collect();
-    assert_eq!(ambiguous, vec!["ael.impl", "packs.security"]);
+    let bind_modules: Vec<String> = shape("Bind").into_iter().map(|module| module.0).collect();
+    assert_eq!(bind_modules, vec!["ael.impl"]);
 
     // PascalCase schema queries prefer the item over a same-named lowercase module, while the
     // lowercase module query still expands the full module.
@@ -420,14 +424,14 @@ fn render_markdown_is_deterministic_and_free_of_broken_placeholders() {
 
     // Filtered Markdown should stay focused and clean, including KCL Examples, Functions, and
     // Inherited fields sections.
-    let sec_bind_md = load_ontology_reference()
-        .filter("security.Bind")
-        .expect("security.Bind")
+    let sec_label_md = load_ontology_reference()
+        .filter("security.Label")
+        .expect("security.Label")
         .render_markdown();
-    assert!(sec_bind_md.contains("## Module `packs.security`"));
-    assert!(sec_bind_md.contains("**Examples:**"));
-    assert!(!sec_bind_md.contains("### Type aliases"));
-    assert!(!sec_bind_md.contains("## Module `ael.impl`"));
+    assert!(sec_label_md.contains("## Module `packs.security`"));
+    assert!(sec_label_md.contains("**Examples:**"));
+    assert!(!sec_label_md.contains("### Type aliases"));
+    assert!(!sec_label_md.contains("## Module `ael.impl`"));
 
     let comp_md = load_ontology_reference()
         .filter("Component")

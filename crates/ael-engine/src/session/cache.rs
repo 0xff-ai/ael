@@ -240,7 +240,7 @@ impl LiveCache {
             .map_err(EngineError::Io)?;
         if !exists {
             self.invalidate_workspace();
-            return Err(EngineError::MissingCorpus);
+            return Err(EngineError::MissingSpec);
         }
         let latest_spec = Fingerprint::for_spec(repo_root, ael_dir);
         if self

@@ -8,7 +8,6 @@ import ael.ref
 
 ael.Requirement("deterministic_verification") {
     title = "Deterministic verification"
-    aliases = ["offline_deterministic_verification"]
     statement = "Verify architecture boundaries, code anchors, lockfile signatures, @ael-label sections, and verifiers deterministically against syntax trees with zero LLM calls."
     rationale = "Teams and CI gates must catch drift deterministically in milliseconds without network access or non-deterministic model output."
 }
@@ -90,7 +89,7 @@ ael.Invariant("layer_firewall_and_sync_core") {
 
 ael.Invariant("non_waivable_trust_rules") {
     title = "Non-waivable trust rules"
-    statement = "model/* rules, arch/deprecated-caller, bind/unowned-file, drift/label-modified, drift/verifier-modified, and drift/needs-lock are permanently non-waivable in both check and diff."
+    statement = "spec/* rules, arch/deprecated-caller, bind/unowned-file, drift/label-modified, drift/verifier-modified, and lock/needs-update are permanently non-waivable in both check and diff."
     rationale = "A Change waiver must never weaken read-only spec protection, lockfile integrity, or modified-verifier detection."
     category = "security"
     scope = [ref.component("ael_model"), ref.component("ael_engine")]
@@ -255,13 +254,13 @@ ael.Flow("check_pipeline") {
             action = "Run 3-pass KCL compiler with import isolation, timeout cap, and portable cache."
         }
         ael.Step(ref.component("ael_model").operation("build_and_check_graph")) {
-            action = "Build BTreeMap Graph and evaluate all static model, arch, security, and lint rules."
+            action = "Build BTreeMap Graph and evaluate all static spec, arch, security, and lint rules."
         }
         ael.Step(ref.component("ael_ast").operation("extract_and_index")) {
             action = "Parse source and test files in parallel with Tree-sitter to build SymbolIndex and VerificationIndex."
         }
         ael.Step(ref.component("ael_engine").operation("run_check")) {
-            action = "Verify readonly-spec, anchors, forbidden imports, lockfile, live signature/label/verifier drift, and apply scoped Change waivers."
+            action = "Verify spec/readonly, anchors, forbidden imports, lockfile, live signature/label/verifier drift, and apply scoped Change waivers."
         }
     ]
     satisfies = [
@@ -368,7 +367,7 @@ ael.Component("workbench") {
 ael.Component("ael_model") {
     title = "AEL Model"
     parent = ref.component("core")
-    statement = "KCL-agnostic domain IR, semantic graph, 30 static rules, alias-aware diff, waiver engine, and lockfile schema."
+    statement = "KCL-agnostic domain IR, semantic graph, 29 static rules, rename-aware diff, waiver engine, and lockfile schema."
     forbids = [
         ael.Forbid(ref.component("ael_ast")) { per = [ref.decision("six_crate_workspace")] }
         ael.Forbid(ref.component("ael_kcl")) { per = [ref.decision("six_crate_workspace")] }
@@ -438,7 +437,6 @@ ael.Component("ael_kcl") {
 }
 
 ael.Component("ael_engine") {
-    aliases = ["drift", "evolution"]
     title = "AEL Engine"
     parent = ref.component("core")
     statement = "Stateful synchronous session engine joining KCL specs, Tree-sitter ASTs, and Git history to compute typed reports for check, lock, contract, map, context, diff, history, scan, and reconcile. Supplies live ontology, rule, language, and manifest references."
@@ -659,7 +657,7 @@ ael.Component("zod") {
 # ---------------------------------------------------------------------------
 
 impl.Bind(ref.component("ael_model")) {
-    owns = [impl.glob("crates/ael-model/src/**", purpose = "Domain IR, semantic graph, 30 rules, diff, waivers, and lockfile schema.")]
+    owns = [impl.glob("crates/ael-model/src/**", purpose = "Domain IR, semantic graph, 29 rules, diff, waivers, and lockfile schema.")]
 }
 
 impl.Bind(ref.component("ael_ast")) {

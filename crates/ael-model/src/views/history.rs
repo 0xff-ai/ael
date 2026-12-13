@@ -5,7 +5,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use serde::{Deserialize, Serialize};
 
 use crate::diagnostics::{GoverningDecision, SourceLoc};
-use crate::entity::{AssumptionStatus, Entity, EntityId, EntityKey, EntityKind};
+use crate::entity::{AssumptionStatus, Entity, EntityKey, EntityKind};
 use crate::graph::{EdgeRel, Graph, ParsedBound, ParsedTradeoff};
 use crate::views::contract::ItemError;
 use crate::workspace::{Change, Workspace};
@@ -143,8 +143,6 @@ pub struct HistoryReport {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "schema", schemars(required))]
     pub subtype: Option<String>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub aliases: Vec<EntityId>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "schema", schemars(required))]
     pub headline: Option<String>,
@@ -209,7 +207,6 @@ impl HistoryReport {
         Self {
             entity: entity.key.clone(),
             subtype: entity.subtype.clone(),
-            aliases: entity.aliases.clone(),
             title: entity.title.clone(),
             headline: entity.headline().map(ToOwned::to_owned),
             description: entity.description.clone(),

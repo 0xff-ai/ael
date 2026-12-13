@@ -13,7 +13,7 @@ describe('groupDiagnostics', () => {
     expect(group?.rules[0]?.items.map((f) => f.d)).toEqual(taint);
   });
 
-  it('orders categories model, arch, security, bind, drift, lint whatever the engine order', () => {
+  it('orders nonempty categories in registry order', () => {
     const report = check('scenarios/orphan-requirement/check.json');
     if (report.status !== 'evaluated') throw new Error('fixture is not evaluated');
     const mixed = {
@@ -27,11 +27,12 @@ describe('groupDiagnostics', () => {
       ].flatMap(findings),
     };
     expect(groupDiagnostics(mixed).groups.map((g) => g.category)).toEqual([
-      'model',
+      'spec',
       'arch',
       'security',
       'bind',
       'drift',
+      'lock',
       'lint',
     ]);
   });

@@ -1,13 +1,13 @@
-//! Pure-Rust `gix` + `similar` Git provenance walker across entity aliases for `ael history`.
+//! Pure-Rust `gix` + `similar` Git provenance walker across entity renames for `ael history`.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 use ael_ast::normalize_repo_path;
-use ael_model::Entity;
+use ael_model::{Entity, EntityKind};
 use gix::bstr::ByteSlice as _;
 use gix::object::tree::diff::ChangeDetached;
-use similar::{DiffOp, TextDiff};
+use similar::TextDiff;
 
 use crate::git::{GitRepo, join_repo_prefix, lookup_subtree};
 use crate::history::{HistoryGitProvenance, ProvenanceCommit, ProvenanceEvent};
@@ -20,45 +20,162 @@ struct CandidateCommit {
     commit: ProvenanceCommit,
 }
 
+/// Evidence from the changed KCL files on one side of a commit. Historical specs
+/// may use older schemas, so tracing never compiles them against today's ontology.
 #[derive(Default)]
-struct CommitMatchState {
-    added_decl_names: BTreeSet<String>,
-    removed_decl_names: BTreeSet<String>,
-    matched_names: BTreeSet<String>,
-    added_alias_line: bool,
-    touched_own_block: bool,
-    files: BTreeSet<String>,
+struct Snapshot {
+    declarations: BTreeMap<String, Declaration>,
+    bindings: BTreeMap<String, BTreeSet<String>>,
 }
 
-/// Stateful Git provenance walker for one [`Entity`] across its canonical ID and aliases.
-pub(crate) struct EntityProvenanceTracer<'a> {
-    git: GitRepo<'a>,
-    ns: &'static str,
-    canonical_id: &'a str,
-    aliases: BTreeSet<&'a str>,
-    tracked_names: Vec<String>,
+struct Declaration {
+    file: String,
+    line: usize,
+    statement: String,
+    block: String,
 }
 
-impl<'a> EntityProvenanceTracer<'a> {
-    pub(crate) fn new(repo_root: &'a Path, entity: &'a Entity) -> Self {
-        let mut tracked_names: Vec<String> = Vec::new();
-        tracked_names.push(entity.key.id.as_str().to_string());
-        for alias in &entity.aliases {
-            let s = alias.as_str();
-            if !tracked_names.iter().any(|n| n == s) {
-                tracked_names.push(s.to_string());
-            }
+impl Declaration {
+    fn continues(&self, previous: &Self) -> bool {
+        if self.statement.is_empty() {
+            return false;
         }
-        Self {
-            git: GitRepo::new(repo_root),
-            ns: entity.key.kind.as_str(),
-            canonical_id: entity.key.id.as_str(),
-            aliases: entity.aliases.iter().map(|a| a.as_str()).collect(),
-            tracked_names,
+        if self.statement == previous.statement {
+            return true;
+        }
+        // Require both proximity and substantial shared text for edited statements.
+        if self.file != previous.file || self.line.abs_diff(previous.line) > 3 {
+            return false;
+        }
+        let current: BTreeSet<_> = self.statement.split_whitespace().collect();
+        let old: BTreeSet<_> = previous.statement.split_whitespace().collect();
+        let shared = current.intersection(&old).count();
+        shared >= 5 && shared * 5 >= current.len().max(old.len()) * 4
+    }
+}
+
+impl Snapshot {
+    fn index(&mut self, file: &str, text: &str, kind: EntityKind, subtype: Option<&str>) {
+        let lines: Vec<_> = text.lines().collect();
+        for (i, header) in lines.iter().enumerate() {
+            let Some(body_start) = header.find('{') else {
+                continue;
+            };
+            let Some((schema, args)) = header[..body_start]
+                .trim_end()
+                .strip_suffix(')')
+                .and_then(|call| call.split_once('('))
+            else {
+                continue;
+            };
+            let binding = schema == "impl.Bind";
+            let class = schema.rsplit('.').next().unwrap();
+            if !binding
+                && EntityKind::from_schema_name(schema) != Some(kind)
+                && !subtype.is_some_and(|s| class.eq_ignore_ascii_case(s))
+            {
+                continue;
+            }
+            let mut block = header.to_string();
+            if !header.trim_end().ends_with('}') {
+                for line in &lines[i + 1..] {
+                    block.push(' ');
+                    block.push_str(line.trim());
+                    if line.starts_with('}') {
+                        break;
+                    }
+                }
+            }
+            let body = &block[body_start + 1..];
+            if binding {
+                self.index_binding(args, kind, body);
+            } else if let Some(name) = declaration_id(args) {
+                let statement = field_value(body, "statement")
+                    .and_then(quoted)
+                    .unwrap_or_default()
+                    .to_owned();
+                self.declarations.insert(
+                    name,
+                    Declaration {
+                        file: file.to_owned(),
+                        line: i,
+                        statement,
+                        block,
+                    },
+                );
+            }
         }
     }
 
-    pub(crate) fn collect(&self, max_commits: usize) -> HistoryGitProvenance {
+    fn index_binding(&mut self, args: &str, kind: EntityKind, body: &str) {
+        let Some(name) = binding_target(args, kind) else {
+            return;
+        };
+        for field in ["code", "verified_by"] {
+            let Some((list, _)) = field_value(body, field)
+                .and_then(|value| value.strip_prefix('['))
+                .and_then(|value| value.split_once(']'))
+            else {
+                continue;
+            };
+            let list = list.trim();
+            if !list.is_empty() {
+                self.bindings
+                    .entry(name.clone())
+                    .or_default()
+                    .insert(format!("{field}:{list}"));
+            }
+        }
+    }
+
+    // A rename must be unique among both removed and added declarations.
+    fn predecessor<'a>(
+        &'a self,
+        after: &Self,
+        name: &str,
+        current: &Declaration,
+    ) -> Option<(&'a String, &'a Declaration)> {
+        let matches = |old: &str, prev: &Declaration, new: &str, decl: &Declaration| {
+            decl.continues(prev)
+                || self
+                    .bindings
+                    .get(old)
+                    .zip(after.bindings.get(new))
+                    .is_some_and(|(a, b)| !a.is_disjoint(b))
+        };
+        let mut removed = self.declarations.iter().filter(|(old, prev)| {
+            !after.declarations.contains_key(*old) && matches(old, prev, name, current)
+        });
+        let (old, prev) = removed.next()?;
+        if removed.next().is_some()
+            || after.declarations.iter().any(|(new, decl)| {
+                new != name && !self.declarations.contains_key(new) && matches(old, prev, new, decl)
+            })
+        {
+            return None;
+        }
+        Some((old, prev))
+    }
+}
+
+pub(crate) struct EntityProvenanceTracer<'a> {
+    git: GitRepo<'a>,
+    kind: EntityKind,
+    subtype: Option<String>,
+    name: String,
+}
+
+impl<'a> EntityProvenanceTracer<'a> {
+    pub(crate) fn new(repo_root: &'a Path, entity: &Entity) -> Self {
+        Self {
+            git: GitRepo::new(repo_root),
+            kind: entity.key.kind,
+            subtype: entity.subtype.as_ref().map(|name| name.replace('_', "")),
+            name: entity.key.id.to_string(),
+        }
+    }
+
+    pub(crate) fn collect(mut self, max_commits: usize) -> HistoryGitProvenance {
         if max_commits == 0 {
             return HistoryGitProvenance::Disabled;
         }
@@ -97,10 +214,7 @@ impl<'a> EntityProvenanceTracer<'a> {
         };
 
         let mut candidates: Vec<CandidateCommit> = Vec::new();
-        for (walked, info_res) in walk.enumerate() {
-            if walked >= MAX_WALK_COMMITS {
-                break;
-            }
+        for info_res in walk.take(MAX_WALK_COMMITS) {
             let Ok(info) = info_res else {
                 continue;
             };
@@ -109,48 +223,22 @@ impl<'a> EntityProvenanceTracer<'a> {
             };
 
             let commit_ael = commit_ael_tree(&commit, &ael_repo_path);
-            let parents: Vec<gix::Commit<'_>> = commit
+            // Diff against the first parent, skipping trees inherited from any parent.
+            let mut parents = commit
                 .parent_ids()
                 .filter_map(|id| id.object().ok()?.try_into_commit().ok())
-                .collect();
-
-            let (parent_ael, other_parent_aels): (
-                Option<gix::Tree<'_>>,
-                Vec<Option<gix::Tree<'_>>>,
-            ) = match parents.as_slice() {
-                [] => {
-                    if commit_ael.is_none() {
-                        continue;
-                    }
-                    (None, Vec::new())
-                }
-                [single] => {
-                    let p_ael = commit_ael_tree(single, &ael_repo_path);
-                    if commit_ael.as_ref().map(|t| t.id) == p_ael.as_ref().map(|t| t.id) {
-                        continue;
-                    }
-                    (p_ael, Vec::new())
-                }
-                many => {
-                    let commit_ael_id = commit_ael.as_ref().map(|t| t.id);
-                    let mut parent_trees = Vec::with_capacity(many.len());
-                    let mut treesame_with_any_parent = false;
-                    for parent in many {
-                        let p_ael = commit_ael_tree(parent, &ael_repo_path);
-                        if p_ael.as_ref().map(|t| t.id) == commit_ael_id {
-                            treesame_with_any_parent = true;
-                            break;
-                        }
-                        parent_trees.push(p_ael);
-                    }
-                    if treesame_with_any_parent {
-                        continue;
-                    }
-                    let mut iter = parent_trees.into_iter();
-                    let first = iter.next().flatten();
-                    (first, iter.collect())
-                }
+                .map(|parent| commit_ael_tree(&parent, &ael_repo_path));
+            let parent_ael = parents.next().flatten();
+            let same_tree = |tree: &Option<gix::Tree<'_>>| {
+                tree.as_ref().map(|t| t.id) == commit_ael.as_ref().map(|t| t.id)
             };
+            if same_tree(&parent_ael) {
+                continue;
+            }
+            let other_parent_aels: Vec<_> = parents.collect();
+            if other_parent_aels.iter().any(same_tree) {
+                continue;
+            }
 
             let Ok(changes) = repo.diff_tree_to_tree(
                 Some(parent_ael.as_ref().unwrap_or(&empty_tree)),
@@ -230,12 +318,14 @@ impl<'a> EntityProvenanceTracer<'a> {
     }
 
     fn analyze_ael_changes(
-        &self,
+        &mut self,
         repo: &gix::Repository,
         changes: &[ChangeDetached],
         other_parent_aels: &[Option<gix::Tree<'_>>],
     ) -> Option<(ProvenanceEvent, Vec<String>, Vec<String>)> {
-        let mut state = CommitMatchState::default();
+        let mut before = Snapshot::default();
+        let mut after = Snapshot::default();
+        let mut files = BTreeSet::new();
 
         for change in changes {
             let (location, old_id, new_id, merge_entry_state) = match change {
@@ -272,6 +362,14 @@ impl<'a> EntityProvenanceTracer<'a> {
                     previous_id,
                     entry_mode,
                     id,
+                }
+                | ChangeDetached::Rewrite {
+                    location,
+                    source_entry_mode: previous_entry_mode,
+                    source_id: previous_id,
+                    entry_mode,
+                    id,
+                    ..
                 } => {
                     if !previous_entry_mode.is_blob() && !entry_mode.is_blob() {
                         continue;
@@ -283,171 +381,86 @@ impl<'a> EntityProvenanceTracer<'a> {
                         Some((*entry_mode, *id)),
                     )
                 }
-                ChangeDetached::Rewrite {
-                    location,
-                    source_entry_mode,
-                    source_id,
-                    entry_mode,
-                    id,
-                    ..
-                } => {
-                    if !source_entry_mode.is_blob() && !entry_mode.is_blob() {
-                        continue;
-                    }
-                    (
-                        location.as_bstr(),
-                        source_entry_mode.is_blob().then_some(*source_id),
-                        entry_mode.is_blob().then_some(*id),
-                        Some((*entry_mode, *id)),
-                    )
-                }
             };
 
             // Per-file TREESAME on merge commits: skip paths whose (entry_mode, id) in M matches
             // any other parent's `.ael/` tree entry at the same path.
-            if !other_parent_aels.is_empty() {
-                let treesame_with_other_parent = other_parent_aels.iter().any(|parent_tree| {
-                    let parent_state = parent_tree
-                        .as_ref()
-                        .and_then(|t| {
-                            t.lookup_entry(location.split(|&b| b == b'/'))
-                                .ok()
-                                .flatten()
-                        })
-                        .map(|e| (e.mode(), e.id().detach()));
-                    parent_state == merge_entry_state
-                });
-                if treesame_with_other_parent {
-                    continue;
-                }
-            }
-
-            let rel_inside_ael = normalize_repo_path(&location.to_str_lossy()).into_owned();
-            if rel_inside_ael == ".gen" || rel_inside_ael.starts_with(".gen/") {
+            let treesame_with_other_parent = other_parent_aels.iter().any(|parent_tree| {
+                let parent_state = parent_tree
+                    .as_ref()
+                    .and_then(|t| {
+                        t.lookup_entry(location.split(|&b| b == b'/'))
+                            .ok()
+                            .flatten()
+                    })
+                    .map(|e| (e.mode(), e.id().detach()));
+                parent_state == merge_entry_state
+            });
+            if treesame_with_other_parent {
                 continue;
             }
 
-            let old_bytes = old_id
-                .and_then(|id| repo.find_object(id).ok())
-                .map(|o| o.detach().data)
-                .unwrap_or_default();
-            let new_bytes = new_id
-                .and_then(|id| repo.find_object(id).ok())
-                .map(|o| o.detach().data)
-                .unwrap_or_default();
+            let rel_inside_ael = normalize_repo_path(&location.to_str_lossy()).into_owned();
+            if !rel_inside_ael.ends_with(".k") || rel_inside_ael.starts_with(".gen/") {
+                continue;
+            }
 
+            let read_blob = |id: Option<gix::ObjectId>| {
+                id.and_then(|id| repo.find_object(id).ok())
+                    .map(|o| o.detach().data)
+                    .unwrap_or_default()
+            };
+            let old_bytes = read_blob(old_id);
+            let new_bytes = read_blob(new_id);
             let old_text = String::from_utf8_lossy(&old_bytes);
             let new_text = String::from_utf8_lossy(&new_bytes);
+            let file = format!(".ael/{rel_inside_ael}");
+            before.index(&file, &old_text, self.kind, self.subtype.as_deref());
+            after.index(&file, &new_text, self.kind, self.subtype.as_deref());
             let diff = TextDiff::from_lines(old_text.as_ref(), new_text.as_ref());
-            let old_lines: Vec<&str> = diff
-                .iter_old_slices()
-                .map(|s| s.trim_end_matches(['\r', '\n']))
-                .collect();
-            let new_lines: Vec<&str> = diff
-                .iter_new_slices()
-                .map(|s| s.trim_end_matches(['\r', '\n']))
-                .collect();
-            let file_exists_after = new_id.is_some();
-            let mut file_matched = false;
-
-            for op in diff.ops() {
-                if matches!(op, DiffOp::Equal { .. }) {
-                    continue;
-                }
-                // `Delete` has an empty new range and `Insert` an empty old range.
-                for &body in old_lines.get(op.old_range()).unwrap_or_default() {
-                    if self.inspect_diff_line(body, false, &mut state) {
-                        file_matched = true;
-                    }
-                }
-                for &body in new_lines.get(op.new_range()).unwrap_or_default() {
-                    if self.inspect_diff_line(body, true, &mut state) {
-                        file_matched = true;
-                    }
-                }
-                if !file_exists_after {
-                    continue;
-                }
-                // A deletion is attributed to the declaration enclosing the line before it.
-                let probes = match *op {
-                    DiffOp::Delete { new_index: 0, .. } => 0..0,
-                    DiffOp::Delete { new_index, .. } => new_index..new_index + 1,
-                    _ => op.new_range().start + 1..op.new_range().end + 1,
-                };
-                for line_num in probes {
-                    if let Some(owner_slug) = enclosing_decl_slug_in_lines(&new_lines, line_num)
-                        && self.tracked_names.contains(&owner_slug)
-                    {
-                        state.touched_own_block = true;
-                        file_matched = true;
-                        state.matched_names.insert(owner_slug);
-                    }
-                }
-            }
-
-            if file_matched {
-                state.files.insert(format!(".ael/{rel_inside_ael}"));
+            if diff.iter_all_changes().any(|change| {
+                change.tag() != similar::ChangeTag::Equal && self.line_mentions_name(change.value())
+            }) {
+                files.insert(file);
             }
         }
 
-        if !state.touched_own_block && state.matched_names.is_empty() {
-            return None;
-        }
-
-        let event = self.classify_event(&state);
-        Some((
-            event,
-            state.matched_names.into_iter().collect(),
-            state.files.into_iter().collect(),
-        ))
-    }
-
-    fn inspect_diff_line(&self, body: &str, is_add: bool, state: &mut CommitMatchState) -> bool {
-        let mut matched = false;
-        for name in &self.tracked_names {
-            if self.line_mentions_name(body, name) {
-                matched = true;
-                state.matched_names.insert(name.clone());
-                if is_decl_line(body, name) {
-                    if is_add {
-                        state.added_decl_names.insert(name.clone());
-                    } else {
-                        state.removed_decl_names.insert(name.clone());
-                    }
-                }
-                if is_add && body.contains("aliases") && self.aliases.contains(name.as_str()) {
-                    state.added_alias_line = true;
-                }
+        let mut names = vec![self.name.clone()];
+        let event = match (
+            before.declarations.get(&self.name),
+            after.declarations.get(&self.name),
+        ) {
+            (None, Some(current))
+                if let Some((old, prev)) = before.predecessor(&after, &self.name, current) =>
+            {
+                files.insert(prev.file.clone());
+                files.insert(current.file.clone());
+                names.push(old.clone());
+                self.name.clone_from(old);
+                ProvenanceEvent::Renamed
             }
-        }
-        matched
+            (None, Some(_)) => ProvenanceEvent::Introduced,
+            (Some(a), Some(b)) if a.block != b.block || a.file != b.file => {
+                files.insert(b.file.clone());
+                ProvenanceEvent::Amended
+            }
+            (Some(_), None) => ProvenanceEvent::Amended,
+            _ if files.is_empty() => return None,
+            _ => ProvenanceEvent::Referenced,
+        };
+        Some((event, names, files.into_iter().collect()))
     }
 
-    fn classify_event(&self, state: &CommitMatchState) -> ProvenanceEvent {
-        if (!state.removed_decl_names.is_empty()
-            && !state.added_decl_names.is_empty()
-            && state.removed_decl_names != state.added_decl_names)
-            || (state.added_alias_line && state.added_decl_names.contains(self.canonical_id))
-        {
-            ProvenanceEvent::Renamed
-        } else if !state.added_decl_names.is_empty() && state.removed_decl_names.is_empty() {
-            ProvenanceEvent::Introduced
-        } else if state.touched_own_block || !state.removed_decl_names.is_empty() {
-            ProvenanceEvent::Amended
-        } else {
-            ProvenanceEvent::Referenced
-        }
-    }
-
-    fn line_mentions_name(&self, line: &str, name: &str) -> bool {
+    fn line_mentions_name(&self, line: &str) -> bool {
+        let name = &self.name;
         let double_q = format!("\"{name}\"");
         let single_q = format!("'{name}'");
-        let ref_pat = format!("{}.{name}", self.ns);
+        let ref_pat = format!("{}.{name}", self.kind.as_str());
         if line.contains(&double_q) || line.contains(&single_q) {
             return true;
         }
         if let Some((comp, leaf)) = name.split_once("::") {
-            let scoped_ref = format!("component(\"{comp}\").{}(\"{leaf}\")", self.ns);
+            let scoped_ref = format!("component(\"{comp}\").{}(\"{leaf}\")", self.kind.as_str());
             let scoped_decl = format!("component(\"{comp}\"), \"{leaf}\"");
             if line.contains(&scoped_ref) || line.contains(&scoped_decl) {
                 return true;
@@ -476,80 +489,34 @@ fn commit_ael_tree<'r>(commit: &gix::Commit<'r>, ael_repo_path: &str) -> Option<
     lookup_subtree(&root_tree, ael_repo_path).ok().flatten()
 }
 
-fn is_decl_line(line: &str, name: &str) -> bool {
-    let trimmed = line.trim();
-    let call_dq = format!("(\"{name}\")");
-    let call_sq = format!("('{name}')");
-    let id_dq = format!("id = \"{name}\"");
-    let id_sq = format!("id = '{name}'");
-    if let Some((comp, leaf)) = name.split_once("::") {
-        let scoped_dq = format!("component(\"{comp}\"), \"{leaf}\")");
-        if trimmed.contains(&scoped_dq) {
-            return true;
-        }
-    }
-    trimmed.contains(&call_dq)
-        || trimmed.contains(&call_sq)
-        || trimmed.starts_with(&id_dq)
-        || trimmed.starts_with(&id_sq)
+fn field_value<'a>(body: &'a str, field: &str) -> Option<&'a str> {
+    body.match_indices(field).find_map(|(idx, _)| {
+        let tail = &body[idx + field.len()..];
+        Some(tail.trim_start().strip_prefix('=')?.trim_start())
+    })
 }
 
-fn enclosing_decl_slug_in_lines(lines: &[&str], line_num: usize) -> Option<String> {
-    if lines.is_empty() {
-        return None;
-    }
-    let idx = line_num.saturating_sub(1).min(lines.len() - 1);
-    for i in (0..=idx).rev() {
-        let l = lines[i];
-        if !l.starts_with(' ') && !l.starts_with('\t') && !l.trim().is_empty() {
-            if let Some(slug) = extract_slug_from_header(l) {
-                return Some(slug);
-            }
-            if l.trim() == "}" && i < idx {
-                return None;
-            }
-        }
-    }
-    None
+fn quoted(value: &str) -> Option<&str> {
+    let quote = value.chars().next().filter(|c| matches!(c, '"' | '\''))?;
+    value[1..].split_once(quote).map(|(body, _)| body)
 }
 
-fn extract_slug_from_header(line: &str) -> Option<String> {
-    let trimmed = line.trim();
-    if !trimmed.contains('{') {
+fn declaration_id(args: &str) -> Option<String> {
+    if let Some((owner, leaf)) = args.rsplit_once(',') {
+        let comp = quoted(owner.split_once('(')?.1.trim())?;
+        return Some(format!("{comp}::{}", quoted(leaf.trim())?));
+    }
+    quoted(args.trim()).map(str::to_owned)
+}
+
+fn binding_target(args: &str, kind: EntityKind) -> Option<String> {
+    let (prefix, leaf) = args.rsplit_once('(')?;
+    if prefix.rsplit('.').next()? != kind.as_str() {
         return None;
     }
-    let open = trimmed.find('(')?;
-    let brace = trimmed.find('{')?;
-    let close = trimmed[..brace].rfind(')')?;
-    if close <= open {
-        return None;
+    let leaf = quoted(leaf.trim())?;
+    if let Some((_, owner)) = prefix.split_once("component(") {
+        return Some(format!("{}::{leaf}", quoted(owner.trim())?));
     }
-    let inner = trimmed[open + 1..close].trim();
-    if let Some((first, second)) = inner.rsplit_once(',') {
-        let leaf = second.trim();
-        let leaf_str = leaf
-            .strip_prefix('"')
-            .and_then(|s| s.strip_suffix('"'))
-            .or_else(|| leaf.strip_prefix('\'').and_then(|s| s.strip_suffix('\'')))?;
-        if let Some(c_open) = first.find('(')
-            && let Some(c_close) = first[c_open + 1..].find(')')
-        {
-            let comp_inner = first[c_open + 1..c_open + 1 + c_close].trim();
-            let comp_str = comp_inner
-                .strip_prefix('"')
-                .and_then(|s| s.strip_suffix('"'))
-                .or_else(|| {
-                    comp_inner
-                        .strip_prefix('\'')
-                        .and_then(|s| s.strip_suffix('\''))
-                })?;
-            return Some(format!("{comp_str}::{leaf_str}"));
-        }
-    }
-    if (inner.starts_with('"') && inner.ends_with('"') && inner.len() >= 2)
-        || (inner.starts_with('\'') && inner.ends_with('\'') && inner.len() >= 2)
-    {
-        return Some(inner[1..inner.len() - 1].to_string());
-    }
-    None
+    Some(leaf.to_owned())
 }

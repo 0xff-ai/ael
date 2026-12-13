@@ -5,7 +5,6 @@ import { historySummary, provenanceRows, shortDate } from './provenance';
 
 const report = (path: string) => fixture(path, HistoryReport);
 const runCheck = report('self/history/operation.ael_engine.run_check.json');
-const engine = report('self/history/component.ael_engine.json');
 
 const history = (r: typeof runCheck) => {
   if (r.git.status !== 'history') throw new Error('fixture has history');
@@ -46,14 +45,14 @@ describe('provenanceRows', () => {
     ]);
   });
 
-  it('names the matched names that differ from the current id', () => {
-    const runRows = provenanceRows(history(runCheck), 'ael_engine::run_check');
-    expect(runRows.some((r) => r.formerly?.includes('check_drift'))).toBe(true);
-    expect(runRows.every((r) => !(r.formerly ?? '').includes('ael_engine::run_check'))).toBe(true);
-
-    const engineRows = provenanceRows(history(engine), 'ael_engine');
-    expect(engineRows.some((r) => r.formerly?.includes('drift'))).toBe(true);
-    expect(engineRows.every((r) => !(r.formerly ?? '').includes('ael_engine'))).toBe(true);
+  it('shows only the prior id on a rename', () => {
+    const git = history(runCheck);
+    const seed = git.value[0];
+    if (seed === undefined) throw new Error('expected at least one commit');
+    const current = 'ael_engine::run_check';
+    const prior = 'ael_engine::check_drift';
+    const value = [{ ...seed, event: 'renamed' as const, matched_names: [current, prior] }];
+    expect(provenanceRows({ ...git, value }, current).map((row) => row.formerly)).toEqual([prior]);
   });
 
   it('names nothing when the commit matched only the current id', () => {

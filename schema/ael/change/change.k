@@ -1,4 +1,4 @@
-"""Evolution Pillar — Temporary migration envelopes (`Change`) and scoped exemptions (`Waiver`).
+"""Evolution Pillar — Temporary system changes (`Change`) and scoped exemptions (`Waiver`).
 
 Author `Change` files only under `.ael/changes/*.k` (`import ael.change`); delete when done so waivers self-expire.
 """
@@ -16,7 +16,11 @@ schema Waiver:
         len(reason) > 0, "Waiver reason must be non-empty"
 
 schema Change[slug: str](ael.Documented):
-    """Active multi-PR migration envelope under `.ael/changes/*.k` coordinating `deprecates` ratchets and `waivers`.
+    """Active multi-PR system change under `.ael/changes/*.k` coordinating `deprecates` ratchets and `waivers`.
+
+    Adding this file requires accepting the spec edit. Waivers cannot bypass `spec/*` or the
+    `drift/*` trust rules `drift/label-modified` and `drift/verifier-modified`.
+    `drift/signature-changed` allows scoped waivers.
 
     Examples
     --------
@@ -31,7 +35,7 @@ schema Change[slug: str](ael.Documented):
     """
     id: str = "change.${slug}" if slug else ""
     base: str = "main" # Git baseline revision for `deprecates` ratchets (`arch/deprecated-caller`).
-    motivated_by: [ael.Ref] = [] # Entities driving this migration (e.g. challenged `AssumptionRef`s, `Requirement`s, `Decision`s).
+    motivated_by: [ael.Ref] = [] # Entities driving this system change (e.g. challenged `AssumptionRef`s, `Requirement`s, `Decision`s).
     deprecates?: [ael.Ref] # Entities being phased out; new callers introduced after `base` fail `arch/deprecated-caller`.
     waivers?: [Waiver] # Scoped rule exemptions active only while this `Change` file exists.
 

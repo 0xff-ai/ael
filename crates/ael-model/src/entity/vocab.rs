@@ -42,7 +42,7 @@ impl Visibility {
     }
 }
 
-/// Component execution privilege level matching `schema/packs/security/bind.k`.
+/// Component execution privilege level matching `schema/packs/security/label.k`.
 #[derive(
     Debug,
     Clone,
@@ -71,7 +71,7 @@ pub enum Privilege {
     Untrusted,
 }
 
-/// Data integrity classification for interfaces and state matching `schema/packs/security/bind.k`.
+/// Data integrity classification for interfaces and state matching `schema/packs/security/label.k`.
 #[derive(
     Debug,
     Clone,
@@ -100,7 +100,7 @@ pub enum DataIntegrity {
     Untrusted,
 }
 
-/// Data confidentiality classification for interfaces and state matching `schema/packs/security/bind.k`.
+/// Data confidentiality classification for interfaces and state matching `schema/packs/security/label.k`.
 #[derive(
     Debug,
     Clone,

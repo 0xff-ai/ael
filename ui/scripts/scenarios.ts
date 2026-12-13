@@ -54,7 +54,7 @@ interface Scenario {
   expect: (out: Captures) => string[];
 }
 
-/** Scenarios edit `.ael/` as an architect would, so the check accepts the change. */
+/** Accept intentional scenario edits unless the scenario tests read-only enforcement. */
 const check = { op: 'capture', name: 'check', args: ['check', '--yes', '--json'] } as const;
 const readonlyCheck = { op: 'capture', name: 'check', args: ['check', '--json'] } as const;
 /** Every scenario ends with this, so its captures resolve refs against the scenario's own graph. */
@@ -290,7 +290,7 @@ change.Change("deprecate_keyspace") {
       { op: 'replace', file: '.ael/arch.k', from: 'mechanism = "wire"', to: 'mechanism = "api"' },
       readonlyCheck,
     ],
-    expect: (o) => wantRules(o, ['model/readonly-spec']),
+    expect: (o) => wantRules(o, ['spec/readonly']),
   },
   {
     name: 'readonly-blocked',
@@ -303,13 +303,12 @@ change.Change("deprecate_keyspace") {
     ],
     expect: (o) => [
       ...wantStatus(o.check, 'readonly_spec_blocked'),
-      ...wantRules(o, ['model/readonly-spec']),
+      ...wantRules(o, ['spec/readonly']),
     ],
   },
   {
     name: 'diff-breaking',
-    intent:
-      "add a requirement, remove an assumption, rename a flow by alias, amend an operation's errors",
+    intent: "add a requirement, remove an assumption, rename a flow, amend an operation's errors",
     steps: [
       {
         op: 'append',
@@ -325,7 +324,7 @@ change.Change("deprecate_keyspace") {
         op: 'replace',
         file: '.ael/behavior.k',
         from: 'ael.Flow("before_sleep") {\n',
-        to: 'ael.Flow("before_sleep_hook") {\n    aliases = ["before_sleep"]\n',
+        to: 'ael.Flow("before_sleep_hook") {\n',
       },
       {
         op: 'replace',
@@ -369,15 +368,15 @@ change.Change("deprecate_keyspace") {
         text: `import packs.security as security
 import ael.ref
 
-security.Bind(ref.interface("resp3")) {
+security.Label(ref.interface("resp3")) {
     integrity = "untrusted"
 }
 
-security.Bind(ref.component("rdb")) {
+security.Label(ref.component("rdb")) {
     privilege = "privileged"
 }
 
-security.Bind(ref.component("keyspace").state("keyspace")) {
+security.Label(ref.component("keyspace").state("keyspace")) {
     integrity = "trusted"
 }
 `,
@@ -483,8 +482,7 @@ ael.Flow("bgsave_snapshot") {
   },
   {
     name: 'needs-lock',
-    intent:
-      "an architect locks key_write_cmd's anchors, then binds the `propagate` label without relocking",
+    intent: "lock key_write_cmd's anchors, then bind the `propagate` label without relocking",
     steps: [
       ...serverSources,
       // Provide stub definitions for the remaining Redis example code and verifier anchors so `ael lock`
@@ -529,9 +527,9 @@ ael.Flow("bgsave_snapshot") {
     // The new label is the only binding missing from the lock, so no other anchor may need a
     // lock: that proves the lock recorded the anchors it was given.
     expect: (o) => [
-      ...wantRules(o, ['drift/needs-lock']),
+      ...wantRules(o, ['lock/needs-update']),
       ...(o.check.diagnostics ?? [])
-        .filter((d: Json) => d.rule === 'drift/needs-lock' && !d.message.includes('propagate'))
+        .filter((d: Json) => d.rule === 'lock/needs-update' && !d.message.includes('propagate'))
         .map((d: Json) => `locked anchor flagged: ${d.message}`),
     ],
   },
@@ -624,7 +622,7 @@ ael.Measure("command_latency_p99") {
       },
       check,
     ],
-    expect: (o) => wantRules(o, ['model/duplicate-id']),
+    expect: (o) => wantRules(o, ['spec/duplicate-id']),
   },
   {
     name: 'invalid-bind',
@@ -637,7 +635,7 @@ ael.Measure("command_latency_p99") {
       },
       check,
     ],
-    expect: (o) => wantRules(o, ['model/invalid-bind']),
+    expect: (o) => wantRules(o, ['spec/invalid-bind']),
   },
   {
     name: 'invalid-waiver',
@@ -666,7 +664,7 @@ change.Change("rework_keyspace") {
       },
       check,
     ],
-    expect: (o) => wantRules(o, ['model/invalid-waiver']),
+    expect: (o) => wantRules(o, ['spec/invalid-waiver']),
   },
 ];
 

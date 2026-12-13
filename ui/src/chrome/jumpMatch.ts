@@ -24,16 +24,14 @@ const normalise = (s: string): string =>
 
 /** Lower is better; undefined is no match. */
 function rank(d: ShowEntityDetail, q: string): number | undefined {
-  const { key, aliases } = d.entity;
+  const { key } = d.entity;
   const title = normalise(titleOf(d.entity).text);
   const id = normalise(key.id);
-  const names = (aliases ?? []).map(normalise);
-  if (title === q || id === q || normalise(keyOf(key)) === q || names.includes(q)) return 0;
+  if (title === q || id === q || normalise(keyOf(key)) === q) return 0;
   if (title.startsWith(q) || id.startsWith(q)) return 1;
   if (`${title} ${id}`.split(' ').some((w) => w.startsWith(q))) return 2;
-  if (names.some((n) => n.includes(q))) return 3;
-  if (title.includes(q) || id.includes(q)) return 4;
-  if (key.kind.startsWith(q)) return 5;
+  if (title.includes(q) || id.includes(q)) return 3;
+  if (key.kind.startsWith(q)) return 4;
   return undefined;
 }
 

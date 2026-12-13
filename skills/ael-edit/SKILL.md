@@ -19,13 +19,13 @@ For a review or proposal, leave files untouched; inspect PR changes with `ael di
 
 ## 2. Make the smallest authorized revision
 
-Focus on the relationship or guarantee whose meaning changed. Update only affected relationships, conditions, and reasons. Preserve stable IDs. On rename, retain the old ID in `aliases` and repair references. Remove a claim only when evidence shows the design intent no longer applies. A failing check alone cannot establish that.
+Focus on the relationship or guarantee whose meaning changed. Update only affected relationships, conditions, and reasons. Preserve stable IDs. On rename, repair references in the same commit. Remove a claim only when evidence shows the design intent no longer applies. A failing check alone cannot establish that.
 
-For a migration across pull requests, use a temporary `Change` in `.ael/changes/<slug>.k` (still a model edit requiring human review). Limit any `Waiver` to a waivable rule (see `ael doc rules`), its `scope`, and `reason`, and document in the `Change` when to delete the file. Remove the file when migration ends.
+For a system change across pull requests, use a temporary `Change` in `.ael/changes/<slug>.k` (still a spec edit requiring acceptance). Limit any `Waiver` to a waivable rule (see `ael doc rules`), its `scope`, and `reason`, and document in the `Change` when to delete the file. Remove the file when the system change is complete.
 
 ## 3. Verify and report
 
-Compare ownership and dependencies against code with `ael reconcile` (read-only). Resolve targets with `ael scan --path <file> --anchors`. Run `ael check --strict --depth` (`--strict` fails on warnings; `--depth` reports non-blocking `depth/*` modeling advisories). For new bindings or intentional changes to locked signatures, `@ael-label` sections, or verifiers, run `ael lock` only with authorization to update hashes in `.ael/ael.lock`. Review every delta and recheck. Run relevant tests separately.
+Compare ownership and dependencies against code with `ael reconcile` (read-only). Resolve targets with `ael scan --path <file> --anchors`. Run `ael check --strict --depth` (`--strict` fails on warnings; `--depth` reports non-blocking `depth/*` modeling advisories). Treat `drift/*` findings as errors. Review `lock/needs-update` warnings and rerun affected verifiers for `verify/rerun-required`. For new bindings or intentional changes to locked signatures, `@ael-label` sections, or verifiers, run `ael lock` only with authorization to update hashes in `.ael/ael.lock`. Review every delta and recheck. Run relevant tests separately.
 
 Exit 3 means `.ael/` differs from the protected base without human acceptance (via `ael check --yes` or its `[y/N]` prompt). Report the check as blocked pending human review. Never pass `--yes` or approve the prompt.
 

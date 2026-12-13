@@ -2,8 +2,8 @@
 //! workspace scaffolding.
 //!
 //! - **Pass 1**: Parse `.ael/ext/**/*.k` and live `.k` files with `kcl-parser`, enforce
-//!   `model/import-isolation`, resolve repo-local extension subclasses, discover entities,
-//!   detect `id`/`alias` collisions, and materialize `.gen/ael` and `.gen/packs`.
+//!   `spec/import-isolation`, resolve repo-local extension subclasses, discover entities,
+//!   detect `id` collisions, and materialize `.gen/ael` and `.gen/packs`.
 //! - **Pass 2**: Evaluate live entity directories via `kcl-runner` (`ael_live_bundle` collecting
 //!   `ael.Entity.instances(True)`, `impl.Bind.instances(True)`, and enabled pack bindings) and
 //!   decode into typed [`ael_model`] values.
@@ -318,7 +318,7 @@ impl WorkspaceLayout {
         self.check_import_isolation(&changes.modules, &mut diagnostics);
         if diagnostics
             .iter()
-            .any(|d| d.rule == Rule::ModelImportIsolation)
+            .any(|d| d.rule == Rule::SpecImportIsolation)
         {
             let mut ws = Workspace::from_diagnostics(diagnostics);
             relativize_workspace_locs(&mut ws, &self.ael_dir);
@@ -329,7 +329,7 @@ impl WorkspaceLayout {
         let discovered = hierarchy.discover_entities(&live_and_ext.modules, &mut diagnostics);
         if diagnostics
             .iter()
-            .any(|d| d.severity == Severity::Error && d.rule != Rule::ModelSchema)
+            .any(|d| d.severity == Severity::Error && d.rule != Rule::SpecSchema)
         {
             let mut ws = Workspace::from_diagnostics(diagnostics);
             relativize_workspace_locs(&mut ws, &self.ael_dir);
@@ -499,7 +499,7 @@ impl PreparedWorkspace {
     fn materialize_live_collector(&self) -> Result<PathBuf> {
         let has_security = self.enabled_packs.contains(&PackId::Security);
         let source = if has_security {
-            "import ael\nimport ael.impl\nimport packs.security as security\n\nael_live_bundle = {\n    entities = ael.Entity.instances(True)\n    impl_binds = impl.Bind.instances(True)\n    security_binds = security.Bind.instances(True)\n}\n"
+            "import ael\nimport ael.impl\nimport packs.security as security\n\nael_live_bundle = {\n    entities = ael.Entity.instances(True)\n    impl_binds = impl.Bind.instances(True)\n    security_binds = security.Label.instances(True)\n}\n"
         } else {
             "import ael\nimport ael.impl\n\nael_live_bundle = {\n    entities = ael.Entity.instances(True)\n    impl_binds = impl.Bind.instances(True)\n}\n"
         };
@@ -721,7 +721,7 @@ impl PreparedWorkspace {
                 if !seen_ids.insert(chg.id.clone()) {
                     diagnostics.push(
                         Diagnostic::new(
-                            Rule::ModelDuplicateId,
+                            Rule::SpecDuplicateId,
                             format!("duplicate active Change id `{}`", chg.id),
                         )
                         .with_loc(Some(file_loc.clone())),
@@ -771,7 +771,7 @@ fn decode_live_bundle(
     let mut security_binds = Vec::with_capacity(bundle.security_binds.len());
     for (val, loc) in bundle.security_binds {
         let mut bind: SecurityBinding = serde_json::from_value(val)
-            .map_err(|err| anyhow!("decoding security.Bind from KCL output: {err}"))?;
+            .map_err(|err| anyhow!("decoding security.Label from KCL output: {err}"))?;
         bind.loc = Some(loc);
         security_binds.push(bind);
     }
@@ -801,7 +801,7 @@ fn kcl_diagnostics_to_ael(
         if !seen.insert((Some(loc.clone()), message.clone())) {
             continue;
         }
-        let mut diag = Diagnostic::new(Rule::ModelSchema, message).with_loc(Some(loc.clone()));
+        let mut diag = Diagnostic::new(Rule::SpecSchema, message).with_loc(Some(loc.clone()));
         if let Some(entity_key) = entity_by_loc.get(&loc) {
             diag = diag.with_entity(entity_key.clone());
         }
@@ -811,7 +811,7 @@ fn kcl_diagnostics_to_ael(
     if out.is_empty() {
         let message = clean_fallback_kcl_message(fallback_msg);
         let mut diag =
-            Diagnostic::new(Rule::ModelSchema, message).with_loc(Some(fallback_loc.clone()));
+            Diagnostic::new(Rule::SpecSchema, message).with_loc(Some(fallback_loc.clone()));
         if let Some(entity_key) = entity_by_loc.get(fallback_loc) {
             diag = diag.with_entity(entity_key.clone());
         }
@@ -874,7 +874,7 @@ fn clean_fallback_kcl_message(raw: &str) -> String {
 fn dedup_schema_diagnostics(diagnostics: &mut Vec<Diagnostic>) {
     let mut seen: BTreeSet<(Option<SourceLoc>, String)> = BTreeSet::new();
     diagnostics.retain(|diag| {
-        if diag.rule != Rule::ModelSchema {
+        if diag.rule != Rule::SpecSchema {
             return true;
         }
         seen.insert((diag.loc.clone(), diag.message.clone()))
@@ -886,7 +886,7 @@ fn suppress_cascading_unresolved_refs(
     failed_dir_keys: &BTreeSet<EntityKey>,
 ) {
     diagnostics.retain(|diag| {
-        if diag.rule != Rule::ModelUnresolvedRef {
+        if diag.rule != Rule::SpecUnresolvedRef {
             return true;
         }
         !is_cascading_unresolved_ref(&diag.message, failed_dir_keys)

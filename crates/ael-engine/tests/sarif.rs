@@ -219,7 +219,7 @@ fn sarif_readonly_spec_blocked() {
     ));
     let sarif = validate(&report, &repo);
     let result = &sarif["runs"][0]["results"][0];
-    assert_eq!(result["ruleId"], "model/readonly-spec");
+    assert_eq!(result["ruleId"], "spec/readonly");
     assert_eq!(
         result["locations"][0]["physicalLocation"]["artifactLocation"]["uri"],
         ".ael/kcl.mod"
@@ -233,7 +233,7 @@ fn sarif_normalizes_and_encodes_local_paths_and_omits_host_paths() {
     let make_report = |path: Option<PathBuf>| CheckReport {
         outcome: CheckOutcome::ReadonlySpecBlocked {
             diagnostics: vec![
-                ael_model::Diagnostic::new(Rule::ModelReadonlySpec, "Spec changed.")
+                ael_model::Diagnostic::new(Rule::SpecReadonly, "Spec changed.")
                     .with_loc(path.map(|file| SourceLoc { file, line: 12 }))
                     .enrich(Vec::new()),
             ],

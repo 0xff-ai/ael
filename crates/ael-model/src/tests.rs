@@ -1,7 +1,6 @@
 use std::collections::BTreeSet;
 use std::str::FromStr;
 
-use rstest::rstest;
 use serde_json::{Map, Value, json};
 
 use crate::entity::{FiniteF64, UsePart};
@@ -179,9 +178,6 @@ impl Scn {
     fn iface(self, id: &str, mechanism: &str) -> Self {
         self.entity(K::Interface, id, json!({ "mechanism": mechanism }))
     }
-    fn iface_with(self, id: &str, raw: Value) -> Self {
-        self.entity(K::Interface, id, raw)
-    }
     fn state(self, id: &str, cmp: &str, form: &str) -> Self {
         self.state_with(id, cmp, form, json!({}))
     }
@@ -344,7 +340,7 @@ fn breaking_field_set(diff: &GraphDiff) -> BTreeSet<(String, String)> {
 
 #[test]
 fn rule_registry_parsing_waivability_severity_and_guidance() {
-    assert_eq!(Rule::ALL.len(), 30);
+    assert_eq!(Rule::ALL.len(), 29);
     let mut seen_slugs = BTreeSet::new();
     for rule in Rule::ALL {
         let slug = rule.as_str();
@@ -361,16 +357,13 @@ fn rule_registry_parsing_waivability_severity_and_guidance() {
             "empty guidance for {slug}"
         );
     }
+    assert_eq!(Rule::VerifyRerunRequired.as_str(), "verify/rerun-required");
+    assert_eq!(Rule::VerifyRerunRequired.category(), RuleCategory::Verify);
     assert_eq!(
-        Rule::DriftInvariantChanged.as_str(),
-        "drift/invariant-changed"
-    );
-    assert_eq!(Rule::DriftInvariantChanged.category(), RuleCategory::Drift);
-    assert_eq!(
-        Rule::DriftInvariantChanged.default_severity(),
+        Rule::VerifyRerunRequired.default_severity(),
         Severity::Warning
     );
-    assert!(Rule::DriftInvariantChanged.is_waivable());
+    assert!(Rule::VerifyRerunRequired.is_waivable());
     assert!(Rule::from_str("VIS-001").is_err());
     assert!(Rule::from_str("unknown/rule").is_err());
 }
@@ -380,7 +373,7 @@ fn sample_entities() -> Vec<Entity> {
         (K::Requirement, "req_durability", json!({
             "statement": "Committed writes survive crash", "description": "Durable writes", "rationale": "Customer SLA",
             "bounds": [{ "measure": rmsr("p99_write"), "op": "<=", "limit": 10.5, "workload": "steady" }],
-            "aliases": ["durability_v1"], "custom_tier": "gold"
+            "custom_tier": "gold"
         })),
         (K::Constraint, "con_linux", json!({
             "category": "platform", "statement": "Runs on Linux 6+", "scope": [rc("storage")],
@@ -750,7 +743,7 @@ fn domain_type_invariants_and_unconstrained_config_gate() {
             json!({ "when": [{ "config": rcfg("timeout_ms"), "any_of": ["500"] }] }),
         )
         .build();
-    assert!(!g.has_rule(Rule::ModelConfigGate), "{:#?}", g.diagnostics);
+    assert!(!g.has_rule(Rule::SpecConfigGate), "{:#?}", g.diagnostics);
 
     let bad_op = json!({ "kind": "operation", "id": "bad_ref", "title": "Bad reference", "component": rs("not_a_component") });
     assert!(Entity::from_raw_map(bad_op.as_object().unwrap().clone()).is_err());
@@ -792,28 +785,37 @@ fn domain_type_invariants_and_unconstrained_config_gate() {
 }
 
 #[test]
-fn reverse_indices_and_alias_resolution_precedence() {
+fn reverse_indices_and_exact_resolution() {
     let g = Scn::new()
-        .cmp_with("storage", json!({ "aliases": ["store_v1"] }))
-        .cfg("mode", "storage", json!({ "set_at": "boot", "values": ["fast", "safe"], "default": "safe" }))
-        .op_with("flush", "storage", json!({ "when": [{ "config": rcfg("mode"), "any_of": ["fast"] }] }))
-        .decision("use_wal", json!({
-            "statement": "WAL", "rationale": "Crash safety",
-            "rejected_alternatives": { "rollback_journal": "Slow fsync" },
-            "governs": [rc("storage")]
-        }))
-        .cmp_with("worker", json!({ "aliases": ["old_worker"], "statement": "Background job executor" }))
-        .req("migrate_req", json!({ "statement": "Replace old_worker with worker pool" }))
-        .cmp_with("shared_slug", json!({ "statement": "Canonical ID target" }))
-        .iface_with("v2_iface", json!({ "mechanism": "api", "aliases": ["shared_slug"], "statement": "Renamed interface" }))
-        .cmp_with("comp_new", json!({ "aliases": ["legacy_name"] }))
-        .iface_with("iface_new", json!({ "mechanism": "wire", "aliases": ["legacy_name"] }))
+        .cmp("storage")
+        .cfg(
+            "mode",
+            "storage",
+            json!({ "set_at": "boot", "values": ["fast", "safe"], "default": "safe" }),
+        )
+        .op_with(
+            "flush",
+            "storage",
+            json!({ "when": [{ "config": rcfg("mode"), "any_of": ["fast"] }] }),
+        )
+        .decision(
+            "use_wal",
+            json!({
+                "statement": "WAL", "rationale": "Crash safety",
+                "rejected_alternatives": { "rollback_journal": "Slow fsync" },
+                "governs": [rc("storage")]
+            }),
+        )
+        .cmp_with("worker", json!({ "statement": "Background job executor" }))
+        .req(
+            "migrate_req",
+            json!({ "statement": "Replace old_worker with worker pool" }),
+        )
+        .cmp("shared_slug")
+        .cmp("legacy_name")
+        .iface("legacy_name", "wire")
         .build();
 
-    assert_eq!(
-        g.alias_index.get(&key(K::Component, "store_v1")),
-        Some(&key(K::Component, "storage"))
-    );
     assert_eq!(
         g.config_dependents_of(&key(K::Config, "mode")),
         vec![key(K::Operation, "flush")]
@@ -831,9 +833,12 @@ fn reverse_indices_and_alias_resolution_precedence() {
     assert_eq!(gates[0].set_at, Some(ConfigTiming::Boot));
 
     for (q, want) in [
-        ("component.store_v1", Some(key(K::Component, "storage"))),
-        ("old_worker", Some(key(K::Component, "worker"))),
-        ("interface.shared_slug", Some(key(K::Interface, "v2_iface"))),
+        ("component.storage", Some(key(K::Component, "storage"))),
+        ("worker", Some(key(K::Component, "worker"))),
+        (
+            "interface.legacy_name",
+            Some(key(K::Interface, "legacy_name")),
+        ),
         ("shared_slug", Some(key(K::Component, "shared_slug"))),
         ("legacy_name", None),
     ] {
@@ -844,7 +849,7 @@ fn reverse_indices_and_alias_resolution_precedence() {
         );
     }
     assert_eq!(
-        g.resolve_unique("old_worker").map(|e| &e.key),
+        g.resolve_unique("worker").map(|e| &e.key),
         Ok(&key(K::Component, "worker"))
     );
     assert!(matches!(
@@ -975,7 +980,7 @@ fn static_checks_and_agent_diagnostics_fire_accurately() {
         BTreeSet::from([
             Rule::ArchVisibility,
             Rule::ArchForbiddenDep,
-            Rule::ModelConfigGate,
+            Rule::SpecConfigGate,
             Rule::SecurityTaint,
             Rule::ArchForbiddenEffect,
             Rule::ArchInvariantCoverage,
@@ -1068,98 +1073,29 @@ fn lint_unverified_measure_flags_only_bounded_measures_without_verifiers() {
     );
 }
 
-/// `aliases` only track prior canonical IDs, so an external component that relies on them for
-/// import matching is the single aliasing shape that needs a `packages` mapping.
-#[rstest]
-#[case::external_aliases_without_packages(true, &["filesystem"], None, &["component.node_fs"])]
-#[case::external_aliases_with_packages(true, &["filesystem"], Some("node:fs"), &[])]
-#[case::internal_aliases_without_packages(false, &["filesystem"], None, &[])]
-#[case::external_without_aliases(false, &[], None, &[])]
-fn external_alias_lint_fires_only_for_unmapped_external_imports(
-    #[case] external: bool,
-    #[case] aliases: &[&str],
-    #[case] package: Option<&str>,
-    #[case] expected: &[&str],
-) {
-    let mut raw = json!({ "external": external });
-    if !aliases.is_empty() {
-        raw["aliases"] = json!(aliases);
-    }
-    let mut binding = ibind(K::Component, "node_fs", &[], vec![], vec![]);
-    binding.packages = package.map(|name| vec![name.to_owned()]);
-    let g = Scn::new()
-        .cmp_with("node_fs", raw)
-        .impl_bind(binding)
-        .build();
-
-    assert_eq!(
-        g.entities_with(Rule::LintExternalAliasesWithoutPackages),
-        expected
-    );
-    assert!(
-        g.diagnostics
-            .iter()
-            .filter(|d| d.rule == Rule::LintExternalAliasesWithoutPackages)
-            .all(|d| d.severity == Severity::Warning),
-        "{:#?}",
-        g.diagnostics
-    );
-}
-
 #[test]
-fn external_alias_lint_is_waivable_by_a_scoped_change() {
-    let graph = Scn::new()
+fn unresolved_refs_and_extra_refs_are_validated() {
+    let g = Scn::new()
         .cmp_with(
-            "node_fs",
-            json!({ "external": true, "aliases": ["filesystem"] }),
+            "a",
+            json!({ "uses": [rc("missing_cmp")], "ext_link": rc("missing_ext") }),
         )
-        .build();
-    let mut change = make_change("change.filesystem");
-    change.waivers = serde_json::from_value(json!([{
-        "rule": "lint/external-aliases-without-packages",
-        "scope": [rc("node_fs")],
-        "reason": "Package mapping is tracked in this change."
-    }]))
-    .unwrap();
-    let mut diagnostics = graph.diagnostics.clone();
-    let ws = Workspace {
-        graph,
-        active_changes: vec![change],
-        ..Workspace::default()
-    };
-
-    let report = ws.apply_waivers(&mut diagnostics);
-    assert!(diagnostics.is_empty(), "{diagnostics:?}");
-    assert!(report.unused_waivers.is_empty());
-    assert_eq!(report.waived.len(), 1);
-    assert_eq!(
-        report.waived[0].diagnostic.rule,
-        Rule::LintExternalAliasesWithoutPackages
-    );
-}
-
-#[test]
-fn unresolved_refs_aliases_and_extra_refs_are_validated() {
-    let g = Scn::new()
-        .cmp_with("a", json!({ "aliases": ["shared_alias", "b"], "uses": [rc("missing_cmp")], "ext_link": rc("missing_ext") }))
         .cmp("a")
-        .cmp_with("b", json!({ "aliases": ["shared_alias"] }))
-        .impl_bind(ibind(K::Component, "ghost", &["src/ghost/**"], vec![], vec![]))
+        .cmp("b")
+        .impl_bind(ibind(
+            K::Component,
+            "ghost",
+            &["src/ghost/**"],
+            vec![],
+            vec![],
+        ))
         .build();
 
-    let dup_msgs = g.msgs_with(Rule::ModelDuplicateId);
-    assert_eq!(dup_msgs.len(), 3, "{dup_msgs:?}");
-    assert_msgs_contain(
-        &dup_msgs,
-        &[
-            "duplicate entity component.a",
-            "collides with existing entity component.b",
-            "duplicate alias `shared_alias`",
-        ],
-        "duplicate id/alias",
-    );
+    let dup_msgs = g.msgs_with(Rule::SpecDuplicateId);
+    assert_eq!(dup_msgs.len(), 1, "{dup_msgs:?}");
+    assert_msgs_contain(&dup_msgs, &["duplicate entity component.a"], "duplicate id");
 
-    let unresolved = g.msgs_with(Rule::ModelUnresolvedRef);
+    let unresolved = g.msgs_with(Rule::SpecUnresolvedRef);
     assert_eq!(unresolved.len(), 3, "{unresolved:?}");
     assert_msgs_contain(
         &unresolved,
@@ -1240,7 +1176,7 @@ fn hierarchy_helpers_guard_missing_keys_and_prevent_spurious_arch_cascades() {
     assert_eq!(g.component_ancestors(&orphan_child), vec![orphan_child]);
     assert!(g.component_ancestors(&ghost_parent).is_empty());
     assert!(g.component_subtree(&ghost_parent).is_empty());
-    assert_eq!(g.rules(), BTreeSet::from([Rule::ModelUnresolvedRef]));
+    assert_eq!(g.rules(), BTreeSet::from([Rule::SpecUnresolvedRef]));
 }
 
 #[test]
@@ -1719,7 +1655,7 @@ fn multi_bind_merge_and_scalar_conflict_detection() {
                 .priv_of("storage", Priv::Privileged)
                 .priv_of("storage", Priv::Untrusted),
             &["component.storage"][..],
-            &["conflicting `security.Bind.privilege`"][..],
+            &["conflicting `security.Label.privilege`"][..],
         ),
         (
             "conflicting_integrity_and_confidentiality",
@@ -1731,22 +1667,22 @@ fn multi_bind_merge_and_scalar_conflict_detection() {
                 .data_sec(K::State, "vault::s", Int::Validated, Conf::Secret),
             &["state.vault::s", "state.vault::s"],
             &[
-                "conflicting `security.Bind.integrity`",
-                "conflicting `security.Bind.confidentiality`",
+                "conflicting `security.Label.integrity`",
+                "conflicting `security.Label.confidentiality`",
             ],
         ),
     ] {
         let g = scn.build();
-        assert_eq!(g.entities_with(Rule::ModelInvalidBind), want, "{name}");
-        assert_msgs_contain(&g.msgs_with(Rule::ModelInvalidBind), needles, name);
+        assert_eq!(g.entities_with(Rule::SpecInvalidBind), want, "{name}");
+        assert_msgs_contain(&g.msgs_with(Rule::SpecInvalidBind), needles, name);
     }
 }
 
 #[test]
 fn invalid_and_unresolved_binds_do_not_mutate_graph() {
-    // A cross-entity `impl.Bind.owns` on an external component reports `model/invalid-bind`
+    // A cross-entity `impl.Bind.owns` on an external component reports `spec/invalid-bind`
     // without mutating ownership, while its valid sibling fields still merge. Target-kind
-    // mismatches (rejected in KCL under `model/schema`) never mutate graph state either.
+    // mismatches (rejected in KCL under `spec/schema`) never mutate graph state either.
     let g = Scn::new()
         .sec_packs()
         .cmp_with("ext_lib", json!({ "external": true }))
@@ -1794,7 +1730,7 @@ fn invalid_and_unresolved_binds_do_not_mutate_graph() {
         .build();
 
     assert_eq!(
-        g.entities_with(Rule::ModelInvalidBind),
+        g.entities_with(Rule::SpecInvalidBind),
         vec!["component.ext_lib"]
     );
     let (inv_k, ext_k, op_k, core_k, iface_k) = (
@@ -1819,7 +1755,7 @@ fn invalid_and_unresolved_binds_do_not_mutate_graph() {
     assert_eq!(g.data_confidentiality(&iface_k), Conf::Public);
     assert_eq!(g.component_privilege(&iface_k), Priv::Internal);
 
-    // An unresolved `security.Bind.sanitizes` reports `model/unresolved-ref` and mutates nothing.
+    // An unresolved `security.Label.sanitizes` reports `spec/unresolved-ref` and mutates nothing.
     let g_unres = Scn::new()
         .sec_packs()
         .cmp("auth")
@@ -1829,7 +1765,7 @@ fn invalid_and_unresolved_binds_do_not_mutate_graph() {
     let auth_op = key(K::Operation, "auth::check");
     let missing_inv = key(K::Invariant, "does_not_exist");
     assert_eq!(
-        g_unres.entities_with(Rule::ModelUnresolvedRef),
+        g_unres.entities_with(Rule::SpecUnresolvedRef),
         vec!["operation.auth::check"]
     );
     assert!(!g_unres.has_sanitizes(&auth_op, &missing_inv));
@@ -1852,10 +1788,10 @@ fn invalid_and_unresolved_binds_do_not_mutate_graph() {
     let ok_op = key(K::Operation, "core::ok_san");
     let cons_inv = key(K::Invariant, "eventual_sync");
     assert_eq!(
-        g_m8.entities_with(Rule::ModelInvalidBind),
+        g_m8.entities_with(Rule::SpecInvalidBind),
         vec!["operation.core::bad_san"]
     );
-    assert!(g_m8.msgs_with(Rule::ModelInvalidBind)[0].contains("consistency"));
+    assert!(g_m8.msgs_with(Rule::SpecInvalidBind)[0].contains("consistency"));
     assert!(!g_m8.security_bindings.contains_key(&bad_op));
     assert!(!g_m8.has_sanitizes(&bad_op, &cons_inv));
     assert_eq!(g_m8.sanitizes(&ok_op).len(), 1);
@@ -1890,13 +1826,16 @@ fn invalid_and_unresolved_binds_do_not_mutate_graph() {
 #[test]
 fn diff_renames_deprecations_and_security_axis_breaking_cases() {
     let before = Scn::new()
-        .cmp_with("core", json!({ "visibility": "public" }))
+        .cmp_with(
+            "core",
+            json!({ "statement": "Core service.", "visibility": "public" }),
+        )
         .cmp("legacy")
         .build();
     let after = Scn::new()
         .cmp_with(
             "core_v2",
-            json!({ "aliases": ["core"], "visibility": "internal", "uses": [rc("legacy")] }),
+            json!({ "statement": "Core service.", "visibility": "internal", "uses": [rc("legacy")] }),
         )
         .cmp("legacy")
         .build();
@@ -1923,7 +1862,7 @@ fn diff_renames_deprecations_and_security_axis_breaking_cases() {
     assert_eq!(dep_diags.len(), 1);
     assert_eq!(dep_diags[0].rule, Rule::ArchDeprecatedCaller);
 
-    // Security axes, State.phases removal, and M7 default security.Bind normalization.
+    // Security axes, State.phases removal, and M7 default security.Label normalization.
     let sec_base = Scn::new()
         .sec_packs()
         .cmp("svc")
@@ -2080,8 +2019,8 @@ fn waiver_rule_is_strict_explicit_slug_only() {
         ("drift/*", true),
         ("*", true),
         ("bogus/not-a-rule", true),
-        ("model/config-gate", false),
-        ("model/invalid-waiver", false),
+        ("spec/config-gate", false),
+        ("spec/invalid-waiver", false),
         ("arch/deprecated-caller", false),
         ("bind/unowned-file", false),
     ] {
@@ -2092,7 +2031,7 @@ fn waiver_rule_is_strict_explicit_slug_only() {
             assert!(matches!(parsed, WR::Rule(r) if !r.is_waivable()));
         }
         let d = parsed.validate("change.bad", None).unwrap();
-        assert_eq!(d.rule, Rule::ModelInvalidWaiver, "{raw}");
+        assert_eq!(d.rule, Rule::SpecInvalidWaiver, "{raw}");
     }
 
     assert!(serde_json::from_value::<WR>(json!({ "kind": "invariant", "id": "safe" })).is_err());
@@ -2113,7 +2052,7 @@ fn waiver_rule_is_strict_explicit_slug_only() {
     assert_eq!(diags, ws.active_changes[0].validate_against(&ws.graph));
     let invalid: Vec<&str> = diags
         .iter()
-        .filter(|d| d.rule == Rule::ModelInvalidWaiver)
+        .filter(|d| d.rule == Rule::SpecInvalidWaiver)
         .map(|d| d.message.as_str())
         .collect();
     assert_eq!(invalid.len(), 3, "{diags:#?}");
@@ -2139,7 +2078,7 @@ fn challenged_assumptions_and_apply_waivers() {
     chg.waivers = vec![
         waiver(WR::Rule(Rule::ArchForbiddenDep), vec![caller.clone()]),
         waiver(WR::Rule(Rule::LintUnverifiedMeasure), vec![caller.clone()]),
-        waiver(WR::Rule(Rule::ModelUnresolvedRef), vec![caller.clone()]),
+        waiver(WR::Rule(Rule::SpecUnresolvedRef), vec![caller.clone()]),
     ];
 
     let mut ws = Workspace {
@@ -2158,13 +2097,13 @@ fn challenged_assumptions_and_apply_waivers() {
 
     let mut diags = vec![
         Diagnostic::new(Rule::ArchForbiddenDep, "temp dep").with_entity(caller.clone()),
-        Diagnostic::new(Rule::ModelUnresolvedRef, "unresolved").with_entity(caller),
+        Diagnostic::new(Rule::SpecUnresolvedRef, "unresolved").with_entity(caller),
     ];
     let report = ws.apply_waivers(&mut diags);
     assert_eq!(report.waived.len(), 1);
     assert_eq!(report.waived[0].diagnostic.rule, Rule::ArchForbiddenDep);
     assert_eq!(diags.len(), 1);
-    assert_eq!(diags[0].rule, Rule::ModelUnresolvedRef);
+    assert_eq!(diags[0].rule, Rule::SpecUnresolvedRef);
     assert!(
         report
             .unused_waivers
@@ -2303,9 +2242,9 @@ fn component_use_rules_and_target_keyed_diff() {
     );
     let g_bad = Graph::build([base, vec![cmp_repl_bad]].concat(), Vec::new());
     for (rule, needle) in [
-        (Rule::ModelInvalidDependency, "duplicate `uses`"),
-        (Rule::ModelInvalidDependency, "not implemented"),
-        (Rule::ModelInvalidDependency, "not owned"),
+        (Rule::SpecInvalidDependency, "duplicate `uses`"),
+        (Rule::SpecInvalidDependency, "not implemented"),
+        (Rule::SpecInvalidDependency, "not owned"),
         (Rule::ArchVisibility, "rdb_internal::raw_fd"),
         (Rule::ArchForbiddenDep, "rdb_internal::raw_fd"),
         (Rule::ArchStateAccess, "rdb::private_lock"),
@@ -2319,7 +2258,7 @@ fn component_use_rules_and_target_keyed_diff() {
             g_bad.diagnostics
         );
     }
-    assert!(!Rule::ModelInvalidDependency.is_waivable());
+    assert!(!Rule::SpecInvalidDependency.is_waivable());
 
     // Target-keyed diffing: upgrading a bare ref to an annotated Use, and rewording its purpose,
     // are both non-breaking, and only the touched field is reported.
@@ -2395,7 +2334,7 @@ fn component_use_rules_and_target_keyed_diff() {
 }
 
 #[test]
-fn inherited_forbid_provenance_and_alias_aware_target_diff() {
+fn inherited_forbid_provenance_and_renamed_target_diff() {
     let ent = make_entity;
     let inv_layer = ent(
         K::Invariant,
@@ -2451,13 +2390,13 @@ fn inherited_forbid_provenance_and_alias_aware_target_diff() {
     );
     assert!(
         g.diagnostics.iter().any(|d| {
-            d.rule == Rule::ModelInvalidDependency && d.message.contains("duplicate `forbids`")
+            d.rule == Rule::SpecInvalidDependency && d.message.contains("duplicate `forbids`")
         }),
         "{:#?}",
         g.diagnostics
     );
 
-    // Renaming a target through aliases leaves `uses`/`forbids` churn-free: only the newly added
+    // Renaming a target leaves `uses`/`forbids` churn-free: only the newly added
     // forbid reason is reported, and nothing is breaking.
     let net_before = ent(
         K::Component,
@@ -2468,10 +2407,17 @@ fn inherited_forbid_provenance_and_alias_aware_target_diff() {
         }),
     );
     let g_before = Graph::build(
-        vec![ent(K::Component, "rdb", json!({})), net_before],
+        vec![
+            ent(K::Component, "rdb", json!({"statement":"Snapshot store."})),
+            net_before,
+        ],
         Vec::new(),
     );
-    let snapshotter = ent(K::Component, "snapshotter", json!({ "aliases": ["rdb"] }));
+    let snapshotter = ent(
+        K::Component,
+        "snapshotter",
+        json!({ "statement":"Snapshot store." }),
+    );
     let net_after_rename = ent(
         K::Component,
         "net",
@@ -2484,7 +2430,7 @@ fn inherited_forbid_provenance_and_alias_aware_target_diff() {
     let diff_rename = g_before.diff(&g_after_rename, &[]);
     assert!(
         diff_rename.breaking_changes.is_empty(),
-        "alias rename + adding a forbid reason must not be breaking: {:#?}",
+        "rename + adding a forbid reason must not be breaking: {:#?}",
         diff_rename.breaking_changes
     );
     let net_key = key(K::Component, "net");
@@ -2629,12 +2575,12 @@ fn decisions_for_invariant_does_not_leak_scope_component_decisions() {
 
     // The enriched diagnostic carries the doc pointer and exactly the invariant's decisions.
     let diag = Diagnostic::new(
-        Rule::DriftInvariantChanged,
+        Rule::VerifyRerunRequired,
         "anchored code preserving wal_before_balance changed",
     )
     .with_entity(inv_key);
     let enriched = g.enrich_diagnostic(&diag);
-    assert_eq!(enriched.doc, "ael doc drift/invariant-changed");
+    assert_eq!(enriched.doc, "ael doc verify/rerun-required");
     assert!(!enriched.escalate_hint.contains("protobuf_audit"));
     assert_eq!(
         enriched
@@ -2766,7 +2712,7 @@ fn lock_drift_rules_are_non_waivable_and_guidance_never_suggests_waivers() {
     for rule in [
         Rule::DriftVerifierModified,
         Rule::DriftLabelModified,
-        Rule::DriftNeedsLock,
+        Rule::LockNeedsUpdate,
     ] {
         assert!(!rule.is_waivable(), "{rule} must be non-waivable");
         let (_, escalate) = rule.guidance();
@@ -2778,11 +2724,11 @@ fn lock_drift_rules_are_non_waivable_and_guidance_never_suggests_waivers() {
         let parsed: WaiverRule = rule.as_str().parse().unwrap();
         let diag = parsed
             .validate("chg_bad", None)
-            .expect("waiving a non-waivable lock rule must fail model/invalid-waiver");
-        assert_eq!(diag.rule, Rule::ModelInvalidWaiver);
+            .expect("waiving a non-waivable lock rule must fail spec/invalid-waiver");
+        assert_eq!(diag.rule, Rule::SpecInvalidWaiver);
     }
     assert!(Rule::DriftSignatureChanged.is_waivable());
-    assert!(Rule::DriftInvariantChanged.is_waivable());
+    assert!(Rule::VerifyRerunRequired.is_waivable());
 }
 
 #[test]
@@ -2794,9 +2740,9 @@ fn lock_mismatch_rules_default_to_error_and_needs_lock_to_warning() {
     ] {
         assert_eq!(rule.default_severity(), Severity::Error, "{rule}");
     }
-    assert_eq!(Rule::DriftNeedsLock.default_severity(), Severity::Warning);
+    assert_eq!(Rule::LockNeedsUpdate.default_severity(), Severity::Warning);
     assert_eq!(
-        Rule::DriftInvariantChanged.default_severity(),
+        Rule::VerifyRerunRequired.default_severity(),
         Severity::Warning
     );
     assert!("drift/stale-anchor".parse::<Rule>().is_err());

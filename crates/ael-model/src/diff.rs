@@ -1,4 +1,4 @@
-//! Pure graph-to-graph alias-aware semantic diff and breaking-change classification.
+//! Pure graph-to-graph rename-aware semantic diff and breaking-change classification.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
@@ -229,7 +229,7 @@ impl FieldCondition {
 /// Kind of change a [`ChangeRule`] matches.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ChangeMatch {
-    /// An entity present before is absent after (alias-matched renames are not removals).
+    /// An entity present before is absent after (inferred renames are not removals).
     EntityRemoved,
     /// A named field on an entity of one of `kinds` changed and `when` holds.
     Field {
@@ -272,7 +272,7 @@ impl ChangeRule {
 
     /// First row matching a change to `field` on an entity of `kind`.
     ///
-    /// `before` should already have references to alias-renamed entities rewritten to their new
+    /// `before` should already have references to renamed entities rewritten to their new
     /// ids, so a field that only follows a rename never matches.
     #[must_use]
     fn for_field(
@@ -341,7 +341,7 @@ pub static CHANGE_RULES: &[ChangeRule] = &[
     ChangeRule {
         tier: DiffTier::Breaking,
         matches: ChangeMatch::EntityRemoved,
-        statement: "Removing an entity of any kind is breaking; a rename declared through `aliases` is not a removal.",
+        statement: "Removing an entity of any kind is breaking; an inferred rename is not a removal.",
     },
     ChangeRule {
         tier: DiffTier::Breaking,
@@ -667,7 +667,51 @@ pub struct GraphDiff {
 }
 
 impl Graph {
-    /// Pure graph-to-graph semantic diff with alias-aware rename matching across revisions.
+    /// Infer same-kind renames only when the evidence identifies one pair in both directions.
+    #[must_use]
+    pub fn renames_to(&self, after: &Self) -> BTreeMap<EntityKey, EntityKey> {
+        let added: Vec<_> = after
+            .entities
+            .values()
+            .filter(|e| !self.entities.contains_key(&e.key))
+            .collect();
+        // Only one candidate per removed key can survive the uniqueness check.
+        let mut pairs = BTreeMap::new();
+        let mut counts = BTreeMap::new();
+        for old in self
+            .entities
+            .values()
+            .filter(|e| !after.entities.contains_key(&e.key))
+        {
+            for new in &added {
+                if old.key.kind != new.key.kind {
+                    continue;
+                }
+                let same_statement =
+                    !old.statement.trim().is_empty() && old.statement == new.statement;
+                let same_binding = self
+                    .impl_bindings
+                    .get(&old.key)
+                    .zip(after.impl_bindings.get(&new.key))
+                    .is_some_and(|(a, b)| {
+                        (!a.code.is_empty() && a.code == b.code)
+                            || (!a.verified_by.is_empty() && a.verified_by == b.verified_by)
+                    });
+                if same_statement || same_binding {
+                    *counts.entry(&old.key).or_insert(0) += 1;
+                    *counts.entry(&new.key).or_insert(0) += 1;
+                    pairs.insert(&old.key, &new.key);
+                }
+            }
+        }
+        pairs
+            .into_iter()
+            .filter(|(a, b)| counts[a] == 1 && counts[b] == 1)
+            .map(|(a, b)| (a.clone(), b.clone()))
+            .collect()
+    }
+
+    /// Pure graph-to-graph semantic diff with automatic rename matching across revisions.
     ///
     /// Diffs entities using [`Entity::to_raw_map`] plus merged `impl`/`security` overlays so typed
     /// core fields, overlay bindings, and repo-local `.ael/ext/*.k` `extra` fields are compared cleanly.
@@ -690,73 +734,23 @@ struct GraphDiffer<'a> {
     before: &'a Graph,
     after: &'a Graph,
     rename_old_to_new: BTreeMap<EntityKey, EntityKey>,
-    rename_new_to_old: BTreeMap<EntityKey, EntityKey>,
 }
 
 impl<'a> GraphDiffer<'a> {
     fn new(before: &'a Graph, after: &'a Graph) -> Self {
-        let before_keys: BTreeSet<&EntityKey> = before.entities.keys().collect();
-        let after_keys: BTreeSet<&EntityKey> = after.entities.keys().collect();
-
-        let removed_only: BTreeSet<&EntityKey> =
-            before_keys.difference(&after_keys).copied().collect();
-        let added_only: BTreeSet<&EntityKey> =
-            after_keys.difference(&before_keys).copied().collect();
-
-        // Match alias-based renames between `removed_only` and `added_only`.
-        let mut rename_old_to_new: BTreeMap<EntityKey, EntityKey> = BTreeMap::new();
-        let mut matched_old: BTreeSet<EntityKey> = BTreeSet::new();
-        let mut matched_new: BTreeSet<EntityKey> = BTreeSet::new();
-
-        // Forward rename: `after` entity declares an alias equal to `before` entity's id.
-        for new_key in &added_only {
-            let Some(after_entity) = after.entities.get(*new_key) else {
-                continue;
-            };
-            for alias in &after_entity.aliases {
-                let candidate_old = EntityKey::from_id(new_key.kind, alias.clone());
-                if removed_only.contains(&candidate_old) && !matched_old.contains(&candidate_old) {
-                    matched_old.insert(candidate_old.clone());
-                    matched_new.insert((*new_key).clone());
-                    rename_old_to_new.insert(candidate_old, (*new_key).clone());
-                    break;
-                }
-            }
-        }
-
-        // Reverse rename (diffing newer -> older): `before` entity declares an alias equal to `after`'s id.
-        for old_key in &removed_only {
-            if matched_old.contains(*old_key) {
-                continue;
-            }
-            let Some(before_entity) = before.entities.get(*old_key) else {
-                continue;
-            };
-            for alias in &before_entity.aliases {
-                let candidate_new = EntityKey::from_id(old_key.kind, alias.clone());
-                if added_only.contains(&candidate_new) && !matched_new.contains(&candidate_new) {
-                    matched_old.insert((*old_key).clone());
-                    matched_new.insert(candidate_new.clone());
-                    rename_old_to_new.insert((*old_key).clone(), candidate_new);
-                    break;
-                }
-            }
-        }
-
-        let rename_new_to_old: BTreeMap<EntityKey, EntityKey> = rename_old_to_new
-            .iter()
-            .map(|(old_k, new_k)| (new_k.clone(), old_k.clone()))
-            .collect();
-
         Self {
             before,
             after,
-            rename_old_to_new,
-            rename_new_to_old,
+            rename_old_to_new: before.renames_to(after),
         }
     }
 
     fn diff(&self, drift_findings: &[Diagnostic]) -> GraphDiff {
+        let rename_new_to_old: BTreeMap<_, _> = self
+            .rename_old_to_new
+            .iter()
+            .map(|(old, new)| (new, old))
+            .collect();
         let mut all_keys: BTreeSet<&EntityKey> = BTreeSet::new();
         all_keys.extend(self.before.entities.keys());
         all_keys.extend(self.after.entities.keys());
@@ -770,26 +764,23 @@ impl<'a> GraphDiffer<'a> {
                 // Emitted when visiting its matched `new_key` for deterministic key ordering.
                 continue;
             }
-            if let Some(old_key) = self.rename_new_to_old.get(key) {
-                if let (Some(a), Some(b)) = (
-                    self.before.entities.get(old_key),
-                    self.after.entities.get(key),
-                ) {
-                    touched_before.insert(old_key.clone());
-                    touched_after.insert(key.clone());
-                    let fields: Vec<FieldChange> = self
-                        .diff_entity_with_overlays(old_key, a, key, b)
-                        .into_iter()
-                        .filter(|fc| !matches!(fc.field.as_str(), "id" | "aliases"))
-                        .collect();
-                    changes.push(EntityChange::RenamedEntity {
-                        key: key.clone(),
-                        from_key: old_key.clone(),
-                        from_title: a.title.clone(),
-                        title: b.title.clone(),
-                        fields,
-                    });
-                }
+            if let Some(&old_key) = rename_new_to_old.get(key) {
+                let a = &self.before.entities[old_key];
+                let b = &self.after.entities[key];
+                touched_before.insert(old_key.clone());
+                touched_after.insert(key.clone());
+                let fields: Vec<FieldChange> = self
+                    .diff_entity_with_overlays(old_key, a, key, b)
+                    .into_iter()
+                    .filter(|fc| fc.field != "id")
+                    .collect();
+                changes.push(EntityChange::RenamedEntity {
+                    key: key.clone(),
+                    from_key: old_key.clone(),
+                    from_title: a.title.clone(),
+                    title: b.title.clone(),
+                    fields,
+                });
                 continue;
             }
 
@@ -1159,7 +1150,7 @@ impl<'a> GraphDiffer<'a> {
         for fc in fields {
             let norm_before = fc.before.as_ref().map(|v| self.normalize_renamed_refs(v));
             if norm_before.as_ref() == fc.after.as_ref() {
-                // Field only changed to follow an alias-matched rename.
+                // Field only changed to follow an inferred rename.
                 continue;
             }
             let Some(row) =

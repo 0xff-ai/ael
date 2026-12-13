@@ -3,9 +3,6 @@
 {% if let Some(sub) = report.subtype %}
 - **Subtype:** `{{ sub }}`
 {%- endif %}
-{%- if !report.aliases.is_empty() %}
-- **Aliases:** {{ report.aliases|join(", ") }}
-{%- endif %}
 {%- if let Some(owner) = report.owning_component %}
 - **Owning component:** `{{ owner }}`
 {%- endif %}

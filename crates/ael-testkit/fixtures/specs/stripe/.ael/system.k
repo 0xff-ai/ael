@@ -400,31 +400,31 @@ impl.Bind(ref.component("ledger").operation("post_ledger_journal")) {
 
 # --- Security Pack Bindings ---
 
-security.Bind(ref.interface("public_payments_api")) {
+security.Label(ref.interface("public_payments_api")) {
     integrity = "untrusted"
     confidentiality = "public"
 }
 
-security.Bind(ref.component("card_network")) {
+security.Label(ref.component("card_network")) {
     privilege = "untrusted"
 }
 
-security.Bind(ref.component("card_vault")) {
+security.Label(ref.component("card_vault")) {
     privilege = "privileged"
 }
 
-security.Bind(ref.component("card_vault").state("tokenized_cards")) {
+security.Label(ref.component("card_vault").state("tokenized_cards")) {
     confidentiality = "secret"
 }
 
-security.Bind(ref.component("ledger").state("ledger_entries")) {
+security.Label(ref.component("ledger").state("ledger_entries")) {
     integrity = "validated"
 }
 
-security.Bind(ref.component("payment_intents").operation("confirm_payment_intent")) {
+security.Label(ref.component("payment_intents").operation("confirm_payment_intent")) {
     sanitizes = [ref.invariant("authenticated_payment_request")]
 }
 
-security.Bind(ref.component("payment_intents").operation("refund_payment")) {
+security.Label(ref.component("payment_intents").operation("refund_payment")) {
     sanitizes = [ref.invariant("authenticated_payment_request")]
 }
