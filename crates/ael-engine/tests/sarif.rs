@@ -149,7 +149,7 @@ fn sarif_evaluated_clean() {
     let repo = workspace();
     let report = check(&repo, &CheckOptions::default());
     assert!(matches!(report.outcome, CheckOutcome::Evaluated(_)));
-    assert!(report.diagnostics().is_empty(), "{}", report.render_text());
+    assert!(report.diagnostics().is_empty(), "{report:?}");
     validate(&report, &repo);
 }
 
@@ -164,7 +164,7 @@ fn sarif_forbidden_dep_preserves_guidance_and_fingerprint_across_commits() {
             .unwrap()
             .iter()
             .find(|r| r["ruleId"] == Rule::ArchForbiddenDep.as_str())
-            .unwrap_or_else(|| panic!("{}", report.render_text()));
+            .unwrap_or_else(|| panic!("{report:?}"));
         let diagnostic = report
             .diagnostics()
             .iter()

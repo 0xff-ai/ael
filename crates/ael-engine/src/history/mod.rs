@@ -1,7 +1,6 @@
 //! Live `Decision` and Git commit provenance walker across entity aliases (`ael history`).
 
 mod git_provenance;
-mod render;
 
 use std::path::Path;
 
@@ -12,14 +11,14 @@ pub use ael_model::views::{
 };
 use serde::{Deserialize, Serialize};
 
-use crate::contract::{ItemError, join_items};
+use crate::contract::ItemError;
 use crate::error::EngineResult;
 use crate::history::git_provenance::EntityProvenanceTracer;
 
 /// Complete provenance and rationale report for an entity (`ael history <id>`).
 ///
 /// Wraps [`ael_model::views::HistoryReport`] transparently on the wire while adding local Git
-/// provenance tracing and Markdown rendering.
+/// provenance tracing.
 #[derive(
     Debug,
     Clone,
@@ -29,6 +28,10 @@ use crate::history::git_provenance::EntityProvenanceTracer;
     schemars::JsonSchema,
     derive_more::Deref,
     derive_more::DerefMut,
+)]
+// Keep the description in the published JSON schema stable.
+#[schemars(
+    description = "Complete provenance and rationale report for an entity (`ael history <id>`).\n\nWraps [`ael_model::views::HistoryReport`] transparently on the wire while adding local Git\nprovenance tracing and Markdown rendering."
 )]
 pub struct HistoryReport {
     #[serde(flatten)]
@@ -81,17 +84,4 @@ pub enum HistoryBatchItem {
         target: String,
         error: ItemError,
     },
-}
-
-impl HistoryBatch {
-    /// Render every item in request order. `full` adds whole commit messages.
-    #[must_use]
-    pub fn render_markdown(&self, full: bool) -> String {
-        join_items(self.items.iter().map(|item| match item {
-            HistoryBatchItem::Ok { history, .. } => history.render_markdown_with_options(full),
-            HistoryBatchItem::Error { target, error } => {
-                format!("# History: `{target}`\n\n> {}", error.message)
-            }
-        }))
-    }
 }

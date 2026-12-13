@@ -7,7 +7,6 @@ use std::path::Path;
 use ael_ast::model::{TypeScriptBindings, TypeScriptExports};
 use ael_ast::paths::dir_of;
 use ael_ast::{ImportRef, LanguageId, SymbolIndex, SymbolSpan, normalize_repo_path};
-use askama::Template;
 use serde::{Deserialize, Serialize};
 
 use crate::bound::BoundWorkspace;
@@ -1102,31 +1101,6 @@ impl RepoScan {
             tests,
         })
     }
-
-    /// Render the scan report as bounded Markdown.
-    #[must_use]
-    pub fn render_markdown(&self) -> String {
-        let show = |name: &str| -> bool {
-            self.selected_section
-                .as_deref()
-                .is_none_or(|sel| sel == name)
-        };
-        let template = ScanTemplate {
-            report: self,
-            show_manifests: (self.selected_section.is_none()
-                || self.selected_section.as_deref() == Some("units"))
-                && (!self.build_units.items.is_empty() || self.manifests.codeowners_file.is_some()),
-            show_groups: show("groups"),
-            show_cycles: self.selected_section.is_none() && !self.cycles.is_empty(),
-            show_one_way: show("one-way"),
-            show_external: show("external"),
-            show_hotspots: self.git.has_usable_history() && show("hotspots"),
-            show_cochange: self.git.has_usable_history() && show("cochange"),
-            show_symbols: self.symbols.is_some() && show("symbols"),
-            show_tests: self.tests.is_some() && show("tests"),
-        };
-        template.render().expect("scan template renders")
-    }
 }
 
 #[derive(Serialize)]
@@ -1335,21 +1309,6 @@ pub fn render_scan_jsonl(
     }
 
     out
-}
-
-#[derive(Template)]
-#[template(path = "scan.md", escape = "none")]
-struct ScanTemplate<'a> {
-    report: &'a RepoScan,
-    show_manifests: bool,
-    show_groups: bool,
-    show_cycles: bool,
-    show_one_way: bool,
-    show_external: bool,
-    show_hotspots: bool,
-    show_cochange: bool,
-    show_symbols: bool,
-    show_tests: bool,
 }
 
 #[cfg(test)]

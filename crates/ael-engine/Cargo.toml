@@ -10,7 +10,6 @@ ael-ast.workspace = true
 ael-kcl.workspace = true
 ael-model = { workspace = true, features = ["schema"] }
 anyhow.workspace = true
-askama.workspace = true
 blake3.workspace = true
 derive_more.workspace = true
 fs-err.workspace = true

@@ -2,7 +2,6 @@
 
 mod anchors;
 mod expand;
-mod render;
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -38,10 +37,10 @@ pub struct ContextOptions {
     pub scope: ContextScope,
 }
 
-/// Deterministic, self-renderable context envelope tailored for an engineering target.
+/// Deterministic context envelope tailored for an engineering target.
 ///
-/// Wraps [`ael_model::views::ContextEnvelope`] transparently on the wire while carrying internal
-/// rendering metadata used by `ael-engine`.
+/// Wraps [`ael_model::views::ContextEnvelope`] transparently on the wire while carrying metadata
+/// for native rendering.
 #[derive(
     Debug,
     Clone,
@@ -50,6 +49,10 @@ pub struct ContextOptions {
     schemars::JsonSchema,
     derive_more::Deref,
     derive_more::DerefMut,
+)]
+// Keep the description in the published JSON schema stable.
+#[schemars(
+    description = "Deterministic, self-renderable context envelope tailored for an engineering target.\n\nWraps [`ael_model::views::ContextEnvelope`] transparently on the wire while carrying internal\nrendering metadata used by `ael-engine`."
 )]
 pub struct ContextEnvelope {
     #[serde(flatten)]

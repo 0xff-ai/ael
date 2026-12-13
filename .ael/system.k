@@ -441,7 +441,7 @@ ael.Component("ael_engine") {
     aliases = ["drift", "evolution"]
     title = "AEL Engine"
     parent = ref.component("core")
-    statement = "Stateful synchronous session engine joining KCL specs, Tree-sitter ASTs, and Git history for check, lock, contract, map, context, diff, history, scan, and reconcile. Supplies live ontology, rule, language, and manifest references."
+    statement = "Stateful synchronous session engine joining KCL specs, Tree-sitter ASTs, and Git history to compute typed reports for check, lock, contract, map, context, diff, history, scan, and reconcile. Supplies live ontology, rule, language, and manifest references."
     uses = [
         ael.Use(ref.component("ael_model")) {
             purpose = "Builds semantic graphs, evaluates static rules, computes diffs, and serializes lockfiles."
@@ -486,7 +486,7 @@ ael.Component("ael_engine") {
 ael.Component("ael_cli") {
     title = "AEL CLI & Daemon"
     parent = ref.component("cli_and_dist")
-    statement = "Command-line entrypoint, handbook and reference dispatcher for `ael doc`, per-worktree UDS/HTTP Workbench daemon, Claude Code and Git pre-commit hooks, interactive setup, doctor, and watch loop."
+    statement = "Native text and Markdown report presentation with Askama, command-line entrypoint, handbook and reference dispatcher for `ael doc`, per-worktree UDS/HTTP Workbench daemon, Claude Code and Git pre-commit hooks, interactive setup, doctor, and watch loop."
     uses = [
         ael.Use(ref.component("ael_engine")) {
             purpose = "Delegates all check, lock, contract, map, context, diff, history, scan, and reconcile operations to Engine. Combines live reference data with handbook chapters and command help."
@@ -675,7 +675,10 @@ impl.Bind(ref.component("ael_engine")) {
 }
 
 impl.Bind(ref.component("ael_cli")) {
-    owns = [impl.glob("crates/ael-cli/src/**", purpose = "CLI commands, per-worktree UDS/HTTP daemon, hooks, setup, doctor, and watch.")]
+    owns = [
+        impl.glob("crates/ael-cli/src/**", purpose = "CLI commands, per-worktree UDS/HTTP daemon, hooks, setup, doctor, and watch.")
+        impl.glob("crates/ael-cli/templates/**", purpose = "Askama templates for native CLI and daemon reports.")
+    ]
 }
 
 impl.Bind(ref.component("ael_wasm")) {
@@ -744,7 +747,7 @@ impl.Bind(ref.invariant("non_waivable_trust_rules")) {
     verified_by = [
         impl.symbol("lock_drift_rules_are_non_waivable_and_guidance_never_suggests_waivers", file = "crates/ael-model/src/tests.rs")
         impl.symbol("waiver_rule_is_strict_explicit_slug_only", file = "crates/ael-model/src/tests.rs")
-        impl.symbol("non_waivable_lock_waiver_fails_check_and_diff_while_waivable_drift_waiver_applies_in_both", file = "crates/ael-engine/tests/it/drift_change_diff.rs")
+        impl.symbol("non_waivable_lock_waiver_fails_check_and_diff_while_waivable_drift_waiver_applies_in_both", file = "crates/ael-cli/src/render/tests/diff.rs")
     ]
 }
 

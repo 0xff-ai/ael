@@ -92,9 +92,8 @@ fn only_new() -> CheckOptions {
     }
 }
 
-/// Assert that `report` passed, showing the rendered check on failure.
 fn assert_passed(report: &CheckReport) {
-    assert!(report.passed(), "{}", report.render_text());
+    assert!(report.passed(), "{report:?}");
 }
 
 /// The ids of the decisions that govern `diag`.
@@ -276,7 +275,7 @@ fn spec_changes_against_a_base_with_ael_need_acceptance() {
 
     // Accepting the change clears `model/readonly-spec` and the check passes.
     let accepted = engine.check(&accepted_opts()).unwrap();
-    assert!(accepted.passed(), "{}", accepted.render_text());
+    assert!(accepted.passed(), "{accepted:?}");
     assert_no_rule(
         accepted.diagnostics(),
         Rule::ModelReadonlySpec,
@@ -341,7 +340,7 @@ fn accepting_a_spec_that_fails_to_compile_shows_its_errors() {
     let plain = engine.check(&CheckOptions::default()).unwrap();
     assert!(plain.is_readonly_spec_violation());
     let schema_errors = error_count_of(&plain, Rule::ModelSchema);
-    assert!(schema_errors > 0, "{}", plain.render_text());
+    assert!(schema_errors > 0, "{plain:?}");
 
     // `--yes` accepts the `.ael/` change but neither hides nor adds schema errors.
     let accepted = engine.check(&accepted_opts()).unwrap();
@@ -359,14 +358,13 @@ fn a_spec_change_that_cannot_load_blocks_the_check_until_accepted() {
 
     let blocked = engine.check(&CheckOptions::default()).unwrap();
     let ael_engine::CheckOutcome::ReadonlySpecBlocked { diagnostics } = &blocked.outcome else {
-        panic!("{}", blocked.render_text());
+        panic!("{blocked:?}");
     };
     assert!(
         diagnostics
             .iter()
             .any(|d| d.rule == Rule::ModelReadonlySpec && d.message.contains(".ael/kcl.mod")),
-        "{}",
-        blocked.render_text()
+        "{blocked:?}"
     );
 
     let err = engine.check(&accepted_opts()).unwrap_err();
@@ -384,7 +382,7 @@ fn spec_is_writable_when_the_base_has_no_ael() {
     write_minimal_workspace(&repo);
 
     let report = check(&repo, &frozen_head_opts());
-    assert!(report.passed(), "{}", report.render_text());
+    assert!(report.passed(), "{report:?}");
     assert_no_rule(
         report.diagnostics(),
         Rule::ModelReadonlySpec,
@@ -397,7 +395,7 @@ fn an_implicit_base_is_absent_before_the_first_commit_or_outside_git() {
     for repo in [TestRepo::new(), TestRepo::non_git()] {
         write_minimal_workspace(&repo);
         let report = check(&repo, &CheckOptions::default());
-        assert!(report.passed(), "{}", report.render_text());
+        assert!(report.passed(), "{report:?}");
         let report = check(&repo, &only_new());
         assert!(report.passed() && report.known == Some(KnownFindings::default()));
 
@@ -508,7 +506,7 @@ change.Change("freeze_legacy") {
 
     let report = check(&repo, &CheckOptions::default());
     let frozen = has_rule(&report, Rule::ArchDeprecatedCaller);
-    assert!(frozen, "{}", report.render_text());
+    assert!(frozen, "{report:?}");
     assert_no_rule(report.diagnostics(), Rule::ArchForbiddenDep, "waived rule");
     let eval = report.evaluated().unwrap();
     assert_eq!(eval.change_report.waived.len(), 1);
@@ -970,14 +968,12 @@ impl.Bind(ref.component("healthy")) { owns = [impl.glob("src/healthy.rs")] }
         context_of(&mut engine, healthy),
         history_of(&mut engine, healthy),
     );
-    for (errors, rendered) in [
-        (show.compile_errors().len(), show.render_markdown()),
-        (ctx.compile_errors.len(), ctx.render_markdown()),
-        (history.compile_errors.len(), history.render_markdown()),
+    for errors in [
+        show.compile_errors(),
+        &ctx.compile_errors,
+        &history.compile_errors,
     ] {
-        assert_eq!(errors, 1, "{rendered}");
-        assert!(rendered.starts_with("> **Warning:**"), "{rendered}");
-        assert!(rendered.contains("`component.healthy`"), "{rendered}");
+        assert_eq!(errors.len(), 1, "{errors:?}");
     }
 
     // 4. `check` locates the `model/schema` error.
@@ -1121,44 +1117,6 @@ pub fn entry() {
 }
 
 #[test]
-fn check_banner_doc_hints_resolved_verifiers_readonly_helper_and_barrel_file_note() {
-    let mut repo = TestRepo::new();
-    repo.with_kcl_mod("demo", &[])
-        .spec(
-            "system.k",
-            &kcl(r#"
-ael.Component("core") { title = "Fixture", statement = "Core service." }
-ael.Invariant("safe") { category = "safety", title = "Fixture", statement = "Safety invariant.", scope = [ref.component("core")] }
-ael.Operation(ref.component("core"), "run") { title = "Fixture", statement = "Run work.", preserves = [ref.invariant("safe")] }
-impl.Bind(ref.component("core")) { owns = [impl.glob("src/core/**")] }
-impl.Bind(ref.component("core").operation("run")) { code = [impl.symbol("run_work")] }
-impl.Bind(ref.invariant("safe")) { verified_by = [impl.symbol("test_present"), impl.symbol("test_missing")] }
-"#),
-        )
-        .write("src/core/mod.rs", "pub fn run_work() -> i32 { 1 }\n")
-        .write("src/lib.rs", "pub mod core;\n")
-        .write("tests/core_tests.rs", "#[test]\nfn test_present() {}\n");
-    repo.commit("baseline");
-
-    // The banner names no role and reports resolved verifiers with their `doc:` hints.
-    let report = check(&repo, &CheckOptions::default());
-    assert!(!report.is_readonly_spec_violation());
-    let eval = report.evaluated().expect("evaluated check");
-    assert_eq!((eval.resolved_verifiers, eval.total_verifiers), (1, 2));
-    let text = report.render_text();
-    assert!(text.starts_with("ael check: "), "{text}");
-    let resolved = text.contains("verified by: 1/2 anchors resolved");
-    assert!(resolved, "missing resolved verifiers summary:\n{text}");
-    let hint = text.contains("doc: ael doc bind/missing-verifier");
-    assert!(hint, "missing doc hint in rendered diagnostics:\n{text}");
-
-    // An explicit `HEAD` base over a clean `.ael/` is no violation and keeps the banner.
-    let frozen = check(&repo, &frozen_head_opts());
-    assert!(!frozen.is_readonly_spec_violation());
-    assert!(frozen.render_text().starts_with("ael check: "));
-}
-
-#[test]
 fn lock_is_current_tracks_missing_current_and_stale_lockfile_without_writing() {
     let mut repo = TestRepo::new();
     write_minimal_workspace(&repo);
@@ -1279,7 +1237,7 @@ fn computes_without_api() {
     );
     repo.spec("system.k", &contradictory);
     let report = engine.check(&options).unwrap();
-    assert!(!report.passed(), "{}", report.render_text());
+    assert!(!report.passed(), "{report:?}");
     assert_error(&report, Rule::ArchForbiddenDep, "component.api");
 
     repo.spec("system.k", MODEL)
@@ -1289,8 +1247,7 @@ fn computes_without_api() {
     let report = engine.check(&strict_opts()).unwrap();
     assert!(
         report.passed() && report.diagnostics().is_empty(),
-        "{}",
-        report.render_text()
+        "{report:?}"
     );
 }
 
@@ -1450,7 +1407,7 @@ impl.Bind(ref.component("journal")) { owns = [impl.glob("src/journal/**")] }
 
     let report = check(&repo, &CheckOptions::default());
     let errors = error_count_of(&report, Rule::ArchForbiddenDep);
-    assert_eq!(errors, 2, "{}", report.render_text());
+    assert_eq!(errors, 2, "{report:?}");
     let reexport = diag_in(&report, Rule::ArchForbiddenDep, "reexp.rs").expect("reexp.rs");
     let hop = "re-exported at `src/lib.rs:3` from `src/tx/mod.rs`";
     assert!(reexport.message.contains(hop), "{}", reexport.message);
@@ -1480,7 +1437,7 @@ impl.Bind(ref.component("app")) { owns = [impl.glob("crates/app/src/**")] }
 
     let report = check(&workspace, &CheckOptions::default());
     let forbidden = diag_in(&report, Rule::ArchForbiddenDep, "crates/app/src/lib.rs");
-    let forbidden = forbidden.unwrap_or_else(|| panic!("{}", report.render_text()));
+    let forbidden = forbidden.unwrap_or_else(|| panic!("{report:?}"));
     assert!(
         forbidden.message.contains("component.core"),
         "{forbidden:?}"
@@ -1534,7 +1491,7 @@ impl.Bind(ref.component("auth_plugins")) { owns = [impl.glob("src/plugins/*-auth
     for dir in ["hmac-auth", "custom"] {
         let path = format!("src/plugins/{dir}/index.ts");
         let found = has_rule_in(&report, Rule::ArchForbiddenDep, &path);
-        assert!(found, "{dir}: {}", report.render_text());
+        assert!(found, "{dir}: {report:?}");
     }
 }
 
@@ -1590,7 +1547,7 @@ impl.Bind(ref.component("core").operation("run")) { code = [impl.symbol("run")] 
     // Without a lockfile the shared anchor is one finding, not one per binding.
     let unlocked = engine.check(&CheckOptions::default()).unwrap();
     let [missing] = unlocked.diagnostics() else {
-        panic!("{}", unlocked.render_text());
+        panic!("{unlocked:?}");
     };
     assert_eq!(missing.rule, Rule::DriftNeedsLock);
     let needs_lock = missing.message.contains("`.ael/ael.lock` is missing");
@@ -1600,7 +1557,7 @@ impl.Bind(ref.component("core").operation("run")) { code = [impl.symbol("run")] 
     repo.write("src/lib.rs", "pub fn run() -> u64 { 2 }\n");
     let report = engine.check(&CheckOptions::default()).unwrap();
     let [drift] = report.diagnostics() else {
-        panic!("{}", report.render_text());
+        panic!("{report:?}");
     };
     assert_eq!(drift.rule, Rule::DriftSignatureChanged);
     assert_eq!(drift.severity, Severity::Error);
@@ -1619,15 +1576,11 @@ fn only_new_check_includes_gitignored_tracked_source_in_the_baseline() {
 
     let mut engine = engine(&repo);
     let report = engine.check(&CheckOptions::default()).unwrap();
-    assert!(
-        has_rule(&report, Rule::BindUnownedFile),
-        "{}",
-        report.render_text()
-    );
+    assert!(has_rule(&report, Rule::BindUnownedFile), "{report:?}");
 
     // `.gitignore` does not remove a tracked file from the base, so only-new shows nothing new.
     let report = engine.check(&only_new()).unwrap();
-    assert!(report.diagnostics().is_empty(), "{}", report.render_text());
+    assert!(report.diagnostics().is_empty(), "{report:?}");
     assert!(!report.passed());
 }
 
@@ -1639,7 +1592,7 @@ fn only_new_check_counts_known_findings_and_keeps_the_full_verdict() {
     repo.commit("base with an unowned file");
 
     let report = check(&repo, &only_new());
-    assert!(report.diagnostics().is_empty(), "{}", report.render_text());
+    assert!(report.diagnostics().is_empty(), "{report:?}");
     assert_eq!(
         report.known,
         Some(KnownFindings {
@@ -1679,13 +1632,9 @@ impl.Bind(ref.component("private")) { owns = [impl.glob("src/private.rs")] }
         "// Barrel.\nmod private;\nmod caller;\npub use private::Secret;\n",
     );
     let report = engine.check(&CheckOptions::default()).unwrap();
-    assert!(
-        has_rule(&report, Rule::ArchForbiddenDep),
-        "{}",
-        report.render_text()
-    );
+    assert!(has_rule(&report, Rule::ArchForbiddenDep), "{report:?}");
     let report = engine.check(&only_new()).unwrap();
-    assert!(report.diagnostics().is_empty(), "{}", report.render_text());
+    assert!(report.diagnostics().is_empty(), "{report:?}");
 }
 
 #[test]
@@ -1817,7 +1766,7 @@ impl.Bind(ref.component("adapter")) { owns = [impl.glob("src/adapter.ts")] }
 
     let report = engine.check(&CheckOptions::default()).unwrap();
     let diag = diag_in(&report, Rule::ArchForbiddenDep, "src/middleware.ts");
-    let diag = diag.unwrap_or_else(|| panic!("{}", report.render_text()));
+    let diag = diag.unwrap_or_else(|| panic!("{report:?}"));
     // Only the decision motivated by the violated constraint explains the boundary.
     assert_eq!(decision_ids(diag), ["adapter_boundary"]);
 }

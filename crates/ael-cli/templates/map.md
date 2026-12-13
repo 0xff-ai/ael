@@ -11,7 +11,7 @@ Component IDs omit `component.`. A forbid covers the subtrees of both components
 | Component | Parent | Owns | Forbids | Statement |
 | --- | --- | --- | --- | --- |
 {%- for component in map.components %}
-| {{ crate::render::md_cell(component.id) }} | {{ crate::render::md_cell(component.parent.as_deref().unwrap_or("")) }} | {{ component.owns_markdown() }} | {{ component.forbids_markdown() }} | {{ crate::render::md_cell(component.statement) }} |
+| {{ crate::render::md_cell(component.id) }} | {{ crate::render::md_cell(component.parent.as_deref().unwrap_or("")) }} | {{ self::owns_markdown(component) }} | {{ self::forbids_markdown(component) }} | {{ crate::render::md_cell(component.statement) }} |
 {%- endfor %}
 {%- if !map.external_components.is_empty() %}
 

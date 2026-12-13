@@ -259,7 +259,7 @@ impl CliRpc for CliContextRequest {
         };
         let envelope = engine.context(&self.targets, &opts)?;
         Ok(RenderedContext {
-            markdown: envelope.render_markdown(),
+            markdown: crate::render::context(&envelope),
             envelope,
         })
     }

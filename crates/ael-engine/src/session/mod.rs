@@ -45,7 +45,7 @@ use crate::spec_fs::SpecDir;
 pub use self::reports::{
     CheckOptions, CheckOutcome, CheckReport, DepthAdvisory, EngineConfig, EvaluatedCheck,
     FindingId, KnownFindings, LockDelta, LockReport, RefreshStatus, ShowEntityDetail, ShowQuery,
-    ShowReport, SourceSlice,
+    ShowReport, SourceSlice, binding_guidance, split_reexport_location,
 };
 
 pub(crate) const MAX_SOURCE_BYTES: u64 = 2 * 1024 * 1024;
@@ -627,7 +627,7 @@ impl Engine {
         Ok(crate::history::HistoryBatch { items })
     }
 
-    /// Build a deterministic, self-renderable [`ContextEnvelope`] for `queries`.
+    /// Build a deterministic [`ContextEnvelope`] for `queries`.
     ///
     /// # Errors
     /// Returns an error if `.ael/` is missing or fails to compile.

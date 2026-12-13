@@ -1222,7 +1222,7 @@ fn initialize_setup(root: &Path, plan: SetupPlan, out: &mut impl io::Write) -> R
         engine.check(&CheckOptions::default())
     })?;
     if !report.passed() {
-        print!("{}", report.render_text());
+        print!("{}", crate::render::check(&report));
         return Ok(false);
     }
     write_ok(
