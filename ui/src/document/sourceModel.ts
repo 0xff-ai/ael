@@ -150,7 +150,7 @@ export function sourceAnchors(
         symbol: s.symbol,
         start,
         end: Math.max(start, end),
-        purpose: s.purposes ? purposes?.join(' ') : (s.purpose ?? undefined),
+        purpose: purposes?.join(' '),
         dirty: false,
       });
     }

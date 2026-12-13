@@ -314,20 +314,8 @@ impl<'a> SymbolBindings<'a> {
 
     /// Project declared bindings. A source index supplies the span, signature and lock state.
     #[must_use]
-    pub fn anchor(
-        &self,
-        symbol: String,
-        operations: &BTreeMap<String, OperationContractDto>,
-    ) -> AnchoredSymbolDto {
+    pub fn anchor(&self, symbol: String) -> AnchoredSymbolDto {
         let entities: Vec<_> = self.owners().map(ToString::to_string).collect();
-        // The first purpose and first operation can come from different owners.
-        let purpose = self
-            .by_owner
-            .values()
-            .flatten()
-            .next()
-            .copied()
-            .map(str::to_owned);
         let purposes = self
             .by_owner
             .iter()
@@ -344,8 +332,6 @@ impl<'a> SymbolBindings<'a> {
             lines: [0, 0],
             signature: None,
             lock_state: LockState::Unavailable,
-            purpose,
-            operation: entities.iter().find_map(|key| operations.get(key)).cloned(),
             entities,
             purposes,
         }
@@ -365,11 +351,6 @@ pub struct AnchoredSymbolDto {
     /// Distinct purposes per owner. An owner with no purpose has no entry.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub purposes: BTreeMap<String, Vec<String>>,
-    /// First declared purpose in owner order for clients that read a single purpose.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub purpose: Option<String>,
-    /// First operation in owner order. Use `EditContract.operations` for all bodies.
-    pub operation: Option<OperationContractDto>,
 }
 
 /// Signature lock status for an [`AnchoredSymbolDto`].

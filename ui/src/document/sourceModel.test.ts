@@ -39,7 +39,6 @@ const contractAnchor = (over: Partial<AnchoredSymbolDto>): AnchoredSymbolDto => 
   lock_state: 'match',
   entities: ['component.pager'],
   lines: [10, 20],
-  operation: null,
   signature: null,
   symbol: 'src::pager::Pager',
   ...over,
@@ -152,7 +151,6 @@ describe('sourceAnchors', () => {
   it('keeps the purposes of shared code with the entity that declared them', () => {
     const shared = contractAnchor({
       entities: ['component.pager', 'interface.journal', 'operation.pager::write'],
-      purpose: 'Owns the journal.',
       purposes: {
         'component.pager': ['Owns the journal.'],
         'operation.pager::write': ['Appends pages.', 'Syncs the journal.'],
@@ -176,7 +174,7 @@ describe('sourceAnchors', () => {
       contractAnchor({
         entities: ['interface.journal', 'component.pager'],
         lines: [5, 7],
-        purpose: 'Journal magic.',
+        purposes: { 'component.pager': ['Journal magic.'] },
         symbol: 'src::pager::aJournalMagic',
       }),
     ];

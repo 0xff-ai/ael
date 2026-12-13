@@ -474,8 +474,8 @@ impl.Bind(ref.component("queue").operation("inspect")) {
     let inspect = "operation.queue::inspect";
     assert_eq!(route.entities, ["component.queue", enqueue, inspect]);
     assert_eq!(store.entities, [enqueue]);
-    assert_eq!(route.purpose.as_deref(), Some("Public entry point."));
-    assert_eq!(route.operation.as_ref().unwrap().title, "Enqueue");
+    assert_eq!(route.purposes["component.queue"], ["Public entry point."]);
+    assert_eq!(contract.operations[enqueue].title, "Enqueue");
     let data = serde_json::to_value(&contract).unwrap();
     assert_eq!(data["operations"][inspect]["title"], "Inspect");
     assert_eq!(data["operations"][enqueue]["post"][0], "Return a ticket.");

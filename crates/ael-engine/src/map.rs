@@ -41,7 +41,22 @@ impl MapReport {
     /// Render the map as Markdown. Its last lines tell an agent what to run next.
     #[must_use]
     pub fn render_markdown(&self) -> String {
+        let mut depths = std::collections::BTreeMap::new();
+        let components = self
+            .components
+            .iter()
+            .map(|c| {
+                let depth = c
+                    .parent
+                    .as_ref()
+                    .and_then(|id| depths.get(id))
+                    .map_or(0, |d| d + 1);
+                depths.insert(&c.id, depth);
+                (c, "  ".repeat(depth))
+            })
+            .collect();
         let mut markdown = MapTemplate {
+            components,
             map: self,
             rule_sections: [
                 ("Constraints", &self.constraints),
@@ -64,14 +79,14 @@ impl MapComponentMarkdown for MapComponent {
     fn owns_markdown(&self) -> String {
         self.owns
             .iter()
-            .format_with(", ", |glob, f| f(&format_args!("`{}`", md_cell(glob))))
+            .format_with(",", |glob, f| f(&format_args!("`{}`", md_cell(glob))))
             .to_string()
     }
 
     fn forbids_markdown(&self) -> String {
         self.forbids
             .iter()
-            .format_with(", ", |target, f| f(&md_cell(target)))
+            .format_with(",", |target, f| f(&md_cell(target)))
             .to_string()
     }
 }
@@ -79,6 +94,7 @@ impl MapComponentMarkdown for MapComponent {
 #[derive(Template)]
 #[template(path = "map.md", escape = "none")]
 struct MapTemplate<'a> {
+    components: Vec<(&'a MapComponent, String)>,
     map: &'a MapReport,
     rule_sections: [(&'static str, &'a [MapRule]); 2],
 }
@@ -235,7 +251,7 @@ mod tests {
         let markdown = map.render_markdown();
         assert!(markdown.starts_with("# System map: hono\n"), "{markdown}");
         assert!(
-            markdown.contains("jsx | Authenticate requests."),
+            markdown.contains("!jsx — Authenticate requests."),
             "{markdown}"
         );
         assert!(!markdown.contains("Authentication runs independently of rendering."));

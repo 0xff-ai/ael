@@ -1,4 +1,3 @@
-{% import "rules.md" as facts -%}
 # System map: {{ map.system }}
 
 {{ map.total_entities }} entities | lock: {{ map.lock_status.label() }}
@@ -7,12 +6,8 @@
 > **Warning:** The spec compiled partially. This map shows the entities that compiled. Run `ael check` for details.
 {%- endif %}
 
-Component IDs omit `component.`. A forbid covers the subtrees of both components.
-
-| Component | Parent | Owns | Forbids | Statement |
-| --- | --- | --- | --- | --- |
-{%- for component in map.components %}
-| {{ crate::render::md_cell(component.id) }} | {{ crate::render::md_cell(component.parent.as_deref().unwrap_or("")) }} | {{ component.owns_markdown() }} | {{ component.forbids_markdown() }} | {{ crate::render::md_cell(component.statement) }} |
+{%- for (c,indent) in components %}
+{{ indent }}{{ c.id }}{% if !c.owns.is_empty() %} [{{ c.owns_markdown() }}]{% endif %}{% if !c.forbids.is_empty() %} !{{ c.forbids_markdown() }}{% endif %} — {{ crate::render::md_cell(c.statement) }}
 {%- endfor %}
 {%- if !map.external_components.is_empty() %}
 
@@ -23,10 +18,7 @@ External components: {{ map.external_components.join(", ") }}
 
 ## {{ heading }}
 {%- for rule in rules.iter() %}
-
-- `{{ rule.entity }}`{% if !rule.category.is_empty() %} ({{ rule.category }}){% endif %}: {{ rule.statement }}
-  {{- facts::references("scope", rule.scope) }}
-  {{- facts::qualifications(rule) }}
+- `{{ rule.entity }}`{% if !rule.category.is_empty() %} ({{ rule.category }}){% endif %}: {{ rule.statement }}{% if !rule.scope.is_empty() %} scope {{ rule.scope|join(",") }}{% endif %}{% for gate in rule.when %} when {{ gate.config }}={{ gate.any_of.join("|") }}{% endfor %}{% if let Some(text)=rule.description %} {{ text }}{% endif %}{% for bound in rule.bounds %} {{ crate::render::format_bound_inline(bound,false) }}{% endfor %}{% if !rule.assumes.is_empty() %} assumes {{ rule.assumes|join(",") }}{% endif %}
 {%- endfor %}
 {%- endif %}
 {%- endfor %}
@@ -38,8 +30,7 @@ External components: {{ map.external_components.join(", ") }}
 
 ## Forbidden effects
 {%- for entry in map.forbidden_effects %}
-
-- `{{ entry.entity }}` forbids {{ entry.effects|join(", ") }}
+- `{{ entry.entity }}` !{{ entry.effects|join(",") }}
 {%- endfor %}
 {%- endif %}
 

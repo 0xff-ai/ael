@@ -1394,9 +1394,9 @@ fn authoring_example_passes_strict_check_without_a_preexisting_spec() {
             panic!("{batch:?}");
         };
         contract
-            .anchors
-            .iter()
-            .find_map(|anchor| anchor.operation.as_ref())
+            .operations
+            .values()
+            .next()
             .expect("the example must expose the operation in the file contract")
     };
     let read = operation(0);

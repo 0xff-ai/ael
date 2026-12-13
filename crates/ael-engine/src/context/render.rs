@@ -318,6 +318,8 @@ impl ContextEnvelope {
                 }
                 append_extra_fields(&cmp.extra, &[], &mut details);
                 EntitySectionItem {
+                    flow: false,
+                    root: root_set.contains(&cmp.key),
                     headline: format!("`{}` — {}", cmp.key, cmp.headline().unwrap_or("")),
                     details,
                 }
@@ -381,6 +383,8 @@ impl ContextEnvelope {
                 }
                 append_extra_fields(&iface.extra, &["protocol"], &mut details);
                 EntitySectionItem {
+                    flow: false,
+                    root: root_set.contains(&iface.key),
                     headline: format!(
                         "`{}`{mech_tag} — {}",
                         iface.key,
@@ -438,6 +442,8 @@ impl ContextEnvelope {
                 }
                 append_extra_fields(&st.extra, &[], &mut details);
                 EntitySectionItem {
+                    flow: false,
+                    root: root_set.contains(&st.key),
                     headline: format!("`{}` — {}", st.key, st.headline().unwrap_or("")),
                     details,
                 }
@@ -515,6 +521,8 @@ impl ContextEnvelope {
                 }
                 append_extra_fields(&op.extra, &[], &mut details);
                 Some(EntitySectionItem {
+                    flow: false,
+                    root: root_set.contains(&op.key),
                     headline: format!("`{}` — {}", op.key, op.headline().unwrap_or("")),
                     details,
                 })
@@ -541,6 +549,8 @@ impl ContextEnvelope {
                 details.extend(spec.steps.iter().map(format_step));
                 append_extra_fields(&flow.extra, &[], &mut details);
                 Some(EntitySectionItem {
+                    flow: true,
+                    root: root_set.contains(&flow.key),
                     headline: format!("`{}` [{}] — {}", flow.key, spec.mode, flow.statement),
                     details,
                 })
@@ -573,6 +583,8 @@ impl ContextEnvelope {
                 }
                 append_extra_fields(&req.extra, &["priority"], &mut details);
                 EntitySectionItem {
+                    flow: false,
+                    root: root_set.contains(&req.key),
                     headline: format!("`{}` — {}", req.key, req.headline().unwrap_or("")),
                     details,
                 }
@@ -602,6 +614,8 @@ impl ContextEnvelope {
                 }
                 append_extra_fields(&msr.extra, &[], &mut details);
                 Some(EntitySectionItem {
+                    flow: false,
+                    root: root_set.contains(&msr.key),
                     headline: format!("`{}`{unit_tag} — {}", msr.key, msr.headline().unwrap_or("")),
                     details,
                 })
@@ -619,7 +633,7 @@ impl ContextEnvelope {
                 )
             })
             .collect();
-        let rationale_items: Vec<EntitySectionItem> = reasoning_entities
+        let mut rationale_items: Vec<EntitySectionItem> = reasoning_entities
             .iter()
             .copied()
             .map(|item| {
@@ -661,6 +675,8 @@ impl ContextEnvelope {
                 }
                 append_extra_fields(&item.extra, &[], &mut details);
                 EntitySectionItem {
+                    flow: false,
+                    root: root_set.contains(&item.key),
                     headline: format!("`{}` — {}", item.key, item.headline().unwrap_or("")),
                     details,
                 }
@@ -695,7 +711,7 @@ impl ContextEnvelope {
             .map(format_config_gate)
             .collect();
 
-        let entity_sections = [
+        let mut entity_sections = [
             ("Components", components),
             ("Interfaces", interfaces),
             ("States", states),
@@ -704,6 +720,20 @@ impl ContextEnvelope {
             ("Requirements", requirements),
             ("Measures", measures),
         ];
+        let mut targets = Vec::new();
+        for rows in entity_sections
+            .iter_mut()
+            .map(|(_, rows)| rows)
+            .chain([&mut rationale_items])
+        {
+            targets.extend(rows.extract_if(.., |item| item.root));
+        }
+        let (root_rules, others): (Vec<_>, Vec<_>) = invariants
+            .into_iter()
+            .partition(|inv| root_set.contains(inv.key));
+        let (invariants, inherited): (Vec<_>, Vec<_>) = others
+            .into_iter()
+            .partition(|inv| self.direct_invariants.contains(inv.key));
         let has_anchors_or_behavior = !anchors.related_anchors.is_empty()
             || !unresolved_visible.is_empty()
             || !snippet_views.is_empty()
@@ -711,9 +741,13 @@ impl ContextEnvelope {
 
         let omitted_footer = format_omitted_footer(self);
 
-        let tpl = InspectTemplate {
+        let mut tpl = InspectTemplate {
+            compact: false,
             compile_errors: &self.compile_errors,
             title,
+            targets,
+            root_rules,
+            inherited,
             empty_entities: visible_entities.is_empty(),
             must_not_violate_boundaries,
             must_not_violate_effects,
@@ -730,6 +764,10 @@ impl ContextEnvelope {
             omitted_footer,
         };
         let mut rendered = tpl.render().expect("inspect.md template rendering");
+        if self.budget.clamp(&rendered).1 {
+            tpl.compact = true;
+            rendered = tpl.render().expect("inspect.md template rendering");
+        }
         if !rendered.ends_with('\n') {
             rendered.push('\n');
         }
@@ -989,6 +1027,10 @@ fn format_extra_value(v: &Value) -> String {
 #[derive(Template)]
 #[template(path = "inspect.md", escape = "none")]
 struct InspectTemplate<'a> {
+    compact: bool,
+    targets: Vec<EntitySectionItem>,
+    root_rules: Vec<InvariantRowView<'a>>,
+    inherited: Vec<InvariantRowView<'a>>,
     compile_errors: &'a [String],
     title: String,
     empty_entities: bool,
@@ -1065,6 +1107,8 @@ struct SnippetView<'a> {
 }
 
 struct EntitySectionItem {
+    flow: bool,
+    root: bool,
     headline: String,
     details: Vec<String>,
 }

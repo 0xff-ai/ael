@@ -954,7 +954,7 @@ fn build_file_contract(
     let operations = OperationContractDto::for_entities(graph, local.iter().copied());
     let anchors = symbols
         .into_iter()
-        .map(|(name, bindings)| bindings.anchor(name.to_owned(), &operations))
+        .map(|(name, bindings)| bindings.anchor(name.to_owned()))
         .collect();
     let normalized = file.trim_start_matches("./");
     let mut best_by_component: BTreeMap<EntityKey, (&str, usize)> = BTreeMap::new();

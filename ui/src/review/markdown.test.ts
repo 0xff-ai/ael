@@ -21,7 +21,7 @@ describe('parseMarkdown', () => {
     }
     // The context sections read in the order `ael inspect` prints them, the title first.
     const titles = markdownSections(parseMarkdown(unlimited.markdown)).map((s) => s.title);
-    const order = ['Must not violate', 'Verify after editing', 'Anchors & behavior', 'Rationale'];
+    const order = ['Verify after editing', 'Anchors & behavior', 'Must not violate', 'Rationale'];
     const present = titles.filter((t): t is string => t !== null && order.includes(t));
     expect(present).toEqual(order.filter((t) => titles.includes(t)));
     expect(present.length).toBeGreaterThanOrEqual(3);

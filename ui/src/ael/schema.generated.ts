@@ -140,31 +140,6 @@ export type AlsoInScopeDto = z.infer<typeof AlsoInScopeDto>;
 export const LockState = z.enum(['unavailable', 'match', 'unlocked', 'signature_changed']);
 export type LockState = z.infer<typeof LockState>;
 
-export const Effect = z.enum(['blocking', 'allocates', 'io', 'unsafe']);
-export type Effect = z.infer<typeof Effect>;
-
-export const ConfigRef = z.strictObject({ id: EntityId, kind: z.literal('config') });
-export type ConfigRef = z.infer<typeof ConfigRef>;
-
-export const ConfigGate = z.strictObject({ any_of: z.array(z.string()), config: ConfigRef });
-export type ConfigGate = z.infer<typeof ConfigGate>;
-
-export const OperationContractDto = z.strictObject({
-  description: z.string().nullable().optional(),
-  direct_effects: z.array(Effect).refine(uniqueItems, 'Expected unique items').optional(),
-  errors: safeRecord(z.string()),
-  extra: safeRecord(jsonValue).optional(),
-  post: z.array(z.string()),
-  pre: z.array(z.string()),
-  preserves: z.array(z.string()).optional(),
-  rationale: z.string().nullable().optional(),
-  satisfies: z.array(z.string()).optional(),
-  statement: z.string(),
-  title: z.string(),
-  when: z.array(ConfigGate).optional(),
-});
-export type OperationContractDto = z.infer<typeof OperationContractDto>;
-
 export const AnchoredSymbolDto = z.strictObject({
   entities: z.array(z.string()),
   lines: z
@@ -174,8 +149,6 @@ export const AnchoredSymbolDto = z.strictObject({
     .min(2)
     .max(2),
   lock_state: LockState,
-  operation: z.union([OperationContractDto, z.null()]),
-  purpose: z.string().nullable().optional(),
   purposes: safeRecord(z.array(z.string())).optional(),
   signature: z.string().nullable(),
   symbol: z.string(),
@@ -301,6 +274,59 @@ export const CoverageSummary = z.strictObject({
 });
 export type CoverageSummary = z.infer<typeof CoverageSummary>;
 
+export const DensityMetrics = z.strictObject({
+  avg_statement_words: z
+    .number()
+    .min(0)
+    .max(18446744073709552000)
+    .refine(Number.isInteger, 'Expected an integer'),
+  edges_per_entity_tenths: z
+    .number()
+    .min(0)
+    .max(18446744073709552000)
+    .refine(Number.isInteger, 'Expected an integer'),
+  entities: z
+    .number()
+    .min(0)
+    .max(18446744073709552000)
+    .refine(Number.isInteger, 'Expected an integer'),
+  indexed_symbol_hits: z
+    .number()
+    .min(0)
+    .max(18446744073709552000)
+    .refine(Number.isInteger, 'Expected an integer'),
+  operations: z
+    .number()
+    .min(0)
+    .max(18446744073709552000)
+    .refine(Number.isInteger, 'Expected an integer'),
+  operations_with_typed_edges: z
+    .number()
+    .min(0)
+    .max(18446744073709552000)
+    .refine(Number.isInteger, 'Expected an integer'),
+  prose_only_operations: z
+    .number()
+    .min(0)
+    .max(18446744073709552000)
+    .refine(Number.isInteger, 'Expected an integer'),
+  typed_edges: z
+    .number()
+    .min(0)
+    .max(18446744073709552000)
+    .refine(Number.isInteger, 'Expected an integer'),
+});
+export type DensityMetrics = z.infer<typeof DensityMetrics>;
+
+export const SymbolConfidence = z.enum(['indexed', 'heuristic']);
+export type SymbolConfidence = z.infer<typeof SymbolConfidence>;
+
+export const ProseDensityReason = z.enum(['long_statement', 'prose_only_operation']);
+export type ProseDensityReason = z.infer<typeof ProseDensityReason>;
+
+export const RedundantPurposeReason = z.enum(['boilerplate', 'repeats_statement']);
+export type RedundantPurposeReason = z.infer<typeof RedundantPurposeReason>;
+
 export const ParsedBound = z.strictObject({
   limit: FiniteF64,
   measure: MeasureRef,
@@ -310,6 +336,9 @@ export const ParsedBound = z.strictObject({
   workload: z.string().optional(),
 });
 export type ParsedBound = z.infer<typeof ParsedBound>;
+
+export const ConfigRef = z.strictObject({ id: EntityId, kind: z.literal('config') });
+export type ConfigRef = z.infer<typeof ConfigRef>;
 
 export const ConfigGateSpec = z.strictObject({
   any_of: z.array(z.string()),
@@ -340,6 +369,7 @@ export const DepthAdvisory = z.discriminatedUnion('kind', [
   z.strictObject({ entity: EntityKey, glob: z.string(), kind: z.literal('catchall_component') }),
   z.strictObject({ entity: EntityKey, kind: z.literal('unreferenced_config') }),
   z.strictObject({
+    confidence: SymbolConfidence,
     entity: EntityKey,
     field: z.string(),
     kind: z.literal('symbol_in_prose'),
@@ -347,9 +377,62 @@ export const DepthAdvisory = z.discriminatedUnion('kind', [
   }),
   z.strictObject({
     change: z.string(),
+    confidence: SymbolConfidence,
     field: z.string(),
     kind: z.literal('change_symbol_in_prose'),
     symbols: z.array(z.string()),
+  }),
+  z.strictObject({
+    clauses: z
+      .number()
+      .min(0)
+      .max(18446744073709552000)
+      .refine(Number.isInteger, 'Expected an integer'),
+    entity: EntityKey,
+    kind: z.literal('prose_density'),
+    reason: ProseDensityReason,
+    words: z
+      .number()
+      .min(0)
+      .max(18446744073709552000)
+      .refine(Number.isInteger, 'Expected an integer'),
+  }),
+  z.strictObject({
+    anchor: z.string(),
+    entity: EntityKey,
+    kind: z.literal('redundant_purpose'),
+    reason: RedundantPurposeReason,
+  }),
+  z.strictObject({
+    kind: z.literal('duplicate_claim'),
+    overlap_pct: z
+      .number()
+      .min(0)
+      .max(18446744073709552000)
+      .refine(Number.isInteger, 'Expected an integer'),
+    source: EntityKey,
+    source_field: z.string(),
+    target: EntityKey,
+  }),
+  z.strictObject({
+    entity: EntityKey,
+    field: z.string(),
+    keyword: z.string(),
+    kind: z.literal('unqualified_universal'),
+  }),
+  z.strictObject({
+    bare_single_symbol_ops: z
+      .number()
+      .min(0)
+      .max(18446744073709552000)
+      .refine(Number.isInteger, 'Expected an integer'),
+    component: EntityKey,
+    kind: z.literal('over_granular_ops'),
+    operation_count: z
+      .number()
+      .min(0)
+      .max(18446744073709552000)
+      .refine(Number.isInteger, 'Expected an integer'),
   }),
   z.strictObject({
     also_cited_by: z.array(EntityKey).optional(),
@@ -415,6 +498,7 @@ export const CheckReport = z.discriminatedUnion('status', [
     active_changes: z.array(Change),
     coverage: CoverageSummary,
     coverage_label: z.string().optional(),
+    density: DensityMetrics.optional(),
     depth: z.array(DepthAdvisory).nullable().optional(),
     diagnostics: z.array(AgentDiagnostic),
     entities: z
@@ -422,6 +506,7 @@ export const CheckReport = z.discriminatedUnion('status', [
       .min(0)
       .max(18446744073709552000)
       .refine(Number.isInteger, 'Expected an integer'),
+    finding_fingerprints: safeRecord(z.string()).optional(),
     resolved_verifiers: z
       .number()
       .min(0)
@@ -591,6 +676,9 @@ export const ComponentSpec = z.strictObject({
 });
 export type ComponentSpec = z.infer<typeof ComponentSpec>;
 
+export const ConfigGate = z.strictObject({ any_of: z.array(z.string()), config: ConfigRef });
+export type ConfigGate = z.infer<typeof ConfigGate>;
+
 export const ConfigTiming = z.enum(['compile', 'boot', 'dynamic']);
 export type ConfigTiming = z.infer<typeof ConfigTiming>;
 
@@ -716,6 +804,9 @@ export const StateSpec = z.strictObject({
   transitions: z.array(Transition).optional(),
 });
 export type StateSpec = z.infer<typeof StateSpec>;
+
+export const Effect = z.enum(['blocking', 'allocates', 'io', 'unsafe']);
+export type Effect = z.infer<typeof Effect>;
 
 export const EffectSpec = z.strictObject({
   forbids: z.array(Effect).refine(uniqueItems, 'Expected unique items').optional(),
@@ -1245,6 +1336,22 @@ export type ForbidRuleDto = z.infer<typeof ForbidRuleDto>;
 
 export const FileKind = z.enum(['directory', 'source', 'test', 'other']);
 export type FileKind = z.infer<typeof FileKind>;
+
+export const OperationContractDto = z.strictObject({
+  description: z.string().nullable().optional(),
+  direct_effects: z.array(Effect).refine(uniqueItems, 'Expected unique items').optional(),
+  errors: safeRecord(z.string()),
+  extra: safeRecord(jsonValue).optional(),
+  post: z.array(z.string()),
+  pre: z.array(z.string()),
+  preserves: z.array(z.string()).optional(),
+  rationale: z.string().nullable().optional(),
+  satisfies: z.array(z.string()).optional(),
+  statement: z.string(),
+  title: z.string(),
+  when: z.array(ConfigGate).optional(),
+});
+export type OperationContractDto = z.infer<typeof OperationContractDto>;
 
 export const OwnerRef = z.strictObject({
   entity: z.string(),

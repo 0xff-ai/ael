@@ -52,18 +52,20 @@ it('renders ownership, live operation contracts and verifiers', () => {
         lock_state: 'signature_changed',
         entities: ['operation.ael_engine::run_check'],
         lines: [20, 42],
-        operation: {
-          title: 'Run check',
-          statement: 'Check the worktree.',
-          pre: ['The repository is loaded.'],
-          post: ['Return diagnostics.'],
-          errors: { invalid_root: 'No repository.' },
-          extra: { executor: 'io_threads', flags: ['async', 'buffered'] },
-        },
         signature: 'pub fn check_0() -> Report',
         symbol: 'session::check_0',
       },
     ],
+    operations: {
+      'operation.ael_engine::run_check': {
+        title: 'Run check',
+        statement: 'Check the worktree.',
+        pre: ['The repository is loaded.'],
+        post: ['Return diagnostics.'],
+        errors: { invalid_root: 'No repository.' },
+        extra: { executor: 'io_threads', flags: ['async', 'buffered'] },
+      },
+    },
     verifiers: [
       {
         entity: 'operation.ael_engine::run_check',
@@ -122,10 +124,8 @@ it('shows each operation body once, including a second operation on the same sym
     lock_state: 'match' as const,
     entities: [enqueue, inspect],
     lines: [3, 10],
-    operation,
     signature: null,
     symbol: 'queue::route',
-    purpose: 'Read the job.',
     purposes: {
       [enqueue]: ['Read the job.', 'Check the ticket.'],
       [inspect]: ['Read the ticket.'],
@@ -140,7 +140,6 @@ it('shows each operation body once, including a second operation on the same sym
           symbol: 'queue::store',
           lines: [12, 16],
           entities: [enqueue],
-          purpose: 'Persist the job.',
           purposes: { [enqueue]: ['Persist the job.', operation.statement] },
         },
       ],
@@ -356,7 +355,6 @@ it('distinguishes a declared binding with no source index from a future file', (
           lines: [0, 0],
           signature: null,
           lock_state: 'unavailable',
-          operation: null,
         },
       ],
     }),
@@ -395,7 +393,6 @@ it('stamps an anchor only when its lock state departs from a match', () => {
     lock_state,
     entities: ['operation.ael_engine::run_check'],
     lines: [1, 2],
-    operation: null,
     signature: null,
     symbol,
   });

@@ -122,6 +122,9 @@ impl EditContract {
 
     #[must_use]
     pub fn render_markdown(&self, file: &str) -> String {
+        self.render(file, true, false)
+    }
+    fn render(&self, file: &str, full: bool, shared: bool) -> String {
         let owners = self
             .owners
             .iter()
@@ -133,18 +136,16 @@ impl EditContract {
                     format!("`{}`", owner.glob)
                 };
                 let mut description = format!("owner `{}` ({location})", owner.entity);
-                if let Some(parent) = &owner.parent {
+                if full && let Some(parent) = &owner.parent {
                     description.push_str(&format!(", child of `{parent}`"));
                 }
                 description
             })
             .join(" | ");
         let history = self
-            .anchors
-            .iter()
-            .find_map(first_operation)
-            .map(|(id, _)| id)
-            .or_else(|| self.operations.keys().next())
+            .operations
+            .keys()
+            .next()
             .or_else(|| {
                 self.owners
                     .iter()
@@ -157,12 +158,20 @@ impl EditContract {
                     .and_then(|anchor| anchor.entities.first())
             })
             .or_else(|| self.code_bindings.first().map(|site| &site.entity));
-        let operations = if self.operations.is_empty() {
-            self.anchors.iter().filter_map(first_operation).collect()
-        } else {
-            self.operations.iter().collect()
-        };
+        let operations = self.operations.iter().collect();
         ContractTemplate {
+            full,
+            shared,
+            boundaries: if full || shared {
+                String::new()
+            } else {
+                shared_lines(&[self])
+            },
+            inherited: if full || shared {
+                String::new()
+            } else {
+                inherited_lines(&[self])
+            },
             file,
             contract: self,
             owners: if owners.is_empty() {
@@ -174,21 +183,25 @@ impl EditContract {
             also_in_scope: self.also_in_scope.groups(),
             operations,
             rules: [
-                ("Invariants", &self.invariants),
-                ("Constraints", &self.constraints),
+                (
+                    "Invariants",
+                    self.invariants
+                        .iter()
+                        .filter(|r| full || !inherited(r))
+                        .collect(),
+                ),
+                (
+                    "Constraints",
+                    self.constraints
+                        .iter()
+                        .filter(|r| full || !inherited(r))
+                        .collect(),
+                ),
             ],
         }
         .render()
         .expect("rendering edit contract to String is infallible")
     }
-}
-
-fn first_operation(anchor: &AnchoredSymbolDto) -> Option<(&String, &OperationContractDto)> {
-    let id = anchor
-        .entities
-        .iter()
-        .find(|id| id.starts_with("operation."))?;
-    Some((id, anchor.operation.as_ref()?))
 }
 
 impl EditContractBatch {
@@ -251,6 +264,9 @@ impl EditContractBatch {
                 format!("# Edit contract: {file}\n\n> {}", error.message)
             }
         }));
+        self.with_status(body)
+    }
+    fn with_status(&self, body: String) -> String {
         if self.corpus_status == CorpusStatus::Partial {
             format!(
                 "> Warning: partial spec compilation; rules from unhealthy directories may be missing.\n\n{body}"
@@ -270,7 +286,11 @@ struct ContractTemplate<'a> {
     history: Option<&'a str>,
     also_in_scope: [(&'static str, &'a [String]); 4],
     operations: BTreeMap<&'a String, &'a OperationContractDto>,
-    rules: [(&'static str, &'a [ScopedRuleDto]); 2],
+    rules: [(&'static str, Vec<&'a ScopedRuleDto>); 2],
+    full: bool,
+    shared: bool,
+    boundaries: String,
+    inherited: String,
 }
 
 struct ContractWorkspace<'b, 'a> {
@@ -687,7 +707,7 @@ impl<'b, 'a> ContractWorkspace<'b, 'a> {
                     lock_state: lock_state(self.lock, bindings.owners(), &symbol, span),
                     lines: [span.start_line(), span.end_line()],
                     signature: span.signature().map(str::to_owned),
-                    ..bindings.anchor(symbol.into_owned(), &operations)
+                    ..bindings.anchor(symbol.into_owned())
                 }
             })
             .collect();
@@ -927,3 +947,197 @@ fn glob_directory(glob: &str) -> &str {
 }
 #[cfg(test)]
 mod tests;
+impl EditContract {
+    fn primary(&self) -> Option<&str> {
+        self.owners
+            .iter()
+            .filter(|o| o.primary)
+            .exactly_one()
+            .ok()
+            .map(|o| o.entity.as_str())
+    }
+}
+
+fn inherited(rule: &ScopedRuleDto) -> bool {
+    matches!(rule.scope, ScopeLevel::Component | ScopeLevel::Ancestor)
+}
+
+fn shared_lines(group: &[&EditContract]) -> String {
+    use std::fmt::Write as _;
+    let mut out = String::new();
+    let first = group[0];
+    let mut forbids = BTreeMap::new();
+    for rule in &first.forbids {
+        let per = if rule.per.is_empty() {
+            String::new()
+        } else {
+            format!("; per {}", rule.per.join(","))
+        };
+        if let Some(reason) = &rule.reason {
+            let _ = writeln!(
+                out,
+                "FORBID {} (by {}{per}): {reason}",
+                rule.target, rule.declared_by
+            );
+        } else {
+            forbids
+                .entry((&rule.declared_by, per))
+                .or_insert_with(Vec::new)
+                .push(&rule.target);
+        }
+    }
+    for ((by, per), targets) in forbids {
+        let _ = writeln!(out, "FORBID {} (by {by}{per})", targets.iter().join(" "));
+    }
+    let mut uses = BTreeMap::<_, (BTreeSet<_>, BTreeSet<_>)>::new();
+    for c in group {
+        for dep in &c.dependencies {
+            let (via, calls) = uses.entry(&dep.to).or_default();
+            via.extend(&dep.usage.via);
+            calls.extend(dep.usage.parts.keys());
+        }
+    }
+    for (target, (via, calls)) in uses {
+        let _ = write!(out, "USES {target}");
+        if !via.is_empty() {
+            let _ = write!(out, " via {}", via.iter().join(","));
+        }
+        if !calls.is_empty() {
+            let _ = write!(out, " calls {}", calls.iter().join(","));
+        }
+        out.push('\n');
+    }
+    out
+}
+
+fn inherited_lines(group: &[&EditContract]) -> String {
+    use std::fmt::Write as _;
+    let mut out = String::new();
+    for (heading, rules) in [
+        (
+            "INVARIANTS",
+            group.iter().flat_map(|c| &c.invariants).collect_vec(),
+        ),
+        (
+            "CONSTRAINTS",
+            group.iter().flat_map(|c| &c.constraints).collect_vec(),
+        ),
+    ] {
+        for (i, r) in rules
+            .into_iter()
+            .filter(|r| inherited(r))
+            .unique_by(|r| &r.entity)
+            .enumerate()
+        {
+            if i == 0 {
+                let _ = writeln!(out, "INHERITED {heading}");
+            }
+            let _ = write!(out, "- {} [{}]", r.entity, r.category);
+            for g in &r.when {
+                let _ = write!(out, " when {}={}", g.config, g.any_of.join("|"));
+            }
+            if !r.assumes.is_empty() {
+                let _ = write!(out, " assumes {}", r.assumes.join(","));
+            }
+            let _ = writeln!(out, ": {}", r.statement);
+        }
+    }
+    for (i, a) in group
+        .iter()
+        .flat_map(|c| &c.assumptions)
+        .unique_by(|a| &a.key)
+        .enumerate()
+    {
+        if i == 0 {
+            out.push_str("ASSUMPTIONS\n");
+        }
+        let _ = writeln!(
+            out,
+            "- {} ({}): {} | if broken: {}",
+            a.key, a.status, a.statement, a.if_broken
+        );
+    }
+    let decisions = group
+        .iter()
+        .flat_map(|c| &c.decisions)
+        .map(|d| &d.entity)
+        .unique()
+        .join(",");
+    if !decisions.is_empty() {
+        let _ = writeln!(out, "REFS decisions: {decisions}");
+    }
+    let fallback = group
+        .iter()
+        .flat_map(|c| &c.component_verifiers)
+        .unique_by(|v| (&v.entity, &v.target))
+        .collect_vec();
+    if !fallback.is_empty() {
+        out.push_str("VERIFY\n");
+        if fallback.len() > 4 {
+            let files = fallback
+                .iter()
+                .filter_map(|v| {
+                    v.file
+                        .as_deref()
+                        .or_else(|| (v.kind == "file").then_some(v.target.as_str()))
+                })
+                .unique()
+                .collect_vec();
+            let _ = writeln!(
+                out,
+                "No file verifier; {} component verifiers across {} files (--full for list): {}",
+                fallback.len(),
+                files.len(),
+                files.join(",")
+            );
+        } else {
+            for v in fallback {
+                let _ = writeln!(
+                    out,
+                    "- {} {} {} {}",
+                    v.target,
+                    v.file.as_deref().unwrap_or_default(),
+                    v.entity,
+                    v.purpose.as_deref().unwrap_or_default()
+                );
+            }
+        }
+    }
+    out
+}
+
+impl EditContractBatch {
+    #[must_use]
+    pub fn render_compact(&self) -> String {
+        let mut groups = BTreeMap::new();
+        for item in &self.items {
+            if let EditContractItem::Ok { contract, .. } = item
+                && let Some(owner) = contract.primary()
+            {
+                groups
+                    .entry(owner)
+                    .or_insert_with(Vec::new)
+                    .push(contract.as_ref());
+            }
+        }
+        groups.retain(|_, g| g.len() > 1);
+        let shared = groups.iter().map(|(owner, g)| {
+            format!(
+                "## Shared: {owner}\n{}{}",
+                shared_lines(g),
+                inherited_lines(g)
+            )
+        });
+        let files = self.items.iter().map(|item| match item {
+            EditContractItem::Error { file, error } => {
+                format!("# Edit contract: {file}\n\n> {}", error.message)
+            }
+            EditContractItem::Ok { file, contract } => contract.render(
+                file,
+                false,
+                contract.primary().is_some_and(|id| groups.contains_key(id)),
+            ),
+        });
+        self.with_status(join_items(shared.chain(files)))
+    }
+}

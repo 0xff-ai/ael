@@ -1093,11 +1093,25 @@ impl ReconcileReport {
             show_coverage: show("coverage")
                 || self.selected_section.as_deref() == Some("multi-owned"),
             show_agreements: !self.empty_spec && show("agreements"),
-            show_divergences: !self.empty_spec && show("divergences"),
-            show_absences: !self.empty_spec && show("absences"),
-            show_forbids: !self.empty_spec && show("failing-forbids"),
-            show_one_way: !self.empty_spec && show("one-way"),
-            show_cochange: !self.empty_spec && self.git.has_usable_history() && show("cochange"),
+            show_divergences: !self.empty_spec
+                && show("divergences")
+                && (self.selected_section.is_some() || self.divergences.total > 0),
+            show_absences: !self.empty_spec
+                && show("absences")
+                && (self.selected_section.is_some() || self.absences.total > 0),
+            show_forbids: !self.empty_spec
+                && show("failing-forbids")
+                && (self.selected_section.is_some() || self.failing_forbids.total > 0),
+            show_one_way: !self.empty_spec
+                && show("one-way")
+                && (self.selected_section.is_some()
+                    || self.one_way_edges.total > 0 && self.one_way_edges.total <= 4),
+            show_cochange: !self.empty_spec
+                && self.git.has_usable_history()
+                && show("cochange")
+                && (self.selected_section.is_some()
+                    || self.cross_boundary_cochange.total > 0
+                    || !self.prod_test_cochange.is_empty()),
             show_cohesion: !self.empty_spec && show("cohesion"),
         };
         template.render().expect("reconcile template renders")
@@ -1273,7 +1287,18 @@ impl.Bind(ref.component("api").operation("retry")) { code = [impl.symbol("retry"
             .unwrap();
         assert_eq!(uses.matches(put).count(), 1);
         assert!(uses.matches("component.api").count() <= 1, "{uses}");
-        for markdown in [report.render_markdown(), batch.render_markdown()] {
+        assert!(
+            report
+                .render_markdown()
+                .contains("Agreements: 1 declared edges")
+        );
+        let agreements = engine
+            .reconcile(&ReconcileOptions {
+                section: Some("agreements".into()),
+                ..options.clone()
+            })
+            .unwrap();
+        for markdown in [agreements.render_markdown(), batch.render_markdown()] {
             for name in [
                 "interface.jobs",
                 "state.storage::journal",

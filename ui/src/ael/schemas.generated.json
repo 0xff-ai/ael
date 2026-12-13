@@ -365,6 +365,71 @@
         "required": ["modeled_public_symbols", "total_public_symbols"],
         "type": "object"
       },
+      "DensityMetrics": {
+        "additionalProperties": false,
+        "properties": {
+          "avg_statement_words": {
+            "format": "uint",
+            "maximum": 18446744073709551615,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "edges_per_entity_tenths": {
+            "description": "`round(typed_edges * 10 / max(entities, 1))`, rendered as `X.Y`.",
+            "format": "uint",
+            "maximum": 18446744073709551615,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "entities": {
+            "format": "uint",
+            "maximum": 18446744073709551615,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "indexed_symbol_hits": {
+            "format": "uint",
+            "maximum": 18446744073709551615,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "operations": {
+            "format": "uint",
+            "maximum": 18446744073709551615,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "operations_with_typed_edges": {
+            "format": "uint",
+            "maximum": 18446744073709551615,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "prose_only_operations": {
+            "format": "uint",
+            "maximum": 18446744073709551615,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "typed_edges": {
+            "format": "uint",
+            "maximum": 18446744073709551615,
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "entities",
+          "operations",
+          "typed_edges",
+          "edges_per_entity_tenths",
+          "avg_statement_words",
+          "operations_with_typed_edges",
+          "prose_only_operations",
+          "indexed_symbol_hits"
+        ],
+        "type": "object"
+      },
       "DepthAdvisory": {
         "oneOf": [
           {
@@ -432,6 +497,10 @@
           {
             "additionalProperties": false,
             "properties": {
+              "confidence": {
+                "$ref": "#/$defs/SymbolConfidence",
+                "default": "indexed"
+              },
               "entity": {
                 "$ref": "#/$defs/EntityKey"
               },
@@ -449,7 +518,7 @@
                 "type": "array"
               }
             },
-            "required": ["kind", "entity", "field", "symbols"],
+            "required": ["kind", "entity", "field", "symbols", "confidence"],
             "type": "object"
           },
           {
@@ -457,6 +526,10 @@
             "properties": {
               "change": {
                 "type": "string"
+              },
+              "confidence": {
+                "$ref": "#/$defs/SymbolConfidence",
+                "default": "indexed"
               },
               "field": {
                 "type": "string"
@@ -472,7 +545,128 @@
                 "type": "array"
               }
             },
-            "required": ["kind", "change", "field", "symbols"],
+            "required": ["kind", "change", "field", "symbols", "confidence"],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "clauses": {
+                "format": "uint",
+                "maximum": 18446744073709551615,
+                "minimum": 0,
+                "type": "integer"
+              },
+              "entity": {
+                "$ref": "#/$defs/EntityKey"
+              },
+              "kind": {
+                "const": "prose_density",
+                "type": "string"
+              },
+              "reason": {
+                "$ref": "#/$defs/ProseDensityReason"
+              },
+              "words": {
+                "format": "uint",
+                "maximum": 18446744073709551615,
+                "minimum": 0,
+                "type": "integer"
+              }
+            },
+            "required": ["kind", "entity", "reason", "words", "clauses"],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "anchor": {
+                "type": "string"
+              },
+              "entity": {
+                "$ref": "#/$defs/EntityKey"
+              },
+              "kind": {
+                "const": "redundant_purpose",
+                "type": "string"
+              },
+              "reason": {
+                "$ref": "#/$defs/RedundantPurposeReason"
+              }
+            },
+            "required": ["kind", "entity", "anchor", "reason"],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "kind": {
+                "const": "duplicate_claim",
+                "type": "string"
+              },
+              "overlap_pct": {
+                "format": "uint",
+                "maximum": 18446744073709551615,
+                "minimum": 0,
+                "type": "integer"
+              },
+              "source": {
+                "$ref": "#/$defs/EntityKey"
+              },
+              "source_field": {
+                "type": "string"
+              },
+              "target": {
+                "$ref": "#/$defs/EntityKey"
+              }
+            },
+            "required": ["kind", "source", "source_field", "target", "overlap_pct"],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "entity": {
+                "$ref": "#/$defs/EntityKey"
+              },
+              "field": {
+                "type": "string"
+              },
+              "keyword": {
+                "type": "string"
+              },
+              "kind": {
+                "const": "unqualified_universal",
+                "type": "string"
+              }
+            },
+            "required": ["kind", "entity", "field", "keyword"],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "bare_single_symbol_ops": {
+                "format": "uint",
+                "maximum": 18446744073709551615,
+                "minimum": 0,
+                "type": "integer"
+              },
+              "component": {
+                "$ref": "#/$defs/EntityKey"
+              },
+              "kind": {
+                "const": "over_granular_ops",
+                "type": "string"
+              },
+              "operation_count": {
+                "format": "uint",
+                "maximum": 18446744073709551615,
+                "minimum": 0,
+                "type": "integer"
+              }
+            },
+            "required": ["kind", "component", "operation_count", "bare_single_symbol_ops"],
             "type": "object"
           },
           {
@@ -790,6 +984,14 @@
         "required": ["owner", "measure", "op", "limit"],
         "type": "object"
       },
+      "ProseDensityReason": {
+        "enum": ["long_statement", "prose_only_operation"],
+        "type": "string"
+      },
+      "RedundantPurposeReason": {
+        "enum": ["boilerplate", "repeats_statement"],
+        "type": "string"
+      },
       "Rule": {
         "description": "Typed identifier for every AEL model, architecture, security, bind, drift, and lint rule.",
         "enum": [
@@ -847,6 +1049,10 @@
         },
         "required": ["file", "line"],
         "type": "object"
+      },
+      "SymbolConfidence": {
+        "enum": ["indexed", "heuristic"],
+        "type": "string"
       },
       "UnusedWaiver": {
         "additionalProperties": false,
@@ -950,6 +1156,9 @@
           "coverage_label": {
             "type": "string"
           },
+          "density": {
+            "$ref": "#/$defs/DensityMetrics"
+          },
           "depth": {
             "items": {
               "$ref": "#/$defs/DepthAdvisory"
@@ -967,6 +1176,12 @@
             "maximum": 18446744073709551615,
             "minimum": 0,
             "type": "integer"
+          },
+          "finding_fingerprints": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "type": "object"
           },
           "resolved_verifiers": {
             "default": 0,
@@ -3788,21 +4003,6 @@
           "lock_state": {
             "$ref": "#/$defs/LockState"
           },
-          "operation": {
-            "anyOf": [
-              {
-                "$ref": "#/$defs/OperationContractDto"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "First operation in owner order. Use `EditContract.operations` for all bodies."
-          },
-          "purpose": {
-            "description": "First declared purpose in owner order for clients that read a single purpose.",
-            "type": ["string", "null"]
-          },
           "purposes": {
             "additionalProperties": {
               "items": {
@@ -3820,7 +4020,7 @@
             "type": "string"
           }
         },
-        "required": ["symbol", "lines", "entities", "signature", "lock_state", "operation"],
+        "required": ["symbol", "lines", "entities", "signature", "lock_state"],
         "type": "object"
       },
       "AssumptionStatus": {

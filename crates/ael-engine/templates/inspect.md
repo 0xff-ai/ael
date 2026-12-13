@@ -4,22 +4,20 @@
 
 _No matching entities found._
 {%- else %}
-{%- if !must_not_violate_boundaries.is_empty() || !must_not_violate_effects.is_empty() || !invariants.is_empty() %}
-
-## Must not violate
-{% for line in must_not_violate_boundaries %}
-- {{ line }}
+{%- for item in targets %}
+{% if loop.first && item.flow %}### Flows
+{% endif %}
+- {{ item.headline }}
+{%- for detail in item.details %}
+  - {{ detail }}
 {%- endfor %}
-{%- for line in must_not_violate_effects %}
-- {{ line }}
 {%- endfor %}
-{%- for inv in invariants %}
-- `{{ inv.key }}`{{ inv.category }}: {{ inv.statement }}
+{%- for inv in root_rules %}
+- `{{ inv.key }}`{% if !compact %}{{ inv.category }}{% endif %}: {{ inv.statement }}
 {%- for detail in inv.details %}
   - {{ detail }}
 {%- endfor %}
 {%- endfor %}
-{%- endif %}
 {%- if !anchors.verifiers.is_empty() %}
 
 ## Verify after editing
@@ -41,10 +39,10 @@ _{{ legend }}_
 {%- endif %}
 {%- if has_anchors_or_behavior %}
 
-## Anchors & behavior
+{% if !compact %}## Anchors & behavior{% endif %}
 {%- if !anchors.related_anchors.is_empty() || !unresolved_anchors.is_empty() %}
 {% for a in anchors.related_anchors %}
-- `{{ a.location.anchor }}` ({{ self::anchor_span(a.location) }}) — `{{ a.location.entity }}`{{ a.badges }}
+- `{{ a.location.anchor }}` ({{ self::anchor_span(a.location) }}){% if !compact %} — `{{ a.location.entity }}`{% endif %}{{ a.badges }}
 {%- for purpose in a.purposes %}
   - {{ purpose }}
 {%- endfor %}
@@ -56,6 +54,28 @@ _{{ legend }}_
 - `{{ a.anchor }}` (`{{ a.entity }}`) → [UNRESOLVED — symbol missing or ambiguous]
 {%- endfor %}
 {%- endif %}
+{%- endif %}
+{%- if !must_not_violate_boundaries.is_empty() || !must_not_violate_effects.is_empty() || !invariants.is_empty() %}
+
+## Must not violate
+{% for line in must_not_violate_boundaries %}
+- {{ line }}
+{%- endfor %}
+{%- for line in must_not_violate_effects %}
+- {{ line }}
+{%- endfor %}
+{%- for inv in invariants %}
+- `{{ inv.key }}`{% if !compact %}{{ inv.category }}{% endif %}: {{ inv.statement }}
+{%- for detail in inv.details %}
+  - {{ detail }}
+{%- endfor %}
+{%- endfor %}
+{%- endif %}
+{%- for inv in inherited %}
+{% if loop.first && !compact %}## Neighbors & rationale
+{% endif %}- `{{ inv.key }}`{% if !compact %}{{ inv.category }}{% endif %}: {{ inv.statement }}{% if !inv.details.is_empty() %} | {{ inv.details.join(" | ") }}{% endif %}
+{%- endfor %}
+{%- if has_anchors_or_behavior %}
 {%- if !snippets.is_empty() %}
 
 ### Snippets

@@ -73,20 +73,9 @@ export function EditContractView({ batch }: { batch: EditContractBatch }) {
   );
 }
 
-function operationBodies({ operations, anchors }: EditContract) {
-  if (operations) return Object.entries(operations);
-  // An older bundle has just the first operation on each anchor.
-  const bodies = new Map<string, OperationContractDto>();
-  for (const { entities, operation } of anchors ?? []) {
-    const id = entities.find((entity) => entity.startsWith('operation.'));
-    if (id && operation) bodies.set(id, operation);
-  }
-  return [...bodies];
-}
-
 function FileContract({ file, contract }: { file: string; contract: EditContract }) {
   const owners = contract.owners.filter((owner) => owner.primary);
-  const operations = operationBodies(contract);
+  const operations = Object.entries(contract.operations ?? {});
   const codePurpose = (entity: string, purpose?: string | null) =>
     purpose && purpose !== contract.operations?.[entity]?.statement ? (
       <Prose text={purpose} key={purpose} />
@@ -387,7 +376,6 @@ function SymbolContract({
       ) : (
         <>
           <ContractRefs keys={anchor.entities} />
-          {anchor.purpose && <Prose text={anchor.purpose} />}
         </>
       )}
       {anchor.signature !== null && <ContractText>{anchor.signature}</ContractText>}
