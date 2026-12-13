@@ -779,6 +779,10 @@
           "owner": {
             "$ref": "#/$defs/EntityKey"
           },
+          "unit": {
+            "description": "Unit of the referenced measure, when it resolves in this graph.",
+            "type": ["string", "null"]
+          },
           "workload": {
             "type": "string"
           }
@@ -2276,6 +2280,10 @@
           },
           "owner": {
             "$ref": "#/$defs/EntityKey"
+          },
+          "unit": {
+            "description": "Unit of the referenced measure, when it resolves in this graph.",
+            "type": ["string", "null"]
           },
           "workload": {
             "type": "string"
@@ -3820,26 +3828,6 @@
         "enum": ["active", "challenged"],
         "type": "string"
       },
-      "Bound": {
-        "additionalProperties": false,
-        "description": "Quantitative threshold bound to a canonical `Measure`.",
-        "properties": {
-          "limit": {
-            "$ref": "#/$defs/FiniteF64"
-          },
-          "measure": {
-            "$ref": "#/$defs/MeasureRef"
-          },
-          "op": {
-            "$ref": "#/$defs/BoundOp"
-          },
-          "workload": {
-            "type": "string"
-          }
-        },
-        "required": ["measure", "op", "limit"],
-        "type": "object"
-      },
       "BoundOp": {
         "description": "Comparison operator for a quantitative [`Bound`] matching `schema/ael/base.k`.",
         "enum": ["<=", "<", ">=", ">", "=="],
@@ -4439,6 +4427,33 @@
         "required": ["entity", "glob", "primary"],
         "type": "object"
       },
+      "ParsedBound": {
+        "additionalProperties": false,
+        "description": "Quantitative threshold bound declared on a `Requirement`, `Constraint`, or `Invariant`.",
+        "properties": {
+          "limit": {
+            "$ref": "#/$defs/FiniteF64"
+          },
+          "measure": {
+            "$ref": "#/$defs/MeasureRef"
+          },
+          "op": {
+            "$ref": "#/$defs/BoundOp"
+          },
+          "owner": {
+            "$ref": "#/$defs/EntityKey"
+          },
+          "unit": {
+            "description": "Unit of the referenced measure, when it resolves in this graph.",
+            "type": ["string", "null"]
+          },
+          "workload": {
+            "type": "string"
+          }
+        },
+        "required": ["owner", "measure", "op", "limit"],
+        "type": "object"
+      },
       "PartOrigin": {
         "additionalProperties": false,
         "description": "A part can be named in `Use.parts`, called by an operation, or both.",
@@ -4483,7 +4498,7 @@
           },
           "bounds": {
             "items": {
-              "$ref": "#/$defs/Bound"
+              "$ref": "#/$defs/ParsedBound"
             },
             "type": "array"
           },
@@ -5061,6 +5076,10 @@
           "owner": {
             "$ref": "#/$defs/EntityKey"
           },
+          "unit": {
+            "description": "Unit of the referenced measure, when it resolves in this graph.",
+            "type": ["string", "null"]
+          },
           "workload": {
             "type": "string"
           }
@@ -5495,6 +5514,10 @@
           "owner": {
             "$ref": "#/$defs/EntityKey"
           },
+          "unit": {
+            "description": "Unit of the referenced measure, when it resolves in this graph.",
+            "type": ["string", "null"]
+          },
           "workload": {
             "type": "string"
           }
@@ -5764,26 +5787,6 @@
   },
   "MapReport": {
     "$defs": {
-      "Bound": {
-        "additionalProperties": false,
-        "description": "Quantitative threshold bound to a canonical `Measure`.",
-        "properties": {
-          "limit": {
-            "$ref": "#/$defs/FiniteF64"
-          },
-          "measure": {
-            "$ref": "#/$defs/MeasureRef"
-          },
-          "op": {
-            "$ref": "#/$defs/BoundOp"
-          },
-          "workload": {
-            "type": "string"
-          }
-        },
-        "required": ["measure", "op", "limit"],
-        "type": "object"
-      },
       "BoundOp": {
         "description": "Comparison operator for a quantitative [`Bound`] matching `schema/ael/base.k`.",
         "enum": ["<=", "<", ">=", ">", "=="],
@@ -5834,6 +5837,39 @@
       },
       "EntityId": {
         "description": "Validated non-empty canonical entity slug (`Entity.id`).",
+        "type": "string"
+      },
+      "EntityKey": {
+        "additionalProperties": false,
+        "description": "Stable canonical identifier for an entity across renames and file moves.",
+        "properties": {
+          "id": {
+            "$ref": "#/$defs/EntityId"
+          },
+          "kind": {
+            "$ref": "#/$defs/EntityKind"
+          }
+        },
+        "required": ["kind", "id"],
+        "type": "object"
+      },
+      "EntityKind": {
+        "description": "The 13 canonical entity kinds in AEL.",
+        "enum": [
+          "requirement",
+          "constraint",
+          "invariant",
+          "measure",
+          "component",
+          "interface",
+          "state",
+          "operation",
+          "flow",
+          "config",
+          "decision",
+          "tradeoff",
+          "assumption"
+        ],
         "type": "string"
       },
       "FiniteF64": {
@@ -5909,7 +5945,7 @@
           },
           "bounds": {
             "items": {
-              "$ref": "#/$defs/Bound"
+              "$ref": "#/$defs/ParsedBound"
             },
             "type": "array"
           },
@@ -5957,6 +5993,33 @@
           }
         },
         "required": ["kind", "id"],
+        "type": "object"
+      },
+      "ParsedBound": {
+        "additionalProperties": false,
+        "description": "Quantitative threshold bound declared on a `Requirement`, `Constraint`, or `Invariant`.",
+        "properties": {
+          "limit": {
+            "$ref": "#/$defs/FiniteF64"
+          },
+          "measure": {
+            "$ref": "#/$defs/MeasureRef"
+          },
+          "op": {
+            "$ref": "#/$defs/BoundOp"
+          },
+          "owner": {
+            "$ref": "#/$defs/EntityKey"
+          },
+          "unit": {
+            "description": "Unit of the referenced measure, when it resolves in this graph.",
+            "type": ["string", "null"]
+          },
+          "workload": {
+            "type": "string"
+          }
+        },
+        "required": ["owner", "measure", "op", "limit"],
         "type": "object"
       }
     },
@@ -8133,6 +8196,10 @@
           },
           "owner": {
             "$ref": "#/$defs/EntityKey"
+          },
+          "unit": {
+            "description": "Unit of the referenced measure, when it resolves in this graph.",
+            "type": ["string", "null"]
           },
           "workload": {
             "type": "string"
@@ -11154,6 +11221,10 @@
           },
           "owner": {
             "$ref": "#/$defs/EntityKey"
+          },
+          "unit": {
+            "description": "Unit of the referenced measure, when it resolves in this graph.",
+            "type": ["string", "null"]
           },
           "workload": {
             "type": "string"

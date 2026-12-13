@@ -184,8 +184,7 @@ impl.Bind(ref.requirement("latency")) {
         "requirement.latency",
         "A read completes within the latency budget.",
         "measure.delay",
-        "<= 20",
-        "warm cache",
+        "<= 20 ms (warm cache)",
         "Checks the returned value.",
     ] {
         assert_eq!(text.matches(detail).count(), 1, "{detail}\n{text}");

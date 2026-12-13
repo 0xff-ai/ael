@@ -6,9 +6,9 @@ use serde::{Deserialize, Serialize};
 
 use super::reference_ids;
 use crate::entity::{
-    Bound, ComponentSpec, ConfigGate, Effect, EffectSpec, Entity, EntityBody, EntityKey, EntityKind,
+    ComponentSpec, ConfigGate, Effect, EffectSpec, Entity, EntityBody, EntityKey, EntityKind,
 };
-use crate::graph::Graph;
+use crate::graph::{Graph, ParsedBound};
 use crate::workspace::Workspace;
 
 /// Whether all available spec directories compiled successfully.
@@ -83,7 +83,7 @@ pub struct MapRule {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub assumes: Vec<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub bounds: Vec<Bound>,
+    pub bounds: Vec<ParsedBound>,
 }
 
 /// Effects an operation or flow forbids.
@@ -159,6 +159,7 @@ impl MapReport {
                 }
                 EntityBody::Constraint(spec) => {
                     map.constraints.push(MapRule::from_entity(
+                        graph,
                         entity,
                         spec.category.as_ref(),
                         compact_scope(&spec.scope, &roots),
@@ -170,6 +171,7 @@ impl MapReport {
                         || (roots.len() == 1 && spec.scope.contains(&roots[0].key))
                     {
                         map.invariants.push(MapRule::from_entity(
+                            graph,
                             entity,
                             spec.category.as_ref(),
                             compact_scope(&spec.scope, &roots),
@@ -218,7 +220,7 @@ impl MapComponent {
 }
 
 impl MapRule {
-    fn from_entity(entity: &Entity, category: &str, scope: &[EntityKey]) -> Self {
+    fn from_entity(graph: &Graph, entity: &Entity, category: &str, scope: &[EntityKey]) -> Self {
         Self {
             entity: entity.key.to_string(),
             category: category.to_owned(),
@@ -229,7 +231,7 @@ impl MapRule {
                 .as_invariant()
                 .map(|inv| reference_ids(&inv.assumes))
                 .unwrap_or_default(),
-            bounds: entity.bounds().to_vec(),
+            bounds: graph.bounds_for_entity(&entity.key),
             scope: scope
                 .iter()
                 .map(|key| {

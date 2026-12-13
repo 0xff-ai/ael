@@ -79,7 +79,14 @@ it('keeps the active modes, premise and workload with the rule they limit', () =
         when: [{ config: { kind: 'config', id: 'tasks::mode' }, any_of: ['remote', 'local'] }],
         assumes: ['assumption.storage'],
         bounds: [
-          { measure: { kind: 'measure', id: 'lag' }, op: '<=', limit: 20, workload: 'single job' },
+          {
+            owner: { kind: 'invariant', id: 'durable' },
+            measure: { kind: 'measure', id: 'lag' },
+            op: '<=',
+            limit: 20,
+            unit: 'ms',
+            workload: 'single job',
+          },
         ],
       },
     ],
@@ -95,7 +102,7 @@ it('keeps the active modes, premise and workload with the rule they limit', () =
     'local',
     'assumption.storage',
     'measure.lag',
-    '≤ 20',
+    '≤ 20 ms',
     'single job',
   ]) {
     expect(invariants).toContain(detail);

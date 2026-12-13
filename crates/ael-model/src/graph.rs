@@ -166,6 +166,9 @@ pub struct OpTransitiveClosure {
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct ParsedBound {
     pub owner: EntityKey,
+    /// Unit of the referenced measure, when it resolves in this graph.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub unit: Option<String>,
     #[serde(flatten)]
     pub bound: Bound,
 }
@@ -1034,6 +1037,11 @@ impl Graph {
             .iter()
             .map(|b| ParsedBound {
                 owner: key.clone(),
+                unit: self
+                    .entities
+                    .get(&b.measure.key())
+                    .and_then(Entity::as_measure)
+                    .map(|measure| measure.unit.clone()),
                 bound: b.clone(),
             })
             .collect()

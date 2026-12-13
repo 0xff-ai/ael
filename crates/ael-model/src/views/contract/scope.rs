@@ -87,7 +87,7 @@ impl<'a> ScopedRules<'a> {
                         via,
                         when: entity.config_gates().to_vec(),
                         assumes: reference_ids(premises),
-                        bounds: entity.bounds().to_vec(),
+                        bounds: graph.bounds_for_entity(&entity.key),
                     }
                 });
             }

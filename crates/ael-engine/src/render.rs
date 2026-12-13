@@ -60,15 +60,17 @@ fn format_workload_suffix(bound: &Bound) -> String {
         .unwrap_or_default()
 }
 
-pub(crate) fn format_bound(bound: &Bound) -> String {
-    let wl = format_workload_suffix(bound);
-    format!("`{}` {} {}{wl}", bound.measure, bound.op, bound.limit)
-}
-
 /// Format a [`ParsedBound`] as a compact inline expression.
 #[must_use]
 pub fn format_bound_inline(bound: &ParsedBound, show_owner: bool) -> String {
-    let threshold = format_bound(&bound.bound);
+    let b = &bound.bound;
+    let unit = bound
+        .unit
+        .as_deref()
+        .map(|u| format!(" {u}"))
+        .unwrap_or_default();
+    let workload = format_workload_suffix(b);
+    let threshold = format!("`{}` {} {}{unit}{workload}", b.measure, b.op, b.limit);
     if show_owner {
         format!("`{}` bounds {threshold}", bound.owner)
     } else {

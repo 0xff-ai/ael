@@ -14,7 +14,7 @@
   - {{ description }}
   {%- endif %}
   {%- for bound in rule.bounds.iter() %}
-  - {{ crate::render::format_bound(bound) }}
+  - {{ crate::render::format_bound_inline(bound, false) }}
   {%- endfor %}
   {{- references("assumes", rule.assumes) }}
 {%- endmacro -%}

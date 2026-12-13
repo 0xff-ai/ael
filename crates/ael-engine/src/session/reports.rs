@@ -19,8 +19,8 @@ use crate::diff::UnusedWaiverView;
 use crate::drift::CoverageSummary;
 use crate::git::GitRev;
 use crate::render::{
-    format_component_forbid_context, format_component_use_context, render_tradeoff_item,
-    write_compile_warning_banner,
+    format_bound_inline, format_component_forbid_context, format_component_use_context,
+    render_tradeoff_item, write_compile_warning_banner,
 };
 
 /// Configuration for constructing an [`crate::Engine`] session.
@@ -1061,18 +1061,8 @@ impl ShowReport {
                     }
                     if !detail.bounds.is_empty() {
                         let _ = writeln!(out, "  bounds_projection:");
-                        for b in &detail.bounds {
-                            let wl = b
-                                .bound
-                                .workload
-                                .as_deref()
-                                .map(|w| format!(" [workload: {w}]"))
-                                .unwrap_or_default();
-                            let _ = writeln!(
-                                out,
-                                "    - {} -> {} {} {}{}",
-                                b.owner, b.bound.measure, b.bound.op, b.bound.limit, wl
-                            );
+                        for bound in &detail.bounds {
+                            let _ = writeln!(out, "    - {}", format_bound_inline(bound, true));
                         }
                     }
                     if !detail.tradeoffs.is_empty() {

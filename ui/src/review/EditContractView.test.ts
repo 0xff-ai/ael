@@ -211,9 +211,11 @@ it.each([true, false])(
             assumes: ['assumption.storage'],
             bounds: [
               {
+                owner: { kind: 'invariant', id: 'durable' },
                 measure: { kind: 'measure', id: 'lag' },
                 op: '<=',
                 limit: 20,
+                unit: 'ms',
                 workload: 'single job',
               },
             ],
@@ -256,7 +258,7 @@ it.each([true, false])(
       'Wait for sync.',
       'A receipt alone never confirms a job.',
       'measure.lag',
-      '≤ 20',
+      '≤ 20 ms',
       'single job',
       'The offline host cannot reach the broker.',
       'synced',

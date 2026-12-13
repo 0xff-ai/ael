@@ -306,6 +306,7 @@ export const ParsedBound = z.strictObject({
   measure: MeasureRef,
   op: BoundOp,
   owner: EntityKey,
+  unit: z.string().nullable().optional(),
   workload: z.string().optional(),
 });
 export type ParsedBound = z.infer<typeof ParsedBound>;
@@ -1214,7 +1215,7 @@ export type ScopeLevel = z.infer<typeof ScopeLevel>;
 
 export const ScopedRuleDto = z.strictObject({
   assumes: z.array(z.string()).optional(),
-  bounds: z.array(Bound).optional(),
+  bounds: z.array(ParsedBound).optional(),
   category: z.string(),
   description: z.string().nullable().optional(),
   entity: z.string(),
@@ -1524,7 +1525,7 @@ export type MapLockStatus = z.infer<typeof MapLockStatus>;
 
 export const MapRule = z.strictObject({
   assumes: z.array(z.string()).optional(),
-  bounds: z.array(Bound).optional(),
+  bounds: z.array(ParsedBound).optional(),
   category: z.string().optional(),
   description: z.string().nullable().optional(),
   entity: z.string(),

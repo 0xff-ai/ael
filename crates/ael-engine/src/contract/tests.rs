@@ -771,6 +771,7 @@ fn map_keeps_the_scope_and_qualifications_of_each_rule() {
     assert_eq!(durable["when"][1]["any_of"][0], "remote");
     assert_eq!(durable["assumes"][0], "assumption.storage");
     assert_eq!(durable["bounds"][0]["limit"], 20.0);
+    assert_eq!(durable["bounds"][0]["unit"], "ms");
     assert_eq!(wire["constraints"][0]["when"][0]["any_of"][0], "offline");
     let recovery = &wire["invariants"][1];
     assert_eq!(recovery["entity"], "invariant.recoverable");
@@ -785,8 +786,7 @@ fn map_keeps_the_scope_and_qualifications_of_each_rule() {
         "remote",
         "assumption.storage",
         "measure.lag",
-        "<= 20",
-        "single job",
+        "<= 20 ms (single job)",
     ] {
         assert_eq!(durable.matches(detail).count(), 1, "{detail}\n{markdown}");
     }
@@ -820,6 +820,7 @@ fn contract_qualifies_each_operation_and_rule_and_shares_its_assumptions() {
         assert_eq!(durable["when"][1]["any_of"][0], "remote");
         assert_eq!(durable["bounds"][0]["measure"]["id"], "lag");
         assert_eq!(durable["bounds"][0]["limit"], 20.0);
+        assert_eq!(durable["bounds"][0]["unit"], "ms");
         assert_eq!(wire["constraints"][0]["when"][0]["any_of"][0], "offline");
         assert_eq!(wire["assumptions"][0]["status"], "challenged");
         if path == "src/tasks.rs" {
@@ -853,8 +854,7 @@ fn contract_qualifies_each_operation_and_rule_and_shares_its_assumptions() {
             "`synced`",
             "`offline`",
             "measure.lag",
-            "<= 20",
-            "single job",
+            "<= 20 ms (single job)",
             "The device honors a sync.",
             "challenged",
             "A confirmed job can disappear.",
