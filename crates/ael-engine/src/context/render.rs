@@ -1,22 +1,24 @@
 //! Self-contained Askama Markdown renderer on [`ContextEnvelope`].
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::fmt::{Display, Write as _};
 
 use ael_model::{
-    ComponentForbid, ComponentUse, ConfigGateSpec, Entity, EntityKey, EntityKind, StepTarget,
+    ComponentForbid, ComponentUse, ConfigGateSpec, Entity, EntityBody, EntityKey, EntityKind, Step,
+    StepTarget, entity::FlowTrigger,
 };
 use askama::Template;
 use itertools::Itertools as _;
 use serde_json::Value;
 
 use crate::context::{
-    AnchorLockKind, CodeSnippet, ContextEnvelope, EntityConfigGate, OperationFootprint,
-    ResolvedAnchor, UnresolvedAnchor,
+    AnchorLockKind, CodeSnippet, ContextEnvelope, OperationFootprint, ResolvedAnchor,
+    UnresolvedAnchor,
 };
 use crate::render::{
     code_fence_lang, code_list, format_bound_inline, format_component_forbid_inline,
-    format_component_use_inline, format_config_gates, format_direct_and_transitive,
-    format_measure_bound_inline, render_tradeoff_item,
+    format_component_use_inline, format_config_gate, format_config_gates,
+    format_direct_and_transitive, format_measure_bound_inline, render_tradeoff_item,
 };
 
 /// Maximum number of out-of-file anchors shown under a finite token budget (`--max-tokens 0`
@@ -97,7 +99,19 @@ impl ContextEnvelope {
             .filter(|entry| is_included(&entry.entity))
             .map(|entry| (&entry.entity, entry.gates.as_slice()))
             .collect();
-        let mut rendered_gate_entities: BTreeSet<&EntityKey> = BTreeSet::new();
+        let qualifications = |entity: &Entity| {
+            let mut details = Vec::new();
+            if let Some(gates) = gates_by_entity.get(&entity.key) {
+                details.push(format!("`when`: {}", format_config_gates(gates)));
+            }
+            if let Some(description) = &entity.description {
+                details.push(description.clone());
+            }
+            if let Some(rationale) = &entity.rationale {
+                details.push(format!("`rationale`: {rationale}"));
+            }
+            details
+        };
 
         // 1. Must not violate: effective forbids (direct + ancestor-inherited), effects.forbids,
         //    invariants & constraints (direct obligations first).
@@ -149,22 +163,16 @@ impl ContextEnvelope {
         let mut must_not_violate_effects = Vec::new();
         let mut emitted_effect_entities: BTreeSet<&EntityKey> = BTreeSet::new();
         for e in &visible_entities {
-            if let Some(op) = e.as_operation()
-                && !op.effects.forbids.is_empty()
-            {
+            let effects = match &e.body {
+                EntityBody::Operation(op) => &op.effects,
+                EntityBody::Flow(flow) => &flow.effects,
+                _ => continue,
+            };
+            if !effects.forbids.is_empty() {
                 must_not_violate_effects.push(format!(
                     "`{}` forbids effects: [{}]",
                     e.key,
-                    op.effects.forbids.iter().join(", ")
-                ));
-                emitted_effect_entities.insert(&e.key);
-            } else if let Some(flow) = e.as_flow()
-                && !flow.effects.forbids.is_empty()
-            {
-                must_not_violate_effects.push(format!(
-                    "`{}` forbids effects: [{}]",
-                    e.key,
-                    flow.effects.forbids.iter().join(", ")
+                    effects.forbids.iter().join(", ")
                 ));
                 emitted_effect_entities.insert(&e.key);
             }
@@ -198,7 +206,10 @@ impl ContextEnvelope {
                     .or_else(|| e.as_constraint().map(|c| c.category.as_ref()))
                     .map(|c| format!(" [{c}]"))
                     .unwrap_or_default();
-                let mut details = Vec::new();
+                let mut details = qualifications(e);
+                if let Some(inv) = e.as_invariant() {
+                    append_refs(&mut details, "assumes", &inv.assumes);
+                }
                 if let Some(bounds) = self.entity_bounds.get(&e.key)
                     && !bounds.is_empty()
                 {
@@ -209,12 +220,6 @@ impl ContextEnvelope {
                             .map(|b| format_bound_inline(b, false))
                             .join(", ")
                     ));
-                }
-                if let Some(gates) = gates_by_entity.get(&e.key)
-                    && !gates.is_empty()
-                {
-                    rendered_gate_entities.insert(&e.key);
-                    details.push(format!("`when`: {}", format_config_gates(gates)));
                 }
                 append_extra_fields(&e.extra, &[], &mut details);
                 InvariantRowView {
@@ -384,9 +389,7 @@ impl ContextEnvelope {
                     {
                         details.push(format!("`delivery`: {delivery}"));
                     }
-                    if !spec.preserves.is_empty() {
-                        details.push(format!("`preserves`: {}", code_list(&spec.preserves)));
-                    }
+                    append_refs(&mut details, "preserves", &spec.preserves);
                 }
                 if let Some(sec) = self.security_bindings.get(&iface.key) {
                     if let Some(integrity) = sec.integrity {
@@ -475,22 +478,16 @@ impl ContextEnvelope {
         let operations: Vec<EntitySectionItem> = visible_entities
             .iter()
             .copied()
-            .filter(|e| e.key.kind == EntityKind::Operation)
-            .map(|op| {
-                let mut details = Vec::new();
-                if let Some(spec) = op.as_operation() {
-                    if !spec.pre.is_empty() {
-                        details.push(format!("`pre`: {}", spec.pre.join("; ")));
-                    }
-                    if !spec.post.is_empty() {
-                        details.push(format!("`post`: {}", spec.post.join("; ")));
-                    }
-                    if !spec.effects.forbids.is_empty() {
-                        details.push(format!(
-                            "`effects.forbids`: [{}]",
-                            spec.effects.forbids.iter().join(", ")
-                        ));
-                    }
+            .filter_map(|op| {
+                let spec = op.as_operation()?;
+                let mut details = qualifications(op);
+                append_refs(&mut details, "preserves", &spec.preserves);
+                append_refs(&mut details, "satisfies", &spec.satisfies);
+                if !spec.pre.is_empty() {
+                    details.push(format!("`pre`: {}", spec.pre.join("; ")));
+                }
+                if !spec.post.is_empty() {
+                    details.push(format!("`post`: {}", spec.post.join("; ")));
                 }
                 if let Some(fp) = footprints_by_op.get(&op.key) {
                     if !fp.transitive_calls.is_empty() {
@@ -529,10 +526,6 @@ impl ContextEnvelope {
                             )
                         ));
                     }
-                    if !fp.config_gates.is_empty() {
-                        rendered_gate_entities.insert(&op.key);
-                        details.push(format!("`when`: {}", format_config_gates(&fp.config_gates)));
-                    }
                 }
                 if let Some(sec) = self.security_bindings.get(&op.key)
                     && !sec.sanitizes.is_empty()
@@ -542,16 +535,14 @@ impl ContextEnvelope {
                         code_list(&sec.sanitizes)
                     ));
                 }
-                if let Some(spec) = op.as_operation() {
-                    for (k, desc) in &spec.errors {
-                        details.push(format!("`error.{k}`: {desc}"));
-                    }
+                for (k, desc) in &spec.errors {
+                    details.push(format!("`error.{k}`: {desc}"));
                 }
                 append_extra_fields(&op.extra, &[], &mut details);
-                EntitySectionItem {
+                Some(EntitySectionItem {
                     headline: format!("`{}` — {}", op.key, op.headline().unwrap_or("")),
                     details,
-                }
+                })
             })
             .collect();
 
@@ -559,41 +550,23 @@ impl ContextEnvelope {
         let flows: Vec<EntitySectionItem> = visible_entities
             .iter()
             .copied()
-            .filter(|e| e.key.kind == EntityKind::Flow)
             .filter_map(|flow| {
                 let spec = flow.as_flow()?;
-                let mut details = Vec::new();
-                if !spec.effects.forbids.is_empty() {
-                    details.push(format!(
-                        "`effects.forbids`: [{}]",
-                        spec.effects.forbids.iter().join(", ")
-                    ));
+                let mut details = qualifications(flow);
+                if let Some(trigger) = &spec.trigger {
+                    details.push(match trigger {
+                        FlowTrigger::Operation(op) => format!("`trigger`: `{op}`"),
+                        FlowTrigger::Prose(text) => format!("`trigger`: {text}"),
+                    });
                 }
-                if let Some(gates) = gates_by_entity.get(&flow.key)
-                    && !gates.is_empty()
-                {
-                    rendered_gate_entities.insert(&flow.key);
-                    details.push(format!("`when`: {}", format_config_gates(gates)));
-                }
-                for step in &spec.steps {
-                    match &step.target {
-                        StepTarget::Prose(s) => details.push(s.clone()),
-                        other => {
-                            if let Some(k) = other.entity_key() {
-                                if let Some(action) = step.action.as_deref()
-                                    && !action.is_empty()
-                                {
-                                    details.push(format!("`{k}` — {action}"));
-                                } else {
-                                    details.push(format!("`{k}`"));
-                                }
-                            }
-                        }
-                    }
-                }
+                append_refs(&mut details, "watches", &spec.watches);
+                append_refs(&mut details, "recovers", &spec.recovers);
+                append_refs(&mut details, "preserves", &spec.preserves);
+                append_refs(&mut details, "satisfies", &spec.satisfies);
+                details.extend(spec.steps.iter().map(format_step));
                 append_extra_fields(&flow.extra, &[], &mut details);
                 Some(EntitySectionItem {
-                    headline: format!("`{}` [{}]", flow.key, spec.mode),
+                    headline: format!("`{}` [{}] — {}", flow.key, spec.mode, flow.statement),
                     details,
                 })
             })
@@ -665,7 +638,7 @@ impl ContextEnvelope {
             })
             .collect();
 
-        // 4. Rationale: Decisions, Assumptions, Configs, Tradeoffs, remaining gates.
+        // 4. Rationale: Decisions, Assumptions, Configs and Tradeoffs.
         let reasoning_entities: Vec<&Entity> = visible_entities
             .iter()
             .copied()
@@ -717,11 +690,6 @@ impl ContextEnvelope {
                         details.push(format!("`description`: {first_line}"));
                     }
                 }
-                if let Some(gates) = gates_by_entity.get(&item.key)
-                    && !gates.is_empty()
-                {
-                    details.push(format!("`when`: {}", format_config_gates(gates)));
-                }
                 append_extra_fields(&item.extra, &[], &mut details);
                 EntitySectionItem {
                     headline: format!("`{}` — {}", item.key, item.headline().unwrap_or("")),
@@ -741,23 +709,21 @@ impl ContextEnvelope {
             })
             .collect();
 
-        let remaining_gates: Vec<String> = self
-            .config_gates
+        // A footprint can reach beyond the visible operations. These conditions may
+        // apply to mutually exclusive branches, so never join them as a caller's `when`.
+        let shown: BTreeSet<_> = gates_by_entity
             .iter()
-            .filter(|entry| {
-                is_included(&entry.entity)
-                    && !rendered_gate_entities.contains(&entry.entity)
-                    && !reasoning_entities
-                        .iter()
-                        .any(|item| item.key == entry.entity)
-            })
-            .map(|entry: &EntityConfigGate| {
-                format!(
-                    "`{}` `when`: {}",
-                    entry.entity,
-                    format_config_gates(&entry.gates)
-                )
-            })
+            .filter(|(key, _)| key.kind == EntityKind::Operation)
+            .flat_map(|(_, gates)| gates.iter())
+            .collect();
+        let callee_gates = visible_entities
+            .iter()
+            .filter_map(|entity| footprints_by_op.get(&entity.key))
+            .flat_map(|fp| &fp.config_gates)
+            .filter(|gate| !shown.contains(gate))
+            .collect::<BTreeSet<_>>()
+            .into_iter()
+            .map(format_config_gate)
             .collect();
 
         let entity_sections = [
@@ -794,7 +760,7 @@ impl ContextEnvelope {
             entity_sections,
             rationale_items,
             tradeoff_blocks,
-            remaining_gates,
+            callee_gates,
             omitted_footer,
         };
         let mut rendered = tpl.render().expect("inspect.md template rendering");
@@ -803,6 +769,28 @@ impl ContextEnvelope {
         }
         rendered
     }
+}
+
+fn append_refs(details: &mut Vec<String>, name: &str, refs: &[impl Display]) {
+    if !refs.is_empty() {
+        details.push(format!("`{name}`: {}", code_list(refs)));
+    }
+}
+
+fn format_step(step: &Step) -> String {
+    let mut line = match &step.target {
+        StepTarget::Prose(text) => text.clone(),
+        StepTarget::Operation(op) => format!("`{op}`"),
+        StepTarget::Component(component) => format!("`{component}`"),
+        StepTarget::Flow(flow) => format!("`{flow}`"),
+    };
+    if let Some(action) = &step.action {
+        let _ = write!(line, " — {action}");
+    }
+    if let Some(handler) = &step.on_error {
+        let _ = write!(line, " (`on_error`: `{}`)", handler.entity_key());
+    }
+    line
 }
 
 fn format_omitted_footer(env: &ContextEnvelope) -> Option<String> {
@@ -994,7 +982,7 @@ struct InspectTemplate<'a> {
     entity_sections: [(&'static str, Vec<EntitySectionItem>); 7],
     rationale_items: Vec<EntitySectionItem>,
     tradeoff_blocks: Vec<String>,
-    remaining_gates: Vec<String>,
+    callee_gates: Vec<String>,
     omitted_footer: Option<String>,
 }
 

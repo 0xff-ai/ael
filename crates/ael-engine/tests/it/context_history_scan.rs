@@ -764,6 +764,190 @@ ael.Flow("charge_flow") {
 }
 
 #[test]
+fn inspect_keeps_the_trigger_gate_and_failure_handler_with_each_recovery_path() {
+    let (_repo, mut engine) = engine_with(
+        &kcl_arch(
+            r#"
+ael.Component("store") { title = "Store", statement = "Stores records." }
+_store = ref.component("store")
+ael.State(_store, "data") { title = "Data", statement = "Contains committed records.", form = "store" }
+ael.Config(_store, "source") {
+    title = "Restore source", statement = "Selects the recovery path."
+    values = ["log", "snapshot"]
+}
+ael.Operation(_store, "start") { title = "Start", statement = "Open the store." }
+ael.Operation(_store, "replay") { title = "Replay", statement = "Read committed entries." }
+ael.Operation(_store, "stop") { title = "Stop", statement = "Leave the store offline." }
+ael.Flow("replay") {
+    mode = "recovery", title = "Replay", statement = "Rebuild through the last valid record."
+    trigger = _store.operation("start")
+    when = [ael.ConfigGate { config = _store.config("source"), any_of = ["log"] }]
+    recovers = [_store.state("data")]
+    steps = [ael.Step(_store.operation("replay")) {
+        action = "Check each record."
+        on_error = _store.operation("stop")
+    }]
+}
+ael.Flow("restore") {
+    mode = "recovery", title = "Restore", statement = "Return to the latest snapshot."
+    trigger = "Cold start"
+    when = [ael.ConfigGate { config = _store.config("source"), any_of = ["snapshot"] }]
+    recovers = [_store.state("data")]
+    steps = ["Load the last complete image."]
+}
+"#,
+        ),
+        &[],
+    );
+    let env = inspect(
+        &mut engine,
+        &["flow.replay", "flow.restore"],
+        ContextOptions::default(),
+    );
+    let md = env.render_markdown();
+    let flows = md.split_once("### Flows").unwrap().1;
+    let (replay, restore) = flows.split_once("`flow.restore`").unwrap();
+    assert_md(
+        replay,
+        &[
+            "Rebuild through the last valid record.",
+            "`operation.store::start`",
+            "config.store::source in [log]",
+            "`state.store::data`",
+            "`operation.store::replay` — Check each record.",
+            "`on_error`",
+            "`operation.store::stop`",
+        ],
+        &["Cold start", "source in [snapshot]"],
+    );
+    assert_md(
+        restore,
+        &[
+            "Return to the latest snapshot.",
+            "Cold start",
+            "config.store::source in [snapshot]",
+            "`state.store::data`",
+            "Load the last complete image.",
+        ],
+        &["`on_error`", "source in [log]"],
+    );
+}
+
+#[test]
+fn inspect_does_not_make_callee_conditions_prerequisites_of_the_caller() {
+    let (_repo, mut engine) = engine_with(
+        &kcl_arch(
+            r#"
+ael.Component("store") { title = "Store", statement = "Stores records." }
+_store = ref.component("store")
+ael.Config(_store, "source") {
+    title = "Source", statement = "Selects the recovery path."
+    values = ["log", "snapshot"]
+}
+ael.Operation(_store, "start") {
+    title = "Start", statement = "Open the store."
+    calls = [_store.operation("select")]
+}
+ael.Operation(_store, "select") {
+    title = "Select", statement = "Use the configured source."
+    calls = [_store.operation("replay"), _store.operation("restore")]
+}
+ael.Operation(_store, "replay") {
+    title = "Replay", statement = "Read the journal."
+    when = [ael.ConfigGate { config = _store.config("source"), any_of = ["log"] }]
+}
+ael.Operation(_store, "restore") {
+    title = "Restore", statement = "Read a snapshot."
+    when = [ael.ConfigGate { config = _store.config("source"), any_of = ["snapshot"] }]
+}
+"#,
+        ),
+        &[],
+    );
+    let outer = inspect(
+        &mut engine,
+        &["operation.store::start"],
+        ContextOptions::default(),
+    );
+    let start = key(EntityKind::Operation, "store::start");
+    assert!(outer.config_gates.iter().all(|entry| entry.entity != start));
+    let footprint = outer
+        .operation_footprints
+        .iter()
+        .find(|f| f.operation == start)
+        .unwrap();
+    assert_eq!(footprint.config_gates.len(), 2);
+    let summary = outer.render_markdown();
+    assert_md(
+        &summary,
+        &["source in [log]", "source in [snapshot]"],
+        &["`when`", " && "],
+    );
+
+    let inner = inspect(
+        &mut engine,
+        &["operation.store::select"],
+        ContextOptions::default(),
+    );
+    let md = inner.render_markdown();
+    assert_eq!(inner.config_gates.len(), 2);
+    assert_eq!(md.matches("`when`").count(), 2, "{md}");
+    for value in ["log", "snapshot"] {
+        assert_eq!(
+            md.matches(&format!("source in [{value}]")).count(),
+            1,
+            "{md}"
+        );
+    }
+}
+
+#[test]
+fn inspect_keeps_exceptions_and_evidence_on_the_claim_they_qualify() {
+    let (_repo, mut engine) = engine_with(
+        &kcl_arch(
+            r#"
+ael.Component("service") { title = "Service", statement = "Imports batches." }
+ael.Assumption("barriers") {
+    title = "Storage barriers", statement = "The device honors sync requests."
+    if_broken = "Power loss may erase a confirmed batch."
+}
+ael.Invariant("durability") {
+    title = "Durability", category = "consistency", statement = "Confirmation follows sync."
+    description = "Applies only to completed imports."
+    assumes = [ref.assumption("barriers")]
+    scope = [ref.component("service")]
+}
+ael.Operation(ref.component("service"), "import") {
+    title = "Import", statement = "Accept a batch."
+    description = "An empty batch returns without confirmation."
+    preserves = [ref.invariant("durability")]
+    effects = { forbids = ["unsafe"] }
+}
+"#,
+        ),
+        &[],
+    );
+    let env = inspect(
+        &mut engine,
+        &["operation.service::import"],
+        ContextOptions::default(),
+    );
+    let md = env.render_markdown();
+    assert_md(
+        &md,
+        &[
+            "Applies only to completed imports.",
+            "`assumes`: `assumption.barriers`",
+            "Power loss may erase a confirmed batch.",
+            "An empty batch returns without confirmation.",
+            "`preserves`: `invariant.durability`",
+        ],
+        &[],
+    );
+    assert_eq!(md.matches("[unsafe]").count(), 1, "{md}");
+}
+
+#[test]
 fn context_projects_bounds_and_sheds_dangling_bindings() {
     let repo = TestRepo::non_git();
     let mut entities = vec![

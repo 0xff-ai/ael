@@ -485,7 +485,7 @@ impl ContextBuilder<'_> {
         let mut config_gates = Vec::new();
 
         for entity in entities {
-            let mut gates = graph.entity_config_gates(&entity.key);
+            let gates = graph.entity_config_gates(&entity.key);
             if entity.key.kind == EntityKind::Operation {
                 let calls: BTreeSet<EntityKey> = graph
                     .outgoing(&entity.key)
@@ -496,9 +496,6 @@ impl ContextBuilder<'_> {
                 let closure = closure_cache
                     .remove(&entity.key)
                     .unwrap_or_else(|| graph.transitive_closure_for_op(&entity.key));
-                gates.extend(closure.config_gates.iter().cloned());
-                gates.sort();
-                gates.dedup();
                 footprints.push(OperationFootprint {
                     operation: entity.key.clone(),
                     calls,

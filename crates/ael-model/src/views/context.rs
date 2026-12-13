@@ -150,11 +150,13 @@ pub struct OperationFootprint {
     pub direct_effects: BTreeSet<Effect>,
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     pub transitive_effects: BTreeSet<Effect>,
+    /// All gates encountered in the call graph. Different callees can have mutually
+    /// exclusive gates. Only the declaring operation requires its own gates.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub config_gates: Vec<ConfigGateSpec>,
 }
 
-/// Active `when` config gates associated with an entity in a [`ContextEnvelope`].
+/// The `when` gates declared directly on an entity in a [`ContextEnvelope`].
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct EntityConfigGate {

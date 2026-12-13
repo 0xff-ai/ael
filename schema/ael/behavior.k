@@ -33,7 +33,7 @@ schema Operation[comp: ComponentRef, slug: str](Entity):
     kind = "operation"
     component: ComponentRef = comp
     interface?: InterfaceRef # `Interface` through which callers invoke this operation.
-    calls?: [OperationRef] # Downstream `Operation`s invoked here (checked for uses, forbids, visibility, effects, taint).
+    calls?: [OperationRef] # Operations invoked here (checked for uses, forbids, visibility, effects and taint). A called operation's `when` applies to that operation alone.
     effects?: [Effect] | EffectSpec # Direct hazards list or `EffectSpec` with transitive `forbids`.
     reads?: [StateRef] # `State` entities read here (checked against `State.access` and `Confidentiality`).
     writes?: [StateRef] # `State` entities mutated here (checked against `State.access` and `DataIntegrity`).
@@ -72,7 +72,7 @@ schema Flow[slug: str](Entity):
     trigger?: OperationRef | str # Entry `Operation` or external event initiating the flow.
     watches?: [StateRef] # `State` entities observed to trigger `reconcile` or `loop` iterations.
     recovers?: [Ref] # Entities restored to a safe state (required when `mode == "recovery"`).
-    steps: [OperationRef | FlowRef | ComponentRef | str | Step] # Non-empty ordered steps (bare refs, prose strings, or `ael.Step(...)`).
+    steps: [OperationRef | FlowRef | ComponentRef | str | Step] # List the steps in order on this path. Use a bare reference unless a step needs an action or a failure handler.
     effects?: [Effect] | EffectSpec # Hazards declared or transitively forbidden across all steps and `on_error` handlers. A `ComponentRef` step is not looked inside, so its operations' effects are not checked.
     when?: [ConfigGate] # Settings that select this path. Give mutually exclusive recovery paths separate gates.
     satisfies?: [RequirementRef] # `Requirement`s fulfilled by this flow.

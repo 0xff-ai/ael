@@ -1530,7 +1530,7 @@
       },
       "EntityConfigGate": {
         "additionalProperties": false,
-        "description": "Active `when` config gates associated with an entity in a [`ContextEnvelope`].",
+        "description": "The `when` gates declared directly on an entity in a [`ContextEnvelope`].",
         "properties": {
           "entity": {
             "$ref": "#/$defs/EntityKey"
@@ -1911,6 +1911,7 @@
             "uniqueItems": true
           },
           "config_gates": {
+            "description": "All gates encountered in the call graph. Different callees can have mutually\nexclusive gates. Only the declaring operation requires its own gates.",
             "items": {
               "$ref": "#/$defs/ConfigGateSpec"
             },
@@ -7151,7 +7152,7 @@
       },
       "EntityConfigGate": {
         "additionalProperties": false,
-        "description": "Active `when` config gates associated with an entity in a [`ContextEnvelope`].",
+        "description": "The `when` gates declared directly on an entity in a [`ContextEnvelope`].",
         "properties": {
           "entity": {
             "$ref": "#/$defs/EntityKey"
@@ -7532,6 +7533,7 @@
             "uniqueItems": true
           },
           "config_gates": {
+            "description": "All gates encountered in the call graph. Different callees can have mutually\nexclusive gates. Only the declaring operation requires its own gates.",
             "items": {
               "$ref": "#/$defs/ConfigGateSpec"
             },

@@ -8,6 +8,7 @@ full. If a command's output cuts off, fetch the remaining lines.
 1. Run `ael map`. Before editing a file, run `ael contract <file>`. Respect
    forbidden dependencies, locked signatures and the tests listed there.
    Use `ael inspect <id>` for related facts and `ael history <id>` for decisions.
+   If a needed detail is omitted, run `ael inspect <id> --max-tokens 0`.
 2. For a code change, leave the spec and its verifiers intact. For an authorized
    spec change, read the closest comparable declaration and its bindings.
    Change only the affected facts. Reuse existing rules by reference.

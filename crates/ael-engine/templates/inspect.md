@@ -73,7 +73,14 @@ _Legend: {{ legend }}._
 {%- endif %}
 {%- endfor %}
 {%- endif %}
-{%- if !rationale_items.is_empty() || !tradeoff_blocks.is_empty() || !remaining_gates.is_empty() %}
+{%- if !callee_gates.is_empty() %}
+
+### Conditions on other operations in the call graph
+{% for gate in callee_gates %}
+- {{ gate }}
+{%- endfor %}
+{%- endif %}
+{%- if !rationale_items.is_empty() || !tradeoff_blocks.is_empty() %}
 
 ## Rationale
 {% for item in rationale_items %}
@@ -84,9 +91,6 @@ _Legend: {{ legend }}._
 {%- endfor %}
 {% for block in tradeoff_blocks %}
 {{ block }}
-{%- endfor %}
-{% for gate in remaining_gates %}
-- {{ gate }}
 {%- endfor %}
 {%- endif %}
 {%- if let Some(footer) = omitted_footer %}

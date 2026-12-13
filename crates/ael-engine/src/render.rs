@@ -28,7 +28,7 @@ struct CompileWarningTemplate<'a> {
 
 /// Format a [`ConfigGateSpec`] with optional default and timing metadata.
 #[must_use]
-fn format_config_gate(gate: &ConfigGateSpec) -> String {
+pub(crate) fn format_config_gate(gate: &ConfigGateSpec) -> String {
     let mut meta = Vec::new();
     if let Some(default_val) = &gate.default_value {
         meta.push(format!("default: {default_val}"));
