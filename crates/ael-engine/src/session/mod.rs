@@ -35,17 +35,17 @@ use crate::git::{DiffTarget, GitBehaviorReport, GitRepo, GitRev, resolve_commit_
 use crate::history::HistoryReport;
 use crate::ignore::{collect_git_behavior_files, is_cochanged_test_candidate};
 use crate::manifests::ManifestFacts;
-use crate::reconcile::{ReconcileOptions, ReconcileReport};
 use crate::scan::{
     RepoScan, ScanOptions, render_scan_jsonl, sibling_test_files, test_to_prod_import_links,
 };
 use crate::session::cache::{CheckInputs, GitRevCache, LiveCache};
 use crate::spec_fs::SpecDir;
+use crate::vet::{VetOptions, VetReport};
 
 pub use self::reports::{
-    CheckOptions, CheckOutcome, CheckReport, DepthAdvisory, EngineConfig, EvaluatedCheck,
-    FindingId, KnownFindings, LockDelta, LockReport, RefreshStatus, ShowEntityDetail, ShowQuery,
-    ShowReport, SourceSlice, binding_guidance, split_reexport_location,
+    CheckOptions, CheckOutcome, CheckReport, EngineConfig, EvaluatedCheck, FindingId,
+    KnownFindings, LockDelta, LockReport, RefreshStatus, ShowEntityDetail, ShowQuery, ShowReport,
+    SourceSlice, binding_guidance, split_reexport_location,
 };
 
 pub(crate) const MAX_SOURCE_BYTES: u64 = 2 * 1024 * 1024;
@@ -56,7 +56,7 @@ type ChangeBaseResolutions = BTreeMap<GitRev, Result<String, String>>;
 struct CheckBaselineKey {
     base: GitRev,
     strict: bool,
-    yes: bool,
+    allow_spec_edit: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -184,7 +184,7 @@ impl Engine {
     /// Run full workspace verification, code drift checks, active change/waiver evaluation,
     /// and read-only `.ael/` enforcement against the base.
     ///
-    /// `.ael/` is read-only when the base contains `.ael/`, unless [`CheckOptions::yes`] accepts
+    /// `.ael/` is read-only when the base contains `.ael/`, unless [`CheckOptions::allow_spec_edit`] accepts
     /// the change. With no explicit base, a repository without commits (or a directory outside
     /// Git) has no base, so the read-only and base comparisons are skipped.
     ///
@@ -206,15 +206,8 @@ impl Engine {
             } else {
                 None
             };
-        let mut report =
-            self.evaluate_check(opts.strict, opts.yes, &base, pinned_base.as_ref(), None)?;
-        if opts.depth
-            && let CheckOutcome::Evaluated(eval) = &mut report.outcome
-        {
-            let workspace = self.live.workspace().expect("evaluated workspace");
-            eval.depth = Some(DepthAdvisory::collect(&workspace.graph));
-        }
-        if opts.only_new {
+        let mut report = self.evaluate_check(opts, &base, pinned_base.as_ref(), None)?;
+        if opts.incremental {
             let baseline = self.check_baseline(opts, pinned_base.as_ref(), &report)?;
             report.retain_new_diagnostics(&baseline);
         }
@@ -238,7 +231,7 @@ impl Engine {
         let key = CheckBaselineKey {
             base: pinned.clone(),
             strict: opts.strict,
-            yes: opts.yes,
+            allow_spec_edit: opts.allow_spec_edit,
         };
         if let Some(cached) = self.check_baselines.iter().find(|cached| cached.key == key)
             && cached.is_current()
@@ -251,13 +244,7 @@ impl Engine {
         let mut change_bases = BTreeMap::new();
         let diagnostics = if baseline_root.is_dir() {
             let mut baseline = Self::new(EngineConfig::new(baseline_root))?;
-            match baseline.evaluate_check(
-                opts.strict,
-                opts.yes,
-                pinned,
-                Some(pinned),
-                Some(&mut change_bases),
-            ) {
+            match baseline.evaluate_check(opts, pinned, Some(pinned), Some(&mut change_bases)) {
                 Ok(base_report) => base_report.into_diagnostics(),
                 Err(EngineError::MissingSpec) => Vec::new(),
                 Err(err) => return Err(err),
@@ -293,23 +280,22 @@ impl Engine {
 
     fn evaluate_check(
         &mut self,
-        strict: bool,
-        yes: bool,
+        opts: &CheckOptions,
         base: &GitRev,
         pinned_base: Option<&GitRev>,
         mut change_bases: Option<&mut ChangeBaseResolutions>,
     ) -> EngineResult<CheckReport> {
         let git = GitRepo::new(&self.config.repo_root);
         let make_readonly_blocked = |diags: &[Diagnostic]| CheckReport {
-            strict,
+            strict: opts.strict,
             outcome: CheckOutcome::ReadonlySpecBlocked {
                 diagnostics: Diagnostic::enrich_standalone(diags),
             },
             known: None,
         };
 
-        // `--yes` accepts a `.ael/` change against the base and nothing else.
-        let (prv_diags, sources) = match pinned_base.filter(|_| !yes) {
+        // `--allow-spec-edit` accepts a `.ael/` change against the base and nothing else.
+        let (prv_diags, sources) = match pinned_base.filter(|_| !opts.allow_spec_edit) {
             Some(pinned) => {
                 let verify = || {
                     git.check_readonly_spec_at(pinned, base)
@@ -479,7 +465,7 @@ impl Engine {
         let coverage_label = bound.coverage_label();
 
         Ok(CheckReport {
-            strict,
+            strict: opts.strict,
             outcome: CheckOutcome::Evaluated(Box::new(EvaluatedCheck {
                 entities: ws.graph.entities.len(),
                 active_changes: ws.active_changes.clone(),
@@ -489,7 +475,6 @@ impl Engine {
                 coverage_label,
                 resolved_verifiers,
                 total_verifiers,
-                depth: None,
             })),
             known: None,
         })
@@ -843,19 +828,15 @@ impl Engine {
         report
     }
 
-    /// Reconcile the live `.ael/` draft against live AST imports and Git co-change.
+    /// Vet the live `.ael/` draft against live AST imports and Git co-change.
     ///
     /// Works on any compiling `.ael/` draft, including empty workspaces (zero `.k` files) or
     /// partial ownership-only drafts. Never aborts on `bind/unowned-file` or `arch/forbidden-dep`.
     ///
     /// # Errors
-    /// Returns [`EngineError::MissingSpec`] when `.ael/` is absent, [`EngineError::Compile`]
-    /// when `.ael/` fails to compile, or [`EngineError::InvalidInput`] on unknown `--component`
-    /// or `--section`.
-    pub fn reconcile(&mut self, opts: &ReconcileOptions) -> EngineResult<ReconcileReport> {
-        if !self.ael_dir.is_dir() {
-            return Err(EngineError::MissingSpec);
-        }
+    /// Returns [`EngineError::Compile`] for invalid specs or [`EngineError::InvalidInput`]
+    /// for unknown components or sections. A missing spec is treated as an empty draft.
+    pub fn vet(&mut self, opts: &VetOptions) -> EngineResult<VetReport> {
         let has_k_files = ael_dir_has_k_files(&self.ael_dir);
         let custom_ignore =
             ael_kcl::load_ignore_patterns(&self.ael_dir).map_err(EngineError::Compile)?;
@@ -866,32 +847,30 @@ impl Engine {
             .filter(|file| ignore.is_ignored(file))
             .count();
 
-        if !has_k_files {
-            let all_files = {
-                let index = self.live.ensure_index(&self.config.repo_root, &ignore);
-                collect_git_behavior_files(&self.config.repo_root, index, &custom_ignore_filter)
-            };
-            let git = self.cached_git_behavior(&all_files, opts.git_window);
-            let index = self.live.ensure_index(&self.config.repo_root, &ignore);
-            return ReconcileReport::build_empty(index, ignored_files, &git, opts);
-        }
-
-        let all_files = {
+        let index = if has_k_files {
             let (ws, index, _) = self
                 .live
                 .ensure_loaded(&self.config.repo_root, &self.ael_dir)?;
             if let Some(summary) = ws.compile_error_summary() {
                 return Err(EngineError::Compile(anyhow!(summary)));
             }
-            collect_git_behavior_files(&self.config.repo_root, index, &custom_ignore_filter)
+            index
+        } else {
+            self.live.ensure_index(&self.config.repo_root, &ignore)
         };
+        let all_files =
+            collect_git_behavior_files(&self.config.repo_root, index, &custom_ignore_filter);
         let git = self.cached_git_behavior(&all_files, opts.git_window);
+        if !has_k_files {
+            let index = self.live.ensure_index(&self.config.repo_root, &ignore);
+            return VetReport::build_empty(index, ignored_files, &git, opts);
+        }
         let (ws, index, effective_ignore) = self
             .live
             .ensure_loaded(&self.config.repo_root, &self.ael_dir)?;
         let bound = BoundWorkspace::new(&self.config.repo_root, &ws.graph, index)
             .with_path_ignore(effective_ignore);
-        ReconcileReport::build(
+        VetReport::build(
             ws,
             &bound,
             index,

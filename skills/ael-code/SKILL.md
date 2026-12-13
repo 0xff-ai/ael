@@ -7,7 +7,7 @@ description: Implement, debug, or refactor code in a repository that uses AEL.
 
 AEL models a system and the engineering work around it in `.ael/` (written in KCL). It checks declared relationships and bindings to source code and tests deterministically with zero LLM calls. It neither runs tests nor proves prose.
 
-Work from the repository root. If you find only `.ael/kcl.mod` or starter files, follow `ael skill show init` for the first model. Get authorization before creating it.
+Work from the repository root. If you find only `.ael/kcl.mod` or starter files, follow `ael skill show init` for the first spec. Get authorization before creating it.
 
 ## Before editing
 
@@ -18,9 +18,9 @@ Work from the repository root. If you find only `.ael/kcl.mod` or starter files,
 
 ## Implement and verify
 
-5. Reproduce the bug or pin the expected behavior with a focused test before changing the implementation. You may add a new unbound test. Committed `.ael/` and existing bound verifiers are read-only during routine coding. Never change the model or tests to silence failures. Do not run `ael lock` (which updates recorded hashes in `.ael/ael.lock`).
+5. Reproduce the bug or pin the expected behavior with a focused test before changing the implementation. You may add a new unbound test. Committed `.ael/` and existing bound verifiers are read-only during routine coding. Never change the spec or tests to silence failures. Do not run `ael lock` (which updates recorded hashes in `.ael/ael.lock`).
 6. If the task requires changing `.ael/` (for example, adding a production file outside existing `owns` globs), a locked signature or `@ael-label` section, or an existing bound verifier, stop. Explain the conflict, affected IDs, and smallest revision needed. Ask for explicit authorization before following `ael skill show edit`.
 7. After editing, run `ael check` and execute the relevant tests with the project's runner. Compare findings with the baseline. Look up `ael doc <rule>`, fix violations in your code, and recheck.
-8. Exit 3 means `.ael/` differs from the protected base without human acceptance (via `ael check --yes` or its `[y/N]` prompt). Leave it for human review. Never pass `--yes` or approve the prompt. Report the check result, tests run, any new unbound tests that could close a verifier gap, and remaining uncertainty separately.
+8. Exit 3 means `.ael/` differs from the protected base without human acceptance (via `ael check --allow-spec-edit` or its `[y/N]` prompt). Leave it for human review. Never pass `--allow-spec-edit` or approve the prompt. Report the check result, tests run, any new unbound tests that could close a verifier gap, and remaining uncertainty separately.
 
 Use `ael doc` for the Handbook (`overview`, `workflow`) and Reference (`rules`, `languages`, `commands`). If the installed CLI differs from this file, follow `ael skill show code` from the running CLI.

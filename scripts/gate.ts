@@ -250,8 +250,8 @@ function runCi(root: string, opts: CiOptions): void {
   }
 
   console.log(`==> self-spec check & lock verification (base: ${base})`);
-  // `--yes` accepts a pull request's `.ael/` change. Code owners review those changes separately.
-  runInherited([aelBin, 'check', '--yes', '--strict', '--base', base], root);
+  // `--allow-spec-edit` accepts a pull request's `.ael/` change. Code owners review those changes separately.
+  runInherited([aelBin, 'check', '--allow-spec-edit', '--strict', '--base', base], root);
 
   const baseOid = capture(['git', 'rev-parse', `${base}^{commit}`], root).stdout.trim();
   const headOid = capture(['git', 'rev-parse', 'HEAD^{commit}'], root).stdout.trim();

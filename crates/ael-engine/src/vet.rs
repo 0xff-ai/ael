@@ -1,5 +1,4 @@
-//! Live reflexion-model reconciliation (`ael reconcile`) comparing any compiling `.ael/` draft
-//! against live AST imports and Git co-change.
+//! Compare the spec with live imports and Git co-change and flag modeling issues.
 
 use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet};
@@ -7,7 +6,7 @@ use std::path::Path;
 
 use ael_ast::paths::dir_of;
 use ael_ast::{IgnoreFilter, LanguageId, SymbolIndex, normalize_repo_path};
-use ael_model::{EntityKey, EntityKind, Workspace};
+use ael_model::{EntityKey, EntityKind, Graph, Workspace};
 use itertools::Itertools as _;
 use serde::{Deserialize, Serialize};
 
@@ -17,11 +16,11 @@ use crate::git::{DEFAULT_GIT_WINDOW, GitBehaviorReport, GitHistoryStatus};
 use crate::ignore::is_cochanged_test_candidate;
 use crate::shell::quote;
 
-/// Default row cap per ranked section in `ael reconcile`.
-pub const DEFAULT_RECONCILE_LIMIT: usize = 20;
+/// Default row cap per ranked section in `ael vet`.
+pub const DEFAULT_VET_LIMIT: usize = 20;
 
-/// Valid `--section` values for `ael reconcile`.
-pub const RECONCILE_SECTIONS: &[&str] = &[
+/// Valid `--section` values for `ael vet`.
+pub const VET_SECTIONS: &[&str] = &[
     "coverage",
     "multi-owned",
     "agreements",
@@ -33,9 +32,10 @@ pub const RECONCILE_SECTIONS: &[&str] = &[
     "cohesion",
 ];
 
-/// Options controlling `Engine::reconcile`.
+/// Options controlling `Engine::vet`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct ReconcileOptions {
+#[serde(default)]
+pub struct VetOptions {
     pub components: Vec<String>,
     pub section: Option<String>,
     pub offset: usize,
@@ -43,13 +43,13 @@ pub struct ReconcileOptions {
     pub git_window: usize,
 }
 
-impl Default for ReconcileOptions {
+impl Default for VetOptions {
     fn default() -> Self {
         Self {
             components: Vec::new(),
             section: None,
             offset: 0,
-            limit: DEFAULT_RECONCILE_LIMIT,
+            limit: DEFAULT_VET_LIMIT,
             git_window: DEFAULT_GIT_WINDOW,
         }
     }
@@ -201,7 +201,7 @@ pub(crate) fn instability(fan_in: usize, fan_out: usize) -> f64 {
 
 /// Observed component-to-component import edge (agreement, divergence, or neutral one-way edge).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
-pub struct ReconcileEdgeRow {
+pub struct VetEdgeRow {
     pub from: String,
     pub to: String,
     pub importing_files: usize,
@@ -276,10 +276,129 @@ pub struct ComponentCycle {
     pub crossing_edges: usize,
 }
 
-/// Full structured report for `ael reconcile`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum DepthAdvisory {
+    NoTransitions { entity: EntityKey },
+    IsolatedPhase { entity: EntityKey, phase: String },
+    CatchallComponent { entity: EntityKey, glob: String },
+}
+
+fn catchall_root_prefix(glob: &str) -> Option<&str> {
+    let glob = glob.trim_start_matches("./");
+    ["", "src/", "lib/", "pkg/", "crates/", "packages/", "app/"]
+        .into_iter()
+        .find(|prefix| matches!(glob.strip_prefix(prefix), Some("*" | "**")))
+}
+
+impl DepthAdvisory {
+    /// Slug and one-sentence statement of every advisory, in report order. `ael doc rules`
+    /// prints this table, and [`Self::slug`] reads it.
+    pub const TABLE: [(&'static str, &'static str); 3] = [
+        (
+            "depth/no-transitions",
+            "Reported when a `State` declares `phases` but no `transitions`.",
+        ),
+        (
+            "depth/isolated-phase",
+            "Reported when a `State` has `transitions` but one of its `phases` is neither the `from` nor the `to` of any of them.",
+        ),
+        (
+            "depth/catchall-component",
+            "Reported when a top-level internal component owns a catch-all glob such as `*`, `**` or `src/**` while another component owns narrower paths beneath it.",
+        ),
+    ];
+
+    /// This advisory's slug, taken from [`Self::TABLE`].
+    #[must_use]
+    pub const fn slug(&self) -> &'static str {
+        match self {
+            Self::NoTransitions { .. } => Self::TABLE[0].0,
+            Self::IsolatedPhase { .. } => Self::TABLE[1].0,
+            Self::CatchallComponent { .. } => Self::TABLE[2].0,
+        }
+    }
+
+    fn collect(graph: &Graph) -> Vec<Self> {
+        let mut advisories = Vec::new();
+        for entity in graph.entities.values() {
+            if entity
+                .as_component()
+                .is_some_and(|comp| comp.parent.is_none() && !comp.external)
+            {
+                for glob in graph.owned_globs(&entity.key) {
+                    let Some(root_prefix) = catchall_root_prefix(glob) else {
+                        continue;
+                    };
+                    let has_narrower_other = graph.entities.values().any(|other| {
+                        other.key != entity.key
+                            && other.as_component().is_some_and(|c| !c.external)
+                            && graph.owned_globs(&other.key).iter().any(|other_glob| {
+                                let trimmed = other_glob.trim_start_matches("./");
+                                trimmed.starts_with(root_prefix)
+                                    && catchall_root_prefix(trimmed) != Some(root_prefix)
+                            })
+                    });
+                    if has_narrower_other {
+                        advisories.push(Self::CatchallComponent {
+                            entity: entity.key.clone(),
+                            glob: glob.clone(),
+                        });
+                    }
+                }
+            }
+            let Some(state) = entity.as_state().filter(|state| !state.phases.is_empty()) else {
+                continue;
+            };
+            if state.transitions.is_empty() {
+                advisories.push(Self::NoTransitions {
+                    entity: entity.key.clone(),
+                });
+                continue;
+            }
+            let connected: BTreeSet<_> = state
+                .transitions
+                .iter()
+                .flat_map(|transition| [&transition.from, &transition.to])
+                .collect();
+            let phases: BTreeSet<_> = state.phases.iter().collect();
+            advisories.extend(
+                phases
+                    .difference(&connected)
+                    .map(|phase| Self::IsolatedPhase {
+                        entity: entity.key.clone(),
+                        phase: (*phase).clone(),
+                    }),
+            );
+        }
+        advisories
+    }
+}
+
+impl std::fmt::Display for DepthAdvisory {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let slug = self.slug();
+        match self {
+            Self::NoTransitions { entity } => {
+                write!(f, "{slug}: {entity} declares phases but has no transitions")
+            }
+            Self::IsolatedPhase { entity, phase } => write!(
+                f,
+                "{slug}: {entity} phase {phase:?} has no incoming or outgoing transition"
+            ),
+            Self::CatchallComponent { entity, glob } => write!(
+                f,
+                "{slug}: {entity} owns top-level catch-all glob {glob:?} while other components own narrower paths beneath it; split distinct concerns into separate components instead of wrapping a directory"
+            ),
+        }
+    }
+}
+
+/// Full structured report for `ael vet`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
-pub struct ReconcileReport {
+pub struct VetReport {
     pub empty_spec: bool,
+    pub advisories: Vec<DepthAdvisory>,
     pub has_c_files: bool,
     pub component_count: usize,
     pub owned_files: usize,
@@ -293,19 +412,19 @@ pub struct ReconcileReport {
     pub selected_section: Option<String>,
     pub unowned_prefixes: PagedSection<UnownedPrefixRow>,
     pub multi_owned: PagedSection<MultiOwnedFile>,
-    pub agreements: PagedSection<ReconcileEdgeRow>,
-    pub divergences: PagedSection<ReconcileEdgeRow>,
+    pub agreements: PagedSection<VetEdgeRow>,
+    pub divergences: PagedSection<VetEdgeRow>,
     pub absences: PagedSection<DeclaredEdgeRow>,
     pub failing_forbids: PagedSection<FailingForbidRow>,
-    pub one_way_edges: PagedSection<ReconcileEdgeRow>,
+    pub one_way_edges: PagedSection<VetEdgeRow>,
     pub cross_boundary_cochange: PagedSection<CrossBoundaryCoChangeRow>,
     pub prod_test_cochange: Vec<ProdTestCoChangeRow>,
     pub cohesion: PagedSection<ComponentCohesionRow>,
     pub cycles: Vec<ComponentCycle>,
 }
 
-/// Normalize and validate `--section` for `ael reconcile`.
-pub fn normalize_reconcile_section(raw: &str) -> EngineResult<&'static str> {
+/// Normalize and validate `--section` for `ael vet`.
+pub fn normalize_vet_section(raw: &str) -> EngineResult<&'static str> {
     match raw.trim().to_ascii_lowercase().as_str() {
         "coverage" => Ok("coverage"),
         "multi-owned" | "multi_owned" => Ok("multi-owned"),
@@ -318,7 +437,7 @@ pub fn normalize_reconcile_section(raw: &str) -> EngineResult<&'static str> {
         "cohesion" => Ok("cohesion"),
         other => Err(EngineError::InvalidInput(format!(
             "unknown --section `{other}`; expected one of: {}",
-            RECONCILE_SECTIONS.join(", ")
+            VET_SECTIONS.join(", ")
         ))),
     }
 }
@@ -351,16 +470,52 @@ pub(crate) fn tarjan_sccs(
     sccs
 }
 
-fn format_extra_flags(opts: &ReconcileOptions) -> String {
-    let mut out = String::new();
-    for cmp in &opts.components {
-        out.push_str(" --component ");
-        out.push_str(&quote(cmp));
+struct VetPages {
+    selected: Option<&'static str>,
+    offset: usize,
+    limit: usize,
+    extra_flags: String,
+}
+
+impl VetPages {
+    fn new(opts: &VetOptions) -> EngineResult<Self> {
+        let selected = opts
+            .section
+            .as_deref()
+            .map(normalize_vet_section)
+            .transpose()?;
+
+        let mut extra_flags = String::new();
+        for component in &opts.components {
+            extra_flags.push_str(" --component ");
+            extra_flags.push_str(&quote(component));
+        }
+        if opts.git_window != DEFAULT_GIT_WINDOW {
+            extra_flags.push_str(&format!(" --git-window {}", opts.git_window));
+        }
+        Ok(Self {
+            selected,
+            offset: opts.offset,
+            limit: opts.limit,
+            extra_flags,
+        })
     }
-    if opts.git_window != DEFAULT_GIT_WINDOW {
-        out.push_str(&format!(" --git-window {}", opts.git_window));
+
+    fn page<T>(&self, section: &str, rows: Vec<T>) -> PagedSection<T> {
+        let offset = if self.selected == Some(section) {
+            self.offset
+        } else {
+            0
+        };
+        PagedSection::paginate(
+            rows,
+            offset,
+            self.limit,
+            section,
+            "ael vet",
+            &self.extra_flags,
+        )
     }
-    out
 }
 
 fn rollup_unowned_prefixes(unowned: &[String]) -> Vec<UnownedPrefixRow> {
@@ -392,37 +547,26 @@ fn rollup_unowned_prefixes(unowned: &[String]) -> Vec<UnownedPrefixRow> {
     rows
 }
 
-impl ReconcileReport {
-    /// Build a reconcile report for an empty workspace (zero `.k` files or zero entities).
+impl VetReport {
+    /// Build a vet report for an empty workspace (zero `.k` files or zero entities).
     pub fn build_empty(
         index: &SymbolIndex,
         ignored_files: usize,
         git: &GitBehaviorReport,
-        opts: &ReconcileOptions,
+        opts: &VetOptions,
     ) -> EngineResult<Self> {
-        let selected_section = opts
-            .section
-            .as_deref()
-            .map(normalize_reconcile_section)
-            .transpose()?
-            .map(str::to_owned);
-        if !opts.components.is_empty() {
+        let pages = VetPages::new(opts)?;
+        if let Some(component) = opts.components.first() {
             return Err(EngineError::InvalidInput(format!(
-                "unknown --component `{}`: workspace has no declared components yet",
-                opts.components[0]
+                "unknown --component `{component}`: workspace has no declared components yet"
             )));
         }
         let unowned: Vec<String> = index.parsed_files().map(str::to_owned).collect();
         let unowned_count = unowned.len();
         let has_c_files = index.indexed_languages().contains(&LanguageId::C);
-        let extra = format_extra_flags(opts);
-        let offset = if selected_section.as_deref() == Some("coverage") {
-            opts.offset
-        } else {
-            0
-        };
         Ok(Self {
             empty_spec: true,
+            advisories: Vec::new(),
             has_c_files,
             component_count: 0,
             owned_files: 0,
@@ -431,15 +575,8 @@ impl ReconcileReport {
             ignored_files,
             git: git.status.clone(),
             focus_components: Vec::new(),
-            selected_section,
-            unowned_prefixes: PagedSection::paginate(
-                rollup_unowned_prefixes(&unowned),
-                offset,
-                opts.limit,
-                "coverage",
-                "ael reconcile",
-                &extra,
-            ),
+            selected_section: pages.selected.map(str::to_owned),
+            unowned_prefixes: pages.page("coverage", rollup_unowned_prefixes(&unowned)),
             multi_owned: PagedSection::default(),
             agreements: PagedSection::default(),
             divergences: PagedSection::default(),
@@ -461,18 +598,11 @@ impl ReconcileReport {
         custom_ignore: &IgnoreFilter,
         ignored_files: usize,
         git: &GitBehaviorReport,
-        opts: &ReconcileOptions,
+        opts: &VetOptions,
     ) -> EngineResult<Self> {
         let graph = &ws.graph;
-        let selected_section = opts
-            .section
-            .as_deref()
-            .map(normalize_reconcile_section)
-            .transpose()?
-            .map(str::to_owned);
 
         // Collect all declared components, separating internal vs external components.
-        let mut all_components: BTreeSet<String> = BTreeSet::new();
         let mut internal_components: BTreeSet<String> = BTreeSet::new();
         let mut external_components: BTreeSet<String> = BTreeSet::new();
         let mut component_keys: BTreeMap<String, EntityKey> = BTreeMap::new();
@@ -484,23 +614,24 @@ impl ReconcileReport {
                 } else {
                     internal_components.insert(id.clone());
                 }
-                all_components.insert(id.clone());
                 component_keys.insert(id, entity.key.clone());
             }
         }
 
-        if all_components.is_empty() {
+        if component_keys.is_empty() {
             return Self::build_empty(index, ignored_files, git, opts);
         }
+
+        let pages = VetPages::new(opts)?;
 
         // Validate `--component` flags.
         let mut focus_set: BTreeSet<String> = BTreeSet::new();
         for raw in &opts.components {
             let id = raw.strip_prefix("component.").unwrap_or(raw.as_str());
-            if !all_components.contains(id) {
+            if !component_keys.contains_key(id) {
                 return Err(EngineError::InvalidInput(format!(
                     "unknown --component `{raw}`; declared components: {}",
-                    all_components.iter().join(", ")
+                    component_keys.keys().join(", ")
                 )));
             }
             focus_set.insert(id.to_owned());
@@ -718,7 +849,7 @@ impl ReconcileReport {
                 .get(&(from.clone(), to.clone()))
                 .map_or(0, BTreeSet::len);
             if let Some(acc) = direct_edges.get(&(from.clone(), to.clone())) {
-                agreements.push(ReconcileEdgeRow {
+                agreements.push(VetEdgeRow {
                     from: from.clone(),
                     to: to.clone(),
                     importing_files: acc.files.len(),
@@ -744,7 +875,7 @@ impl ReconcileReport {
                 let transitive = transitive_only
                     .get(&(from.clone(), to.clone()))
                     .map_or(0, BTreeSet::len);
-                divergences.push(ReconcileEdgeRow {
+                divergences.push(VetEdgeRow {
                     from: from.clone(),
                     to: to.clone(),
                     importing_files: acc.files.len(),
@@ -809,7 +940,7 @@ impl ReconcileReport {
                 let transitive = transitive_only
                     .get(&(from.clone(), to.clone()))
                     .map_or(0, BTreeSet::len);
-                one_way_edges.push(ReconcileEdgeRow {
+                one_way_edges.push(VetEdgeRow {
                     from: from.clone(),
                     to: to.clone(),
                     importing_files: acc.files.len(),
@@ -973,99 +1104,28 @@ impl ReconcileReport {
                 .then_with(|| a.component.cmp(&b.component))
         });
 
-        let extra = format_extra_flags(opts);
-        let section_offset = |name: &str| -> usize {
-            if selected_section.as_deref() == Some(name) {
-                opts.offset
-            } else {
-                0
-            }
-        };
-
         Ok(Self {
             empty_spec: false,
+            advisories: DepthAdvisory::collect(graph),
             has_c_files,
-            component_count: all_components.len(),
+            component_count: component_keys.len(),
             owned_files,
             unowned_files: unowned_list.len(),
             multi_owned_files: multi_owned_all.len(),
             ignored_files,
             git: git.status.clone(),
             focus_components: focus_set.into_iter().collect(),
-            selected_section: selected_section.clone(),
-            unowned_prefixes: PagedSection::paginate(
-                rollup_unowned_prefixes(&unowned_list),
-                section_offset("coverage"),
-                opts.limit,
-                "coverage",
-                "ael reconcile",
-                &extra,
-            ),
-            multi_owned: PagedSection::paginate(
-                multi_owned_all,
-                section_offset("multi-owned"),
-                opts.limit,
-                "multi-owned",
-                "ael reconcile",
-                &extra,
-            ),
-            agreements: PagedSection::paginate(
-                agreements,
-                section_offset("agreements"),
-                opts.limit,
-                "agreements",
-                "ael reconcile",
-                &extra,
-            ),
-            divergences: PagedSection::paginate(
-                divergences,
-                section_offset("divergences"),
-                opts.limit,
-                "divergences",
-                "ael reconcile",
-                &extra,
-            ),
-            absences: PagedSection::paginate(
-                absences,
-                section_offset("absences"),
-                opts.limit,
-                "absences",
-                "ael reconcile",
-                &extra,
-            ),
-            failing_forbids: PagedSection::paginate(
-                failing_forbids,
-                section_offset("failing-forbids"),
-                opts.limit,
-                "failing-forbids",
-                "ael reconcile",
-                &extra,
-            ),
-            one_way_edges: PagedSection::paginate(
-                one_way_edges,
-                section_offset("one-way"),
-                opts.limit,
-                "one-way",
-                "ael reconcile",
-                &extra,
-            ),
-            cross_boundary_cochange: PagedSection::paginate(
-                cross_boundary_cochange,
-                section_offset("cochange"),
-                opts.limit,
-                "cochange",
-                "ael reconcile",
-                &extra,
-            ),
+            selected_section: pages.selected.map(str::to_owned),
+            unowned_prefixes: pages.page("coverage", rollup_unowned_prefixes(&unowned_list)),
+            multi_owned: pages.page("multi-owned", multi_owned_all),
+            agreements: pages.page("agreements", agreements),
+            divergences: pages.page("divergences", divergences),
+            absences: pages.page("absences", absences),
+            failing_forbids: pages.page("failing-forbids", failing_forbids),
+            one_way_edges: pages.page("one-way", one_way_edges),
+            cross_boundary_cochange: pages.page("cochange", cross_boundary_cochange),
             prod_test_cochange,
-            cohesion: PagedSection::paginate(
-                cohesion_rows,
-                section_offset("cohesion"),
-                opts.limit,
-                "cohesion",
-                "ael reconcile",
-                &extra,
-            ),
+            cohesion: pages.page("cohesion", cohesion_rows),
             cycles,
         })
     }
@@ -1075,7 +1135,7 @@ impl ReconcileReport {
 mod tests {
     use ael_testkit::TestRepo;
 
-    use crate::{Engine, EngineConfig, ReconcileOptions, init_workspace_with_auto_ignores};
+    use crate::{Engine, EngineConfig, VetOptions, init_workspace_with_auto_ignores};
 
     /// Prefix a spec body with the `ael`, `ael.impl`, and `ael.ref` imports every fixture needs.
     fn kcl(body: &str) -> String {
@@ -1088,7 +1148,7 @@ mod tests {
     }
 
     #[test]
-    fn reconcile_distinguishes_c_direct_includes_from_transitive_while_preserving_forbids_parity() {
+    fn vet_distinguishes_c_direct_includes_from_transitive_while_preserving_forbids_parity() {
         let repo = TestRepo::non_git();
         // `app/main.c` includes `umbrella/server.h`, which includes `base/ae.h`.
         // So `app -> umbrella` is DIRECT, while `app -> base` is TRANSITIVE only!
@@ -1122,7 +1182,7 @@ impl.Bind(ref.component("base")) { owns = [impl.glob("src/base/**")] }
         );
 
         let mut engine = Engine::new(EngineConfig::new(repo.root())).unwrap();
-        let report = engine.reconcile(&ReconcileOptions::default()).unwrap();
+        let report = engine.vet(&VetOptions::default()).unwrap();
         assert!(!report.empty_spec);
         assert!(report.has_c_files);
         // `app -> base` is transitive-only, so it must NOT appear in direct Divergences!
@@ -1143,7 +1203,7 @@ impl.Bind(ref.component("base")) { owns = [impl.glob("src/base/**")] }
         assert_eq!(report.failing_forbids.items[0].from, "app");
         assert_eq!(report.failing_forbids.items[0].to, "base");
 
-        // Iterative re-reconcile after a `.ael/` edit keeps SymbolIndex warm.
+        // Iterative re-vet after a `.ael/` edit keeps SymbolIndex warm.
         repo.spec(
             "system.k",
             &kcl(r#"
@@ -1168,12 +1228,12 @@ impl.Bind(ref.component("umbrella")) { owns = [impl.glob("src/umbrella/**")] }
 impl.Bind(ref.component("base")) { owns = [impl.glob("src/base/**")] }
 "#),
         );
-        let second = engine.reconcile(&ReconcileOptions::default()).unwrap();
+        let second = engine.vet(&VetOptions::default()).unwrap();
         assert_eq!(second.agreements.items.len(), 2);
     }
 
     #[test]
-    fn reconcile_supports_partial_draft_component_focus_and_section_paging() {
+    fn vet_supports_partial_draft_component_focus_and_section_paging() {
         let repo = TestRepo::non_git();
         repo.write(
             "src/api/a.ts",
@@ -1197,13 +1257,13 @@ impl.Bind(ref.component("util")) { owns = [impl.glob("src/util/**")] }
         );
 
         let mut engine = Engine::new(EngineConfig::new(repo.root())).unwrap();
-        let full = engine.reconcile(&ReconcileOptions::default()).unwrap();
+        let full = engine.vet(&VetOptions::default()).unwrap();
         assert_eq!(full.unowned_files, 1);
         assert_eq!(full.divergences.total, 2);
 
         // Page divergences with limit=1 and verify continuation command.
         let page1 = engine
-            .reconcile(&ReconcileOptions {
+            .vet(&VetOptions {
                 section: Some("divergences".to_owned()),
                 offset: 0,
                 limit: 1,
@@ -1213,13 +1273,13 @@ impl.Bind(ref.component("util")) { owns = [impl.glob("src/util/**")] }
         assert_eq!(page1.divergences.items.len(), 1);
         assert_eq!(
             page1.divergences.next_command.as_deref(),
-            Some("ael reconcile --section divergences --offset 1 --limit 1")
+            Some("ael vet --section divergences --offset 1 --limit 1")
         );
 
         // Unknown section returns InvalidInput.
         assert!(
             engine
-                .reconcile(&ReconcileOptions {
+                .vet(&VetOptions {
                     section: Some("nonexistent".to_owned()),
                     ..Default::default()
                 })
@@ -1228,7 +1288,7 @@ impl.Bind(ref.component("util")) { owns = [impl.glob("src/util/**")] }
     }
 
     #[test]
-    fn reconcile_honors_active_change_waivers_on_failing_forbids() {
+    fn vet_honors_active_change_waivers_on_failing_forbids() {
         let mut repo = TestRepo::new();
         repo.write(
             "src/app/main.ts",
@@ -1257,7 +1317,7 @@ impl.Bind(ref.component("db")) { owns = [impl.glob("src/db/**")] }
 
         // Without waiver: Failing forbids reports `app -> db`.
         let mut engine = Engine::new(EngineConfig::new(repo.root())).unwrap();
-        let before = engine.reconcile(&ReconcileOptions::default()).unwrap();
+        let before = engine.vet(&VetOptions::default()).unwrap();
         assert_eq!(before.failing_forbids.total, 1);
 
         // With active Change waiver: Failing forbids is empty (matching `ael check`).
@@ -1281,16 +1341,16 @@ change.Change("migrate_db") {
 "#,
             ),
         );
-        let after = engine.reconcile(&ReconcileOptions::default()).unwrap();
+        let after = engine.vet(&VetOptions::default()).unwrap();
         assert_eq!(
             after.failing_forbids.total, 0,
-            "active Change waiver must suppress waived forbid in reconcile: {:?}",
+            "active Change waiver must suppress waived forbid in vet: {:?}",
             after.failing_forbids.items
         );
     }
 
     #[test]
-    fn reconcile_flags_sibling_catchall_overlap_and_uses_per_edge_precision() {
+    fn vet_flags_sibling_catchall_overlap_and_uses_per_edge_precision() {
         let repo = TestRepo::new();
         repo.with_kcl_mod("mixed_repo", &[]);
         repo.write("src/core/a.ts", "export const a = 1;\n");
@@ -1322,7 +1382,7 @@ impl.Bind(ref.component("native_b")) { owns = [impl.glob("native/b.h")] }
 
         let mut engine = Engine::new(EngineConfig::new(repo.root())).unwrap();
         let report = engine
-            .reconcile(&ReconcileOptions {
+            .vet(&VetOptions {
                 git_window: 0,
                 ..Default::default()
             })
@@ -1365,7 +1425,7 @@ impl.Bind(ref.component("native_b")) { owns = [impl.glob("native/b.h")] }
     }
 
     #[test]
-    fn reconcile_and_anchors_exclude_ignored_prod_files_and_include_non_indexed_tcl_tests() {
+    fn vet_and_anchors_exclude_ignored_prod_files_and_include_non_indexed_tcl_tests() {
         let mut repo = TestRepo::new();
         repo.with_kcl_mod("c_slice", &[]);
         // Append `[ael] ignore` excluding `src/other.c`.
@@ -1393,7 +1453,7 @@ impl.Bind(ref.component("comp_a")) { owns = [impl.glob("src/a.c")] }
         }
 
         let mut engine = Engine::new(EngineConfig::new(repo.root())).unwrap();
-        let report = engine.reconcile(&ReconcileOptions::default()).unwrap();
+        let report = engine.vet(&VetOptions::default()).unwrap();
         assert!(
             report
                 .prod_test_cochange

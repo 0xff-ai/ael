@@ -180,7 +180,7 @@ pub fn context(env: &ContextEnvelope) -> String {
             let mut parts = Vec::new();
             if shown_has_locked {
                 parts.push(
-                    "`[LOCKED: signature|verifier|label]` = recorded in `.ael/ael.lock`; a change fails `ael check` until an architect runs `ael lock`",
+                    "`[LOCKED: signature|verifier|label]` = recorded in `.ael/ael.lock`; a change fails `ael check` until a spec owner runs `ael lock`",
                 );
             }
             if shown_has_dirty {

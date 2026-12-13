@@ -4,10 +4,9 @@ use std::{fmt, path::PathBuf};
 
 use ael_engine::schema::RenderedContext;
 use ael_engine::{
-    CheckOptions, CheckReport, ContextOptions, ContextScope, DEFAULT_GIT_WINDOW,
-    DEFAULT_RECONCILE_LIMIT, DiffReport, DiffTarget, EditContractBatch, Engine, EngineResult,
-    GitRev, HistoryBatch, LockReport, MapReport, ReconcileOptions, ReconcileReport, RepoScan,
-    ScanOptions, ShowQuery, ShowReport, SnippetOptions,
+    CheckOptions, CheckReport, ContextOptions, ContextScope, DEFAULT_GIT_WINDOW, DiffReport,
+    DiffTarget, EditContractBatch, Engine, EngineResult, GitRev, HistoryBatch, LockReport,
+    MapReport, RepoScan, ScanOptions, ShowQuery, ShowReport, SnippetOptions, VetOptions, VetReport,
 };
 use ael_model::EntityKind;
 use clap::Args;
@@ -103,42 +102,12 @@ impl ApiErrorEnvelope {
     }
 }
 
-/// Request body for `POST /_cli/check`.
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub(crate) struct CliCheckRequest {
-    #[serde(flatten)]
-    pub(crate) strict: CheckFlags,
-    #[serde(default)]
-    pub(crate) base: Option<GitRev>,
-    #[serde(default)]
-    pub(crate) yes: bool,
-    #[serde(default)]
-    pub(crate) only_new: bool,
-}
-
-#[derive(Debug, Clone, Default, Args, Serialize, Deserialize)]
-pub(crate) struct CheckFlags {
-    /// Fail on warnings as well as errors.
-    #[arg(long)]
-    strict: bool,
-    /// Also report the non-blocking `depth/*` advisories (see `ael doc rules`).
-    #[arg(long)]
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    depth: bool,
-}
-
-impl CliRpc for CliCheckRequest {
+impl CliRpc for CheckOptions {
     const PATH: &'static str = "/_cli/check";
     type Response = CheckReport;
 
     fn evaluate(&self, engine: &mut Engine) -> EngineResult<CheckReport> {
-        engine.check(&CheckOptions {
-            strict: self.strict.strict,
-            base: self.base.clone(),
-            yes: self.yes,
-            only_new: self.only_new,
-            depth: self.strict.depth,
-        })
+        engine.check(self)
     }
 }
 
@@ -265,41 +234,16 @@ impl CliRpc for CliContextRequest {
     }
 }
 
-/// Request body for `POST /_cli/reconcile`.
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub(crate) struct CliReconcileRequest {
-    #[serde(default)]
-    pub(crate) components: Vec<String>,
-    #[serde(default)]
-    pub(crate) section: Option<String>,
-    #[serde(default)]
-    pub(crate) offset: usize,
-    #[serde(default = "default_reconcile_limit")]
-    pub(crate) limit: usize,
-    #[serde(default = "default_git_window")]
-    pub(crate) git_window: usize,
-}
-
-const fn default_reconcile_limit() -> usize {
-    DEFAULT_RECONCILE_LIMIT
-}
-
 const fn default_git_window() -> usize {
     DEFAULT_GIT_WINDOW
 }
 
-impl CliRpc for CliReconcileRequest {
-    const PATH: &'static str = "/_cli/reconcile";
-    type Response = ReconcileReport;
+impl CliRpc for VetOptions {
+    const PATH: &'static str = "/_cli/vet";
+    type Response = VetReport;
 
-    fn evaluate(&self, engine: &mut Engine) -> EngineResult<ReconcileReport> {
-        engine.reconcile(&ReconcileOptions {
-            components: self.components.clone(),
-            section: self.section.clone(),
-            offset: self.offset,
-            limit: self.limit,
-            git_window: self.git_window,
-        })
+    fn evaluate(&self, engine: &mut Engine) -> EngineResult<VetReport> {
+        engine.vet(self)
     }
 }
 

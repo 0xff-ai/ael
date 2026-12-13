@@ -106,18 +106,18 @@ pub fn frozen_head_opts() -> CheckOptions {
     }
 }
 
-/// Accept `.ael/` changes against the base, as `ael check --yes` does.
+/// Accept `.ael/` changes against the base, as `ael check --allow-spec-edit` does.
 pub fn accepted_opts() -> CheckOptions {
     CheckOptions {
-        yes: true,
+        allow_spec_edit: true,
         ..CheckOptions::default()
     }
 }
 
-/// Strict check that also accepts `.ael/` changes, as `ael check --strict --yes` does.
+/// Strict check that also accepts `.ael/` changes, as `ael check --strict --allow-spec-edit` does.
 pub fn accepted_strict_opts() -> CheckOptions {
     CheckOptions {
-        yes: true,
+        allow_spec_edit: true,
         ..strict_opts()
     }
 }

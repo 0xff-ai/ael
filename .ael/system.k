@@ -227,9 +227,9 @@ ael.Tradeoff("static_ast_vs_full_lsp") {
 }
 
 ael.Assumption("local_acceptance_requires_ci_codeowners") {
-    title = "Local --yes acceptance is backed by CI and CODEOWNERS"
-    statement = "Local spec acceptance (`ael check --yes` or `AEL_ARCHITECT=1`) is a friction gate for honest agents; real enforcement relies on CI running `ael check --yes --strict --base` plus CODEOWNERS review on `.ael/` and `.github/`."
-    if_broken = "An agent with unrestricted shell access could pass `--yes` and commit unreviewed `.ael/` weakenings if branch protection and CODEOWNERS are absent."
+    title = "Local --allow-spec-edit acceptance is backed by CI and CODEOWNERS"
+    statement = "Local spec acceptance (`ael check --allow-spec-edit` or `AEL_ALLOW_SPEC_EDIT=1`) is a friction gate for honest agents; real enforcement relies on CI running `ael check --allow-spec-edit --strict --base` plus CODEOWNERS review on `.ael/` and `.github/`."
+    if_broken = "An agent with unrestricted shell access could pass `--allow-spec-edit` and commit unreviewed `.ael/` weakenings if branch protection and CODEOWNERS are absent."
     status = "active"
 }
 
@@ -294,7 +294,7 @@ ael.Flow("workbench_browser_compile_flow") {
 }
 
 ael.Flow("spec_lock_and_diff_flow") {
-    title = "Architect spec lock and CI diff gate"
+    title = "Spec lock and CI diff gate"
     statement = "Update `.ael/ael.lock` after intentional signature or verifier changes, verify strict check, and classify breaking vs contract-text vs locked diffs in CI."
     mode = "pipeline"
     trigger = "Intentional architecture or locked-verifier update (`ael lock` → commit → `scripts/gate.sh`)"
@@ -303,7 +303,7 @@ ael.Flow("spec_lock_and_diff_flow") {
             action = "Compute BLAKE3 signature, label, and verifier hashes and atomically persist `.ael/ael.lock` via SpecDir."
         }
         ael.Step(ref.component("ael_engine").operation("run_check")) {
-            action = "Verify 0 errors and 0 warnings under `--yes --strict --base`."
+            action = "Verify 0 errors and 0 warnings under `--allow-spec-edit --strict --base`."
         }
         ael.Step(ref.component("ael_engine").operation("compute_diff")) {
             action = "Compare base vs HEAD graphs and lockfiles to emit breaking changes, contract text diffs, and locked-change review markers."
@@ -439,7 +439,7 @@ ael.Component("ael_kcl") {
 ael.Component("ael_engine") {
     title = "AEL Engine"
     parent = ref.component("core")
-    statement = "Stateful synchronous session engine joining KCL specs, Tree-sitter ASTs, and Git history to compute typed reports for check, lock, contract, map, context, diff, history, scan, and reconcile. Supplies live ontology, rule, language, and manifest references."
+    statement = "Stateful synchronous session engine joining KCL specs, Tree-sitter ASTs, and Git history to compute typed reports for check, lock, contract, map, context, diff, history, scan, and vet. Supplies live ontology, rule, language, and manifest references."
     uses = [
         ael.Use(ref.component("ael_model")) {
             purpose = "Builds semantic graphs, evaluates static rules, computes diffs, and serializes lockfiles."
@@ -487,7 +487,7 @@ ael.Component("ael_cli") {
     statement = "Native text and Markdown report presentation with Askama, command-line entrypoint, handbook and reference dispatcher for `ael doc`, per-worktree UDS/HTTP Workbench daemon, Claude Code and Git pre-commit hooks, interactive setup, doctor, and watch loop."
     uses = [
         ael.Use(ref.component("ael_engine")) {
-            purpose = "Delegates all check, lock, contract, map, context, diff, history, scan, and reconcile operations to Engine. Combines live reference data with handbook chapters and command help."
+            purpose = "Delegates all check, lock, contract, map, context, diff, history, scan, and vet operations to Engine. Combines live reference data with handbook chapters and command help."
             via = [ref.interface("engine_session_api"), ref.interface("workbench_json_schema_registry")]
         }
         ael.Use(ref.component("ael_model")) {
@@ -582,7 +582,7 @@ ael.Component("workbench_ui") {
 ael.Component("workbench_tooling") {
     title = "Workbench Tooling"
     parent = ref.component("workbench")
-    statement = "Node.js build and verification scripts generating Zod schemas from ael schema, running diagnostic scenarios, and exporting host-path-redacted static Workbench demos."
+    statement = "Node.js build and verification scripts generating Zod schemas from ael dev json-schema, running diagnostic scenarios, and exporting host-path-redacted static Workbench demos."
     forbids = [
         ael.Forbid(ref.component("core")) { per = [ref.decision("browser_runtime_isolation")] }
         ael.Forbid(ref.component("workbench_ui")) { per = [ref.decision("browser_runtime_isolation")] }
@@ -669,7 +669,7 @@ impl.Bind(ref.component("ael_kcl")) {
 }
 
 impl.Bind(ref.component("ael_engine")) {
-    owns = [impl.glob("crates/ael-engine/src/**", purpose = "Stateful session engine, bindings, drift/lock verification, contracts, scan, reconcile, and schemas.")]
+    owns = [impl.glob("crates/ael-engine/src/**", purpose = "Stateful session engine, bindings, drift/lock verification, contracts, scan, vet, and schemas.")]
 }
 
 impl.Bind(ref.component("ael_cli")) {

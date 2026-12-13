@@ -85,9 +85,9 @@ fn history_of(engine: &mut Engine, id: &str) -> ael_engine::HistoryReport {
     engine.history(id, DEFAULT_HISTORY_COMMIT_LIMIT).unwrap()
 }
 
-fn only_new() -> CheckOptions {
+fn incremental() -> CheckOptions {
     CheckOptions {
-        only_new: true,
+        incremental: true,
         ..CheckOptions::default()
     }
 }
@@ -314,7 +314,7 @@ fn accepting_a_spec_change_downgrades_nothing_else() {
         Rule::BindBrokenAnchor,
         Some(Severity::Error),
         "alpha",
-        "broken anchor with --yes",
+        "broken anchor with --allow-spec-edit",
     );
     assert!(!accepted.passed());
     assert!(!accepted.is_readonly_spec_violation());
@@ -342,7 +342,7 @@ fn accepting_a_spec_that_fails_to_compile_shows_its_errors() {
     let schema_errors = error_count_of(&plain, Rule::SpecSchema);
     assert!(schema_errors > 0, "{plain:?}");
 
-    // `--yes` accepts the `.ael/` change but neither hides nor adds schema errors.
+    // `--allow-spec-edit` accepts the `.ael/` change but neither hides nor adds schema errors.
     let accepted = engine.check(&accepted_opts()).unwrap();
     assert!(!accepted.passed() && !accepted.is_readonly_spec_violation());
     assert_eq!(error_count_of(&accepted, Rule::SpecSchema), schema_errors);
@@ -392,7 +392,7 @@ fn an_implicit_base_is_absent_before_the_first_commit_or_outside_git() {
         write_minimal_workspace(&repo);
         let report = check(&repo, &CheckOptions::default());
         assert!(report.passed(), "{report:?}");
-        let report = check(&repo, &only_new());
+        let report = check(&repo, &incremental());
         assert!(report.passed() && report.known == Some(KnownFindings::default()));
 
         // An explicit base must resolve, whether given per check or configured on the engine.
@@ -1350,7 +1350,7 @@ ext.Endpoint(ref.component("api"), "bad_put") {
     assert!(!report.passed());
     assert_error(&report, Rule::SpecSchema, "idempotency_header");
 
-    // 3. The workflow.md migration block compiles against its host entities and passes `--strict --yes`.
+    // 3. The workflow.md migration block compiles against its host entities and passes `--strict --allow-spec-edit`.
     let workflow = extract_fenced_kcl_blocks(WORKFLOW);
     assert_eq!(workflow.len(), 1);
     let mut repo = spec_repo(
@@ -1368,7 +1368,7 @@ ext.Endpoint(ref.component("api"), "bad_put") {
     let report = engine(&repo)
         .check(&CheckOptions {
             strict: true,
-            yes: true,
+            allow_spec_edit: true,
             ..Default::default()
         })
         .expect("workflow guide Change block");
@@ -1562,7 +1562,7 @@ impl.Bind(ref.component("core").operation("run")) { code = [impl.symbol("run")] 
 }
 
 #[test]
-fn only_new_check_includes_gitignored_tracked_source_in_the_baseline() {
+fn incremental_check_includes_gitignored_tracked_source_in_the_baseline() {
     let mut repo = TestRepo::new();
     write_minimal_workspace(&repo);
     repo.write("unowned.ts", "export function unowned() {}\n");
@@ -1574,20 +1574,26 @@ fn only_new_check_includes_gitignored_tracked_source_in_the_baseline() {
     let report = engine.check(&CheckOptions::default()).unwrap();
     assert!(has_rule(&report, Rule::BindUnownedFile), "{report:?}");
 
-    // `.gitignore` does not remove a tracked file from the base, so only-new shows nothing new.
-    let report = engine.check(&only_new()).unwrap();
+    // `.gitignore` does not remove a tracked file from the base, so incremental shows nothing new.
+    let report = engine.check(&incremental()).unwrap();
     assert!(report.diagnostics().is_empty(), "{report:?}");
-    assert!(!report.passed());
+    assert!(report.passed());
 }
 
 #[test]
-fn only_new_check_counts_known_findings_and_keeps_the_full_verdict() {
+fn incremental_check_counts_known_findings_without_failing() {
     let mut repo = TestRepo::new();
     write_minimal_workspace(&repo);
     repo.write("unowned.ts", "export function unowned() {}\n");
     repo.commit("base with an unowned file");
 
-    let report = check(&repo, &only_new());
+    let report = check(
+        &repo,
+        &CheckOptions {
+            strict: true,
+            ..incremental()
+        },
+    );
     assert!(report.diagnostics().is_empty(), "{report:?}");
     assert_eq!(
         report.known,
@@ -1597,12 +1603,11 @@ fn only_new_check_counts_known_findings_and_keeps_the_full_verdict() {
             spec_errors: 0,
         })
     );
-    // Only the displayed diagnostics are filtered; the verdict stays that of the full check.
-    assert!(!report.passed());
+    assert!(report.passed());
 }
 
 #[test]
-fn only_new_check_ignores_reexport_line_shifts() {
+fn incremental_check_ignores_reexport_line_shifts() {
     let (repo, mut engine) = committed_kcl_engine(
         r#"
 ael.Component("root") { title = "Fixture", statement = "Crate root." }
@@ -1622,14 +1627,14 @@ impl.Bind(ref.component("private")) { owns = [impl.glob("src/private.rs")] }
         ],
     );
 
-    // A new leading line shifts the re-export, which only-new must not report as a new finding.
+    // A new leading line shifts the re-export, which incremental must not report as a new finding.
     repo.write(
         "src/lib.rs",
         "// Barrel.\nmod private;\nmod caller;\npub use private::Secret;\n",
     );
     let report = engine.check(&CheckOptions::default()).unwrap();
     assert!(has_rule(&report, Rule::ArchForbiddenDep), "{report:?}");
-    let report = engine.check(&only_new()).unwrap();
+    let report = engine.check(&incremental()).unwrap();
     assert!(report.diagnostics().is_empty(), "{report:?}");
 }
 
@@ -1644,7 +1649,7 @@ fn warm_baseline_check_reuses_diagnostics_without_reading_exported_blobs() {
         );
     repo.commit("base");
 
-    let opts = only_new();
+    let opts = incremental();
     let mut engine = engine(&repo);
     let first = engine.check(&opts).unwrap();
     assert!(
@@ -1696,10 +1701,10 @@ change.Change("migration") {
     let pinned = GitRev::parse(repo.commit("trusted base with active migration")).unwrap();
     let opts = CheckOptions {
         base: Some(pinned),
-        ..only_new()
+        ..incremental()
     };
     let full = CheckOptions {
-        only_new: false,
+        incremental: false,
         ..opts.clone()
     };
     let mut engine = engine(&repo);
@@ -1708,7 +1713,7 @@ change.Change("migration") {
         Rule::BindUnownedFile
     ));
 
-    // The pinned base already has the unowned file, so only-new hides it.
+    // The pinned base already has the unowned file, so incremental hides it.
     let report = engine.check(&opts).unwrap();
     assert!(!has_rule(&report, Rule::BindUnownedFile));
     assert!(!has_rule(&report, Rule::ArchDeprecatedCaller));
@@ -1719,7 +1724,7 @@ change.Change("migration") {
         &engine.check(&full).unwrap(),
         Rule::ArchDeprecatedCaller
     ));
-    // A stale cached base would not know the deprecated caller, so only-new would show it.
+    // A stale cached base would not know the deprecated caller, so incremental would show it.
     assert!(!has_rule(
         &engine.check(&opts).unwrap(),
         Rule::ArchDeprecatedCaller
@@ -1998,7 +2003,7 @@ impl.Bind(ref.component("private")) { owns = [impl.glob("src/private/**")] }
     repo.spec("system.k", &rename);
     assert!(warm_has(&repo, &mut engine, Rule::SpecReadonly));
     let accepted = CheckOptions {
-        yes: true,
+        allow_spec_edit: true,
         ..frozen_head_opts()
     };
     let report = assert_warm_cold_parity(&repo, &mut engine, &accepted);

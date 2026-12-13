@@ -326,8 +326,8 @@ function safeRecord<Output>(value: z.ZodType<Output>) {
 }
 
 if (process.argv[1] && fileURLToPath(import.meta.url) === resolve(process.argv[1])) {
-  const { code, stdout, stderr } = await runAel(repoRoot(), ['schema', '--all']);
-  if (code !== 0) throw new Error(`ael schema --all exited with ${code}: ${stderr}`);
+  const { code, stdout, stderr } = await runAel(repoRoot(), ['dev', 'json-schema', '--all']);
+  if (code !== 0) throw new Error(`ael dev json-schema --all exited with ${code}: ${stderr}`);
   const generated = generateSchemas(stdout);
   writeFileSync(new URL('../src/ael/schemas.generated.json', import.meta.url), generated.json);
   writeFileSync(new URL('../src/ael/schema.generated.ts', import.meta.url), generated.typescript);

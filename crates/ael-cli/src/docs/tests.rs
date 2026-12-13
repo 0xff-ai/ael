@@ -1,5 +1,5 @@
 use super::*;
-use ael_engine::session::DepthAdvisory;
+use ael_engine::vet::DepthAdvisory;
 use ael_model::Rule;
 use rstest::rstest;
 
@@ -239,7 +239,7 @@ fn depth_advisories_follow_the_rules_in_markdown_and_json() {
     let full = doc_report(&["rules".to_owned()], true).expect("full rules");
     for md in [compact.render_markdown(), full.render_markdown()] {
         let heading = md
-            .find("\n## Depth advisories\n")
+            .find("\n## Modeling advisories\n")
             .unwrap_or_else(|| panic!("missing depth advisories section:\n{md}"));
         for (slug, statement) in DepthAdvisory::TABLE {
             let line = format!("- `{slug}`: {statement}");
@@ -278,7 +278,11 @@ fn depth_advisories_follow_the_rules_in_markdown_and_json() {
     );
 
     let category = doc_report(&["drift".to_owned()], false).expect("drift category");
-    assert!(!category.render_markdown().contains("## Depth advisories"));
+    assert!(
+        !category
+            .render_markdown()
+            .contains("## Modeling advisories")
+    );
 }
 
 /// Markdown printed by `ael doc <topic>` (compact) or `ael doc <topic> --full`.

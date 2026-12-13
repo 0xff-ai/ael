@@ -825,7 +825,7 @@ fn modifying_bound_checks_symbol_or_file_triggers_drift_check_modified(
     fixture.write("tests/spec.rs", test_src);
     fixture.write("proofs/inv.tla", proof_src);
 
-    // `--yes` accepts `.ael/` changes only: a modified verifier stays an error either way, while
+    // `--allow-spec-edit` accepts `.ael/` changes only: a modified verifier stays an error either way, while
     // a whitespace-only edit keeps the strict check clean.
     for opts in [strict_opts(), accepted_opts()] {
         let report = fixture.check(&opts);
@@ -1785,7 +1785,7 @@ fn lock_entries_the_spec_no_longer_binds_need_lock_until_relocked() {
     let proof = "impl.file(\"proofs/safe.tla\"), ";
     fixture.spec(&LOCK_SPEC.replace(&bind, "").replace(proof, ""));
 
-    // The spec edit and the relock are `.ael/` changes, accepted as an architect would.
+    // The spec edit and the relock are `.ael/` changes, accepted as a spec owner would.
     let report = fixture.check(&accepted_opts());
     assert!(report.passed(), "{report:?}");
     let leftovers = hits(report.diagnostics(), Rule::LockNeedsUpdate);

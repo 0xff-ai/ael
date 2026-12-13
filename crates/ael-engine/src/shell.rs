@@ -1,4 +1,4 @@
-//! POSIX shell quoting for the continuation commands `scan` and `reconcile` emit.
+//! POSIX shell quoting for the continuation commands `scan` and `vet` emit.
 
 /// Quote one argument for a POSIX shell command line.
 ///

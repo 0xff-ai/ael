@@ -1,6 +1,5 @@
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
-use std::fmt::Write as _;
 
 use ael_engine::{
     CheckOutcome, CheckReport,
@@ -62,17 +61,7 @@ pub fn check(report: &CheckReport) -> String {
             }
         }
     };
-    let mut rendered = super::render_with_newline(tpl);
-    if let Some(depth) = report.evaluated().and_then(|eval| eval.depth.as_deref()) {
-        for advisory in depth {
-            let _ = writeln!(rendered, "  [advisory] {advisory}");
-        }
-    }
-    if !report.passed() && report.shown_passed() {
-        rendered
-            .push_str("note: the full workspace check failed. Only new diagnostics are shown.\n");
-    }
-    rendered
+    super::render_with_newline(tpl)
 }
 
 #[derive(Template)]

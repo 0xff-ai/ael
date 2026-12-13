@@ -299,7 +299,7 @@ fn managing_a_shared_hook_preserves_the_other_repository() {
 }
 
 #[test]
-fn ael_architect_commit_accepts_a_valid_policy_edit() {
+fn ael_allow_spec_edit_commit_accepts_a_valid_policy_edit() {
     let tmp = tempfile::tempdir().unwrap();
     let repo = committed_boundary(tmp.path());
     install(&repo, tmp.path());
@@ -313,7 +313,7 @@ fn ael_architect_commit_accepts_a_valid_policy_edit() {
     assert_eq!(refused.status.code(), Some(1), "{}", diagnostics(&refused));
     assert!(
         diagnostics(&refused).contains("spec/readonly")
-            && diagnostics(&refused).contains("git -c ael.architect=true commit"),
+            && diagnostics(&refused).contains("git -c ael.allowSpecEdit=true commit"),
         "{}",
         diagnostics(&refused)
     );
@@ -322,7 +322,7 @@ fn ael_architect_commit_accepts_a_valid_policy_edit() {
         "git",
         &[
             "-c",
-            "ael.architect=true",
+            "ael.allowSpecEdit=true",
             "commit",
             "-m",
             "update architecture",
@@ -366,7 +366,7 @@ fn accepted_spec_commits_run_a_strict_check_and_other_commits_do_not() {
         "git",
         &[
             "-c",
-            "ael.architect=true",
+            "ael.allowSpecEdit=true",
             "commit",
             "-m",
             "reword the caller",
@@ -458,7 +458,7 @@ fn spec_commit_at_a_terminal_asks_to_accept() {
             .unwrap();
         let shown = shown.join().unwrap();
 
-        assert!(shown.contains("Accept as architect? [y/N]"), "{shown}");
+        assert!(shown.contains("Allow spec edit? [y/N]"), "{shown}");
         assert_eq!(
             out.status.success(),
             accepted,
@@ -490,7 +490,7 @@ fn accepting_a_spec_commit_still_blocks_other_errors() {
         "git",
         &[
             "-c",
-            "ael.architect=true",
+            "ael.allowSpecEdit=true",
             "commit",
             "-m",
             "spec and violation",

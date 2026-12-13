@@ -36,7 +36,7 @@ ext.AelConfig(ref.component("workbench_ui"), "wasm_binary_url") {
 
 ael.Invariant("strict_zod_schema_parity") {
     title = "UI Zod schemas stay in strict lockstep with Rust reports and Rules"
-    statement = "`ui/src/ael/schema.generated.ts` and `ui/src/ael/schemas.generated.json` match fresh `ael schema --all` and `ael doc rules --json` output, and live API/WASM responses pass strict Zod parsing."
+    statement = "`ui/src/ael/schema.generated.ts` and `ui/src/ael/schemas.generated.json` match fresh `ael dev json-schema --all` and `ael doc rules --json` output, and live API/WASM responses pass strict Zod parsing."
     rationale = "Catches any silent Rust-to-TypeScript wire contract drift in `bun run --cwd ui test` before shipping."
     category = "consistency"
     scope = [ref.component("workbench_ui"), ref.component("workbench_tooling")]
@@ -93,8 +93,8 @@ ext.AelOp(ref.component("workbench_ui"), "layout_system_map") {
 }
 
 ext.AelOp(ref.component("workbench_tooling"), "generate_zod_schemas") {
-    title = "Generate strict TypeScript Zod schemas from `ael schema`"
-    statement = "Invokes the freshly built `ael` binary (`ael schema --all`), verifies the binary is newer than Rust sources, and writes `ui/src/ael/schema.generated.ts` and `schemas.generated.json`."
+    title = "Generate strict TypeScript Zod schemas from `ael dev json-schema`"
+    statement = "Invokes the freshly built `ael` binary (`ael dev json-schema --all`), verifies the binary is newer than Rust sources, and writes `ui/src/ael/schema.generated.ts` and `schemas.generated.json`."
     runtime_context = "cli_wrapper"
     determinism = "deterministic"
     effects = { has = ["io", "blocking"] }

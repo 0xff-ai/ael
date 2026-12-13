@@ -7,11 +7,11 @@ mod diff;
 mod history;
 mod lock;
 mod map;
-mod reconcile;
 mod scan;
 mod show;
 #[cfg(test)]
 mod tests;
+mod vet;
 
 pub use check::check;
 pub use context::context;
@@ -20,9 +20,9 @@ pub use diff::{diff, pr_comment};
 pub use history::history;
 pub use lock::lock;
 pub use map::map;
-pub use reconcile::reconcile;
 pub use scan::scan;
 pub use show::show;
+pub use vet::vet;
 
 use std::collections::BTreeSet;
 use std::fmt::{self, Write as _};

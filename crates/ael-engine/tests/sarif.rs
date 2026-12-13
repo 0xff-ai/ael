@@ -262,7 +262,7 @@ fn sarif_normalizes_and_encodes_local_paths_and_omits_host_paths() {
 }
 
 #[test]
-fn sarif_fingerprint_is_the_finding_identity_used_by_only_new() {
+fn sarif_fingerprint_is_the_finding_identity_used_by_incremental() {
     let repo = workspace();
     let report = check(&repo, &CheckOptions::default());
     let fingerprint = |line: u64| {
