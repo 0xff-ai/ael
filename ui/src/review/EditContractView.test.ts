@@ -95,6 +95,25 @@ it('renders ownership, live operation contracts and verifiers', () => {
   expect(rendered).not.toContain('\u00b7');
 });
 
+it('keeps related decisions and operations separate from local obligations', () => {
+  const html = render(
+    single({
+      decisions: [{ entity: 'decision.receipt', via: 'invariant.durable' }],
+      also_in_scope: {
+        decisions: ['decision.memory_only'],
+        operations: ['operation.queue::poll'],
+      },
+    }),
+  );
+  const related = html.match(/<details\b[^>]*>[\s\S]*?<\/details>/)?.[0];
+  expect(related).toContain('Also in scope');
+  expect(related).toContain('decision.memory_only');
+  expect(related).toContain('operation.queue::poll');
+  expect(related).not.toContain('decision.receipt');
+  expect(related).not.toContain('Invariants');
+  expect(text(single())).not.toContain('Also in scope');
+});
+
 it('shows each operation body once, including a second operation on the same symbol', () => {
   const enqueue = 'operation.queue::enqueue';
   const inspect = 'operation.queue::inspect';

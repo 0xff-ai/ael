@@ -1,0 +1,287 @@
+//! Select the same obligations in workspaces with and without a source index.
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use super::{
+    AlsoInScopeDto, CodeBindingDto, DecisionRefDto, EditContract, ScopeLevel, ScopedRuleDto,
+    reference_ids,
+};
+use crate::entity::{EntityBody, EntityKey, EntityKind};
+use crate::graph::{EdgeRel, Graph};
+use crate::views::history::HistoryAssumption;
+
+fn applicable_rules<'a>(graph: &'a Graph, via: &EntityKey) -> impl Iterator<Item = &'a EntityKey> {
+    let scoped = graph
+        .incoming(via)
+        .iter()
+        .filter(|edge| edge.rel == EdgeRel::Scope)
+        .map(|edge| &edge.src);
+    let preserved = graph
+        .outgoing(via)
+        .iter()
+        .filter(|edge| edge.rel == EdgeRel::Preserves)
+        .map(|edge| &edge.dst);
+    scoped
+        .chain(preserved)
+        .filter(|key| matches!(key.kind, EntityKind::Invariant | EntityKind::Constraint))
+}
+
+/// Rule keys stay available for selecting verifiers and governing decisions before serialization.
+pub struct ScopedRules<'a> {
+    pub invariants: BTreeMap<&'a EntityKey, ScopedRuleDto>,
+    pub constraints: BTreeMap<&'a EntityKey, ScopedRuleDto>,
+    pub assumptions: Vec<HistoryAssumption>,
+}
+
+impl<'a> ScopedRules<'a> {
+    /// Prefer the most local path to each rule. Scope and enforcement are distinct edges.
+    #[must_use]
+    pub fn for_file(
+        graph: &'a Graph,
+        local: &BTreeSet<&EntityKey>,
+        code_bindings: &[CodeBindingDto],
+        primary: &BTreeSet<&EntityKey>,
+        ancestors: &BTreeSet<EntityKey>,
+    ) -> Self {
+        let mut invariants = BTreeMap::new();
+        let mut constraints = BTreeMap::new();
+        let mut assumptions = BTreeSet::new();
+        let scopes = local
+            .iter()
+            .filter(|key| key.kind != EntityKind::Component)
+            .map(|&key| (key, ScopeLevel::Symbol))
+            .chain(primary.iter().map(|&key| (key, ScopeLevel::Component)))
+            .chain(ancestors.iter().map(|key| (key, ScopeLevel::Ancestor)));
+        for (via, scope) in scopes {
+            for key in applicable_rules(graph, via) {
+                let Some(entity) = graph.entities.get(key) else {
+                    continue;
+                };
+                let (rules, category, premises) = match &entity.body {
+                    EntityBody::Invariant(inv) => (
+                        &mut invariants,
+                        inv.category.as_ref(),
+                        inv.assumes.as_slice(),
+                    ),
+                    EntityBody::Constraint(c) => (&mut constraints, c.category.as_ref(), &[][..]),
+                    _ => continue,
+                };
+                rules.entry(&entity.key).or_insert_with(|| {
+                    assumptions.extend(premises.iter().map(|item| item.key()));
+                    let via = via.to_string();
+                    let scope = if scope == ScopeLevel::Symbol
+                        && code_bindings.iter().any(|site| site.entity == via)
+                    {
+                        ScopeLevel::Binding
+                    } else {
+                        scope
+                    };
+                    ScopedRuleDto {
+                        entity: entity.key.to_string(),
+                        title: entity.title.clone(),
+                        category: category.to_owned(),
+                        statement: entity.statement.clone(),
+                        description: entity.description.clone(),
+                        rationale: entity.rationale.clone(),
+                        scope,
+                        via,
+                        when: entity.config_gates().to_vec(),
+                        assumes: reference_ids(premises),
+                    }
+                });
+            }
+        }
+        Self {
+            invariants,
+            constraints,
+            assumptions: assumptions
+                .into_iter()
+                .filter_map(|key| HistoryAssumption::from_entity(graph.entities.get(&key)?))
+                .collect(),
+        }
+    }
+
+    /// Show each governing decision once. Prefer its direct owner over a motivating invariant.
+    #[must_use]
+    pub fn decisions(&self, graph: &Graph, primary: &BTreeSet<&EntityKey>) -> Vec<DecisionRefDto> {
+        let governs = primary
+            .iter()
+            .flat_map(|key| graph.incoming(key))
+            .filter(|edge| edge.rel == EdgeRel::Governs);
+        let motivated = self
+            .invariants
+            .keys()
+            .flat_map(|key| graph.incoming(key))
+            .filter(|edge| edge.rel == EdgeRel::MotivatedBy);
+        let mut decisions = BTreeMap::new();
+        for edge in governs
+            .chain(motivated)
+            .filter(|edge| edge.src.kind == EntityKind::Decision)
+        {
+            decisions.entry(&edge.src).or_insert(&edge.dst);
+        }
+        decisions
+            .into_iter()
+            .map(|(decision, via)| DecisionRefDto {
+                entity: decision.to_string(),
+                via: via.to_string(),
+            })
+            .collect()
+    }
+
+    /// A rule can apply through scope or a multi-file flow without this file enforcing it.
+    /// Direct verifiers cover locally bound code and the invariants its operations preserve.
+    pub fn direct_verifier_owners<'s>(
+        &'s self,
+        graph: &'s Graph,
+        local: &'s BTreeSet<&'s EntityKey>,
+    ) -> impl Iterator<Item = &'s EntityKey> {
+        let bindings = local
+            .iter()
+            .copied()
+            .filter(|key| key.kind != EntityKind::Component);
+        let preserved = self.invariants.keys().copied().filter(|key| {
+            graph.incoming(key).iter().any(|edge| {
+                edge.rel == EdgeRel::Preserves
+                    && edge.src.kind == EntityKind::Operation
+                    && local.contains(&edge.src)
+            })
+        });
+        bindings.chain(preserved)
+    }
+
+    /// Fall back to the file's owners and their rules only when direct verifiers are absent.
+    pub fn component_verifier_owners<'s>(
+        &'s self,
+        graph: &'s Graph,
+        primary: &'s BTreeSet<&'s EntityKey>,
+    ) -> impl Iterator<Item = &'s EntityKey> {
+        // A more specific path may have won the display slot for the same rule.
+        let rules = self
+            .invariants
+            .keys()
+            .chain(self.constraints.keys())
+            .copied()
+            .filter(|key| {
+                graph
+                    .outgoing(key)
+                    .iter()
+                    .any(|edge| edge.rel == EdgeRel::Scope && primary.contains(&edge.dst))
+            });
+        primary.iter().copied().chain(rules)
+    }
+}
+
+impl EditContract {
+    /// Every entity a section of this contract already names.
+    #[must_use]
+    pub fn listed_entities(&self) -> BTreeSet<&str> {
+        let mut listed: BTreeSet<&str> = BTreeSet::new();
+        listed.extend(self.owners.iter().map(|owner| owner.entity.as_str()));
+        listed.extend(self.code_bindings.iter().map(|site| site.entity.as_str()));
+        listed.extend(
+            self.anchors
+                .iter()
+                .flat_map(|anchor| &anchor.entities)
+                .map(String::as_str),
+        );
+        listed.extend(self.invariants.iter().map(|rule| rule.entity.as_str()));
+        listed.extend(self.constraints.iter().map(|rule| rule.entity.as_str()));
+        listed.extend(
+            self.dependencies
+                .iter()
+                .flat_map(|dep| dep.usage.parts.keys())
+                .map(String::as_str),
+        );
+        listed.extend(
+            self.decisions
+                .iter()
+                .map(|decision| decision.entity.as_str()),
+        );
+        listed.extend(
+            self.forbidden_effects
+                .iter()
+                .map(|rule| rule.entity.as_str()),
+        );
+        listed.extend(
+            self.verifiers
+                .iter()
+                .chain(&self.component_verifiers)
+                .map(|verifier| verifier.entity.as_str()),
+        );
+        listed
+    }
+
+    /// Operations, rules and decisions reachable from the file's owners and anchors that no other
+    /// section lists.
+    #[must_use]
+    pub fn related_entities(
+        &self,
+        graph: &Graph,
+        primary: &BTreeSet<&EntityKey>,
+        ancestors: &BTreeSet<EntityKey>,
+        local: &BTreeSet<&EntityKey>,
+    ) -> AlsoInScopeDto {
+        let mut operations: BTreeSet<&EntityKey> = primary
+            .iter()
+            .flat_map(|owner| graph.incoming(owner))
+            .filter(|edge| edge.rel == EdgeRel::Component && edge.src.kind == EntityKind::Operation)
+            .map(|edge| &edge.src)
+            .collect();
+        let mut pending: Vec<&EntityKey> = local
+            .iter()
+            .copied()
+            .filter(|key| key.kind == EntityKind::Operation)
+            .collect();
+        let mut visited = BTreeSet::new();
+        while let Some(operation) = pending.pop() {
+            if !visited.insert(operation) {
+                continue;
+            }
+            for edge in graph.outgoing(operation) {
+                if edge.rel == EdgeRel::Calls && edge.dst.kind == EntityKind::Operation {
+                    operations.insert(&edge.dst);
+                    pending.push(&edge.dst);
+                }
+            }
+        }
+
+        let in_scope: BTreeSet<&EntityKey> = primary
+            .iter()
+            .copied()
+            .chain(ancestors)
+            .chain(local.iter().copied())
+            .chain(operations.iter().copied())
+            .collect();
+        let rules: BTreeSet<_> = in_scope
+            .iter()
+            .flat_map(|key| applicable_rules(graph, key))
+            .collect();
+        let decisions: BTreeSet<&EntityKey> = in_scope
+            .iter()
+            .chain(&rules)
+            .flat_map(|key| graph.incoming(key))
+            .filter(|edge| {
+                matches!(edge.rel, EdgeRel::Governs | EdgeRel::MotivatedBy)
+                    && edge.src.kind == EntityKind::Decision
+            })
+            .map(|edge| &edge.src)
+            .collect();
+
+        let listed = self.listed_entities();
+        let ids = |keys: &BTreeSet<&EntityKey>, kind: EntityKind| -> Vec<String> {
+            keys.iter()
+                .copied()
+                .filter(|key| key.kind == kind && graph.entities.contains_key(*key))
+                .map(ToString::to_string)
+                .filter(|key| !listed.contains(key.as_str()))
+                .collect()
+        };
+        AlsoInScopeDto {
+            operations: ids(&operations, EntityKind::Operation),
+            invariants: ids(&rules, EntityKind::Invariant),
+            constraints: ids(&rules, EntityKind::Constraint),
+            decisions: ids(&decisions, EntityKind::Decision),
+        }
+    }
+}

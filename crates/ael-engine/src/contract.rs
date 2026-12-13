@@ -99,44 +99,6 @@ impl EditContract {
         (!repeated).then_some(purpose)
     }
 
-    /// Every entity a section of this contract already names.
-    fn listed_entities(&self) -> BTreeSet<&str> {
-        let mut listed: BTreeSet<&str> = BTreeSet::new();
-        listed.extend(self.owners.iter().map(|owner| owner.entity.as_str()));
-        listed.extend(self.code_bindings.iter().map(|site| site.entity.as_str()));
-        listed.extend(
-            self.anchors
-                .iter()
-                .flat_map(|anchor| &anchor.entities)
-                .map(String::as_str),
-        );
-        listed.extend(self.invariants.iter().map(|rule| rule.entity.as_str()));
-        listed.extend(self.constraints.iter().map(|rule| rule.entity.as_str()));
-        listed.extend(
-            self.dependencies
-                .iter()
-                .flat_map(|dep| dep.usage.parts.keys())
-                .map(String::as_str),
-        );
-        listed.extend(
-            self.decisions
-                .iter()
-                .map(|decision| decision.entity.as_str()),
-        );
-        listed.extend(
-            self.forbidden_effects
-                .iter()
-                .map(|rule| rule.entity.as_str()),
-        );
-        listed.extend(
-            self.verifiers
-                .iter()
-                .chain(&self.component_verifiers)
-                .map(|verifier| verifier.entity.as_str()),
-        );
-        listed
-    }
-
     /// Resolve local editing obligations, including glob ownership for directories and future files.
     ///
     /// # Errors
@@ -580,7 +542,7 @@ impl<'b, 'a> ContractWorkspace<'b, 'a> {
                 anchors,
                 code_bindings,
                 operations,
-                decisions: relevant_decisions(graph, &primary, rules.invariants.keys().copied()),
+                decisions: rules.decisions(graph, &primary),
                 invariants: rules.invariants.into_values().collect(),
                 constraints: rules.constraints.into_values().collect(),
                 assumptions: rules.assumptions,
@@ -591,13 +553,8 @@ impl<'b, 'a> ContractWorkspace<'b, 'a> {
                 also_in_scope: AlsoInScopeDto::default(),
             },
         };
-        contract.also_in_scope = also_in_scope(
-            graph,
-            &primary,
-            &ancestors,
-            &local_entities,
-            &contract.listed_entities(),
-        );
+        contract.also_in_scope =
+            contract.related_entities(graph, &primary, &ancestors, &local_entities);
         contract
     }
 
@@ -829,96 +786,6 @@ fn lock_state<'a>(
         .expect("anchored symbol has owners")
 }
 
-/// Operations, rules and decisions reachable from the file's owners and anchors that no other
-/// section lists.
-fn also_in_scope(
-    graph: &Graph,
-    primary: &BTreeSet<&EntityKey>,
-    ancestors: &BTreeSet<EntityKey>,
-    local: &BTreeSet<&EntityKey>,
-    listed: &BTreeSet<&str>,
-) -> AlsoInScopeDto {
-    let mut operations: BTreeSet<&EntityKey> = primary
-        .iter()
-        .flat_map(|owner| graph.incoming(owner))
-        .filter(|edge| edge.rel == EdgeRel::Component && edge.src.kind == EntityKind::Operation)
-        .map(|edge| &edge.src)
-        .collect();
-    let mut pending: Vec<&EntityKey> = local
-        .iter()
-        .copied()
-        .filter(|key| key.kind == EntityKind::Operation)
-        .collect();
-    let mut visited = BTreeSet::new();
-    while let Some(operation) = pending.pop() {
-        if !visited.insert(operation) {
-            continue;
-        }
-        for edge in graph.outgoing(operation) {
-            if edge.rel == EdgeRel::Calls && edge.dst.kind == EntityKind::Operation {
-                operations.insert(&edge.dst);
-                pending.push(&edge.dst);
-            }
-        }
-    }
-
-    let in_scope: BTreeSet<&EntityKey> = primary
-        .iter()
-        .copied()
-        .chain(ancestors)
-        .chain(local.iter().copied())
-        .chain(operations.iter().copied())
-        .collect();
-    let is_rule =
-        |key: &EntityKey| matches!(key.kind, EntityKind::Invariant | EntityKind::Constraint);
-    let mut rules: BTreeSet<&EntityKey> = BTreeSet::new();
-    for key in &in_scope {
-        rules.extend(
-            graph
-                .incoming(key)
-                .iter()
-                .filter(|edge| edge.rel == EdgeRel::Scope && is_rule(&edge.src))
-                .map(|edge| &edge.src),
-        );
-        rules.extend(
-            graph
-                .outgoing(key)
-                .iter()
-                .filter(|edge| edge.rel == EdgeRel::Preserves && is_rule(&edge.dst))
-                .map(|edge| &edge.dst),
-        );
-    }
-    let decisions: BTreeSet<&EntityKey> = in_scope
-        .iter()
-        .chain(&rules)
-        .flat_map(|key| graph.incoming(key))
-        .filter(|edge| {
-            matches!(edge.rel, EdgeRel::Governs | EdgeRel::MotivatedBy)
-                && edge.src.kind == EntityKind::Decision
-        })
-        .map(|edge| &edge.src)
-        .collect();
-
-    let ids = |keys: &mut dyn Iterator<Item = &EntityKey>| -> Vec<String> {
-        keys.filter(|key| graph.entities.contains_key(*key))
-            .map(ToString::to_string)
-            .filter(|key| !listed.contains(key.as_str()))
-            .collect()
-    };
-    AlsoInScopeDto {
-        operations: ids(&mut operations.iter().copied()),
-        invariants: ids(&mut rules
-            .iter()
-            .copied()
-            .filter(|key| key.kind == EntityKind::Invariant)),
-        constraints: ids(&mut rules
-            .iter()
-            .copied()
-            .filter(|key| key.kind == EntityKind::Constraint)),
-        decisions: ids(&mut decisions.iter().copied()),
-    }
-}
-
 fn bound_verifiers<'a>(
     bound: &BoundWorkspace<'_>,
     entities: impl Iterator<Item = &'a EntityKey>,
@@ -981,34 +848,6 @@ fn bound_verifiers<'a>(
         }
     }
     verifiers
-}
-
-fn relevant_decisions<'a>(
-    graph: &Graph,
-    primary: &BTreeSet<&EntityKey>,
-    invariants: impl Iterator<Item = &'a EntityKey>,
-) -> Vec<DecisionRefDto> {
-    let governs = primary
-        .iter()
-        .flat_map(|key| graph.incoming(key))
-        .filter(|edge| edge.rel == EdgeRel::Governs);
-    let motivated = invariants
-        .flat_map(|key| graph.incoming(key))
-        .filter(|edge| edge.rel == EdgeRel::MotivatedBy);
-    let mut decisions = BTreeMap::new();
-    for edge in governs
-        .chain(motivated)
-        .filter(|edge| edge.src.kind == EntityKind::Decision)
-    {
-        decisions.entry(&edge.src).or_insert(&edge.dst);
-    }
-    decisions
-        .into_iter()
-        .map(|(decision, via)| DecisionRefDto {
-            entity: decision.to_string(),
-            via: via.to_string(),
-        })
-        .collect()
 }
 
 fn contract_notes(

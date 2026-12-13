@@ -9,9 +9,9 @@ use ael_model::views::one_line;
 use ael_model::{
     AgentDiagnostic, AlsoInScopeDto, BoundVerifierDto, Change, ChangeReport, ComponentDeps,
     ComponentForbid, ComponentUse, ConfigGateSpec, ContextEnvelope, ContractNoteCode,
-    ContractNoteDto, CorpusStatus, CoverageSummary, DecisionRefDto, Diagnostic, EdgeRel,
-    EditContract, EditContractBatch, EditContractItem, Effect, EffectForbidDto, EffectiveForbid,
-    Entity, EntityConfigGate, EntityKey, EntityKind, FileKind, ForbidRuleDto, ForbiddenOrigin,
+    ContractNoteDto, CorpusStatus, CoverageSummary, Diagnostic, EdgeRel, EditContract,
+    EditContractBatch, EditContractItem, Effect, EffectForbidDto, EffectiveForbid, Entity,
+    EntityConfigGate, EntityKey, EntityKind, FileKind, ForbidRuleDto, ForbiddenOrigin,
     GitHistoryStatus, GitRevisions, GitState, Graph, HistoryGitProvenance, HistoryReport,
     MapLockStatus, MapReport, OpTransitiveClosure, OperationContractDto, OperationFootprint,
     OwnerRef, RenderedContext, ShowEntityDetail, SourceLoc, TokenBudget, VerifierRef, Workspace,
@@ -1011,8 +1011,6 @@ fn build_file_contract(
     let mut forbids = Vec::new();
     let mut seen_forbids = BTreeSet::new();
     let (uses, dependencies) = DependencyDto::for_file(graph, owner_keys.iter(), &local);
-    let mut decisions = Vec::new();
-    let mut seen_decisions = BTreeSet::new();
     let verifiers = declared_verifiers(graph, rules.direct_verifier_owners(graph, &local));
     let component_verifiers = if verifiers.is_empty() {
         declared_verifiers(graph, rules.component_verifier_owners(graph, &primary))
@@ -1033,14 +1031,6 @@ fn build_file_contract(
                         per: origin.entry.per.iter().map(ToString::to_string).collect(),
                     });
                 }
-            }
-        }
-        for dec in graph.decisions_for(owner_key) {
-            if seen_decisions.insert(dec.key.clone()) {
-                decisions.push(DecisionRefDto {
-                    entity: dec.key.to_string(),
-                    via: owner_key.to_string(),
-                });
             }
         }
     }
@@ -1065,34 +1055,36 @@ fn build_file_contract(
         FileKind::Source
     };
 
+    let mut contract = EditContract {
+        kind,
+        exists,
+        owners,
+        // This compiler has the spec and its declared paths, but no production import index.
+        boundaries_enforced: false,
+        forbids,
+        forbidden_effects: EffectForbidDto::for_file(graph, &local),
+        uses,
+        dependencies,
+        anchors,
+        code_bindings: whole.sites,
+        operations,
+        decisions: rules.decisions(graph, &primary),
+        invariants: rules.invariants.into_values().collect(),
+        constraints: rules.constraints.into_values().collect(),
+        assumptions: rules.assumptions,
+        verifiers,
+        component_verifiers,
+        tests: Vec::new(),
+        under_test: Vec::new(),
+        notes,
+        also_in_scope: AlsoInScopeDto::default(),
+    };
+    contract.also_in_scope = contract.related_entities(graph, &primary, &ancestors, &local);
     EditContractBatch {
         corpus_status,
         items: vec![EditContractItem::Ok {
             file: file.to_owned(),
-            contract: Box::new(EditContract {
-                kind,
-                exists,
-                owners,
-                // This compiler has the spec and its declared paths, but no production import index.
-                boundaries_enforced: false,
-                forbids,
-                forbidden_effects: EffectForbidDto::for_file(graph, &local),
-                uses,
-                dependencies,
-                anchors,
-                code_bindings: whole.sites,
-                operations,
-                invariants: rules.invariants.into_values().collect(),
-                constraints: rules.constraints.into_values().collect(),
-                assumptions: rules.assumptions,
-                verifiers,
-                component_verifiers,
-                tests: Vec::new(),
-                under_test: Vec::new(),
-                decisions,
-                notes,
-                also_in_scope: AlsoInScopeDto::default(),
-            }),
+            contract: Box::new(contract),
         }],
     }
 }
@@ -1316,6 +1308,17 @@ ael.Invariant("durable") {
 impl.Bind(ref.invariant("durable")) {
     verified_by = [impl.file("tests/sync.rs", purpose = "A receipt survives a restart.")]
 }
+ael.Decision("confirm_after_sync") {
+    title = "Confirmation order", statement = "Sync before sending the receipt."
+    rationale = "Clients rely on the receipt after a crash."
+    governs = [ref.component("store")]
+    motivated_by = [ref.invariant("durable")]
+}
+ael.Decision("memory_only") {
+    title = "Counters", statement = "Read counters from memory."
+    rationale = "Polling must work when the disk is unavailable."
+    governs = [ref.component("queue").operation("unrelated")]
+}
 ael.Operation(ref.component("queue"), "enqueue") {
     title = "Enqueue", statement = "Queue a job."
     preserves = [ref.invariant("durable")]
@@ -1409,6 +1412,15 @@ impl.Bind(ref.component("queue").operation("inspect")) {
         assert_eq!(wire["invariants"][0]["when"][0]["any_of"][0], "stable");
         assert_eq!(wire["invariants"][0]["scope"], "symbol");
         assert_eq!(wire["assumptions"][0]["key"]["id"], "storage");
+        let [decision] = contract.decisions.as_slice() else {
+            panic!("expected the choice motivated by the local rule");
+        };
+        assert_eq!(decision.entity, "decision.confirm_after_sync");
+        assert_eq!(decision.via, "invariant.durable");
+        let related = &contract.also_in_scope;
+        assert_eq!(related.decisions, ["decision.memory_only"]);
+        assert_eq!(related.operations, ["operation.queue::unrelated"]);
+        assert!(related.invariants.is_empty());
         let [verifier] = contract.verifiers.as_slice() else {
             panic!("expected a declared verifier");
         };

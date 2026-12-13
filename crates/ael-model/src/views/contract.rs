@@ -1,10 +1,13 @@
 //! Pure-Rust file-local edit contract wire DTOs shared between `ael-engine` and `ael-wasm`.
 
+mod scope;
+
+pub use scope::ScopedRules;
 use std::collections::{BTreeMap, BTreeSet};
 
 use serde::{Deserialize, Serialize};
 
-use crate::entity::{ConfigGate, Effect, EntityBody, EntityKey, EntityKind};
+use crate::entity::{ConfigGate, Effect, EntityKey, EntityKind};
 use crate::graph::{EdgeRel, Graph};
 use crate::views::dependency::DependencyDto;
 use crate::views::history::HistoryAssumption;
@@ -477,135 +480,6 @@ pub struct ScopedRuleDto {
     pub when: Vec<ConfigGate>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub assumes: Vec<String>,
-}
-
-/// Rule keys stay available for selecting verifiers and governing decisions before serialization.
-pub struct ScopedRules<'a> {
-    pub invariants: BTreeMap<&'a EntityKey, ScopedRuleDto>,
-    pub constraints: BTreeMap<&'a EntityKey, ScopedRuleDto>,
-    pub assumptions: Vec<HistoryAssumption>,
-}
-
-impl<'a> ScopedRules<'a> {
-    /// Prefer the most local path to each rule. Scope and enforcement are distinct edges.
-    #[must_use]
-    pub fn for_file(
-        graph: &'a Graph,
-        local: &BTreeSet<&EntityKey>,
-        code_bindings: &[CodeBindingDto],
-        primary: &BTreeSet<&EntityKey>,
-        ancestors: &BTreeSet<EntityKey>,
-    ) -> Self {
-        let mut invariants = BTreeMap::new();
-        let mut constraints = BTreeMap::new();
-        let mut assumptions = BTreeSet::new();
-        let scopes = local
-            .iter()
-            .filter(|key| key.kind != EntityKind::Component)
-            .map(|&key| (key, ScopeLevel::Symbol))
-            .chain(primary.iter().map(|&key| (key, ScopeLevel::Component)))
-            .chain(ancestors.iter().map(|key| (key, ScopeLevel::Ancestor)));
-        for (via, scope) in scopes {
-            let scoped = graph
-                .incoming(via)
-                .iter()
-                .filter(|edge| edge.rel == EdgeRel::Scope)
-                .map(|edge| &edge.src);
-            let preserved = graph
-                .outgoing(via)
-                .iter()
-                .filter(|edge| edge.rel == EdgeRel::Preserves)
-                .map(|edge| &edge.dst);
-            for key in scoped.chain(preserved) {
-                let Some(entity) = graph.entities.get(key) else {
-                    continue;
-                };
-                let (rules, category, premises) = match &entity.body {
-                    EntityBody::Invariant(inv) => (
-                        &mut invariants,
-                        inv.category.as_ref(),
-                        inv.assumes.as_slice(),
-                    ),
-                    EntityBody::Constraint(c) => (&mut constraints, c.category.as_ref(), &[][..]),
-                    _ => continue,
-                };
-                rules.entry(&entity.key).or_insert_with(|| {
-                    assumptions.extend(premises.iter().map(|item| item.key()));
-                    let via = via.to_string();
-                    let scope = match scope {
-                        ScopeLevel::Symbol
-                            if code_bindings.iter().any(|site| site.entity == via) =>
-                        {
-                            ScopeLevel::Binding
-                        }
-                        _ => scope,
-                    };
-                    ScopedRuleDto {
-                        entity: entity.key.to_string(),
-                        title: entity.title.clone(),
-                        category: category.to_owned(),
-                        statement: entity.statement.clone(),
-                        description: entity.description.clone(),
-                        rationale: entity.rationale.clone(),
-                        scope,
-                        via,
-                        when: entity.config_gates().to_vec(),
-                        assumes: reference_ids(premises),
-                    }
-                });
-            }
-        }
-        Self {
-            invariants,
-            constraints,
-            assumptions: assumptions
-                .into_iter()
-                .filter_map(|key| HistoryAssumption::from_entity(graph.entities.get(&key)?))
-                .collect(),
-        }
-    }
-
-    /// A rule can apply through scope or a multi-file flow without this file enforcing it.
-    /// Direct verifiers cover locally bound code and the invariants its operations preserve.
-    pub fn direct_verifier_owners<'s>(
-        &'s self,
-        graph: &'s Graph,
-        local: &'s BTreeSet<&'s EntityKey>,
-    ) -> impl Iterator<Item = &'s EntityKey> {
-        let bindings = local
-            .iter()
-            .copied()
-            .filter(|key| key.kind != EntityKind::Component);
-        let preserved = self.invariants.keys().copied().filter(|key| {
-            graph.incoming(key).iter().any(|edge| {
-                edge.rel == EdgeRel::Preserves
-                    && edge.src.kind == EntityKind::Operation
-                    && local.contains(&edge.src)
-            })
-        });
-        bindings.chain(preserved)
-    }
-
-    /// Fall back to the file's owners and their rules only when direct verifiers are absent.
-    pub fn component_verifier_owners<'s>(
-        &'s self,
-        graph: &'s Graph,
-        primary: &'s BTreeSet<&'s EntityKey>,
-    ) -> impl Iterator<Item = &'s EntityKey> {
-        // A more specific path may have won the display slot for the same rule.
-        let rules = self
-            .invariants
-            .keys()
-            .chain(self.constraints.keys())
-            .copied()
-            .filter(|key| {
-                graph
-                    .outgoing(key)
-                    .iter()
-                    .any(|edge| edge.rel == EdgeRel::Scope && primary.contains(&edge.dst))
-            });
-        primary.iter().copied().chain(rules)
-    }
 }
 
 /// Specificity level at which a rule applies to a file.

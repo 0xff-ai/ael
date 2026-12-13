@@ -1,5 +1,6 @@
 import type { ReactNode } from 'react';
 import type {
+  AlsoInScopeDto,
   AnchoredSymbolDto,
   ConfigGate,
   EditContract,
@@ -271,7 +272,31 @@ function FileContract({ file, contract }: { file: string; contract: EditContract
       )}
       <TestPaths label="Co-located tests" files={contract.tests} />
       <TestPaths label="Under test" files={contract.under_test} />
+      {contract.also_in_scope && <RelatedEntities scope={contract.also_in_scope} />}
     </>
+  );
+}
+
+function RelatedEntities({ scope }: { scope: AlsoInScopeDto }) {
+  const groups = [
+    ['Operations', scope.operations],
+    ['Invariants', scope.invariants],
+    ['Constraints', scope.constraints],
+    ['Decisions', scope.decisions],
+  ] as const;
+  return (
+    <details className="min-w-0">
+      <summary className="t-caps cursor-pointer">Also in scope</summary>
+      <dl className="flex flex-col gap-2 pt-2">
+        {groups.map(([label, ids]) =>
+          ids?.length ? (
+            <ContractField key={label} label={label}>
+              <ContractRefs keys={ids} />
+            </ContractField>
+          ) : null,
+        )}
+      </dl>
+    </details>
   );
 }
 
