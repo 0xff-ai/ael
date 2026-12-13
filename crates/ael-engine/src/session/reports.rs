@@ -122,6 +122,9 @@ pub enum DepthAdvisory {
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         sole_for: Vec<EntityKey>,
         missing_purpose: Vec<EntityKey>,
+        /// The remaining targets have a purpose for this file and at least one other verifier.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        also_cited_by: Vec<EntityKey>,
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         claims: Vec<FileClaim>,
     },
@@ -339,6 +342,7 @@ impl std::fmt::Display for DepthAdvisory {
                 sole,
                 sole_for,
                 missing_purpose,
+                also_cited_by,
                 claims,
             } => {
                 write!(
@@ -361,6 +365,9 @@ impl std::fmt::Display for DepthAdvisory {
                     if !keys.is_empty() {
                         write!(f, " | {label} for {}", keys.iter().format(", "))?;
                     }
+                }
+                if !also_cited_by.is_empty() {
+                    write!(f, " | also cited by {}", also_cited_by.iter().format(", "))?;
                 }
                 for claim in claims {
                     write!(f, "\n    sole verifier for {claim}")?;

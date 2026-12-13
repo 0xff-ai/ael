@@ -123,6 +123,7 @@ struct Evidence {
     entities: usize,
     sole_for: Vec<EntityKey>,
     missing_purpose: Vec<EntityKey>,
+    also_cited_by: Vec<EntityKey>,
     claims: Vec<FileClaim>,
 }
 
@@ -149,7 +150,9 @@ pub(super) fn collect(graph: &Graph) -> Vec<DepthAdvisory> {
             }
             if purposes.is_empty() {
                 evidence.missing_purpose.push(key.clone());
-            } else if sole && let Some(claim) = FileClaim::for_entity(graph, entity, purposes) {
+            } else if !sole {
+                evidence.also_cited_by.push(key.clone());
+            } else if let Some(claim) = FileClaim::for_entity(graph, entity, purposes) {
                 evidence.claims.push(claim);
             }
         }
@@ -167,6 +170,7 @@ pub(super) fn collect(graph: &Graph) -> Vec<DepthAdvisory> {
             sole: e.sole_for.len(),
             sole_for: e.sole_for,
             missing_purpose: e.missing_purpose,
+            also_cited_by: e.also_cited_by,
             claims: e.claims,
         })
         .collect()

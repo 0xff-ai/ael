@@ -478,6 +478,13 @@
           {
             "additionalProperties": false,
             "properties": {
+              "also_cited_by": {
+                "description": "The remaining targets have a purpose for this file and at least one other verifier.",
+                "items": {
+                  "$ref": "#/$defs/EntityKey"
+                },
+                "type": "array"
+              },
               "claims": {
                 "items": {
                   "$ref": "#/$defs/FileClaim"

@@ -351,6 +351,7 @@ export const DepthAdvisory = z.discriminatedUnion('kind', [
     symbols: z.array(z.string()),
   }),
   z.strictObject({
+    also_cited_by: z.array(EntityKey).optional(),
     claims: z.array(FileClaim).optional(),
     entities: z
       .number()

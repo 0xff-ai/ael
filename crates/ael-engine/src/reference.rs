@@ -988,6 +988,7 @@ mod tests {
                     "component.writer".parse().unwrap(),
                 ],
                 missing_purpose: Vec::new(),
+                also_cited_by: Vec::new(),
                 claims: Vec::new(),
             },
             DepthAdvisory::SymbolInProse {

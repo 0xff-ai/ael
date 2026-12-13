@@ -302,7 +302,7 @@ impl.Bind(ref.component("store").operation("write")) {
     let depth = report.evaluated().unwrap().depth.as_ref().unwrap();
     let [
         DepthAdvisory::UnreferencedConfig { entity },
-        DepthAdvisory::FileVerifier {
+        shared_file @ DepthAdvisory::FileVerifier {
             file,
             entities,
             sole,
@@ -317,6 +317,19 @@ impl.Bind(ref.component("store").operation("write")) {
     assert_eq!(file, "tests/shared.tcl");
     assert_eq!((*entities, *sole), (2, 1));
     assert_eq!(missing_purpose, &["component.store".parse().unwrap()]);
+
+    // Both targets contribute to the count, even though only one needs a purpose.
+    let text = report.render_text();
+    let shared = text.lines().find(|line| line.contains(file)).unwrap();
+    for target in ["component.store", "operation.store::write"] {
+        assert_eq!(shared.matches(target).count(), 1, "{text}");
+    }
+    assert!(!text.contains("tests/other.tcl"), "{text}");
+    let evidence = serde_json::to_value(shared_file).unwrap();
+    assert_eq!(
+        evidence["also_cited_by"],
+        serde_json::json!([{ "kind": "operation", "id": "store::write" }])
+    );
 }
 
 #[test]
