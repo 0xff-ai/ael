@@ -1124,7 +1124,9 @@ mod tests {
             "test-bin".to_owned(),
             socket.to_path_buf(),
             None,
-            ui_dir,
+            // `ael serve` resolves `--ui-dir` before serving from it. API-only tests name a
+            // directory that does not exist, which serving never reads.
+            ui_dir.map(|dir| dir.canonicalize().unwrap_or(dir)),
             api_only,
             Arc::new(Notify::new()),
         )

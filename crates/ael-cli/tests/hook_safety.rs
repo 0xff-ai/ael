@@ -521,7 +521,11 @@ fn custom_hooks_path_is_the_hook_git_executes() {
     assert_eq!(status["git_pre_commit"]["state"], "installed", "{status}");
     assert_eq!(
         status["git_pre_commit"]["path"],
-        repo.path(".githooks/pre-commit").to_str().unwrap()
+        repo.path(".githooks/pre-commit")
+            .canonicalize()
+            .unwrap()
+            .to_str()
+            .unwrap()
     );
     repo.write(CALLER, FORBIDDEN).git(&["add", CALLER]);
     repo.write(CALLER, CLEAN);

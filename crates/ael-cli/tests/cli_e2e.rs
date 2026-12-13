@@ -2763,6 +2763,14 @@ fn check_asks_to_accept_a_spec_change_at_a_terminal() {
             .open(name.to_str().unwrap())
             .unwrap();
         let mut master = fs::File::from(master);
+        let mut reader = master.try_clone().unwrap();
+        // Read while `ael` runs: macOS drops unread output once the terminal closes, while Linux
+        // keeps it until read. Either way, reading ends with EIO after the terminal closes.
+        let reading = std::thread::spawn(move || {
+            let mut shown = Vec::new();
+            let _ = reader.read_to_end(&mut shown);
+            shown
+        });
         master.write_all(answer.as_bytes()).unwrap();
         let out = ael(repo.root())
             .args(args)
@@ -2770,9 +2778,7 @@ fn check_asks_to_accept_a_spec_change_at_a_terminal() {
             .stderr(terminal)
             .output()
             .unwrap();
-        let mut shown = Vec::new();
-        // Reading the closed terminal ends with EIO after its buffered output.
-        let _ = master.read_to_end(&mut shown);
+        let shown = reading.join().unwrap();
         (out, String::from_utf8_lossy(&shown).into_owned())
     };
     for (answer, code) in [("y\n", 0), ("yes\n", 0), ("n\n", 3), ("\n", 3)] {
@@ -3549,7 +3555,16 @@ fn drive_setup_terminal(
         }
     }
 
-    let master = openpt(OpenptFlags::RDWR | OpenptFlags::NOCTTY | OpenptFlags::CLOEXEC).unwrap();
+    let flags = OpenptFlags::RDWR | OpenptFlags::NOCTTY;
+    // rustix offers `CLOEXEC` for `openpt` on these systems only; macOS has no such flag.
+    #[cfg(any(
+        target_os = "linux",
+        target_os = "android",
+        target_os = "freebsd",
+        target_os = "netbsd"
+    ))]
+    let flags = flags | OpenptFlags::CLOEXEC;
+    let master = openpt(flags).unwrap();
     grantpt(&master).unwrap();
     unlockpt(&master).unwrap();
     let name = ptsname(&master, Vec::new()).unwrap();

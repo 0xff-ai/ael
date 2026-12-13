@@ -26,7 +26,11 @@ pub fn fixture_spec_dir(name: &str) -> PathBuf {
 
 /// Hermetic temporary Git + `.ael/` repository fixture.
 pub struct TestRepo {
-    dir: TempDir,
+    /// Owns the temporary directory and removes it on drop.
+    _dir: TempDir,
+    /// The directory's resolved path. On macOS the default temp folder is under `/var`, a link
+    /// to `/private/var`, and `ael` reports resolved paths.
+    root: PathBuf,
     commit_seq: i64,
 }
 
@@ -47,6 +51,13 @@ fn open_test_repo(path: &Path) -> gix::Repository {
     .expect("open test repo")
 }
 
+/// The resolved path of a fresh temporary directory.
+fn resolved(dir: &TempDir) -> PathBuf {
+    dir.path()
+        .canonicalize()
+        .expect("resolve temp test repo dir")
+}
+
 impl TestRepo {
     /// Create a temporary directory initialized as a clean Git repository (`main` branch).
     ///
@@ -55,12 +66,14 @@ impl TestRepo {
     #[must_use]
     pub fn new() -> Self {
         let dir = TempDir::new().expect("create temp test repo dir");
-        let repo = gix::init(dir.path()).expect("gix::init test repo");
+        let root = resolved(&dir);
+        let repo = gix::init(&root).expect("gix::init test repo");
         // Point HEAD at refs/heads/main deterministically regardless of system init.defaultBranch.
         let head_path = repo.git_dir().join("HEAD");
         fs::write(head_path, "ref: refs/heads/main\n").expect("write HEAD ref");
         Self {
-            dir,
+            _dir: dir,
+            root,
             commit_seq: 1_700_000_000,
         }
     }
@@ -73,7 +86,8 @@ impl TestRepo {
     pub fn non_git() -> Self {
         let dir = TempDir::new().expect("create temp non-git dir");
         Self {
-            dir,
+            root: resolved(&dir),
+            _dir: dir,
             commit_seq: 1_700_000_000,
         }
     }
@@ -81,13 +95,13 @@ impl TestRepo {
     /// Root path of the temporary repository on disk.
     #[must_use]
     pub fn root(&self) -> &Path {
-        self.dir.path()
+        &self.root
     }
 
     /// Join a relative path against the repository root.
     #[must_use]
     pub fn path(&self, rel: &str) -> PathBuf {
-        self.dir.path().join(rel)
+        self.root.join(rel)
     }
 
     /// Write raw bytes to a repository-relative path, creating parent directories as needed.
@@ -95,7 +109,7 @@ impl TestRepo {
     /// # Panics
     /// Panics on filesystem errors.
     pub fn write_bytes(&self, rel: &str, bytes: &[u8]) -> &Self {
-        let dest = self.dir.path().join(rel);
+        let dest = self.root.join(rel);
         if let Some(parent) = dest.parent() {
             fs::create_dir_all(parent).expect("create parent dirs");
         }
@@ -129,7 +143,7 @@ impl TestRepo {
 
     /// Remove a file from the working tree (ignoring missing files).
     pub fn remove(&self, rel: &str) -> &Self {
-        let _ = fs::remove_file(self.dir.path().join(rel));
+        let _ = fs::remove_file(self.root.join(rel));
         self
     }
 
@@ -154,8 +168,8 @@ impl TestRepo {
     /// # Panics
     /// Panics if repository operations fail.
     pub fn commit_at(&mut self, message: &str, unix_secs: i64, tz_offset_secs: i32) -> String {
-        let repo = open_test_repo(self.dir.path());
-        let files = collect_worktree_files(self.dir.path());
+        let repo = open_test_repo(&self.root);
+        let files = collect_worktree_files(&self.root);
         self.commit_tree_entries(&repo, &files, message, unix_secs, tz_offset_secs)
     }
 
@@ -170,7 +184,7 @@ impl TestRepo {
     pub fn commit_blobs(&mut self, entries: &[(&str, &[u8])], message: &str) -> String {
         self.commit_seq += 60;
         let ts = self.commit_seq;
-        let repo = open_test_repo(self.dir.path());
+        let repo = open_test_repo(&self.root);
         let map: BTreeMap<String, Vec<u8>> = entries
             .iter()
             .map(|(k, v)| ((*k).to_string(), v.to_vec()))
@@ -243,7 +257,7 @@ impl TestRepo {
     /// # Panics
     /// Panics if `HEAD` is unborn or ref creation fails.
     pub fn branch(&self, name: &str) -> &Self {
-        let repo = open_test_repo(self.dir.path());
+        let repo = open_test_repo(&self.root);
         let head = repo.head_commit().expect("HEAD commit").id().detach();
         repo.reference(
             format!("refs/heads/{name}"),
@@ -260,7 +274,7 @@ impl TestRepo {
     /// # Panics
     /// Panics if `HEAD` is unborn or tag creation fails.
     pub fn annotated_tag(&self, name: &str, message: &str) -> &Self {
-        let repo = open_test_repo(self.dir.path());
+        let repo = open_test_repo(&self.root);
         let head = repo.head_commit().expect("HEAD commit").id().detach();
         let tag = Tag {
             target: head,
@@ -313,7 +327,7 @@ impl TestRepo {
     pub fn git_raw(&self, args: &[&str]) -> Output {
         Command::new("git")
             .args(args)
-            .current_dir(self.dir.path())
+            .current_dir(&self.root)
             .env("GIT_CONFIG_NOSYSTEM", "1")
             .env("GIT_CONFIG_GLOBAL", "/dev/null")
             .env("GIT_AUTHOR_NAME", "AEL Test")
