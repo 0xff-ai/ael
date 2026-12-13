@@ -1,4 +1,7 @@
 ael check: {{ entities }} entities | {{ active_changes }} active changes | {{ error_count }} errors, {{ warning_count }} warnings
+{%- if let Some(metrics) = density %}
+{{ metrics }}
+{%- endif %}
 {%- if !waived.is_empty() %}
 waived:    {{ waived.len() }} active waiver(s) applied
 {%- for w in waived %}

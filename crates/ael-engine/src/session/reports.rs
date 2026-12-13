@@ -600,12 +600,7 @@ fn depth_topics(depth: &[&DepthAdvisory]) -> String {
         .join(", ")
 }
 
-fn render_depth(
-    depth: &[DepthAdvisory],
-    m: &DensityMetrics,
-    all_prose: bool,
-    evidence: bool,
-) -> String {
+fn render_depth(depth: &[DepthAdvisory], all_prose: bool, evidence: bool) -> String {
     let depth = depth
         .iter()
         .filter(|a| {
@@ -622,7 +617,7 @@ fn render_depth(
                 )
         })
         .collect_vec();
-    let mut out = format!("{m}\n");
+    let mut out = String::new();
     if depth.len() > 1 {
         let topics = depth_topics(&depth);
         let _ = writeln!(
@@ -937,6 +932,7 @@ impl CheckReport {
                 unused_waivers: Vec::new(),
                 coverage_line: None,
                 verifiers_line: None,
+                density: None,
                 depth: None,
                 diagnostics: diagnostics
                     .iter()
@@ -990,10 +986,11 @@ impl CheckReport {
                     unused_waivers,
                     coverage_line,
                     verifiers_line,
+                    density: eval.depth.as_ref().map(|_| &eval.density),
                     depth: eval
                         .depth
                         .as_deref()
-                        .map(|d| render_depth(d, &eval.density, all_prose, evidence)),
+                        .map(|d| render_depth(d, all_prose, evidence)),
                     diagnostics: diagnostic_text_views(&eval.diagnostics),
                 }
             }
@@ -1022,6 +1019,7 @@ struct CheckTemplate<'a> {
     unused_waivers: Vec<UnusedWaiverView<'a>>,
     coverage_line: Option<String>,
     verifiers_line: Option<String>,
+    density: Option<&'a DensityMetrics>,
     depth: Option<String>,
     diagnostics: Vec<DiagnosticTextView<'a>>,
 }

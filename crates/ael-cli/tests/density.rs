@@ -3,10 +3,12 @@ use std::process::Command;
 
 fn run(args: &[&str]) -> String {
     let repo = TestRepo::new();
-    repo.with_kcl_mod("store", &[]).spec(
+    repo.with_kcl_mod("store", &[]).write("store.c","void checkResult(void) {}\n").spec(
         "system.k",
         r#"import ael
 import ael.ref
+import ael.impl
+impl.Bind(ref.component("store")) { owns=[impl.glob("store.c")], verified_by=[impl.symbol("checkResult", "store.c")] }
 ael.Component("store") { title = "Store", statement = "Keeps main_loop and O_NOFOLLOW." }
 ael.Operation(ref.component("store"), "main_loop") {
  title = "Loop", statement = "Reads server.aof_buf and c->mstate with CLIENT_MULTI and other_token."
@@ -45,7 +47,7 @@ fn depth_distinguishes_members_flags_and_heuristics() {
 #[test]
 fn map_tree_and_spill() {
     let tree = run(&["map", "--no-spill"]);
-    assert!(tree.contains("store —") && !tree.contains("| Parent |"));
+    assert!(tree.contains("store [`store.c`] —") && !tree.contains("| Parent |"));
     let digest = run(&["map", "--max-lines", "1"]);
     let path = digest
         .split_whitespace()
@@ -158,5 +160,39 @@ impl.Bind(ref.component("store").operation("save")) {
     assert_eq!(
         prose["detail"]["symbols"],
         serde_json::json!(["sdsrange", "flushAppendOnlyFile"])
+    );
+}
+
+#[test]
+fn check_digest_retains_density_and_both_confidence_tiers() {
+    let digest = run(&["check", "--depth", "--max-lines", "1"]);
+    assert!(
+        digest.lines().any(|line| line.starts_with("density:")),
+        "{digest}"
+    );
+    let path = digest
+        .split_whitespace()
+        .find(|p| p.ends_with(".jsonl"))
+        .unwrap();
+    let data = std::fs::read_to_string(path).unwrap();
+    let records: Vec<serde_json::Value> = data
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect();
+    for tier in ["indexed", "heuristic"] {
+        assert!(records.iter().any(|r| r["tier"] == tier));
+    }
+    use std::os::unix::fs::PermissionsExt;
+    assert_eq!(
+        std::fs::metadata(path).unwrap().permissions().mode() & 0o777,
+        0o600
+    );
+    assert_eq!(
+        std::fs::metadata(std::path::Path::new(path).parent().unwrap())
+            .unwrap()
+            .permissions()
+            .mode()
+            & 0o777,
+        0o700
     );
 }

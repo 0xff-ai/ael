@@ -136,7 +136,11 @@ impl Overflow {
         for (kind, count) in counts.into_iter().take(16) {
             writeln!(out, "  {kind}: {count}")?;
         }
-        for record in records.iter().filter(|r| r.kind != "report").take(12) {
+        for record in records
+            .iter()
+            .filter(|r| r.kind != "report" && r.tier != Some("heuristic"))
+            .take(12)
+        {
             writeln!(
                 out,
                 "  {}",
