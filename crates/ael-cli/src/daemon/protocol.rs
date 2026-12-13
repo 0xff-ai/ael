@@ -120,12 +120,12 @@ pub(crate) struct CliCheckRequest {
 pub(crate) struct CheckFlags {
     /// Fail on warnings as well as errors.
     #[arg(long)]
-    strict: bool,
+    pub(crate) strict: bool,
     /// Review the draft for missing relationships, weak evidence and implementation names.
     /// These findings never change the exit status. See `ael doc rules` or `.depth` in JSON.
     #[arg(long)]
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    depth: bool,
+    pub(crate) depth: bool,
 }
 
 impl CliRpc for CliCheckRequest {

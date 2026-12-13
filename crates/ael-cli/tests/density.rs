@@ -1,0 +1,162 @@
+use ael_testkit::TestRepo;
+use std::process::Command;
+
+fn run(args: &[&str]) -> String {
+    let repo = TestRepo::new();
+    repo.with_kcl_mod("store", &[]).spec(
+        "system.k",
+        r#"import ael
+import ael.ref
+ael.Component("store") { title = "Store", statement = "Keeps main_loop and O_NOFOLLOW." }
+ael.Operation(ref.component("store"), "main_loop") {
+ title = "Loop", statement = "Reads server.aof_buf and c->mstate with CLIENT_MULTI and other_token."
+ post = ["Always returns.", "Runs.", "Stops."]
+}
+"#,
+    );
+    let output = Command::new(env!("CARGO_BIN_EXE_ael"))
+        .current_dir(repo.root())
+        .env("AEL_NO_DAEMON", "1")
+        .args(args)
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+    String::from_utf8(output.stdout).unwrap()
+}
+
+#[test]
+fn depth_distinguishes_members_flags_and_heuristics() {
+    let text = run(&["check", "--depth"]);
+    for hit in [
+        "density:",
+        "server.aof_buf",
+        "c->mstate",
+        "CLIENT_MULTI",
+        "depth/prose-density",
+        "depth/unqualified-universal",
+    ] {
+        assert!(text.contains(hit), "{text}");
+    }
+    assert!(!text.contains("other_token") && !text.contains("O_NOFOLLOW"));
+    let all = run(&["check", "--depth", "--only", "prose", "--all-prose"]);
+    assert!(all.contains("other_token") && !all.contains("depth/prose-density"));
+}
+
+#[test]
+fn map_tree_and_spill() {
+    let tree = run(&["map", "--no-spill"]);
+    assert!(tree.contains("store —") && !tree.contains("| Parent |"));
+    let digest = run(&["map", "--max-lines", "1"]);
+    let path = digest
+        .split_whitespace()
+        .find(|p| p.ends_with(".jsonl"))
+        .unwrap();
+    let data = std::fs::read_to_string(path).unwrap();
+    assert!(!data.is_empty());
+    for line in data.lines() {
+        let row: serde_json::Value = serde_json::from_str(line).unwrap();
+        assert!(row["summary"].is_string());
+    }
+}
+#[test]
+fn audit_invalidates_only_changed_keeps() {
+    let repo = TestRepo::new();
+    repo.with_kcl_mod("store", &[]);
+    let runtime = tempfile::tempdir().unwrap();
+    let audit = |args: &[&str], code: i32| {
+        let result = Command::new(env!("CARGO_BIN_EXE_ael"))
+            .current_dir(repo.root())
+            .env("AEL_NO_DAEMON", "1")
+            .env("XDG_RUNTIME_DIR", runtime.path())
+            .arg("audit")
+            .args(args)
+            .output()
+            .unwrap();
+        assert_eq!(result.status.code(), Some(code), "{result:?}");
+        String::from_utf8(result.stdout).unwrap()
+    };
+    let initial = r#"import ael
+ael.Component("store") {title="Store", statement="Reads server.aof_buf.", description="Uses CLIENT_MULTI."}
+"#;
+    repo.spec("system.k", initial);
+    let id = "prose:component.store:statement";
+    assert!(audit(&["--max-lines", "1"], 0).contains("TOPICS (spilled"));
+    audit(&["keep", id, "--reason", "too short"], 2);
+    audit(&["keep", id, "--reason", "External interface name"], 0);
+    assert!(audit(&["report"], 0).contains("External interface name"));
+    repo.spec(
+        "system.k",
+        &initial
+            .replace("Reads", "Writes")
+            .replace("Uses CLIENT_MULTI.", "Uses flags.")
+            .replace("title=\"Store\"", "title=\"Store CLIENT_FLAG\""),
+    );
+    let delta = audit(&[], 0);
+    assert!(
+        delta.contains("-1 resolved | +1 new") && delta.contains("STALE KEEPS REOPENED (1)"),
+        "{delta}"
+    );
+    assert!(audit(&["report"], 0).contains("OPEN (2)"));
+    audit(&["reset"], 0);
+    assert!(audit(&[], 0).starts_with("AUDIT #1"));
+}
+
+#[test]
+fn audit_projects_linked_claims_and_qualified_purposes() {
+    let repo = TestRepo::new();
+    let mut spec = String::from(
+        r#"import ael
+import ael.ref
+import ael.impl
+ael.Component("store") {title="Store", statement="Owns the journal."}
+impl.Bind(ref.component("store")) {owns=[impl.glob("store.c", purpose="Entry point.")]}
+ael.Operation(ref.component("store"), "save") {
+ title="Save",statement="Durable writes retain committed records across process restarts."
+ preserves=[ref.invariant("durable")]
+ post=["Every successful write survives unless the disk fails."]
+}
+ael.Invariant("durable") {
+ title="Durability",statement="Durable writes retain committed records across process restarts."
+ category="safety",scope=[ref.component("store").operation("save")]
+}
+impl.Bind(ref.component("store").operation("save")) {
+ code=[impl.symbol("saveBuffer","store.c",purpose="saveBuffer calls sdsrange() and flushAppendOnlyFile().")]
+}
+"#,
+    );
+    for i in 0..4 {
+        spec.push_str(&format!("ael.Operation(ref.component(\"store\"), \"step{i}\") {{title=\"Step\",statement=\"Writes data.\"}}\n"));
+    }
+    repo.with_kcl_mod("store", &[])
+        .write(
+            "store.c",
+            "void saveBuffer(void) {}\nvoid sdsrange(void) {}\nvoid flushAppendOnlyFile(void) {}\n",
+        )
+        .spec("system.k", &spec);
+    let runtime = tempfile::tempdir().unwrap();
+    let output = Command::new(env!("CARGO_BIN_EXE_ael"))
+        .current_dir(repo.root())
+        .env("AEL_NO_DAEMON", "1")
+        .env("XDG_RUNTIME_DIR", runtime.path())
+        .args(["audit", "--json"])
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+    let json: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    let open = json["open"].as_object().unwrap();
+    assert!(
+        open.contains_key("density:granular:component.store"),
+        "{json}"
+    );
+    assert!(open.contains_key("density:dup:operation.store::save:statement:invariant.durable"));
+    assert!(
+        open.keys()
+            .any(|id| id.starts_with("density:purpose:component.store:"))
+    );
+    assert!(!open.keys().any(|id| id.starts_with("density:universal:")));
+    let prose = open.values().find(|f| f["topic"] == "prose").unwrap();
+    assert_eq!(
+        prose["detail"]["symbols"],
+        serde_json::json!(["sdsrange", "flushAppendOnlyFile"])
+    );
+}

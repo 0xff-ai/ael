@@ -469,7 +469,7 @@ fn map_keeps_child_forbids_and_constraints() {
     let root = repo.root();
     let markdown = ael_stdout(root, &["map"]);
     assert!(
-        markdown.contains("| caller | app | `src/caller/**` | legacy |"),
+        markdown.contains("  caller [`src/caller/**`] !legacy — Independent caller."),
         "{markdown}"
     );
     assert!(markdown.contains("Use standalone services."), "{markdown}");
@@ -2058,6 +2058,7 @@ fn missing_ael_dir_hint_help_surface_and_quiet_broken_pipe_handling() {
             "inspect",
             "history",
             "check",
+            "audit",
             "diff",
             "watch",
             "lock",
@@ -2258,7 +2259,7 @@ schema WorkerOp[comp: ael.ComponentRef, slug: str](ael.Operation):
     args.push("--json");
     let json: Value = serde_json::from_str(&ael_stdout(repo.root(), &args)).unwrap();
     assert_eq!(
-        json["items"][0]["contract"]["anchors"][0]["operation"]["extra"],
+        json["items"][0]["contract"]["operations"]["operation.fixture::tick"]["extra"],
         json!({"durability_stage": "media", "executor": "io_threads"})
     );
 }

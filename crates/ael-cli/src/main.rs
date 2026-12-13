@@ -1,10 +1,14 @@
 //! Thin CLI wrapper around the per-worktree AEL daemon and [`ael_engine::Engine`].
 
+mod audit;
 mod commands_doc;
 mod daemon;
 mod doctor;
 mod hook;
 mod setup;
+mod spill;
+use ael_engine::session::{DepthAdvisory, SymbolConfidence};
+use spill::{Overflow, SpillRecord};
 mod watch;
 
 use std::collections::HashSet;
@@ -121,8 +125,245 @@ struct StdinArgs {
     stdin_format: StdinFormat,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq, ValueEnum)]
+enum DepthBucket {
+    Prose,
+    Evidence,
+    Density,
+    Config,
+    State,
+    Architecture,
+}
+#[derive(Args)]
+struct AuditArgs {
+    #[command(subcommand)]
+    action: Option<AuditAction>,
+    /// Filter to one or more review topics (repeatable).
+    #[arg(long, value_enum)]
+    only: Vec<DepthBucket>,
+    /// Filter findings to one component ID.
+    #[arg(long, value_name = "ID")]
+    component: Option<String>,
+    /// Filter findings to one entity kind.
+    #[arg(long)]
+    kind: Option<EntityKind>,
+    /// Filter evidence findings to one test file path (exact or suffix).
+    #[arg(long, value_name = "PATH")]
+    file: Option<String>,
+    /// Include Tier-2 heuristic unindexed symbols alongside Tier-1 indexed symbols.
+    #[arg(long)]
+    all_prose: bool,
+    /// Show every open finding instead of delta-only mode after run #1.
+    #[arg(long)]
+    all: bool,
+    /// Maximum stdout lines before spilling per-topic JSONL files (0 = unlimited).
+    #[arg(long, default_value_t = spill::DEFAULT_MAX_LINES, value_name = "N")]
+    max_lines: usize,
+    /// Print inline without writing per-topic spill files.
+    #[arg(long)]
+    no_spill: bool,
+    /// Print projected Scorecard JSON.
+    #[arg(long)]
+    json: bool,
+    /// Pretty-print JSON output.
+    #[arg(long, requires = "json")]
+    pretty: bool,
+}
+
+#[derive(Subcommand)]
+enum AuditAction {
+    /// Deliberately keep a non-blocking finding with a mandatory written reason (auto-reopens if the entity changes).
+    Keep {
+        #[arg(value_name = "FINDING_ID")]
+        finding_id: String,
+        /// Architectural justification (minimum 12 non-whitespace characters).
+        #[arg(long, value_name = "TEXT")]
+        reason: String,
+    },
+    /// Remove an active `keep` disposition so the finding returns to `open`.
+    Reopen {
+        #[arg(value_name = "FINDING_ID")]
+        finding_id: String,
+    },
+    /// Project the append-only audit event log into a consolidated Scorecard for human review or evals.
+    Report {
+        #[arg(long, value_name = "PATH")]
+        out: Option<PathBuf>,
+        #[arg(long)]
+        json: bool,
+        #[arg(long, requires = "json")]
+        pretty: bool,
+    },
+    /// Clear the current worktree's audit event log and per-run topic directories.
+    Reset,
+}
+
+#[derive(Args)]
+struct DepthSlice {
+    #[arg(long, requires = "depth", value_name = "BUCKET")]
+    only: Vec<DepthBucket>,
+    #[arg(long, requires = "depth", value_name = "ID")]
+    component: Option<String>,
+    #[arg(long, requires = "depth")]
+    kind: Option<EntityKind>,
+    #[arg(long, requires = "depth", value_name = "PATH")]
+    file: Option<String>,
+    /// Include heuristic symbol matches.
+    #[arg(long, requires = "depth")]
+    all_prose: bool,
+}
+
+fn subjects(a: &DepthAdvisory) -> Vec<&EntityKey> {
+    use DepthAdvisory as A;
+    match a {
+        A::FileVerifier {
+            sole_for,
+            missing_purpose,
+            also_cited_by,
+            ..
+        } => sole_for
+            .iter()
+            .chain(missing_purpose)
+            .chain(also_cited_by)
+            .collect(),
+        A::ChangeSymbolInProse { .. } => Vec::new(),
+        A::SymbolInProse { entity, .. }
+        | A::ProseDensity { entity, .. }
+        | A::RedundantPurpose { entity, .. }
+        | A::UnqualifiedUniversal { entity, .. }
+        | A::UnreferencedConfig { entity }
+        | A::NoTransitions { entity }
+        | A::IsolatedPhase { entity, .. }
+        | A::CatchallComponent { entity, .. }
+        | A::OverGranularOps {
+            component: entity, ..
+        }
+        | A::DuplicateClaim { source: entity, .. }
+        | A::ConfigRange { config: entity, .. } => vec![entity],
+    }
+}
+
+fn component_id(key: &EntityKey) -> Option<&str> {
+    if key.kind == EntityKind::Component {
+        Some(key.id.as_str())
+    } else {
+        key.id.split_once("::").map(|(owner, _)| owner)
+    }
+}
+impl DepthSlice {
+    fn matches(&self, a: &DepthAdvisory) -> bool {
+        if let Some(path) = &self.file
+            && !matches!(a,DepthAdvisory::FileVerifier{file,..} if Path::new(file).ends_with(path))
+        {
+            return false;
+        }
+        let bucket = DepthBucket::from_str(a.topic(), false).expect("known review topic");
+        (self.only.is_empty() || self.only.contains(&bucket))
+            && ((self.kind.is_none() && self.component.is_none())
+                || subjects(a).iter().any(|key| {
+                    self.kind.is_none_or(|k| k == key.kind)
+                        && self.component.as_deref().is_none_or(|id| {
+                            component_id(key) == Some(id.trim_start_matches("component."))
+                        })
+                }))
+    }
+}
+
+fn check_records(report: &ael_engine::CheckReport) -> Result<Vec<SpillRecord>> {
+    let mut records = Vec::new();
+    let mut header = serde_json::to_value(report)?;
+    header.as_object_mut().unwrap().remove("depth");
+    records.push(SpillRecord::new("report", "ael check".into(), header));
+    for a in report
+        .evaluated()
+        .and_then(|e| e.depth.as_ref())
+        .into_iter()
+        .flatten()
+    {
+        records.push(finding_record(a)?);
+    }
+    Ok(records)
+}
+fn finding_record(a: &DepthAdvisory) -> Result<SpillRecord> {
+    use DepthAdvisory as A;
+    let mut row = SpillRecord::new(a.slug(), a.to_string(), serde_json::to_value(a)?);
+    if let Some(key) = subjects(a).first() {
+        row.entity = Some(key.to_string());
+        row.component = component_id(key).map(str::to_string);
+    }
+    match a {
+        A::FileVerifier { file, .. } => row.file = Some(file.clone()),
+        A::SymbolInProse {
+            confidence, field, ..
+        }
+        | A::ChangeSymbolInProse {
+            confidence, field, ..
+        } => {
+            row.tier = Some(match confidence {
+                SymbolConfidence::Indexed => "indexed",
+                SymbolConfidence::Heuristic => "heuristic",
+            });
+            row.field = Some(field.clone());
+        }
+        A::UnqualifiedUniversal { field, .. }
+        | A::DuplicateClaim {
+            source_field: field,
+            ..
+        } => row.field = Some(field.clone()),
+        _ => {}
+    }
+    Ok(row)
+}
+
+fn write_view(
+    out: &mut impl Write,
+    root: &Path,
+    command: &'static str,
+    output: OutputArgs,
+    overflow: Overflow,
+    report: &impl serde::Serialize,
+    render: impl FnOnce() -> String,
+) -> Result<()> {
+    if output.json {
+        return write_json(out, report, output.pretty);
+    }
+    overflow.write(out, root, command, render(), || {
+        let mut value = serde_json::to_value(report)?;
+        let mut rows = Vec::new();
+        for (name, section) in value.as_object_mut().unwrap() {
+            let list = if section.is_array() {
+                section.as_array_mut()
+            } else {
+                section.get_mut("items").and_then(Value::as_array_mut)
+            };
+            if let Some(items) = list {
+                for item in std::mem::take(items) {
+                    let mut row = SpillRecord::new(
+                        command,
+                        format!(
+                            "{name}: {}",
+                            item.to_string().chars().take(120).collect::<String>()
+                        ),
+                        item,
+                    );
+                    row.field = Some(name.clone());
+                    row.file = row.detail["file"].as_str().map(str::to_owned);
+                    rows.push(row);
+                }
+            }
+        }
+        rows.insert(0, SpillRecord::new("report", command.into(), value));
+        Ok(rows)
+    })
+}
+
 #[derive(Args)]
 struct ContractArgs {
+    #[command(flatten)]
+    overflow: Overflow,
+    /// Include rationales, dependency details and all fallback verifiers.
+    #[arg(long)]
+    full: bool,
     /// Repository files or directories, existing or not yet created. `-` reads a list from stdin,
     /// such as the output of `ael check --ndjson`. A JSON object names its file in `file`,
     /// `path` or `loc.file`.
@@ -182,6 +423,7 @@ struct HistoryArgs {
     #[arg(long, default_value_t = DEFAULT_HISTORY_COMMIT_LIMIT, value_name = "N")]
     commits: usize,
     /// Include whole commit messages.
+    /// Include rationales, dependency details and all fallback verifiers.
     #[arg(long)]
     full: bool,
     #[command(flatten)]
@@ -247,6 +489,8 @@ enum Commands {
     /// ends with the commands to run next. It reads the spec only, never the code.
     Map {
         #[command(flatten)]
+        overflow: Overflow,
+        #[command(flatten)]
         output: OutputArgs,
     },
     /// Print the edit contract of each file: what to obey before you edit it.
@@ -275,6 +519,10 @@ enum Commands {
     /// When the base contains `.ael/`, a change under `.ael/` exits 3 (`model/readonly-spec`) until it is accepted with `--yes` or at the `[y/N]` prompt.
     #[command(group(ArgGroup::new("check_format").args(["json", "sarif"])))]
     Check {
+        #[command(flatten)]
+        overflow: Overflow,
+        #[command(flatten)]
+        slice: DepthSlice,
         /// Print the check report as JSON.
         #[arg(long)]
         json: bool,
@@ -299,6 +547,8 @@ enum Commands {
         #[arg(long, env = "AEL_BASE", value_name = "REV")]
         base: Option<GitRev>,
     },
+    /// Review a draft and track findings across edits.
+    Audit(AuditArgs),
     /// Compare two snapshots: structural breaks, drift, and review-required deltas.
     ///
     /// Signatures, verifiers, and labels re-locked in `.ael/ael.lock`, and removed or repointed
@@ -377,6 +627,8 @@ enum Commands {
     /// Works on empty workspaces (zero `.k` files) and partial, ownership-only drafts without
     /// aborting on `bind/unowned-file` or `arch/forbidden-dep`.
     Reconcile {
+        #[command(flatten)]
+        overflow: Overflow,
         /// Focus edges, cohesion, and co-change on the named component(s) and immediate neighbors (repeatable).
         #[arg(long = "component", value_name = "ID")]
         components: Vec<String>,
@@ -606,6 +858,7 @@ fn dispatch(
     out: &mut impl Write,
 ) -> Result<ExitCode> {
     match command {
+        Commands::Audit(args) => audit::run(root, args, use_daemon, out),
         Commands::Doctor { json, pretty } => doctor::run(root, json, pretty, use_daemon, out),
         Commands::Init {
             name,
@@ -703,6 +956,8 @@ fn dispatch(
             Err(err) => Err(err.into()),
         },
         Commands::Check {
+            overflow,
+            slice,
             json,
             ndjson,
             sarif,
@@ -735,6 +990,16 @@ fn dispatch(
             } else {
                 exit_from_bool(report.passed())
             };
+            if let ael_engine::CheckOutcome::Evaluated(eval) = &mut report.outcome
+                && let Some(depth) = &mut eval.depth
+            {
+                depth.retain(|a| slice.matches(a));
+                let ids = depth
+                    .iter()
+                    .map(DepthAdvisory::finding_id)
+                    .collect::<HashSet<_>>();
+                eval.finding_fingerprints.retain(|id, _| ids.contains(id));
+            }
             match format {
                 CheckOutputFormat::Ndjson => {
                     for diagnostic in report.diagnostics() {
@@ -749,7 +1014,16 @@ fn dispatch(
                     write_json(out, &report, true)?;
                 }
                 CheckOutputFormat::Text => {
-                    write!(out, "{}", report.render_text())?;
+                    overflow.write(
+                        out,
+                        root,
+                        "check",
+                        report.render_depth(
+                            slice.all_prose,
+                            slice.file.is_some() && slice.only.contains(&DepthBucket::Evidence),
+                        ),
+                        || check_records(&report),
+                    )?;
                 }
             }
             Ok(exit)
@@ -778,9 +1052,9 @@ fn dispatch(
                 !(fail_on_breaking && report.has_breaking_changes()),
             ))
         }
-        Commands::Map { output } => {
+        Commands::Map { output, overflow } => {
             let report = system_map(root, use_daemon)?;
-            write_report(out, output.json, output.pretty, &report, || {
+            write_view(out, root, "map", output, overflow, &report, || {
                 report.render_markdown()
             })?;
             Ok(ExitCode::SUCCESS)
@@ -836,6 +1110,7 @@ fn dispatch(
             Ok(ExitCode::SUCCESS)
         }
         Commands::Reconcile {
+            overflow,
             components,
             section,
             offset,
@@ -851,7 +1126,7 @@ fn dispatch(
                 git_window,
             };
             let report = call_or_local(root, use_daemon, &request)?;
-            write_report(out, output.json, output.pretty, &report, || {
+            write_view(out, root, "reconcile", output, overflow, &report, || {
                 report.render_markdown()
             })?;
             Ok(ExitCode::SUCCESS)
@@ -904,6 +1179,8 @@ fn contract(
     out: &mut impl Write,
 ) -> Result<ExitCode> {
     let ContractArgs {
+        full,
+        overflow,
         files,
         stdin,
         output,
@@ -916,8 +1193,12 @@ fn contract(
     });
     let request = CliContractsRequest { paths };
     let batch = call_or_local(root, use_daemon, &request)?;
-    write_report(out, output.json, output.pretty, &batch, || {
-        batch.render_markdown()
+    write_view(out, root, "contract", output, overflow, &batch, || {
+        if full {
+            batch.render_markdown()
+        } else {
+            batch.render_compact()
+        }
     })?;
     let errors = batch.items.iter().filter_map(|item| match item {
         EditContractItem::Error { file, .. } => Some(file.as_str()),
