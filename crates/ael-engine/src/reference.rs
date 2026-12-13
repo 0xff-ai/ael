@@ -871,7 +871,8 @@ mod tests {
                 "depth/catchall-component",
                 "depth/unreferenced-config",
                 "depth/file-verifier",
-                "depth/symbol-in-prose"
+                "depth/symbol-in-prose",
+                "depth/config-range"
             ]
         );
 
@@ -993,7 +994,13 @@ mod tests {
                 field: "statement".to_owned(),
                 symbols: vec!["run_check".to_owned()],
             },
+            DepthAdvisory::ConfigRange {
+                config: "config.fixture::size".parse().unwrap(),
+                value: "2-128".to_owned(),
+                locations: vec!["config.fixture::size.values[0]".to_owned()],
+            },
         ];
+        assert_eq!(advisories.len(), DepthAdvisory::TABLE.len());
         for (advisory, (slug, _)) in advisories.iter().zip(DepthAdvisory::TABLE) {
             assert_eq!(advisory.slug(), slug);
             assert!(

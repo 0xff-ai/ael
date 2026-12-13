@@ -443,6 +443,29 @@
             },
             "required": ["kind", "file", "entities", "sole", "missing_purpose"],
             "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "config": {
+                "$ref": "#/$defs/EntityKey"
+              },
+              "kind": {
+                "const": "config_range",
+                "type": "string"
+              },
+              "locations": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "value": {
+                "type": "string"
+              }
+            },
+            "required": ["kind", "config", "value", "locations"],
+            "type": "object"
           }
         ]
       },

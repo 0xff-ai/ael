@@ -3,6 +3,88 @@ use ael_engine::{CheckOptions, Engine, EngineConfig};
 use ael_testkit::TestRepo;
 
 #[test]
+fn interval_like_config_values_prompt_review_at_each_use_without_changing_strict() {
+    let repo = TestRepo::new();
+    repo.with_kcl_mod("ranges", &[]).spec(
+        "system.k",
+        r#"import ael
+import ael.ref
+
+ael.Component("pool") { title = "Pool", statement = "Runs jobs." }
+ael.Config(ref.component("pool"), "size") {
+    title = "Workers", statement = "Select the worker count."
+    values = ["1", "2-128"], default = "1"
+}
+ael.Config(ref.component("pool"), "mode") {
+    title = "Mode", statement = "Select the scheduling policy."
+    values = ["v1-rc2", "2026-04", "x86-64", "hot", "-1"]
+}
+ael.Operation(ref.component("pool"), "run") {
+    title = "Run", statement = "Run a job."
+    when = [
+        ael.ConfigGate { config = ref.component("pool").config("mode"), any_of = ["hot"] }
+        ael.ConfigGate { config = ref.component("pool").config("size"), any_of = ["2-128"] }
+    ]
+}
+ael.Constraint("workers") {
+    category = "resource", title = "Workers", statement = "Workers can read the queue."
+    scope = [ref.component("pool")]
+    when = [ael.ConfigGate { config = ref.component("pool").config("size"), any_of = ["1", "2-128"] }]
+}
+ael.Config(ref.component("pool"), "ports") {
+    title = "Port span", statement = "Accepts a single literal span."
+}
+ael.Operation(ref.component("pool"), "listen") {
+    title = "Listen", statement = "Start the listener."
+    when = [ael.ConfigGate { config = ref.component("pool").config("ports"), any_of = ["3..=8"] }]
+}
+"#,
+    );
+    let mut engine = Engine::new(EngineConfig::new(repo.root())).unwrap();
+    engine.lock().unwrap();
+    let strict = CheckOptions {
+        strict: true,
+        ..Default::default()
+    };
+    let plain = engine.check(&strict).unwrap();
+    assert!(plain.passed(), "{plain:?}");
+    assert!(!plain.render_text().contains("depth/config-range"));
+    let report = engine
+        .check(&CheckOptions {
+            depth: true,
+            ..strict
+        })
+        .unwrap();
+    assert!(report.passed(), "{report:?}");
+    let text = report.render_text();
+    let json = serde_json::to_value(report).unwrap();
+    let advice = json["depth"].as_array().unwrap();
+    assert_eq!(advice.len(), 2, "{text}");
+    assert!(
+        advice
+            .iter()
+            .all(|finding| finding["kind"] == "config_range")
+    );
+    let workers = advice.iter().find(|f| f["value"] == "2-128").unwrap();
+    assert_eq!(workers["config"]["id"], "pool::size");
+    let locations = workers["locations"].as_array().unwrap();
+    assert_eq!(locations.len(), 3);
+    for location in [
+        "config.pool::size.values[1]",
+        "operation.pool::run.when[1].any_of[0]",
+        "constraint.workers.when[0].any_of[1]",
+    ] {
+        assert!(locations.iter().any(|entry| entry == location));
+        assert_eq!(text.matches(location).count(), 1, "{text}");
+    }
+    assert!(
+        text.contains("operation.pool::listen.when[0].any_of[0]"),
+        "{text}"
+    );
+    assert_eq!(text.matches("exact strings").count(), 1, "{text}");
+}
+
+#[test]
 fn drafting_feedback_distinguishes_unused_settings_and_shared_test_evidence() {
     let repo = TestRepo::new();
     repo.with_kcl_mod("repo", &[])

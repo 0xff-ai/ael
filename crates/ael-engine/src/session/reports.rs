@@ -117,6 +117,11 @@ pub enum DepthAdvisory {
         sole_for: Vec<EntityKey>,
         missing_purpose: Vec<EntityKey>,
     },
+    ConfigRange {
+        config: EntityKey,
+        value: String,
+        locations: Vec<String>,
+    },
 }
 
 fn catchall_root_prefix(glob: &str) -> Option<&str> {
@@ -137,7 +142,7 @@ fn catchall_root_prefix(glob: &str) -> Option<&str> {
 impl DepthAdvisory {
     /// Slug and one-sentence statement of every advisory, in report order. `ael doc rules`
     /// prints this table, and [`Self::slug`] reads it.
-    pub const TABLE: [(&'static str, &'static str); 6] = [
+    pub const TABLE: [(&'static str, &'static str); 7] = [
         (
             "depth/no-transitions",
             "Reported when a `State` declares `phases` but no `transitions`.",
@@ -162,6 +167,10 @@ impl DepthAdvisory {
             "depth/symbol-in-prose",
             "Check whether the name matters to a caller. Drop internal steps, bind the code or use an existing relation.",
         ),
+        (
+            "depth/config-range",
+            "A setting or gate looks like an integer interval. Keep the string only if the program accepts it as one value.",
+        ),
     ];
 
     /// This advisory's slug, taken from [`Self::TABLE`].
@@ -174,6 +183,7 @@ impl DepthAdvisory {
             Self::UnreferencedConfig { .. } => Self::TABLE[3].0,
             Self::FileVerifier { .. } => Self::TABLE[4].0,
             Self::SymbolInProse { .. } => Self::TABLE[5].0,
+            Self::ConfigRange { .. } => Self::TABLE[6].0,
         }
     }
 
@@ -241,8 +251,57 @@ impl DepthAdvisory {
             );
         }
         advisories.extend(file_verifier_advisories(graph));
+        advisories.extend(config_range_advisories(graph));
         advisories
     }
+}
+
+// A gate and its declaration can agree on the same literal and still describe
+// a range the program never accepts as a single value. Show both ends together.
+fn config_range_advisories(graph: &Graph) -> Vec<DepthAdvisory> {
+    let mut ranges = BTreeMap::<_, Vec<String>>::new();
+    for (key, entity) in &graph.entities {
+        if let Some(config) = entity.as_config() {
+            for (index, value) in config.values.iter().enumerate() {
+                if looks_like_integer_range(value) {
+                    ranges
+                        .entry((key.clone(), value.clone()))
+                        .or_default()
+                        .push(format!("{key}.values[{index}]"));
+                }
+            }
+        }
+        for (index, gate) in entity.config_gates().iter().enumerate() {
+            for (position, value) in gate.any_of.iter().enumerate() {
+                if looks_like_integer_range(value) {
+                    ranges
+                        .entry((gate.config.key(), value.clone()))
+                        .or_default()
+                        .push(format!("{key}.when[{index}].any_of[{position}]"));
+                }
+            }
+        }
+    }
+    ranges
+        .into_iter()
+        .map(|((config, value), locations)| DepthAdvisory::ConfigRange {
+            config,
+            value,
+            locations,
+        })
+        .collect()
+}
+
+fn looks_like_integer_range(value: &str) -> bool {
+    let Some((lower, upper)) = value
+        .split_once("..=")
+        .or_else(|| value.split_once(".."))
+        .or_else(|| value.split_once(['-', '–']))
+    else {
+        return false;
+    };
+    matches!((lower.trim().parse::<i64>(), upper.trim().parse::<i64>()),
+        (Ok(start), Ok(end)) if start < end)
 }
 
 fn file_verifier_advisories(graph: &Graph) -> Vec<DepthAdvisory> {
@@ -308,6 +367,13 @@ impl std::fmt::Display for DepthAdvisory {
             Self::UnreferencedConfig { entity } => {
                 write!(f, "{slug}: {entity} has no incoming references")
             }
+            Self::ConfigRange {
+                config,
+                value,
+                locations,
+            } => {
+                write!(f, "{slug}: {config} {value:?} at {}", locations.join(", "))
+            }
             Self::FileVerifier {
                 file,
                 entities,
@@ -354,6 +420,7 @@ fn render_depth(depth: &[DepthAdvisory]) -> String {
     let mut out = String::new();
     let mut groups = BTreeMap::new();
     let mut configs = false;
+    let mut ranges = false;
     for advisory in depth {
         match advisory {
             DepthAdvisory::SymbolInProse {
@@ -368,6 +435,7 @@ fn render_depth(depth: &[DepthAdvisory]) -> String {
                 continue;
             }
             DepthAdvisory::UnreferencedConfig { .. } => configs = true,
+            DepthAdvisory::ConfigRange { .. } => ranges = true,
             _ => {}
         }
         let _ = writeln!(out, "  [advisory] {advisory}");
@@ -375,6 +443,11 @@ fn render_depth(depth: &[DepthAdvisory]) -> String {
     if configs {
         out.push_str(
             "  Check whether each setting enables a guarantee or changes an outcome. Keep useful settings even without a gate.\n",
+        );
+    }
+    if ranges {
+        out.push_str(
+            "  Config.values and ConfigGate.any_of use exact strings. Keep a range only if the program accepts it as one value. Otherwise describe the interval on Config and state when the rule applies.\n",
         );
     }
     if !groups.is_empty() {

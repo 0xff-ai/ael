@@ -323,6 +323,12 @@ export const DepthAdvisory = z.discriminatedUnion('kind', [
       .refine(Number.isInteger, 'Expected an integer'),
     sole_for: z.array(EntityKey).optional(),
   }),
+  z.strictObject({
+    config: EntityKey,
+    kind: z.literal('config_range'),
+    locations: z.array(z.string()),
+    value: z.string(),
+  }),
 ]);
 export type DepthAdvisory = z.infer<typeof DepthAdvisory>;
 
