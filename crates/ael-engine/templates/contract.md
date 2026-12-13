@@ -54,7 +54,9 @@ Declared dependencies: {{ contract.uses|join(", ") }}
   {%- else %}
   {%- for (entity, purposes) in anchor.purposes %}
   {%- for purpose in purposes %}
+  {%- if contract.distinct_purpose(entity, purpose) %}
   - {% if anchor.entities.len() > 1 %}`{{ entity }}` {% endif %}purpose: {{ purpose }}
+  {%- endif %}
   {%- endfor %}
   {%- endfor %}
   {%- endif %}
@@ -68,7 +70,7 @@ Declared dependencies: {{ contract.uses|join(", ") }}
 ## Code bindings
 {%- for site in contract.code_bindings %}
 - `{{ site.entity }}` — {% if let Some(label) = site.label %}`@ael-label {{ label.tag }}` (line {{ label.line }}){% else %}Whole file{% endif %}
-  {%- if let Some(purpose) = site.purpose %}
+  {%- if let Some(purpose) = site.purpose && contract.distinct_purpose(site.entity, purpose) %}
   - {{ purpose }}
   {%- endif %}
 {%- endfor %}

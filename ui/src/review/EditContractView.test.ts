@@ -141,9 +141,10 @@ it('shows each operation body once, including a second operation on the same sym
           lines: [12, 16],
           entities: [enqueue],
           purpose: 'Persist the job.',
-          purposes: { [enqueue]: ['Persist the job.'] },
+          purposes: { [enqueue]: ['Persist the job.', operation.statement] },
         },
       ],
+      code_bindings: [{ entity: inspect, purpose: 'Look up a ticket.' }],
       operations: {
         [enqueue]: {
           ...operation,

@@ -451,6 +451,7 @@ impl.Bind(ref.component("queue").operation("enqueue")) {
         impl.symbol("route", purpose = "Read the job.")
         impl.symbol("route", "src/queue.rs", purpose = "Reject invalid tickets.")
         impl.symbol("store", purpose = "Persist the job.")
+        impl.symbol("store", "src/queue.rs", purpose = "Queue a job.")
     ]
 }
 ael.Operation(ref.component("queue"), "inspect") {
@@ -458,7 +459,10 @@ ael.Operation(ref.component("queue"), "inspect") {
     errors = { expired = "Request a new ticket." }
 }
 impl.Bind(ref.component("queue").operation("inspect")) {
-    code = [impl.symbol("route", purpose = "Read the ticket.")]
+    code = [
+        impl.symbol("route", purpose = "Read the ticket.")
+        impl.file("src/queue.rs", purpose = "Look up a ticket.")
+    ]
 }
 "#),
         );
@@ -500,6 +504,8 @@ impl.Bind(ref.component("queue").operation("inspect")) {
         data["anchors"][1]["purposes"][enqueue][0],
         "Persist the job."
     );
+    assert_eq!(data["anchors"][1]["purposes"][enqueue][1], "Queue a job.");
+    assert_eq!(data["code_bindings"][0]["purpose"], "Look up a ticket.");
     for detail in [
         "Queue a job.",
         "Retries reuse the same ticket.",

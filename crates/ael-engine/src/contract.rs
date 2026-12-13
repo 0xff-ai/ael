@@ -89,6 +89,13 @@ pub(crate) fn join_items(items: impl Iterator<Item = String>) -> String {
 }
 
 impl EditContract {
+    /// Keep a code site's role unless the operation already says exactly that.
+    fn distinct_purpose(&self, entity: &str, purpose: &str) -> bool {
+        self.operations
+            .get(entity)
+            .is_none_or(|operation| operation.statement != purpose)
+    }
+
     /// Keep a shared file description with its code binding. A labeled section has narrower scope.
     fn owner_purpose<'a>(&self, owner: &'a OwnerRef) -> Option<&'a str> {
         let purpose = owner.purpose.as_deref()?;

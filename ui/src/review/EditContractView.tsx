@@ -87,6 +87,10 @@ function operationBodies({ operations, anchors }: EditContract) {
 function FileContract({ file, contract }: { file: string; contract: EditContract }) {
   const owners = contract.owners.filter((owner) => owner.primary);
   const operations = operationBodies(contract);
+  const codePurpose = (entity: string, purpose?: string | null) =>
+    purpose && purpose !== contract.operations?.[entity]?.statement ? (
+      <Prose text={purpose} key={purpose} />
+    ) : null;
   const verifiers = contract.verifiers ?? contract.component_verifiers;
   const unavailable =
     contract.notes?.some(({ code }) => code === 'source_unavailable') ||
@@ -205,7 +209,7 @@ function FileContract({ file, contract }: { file: string; contract: EditContract
                 ) : (
                   <span className="t-label">Whole file</span>
                 )}
-                {purpose && <Prose text={purpose} />}
+                {codePurpose(entity, purpose)}
               </li>
             ))}
           </ul>
@@ -216,7 +220,7 @@ function FileContract({ file, contract }: { file: string; contract: EditContract
           <ul className="flex flex-col gap-3">
             {contract.anchors.map((anchor) => (
               <li key={`${anchor.symbol}:${anchor.lines[0]}`} className="border-t border-rail pt-2">
-                <SymbolContract file={file} anchor={anchor} />
+                <SymbolContract file={file} anchor={anchor} codePurpose={codePurpose} />
               </li>
             ))}
           </ul>
@@ -348,7 +352,15 @@ function Dependencies({ contract }: { contract: EditContract }) {
   );
 }
 
-function SymbolContract({ file, anchor }: { file: string; anchor: AnchoredSymbolDto }) {
+function SymbolContract({
+  file,
+  anchor,
+  codePurpose,
+}: {
+  file: string;
+  anchor: AnchoredSymbolDto;
+  codePurpose: (entity: string, purpose: string) => ReactNode;
+}) {
   const [start, end] = anchor.lines;
   return (
     <div className="flex min-w-0 flex-col gap-1.5">
@@ -369,9 +381,7 @@ function SymbolContract({ file, anchor }: { file: string; anchor: AnchoredSymbol
         anchor.entities.map((entity) => (
           <div key={entity} className="flex flex-col gap-1">
             <ContractRefs keys={[entity]} />
-            {anchor.purposes?.[entity]?.map((purpose) => (
-              <Prose text={purpose} key={purpose} />
-            ))}
+            {anchor.purposes?.[entity]?.map((purpose) => codePurpose(entity, purpose))}
           </div>
         ))
       ) : (
