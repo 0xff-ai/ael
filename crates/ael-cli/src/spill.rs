@@ -123,7 +123,11 @@ impl Overflow {
         for record in &records {
             *counts.entry(record.kind).or_insert(0usize) += 1;
         }
-        for line in rendered.lines().take(3) {
+        for line in rendered
+            .lines()
+            .take(3)
+            .take_while(|line| command != "check" || !line.starts_with("  ["))
+        {
             writeln!(out, "{line}")?;
         }
         writeln!(
@@ -133,12 +137,18 @@ impl Overflow {
             result.bytes,
             result.path.display()
         )?;
-        for (kind, count) in counts.into_iter().take(16) {
+        let limit = if command == "check" { counts.len() } else { 16 };
+        for (kind, count) in counts.iter().take(limit) {
             writeln!(out, "  {kind}: {count}")?;
         }
+        let unowned = ael_model::Rule::BindUnownedFile.as_str();
+        let sample_unowned = !records
+            .iter()
+            .any(|r| r.kind != unowned && r.tier != Some("heuristic"));
         for record in records
             .iter()
             .filter(|r| r.kind != "report" && r.tier != Some("heuristic"))
+            .filter(|r| r.kind != unowned || sample_unowned)
             .take(12)
         {
             writeln!(
@@ -148,10 +158,11 @@ impl Overflow {
             )?;
         }
         match command {
-            "check" => writeln!(
-                out,
-                "ael check --depth --only prose\nael check --depth --only evidence"
-            )?,
+            "check" if counts.keys().any(|kind| kind.starts_with("depth/")) => {
+                writeln!(out, "ael audit")?;
+                return Ok(());
+            }
+            "check" => {}
             "reconcile" => writeln!(out, "ael reconcile --section divergences")?,
             "map" => writeln!(out, "ael map --no-spill")?,
             _ => writeln!(out, "ael contract --no-spill -")?,

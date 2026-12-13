@@ -455,6 +455,39 @@ fn spill(dir: &Path, run: &Path, topics: &Topics) -> Result<()> {
     Ok(())
 }
 
+fn top_targets(topic: &str, rows: &[&AuditFindingRecord]) -> String {
+    use std::cmp::Reverse;
+
+    let mut ranks = BTreeMap::new();
+    for row in rows {
+        if topic == "evidence" {
+            let file = row.file.as_deref().unwrap();
+            let sole = row.detail["sole"].as_u64().unwrap();
+            let entities = row.detail["entities"].as_u64().unwrap();
+            ranks.insert(file, (sole, entities));
+        } else {
+            let target = row.entity.as_deref().unwrap_or(&row.id);
+            ranks.entry(target).or_insert((0, 0)).0 += 1;
+        }
+    }
+    let mut targets = ranks.into_iter().collect::<Vec<_>>();
+    targets.sort_by_key(|&(target, rank)| (Reverse(rank), target));
+    targets
+        .into_iter()
+        .take(3)
+        .map(|(target, (count, _))| {
+            if topic == "evidence" {
+                format!("{target} (sole={count})")
+            } else if count > 1 {
+                format!("{target} ({count})")
+            } else {
+                target.to_owned()
+            }
+        })
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
 struct View<'a> {
     card: &'a Scorecard,
     topics: Topics<'a>,
@@ -607,18 +640,7 @@ impl<'a> View<'a> {
         if let Some(path) = spill {
             writeln!(text, "TOPICS (spilled -> {}/)", path.display())?;
             for (topic, rows) in &self.topics {
-                let top = rows
-                    .iter()
-                    .take(3)
-                    .map(|f| {
-                        f.file
-                            .as_ref()
-                            .or(f.entity.as_ref())
-                            .unwrap_or(&f.id)
-                            .as_str()
-                    })
-                    .collect::<Vec<_>>()
-                    .join(", ");
+                let top = top_targets(topic, rows);
                 writeln!(
                     text,
                     "  {topic:<10} {:>4} open -> {topic}.jsonl | top: {top}",

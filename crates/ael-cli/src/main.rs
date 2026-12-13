@@ -28,7 +28,7 @@ use ael_engine::{
     init_workspace_with_auto_ignores,
 };
 use ael_model::diff::render_change_rules_help;
-use ael_model::{EntityKey, EntityKind, PackId, Rule};
+use ael_model::{EntityKey, EntityKind, PackId, Rule, Severity};
 use anyhow::{Context, Result};
 use clap::{ArgGroup, Args, Parser, Subcommand, ValueEnum};
 use serde::Deserialize;
@@ -271,9 +271,18 @@ impl DepthSlice {
 
 fn check_records(report: &ael_engine::CheckReport) -> Result<Vec<SpillRecord>> {
     let mut records = Vec::new();
-    let mut header = serde_json::to_value(report)?;
-    header.as_object_mut().unwrap().remove("depth");
-    records.push(SpillRecord::new("report", "ael check".into(), header));
+    for diag in report.diagnostics() {
+        let rule = diag.rule.as_str();
+        let summary = format!("[{}] {rule}: {}", diag.severity, diag.message);
+        let mut row = SpillRecord::new(rule, summary, serde_json::to_value(diag)?);
+        row.tier = Some(match diag.severity {
+            Severity::Error => "error",
+            Severity::Warning => "warning",
+        });
+        row.entity = diag.entity.as_ref().map(ToString::to_string);
+        row.file = diag.loc.as_ref().map(|loc| loc.file.display().to_string());
+        records.push(row);
+    }
     for a in report
         .evaluated()
         .and_then(|e| e.depth.as_ref())

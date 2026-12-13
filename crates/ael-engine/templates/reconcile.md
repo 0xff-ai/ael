@@ -28,19 +28,19 @@ None.
 _Showing {{ report.failing_forbids.offset + 1 }}–{{ report.failing_forbids.offset + report.failing_forbids.items.len() }} of {{ report.failing_forbids.total }}. Continue: `{{ cmd }}`_
 {% endif %}{% endif %}{% endif %}{% if show_divergences %}
 ## Divergences ({{ report.divergences.total }})
-{% if report.divergences.items.is_empty() %}
+{%- if report.divergences.items.is_empty() %}
 None.
 {% else %}
-{% for row in report.divergences.items %}
+{%- for row in report.divergences.items %}
 {{ row.from }} -> {{ row.to }} ({{ row.importing_files }} files) |{% if report.has_c_files %} {{ row.transitive }} |{% endif %} {{ row.precision }} | {{ row.samples.join(", ") }}{% endfor %}
 {% if let Some(cmd) = report.divergences.next_command %}
 _Showing {{ report.divergences.offset + 1 }}–{{ report.divergences.offset + report.divergences.items.len() }} of {{ report.divergences.total }}. Continue: `{{ cmd }}`_
 {% endif %}{% endif %}{% endif %}{% if show_absences %}
 ## Absences ({{ report.absences.total }})
-{% if report.absences.items.is_empty() %}
+{%- if report.absences.items.is_empty() %}
 None.
 {% else %}
-{% for row in report.absences.items %}
+{%- for row in report.absences.items %}
 {{ row.from }} -> {{ row.to }}{% if report.has_c_files %} {% if row.transitive > 0 %}0 direct, {{ row.transitive }} transitive *(likely umbrella-header mediated)*{% else %}0{% endif %} |{% endif %} {{ crate::render::dependency_cell(row.usage, row.purpose.as_deref()) }}{% endfor %}
 {% if let Some(cmd) = report.absences.next_command %}
 _Showing {{ report.absences.offset + 1 }}–{{ report.absences.offset + report.absences.items.len() }} of {{ report.absences.total }}. Continue: `{{ cmd }}`_
@@ -50,8 +50,8 @@ _Showing {{ report.absences.offset + 1 }}–{{ report.absences.offset + report.a
 - {{ cycle.components.join(" ↔ ") }} ({{ cycle.crossing_edges }} crossing edges){% endfor %}
 {% endif %}{% if show_cochange %}
 ## Cross-boundary co-change ({{ report.cross_boundary_cochange.total }})
-{% if report.selected_section.is_none() %}
-ael reconcile --section cochange
+{%- if report.selected_section.is_none() %}
+Run `ael reconcile --section cochange` to list.
 {% else if report.cross_boundary_cochange.items.is_empty() %}
 None.
 {% else %}

@@ -82,7 +82,9 @@ ael.Component("store") {title="Store", statement="Reads server.aof_buf.", descri
 "#;
     repo.spec("system.k", initial);
     let id = "prose:component.store:statement";
-    assert!(audit(&["--max-lines", "1"], 0).contains("TOPICS (spilled"));
+    let digest = audit(&["--max-lines", "1"], 0);
+    assert!(digest.contains("TOPICS (spilled"));
+    assert!(digest.contains("top: component.store (2)"), "{digest}");
     audit(&["keep", id, "--reason", "too short"], 2);
     audit(&["keep", id, "--reason", "External interface name"], 0);
     assert!(audit(&["report"], 0).contains("External interface name"));
@@ -195,4 +197,56 @@ fn check_digest_retains_density_and_both_confidence_tiers() {
             & 0o777,
         0o700
     );
+}
+
+#[test]
+fn check_spills_individual_diagnostics_and_samples_actionable_findings() {
+    let repo = TestRepo::new();
+    repo.with_kcl_mod("store", &[]).spec("system.k", r#"import ael
+import ael.impl
+import ael.ref
+ael.Component("store") {title="Store", statement="Reads server.aof_buf."}
+impl.Bind(ref.component("store")) {owns=[impl.glob("store.c"),impl.glob("test.c")],verified_by=[impl.file("test.c")]}
+"#).write("store.c", "").write("test.c", "");
+    for i in 0..15 {
+        repo.write(&format!("extra{i}.c"), "void run(void) {}");
+    }
+    let runtime = tempfile::tempdir().unwrap();
+    let result = Command::new(env!("CARGO_BIN_EXE_ael"))
+        .current_dir(repo.root())
+        .env("AEL_NO_DAEMON", "1")
+        .env("XDG_RUNTIME_DIR", runtime.path())
+        .args(["check", "--depth", "--max-lines", "1"])
+        .output()
+        .unwrap();
+    assert_eq!(result.status.code(), Some(1));
+    let digest = String::from_utf8(result.stdout).unwrap();
+    for expected in [
+        "bind/unowned-file: 15",
+        "drift/needs-lock: 1",
+        "[WARNING] drift/needs-lock:",
+        "server.aof_buf",
+        "ael audit",
+    ] {
+        assert!(digest.contains(expected), "{digest}");
+    }
+    assert!(!digest.contains("[ERROR] bind/unowned-file"));
+    let path = digest
+        .split_whitespace()
+        .find(|p| p.ends_with(".jsonl"))
+        .unwrap();
+    let data = std::fs::read_to_string(path).unwrap();
+    let rows: Vec<serde_json::Value> = data
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect();
+    assert!(rows.iter().all(|r| r["kind"] != "report"));
+    let errors: Vec<_> = rows
+        .iter()
+        .filter(|r| r["kind"] == "bind/unowned-file")
+        .collect();
+    assert_eq!(errors.len(), 15);
+    assert!(errors.iter().all(|r| r["tier"] == "error"
+        && r["detail"]["rule"] == r["kind"]
+        && r["file"] == r["detail"]["loc"]["file"]));
 }
