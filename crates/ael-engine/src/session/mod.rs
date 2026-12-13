@@ -9,6 +9,7 @@
 //!   or tags immediately resolve to their new commits without clearing unrelated snapshots).
 
 mod cache;
+mod prose;
 mod reports;
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
@@ -211,7 +212,10 @@ impl Engine {
             && let CheckOutcome::Evaluated(eval) = &mut report.outcome
         {
             let workspace = self.live.workspace().expect("evaluated workspace");
-            eval.depth = Some(DepthAdvisory::collect(&workspace.graph));
+            let mut depth = DepthAdvisory::collect(&workspace.graph);
+            let index = self.live.index().expect("evaluated source index");
+            prose::collect(&workspace.graph, index, &mut depth);
+            eval.depth = Some(depth);
         }
         if opts.only_new {
             let baseline = self.check_baseline(opts, pinned_base.as_ref(), &report)?;

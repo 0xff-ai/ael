@@ -870,7 +870,8 @@ mod tests {
                 "depth/isolated-phase",
                 "depth/catchall-component",
                 "depth/unreferenced-config",
-                "depth/file-verifier"
+                "depth/file-verifier",
+                "depth/symbol-in-prose"
             ]
         );
 
@@ -982,6 +983,11 @@ mod tests {
                 entities: 2,
                 sole: 2,
                 missing_purpose: Vec::new(),
+            },
+            DepthAdvisory::SymbolInProse {
+                entity: "component.fixture".parse().unwrap(),
+                field: "statement".to_owned(),
+                symbols: vec!["run_check".to_owned()],
             },
         ];
         for (advisory, (slug, _)) in advisories.iter().zip(DepthAdvisory::TABLE) {

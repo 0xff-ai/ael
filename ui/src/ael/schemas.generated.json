@@ -386,6 +386,29 @@
           {
             "additionalProperties": false,
             "properties": {
+              "entity": {
+                "$ref": "#/$defs/EntityKey"
+              },
+              "field": {
+                "type": "string"
+              },
+              "kind": {
+                "const": "symbol_in_prose",
+                "type": "string"
+              },
+              "symbols": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              }
+            },
+            "required": ["kind", "entity", "field", "symbols"],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
               "entities": {
                 "format": "uint",
                 "maximum": 18446744073709551615,

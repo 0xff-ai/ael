@@ -291,6 +291,12 @@ export const DepthAdvisory = z.discriminatedUnion('kind', [
   z.strictObject({ entity: EntityKey, glob: z.string(), kind: z.literal('catchall_component') }),
   z.strictObject({ entity: EntityKey, kind: z.literal('unreferenced_config') }),
   z.strictObject({
+    entity: EntityKey,
+    field: z.string(),
+    kind: z.literal('symbol_in_prose'),
+    symbols: z.array(z.string()),
+  }),
+  z.strictObject({
     entities: z
       .number()
       .min(0)

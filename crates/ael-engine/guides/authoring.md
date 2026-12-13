@@ -39,7 +39,7 @@ A broad glob is right in one case: a subsystem that grows by adding siblings, su
 
 **State.** Model state when its ownership, lifecycle, derivation, sharing or consistency changes what a correct edit looks like. Otherwise it is an implementation detail.
 
-**Fields.** Record each fact once, in a field that a tool can use. Add prose only when omitting it could mislead a caller or future editor. Keep helper names in anchors. Distinguish acceptance, application and durability of writes. Use `pre` for caller obligations, `post` for additional guarantees on success, `errors` for failure outcomes and `when` for configuration gates. A configuration that limits one guarantee need not disable the entire operation.
+**Fields.** Record each fact once, in a field that a tool can use. Add prose only when omitting it could mislead a caller or future editor. Keep helper names in anchors. Distinguish acceptance, application and durability of writes. Use `pre` for caller obligations, `post` for additional guarantees on success, `errors` for failure outcomes and `when` for configuration gates. Check each `post` against every normal return. A skipped step can be a successful outcome. Qualify the guarantee where it appears, even if a separate invariant already has a gate.
 
 **Negative knowledge.** Record what must not happen, and what was tried and rejected: `forbids` with a reason on each intended boundary, `rejected_alternatives` on each decision, and forbidden effects on hot or pure paths.
 
@@ -55,7 +55,7 @@ Three rules follow for binding.
 
 - Anchor each guard, state mutation or synchronization point that an entity names. There is no quota.
 - Read the assertion before adding `verified_by`. Bind the smallest test that would fail if this claim broke. For a whole-file reference, name that test and its assertion in `purpose`.
-- If no assertion covers a guarantee, report the gap. A nearby test is insufficient. Reserve `Assumption` for premises the system relies on.
+- Could the test pass while the guarantee fails? If so, omit that binding and report the gap. Bind a weaker claim only if it matters independently. Reserve `Assumption` for premises the system relies on.
 
 ## A worked slice
 

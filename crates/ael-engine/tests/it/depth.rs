@@ -62,16 +62,18 @@ impl.Bind(ref.component("store").operation("write")) {
 }
 
 #[test]
-fn drafting_summary_prioritizes_shared_evidence_and_keeps_all_details_in_json() {
+fn drafting_reports_every_file_setting_and_missing_purpose_in_text_and_json() {
     let repo = TestRepo::new();
     repo.with_kcl_mod("repo", &[])
-        .write("shared.tcl", "test shared {}");
+        .write("shared.tcl", "test shared {}")
+        .write("explained.tcl", "test explained {}");
     let mut spec = String::from("import ael\nimport ael.ref\nimport ael.impl\n");
     for i in 0..10 {
         repo.write(&format!("case{i}.tcl"), "test case {}");
         spec.push_str(&format!(
             r#"
 ael.Component("case{i}") {{ title = "Case", statement = "Runs case {i}." }}
+ael.Config(ref.component("case{i}"), "limit") {{ title = "Limit", statement = "Limits entries." }}
 impl.Bind(ref.component("case{i}")) {{ verified_by = [impl.file("case{i}.tcl")] }}
 "#
         ));
@@ -81,7 +83,11 @@ impl.Bind(ref.component("case{i}")) {{ verified_by = [impl.file("case{i}.tcl")] 
             r#"
 ael.Component("{id}") {{ title = "Shared", statement = "Handles {id}." }}
 impl.Bind(ref.component("{id}")) {{
-    verified_by = [impl.file("shared.tcl", purpose = "Checks {id} ordering.")]
+    verified_by = [impl.file("shared.tcl")]
+}}
+ael.Operation(ref.component("{id}"), "run") {{ title = "Run", statement = "Runs {id}." }}
+impl.Bind(ref.component("{id}").operation("run")) {{
+    verified_by = [impl.file("explained.tcl", purpose = "Checks {id} ordering.")]
 }}
 "#
         ));
@@ -95,11 +101,79 @@ impl.Bind(ref.component("{id}")) {{
         })
         .unwrap();
     let text = report.render_text();
+    assert!(text.contains("explained.tcl"), "{text}");
+    for i in 0..10 {
+        assert!(text.contains(&format!("case{i}.tcl")), "{text}");
+        assert!(text.contains(&format!("config.case{i}::limit")), "{text}");
+    }
+    let shared = text
+        .lines()
+        .find(|line| line.contains("shared.tcl"))
+        .unwrap();
+    for id in ["reader", "writer"] {
+        assert!(shared.contains(&format!("component.{id}")), "{text}");
+    }
+    let payload = serde_json::to_value(report).unwrap();
+    assert_eq!(payload["depth"].as_array().unwrap().len(), 22);
+}
+
+#[test]
+fn drafting_groups_symbol_mentions_by_kind_and_preserves_every_field() {
+    let repo = TestRepo::new();
+    repo.with_kcl_mod("repo", &[])
+        .write("store.c", "void flushBuffer(void) {}\nvoid append(void) {}\n")
+        .spec("system.k", r#"import ael
+import ael.impl
+import ael.ref
+
+ael.Component("store") { title = "Store", statement = "Uses flushBuffer for writes." }
+impl.Bind(ref.component("store")) {
+    owns = [impl.glob("store.c", "Calls flushBuffer.")]
+}
+ael.Operation(ref.component("store"), "append") {
+    title = "Append"
+    statement = "Clients append to the WAL."
+    pre = ["Fill server.aof_buf."]
+    post = ["Calls `flushBuffer` then flushBuffer again.", "Advances aof_current_size and aof_last_fsync."]
+    errors = { Failed = "Stops in flushBuffer." }
+}
+ael.Operation(ref.component("store"), "save") {
+    title = "Save"
+    statement = "Runs flushBuffer."
+}
+"#);
+    let mut engine = Engine::new(EngineConfig::new(repo.root())).unwrap();
+    let report = engine
+        .check(&CheckOptions {
+            depth: true,
+            ..Default::default()
+        })
+        .unwrap();
+    assert!(report.passed(), "{report:?}");
+    let text = report.render_text();
+    assert_eq!(text.matches("depth/symbol-in-prose").count(), 2, "{text}");
     assert!(
-        text.contains("shared.tcl") && text.contains("--json"),
+        text.contains("store::append.pre[0]: server.aof_buf"),
         "{text}"
     );
-    assert!(!text.contains("case9.tcl"), "{text}");
+    assert!(
+        text.contains("store::append.errors.Failed: flushBuffer"),
+        "{text}"
+    );
+    assert!(
+        text.contains("store::save.statement: flushBuffer"),
+        "{text}"
+    );
     let payload = serde_json::to_value(report).unwrap();
-    assert_eq!(payload["depth"].as_array().unwrap().len(), 11);
+    let findings = payload["depth"].as_array().unwrap();
+    assert_eq!(findings.len(), 6, "{text}");
+    let post = findings.iter().find(|f| f["field"] == "post[0]").unwrap();
+    assert_eq!(post["symbols"], serde_json::json!(["flushBuffer"]));
+    let post = findings.iter().find(|f| f["field"] == "post[1]").unwrap();
+    assert_eq!(
+        post["symbols"],
+        serde_json::json!(["aof_current_size", "aof_last_fsync"])
+    );
+    assert_eq!(text.matches("reads, writes").count(), 1);
+    assert_eq!(text.matches("implements, consumes").count(), 1);
 }

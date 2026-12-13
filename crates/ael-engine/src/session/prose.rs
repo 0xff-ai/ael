@@ -1,0 +1,102 @@
+//! Non-blocking prompts to review implementation details in authored claims.
+
+use ael_ast::SymbolIndex;
+use ael_model::{EdgeRel, Entity, EntityKind, Graph, StepTarget, entity::FlowTrigger};
+use itertools::Itertools as _;
+
+use super::DepthAdvisory;
+
+pub(super) fn collect(graph: &Graph, index: &SymbolIndex, out: &mut Vec<DepthAdvisory>) {
+    for entity in graph.entities.values() {
+        visit_fields(entity, |field, text| {
+            let symbols: Vec<_> = text
+                .split(|c: char| !c.is_alphanumeric() && !matches!(c, '_' | '.'))
+                .map(|word| word.trim_matches('.'))
+                .filter(|word| looks_like_symbol(word, index))
+                .unique()
+                .map(str::to_owned)
+                .collect();
+            if !symbols.is_empty() {
+                out.push(DepthAdvisory::SymbolInProse {
+                    entity: entity.key.clone(),
+                    field: field.to_owned(),
+                    symbols,
+                });
+            }
+        });
+    }
+}
+
+// Members and locals often have no declaration in the symbol index. Accept
+// snake_case as a hint, but require a declaration for mixed-case product names.
+fn looks_like_symbol(word: &str, index: &SymbolIndex) -> bool {
+    let leaf = word.rsplit('.').next().unwrap();
+    let name = leaf.trim_matches('_');
+    if !name.starts_with(char::is_alphabetic) {
+        return false;
+    }
+    name.contains('_')
+        || (name.chars().skip(1).any(char::is_uppercase) && index.resolve(leaf).next().is_some())
+}
+
+fn visit_fields(entity: &Entity, mut visit: impl FnMut(&str, &str)) {
+    visit("title", &entity.title);
+    visit("statement", &entity.statement);
+    if let Some(text) = &entity.description {
+        visit("description", text);
+    }
+    if let Some(text) = &entity.rationale {
+        visit("rationale", text);
+    }
+    if let Some(op) = entity.as_operation() {
+        for (field, entries) in [("pre", &op.pre), ("post", &op.post)] {
+            for (i, text) in entries.iter().enumerate() {
+                visit(&format!("{field}[{i}]"), text);
+            }
+        }
+        for (code, text) in &op.errors {
+            visit(&format!("errors.{code}"), text);
+        }
+    }
+    if let Some(flow) = entity.as_flow() {
+        if let Some(FlowTrigger::Prose(text)) = &flow.trigger {
+            visit("trigger", text);
+        }
+        for (i, step) in flow.steps.iter().enumerate() {
+            if let StepTarget::Prose(text) = &step.target {
+                visit(&format!("steps[{i}]"), text);
+            }
+            if let Some(action) = &step.action {
+                visit(&format!("steps[{i}].action"), action);
+            }
+        }
+    }
+    if let Some(state) = entity.as_state() {
+        for (i, transition) in state.transitions.iter().enumerate() {
+            if let Some(text) = &transition.condition {
+                visit(&format!("transitions[{i}].condition"), text);
+            }
+        }
+    }
+    if let Some(assumption) = entity.as_assumption() {
+        visit("if_broken", &assumption.if_broken);
+    }
+    if let Some(decision) = entity.as_decision() {
+        for (key, text) in &decision.rejected_alternatives {
+            visit(&format!("rejected_alternatives.{key}"), text);
+        }
+    }
+}
+
+pub(super) fn relations(kind: EntityKind) -> String {
+    kind.known_fields()
+        .iter()
+        .copied()
+        .filter(|field| {
+            !matches!(
+                field.parse::<EdgeRel>(),
+                Ok(EdgeRel::Extra(_) | EdgeRel::Component | EdgeRel::Parent) | Err(_)
+            )
+        })
+        .join(", ")
+}

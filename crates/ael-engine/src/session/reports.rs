@@ -104,6 +104,11 @@ pub enum DepthAdvisory {
     UnreferencedConfig {
         entity: EntityKey,
     },
+    SymbolInProse {
+        entity: EntityKey,
+        field: String,
+        symbols: Vec<String>,
+    },
     FileVerifier {
         file: String,
         entities: usize,
@@ -130,7 +135,7 @@ fn catchall_root_prefix(glob: &str) -> Option<&str> {
 impl DepthAdvisory {
     /// Slug and one-sentence statement of every advisory, in report order. `ael doc rules`
     /// prints this table, and [`Self::slug`] reads it.
-    pub const TABLE: [(&'static str, &'static str); 5] = [
+    pub const TABLE: [(&'static str, &'static str); 6] = [
         (
             "depth/no-transitions",
             "Reported when a `State` declares `phases` but no `transitions`.",
@@ -151,6 +156,10 @@ impl DepthAdvisory {
             "depth/file-verifier",
             "A file binding lacks a purpose or is the only verifier for multiple entities. Read the assertions and identify which claim each could falsify.",
         ),
+        (
+            "depth/symbol-in-prose",
+            "Review possible implementation identifiers in prose. Keep only essential details and prefer behavioral claims or typed relations.",
+        ),
     ];
 
     /// This advisory's slug, taken from [`Self::TABLE`].
@@ -162,6 +171,7 @@ impl DepthAdvisory {
             Self::CatchallComponent { .. } => Self::TABLE[2].0,
             Self::UnreferencedConfig { .. } => Self::TABLE[3].0,
             Self::FileVerifier { .. } => Self::TABLE[4].0,
+            Self::SymbolInProse { .. } => Self::TABLE[5].0,
         }
     }
 
@@ -303,13 +313,21 @@ impl std::fmt::Display for DepthAdvisory {
                     f,
                     "{slug}: {file} (bindings: {entities}, sole verifier for {sole})"
                 )?;
-                if let Some(first) = missing_purpose.first() {
-                    write!(f, " missing purpose for {first}")?;
-                    if missing_purpose.len() > 1 {
-                        write!(f, " and {} more", missing_purpose.len() - 1)?;
-                    }
+                if !missing_purpose.is_empty() {
+                    write!(
+                        f,
+                        " missing purpose for {}",
+                        missing_purpose.iter().format(", ")
+                    )?;
                 }
                 Ok(())
+            }
+            Self::SymbolInProse {
+                entity,
+                field,
+                symbols,
+            } => {
+                write!(f, "{slug}: {entity}.{field}: {}", symbols.join(", "))
             }
             Self::CatchallComponent { entity, glob } => write!(
                 f,
@@ -319,48 +337,53 @@ impl std::fmt::Display for DepthAdvisory {
     }
 }
 
-// A single draft can have hundreds of file bindings. Keep the highest fan-out
-// visible in text and preserve every affected entity in the structured report.
 fn render_depth(out: &mut String, depth: &[DepthAdvisory]) {
-    const SAMPLE: usize = 5;
-    let mut configs = 0;
-    let mut files = 0;
-    let mut more_purposes = false;
+    let mut groups = BTreeMap::new();
+    let mut configs = false;
+    let mut files = false;
     for advisory in depth {
-        let show = match advisory {
-            DepthAdvisory::UnreferencedConfig { .. } => {
-                configs += 1;
-                configs <= SAMPLE
-            }
-            DepthAdvisory::FileVerifier {
-                missing_purpose, ..
+        match advisory {
+            DepthAdvisory::SymbolInProse {
+                entity,
+                field,
+                symbols,
             } => {
-                files += 1;
-                more_purposes |= missing_purpose.len() > 1;
-                files <= SAMPLE
+                groups
+                    .entry(entity.kind)
+                    .or_insert_with(Vec::new)
+                    .push((&entity.id, field, symbols));
+                continue;
             }
-            _ => true,
-        };
-        if show {
-            let _ = writeln!(out, "  [advisory] {advisory}");
+            DepthAdvisory::UnreferencedConfig { .. } => configs = true,
+            DepthAdvisory::FileVerifier { .. } => files = true,
+            _ => {}
         }
+        let _ = writeln!(out, "  [advisory] {advisory}");
     }
-    if configs > 0 {
+    if configs {
         out.push_str(
             "  Check whether these settings limit a guarantee or change a failure outcome.\n",
         );
     }
-    if files > 0 {
-        let _ = writeln!(
-            out,
-            "  For each flagged test file, identify the assertion that would fail for each claim."
-        );
+    if files {
+        out.push_str("  Omit a binding if the assertion could pass while the claim fails.\n");
     }
-    if more_purposes || configs > SAMPLE || files > SAMPLE {
+    for (kind, rows) in groups {
         let _ = writeln!(
             out,
-            "  Full details for unreferenced settings ({configs}) and verifier files ({files}) in `ael check --depth --json`."
+            "  [advisory] {} {kind} ({})",
+            DepthAdvisory::TABLE[5].0,
+            rows.len()
         );
+        for (id, field, symbols) in rows {
+            let _ = writeln!(out, "    {id}.{field}: {}", symbols.join(", "));
+        }
+        out.push_str("    Necessary detail? Prefer behavior");
+        let relations = super::prose::relations(kind);
+        if !relations.is_empty() {
+            let _ = write!(out, " or relations: {relations}");
+        }
+        out.push_str(".\n");
     }
 }
 
