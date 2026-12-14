@@ -89,3 +89,19 @@ fn go_module_version_is_not_a_package_name() {
         );
     }
 }
+
+#[test]
+fn code_remedies_leave_binding_changes_for_review() {
+    use ael_model::Rule;
+    for (rule, remedy) in [
+        (Rule::BindUnownedFile, "owns"),
+        (Rule::BindBrokenAnchor, "code ="),
+        (Rule::BindMissingVerifier, "verified_by"),
+        (Rule::ArchInvariantCoverage, "preserves"),
+        (Rule::DriftSignatureChanged, "ael lock"),
+    ] {
+        let (fix, review) = rule.guidance();
+        assert!(!fix.contains(remedy) && review.contains(remedy), "{rule}");
+    }
+    assert!(!Rule::LockNeedsUpdate.guidance().1.contains("maintainer"));
+}
