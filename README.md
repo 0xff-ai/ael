@@ -289,6 +289,7 @@ Architecture modeling (`.ael/`), file-level bindings (`impl.file`, `impl.glob`),
 | **C** | Symbols, signatures, static imports | Header and macro limitations |
 | **Python** | Symbols, signatures, static imports | Experimental, enabled by default |
 | **Go** | Symbols, signatures, static imports | Experimental, enabled by default |
+| **Java** | Symbols, signatures, static imports | Experimental, enabled by default |
 
 Run `ael doc languages` for per-language import resolution and anchor rules.
 

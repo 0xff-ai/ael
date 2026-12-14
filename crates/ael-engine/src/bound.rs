@@ -779,6 +779,9 @@ pub(crate) struct ImportComponentHit {
 
 fn external_import_matches(import: &ExternalImport, name: &str) -> bool {
     match import {
+        ExternalImport::Jvm(path) => path
+            .strip_prefix(name)
+            .is_some_and(|suffix| suffix.is_empty() || suffix.starts_with('.')),
         ExternalImport::RustCrate(root) => root.split(['-', '_']).eq(name.split(['-', '_'])),
         ExternalImport::TypeScriptPackage(path) | ExternalImport::GoPackage(path) => path
             .strip_prefix(name)

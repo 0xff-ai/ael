@@ -348,6 +348,7 @@ pub struct SymbolIndex {
     spans: FileItems<SymbolSpan>,
     by_name: ItemNames,
     rust: RustRouting,
+    pub(crate) jvm: crate::langs::jvm::PackageIndex,
     rust_files: BTreeMap<String, RustFileRouting>,
     pub(crate) ts_modules: BTreeMap<String, TypeScriptModule>,
     pub(crate) ts_package_manifests: BTreeMap<String, TsPackageManifest>,
@@ -882,8 +883,12 @@ impl SymbolIndex {
             }
             return;
         }
+        let language = LanguageId::from_path(Path::new(file));
         if let Some(spans) = self.spans.remove(file) {
             self.by_name.remove_spans(file, &spans);
+            if language.is_some_and(LanguageId::is_jvm) {
+                self.jvm.remove(file, &spans);
+            }
         }
         if let Some(labels) = self.labels.remove(file) {
             for label in labels {
@@ -894,7 +899,7 @@ impl SymbolIndex {
             return;
         }
         self.verification.remove(file);
-        if let Some(language) = LanguageId::from_path(Path::new(file)) {
+        if let Some(language) = language {
             let count = self
                 .language_counts
                 .get_mut(&language)
@@ -982,6 +987,9 @@ impl SymbolIndex {
         self.verification.insert_spans(&file, &spans, !production);
         if production {
             self.by_name.insert_spans(&file, &spans);
+            if language.is_some_and(LanguageId::is_jvm) {
+                self.jvm.insert(&file, &spans);
+            }
             for (position, label) in labels.iter().enumerate() {
                 self.labels_by_tag
                     .insert(label.tag.clone(), &file, position);
@@ -1297,6 +1305,14 @@ impl SymbolIndex {
         self.resolve_import(span).files
     }
 
+    fn import_context<'a>(&'a self, span: &'a SymbolSpan) -> ImportResolveCtx<'a> {
+        ImportResolveCtx {
+            from_file: &span.file,
+            module_path: &span.module_path,
+            index: self,
+        }
+    }
+
     /// The names a Go or Python import reads from what it imports: `pkg.Name` and the type
     /// `pkg.T` in Go; in Python the names `from m import a` binds, or the attributes read from
     /// the module `import m` binds. `None` when the import can read any name (a dot or star
@@ -1307,11 +1323,7 @@ impl SymbolIndex {
         match import {
             ImportRef::PythonModule(_) => python::import_names(self, span),
             ImportRef::GoPackage(path) => {
-                let ctx = ImportResolveCtx {
-                    from_file: span.file.as_str(),
-                    module_path: &span.module_path,
-                    index: self,
-                };
+                let ctx = self.import_context(span);
                 let lang = language_for_id(LanguageId::Go);
                 let targets = lang.resolve_import_detailed(&ctx, import);
                 go::import_names(self, &span.file, path, &targets)
@@ -1326,18 +1338,14 @@ impl SymbolIndex {
         let Some(import_ref) = span.import_ref() else {
             return ImportResolution::default();
         };
-        let ctx = ImportResolveCtx {
-            from_file: span.file.as_str(),
-            module_path: &span.module_path,
-            index: self,
-        };
+        let ctx = self.import_context(span);
         match import_ref {
             ImportRef::PythonModule(import) => return python::resolve_span(&ctx, import, span),
             ImportRef::RelativePath { .. } | ImportRef::TypeScriptPath { .. } => {
                 return typescript::resolve_request(&ctx, import_ref);
             }
             ImportRef::CHeader(header) => return c::resolve_includes(&ctx, header),
-            ImportRef::RustPath(_) | ImportRef::GoPackage(_) => {}
+            ImportRef::RustPath(_) | ImportRef::GoPackage(_) | ImportRef::Java { .. } => {}
         }
 
         let lang = language_for_id(import_ref.language_id());
@@ -1355,6 +1363,7 @@ impl SymbolIndex {
         if resolution.files.is_empty() {
             let external = match import_ref {
                 ImportRef::RustPath(raw) => self.external_rust_crate(span, raw),
+                ImportRef::Java { path, .. } => Some(ExternalImport::Jvm(path.clone())),
                 ImportRef::GoPackage(path) => Some(ExternalImport::GoPackage(path.clone())),
                 _ => unreachable!("resolved by the owning language"),
             };

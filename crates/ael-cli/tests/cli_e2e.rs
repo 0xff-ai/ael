@@ -5762,3 +5762,76 @@ impl.Bind(ref.component("fixture").operation("tick")) { verified_by = [impl.file
         "ael vet --section gaps --offset 1 --limit 1 --component fixture"
     );
 }
+
+#[test]
+fn java_check_locks_methods_and_enforces_static_import_boundaries() {
+    let mut repo = TestRepo::new();
+    let file = "web/src/main/java/Service.java";
+    let source = "package app; public class Service { public int calculate() { return 1; } }";
+    repo.write(file, source)
+        .write(
+            "db/src/main/java/Store.java",
+            "package data; public class Store { public static void open() {} }",
+        )
+        .with_kcl_mod("java_fixture", &[])
+        .spec(
+            "system.k",
+            r#"import ael
+import ael.ref
+import ael.impl
+
+ael.Component("web") {
+    title = "Web", statement = "Serve invoices."
+    forbids = [ref.component("db")]
+}
+ael.Component("db") { title = "Database", statement = "Store invoices." }
+ael.Operation(ref.component("web"), "calculate") {
+    title = "Calculate", statement = "Calculate total."
+}
+impl.Bind(ref.component("web")) { owns = [impl.glob("web/**")] }
+impl.Bind(ref.component("db")) { owns = [impl.glob("db/**")] }
+impl.Bind(ref.component("web").operation("calculate")) {
+    code = [impl.symbol("app.Service.calculate")]
+}
+"#,
+        );
+    let lock = run_ael(repo.root(), &["lock"]);
+    assert!(lock.status.success(), "{lock:?}");
+    repo.commit("lock Java service");
+    repo.write(file, &source.replace("return 1", "return 2"));
+    let clean = run_ael(repo.root(), &["check", "--json"]);
+    assert!(clean.status.success(), "{clean:?}");
+    for (edited, rule) in [
+        (
+            source.replace("int calculate", "long calculate"),
+            "drift/signature-changed",
+        ),
+        (
+            source.replace(
+                "package app;",
+                "package app; import static data.Store.open;",
+            ),
+            "arch/forbidden-dep",
+        ),
+        (
+            source.replace(
+                "public int",
+                "public int calculate(int x) { return x; } public int",
+            ),
+            "bind/broken-anchor",
+        ),
+    ] {
+        repo.write(file, &edited);
+        let check = run_ael(repo.root(), &["check", "--json"]);
+        assert_eq!(check.status.code(), Some(1), "{check:?}");
+        let report: Value = serde_json::from_slice(&check.stdout).unwrap();
+        assert!(
+            report["diagnostics"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|d| d["rule"] == rule),
+            "{report}"
+        );
+    }
+}

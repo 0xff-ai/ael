@@ -393,7 +393,7 @@ ael.Component("ael_ast") {
     parent = ref.component("core")
     statement = "Multilingual Tree-sitter symbol, label, and import extraction with parallel deterministic indexing and path/Git helpers."
     uses = [
-        ael.Use(ref.component("tree_sitter")) { purpose = "Parses Rust, TypeScript/JavaScript, C, Go, and Python syntax trees locally." }
+        ael.Use(ref.component("tree_sitter")) { purpose = "Parses Rust, TypeScript/JavaScript, C, Go, Java, and Python syntax trees locally." }
         ael.Use(ref.component("gix")) { purpose = "Discovers Git repositories, worktree prefixes, and tracked source files for indexing." }
     ]
     forbids = [
@@ -612,7 +612,7 @@ ael.Component("kcl_lang") {
 
 ael.Component("tree_sitter") {
     title = "Tree-sitter Grammars"
-    statement = "External Tree-sitter runtime and C/Rust/TypeScript/Go/Python grammar crates."
+    statement = "External Tree-sitter runtime and C/Rust/TypeScript/Go/Java/Python grammar crates."
     external = True
 }
 
@@ -711,6 +711,7 @@ impl.Bind(ref.component("tree_sitter")) {
         "tree_sitter",
         "tree_sitter_c",
         "tree_sitter_go",
+        "tree_sitter_java",
         "tree_sitter_python",
         "tree_sitter_rust",
         "tree_sitter_typescript",

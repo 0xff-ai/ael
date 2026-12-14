@@ -35,6 +35,7 @@ pub enum LanguageId {
     C,
     TypeScript,
     Go,
+    Java,
     Python,
 }
 
@@ -42,7 +43,7 @@ impl LanguageId {
     /// All supported built-in languages.
     pub const ALL: &'static [Self] = <Self as strum::VariantArray>::VARIANTS;
 
-    /// Canonical lowercase language identifier (`"rust"`, `"c"`, `"typescript"`, `"go"`, `"python"`).
+    /// Canonical lowercase language identifier (`"rust"`, `"c"`, `"typescript"`, `"go"`, `"java"`, `"python"`).
     #[must_use]
     pub fn as_str(self) -> &'static str {
         self.into()
@@ -56,6 +57,7 @@ impl LanguageId {
             Self::C => "C",
             Self::TypeScript => "TypeScript",
             Self::Go => "Go",
+            Self::Java => "Java",
             Self::Python => "Python",
         }
     }
@@ -68,6 +70,7 @@ impl LanguageId {
             Self::C => "c",
             Self::TypeScript => "ts",
             Self::Go => "go",
+            Self::Java => "java",
             Self::Python => "python",
         }
     }
@@ -80,6 +83,7 @@ impl LanguageId {
             Self::C => &["c", "h"],
             Self::TypeScript => &["ts", "tsx", "mts", "cts", "js", "jsx", "mjs", "cjs"],
             Self::Go => &["go"],
+            Self::Java => &["java"],
             Self::Python => &["py"],
         }
     }
@@ -91,21 +95,28 @@ impl LanguageId {
             Self::Rust => &["/mod.rs"],
             Self::TypeScript => &["/index.ts", "/index.tsx"],
             Self::Python => &["/__init__.py"],
-            Self::C | Self::Go => &[],
+            Self::C | Self::Go | Self::Java => &[],
         }
+    }
+
+    pub(crate) const fn is_jvm(self) -> bool {
+        matches!(self, Self::Java)
     }
 
     /// Whether `.` is accepted as an anchor separator alias for `::` in symbol names.
     #[must_use]
     pub const fn accepts_dot_anchor_separator(self) -> bool {
-        matches!(self, Self::Go | Self::Python | Self::TypeScript)
+        matches!(
+            self,
+            Self::Go | Self::Java | Self::Python | Self::TypeScript
+        )
     }
 
     /// Comment forms that mark an `@ael-label <tag>` section, as they appear in source.
     #[must_use]
     pub const fn label_comment_forms(self) -> &'static [&'static str] {
         match self {
-            Self::Rust | Self::C | Self::TypeScript | Self::Go => {
+            Self::Rust | Self::C | Self::TypeScript | Self::Go | Self::Java => {
                 &["// @ael-label <tag>", "/* @ael-label <tag> */"]
             }
             Self::Python => &["# @ael-label <tag>"],
@@ -138,6 +149,11 @@ impl LanguageId {
                 "A declaration is also named through its package: `binding::Binding` or `gin::Context`. When build tags give one declaration a file per platform, the anchor resolves to the file with the shortest path, and the lock tracks that file only.",
                 "`t.Run(\"name\", ...)` subtests with a literal name are test symbols under their test, with `_` for whitespace: `TestContext::serves_file`. Subtests named by a variable, as in table-driven tests, are not indexed.",
                 "Files with a `// Code generated ... DO NOT EDIT.` header are owned, checked and anchorable, but `ael scan` leaves their symbols out of its counts and lists.",
+            ],
+            Self::Java => &[
+                "Experimental. Anchor methods by package and enclosing types, e.g. `com.acme.Store.open`. Constructors repeat the type name (`Store.Store`). Overloaded names are ambiguous.",
+                "Explicit and static imports follow declared types. Package wildcards conservatively reach every file declaring a type in that package, excluding subpackages. Production imports skip `src/test/`.",
+                "AEL does not infer same-package references, fully qualified expressions, generated members or build classpaths. Duplicate providers can produce multiple targets.",
             ],
             Self::Python => &[
                 "Imports follow re-exports through `__init__.py`. `import pkg` reaches only the names the file reads as attributes of `pkg`, unless `pkg` is ignored or a test module, which forwards every name it binds.",
@@ -468,6 +484,8 @@ pub enum ImportRef {
         /// Whether the request references only types.
         type_only: bool,
     },
+    /// Dotted Java import, including a trailing wildcard when present.
+    Java { path: String, is_static: bool },
     /// Go package import path (e.g. `github.com/org/repo/pkg/store`).
     GoPackage(String),
     /// Python `import` / `from ... import ...` module reference.
@@ -484,6 +502,7 @@ impl ImportRef {
             Self::RustPath(_) => LanguageId::Rust,
             Self::RelativePath { .. } | Self::TypeScriptPath { .. } => LanguageId::TypeScript,
             Self::GoPackage(_) => LanguageId::Go,
+            Self::Java { .. } => LanguageId::Java,
             Self::PythonModule(_) => LanguageId::Python,
             Self::CHeader(_) => LanguageId::C,
         }
@@ -577,6 +596,7 @@ pub struct ResolvedImportTarget {
 /// External import identity after language-specific workspace and forwarding resolution.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub enum ExternalImport {
+    Jvm(String),
     RustCrate(String),
     GoPackage(String),
     TypeScriptPackage(String),
@@ -595,6 +615,7 @@ impl ExternalImport {
         match self {
             Self::RustCrate(path)
             | Self::GoPackage(path)
+            | Self::Jvm(path)
             | Self::TypeScriptPackage(path)
             | Self::PythonModule { path, .. }
             | Self::CHeader(path) => path,
@@ -903,7 +924,7 @@ impl SymbolSpan {
     /// at least as specific as [`Self::qualified`] (e.g. `graph::Graph::build`, `Graph::build`,
     /// `pager::flush`, or top-level `flush`, while rejecting bare method names like `build`).
     ///
-    /// For Go, Python, and TypeScript symbols, `.` is accepted as a separator alias for `::`.
+    /// For Go, Java, Python, and TypeScript symbols, `.` is accepted as a separator alias for `::`.
     #[must_use]
     fn matches_canonical_suffix(&self, candidate: &str) -> bool {
         matches_name_suffix(
@@ -917,7 +938,7 @@ impl SymbolSpan {
     /// True iff this non-import symbol matches a symbol anchor name (exact, `::`-aligned suffix
     /// at least as specific as `qualified`, or `qualified`).
     ///
-    /// For Go, Python, and TypeScript symbols, `.` is accepted as a separator alias for `::`.
+    /// For Go, Java, Python, and TypeScript symbols, `.` is accepted as a separator alias for `::`.
     #[must_use]
     pub fn matches_anchor(&self, sym: &str) -> bool {
         match &self.details {

@@ -2,6 +2,8 @@
 
 pub mod c;
 pub mod go;
+pub mod java;
+pub(crate) mod jvm;
 pub mod python;
 pub mod rust;
 pub(crate) mod ts_resolver;
@@ -17,6 +19,7 @@ use crate::query::{extract_comment_labels, extract_comment_labels_from_tree, par
 
 pub use self::c::CLang;
 pub use self::go::GoLang;
+pub use self::java::JavaLang;
 pub use self::python::PythonLang;
 pub use self::rust::RustLang;
 pub use self::typescript::TypeScriptLang;
@@ -103,6 +106,7 @@ static RUST_LANG: RustLang = RustLang;
 static C_LANG: CLang = CLang;
 static TS_LANG: TypeScriptLang = TypeScriptLang;
 static GO_LANG: GoLang = GoLang;
+static JAVA_LANG: JavaLang = JavaLang;
 static PYTHON_LANG: PythonLang = PythonLang;
 
 /// Look up the built-in language specification for a [`LanguageId`].
@@ -113,6 +117,7 @@ pub fn language_for_id(id: LanguageId) -> &'static dyn LanguageSpec {
         LanguageId::C => &C_LANG,
         LanguageId::TypeScript => &TS_LANG,
         LanguageId::Go => &GO_LANG,
+        LanguageId::Java => &JAVA_LANG,
         LanguageId::Python => &PYTHON_LANG,
     }
 }
