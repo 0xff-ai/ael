@@ -21,7 +21,7 @@ use crate::model::{
     AnchorTarget, DeclKind, ExternalImport, ImportDestination, ImportRef, ImportResolution,
     LabelSpan, LanguageId, ResolvedImportTarget, SymbolKind, SymbolSpan,
 };
-use crate::paths::{CompiledGlobSet, EXCLUDED_DIRS, normalize_repo_path, supported_source};
+use crate::paths::{CompiledGlobSet, in_repo_scope, normalize_repo_path, supported_source};
 
 /// Mode controlling how a [`FileUpdate`] is applied to a [`SymbolIndex`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -1072,7 +1072,7 @@ impl SymbolIndex {
             return base;
         }
         let file_mod = rust::rust_module(Path::new(file));
-        let crate_root = rust::rust_crate_root_for(&file_mod);
+        let crate_root = rust::rust_crate_root(&file_mod);
         let logical = rust::logical_rust_module_key(&file_mod);
         let Some(top_child) = logical
             .strip_prefix(crate_root)
@@ -1403,7 +1403,7 @@ impl RustFileRouting {
         let path = Path::new(norm);
         let file_module = rust::rust_module(path);
         let target_scope = RustTargetScope::for_file(norm);
-        let crate_root = rust::rust_crate_root_for(&file_module);
+        let crate_root = rust::rust_crate_root(&file_module);
         if target_scope == RustTargetScope::Lib {
             facts.has_lib_root.insert(crate_root.to_string(), ());
         }
@@ -1532,7 +1532,7 @@ fn is_ts_config_filename(name: &str) -> bool {
 }
 
 fn manifest_name(file: &str) -> Option<&str> {
-    if file.split('/').any(|part| EXCLUDED_DIRS.contains(&part)) {
+    if !in_repo_scope(file) {
         return None;
     }
     let name = file.rsplit('/').next()?;
@@ -1637,7 +1637,8 @@ fn parse_source_file(file: String, source: &str, production: bool) -> ParsedSour
             (spans, labels)
         }
         Some(LanguageId::Python) => {
-            let (spans, labels, module) = python::PythonLang::extract_indexed(path, source);
+            let (spans, labels, module) =
+                python::PythonLang::extract_indexed(path, source, production);
             python_module = Some(module);
             (spans, labels)
         }

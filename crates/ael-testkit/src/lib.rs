@@ -49,24 +49,6 @@ impl Default for TestRepo {
     }
 }
 
-/// Open a test repository with a fixed committer identity, so reflog writes do not depend on the
-/// machine's Git config (a fresh CI runner has no `user.name` or `user.email`).
-fn open_test_repo(path: &Path) -> gix::Repository {
-    gix::open_opts(
-        path,
-        gix::open::Options::default()
-            .config_overrides(["user.name=AEL Test", "user.email=test@ael.dev"]),
-    )
-    .expect("open test repo")
-}
-
-/// The resolved path of a fresh temporary directory.
-fn resolved(dir: &TempDir) -> PathBuf {
-    dir.path()
-        .canonicalize()
-        .expect("resolve temp test repo dir")
-}
-
 impl TestRepo {
     /// Create a temporary directory initialized as a clean Git repository (`main` branch).
     ///
@@ -74,17 +56,12 @@ impl TestRepo {
     /// Panics if temporary directory creation or `gix::init` fails.
     #[must_use]
     pub fn new() -> Self {
-        let dir = TempDir::new().expect("create temp test repo dir");
-        let root = resolved(&dir);
-        let repo = gix::init(&root).expect("gix::init test repo");
+        let test_repo = Self::non_git();
+        let repo = gix::init(&test_repo.root).expect("gix::init test repo");
         // Point HEAD at refs/heads/main deterministically regardless of system init.defaultBranch.
         let head_path = repo.git_dir().join("HEAD");
         fs::write(head_path, "ref: refs/heads/main\n").expect("write HEAD ref");
-        Self {
-            _dir: dir,
-            root,
-            commit_seq: 1_700_000_000,
-        }
+        test_repo
     }
 
     /// Create a bare temporary directory without Git initialization.
@@ -95,10 +72,24 @@ impl TestRepo {
     pub fn non_git() -> Self {
         let dir = TempDir::new().expect("create temp non-git dir");
         Self {
-            root: resolved(&dir),
+            root: dir
+                .path()
+                .canonicalize()
+                .expect("resolve temp test repo dir"),
             _dir: dir,
             commit_seq: 1_700_000_000,
         }
+    }
+
+    /// Open a test repository with a fixed committer identity, so reflog writes do not depend on the
+    /// machine's Git config (a fresh CI runner has no `user.name` or `user.email`).
+    fn open_repo(&self) -> gix::Repository {
+        gix::open_opts(
+            &self.root,
+            gix::open::Options::default()
+                .config_overrides(["user.name=AEL Test", "user.email=test@ael.dev"]),
+        )
+        .expect("open test repo")
     }
 
     /// Root path of the temporary repository on disk.
@@ -177,7 +168,7 @@ impl TestRepo {
     /// # Panics
     /// Panics if repository operations fail.
     pub fn commit_at(&mut self, message: &str, unix_secs: i64, tz_offset_secs: i32) -> String {
-        let repo = open_test_repo(&self.root);
+        let repo = self.open_repo();
         let files = collect_worktree_files(&self.root);
         self.commit_tree_entries(&repo, &files, message, unix_secs, tz_offset_secs)
     }
@@ -193,7 +184,7 @@ impl TestRepo {
     pub fn commit_blobs(&mut self, entries: &[(&str, &[u8])], message: &str) -> String {
         self.commit_seq += 60;
         let ts = self.commit_seq;
-        let repo = open_test_repo(&self.root);
+        let repo = self.open_repo();
         let map: BTreeMap<String, Vec<u8>> = entries
             .iter()
             .map(|(k, v)| ((*k).to_string(), v.to_vec()))
@@ -266,7 +257,7 @@ impl TestRepo {
     /// # Panics
     /// Panics if `HEAD` is unborn or ref creation fails.
     pub fn branch(&self, name: &str) -> &Self {
-        let repo = open_test_repo(&self.root);
+        let repo = self.open_repo();
         let head = repo.head_commit().expect("HEAD commit").id().detach();
         repo.reference(
             format!("refs/heads/{name}"),
@@ -283,7 +274,7 @@ impl TestRepo {
     /// # Panics
     /// Panics if `HEAD` is unborn or tag creation fails.
     pub fn annotated_tag(&self, name: &str, message: &str) -> &Self {
-        let repo = open_test_repo(&self.root);
+        let repo = self.open_repo();
         let head = repo.head_commit().expect("HEAD commit").id().detach();
         let tag = Tag {
             target: head,

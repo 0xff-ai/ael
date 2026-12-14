@@ -15,9 +15,8 @@ use crate::model::{
 };
 use crate::paths::dir_of;
 use crate::query::{
-    DeclSpec, SpanBuilder, compile_query, extract_comment_labels_from_tree,
-    find_first_descendant_text, node_header_before_trim, normalize_whitespace, parse_tree,
-    path_is_test_or_bench, path_module_parts,
+    DeclSpec, SpanBuilder, compile_query, find_first_descendant_text, node_header_before_trim,
+    normalize_whitespace, path_is_test_or_bench, path_module_parts,
 };
 
 const SYMBOLS_SCM: &str = include_str!("../../queries/python/symbols.scm");
@@ -35,19 +34,11 @@ impl PythonLang {
     pub(crate) fn extract_indexed(
         path: &Path,
         source: &str,
+        include_labels: bool,
     ) -> (Vec<SymbolSpan>, Vec<LabelSpan>, PythonModule) {
-        let lang = PythonLang;
-        let Some(tree) = parse_tree(&lang.ts_language(path), source) else {
-            return Default::default();
-        };
-        let (symbols, module) = lang.extract_module(path, source, &tree);
-        let labels = extract_comment_labels_from_tree(
-            tree.root_node(),
-            path,
-            source,
-            lang.comment_node_kinds(),
-        );
-        (symbols, labels, module)
+        super::extract_indexed(&Self, path, source, include_labels, |tree| {
+            Self.extract_module(path, source, tree)
+        })
     }
 
     fn extract_module(
@@ -196,9 +187,9 @@ impl PythonLang {
                         module.type_only.insert(node.start_position().row + 1);
                     }
                     if tag == "import" {
-                        extract_python_import(node, &mut out, &mut module);
+                        module.extract_import(node, &mut out);
                     } else {
-                        extract_python_from(node, &mut out, &mut module);
+                        module.extract_from(node, &mut out);
                     }
                 }
                 _ => {}
@@ -576,6 +567,134 @@ fn uses_after(uses: &Uses, name: &str) -> Uses {
 }
 
 impl PythonModule {
+    fn extract_import(&mut self, node: Node<'_>, out: &mut SpanBuilder<'_>) {
+        let src = out.source();
+        let mut cursor = node.walk();
+        for child in node.children_by_field_name("name", &mut cursor) {
+            let path = dotted_path(import_name(child), src);
+            if path.is_empty() {
+                continue;
+            }
+            let target = PythonImport::Absolute { path: path.clone() };
+            let alias = child
+                .child_by_field_name("alias")
+                .and_then(|alias| alias.utf8_text(src).ok());
+            let root = path.split('/').next().unwrap();
+            self.locals
+                .entry(node.start_position().row + 1)
+                .or_default()
+                .insert(
+                    path.clone(),
+                    LocalName {
+                        name: alias.unwrap_or(root).to_owned(),
+                        through: if alias.is_some() {
+                            Vec::new()
+                        } else {
+                            path.split('/').skip(1).map(str::to_owned).collect()
+                        },
+                    },
+                );
+            if node
+                .parent()
+                .is_some_and(|parent| parent.kind() == "module")
+            {
+                let source = alias.map_or_else(
+                    || PythonImport::Absolute {
+                        path: root.to_owned(),
+                    },
+                    |_| target.clone(),
+                );
+                self.bind(
+                    child,
+                    alias.unwrap_or(root),
+                    Some((source, Selection::Module)),
+                );
+            }
+            out.push_import(node, path, ImportRef::PythonModule(target));
+        }
+    }
+
+    fn extract_from(&mut self, node: Node<'_>, out: &mut SpanBuilder<'_>) {
+        let src = out.source();
+        let Some(source) = node.child_by_field_name("module_name") else {
+            return;
+        };
+        let (display, target) = if source.kind() == "relative_import" {
+            let Some(prefix) = source
+                .named_child(0)
+                .and_then(|child| child.utf8_text(src).ok())
+            else {
+                return;
+            };
+            let Some(level) = NonZeroUsize::new(prefix.bytes().filter(|&ch| ch == b'.').count())
+            else {
+                return;
+            };
+            let path = source
+                .named_child(1)
+                .map(|child| dotted_path(child, src))
+                .unwrap_or_default();
+            let display = format!("{}{path}", ".".repeat(level.get()));
+            (
+                display,
+                PythonImport::Relative {
+                    level,
+                    module: (!path.is_empty()).then_some(path),
+                },
+            )
+        } else {
+            let path = dotted_path(source, src);
+            (path.clone(), PythonImport::Absolute { path })
+        };
+
+        let mut cursor = node.walk();
+        for child in node
+            .named_children(&mut cursor)
+            .filter(|child| *child != source)
+        {
+            if !matches!(
+                child.kind(),
+                "wildcard_import" | "dotted_name" | "aliased_import"
+            ) {
+                continue;
+            }
+            let Ok(member) = import_name(child).utf8_text(src) else {
+                continue;
+            };
+            let selection = if member == "*" {
+                Selection::Star
+            } else {
+                Selection::Named(member.to_owned(), Lookup::Import)
+            };
+            let name = format!("{display} import {member}");
+            let line = node.start_position().row + 1;
+            self.members
+                .entry(line)
+                .or_default()
+                .insert(name.clone(), selection.clone());
+            let local = child
+                .child_by_field_name("alias")
+                .and_then(|alias| alias.utf8_text(src).ok())
+                .unwrap_or(member);
+            if member != "*" {
+                self.locals.entry(line).or_default().insert(
+                    name.clone(),
+                    LocalName {
+                        name: local.to_owned(),
+                        through: Vec::new(),
+                    },
+                );
+            }
+            if node
+                .parent()
+                .is_some_and(|parent| parent.kind() == "module")
+            {
+                self.bind(child, local, Some((target.clone(), selection)));
+            }
+            out.push_import(node, name, ImportRef::PythonModule(target.clone()));
+        }
+    }
+
     fn bind(&mut self, node: Node<'_>, name: &str, source: Option<(PythonImport, Selection)>) {
         self.bindings.push(PythonBinding {
             name: name.to_owned(),
@@ -696,135 +815,6 @@ fn dotted_path(node: Node<'_>, src: &[u8]) -> String {
 
 fn import_name(node: Node<'_>) -> Node<'_> {
     node.child_by_field_name("name").unwrap_or(node)
-}
-
-fn extract_python_import(node: Node<'_>, out: &mut SpanBuilder<'_>, module: &mut PythonModule) {
-    let src = out.source();
-    let mut cursor = node.walk();
-    for child in node.children_by_field_name("name", &mut cursor) {
-        let path = dotted_path(import_name(child), src);
-        if path.is_empty() {
-            continue;
-        }
-        let target = PythonImport::Absolute { path: path.clone() };
-        let alias = child
-            .child_by_field_name("alias")
-            .and_then(|alias| alias.utf8_text(src).ok());
-        let root = path.split('/').next().unwrap();
-        module
-            .locals
-            .entry(node.start_position().row + 1)
-            .or_default()
-            .insert(
-                path.clone(),
-                LocalName {
-                    name: alias.unwrap_or(root).to_owned(),
-                    through: if alias.is_some() {
-                        Vec::new()
-                    } else {
-                        path.split('/').skip(1).map(str::to_owned).collect()
-                    },
-                },
-            );
-        if node
-            .parent()
-            .is_some_and(|parent| parent.kind() == "module")
-        {
-            let source = alias.map_or_else(
-                || PythonImport::Absolute {
-                    path: root.to_owned(),
-                },
-                |_| target.clone(),
-            );
-            module.bind(
-                child,
-                alias.unwrap_or(root),
-                Some((source, Selection::Module)),
-            );
-        }
-        out.push_import(node, path, ImportRef::PythonModule(target));
-    }
-}
-
-fn extract_python_from(node: Node<'_>, out: &mut SpanBuilder<'_>, module: &mut PythonModule) {
-    let src = out.source();
-    let Some(source) = node.child_by_field_name("module_name") else {
-        return;
-    };
-    let (display, target) = if source.kind() == "relative_import" {
-        let Some(prefix) = source
-            .named_child(0)
-            .and_then(|child| child.utf8_text(src).ok())
-        else {
-            return;
-        };
-        let Some(level) = NonZeroUsize::new(prefix.bytes().filter(|&ch| ch == b'.').count()) else {
-            return;
-        };
-        let path = source
-            .named_child(1)
-            .map(|child| dotted_path(child, src))
-            .unwrap_or_default();
-        let display = format!("{}{path}", ".".repeat(level.get()));
-        (
-            display,
-            PythonImport::Relative {
-                level,
-                module: (!path.is_empty()).then_some(path),
-            },
-        )
-    } else {
-        let path = dotted_path(source, src);
-        (path.clone(), PythonImport::Absolute { path })
-    };
-
-    let mut cursor = node.walk();
-    for child in node
-        .named_children(&mut cursor)
-        .filter(|child| *child != source)
-    {
-        if !matches!(
-            child.kind(),
-            "wildcard_import" | "dotted_name" | "aliased_import"
-        ) {
-            continue;
-        }
-        let Ok(member) = import_name(child).utf8_text(src) else {
-            continue;
-        };
-        let selection = if member == "*" {
-            Selection::Star
-        } else {
-            Selection::Named(member.to_owned(), Lookup::Import)
-        };
-        let name = format!("{display} import {member}");
-        let line = node.start_position().row + 1;
-        module
-            .members
-            .entry(line)
-            .or_default()
-            .insert(name.clone(), selection.clone());
-        let local = child
-            .child_by_field_name("alias")
-            .and_then(|alias| alias.utf8_text(src).ok())
-            .unwrap_or(member);
-        if member != "*" {
-            module.locals.entry(line).or_default().insert(
-                name.clone(),
-                LocalName {
-                    name: local.to_owned(),
-                    through: Vec::new(),
-                },
-            );
-        }
-        if node
-            .parent()
-            .is_some_and(|parent| parent.kind() == "module")
-        {
-            module.bind(child, local, Some((target.clone(), selection)));
-        }
-        out.push_import(node, name, ImportRef::PythonModule(target.clone()));
-    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]

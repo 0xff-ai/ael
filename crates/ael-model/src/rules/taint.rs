@@ -94,13 +94,6 @@ impl<'a> TaintSolver<'a> {
         flows
     }
 
-    fn step_is_flow_ref(step: &Step) -> Option<EntityKey> {
-        match &step.target {
-            StepTarget::Flow(f) => Some(f.key()),
-            _ => None,
-        }
-    }
-
     /// Flows that participate in an unconditional `target`-edge cycle (`Flow` can reach itself via >= 1
     /// flow step). Because AEL has no conditional branch syntax on steps, these flows conservatively
     /// preserve incoming taint (`out_taint(flow, Tainted)` seeded at `Tainted`) so steps following a
@@ -112,7 +105,7 @@ impl<'a> TaintSolver<'a> {
             let mut stack: Vec<EntityKey> = Vec::new();
             if let Some(steps) = flows.get(start) {
                 for step in *steps {
-                    if let Some(target) = Self::step_is_flow_ref(step)
+                    if let Some(target) = step.target.flow_key()
                         && flows.contains_key(&target)
                     {
                         stack.push(target);
@@ -129,7 +122,7 @@ impl<'a> TaintSolver<'a> {
                 }
                 if let Some(steps) = flows.get(&cur) {
                     for step in *steps {
-                        if let Some(target) = Self::step_is_flow_ref(step)
+                        if let Some(target) = step.target.flow_key()
                             && flows.contains_key(&target)
                             && !visited.contains(&target)
                         {
@@ -258,15 +251,12 @@ impl<'a> TaintSolver<'a> {
         }
     }
 
-    fn find_unguarded_call_target<P>(
+    fn find_unguarded_call_target<T>(
         &self,
         start: &EntityKey,
         skip_self: bool,
-        mut predicate: P,
-    ) -> Option<EntityKey>
-    where
-        P: FnMut(&Self, &EntityKey) -> bool,
-    {
+        predicate: impl Fn(&EntityKey) -> Option<T>,
+    ) -> Option<(EntityKey, T)> {
         let mut visited = BTreeSet::new();
         let mut stack = Vec::new();
         if skip_self {
@@ -290,8 +280,8 @@ impl<'a> TaintSolver<'a> {
             if self.is_sanitizer_gate(&cur) {
                 continue;
             }
-            if predicate(self, &cur) {
-                return Some(cur);
+            if let Some(value) = predicate(&cur) {
+                return Some((cur, value));
             }
             if let Some(op) = self.graph.entities.get(&cur).and_then(Entity::as_operation) {
                 for callee in op.calls.iter().map(TypedRef::key) {
@@ -309,9 +299,10 @@ impl<'a> TaintSolver<'a> {
         start: &EntityKey,
         skip_self: bool,
     ) -> Option<EntityKey> {
-        self.find_unguarded_call_target(start, skip_self, |solver, key| {
-            solver.op_component_privilege(key) == Privilege::Privileged
+        self.find_unguarded_call_target(start, skip_self, |key| {
+            (self.op_component_privilege(key) == Privilege::Privileged).then_some(())
         })
+        .map(|(key, ())| key)
     }
 
     fn reaches_unguarded_trusted_write(
@@ -319,25 +310,11 @@ impl<'a> TaintSolver<'a> {
         start: &EntityKey,
         skip_self: bool,
     ) -> Option<(EntityKey, EntityKey, DataIntegrity)> {
-        let mut found_state: Option<(EntityKey, DataIntegrity)> = None;
-        let callee = self.find_unguarded_call_target(start, skip_self, |solver, key| {
-            let Some(op) = solver
-                .graph
-                .entities
-                .get(key)
-                .and_then(Entity::as_operation)
-            else {
-                return false;
-            };
-            if let Some(st) = solver.writes_explicitly_trusted_or_validated_state(op) {
-                found_state = Some(st);
-                true
-            } else {
-                false
-            }
-        })?;
-        let (st_key, st_integrity) = found_state?;
-        Some((callee, st_key, st_integrity))
+        self.find_unguarded_call_target(start, skip_self, |key| {
+            let op = self.graph.entities.get(key)?.as_operation()?;
+            self.writes_explicitly_trusted_or_validated_state(op)
+        })
+        .map(|(callee, (state, integrity))| (callee, state, integrity))
     }
 
     fn reaches_unguarded_secret(
@@ -345,30 +322,17 @@ impl<'a> TaintSolver<'a> {
         start: &EntityKey,
         skip_self: bool,
     ) -> Option<(EntityKey, EntityKey)> {
-        let mut found_secret: Option<EntityKey> = None;
-        let callee = self.find_unguarded_call_target(start, skip_self, |solver, key| {
-            let Some(op) = solver
-                .graph
-                .entities
-                .get(key)
-                .and_then(Entity::as_operation)
-            else {
-                return false;
-            };
-            if let Some(secret) = solver.direct_secret_target(op) {
-                found_secret = Some(secret);
-                true
-            } else {
-                false
-            }
-        })?;
-        let secret_target = found_secret?;
-        Some((callee, secret_target))
+        self.find_unguarded_call_target(start, skip_self, |key| {
+            let op = self.graph.entities.get(key)?.as_operation()?;
+            self.direct_secret_target(op)
+        })
     }
 
     fn op_introduces_taint(&self, op_key: &EntityKey) -> bool {
-        self.find_unguarded_call_target(op_key, false, Self::ingests_untrusted)
-            .is_some()
+        self.find_unguarded_call_target(op_key, false, |key| {
+            self.ingests_untrusted(key).then_some(())
+        })
+        .is_some()
     }
 
     fn eval_non_flow_out_taint(&self, target: &StepTarget, in_taint: Taint) -> Taint {

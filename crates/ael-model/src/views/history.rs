@@ -6,9 +6,9 @@ use serde::{Deserialize, Serialize};
 
 use crate::diagnostics::{GoverningDecision, SourceLoc};
 use crate::entity::{AssumptionStatus, Entity, EntityKey, EntityKind};
-use crate::graph::{EdgeRel, Graph, ParsedBound, ParsedTradeoff};
+use crate::graph::{EdgeRel, ParsedBound, ParsedTradeoff};
 use crate::views::contract::ItemError;
-use crate::workspace::{Change, Workspace};
+use crate::workspace::Workspace;
 
 /// Default maximum number of Git provenance commits read by `ael history`.
 pub const DEFAULT_HISTORY_COMMIT_LIMIT: usize = 20;
@@ -70,7 +70,7 @@ impl ChangeRelation {
     }
 }
 
-/// Active [`Change`] deprecating, waiving, or motivated by an entity.
+/// Active [`Change`](crate::workspace::Change) deprecating, waiving, or motivated by an entity.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct HistoryChange {
@@ -204,13 +204,16 @@ impl HistoryReport {
             .owning_component(&entity.key)
             .filter(|cmp| cmp != &entity.key);
 
-        let governing_decisions =
-            history_decisions_for(&ws.graph, &entity.key, owning_component.as_ref());
+        let scope = HistoryScope {
+            workspace: ws,
+            subject: &entity.key,
+            owner: owning_component.as_ref(),
+        };
+        let governing_decisions = scope.governing_decisions();
         let bounds = ws.graph.bounds_for(&entity.key);
         let tradeoffs = ws.graph.tradeoffs_for(&entity.key);
-        let assumptions = collect_assumptions(&ws.graph, &entity.key, &governing_decisions);
-        let active_changes =
-            collect_active_changes(&ws.active_changes, &entity.key, owning_component.as_ref());
+        let assumptions = scope.assumptions(&governing_decisions);
+        let active_changes = scope.active_changes();
 
         let rejected_alternatives = entity
             .as_decision()
@@ -238,116 +241,108 @@ impl HistoryReport {
     }
 }
 
-fn history_decisions_for(
-    graph: &Graph,
-    entity_key: &EntityKey,
-    owning_component: Option<&EntityKey>,
-) -> Vec<GoverningDecision> {
-    let mut direct_targets = BTreeSet::new();
-    direct_targets.insert(entity_key);
-    if let Some(owner) = owning_component {
-        direct_targets.insert(owner);
-    }
-
-    let mut preserved_invariants = BTreeSet::new();
-    for target in &direct_targets {
-        for edge in graph.outgoing(target) {
-            if edge.rel == EdgeRel::Preserves && edge.dst.kind == EntityKind::Invariant {
-                preserved_invariants.insert(&edge.dst);
-            }
-        }
-    }
-
-    let mut decision_keys = BTreeSet::new();
-    for target in &direct_targets {
-        for edge in graph.incoming(target) {
-            if edge.src.kind != EntityKind::Decision {
-                continue;
-            }
-            let matches_direct = edge.rel == EdgeRel::Governs
-                || (edge.rel == EdgeRel::MotivatedBy
-                    && matches!(
-                        target.kind,
-                        EntityKind::Invariant | EntityKind::Constraint | EntityKind::Requirement
-                    ));
-            if matches_direct {
-                decision_keys.insert(&edge.src);
-            }
-        }
-    }
-    for inv in preserved_invariants {
-        for edge in graph.incoming(inv) {
-            if edge.src.kind == EntityKind::Decision
-                && matches!(edge.rel, EdgeRel::Governs | EdgeRel::MotivatedBy)
-            {
-                decision_keys.insert(&edge.src);
-            }
-        }
-    }
-
-    decision_keys
-        .into_iter()
-        .filter_map(|key| GoverningDecision::from_entity(graph.entities.get(key)?))
-        .collect()
+struct HistoryScope<'a> {
+    workspace: &'a Workspace,
+    subject: &'a EntityKey,
+    owner: Option<&'a EntityKey>,
 }
 
-fn collect_assumptions(
-    graph: &Graph,
-    entity_key: &EntityKey,
-    decisions: &[GoverningDecision],
-) -> Vec<HistoryAssumption> {
-    let mut asm_keys = BTreeSet::new();
-    for src in std::iter::once(entity_key).chain(decisions.iter().map(|d| &d.key)) {
-        for edge in graph.outgoing(src) {
-            if edge.rel == EdgeRel::Assumes && edge.dst.kind == EntityKind::Assumption {
-                asm_keys.insert(edge.dst.clone());
+impl HistoryScope<'_> {
+    fn targets(&self) -> impl Iterator<Item = &EntityKey> {
+        std::iter::once(self.subject).chain(self.owner)
+    }
+
+    fn governing_decisions(&self) -> Vec<GoverningDecision> {
+        let graph = &self.workspace.graph;
+        let direct_targets: BTreeSet<_> = self.targets().collect();
+        let mut preserved_invariants = BTreeSet::new();
+        for target in &direct_targets {
+            for edge in graph.outgoing(target) {
+                if edge.rel == EdgeRel::Preserves && edge.dst.kind == EntityKind::Invariant {
+                    preserved_invariants.insert(&edge.dst);
+                }
             }
         }
+
+        let mut decision_keys = BTreeSet::new();
+        for target in &direct_targets {
+            for edge in graph.incoming(target) {
+                if edge.src.kind != EntityKind::Decision {
+                    continue;
+                }
+                let matches_direct = edge.rel == EdgeRel::Governs
+                    || (edge.rel == EdgeRel::MotivatedBy
+                        && matches!(
+                            target.kind,
+                            EntityKind::Invariant
+                                | EntityKind::Constraint
+                                | EntityKind::Requirement
+                        ));
+                if matches_direct {
+                    decision_keys.insert(&edge.src);
+                }
+            }
+        }
+        for inv in preserved_invariants {
+            for edge in graph.incoming(inv) {
+                if edge.src.kind == EntityKind::Decision
+                    && matches!(edge.rel, EdgeRel::Governs | EdgeRel::MotivatedBy)
+                {
+                    decision_keys.insert(&edge.src);
+                }
+            }
+        }
+
+        decision_keys
+            .into_iter()
+            .filter_map(|key| GoverningDecision::from_entity(graph.entities.get(key)?))
+            .collect()
     }
 
-    asm_keys
-        .into_iter()
-        .filter_map(|key| HistoryAssumption::from_entity(graph.entities.get(&key)?))
-        .collect()
-}
+    fn assumptions(&self, decisions: &[GoverningDecision]) -> Vec<HistoryAssumption> {
+        let graph = &self.workspace.graph;
+        let mut asm_keys = BTreeSet::new();
+        for src in std::iter::once(self.subject).chain(decisions.iter().map(|d| &d.key)) {
+            for edge in graph.outgoing(src) {
+                if edge.rel == EdgeRel::Assumes && edge.dst.kind == EntityKind::Assumption {
+                    asm_keys.insert(edge.dst.clone());
+                }
+            }
+        }
 
-fn collect_active_changes(
-    active_changes: &[Change],
-    entity_key: &EntityKey,
-    owning_component: Option<&EntityKey>,
-) -> Vec<HistoryChange> {
-    let mut out = Vec::new();
-    let targets: Vec<&EntityKey> = std::iter::once(entity_key)
-        .chain(owning_component)
-        .collect();
-
-    for chg in active_changes {
-        let mut relations = BTreeSet::new();
-        if chg.deprecates.iter().any(|k| targets.contains(&k)) {
-            relations.insert(ChangeRelation::Deprecated);
-        }
-        if chg.motivated_by.iter().any(|k| targets.contains(&k)) {
-            relations.insert(ChangeRelation::MotivatedBy);
-        }
-        if chg
-            .waivers
-            .iter()
-            .any(|w| w.scope.iter().any(|k| targets.contains(&k)))
-        {
-            relations.insert(ChangeRelation::Waived);
-        }
-        if !relations.is_empty() {
-            out.push(HistoryChange {
-                id: chg.id.clone(),
-                title: chg.title.clone(),
-                statement: chg.statement.clone(),
-                rationale: chg.rationale.clone(),
-                base: chg.base.clone(),
-                relations,
-            });
-        }
+        asm_keys
+            .into_iter()
+            .filter_map(|key| HistoryAssumption::from_entity(graph.entities.get(&key)?))
+            .collect()
     }
-    out
+
+    fn active_changes(&self) -> Vec<HistoryChange> {
+        let mut out = Vec::new();
+        let is_target = |key: &EntityKey| self.targets().any(|target| target == key);
+        for chg in &self.workspace.active_changes {
+            let mut relations = BTreeSet::new();
+            if chg.deprecates.iter().any(is_target) {
+                relations.insert(ChangeRelation::Deprecated);
+            }
+            if chg.motivated_by.iter().any(is_target) {
+                relations.insert(ChangeRelation::MotivatedBy);
+            }
+            if chg.waivers.iter().any(|w| w.scope.iter().any(is_target)) {
+                relations.insert(ChangeRelation::Waived);
+            }
+            if !relations.is_empty() {
+                out.push(HistoryChange {
+                    id: chg.id.clone(),
+                    title: chg.title.clone(),
+                    statement: chg.statement.clone(),
+                    rationale: chg.rationale.clone(),
+                    base: chg.base.clone(),
+                    relations,
+                });
+            }
+        }
+        out
+    }
 }
 
 /// Entity histories and per-target errors in request order.

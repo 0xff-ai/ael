@@ -68,7 +68,9 @@ pub fn workdir_prefix(repo_root: &Path, workdir: &Path) -> Option<String> {
     Some(normalize_repo_path(rel_str).into_owned())
 }
 
-fn strip_repo_prefix<'a>(path: &'a str, prefix: &str) -> Option<&'a str> {
+/// Strip a workdir-relative directory prefix at a path boundary. An empty prefix denotes the root.
+#[must_use]
+pub fn strip_repo_prefix<'a>(path: &'a str, prefix: &str) -> Option<&'a str> {
     if prefix.is_empty() {
         Some(path)
     } else {

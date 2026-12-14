@@ -21,6 +21,25 @@ pub use self::python::PythonLang;
 pub use self::rust::RustLang;
 pub use self::typescript::TypeScriptLang;
 
+fn extract_indexed<M: Default>(
+    lang: &dyn LanguageSpec,
+    path: &Path,
+    source: &str,
+    include_labels: bool,
+    extract: impl FnOnce(&Tree) -> (Vec<SymbolSpan>, M),
+) -> (Vec<SymbolSpan>, Vec<LabelSpan>, M) {
+    let Some(tree) = parse_tree(&lang.ts_language(path), source) else {
+        return Default::default();
+    };
+    let (symbols, module) = extract(&tree);
+    let labels = if include_labels {
+        extract_comment_labels_from_tree(tree.root_node(), path, source, lang.comment_node_kinds())
+    } else {
+        Vec::new()
+    };
+    (symbols, labels, module)
+}
+
 /// Pluggable language specification combining Tree-sitter grammar, bundled `.scm` query
 /// extraction, `@ael-label` comment scanning, and language-specific import resolution.
 pub trait LanguageSpec: Send + Sync {

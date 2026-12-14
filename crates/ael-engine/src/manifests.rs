@@ -64,15 +64,12 @@ impl ManifestFacts {
     /// Discover build units and `CODEOWNERS` rules under `repo_root`.
     #[must_use]
     pub fn discover(repo_root: &Path) -> Self {
-        let mut units = Vec::new();
-        let mut seen = BTreeSet::new();
-
-        discover_cargo(repo_root, &mut units, &mut seen);
-        discover_package_json(repo_root, &mut units, &mut seen);
-        discover_go_mod(repo_root, &mut units, &mut seen);
-        discover_pyproject(repo_root, &mut units, &mut seen);
-
-        units.sort_by(|a, b| a.root.cmp(&b.root).then_with(|| a.name.cmp(&b.name)));
+        let mut discovery = UnitDiscovery::new(repo_root, Vec::new());
+        discovery.discover_cargo();
+        discovery.discover_package_json();
+        discovery.discover_go_mod();
+        discovery.discover_pyproject();
+        let units = discovery.finish();
         let (codeowners_file, codeowners) = discover_codeowners(repo_root);
         Self {
             units,
@@ -88,51 +85,9 @@ impl ManifestFacts {
     /// ignored directory, such as a module under `examples/`, encloses no indexed file and adds
     /// no unit.
     pub fn add_nested_units(&mut self, repo_root: &Path, index: &SymbolIndex) {
-        let mut seen: BTreeSet<(BuildUnitKind, String)> = self
-            .units
-            .iter()
-            .map(|unit| (unit.kind, unit.root.clone()))
-            .collect();
-        let holds_files = |root: &str| {
-            index.parsed_files().any(|file| {
-                file.strip_prefix(root)
-                    .is_some_and(|rest| rest.starts_with('/'))
-            })
-        };
-        for (root, module) in index.go_modules() {
-            if !root.is_empty() && holds_files(root) {
-                let (name, root) = (module.to_owned(), root.to_owned());
-                push_unit(
-                    &mut self.units,
-                    &mut seen,
-                    name,
-                    BuildUnitKind::Go,
-                    root,
-                    Vec::new(),
-                );
-            }
-        }
-        for root in index.python_projects() {
-            if root.is_empty() || !holds_files(root) {
-                continue;
-            }
-            let Some(name) = fs::read_to_string(repo_root.join(root).join("pyproject.toml"))
-                .ok()
-                .and_then(|raw| pyproject_name(&raw))
-            else {
-                continue;
-            };
-            push_unit(
-                &mut self.units,
-                &mut seen,
-                name,
-                BuildUnitKind::Python,
-                root.to_owned(),
-                Vec::new(),
-            );
-        }
-        self.units
-            .sort_by(|a, b| a.root.cmp(&b.root).then_with(|| a.name.cmp(&b.name)));
+        let mut discovery = UnitDiscovery::new(repo_root, std::mem::take(&mut self.units));
+        discovery.discover_nested(index);
+        self.units = discovery.finish();
     }
 
     /// Return the longest matching build unit for a repo-relative file path, if any.
@@ -152,26 +107,170 @@ impl ManifestFacts {
     }
 }
 
-fn push_unit(
-    units: &mut Vec<BuildUnit>,
-    seen: &mut BTreeSet<(BuildUnitKind, String)>,
-    name: String,
-    kind: BuildUnitKind,
-    root: String,
-    exports: Vec<String>,
-) {
-    let norm_root = if root.is_empty() {
-        ".".to_owned()
-    } else {
-        normalize_repo_path(&root).into_owned()
-    };
-    if seen.insert((kind, norm_root.clone())) {
-        units.push(BuildUnit {
-            name,
-            kind,
-            root: norm_root,
-            exports,
-        });
+struct UnitDiscovery<'a> {
+    root: &'a Path,
+    units: Vec<BuildUnit>,
+    seen: BTreeSet<(BuildUnitKind, String)>,
+}
+
+impl<'a> UnitDiscovery<'a> {
+    fn new(root: &'a Path, units: Vec<BuildUnit>) -> Self {
+        let seen = units
+            .iter()
+            .map(|unit| (unit.kind, unit.root.clone()))
+            .collect();
+        Self { root, units, seen }
+    }
+
+    fn finish(mut self) -> Vec<BuildUnit> {
+        self.units
+            .sort_by(|a, b| a.root.cmp(&b.root).then_with(|| a.name.cmp(&b.name)));
+        self.units
+    }
+
+    fn push(&mut self, name: String, kind: BuildUnitKind, root: String, exports: Vec<String>) {
+        let norm_root = if root.is_empty() {
+            ".".to_owned()
+        } else {
+            normalize_repo_path(&root).into_owned()
+        };
+        if self.seen.insert((kind, norm_root.clone())) {
+            self.units.push(BuildUnit {
+                name,
+                kind,
+                root: norm_root,
+                exports,
+            });
+        }
+    }
+
+    fn discover_cargo(&mut self) {
+        let manifest_path = self.root.join("Cargo.toml");
+        let Ok(raw) = fs::read_to_string(&manifest_path) else {
+            return;
+        };
+        let Ok(doc) = raw.parse::<toml::Table>() else {
+            return;
+        };
+        if let Some(members) = doc
+            .get("workspace")
+            .and_then(|w| w.get("members"))
+            .and_then(|m| m.as_array())
+        {
+            for member in members.iter().filter_map(toml::Value::as_str) {
+                for rel_dir in expand_member_pattern(self.root, member) {
+                    let member_toml = self.root.join(&rel_dir).join("Cargo.toml");
+                    if let Ok(mraw) = fs::read_to_string(&member_toml)
+                        && let Ok(mdoc) = mraw.parse::<toml::Table>()
+                    {
+                        let name = mdoc
+                            .get("package")
+                            .and_then(|p| p.get("name"))
+                            .and_then(toml::Value::as_str)
+                            .map(str::to_owned)
+                            .unwrap_or_else(|| {
+                                rel_dir.rsplit('/').next().unwrap_or(&rel_dir).to_owned()
+                            });
+                        self.push(name, BuildUnitKind::Cargo, rel_dir, Vec::new());
+                    }
+                }
+            }
+        }
+        if let Some(name) = doc
+            .get("package")
+            .and_then(|p| p.get("name"))
+            .and_then(toml::Value::as_str)
+        {
+            self.push(
+                name.to_owned(),
+                BuildUnitKind::Cargo,
+                ".".to_owned(),
+                Vec::new(),
+            );
+        }
+    }
+
+    fn discover_package_json(&mut self) {
+        let pkg_path = self.root.join("package.json");
+        let Ok(raw) = fs::read_to_string(&pkg_path) else {
+            return;
+        };
+        let Ok(doc) = serde_json::from_str::<PackageJson>(&raw) else {
+            return;
+        };
+        let root_name = doc.name.clone();
+        let root_exports = doc.export_keys();
+        for pattern in doc.workspace_patterns() {
+            for rel_dir in expand_member_pattern(self.root, &pattern) {
+                let member_pkg = self.root.join(&rel_dir).join("package.json");
+                if let Ok(mraw) = fs::read_to_string(&member_pkg)
+                    && let Ok(mdoc) = serde_json::from_str::<PackageJson>(&mraw)
+                {
+                    let exports = mdoc.export_keys();
+                    let name = mdoc.name.unwrap_or_else(|| {
+                        rel_dir.rsplit('/').next().unwrap_or(&rel_dir).to_owned()
+                    });
+                    self.push(name, BuildUnitKind::Npm, rel_dir, exports);
+                }
+            }
+        }
+        if let Some(name) = root_name {
+            self.push(name, BuildUnitKind::Npm, ".".to_owned(), root_exports);
+        }
+    }
+
+    fn discover_go_mod(&mut self) {
+        let go_mod = self.root.join("go.mod");
+        let Ok(raw) = fs::read_to_string(&go_mod) else {
+            return;
+        };
+        for line in raw.lines() {
+            let trimmed = line.trim();
+            if let Some(rest) = trimmed.strip_prefix("module ") {
+                let name = rest.trim().trim_matches('"').to_owned();
+                if !name.is_empty() {
+                    self.push(name, BuildUnitKind::Go, ".".to_owned(), Vec::new());
+                }
+                break;
+            }
+        }
+    }
+
+    fn discover_pyproject(&mut self) {
+        let pyproject = self.root.join("pyproject.toml");
+        let Ok(raw) = fs::read_to_string(&pyproject) else {
+            return;
+        };
+        if let Some(name) = pyproject_name(&raw) {
+            self.push(name, BuildUnitKind::Python, ".".to_owned(), Vec::new());
+        }
+    }
+
+    fn discover_nested(&mut self, index: &SymbolIndex) {
+        let holds_files = |root: &str| {
+            index.parsed_files().any(|file| {
+                file.strip_prefix(root)
+                    .is_some_and(|rest| rest.starts_with('/'))
+            })
+        };
+        for (root, module) in index.go_modules() {
+            if !root.is_empty() && holds_files(root) {
+                let (name, root) = (module.to_owned(), root.to_owned());
+                self.push(name, BuildUnitKind::Go, root, Vec::new());
+            }
+        }
+        for root in index.python_projects() {
+            if root.is_empty() || !holds_files(root) {
+                continue;
+            }
+            let Some(name) = fs::read_to_string(self.root.join(root).join("pyproject.toml"))
+                .ok()
+                .and_then(|raw| pyproject_name(&raw))
+            else {
+                continue;
+            };
+            self.push(name, BuildUnitKind::Python, root.to_owned(), Vec::new());
+        }
     }
 }
 
@@ -204,58 +303,6 @@ fn expand_member_pattern(repo_root: &Path, pattern: &str) -> Vec<String> {
         vec![trimmed.to_owned()]
     } else {
         Vec::new()
-    }
-}
-
-fn discover_cargo(
-    repo_root: &Path,
-    units: &mut Vec<BuildUnit>,
-    seen: &mut BTreeSet<(BuildUnitKind, String)>,
-) {
-    let manifest_path = repo_root.join("Cargo.toml");
-    let Ok(raw) = fs::read_to_string(&manifest_path) else {
-        return;
-    };
-    let Ok(doc) = raw.parse::<toml::Table>() else {
-        return;
-    };
-    if let Some(members) = doc
-        .get("workspace")
-        .and_then(|w| w.get("members"))
-        .and_then(|m| m.as_array())
-    {
-        for member in members.iter().filter_map(toml::Value::as_str) {
-            for rel_dir in expand_member_pattern(repo_root, member) {
-                let member_toml = repo_root.join(&rel_dir).join("Cargo.toml");
-                if let Ok(mraw) = fs::read_to_string(&member_toml)
-                    && let Ok(mdoc) = mraw.parse::<toml::Table>()
-                {
-                    let name = mdoc
-                        .get("package")
-                        .and_then(|p| p.get("name"))
-                        .and_then(toml::Value::as_str)
-                        .map(str::to_owned)
-                        .unwrap_or_else(|| {
-                            rel_dir.rsplit('/').next().unwrap_or(&rel_dir).to_owned()
-                        });
-                    push_unit(units, seen, name, BuildUnitKind::Cargo, rel_dir, Vec::new());
-                }
-            }
-        }
-    }
-    if let Some(name) = doc
-        .get("package")
-        .and_then(|p| p.get("name"))
-        .and_then(toml::Value::as_str)
-    {
-        push_unit(
-            units,
-            seen,
-            name.to_owned(),
-            BuildUnitKind::Cargo,
-            ".".to_owned(),
-            Vec::new(),
-        );
     }
 }
 
@@ -303,95 +350,6 @@ impl PackageJson {
             Some(PackageWorkspaces::Object { packages }) => packages,
             _ => Vec::new(),
         }
-    }
-}
-
-fn discover_package_json(
-    repo_root: &Path,
-    units: &mut Vec<BuildUnit>,
-    seen: &mut BTreeSet<(BuildUnitKind, String)>,
-) {
-    let pkg_path = repo_root.join("package.json");
-    let Ok(raw) = fs::read_to_string(&pkg_path) else {
-        return;
-    };
-    let Ok(doc) = serde_json::from_str::<PackageJson>(&raw) else {
-        return;
-    };
-    let root_name = doc.name.clone();
-    let root_exports = doc.export_keys();
-    for pattern in doc.workspace_patterns() {
-        for rel_dir in expand_member_pattern(repo_root, &pattern) {
-            let member_pkg = repo_root.join(&rel_dir).join("package.json");
-            if let Ok(mraw) = fs::read_to_string(&member_pkg)
-                && let Ok(mdoc) = serde_json::from_str::<PackageJson>(&mraw)
-            {
-                let exports = mdoc.export_keys();
-                let name = mdoc
-                    .name
-                    .unwrap_or_else(|| rel_dir.rsplit('/').next().unwrap_or(&rel_dir).to_owned());
-                push_unit(units, seen, name, BuildUnitKind::Npm, rel_dir, exports);
-            }
-        }
-    }
-    if let Some(name) = root_name {
-        push_unit(
-            units,
-            seen,
-            name,
-            BuildUnitKind::Npm,
-            ".".to_owned(),
-            root_exports,
-        );
-    }
-}
-
-fn discover_go_mod(
-    repo_root: &Path,
-    units: &mut Vec<BuildUnit>,
-    seen: &mut BTreeSet<(BuildUnitKind, String)>,
-) {
-    let go_mod = repo_root.join("go.mod");
-    let Ok(raw) = fs::read_to_string(&go_mod) else {
-        return;
-    };
-    for line in raw.lines() {
-        let trimmed = line.trim();
-        if let Some(rest) = trimmed.strip_prefix("module ") {
-            let name = rest.trim().trim_matches('"').to_owned();
-            if !name.is_empty() {
-                push_unit(
-                    units,
-                    seen,
-                    name,
-                    BuildUnitKind::Go,
-                    ".".to_owned(),
-                    Vec::new(),
-                );
-            }
-            break;
-        }
-    }
-}
-
-fn discover_pyproject(
-    repo_root: &Path,
-    units: &mut Vec<BuildUnit>,
-    seen: &mut BTreeSet<(BuildUnitKind, String)>,
-) {
-    let pyproject = repo_root.join("pyproject.toml");
-    let Ok(raw) = fs::read_to_string(&pyproject) else {
-        return;
-    };
-    if let Some(name) = pyproject_name(&raw) {
-        push_unit(
-            units,
-            seen,
-            name,
-            BuildUnitKind::Python,
-            ".".to_owned(),
-            Vec::new(),
-        );
     }
 }
 

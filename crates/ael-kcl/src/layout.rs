@@ -475,6 +475,20 @@ pub(crate) fn write_if_changed(path: &Path, content: &str) -> Result<()> {
     }
 }
 
+pub(crate) fn normalize_lexical(path: &Path) -> PathBuf {
+    let mut out = PathBuf::new();
+    for comp in path.components() {
+        match comp {
+            Component::CurDir => {}
+            Component::ParentDir => {
+                out.pop();
+            }
+            other => out.push(other.as_os_str()),
+        }
+    }
+    out
+}
+
 /// Resolve a path to a canonical form; WASI preview1 has no `realpath`, so on `wasm32`
 /// verify existence via `metadata` and lexically normalize `.`/`..` components.
 pub(crate) fn canonicalize_path(path: &Path) -> std::io::Result<PathBuf> {
@@ -485,17 +499,7 @@ pub(crate) fn canonicalize_path(path: &Path) -> std::io::Result<PathBuf> {
     #[cfg(target_arch = "wasm32")]
     {
         fs::metadata(path)?;
-        let mut out = PathBuf::new();
-        for comp in path.components() {
-            match comp {
-                Component::CurDir => {}
-                Component::ParentDir => {
-                    out.pop();
-                }
-                other => out.push(other),
-            }
-        }
-        Ok(out)
+        Ok(normalize_lexical(path))
     }
 }
 

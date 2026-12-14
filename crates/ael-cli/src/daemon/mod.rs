@@ -28,8 +28,7 @@ use tokio::process::{Child, Command as TokioCommand};
 use tokio::sync::{Mutex, Notify};
 
 use self::client::{
-    DaemonClient, current_binary_id, ensure_runtime_dir, info_path_for, read_daemon_info,
-    runtime_dir_for, socket_path_for, stop_existing_daemon,
+    DaemonClient, DaemonPaths, current_binary_id, ensure_runtime_dir, stop_existing_daemon,
 };
 use self::protocol::DaemonInfo;
 pub(crate) use self::router::NamedWorkspace;
@@ -140,10 +139,11 @@ async fn run_daemon(cfg: DaemonRunConfig) -> Result<()> {
         }
     };
 
+    let paths = DaemonPaths::new(&canonical_root);
     if cfg.foreground {
-        let _ = stop_existing_daemon(&canonical_root).await;
+        let _ = stop_existing_daemon(&paths).await;
     } else {
-        if let Some(existing) = read_daemon_info(&canonical_root)
+        if let Some(existing) = paths.read_info()
             && DaemonClient::new(existing.socket).health().await.is_ok()
         {
             bail!(
@@ -152,7 +152,7 @@ async fn run_daemon(cfg: DaemonRunConfig) -> Result<()> {
                 canonical_root.display()
             );
         }
-        let existing_sock = socket_path_for(&canonical_root);
+        let existing_sock = paths.socket();
         if let Ok(health) = DaemonClient::new(existing_sock).health().await {
             bail!(
                 "an ael server (pid {}) is already running for {}",
@@ -162,10 +162,10 @@ async fn run_daemon(cfg: DaemonRunConfig) -> Result<()> {
         }
     }
 
-    let run_dir = runtime_dir_for(&canonical_root);
-    ensure_runtime_dir(&run_dir)?;
+    let run_dir = paths.dir();
+    ensure_runtime_dir(run_dir)?;
 
-    let socket_path = socket_path_for(&canonical_root);
+    let socket_path = paths.socket();
     let _ = fs::remove_file(&socket_path);
     let uds_listener = ControlListener::bind(&socket_path)
         .with_context(|| format!("binding control endpoint {}", socket_path.display()))?;
@@ -211,8 +211,8 @@ async fn run_daemon(cfg: DaemonRunConfig) -> Result<()> {
         socket: socket_path.clone(),
         http_url: advertised_url.clone(),
     };
-    let info_path = info_path_for(&canonical_root);
-    let mut pending = tempfile::NamedTempFile::new_in(&run_dir)?;
+    let info_path = paths.info();
+    let mut pending = tempfile::NamedTempFile::new_in(run_dir)?;
     serde_json::to_writer_pretty(&mut pending, &info)?;
     pending.persist(&info_path)?;
 
@@ -282,7 +282,7 @@ async fn run_daemon(cfg: DaemonRunConfig) -> Result<()> {
     // takes over `daemon.json`, or the idle timeout expires (when enabled).
     {
         let watchdog_state = Arc::clone(&state);
-        let root_check = canonical_root.clone();
+        let paths = paths.clone();
         let my_pid = std::process::id();
         let limit = cfg.idle_secs;
         let check_idle = limit > 0 && tcp_listener.is_none();
@@ -292,8 +292,8 @@ async fn run_daemon(cfg: DaemonRunConfig) -> Result<()> {
             interval.tick().await;
             loop {
                 interval.tick().await;
-                let worktree_alive = root_check.join(".ael").is_dir();
-                let owns_info = read_daemon_info(&root_check).is_some_and(|cur| cur.pid == my_pid);
+                let worktree_alive = canonical_root.join(".ael").is_dir();
+                let owns_info = paths.read_info().is_some_and(|cur| cur.pid == my_pid);
                 let idle_expired = check_idle && watchdog_state.idle_secs() >= limit;
                 if !worktree_alive || !owns_info || idle_expired {
                     watchdog_state.request_shutdown();
@@ -347,7 +347,10 @@ async fn run_daemon(cfg: DaemonRunConfig) -> Result<()> {
 
     // Metadata removal marks the end of socket cleanup. Leave the startup lock at its
     // original inode so processes waiting for it still share the same lock.
-    if read_daemon_info(&canonical_root).is_some_and(|cur| cur.pid == std::process::id()) {
+    if paths
+        .read_info()
+        .is_some_and(|cur| cur.pid == std::process::id())
+    {
         let _ = fs::remove_file(&socket_path);
         let _ = fs::remove_file(&info_path);
     }
