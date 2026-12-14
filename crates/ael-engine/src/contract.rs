@@ -353,12 +353,18 @@ impl<'b, 'a> ContractWorkspace<'b, 'a> {
                 None,
             )
         };
+        let verified = bound.entities_for_verifier_path(file, bound.index());
+        let unverified_gaps = rules.unverified_gaps(
+            graph,
+            &local_entities,
+            &primary,
+            verified.iter().map(|entity| &entity.key),
+        );
         // A test file, or a non-code file such as a proof, can itself be a bound verifier.
         if matches!(kind, FileKind::Test | FileKind::Other) {
-            let entities = bound.entities_for_verifier_path(file, bound.index());
             for verifier in bound_verifiers(
                 bound,
-                entities.into_iter().map(|entity| &entity.key),
+                verified.into_iter().map(|entity| &entity.key),
                 Some(file),
             ) {
                 let seen = verifiers.iter().any(|known| {
@@ -419,6 +425,7 @@ impl<'b, 'a> ContractWorkspace<'b, 'a> {
                 assumptions: rules.assumptions,
                 verifiers,
                 component_verifiers,
+                unverified_gaps,
                 tests,
                 under_test,
                 also_in_scope: AlsoInScopeDto::default(),

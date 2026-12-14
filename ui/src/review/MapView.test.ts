@@ -10,6 +10,7 @@ const baseMap = (): MapReport => ({
   system: 'AEL',
   corpus_status: 'complete',
   total_entities: 137,
+  unverified_gaps: 0,
   lock_status: 'present',
   components: [
     {

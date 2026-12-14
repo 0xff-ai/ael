@@ -112,6 +112,13 @@ OP {{ id }}: {% if full %}{{ operation.title }} — {% endif %}{{ operation.stat
 {%- endfor %}
 {%- endif %}
 
+{%- if !contract.unverified_gaps.is_empty() %}
+## UNVERIFIED GAPS
+{%- for gap in contract.unverified_gaps %}
+- `{{ gap.entity }}`{% if gap.partial %} (partial){% endif %}: {{ gap.reason }}
+{%- endfor %}
+{%- endif %}
+
 ## Verify after editing
 {%- if contract.verifiers.is_empty() %}
 {%- if !contract.component_verifiers.is_empty() %}

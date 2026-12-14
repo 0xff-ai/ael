@@ -112,6 +112,7 @@ mod tests {
                 packages: None,
                 code: vec![],
                 verified_by: vec![],
+                unverified: Vec::new(),
                 loc: None,
             });
             entities.push(component);

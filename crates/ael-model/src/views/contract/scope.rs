@@ -4,7 +4,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use super::{
     AlsoInScopeDto, CodeBindingDto, DecisionRefDto, EditContract, OwnerRef, ScopeLevel,
-    ScopedRuleDto, reference_ids,
+    ScopedRuleDto, UnverifiedGap, reference_ids,
 };
 use crate::entity::{EntityBody, EntityKey, EntityKind};
 use crate::graph::{EdgeRel, Graph};
@@ -173,6 +173,25 @@ impl<'a> ScopedRules<'a> {
             .collect()
     }
 
+    /// Gaps apply through every scope, independently of the direct verifier fallback.
+    #[must_use]
+    pub fn unverified_gaps<'s>(
+        &'s self,
+        graph: &'s Graph,
+        local: &BTreeSet<&'s EntityKey>,
+        primary: &BTreeSet<&'s EntityKey>,
+        verified: impl Iterator<Item = &'s EntityKey>,
+    ) -> Vec<UnverifiedGap> {
+        let subjects = local
+            .iter()
+            .chain(primary)
+            .chain(self.invariants.keys())
+            .chain(self.constraints.keys())
+            .copied()
+            .chain(verified);
+        UnverifiedGap::collect(graph, graph.applicable_subjects(subjects))
+    }
+
     /// A rule can apply through scope or a multi-file flow without this file enforcing it.
     /// Direct verifiers cover locally bound code and the invariants its operations preserve.
     pub fn direct_verifier_owners<'s>(
@@ -230,6 +249,7 @@ impl EditContract {
                 .map(String::as_str),
         );
         listed.extend(self.invariants.iter().map(|rule| rule.entity.as_str()));
+        listed.extend(self.unverified_gaps.iter().map(|gap| gap.entity.as_str()));
         listed.extend(self.constraints.iter().map(|rule| rule.entity.as_str()));
         listed.extend(
             self.dependencies

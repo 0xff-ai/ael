@@ -95,6 +95,7 @@ fn ibind(
         packages: None,
         code,
         verified_by,
+        unverified: Vec::new(),
         loc: None,
     }
 }
@@ -2800,4 +2801,37 @@ fn statement_edits_route_to_contract_text_changes_while_structural_weakening_bre
     assert!(breaking.contains(&("invariant.wal_flush".to_string(), "category".to_string())));
     assert!(breaking.contains(&("invariant.wal_flush".to_string(), "scope".to_string())));
     assert_eq!(diff_weak.contract_text_changes.len(), 1);
+}
+
+#[test]
+fn declared_gap_leaves_the_bounded_measure_and_verifier_count_independent() {
+    let mut binding = ibind(K::Invariant, "latency", &[], vec![], vec![]);
+    binding.unverified.push(crate::entity::Gap {
+        reason: "No tail latency sample".into(),
+    });
+    let graph = Scn::new()
+        .cmp("api")
+        .measure("p99", "api", "ms")
+        .entity(
+            K::Invariant,
+            "latency",
+            json!({
+                "category":"safety", "scope":[rc("api")],
+                "bounds":[{"measure":rmsr("p99"),"op":"<=","limit":200}]
+            }),
+        )
+        .impl_bind(binding)
+        .build();
+    let invariant = key(K::Invariant, "latency");
+    assert!(graph.has_declared_gaps_for(&invariant));
+    assert!(!graph.has_verifiers_for(&invariant));
+    assert!(
+        graph
+            .entities_with(Rule::LintUnverifiedInvariant)
+            .is_empty()
+    );
+    assert_eq!(
+        graph.entities_with(Rule::LintUnverifiedMeasure),
+        ["measure.p99"]
+    );
 }

@@ -71,6 +71,33 @@ pub enum ItemErrorCode {
     WorkspaceError,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+pub struct UnverifiedGap {
+    pub entity: String,
+    pub reason: String,
+    pub partial: bool,
+}
+
+impl UnverifiedGap {
+    pub fn collect<'a>(
+        graph: &Graph,
+        subjects: impl IntoIterator<Item = &'a EntityKey>,
+    ) -> Vec<Self> {
+        let mut gaps = Vec::new();
+        for key in subjects {
+            if let Some(binding) = graph.impl_bindings.get(key) {
+                gaps.extend(binding.unverified.iter().map(|gap| Self {
+                    entity: key.to_string(),
+                    reason: gap.reason.clone(),
+                    partial: binding.has_verifiers(),
+                }));
+            }
+        }
+        gaps
+    }
+}
+
 /// Local obligations for a repository file or directory.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
@@ -108,6 +135,8 @@ pub struct EditContract {
     /// verifier covers this file.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub component_verifiers: Vec<BoundVerifierDto>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub unverified_gaps: Vec<UnverifiedGap>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub tests: Vec<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]

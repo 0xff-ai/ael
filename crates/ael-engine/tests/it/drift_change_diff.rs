@@ -1141,7 +1141,7 @@ impl.Bind(ref.invariant("durable")) {
         "restoring source back to base lock hash must be a clean restoration: {restored:?}"
     );
 
-    // 4. Remove the bound check in `.ael/system.k`: non-blocking `LockedChange (RemovedOrRepointed)`.
+    // The last verifier is both a semantic break and a reviewable lock change.
     repo.spec(
         "system.k",
         r#"import ael
@@ -1160,10 +1160,12 @@ impl.Bind(ref.component("core")) { owns = [impl.glob("src/**")] }
     let removed_check = engine
         .diff(&GitRev::parse(&v1).unwrap(), &DiffTarget::Worktree)
         .unwrap();
-    assert!(
-        !removed_check.has_breaking_changes(),
-        "removing check binding touches .ael/ (CODEOWNERS) and is advisory: {:?}",
-        removed_check.diff.breaking_changes
+    assert_eq!(
+        removed_check.diff.breaking_changes,
+        [BreakingChange::FieldChanged {
+            key: EntityKey::new(EntityKind::Invariant, "durable"),
+            field: "impl.verified_by".into(),
+        }]
     );
     assert_eq!(removed_check.locked_changes.len(), 1);
     assert_eq!(
