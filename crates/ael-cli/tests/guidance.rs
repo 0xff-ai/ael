@@ -105,3 +105,44 @@ fn code_remedies_leave_binding_changes_for_review() {
     }
     assert!(!Rule::LockNeedsUpdate.guidance().1.contains("maintainer"));
 }
+
+#[test]
+fn routed_import_repairs_match_for_one_or_many_callers() {
+    let repo = TestRepo::new();
+    repo.with_kcl_mod("fixture", &[])
+        .spec(
+            "system.k",
+            r#"import ael
+import ael.impl
+import ael.ref
+ael.Component("legacy") { title = "Legacy", statement = "Legacy services." }
+ael.Component("caller") {
+    title = "Caller", statement = "Independent caller."
+    forbids = [ael.Forbid(ref.component("legacy")) {
+        per = [ref.constraint("standalone")]
+        reason = "Keep the caller independent."
+    }]
+}
+ael.Constraint("standalone") {
+    category = "platform", title = "Standalone", statement = "Use standalone services."
+    scope = [ref.component("caller")]
+}
+impl.Bind(ref.component("caller")) { owns = [impl.glob("caller/**")] }
+impl.Bind(ref.component("legacy")) { owns = [impl.glob("legacy/**")] }
+"#,
+        )
+        .write("caller/server.h", "#include \"../legacy/ae.h\"\n")
+        .write("legacy/ae.h", "void ae(void);");
+    for file in ["caller/a.c", "caller/b.c"] {
+        repo.write(file, "#include \"server.h\"\n");
+        let output = run_ael(repo.root(), &["check"]);
+        assert_eq!(output.status.code(), Some(1));
+        let text = String::from_utf8(output.stdout).unwrap();
+        assert_eq!(
+            text.matches("Narrow the imports or re-exports in `caller/server.h`")
+                .count(),
+            1,
+            "{text}"
+        );
+    }
+}

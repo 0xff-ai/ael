@@ -190,19 +190,17 @@ fn diagnostic_text_views(diagnostics: &[AgentDiagnostic]) -> Vec<DiagnosticTextV
     }
     let mut emitted = BTreeSet::new();
     diagnostics.iter().zip(routes).filter_map(|(diag, route)| {
-        let Some((route, count)) = route
-            .map(|route| {
-                let count = files_by_route[&route.key()].len();
-                (route, count)
-            })
-            .filter(|(_, count)| *count > 1)
-        else {
-            return Some(DiagnosticTextView::from_diag(diag));
-        };
-        if !emitted.insert(route.key()) {
+        let mut view = DiagnosticTextView::from_diag(diag);
+        let Some(route) = route else { return Some(view); };
+        let count = files_by_route[&route.key()].len();
+        if count > 1 && !emitted.insert(route.key()) {
             return None;
         }
-        let mut view = DiagnosticTextView::from_diag(diag);
+        view.hint = Some(format!(
+            "Narrow the imports or re-exports in `{}` or import the allowed dependency directly.",
+            route.route,
+        ));
+        if count == 1 { return Some(view); }
         view.message = format!(
             "{} -> {} ({count} files via {})",
             route.source, route.target, route.route,
@@ -210,13 +208,7 @@ fn diagnostic_text_views(diagnostics: &[AgentDiagnostic]) -> Vec<DiagnosticTextV
         view.witness = Some(format!(
             "{} -> {}:{} -> {}", route.file, route.route, route.line, route.origin,
         ));
-        view.hint = Some(format!(
-            "Conflicts with shared header/barrel `{}`; narrow the include/re-export or remove this import forbid.",
-            route.route,
-        ));
         view.loc = None;
-        view.fix_in_code = None;
-        view.escalate_hint = None;
         Some(view)
     }).collect()
 }
