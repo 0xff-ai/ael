@@ -14,10 +14,10 @@ import {
   ArrowsOutSimpleIcon,
   CaretRightIcon,
   KeyIcon,
-  LockSimpleIcon,
   MinusIcon,
   PlusIcon,
   ProhibitIcon,
+  PushPinSimpleIcon,
   ShieldCheckIcon,
   ShieldWarningIcon,
 } from '@phosphor-icons/react';
@@ -976,7 +976,7 @@ function Corner({
 }) {
   const shown =
     trust.length > 0 ||
-    (marks !== undefined && (marks.findings > 0 || marks.diff !== undefined || marks.locked));
+    (marks !== undefined && (marks.findings > 0 || marks.diff !== undefined || marks.pinned));
   if (!shown) return null;
   return (
     <span
@@ -987,7 +987,7 @@ function Corner({
   );
 }
 
-/** A node's mark glyphs (finding, diff letter, lock) and trust glyphs. */
+/** A node's mark glyphs (finding, diff letter, pin) and trust glyphs. */
 export function Glyphs({ marks, trust }: { marks?: NodeMarks; trust: readonly TrustMark[] }) {
   if (marks === undefined && trust.length === 0) return null;
   return (
@@ -996,7 +996,7 @@ export function Glyphs({ marks, trust }: { marks?: NodeMarks; trust: readonly Tr
       {marks?.diff !== undefined && (
         <span className="t-mono-s bg-invert px-0.5 text-on-invert">{DIFF_LETTER[marks.diff]}</span>
       )}
-      {marks?.locked === true && <LockSimpleIcon size={12} />}
+      {marks?.pinned === true && <PushPinSimpleIcon size={12} />}
       {trust.map((t) => (
         <span key={t}>{TRUST_ICON[t]}</span>
       ))}

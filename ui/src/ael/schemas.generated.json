@@ -90,7 +90,7 @@
           "drift/signature-changed",
           "drift/label-modified",
           "drift/verifier-modified",
-          "lock/needs-update",
+          "pin/needs-update",
           "verify/rerun-required",
           "lint/orphan-requirement",
           "lint/unverified-invariant",
@@ -146,7 +146,7 @@
         "type": "string"
       },
       "governing_decisions": {
-        "description": "Decisions behind this diagnostic, usually those that govern its entity or that entity's\ncomponent. For `arch/forbidden-dep`, the decisions behind the `forbids` entry. For a\nchanged or unlocked anchor, also the decisions behind the invariants the entity preserves.",
+        "description": "Decisions behind this diagnostic, usually those that govern its entity or that entity's\ncomponent. For `arch/forbidden-dep`, the decisions behind the `forbids` entry. For a\nchanged or unpinned anchor, also the decisions behind the invariants the entity preserves.",
         "items": {
           "$ref": "#/$defs/GoverningDecision"
         },
@@ -202,7 +202,7 @@
             "type": "string"
           },
           "governing_decisions": {
-            "description": "Decisions behind this diagnostic, usually those that govern its entity or that entity's\ncomponent. For `arch/forbidden-dep`, the decisions behind the `forbids` entry. For a\nchanged or unlocked anchor, also the decisions behind the invariants the entity preserves.",
+            "description": "Decisions behind this diagnostic, usually those that govern its entity or that entity's\ncomponent. For `arch/forbidden-dep`, the decisions behind the `forbids` entry. For a\nchanged or unpinned anchor, also the decisions behind the invariants the entity preserves.",
             "items": {
               "$ref": "#/$defs/GoverningDecision"
             },
@@ -304,7 +304,7 @@
           "code_boundaries": {
             "$ref": "#/$defs/PhaseState"
           },
-          "drift_and_locks": {
+          "drift_and_pins": {
             "$ref": "#/$defs/PhaseState"
           },
           "spec_compile": {
@@ -314,7 +314,7 @@
             "$ref": "#/$defs/PhaseState"
           }
         },
-        "required": ["spec_compile", "static_graph", "code_boundaries", "drift_and_locks"],
+        "required": ["spec_compile", "static_graph", "code_boundaries", "drift_and_pins"],
         "type": "object"
       },
       "CoverageSummary": {
@@ -339,7 +339,7 @@
       },
       "Diagnostic": {
         "additionalProperties": false,
-        "description": "Validation, grounding, lock, or lint diagnostic.",
+        "description": "Validation, grounding, pin, or lint diagnostic.",
         "properties": {
           "entity": {
             "anyOf": [
@@ -495,7 +495,7 @@
           "drift/signature-changed",
           "drift/label-modified",
           "drift/verifier-modified",
-          "lock/needs-update",
+          "pin/needs-update",
           "verify/rerun-required",
           "lint/orphan-requirement",
           "lint/unverified-invariant",
@@ -2075,8 +2075,8 @@
           "file": {
             "type": "string"
           },
-          "locked": {
-            "description": "What `.ael/ael.lock` records for a [`ResolvedAnchor`]: a signature, a verifier, or a label.",
+          "pinned": {
+            "description": "What `.ael/ael.pins` records for a [`ResolvedAnchor`]: a signature, a verifier, or a label.",
             "enum": ["signature", "verifier", "label"],
             "type": "string"
           },
@@ -2731,7 +2731,7 @@
       },
       "Diagnostic": {
         "additionalProperties": false,
-        "description": "Validation, grounding, lock, or lint diagnostic.",
+        "description": "Validation, grounding, pin, or lint diagnostic.",
         "properties": {
           "entity": {
             "anyOf": [
@@ -2982,9 +2982,9 @@
         "description": "Validated non-empty Git revision identifier (never starts with `-`).",
         "type": "string"
       },
-      "LockedChange": {
+      "PinnedChange": {
         "additionalProperties": false,
-        "description": "Advisory change to a locked signature, verifier or label surfaced in `ael diff`\n(`review required`, non-blocking).",
+        "description": "Advisory change to a pinned signature, verifier or label surfaced in `ael diff`\n(`review required`, non-blocking).",
         "properties": {
           "detail": {
             "type": "string"
@@ -2996,10 +2996,10 @@
             "type": "string"
           },
           "kind": {
-            "$ref": "#/$defs/LockedChangeKind"
+            "$ref": "#/$defs/PinnedChangeKind"
           },
           "status": {
-            "$ref": "#/$defs/LockedChangeStatus"
+            "$ref": "#/$defs/PinnedChangeStatus"
           },
           "target": {
             "type": "string"
@@ -3008,22 +3008,22 @@
         "required": ["kind", "status", "entity", "target", "detail"],
         "type": "object"
       },
-      "LockedChangeKind": {
-        "description": "Kind of locked item (signature, verifier or label) tracked across revisions.",
+      "PinnedChangeKind": {
+        "description": "Kind of pinned item (signature, verifier or label) tracked across revisions.",
         "enum": ["signature", "verifier_symbol", "verifier_file", "label"],
         "type": "string"
       },
-      "LockedChangeStatus": {
-        "description": "Classification of an advisory locked change (`review required`).",
+      "PinnedChangeStatus": {
+        "description": "Classification of an advisory pinned change (`review required`).",
         "oneOf": [
           {
-            "const": "relocked",
-            "description": "The item changed and was re-locked in `.ael/ael.lock` to match the live head source.",
+            "const": "repinned",
+            "description": "The item changed and was repinned in `.ael/ael.pins` to match the live head source.",
             "type": "string"
           },
           {
             "const": "removed_or_repointed",
-            "description": "A base-locked verifier or label binding was removed or repointed in `.ael/`.",
+            "description": "A base-pinned verifier or label binding was removed or repointed in `.ael/`.",
             "type": "string"
           }
         ]
@@ -3080,7 +3080,7 @@
           "drift/signature-changed",
           "drift/label-modified",
           "drift/verifier-modified",
-          "lock/needs-update",
+          "pin/needs-update",
           "verify/rerun-required",
           "lint/orphan-requirement",
           "lint/unverified-invariant",
@@ -3241,7 +3241,7 @@
     },
     "$schema": "https://json-schema.org/draft/2020-12/schema",
     "additionalProperties": false,
-    "description": "Complete semantic diff, impact, locked-change, and code-drift report between two revisions.",
+    "description": "Complete semantic diff, impact, pinned-change, and code-drift report between two revisions.",
     "properties": {
       "active_changes": {
         "items": {
@@ -3298,9 +3298,9 @@
         },
         "type": "array"
       },
-      "locked_changes": {
+      "pinned_changes": {
         "items": {
-          "$ref": "#/$defs/LockedChange"
+          "$ref": "#/$defs/PinnedChange"
         },
         "type": "array"
       },
@@ -3414,12 +3414,12 @@
           },
           {
             "const": "drift",
-            "description": "Blocking differences against the lock or base revision.",
+            "description": "Blocking differences against the pin or base revision.",
             "type": "string"
           },
           {
-            "const": "lock",
-            "description": "Non-waivable reminders to refresh the lock.",
+            "const": "pin",
+            "description": "Non-waivable reminders to refresh the pin.",
             "type": "string"
           },
           {
@@ -3582,8 +3582,8 @@
             "minItems": 2,
             "type": "array"
           },
-          "lock_state": {
-            "$ref": "#/$defs/LockState"
+          "pin_state": {
+            "$ref": "#/$defs/PinState"
           },
           "purposes": {
             "additionalProperties": {
@@ -3602,7 +3602,7 @@
             "type": "string"
           }
         },
-        "required": ["symbol", "lines", "entities", "signature", "lock_state"],
+        "required": ["symbol", "lines", "entities", "signature", "pin_state"],
         "type": "object"
       },
       "AssumptionStatus": {
@@ -4113,9 +4113,9 @@
         "enum": ["outside_repo", "invalid_path", "unknown_target", "workspace_error"],
         "type": "string"
       },
-      "LockState": {
-        "description": "Signature lock status for an [`AnchoredSymbolDto`].",
-        "enum": ["unavailable", "match", "unlocked", "signature_changed"],
+      "PinState": {
+        "description": "Signature pin status for an [`AnchoredSymbolDto`].",
+        "enum": ["unavailable", "match", "unpinned", "signature_changed"],
         "type": "string"
       },
       "MeasureRef": {
@@ -5811,8 +5811,8 @@
         "required": ["ids", "omitted"],
         "type": "object"
       },
-      "MapLockStatus": {
-        "description": "Whether `.ael/ael.lock` could be read. The map does not compare it with the code.",
+      "MapPinStatus": {
+        "description": "Whether `.ael/ael.pins` could be read. The map does not compare it with the code.",
         "enum": ["present", "missing", "unreadable"],
         "type": "string"
       },
@@ -5956,8 +5956,8 @@
         "minimum": 0,
         "type": "integer"
       },
-      "lock_status": {
-        "$ref": "#/$defs/MapLockStatus"
+      "pin_status": {
+        "$ref": "#/$defs/MapPinStatus"
       },
       "system": {
         "description": "The single root component's ID, or `Repository` when there are several.",
@@ -5982,7 +5982,7 @@
       "total_entities",
       "facets",
       "unverified_gaps",
-      "lock_status",
+      "pin_status",
       "components",
       "local_invariants"
     ],
@@ -7463,8 +7463,8 @@
           "file": {
             "type": "string"
           },
-          "locked": {
-            "description": "What `.ael/ael.lock` records for a [`ResolvedAnchor`]: a signature, a verifier, or a label.",
+          "pinned": {
+            "description": "What `.ael/ael.pins` records for a [`ResolvedAnchor`]: a signature, a verifier, or a label.",
             "enum": ["signature", "verifier", "label"],
             "type": "string"
           },
@@ -8023,7 +8023,7 @@
       },
       "Diagnostic": {
         "additionalProperties": false,
-        "description": "Validation, grounding, lock, or lint diagnostic.",
+        "description": "Validation, grounding, pin, or lint diagnostic.",
         "properties": {
           "entity": {
             "anyOf": [
@@ -8060,7 +8060,7 @@
       },
       "DiffReport": {
         "additionalProperties": false,
-        "description": "Complete semantic diff, impact, locked-change, and code-drift report between two revisions.",
+        "description": "Complete semantic diff, impact, pinned-change, and code-drift report between two revisions.",
         "properties": {
           "active_changes": {
             "items": {
@@ -8117,9 +8117,9 @@
             },
             "type": "array"
           },
-          "locked_changes": {
+          "pinned_changes": {
             "items": {
-              "$ref": "#/$defs/LockedChange"
+              "$ref": "#/$defs/PinnedChange"
             },
             "type": "array"
           },
@@ -8379,9 +8379,9 @@
         "description": "Validated non-empty Git revision identifier (never starts with `-`).",
         "type": "string"
       },
-      "LockedChange": {
+      "PinnedChange": {
         "additionalProperties": false,
-        "description": "Advisory change to a locked signature, verifier or label surfaced in `ael diff`\n(`review required`, non-blocking).",
+        "description": "Advisory change to a pinned signature, verifier or label surfaced in `ael diff`\n(`review required`, non-blocking).",
         "properties": {
           "detail": {
             "type": "string"
@@ -8393,10 +8393,10 @@
             "type": "string"
           },
           "kind": {
-            "$ref": "#/$defs/LockedChangeKind"
+            "$ref": "#/$defs/PinnedChangeKind"
           },
           "status": {
-            "$ref": "#/$defs/LockedChangeStatus"
+            "$ref": "#/$defs/PinnedChangeStatus"
           },
           "target": {
             "type": "string"
@@ -8405,22 +8405,22 @@
         "required": ["kind", "status", "entity", "target", "detail"],
         "type": "object"
       },
-      "LockedChangeKind": {
-        "description": "Kind of locked item (signature, verifier or label) tracked across revisions.",
+      "PinnedChangeKind": {
+        "description": "Kind of pinned item (signature, verifier or label) tracked across revisions.",
         "enum": ["signature", "verifier_symbol", "verifier_file", "label"],
         "type": "string"
       },
-      "LockedChangeStatus": {
-        "description": "Classification of an advisory locked change (`review required`).",
+      "PinnedChangeStatus": {
+        "description": "Classification of an advisory pinned change (`review required`).",
         "oneOf": [
           {
-            "const": "relocked",
-            "description": "The item changed and was re-locked in `.ael/ael.lock` to match the live head source.",
+            "const": "repinned",
+            "description": "The item changed and was repinned in `.ael/ael.pins` to match the live head source.",
             "type": "string"
           },
           {
             "const": "removed_or_repointed",
-            "description": "A base-locked verifier or label binding was removed or repointed in `.ael/`.",
+            "description": "A base-pinned verifier or label binding was removed or repointed in `.ael/`.",
             "type": "string"
           }
         ]
@@ -8477,7 +8477,7 @@
           "drift/signature-changed",
           "drift/label-modified",
           "drift/verifier-modified",
-          "lock/needs-update",
+          "pin/needs-update",
           "verify/rerun-required",
           "lint/orphan-requirement",
           "lint/unverified-invariant",

@@ -8,7 +8,7 @@
 // entity, anywhere else the document scrolls to its passage.
 import { Toggle } from '@base-ui/react/toggle';
 import { ToggleGroup } from '@base-ui/react/toggle-group';
-import { CaretRightIcon, LockSimpleIcon, XIcon } from '@phosphor-icons/react';
+import { CaretRightIcon, PushPinSimpleIcon, XIcon } from '@phosphor-icons/react';
 import { Link } from '@tanstack/react-router';
 import { lazy, type ReactNode, Suspense, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { Graph } from '../ael/graph';
@@ -361,13 +361,13 @@ function Glyphs({
 }) {
   const findings = marks.health?.get(entityKey);
   const change = marks.diff?.get(entityKey);
-  const locked = marks.locked?.has(entityKey) ?? false;
-  if (findings === undefined && change === undefined && !locked) return null;
+  const pinned = marks.pinned?.has(entityKey) ?? false;
+  if (findings === undefined && change === undefined && !pinned) return null;
   return (
     <span className={`flex shrink-0 items-center gap-1 ${current ? 'text-on-invert' : ''}`}>
       {findings !== undefined && <HazardSwatch />}
       {change !== undefined && <span className="t-mono-s">{DIFF_LETTER[change]}</span>}
-      {locked && <LockSimpleIcon size={12} aria-hidden />}
+      {pinned && <PushPinSimpleIcon size={12} aria-hidden />}
     </span>
   );
 }

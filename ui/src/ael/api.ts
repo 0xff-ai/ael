@@ -286,7 +286,7 @@ const ANCHOR_CHUNK = 50;
 
 /**
  * The resolved and unresolved anchors of `keys` (full, no snippets), fetched in chunks and
- * merged. What the `locked` mark reads.
+ * merged. What the `pinned` mark reads.
  */
 export const anchorsQuery = (ws: string, keys: readonly string[]) =>
   queryOptions({

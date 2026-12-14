@@ -128,7 +128,7 @@ describe('strictness', () => {
     expect(Object.getPrototypeOf(parsed.extra)).toBe(Object.prototype);
   });
 
-  it('accepts AgentDiagnostic.doc, verify/rerun-required, EvaluatedCheck check counts, and ResolvedAnchor.locked', () => {
+  it('accepts AgentDiagnostic.doc, verify/rerun-required, EvaluatedCheck check counts, and ResolvedAnchor.pinned', () => {
     const check = fixture('self/check.json', CheckReport);
     expect(check.status).toBe('evaluated');
     if (check.status !== 'evaluated') return;
@@ -144,7 +144,7 @@ describe('strictness', () => {
           entity: { kind: 'invariant' as const, id: 'wal_before_ack' },
           loc: { file: 'src/wal.rs', line: 12 },
           fix_in_code: 'Verify the changed code still upholds this invariant.',
-          escalate_hint: 'Refresh .ael/ael.lock if intentional.',
+          escalate_hint: 'Refresh .ael/ael.pins if intentional.',
           doc: 'ael doc verify/rerun-required',
         },
       ],
@@ -153,24 +153,24 @@ describe('strictness', () => {
 
     const ctx = fixture('self/context/component.ael_engine.json', ContextEnvelope);
     expect(ctx.resolved_anchors.length).toBeGreaterThan(0);
-    for (const locked of ['signature', 'verifier', 'label'] as const) {
+    for (const pinned of ['signature', 'verifier', 'label'] as const) {
       const extendedCtx = {
         ...ctx,
         resolved_anchors: [
-          { ...ctx.resolved_anchors[0], locked },
+          { ...ctx.resolved_anchors[0], pinned },
           ...ctx.resolved_anchors.slice(1),
         ],
       };
       expect(ContextEnvelope.safeParse(extendedCtx).success).toBe(true);
     }
-    const invalidLockCtx = {
+    const invalidPinCtx = {
       ...ctx,
       resolved_anchors: [
-        { ...ctx.resolved_anchors[0], locked: 'bogus' },
+        { ...ctx.resolved_anchors[0], pinned: 'bogus' },
         ...ctx.resolved_anchors.slice(1),
       ],
     };
-    expect(ContextEnvelope.safeParse(invalidLockCtx).success).toBe(false);
+    expect(ContextEnvelope.safeParse(invalidPinCtx).success).toBe(false);
   });
 
   it('Rule enum matches live `ael doc rules --json` registry', async () => {

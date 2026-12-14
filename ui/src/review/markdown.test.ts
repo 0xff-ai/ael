@@ -41,7 +41,7 @@ describe('parseMarkdown', () => {
 describe('parseSpans', () => {
   it('splits code, badges, strong and emphasis, losslessly', () => {
     const line =
-      '`[THIS FILE]` `session::Engine` (`state.a::b`) → `src/a.rs:44-49` [LOCKED: signature] **x** _y_';
+      '`[THIS FILE]` `session::Engine` (`state.a::b`) → `src/a.rs:44-49` [PINNED: signature] **x** _y_';
     const spans = parseSpans(line);
     expect(spans.filter((s) => s.kind !== 'text').map((s) => s.kind)).toEqual([
       'badge',

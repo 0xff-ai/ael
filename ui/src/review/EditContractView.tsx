@@ -5,8 +5,8 @@ import type {
   EditContract,
   EditContractBatch,
   FileKind,
-  LockState,
   OperationContractDto,
+  PinState,
 } from '../ael/schema';
 import { Anchor, Prose, Stamp } from '../atoms';
 import { AssumptionRow } from './AssumptionRow';
@@ -22,11 +22,11 @@ import {
 } from './contractParts';
 import { Section } from './parts';
 
-const LOCK_STATE: Record<LockState, string> = {
-  unavailable: 'no lock file',
-  match: 'signature locked',
-  unlocked: 'not in the lock yet',
-  signature_changed: 'signature differs from the lock',
+const PIN_STATE: Record<PinState, string> = {
+  unavailable: 'no pin file',
+  match: 'signature pinned',
+  unpinned: 'not pinned yet',
+  signature_changed: 'signature differs from the pinned version',
 };
 
 const FILE_KIND: Record<FileKind, string> = {
@@ -386,8 +386,8 @@ function SymbolContract({
         {start === 0 ? (
           <Stamp tone="inherited">declared, unresolved</Stamp>
         ) : (
-          anchor.lock_state !== 'match' && (
-            <Stamp tone="inherited">{LOCK_STATE[anchor.lock_state]}</Stamp>
+          anchor.pin_state !== 'match' && (
+            <Stamp tone="inherited">{PIN_STATE[anchor.pin_state]}</Stamp>
           )
         )}
       </div>

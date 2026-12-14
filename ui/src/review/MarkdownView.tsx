@@ -151,7 +151,7 @@ function MarkdownHeading({
 }
 
 const BADGE_TONE: [RegExp, StampTone][] = [
-  [/^LOCKED/, 'inherited'],
+  [/^PINNED/, 'inherited'],
   [/^(UNRESOLVED|TRUNCATED)/, 'forbidden'],
 ];
 

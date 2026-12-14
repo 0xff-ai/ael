@@ -98,10 +98,10 @@ export type Span =
   | { kind: 'code'; text: string }
   | { kind: 'strong'; text: string }
   | { kind: 'em'; text: string }
-  /** `[LOCKED: verifier]`, `[DIRTY]`, `[THIS FILE]`, `[TRUNCATED]`, `[UNRESOLVED — …]`… `coded`: set in backticks. */
+  /** `[PINNED: verifier]`, `[DIRTY]`, `[THIS FILE]`, `[TRUNCATED]`, `[UNRESOLVED — …]`… `coded`: set in backticks. */
   | { kind: 'badge'; text: string; coded?: boolean };
 
-const BADGE = /^\[(?:LOCKED|DIRTY|THIS FILE|TRUNCATED|UNRESOLVED|BREAKING|WAIVED|UNUSED)[^\]]*\]/;
+const BADGE = /^\[(?:PINNED|DIRTY|THIS FILE|TRUNCATED|UNRESOLVED|BREAKING|WAIVED|UNUSED)[^\]]*\]/;
 
 /** Inline spans of one line: code spans, badges, strong and emphasis; the rest text. */
 export function parseSpans(text: string): Span[] {
