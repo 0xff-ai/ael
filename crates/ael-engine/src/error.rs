@@ -69,9 +69,9 @@ pub enum EngineError {
         #[source]
         source: std::io::Error,
     },
-    /// Repository does not contain a `.ael/` spec.
+    /// Repository has no `.ael/` spec: `.ael/` is absent or holds no authored `.k` file.
     #[error(
-        "no `.ael/` here yet: run `ael doc onboarding` and `ael scan`, then initialize `.ael/` with `ael init`"
+        "no `.ael/` here yet: run `ael doc onboarding` and `ael scan`, then initialize `.ael/` with `ael init` and write its first `.k` file"
     )]
     MissingSpec,
     /// Caller supplied invalid input (e.g. invalid Git revision, unsafe `.ael/` path, or mutually
@@ -99,6 +99,15 @@ pub enum EngineError {
 }
 
 impl EngineError {
+    /// Classify a workspace load failure: an empty `.ael/` is [`Self::MissingSpec`], and
+    /// every other failure is [`Self::Compile`].
+    pub(crate) fn from_workspace_load(err: anyhow::Error) -> Self {
+        if is_empty_workspace(&err) {
+            Self::MissingSpec
+        } else {
+            Self::Compile(err)
+        }
+    }
     /// Stable machine-readable error code for structured callers (daemon API, JSON logs, tests).
     #[must_use]
     pub const fn code(&self) -> ErrorCode {
@@ -116,4 +125,12 @@ impl EngineError {
             Self::Io(_) => ErrorCode::IoError,
         }
     }
+}
+
+/// Report whether a workspace load failed only because `.ael/` holds no authored `.k` file.
+pub(crate) fn is_empty_workspace(err: &anyhow::Error) -> bool {
+    matches!(
+        err.downcast_ref::<ael_kcl::KclError>(),
+        Some(ael_kcl::KclError::EmptyWorkspace { .. })
+    )
 }

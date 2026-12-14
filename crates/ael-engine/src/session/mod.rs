@@ -856,7 +856,8 @@ impl Engine {
         if !self.ael_dir.is_dir() {
             return Err(EngineError::MissingSpec);
         }
-        let has_k_files = ael_dir_has_k_files(&self.ael_dir);
+        let has_k_files =
+            ael_kcl::has_authored_files(&self.ael_dir).map_err(EngineError::Compile)?;
         let custom_ignore =
             ael_kcl::load_ignore_patterns(&self.ael_dir).map_err(EngineError::Compile)?;
         let custom_ignore_filter = IgnoreFilter::new(custom_ignore.clone());
@@ -920,7 +921,7 @@ impl Engine {
         let git = self.cached_git_behavior(&all_files, opts.git_window);
 
         if self.ael_dir.is_dir()
-            && ael_dir_has_k_files(&self.ael_dir)
+            && has_authored_files(&self.ael_dir)
             && let Ok((ws, index, _)) = self
                 .live
                 .ensure_loaded(&self.config.repo_root, &self.ael_dir)
@@ -953,7 +954,7 @@ impl Engine {
         let git = self.cached_git_behavior(&all_files, opts.git_window);
 
         if self.ael_dir.is_dir()
-            && ael_dir_has_k_files(&self.ael_dir)
+            && has_authored_files(&self.ael_dir)
             && let Ok((ws, index, _)) = self
                 .live
                 .ensure_loaded(&self.config.repo_root, &self.ael_dir)
@@ -1010,7 +1011,7 @@ impl Engine {
         let git = self.cached_git_behavior(&all_files, git_window);
 
         let has_valid_spec = self.ael_dir.is_dir()
-            && ael_dir_has_k_files(&self.ael_dir)
+            && has_authored_files(&self.ael_dir)
             && self
                 .live
                 .ensure_loaded(&root, &self.ael_dir)
@@ -1470,26 +1471,10 @@ fn record_lock_map_changes<V: PartialEq>(
     }
 }
 
-fn ael_dir_has_k_files(dir: &Path) -> bool {
-    let Ok(entries) = fs::read_dir(dir) else {
-        return false;
-    };
-    for entry in entries.flatten() {
-        let Ok(kind) = entry.file_type() else {
-            continue;
-        };
-        let path = entry.path();
-        if kind.is_file() && path.extension().is_some_and(|ext| ext == "k") {
-            return true;
-        }
-        if kind.is_dir()
-            && !matches!(entry.file_name().to_str(), Some(".gen" | ".git"))
-            && ael_dir_has_k_files(&path)
-        {
-            return true;
-        }
-    }
-    false
+/// Report whether `.ael/` holds an authored `.k` file. An unreadable or invalid `.ael/` counts as
+/// having none, so callers take their no-model path; the next full load reports the error.
+fn has_authored_files(ael_dir: &Path) -> bool {
+    ael_kcl::has_authored_files(ael_dir).unwrap_or(false)
 }
 
 #[cfg(test)]

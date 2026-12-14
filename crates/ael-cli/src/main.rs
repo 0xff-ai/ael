@@ -1473,28 +1473,39 @@ fn command_error_code(err: &anyhow::Error) -> Option<ApiErrorCode> {
 /// a missing corpus is a lookup error only for read/reconcile commands, and a spec that `ael lock`
 /// or `ael reconcile` refuses is a failure the user fixes.
 fn command_error_exit(err: &anyhow::Error, policy: CommandFailurePolicy) -> ExitCode {
-    if matches!(policy, CommandFailurePolicy::Hook) {
-        return ExitCode::from(INTERNAL_ERROR_EXIT_CODE);
-    }
-    let inspecting = matches!(
-        policy,
-        CommandFailurePolicy::ReadLookup | CommandFailurePolicy::Reconcile
-    );
-    let locking = matches!(
-        policy,
-        CommandFailurePolicy::Lock | CommandFailurePolicy::Reconcile
-    );
-    match command_error_code(err) {
-        Some(ApiErrorCode::MissingSpec) if !inspecting => ExitCode::FAILURE,
-        Some(ApiErrorCode::CompileError) if locking => ExitCode::FAILURE,
-        Some(
-            ApiErrorCode::InvalidInput
-            | ApiErrorCode::FileNotFound
-            | ApiErrorCode::EntityNotFound
-            | ApiErrorCode::EntityAmbiguous
-            | ApiErrorCode::MissingSpec,
+    use ApiErrorCode as Code;
+    use CommandFailurePolicy as Policy;
+
+    match (policy, command_error_code(err)) {
+        (Policy::Hook, _) => ExitCode::from(INTERNAL_ERROR_EXIT_CODE),
+        (Policy::Default | Policy::Lock, Some(Code::MissingSpec))
+        | (Policy::Lock | Policy::Reconcile, Some(Code::CompileError)) => ExitCode::FAILURE,
+        (
+            Policy::Default | Policy::ReadLookup | Policy::Lock | Policy::Reconcile,
+            Some(
+                Code::MissingSpec
+                | Code::InvalidInput
+                | Code::FileNotFound
+                | Code::EntityNotFound
+                | Code::EntityAmbiguous,
+            ),
         ) => ExitCode::from(USAGE_OR_LOOKUP_EXIT_CODE),
-        _ => ExitCode::from(INTERNAL_ERROR_EXIT_CODE),
+        (
+            Policy::Default | Policy::ReadLookup | Policy::Lock | Policy::Reconcile,
+            Some(
+                Code::InvalidRepoRoot
+                | Code::CompileError
+                | Code::GitError
+                | Code::IoError
+                | Code::BadRequest
+                | Code::MethodNotAllowed
+                | Code::NotFound
+                | Code::UnknownWorkspace
+                | Code::EngineError
+                | Code::SerializationError,
+            )
+            | None,
+        ) => ExitCode::from(INTERNAL_ERROR_EXIT_CODE),
     }
 }
 

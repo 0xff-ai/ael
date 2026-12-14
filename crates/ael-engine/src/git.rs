@@ -16,7 +16,7 @@ use serde_with::DeserializeFromStr;
 use similar::{DiffOp, TextDiff};
 use tempfile::TempDir;
 
-use crate::error::{EngineError, EngineResult};
+use crate::error::{EngineError, EngineResult, is_empty_workspace};
 
 /// Validated non-empty Git revision identifier (never starts with `-`).
 #[derive(
@@ -561,7 +561,11 @@ impl<'a> GitRepo<'a> {
         export_tree_to_dir(&repo, &ael_tree, &ael_dir)
             .with_context(|| format!("exporting `.ael/` at revision `{rev}`"))?;
 
-        ael_kcl::load_workspace_from_ael_dir(&ael_dir)
+        // An `.ael/` with no authored `.k` file has no model, the same as no `.ael/` at all.
+        match ael_kcl::load_workspace_from_ael_dir(&ael_dir) {
+            Err(err) if is_empty_workspace(&err) => Ok(Workspace::default()),
+            loaded => loaded,
+        }
     }
 }
 

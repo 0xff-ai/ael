@@ -265,6 +265,18 @@ pub fn load_ignore_patterns(ael_dir: &Path) -> Result<Vec<String>> {
     Ok(KclManifest::load(ael_dir)?.ael.ignore)
 }
 
+/// Report whether `ael_dir` holds at least one authored `.k` file outside `.gen/` and `.git/`.
+///
+/// Uses the same discovery as compilation, so `false` here means compilation fails with
+/// [`KclError::EmptyWorkspace`].
+///
+/// # Errors
+/// Returns an error if `ael_dir` is a symlink, cannot be resolved or walked, contains a symlink
+/// outside `.gen/` and `.git/`, or `kcl.mod` is invalid TOML.
+pub fn has_authored_files(ael_dir: &Path) -> Result<bool> {
+    Ok(!WorkspaceLayout::discover(ael_dir)?.is_empty())
+}
+
 #[derive(Debug, Default)]
 struct LiveEvalBundle {
     entities: Vec<Value>,
@@ -279,7 +291,10 @@ impl WorkspaceLayout {
     /// Compile this discovered workspace end-to-end through the 3-pass KCL pipeline.
     pub(crate) fn compile(self, snapshot: Option<Snapshot<'_>>) -> Result<Workspace> {
         if self.is_empty() {
-            bail!("no `.k` files found under {}", self.ael_dir.display());
+            return Err(KclError::EmptyWorkspace {
+                ael_dir: self.ael_dir,
+            }
+            .into());
         }
 
         // Validate configured packs before Pass 1 so unknown pack names fail fast without
