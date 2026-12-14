@@ -186,3 +186,13 @@ fn listed_skills_open_by_either_name() {
         );
     }
 }
+
+#[test]
+fn setup_explains_empty_ignores() {
+    let repo = TestRepo::new();
+    ael_stdout(repo.root(), &["setup", "--non-interactive"]);
+    let manifest = std::fs::read_to_string(repo.path(".ael/kcl.mod")).unwrap();
+    let section = manifest.split_once("[ael]").unwrap().1;
+    assert!(section.lines().any(|line| line.starts_with('#')));
+    assert!(section.lines().any(|line| line == "ignore = []"));
+}

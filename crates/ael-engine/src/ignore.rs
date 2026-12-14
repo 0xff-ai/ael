@@ -5,7 +5,7 @@ use std::path::Path;
 
 use ael_ast::paths::{escape_glob_path, normalize_repo_path};
 use ael_ast::{IgnoreFilter, LanguageId, SymbolIndex, repo_source_files};
-use ael_kcl::{InitReport, init_workspace_with_ignores};
+use ael_kcl::{InitReport, init_workspace};
 use ael_model::PackId;
 use anyhow::Result;
 
@@ -83,7 +83,7 @@ pub fn init_workspace_with_auto_ignores(
     extra_ignores: &[String],
 ) -> Result<InitReport> {
     let manifest_ignores = collect_auto_ignores(repo_root, extra_ignores);
-    init_workspace_with_ignores(repo_root, name, packs, &manifest_ignores)
+    init_workspace(repo_root, name, packs, Some(&manifest_ignores))
 }
 
 const SKIP_WALK_DIRS: &[&str] = &[
