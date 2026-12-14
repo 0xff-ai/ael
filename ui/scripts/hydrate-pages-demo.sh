@@ -25,4 +25,7 @@ for (const [repository, { upstreamSha, overlay, showcaseId }] of Object.entries(
   mkdir "$dest/$id"
   fetch "$dest/$id" "$repository" "$rev"
   cp -R "$specs/$spec" "$dest/$id/.ael"
+  if [[ -f "$dest/$id/.ael/ael.lock" && ! -f "$dest/$id/.ael/ael.pins" ]]; then
+    mv "$dest/$id/.ael/ael.lock" "$dest/$id/.ael/ael.pins"
+  fi
 done
