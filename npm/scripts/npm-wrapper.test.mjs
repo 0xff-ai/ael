@@ -72,14 +72,21 @@ exit "$2"
     assert.deepEqual(pkg.libc, libc ? [libc] : undefined);
   }
 
-  // (a) Every staged package ships the repo README and LICENSE and lists them for publishing.
-  const staged = ['ael', ...platforms.map(([, platform]) => `ael-${platform}`)];
+  // (a) Every staged package ships README and LICENSE and lists them for publishing.
+  const staged = ['ael', 'pi-ael', ...platforms.map(([, platform]) => `ael-${platform}`)];
   for (const name of staged) {
     for (const file of ['README.md', 'LICENSE']) {
       assert.ok(statSync(join(scope, name, file)).isFile(), `${name} is missing ${file}`);
       assert.ok(manifest(name).files.includes(file), `${name}/package.json files omits ${file}`);
     }
   }
+  const piExtension = manifest('pi-ael');
+  assert.equal(piExtension.name, '@0xff-ai/pi-ael');
+  assert.equal(piExtension.version, '2.3.4');
+  assert.equal(piExtension.peerDependencies?.['@earendil-works/pi-coding-agent'], '*');
+  assert.ok(statSync(join(scope, 'pi-ael', 'ael.ts')).isFile(), 'pi-ael is missing ael.ts');
+  assert.ok(piExtension.files.includes('ael.ts'), 'pi-ael/package.json files omits ael.ts');
+  assert.deepEqual(piExtension.pi?.extensions, ['./ael.ts']);
   assert.equal(manifest('ael').homepage, 'https://ael.sh');
   const stagedReadme = readFileSync(join(scope, 'ael', 'README.md'), 'utf8');
   assert.ok(
