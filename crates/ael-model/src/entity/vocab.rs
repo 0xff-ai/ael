@@ -301,6 +301,7 @@ pub enum ConcurrencyModel {
 #[strum(serialize_all = "snake_case")]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub enum PackId {
+    Data,
     Security,
     Work,
 }
@@ -706,4 +707,40 @@ pub enum AssumptionStatus {
     #[default]
     Active,
     Challenged,
+}
+
+/// Concrete encoding of a data representation.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Display, EnumString, VariantArray)]
+#[strum(serialize_all = "snake_case")]
+pub enum DataFormat {
+    Json,
+    Yaml,
+    Protobuf,
+    Sql,
+    Toml,
+    Binary,
+    InMemory,
+    Xml,
+    Csv,
+}
+
+/// Architectural role of a data representation.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Display, EnumString, VariantArray)]
+#[strum(serialize_all = "snake_case")]
+pub enum DataLayer {
+    Wire,
+    Domain,
+    Orm,
+    Storage,
+    Event,
+}
+
+/// Multiplicity in the direction of a logical relationship.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Display, EnumString, VariantArray)]
+#[strum(serialize_all = "snake_case")]
+pub enum DataCardinality {
+    OneToOne,
+    OneToMany,
+    ManyToOne,
+    ManyToMany,
 }

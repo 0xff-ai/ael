@@ -16,7 +16,7 @@ pub(super) fn render() -> String {
 
 - `[package]`: KCL package metadata. `ael init` infers `name` from `Cargo.toml`, `package.json`, `go.mod`, `pyproject.toml`, or the directory name.
 - `[dependencies]`: Generated ontology in `.ael/.gen/` (gitignored; materialized by `ael init` and `ael check`).
-- `[ael] packs`: Optional packs. `"security"` enables `import packs.security as security` and `security.Label(...)`. "work" enables `import packs.work as work`, `work.Milestone(...)`, and `work.Item(...)`. An unknown pack name fails compilation, and the error lists the packs that exist.
+- `[ael] packs`: Optional packs. `"security"` enables `import packs.security as security` and `security.Label(...)`. "work" enables `import packs.work as work`, `work.Milestone(...)`, and `work.Item(...)`. `"data"` enables `import packs.data as data` for logical entities, relationships, representations and their inputs and outputs. An unknown pack name fails compilation, and the error lists the packs that exist.
 - `[ael] ignore`: Repo-relative globs skip production ownership checks (`bind/unowned-file`) and drift indexing. Matching test files stay indexed for `impl.Bind.verified_by`. Excluded directories below are never indexed.
 
 ## Ignored by default

@@ -10,7 +10,7 @@ import packs.security as security
 
 ext.AelContract("kcl_ontology_schema") {
     title = "Embedded Four-Facet KCL Ontology"
-    statement = "Embedded KCL definitions for ael.base, ael.intent, ael.arch, ael.behavior, ael.reasoning, ael.ref, ael.impl, ael.change, packs.security, and packs.work materialized to .ael/.gen/."
+    statement = "Embedded KCL definitions for ael.base, ael.intent, ael.arch, ael.behavior, ael.reasoning, ael.ref, ael.impl, ael.change, packs.data, packs.security, and packs.work materialized to .ael/.gen/."
     mechanism = "format"
     contract_surface = "kcl_ontology"
     schema_synced = True
@@ -225,6 +225,7 @@ impl.Bind(ref.interface("kcl_ontology_schema")) {
         impl.file("schema/ael/base.k")
         impl.file("schema/ael/arch.k")
         impl.file("schema/ael/impl/bind.k")
+        impl.file("schema/packs/data/data.k")
         impl.file("schema/packs/security/label.k")
         impl.file("schema/packs/work/work.k")
     ]

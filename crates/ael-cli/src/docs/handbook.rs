@@ -61,7 +61,7 @@ pub(super) fn index() -> String {
     writeln!(out, "
 ## Reference
 
-- `schema` — KCL schemas in `ael`, `ael.ref`, `ael.impl`, `ael.change`, `packs.security`, and `packs.work` (`--full` for tables)
+- `schema` — KCL schemas in `ael`, `ael.ref`, `ael.impl`, `ael.change`, `packs.data`, `packs.security`, and `packs.work` (`--full` for tables)
 - `rules` — severity and waivability by rule (`--full` for guidance). Categories include {categories}
 - `languages` — file extensions, label comments, and import routing
 - `commands` — usage and options for every command

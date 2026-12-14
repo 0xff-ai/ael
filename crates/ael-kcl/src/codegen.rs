@@ -50,36 +50,37 @@ pub struct PackSchemaSpec {
     pub kcl_expr: &'static str,
 }
 
+macro_rules! pack_schema {
+    ($pack:ident, $alias:literal, $schema:literal, $key:literal) => {
+        PackSchemaSpec {
+            pack: PackId::$pack,
+            kcl_import: concat!("packs.", $alias),
+            kcl_alias: $alias,
+            bundle_key: $key,
+            base_schema: concat!($alias, ".", $schema),
+            kcl_expr: concat!($alias, ".", $schema, ".instances(True)"),
+        }
+    };
+}
+
 /// Built-in pack schemas collected into `ael_live_bundle` whenever their owning pack is enabled.
 pub const PACK_SCHEMAS: &[PackSchemaSpec] = &[
-    PackSchemaSpec {
-        pack: PackId::Security,
-        kcl_import: "packs.security",
-        kcl_alias: "security",
-        bundle_key: "security_binds",
-        base_schema: "security.Label",
-        kcl_expr: "security.Label.instances(True)",
-    },
-    PackSchemaSpec {
-        pack: PackId::Work,
-        kcl_import: "packs.work",
-        kcl_alias: "work",
-        bundle_key: "work_milestones",
-        base_schema: "work.Milestone",
-        kcl_expr: "work.Milestone.instances(True)",
-    },
-    PackSchemaSpec {
-        pack: PackId::Work,
-        kcl_import: "packs.work",
-        kcl_alias: "work",
-        bundle_key: "work_items",
-        base_schema: "work.Item",
-        kcl_expr: "work.Item.instances(True)",
-    },
+    pack_schema!(Data, "data", "Entity", "data_entities"),
+    pack_schema!(Data, "data", "Representation", "data_representations"),
+    pack_schema!(Data, "data", "Bind", "data_binds"),
+    pack_schema!(Data, "data", "Relationship", "data_relationships"),
+    pack_schema!(Security, "security", "Label", "security_binds"),
+    pack_schema!(Work, "work", "Milestone", "work_milestones"),
+    pack_schema!(Work, "work", "Item", "work_items"),
 ];
 
 /// Embedded `(pack_id, relative_path, content)` tuples from `schema/packs/`.
 pub const PACK_FILES: &[(PackId, &str, &str)] = &[
+    (
+        PackId::Data,
+        "data/data.k",
+        include_str!("../../../schema/packs/data/data.k"),
+    ),
     (
         PackId::Security,
         "security/label.k",

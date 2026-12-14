@@ -8,6 +8,7 @@ use std::path::PathBuf;
 use std::str::FromStr;
 
 use ael_kcl::{ONTOLOGY_FILES, PACK_FILES, load_ontology_reference};
+use ael_model::entity::{DataCardinality, DataFormat, DataLayer};
 use ael_model::{
     AssumptionStatus, BoundOp, ConcurrencyModel, Confidentiality, ConfigTiming, ConstraintCategory,
     DataIntegrity, Effect, EntityKind, FlowMode, InvariantCategory, Mechanism, Persistence,
@@ -212,6 +213,9 @@ fn all_ontology_string_unions_match_ael_model_enums() {
     check_named!("WorkPriority", WorkPriority::VARIANTS);
     check_named!("WorkStatus", WorkStatus::VARIANTS);
     check_named!("WorkItemKind", WorkItemKind::VARIANTS);
+    check_named!("Format", DataFormat::VARIANTS);
+    check_named!("Layer", DataLayer::VARIANTS);
+    check_named!("Cardinality", DataCardinality::VARIANTS);
 
     let actual_named: BTreeSet<&str> = named_unions.keys().copied().collect();
     assert_eq!(

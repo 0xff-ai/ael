@@ -347,7 +347,7 @@ fn filter_matches_schemas_modules_qualified_names_and_type_aliases() {
             "{query}"
         );
     }
-    // A type alias query returns only the alias, and Bind belongs to impl.
+    // An unqualified schema name can match multiple packages.
     assert_eq!(
         shape("Privilege"),
         vec![(
@@ -358,7 +358,13 @@ fn filter_matches_schemas_modules_qualified_names_and_type_aliases() {
         )]
     );
     let bind_modules: Vec<String> = shape("Bind").into_iter().map(|module| module.0).collect();
-    assert_eq!(bind_modules, vec!["ael.impl"]);
+    assert_eq!(bind_modules, vec!["ael.impl", "packs.data"]);
+    for (query, module) in [("impl.Bind", "ael.impl"), ("data.Bind", "packs.data")] {
+        assert_eq!(
+            shape(query),
+            vec![(module.into(), vec!["Bind".into()], vec![], vec![])]
+        );
+    }
 
     // PascalCase schema queries prefer the item over a same-named lowercase module, while the
     // lowercase module query still expands the full module.
