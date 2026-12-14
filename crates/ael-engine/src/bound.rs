@@ -7,7 +7,7 @@ use std::path::Path;
 use std::sync::OnceLock;
 
 use ael_ast::langs::typescript::ts_import_candidates;
-use ael_ast::model::ExternalImport;
+use ael_ast::model::{ExternalImport, ImportResolution, ResolvedExternalImport};
 use ael_ast::{
     CompiledGlobSet, IgnoreFilter, ImportRef, RepoFiles, ResolvedImportTarget, SymbolIndex,
     SymbolSpan, glob_specificity, normalize_repo_path,
@@ -815,8 +815,15 @@ impl<'a> BoundWorkspace<'a> {
         span: &SymbolSpan,
         paths: Option<&mut BTreeMap<String, bool>>,
     ) -> BTreeMap<&'a EntityKey, ImportComponentHit> {
-        let mut components: BTreeMap<&'a EntityKey, ImportComponentHit> = BTreeMap::new();
-        let mut resolution = self.index.resolve_import(span);
+        self.project_import(span, self.index.resolve_import(span), paths)
+    }
+
+    fn project_import(
+        &self,
+        span: &SymbolSpan,
+        mut resolution: ImportResolution,
+        paths: Option<&mut BTreeMap<String, bool>>,
+    ) -> BTreeMap<&'a EntityKey, ImportComponentHit> {
         if resolution.files.is_empty()
             && resolution.external.is_empty()
             && let Some(target) = self.unindexed_relative_import_target(span, paths)
@@ -824,38 +831,7 @@ impl<'a> BoundWorkspace<'a> {
             resolution.files.push(target);
         }
 
-        for target in resolution.external {
-            let route = target
-                .via_reexport
-                .map(|(reexport_file, reexport_line)| ReexportRoute {
-                    reexport_file,
-                    reexport_line,
-                    origin_file: target.import.specifier().to_owned(),
-                });
-            for entity in self.graph.entities.values().filter(|entity| {
-                entity
-                    .as_component()
-                    .is_some_and(|component| component.external)
-                    && (external_import_matches(&target.import, entity.key.id.as_str())
-                        || self
-                            .graph
-                            .impl_bindings
-                            .get(&entity.key)
-                            .is_some_and(|bind| {
-                                bind.packages
-                                    .iter()
-                                    .any(|package| external_import_matches(&target.import, package))
-                            }))
-            }) {
-                components
-                    .entry(&entity.key)
-                    .or_insert_with(|| ImportComponentHit {
-                        precedence: ImportPrecedence::Primary,
-                        route: route.clone(),
-                    });
-            }
-        }
-
+        let mut components = self.project_external_imports(&resolution.external);
         for target in resolution.files {
             let norm = normalize_repo_path(&target.file);
             let route = target
@@ -895,6 +871,47 @@ impl<'a> BoundWorkspace<'a> {
                     });
             }
         }
+        components
+    }
+
+    pub(crate) fn project_external_imports<'b>(
+        &self,
+        targets: impl IntoIterator<Item = &'b ResolvedExternalImport>,
+    ) -> BTreeMap<&'a EntityKey, ImportComponentHit> {
+        let mut components = BTreeMap::new();
+        for target in targets {
+            let route = target
+                .via_reexport
+                .as_ref()
+                .map(|(reexport_file, reexport_line)| ReexportRoute {
+                    reexport_file: reexport_file.clone(),
+                    reexport_line: *reexport_line,
+                    origin_file: target.import.specifier().to_owned(),
+                });
+            for entity in self.graph.entities.values().filter(|entity| {
+                entity
+                    .as_component()
+                    .is_some_and(|component| component.external)
+                    && (external_import_matches(&target.import, entity.key.id.as_str())
+                        || self
+                            .graph
+                            .impl_bindings
+                            .get(&entity.key)
+                            .is_some_and(|bind| {
+                                bind.packages
+                                    .iter()
+                                    .any(|package| external_import_matches(&target.import, package))
+                            }))
+            }) {
+                components
+                    .entry(&entity.key)
+                    .or_insert_with(|| ImportComponentHit {
+                        precedence: ImportPrecedence::Primary,
+                        route: route.clone(),
+                    });
+            }
+        }
+
         components
     }
 

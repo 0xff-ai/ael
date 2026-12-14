@@ -626,7 +626,62 @@ pub(crate) enum ImportDestination {
     External(ExternalImport),
 }
 
+/// Re-exports contribute direct architectural edges. Nested C includes only
+/// contribute to reachability, even though both retain a forwarding hop.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ImportRoute {
+    Direct,
+    Reexport,
+    TransitiveInclude,
+}
+
+impl ImportRoute {
+    fn classify(span: &SymbolSpan, forwarded: bool) -> Self {
+        if !forwarded {
+            Self::Direct
+        } else if matches!(span.import_ref(), Some(ImportRef::CHeader(_))) {
+            Self::TransitiveInclude
+        } else {
+            Self::Reexport
+        }
+    }
+}
+
 impl ImportResolution {
+    /// All file destinations and their routes from the originating import.
+    pub fn reachable_files<'a>(
+        &'a self,
+        span: &'a SymbolSpan,
+    ) -> impl Iterator<Item = (&'a ResolvedImportTarget, ImportRoute)> {
+        self.files.iter().map(move |target| {
+            (
+                target,
+                ImportRoute::classify(span, target.via_reexport.is_some()),
+            )
+        })
+    }
+
+    /// File edges for direct dependency reports, retaining re-export provenance.
+    pub fn direct_files<'a>(
+        &'a self,
+        span: &'a SymbolSpan,
+    ) -> impl Iterator<Item = &'a ResolvedImportTarget> {
+        self.reachable_files(span).filter_map(|(target, route)| {
+            (route != ImportRoute::TransitiveInclude).then_some(target)
+        })
+    }
+
+    /// External edges for direct dependency reports, excluding nested system headers.
+    pub fn direct_external<'a>(
+        &'a self,
+        span: &'a SymbolSpan,
+    ) -> impl Iterator<Item = &'a ResolvedExternalImport> {
+        self.external.iter().filter(move |target| {
+            ImportRoute::classify(span, target.via_reexport.is_some())
+                != ImportRoute::TransitiveInclude
+        })
+    }
+
     pub(crate) fn add(
         &mut self,
         destination: ImportDestination,
