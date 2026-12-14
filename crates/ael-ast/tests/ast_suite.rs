@@ -3169,3 +3169,222 @@ fn npm_workspaces_tsconfig_paths_and_non_workspace_fixtures() {
     assert!(lodash_res.files.is_empty(), "{:?}", lodash_res.files);
     assert_eq!(lodash_res.external.len(), 1);
 }
+
+#[test]
+fn extracts_csharp_namespaces_types_methods_and_test_methods() {
+    let src = r#"
+global using System;
+using CoreAlias = Game.Core;
+using static Game.MathOps;
+
+namespace Game.Core {
+    public interface ITilePainter {
+        void Paint();
+    }
+
+    public class TileMap : ITilePainter {
+        public const int MaxTiles = 64;
+        public static int SharedCount;
+        private int hidden;
+
+        [Fact]
+        public void Paint_applies_tiles() {}
+
+        public void Paint() {}
+
+        public struct Cell {
+            public const byte Empty = 0;
+        }
+    }
+
+    internal class Hidden {}
+}
+
+namespace Game.World {
+    public record struct Tile(int X, int Y);
+    public record Layer(string Name);
+    public delegate void PaintHandler();
+}
+"#;
+    let syms = extract_symbols(Path::new("Game/TileMap.cs"), src);
+    assert_decls(
+        &syms,
+        "+Class:Game::Core::TileMap +Interface:Game::Core::ITilePainter \
+         +Const:Game::Core::TileMap::MaxTiles +Static:Game::Core::TileMap::SharedCount \
+         +Method:Game::Core::TileMap::Paint +Method:Game::Core::TileMap::Paint_applies_tiles \
+         +Struct:Game::Core::TileMap::Cell +Const:Game::Core::TileMap::Cell::Empty \
+         -Class:Game::Core::Hidden +Struct:Game::World::Tile +Class:Game::World::Layer \
+         +TypeAlias:Game::World::PaintHandler !hidden",
+    );
+    let test = find_sym(&syms, K::Method, "Paint_applies_tiles");
+    assert!(test.is_test());
+    let imports: Vec<_> = syms.iter().filter(|s| s.is_import()).collect();
+    assert_eq!(imports.len(), 3);
+    assert_eq!(
+        imports[1].import_ref(),
+        Some(&ImportRef::CSharpNamespace("Game::Core".into()))
+    );
+    assert_eq!(
+        imports[2].import_ref(),
+        Some(&ImportRef::CSharpNamespace("Game::MathOps".into()))
+    );
+}
+
+#[test]
+fn extracts_csharp_file_scoped_namespace_context() {
+    let src = r#"
+namespace Game.Scenes;
+
+public class SceneLoader {
+    public static SceneLoader Shared;
+    public void Load() {}
+}
+"#;
+    let syms = extract_symbols(Path::new("SceneLoader.cs"), src);
+    assert_decls(
+        &syms,
+        "+Class:Game::Scenes::SceneLoader +Static:Game::Scenes::SceneLoader::Shared \
+         +Method:Game::Scenes::SceneLoader::Load",
+    );
+}
+
+#[test]
+fn resolves_csharp_usings_to_namespace_and_type_declarations() {
+    let index = index_with(&[
+        (
+            "Game/Core/TileMap.cs",
+            "namespace Game.Core { public class TileMap { public void Paint() {} } }\n",
+        ),
+        (
+            "Game/MathOps.cs",
+            "namespace Game { public static class MathOps { public static int Scale; } }\n",
+        ),
+        (
+            "Game/Runtime/Painter.cs",
+            "using Game.Core;\nusing static Game.MathOps;\nnamespace Game.Runtime { public class Painter {} }\n",
+        ),
+    ]);
+
+    assert_imports(
+        &index,
+        "Game/Runtime/Painter.cs",
+        "Game/Core/TileMap.cs | Game/MathOps.cs",
+    );
+}
+
+#[test]
+fn extracts_gdscript_classes_functions_constants_signals_and_enums() {
+    let src = r#"extends "res://game/core/base.gd"
+class_name NightAudio
+
+signal heartbeat
+const MAX_CHANNELS := 8
+static var shared_count := 0
+
+enum State { OFF, ON }
+
+func test_audio_boot():
+    pass
+
+func _ready():
+    var scene = load("./other.gd")
+
+class Inner:
+    const INNER_LIMIT := 2
+
+    func run():
+        pass
+
+var library = preload("res://game/audio/library.gd")
+"#;
+    let syms = extract_symbols(Path::new("game/audio/night_audio.gd"), src);
+    assert_decls(
+        &syms,
+        "+Class:NightAudio +Const:NightAudio::heartbeat +Const:NightAudio::MAX_CHANNELS \
+         +Static:NightAudio::shared_count +Enum:NightAudio::State \
+         Method:NightAudio::test_audio_boot -Method:NightAudio::_ready \
+         +Class:NightAudio::Inner +Const:NightAudio::Inner::INNER_LIMIT \
+         +Method:NightAudio::Inner::run",
+    );
+    assert!(find_sym(&syms, K::Method, "test_audio_boot").is_test());
+    let imports: Vec<_> = syms.iter().filter(|s| s.is_import()).collect();
+    assert_eq!(imports.len(), 3);
+    assert!(imports.iter().any(|s| s.import_ref()
+        == Some(&ImportRef::GdScriptResource(
+            "res://game/audio/library.gd".into()
+        ))));
+}
+
+#[test]
+fn resolves_gdscript_res_and_relative_resource_paths() {
+    let index = index_with(&[
+        ("game/core/base.gd", "class_name Base\n"),
+        ("game/audio/library.gd", "const SOUNDS := {}\n"),
+        ("game/audio/other.gd", "func run():\n    pass\n"),
+        (
+            "game/audio/night_audio.gd",
+            "extends \"res://game/core/base.gd\"\nvar library = preload(\"res://game/audio/library.gd\")\nfunc _ready():\n    var other = load(\"./other.gd\")\n",
+        ),
+    ]);
+
+    assert_imports(
+        &index,
+        "game/audio/night_audio.gd",
+        "game/core/base.gd | game/audio/library.gd | game/audio/other.gd",
+    );
+}
+
+#[test]
+fn extracts_luau_functions_types_constants_and_requires() {
+    let src = r#"local Utility = require("../utility")
+local deep = require("../shared/deep")
+
+local DEFAULT_SPEED <const> = 12
+local cache = {}
+
+export type Config = { speed: number }
+
+local function helper()
+end
+
+function Utility.run()
+end
+
+function Utility:step(dt)
+end
+
+local function test_movement()
+end
+"#;
+    let syms = extract_symbols(Path::new("tests/test_movement.luau"), src);
+    assert_decls(
+        &syms,
+        "-Const:DEFAULT_SPEED -Static:cache +TypeAlias:Config -Function:helper \
+         +Function:Utility::run +Method:Utility::step -Function:test_movement",
+    );
+    assert!(find_sym(&syms, K::Function, "test_movement").is_test());
+    let imports: Vec<_> = syms.iter().filter(|s| s.is_import()).collect();
+    assert_eq!(imports.len(), 2);
+    assert_eq!(
+        imports[0].import_ref(),
+        Some(&ImportRef::LuauModule("../utility".into()))
+    );
+}
+
+#[test]
+fn resolves_luau_relative_requires_through_luau_lua_and_init_files() {
+    let index = index_with(&[
+        ("src/utility.luau", "return {}\n"),
+        ("src/shared/deep/init.lua", "return {}\n"),
+        (
+            "src/systems/movement.luau",
+            "local Utility = require(\"../utility\")\nlocal deep = require(\"../shared/deep\")\n",
+        ),
+    ]);
+
+    assert_imports(
+        &index,
+        "src/systems/movement.luau",
+        "src/utility.luau | src/shared/deep/init.lua",
+    );
+}

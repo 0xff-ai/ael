@@ -1337,7 +1337,11 @@ impl SymbolIndex {
                 return typescript::resolve_request(&ctx, import_ref);
             }
             ImportRef::CHeader(header) => return c::resolve_includes(&ctx, header),
-            ImportRef::RustPath(_) | ImportRef::GoPackage(_) => {}
+            ImportRef::RustPath(_)
+            | ImportRef::GoPackage(_)
+            | ImportRef::CSharpNamespace(_)
+            | ImportRef::GdScriptResource(_)
+            | ImportRef::LuauModule(_) => {}
         }
 
         let lang = language_for_id(import_ref.language_id());
@@ -1356,6 +1360,13 @@ impl SymbolIndex {
             let external = match import_ref {
                 ImportRef::RustPath(raw) => self.external_rust_crate(span, raw),
                 ImportRef::GoPackage(path) => Some(ExternalImport::GoPackage(path.clone())),
+                ImportRef::CSharpNamespace(namespace) => {
+                    Some(ExternalImport::CSharpNamespace(namespace.clone()))
+                }
+                ImportRef::GdScriptResource(resource) => {
+                    Some(ExternalImport::GdScriptResource(resource.clone()))
+                }
+                ImportRef::LuauModule(module) => Some(ExternalImport::LuauModule(module.clone())),
                 _ => unreachable!("resolved by the owning language"),
             };
             if let Some(import) = external {

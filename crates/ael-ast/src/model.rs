@@ -33,16 +33,19 @@ use crate::paths::normalize_repo_path;
 pub enum LanguageId {
     Rust,
     C,
+    CSharp,
     TypeScript,
     Go,
     Python,
+    GdScript,
+    Luau,
 }
 
 impl LanguageId {
     /// All supported built-in languages.
     pub const ALL: &'static [Self] = <Self as strum::VariantArray>::VARIANTS;
 
-    /// Canonical lowercase language identifier (`"rust"`, `"c"`, `"typescript"`, `"go"`, `"python"`).
+    /// Canonical lowercase language identifier (`"rust"`, `"c"`, `"csharp"`, `"typescript"`, `"go"`, `"python"`).
     #[must_use]
     pub fn as_str(self) -> &'static str {
         self.into()
@@ -54,9 +57,12 @@ impl LanguageId {
         match self {
             Self::Rust => "Rust",
             Self::C => "C",
+            Self::CSharp => "C#",
             Self::TypeScript => "TypeScript",
             Self::Go => "Go",
             Self::Python => "Python",
+            Self::GdScript => "GDScript",
+            Self::Luau => "Luau",
         }
     }
 
@@ -66,9 +72,12 @@ impl LanguageId {
         match self {
             Self::Rust => "rust",
             Self::C => "c",
+            Self::CSharp => "csharp",
             Self::TypeScript => "ts",
             Self::Go => "go",
             Self::Python => "python",
+            Self::GdScript => "gdscript",
+            Self::Luau => "luau",
         }
     }
 
@@ -78,9 +87,12 @@ impl LanguageId {
         match self {
             Self::Rust => &["rs"],
             Self::C => &["c", "h"],
+            Self::CSharp => &["cs"],
             Self::TypeScript => &["ts", "tsx", "mts", "cts", "js", "jsx", "mjs", "cjs"],
             Self::Go => &["go"],
             Self::Python => &["py"],
+            Self::GdScript => &["gd"],
+            Self::Luau => &["luau", "lua"],
         }
     }
 
@@ -91,24 +103,28 @@ impl LanguageId {
             Self::Rust => &["/mod.rs"],
             Self::TypeScript => &["/index.ts", "/index.tsx"],
             Self::Python => &["/__init__.py"],
-            Self::C | Self::Go => &[],
+            Self::C | Self::CSharp | Self::Go | Self::GdScript | Self::Luau => &[],
         }
     }
 
     /// Whether `.` is accepted as an anchor separator alias for `::` in symbol names.
     #[must_use]
     pub const fn accepts_dot_anchor_separator(self) -> bool {
-        matches!(self, Self::Go | Self::Python | Self::TypeScript)
+        matches!(
+            self,
+            Self::CSharp | Self::Go | Self::Python | Self::TypeScript | Self::GdScript | Self::Luau
+        )
     }
 
     /// Comment forms that mark an `@ael-label <tag>` section, as they appear in source.
     #[must_use]
     pub const fn label_comment_forms(self) -> &'static [&'static str] {
         match self {
-            Self::Rust | Self::C | Self::TypeScript | Self::Go => {
+            Self::Rust | Self::C | Self::CSharp | Self::TypeScript | Self::Go => {
                 &["// @ael-label <tag>", "/* @ael-label <tag> */"]
             }
-            Self::Python => &["# @ael-label <tag>"],
+            Self::Python | Self::GdScript => &["# @ael-label <tag>"],
+            Self::Luau => &["-- @ael-label <tag>"],
         }
     }
 
@@ -128,6 +144,12 @@ impl LanguageId {
                 "An anchor on a C name picks the definition over prototypes, `extern` declarations and forward declarations.",
                 "Do not list a component inside an umbrella header's include closure in `forbids`: every file that includes the header triggers `arch/forbidden-dep`. State those boundaries with a `Decision`, `effects.forbids` or `visibility = \"internal\"`, and keep `forbids` for isolated leaves, tools and external headers.",
             ],
+            Self::CSharp => &[
+                "`using` directives resolve to matching namespace or type declarations across the repository; unused usings still count as dependencies.",
+                "Alias and `static` usings resolve through their right-hand type or namespace. `global::` qualifiers are normalized away.",
+                "Nested types and methods anchor through their namespace and type path: `Game::World::TileMap::Paint`.",
+                "Methods carrying xUnit, NUnit, or MSTest attributes are test symbols. Constructors, properties, and instance fields are not indexed in the first implementation.",
+            ],
             Self::TypeScript => &[
                 "Imports follow re-exports through barrels such as `index.ts`.",
                 "A setter anchors as `Class::set_prop`.",
@@ -145,6 +167,16 @@ impl LanguageId {
                 "With several `pyproject.toml` projects, an absolute import resolves in the importer's own project first, then at the repository root, then in the one other project that provides the package.",
                 "Nested classes qualify through their enclosing classes: `Outer::Inner::method`. `@overload` stubs and their implementation, a property and its setter and deleter, and a name defined in each branch of an `if` or `try` are one symbol.",
                 "Functions named `test_*` are test symbols. So are `test_*` methods of a class named `Test*`, `*Test`, `*Tests`, `*TestCase` or `*TestSuite`, of a class derived from a `TestCase`, or of any class in a test file.",
+            ],
+            Self::GdScript => &[
+                "Literal string `extends`, `preload` and `load` references are dependency edges. `res://` paths resolve against the repository root or a matching project suffix.",
+                "Signals are indexed as constant symbols because the shared declaration model has no event kind. Non-static variables, enum members, constructors, and lambda-local declarations are not indexed.",
+                "`class_name` declarations anchor as global classes. Inner classes and their functions qualify through their enclosing classes.",
+            ],
+            Self::Luau => &[
+                "String-literal `require` calls resolve relative modules through `.luau`, `.lua`, `init.luau`, and `init.lua` in that order.",
+                "Roblox instance-path requires such as `require(script.Parent.Foo)` are not indexed in the first implementation.",
+                "Top-level local values are indexed as statics, or constants when marked `<const>`. Local values inside functions and control flow are not indexed.",
             ],
         }
     }
@@ -472,6 +504,12 @@ pub enum ImportRef {
     GoPackage(String),
     /// Python `import` / `from ... import ...` module reference.
     PythonModule(PythonImport),
+    /// C# namespace or type imported by a `using` directive.
+    CSharpNamespace(String),
+    /// GDScript resource path in `extends`, `preload`, or `load`.
+    GdScriptResource(String),
+    /// Luau module path in a string-literal `require`.
+    LuauModule(String),
     /// C `#include` directive (`"local.h"` vs `<stdint.h>`).
     CHeader(CHeader),
 }
@@ -485,6 +523,9 @@ impl ImportRef {
             Self::RelativePath { .. } | Self::TypeScriptPath { .. } => LanguageId::TypeScript,
             Self::GoPackage(_) => LanguageId::Go,
             Self::PythonModule(_) => LanguageId::Python,
+            Self::CSharpNamespace(_) => LanguageId::CSharp,
+            Self::GdScriptResource(_) => LanguageId::GdScript,
+            Self::LuauModule(_) => LanguageId::Luau,
             Self::CHeader(_) => LanguageId::C,
         }
     }
@@ -585,6 +626,9 @@ pub enum ExternalImport {
         /// A `from` import can load a submodule of the named external module.
         member: Option<String>,
     },
+    CSharpNamespace(String),
+    GdScriptResource(String),
+    LuauModule(String),
     CHeader(String),
 }
 
@@ -597,6 +641,9 @@ impl ExternalImport {
             | Self::GoPackage(path)
             | Self::TypeScriptPackage(path)
             | Self::PythonModule { path, .. }
+            | Self::CSharpNamespace(path)
+            | Self::GdScriptResource(path)
+            | Self::LuauModule(path)
             | Self::CHeader(path) => path,
         }
     }
