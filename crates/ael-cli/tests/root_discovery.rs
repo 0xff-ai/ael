@@ -33,6 +33,11 @@ fn nested_commands_use_workspace_and_cwd_relative_files() {
         let map = run(&src, &["map"], daemon);
         assert!(map.status.success(), "{map:?}");
         assert_eq!(map.stdout, run(repo.root(), &["map"], false).stdout);
+        let scan = run(&src, &["scan", "--path", "lib.rs", "--json"], daemon);
+        assert!(scan.status.success(), "{scan:?}");
+        let report: serde_json::Value = serde_json::from_slice(&scan.stdout).unwrap();
+        assert_eq!(report["path_prefix"], "src/lib.rs");
+        assert_eq!(report["file_count"], 1);
         let contract = run(&src, &["contract", "lib.rs", "--json"], daemon);
         assert!(contract.status.success(), "{contract:?}");
         assert_eq!(

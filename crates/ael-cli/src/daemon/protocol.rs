@@ -288,9 +288,9 @@ impl CliRpc for CliScanJsonlRequest {
 #[derive(Debug, Clone, Default, Args, Serialize, Deserialize)]
 #[serde(transparent)]
 pub(crate) struct ScanPath {
-    /// Scope to files under this repo-relative prefix.
+    /// Scope to files under this path, relative to the current directory or explicit --root.
     #[arg(long, value_name = "PREFIX")]
-    path: Option<String>,
+    pub(crate) path: Option<String>,
     /// Print exact paste-ready bindings for `--path` (file or small directory prefix).
     #[arg(long, requires = "path", conflicts_with_all = ["symbols", "tests", "json", "jsonl"])]
     #[serde(skip)]

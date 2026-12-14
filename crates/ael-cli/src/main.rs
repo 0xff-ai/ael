@@ -568,6 +568,14 @@ fn workspace_root(cli: &mut Cli) -> Result<PathBuf> {
         }
         if dir != cwd {
             let prefix = cwd.strip_prefix(dir)?;
+            let rebase = |file: &mut String| -> Result<()> {
+                *file = prefix
+                    .join(&*file)
+                    .into_os_string()
+                    .into_string()
+                    .map_err(|_| anyhow::anyhow!("file path is not UTF-8"))?;
+                Ok(())
+            };
             // Only command-line paths are cwd-relative. Piped findings are workspace-relative.
             match &mut cli.command {
                 Commands::Init { .. } => anyhow::bail!(
@@ -577,12 +585,15 @@ fn workspace_root(cli: &mut Cli) -> Result<PathBuf> {
                 Commands::Contract(args) => {
                     for file in &mut args.files {
                         if file != "-" {
-                            *file = prefix
-                                .join(&*file)
-                                .into_os_string()
-                                .into_string()
-                                .map_err(|_| anyhow::anyhow!("file path is not UTF-8"))?;
+                            rebase(file)?;
                         }
+                    }
+                }
+                Commands::Scan { path, .. } => {
+                    if let Some(file) = &mut path.path {
+                        rebase(file)?;
+                        *file = ael_engine::contract::lexical_path_key(Some(dir), file)
+                            .context("scan path must be inside the workspace")?;
                     }
                 }
                 _ => {}
