@@ -7,11 +7,13 @@ description: Audit an AEL spec, propose a revision, or prepare authorized change
 
 For questions, audits, PR reviews and proposals, leave all files untouched across skill switches, even if `.ael/` is absent or contains only starter files.
 
-AEL connects intent, architecture, behavior and reasoning in a typed KCL graph in `.ael/`. If no entities exist, report the absence. For an audit, stop there. Only follow `ael skill show init` to design or create a first spec when requested.
+From the repository root, check for entities with `ael map` or read `.ael/*.k`. If `.ael/` is absent or starter-only, report that. Stop there for an audit. Follow `ael skill show init` only if asked to design or create a first spec.
 
 ## 1. Diagnose the disagreement
 
-From the repository root, run `ael map` and `ael check </dev/null`. Use `ael diff` for local edits or `ael diff --base <merge-base> HEAD` for a PR. Read `ael inspect <id>`, `ael history <id>` and `ael contract <file>` for affected entities and paths. Compare callers, implementations and verifier assertions.
+Run `ael check </dev/null` before editing. If the baseline exits 3, report pre-existing protected changes. Continue read-only diagnosis, but wait for explicit user confirmation before writing.
+
+Use `ael diff` locally or `ael diff --base <merge-base> HEAD` for a PR. Trace affected entities and paths with `ael inspect <id>`, `ael history <id>` and `ael contract <file>`. Compare callers, implementations and verifier assertions.
 
 | Finding | Recommended action |
 | --- | --- |
@@ -34,7 +36,9 @@ For an audit, review or proposal, stop here. Report IDs, paths, evidence, conseq
 
 Run `ael vet` when ownership or dependencies change. Resolve anchors with `ael scan --path <file> --anchors`. Run affected tests separately. AEL checks bindings deterministically but neither executes tests nor proves prose.
 
-Run `ael check --strict </dev/null`. Exit 3 can accompany other findings. Investigate each one. For approved binding or hash changes, run `ael lock` and review every delta. Resolve remaining in-scope errors and warnings, recheck strictly, inspect `ael diff` and reread affected contracts.
+Run `ael check --strict </dev/null`. Investigate every finding even on exit 3. For approved binding or hash changes, run `ael lock` and review every delta. Keep only authorized deltas. If `ael lock` changes unrelated entries or cannot isolate the revision, report extra changes and stop before declaring readiness.
+
+Resolve in-scope errors and warnings, recheck strictly, inspect `ael diff` and reread affected contracts.
 
 ## 4. Hand over for human acceptance
 

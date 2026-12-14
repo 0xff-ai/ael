@@ -11,7 +11,10 @@ AEL connects intent, architecture, behavior and reasoning in a typed KCL graph i
 
 ## Find the entities that answer the question
 
-1. Run `ael map` from the repository root for ownership, forbidden dependencies, constraints and system invariants. It omits requirements, decisions and flows. If there's no spec beyond starter files, report that and answer from `ael scan` and primary sources (docs, source, tests and history) without initializing `.ael/`.
+1. Run `ael map` from the repository root for ownership, forbidden dependencies, constraints and system invariants. It omits requirements, decisions and flows.
+
+   If there's no spec beyond starter files, report that. Stop there for a spec audit. For a first-spec proposal, follow `ael skill show init` read-only. Answer questions and review code using `ael scan` and primary sources (docs, code, tests, history) without initializing `.ael/`.
+
 2. Use `ael inspect --kind <kind>` to find starting IDs.
 
    | Question | Facet | Kinds |

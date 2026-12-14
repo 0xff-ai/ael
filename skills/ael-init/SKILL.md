@@ -7,31 +7,34 @@ description: Design or create the first AEL spec for an existing repository or a
 
 For questions, audits, PR reviews and proposals, leave all files untouched across skill switches, even if `.ael/` is absent or contains only starter files.
 
-AEL represents a system in four facets through typed KCL entities in `.ael/`. **The four facets set breadth. Risk sets depth.** Cover all four across the system. Add detail where a plausible local edit could silently break a promise elsewhere.
+**The four facets set breadth. Risk sets depth.** Model intent, architecture, behavior and reasoning as typed KCL entities in `.ael/`. Add detail where a local edit could silently break a promise elsewhere.
 
 ## Discover the system
 
-1. **Start from users.** Work from the repository root. If `.ael/` already holds entities, identify the existing spec and consult `ael skill show edit` within the original scope. Otherwise identify external users, callers and outcomes. Sketch boundaries around responsibilities and state ownership.
-2. **Trace representative journeys.** Follow requests through code and tests. Compare your boundaries with build units, imports and Git hotspots from `ael scan`. Narrow with `ael scan --path <prefix>`. Look for intent and rationale in the README, design records, comments and history. For a new system use the agreed brief.
+1. **Start from users.** From the repository root, check `.ael/` for existing entities. If present, consult `ael skill show edit` within the original scope. Otherwise identify external users, callers and outcomes. Sketch responsibilities and state ownership.
+2. **Trace representative journeys.** For a new system use the agreed brief. Otherwise follow requests through code and tests. Compare boundaries with build units, imports and Git hotspots from `ael scan`. Narrow with `ael scan --path <prefix>`. Seek rationale in docs, comments and history.
 
-**For a proposal, stop here and return the design, evidence and open questions without writing files.**
+**For a proposal, stop here.** Return a proposed model spanning all four facets, supporting evidence and open questions without initializing or writing files.
 
 ## Build the model
 
-3. **Start the spec.** With authorization, run `ael init` if `.ael/kcl.mod` is missing. It creates no spec entities. Write `.ael/system.k` and split larger subsystems into `.ael/<subsystem>/*.k`.
+3. **Start the spec.** With authorization, run `ael init` if `.ael/kcl.mod` is missing. It creates no entities. Write `.ael/system.k` and split larger subsystems into `.ael/<subsystem>/*.k`.
+
+**Without source files**, model the agreed brief. Skip `owns` globs, import analysis and `ael vet`. Create no placeholder code or tests.
+
 4. **Architecture.** Write a `Component` per responsibility. In `.ael/kcl.mod`, use `[ael] ignore` for vendored, generated and fixture paths. Matching tests stay indexed for `verified_by`. Use repo-relative globs with `/` even on Windows. Give each indexed production file one meaningful owner via `impl.Bind` and `owns` globs. Logical parents need no globs.
 5. **Challenge the split.** Run `ael vet` immediately. Compare ownership with live imports and Git co-change. Redraw mistaken splits before declaring `uses` so accidental coupling stays visible. A one-way import alone cannot justify `forbids`. Supply a `reason` or a `per` decision. Add an `Interface` or `State` where a contract or lifecycle matters.
-6. **Intent.** Write a `Requirement` for each external capability, a `Constraint` for each hard boundary and an `Invariant` for each property that must always hold. Give each invariant a `scope` and an entity in scope that `preserves` it.
+6. **Intent.** Use `Requirement` for external capabilities, `Constraint` for hard boundaries and `Invariant` for properties that must always hold. Give each invariant a `scope` and an entity in scope that `preserves` it.
 7. **Behavior.** Model boundary entry points as `Operation`s and paths where order or failure matters as `Flow`s. Who may write? When is success safe to report? What survives failure? Can callers retry? Use typed fields such as `reads`, `writes`, `calls`, `errors` and `when`.
 8. **Reasoning.** Record each consequential `Decision` with `governs`, rationale and documented alternatives. State unverified premises as `Assumption`s. Leave unsourced reasons open.
 
-**For a design with no source files yet**, check the graph with `ael check --strict </dev/null` without source bindings or a lock, report deferred bindings and unavailable tests, then skip to step 11.
+**Without source files**, run `ael check --strict </dev/null` without bindings or a lock. Resolve graph errors and warnings, leaving `spec/readonly` for human acceptance. Report deferred bindings and unavailable tests, then skip to step 11.
 
 9. **Bind.** Find anchors with `ael scan --path <file> --anchors`. Read each test's assertions. What broken implementation would still pass? Keep `verified_by` for partial proof and name the missed regression in `unverified`. Omit the verifier only if it proves none of the claim.
 
 ## Verify and read back
 
-10. **Check and lock.** Rerun `ael vet` and resolve divergences. Run `ael check --strict </dev/null`. Warnings fail, including a missing initial lock when code or test bindings exist. Resolve other findings, run `ael lock`, review every delta and recheck strictly. Leave exit 3 (`spec/readonly`) for human acceptance. Run project tests separately. AEL checks relationships and bindings deterministically but neither runs tests nor proves prose.
+10. **Check and lock.** Rerun `ael vet` and resolve divergences. Run `ael check --strict </dev/null`. Warnings fail, including a missing initial lock when code or test bindings exist. Resolve other findings, run `ael lock`, review every delta and recheck strictly. Expect exit 0 for an uncommitted first spec. If the protected base contains `.ael/`, leave exit 3 (`spec/readonly`) for human acceptance. Run project tests separately. AEL checks bindings but neither runs tests nor proves prose.
 
 11. **Read as a newcomer.** Run `ael map`, `ael inspect --kind requirement` and `ael inspect --kind decision`. Check risky source paths with `ael contract <file>` where available. Could a newcomer explain the system and spot a costly mistake before editing? Report coverage by facet, gaps, deliberate omissions and at most eight open questions.
 
