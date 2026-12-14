@@ -172,3 +172,17 @@ fn readonly_summary_locates_changes_and_names_lock_entries() {
     assert!(spec.contains("Runs ticks.") && spec.contains("Schedules ticks."));
     assert!(message(".ael/ael.lock", 1).contains("verifier file `proof.txt`"));
 }
+
+#[test]
+fn listed_skills_open_by_either_name() {
+    let repo = TestRepo::new();
+    let list = ael_stdout(repo.root(), &["skill", "list"]);
+    for line in list.lines() {
+        let name = line.split_whitespace().next().unwrap();
+        let short = name.strip_prefix("ael-").unwrap();
+        assert_eq!(
+            ael_stdout(repo.root(), &["skill", "show", name]),
+            ael_stdout(repo.root(), &["skill", "show", short])
+        );
+    }
+}

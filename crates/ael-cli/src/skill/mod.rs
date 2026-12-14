@@ -36,8 +36,11 @@ pub(crate) enum Command {
 #[derive(Clone, Copy, clap::ValueEnum, VariantArray, IntoStaticStr)]
 #[strum(prefix = "ael-", serialize_all = "lowercase")]
 pub(crate) enum SkillKind {
+    #[value(alias = "ael-init")]
     Init,
+    #[value(alias = "ael-edit")]
     Edit,
+    #[value(alias = "ael-code")]
     Code,
 }
 
