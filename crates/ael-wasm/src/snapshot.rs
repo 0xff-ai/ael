@@ -8,13 +8,12 @@ use ael_model::views::context::{ContextNeighborhood, ForbiddenOrigins};
 use ael_model::views::contract::{FileBindings, OwnerScope, ScopedRules, SymbolBindings};
 use ael_model::views::one_line;
 use ael_model::{
-    AgentDiagnostic, AlsoInScopeDto, BoundVerifierDto, Change, ChangeReport, ConfigGateSpec,
-    ContextEnvelope, ContextScope, ContractNoteCode, ContractNoteDto, CorpusStatus,
-    CoverageSummary, Diagnostic, EditContract, EditContractBatch, EditContractItem, Effect,
-    EffectForbidDto, Entity, EntityConfigGate, EntityKey, EntityKind, FileKind, ForbidRuleDto,
-    GitHistoryStatus, GitRevisions, GitState, Graph, HistoryGitProvenance, HistoryReport,
-    MapLockStatus, MapReport, OperationContractDto, OperationFootprint, RenderedContext,
-    ShowEntityDetail, SourceLoc, VerifierRef, Workspace,
+    AgentDiagnostic, AlsoInScopeDto, BoundVerifierDto, Change, ChangeReport, ContextEnvelope,
+    ContextScope, ContractNoteCode, ContractNoteDto, CorpusStatus, CoverageSummary, Diagnostic,
+    EditContract, EditContractBatch, EditContractItem, EffectForbidDto, Entity, EntityKey,
+    EntityKind, FileKind, ForbidRuleDto, GitHistoryStatus, GitRevisions, GitState, Graph,
+    HistoryGitProvenance, HistoryReport, MapLockStatus, MapReport, OperationContractDto,
+    RenderedContext, ShowEntityDetail, SourceLoc, VerifierRef, Workspace,
 };
 use globset::Glob;
 use serde::Serialize;
@@ -350,86 +349,17 @@ impl SnapshotProjection<'_> {
     fn entity_context(&self, seed: &Entity) -> (RenderedContext, Vec<String>) {
         let graph = &self.ws.graph;
         let root_keys: BTreeSet<EntityKey> = BTreeSet::from([seed.key.clone()]);
-        let neighborhood = ContextNeighborhood::new(graph, root_keys);
+        let mut neighborhood = ContextNeighborhood::new(graph, root_keys);
         let essential = neighborhood
             .keys(ContextScope::Essential)
             .map(ToString::to_string)
             .collect();
-        let entities: Vec<Entity> = neighborhood
-            .keys(ContextScope::Full)
-            .filter_map(|k| graph.entities.get(k).map(|e| self.relative_entity(e)))
-            .collect();
-        let mut closure_cache = neighborhood.closures;
-        let mut operation_footprints = Vec::new();
-        let mut config_gates = Vec::new();
-        for entity in &entities {
-            let gates = graph.entity_config_gates(&entity.key);
-            if !gates.is_empty() {
-                config_gates.push(EntityConfigGate {
-                    entity: entity.key.clone(),
-                    gates,
-                });
-            }
-            if let Some(op) = entity.as_operation() {
-                let closure = closure_cache
-                    .remove(&entity.key)
-                    .unwrap_or_else(|| graph.transitive_closure_for_op(&entity.key));
-                let direct_calls: BTreeSet<EntityKey> =
-                    op.calls.iter().cloned().map(Into::into).collect();
-                let direct_reads = closure.direct_reads;
-                let direct_writes = closure.direct_writes;
-                let direct_effects = closure.direct_effects;
-                let transitive_calls: BTreeSet<EntityKey> = closure
-                    .called_ops
-                    .difference(&direct_calls)
-                    .cloned()
-                    .collect();
-                let transitive_reads: BTreeSet<EntityKey> =
-                    closure.reads.difference(&direct_reads).cloned().collect();
-                let transitive_writes: BTreeSet<EntityKey> =
-                    closure.writes.difference(&direct_writes).cloned().collect();
-                let transitive_effects: BTreeSet<Effect> = closure
-                    .effects
-                    .difference(&direct_effects)
-                    .cloned()
-                    .collect();
-                let op_gates: Vec<ConfigGateSpec> = closure.config_gates.into_iter().collect();
-
-                if !direct_calls.is_empty()
-                    || !transitive_calls.is_empty()
-                    || !direct_reads.is_empty()
-                    || !transitive_reads.is_empty()
-                    || !direct_writes.is_empty()
-                    || !transitive_writes.is_empty()
-                    || !direct_effects.is_empty()
-                    || !transitive_effects.is_empty()
-                    || !op_gates.is_empty()
-                {
-                    operation_footprints.push(OperationFootprint {
-                        operation: entity.key.clone(),
-                        calls: direct_calls,
-                        transitive_calls,
-                        direct_reads,
-                        transitive_reads,
-                        direct_writes,
-                        transitive_writes,
-                        direct_effects,
-                        transitive_effects,
-                        config_gates: op_gates,
-                    });
-                }
-            }
-        }
-
-        let mut envelope = ContextEnvelope::from_entities(
+        let mut envelope = neighborhood.project(
             graph,
             &self.forbidden_origins,
-            vec![seed.key.clone()],
-            entities,
             ContextScope::Full,
+            |entity| self.relative_entity(entity),
         );
-        envelope.operation_footprints = operation_footprints;
-        envelope.config_gates = config_gates;
         envelope.compile_errors = self.compile_errors.clone();
         let markdown = render_context_markdown(seed, &envelope);
 
@@ -766,6 +696,7 @@ fn verifier_to_dto(owner: &EntityKey, verifier: &VerifierRef) -> BoundVerifierDt
 mod tests {
     use super::*;
     use ael_engine::schema::schema_by_name;
+    use ael_model::Effect;
     use ael_testkit::TestRepo;
     use serde_json::Value;
 
@@ -842,6 +773,57 @@ mod tests {
             matches_schema(&schema, &schema, &wire),
             "{name} failed schema validation:\n{wire:#}"
         );
+    }
+
+    #[test]
+    fn context_matches_native_inclusive_footprints_and_gates() {
+        use ael_engine::{ContextOptions, Engine, EngineConfig};
+
+        let repo = TestRepo::non_git();
+        repo.with_kcl_mod("demo", &[]).spec(
+            "system.k",
+            r#"import ael
+import ael.ref
+
+core = ref.component("core")
+ael.Component("core") { title = "Core", statement = "Reads data." }
+ael.State(core, "index") { title = "Index", statement = "Lookup keys.", form = "model" }
+ael.State(core, "data") { title = "Data", statement = "Records.", form = "model" }
+ael.Config(core, "mode") { title = "Mode", statement = "Select storage." }
+ael.Operation(core, "lookup") {
+    title = "Lookup", statement = "Find a record."
+    reads = [core.state("index")]
+    calls = [core.operation("fetch")]
+}
+ael.Operation(core, "fetch") {
+    title = "Fetch", statement = "Read storage."
+    reads = [core.state("data")]
+    when = [ael.ConfigGate { config = core.config("mode"), any_of = ["disk"] }]
+}
+ael.Operation(core, "idle") { title = "Idle", statement = "Wait." }
+"#,
+        );
+        let bundle = crate::build_workbench_bundle(repo.root(), GitMetadata::default()).unwrap();
+        let mut engine = Engine::new(EngineConfig::new(repo.root())).unwrap();
+        for query in ["operation.core::lookup", "operation.core::idle"] {
+            let native = engine
+                .context(&[query.into()], &ContextOptions::default())
+                .unwrap();
+            let snapshot = &bundle.entities[bundle.index.entities[query]]
+                .context
+                .envelope;
+            let root = &native.operation_footprints[0];
+            if query == "operation.core::lookup" {
+                assert_eq!(root.direct_reads.len(), 1);
+                assert_eq!(root.transitive_reads.len(), 2);
+                assert!(root.direct_reads.is_subset(&root.transitive_reads));
+                assert_eq!(root.config_gates.len(), 1);
+                assert_eq!(native.config_gates[0].entity, root.operation);
+                assert_eq!(native.config_gates[0].gates, root.config_gates);
+            }
+            assert_eq!(snapshot.operation_footprints, native.operation_footprints);
+            assert_eq!(snapshot.config_gates, native.config_gates);
+        }
     }
 
     #[test]
