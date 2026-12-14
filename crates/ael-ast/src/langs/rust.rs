@@ -1758,31 +1758,13 @@ fn collect_used_rust_idents(node: Node<'_>, src: &[u8], out: &mut BTreeSet<Strin
                 }
             }
             "identifier" | "type_identifier" => {
-                // Skip qualified tail segments (`foo::Secret` is not an unqualified wildcard
-                // reference) and item declaration names (`struct Secret;` declares locally rather
-                // than referencing the wildcard import).
-                if let Some(parent) = node.parent() {
-                    if matches!(
-                        parent.kind(),
-                        "scoped_identifier" | "scoped_type_identifier"
-                    ) && parent.child_by_field_name("name").map(|n| n.id()) == Some(node.id())
-                    {
-                        continue;
-                    }
-                    if matches!(
-                        parent.kind(),
-                        "struct_item"
-                            | "enum_item"
-                            | "trait_item"
-                            | "type_item"
-                            | "function_item"
-                            | "const_item"
-                            | "static_item"
-                            | "mod_item"
-                    ) && parent.child_by_field_name("name").map(|n| n.id()) == Some(node.id())
-                    {
-                        continue;
-                    }
+                // A name field declares a binding or finishes a qualified path. A struct
+                // expression is the exception: its constructor can come from the glob.
+                if let Some(parent) = node.parent()
+                    && parent.kind() != "struct_expression"
+                    && parent.child_by_field_name("name") == Some(node)
+                {
+                    continue;
                 }
                 if let Ok(text) = node.utf8_text(src) {
                     let t = text.trim();
