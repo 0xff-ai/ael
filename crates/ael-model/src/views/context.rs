@@ -35,6 +35,68 @@ pub struct ContextNeighborhood {
 }
 
 impl ContextNeighborhood {
+    /// Project the selected graph context, consuming cached closures for included operations.
+    /// Every included operation has a footprint. Transitive sets include direct dependencies.
+    /// Callers may normalize source locations when copying entities into the envelope.
+    pub fn project(
+        &mut self,
+        graph: &Graph,
+        forbidden_origins: &ForbiddenOrigins,
+        scope: ContextScope,
+        copy_entity: impl Fn(&Entity) -> Entity,
+    ) -> ContextEnvelope {
+        let entities = self
+            .keys(scope)
+            .filter_map(|key| graph.entities.get(key))
+            .map(copy_entity)
+            .collect();
+        let mut envelope = ContextEnvelope::from_entities(
+            graph,
+            forbidden_origins,
+            self.roots.iter().cloned().collect(),
+            entities,
+            scope,
+        );
+        for entity in &envelope.entities {
+            let mut gates = graph.entity_config_gates(&entity.key);
+            if entity.key.kind == EntityKind::Operation {
+                let calls: BTreeSet<EntityKey> = graph
+                    .outgoing(&entity.key)
+                    .iter()
+                    .filter(|e| e.rel == EdgeRel::Calls && e.dst.kind == EntityKind::Operation)
+                    .map(|e| e.dst.clone())
+                    .collect();
+                let closure = self
+                    .closures
+                    .remove(&entity.key)
+                    .unwrap_or_else(|| graph.transitive_closure_for_op(&entity.key));
+                gates.extend(closure.config_gates.iter().cloned());
+                gates.sort();
+                gates.dedup();
+                envelope.operation_footprints.push(OperationFootprint {
+                    operation: entity.key.clone(),
+                    calls,
+                    transitive_calls: closure.called_ops,
+                    direct_reads: closure.direct_reads,
+                    transitive_reads: closure.reads,
+                    direct_writes: closure.direct_writes,
+                    transitive_writes: closure.writes,
+                    direct_effects: closure.direct_effects,
+                    transitive_effects: closure.effects,
+                    config_gates: closure.config_gates.into_iter().collect(),
+                });
+            }
+            if !gates.is_empty() {
+                envelope.config_gates.push(EntityConfigGate {
+                    entity: entity.key.clone(),
+                    gates,
+                });
+            }
+        }
+
+        envelope
+    }
+
     /// Roots precede all other entities in both projections.
     pub fn keys(&self, scope: ContextScope) -> impl Iterator<Item = &EntityKey> {
         let keys = match scope {

@@ -4,11 +4,9 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use ael_model::views::context::ContextNeighborhood;
-use ael_model::{
-    EdgeRel, Effect, Entity, EntityKey, EntityKind, FlowTraversal, OpTransitiveClosure,
-};
+use ael_model::{Effect, Entity, EntityKey, EntityKind, FlowTraversal};
 
-use crate::context::{ContextBuilder, ContextEnvelope, EntityConfigGate, OperationFootprint};
+use crate::context::{ContextBuilder, ContextEnvelope};
 
 impl ContextBuilder<'_> {
     pub(crate) fn expand_neighborhood(
@@ -21,23 +19,16 @@ impl ContextBuilder<'_> {
             .flat_map(|q| graph.search(q))
             .map(|hit| hit.key.clone())
             .collect();
-        let neighborhood = ContextNeighborhood::new(graph, root_keys.clone());
-        let entities: Vec<Entity> = neighborhood
-            .keys(self.options.scope)
-            .filter_map(|k| graph.entities.get(k).cloned())
-            .collect();
+        let mut neighborhood = ContextNeighborhood::new(graph, root_keys.clone());
+        let inner = neighborhood.project(
+            graph,
+            &graph.forbidden_component_origins(),
+            self.options.scope,
+            Entity::clone,
+        );
         let mut closure_cache = neighborhood.closures;
         let direct_invariants = neighborhood.direct_invariants;
         let entity_distance = neighborhood.entity_distance;
-        let mut inner = ael_model::views::ContextEnvelope::from_entities(
-            graph,
-            &graph.forbidden_component_origins(),
-            root_keys.iter().cloned().collect(),
-            entities,
-            self.options.scope,
-        );
-        (inner.operation_footprints, inner.config_gates) =
-            self.collect_footprints_and_gates(&inner.entities, &mut closure_cache);
 
         // Retain compact forbidden-effect obligations for any `Flow` whose governed execution path
         // reaches a locus operation (matching `arch/forbidden-effect`), even when the flow entity
@@ -93,53 +84,5 @@ impl ContextBuilder<'_> {
         };
 
         (root_keys, envelope)
-    }
-
-    fn collect_footprints_and_gates(
-        &self,
-        entities: &[Entity],
-        closure_cache: &mut BTreeMap<EntityKey, OpTransitiveClosure>,
-    ) -> (Vec<OperationFootprint>, Vec<EntityConfigGate>) {
-        let graph = self.bound.graph();
-        let mut footprints = Vec::new();
-        let mut config_gates = Vec::new();
-
-        for entity in entities {
-            let mut gates = graph.entity_config_gates(&entity.key);
-            if entity.key.kind == EntityKind::Operation {
-                let calls: BTreeSet<EntityKey> = graph
-                    .outgoing(&entity.key)
-                    .iter()
-                    .filter(|e| e.rel == EdgeRel::Calls && e.dst.kind == EntityKind::Operation)
-                    .map(|e| e.dst.clone())
-                    .collect();
-                let closure = closure_cache
-                    .remove(&entity.key)
-                    .unwrap_or_else(|| graph.transitive_closure_for_op(&entity.key));
-                gates.extend(closure.config_gates.iter().cloned());
-                gates.sort();
-                gates.dedup();
-                footprints.push(OperationFootprint {
-                    operation: entity.key.clone(),
-                    calls,
-                    transitive_calls: closure.called_ops,
-                    direct_reads: closure.direct_reads,
-                    transitive_reads: closure.reads,
-                    direct_writes: closure.direct_writes,
-                    transitive_writes: closure.writes,
-                    direct_effects: closure.direct_effects,
-                    transitive_effects: closure.effects,
-                    config_gates: closure.config_gates.into_iter().collect(),
-                });
-            }
-            if !gates.is_empty() {
-                config_gates.push(EntityConfigGate {
-                    entity: entity.key.clone(),
-                    gates,
-                });
-            }
-        }
-
-        (footprints, config_gates)
     }
 }
