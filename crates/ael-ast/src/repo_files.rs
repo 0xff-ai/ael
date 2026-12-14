@@ -29,7 +29,11 @@ pub fn classify_repo_path(path: &str) -> RepoFileKind {
     let names_test_stem = path
         .file_stem()
         .and_then(|stem| stem.to_str())
-        .is_some_and(|stem| stem.ends_with(".test") || stem.ends_with(".spec"));
+        .is_some_and(|stem| {
+            stem.ends_with(".test")
+                || stem.ends_with(".spec")
+                || (language == LanguageId::Solidity && stem.ends_with(".t"))
+        });
     if path_is_test_or_bench(path) || names_test_stem {
         RepoFileKind::Test(language)
     } else {

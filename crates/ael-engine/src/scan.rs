@@ -444,9 +444,9 @@ fn is_restricted_internal(span: &SymbolSpan) -> bool {
     span.as_decl().is_some_and(|d| {
         !d.is_public
             && d.kind.is_coverage_symbol()
-            && d.signature
-                .as_deref()
-                .is_some_and(|s| s.contains("pub(") || s.contains("internal "))
+            && d.signature.as_deref().is_some_and(|s| {
+                s.contains("pub(") || s.split_whitespace().any(|tok| tok == "internal")
+            })
     })
 }
 
@@ -530,6 +530,7 @@ pub(crate) fn sibling_test_files(index: &SymbolIndex, file: &str) -> Vec<String>
     let candidates = [
         format!("{stem}.test.{ext}"),
         format!("{stem}.spec.{ext}"),
+        format!("{stem}.t.{ext}"),
         format!("{stem}_test.{ext}"),
         format!("{prefix}test_{basename}.{ext}"),
     ];

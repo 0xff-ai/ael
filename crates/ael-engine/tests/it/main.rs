@@ -5,6 +5,7 @@ mod drift_change_diff;
 mod external_forbids;
 mod repo_file_universe;
 mod session_and_security;
+mod solidity;
 
 use std::collections::BTreeSet;
 

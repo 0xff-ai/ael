@@ -162,7 +162,7 @@ fn clean_yaml_scalar(raw: &str) -> Option<String> {
     (!trimmed.is_empty()).then(|| trimmed.to_owned())
 }
 
-fn compile_workspace_globs(patterns: &[String]) -> (Option<GlobSet>, Option<GlobSet>) {
+pub(crate) fn compile_workspace_globs(patterns: &[String]) -> (Option<GlobSet>, Option<GlobSet>) {
     let mut pos = GlobSetBuilder::new();
     let mut neg = GlobSetBuilder::new();
     let mut has_pos = false;

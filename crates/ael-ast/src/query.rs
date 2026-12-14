@@ -414,6 +414,7 @@ impl<'a> SpanBuilder<'a> {
                 signature,
                 body_hash: Some(hash_ast_tokens(node, self.source, ALL_COMMENT_KINDS)),
                 package_paths: self.package_paths.clone(),
+                member_spans: Vec::new(),
             }),
         });
     }
@@ -597,7 +598,10 @@ impl<'a> CommentLabelExtractor<'a> {
                 | "function_declaration"
                 | "generator_function_declaration"
                 | "method_definition"
-                | "method_declaration" => return Some(parent),
+                | "method_declaration"
+                | "constructor_definition"
+                | "modifier_definition"
+                | "fallback_receive_definition" => return Some(parent),
                 "arrow_function"
                 | "function_expression"
                 | "generator_function"
