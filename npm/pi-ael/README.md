@@ -1,4 +1,4 @@
-# @0xff-ai/ael-pi
+# @0xff-ai/pi-ael
 
 The [AEL](https://ael.sh) extension for the [pi](https://pi.dev) coding agent. It checks the
 agent's edits against the repository's committed `.ael/` spec and answers the agent with what its
@@ -6,24 +6,24 @@ edits added or resolved.
 
 ```sh
 npm install -g @0xff-ai/ael    # the binary the extension runs
-pi install npm:@0xff-ai/ael-pi
+pi install npm:@0xff-ai/pi-ael
 ```
 
 The extension runs `ael hook pi <event> --session-id <id>` in the session folder, so `ael` must be
 on `PATH`. Copying `ael.ts` to `.pi/extensions/ael.ts` loads it per project instead.
 
-| pi event              | Effect                                                     |
-| --------------------- | ---------------------------------------------------------- |
+| pi event              | Effect                                                       |
+| --------------------- | ------------------------------------------------------------ |
 | `before_agent_start`  | the system map, fetched once per session as a prompt section |
-| `tool_result`         | new or resolved errors, added to the tool result           |
-| `agent_before_settle` | open errors continue the run once, then only notify        |
+| `tool_result`         | new or resolved errors, added to the tool result             |
+| `agent_before_settle` | open errors continue the run once, then only notify          |
 
 ## Environment variables
 
 | Variable | Effect |
 | --- | --- |
 | `AEL_BIN` | Override the `ael` executable path (default: `ael`). |
-| `AEL_PI_MUTATING_TOOLS` | Comma-separated additional tool names that trigger `post-tool-use` checks (defaults include `edit`, `write`, `bash`, `powershell`, `apply_patch`, `exec_command`, `exec`, `multiedit`, and non-`view` `str_replace_editor`). |
+| `AEL_PI_MUTATING_TOOLS` | Comma-separated extra tool names that trigger `post-tool-use` checks (defaults: `edit`, `write`, `bash`, `powershell`, `apply_patch`, `exec_command`, `exec`, `multiedit`, non-`view` `str_replace_editor`). |
 | `AEL_PI_NO_MAP=1` | Skip `ael_system_map` prompt injection while keeping edit and stop checks. |
 | `AEL_PI_DISABLE=1` | Disable all AEL hooks (useful for read-only subagents). |
 

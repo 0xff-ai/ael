@@ -9,7 +9,7 @@ use crate::model::LanguageId;
 
 /// Directory names always excluded from repository walking and indexing.
 ///
-/// `.pi` holds pi agent configuration, such as the AEL pi extension from `@0xff-ai/ael-pi`.
+/// `.pi` holds pi agent configuration, such as the AEL pi extension from `@0xff-ai/pi-ael`.
 pub const EXCLUDED_DIRS: [&str; 6] = [".ael", ".git", ".pi", "target", "node_modules", "vendor"];
 
 /// Normalize a repo-relative path to forward slashes without leading `./` or `/`.

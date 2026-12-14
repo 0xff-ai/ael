@@ -246,7 +246,7 @@ ael.Decision("reject_pages_demo_in_embedded_ui") {
 
 ael.Decision("pi_extension_is_a_separate_package") {
     title = "The pi extension ships as its own package, and `ael` writes nothing under `.pi/`"
-    statement = "`npm/ael-pi/ael.ts` is published as `@0xff-ai/ael-pi` and loaded with `pi install npm:@0xff-ai/ael-pi`; it runs `ael hook pi <event> --session-id <id>` in the session folder and reads the one-line `{decision, message}` response. The binary has no install, status, or uninstall surface for pi, and a pi session loads the `ael` skill from `.agents/skills/ael/SKILL.md` like every other agent."
+    statement = "`npm/pi-ael/ael.ts` is published as `@0xff-ai/pi-ael` and loaded with `pi install npm:@0xff-ai/pi-ael`; it runs `ael hook pi <event> --session-id <id>` in the session folder and reads the one-line `{decision, message}` response. The binary has no install, status, or uninstall surface for pi, and a pi session loads the `ael` skill from `.agents/skills/ael/SKILL.md` like every other agent."
     rationale = "pi installs its own packages, so the extension travels with them instead of as a managed copy inside an `ael` binary that would then own a file pi owns. One hook response renders for every agent, and `.ael/` stays the only thing `ael` writes into a repository."
     governs = [ref.component("ael_cli"), ref.component("npm_distribution")]
     rejected_alternatives = {
@@ -304,7 +304,7 @@ impl.Bind(ref.component("ael_cli").operation("serve_uds_daemon")) {
 impl.Bind(ref.component("ael_cli").operation("enforce_agent_and_git_hooks")) {
     code = [
         impl.symbol("handle_post_tool_use", file = "crates/ael-cli/src/hook.rs")
-        impl.symbol("createAelExtension", file = "npm/ael-pi/ael.ts")
+        impl.symbol("createAelExtension", file = "npm/pi-ael/ael.ts")
     ]
     verified_by = [
         impl.symbol("ael_architect_commit_accepts_a_valid_policy_edit", file = "crates/ael-cli/tests/hook_safety.rs")

@@ -663,14 +663,14 @@
           "file": "crates/ael-cli/src/hook.rs",
           "signature_hash": "46d0a08c026137125cfeba897317b7b1ab3f45869d5cf032221ff8fd125c640f"
         },
-        "npm::ael-pi::ael::createAelExtension": {
-          "file": "npm/ael-pi/ael.ts",
+        "npm::pi-ael::ael::createAelExtension": {
+          "file": "npm/pi-ael/ael.ts",
           "signature_hash": "b787d42f4f8c7c8740f936ae2388d586de90914fb658de1c5633fad0057d2875"
         }
       },
       "verifier_files": {
         "npm/scripts/pi-extension.test.mjs": {
-          "content_hash": "607b7cc00bfded95abb9036183c8d7e43b61b33922c30b10f06d1350bc4ce6f0"
+          "content_hash": "f7961315d00521ea13bd607aae975e6d2df6b973e2bdeddd0810705d6dff622f"
         }
       },
       "verifier_symbols": {

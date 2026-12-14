@@ -69,13 +69,14 @@ for (const [platform, target, os, cpu, libc] of platforms) {
 await stage('ael', { ...wrapper, version, optionalDependencies }, 'ael.js',
   new URL(wrapper.bin.ael, wrapperDir));
 
-// The pi extension is its own package, loaded by `pi install npm:@0xff-ai/ael-pi`, and runs the
+// The pi extension is its own package, loaded by `pi install npm:@0xff-ai/pi-ael`, and runs the
 // `ael` binary from PATH. It takes the release version, like the wrapper.
-const piDir = new URL('../ael-pi/', import.meta.url);
+const piDir = new URL('../pi-ael/', import.meta.url);
 const piPackage = JSON.parse(await readFile(new URL('package.json', piDir), 'utf8'));
-await mkdir(join(output, 'ael-pi'), { recursive: true });
-await copyFile(new URL('ael.ts', piDir), join(output, 'ael-pi', 'ael.ts'));
-await copyFile(new URL('README.md', piDir), join(output, 'ael-pi', 'README.md'));
-await copyFile(new URL('LICENSE', repoRoot), join(output, 'ael-pi', 'LICENSE'));
-await writeFile(join(output, 'ael-pi', 'package.json'),
+const piOut = join(output, 'pi-ael');
+await mkdir(piOut, { recursive: true });
+await copyFile(new URL('ael.ts', piDir), join(piOut, 'ael.ts'));
+await copyFile(new URL('README.md', piDir), join(piOut, 'README.md'));
+await copyFile(new URL('LICENSE', repoRoot), join(piOut, 'LICENSE'));
+await writeFile(join(piOut, 'package.json'),
   `${JSON.stringify({ ...piPackage, version }, null, 2)}\n`);

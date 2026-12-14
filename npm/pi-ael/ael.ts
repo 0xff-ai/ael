@@ -1,7 +1,7 @@
 /**
  * AEL for pi: checks the agent's edits against the repository's committed `.ael/` spec.
  *
- * `pi install npm:@0xff-ai/ael-pi` loads it, and so does a copy at `.pi/extensions/ael.ts`.
+ * `pi install npm:@0xff-ai/pi-ael` loads it, and so does a copy at `.pi/extensions/ael.ts`.
  * It runs `ael` (`$AEL_BIN` overrides it) in the session folder, so install the CLI globally.
  * In a repository whose base revision has no `.ael/`, every hook prints nothing.
  *
@@ -23,9 +23,6 @@ type Response = { readonly decision: "block" | "context" | "notice"; readonly me
 type HookOutcome =
   | { readonly ok: true; readonly response: Response | undefined }
   | { readonly ok: false };
-type CachedMap =
-  | { readonly state: "unfetched" }
-  | { readonly state: "loaded"; readonly map: string | undefined };
 
 export type AelExtensionOptions = {
   /** Path or name of the `ael` binary (defaults to `$AEL_BIN` or `"ael"`). */
@@ -83,16 +80,17 @@ function envList(name: string): string[] {
   return (process.env[name] ?? "")
     .split(",")
     .map((entry) => entry.trim())
-    .filter((entry) => entry.length > 0);
+    .filter(Boolean);
 }
 
 function isMutatingToolResult(
   event: Pick<ToolResultEvent, "toolName" | "input">,
   mutatingTools: ReadonlySet<string>,
 ): boolean {
-  if (!mutatingTools.has(event.toolName)) return false;
-  if (event.toolName === "str_replace_editor" && event.input?.command === "view") return false;
-  return true;
+  return (
+    mutatingTools.has(event.toolName) &&
+    !(event.toolName === "str_replace_editor" && event.input?.command === "view")
+  );
 }
 
 function parseResponse(stdout: string): Response | undefined {
@@ -127,8 +125,7 @@ function warn(ctx: ExtensionContext, message: string): void {
 
 export function createAelExtension(options: AelExtensionOptions = {}) {
   return function ael(pi: ExtensionAPI): void {
-    const disabled = options.disable ?? envFlag("AEL_PI_DISABLE");
-    if (disabled) return;
+    if (options.disable ?? envFlag("AEL_PI_DISABLE")) return;
 
     const bin = options.bin ?? process.env.AEL_BIN ?? "ael";
     const noMap = options.noMap ?? envFlag("AEL_PI_NO_MAP");
@@ -144,8 +141,8 @@ export function createAelExtension(options: AelExtensionOptions = {}) {
     let stopHookActive = false;
     /** Calls whose nested calls changed files: codemode scripts and other tool callers. */
     const changedCalls = new Set<string>();
-    /** Cached per session so follow-up runs keep a stable system prompt section. */
-    let cachedMap: CachedMap = { state: "unfetched" };
+    /** Per-session map cache: `undefined` = unfetched, `null` = none, `string` = map markdown. */
+    let cachedMap: string | null | undefined = undefined;
     let failureShown = false;
 
     // A broken hook fails open, like a Claude Code hook error: the agent keeps working, and
@@ -198,7 +195,7 @@ export function createAelExtension(options: AelExtensionOptions = {}) {
       if (owns) owners.set(id, owner);
       stopHookActive = false;
       changedCalls.clear();
-      cachedMap = { state: "unfetched" };
+      cachedMap = undefined;
     });
 
     pi.on("session_shutdown", (_event, ctx) => {
@@ -206,28 +203,25 @@ export function createAelExtension(options: AelExtensionOptions = {}) {
       const id = ctx.sessionManager.getSessionId();
       if (owners.get(id) === owner) owners.delete(id);
       owns = false;
-      cachedMap = { state: "unfetched" };
+      cachedMap = undefined;
     });
 
     pi.on("before_agent_start", async (event, ctx) => {
       if (!owns) return;
       stopHookActive = false;
       if (noMap) return;
-      const sections = event.systemPromptOptions.sections;
-      if (cachedMap.state === "loaded") {
-        if (cachedMap.map !== undefined) sections[MAP_SECTION] = cachedMap.map;
-        return;
+      if (cachedMap === undefined) {
+        const outcome = await hook("session-start", ctx);
+        if (!outcome.ok) return;
+        const { response } = outcome;
+        if (response?.decision === "context") {
+          cachedMap = response.message;
+        } else {
+          cachedMap = null;
+          if (response !== undefined) warn(ctx, response.message);
+        }
       }
-      const outcome = await hook("session-start", ctx);
-      if (!outcome.ok) return;
-      const { response } = outcome;
-      if (response?.decision === "context") {
-        cachedMap = { state: "loaded", map: response.message };
-        sections[MAP_SECTION] = response.message;
-      } else {
-        cachedMap = { state: "loaded", map: undefined };
-        if (response !== undefined) warn(ctx, response.message);
-      }
+      if (cachedMap !== null) event.systemPromptOptions.sections[MAP_SECTION] = cachedMap;
     });
 
     pi.on("tool_result", async (event, ctx) => {

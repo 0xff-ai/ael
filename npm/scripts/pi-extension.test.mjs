@@ -1,4 +1,4 @@
-// Runs the pi extension (npm/ael-pi/ael.ts) against the real `ael` binary in $AEL_BIN, on a
+// Runs the pi extension (npm/pi-ael/ael.ts) against the real `ael` binary in $AEL_BIN, on a
 // committed fixture repository in a temp folder. Only pi itself is a stub: `on`, `exec` and the
 // context. Run: AEL_BIN=target/debug/ael node npm/scripts/pi-extension.test.mjs
 import assert from 'node:assert/strict';
@@ -9,7 +9,7 @@ import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { after, test } from 'node:test';
 
-import { createAelExtension } from '../ael-pi/ael.ts';
+import { createAelExtension } from '../pi-ael/ael.ts';
 
 if (!process.env.AEL_BIN) throw new Error('Set AEL_BIN to an ael binary (cargo build --bin ael).');
 const bin = resolve(process.env.AEL_BIN);
@@ -38,7 +38,7 @@ impl.Bind(ref.component("caller")) { owns = [impl.glob("src/caller/**")] }
 impl.Bind(ref.component("legacy")) { owns = [impl.glob("src/legacy/**")] }
 `;
 
-const scratch = mkdtempSync(join(tmpdir(), 'ael-pi-extension-'));
+const scratch = mkdtempSync(join(tmpdir(), 'pi-ael-extension-'));
 after(() => rmSync(scratch, { recursive: true, force: true }));
 
 const gitEnv = {
@@ -189,7 +189,7 @@ test('a write that adds a forbidden import gets the error in its tool result', a
 });
 
 test('common mutating tools trigger checks, str_replace_editor view is skipped, and custom tools extend the set', async () => {
-  for (const [index, tool] of [
+  for (const [index, [toolName, input]] of [
     ['apply_patch', {}],
     ['exec_command', {}],
     ['exec', {}],
@@ -197,7 +197,6 @@ test('common mutating tools trigger checks, str_replace_editor view is skipped, 
     ['powershell', {}],
     ['str_replace_editor', { command: 'str_replace' }],
   ].entries()) {
-    const [toolName, input] = tool;
     write(repo, CALLER, CLEAN);
     const pi = await session(`mutator-${index}`);
     write(repo, CALLER, FORBIDDEN);
@@ -370,10 +369,11 @@ test('release staging ships the extension as its own package', () => {
   }
   const stage = fileURLToPath(new URL('./stage-packages.mjs', import.meta.url));
   execFileSync(process.execPath, [stage, '--version', '1.2.3', '--binaries-dir', binaries], { cwd: work });
-  const dir = join(work, 'dist', 'npm', 'ael-pi');
+  const dir = join(work, 'dist', 'npm', 'pi-ael');
   const manifest = JSON.parse(readFileSync(join(dir, 'package.json'), 'utf8'));
-  assert.equal(manifest.name, '@0xff-ai/ael-pi');
+  assert.equal(manifest.name, '@0xff-ai/pi-ael');
   assert.equal(manifest.version, '1.2.3');
+  assert.equal(manifest.peerDependencies?.['@earendil-works/pi-coding-agent'], '*');
   for (const entry of manifest.pi.extensions) {
     assert.ok(existsSync(join(dir, entry)), `pi.extensions entry ${entry} is not staged`);
   }

@@ -1,4 +1,4 @@
-//! `ael hook pi`, the agent hook entry point the AEL pi extension (`npm/ael-pi/ael.ts`) runs.
+//! `ael hook pi`, the agent hook entry point the AEL pi extension (`npm/pi-ael/ael.ts`) runs.
 
 use std::process::{Command, Output};
 
