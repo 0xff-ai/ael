@@ -17,7 +17,6 @@ use inquire::ui::{Attributes, Color, RenderConfig, StyleSheet, Styled};
 use inquire::{Confirm, InquireError, Select};
 use itertools::Itertools as _;
 use owo_colors::{OwoColorize, Stream, Style};
-use rustix::fs::{FlockOperation, flock};
 
 use crate::daemon::client::{DaemonClient, DaemonPaths};
 use crate::daemon::{
@@ -1139,8 +1138,12 @@ fn with_setup_workspace(
     initialize: impl FnOnce(&mut Vec<u8>) -> Result<bool>,
 ) -> Result<bool> {
     // Serialize setup invocations even when the user has already created an empty .ael directory.
+    #[cfg(unix)]
     let repo_dir = fs::File::open(root)?;
-    flock(&repo_dir, FlockOperation::LockExclusive)?;
+    #[cfg(unix)]
+    repo_dir.lock()?;
+    #[cfg(windows)]
+    let _guard = crate::install::directory_lock(root)?;
     let dir = root.join(".ael");
     ensure!(
         matches!(existing_workspace(&dir)?, Workspace::Fresh),

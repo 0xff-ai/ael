@@ -19,8 +19,8 @@ ext.AelContract("cli_exit_code_contract") {
 }
 
 ext.AelContract("daemon_uds_rpc") {
-    title = "Per-Worktree Unix Domain Socket RPC"
-    statement = "JSON-over-UDS protocol (`/_daemon/*` and `CliRpc` endpoints) sharing a warm `Engine` across CLI invocations with a 32 MiB body cap and automatic `binary_id` self-restart."
+    title = "Per-worktree local RPC"
+    statement = "JSON over Unix sockets or local Windows named pipes (`/_daemon/*` and `CliRpc` endpoints) sharing a warm `Engine` across CLI invocations with a 32 MiB body cap and automatic `binary_id` self-restart."
     mechanism = "wire"
     contract_surface = "uds_rpc"
     schema_synced = False
@@ -105,7 +105,7 @@ ael.Invariant("cli_exit_code_table_parity") {
 
 ael.Invariant("daemon_runtime_dir_isolation") {
     title = "Daemon runtime files stay outside worktree with 0o700 permissions"
-    statement = "Per-worktree UDS socket, lock, and metadata live in a UID-scoped `0o700` runtime directory outside `.ael/` and never accept cross-UID access."
+    statement = "Keep control metadata and locks outside `.ael/` in a private runtime directory. Use a UID-scoped 0700 directory on Unix and a user-local directory and local-only named pipe on Windows."
     rationale = "Prevents local multi-user socket hijacking and keeps worktree Git status clean."
     category = "security"
     scope = [ref.component("ael_cli")]
@@ -181,7 +181,7 @@ ext.AelOp(ref.component("ael_cli"), "serve_workbench_http") {
 
 ext.AelOp(ref.component("ael_cli"), "serve_uds_daemon") {
     title = "Serve per-worktree UDS CLI RPC daemon"
-    statement = "Binds `ael.sock` inside the `0o700` runtime directory under an exclusive `flock`, serves `CliRpc` requests up to 32 MiB, and shuts down after idle timeout (`DEFAULT_IDLE_SECS = 900`)."
+    statement = "Binds a Unix socket or Windows named pipe with file-locked auto-start, serves `CliRpc` requests up to 32 MiB, and shuts down after idle timeout (`DEFAULT_IDLE_SECS = 900`)."
     interface = ref.interface("daemon_uds_rpc")
     runtime_context = "daemon_async"
     determinism = "io_bounded"
@@ -226,8 +226,8 @@ ext.AelOp(ref.component("ael_cli"), "run_interactive_setup") {
 
 ael.Decision("separate_uds_and_readonly_http") {
     title = "Separate privileged UDS CLI socket from read-only localhost HTTP"
-    statement = "Expose mutating/control RPCs (`ael lock`, `/_daemon/shutdown`) exclusively over a `0o700` Unix domain socket while restricting the browser-reachable TCP HTTP listener strictly to GET requests with localhost Host-header validation."
-    rationale = "Browsers cannot connect to Unix domain sockets; keeping HTTP strictly read-only and localhost-guarded eliminates CSRF and DNS-rebinding mutation attacks."
+    statement = "Expose mutating/control RPCs (`ael lock`, `/_daemon/shutdown`) exclusively over a private Unix domain socket or local Windows named pipe while restricting the browser-reachable TCP HTTP listener strictly to GET requests with localhost Host-header validation."
+    rationale = "Browsers cannot connect to local IPC endpoints; keeping HTTP strictly read-only and localhost-guarded eliminates CSRF and DNS-rebinding mutation attacks."
     governs = [ref.component("ael_cli")]
     rejected_alternatives = {
         single_http_listener_for_all = "Exposing shutdown or lock endpoints over localhost HTTP lets any browser tab trigger mutations via CSRF or DNS rebinding."

@@ -2,16 +2,22 @@
 //! An error stops the plan without rolling back earlier changes.
 
 use anyhow::{Context, Result, ensure};
+#[cfg(unix)]
 use rustix::fs::{
     AtFlags, FileType, FlockOperation, Mode, OFlags, RawMode, fchmod, flock, mkdirat, open, openat,
     readlinkat, renameat, statat, symlinkat, unlinkat,
 };
+#[cfg(unix)]
 use rustix::io::Errno;
+#[cfg(unix)]
 use std::ffi::OsStr;
 use std::fs::{self, File};
 use std::io::{self, Read, Write};
+#[cfg(unix)]
 use std::os::fd::{AsFd, OwnedFd};
+#[cfg(unix)]
 use std::os::unix::ffi::OsStrExt;
+#[cfg(unix)]
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Component, Path, PathBuf};
 
@@ -119,9 +125,14 @@ impl ConfigFile {
     }
 
     fn at_destination(path: PathBuf, destination: PathBuf) -> Result<Self> {
+        #[cfg(unix)]
         let parent = destination
             .parent()
             .expect("configuration files have a parent");
+        #[cfg(windows)]
+        let entry =
+            read_config(&destination).with_context(|| format!("reading {}", path.display()))?;
+        #[cfg(unix)]
         let entry = match open_config_dir(parent, false) {
             Ok(dir) => read_config_at(&dir, destination.file_name().unwrap()),
             Err(Errno::NOENT) => Ok(None),
@@ -147,6 +158,7 @@ impl ConfigFile {
     }
 }
 
+#[cfg(unix)]
 fn open_config_dir(path: &Path, create: bool) -> rustix::io::Result<OwnedFd> {
     let flags = OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC;
     let mut components = path.components();
@@ -169,6 +181,7 @@ fn open_config_dir(path: &Path, create: bool) -> rustix::io::Result<OwnedFd> {
     Ok(dir)
 }
 
+#[cfg(unix)]
 fn read_config_at(dir: impl AsFd, name: &OsStr) -> Result<Option<ConfigEntry>> {
     let stat = match statat(&dir, name, AtFlags::SYMLINK_NOFOLLOW) {
         Ok(stat) => stat,
@@ -269,6 +282,7 @@ impl Change {
             .with_context(|| format!("updating {}", self.file.path.display()))
     }
 
+    #[cfg(unix)]
     fn replace(&self, next: Option<&ConfigEntry>) -> Result<()> {
         let path = &self.file.destination;
         let parent = path.parent().expect("configuration files have a parent");
@@ -325,5 +339,77 @@ impl Change {
             let _ = unlinkat(&dir, &pending, AtFlags::empty());
         }
         result.context("publishing replacement")
+    }
+}
+
+#[cfg(windows)]
+use ael_engine::spec_fs::windows::{open_file, pin_directory};
+
+#[cfg(windows)]
+pub(crate) fn directory_lock(dir: &Path) -> Result<File> {
+    let runtime = crate::daemon::client::runtime_dir_for(dir);
+    fs::create_dir_all(&runtime)?;
+    let file = open_file(&runtime.join("config.lock"), true)?;
+    file.lock()?;
+    Ok(file)
+}
+
+#[cfg(windows)]
+fn read_config(path: &Path) -> Result<Option<ConfigEntry>> {
+    let read = || -> io::Result<ConfigEntry> {
+        let _parents = pin_directory(path.parent().unwrap(), false)?;
+        if path.symlink_metadata()?.is_symlink() {
+            return Ok(ConfigEntry::Link(fs::read_link(path)?));
+        }
+        let mut bytes = Vec::new();
+        open_file(path, false)?.read_to_end(&mut bytes)?;
+        // Git for Windows runs hooks through its shell without POSIX mode bits.
+        let mode = if path.file_name().unwrap() == "pre-commit" {
+            0o755
+        } else {
+            0o644
+        };
+        Ok(ConfigEntry::Regular(FileContents { bytes, mode }))
+    };
+    match read() {
+        Err(err) if err.kind() == io::ErrorKind::NotFound => Ok(None),
+        result => Ok(Some(result?)),
+    }
+}
+
+#[cfg(windows)]
+impl Change {
+    fn replace(&self, next: Option<&ConfigEntry>) -> Result<()> {
+        let path = &self.file.destination;
+        let parent = path.parent().unwrap();
+        let parents = pin_directory(parent, true)?;
+        let _lock = directory_lock(parent)?;
+        let current = read_config(path)?;
+        if current.as_ref() == next {
+            return Ok(());
+        }
+        ensure!(
+            current == self.file.entry,
+            "configuration changed during planning; rerun the command"
+        );
+        match next {
+            None => {
+                fs::remove_file(path)?;
+                drop(parents);
+                let _ = fs::remove_dir(parent);
+            }
+            Some(ConfigEntry::Regular(contents)) => {
+                let mut pending = tempfile::NamedTempFile::new_in(parent)?;
+                pending.write_all(&contents.bytes)?;
+                pending.persist(path)?;
+            }
+            Some(ConfigEntry::Link(target)) => {
+                let staging = tempfile::tempdir_in(parent)?;
+                let link = staging.path().join("link");
+                std::os::windows::fs::symlink_file(target, &link)?;
+                fs::rename(link, path)?;
+            }
+        }
+        Ok(())
     }
 }

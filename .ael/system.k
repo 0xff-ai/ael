@@ -43,9 +43,17 @@ ael.Requirement("agent_hook_and_cli_distribution") {
 }
 
 ael.Constraint("unix_only_native_workspace") {
-    title = "Unix-only native workspace"
-    statement = "Native ael-kcl, ael-engine, and ael-cli rely on Unix directory-fd (openat/O_NOFOLLOW/renameat), flock, POSIX permissions, and Unix domain sockets."
-    rationale = "Directory-fd containment and UID-scoped Unix sockets eliminate symlink TOCTOU races and port conflicts across worktrees."
+    title = "Unix-only facilities in the native workspace"
+    statement = "Confine directory-fd operations (openat/O_NOFOLLOW/renameat), flock, POSIX permissions, the UID-scoped KCL cache and Unix domain sockets to Unix builds."
+    rationale = "Unix builds rely on kernel enforcement of directory-fd containment and private per-user runtime directories."
+    category = "platform"
+    scope = [ref.component("ael_kcl"), ref.component("ael_engine"), ref.component("ael_cli")]
+}
+
+ael.Constraint("windows_native_workspace") {
+    title = "Native Windows workspace isolation"
+    statement = "On Windows pin directories against rename, reject reparse points for spec writes, use file locks and local named pipes, and compile without the Unix persistent KCL cache."
+    rationale = "Spec writes must stay under the selected worktree and control traffic must stay off the browser-facing TCP listener."
     category = "platform"
     scope = [ref.component("ael_kcl"), ref.component("ael_engine"), ref.component("ael_cli")]
 }

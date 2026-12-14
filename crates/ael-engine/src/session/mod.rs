@@ -14,8 +14,12 @@ mod reports;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::ffi::OsStr;
 use std::fs;
+#[cfg(unix)]
 use std::os::unix::ffi::OsStrExt as _;
+#[cfg(unix)]
 use std::os::unix::fs::{PermissionsExt as _, symlink};
+#[cfg(windows)]
+use std::os::windows::fs::symlink_file as symlink;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -1275,7 +1279,7 @@ fn snapshot_check_base(root: &Path, pinned: &GitRev) -> anyhow::Result<(TempDir,
     // the original repository's other refs. Evaluation only reads Git metadata.
     fs::write(
         git_dir.join("commondir"),
-        repo.common_dir().as_os_str().as_bytes(),
+        repo.common_dir().as_os_str().as_encoded_bytes(),
     )?;
     fs::write(git_dir.join("HEAD"), format!("{pinned}\n"))?;
     let mut index = repo.index_from_tree(&tree.id)?;
@@ -1295,6 +1299,7 @@ fn snapshot_check_base(root: &Path, pinned: &GitRev) -> anyhow::Result<(TempDir,
         ensure!(
             path.split(|byte| *byte == b'/').all(|part| {
                 !part.is_empty()
+                    && (!cfg!(windows) || !part.iter().any(|b| matches!(b, b'\\' | b':')))
                     && part != b"."
                     && part != b".."
                     && !part.eq_ignore_ascii_case(b".git")
@@ -1302,13 +1307,14 @@ fn snapshot_check_base(root: &Path, pinned: &GitRev) -> anyhow::Result<(TempDir,
             "unsafe path in trusted-base Git tree: {}",
             entry.filepath
         );
-        let dest = worktree.join(OsStr::from_bytes(path));
+        let dest = worktree.join(git_os_str(path)?);
         fs::create_dir_all(dest.parent().expect("Git tree entry has a parent"))?;
         let blob = repo.find_blob(entry.oid)?;
         if kind == EntryKind::Link {
             links.push((dest, blob.detach().data));
         } else {
             fs::write(&dest, &blob.data)?;
+            #[cfg(unix)]
             if kind == EntryKind::BlobExecutable {
                 fs::set_permissions(&dest, fs::Permissions::from_mode(0o755))?;
             }
@@ -1316,7 +1322,7 @@ fn snapshot_check_base(root: &Path, pinned: &GitRev) -> anyhow::Result<(TempDir,
     }
 
     for (link, target) in &links {
-        symlink(OsStr::from_bytes(target), link)?;
+        symlink(git_os_str(target)?, link)?;
     }
     for (link, _) in links {
         // Keep external or dangling tracked links observable without exposing their targets.
@@ -1329,6 +1335,13 @@ fn snapshot_check_base(root: &Path, pinned: &GitRev) -> anyhow::Result<(TempDir,
         }
     }
     Ok((snapshot, git.repo_prefix(&repo).unwrap_or_default()))
+}
+
+fn git_os_str(bytes: &[u8]) -> anyhow::Result<&OsStr> {
+    #[cfg(unix)]
+    return Ok(OsStr::from_bytes(bytes));
+    #[cfg(windows)]
+    Ok(OsStr::new(std::str::from_utf8(bytes)?))
 }
 
 impl LockDelta {

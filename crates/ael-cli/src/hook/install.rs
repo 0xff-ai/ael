@@ -2,8 +2,10 @@
 
 use std::collections::BTreeMap;
 use std::env;
+#[cfg(unix)]
 use std::ffi::OsStr;
 use std::io::{self, Write};
+#[cfg(unix)]
 use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -17,6 +19,13 @@ use super::write_output;
 use crate::install::{
     Change, ConfigEntry, ConfigFile, FileContents, apply_changes, managed_digest,
 };
+
+fn hook_path(bytes: &[u8]) -> Result<PathBuf> {
+    #[cfg(unix)]
+    return Ok(OsStr::from_bytes(bytes).into());
+    #[cfg(windows)]
+    Ok(std::str::from_utf8(bytes)?.into())
+}
 
 const CLAUDE_SETTINGS: &str = ".claude/settings.json";
 const MANAGED_COMMAND: &str = " # ael-managed-hook:";
@@ -210,7 +219,7 @@ pub(super) fn git_hook_path(root: &Path) -> Result<Option<PathBuf>> {
             .stdout
             .strip_suffix(b"\n")
             .context("missing Git path")?;
-        Ok(PathBuf::from(OsStr::from_bytes(line)))
+        hook_path(line)
     };
     let output = git(&["rev-parse", "--path-format=absolute", "--git-path", "hooks"])?;
     if output.stderr.starts_with(b"fatal: not a git repository") {
@@ -691,7 +700,7 @@ fn original_git_link(script: &[u8], blocks: &[GitBlock<'_>]) -> Result<Option<Pa
             "managed pre-commit wrapper has been edited"
         );
         let target: Vec<u8> = serde_json::from_slice(target)?;
-        return Ok(Some(PathBuf::from(OsStr::from_bytes(&target))));
+        return Ok(Some(hook_path(&target)?));
     }
     Ok(None)
 }
@@ -755,12 +764,12 @@ fn git_hook_command(
     use std::fmt::Write as _;
 
     if let Some(target) = original {
-        let saved = serde_json::to_string(target.as_os_str().as_bytes())?;
+        let saved = serde_json::to_string(target.as_os_str().as_encoded_bytes())?;
         writeln!(body, "{GIT_ORIGINAL}{saved}")?;
         let resolved = hook.parent().expect("hook has a parent").join(target);
         // Shell octal escapes preserve non-UTF-8 paths, and the sentinel preserves trailing newlines.
         body.push_str("orig=$(printf '%b' '");
-        for byte in resolved.as_os_str().as_bytes() {
+        for byte in resolved.as_os_str().as_encoded_bytes() {
             write!(body, "\\0{byte:03o}")?;
         }
         body.push_str("x') || exit $?\norig=${orig%?}\n\"$orig\" \"$@\" || exit $?\n");
