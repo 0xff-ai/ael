@@ -349,3 +349,46 @@ impl EditContract {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::tests::make_entity;
+    use serde_json::json;
+
+    #[test]
+    fn owner_scope_selects_leaves_and_all_proper_ancestors() {
+        let component = EntityKind::Component;
+        let child = |id, parent: &str| {
+            make_entity(
+                component,
+                id,
+                json!({"parent": {"kind": "component", "id": parent}}),
+            )
+        };
+        let graph = Graph::build(
+            vec![
+                make_entity(component, "root", json!({})),
+                child("left", "root"),
+                child("right", "root"),
+                child("leaf", "left"),
+            ],
+            vec![],
+        );
+        let [root, left, right, leaf] =
+            ["root", "left", "right", "leaf"].map(|id| EntityKey::new(component, id));
+        let check = |matched: &[&EntityKey], primary: &[&EntityKey], ancestors: &[&EntityKey]| {
+            let scope = OwnerScope::for_file(&graph, &matched.iter().copied().collect());
+            assert_eq!(scope.primary, primary.iter().copied().collect());
+            assert_eq!(
+                scope.ancestors,
+                ancestors.iter().copied().cloned().collect()
+            );
+        };
+        check(&[&root, &left], &[&left], &[&root]);
+        check(&[&root, &left, &leaf], &[&leaf], &[&root, &left]);
+        check(&[&leaf], &[&leaf], &[&root, &left]);
+        check(&[&left, &right], &[&left, &right], &[&root]);
+        check(&[], &[], &[]);
+    }
+}
