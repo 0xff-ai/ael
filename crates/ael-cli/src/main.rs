@@ -13,7 +13,7 @@ mod watch;
 use std::collections::HashSet;
 use std::io::{self, IsTerminal as _, Read, Write};
 use std::net::{IpAddr, SocketAddr};
-use std::path::{Component, Path, PathBuf};
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use ael_engine::history::HistoryBatchItem;
@@ -1050,28 +1050,7 @@ fn history(
 // Keep the first spelling for item errors. The engine resolves filesystem aliases and validates
 // confinement, while this key collapses lexical aliases before serializing the request.
 fn contract_path_key(root: Option<&Path>, input: &str) -> Option<String> {
-    if input.trim().is_empty() || input.contains('\0') {
-        return None;
-    }
-    let input = input.replace('\\', "/");
-    let path = Path::new(&input);
-    let relative = if path.is_absolute() {
-        path.strip_prefix(root?).ok()?
-    } else {
-        path
-    };
-    let mut parts = Vec::new();
-    for component in relative.components() {
-        match component {
-            Component::Normal(part) => parts.push(part.to_str().expect("UTF-8 input")),
-            Component::CurDir => {}
-            Component::ParentDir => {
-                parts.pop()?;
-            }
-            Component::RootDir | Component::Prefix(_) => unreachable!("relative path"),
-        }
-    }
-    Some(parts.join("/"))
+    ael_engine::contract::lexical_path_key(root, input)
 }
 
 /// Replace each `-` in `values` with the list read from stdin.

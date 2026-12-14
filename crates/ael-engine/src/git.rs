@@ -5,6 +5,7 @@ use std::fs;
 use std::path::{Component, Path};
 use std::str::FromStr;
 
+use ael_ast::git::strip_repo_prefix;
 use ael_ast::{normalize_repo_path, workdir_prefix};
 use ael_model::Workspace;
 use anyhow::{Context, Result, bail};
@@ -400,6 +401,7 @@ impl<'a> GitRepo<'a> {
                     .into_iter(patterns)
                     .context("computing Git worktree status")?;
 
+                let prefix = prefix.as_deref().unwrap_or_default();
                 let mut changed = BTreeSet::new();
                 let mut tracked = BTreeSet::new();
 
@@ -421,7 +423,7 @@ impl<'a> GitRepo<'a> {
                                             | gix::dir::entry::Kind::Symlink
                                     )
                                 )
-                                && let Some(rel) = strip_repo_prefix(&path, prefix.as_deref())
+                                && let Some(rel) = strip_repo_prefix(&path, prefix)
                             {
                                 changed.insert(rel.to_owned());
                             }
@@ -433,7 +435,7 @@ impl<'a> GitRepo<'a> {
                 }
 
                 for repo_path in &tracked {
-                    let Some(rel) = strip_repo_prefix(repo_path, prefix.as_deref()) else {
+                    let Some(rel) = strip_repo_prefix(repo_path, prefix) else {
                         continue;
                     };
                     // Verify whether the live worktree actually differs from `base` (ignoring
@@ -624,13 +626,6 @@ pub(crate) fn read_worktree_file_bytes(path: &Path) -> Option<Vec<u8>> {
         return None;
     }
     fs::read(path).ok()
-}
-
-pub(crate) fn strip_repo_prefix<'p>(path: &'p str, prefix: Option<&str>) -> Option<&'p str> {
-    match prefix {
-        None => Some(path),
-        Some(p) => path.strip_prefix(p).and_then(|rest| rest.strip_prefix('/')),
-    }
 }
 
 pub(crate) fn join_repo_prefix(prefix: Option<&str>, rel_path: &str) -> String {
@@ -1117,9 +1112,9 @@ mod tests {
     #[test]
     fn prefix_helpers_handle_root_and_subdirectories() {
         for (path, prefix, want) in [
-            ("src/lib.rs", None, Some("src/lib.rs")),
-            ("apps/api/src/lib.rs", Some("apps/api"), Some("src/lib.rs")),
-            ("apps/api2/src/lib.rs", Some("apps/api"), None),
+            ("src/lib.rs", "", Some("src/lib.rs")),
+            ("apps/api/src/lib.rs", "apps/api", Some("src/lib.rs")),
+            ("apps/api2/src/lib.rs", "apps/api", None),
         ] {
             assert_eq!(strip_repo_prefix(path, prefix), want, "{path}");
         }

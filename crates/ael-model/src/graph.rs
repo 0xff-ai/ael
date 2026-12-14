@@ -866,15 +866,6 @@ impl Graph {
         out
     }
 
-    /// Compute the inherited, subtree-expanded forbidden component set for every `Component`.
-    #[must_use]
-    pub fn forbidden_components(&self) -> BTreeMap<EntityKey, BTreeSet<EntityKey>> {
-        self.forbidden_component_origins()
-            .into_iter()
-            .map(|(src, origins)| (src, origins.into_keys().collect()))
-            .collect()
-    }
-
     /// True iff `entity_key` lies within `scope` directly, via its owning component ancestor chain,
     /// or (for `Invariant`/`Constraint`) via overlapping declared `scope` targets.
     #[must_use]

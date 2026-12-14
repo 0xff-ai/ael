@@ -165,6 +165,49 @@ enum PathState {
     Prospective,
 }
 
+/// Deduplication key for contract requests. Absolute paths require a matching root.
+/// Filesystem aliases and symlink confinement are checked during resolution.
+#[must_use]
+pub fn lexical_path_key(root: Option<&Path>, input: &str) -> Option<String> {
+    lexical_path(root, input).ok()
+}
+
+fn outside() -> ItemError {
+    ItemError::new(
+        ItemErrorCode::OutsideRepo,
+        "Path escapes the repository root.",
+    )
+}
+
+fn invalid() -> ItemError {
+    ItemError::new(
+        ItemErrorCode::InvalidPath,
+        "Expected a repository file or directory path.",
+    )
+}
+
+fn lexical_path<'a>(
+    roots: impl IntoIterator<Item = &'a Path>,
+    input: &str,
+) -> Result<String, ItemError> {
+    if input.trim().is_empty() || input.contains('\0') {
+        return Err(invalid());
+    }
+    let input = input.replace('\\', "/");
+    let path = Path::new(&input);
+    let relative = if path.is_absolute() {
+        roots
+            .into_iter()
+            .find_map(|root| path.strip_prefix(root).ok())
+            .ok_or_else(outside)?
+            .to_str()
+            .ok_or_else(invalid)?
+    } else {
+        &input
+    };
+    normalize_rel_path(".", relative).ok_or_else(outside)
+}
+
 impl<'b, 'a> ContractWorkspace<'b, 'a> {
     fn new(bound: &'b BoundWorkspace<'a>, lock: Option<&'b Lockfile>) -> Result<Self, ItemError> {
         let root = bound
@@ -188,34 +231,12 @@ impl<'b, 'a> ContractWorkspace<'b, 'a> {
     }
 
     fn resolve_path(&self, input: &str) -> Result<(String, PathState), ItemError> {
-        let outside = || {
-            ItemError::new(
-                ItemErrorCode::OutsideRepo,
-                "Path escapes the repository root.",
-            )
-        };
-        let invalid = || {
-            ItemError::new(
-                ItemErrorCode::InvalidPath,
-                "Expected a repository file or directory path.",
-            )
-        };
-        if input.trim().is_empty() || input.contains('\0') {
-            return Err(invalid());
-        }
-        let input = input.replace('\\', "/");
-        let path = Path::new(&input);
-        let relative = if path.is_absolute() {
-            let root = self.root.as_deref().ok_or_else(outside)?;
-            path.strip_prefix(root)
-                .or_else(|_| path.strip_prefix(self.bound.repo_root().expect("backing root")))
-                .map_err(|_| outside())?
-                .to_str()
-                .ok_or_else(invalid)?
-        } else {
-            &input
-        };
-        let file = normalize_rel_path(".", relative).ok_or_else(outside)?;
+        let roots = self
+            .root
+            .as_deref()
+            .into_iter()
+            .chain(self.bound.repo_root());
+        let file = lexical_path(roots, input)?;
         let Some(root) = &self.root else {
             if file.is_empty() {
                 return Err(invalid());

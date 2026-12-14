@@ -3,10 +3,10 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use crate::entity::{Effect, Entity, EntityBody, EntityKey};
+use crate::entity::{Effect, Entity, EntityBody, EntityKey, EntityKind};
 use crate::graph::OpTransitiveClosure;
 use crate::rule::Rule;
-use crate::rules::RuleRunner;
+use crate::rules::{FlowTraversal, RuleRunner};
 
 impl RuleRunner<'_> {
     /// Check that no `Operation` or `Flow` transitively executes an effect listed in its `effects.forbids`.
@@ -54,20 +54,11 @@ impl RuleRunner<'_> {
                         continue;
                     }
 
-                    let mut ops = Vec::new();
-                    let mut visited_flows = BTreeSet::new();
-                    Self::expand_flow_targets_in(
-                        self.graph,
-                        key,
-                        false,
-                        &mut visited_flows,
-                        &mut ops,
-                    );
-
+                    let traversal = FlowTraversal::from_flow(self.graph, key);
                     let mut violations: Vec<String> = Vec::new();
 
                     // Check direct or nested flow `effects.has`.
-                    for flow_key in &visited_flows {
+                    for flow_key in &traversal.visited_flows {
                         if let Some(sub_flow) =
                             self.graph.entities.get(flow_key).and_then(Entity::as_flow)
                         {
@@ -81,7 +72,10 @@ impl RuleRunner<'_> {
                     }
 
                     // Check all reachable operations (including their transitive `calls` closure).
-                    for op_key in ops {
+                    for op_key in traversal.targets.into_iter().filter(|target| {
+                        target.kind == EntityKind::Operation
+                            && self.graph.entities.contains_key(target)
+                    }) {
                         let closure = closure_cache
                             .entry(op_key.clone())
                             .or_insert_with(|| self.graph.transitive_closure_for_op(&op_key));

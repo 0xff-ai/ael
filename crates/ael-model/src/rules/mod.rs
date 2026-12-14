@@ -18,6 +18,48 @@ use crate::entity::{Entity, EntityBody, EntityKey, EntityKind, InvariantSpec, Pa
 use crate::graph::{EdgeRel, Graph};
 use crate::rule::Rule;
 
+/// Depth-first expansion of flow steps and their recovery handlers.
+#[derive(Debug, Default)]
+pub struct FlowTraversal {
+    /// Each referenced flow is visited once, including the root and unresolved flows.
+    pub visited_flows: BTreeSet<EntityKey>,
+    /// Operation and component references in declaration order, including repeats and unresolved targets.
+    pub targets: Vec<EntityKey>,
+}
+
+impl FlowTraversal {
+    #[must_use]
+    pub fn from_flow(graph: &Graph, root: &EntityKey) -> Self {
+        let mut traversal = Self::default();
+        traversal.visit(graph, root);
+        traversal
+    }
+
+    fn visit(&mut self, graph: &Graph, flow_key: &EntityKey) {
+        if !self.visited_flows.insert(flow_key.clone()) {
+            return;
+        }
+        let Some(flow) = graph.entities.get(flow_key).and_then(Entity::as_flow) else {
+            return;
+        };
+        for step in &flow.steps {
+            for target in [
+                step.target.entity_key(),
+                step.on_error.as_ref().map(|t| t.entity_key()),
+            ]
+            .into_iter()
+            .flatten()
+            {
+                match target.kind {
+                    EntityKind::Operation | EntityKind::Component => self.targets.push(target),
+                    EntityKind::Flow => self.visit(graph, &target),
+                    _ => {}
+                }
+            }
+        }
+    }
+}
+
 /// Stateful runner evaluating all static rules over a compiled [`Graph`].
 pub(crate) struct RuleRunner<'a> {
     pub(crate) graph: &'a Graph,
@@ -54,62 +96,6 @@ impl<'a> RuleRunner<'a> {
                 .with_entity(entity.key.clone())
                 .with_loc(entity.loc.clone()),
         );
-    }
-
-    /// Recursively expand reachable `Operation` (and optionally `Component`) targets across
-    /// `Flow.steps` and `on_error` recovery handlers in declaration order.
-    pub(crate) fn expand_flow_targets_in(
-        graph: &Graph,
-        flow_key: &EntityKey,
-        include_components: bool,
-        visited_flows: &mut BTreeSet<EntityKey>,
-        out: &mut Vec<EntityKey>,
-    ) {
-        if !visited_flows.insert(flow_key.clone()) {
-            return;
-        }
-        let Some(flow) = graph.entities.get(flow_key).and_then(Entity::as_flow) else {
-            return;
-        };
-        for step in &flow.steps {
-            if let Some(target) = step.target.entity_key() {
-                Self::push_flow_target(graph, &target, include_components, visited_flows, out);
-            }
-            if let Some(err_target) = &step.on_error {
-                Self::push_flow_target(
-                    graph,
-                    &err_target.entity_key(),
-                    include_components,
-                    visited_flows,
-                    out,
-                );
-            }
-        }
-    }
-
-    fn push_flow_target(
-        graph: &Graph,
-        target: &EntityKey,
-        include_components: bool,
-        visited_flows: &mut BTreeSet<EntityKey>,
-        out: &mut Vec<EntityKey>,
-    ) {
-        match target.kind {
-            EntityKind::Operation => {
-                if graph.entities.contains_key(target) {
-                    out.push(target.clone());
-                }
-            }
-            EntityKind::Component if include_components => {
-                if graph.entities.contains_key(target) {
-                    out.push(target.clone());
-                }
-            }
-            EntityKind::Flow => {
-                Self::expand_flow_targets_in(graph, target, include_components, visited_flows, out);
-            }
-            _ => {}
-        }
     }
 
     /// True iff `enforcer` lies within the declared `scope` of `inv_key`.
@@ -246,18 +232,11 @@ impl<'a> InvariantScope<'a> {
                         .as_ref()
                         .is_some_and(|iface| self.scope_targets.contains(&iface.key()))
             }
-            EntityBody::Flow(_) => {
-                let mut targets = Vec::new();
-                let mut visited_flows = BTreeSet::new();
-                RuleRunner::expand_flow_targets_in(
-                    graph,
-                    enforcer,
-                    true,
-                    &mut visited_flows,
-                    &mut targets,
-                );
-                targets.iter().any(|t| self.contains_enforcer(graph, t))
-            }
+            EntityBody::Flow(_) => FlowTraversal::from_flow(graph, enforcer)
+                .targets
+                .iter()
+                .filter(|target| graph.entities.contains_key(*target))
+                .any(|target| self.contains_enforcer(graph, target)),
             _ => false,
         }
     }

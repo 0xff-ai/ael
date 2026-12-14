@@ -4,6 +4,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
+use ael_ast::git::strip_repo_prefix;
 use ael_ast::{IgnoreFilter, SymbolIndex, SymbolKind, SymbolSpan, symbols_touching_lines};
 use ael_model::{
     Diagnostic, EdgeRel, EntityKey, ForbiddenOrigin, Graph, Lockfile, Rule, Severity, SourceLoc,
@@ -20,7 +21,7 @@ use crate::drift::lock::{
 };
 use crate::drift::tiers::effective_ignore_filter;
 use crate::drift::workspace::{CodeDriftComparer, ForbiddenImports};
-use crate::git::{DiffTarget, GitRepo, GitRev, resolve_commit_tree, strip_repo_prefix};
+use crate::git::{DiffTarget, GitRepo, GitRev, resolve_commit_tree};
 use crate::spec_fs::SpecDir;
 
 /// Kind of locked item (signature, verifier or label) tracked across revisions.
@@ -835,7 +836,7 @@ impl GitRepo<'_> {
             .filter(|entry| entry.mode.is_blob_or_symlink())
             .filter_map(|entry| {
                 let path = std::str::from_utf8(entry.filepath.as_slice()).ok()?;
-                strip_repo_prefix(path, prefix.as_deref()).map(str::to_owned)
+                strip_repo_prefix(path, prefix.as_deref().unwrap_or_default()).map(str::to_owned)
             })
             .collect();
         Ok(BoundWorkspace::for_revision_snapshot(graph, index, files))

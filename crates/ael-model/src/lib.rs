@@ -33,6 +33,7 @@ pub use graph::{
 };
 pub use lock::{LockedEntity, LockedFile, LockedLabel, LockedSignature, LockedSymbol, Lockfile};
 pub use rule::{Rule, RuleCategory};
+pub use rules::FlowTraversal;
 pub use strum::VariantArray;
 pub use views::{
     AlsoInScopeDto, AnchorLockKind, AnchoredSymbolDto, BoundVerifierDto, ChangeRelation,
