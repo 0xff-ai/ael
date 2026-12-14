@@ -9,7 +9,7 @@ use anyhow::{Context, Result, bail};
 use gix::bstr::ByteSlice as _;
 use walkdir::WalkDir;
 
-use crate::git::{GitRepo, GitRev, join_repo_prefix, lookup_subtree, resolve_commit_tree};
+use crate::git::{GitRepo, GitRev};
 
 impl GitRepo<'_> {
     /// Return `true` iff the resolved Git `base` (default `HEAD`, matching `spec/readonly`)
@@ -32,10 +32,7 @@ impl GitRepo<'_> {
         };
         let oid = self.resolve_rev(&rev)?;
         let repo = self.open_repo()?;
-        let prefix = self.repo_prefix(&repo);
-        let base_tree = resolve_commit_tree(&repo, &oid)?;
-        let ael_repo_path = join_repo_prefix(prefix.as_deref(), ".ael");
-        let Some(base_ael_tree) = lookup_subtree(&base_tree, &ael_repo_path)? else {
+        let Some(base_ael_tree) = self.ael_tree(&repo, &oid)? else {
             return Ok(false);
         };
         let entries = base_ael_tree
@@ -85,10 +82,7 @@ impl GitRepo<'_> {
             );
         }
 
-        let prefix = self.repo_prefix(&repo);
-        let base_tree = resolve_commit_tree(&repo, pinned_rev.as_str())?;
-        let ael_repo_path = join_repo_prefix(prefix.as_deref(), ".ael");
-        let Some(base_ael_tree) = lookup_subtree(&base_tree, &ael_repo_path)? else {
+        let Some(base_ael_tree) = self.ael_tree(&repo, pinned_rev.as_str())? else {
             return Ok(Vec::new());
         };
 

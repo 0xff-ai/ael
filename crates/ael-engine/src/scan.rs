@@ -17,7 +17,7 @@ use crate::ignore::suggested_ignore_for_path;
 use crate::manifests::{BuildUnit, ManifestFacts};
 use crate::render::code_list;
 use crate::shell::quote;
-use crate::vet::{EdgePrecision, PagedSection, instability, tarjan_sccs};
+use crate::vet::{EdgePrecision, PagedSection, SectionPages, instability, tarjan_sccs};
 
 const SUMMARY_DIRECTORY_LIMIT: usize = 5;
 
@@ -61,6 +61,23 @@ impl ScanGroupBy {
             Self::Unit => "unit",
             Self::Dir => "dir",
             Self::File => "file",
+        }
+    }
+
+    fn label(self, file: &str, manifests: &ManifestFacts) -> String {
+        match self {
+            Self::File => file.to_owned(),
+            Self::Unit => manifests
+                .unit_for_file(file)
+                .map(|u| {
+                    if u.root == "." {
+                        dir_of(file).to_owned()
+                    } else {
+                        u.root.clone()
+                    }
+                })
+                .unwrap_or_else(|| dir_of(file).to_owned()),
+            Self::Dir | Self::Auto => dir_of(file).to_owned(),
         }
     }
 }
@@ -345,50 +362,31 @@ fn matches_prefix(file: &str, prefix: Option<&str>) -> bool {
             .is_some_and(|rest| rest.starts_with('/'))
 }
 
-fn resolve_group_label(
-    file: &str,
-    resolved_mode: ScanGroupBy,
-    manifests: &ManifestFacts,
-) -> String {
-    match resolved_mode {
-        ScanGroupBy::File => file.to_owned(),
-        ScanGroupBy::Unit => manifests
-            .unit_for_file(file)
-            .map(|u| {
-                if u.root == "." {
-                    dir_of(file).to_owned()
-                } else {
-                    u.root.clone()
-                }
-            })
-            .unwrap_or_else(|| dir_of(file).to_owned()),
-        ScanGroupBy::Dir | ScanGroupBy::Auto => dir_of(file).to_owned(),
+impl ScanOptions {
+    fn continuation_flags(&self) -> String {
+        let mut out = String::new();
+        if self.group_by != ScanGroupBy::Auto {
+            out.push_str(" --group-by ");
+            out.push_str(self.group_by.as_str());
+        }
+        if let Some(path) = self.path.as_deref().filter(|p| !p.is_empty()) {
+            out.push_str(" --path ");
+            out.push_str(&quote(path));
+        }
+        if self.symbols {
+            out.push_str(" --symbols");
+        }
+        if self.internal {
+            out.push_str(" --internal");
+        }
+        if self.tests {
+            out.push_str(" --tests");
+        }
+        if self.git_window != DEFAULT_GIT_WINDOW {
+            out.push_str(&format!(" --git-window {}", self.git_window));
+        }
+        out
     }
-}
-
-fn format_scan_extra_flags(opts: &ScanOptions) -> String {
-    let mut out = String::new();
-    if opts.group_by != ScanGroupBy::Auto {
-        out.push_str(" --group-by ");
-        out.push_str(opts.group_by.as_str());
-    }
-    if let Some(path) = opts.path.as_deref().filter(|p| !p.is_empty()) {
-        out.push_str(" --path ");
-        out.push_str(&quote(path));
-    }
-    if opts.symbols {
-        out.push_str(" --symbols");
-    }
-    if opts.internal {
-        out.push_str(" --internal");
-    }
-    if opts.tests {
-        out.push_str(" --tests");
-    }
-    if opts.git_window != DEFAULT_GIT_WINDOW {
-        out.push_str(&format!(" --git-window {}", opts.git_window));
-    }
-    out
 }
 
 const MAX_SHOWN_CONFIGURED_IGNORES: usize = 8;
@@ -418,10 +416,42 @@ fn build_ignore_summary(configured: &[String], suggested: &[String]) -> Option<S
     (!parts.is_empty()).then(|| parts.join(" | "))
 }
 
-/// Whether scan lists `span`: a non-test symbol of a scoped file that no tool generated.
-fn is_listed(index: &SymbolIndex, scoped: &BTreeSet<&str>, span: &SymbolSpan) -> bool {
-    let file = span.file.as_str();
-    scoped.contains(file) && !span.is_test() && !index.is_generated(file)
+struct ScanScope<'a> {
+    index: &'a SymbolIndex,
+    path_prefix: Option<String>,
+    files: Vec<&'a str>,
+    set: BTreeSet<&'a str>,
+}
+
+impl<'a> ScanScope<'a> {
+    fn new(index: &'a SymbolIndex, opts: &ScanOptions) -> Self {
+        let path_prefix = opts
+            .path
+            .as_deref()
+            .map(|p| normalize_repo_path(p).trim_end_matches('/').to_owned())
+            .filter(|p| !p.is_empty());
+        let files: Vec<&str> = index
+            .parsed_files()
+            .filter(|f| matches_prefix(f, path_prefix.as_deref()))
+            .collect();
+        let set: BTreeSet<&str> = files.iter().copied().collect();
+        Self {
+            index,
+            path_prefix,
+            files,
+            set,
+        }
+    }
+
+    fn symbols(&self, internal: bool) -> impl Iterator<Item = &'a SymbolSpan> {
+        self.index.spans().iter().filter(move |span| {
+            let file = span.file.as_str();
+            self.set.contains(file)
+                && !span.is_test()
+                && !self.index.is_generated(file)
+                && (span.is_public_declaration() || (internal && is_restricted_internal(span)))
+        })
+    }
 }
 
 /// Append the count of generated files, whose symbols scan leaves out, to the ignore summary.
@@ -565,17 +595,18 @@ impl RepoScan {
         configured_ignores: &[String],
         opts: &ScanOptions,
     ) -> EngineResult<Self> {
-        let selected_section = opts
-            .section
-            .as_deref()
-            .map(normalize_scan_section)
-            .transpose()?
-            .map(str::to_owned);
-        let path_prefix = opts
-            .path
-            .as_deref()
-            .map(|p| normalize_repo_path(p).trim_end_matches('/').to_owned())
-            .filter(|p| !p.is_empty());
+        let pages = SectionPages {
+            command: "ael scan",
+            selected: opts
+                .section
+                .as_deref()
+                .map(normalize_scan_section)
+                .transpose()?,
+            offset: opts.offset,
+            limit: opts.limit,
+            extra_flags: opts.continuation_flags(),
+        };
+        let scope = ScanScope::new(index, opts);
 
         let resolved_mode = match opts.group_by {
             ScanGroupBy::Auto => {
@@ -589,11 +620,6 @@ impl RepoScan {
         };
 
         let line_counts = index.file_line_counts();
-        let scoped_files: Vec<&str> = index
-            .parsed_files()
-            .filter(|f| matches_prefix(f, path_prefix.as_deref()))
-            .collect();
-        let scoped_set: BTreeSet<&str> = scoped_files.iter().copied().collect();
 
         let mut languages_set = BTreeSet::new();
         let mut total_lines = 0usize;
@@ -601,7 +627,7 @@ impl RepoScan {
         let mut file_to_group: BTreeMap<&str, String> = BTreeMap::new();
         let mut group_files: BTreeMap<String, Vec<&str>> = BTreeMap::new();
 
-        for &file in &scoped_files {
+        for &file in &scope.files {
             if let Some(lang) = LanguageId::from_path(Path::new(file)) {
                 languages_set.insert(lang.display_name().to_owned());
             }
@@ -609,12 +635,13 @@ impl RepoScan {
             if let Some(glob) = suggested_ignore_for_path(file) {
                 suggested_set.insert(glob);
             }
-            let grp = resolve_group_label(file, resolved_mode, manifests);
+            let grp = resolved_mode.label(file, manifests);
             file_to_group.insert(file, grp.clone());
             group_files.entry(grp).or_default().push(file);
         }
 
-        let has_c_files = scoped_files
+        let has_c_files = scope
+            .files
             .iter()
             .any(|f| LanguageId::from_path(Path::new(f)) == Some(LanguageId::C));
         let edge_precision = EdgePrecision::for_c_presence(has_c_files);
@@ -624,10 +651,7 @@ impl RepoScan {
         let mut public_fn_count = 0usize;
         let mut group_types: BTreeMap<String, usize> = BTreeMap::new();
         let mut group_fns: BTreeMap<String, usize> = BTreeMap::new();
-        for span in index.spans() {
-            if !is_listed(index, &scoped_set, span) || !span.is_public_declaration() {
-                continue;
-            }
+        for span in scope.symbols(false) {
             let grp = &file_to_group[span.file.as_str()];
             if span.kind().is_callable() {
                 public_fn_count += 1;
@@ -645,7 +669,7 @@ impl RepoScan {
         let mut direct_file_links: BTreeSet<(String, String)> = BTreeSet::new();
         let mut group_externals: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
 
-        for &file in &scoped_files {
+        for &file in &scope.files {
             let is_c = LanguageId::from_path(Path::new(file)) == Some(LanguageId::C);
             let src_grp = &file_to_group[file];
             for span in index.file_imports(file) {
@@ -812,7 +836,7 @@ impl RepoScan {
         let mut hotspots = Vec::new();
         let mut cochanges = Vec::new();
         if git.status.has_usable_history() {
-            for &file in &scoped_files {
+            for &file in &scope.files {
                 let commits = git.file_commits.get(file).copied().unwrap_or(0);
                 if commits == 0 {
                     continue;
@@ -833,8 +857,8 @@ impl RepoScan {
             });
 
             for pair in &git.cochanges {
-                if !scoped_set.contains(pair.file_a.as_str())
-                    || !scoped_set.contains(pair.file_b.as_str())
+                if !scope.set.contains(pair.file_a.as_str())
+                    || !scope.set.contains(pair.file_b.as_str())
                 {
                     continue;
                 }
@@ -861,27 +885,11 @@ impl RepoScan {
             });
         }
 
-        let extra = format_scan_extra_flags(opts);
-        let section_offset = |name: &str| -> usize {
-            if selected_section.as_deref() == Some(name) {
-                opts.offset
-            } else {
-                0
-            }
-        };
-
         // Opt-in `--symbols`.
-        let symbols = if opts.symbols || selected_section.as_deref() == Some("symbols") {
+        let symbols = if opts.symbols || pages.selected == Some("symbols") {
             let mut decls: BTreeMap<&str, Vec<&SymbolSpan>> = BTreeMap::new();
-            for span in index.spans() {
-                if !is_listed(index, &scoped_set, span) {
-                    continue;
-                }
-                let is_pub = span.is_public_declaration();
-                let is_int = opts.internal && is_restricted_internal(span);
-                if is_pub || is_int {
-                    decls.entry(span.file.as_str()).or_default().push(span);
-                }
+            for span in scope.symbols(opts.internal) {
+                decls.entry(span.file.as_str()).or_default().push(span);
             }
             let mut importers: BTreeMap<(&str, &str), (BTreeSet<&str>, bool)> = BTreeMap::new();
             for file in index.parsed_files() {
@@ -955,20 +963,13 @@ impl RepoScan {
                     .cmp(&Reverse(b.importer_count))
                     .then_with(|| (&a.file, &a.symbol).cmp(&(&b.file, &b.symbol)))
             });
-            Some(PagedSection::paginate(
-                rows,
-                section_offset("symbols"),
-                opts.limit,
-                "symbols",
-                "ael scan",
-                &extra,
-            ))
+            Some(pages.page("symbols", rows))
         } else {
             None
         };
 
         // Opt-in `--tests` (no test dump by default!).
-        let tests = if opts.tests || selected_section.as_deref() == Some("tests") {
+        let tests = if opts.tests || pages.selected == Some("tests") {
             let links = test_to_prod_import_links(index);
             let mut rows = Vec::new();
             for test_file in index.verification_files() {
@@ -984,11 +985,11 @@ impl RepoScan {
                     .get(test_file)
                     .into_iter()
                     .flatten()
-                    .filter(|p| scoped_set.contains(p.as_str()))
+                    .filter(|p| scope.set.contains(p.as_str()))
                     .cloned()
                     .collect();
-                if path_prefix.is_some()
-                    && !matches_prefix(test_file, path_prefix.as_deref())
+                if scope.path_prefix.is_some()
+                    && !matches_prefix(test_file, scope.path_prefix.as_deref())
                     && linked_prods.is_empty()
                 {
                     continue;
@@ -1011,20 +1012,14 @@ impl RepoScan {
                     .then_with(|| Reverse(a.test_symbols).cmp(&Reverse(b.test_symbols)))
                     .then_with(|| a.test_file.cmp(&b.test_file))
             });
-            Some(PagedSection::paginate(
-                rows,
-                section_offset("tests"),
-                opts.limit,
-                "tests",
-                "ael scan",
-                &extra,
-            ))
+            Some(pages.page("tests", rows))
         } else {
             None
         };
 
         let suggested_ignores: Vec<String> = suggested_set.into_iter().collect();
-        let generated = scoped_files
+        let generated = scope
+            .files
             .iter()
             .filter(|file| index.is_generated(file))
             .count();
@@ -1035,10 +1030,10 @@ impl RepoScan {
 
         Ok(Self {
             group_by: resolved_mode,
-            path_prefix,
-            selected_section: selected_section.clone(),
+            path_prefix: scope.path_prefix,
+            selected_section: pages.selected.map(str::to_owned),
             languages: languages_set.into_iter().collect(),
-            file_count: scoped_files.len(),
+            file_count: scope.files.len(),
             total_lines,
             public_type_count,
             public_fn_count,
@@ -1048,55 +1043,13 @@ impl RepoScan {
             suggested_ignores,
             ignore_summary,
             manifests: manifests.clone(),
-            build_units: PagedSection::paginate(
-                manifests.units.clone(),
-                section_offset("units"),
-                opts.limit,
-                "units",
-                "ael scan",
-                &extra,
-            ),
-            groups: PagedSection::paginate(
-                group_rows,
-                section_offset("groups"),
-                opts.limit,
-                "groups",
-                "ael scan",
-                &extra,
-            ),
+            build_units: pages.page("units", manifests.units.clone()),
+            groups: pages.page("groups", group_rows),
             cycles,
-            one_way_edges: PagedSection::paginate(
-                one_way,
-                section_offset("one-way"),
-                opts.limit,
-                "one-way",
-                "ael scan",
-                &extra,
-            ),
-            external_imports: PagedSection::paginate(
-                external_rows,
-                section_offset("external"),
-                opts.limit,
-                "external",
-                "ael scan",
-                &extra,
-            ),
-            hotspots: PagedSection::paginate(
-                hotspots,
-                section_offset("hotspots"),
-                opts.limit,
-                "hotspots",
-                "ael scan",
-                &extra,
-            ),
-            cochanges: PagedSection::paginate(
-                cochanges,
-                section_offset("cochange"),
-                opts.limit,
-                "cochange",
-                "ael scan",
-                &extra,
-            ),
+            one_way_edges: pages.page("one-way", one_way),
+            external_imports: pages.page("external", external_rows),
+            hotspots: pages.page("hotspots", hotspots),
+            cochanges: pages.page("cochange", cochanges),
             symbols,
             tests,
         })
@@ -1169,17 +1122,8 @@ pub fn render_scan_jsonl(
 ) -> String {
     use std::fmt::Write as _;
 
-    let path_prefix = opts
-        .path
-        .as_deref()
-        .map(|p| normalize_repo_path(p).trim_end_matches('/').to_owned())
-        .filter(|p| !p.is_empty());
+    let scope = ScanScope::new(index, opts);
     let line_counts = index.file_line_counts();
-    let scoped_files: Vec<&str> = index
-        .parsed_files()
-        .filter(|f| matches_prefix(f, path_prefix.as_deref()))
-        .collect();
-    let scoped_set: BTreeSet<&str> = scoped_files.iter().copied().collect();
 
     let mut out = String::new();
     let mut emit = |record: ScanJsonlRecord<'_>| {
@@ -1198,7 +1142,7 @@ pub fn render_scan_jsonl(
     }
 
     // 2. file + 3. import + 4. external_import + 8. ownership
-    for &file in &scoped_files {
+    for &file in &scope.files {
         let lang = LanguageId::from_path(Path::new(file))
             .map(LanguageId::display_name)
             .unwrap_or("unknown");
@@ -1261,28 +1205,21 @@ pub fn render_scan_jsonl(
     }
 
     // 5. symbol
-    for span in index.spans() {
-        if !is_listed(index, &scoped_set, span) {
-            continue;
-        }
-        let is_pub = span.is_public_declaration();
-        let is_int = opts.internal && is_restricted_internal(span);
-        if is_pub || is_int {
-            emit(ScanJsonlRecord::Symbol {
-                file: &span.file,
-                symbol: &span.qualified,
-                kind: span.kind().as_str(),
-                line: span.start_line(),
-                internal: is_restricted_internal(span),
-            });
-        }
+    for span in scope.symbols(opts.internal) {
+        emit(ScanJsonlRecord::Symbol {
+            file: &span.file,
+            symbol: &span.qualified,
+            kind: span.kind().as_str(),
+            line: span.start_line(),
+            internal: is_restricted_internal(span),
+        });
     }
 
     // 6. test_link
     let links = test_to_prod_import_links(index);
     for (test_file, prods) in &links {
         for prod in prods {
-            if scoped_set.contains(prod.as_str()) {
+            if scope.set.contains(prod.as_str()) {
                 emit(ScanJsonlRecord::TestLink {
                     test_file,
                     prod_file: prod,
@@ -1295,8 +1232,7 @@ pub fn render_scan_jsonl(
     // 7. cochange
     if git.status.has_usable_history() {
         for pair in &git.cochanges {
-            if scoped_set.contains(pair.file_a.as_str())
-                && scoped_set.contains(pair.file_b.as_str())
+            if scope.set.contains(pair.file_a.as_str()) && scope.set.contains(pair.file_b.as_str())
             {
                 emit(ScanJsonlRecord::Cochange {
                     file_a: &pair.file_a,

@@ -480,15 +480,42 @@ pub(crate) fn tarjan_sccs(
     sccs
 }
 
-struct VetPages {
-    selected: Option<&'static str>,
-    offset: usize,
-    limit: usize,
-    extra_flags: String,
+#[derive(Default)]
+struct DirectEdgeAcc {
+    files: BTreeSet<String>,
+    samples: Vec<String>,
+    has_c_source: bool,
 }
 
-impl VetPages {
-    fn new(opts: &VetOptions) -> EngineResult<Self> {
+impl DirectEdgeAcc {
+    fn row(&self, from: &str, to: &str, transitive: usize) -> VetEdgeRow {
+        VetEdgeRow {
+            from: from.to_owned(),
+            to: to.to_owned(),
+            importing_files: self.files.len(),
+            transitive,
+            samples: self.samples.clone(),
+            precision: EdgePrecision::for_c_presence(self.has_c_source),
+        }
+    }
+}
+
+fn compare_observed_edges(a: &VetEdgeRow, b: &VetEdgeRow) -> std::cmp::Ordering {
+    Reverse(a.importing_files)
+        .cmp(&Reverse(b.importing_files))
+        .then_with(|| (&a.from, &a.to).cmp(&(&b.from, &b.to)))
+}
+
+pub(crate) struct SectionPages {
+    pub(crate) command: &'static str,
+    pub(crate) selected: Option<&'static str>,
+    pub(crate) offset: usize,
+    pub(crate) limit: usize,
+    pub(crate) extra_flags: String,
+}
+
+impl SectionPages {
+    fn for_vet(opts: &VetOptions) -> EngineResult<Self> {
         let selected = opts
             .section
             .as_deref()
@@ -504,6 +531,7 @@ impl VetPages {
             extra_flags.push_str(&format!(" --git-window {}", opts.git_window));
         }
         Ok(Self {
+            command: "ael vet",
             selected,
             offset: opts.offset,
             limit: opts.limit,
@@ -511,7 +539,7 @@ impl VetPages {
         })
     }
 
-    fn page<T>(&self, section: &str, rows: Vec<T>) -> PagedSection<T> {
+    pub(crate) fn page<T>(&self, section: &str, rows: Vec<T>) -> PagedSection<T> {
         let offset = if self.selected == Some(section) {
             self.offset
         } else {
@@ -522,7 +550,7 @@ impl VetPages {
             offset,
             self.limit,
             section,
-            "ael vet",
+            self.command,
             &self.extra_flags,
         )
     }
@@ -565,7 +593,7 @@ impl VetReport {
         git: &GitBehaviorReport,
         opts: &VetOptions,
     ) -> EngineResult<Self> {
-        let pages = VetPages::new(opts)?;
+        let pages = SectionPages::for_vet(opts)?;
         if let Some(component) = opts.components.first() {
             return Err(EngineError::InvalidInput(format!(
                 "unknown --component `{component}`: workspace has no declared components yet"
@@ -635,7 +663,7 @@ impl VetReport {
             return Self::build_empty(index, ignored_files, git, opts);
         }
 
-        let pages = VetPages::new(opts)?;
+        let pages = SectionPages::for_vet(opts)?;
 
         // Validate `--component` flags.
         let mut focus_set: BTreeSet<String> = BTreeSet::new();
@@ -730,12 +758,6 @@ impl VetReport {
             }
         }
 
-        #[derive(Default)]
-        struct DirectEdgeAcc {
-            files: BTreeSet<String>,
-            samples: Vec<String>,
-            has_c_source: bool,
-        }
         // 3. Observed imports (with C direct-include vs transitive separation).
         let mut direct_edges: BTreeMap<(String, String), DirectEdgeAcc> = BTreeMap::new();
         // Transitive-only C hits: (from, to) -> distinct importing files
@@ -847,8 +869,6 @@ impl VetReport {
             }
         }
 
-        let edge_precision = EdgePrecision::for_c_presence;
-
         // 4. Agreements, Divergences, Absences.
         let mut agreements = Vec::new();
         let mut divergences = Vec::new();
@@ -862,14 +882,7 @@ impl VetReport {
                 .get(&(from.clone(), to.clone()))
                 .map_or(0, BTreeSet::len);
             if let Some(acc) = direct_edges.get(&(from.clone(), to.clone())) {
-                agreements.push(VetEdgeRow {
-                    from: from.clone(),
-                    to: to.clone(),
-                    importing_files: acc.files.len(),
-                    transitive,
-                    samples: acc.samples.clone(),
-                    precision: edge_precision(acc.has_c_source),
-                });
+                agreements.push(acc.row(from, to, transitive));
             } else {
                 absences.push(DeclaredEdgeRow {
                     from: from.clone(),
@@ -888,27 +901,12 @@ impl VetReport {
                 let transitive = transitive_only
                     .get(&(from.clone(), to.clone()))
                     .map_or(0, BTreeSet::len);
-                divergences.push(VetEdgeRow {
-                    from: from.clone(),
-                    to: to.clone(),
-                    importing_files: acc.files.len(),
-                    transitive,
-                    samples: acc.samples.clone(),
-                    precision: edge_precision(acc.has_c_source),
-                });
+                divergences.push(acc.row(from, to, transitive));
             }
         }
 
-        agreements.sort_by(|a, b| {
-            Reverse(a.importing_files)
-                .cmp(&Reverse(b.importing_files))
-                .then_with(|| (&a.from, &a.to).cmp(&(&b.from, &b.to)))
-        });
-        divergences.sort_by(|a, b| {
-            Reverse(a.importing_files)
-                .cmp(&Reverse(b.importing_files))
-                .then_with(|| (&a.from, &a.to).cmp(&(&b.from, &b.to)))
-        });
+        agreements.sort_by(compare_observed_edges);
+        divergences.sort_by(compare_observed_edges);
 
         // 5. Failing `forbids` (exact `ael check` semantics including active `Change` waivers!).
         let mut forbid_groups: BTreeMap<(String, String), (usize, Vec<String>)> = BTreeMap::new();
@@ -953,21 +951,10 @@ impl VetReport {
                 let transitive = transitive_only
                     .get(&(from.clone(), to.clone()))
                     .map_or(0, BTreeSet::len);
-                one_way_edges.push(VetEdgeRow {
-                    from: from.clone(),
-                    to: to.clone(),
-                    importing_files: acc.files.len(),
-                    transitive,
-                    samples: acc.samples.clone(),
-                    precision: edge_precision(acc.has_c_source),
-                });
+                one_way_edges.push(acc.row(from, to, transitive));
             }
         }
-        one_way_edges.sort_by(|a, b| {
-            Reverse(a.importing_files)
-                .cmp(&Reverse(b.importing_files))
-                .then_with(|| (&a.from, &a.to).cmp(&(&b.from, &b.to)))
-        });
+        one_way_edges.sort_by(compare_observed_edges);
 
         // 7. Cross-boundary Git co-change (prod-to-prod + prod-to-test).
         let mut cross_boundary_cochange = Vec::new();

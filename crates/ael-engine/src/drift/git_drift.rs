@@ -20,10 +20,7 @@ use crate::drift::lock::{
 };
 use crate::drift::tiers::effective_ignore_filter;
 use crate::drift::workspace::{CodeDriftComparer, ForbiddenImports};
-use crate::git::{
-    DiffTarget, GitRepo, GitRev, join_repo_prefix, read_tree_blob_bytes, resolve_commit_tree,
-    strip_repo_prefix,
-};
+use crate::git::{DiffTarget, GitRepo, GitRev, resolve_commit_tree, strip_repo_prefix};
 use crate::spec_fs::SpecDir;
 
 /// Kind of locked item (signature, verifier or label) tracked across revisions.
@@ -167,11 +164,7 @@ impl InvariantProvenance {
 }
 
 fn read_lock_at_rev(git: GitRepo<'_>, rev: &GitRev) -> Option<Lockfile> {
-    let repo = git.open_repo().ok()?;
-    let prefix = git.repo_prefix(&repo);
-    let tree = resolve_commit_tree(&repo, rev.as_str()).ok()?;
-    let lock_repo_path = join_repo_prefix(prefix.as_deref(), LOCK_REL_PATH);
-    let bytes = read_tree_blob_bytes(&tree, &lock_repo_path).ok()??;
+    let bytes = git.read_revision_file(rev, LOCK_REL_PATH)?;
     serde_json::from_slice(&bytes).ok()
 }
 
