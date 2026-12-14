@@ -74,3 +74,11 @@ struct ContractTemplate<'a> {
     history: Option<&'a str>,
     also_in_scope: [(&'static str, &'a [String]); 4],
 }
+
+fn anchor_range([start, end]: &[usize; 2]) -> String {
+    if *start == 0 {
+        "unresolved".into()
+    } else {
+        format!("L{start}-{end}")
+    }
+}

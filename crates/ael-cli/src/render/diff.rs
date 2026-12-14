@@ -239,6 +239,18 @@ struct DiffTemplate<'a> {
     unmatched_waivers: &'a [UnusedWaiver],
 }
 
+impl DiffTemplate<'_> {
+    fn has_impact(&self) -> bool {
+        !self.impacted_invariants.is_empty() || !self.impacted_decisions.is_empty()
+    }
+
+    fn drift_is_clean(&self) -> bool {
+        self.non_invariant_drift.is_empty()
+            && self.invariant_groups.is_empty()
+            && self.waived_drift.is_empty()
+    }
+}
+
 struct LockedChangeView<'a> {
     badge: &'static str,
     kind: &'static str,
