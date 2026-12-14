@@ -10,8 +10,17 @@ const baseMap = (): MapReport => ({
   system: 'AEL',
   corpus_status: 'complete',
   total_entities: 137,
+  facets: {
+    intent: 37,
+    architecture: 42,
+    behavior: 39,
+    reasoning: 19,
+    requirements: { ids: [], omitted: 0 },
+    decisions: { ids: [], omitted: 0 },
+    flows: { ids: ['preview'], omitted: 0 },
+  },
   unverified_gaps: 0,
-  lock_status: 'present',
+  pin_status: 'present',
   components: [
     {
       id: 'ael_cli',
@@ -45,8 +54,9 @@ const render = (map: MapReport) =>
     }),
   ).replaceAll(/<[^>]+>/g, '');
 
-it('renders the lock and the rule statements, without the boundaries the overview draws', () => {
+it('renders the pin status and the rule statements, without the boundaries the overview draws', () => {
   const rendered = render(baseMap());
+  expect(rendered).toContain('Pins');
   expect(rendered).toContain('present (unverified)');
   expect(rendered).toContain('The model stays pure.');
   expect(rendered).toContain('Confine workspace reads.');

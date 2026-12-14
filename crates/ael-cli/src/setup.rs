@@ -1150,7 +1150,7 @@ fn with_setup_workspace(
         ".ael/ appeared during setup; rerun the command"
     );
     let mut new_paths = Vec::new();
-    for name in ["kcl.mod", ".gitignore", ".gen", "system.k", "ael.lock"] {
+    for name in ["kcl.mod", ".gitignore", ".gen", "system.k", "ael.pins"] {
         let path = dir.join(name);
         match metadata(&path)? {
             None => new_paths.push(path),

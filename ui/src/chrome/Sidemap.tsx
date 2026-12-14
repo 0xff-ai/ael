@@ -1,6 +1,6 @@
 // The sidemap: the whole document, in the Explorer's order, as one short line per entity down
 // its column at the left edge. A row leads with its facet colour; its bar is the entity's edges against
-// the busiest one; marks tint it (findings hazard, a diff in ink, a lock in secondary).
+// the busiest one; marks tint it (findings hazard, a diff in ink, a pin in secondary).
 // The band of rows on screen is the viewport window: a selection-tint field with an accent edge.
 // Hovering names a row; a click goes to it (in the whole spec, a smooth scroll to its passage);
 // a drag scrubs the document. Drawn in whole device pixels from token colours read at draw time,
@@ -200,7 +200,7 @@ function draw(
           ? accent
           : marks.diff?.has(row.key)
             ? ink
-            : marks.locked?.has(row.key)
+            : marks.pinned?.has(row.key)
               ? secondary
               : resting;
     fill(barX, row.y, row.bar, rowH);

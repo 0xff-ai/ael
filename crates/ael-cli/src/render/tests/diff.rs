@@ -4,6 +4,31 @@ use ael_model::{Rule, Severity};
 use ael_testkit::TestRepo;
 
 #[test]
+fn contract_text_requires_review_but_passes_the_breaking_gate() {
+    let mut repo = TestRepo::new();
+    repo.with_kcl_mod("repo", &[]);
+    let spec = |text| {
+        format!(
+            r#"import ael
+ael.Requirement("store") {{ title = "Store", statement = "{text}" }}
+"#
+        )
+    };
+    repo.spec("system.k", &spec("Stores records."));
+    repo.commit("base");
+    repo.spec("system.k", &spec("Stores records on disk."));
+    let report = Engine::new(EngineConfig::new(repo.root()))
+        .unwrap()
+        .diff(&GitRev::head(), &DiffTarget::Worktree)
+        .unwrap();
+    let md = render::diff(&report, false);
+    assert!(
+        md.contains("Status: human review required") && md.contains("passes `--fail-on-breaking`"),
+        "{md}"
+    );
+}
+
+#[test]
 fn structural_addition_prompts_granularity_review() {
     let mut repo = TestRepo::new();
     repo.with_kcl_mod("repo", &[])
@@ -23,7 +48,7 @@ ael.Component("extra_comp") { title = "Fixture", statement = "Pure structural ad
 }
 
 #[test]
-fn diff_emits_verify_rerun_required_with_source_loc_relocked_label_and_gate_banner() {
+fn diff_emits_verify_rerun_required_with_source_loc_repinned_label_and_gate_banner() {
     let mut repo = TestRepo::new();
     repo.with_kcl_mod("ledger_repo", &[])
         .spec(
@@ -88,8 +113,8 @@ impl Ledger {
         );
 
     let mut engine = Engine::new(EngineConfig::new(repo.root())).unwrap();
-    engine.lock().expect("write baseline lock");
-    let v1 = repo.commit("v1 baseline with lock");
+    engine.pin().expect("write baseline pin");
+    let v1 = repo.commit("v1 baseline with pin");
 
     // 1. Edit only `transfer_count` (without touching `@ael-label wal_barrier`):
     //    emits `verify/rerun-required` (warning-only, non-breaking).
@@ -159,7 +184,7 @@ impl Ledger {
         "expected PASS gate line in gated markdown:\n{pass_md}"
     );
 
-    // 2. Now edit the `@ael-label wal_barrier` critical section WITHOUT re-locking:
+    // 2. Now edit the `@ael-label wal_barrier` critical section WITHOUT repinning:
     //    `ael diff --fail-on-breaking` MUST block with `drift/label-modified` (Error).
     repo.write(
         "src/ledger/mod.rs",
@@ -181,58 +206,58 @@ impl Ledger {
 "#,
     );
 
-    let unlocked_diff = engine
+    let unpinned_diff = engine
         .diff(&GitRev::parse(&v1).unwrap(), &DiffTarget::Worktree)
         .unwrap();
     assert!(
-        unlocked_diff
+        unpinned_diff
             .drift_findings
             .iter()
             .any(|d| d.rule == Rule::DriftLabelModified
                 && d.severity == Severity::Error
                 && d.message.contains("wal_barrier")),
-        "label drift without a re-lock"
+        "label drift without a repin"
     );
-    assert!(unlocked_diff.has_breaking_changes());
-    let fail_md = render::diff(&unlocked_diff, true);
+    assert!(unpinned_diff.has_breaking_changes());
+    let fail_md = render::diff(&unpinned_diff, true);
     assert!(
         fail_md.contains("**Gate:** FAIL"),
         "expected FAIL gate line in gated markdown:\n{fail_md}"
     );
 
-    // 3. Re-lock `.ael/ael.lock` via `engine.lock()`: a matching re-lock passes automation
-    //    and renders in `Locked changes — review required`.
-    let lock_report = engine.lock().expect("re-lock lockfile");
-    let lock_txt = render::lock(&lock_report);
+    // 3. Repin `.ael/ael.pins` via `engine.pin()`: a matching repin passes automation
+    //    and renders in `Pinned changes — review required`.
+    let pin_report = engine.pin().expect("refresh pins");
+    let pin_txt = render::pin(&pin_report);
     assert!(
-        lock_txt.contains("delta:     1 changed")
-            && lock_txt.contains("label `wal_barrier` on `invariant.wal_before_balance` (updated)"),
-        "expected the lock delta to list only the label (bodies are not locked):\n{lock_txt}"
+        pin_txt.contains("delta:     1 changed")
+            && pin_txt.contains("label `wal_barrier` on `invariant.wal_before_balance` (updated)"),
+        "expected the pin delta to list only the label (bodies are not pinned):\n{pin_txt}"
     );
 
-    let relocked_diff = engine
+    let repinned_diff = engine
         .diff(&GitRev::parse(&v1).unwrap(), &DiffTarget::Worktree)
         .unwrap();
     assert!(
-        !relocked_diff.has_breaking_changes(),
-        "a matching re-lock must pass automation: {:?}",
-        relocked_diff.diff.breaking_changes
+        !repinned_diff.has_breaking_changes(),
+        "a matching repin must pass automation: {:?}",
+        repinned_diff.diff.breaking_changes
     );
-    assert_eq!(relocked_diff.locked_changes.len(), 1);
+    assert_eq!(repinned_diff.pinned_changes.len(), 1);
     assert_eq!(
-        relocked_diff.locked_changes[0].status,
-        ael_engine::LockedChangeStatus::Relocked
+        repinned_diff.pinned_changes[0].status,
+        ael_engine::PinnedChangeStatus::Repinned
     );
-    let review_md = render::diff(&relocked_diff, true);
+    let review_md = render::diff(&repinned_diff, true);
     assert!(
-        review_md.contains("Locked changes — review required")
+        review_md.contains("Pinned changes — review required")
             && review_md.contains("**Gate:** PASS (review required"),
         "expected review-required section in gated markdown:\n{review_md}"
     );
 }
 
 #[test]
-fn non_waivable_lock_waiver_fails_check_and_diff_while_waivable_drift_waiver_applies_in_both() {
+fn non_waivable_pin_waiver_fails_check_and_diff_while_waivable_drift_waiver_applies_in_both() {
     let mut repo = TestRepo::new();
     repo.with_kcl_mod("repo", &[])
         .spec(
@@ -262,7 +287,7 @@ impl.Bind(ref.invariant("checked")) { verified_by = [impl.symbol("test_checked")
         .write("tests/check_test.rs", "#[test]\nfn test_checked() {}\n");
 
     let mut engine = Engine::new(EngineConfig::new(repo.root())).unwrap();
-    engine.lock().expect("lock baseline");
+    engine.pin().expect("pin baseline");
     let v1 = repo.commit("v1");
 
     // 1. Waiver targeting `drift/verifier-modified` MUST be rejected in BOTH `check` and `diff`.
@@ -298,7 +323,7 @@ change.Change("bad_waiver") {
             .any(|d| d.rule == Rule::SpecInvalidWaiver
                 && d.severity == Severity::Error
                 && d.message.contains("drift/verifier-modified")),
-        "check rejects lock rule waiver"
+        "check rejects pin rule waiver"
     );
     let dff = engine
         .diff(&GitRev::parse(&v1).unwrap(), &DiffTarget::Worktree)
@@ -310,7 +335,7 @@ change.Change("bad_waiver") {
             .any(|d| d.rule == Rule::SpecInvalidWaiver
                 && d.severity == Severity::Error
                 && d.message.contains("drift/verifier-modified")),
-        "diff rejects lock rule waiver"
+        "diff rejects pin rule waiver"
     );
 
     // 2. Replace with a valid scoped waiver on `arch/forbidden-dep` plus an unused waiver on
@@ -421,6 +446,10 @@ impl.Bind(ref.component("engine")) { owns = [impl.glob("packages/engine/src/**")
         report.diff.breaking_changes
     );
     let md = render::diff(&report, false);
+    assert!(
+        md.contains("Status: FAIL") && md.contains("--fail-on-breaking"),
+        "{md}"
+    );
     assert!(md.contains("## Breaking changes"), "{md}");
     assert!(md.contains("packages/unowned/**"), "{md}");
 

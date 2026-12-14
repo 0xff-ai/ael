@@ -166,13 +166,13 @@ test.describe('Workbench journeys', () => {
     await marks.getByRole('button', { name: 'Health' }).click();
     await expect.poll(() => searchParam(page, 'marks')).toBe('health');
 
-    await marks.getByRole('button', { name: 'Locked' }).click();
-    await expect.poll(() => searchParam(page, 'marks')).toBe('health,locked');
+    await marks.getByRole('button', { name: 'Pinned' }).click();
+    await expect.poll(() => searchParam(page, 'marks')).toBe('health,pinned');
 
     await marks.getByRole('button', { name: 'Health' }).click();
-    await expect.poll(() => searchParam(page, 'marks')).toBe('locked');
+    await expect.poll(() => searchParam(page, 'marks')).toBe('pinned');
 
-    await marks.getByRole('button', { name: 'Locked' }).click();
+    await marks.getByRole('button', { name: 'Pinned' }).click();
     await expect.poll(() => searchParam(page, 'marks')).toBeNull();
 
     // Overlays switch in the System map toolbar (default: Flows only -> bare URL)

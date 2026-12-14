@@ -36,7 +36,7 @@ interface DiagnosticGroup {
 }
 
 interface GroupedDiagnostics {
-  /** Non-empty groups in registry category order: spec, arch, security, bind, drift, lock, verify, lint. */
+  /** Non-empty groups in registry category order: spec, arch, security, bind, drift, pin, verify, lint. */
   groups: DiagnosticGroup[];
   /** Findings an active change suppressed; shown after every group. */
   waived: WaivedDiagnostic[];

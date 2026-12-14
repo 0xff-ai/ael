@@ -18,7 +18,7 @@ export {
 export type EntityRef = EntityKey;
 export type CodeRef = SourceAnchor;
 export type VerifierRef = SourceAnchor;
-export type AnchorLockKind = NonNullable<ResolvedAnchor['locked']>;
+export type AnchorPinKind = NonNullable<ResolvedAnchor['pinned']>;
 
 type ShowVariant = (typeof ShowReport.options)[number];
 

@@ -119,6 +119,15 @@ fn doc_report_schema_compact_vs_full() {
         compact_md.len(),
         full_md.len()
     );
+    for (method, kind) in [
+        ("operation", "Operation"),
+        ("state", "State"),
+        ("config", "Config"),
+    ] {
+        assert!(compact_md.contains(&format!(
+            "ref.component(slug).{method}(slug) -> ael.{kind}Ref"
+        )));
+    }
     assert!(compact_md.contains("Component"));
     assert!(!compact_md.contains("| Field | Type | Required |"));
     assert!(full_md.contains("| Field | Type | Required |"));
@@ -142,6 +151,7 @@ fn doc_report_kcl_mod_and_variadic_topics() {
     assert_eq!(kcl_mod.sections[0].kind, "guide");
     assert_eq!(kcl_mod.sections[0].topic, "kcl.mod");
     assert!(kcl_mod.render_markdown().contains("[ael]"));
+    assert!(kcl_mod.render_markdown().contains("even on Windows"));
 
     let topics = ["Component", "impl.Bind", "kcl.mod"].map(str::to_owned);
     let multi = doc_report(&topics, false).expect("variadic topics");
@@ -175,7 +185,7 @@ fn doc_report_resolves_rule_slug_category_and_rejects_unknown() {
             .contains("verify/rerun-required")
     );
 
-    assert!(doc_markdown("lock", false).contains("lock/needs-update"));
+    assert!(doc_markdown("pin", false).contains("pin/needs-update"));
     let bind_cat = doc_report(&["bind".to_owned()], false).expect("bind rule category");
     assert_eq!(bind_cat.sections[0].kind, "rules");
     assert!(bind_cat.render_markdown().contains("bind/unowned-file"));
@@ -202,11 +212,23 @@ fn rule_statements_reach_markdown_and_json() {
     let single = doc_report(&["arch/visibility".to_owned()], false).expect("one rule");
     let compact_md = compact.render_markdown();
     let full_md = full.render_markdown();
+    assert!(!compact_md.contains("Fires when "));
+    assert!(!compact_md.contains("cannot be waived"));
     for rule in Rule::ALL {
-        assert!(
-            compact_md.contains(rule.statement()),
-            "compact table lacks {rule}"
-        );
+        let row = compact_md
+            .lines()
+            .find(|row| row.starts_with(&format!("| `{rule}` |")))
+            .expect("one row for each rule");
+        let trigger = rule
+            .statement()
+            .trim_start_matches("Fires when ")
+            .split("; it is ")
+            .next()
+            .unwrap();
+        assert!(row.contains(trigger), "{row}");
+        if let Some((_, end)) = rule.statement().split_once("until ") {
+            assert!(row.contains(end), "{row}");
+        }
         assert!(
             full_md.contains(rule.statement()),
             "full reference lacks {rule}"
@@ -231,6 +253,27 @@ fn rule_statements_reach_markdown_and_json() {
     let schema = doc_report(&["schema".to_owned()], false).expect("schema index");
     let schema_json = serde_json::to_value(&schema).expect("serialize doc report");
     assert!(schema_json["sections"][0].get("rules").is_none());
+}
+
+#[test]
+fn vet_advisory_topics_explain_findings() {
+    for slug in [
+        "vet/no-transitions",
+        "vet/isolated-phase",
+        "vet/missing-file-purpose",
+        "vet/missing-symbol-purpose",
+        "vet/unverified-entity",
+        "vet/unconnected-state",
+        "vet/invariant-without-evidence",
+        "vet/unresolved-verifier",
+        "vet/unconditioned-config-ref",
+        "vet/sole-file-evidence",
+    ] {
+        assert!(doc_markdown(slug, false).contains(slug));
+    }
+    for (slug, statement) in DepthAdvisory::TABLE {
+        assert!(doc_markdown(slug, false).contains(statement));
+    }
 }
 
 #[test]

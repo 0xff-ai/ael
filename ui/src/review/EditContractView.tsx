@@ -5,8 +5,8 @@ import type {
   EditContract,
   EditContractBatch,
   FileKind,
-  LockState,
   OperationContractDto,
+  PinState,
 } from '../ael/schema';
 import { Anchor, Prose, Stamp } from '../atoms';
 import { AssumptionRow } from './AssumptionRow';
@@ -22,11 +22,11 @@ import {
 } from './contractParts';
 import { Section } from './parts';
 
-const LOCK_STATE: Record<LockState, string> = {
-  unavailable: 'no lock file',
-  match: 'signature locked',
-  unlocked: 'not in the lock yet',
-  signature_changed: 'signature differs from the lock',
+const PIN_STATE: Record<PinState, string> = {
+  unavailable: 'no pin file',
+  match: 'signature pinned',
+  unpinned: 'not pinned yet',
+  signature_changed: 'signature differs from the pinned version',
 };
 
 const FILE_KIND: Record<FileKind, string> = {
@@ -81,7 +81,10 @@ function FileContract({ file, contract }: { file: string; contract: EditContract
     purpose && purpose !== contract.operations?.[entity]?.statement ? (
       <Prose text={purpose} key={purpose} />
     ) : null;
-  const verifiers = contract.verifiers ?? contract.component_verifiers;
+  const evidence = [
+    ['Bound verifiers', contract.verifiers],
+    ['Component verifiers', contract.component_verifiers],
+  ] as const;
   const unavailable =
     contract.notes?.some(({ code }) => code === 'source_unavailable') ||
     contract.anchors?.some((anchor) => anchor.lines[0] === 0);
@@ -110,7 +113,13 @@ function FileContract({ file, contract }: { file: string; contract: EditContract
       )}
       <Section label="Leaf owners">
         {owners.length === 0 ? (
-          <p className="t-label">Unowned</p>
+          <p className="t-label">
+            {contract.ownership === 'unowned_will_fail'
+              ? 'Unowned production file (bind/unowned-file)'
+              : contract.ownership === 'ignored'
+                ? 'Excluded from production indexing'
+                : 'No matching owner'}
+          </p>
         ) : (
           <ul className="flex flex-col gap-1.5">
             {owners.map(({ entity, glob, extra, purpose }) => (
@@ -251,30 +260,33 @@ function FileContract({ file, contract }: { file: string; contract: EditContract
           </ul>
         </Section>
       )}
-      {verifiers && (
-        <Section label={contract.verifiers ? 'Bound verifiers' : 'Component verifiers'}>
-          <ul className="flex flex-col gap-2">
-            {verifiers.map(({ entity, kind, target, file, line, purpose }) => (
-              <li
-                key={JSON.stringify([entity, kind, target, file, line])}
-                className="flex flex-col gap-1"
-              >
-                <ContractRefs keys={[entity]} />
-                <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1.5">
-                  <span className="t-label">{kind}</span>
-                  <ContractText>{target}</ContractText>
-                  {file !== null && line !== null && (
-                    <Anchor state="clean" file={file} start={line} end={line} />
-                  )}
-                  {file !== null && file !== target && line === null && (
-                    <ContractText>{file}</ContractText>
-                  )}
-                </div>
-                {purpose && <Prose text={purpose} />}
-              </li>
-            ))}
-          </ul>
-        </Section>
+      {evidence.map(
+        ([label, verifiers]) =>
+          verifiers && (
+            <Section key={label} label={label}>
+              <ul className="flex flex-col gap-2">
+                {verifiers.map(({ entity, kind, target, file, line, purpose }) => (
+                  <li
+                    key={JSON.stringify([entity, kind, target, file, line])}
+                    className="flex flex-col gap-1"
+                  >
+                    <ContractRefs keys={[entity]} />
+                    <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1.5">
+                      <span className="t-label">{kind}</span>
+                      <ContractText>{target}</ContractText>
+                      {file !== null && line !== null && (
+                        <Anchor state="clean" file={file} start={line} end={line} />
+                      )}
+                      {file !== null && file !== target && line === null && (
+                        <ContractText>{file}</ContractText>
+                      )}
+                    </div>
+                    {purpose && <Prose text={purpose} />}
+                  </li>
+                ))}
+              </ul>
+            </Section>
+          ),
       )}
       <TestPaths label="Co-located tests" files={contract.tests} />
       <TestPaths label="Under test" files={contract.under_test} />
@@ -374,8 +386,8 @@ function SymbolContract({
         {start === 0 ? (
           <Stamp tone="inherited">declared, unresolved</Stamp>
         ) : (
-          anchor.lock_state !== 'match' && (
-            <Stamp tone="inherited">{LOCK_STATE[anchor.lock_state]}</Stamp>
+          anchor.pin_state !== 'match' && (
+            <Stamp tone="inherited">{PIN_STATE[anchor.pin_state]}</Stamp>
           )
         )}
       </div>

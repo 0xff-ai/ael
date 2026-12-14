@@ -20,7 +20,7 @@ const resolved = (over: Partial<ResolvedAnchor> = {}): ResolvedAnchor => ({
   end_line: 20,
   entity: { kind: 'component', id: 'pager' },
   file: 'src/pager.c',
-  locked: 'signature',
+  pinned: 'signature',
   qualified: 'src::pager::Pager',
   ...over,
 });
@@ -36,7 +36,7 @@ const anchor = (over: Partial<SourceAnchor>): SourceAnchor => ({
 });
 
 const contractAnchor = (over: Partial<AnchoredSymbolDto>): AnchoredSymbolDto => ({
-  lock_state: 'match',
+  pin_state: 'match',
   entities: ['component.pager'],
   lines: [10, 20],
   signature: null,
@@ -83,7 +83,7 @@ describe('clickRange and clampRange', () => {
 });
 
 describe('sourceAnchors', () => {
-  it('keeps only the file, keyed by entity, with lock, purpose and dirtiness', () => {
+  it('keeps only the file, keyed by entity, with pin, purpose and dirtiness', () => {
     const out = sourceAnchors(
       'src/pager.c',
       [
@@ -101,13 +101,13 @@ describe('sourceAnchors', () => {
         start: 10,
         end: 20,
         purpose: 'One per open database file.',
-        locked: 'signature',
+        pinned: 'signature',
         dirty: true,
       },
     ]);
   });
 
-  it('a label is a label, and a verifier lock or a binding under verified_by makes a verifier', () => {
+  it('a label is a label, and a verifier pin or a binding under verified_by makes a verifier', () => {
     const detail: Pick<ShowEntityDetail, 'impl_binding'> = {
       impl_binding: {
         verified_by: [{ kind: 'symbol', name: 'writeListSync', file: 'src/test6.c' }],
@@ -122,20 +122,20 @@ describe('sourceAnchors', () => {
           file: 'src/test6.c',
           start_line: 30,
           end_line: 30,
-          locked: undefined,
+          pinned: undefined,
         }),
         resolved({
           anchor: 'src/test6.c#writeListSync',
           qualified: 'src::test6::writeListSync',
           file: 'src/test6.c',
           entity: { kind: 'invariant', id: 'crash_atomic_commit' },
-          locked: undefined,
+          pinned: undefined,
         }),
         resolved({
           anchor: 'src/test6.c#other',
           qualified: 'src::test6::other',
           file: 'src/test6.c',
-          locked: 'verifier',
+          pinned: 'verifier',
         }),
       ],
       [],

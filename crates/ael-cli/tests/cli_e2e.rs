@@ -1,3 +1,5 @@
+mod support;
+
 use std::fs;
 use std::io::Write as _;
 use std::path::Path;
@@ -97,8 +99,8 @@ fn portable_repo() -> TestRepo {
     .write("src/lib.rs", "pub fn tick() {}\n")
     .with_kcl_mod("portable_fixture", &[])
     .spec("system.k", PORTABLE_SYSTEM_K);
-    let locked = run_ael(repo.root(), &["lock"]);
-    assert!(locked.status.success(), "{locked:?}");
+    let pinned = run_ael(repo.root(), &["pin"]);
+    assert!(pinned.status.success(), "{pinned:?}");
     repo.commit("feat: portable fixture");
     repo
 }
@@ -1313,12 +1315,12 @@ fn skill_reference_and_project_lifecycle() {
     let repo = TestRepo::non_git();
     let run = |args: &[&str]| ael_stdout(repo.root(), args);
     let list = run(&["skill", "list"]);
-    assert_eq!(list.lines().count(), 3);
+    assert_eq!(list.lines().count(), 4);
     let preview = run(&["skill", "install", "--all", "--dry-run"]);
     assert!(!repo.path(".agents").exists());
     assert!(!repo.path(".claude").exists());
     run(&["skill", "install", "--all"]);
-    for kind in ["init", "edit", "code"] {
+    for kind in ["understand", "init", "edit", "code"] {
         let name = format!("ael-{kind}");
         assert!(list.contains(&name));
         let source = fs::read_to_string(
@@ -1340,14 +1342,14 @@ fn skill_reference_and_project_lifecycle() {
             assert_eq!(run(&args), source);
         }
     }
-    assert_eq!(run(&["skill", "install"]).matches("unchanged").count(), 6);
+    assert_eq!(run(&["skill", "install"]).matches("unchanged").count(), 8);
     assert_eq!(
         run(&["skill", "uninstall", "--dry-run"])
             .matches("would remove")
             .count(),
-        6
+        8
     );
-    assert_eq!(run(&["skill", "uninstall"]).matches("removed").count(), 6);
+    assert_eq!(run(&["skill", "uninstall"]).matches("removed").count(), 8);
     for base in [".agents", ".claude"] {
         assert_eq!(
             repo.path(&format!("{base}/skills"))
@@ -1361,13 +1363,14 @@ fn skill_reference_and_project_lifecycle() {
     assert_eq!(out.status.code(), Some(2));
     let err = String::from_utf8(out.stderr).unwrap();
     assert!(
-        err.contains("ael skill list") && err.contains("ael skill show <init|edit|code>"),
+        err.contains("ael skill list")
+            && err.contains("ael skill show <understand|init|edit|code>"),
         "{err}"
     );
 }
 
 #[test]
-fn skill_migration_requires_three_safe_replacements() {
+fn skill_migration_requires_all_safe_replacements() {
     let old = managed_skill("---\nname: ael\n---\nOriginal\n");
     let edited = format!("{old}my edits");
     for conflict in [
@@ -1697,15 +1700,15 @@ fn claude_hook_is_silent_noop_when_base_has_no_spec_k_files() {
 }
 
 #[test]
-fn claude_hook_enforces_readonly_spec_on_deleted_lock_deleted_k_and_supports_spec_edit_env() {
+fn claude_hook_enforces_readonly_spec_on_deleted_pin_deleted_k_and_supports_spec_edit_env() {
     let mut repo = boundary_repo();
     let state = tempfile::tempdir().unwrap();
-    // Create and commit a lockfile too.
-    ael_stdout(repo.root(), &["lock"]);
-    repo.commit("commit lock");
+    // Create and commit a pinfile too.
+    ael_stdout(repo.root(), &["pin"]);
+    repo.commit("commit pin");
 
-    // 1. Deleting `.ael/ael.lock` must report `spec/readonly`.
-    fs::remove_file(repo.root().join(".ael/ael.lock")).unwrap();
+    // 1. Deleting `.ael/ael.pins` must report `spec/readonly`.
+    fs::remove_file(repo.root().join(".ael/ael.pins")).unwrap();
     let out = claude_hook(&repo, state.path(), "post-tool-use");
     assert!(out.status.success(), "{out:?}");
     let stdout = String::from_utf8(out.stdout).unwrap();
@@ -1723,7 +1726,7 @@ fn claude_hook_enforces_readonly_spec_on_deleted_lock_deleted_k_and_supports_spe
     let start_out = claude_hook(&repo, state.path(), "session-start");
     assert!(start_out.status.success(), "{start_out:?}");
     let start_stdout = String::from_utf8(start_out.stdout).unwrap();
-    assert!(start_stdout.contains("spec/readonly"), "{start_stdout}");
+    support::assert_human_review(&start_stdout);
 
     // 3. Restoring `.ael/system.k`, editing it, and running with `AEL_ALLOW_SPEC_EDIT=1` accepts the change.
     repo.git(&["checkout", "HEAD", "--", ".ael"]);
@@ -1850,20 +1853,27 @@ fn claude_hook_reports_preexisting_spec_errors_that_skip_code_checks() {
     assert!(diagnostics.contains("spec/schema"), "{diagnostics}");
     assert!(!diagnostics.contains("arch/forbidden-dep"), "{diagnostics}");
 
-    let out = claude_hook(&repo, state.path(), "post-tool-use");
-    let response: Value = serde_json::from_slice(&out.stdout).unwrap_or_else(|_| panic!("{out:?}"));
-    let message = "AEL: base .ael/ spec has errors; code boundary checks could not run. Run `ael check` to inspect.";
-    assert_eq!(
-        response,
-        json!({"hookSpecificOutput": {
-            "hookEventName": "PostToolUse", "additionalContext": message
-        }})
-    );
-    let out = claude_hook(&repo, state.path(), "post-tool-use");
-    assert!(out.stdout.is_empty() && out.stderr.is_empty(), "{out:?}");
-    let out = claude_hook(&repo, state.path(), "stop");
-    let response: Value = serde_json::from_slice(&out.stdout).unwrap_or_else(|_| panic!("{out:?}"));
-    assert_eq!(response, json!({"systemMessage": message}));
+    let out = run_ael(repo.root(), &["check", "--incremental", "--json"]);
+    assert_eq!(out.status.code(), Some(1), "{out:?}");
+    let report: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(report["phases"]["code_boundaries"], "blocked");
+    assert_eq!(report["diagnostics"], json!([]));
+    assert!(report["known"]["errors"].as_u64().unwrap() > 0);
+    for event in ["post-tool-use", "post-tool-use", "stop"] {
+        let out = ael_with_stdin(
+            repo.root(),
+            &["hook", "claude-code", event],
+            &serde_json::to_vec(&json!({"session_id":"shared-session","cwd":repo.root()})).unwrap(),
+            Some(state.path()),
+        );
+        assert_eq!(out.status.code(), Some(1), "{out:?}");
+        let response: Value = serde_json::from_slice(&out.stdout).unwrap();
+        assert_eq!(response["decision"], "block");
+        assert!(
+            response["reason"].as_str().unwrap().contains("blocked"),
+            "{response}"
+        );
+    }
 }
 
 #[test]
@@ -2051,7 +2061,7 @@ fn missing_ael_dir_hint_help_surface_and_quiet_broken_pipe_handling() {
         listed,
         [
             "setup", "skill", "map", "contract", "inspect", "history", "check", "diff", "watch",
-            "lock", "scan", "vet", "init", "doc", "dev", "hook", "serve", "doctor", "help",
+            "pin", "scan", "vet", "init", "doc", "dev", "hook", "serve", "doctor", "help",
         ],
         "{root_help}"
     );
@@ -2158,7 +2168,7 @@ fn map_ends_with_what_an_agent_runs_next() {
     assert!(markdown.starts_with("# System map: "), "{markdown}");
     assert!(
         markdown.trim_end().ends_with(
-            "Before you edit a file, run `ael contract <file>`. To expand an id, run `ael inspect <id>`. Before you finish, run `ael check`."
+            "Before you edit a file, run `ael contract <file>`. List a kind with `ael inspect --kind <kind>`. Expand an ID with `ael inspect <id>`. Before you finish, run `ael check`."
         ),
         "{markdown}"
     );
@@ -2405,7 +2415,7 @@ fn check_collapses_umbrella_routes_in_text_only() {
         "{text}"
     );
     assert_eq!(
-        text.matches("[ERROR] arch/forbidden-dep:").count(),
+        text.matches("[ERROR] arch/forbidden-dep  src/").count(),
         3,
         "{text}"
     );
@@ -2546,7 +2556,7 @@ impl.Bind(ref.component("auth_plugin")) {
 }
 "#,
         );
-    ael_stdout(repo.root(), &["lock"]);
+    ael_stdout(repo.root(), &["pin"]);
 
     let depth = ael_stdout(repo.root(), &["vet"]);
     let lines: Vec<_> = depth
@@ -2609,7 +2619,7 @@ impl.Bind(ref.invariant("tick_sound")) {
 "#,
     );
 
-    ael_stdout(repo.root(), &["lock"]);
+    ael_stdout(repo.root(), &["pin"]);
     ael_stdout(repo.root(), &["check", "--allow-spec-edit", "--strict"]);
     let text = ael_stdout(repo.root(), &["contract", "src/lib.rs"]);
     assert!(
@@ -2668,12 +2678,12 @@ fn check_spec_change_exit_codes_and_acceptance() {
     assert_eq!(clean_json["status"], "evaluated");
     assert!(clean_json.get("role").is_none(), "{clean_json}");
 
-    // A signature change on a locked anchored symbol is an error: exit 1 with or without `--strict`.
+    // A signature change on a pinned anchored symbol is an error: exit 1 with or without `--strict`.
     repo.write("src/lib.rs", "pub fn tick(_x: i32) {}\n");
     assert_eq!(run_ael(root, &["check"]).status.code(), Some(1));
     assert_eq!(run_ael(root, &["check", "--strict"]).status.code(), Some(1));
 
-    // An uncommitted `.ael/` edit exits 3 without a terminal and points at `--allow-spec-edit`.
+    // An uncommitted `.ael/` edit exits 3 without a terminal and requests human review.
     repo.write("src/lib.rs", "pub fn tick() {}\n").spec(
         "extra.k",
         "import ael\nael.Assumption(\"edit\") {\n    title = \"Fixture\", statement = \"s\"\n    if_broken = \"b\"\n}\n",
@@ -2681,10 +2691,7 @@ fn check_spec_change_exit_codes_and_acceptance() {
     let refused = run_ael(root, &["check", "--strict"]);
     assert_eq!(refused.status.code(), Some(3), "{refused:?}");
     assert!(refused.stderr.is_empty(), "{refused:?}");
-    assert!(
-        String::from_utf8_lossy(&refused.stdout).contains("`ael check --allow-spec-edit`"),
-        "{refused:?}"
-    );
+    support::assert_human_review(&String::from_utf8_lossy(&refused.stdout));
     assert_eq!(
         run_ael(root, &["check", "--base", "HEAD"]).status.code(),
         Some(3)
@@ -2718,10 +2725,10 @@ fn check_spec_change_exit_codes_and_acceptance() {
         assert_eq!(run_ael(root, removed).status.code(), Some(2), "{removed:?}");
     }
 
-    // `init` and `lock` take no role.
-    let lock = run_ael(root, &["lock"]);
-    assert_eq!(lock.status.code(), Some(0), "{lock:?}");
-    assert!(repo.path(".ael/ael.lock").is_file());
+    // `init` and `pin` take no role.
+    let pin = run_ael(root, &["pin"]);
+    assert_eq!(pin.status.code(), Some(0), "{pin:?}");
+    assert!(repo.path(".ael/ael.pins").is_file());
     let fresh = TestRepo::non_git();
     let init = run_ael(fresh.root(), &["init"]);
     assert_eq!(init.status.code(), Some(0), "{init:?}");
@@ -3060,18 +3067,13 @@ fn init_conflicts_are_usage_errors() {
 }
 
 #[test]
-fn readonly_spec_diagnostic_shows_how_to_accept_and_commit() {
+fn readonly_spec_diagnostic_requests_human_review() {
     let repo = portable_repo();
     repo.spec("extra.k", "");
     let output = run_ael(repo.root(), &["check"]);
     assert_eq!(output.status.code(), Some(3), "{output:?}");
     let stdout = String::from_utf8_lossy(&output.stdout);
-    assert!(stdout.contains("spec/readonly"), "{stdout}");
-    assert!(stdout.contains("ael check --allow-spec-edit"), "{stdout}");
-    assert!(
-        stdout.contains("git -c ael.allowSpecEdit=true commit"),
-        "{stdout}"
-    );
+    support::assert_human_review(&stdout);
 }
 
 #[test]
@@ -3118,7 +3120,7 @@ fn setup_non_interactive_defaults_to_authoring_with_an_agent() {
     }
     assert!(!repo.path(".git/hooks/pre-commit").exists());
     assert!(repo.path(".ael/.gen").is_dir());
-    for path in [".ael/system.k", ".ael/ael.lock"] {
+    for path in [".ael/system.k", ".ael/ael.pins"] {
         assert!(!repo.path(path).exists(), "{path}");
     }
 }
@@ -3368,7 +3370,7 @@ ael.Component("app") { title = "App", statement = "Application crate." }
 impl.Bind(ref.component("app")) { owns = [impl.glob("src/**")] }
 "#;
     repo.write(".ael/system.k", spec);
-    ael_stdout(repo.root(), &["lock"]);
+    ael_stdout(repo.root(), &["pin"]);
     let path = std::env::join_paths(
         std::iter::once(Path::new(ael_bin()).parent().unwrap().to_path_buf()).chain(
             std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default()),
@@ -3682,44 +3684,44 @@ fn cli_init_derives_manifest_name_and_auto_seeds_ignores() {
 }
 
 #[test]
-fn refused_lock_exits_1_and_leaves_the_lock_alone() {
+fn refused_pin_exits_1_and_leaves_the_pin_alone() {
     let repo = portable_repo();
     let root = repo.root().to_path_buf();
     let _guard = DaemonStopGuard { root: root.clone() };
-    let lock_before = fs::read(repo.path(".ael/ael.lock")).unwrap();
+    let pin_before = fs::read(repo.path(".ael/ael.pins")).unwrap();
     let assert_refused = |out: Output, why: &str| {
         assert_eq!(out.status.code(), Some(1), "{why}: {out:?}");
         assert!(
-            String::from_utf8_lossy(&out.stderr).contains("refusing to update `.ael/ael.lock`"),
+            String::from_utf8_lossy(&out.stderr).contains("refusing to update `.ael/ael.pins`"),
             "{why}: {out:?}"
         );
         assert_eq!(
-            fs::read(repo.path(".ael/ael.lock")).unwrap(),
-            lock_before,
+            fs::read(repo.path(".ael/ael.pins")).unwrap(),
+            pin_before,
             "{why}"
         );
     };
 
     repo.spec("broken.k", "this is not kcl\n");
-    assert_refused(run_ael(&root, &["lock"]), "spec does not compile");
+    assert_refused(run_ael(&root, &["pin"]), "spec does not compile");
     assert_refused(
-        run_ael_with_daemon(&root, &["lock"]),
+        run_ael_with_daemon(&root, &["pin"]),
         "spec does not compile, through the daemon",
     );
     fs::remove_file(repo.path(".ael/broken.k")).unwrap();
 
     repo.write("src/lib.rs", "pub fn tock() {}\n");
-    assert_refused(run_ael(&root, &["lock"]), "unresolved anchor");
+    assert_refused(run_ael(&root, &["pin"]), "unresolved anchor");
 }
 
 #[test]
-fn cli_lock_writes_signatures_not_bodies_and_check_reports_needs_lock() {
+fn cli_pin_writes_signatures_not_bodies_and_check_reports_needs_pin() {
     let repo = portable_repo();
     let root = repo.root();
 
-    // Missing lockfile: plain `check` passes with a `lock/needs-update` warning, `--strict` fails.
-    // Removing the committed lock is a `.ael/` change, so both checks accept it.
-    fs::remove_file(repo.path(".ael/ael.lock")).unwrap();
+    // Missing pinfile: plain `check` passes with a `pin/needs-update` warning, `--strict` fails.
+    // Removing the committed pin is a `.ael/` change, so both checks accept it.
+    fs::remove_file(repo.path(".ael/ael.pins")).unwrap();
     assert_eq!(
         run_ael(root, &["check", "--allow-spec-edit"]).status.code(),
         Some(0)
@@ -3727,25 +3729,25 @@ fn cli_lock_writes_signatures_not_bodies_and_check_reports_needs_lock() {
     let missing = run_ael(root, &["check", "--allow-spec-edit", "--strict", "--json"]);
     assert_eq!(missing.status.code(), Some(1));
     let missing: Value = serde_json::from_slice(&missing.stdout).unwrap();
-    assert_eq!(missing["diagnostics"][0]["rule"], "lock/needs-update");
-    assert!(!repo.path(".ael/ael.lock").exists());
+    assert_eq!(missing["diagnostics"][0]["rule"], "pin/needs-update");
+    assert!(!repo.path(".ael/ael.pins").exists());
 
-    // `lock` writes `.ael/ael.lock`; `--check` no longer exists.
-    let lock_text = ael_stdout(root, &["lock"]);
-    assert!(lock_text.contains(".ael/ael.lock"), "{lock_text}");
-    assert!(repo.path(".ael/ael.lock").is_file());
-    let lock_json: Value = serde_json::from_str(&ael_stdout(root, &["lock", "--json"])).unwrap();
-    assert_eq!(lock_json["path"], ".ael/ael.lock");
-    assert_eq!(lock_json["signatures"], 1);
-    assert_eq!(run_ael(root, &["lock", "--check"]).status.code(), Some(2));
+    // `pin` writes `.ael/ael.pins`; `--check` no longer exists.
+    let pin_text = ael_stdout(root, &["pin"]);
+    assert!(pin_text.contains(".ael/ael.pins"), "{pin_text}");
+    assert!(repo.path(".ael/ael.pins").is_file());
+    let pin_json: Value = serde_json::from_str(&ael_stdout(root, &["pin", "--json"])).unwrap();
+    assert_eq!(pin_json["path"], ".ael/ael.pins");
+    assert_eq!(pin_json["signatures"], 1);
+    assert_eq!(run_ael(root, &["pin", "--check"]).status.code(), Some(2));
     assert_eq!(run_ael(root, &["check", "--strict"]).status.code(), Some(0));
 
-    // A body edit changes nothing the lock records: strict passes and relocking is a no-op.
-    let before_bytes = fs::read(repo.path(".ael/ael.lock")).unwrap();
+    // A body edit changes nothing the pin file records: strict passes and repinning is a no-op.
+    let before_bytes = fs::read(repo.path(".ael/ael.pins")).unwrap();
     repo.write("src/lib.rs", "pub fn tick() { let _x = 1; }\n");
     assert_eq!(run_ael(root, &["check", "--strict"]).status.code(), Some(0));
-    assert!(ael_stdout(root, &["lock"]).contains("delta:     no changes"));
-    assert_eq!(fs::read(repo.path(".ael/ael.lock")).unwrap(), before_bytes);
+    assert!(ael_stdout(root, &["pin"]).contains("delta:     no changes"));
+    assert_eq!(fs::read(repo.path(".ael/ael.pins")).unwrap(), before_bytes);
 }
 
 #[test]
@@ -3756,15 +3758,15 @@ fn doctor_fails_without_a_corpus_and_leaves_the_repo_untouched() {
     assert_eq!(report["ok"], false);
     let corpus = doctor_check(&report, "corpus");
     assert_eq!(corpus["status"], "fail");
-    assert_eq!(corpus["fix"], "ael init");
+    assert_eq!(corpus["fix"], "ael setup");
     assert_eq!(doctor_check(&report, "git")["status"], "warn");
     assert!(!repo.path(".ael").exists());
 }
 
 #[test]
-fn doctor_verifies_an_initialized_locked_and_integrated_workspace() {
+fn doctor_verifies_an_initialized_pinned_and_integrated_workspace() {
     let repo = initialized_doctor_repo();
-    ael_stdout(repo.root(), &["lock"]);
+    ael_stdout(repo.root(), &["pin"]);
     ael_stdout(repo.root(), &["hook", "install", "all"]);
     fs::remove_dir_all(repo.path(".ael/.gen")).unwrap();
 
@@ -3776,7 +3778,7 @@ fn doctor_verifies_an_initialized_locked_and_integrated_workspace() {
         "kcl",
         "git",
         "corpus",
-        "lock",
+        "pin",
         "claude_code",
         "git_pre_commit",
         "daemon",
@@ -3827,15 +3829,10 @@ fn doctor_warns_about_uncommitted_spec_changes() {
         "extra.k",
         "import ael\nael.Component(\"extra\") { title = \"Fixture\", statement = \"Untracked component.\" }\n",
     );
-    let out = run_doctor(&repo, &[], 0);
-    let text = String::from_utf8(out).unwrap();
-    assert!(
-        text.lines().any(|line| line.starts_with("[WARN]")
-            && line.contains("uncommitted .ael/ changes (`ael check` asks to accept them)")
-            && line
-                .contains(r#"git add .ael && git commit -m "chore: add AEL architecture spec""#)),
-        "{text}"
-    );
+    let report: Value = serde_json::from_slice(&run_doctor(&repo, &["--json"], 0)).unwrap();
+    let changes = doctor_check(&report, "spec_changes");
+    assert_eq!(changes["status"], "warn");
+    assert_eq!(changes["fix"], "ael diff");
 }
 
 #[test]
@@ -3905,16 +3902,16 @@ fn doctor_reports_a_disabled_daemon_without_failing() {
 }
 
 #[test]
-fn doctor_warns_when_the_lock_drifts() {
+fn doctor_warns_when_the_pin_drifts() {
     let repo = portable_repo();
-    ael_stdout(repo.root(), &["lock"]);
+    ael_stdout(repo.root(), &["pin"]);
     repo.write("src/lib.rs", "pub fn tick(_x: i32) {}\n");
 
     let out = run_doctor(&repo, &["--json"], 0);
     let report: Value = serde_json::from_slice(&out).unwrap();
-    let lock = doctor_check(&report, "lock");
-    assert_eq!(lock["status"], "warn");
-    assert_eq!(lock["fix"], "ael lock");
+    let pin = doctor_check(&report, "pin");
+    assert_eq!(pin["status"], "warn");
+    assert_eq!(pin["fix"], "ael pin");
 }
 
 fn initialized_doctor_repo() -> TestRepo {
@@ -4222,26 +4219,26 @@ fn per_worktree_daemon_auto_starts_serves_cli_and_stops_cleanly() {
     assert_eq!(diff_json["base"], "HEAD");
     assert_eq!(diff_json["head"]["kind"], "worktree");
 
-    // Without a lockfile the daemon's accepted strict check fails on `lock/needs-update`;
-    // `/_cli/lock` records the new signature, and the strict check passes once accepted.
-    fs::remove_file(repo.path(".ael/ael.lock")).unwrap();
-    let missing_lock =
+    // Without a pinfile the daemon's accepted strict check fails on `pin/needs-update`;
+    // `/_cli/pin` records the new signature, and the strict check passes once accepted.
+    fs::remove_file(repo.path(".ael/ael.pins")).unwrap();
+    let missing_pin =
         run_ael_with_daemon(root, &["check", "--allow-spec-edit", "--strict", "--json"]);
-    assert_eq!(missing_lock.status.code(), Some(1), "{missing_lock:?}");
-    let missing_json: Value = serde_json::from_slice(&missing_lock.stdout).unwrap();
-    assert_eq!(missing_json["diagnostics"][0]["rule"], "lock/needs-update");
+    assert_eq!(missing_pin.status.code(), Some(1), "{missing_pin:?}");
+    let missing_json: Value = serde_json::from_slice(&missing_pin.stdout).unwrap();
+    assert_eq!(missing_json["diagnostics"][0]["rule"], "pin/needs-update");
 
     repo.write("src/lib.rs", "pub fn tick(_x: i32) {}\n");
-    let lock_json: Value =
-        serde_json::from_str(&ael_daemon_stdout(root, &["lock", "--json"])).unwrap();
-    assert_eq!(lock_json["path"], ".ael/ael.lock");
+    let pin_json: Value =
+        serde_json::from_str(&ael_daemon_stdout(root, &["pin", "--json"])).unwrap();
+    assert_eq!(pin_json["path"], ".ael/ael.pins");
 
     // Daemon `/_cli/check` enforces spec/readonly with exit code 3 until accepted.
     let violation = run_ael_with_daemon(root, &["check", "--strict"]);
     assert_eq!(
         violation.status.code(),
         Some(3),
-        "expected daemon check to exit 3 on uncommitted .ael/ael.lock: {violation:?}"
+        "expected daemon check to exit 3 on uncommitted .ael/ael.pins: {violation:?}"
     );
     assert!(
         String::from_utf8_lossy(&violation.stdout).contains("spec/readonly"),
@@ -4773,9 +4770,9 @@ fn gate_script_fails_on_pr_errors_and_accepts_pr_spec_changes_with_a_summary() {
     let mut repo = portable_repo();
     let root = repo.root().to_path_buf();
 
-    // Lock baseline and commit as the trusted base.
-    assert!(run_ael(&root, &["lock"]).status.success());
-    let base_sha = repo.commit("base locked");
+    // Pin baseline and commit as the trusted base.
+    assert!(run_ael(&root, &["pin"]).status.success());
+    let base_sha = repo.commit("base pinned");
 
     // 1. A PR that adds an unowned source file fails `scripts/gate.sh --spec-only`.
     repo.write("extra/unowned.rs", "pub fn sneaky() {}\n");
@@ -4829,7 +4826,7 @@ impl.Bind(ref.component("fixture").operation("tick")) {
 impl.Bind(ref.invariant("monotonic")) { verified_by = [impl.file("src/lib.rs")] }
 "#;
     repo.spec("system.k", monotonic);
-    assert!(run_ael(&root, &["lock"]).status.success());
+    assert!(run_ael(&root, &["pin"]).status.success());
     let base2 = repo.commit("add invariant");
     repo.spec(
         "system.k",
@@ -4919,9 +4916,9 @@ fn cli_and_daemon_verdict_parity_with_and_without_acceptance() {
     let root = repo.root().to_path_buf();
     let _guard = DaemonStopGuard { root: root.clone() };
 
-    // Lock so we can test clean, signature drift, and unauthorized `.ael/` edits.
-    assert!(run_ael(&root, &["lock"]).status.success());
-    repo.commit("lock");
+    // Pin so we can test clean, signature drift, and unauthorized `.ael/` edits.
+    assert!(run_ael(&root, &["pin"]).status.success());
+    repo.commit("pin");
 
     let assert_parity = |label: &str, accept: bool, expect_exit: i32| {
         let args: &[&str] = if accept {
@@ -5273,7 +5270,10 @@ fn incremental_check_through_the_daemon_passes_with_known_errors() {
     let direct = run_ael(root, &args);
     assert_eq!(direct.status.code(), Some(0), "{direct:?}");
     let printed = String::from_utf8_lossy(&direct.stdout);
-    assert!(printed.contains("0 errors"), "{printed}");
+    assert!(
+        printed.contains("0 new errors (1 pre-existing suppressed)"),
+        "{printed}"
+    );
     let daemon = run_ael_with_daemon(root, &args);
     assert_eq!(daemon.status.code(), direct.status.code(), "{daemon:?}");
     assert_eq!(daemon.stdout, direct.stdout);
@@ -5397,8 +5397,8 @@ fn check_incremental_filters_output_and_exit_status() {
 #[test]
 fn daemon_preserves_check_verdict_and_lookup_error_code() {
     let mut repo = portable_repo();
-    assert!(run_ael(repo.root(), &["lock"]).status.success());
-    repo.commit("lock fixture");
+    assert!(run_ael(repo.root(), &["pin"]).status.success());
+    repo.commit("pin fixture");
     repo.write("src/lib.rs", "pub fn tick(_x: i32) {}\n");
     let root = repo.root();
     let _guard = DaemonStopGuard {
@@ -5459,7 +5459,7 @@ fn path_with_only_git() -> tempfile::TempDir {
 #[test]
 fn doctor_reports_embedded_kcl_without_an_external_binary() {
     let repo = initialized_doctor_repo();
-    ael_stdout(repo.root(), &["lock"]);
+    ael_stdout(repo.root(), &["pin"]);
     let bin = path_with_only_git();
     let out = ael(repo.root())
         .env("HOME", bin.path())
@@ -5569,9 +5569,9 @@ ael.Invariant("safe") {{ title = "Safe", statement = "Safe tick.", scope = [ref.
         .spec("system.k", &format!("{base}{proof}\n{gap}"));
     let path = repo.root().to_owned();
     let root = path.as_path();
-    ael_stdout(root, &["lock"]);
+    ael_stdout(root, &["pin"]);
     assert!(
-        !std::fs::read_to_string(repo.path(".ael/ael.lock"))
+        !std::fs::read_to_string(repo.path(".ael/ael.pins"))
             .unwrap()
             .contains("Crash recovery")
     );
@@ -5602,8 +5602,8 @@ ael.Invariant("safe") {{ title = "Safe", statement = "Safe tick.", scope = [ref.
         .spec("system.k", &format!("{base}{proof}"));
     repo.commit("fully verified");
     repo.spec("system.k", &format!("{base}{gap}"));
-    assert!(check(&["check", "--allow-spec-edit"]).contains("lock/needs-update"));
-    ael_stdout(root, &["lock"]);
+    assert!(check(&["check", "--allow-spec-edit"]).contains("pin/needs-update"));
+    ael_stdout(root, &["pin"]);
     let diff = run_ael(root, &["diff", "--base", "HEAD", "--fail-on-breaking"]);
     assert_eq!(diff.status.code(), Some(1), "{diff:?}");
     assert!(String::from_utf8_lossy(&diff.stdout).contains("impl.verified_by"));

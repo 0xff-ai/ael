@@ -37,7 +37,7 @@ describe('shellSearch', () => {
 
 describe('marks', () => {
   it('reads known marks in a fixed order and ignores the rest', () => {
-    expect([...marksOf({ marks: 'locked,bogus,health' })]).toEqual(['health', 'locked']);
+    expect([...marksOf({ marks: 'pinned,bogus,health' })]).toEqual(['health', 'pinned']);
     expect(marksOf({}).size).toBe(0);
   });
 

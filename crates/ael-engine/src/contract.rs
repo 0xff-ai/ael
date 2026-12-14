@@ -9,13 +9,14 @@ use ael_ast::{
     glob_matches, glob_specificity, normalize_rel_path, normalize_repo_path, supported_source,
 };
 use ael_model::views::DependencyDto;
+pub use ael_model::views::contract::OwnershipOutcome;
 use ael_model::views::contract::{CodeBindingDto, OwnerScope, ScopedRules};
 pub use ael_model::views::{
     AlsoInScopeDto, AnchoredSymbolDto, BoundVerifierDto, ContractNoteCode, ContractNoteDto,
-    DecisionRefDto, EffectForbidDto, FileKind, ForbidRuleDto, ItemError, ItemErrorCode, LockState,
-    OperationContractDto, OwnerRef, ScopeLevel, ScopedRuleDto,
+    DecisionRefDto, EffectForbidDto, FileKind, ForbidRuleDto, ItemError, ItemErrorCode,
+    OperationContractDto, OwnerRef, PinState, ScopeLevel, ScopedRuleDto,
 };
-use ael_model::{EdgeRel, EntityKey, EntityKind, ForbiddenOrigin, Graph, Lockfile, VerifierRef};
+use ael_model::{EdgeRel, EntityKey, EntityKind, ForbiddenOrigin, Graph, Pinfile, VerifierRef};
 use fs_err as fs;
 use serde::{Deserialize, Serialize};
 
@@ -81,10 +82,10 @@ impl EditContract {
     /// The path must identify a file or directory location within the workspace.
     pub fn for_path(
         bound: &BoundWorkspace<'_>,
-        lock: Option<&Lockfile>,
+        pin: Option<&Pinfile>,
         path: &str,
     ) -> Result<Self, ItemError> {
-        let workspace = ContractWorkspace::new(bound, lock)?;
+        let workspace = ContractWorkspace::new(bound, pin)?;
         let (file, state) = workspace.resolve_path(path)?;
         Ok(workspace.project(&file, state))
     }
@@ -93,23 +94,19 @@ impl EditContract {
 impl EditContractBatch {
     /// Resolve distinct paths in first-seen order, keeping errors alongside successful items.
     #[must_use]
-    pub fn for_paths(
-        bound: &BoundWorkspace<'_>,
-        lock: Option<&Lockfile>,
-        paths: &[String],
-    ) -> Self {
-        Self::for_paths_with_status(bound, lock, paths, CorpusStatus::Complete)
+    pub fn for_paths(bound: &BoundWorkspace<'_>, pin: Option<&Pinfile>, paths: &[String]) -> Self {
+        Self::for_paths_with_status(bound, pin, paths, CorpusStatus::Complete)
     }
 
     /// Resolve distinct paths in first-seen order with the caller's spec compilation status.
     #[must_use]
     pub fn for_paths_with_status(
         bound: &BoundWorkspace<'_>,
-        lock: Option<&Lockfile>,
+        pin: Option<&Pinfile>,
         paths: &[String],
         corpus_status: CorpusStatus,
     ) -> Self {
-        let workspace = ContractWorkspace::new(bound, lock);
+        let workspace = ContractWorkspace::new(bound, pin);
         let mut seen = BTreeSet::new();
         let items = paths
             .iter()
@@ -145,7 +142,7 @@ impl EditContractBatch {
 
 struct ContractWorkspace<'b, 'a> {
     bound: &'b BoundWorkspace<'a>,
-    lock: Option<&'b Lockfile>,
+    pin: Option<&'b Pinfile>,
     root: Option<PathBuf>,
     ignore: IgnoreFilter,
     forbidden: BTreeMap<EntityKey, BTreeMap<EntityKey, ForbiddenOrigin>>,
@@ -209,7 +206,7 @@ fn lexical_path<'a>(
 }
 
 impl<'b, 'a> ContractWorkspace<'b, 'a> {
-    fn new(bound: &'b BoundWorkspace<'a>, lock: Option<&'b Lockfile>) -> Result<Self, ItemError> {
+    fn new(bound: &'b BoundWorkspace<'a>, pin: Option<&'b Pinfile>) -> Result<Self, ItemError> {
         let root = bound
             .repo_root()
             .map(Path::canonicalize)
@@ -223,7 +220,7 @@ impl<'b, 'a> ContractWorkspace<'b, 'a> {
             .unwrap_or_default();
         Ok(Self {
             bound,
-            lock,
+            pin,
             root,
             ignore: effective_ignore_filter(&custom),
             forbidden: bound.graph().forbidden_component_origins(),
@@ -316,20 +313,26 @@ impl<'b, 'a> ContractWorkspace<'b, 'a> {
             PathState::File if indexed => FileKind::Source,
             _ => file_kind_for_path(file, excluded_from_production),
         };
-        let supported = supported_source(file);
-        let ignored = state != PathState::Directory
-            && !indexed
-            && (excluded_from_production
-                || (kind != FileKind::Other && !supported)
-                || (kind == FileKind::Source
-                    && supported
-                    && self.git_excludes(file).unwrap_or_default()));
-        let boundaries_enforced = !file_owners.is_empty()
-            && match state {
-                PathState::File => indexed,
-                PathState::Directory => true,
-                PathState::Prospective => kind == FileKind::Source && supported && !ignored,
-            };
+        let ownership = match kind {
+            FileKind::Directory => OwnershipOutcome::Directory,
+            FileKind::Test => OwnershipOutcome::Test,
+            FileKind::Other => OwnershipOutcome::NonSource,
+            FileKind::Source
+                if !indexed
+                    && (excluded_from_production
+                        || !supported_source(file)
+                        || self.git_excludes(file).unwrap_or_default()) =>
+            {
+                OwnershipOutcome::Ignored
+            }
+            FileKind::Source if file_owners.is_empty() => OwnershipOutcome::UnownedWillFail,
+            FileKind::Source => OwnershipOutcome::Owned,
+        };
+        let boundaries_enforced = match state {
+            PathState::File => indexed && !file_owners.is_empty(),
+            PathState::Directory => !file_owners.is_empty(),
+            PathState::Prospective => ownership == OwnershipOutcome::Owned,
+        };
         let owners: BTreeMap<_, _> = owner_globs
             .into_iter()
             .map(|(key, glob)| (key, scope.owner(graph, key, glob)))
@@ -396,11 +399,8 @@ impl<'b, 'a> ContractWorkspace<'b, 'a> {
                 }
             }
         }
-        let component_verifiers = if verifiers.is_empty() {
-            self.verifiers(rules.component_verifier_owners(graph, &primary), None)
-        } else {
-            Vec::new()
-        };
+        let component_verifiers =
+            self.verifiers(rules.component_verifier_owners(graph, &primary), None);
         let tests = if state == PathState::Directory {
             Vec::new()
         } else {
@@ -415,8 +415,9 @@ impl<'b, 'a> ContractWorkspace<'b, 'a> {
         let mut contract = EditContract {
             inner: ael_model::views::EditContract {
                 kind,
+                ownership,
                 exists: state != PathState::Prospective,
-                notes: contract_notes(graph, &owners, kind, ignored),
+                notes: contract_notes(graph, &owners, ownership),
                 owners: owners.into_values().collect(),
                 boundaries_enforced,
                 forbids: if boundaries_enforced {
@@ -545,7 +546,7 @@ impl<'b, 'a> ContractWorkspace<'b, 'a> {
                 local_entities.extend(bindings.owners());
                 let symbol = span.canonical_name();
                 Some(AnchoredSymbolDto {
-                    lock_state: lock_state(self.lock, bindings.owners(), &symbol, span),
+                    pin_state: pin_state(self.pin, bindings.owners(), &symbol, span),
                     lines: [span.start_line(), span.end_line()],
                     signature: span.signature().map(str::to_owned),
                     ..bindings.anchor(symbol.into_owned())
@@ -692,37 +693,37 @@ impl<'b, 'a> ContractWorkspace<'b, 'a> {
     }
 }
 
-fn lock_state<'a>(
-    lock: Option<&Lockfile>,
+fn pin_state<'a>(
+    pin: Option<&Pinfile>,
     owners: impl Iterator<Item = &'a EntityKey>,
     symbol: &str,
     span: &SymbolSpan,
-) -> LockState {
-    let Some(lock) = lock else {
-        return LockState::Unavailable;
+) -> PinState {
+    let Some(pin) = pin else {
+        return PinState::Unavailable;
     };
     let signature = span
         .signature()
         .map(|sig| blake3::hash(sig.as_bytes()).to_hex());
     owners
         .map(|key| {
-            let Some(entry) = lock
+            let Some(entry) = pin
                 .entities
                 .get(key)
                 .and_then(|entity| entity.signatures.get(symbol))
             else {
-                return LockState::Unlocked;
+                return PinState::Unpinned;
             };
             if entry
                 .signature_hash
                 .as_deref()
                 .is_some_and(|hash| signature.as_ref().is_none_or(|live| live.as_str() != hash))
             {
-                LockState::SignatureChanged
+                PinState::SignatureChanged
             } else if entry.file != span.file.as_str() {
-                LockState::Unlocked
+                PinState::Unpinned
             } else {
-                LockState::Match
+                PinState::Match
             }
         })
         .max()
@@ -732,37 +733,33 @@ fn lock_state<'a>(
 fn contract_notes(
     graph: &Graph,
     owners: &BTreeMap<&EntityKey, OwnerRef>,
-    kind: FileKind,
-    ignored: bool,
+    ownership: OwnershipOutcome,
 ) -> Vec<ContractNoteDto> {
     let mut notes = Vec::new();
-    if owners.is_empty() {
+    let note = match ownership {
+        OwnershipOutcome::UnownedWillFail => Some((
+            ContractNoteCode::Unowned,
+            "No component owns this production source. It fails `ael check` with `bind/unowned-file`.",
+        )),
+        OwnershipOutcome::Test => Some((
+            ContractNoteCode::TestsNotBoundaryChecked,
+            "Tests are exempt from import boundary checks.",
+        )),
+        OwnershipOutcome::Ignored => Some((
+            ContractNoteCode::IgnoredFile,
+            "This file is excluded from production indexing.",
+        )),
+        _ => None,
+    };
+    if let Some((code, message)) = note {
         notes.push(ContractNoteDto {
-            code: ContractNoteCode::Unowned,
-            message: format!(
-                "No component owns this {}.",
-                if kind == FileKind::Directory {
-                    "directory"
-                } else {
-                    "file"
-                }
-            ),
-        });
-    }
-    if kind == FileKind::Test {
-        notes.push(ContractNoteDto {
-            code: ContractNoteCode::TestsNotBoundaryChecked,
-            message: "Tests are exempt from import boundary checks.".to_owned(),
-        });
-    } else if ignored {
-        notes.push(ContractNoteDto {
-            code: ContractNoteCode::IgnoredFile,
-            message: "This file is excluded from production indexing.".to_owned(),
+            code,
+            message: message.to_owned(),
         });
     }
     for (key, owner) in owners
         .iter()
-        .filter(|(_, owner)| owner.primary && kind != FileKind::Directory)
+        .filter(|(_, owner)| owner.primary && ownership != OwnershipOutcome::Directory)
     {
         if owner.glob.is_empty() {
             continue;

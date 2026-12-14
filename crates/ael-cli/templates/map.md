@@ -1,7 +1,16 @@
+{% macro ids(label, list) -%}
+{%- if !list.ids.is_empty() %}
+{{ label }}: {{ list.ids.join(", ") }}{% if list.omitted > 0 %} (+{{ list.omitted }} more){% endif %}
+{%- endif %}
+{%- endmacro -%}
 {% import "rules.md" as facts -%}
 # System map: {{ map.system }}
 
-{{ map.total_entities }} entities | lock: {{ map.lock_status.label() }} | unverified gaps: {{ map.unverified_gaps }}
+{{ map.total_entities }} entities | pins: {{ map.pin_status.label() }} | unverified gaps: {{ map.unverified_gaps }}
+intent: {{ map.facets.intent }} | architecture: {{ map.facets.architecture }} | behavior: {{ map.facets.behavior }} | reasoning: {{ map.facets.reasoning }}
+{{- ids("Requirements", map.facets.requirements) }}
+{{- ids("Decisions", map.facets.decisions) }}
+{{- ids("Flows", map.facets.flows) }}
 {%- if map.corpus_status == CorpusStatus::Partial %}
 
 > **Warning:** The spec compiled partially. This map shows the entities that compiled. Run `ael check` for details.
@@ -36,10 +45,7 @@ External components: {{ map.external_components.join(", ") }}
 {%- endif %}
 {%- if !map.forbidden_effects.is_empty() %}
 
-## Forbidden effects
-{%- for entry in map.forbidden_effects %}
-- `{{ entry.entity }}` forbids {{ entry.effects|join(", ") }}
-{%- endfor %}
+Forbidden effects on {{ map.forbidden_effects.len() }} operations or flows. See `ael inspect --kind operation`.
 {%- endif %}
 
-Before you edit a file, run `ael contract <file>`. To expand an id, run `ael inspect <id>`. Before you finish, run `ael check`.
+Before you edit a file, run `ael contract <file>`. List a kind with `ael inspect --kind <kind>`. Expand an ID with `ael inspect <id>`. Before you finish, run `ael check`.

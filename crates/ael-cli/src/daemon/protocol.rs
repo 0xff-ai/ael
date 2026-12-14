@@ -5,8 +5,8 @@ use std::{fmt, path::PathBuf};
 use ael_engine::schema::RenderedContext;
 use ael_engine::{
     CheckOptions, CheckReport, ContextOptions, ContextScope, DEFAULT_GIT_WINDOW, DiffReport,
-    DiffTarget, EditContractBatch, Engine, EngineResult, GitRev, HistoryBatch, LockReport,
-    MapReport, RepoScan, ScanOptions, ShowQuery, ShowReport, SnippetOptions, VetOptions, VetReport,
+    DiffTarget, EditContractBatch, Engine, EngineResult, GitRev, HistoryBatch, MapReport,
+    PinReport, RepoScan, ScanOptions, ShowQuery, ShowReport, SnippetOptions, VetOptions, VetReport,
 };
 use ael_model::EntityKind;
 use clap::Args;
@@ -111,16 +111,16 @@ impl CliRpc for CheckOptions {
     }
 }
 
-/// Request body for `POST /_cli/lock`.
+/// Request body for `POST /_cli/pin`.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
-pub(crate) struct CliLockRequest {}
+pub(crate) struct CliPinRequest {}
 
-impl CliRpc for CliLockRequest {
-    const PATH: &'static str = "/_cli/lock";
-    type Response = LockReport;
+impl CliRpc for CliPinRequest {
+    const PATH: &'static str = "/_cli/pin";
+    type Response = PinReport;
 
-    fn evaluate(&self, engine: &mut Engine) -> EngineResult<LockReport> {
-        engine.lock()
+    fn evaluate(&self, engine: &mut Engine) -> EngineResult<PinReport> {
+        engine.pin()
     }
 }
 
@@ -211,6 +211,8 @@ impl CliRpc for CliHistoryRequest {
 /// Request body for `POST /_cli/context`.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub(crate) struct CliContextRequest {
+    #[serde(default)]
+    pub(crate) compact: bool,
     pub(crate) targets: Vec<String>,
     pub(crate) snippets: bool,
     pub(crate) scope: ContextScope,
@@ -228,7 +230,11 @@ impl CliRpc for CliContextRequest {
         };
         let envelope = engine.context(&self.targets, &opts)?;
         Ok(RenderedContext {
-            markdown: crate::render::context(&envelope),
+            markdown: if self.compact {
+                crate::render::compact_context(&envelope)
+            } else {
+                crate::render::context(&envelope)
+            },
             envelope,
         })
     }
@@ -282,9 +288,9 @@ impl CliRpc for CliScanJsonlRequest {
 #[derive(Debug, Clone, Default, Args, Serialize, Deserialize)]
 #[serde(transparent)]
 pub(crate) struct ScanPath {
-    /// Scope to files under this repo-relative prefix.
+    /// Scope to files under this path, relative to the current directory or explicit --root.
     #[arg(long, value_name = "PREFIX")]
-    path: Option<String>,
+    pub(crate) path: Option<String>,
     /// Print exact paste-ready bindings for `--path` (file or small directory prefix).
     #[arg(long, requires = "path", conflicts_with_all = ["symbols", "tests", "json", "jsonl"])]
     #[serde(skip)]

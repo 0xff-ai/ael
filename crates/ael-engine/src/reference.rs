@@ -318,7 +318,7 @@ const fn category_summary(category: RuleCategory) -> &'static str {
         RuleCategory::Drift => {
             "Blocking changes to signatures, labels or verifiers. Only signature changes allow scoped waivers."
         }
-        RuleCategory::Lock => "Non-waivable warnings to review bindings and refresh the lock.",
+        RuleCategory::Pin => "Non-waivable warnings to review bindings and refresh the pins.",
         RuleCategory::Verify => "Warnings to rerun verifiers for affected invariants.",
         RuleCategory::Lint => "Quality warnings (waivable; fail `ael check --strict`).",
     }

@@ -1,5 +1,5 @@
 // The Tufte margin's card: what grounds one entity, beside the passage being read. Its code (each
-// anchor's purpose over its live source, with the lock it is recorded under), its verifiers,
+// anchor's purpose over its live source, with the pin it is recorded under), its verifiers,
 // the dependencies it forbids, its extension fields, what references it and its trust. A
 // reference here moves the reader's place to that entity. It fetches the context envelope to
 // resolve the anchors.
@@ -98,7 +98,7 @@ function Code({ detail, binding }: { detail: ShowEntityDetail; binding: MergedIm
               file={a.file}
               start={a.start}
               end={a.end}
-              locked={a.locked}
+              pinned={a.pinned}
             />
             {snippet && (
               <div className="min-w-0 overflow-x-auto bg-panel px-2 py-1.5">

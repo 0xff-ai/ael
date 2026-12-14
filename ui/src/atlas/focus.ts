@@ -143,12 +143,12 @@ export const spotClass = (s: Spotlight, key: string): SpotClass => s.classes.get
 export interface NodeMarks {
   findings: number;
   diff?: DiffMark;
-  locked: boolean;
+  pinned: boolean;
 }
 
 /**
  * Marks rolled up onto drawn nodes: a component carries its operations', states' and configs'
- * findings and locks, and shows a change when anything in it changed (its own change, else
+ * findings and pins, and shows a change when anything in it changed (its own change, else
  * `amended`).
  */
 export function rollMarks(p: Projection, data: MarkData): ReadonlyMap<string, NodeMarks> {
@@ -158,7 +158,7 @@ export function rollMarks(p: Projection, data: MarkData): ReadonlyMap<string, No
     if (node === undefined) return undefined;
     let m = out.get(node);
     if (m === undefined) {
-      m = { findings: 0, locked: false };
+      m = { findings: 0, pinned: false };
       out.set(node, m);
     }
     return m;
@@ -174,12 +174,12 @@ export function rollMarks(p: Projection, data: MarkData): ReadonlyMap<string, No
     if (own) m.diff = change;
     else m.diff ??= 'amended';
   }
-  for (const key of data.locked?.keys() ?? []) {
+  for (const key of data.pinned?.keys() ?? []) {
     const m = at(key);
-    if (m !== undefined) m.locked = true;
+    if (m !== undefined) m.pinned = true;
   }
   for (const [key, m] of out) {
-    if (m.findings === 0 && m.diff === undefined && !m.locked) out.delete(key);
+    if (m.findings === 0 && m.diff === undefined && !m.pinned) out.delete(key);
   }
   return out;
 }
@@ -190,7 +190,7 @@ export function markWords(m: NodeMarks | undefined): string[] {
   const out: string[] = [];
   if (m.findings > 0) out.push(m.findings === 1 ? '1 finding' : `${m.findings} findings`);
   if (m.diff !== undefined) out.push(m.diff);
-  if (m.locked) out.push('locked');
+  if (m.pinned) out.push('pinned');
   return out;
 }
 

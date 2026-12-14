@@ -6,7 +6,7 @@ use ael_engine::{
     MapReport,
 };
 use ael_model::{
-    CorpusStatus, EntityKey, EntityKind, FileKind, ItemErrorCode, LockState, MapLockStatus, Rule,
+    CorpusStatus, EntityKey, EntityKind, FileKind, ItemErrorCode, MapPinStatus, PinState, Rule,
 };
 use ael_testkit::TestRepo;
 use rstest::rstest;
@@ -92,8 +92,8 @@ fn fixture_repo() -> TestRepo {
         ),
     );
 
-    let lock = run_ael(repo.root(), &["lock"]);
-    assert_eq!(lock.status.code(), Some(0), "initial lock failed: {lock:?}");
+    let pin = run_ael(repo.root(), &["pin"]);
+    assert_eq!(pin.status.code(), Some(0), "initial pin failed: {pin:?}");
     repo.commit("feat: baseline fixture");
     repo
 }
@@ -185,25 +185,25 @@ fn check_json_contract(
 // ---------------------------------------------------------------------------
 
 enum MapScenario {
-    Locked,
-    Unlocked,
+    Pinned,
+    Unpinned,
     MissingSpecDir,
 }
 
 #[rstest]
-#[case::locked_workspace(MapScenario::Locked, 0, Some(MapLockStatus::Present))]
-#[case::unlocked_workspace(MapScenario::Unlocked, 0, Some(MapLockStatus::Missing))]
+#[case::pinned_workspace(MapScenario::Pinned, 0, Some(MapPinStatus::Present))]
+#[case::unpinned_workspace(MapScenario::Unpinned, 0, Some(MapPinStatus::Missing))]
 #[case::missing_ael_dir(MapScenario::MissingSpecDir, 2, None)]
 fn map_json_contract(
     #[case] scenario: MapScenario,
     #[case] expected_exit: i32,
-    #[case] expected_lock_status: Option<MapLockStatus>,
+    #[case] expected_pin_status: Option<MapPinStatus>,
 ) {
     let repo = match scenario {
-        MapScenario::Locked => fixture_repo(),
-        MapScenario::Unlocked => {
+        MapScenario::Pinned => fixture_repo(),
+        MapScenario::Unpinned => {
             let repo = fixture_repo();
-            repo.remove(".ael/ael.lock");
+            repo.remove(".ael/ael.pins");
             repo
         }
         MapScenario::MissingSpecDir => TestRepo::new(),
@@ -212,10 +212,10 @@ fn map_json_contract(
     let output = run_ael(repo.root(), &["map", "--json"]);
     assert_eq!(output.status.code(), Some(expected_exit), "{output:?}");
 
-    if let Some(lock_status) = expected_lock_status {
+    if let Some(pin_status) = expected_pin_status {
         let report: MapReport = serde_json::from_slice(&output.stdout).expect("valid MapReport");
         assert_eq!(report.corpus_status, CorpusStatus::Complete);
-        assert_eq!(report.lock_status, lock_status);
+        assert_eq!(report.pin_status, pin_status);
 
         let ids: Vec<&str> = report.components.iter().map(|c| c.id.as_str()).collect();
         assert_eq!(ids, vec!["api", "storage"]);
@@ -414,10 +414,10 @@ fn edit_contract_json_contract(
                 assert!(
                     contract.anchors.iter().any(|a| {
                         a.symbol == "crate::api::handle"
-                            && a.lock_state == LockState::Match
+                            && a.pin_state == PinState::Match
                             && a.entities.iter().any(|e| e == "operation.api::handle")
                     }),
-                    "expected locked anchor for operation.api::handle, got {:?}",
+                    "expected pinned anchor for operation.api::handle, got {:?}",
                     contract.anchors
                 );
             }

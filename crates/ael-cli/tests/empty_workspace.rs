@@ -136,23 +136,17 @@ fn check_on_an_empty_model_exits_like_no_model(#[case] args: &[&str]) {
 
 #[test]
 fn accepted_check_against_an_empty_base_exits_like_an_absent_base() {
-    // `--yes` accepts the new spec, so the run reaches the baseline evaluation of the base.
+    // `-y` accepts the new spec, so the run reaches the baseline evaluation of the base.
     let (absent, empty) = run_both(
         |fixture| {
-            [
-                "check",
-                "--yes",
-                "--strict",
-                "--base",
-                fixture.base.as_str(),
-            ]
-            .map(ToString::to_string)
-            .to_vec()
+            ["check", "-y", "--strict", "--base", fixture.base.as_str()]
+                .map(ToString::to_string)
+                .to_vec()
         },
         true,
     );
 
-    assert_ne!(exit_code(&empty), INTERNAL_ERROR_EXIT_CODE, "{empty:?}");
+    assert_eq!(exit_code(&empty), 0, "{empty:?}");
     assert_eq!(
         exit_code(&empty),
         exit_code(&absent),

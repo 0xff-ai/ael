@@ -36,7 +36,7 @@ use serde_json::Value;
 use crate::daemon::client::{ClientError, DaemonPaths, ensure_daemon, stop_existing_daemon};
 use crate::daemon::protocol::{
     ApiErrorCode, ApiErrorDetail, CliContextRequest, CliContractsRequest, CliDiffRequest,
-    CliHistoryRequest, CliLockRequest, CliMapRequest, CliRpc, CliScanJsonlRequest, CliScanRequest,
+    CliHistoryRequest, CliMapRequest, CliPinRequest, CliRpc, CliScanJsonlRequest, CliScanRequest,
     CliShowRequest, DaemonInfo, ScanPath,
 };
 use crate::daemon::{
@@ -55,7 +55,7 @@ const EXIT_CODES: &[(u8, &str)] = &[
     (0, "pass"),
     (
         1,
-        "check or breaking-diff failure; `lock` refused (spec does not compile or anchors are unresolved); failed `doctor`; or `serve --status` when stopped",
+        "check or breaking-diff failure; `pin` refused (spec does not compile or anchors are unresolved); failed `doctor`; or `serve --status` when stopped",
     ),
     (
         USAGE_OR_LOOKUP_EXIT_CODE,
@@ -87,13 +87,13 @@ fn exit_codes_help() -> String {
 #[command(
     name = "ael",
     version,
-    about = "AEL (Agentic Engineering Language): keep code inside its declared architecture, checked deterministically with zero LLM calls.",
+    about = "AEL (Agentic Engineering Language): a typed description of a system's intent, architecture, behavior, and reasoning, bound to its code and checked deterministically with zero LLM calls.",
     after_help = exit_codes_help()
 )]
 struct Cli {
-    /// Repository root.
-    #[arg(long, global = true, default_value = ".")]
-    root: PathBuf,
+    /// Repository root. Defaults to the nearest .ael workspace in this Git worktree.
+    #[arg(long, global = true)]
+    root: Option<PathBuf>,
 
     /// Run in-process without the worktree daemon (also `AEL_NO_DAEMON=1`).
     #[arg(long, global = true, overrides_with = "no_daemon")]
@@ -163,8 +163,11 @@ struct InspectArgs {
     #[arg(long)]
     snippets: bool,
     /// Select full context or just roots, direct invariants, constraints and root decisions.
-    #[arg(long, default_value = "full", value_name = "full|essential", conflicts_with_all = ["kind","all","mermaid"])]
-    scope: ContextScope,
+    #[arg(long, value_name = "full|essential", conflicts_with_all = ["kind","all","mermaid"])]
+    scope: Option<ContextScope>,
+    /// Expand the full semantic neighborhood instead of direct relations.
+    #[arg(long, conflicts_with_all = ["scope","kind","all","mermaid"])]
+    full: bool,
     #[command(flatten)]
     output: OutputArgs,
     /// Draw a Mermaid flowchart of the workspace, or of one component's neighborhood.
@@ -301,7 +304,7 @@ enum Commands {
     /// Print the system map: each component's ownership, forbids and statement, then the rules
     /// that apply across the system.
     ///
-    /// The header says whether `.ael/ael.lock` is present; the map does not check it. The map
+    /// The header says whether `.ael/ael.pins` is present; the map does not check it. The map
     /// ends with the commands to run next. It reads the spec only, never the code.
     Map {
         #[command(flatten)]
@@ -309,7 +312,7 @@ enum Commands {
     },
     /// Print the edit contract of each file: what to obey before you edit it.
     ///
-    /// A contract names the owning components, the imports and effects they forbid, the locked
+    /// A contract names the owning components, the imports and effects they forbid, the pinned
     /// code in the file, the invariants and constraints in scope, and the verifiers to run after
     /// editing.
     /// When no verifier covers the file, it lists the verifiers of its component. "Also in
@@ -328,9 +331,9 @@ enum Commands {
     ///
     /// Exit code 4 means some items in the batch failed; the others still print.
     History(HistoryArgs),
-    /// Check the code against `.ael/`: boundaries, anchors, verifiers, and lock.
+    /// Check the code against `.ael/`: boundaries, anchors, verifiers, and pins.
     ///
-    /// When the base contains `.ael/`, a change under `.ael/` exits 3 (`spec/readonly`) until it is accepted with `--allow-spec-edit` or at the `[y/N]` prompt.
+    /// Changes to a protected spec exit 3 (`spec/readonly`) pending human review.
     #[command(group(ArgGroup::new("check_format").args(["json", "sarif"])))]
     Check {
         /// Print the check report as JSON.
@@ -346,7 +349,7 @@ enum Commands {
         #[arg(long, requires = "check_format")]
         pretty: bool,
         /// Accept a `.ael/` change against the base. Without it, a terminal asks [y/N]; without a terminal, the check exits 3.
-        #[arg(short = 'y', long)]
+        #[arg(short = 'y', long, hide = true)]
         allow_spec_edit: bool,
         /// Report and fail only on diagnostics absent from the base.
         #[arg(long)]
@@ -360,8 +363,8 @@ enum Commands {
     },
     /// Compare two snapshots: structural breaks, drift, and review-required deltas.
     ///
-    /// Signatures, verifiers, and labels re-locked in `.ael/ael.lock`, and removed or repointed
-    /// base verifiers, are also `review required`; they come from the lock comparison, not the rules
+    /// Signatures, verifiers, and labels repinned in `.ael/ael.pins`, and removed or repointed
+    /// base verifiers, are also `review required`; they come from the pin comparison, not the rules
     /// below. Protect `/.ael/` with `CODEOWNERS`.
     #[command(after_long_help = render_change_rules_help())]
     Diff {
@@ -385,16 +388,16 @@ enum Commands {
     },
     /// Stream live architecture check results as the workspace changes.
     Watch(watch::WatchArgs),
-    /// Record accepted signature, label, and verifier hashes in `.ael/ael.lock`.
+    /// Record accepted signature, label, and verifier hashes in `.ael/ael.pins`.
     ///
-    /// The lockfile holds BLAKE3 hashes of the signatures of anchored code, of bound tests and proofs, and of `@ael-label` sections. It holds no code bodies.
+    /// The pinfile holds BLAKE3 hashes of the signatures of anchored code, of bound tests and proofs, and of `@ael-label` sections. It holds no code bodies.
     ///
-    /// The output lists each signature, verifier, and label that changed since the last lock. Review each one before you commit.
+    /// The output lists each signature, verifier, and label that changed since the last pin. Review each one before you commit.
     ///
-    /// `ael lock` refuses to write, and exits 1, while `.ael/` fails to compile or has `bind/broken-anchor` or `bind/missing-verifier` errors.
+    /// `ael pin` refuses to write, and exits 1, while `.ael/` fails to compile or has `bind/broken-anchor` or `bind/missing-verifier` errors.
     ///
-    /// The new lock is a `.ael/` change, so `ael check` asks to accept it when the base contains `.ael/`.
-    Lock {
+    /// The new pin file is a `.ael/` change, so `ael check` asks to accept it when the base contains `.ael/`.
+    Pin {
         /// Print JSON instead of text.
         #[arg(long)]
         json: bool,
@@ -541,19 +544,98 @@ enum Commands {
     },
 }
 
+fn workspace_root(cli: &mut Cli) -> Result<PathBuf> {
+    if let Some(root) = cli.root.take() {
+        return Ok(root);
+    }
+    if matches!(cli.command, Commands::Hook { .. }) {
+        return Ok(".".into());
+    }
+    let cwd = std::env::current_dir()?;
+    let Some(top) = GitRepo::discover_worktree_root(&cwd) else {
+        return Ok(cwd);
+    };
+    if !cwd
+        .canonicalize()
+        .is_ok_and(|canonical| canonical.starts_with(&top))
+    {
+        return Ok(cwd);
+    }
+    for dir in cwd.ancestors() {
+        let at_top = dir.canonicalize().ok().as_deref() == Some(top.as_path());
+        let spec = dir.join(".ael");
+        match spec.symlink_metadata() {
+            Err(err) if err.kind() == io::ErrorKind::NotFound => {
+                if at_top {
+                    break;
+                }
+                continue;
+            }
+            Err(err) => return Err(err).with_context(|| format!("reading {}", spec.display())),
+            Ok(meta) if !meta.is_dir() => anyhow::bail!(
+                "{} must be a directory, not a symlink or file",
+                spec.display()
+            ),
+            Ok(_) => {}
+        }
+        if dir != cwd {
+            let prefix = cwd.strip_prefix(dir)?;
+            let rebase = |file: &mut String| -> Result<()> {
+                *file = prefix
+                    .join(&*file)
+                    .into_os_string()
+                    .into_string()
+                    .map_err(|_| anyhow::anyhow!("file path is not UTF-8"))?;
+                Ok(())
+            };
+            // Only command-line paths are cwd-relative. Piped findings are workspace-relative.
+            match &mut cli.command {
+                Commands::Init { .. } => anyhow::bail!(
+                    "existing workspace at {}. Use `ael --root . init` to create a nested workspace",
+                    spec.display()
+                ),
+                Commands::Contract(args) => {
+                    for file in &mut args.files {
+                        if file != "-" {
+                            rebase(file)?;
+                        }
+                    }
+                }
+                Commands::Scan { path, .. } => {
+                    if let Some(file) = &mut path.path {
+                        rebase(file)?;
+                        *file = ael_engine::contract::lexical_path_key(Some(dir), file)
+                            .context("scan path must be inside the workspace")?;
+                    }
+                }
+                _ => {}
+            }
+        }
+        return Ok(dir.to_owned());
+    }
+    Ok(cwd)
+}
+
 fn main() -> ExitCode {
-    let cli = Cli::parse();
+    let mut cli = Cli::parse();
+    let root = match workspace_root(&mut cli) {
+        Ok(root) => root,
+        Err(err) => {
+            eprintln!("error: {err:#}");
+            return ExitCode::from(USAGE_OR_LOOKUP_EXIT_CODE);
+        }
+    };
     let use_daemon = !cli.no_daemon && !env_flag("AEL_NO_DAEMON");
 
     match cli.command {
-        Commands::Setup(args) => match setup::run(&cli.root, args) {
+        Commands::Setup(args) => match setup::run(&root, args) {
             Ok(code) => code,
             Err(err) => {
                 setup::print_error(format_args!("{err:#}"));
                 command_error_exit(&err, CommandFailurePolicy::Default)
             }
         },
-        Commands::Watch(args) => match watch::run(&cli.root, args) {
+        Commands::Watch(args) => match watch::run(&root, args) {
             Ok(code) => code,
             Err(err) => {
                 eprintln!("error: {err:#}");
@@ -601,7 +683,7 @@ fn main() -> ExitCode {
             };
             let effective_idle = idle_secs.unwrap_or(if uds_only { DEFAULT_IDLE_SECS } else { 0 });
             match run_daemon_blocking(DaemonRunConfig {
-                root: cli.root,
+                root,
                 workspaces,
                 mode,
                 idle_secs: effective_idle,
@@ -617,7 +699,7 @@ fn main() -> ExitCode {
         other => {
             let policy = match &other {
                 Commands::Hook { .. } => CommandFailurePolicy::Hook,
-                Commands::Lock { .. } | Commands::Vet { .. } => {
+                Commands::Pin { .. } | Commands::Vet { .. } => {
                     CommandFailurePolicy::RejectInvalidSpec
                 }
                 Commands::Map { .. }
@@ -627,7 +709,7 @@ fn main() -> ExitCode {
                 _ => CommandFailurePolicy::Default,
             };
             let mut output = Vec::new();
-            let result = dispatch(&cli.root, other, use_daemon, &mut output).and_then(|code| {
+            let result = dispatch(&root, other, use_daemon, &mut output).and_then(|code| {
                 let mut stdout = io::stdout().lock();
                 match stdout.write_all(&output).and_then(|()| stdout.flush()) {
                     Ok(()) => Ok(code),
@@ -751,7 +833,9 @@ fn dispatch(
             Err(ref err @ EngineError::UnknownTopic(ref topic)) => {
                 eprintln!("error: {err}");
                 if topic.trim().eq_ignore_ascii_case("skill") {
-                    eprintln!("Use `ael skill list` or `ael skill show <init|edit|code>`.");
+                    eprintln!(
+                        "Use `ael skill list` or `ael skill show <understand|init|edit|code>`."
+                    );
                 }
                 Ok(ExitCode::from(USAGE_OR_LOOKUP_EXIT_CODE))
             }
@@ -809,9 +893,9 @@ fn dispatch(
             }
             Ok(exit)
         }
-        Commands::Lock { json } => {
-            let report = call_or_local(root, use_daemon, &CliLockRequest {})?;
-            write_report(out, json, true, &report, || render::lock(&report))?;
+        Commands::Pin { json } => {
+            let report = call_or_local(root, use_daemon, &CliPinRequest {})?;
+            write_report(out, json, true, &report, || render::pin(&report))?;
             Ok(ExitCode::SUCCESS)
         }
         Commands::Diff {
@@ -1021,6 +1105,7 @@ fn inspect(
         all,
         snippets,
         scope,
+        full,
         output,
         mermaid,
         with_check,
@@ -1038,10 +1123,17 @@ fn inspect(
         })?;
         return Ok(ExitCode::SUCCESS);
     }
+    // Keep the existing machine-readable envelope unless a scope was requested.
+    let compact = !full && scope.is_none() && !output.json;
     let request = CliContextRequest {
         targets,
         snippets,
-        scope,
+        compact,
+        scope: if compact {
+            ContextScope::Essential
+        } else {
+            scope.unwrap_or_default()
+        },
     };
     let RenderedContext { envelope, markdown } = call_or_local(root, use_daemon, &request)?;
     if envelope.roots.is_empty() {
@@ -1351,9 +1443,9 @@ impl HookRequest {
 }
 
 /// A repository without a compiled spec has nothing to check.
-fn agent_hook_exit(result: Result<()>) -> Result<ExitCode> {
+fn agent_hook_exit(result: Result<ExitCode>) -> Result<ExitCode> {
     match result {
-        Ok(()) => Ok(ExitCode::SUCCESS),
+        Ok(code) => Ok(code),
         Err(err) if command_error_code(&err) == Some(ApiErrorCode::MissingSpec) => {
             Ok(ExitCode::SUCCESS)
         }
@@ -1368,10 +1460,10 @@ fn run_agent_hook(
     base: Option<GitRev>,
     use_daemon: bool,
     out: &mut impl Write,
-) -> Result<()> {
+) -> Result<ExitCode> {
     // Gate all agent hooks on whether the committed Git base has `.ael/**/*.k`.
     let Some(resolved_root) = request.root(root, base.as_ref())? else {
-        return Ok(());
+        return Ok(ExitCode::SUCCESS);
     };
     let root = resolved_root.as_path();
     let allow_spec_edit = env_flag("AEL_ALLOW_SPEC_EDIT");
@@ -1381,7 +1473,8 @@ fn run_agent_hook(
                 return hook::write_output(
                     out,
                     Some(request.encode(event, hook::Response::Context(render::map(&map)))),
-                );
+                )
+                .map(|()| ExitCode::SUCCESS);
             }
             Err(err) => {
                 if !allow_spec_edit {
@@ -1390,13 +1483,14 @@ fn run_agent_hook(
                         && !diags.is_empty()
                     {
                         let notice = format!(
-                            "AEL: `spec/readonly` — `.ael/` differs from `{rev}` ({} file(s)). Revert `.ael/` changes or restart the session with `AEL_ALLOW_SPEC_EDIT=1`.",
+                            "AEL: `spec/readonly` — `.ael/` differs from `{rev}` ({} file(s)). Ask the user to review intentional changes.",
                             diags.len()
                         );
                         return hook::write_output(
                             out,
                             Some(request.encode(event, hook::Response::Context(notice))),
-                        );
+                        )
+                        .map(|()| ExitCode::SUCCESS);
                     }
                 }
                 return Err(err);
@@ -1410,9 +1504,11 @@ fn run_agent_hook(
         incremental: true,
     };
     let state_path = hook::session_state_path(root, request.session_id())?;
-    let response = hook::with_session_state(&state_path, |state| {
-        let check = hook::HookCheck::new(call_or_local(root, use_daemon, &check_request)?);
-        Ok(match (&request, event) {
+    let (response, blocked) = hook::with_session_state(&state_path, |state| {
+        let report = call_or_local(root, use_daemon, &check_request)?;
+        let blocked = report.verification_blocked();
+        let check = hook::HookCheck::new(report);
+        let response = match (&request, event) {
             (_, HookEvent::SessionStart) => unreachable!("session start handled above"),
             (HookRequest::Claude(_), HookEvent::PostToolUse) => {
                 hook::handle_post_tool_use(&check, state)
@@ -1422,9 +1518,11 @@ fn run_agent_hook(
             }
             (_, HookEvent::Stop) => hook::stop(request.stop_hook_active(), &check, state)
                 .map(|r| request.encode(event, r)),
-        })
+        };
+        Ok((response, blocked))
     })?;
-    hook::write_output(out, response)
+    hook::write_output(out, response)?;
+    Ok(exit_from_bool(!blocked))
 }
 
 fn env_flag(name: &str) -> bool {
@@ -1471,7 +1569,13 @@ fn accept_spec_change(report: &ael_engine::CheckReport) -> Result<bool> {
         if diag.rule == Rule::SpecReadonly
             && let Some(loc) = &diag.loc
         {
-            writeln!(stderr, "  {}", loc.file.display())?;
+            writeln!(
+                stderr,
+                "  {}:{} {}",
+                loc.file.display(),
+                loc.line,
+                diag.message
+            )?;
         }
     }
     write!(stderr, "Allow spec edit? [y/N] ")?;
@@ -1568,7 +1672,7 @@ fn command_error_code(err: &anyhow::Error) -> Option<ApiErrorCode> {
 }
 
 /// Map a structured command error to its CLI exit code according to the failing command's policy:
-/// a missing spec is a lookup error only for read commands, and a spec that `ael lock`
+/// a missing spec is a lookup error only for read commands, and a spec that `ael pin`
 /// or `ael vet` refuses is a failure the user fixes.
 fn command_error_exit(err: &anyhow::Error, policy: CommandFailurePolicy) -> ExitCode {
     if matches!(policy, CommandFailurePolicy::Hook) {

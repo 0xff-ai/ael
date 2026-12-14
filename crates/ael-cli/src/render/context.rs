@@ -15,7 +15,7 @@ use crate::render::{
     format_measure_bound_inline, render_tradeoff_item,
 };
 use ael_engine::context::{
-    AnchorLockKind, CodeSnippet, ContextEnvelope, EntityConfigGate, OperationFootprint,
+    AnchorPinKind, CodeSnippet, ContextEnvelope, EntityConfigGate, OperationFootprint,
     ResolvedAnchor, UnresolvedAnchor,
 };
 
@@ -58,8 +58,82 @@ impl<'a> PendingGates<'a> {
     }
 }
 
+/// Expand only the requested rows. Relations include references omitted from semantic traversal.
+pub fn compact_context(env: &ContextEnvelope) -> String {
+    let mut groups = BTreeMap::<_, BTreeSet<_>>::new();
+    let roots = &env.roots;
+    for edge in &env.root_edges {
+        if roots.contains(&edge.src) {
+            groups
+                .entry((&edge.src, edge.rel.to_string()))
+                .or_default()
+                .insert(&edge.dst);
+        }
+        if roots.contains(&edge.dst) {
+            let inverse = match edge.rel {
+                ael_model::EdgeRel::Satisfies => "satisfied_by".to_string(),
+                ael_model::EdgeRel::Governs => "governed_by".to_string(),
+                ael_model::EdgeRel::Component => "component_of".to_string(),
+                _ => format!("incoming {}", edge.rel),
+            };
+            groups
+                .entry((&edge.dst, inverse))
+                .or_default()
+                .insert(&edge.src);
+        }
+    }
+    let mut lines = Vec::new();
+    for ((root, relation), ids) in groups {
+        let prefix = if roots.len() > 1 {
+            format!("`{root}` ")
+        } else {
+            String::new()
+        };
+        lines.push(format!("{prefix}{relation}: {}", code_list(ids)));
+    }
+    let mut direct = env.clone();
+    direct
+        .entities
+        .retain(|e| roots.contains(&e.key) || env.direct_invariants().contains(&e.key));
+    direct.impl_bindings.retain(|key, _| roots.contains(key));
+    direct
+        .resolved_anchors
+        .retain(|a| roots.contains(&a.entity));
+    direct
+        .unresolved_anchors
+        .retain(|a| roots.contains(&a.entity));
+    direct
+        .config_gates
+        .retain(|g| roots.contains(&g.entity) || env.direct_invariants().contains(&g.entity));
+    direct.tradeoffs.retain(|t| roots.contains(&t.key));
+    render_context(
+        &direct,
+        Some(Neighborhood {
+            relations: lines,
+            decisions: env
+                .entities
+                .iter()
+                .filter(|e| e.as_decision().is_some() && !roots.contains(&e.key))
+                .collect(),
+            omitted: env.full_neighbor_count - (direct.entities.len() - roots.len()),
+            query: roots.iter().join(" "),
+        }),
+    )
+}
+
+struct Neighborhood<'a> {
+    relations: Vec<String>,
+    decisions: Vec<&'a Entity>,
+    omitted: usize,
+    query: String,
+}
+
 /// Render all selected context as Markdown.
 pub fn context(env: &ContextEnvelope) -> String {
+    render_context(env, None)
+}
+
+fn render_context(env: &ContextEnvelope, neighborhood: Option<Neighborhood<'_>>) -> String {
     let root_set: BTreeSet<&EntityKey> = env.roots.iter().collect();
 
     let title = if env.roots.is_empty() {
@@ -152,14 +226,57 @@ pub fn context(env: &ContextEnvelope) -> String {
             .join(", ");
         Some(format!("`bounds`: {limits}"))
     };
-    let row = |entity: &Entity, tag: &str, details| EntitySectionItem {
-        is_root: root_set.contains(&entity.key),
-        headline: format!(
-            "`{}`{tag} — {}",
-            entity.key,
-            entity.headline().unwrap_or("")
-        ),
-        details,
+    let row = |entity: &Entity, tag: &str, mut details: Vec<String>| {
+        let is_root = root_set.contains(&entity.key);
+        if is_root {
+            if !entity.title.is_empty() && entity.headline().is_some_and(|s| s != entity.title) {
+                details.insert(0, format!("`title`: {}", entity.title));
+            }
+            if let Some(binding) = env.impl_bindings.get(&entity.key) {
+                if !binding.packages.is_empty() {
+                    details.push(format!("`packages`: {}", binding.packages.join(", ")));
+                }
+                for anchor in &binding.code {
+                    if let ael_model::CodeRef::File(file) = anchor {
+                        let purpose = file
+                            .purpose
+                            .as_deref()
+                            .map(|p| format!(" — {p}"))
+                            .unwrap_or_default();
+                        details.push(format!("file: `{file}`{purpose}"));
+                    }
+                }
+            }
+            if !matches!(
+                entity.key.kind,
+                EntityKind::Invariant
+                    | EntityKind::Constraint
+                    | EntityKind::Operation
+                    | EntityKind::Config
+            ) {
+                details.extend(entity.description.iter().cloned());
+            }
+            if !matches!(
+                entity.key.kind,
+                EntityKind::Decision | EntityKind::Requirement
+            ) {
+                details.extend(
+                    entity
+                        .rationale
+                        .iter()
+                        .map(|why| format!("`rationale`: {why}")),
+                );
+            }
+        }
+        EntitySectionItem {
+            is_root,
+            headline: format!(
+                "`{}`{tag} — {}",
+                entity.key,
+                entity.headline().unwrap_or(&entity.title)
+            ),
+            details,
+        }
     };
 
     let mut inv_entities: Vec<&Entity> = env
@@ -200,26 +317,26 @@ pub fn context(env: &ContextEnvelope) -> String {
     let mut related_anchors: Vec<&ResolvedAnchor> = env
         .resolved_anchors
         .iter()
-        .filter(|a| a.locked != Some(AnchorLockKind::Verifier))
+        .filter(|a| a.pinned != Some(AnchorPinKind::Verifier))
         .collect();
     related_anchors.sort_by_key(|a| {
         let root_rank = u8::from(!root_set.contains(&a.entity));
-        let lock_rank = match a.locked {
-            Some(AnchorLockKind::Signature) => 0u8,
-            Some(AnchorLockKind::Label) => 1,
+        let pin_rank = match a.pinned {
+            Some(AnchorPinKind::Signature) => 0u8,
+            Some(AnchorPinKind::Label) => 1,
             None => 2,
-            Some(AnchorLockKind::Verifier) => 3,
+            Some(AnchorPinKind::Verifier) => 3,
         };
-        (root_rank, lock_rank, &a.file, a.start_line, &a.anchor)
+        (root_rank, pin_rank, &a.file, a.start_line, &a.anchor)
     });
-    let shown_has_locked = related_anchors.iter().any(|a| a.locked.is_some())
-        || verifiers.iter().any(|c| c.has_locked);
+    let shown_has_pinned = related_anchors.iter().any(|a| a.pinned.is_some())
+        || verifiers.iter().any(|c| c.has_pinned);
     let shown_has_dirty = related_anchors.iter().any(|a| a.dirty);
-    let anchor_legend = (shown_has_locked || shown_has_dirty).then(|| {
+    let anchor_legend = (shown_has_pinned || shown_has_dirty).then(|| {
             let mut parts = Vec::new();
-            if shown_has_locked {
+            if shown_has_pinned {
                 parts.push(
-                    "`[LOCKED: signature|verifier|label]` = recorded in `.ael/ael.lock`; a change fails `ael check` until a spec owner runs `ael lock`",
+                    "`[PINNED: signature|verifier|label]` = recorded in `.ael/ael.pins`; a change fails `ael check` until a spec owner runs `ael pin`",
                 );
             }
             if shown_has_dirty {
@@ -235,10 +352,30 @@ pub fn context(env: &ContextEnvelope) -> String {
         .filter(|e| e.key.kind == EntityKind::Component)
         .map(|cmp| {
             let mut details = Vec::new();
+            if let Some(spec) = cmp.as_component() {
+                details.push(format!("`visibility`: {}", spec.visibility));
+                details.extend(
+                    spec.runtime
+                        .iter()
+                        .map(|runtime| format!("`runtime`: {runtime}")),
+                );
+                if spec.is_external() {
+                    details.push("`external`: true".to_owned());
+                }
+            }
             if let Some(bind) = env.impl_bindings.get(&cmp.key)
                 && !bind.owns.is_empty()
             {
-                details.push(format!("`owns`: {}", bind.owns.join(", ")));
+                details.push(format!(
+                    "`owns`: {}",
+                    bind.owns
+                        .iter()
+                        .map(|path| match bind.own_purposes.get(path) {
+                            Some(purpose) => format!("{path} ({purpose})"),
+                            None => path.clone(),
+                        })
+                        .join(", ")
+                ));
             }
             if let Some(sec) = env.security_bindings.get(&cmp.key)
                 && let Some(privilege) = sec.privilege
@@ -323,7 +460,8 @@ pub fn context(env: &ContextEnvelope) -> String {
             if !implementers.is_empty() {
                 details.push(format!("`implemented_by`: {implementers}"));
             }
-            if let Some(bind) = env.impl_bindings.get(&iface.key)
+            if !root_set.contains(&iface.key)
+                && let Some(bind) = env.impl_bindings.get(&iface.key)
                 && !bind.code.is_empty()
             {
                 details.push(format!("`anchors`: {}", bind.code.iter().join(", ")));
@@ -341,6 +479,23 @@ pub fn context(env: &ContextEnvelope) -> String {
         .map(|st| {
             let mut details = Vec::new();
             if let Some(spec) = st.as_state() {
+                details.push(format!(
+                    "{} | {} | {}",
+                    spec.form, spec.persistence, spec.access
+                ));
+                if let Some(model) = spec.concurrency {
+                    details.push(format!("`concurrency`: {model}"));
+                }
+                details.extend(
+                    spec.consistency
+                        .iter()
+                        .map(|s| format!("`consistency`: {s}")),
+                );
+                details.extend(
+                    spec.invalidation
+                        .iter()
+                        .map(|s| format!("`invalidation`: {s}")),
+                );
                 if !spec.phases.is_empty() {
                     details.push(format!("`phases`: [{}]", spec.phases.join(", ")));
                 }
@@ -453,6 +608,12 @@ pub fn context(env: &ContextEnvelope) -> String {
             let spec = flow.as_flow()?;
             let mut details = Vec::new();
             details.extend(gates.take(&flow.key));
+            if let Some(ael_model::entity::FlowTrigger::Prose(trigger)) = &spec.trigger {
+                details.push(format!("`trigger`: {trigger}"));
+            }
+            if !spec.effects.has.is_empty() {
+                details.push(format!("`effects`: {}", spec.effects.has.iter().join(", ")));
+            }
             for step in &spec.steps {
                 match &step.target {
                     StepTarget::Prose(s) => details.push(s.clone()),
@@ -536,10 +697,11 @@ pub fn context(env: &ContextEnvelope) -> String {
         })
         .map(|item| {
             let mut details = Vec::new();
-            if let Some(asm) = item.as_assumption()
-                && !asm.if_broken.is_empty()
-            {
-                details.push(format!("`if_broken`: {}", asm.if_broken));
+            if let Some(asm) = item.as_assumption() {
+                details.push(format!("`status`: {}", asm.status));
+                if !asm.if_broken.is_empty() {
+                    details.push(format!("`if_broken`: {}", asm.if_broken));
+                }
             }
             if let Some(dec) = item.as_decision() {
                 if let Some(rationale) = item.rationale.as_deref()
@@ -606,6 +768,7 @@ pub fn context(env: &ContextEnvelope) -> String {
         .collect();
 
     let tpl = InspectTemplate {
+        neighborhood,
         compile_errors: &env.compile_errors,
         title,
         empty_entities: env.entities.is_empty(),
@@ -630,16 +793,20 @@ fn collect_verifiers(env: &ContextEnvelope, root_set: &BTreeSet<&EntityKey>) -> 
     // their distinct file locations.
     struct Acc {
         loc: Option<String>,
-        locked: Option<AnchorLockKind>,
+        pinned: Option<AnchorPinKind>,
         dirty: bool,
         best_tier: u8,
         entities: BTreeSet<String>,
     }
 
     impl Acc {
-        fn record(&mut self, entity: &EntityKey, tier: u8) {
+        fn record(&mut self, entity: &EntityKey, tier: u8, purpose: Option<&str>) {
             self.best_tier = self.best_tier.min(tier);
-            self.entities.insert(format!("`{entity}`"));
+            let mut claim = format!("`{entity}`");
+            if let Some(purpose) = purpose {
+                claim.push_str(&format!(" — {purpose}"));
+            }
+            self.entities.insert(claim);
         }
     }
 
@@ -666,12 +833,12 @@ fn collect_verifiers(env: &ContextEnvelope, root_set: &BTreeSet<&EntityKey>) -> 
             3
         };
 
-        for verifier in bind.verifier_anchors() {
-            let target_key = format!("{}:{}", verifier.kind, verifier.target);
-            let lookup_name = if verifier.kind == ael_model::VerifierKind::Label {
-                format!("@ael-label {}", verifier.target)
+        for verifier in &bind.verified_by {
+            let target_key = verifier.to_string();
+            let lookup_name = if verifier.kind() == ael_model::VerifierKind::Label {
+                format!("@ael-label {}", verifier.display_target())
             } else {
-                verifier.target.clone()
+                verifier.display_target()
             };
 
             if let Some(matches) = resolved_lookup.get(&(&entity.key, lookup_name.as_str())) {
@@ -679,32 +846,32 @@ fn collect_verifiers(env: &ContextEnvelope, root_set: &BTreeSet<&EntityKey>) -> 
                     let dedup_key = (target_key.clone(), ra.file.clone());
                     let entry = by_key.entry(dedup_key).or_insert_with(|| Acc {
                         loc: Some(format!("{}:{}-{}", ra.file, ra.start_line, ra.end_line)),
-                        locked: ra.locked,
+                        pinned: ra.pinned,
                         dirty: ra.dirty,
                         best_tier: entity_tier,
                         entities: BTreeSet::new(),
                     });
-                    entry.record(&entity.key, entity_tier);
-                    if ra.locked.is_some() {
-                        entry.locked = ra.locked;
+                    entry.record(&entity.key, entity_tier, verifier.purpose());
+                    if ra.pinned.is_some() {
+                        entry.pinned = ra.pinned;
                     }
                     entry.dirty |= ra.dirty;
                 }
             } else {
-                let file_str = if verifier.kind == ael_model::VerifierKind::File {
-                    verifier.target.clone()
+                let file_str = if verifier.kind() == ael_model::VerifierKind::File {
+                    verifier.display_target()
                 } else {
                     String::new()
                 };
                 let dedup_key = (target_key, file_str.clone());
                 let entry = by_key.entry(dedup_key).or_insert_with(|| Acc {
                     loc: (!file_str.is_empty()).then_some(file_str),
-                    locked: None,
+                    pinned: None,
                     dirty: false,
                     best_tier: entity_tier,
                     entities: BTreeSet::new(),
                 });
-                entry.record(&entity.key, entity_tier);
+                entry.record(&entity.key, entity_tier, verifier.purpose());
             }
         }
     }
@@ -713,8 +880,8 @@ fn collect_verifiers(env: &ContextEnvelope, root_set: &BTreeSet<&EntityKey>) -> 
         .into_iter()
         .map(|((target, _), acc)| {
             let mut badges = String::new();
-            if let Some(kind) = acc.locked {
-                badges.push_str(&format!(" [LOCKED: {kind}]"));
+            if let Some(kind) = acc.pinned {
+                badges.push_str(&format!(" [PINNED: {kind}]"));
             }
             if acc.dirty {
                 badges.push_str(" [DIRTY]");
@@ -723,7 +890,7 @@ fn collect_verifiers(env: &ContextEnvelope, root_set: &BTreeSet<&EntityKey>) -> 
                 target: target.clone(),
                 loc: acc.loc.clone(),
                 badges,
-                has_locked: acc.locked.is_some(),
+                has_pinned: acc.pinned.is_some(),
                 entities: acc.entities.into_iter().join(", "),
             };
             (acc.best_tier, target, acc.loc, view)
@@ -771,6 +938,7 @@ fn format_extra_value(v: &Value) -> String {
 #[derive(Template)]
 #[template(path = "inspect.md", escape = "none")]
 struct InspectTemplate<'a> {
+    neighborhood: Option<Neighborhood<'a>>,
     compile_errors: &'a [String],
     title: String,
     empty_entities: bool,
@@ -792,7 +960,7 @@ struct VerifierView {
     target: String,
     loc: Option<String>,
     badges: String,
-    has_locked: bool,
+    has_pinned: bool,
     entities: String,
 }
 

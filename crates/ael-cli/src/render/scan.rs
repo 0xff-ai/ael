@@ -24,9 +24,14 @@ impl ScanTemplate<'_> {
             && (!matches!(section, "hotspots" | "cochange") || self.report.git.has_usable_history())
     }
 
+    fn omitted_units(&self) -> usize {
+        self.report.manifests.units.len() - self.report.build_units.total
+    }
+
     fn show_manifests(&self) -> bool {
         self.show("units")
             && (!self.report.build_units.items.is_empty()
+                || self.omitted_units() > 0
                 || self.report.manifests.codeowners_file.is_some())
     }
 }

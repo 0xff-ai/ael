@@ -4,7 +4,7 @@ use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
-use ael_ast::model::{TypeScriptBindings, TypeScriptExports};
+use ael_ast::model::{ImportResolution, TypeScriptBindings, TypeScriptExports};
 use ael_ast::paths::dir_of;
 use ael_ast::{ImportRef, LanguageId, SymbolIndex, SymbolSpan, normalize_repo_path};
 use serde::{Deserialize, Serialize};
@@ -424,7 +424,7 @@ impl<'a> ScanScope<'a> {
             .path
             .as_deref()
             .map(|p| normalize_repo_path(p).trim_end_matches('/').to_owned())
-            .filter(|p| !p.is_empty());
+            .filter(|p| !p.is_empty() && p != ".");
         let files: Vec<&str> = index
             .parsed_files()
             .filter(|f| matches_prefix(f, path_prefix.as_deref()))
@@ -436,6 +436,16 @@ impl<'a> ScanScope<'a> {
             files,
             set,
         }
+    }
+
+    fn units<'m>(&self, manifests: &'m ManifestFacts) -> impl Iterator<Item = &'m BuildUnit> {
+        manifests.units.iter().filter(|unit| {
+            self.path_prefix.as_deref().is_none_or(|path| {
+                unit.root == "."
+                    || matches_prefix(path, Some(&unit.root))
+                    || matches_prefix(&unit.root, Some(path))
+            })
+        })
     }
 
     fn symbols(&self, internal: bool) -> impl Iterator<Item = &'a SymbolSpan> {
@@ -560,6 +570,74 @@ pub(crate) fn sibling_test_files(index: &SymbolIndex, file: &str) -> Vec<String>
         .collect()
 }
 
+fn scan_imports<'a>(
+    index: &'a SymbolIndex,
+    file: &str,
+) -> impl Iterator<Item = (&'a SymbolSpan, ImportResolution)> {
+    index.file_imports(file).map(move |span| {
+        let mut resolution = index.resolve_import(span);
+        if !resolution.external.is_empty()
+            && let Some(ImportRef::RustPath(path)) = span.import_ref()
+            && rust_local_name(index, span, path)
+        {
+            resolution.external.clear();
+        }
+        (span, resolution)
+    })
+}
+
+/// A Rust path can start with a local name (`env::args` after `use std::env`).
+/// Only the original import identifies the package behind such a binding.
+fn rust_local_name(index: &SymbolIndex, span: &SymbolSpan, path: &str) -> bool {
+    use ael_ast::{ImportResolveCtx, LanguageSpec, RustLang};
+
+    let (root, member) = path.split_once("::").unwrap_or((path, ""));
+    if root.is_empty() {
+        return false; // Leading :: selects the extern prelude.
+    }
+    let ctx = ImportResolveCtx {
+        from_file: span.file.as_str(),
+        module_path: &span.module_path,
+        index,
+    };
+    for other in index
+        .file_imports(ctx.from_file)
+        .filter(|s| s.module_path == ctx.module_path)
+    {
+        match other.import_binding().and_then(|b| b.local_name.as_deref()) {
+            Some("*") if member.is_empty() => {
+                // Check a bare alias such as `use Mode as M` against each in-scope glob.
+                let base = other.name.trim_end_matches('*');
+                let qualified = ImportRef::RustPath(format!("{base}{root}"));
+                if !RustLang.resolve_import(&ctx, &qualified).is_empty() {
+                    return true;
+                }
+            }
+            Some(name) if name == root && other.name != path => return true,
+            _ => {}
+        }
+    }
+    !member.is_empty() && verification_module(index, span, root, member)
+}
+
+/// A module excluded from production indexing can still supply an indexed callable.
+fn verification_module(index: &SymbolIndex, span: &SymbolSpan, root: &str, member: &str) -> bool {
+    let file = Path::new(span.file.as_str());
+    let dir = match file.file_stem().and_then(|s| s.to_str()) {
+        Some("main" | "lib" | "mod") => file.parent().unwrap().to_path_buf(),
+        _ => file.with_extension(""),
+    };
+    let module = dir.join(root);
+    [module.with_extension("rs"), module.join("mod.rs")]
+        .iter()
+        .any(|path| {
+            index
+                .file_verification_spans(&path.to_string_lossy())
+                .iter()
+                .any(|s| s.name == member)
+        })
+}
+
 impl RepoScan {
     /// Simple convenience builder for unit tests without manifests/Git.
     #[must_use]
@@ -661,8 +739,7 @@ impl RepoScan {
 
         for &file in &scope.files {
             let src_grp = &file_to_group[file];
-            for span in index.file_imports(file) {
-                let res = index.resolve_import(span);
+            for (span, res) in scan_imports(index, file) {
                 for ext in res.direct_external(span) {
                     group_externals
                         .entry(src_grp.clone())
@@ -1007,6 +1084,7 @@ impl RepoScan {
             generated,
         );
 
+        let units = scope.units(manifests).cloned().collect();
         Ok(Self {
             group_by: resolved_mode,
             path_prefix: scope.path_prefix,
@@ -1022,7 +1100,7 @@ impl RepoScan {
             suggested_ignores,
             ignore_summary,
             manifests: manifests.clone(),
-            build_units: pages.page("units", manifests.units.clone()),
+            build_units: pages.page("units", units),
             groups: pages.page("groups", group_rows),
             cycles,
             one_way_edges: pages.page("one-way", one_way),
@@ -1111,7 +1189,7 @@ pub fn render_scan_jsonl(
     };
 
     // 1. unit
-    for unit in &manifests.units {
+    for unit in scope.units(manifests) {
         emit(ScanJsonlRecord::Unit {
             name: &unit.name,
             kind: unit.kind,
@@ -1148,8 +1226,7 @@ pub fn render_scan_jsonl(
 
         let mut seen_imports: BTreeSet<(String, usize, bool)> = BTreeSet::new();
         let mut seen_externals: BTreeSet<(String, usize)> = BTreeSet::new();
-        for span in index.file_imports(file) {
-            let res = index.resolve_import(span);
+        for (span, res) in scan_imports(index, file) {
             let line = span.start_line();
             for target in res.direct_files(span) {
                 let via_reexport = target.via_reexport.is_some();
@@ -1224,6 +1301,36 @@ pub fn render_scan_jsonl(
 mod tests {
     use super::*;
     use ael_testkit::TestRepo;
+
+    #[test]
+    fn rust_imports_count_packages_without_local_or_std_aliases() {
+        let repo = TestRepo::non_git();
+        repo.write(
+            "src/lib.rs",
+            r#"
+mod docs;
+mod types;
+pub use types::Mode;
+use std::{env, fmt};
+use crate::docs as guide;
+use serde_json as json;
+fn run(_: fmt::Result) { guide::read(); docs::read(); env::args(); json::to_string(&1); }
+mod nested {
+    use crate::*;
+    use Mode as Local;
+    fn run() { ::env::lookup(); }
+}
+"#,
+        )
+        .write("src/types.rs", "pub enum Mode { On, Off }");
+        let mut index = SymbolIndex::build(repo.root(), &[]);
+        index.insert_verification_only("src/docs/mod.rs", "pub fn read() {}");
+        let scan = RepoScan::from_index(&index);
+        assert_eq!(
+            scan.external_imports.items[0].imports,
+            ["env", "serde_json"]
+        );
+    }
 
     #[test]
     fn scan_and_jsonl_count_only_direct_c_headers() {

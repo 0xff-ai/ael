@@ -98,11 +98,26 @@ impl UnverifiedGap {
     }
 }
 
+/// Production ownership eligibility is independent of which globs match a path.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+pub enum OwnershipOutcome {
+    Owned,
+    UnownedWillFail,
+    Ignored,
+    Test,
+    NonSource,
+    Directory,
+    SourceUnavailable,
+}
+
 /// Local obligations for a repository file or directory.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct EditContract {
     pub kind: FileKind,
+    pub ownership: OwnershipOutcome,
     pub exists: bool,
     pub owners: Vec<OwnerRef>,
     pub boundaries_enforced: bool,
@@ -131,8 +146,7 @@ pub struct EditContract {
     pub assumptions: Vec<HistoryAssumption>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub verifiers: Vec<BoundVerifierDto>,
-    /// Verifiers of the owning components and of the rules scoped to them. Filled only when no
-    /// verifier covers this file.
+    /// Verifiers of the owning components and of the rules scoped to them.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub component_verifiers: Vec<BoundVerifierDto>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -341,7 +355,7 @@ impl<'a> SymbolBindings<'a> {
         self.by_owner.keys().copied()
     }
 
-    /// Project declared bindings. A source index supplies the span, signature and lock state.
+    /// Project declared bindings. A source index supplies the span, signature and pin state.
     #[must_use]
     pub fn anchor(&self, symbol: String) -> AnchoredSymbolDto {
         let entities: Vec<_> = self.owners().map(ToString::to_string).collect();
@@ -360,7 +374,7 @@ impl<'a> SymbolBindings<'a> {
             symbol,
             lines: [0, 0],
             signature: None,
-            lock_state: LockState::Unavailable,
+            pin_state: PinState::Unavailable,
             entities,
             purposes,
         }
@@ -376,35 +390,35 @@ pub struct AnchoredSymbolDto {
     pub lines: [usize; 2],
     pub entities: Vec<String>,
     pub signature: Option<String>,
-    pub lock_state: LockState,
+    pub pin_state: PinState,
     /// Distinct purposes per owner. An owner with no purpose has no entry.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub purposes: BTreeMap<String, Vec<String>>,
 }
 
-/// Signature lock status for an [`AnchoredSymbolDto`].
+/// Signature pin status for an [`AnchoredSymbolDto`].
 #[derive(
     Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, strum::Display,
 )]
 #[serde(rename_all = "snake_case")]
 #[strum(serialize_all = "snake_case")]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-pub enum LockState {
+pub enum PinState {
     Unavailable,
     Match,
-    Unlocked,
+    Unpinned,
     SignatureChanged,
 }
 
-impl LockState {
-    /// How the contract names this state next to a locked symbol.
+impl PinState {
+    /// How the contract names this state next to a pinned symbol.
     #[must_use]
     pub const fn label(self) -> &'static str {
         match self {
-            Self::Unavailable => "no lock file",
-            Self::Match => "signature locked",
-            Self::Unlocked => "not in the lock yet",
-            Self::SignatureChanged => "signature differs from the lock",
+            Self::Unavailable => "no pin file",
+            Self::Match => "signature pinned",
+            Self::Unpinned => "not pinned yet",
+            Self::SignatureChanged => "signature differs from pins",
         }
     }
 }

@@ -27,18 +27,20 @@
 - **Rationale:** {{ rat }}
 {%- endif %}
 {{- rejected(report.rejected_alternatives) }}
+{%- if report.entity.kind != EntityKind::Decision || !report.governing_decisions.is_empty() %}
 
 ## Governing decisions
 {% if report.governing_decisions.is_empty() %}
 _No live governing `Decision` entities._
 {%- else %}
-{% for dec in report.governing_decisions %}
+{%- for dec in report.governing_decisions %}
 ### `{{ dec.key }}`
 
 - **Statement:** {{ dec.statement }}
 - **Rationale:** {{ dec.rationale }}
 {{- rejected(dec.rejected_alternatives) }}
-{% endfor %}
+{%- endfor %}
+{%- endif %}
 {%- endif %}
 {%- if !bounds.is_empty() %}
 
@@ -73,7 +75,7 @@ _No live governing `Decision` entities._
 {% if let Some(note) = git_note %}
 _{{ note }}_
 {%- else %}
-{% for c in commits %}
+{%- for c in commits %}
 - `{{ c.short_hash }}` ({{ c.date }}, {{ c.author }}) **{{ c.event }}**{{ c.matched_names }}: {{ c.subject }}
 {%- for line in c.body_lines %}
   > {{ line }}

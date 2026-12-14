@@ -103,7 +103,7 @@ export const Rule = z.enum([
   'drift/signature-changed',
   'drift/label-modified',
   'drift/verifier-modified',
-  'lock/needs-update',
+  'pin/needs-update',
   'verify/rerun-required',
   'lint/orphan-requirement',
   'lint/unverified-invariant',
@@ -136,8 +136,8 @@ export const AlsoInScopeDto = z.strictObject({
 });
 export type AlsoInScopeDto = z.infer<typeof AlsoInScopeDto>;
 
-export const LockState = z.enum(['unavailable', 'match', 'unlocked', 'signature_changed']);
-export type LockState = z.infer<typeof LockState>;
+export const PinState = z.enum(['unavailable', 'match', 'unpinned', 'signature_changed']);
+export type PinState = z.infer<typeof PinState>;
 
 export const AnchoredSymbolDto = z.strictObject({
   entities: z.array(z.string()),
@@ -147,7 +147,7 @@ export const AnchoredSymbolDto = z.strictObject({
     )
     .min(2)
     .max(2),
-  lock_state: LockState,
+  pin_state: PinState,
   purposes: safeRecord(z.array(z.string())).optional(),
   signature: z.string().nullable(),
   symbol: z.string(),
@@ -251,6 +251,17 @@ export type Change = z.infer<typeof Change>;
 export const ChangeRelation = z.enum(['deprecated', 'motivated_by', 'waived']);
 export type ChangeRelation = z.infer<typeof ChangeRelation>;
 
+export const PhaseState = z.enum(['ran', 'inapplicable', 'blocked']);
+export type PhaseState = z.infer<typeof PhaseState>;
+
+export const CheckPhases = z.strictObject({
+  code_boundaries: PhaseState,
+  drift_and_pins: PhaseState,
+  spec_compile: PhaseState,
+  static_graph: PhaseState,
+});
+export type CheckPhases = z.infer<typeof CheckPhases>;
+
 export const KnownFindings = z.strictObject({
   errors: z
     .number()
@@ -327,6 +338,8 @@ export const CheckReport = z.discriminatedUnion('status', [
       .min(0)
       .max(18446744073709552000)
       .refine(Number.isInteger, 'Expected an integer'),
+    incremental_base: z.string().nullable().optional(),
+    phases: CheckPhases,
     resolved_verifiers: z
       .number()
       .min(0)
@@ -815,7 +828,7 @@ export const ResolvedAnchor = z.strictObject({
     .refine(Number.isInteger, 'Expected an integer'),
   entity: EntityKey,
   file: z.string(),
-  locked: z.enum(['signature', 'verifier', 'label']).optional(),
+  pinned: z.enum(['signature', 'verifier', 'label']).optional(),
   purpose: z.string().nullable().optional(),
   qualified: z.string(),
   start_line: z
@@ -1013,21 +1026,21 @@ export const DiffTarget = z.discriminatedUnion('kind', [
 ]);
 export type DiffTarget = z.infer<typeof DiffTarget>;
 
-export const LockedChangeKind = z.enum(['signature', 'verifier_symbol', 'verifier_file', 'label']);
-export type LockedChangeKind = z.infer<typeof LockedChangeKind>;
+export const PinnedChangeKind = z.enum(['signature', 'verifier_symbol', 'verifier_file', 'label']);
+export type PinnedChangeKind = z.infer<typeof PinnedChangeKind>;
 
-export const LockedChangeStatus = z.enum(['relocked', 'removed_or_repointed']);
-export type LockedChangeStatus = z.infer<typeof LockedChangeStatus>;
+export const PinnedChangeStatus = z.enum(['repinned', 'removed_or_repointed']);
+export type PinnedChangeStatus = z.infer<typeof PinnedChangeStatus>;
 
-export const LockedChange = z.strictObject({
+export const PinnedChange = z.strictObject({
   detail: z.string(),
   entity: EntityKey,
   file: z.string().optional(),
-  kind: LockedChangeKind,
-  status: LockedChangeStatus,
+  kind: PinnedChangeKind,
+  status: PinnedChangeStatus,
   target: z.string(),
 });
-export type LockedChange = z.infer<typeof LockedChange>;
+export type PinnedChange = z.infer<typeof PinnedChange>;
 
 export const ReviewEntity = z.strictObject({
   key: EntityKey,
@@ -1064,7 +1077,7 @@ export const DiffReport = z.strictObject({
   head: DiffTarget,
   impacted_decisions: z.array(EntityKey),
   impacted_invariants: z.array(EntityKey),
-  locked_changes: z.array(LockedChange).optional(),
+  pinned_changes: z.array(PinnedChange).optional(),
   review_entities: z.array(ReviewEntity),
   unmatched_waivers: z.array(UnusedWaiver).optional(),
   waived_drift: z.array(WaivedDiagnostic).optional(),
@@ -1078,7 +1091,7 @@ export const RuleCategory = z.enum([
   'security',
   'bind',
   'drift',
-  'lock',
+  'pin',
   'verify',
   'lint',
 ]);
@@ -1232,6 +1245,17 @@ export const OwnerRef = z.strictObject({
 });
 export type OwnerRef = z.infer<typeof OwnerRef>;
 
+export const OwnershipOutcome = z.enum([
+  'owned',
+  'unowned_will_fail',
+  'ignored',
+  'test',
+  'non_source',
+  'directory',
+  'source_unavailable',
+]);
+export type OwnershipOutcome = z.infer<typeof OwnershipOutcome>;
+
 export const UnverifiedGap = z.strictObject({
   entity: z.string(),
   partial: z.boolean(),
@@ -1257,6 +1281,7 @@ export const EditContract = z.strictObject({
   notes: z.array(ContractNoteDto).optional(),
   operations: safeRecord(OperationContractDto).optional(),
   owners: z.array(OwnerRef),
+  ownership: OwnershipOutcome,
   tests: z.array(z.string()).optional(),
   under_test: z.array(z.string()).optional(),
   unverified_gaps: z.array(UnverifiedGap).optional(),
@@ -1521,8 +1546,45 @@ export type MapComponent = z.infer<typeof MapComponent>;
 export const MapEffectForbid = z.strictObject({ effects: z.array(Effect), entity: z.string() });
 export type MapEffectForbid = z.infer<typeof MapEffectForbid>;
 
-export const MapLockStatus = z.enum(['present', 'missing', 'unreadable']);
-export type MapLockStatus = z.infer<typeof MapLockStatus>;
+export const MapIds = z.strictObject({
+  ids: z.array(z.string()),
+  omitted: z
+    .number()
+    .min(0)
+    .max(18446744073709552000)
+    .refine(Number.isInteger, 'Expected an integer'),
+});
+export type MapIds = z.infer<typeof MapIds>;
+
+export const MapFacets = z.strictObject({
+  architecture: z
+    .number()
+    .min(0)
+    .max(18446744073709552000)
+    .refine(Number.isInteger, 'Expected an integer'),
+  behavior: z
+    .number()
+    .min(0)
+    .max(18446744073709552000)
+    .refine(Number.isInteger, 'Expected an integer'),
+  decisions: MapIds,
+  flows: MapIds,
+  intent: z
+    .number()
+    .min(0)
+    .max(18446744073709552000)
+    .refine(Number.isInteger, 'Expected an integer'),
+  reasoning: z
+    .number()
+    .min(0)
+    .max(18446744073709552000)
+    .refine(Number.isInteger, 'Expected an integer'),
+  requirements: MapIds,
+});
+export type MapFacets = z.infer<typeof MapFacets>;
+
+export const MapPinStatus = z.enum(['present', 'missing', 'unreadable']);
+export type MapPinStatus = z.infer<typeof MapPinStatus>;
 
 export const MapRule = z.strictObject({
   assumes: z.array(z.string()).optional(),
@@ -1541,6 +1603,7 @@ export const MapReport = z.strictObject({
   constraints: z.array(MapRule).optional(),
   corpus_status: CorpusStatus,
   external_components: z.array(z.string()).optional(),
+  facets: MapFacets,
   forbidden_effects: z.array(MapEffectForbid).optional(),
   invariants: z.array(MapRule).optional(),
   local_invariants: z
@@ -1548,7 +1611,7 @@ export const MapReport = z.strictObject({
     .min(0)
     .max(18446744073709552000)
     .refine(Number.isInteger, 'Expected an integer'),
-  lock_status: MapLockStatus,
+  pin_status: MapPinStatus,
   system: z.string(),
   total_entities: z
     .number()

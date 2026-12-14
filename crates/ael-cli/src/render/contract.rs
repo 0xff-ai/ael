@@ -1,10 +1,13 @@
+use std::collections::{BTreeMap, BTreeSet};
+
 use super::join_items;
 use ael_engine::contract::{
-    BoundVerifierDto, EditContract, EditContractBatch, EditContractItem, FileKind, OwnerRef,
+    EditContract, EditContractBatch, EditContractItem, OwnerRef, OwnershipOutcome, ScopeLevel,
     ScopedRuleDto,
 };
 use ael_engine::map::CorpusStatus;
 use askama::Template;
+use itertools::Itertools as _;
 
 #[must_use]
 pub fn contract(batch: &EditContractBatch, full: bool) -> String {
@@ -30,33 +33,74 @@ fn item(contract: &EditContract, file: &str, full: bool) -> String {
         .iter()
         .filter(|owner| owner.primary)
         .collect();
-    let history = contract
-        .operations
-        .keys()
-        .next()
-        .or_else(|| owners.first().map(|owner| &owner.entity))
-        .or_else(|| {
-            contract
-                .anchors
-                .first()
-                .and_then(|anchor| anchor.entities.first())
-        });
+    let (mut local, mut component) = (Section::default(), Section::default());
+    for rule in contract.invariants.iter().chain(&contract.constraints) {
+        match rule.scope {
+            ScopeLevel::Binding | ScopeLevel::Symbol => local.rules.push(rule),
+            ScopeLevel::Component | ScopeLevel::Ancestor => component.rules.push(rule),
+        }
+    }
+
+    // A shared test belongs in the more specific section, with all claims and purposes intact.
+    let mut tests = BTreeMap::new();
+    for (direct, entries) in [
+        (true, &contract.verifiers),
+        (false, &contract.component_verifiers),
+    ] {
+        for v in entries {
+            let key = (&v.kind, &v.target, v.file.as_deref(), v.line);
+            let test = tests.entry(key).or_insert_with(Evidence::default);
+            test.direct |= direct;
+            test.claims.insert(&v.entity);
+            test.purposes.extend(v.purpose.as_deref());
+        }
+    }
+    for ((_, target, path, line), test) in tests {
+        let section = if test.direct {
+            &mut local
+        } else {
+            &mut component
+        };
+        let location = match (path, line) {
+            (Some(path), Some(line)) if target.starts_with(&format!("{path}#")) => {
+                format!(" L{line}")
+            }
+            (Some(path), Some(line)) => format!(" (`{path}:{line}`)"),
+            (Some(path), None) if path != target => format!(" (`{path}`)"),
+            _ => String::new(),
+        };
+        let mut label = format!("`{target}`{location}");
+        if !test.purposes.is_empty() {
+            label.push_str(&format!(" ({})", test.purposes.iter().join(" ")));
+        }
+        section
+            .tests
+            .entry(test.claims.iter().join(", "))
+            .or_default()
+            .push(label);
+    }
+    let mut forbids = BTreeMap::new();
+    for rule in &contract.forbids {
+        let mut label = format!("`{}`", rule.target);
+        if full || owners.len() > 1 {
+            label.push_str(&format!(" (by {})", rule.declared_by));
+        }
+        if let Some(reason) = &rule.reason {
+            label.push_str(&format!(" — {reason}"));
+        }
+        forbids
+            .entry(rule.per.join(", "))
+            .or_insert_with(Vec::new)
+            .push(label);
+    }
     ContractTemplate {
         file,
         full,
-        verifiers: if contract.verifiers.is_empty() {
-            &contract.component_verifiers
-        } else {
-            &contract.verifiers
-        },
-        rules: [
-            ("Invariants", &contract.invariants),
-            ("Constraints", &contract.constraints),
-        ],
         contract,
         owners,
-        history: history.map(String::as_str),
-        also_in_scope: contract.also_in_scope.groups(),
+        local,
+        component,
+        forbids,
     }
     .render()
     .expect("rendering edit contract to String is infallible")
@@ -67,12 +111,70 @@ fn item(contract: &EditContract, file: &str, full: bool) -> String {
 struct ContractTemplate<'a> {
     file: &'a str,
     full: bool,
-    verifiers: &'a [BoundVerifierDto],
-    rules: [(&'static str, &'a [ScopedRuleDto]); 2],
     contract: &'a EditContract,
     owners: Vec<&'a OwnerRef>,
-    history: Option<&'a str>,
-    also_in_scope: [(&'static str, &'a [String]); 4],
+    local: Section<'a>,
+    component: Section<'a>,
+    forbids: BTreeMap<String, Vec<String>>,
+}
+
+#[derive(Default)]
+struct Section<'a> {
+    rules: Vec<&'a ScopedRuleDto>,
+    tests: BTreeMap<String, Vec<String>>,
+}
+
+#[derive(Default)]
+struct Evidence<'a> {
+    direct: bool,
+    claims: BTreeSet<&'a str>,
+    purposes: BTreeSet<&'a str>,
+}
+
+impl ContractTemplate<'_> {
+    fn owner_label(&self) -> &'static str {
+        match self.contract.ownership {
+            OwnershipOutcome::UnownedWillFail => "unowned",
+            OwnershipOutcome::Ignored => "ignored",
+            OwnershipOutcome::Test | OwnershipOutcome::NonSource => "ownership not required",
+            OwnershipOutcome::Directory => "no matching owner",
+            OwnershipOutcome::SourceUnavailable => "source unavailable",
+            OwnershipOutcome::Owned => unreachable!("owned paths have a primary owner"),
+        }
+    }
+
+    fn cue(&self, id: &str) -> String {
+        let gaps = self
+            .contract
+            .unverified_gaps
+            .iter()
+            .filter(|gap| gap.entity == id)
+            .map(|gap| gap.reason.as_str())
+            .join("; ");
+        if !gaps.is_empty() {
+            format!(" [gap: {gaps}]")
+        } else if self
+            .contract
+            .verifiers
+            .iter()
+            .chain(&self.contract.component_verifiers)
+            .any(|v| v.entity == id)
+        {
+            String::new()
+        } else {
+            " [no bound verifier]".to_owned()
+        }
+    }
+
+    fn listed(&self, id: &str) -> bool {
+        self.contract.operations.contains_key(id)
+            || self
+                .local
+                .rules
+                .iter()
+                .chain(&self.component.rules)
+                .any(|r| r.entity == id)
+    }
 }
 
 fn anchor_range([start, end]: &[usize; 2]) -> String {

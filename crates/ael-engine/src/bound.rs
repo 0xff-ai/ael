@@ -88,6 +88,11 @@ impl<'a> AnchorResolution<'a> {
             .resolve_verification_target_in(sym.file.as_deref(), &sym.name)
             .into_iter()
             .filter(|span| span.kind().is_callable())
+            .filter(|span| {
+                span.is_test()
+                    || span.language() != Some(ael_ast::LanguageId::TypeScript)
+                    || !ael_ast::langs::typescript::ts_path_is_test(Path::new(span.file.as_str()))
+            })
             .collect();
         let resolution = Self::classify(&matches);
         (resolution, matches)
@@ -317,7 +322,7 @@ impl ComponentOwnership {
 #[derive(Debug, Clone, Default)]
 pub(crate) struct CleanSources {
     pub(crate) import_paths: Option<BTreeMap<String, bool>>,
-    pub(crate) base_drift: Option<(crate::git::GitRev, Option<ael_model::Lockfile>)>,
+    pub(crate) base_drift: Option<(crate::git::GitRev, Option<ael_model::Pinfile>)>,
 }
 
 /// Resolved workspace binding a semantic [`Graph`] to one [`SymbolIndex`] snapshot (and optional
@@ -682,7 +687,7 @@ impl<'a> BoundWorkspace<'a> {
         self.concrete_bindings.get(span)
     }
 
-    /// File and label anchors locate code without claiming ownership or locking a signature.
+    /// File and label anchors locate code without claiming ownership or pinning a signature.
     pub(crate) fn file_bindings(&self, path: &str) -> Option<&FileBindings<'a>> {
         self.file_bindings.get(path)
     }

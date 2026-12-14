@@ -6,10 +6,10 @@ mod expand;
 use std::collections::{BTreeMap, BTreeSet};
 
 pub use ael_model::views::{
-    AnchorLockKind, CodeSnippet, ComponentDeps, ContextScope, EffectiveForbid, EntityConfigGate,
+    AnchorPinKind, CodeSnippet, ComponentDeps, ContextScope, EffectiveForbid, EntityConfigGate,
     OperationFootprint, ResolvedAnchor, UnresolvedAnchor,
 };
-use ael_model::{Effect, EntityKey, Lockfile};
+use ael_model::{Effect, EntityKey, Pinfile};
 use serde::{Deserialize, Serialize};
 
 use crate::bound::BoundWorkspace;
@@ -59,6 +59,11 @@ pub struct ContextEnvelope {
     #[deref]
     #[deref_mut]
     pub inner: ael_model::views::ContextEnvelope,
+    /// Edges excluded from semantic expansion still matter for direct navigation.
+    #[serde(skip)]
+    pub root_edges: Vec<ael_model::Edge>,
+    #[serde(skip)]
+    pub full_neighbor_count: usize,
     #[serde(skip)]
     pub(crate) direct_invariants: BTreeSet<EntityKey>,
     #[serde(skip)]
@@ -89,7 +94,7 @@ pub struct ContextBuilder<'a> {
     pub(crate) bound: &'a BoundWorkspace<'a>,
     pub(crate) options: ContextOptions,
     pub(crate) compile_errors: Vec<String>,
-    pub(crate) lockfile: Option<&'a Lockfile>,
+    pub(crate) pinfile: Option<&'a Pinfile>,
 }
 
 impl<'a> ContextBuilder<'a> {
@@ -100,7 +105,7 @@ impl<'a> ContextBuilder<'a> {
             bound,
             options,
             compile_errors: Vec::new(),
-            lockfile: None,
+            pinfile: None,
         }
     }
 
@@ -111,11 +116,11 @@ impl<'a> ContextBuilder<'a> {
         self
     }
 
-    /// Provide a loaded `.ael/ael.lock` [`Lockfile`] so resolved anchors carry `[LOCKED: ...]`
+    /// Provide a loaded `.ael/ael.pins` [`Pinfile`] so resolved anchors carry `[PINNED: ...]`
     /// badges.
     #[must_use]
-    pub const fn with_lockfile(mut self, lockfile: Option<&'a Lockfile>) -> Self {
-        self.lockfile = lockfile;
+    pub const fn with_pinfile(mut self, pinfile: Option<&'a Pinfile>) -> Self {
+        self.pinfile = pinfile;
         self
     }
 

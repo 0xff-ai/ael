@@ -163,7 +163,7 @@ function Loaded({
   const item = contract?.items[0];
   const terms = item?.status === 'ok' ? item.contract : undefined;
   // Every anchored entity: a verifier bound by symbol name alone names no file until resolved. The
-  // query is the one the locked mark and the File explorer share.
+  // query is the one the pinned mark and the File explorer share.
   const keys = useMemo(() => anchoredKeys(graph), [graph]);
   const resolved = useQuery({ ...anchorsQuery(ws, keys), enabled: keys.length > 0 }).data;
   const check = useCheckReport(ws);
@@ -614,7 +614,7 @@ function Band({ anchors, paneWidth }: { anchors: readonly SourceAnchor[]; paneWi
               <span className="t-mono-s min-w-0 truncate" title={a.symbol}>
                 {a.symbol}
               </span>
-              {a.locked !== undefined && <Stamp tone="inherited">locked</Stamp>}
+              {a.pinned !== undefined && <Stamp tone="inherited">pinned</Stamp>}
               {a.dirty && <Stamp tone="direct">dirty</Stamp>}
             </span>
             {a.purpose !== undefined && (

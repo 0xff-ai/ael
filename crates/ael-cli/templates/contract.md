@@ -1,3 +1,23 @@
+{% macro obligations(section) -%}
+{%- if !section.rules.is_empty() %}
+
+**Obligations**
+{%- endif %}
+{%- for rule in section.rules.iter() %}
+- `{{ rule.entity }}` ({{ rule.category }}{% if full %}, via `{{ rule.via }}`{% endif %}){{ self.cue(rule.entity) }} — {% if full %}{{ rule.title }} — {% endif %}{{ rule.statement }}
+  {{- facts::qualifications(rule) }}
+  {%- if full && let Some(rationale) = rule.rationale %}
+  - Why — {{ rationale }}
+  {%- endif %}
+{%- endfor %}
+{%- if !section.tests.is_empty() %}
+
+**Bound tests**
+{%- for (claims, targets) in section.tests.iter() %}
+- {{ targets.join(", ") }} — {{ claims }}
+{%- endfor %}
+{%- endif %}
+{%- endmacro -%}
 {% import "rules.md" as facts -%}
 {% let multiple_owners = contract.owners.len() > 1 -%}
 # Edit contract: {{ file }}{% if !contract.exists %} (does not exist yet){% endif %}
@@ -7,7 +27,7 @@
   owner `{{ owner.entity }}` ({% if owner.glob.is_empty() %}anchor binding{% else %}`{{ owner.glob }}`{% endif %})
   {%- if let Some(parent) = owner.parent %}, child of `{{ parent }}`{% endif %}
 {%- else -%}
-  unowned
+  {{ self.owner_label() }}
 {%- endfor %} | {{ contract.kind }} | boundaries {% if !contract.boundaries_enforced %}not {% endif %}enforced
 {%- for owner in owners %}
   {%- if let Some(purpose) = owner.purpose %}
@@ -20,37 +40,16 @@
 {%- for note in contract.notes %}
 > {{ note.message }}
 {%- endfor %}
-{%- if let FileKind::Directory = contract.kind && !contract.forbids.is_empty() %}
-Import boundaries for owned files:
+
+## This file
+{%- if contract.anchors.is_empty() && contract.code_bindings.is_empty() && contract.operations.is_empty() && local.rules.is_empty() && local.tests.is_empty() %}
+No file-local bindings.
 {%- endif %}
-{%- for rule in contract.forbids %}
-- !IMPORT `{{ rule.target }}` (by {{ rule.declared_by }}{% if !rule.per.is_empty() %}, per {{ rule.per|join(", ") }}{% endif %})
-  {%- if let Some(reason) = rule.reason %} — {{ reason }}{% endif %}
-{%- endfor %}
-{%- for rule in contract.forbidden_effects %}
-- !EFFECTS {{ rule.entity }}: {{ rule.effects|join(", ") }}
-{%- endfor %}
-{%- for dep in contract.dependencies %}
-- USE {% if full || multiple_owners %}{{ dep.from }} → {% endif %}{{ dep.to }}
-  {%- if !dep.usage.via.is_empty() %} via {{ dep.usage.via|join(", ") }}{% endif %}
-  {%- if full && let Some(purpose) = dep.purpose %} — {{ purpose }}{% endif %}
-  {%- for (part, origin) in dep.usage.parts %}
-    {%- if origin.declared %}
-  - Use.parts {{ part }}
-    {%- endif %}
-    {%- for source in origin.declared_callers %}
-  - Operation.calls {{ source }} → {{ part }}
-    {%- endfor %}
-  {%- endfor %}
-  {%- if let Some(lines) = dep.observed_import_lines %}
-  - observed import lines {% if lines.is_empty() %}none{% else %}{{ lines|join(", ") }}{% endif %}
-  {%- endif %}
-{%- endfor %}
 {%- if !contract.anchors.is_empty() %}
 
-LOCKED
+**Signatures**
 {%- for anchor in contract.anchors %}
-- `{{ anchor.symbol }}` ({{ self::anchor_range(anchor.lines) }}) | {{ anchor.entities|join(", ") }} | {{ anchor.lock_state.label() }}
+- `{{ anchor.symbol }}` ({{ self::anchor_range(anchor.lines) }}) | {{ anchor.entities|join(", ") }} | {{ anchor.pin_state.label() }}
   {%- for (entity, purposes) in anchor.purposes %}
   - `{{ entity }}` purpose: {{ purposes|join(" ") }}
   {%- endfor %}
@@ -61,7 +60,7 @@ LOCKED
 {%- endif %}
 {%- if !contract.code_bindings.is_empty() %}
 
-## Code bindings
+**Code bindings**
 {%- for binding in contract.code_bindings %}
 - `{{ binding.entity }}`{% if let Some(label) = binding.label %} at `@ael-label {{ label.tag }}` (line {{ label.line }}){% endif %}
   {%- if let Some(purpose) = binding.purpose %}: {{ purpose }}{% endif %}
@@ -69,17 +68,17 @@ LOCKED
 {%- endif %}
 {%- if !contract.operations.is_empty() %}
 
-OPERATIONS
+**Operations**
 {%- for (id, operation) in contract.operations %}
-OP {{ id }}: {% if full %}{{ operation.title }} — {% endif %}{{ operation.statement }}
+- `{{ id }}`{{ self.cue(id) }} — {% if full %}{{ operation.title }} — {% endif %}{{ operation.statement }}
     {%- for gate in operation.when %}
-  WHEN {{ gate.config }}={{ gate.any_of.join("|") }}
+  - when {{ gate.config }}={{ gate.any_of.join("|") }}
     {%- endfor %}
     {%- if !operation.direct_effects.is_empty() %}
-  EFFECTS {{ operation.direct_effects|join(", ") }}
+  - effects {{ operation.direct_effects|join(", ") }}
     {%- endif %}
-    {{- facts::references("SATISFIES", operation.satisfies) }}
-    {{- facts::references("PRESERVES", operation.preserves) }}
+    {{- facts::references("satisfies", operation.satisfies) }}
+    {{- facts::references("preserves", operation.preserves) }}
     {%- if let Some(description) = operation.description %}
   - {{ description }}
     {%- endif %}
@@ -87,65 +86,23 @@ OP {{ id }}: {% if full %}{{ operation.title }} — {% endif %}{{ operation.stat
   - Why — {{ rationale }}
     {%- endif %}
     {%- for pre in operation.pre %}
-  PRE {{ pre }}
+  - pre {{ pre }}
     {%- endfor %}
     {%- for post in operation.post %}
-  POST {{ post }}
+  - post {{ post }}
     {%- endfor %}
     {%- for (name, description) in operation.errors %}
-  ERR `{{ name }}`: {{ description }}
+  - err `{{ name }}`: {{ description }}
     {%- endfor %}
     {%- for (name, value) in operation.extra %}
-  EXT `{{ name }}` = `{{ value }}`
+  - `{{ name }}` = `{{ value }}`
     {%- endfor %}
 {%- endfor %}
 {%- endif %}
-{%- for (section, entries) in rules %}
-{%- if !entries.is_empty() %}
-
-{% if full %}## {{ section }}{% else %}{{ section|upper }}{% endif %}
-{%- for rule in entries.iter() %}
-- `{{ rule.entity }}` ({{ rule.category }}, via `{{ rule.via }}`) — {% if full %}{{ rule.title }} — {% endif %}{{ rule.statement }}
-  {{- facts::qualifications(rule) }}
-  {%- if full && let Some(rationale) = rule.rationale %}
-  - Why — {{ rationale }}
-  {%- endif %}
+{%- for rule in contract.forbidden_effects %}
+- `{{ rule.entity }}` forbids effects {{ rule.effects|join(", ") }}
 {%- endfor %}
-{%- endif %}
-{%- endfor %}
-{%- if !contract.assumptions.is_empty() %}
-
-## Assumptions
-{%- for assumption in contract.assumptions %}
-- `{{ assumption.key }}` ({{ assumption.status }}): {{ assumption.statement }} If broken: {{ assumption.if_broken }}
-{%- endfor %}
-{%- endif %}
-
-{%- if !contract.unverified_gaps.is_empty() %}
-## UNVERIFIED GAPS
-{%- for gap in contract.unverified_gaps %}
-- `{{ gap.entity }}`{% if gap.partial %} (partial){% endif %}: {{ gap.reason }}
-{%- endfor %}
-{%- endif %}
-
-## Verify after editing
-{%- if contract.verifiers.is_empty() %}
-  {%- if !contract.component_verifiers.is_empty() %}
-No verifier covers this file. Run the verifiers of its component:
-  {%- else if contract.owners.is_empty() %}
-No verifier covers this file.
-  {%- else %}
-No verifier covers this file or its component.
-  {%- endif %}
-{%- endif %}
-{%- for verifier in verifiers %}
-- `{{ verifier.target }}`
-  {%- if verifier.kind != "file" && let Some(path) = verifier.file %} (`{{ path }}
-    {%- if let Some(line) = verifier.line %}:{{ line }}{% endif -%}
-  `)
-  {%- endif %} — {{ verifier.entity }}
-  {%- if let Some(purpose) = verifier.purpose %}: {{ purpose }}{% endif %}
-{%- endfor %}
+{{- obligations(local) }}
 {%- if !contract.tests.is_empty() %}
 - co-located, not bound: {{ contract.tests|join(", ") }}
 {%- endif %}
@@ -153,26 +110,58 @@ No verifier covers this file or its component.
 
 Under test: {{ contract.under_test|join(", ") }}
 {%- endif %}
+
+## Its component
+{%- if owners.is_empty() %}
+No matching component.
+{%- endif %}
+{%- for (decisions, targets) in forbids %}
+- Must not import {{ targets.join(", ") }}{% if !decisions.is_empty() %} (per {{ decisions }}){% endif %}
+{%- endfor %}
+{%- for dep in contract.dependencies %}
+- May use {% if full || multiple_owners %}{{ dep.from }} → {% endif %}{{ dep.to }}
+  {%- if !dep.usage.via.is_empty() %} via {{ dep.usage.via|join(", ") }}{% endif %}
+  {%- if full && let Some(purpose) = dep.purpose %} — {{ purpose }}{% endif %}
+  {%- for (part, origin) in dep.usage.parts %}
+    {%- if origin.declared %}
+  - Use.parts {{ part }}
+    {%- endif %}
+    {%- for source in origin.declared_callers %}
+  - Operation.calls {{ source }} → {{ part }}
+    {%- endfor %}
+  {%- endfor %}
+  {%- if let Some(lines) = dep.observed_import_lines && !lines.is_empty() %}
+  - observed import lines {{ lines|join(", ") }}
+  {%- endif %}
+{%- endfor %}
+{{- obligations(component) }}
+{%- for gap in contract.unverified_gaps %}
+{%- if !self.listed(gap.entity) %}
+- `{{ gap.entity }}` [gap: {{ gap.reason }}]{% if gap.partial %} (partial){% endif %}
+{%- endif %}
+{%- endfor %}
+{%- if full && !contract.assumptions.is_empty() %}
+
+**Assumptions**
+{%- for assumption in contract.assumptions %}
+- `{{ assumption.key }}` ({{ assumption.status }}): {{ assumption.statement }} If broken: {{ assumption.if_broken }}
+{%- endfor %}
+{%- endif %}
 {%- if !contract.decisions.is_empty() %}
 
-Decision: {% for decision in contract.decisions -%}
+**Decisions** {% for decision in contract.decisions -%}
   {% if !loop.first %}, {% endif -%}
-  `{{ decision.entity }}` (via `{{ decision.via }}`)
-{%- endfor %}
+  `{{ decision.entity }}`{% if full %} (via `{{ decision.via }}`){% endif %}
+{%- endfor %}. See `ael history <id>`.
 {%- endif %}
 {%- if !contract.also_in_scope.is_empty() %}
 
-## Also in scope
-{%- for (label, ids) in also_in_scope %}
+**Also in scope**
+{%- for (label, ids) in contract.also_in_scope.groups() %}
 {%- if !ids.is_empty() %}
 - {{ label }}: {{ crate::render::code_list(ids.iter()) }}
 {%- endif %}
 {%- endfor %}
-{%- if full %}
-Expand any id: `ael inspect <id>`
 {%- endif %}
-{%- endif %}
-{%- if full && let Some(entity) = history %}
 
-History: `ael history {{ entity }}`
-{%- endif %}
+Expand an ID with `ael inspect <id>`. Run bound tests separately, then `ael check`.

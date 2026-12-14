@@ -76,6 +76,7 @@ impl LanguageSpec for TypeScriptLang {
     fn extract_symbols_from_tree(&self, path: &Path, source: &str, tree: &Tree) -> Vec<SymbolSpan> {
         let mut out = SpanBuilder::new(path, ts_module(path), source);
 
+        let mut functions = BTreeSet::new();
         let path_is_test = ts_path_is_test(path);
         let query = self.query_for(path);
         let src = source.as_bytes();
@@ -115,12 +116,12 @@ impl LanguageSpec for TypeScriptLang {
             };
 
             if tag == "method" {
-                extract_ts_method(node, name_node, path_is_test, &mut out);
+                extract_ts_method(node, name_node, &mut out);
                 continue;
             }
 
             if tag == "field" {
-                extract_ts_field(node, name_node, path_is_test, &mut out);
+                extract_ts_field(node, name_node, &mut out);
                 continue;
             }
 
@@ -188,7 +189,7 @@ impl LanguageSpec for TypeScriptLang {
             };
 
             if tag == "var_decl" {
-                extract_ts_var_decl(node, exported, path_is_test, &mut out);
+                extract_ts_var_decl(node, exported, &mut functions, &mut out);
                 continue;
             }
 
@@ -196,28 +197,22 @@ impl LanguageSpec for TypeScriptLang {
                 continue;
             };
 
-            let (kind, body, is_test) = match tag {
-                "function" => (
-                    DeclKind::Function,
-                    node.child_by_field_name("body"),
-                    path_is_test || name.starts_with("test_"),
-                ),
-                "class" => (DeclKind::Class, node.child_by_field_name("body"), false),
-                "interface" => (DeclKind::Interface, node.child_by_field_name("body"), false),
-                "type_alias" => (
-                    DeclKind::TypeAlias,
-                    node.child_by_field_name("value"),
-                    false,
-                ),
-                "enum" => (DeclKind::Enum, node.child_by_field_name("body"), false),
+            let (kind, body) = match tag {
+                "function" => (DeclKind::Function, node.child_by_field_name("body")),
+                "class" => (DeclKind::Class, node.child_by_field_name("body")),
+                "interface" => (DeclKind::Interface, node.child_by_field_name("body")),
+                "type_alias" => (DeclKind::TypeAlias, node.child_by_field_name("value")),
+                "enum" => (DeclKind::Enum, node.child_by_field_name("body")),
                 _ => continue,
             };
 
+            if kind == DeclKind::Function {
+                functions.insert(name.to_owned());
+            }
             let sig = node_header_before(node, src, body);
             out.push_decl(
                 DeclSpec::new(node, kind, name)
                     .public(exported)
-                    .test(is_test)
                     .signature(sig),
             );
         }
@@ -1328,7 +1323,8 @@ fn ts_module(path: &Path) -> String {
     parts.join("::")
 }
 
-fn ts_path_is_test(path: &Path) -> bool {
+#[must_use]
+pub fn ts_path_is_test(path: &Path) -> bool {
     if path_is_test_or_bench(path) {
         return true;
     }
@@ -1358,7 +1354,7 @@ fn ts_top_level_exported(node: Node<'_>) -> Option<bool> {
 fn extract_ts_var_decl(
     node: Node<'_>,
     exported: bool,
-    path_is_test: bool,
+    functions: &mut BTreeSet<String>,
     out: &mut SpanBuilder<'_>,
 ) {
     let src = out.source();
@@ -1383,12 +1379,12 @@ fn extract_ts_var_decl(
             continue;
         };
         let val = child.child_by_field_name("value");
-        if let Some(fn_val) = val.and_then(|v| ts_fn_value_node(v, src)) {
+        if let Some(fn_val) = val.and_then(|v| ts_callable_initializer(v, src, functions)) {
+            functions.insert(name.to_owned());
             let sig = node_header_before(child, src, fn_val.child_by_field_name("body"));
             out.push_decl(
                 DeclSpec::new(child, DeclKind::Function, name)
                     .public(exported)
-                    .test(path_is_test || name.starts_with("test_"))
                     .signature(sig),
             );
         } else {
@@ -1436,12 +1432,7 @@ fn class_member<'a>(
     })
 }
 
-fn extract_ts_method(
-    member: Node<'_>,
-    name_node: Option<Node<'_>>,
-    path_is_test: bool,
-    out: &mut SpanBuilder<'_>,
-) {
+fn extract_ts_method(member: Node<'_>, name_node: Option<Node<'_>>, out: &mut SpanBuilder<'_>) {
     let src = out.source();
     let Some(ClassMember {
         class_name,
@@ -1465,7 +1456,6 @@ fn extract_ts_method(
         DeclSpec::new(member, DeclKind::Method, mname)
             .qualified(qualified)
             .public(public)
-            .test(path_is_test || mname.starts_with("test_"))
             .signature(sig),
     );
 }
@@ -1476,12 +1466,7 @@ fn has_ts_keyword_child(node: Node<'_>, src: &[u8], kw: &str) -> bool {
         .any(|c| !c.is_named() && c.utf8_text(src) == Ok(kw))
 }
 
-fn extract_ts_field(
-    member: Node<'_>,
-    name_node: Option<Node<'_>>,
-    path_is_test: bool,
-    out: &mut SpanBuilder<'_>,
-) {
+fn extract_ts_field(member: Node<'_>, name_node: Option<Node<'_>>, out: &mut SpanBuilder<'_>) {
     let src = out.source();
     let Some(ClassMember {
         class_name,
@@ -1502,7 +1487,6 @@ fn extract_ts_field(
         DeclSpec::new(member, kind, fname)
             .qualified(format!("{class_name}::{fname}"))
             .public(public)
-            .test(path_is_test && kind == DeclKind::Method && fname.starts_with("test_"))
             .signature(sig),
     );
 }
@@ -1512,6 +1496,31 @@ fn is_ts_fn_expr(node: Node<'_>) -> bool {
         node.kind(),
         "arrow_function" | "function_expression" | "generator_function"
     )
+}
+
+// A bare wrapper taking one callable is a common higher-order function pattern.
+// Member calls such as items.map(callback) usually produce data instead.
+fn ts_callable_initializer<'tree>(
+    value: Node<'tree>,
+    src: &[u8],
+    functions: &BTreeSet<String>,
+) -> Option<Node<'tree>> {
+    let mut node = unwrap_transparent_ts_expr(value);
+    if let Some(body) = ts_effect_fn_expr(node, src) {
+        return Some(body);
+    }
+    while node.kind() == "call_expression"
+        && node.child_by_field_name("function")?.kind() == "identifier"
+    {
+        let args = node.child_by_field_name("arguments")?;
+        if args.named_child_count() != 1 {
+            return None;
+        }
+        node = unwrap_transparent_ts_expr(first_ts_child(args)?);
+    }
+    (is_ts_fn_expr(node)
+        || (node.kind() == "identifier" && functions.contains(node.utf8_text(src).ok()?)))
+    .then_some(node)
 }
 
 fn ts_fn_value_node<'tree>(val: Node<'tree>, src: &[u8]) -> Option<Node<'tree>> {

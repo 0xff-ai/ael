@@ -2,87 +2,75 @@ use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 
 use ael_engine::{
-    CheckOutcome, CheckReport,
+    CheckReport, EvaluatedCheck,
     session::{binding_guidance, split_reexport_location},
 };
-use ael_model::{AgentDiagnostic, EntityKey, Rule, Severity, UnusedWaiver, WaivedDiagnostic};
+use ael_model::{AgentDiagnostic, EntityKey, GoverningDecision, PhaseState, Rule, Severity};
 use askama::Template;
-use itertools::Itertools as _;
 
 /// Render a concise, human-readable text report for the CLI.
 #[must_use]
 pub fn check(report: &CheckReport) -> String {
-    let tpl = match &report.outcome {
-        CheckOutcome::ReadonlySpecBlocked { diagnostics } => CheckTemplate {
-            entities: 0,
-            active_changes: 0,
-            error_count: report.error_count(),
-            warning_count: report.warning_count(),
-            waived: &[],
-            unused_waivers: &[],
-            coverage_line: None,
-            verifiers_line: None,
-            diagnostics: diagnostics
-                .iter()
-                .map(DiagnosticTextView::from_diag)
-                .collect(),
-        },
-        CheckOutcome::Evaluated(eval) => {
-            let coverage_line = (!eval.coverage_label.is_empty())
-                .then(|| {
-                    (eval.coverage.modeled_public_symbols * 100)
-                        .checked_div(eval.coverage.total_public_symbols)
-                        .map(|pct| {
-                            format!(
-                                "{}/{} {} ({pct}%)",
-                                eval.coverage.modeled_public_symbols,
-                                eval.coverage.total_public_symbols,
-                                eval.coverage_label
-                            )
-                        })
-                })
-                .flatten();
-            let verifiers_line = (eval.total_verifiers > 0).then(|| {
-                format!(
-                    "{}/{} anchors resolved (not executed; run your test suite)",
-                    eval.resolved_verifiers, eval.total_verifiers
-                )
-            });
-            CheckTemplate {
-                entities: eval.entities,
-                active_changes: eval.active_changes.len(),
-                error_count: report.error_count(),
-                warning_count: report.warning_count(),
-                waived: &eval.change_report.waived,
-                unused_waivers: &eval.change_report.unused_waivers,
-                coverage_line,
-                verifiers_line,
-                diagnostics: diagnostic_text_views(&eval.diagnostics),
-            }
-        }
+    let counts = match report.known {
+        Some(known) => format!(
+            "{} new errors ({} pre-existing suppressed), {} new warnings ({} pre-existing suppressed)",
+            report.error_count(),
+            known.errors,
+            report.warning_count(),
+            known.warnings
+        ),
+        None => format!(
+            "{} errors, {} warnings",
+            report.error_count(),
+            report.warning_count()
+        ),
     };
-    super::render_with_newline(tpl)
+    let heading = match report.evaluated() {
+        Some(eval) => format!(
+            "{} entities | {} active changes | {counts}",
+            eval.entities,
+            eval.active_changes.len()
+        ),
+        None => format!("read-only spec blocked | {counts}"),
+    };
+    render_findings(
+        heading,
+        report.evaluated(),
+        &report.diagnostics().iter().collect::<Vec<_>>(),
+    )
+}
+
+pub(crate) fn error_reason(heading: String, errors: Vec<&AgentDiagnostic>) -> String {
+    render_findings(format!("{heading}."), None, &errors)
+}
+
+fn render_findings(
+    heading: String,
+    eval: Option<&EvaluatedCheck>,
+    findings: &[&AgentDiagnostic],
+) -> String {
+    // Only a resolved forbidden boundary carries decisions selected from its policy.
+    let decisions = findings
+        .iter()
+        .filter(|d| d.rule == Rule::ArchForbiddenDep)
+        .flat_map(|d| &d.governing_decisions)
+        .map(|d| (&d.key, d))
+        .collect();
+    super::render_with_newline(CheckTemplate {
+        heading,
+        eval,
+        decisions,
+        diagnostics: diagnostic_text_views(findings),
+    })
 }
 
 #[derive(Template)]
 #[template(path = "check.txt", escape = "none")]
 struct CheckTemplate<'a> {
-    entities: usize,
-    active_changes: usize,
-    error_count: usize,
-    warning_count: usize,
-    waived: &'a [WaivedDiagnostic],
-    unused_waivers: &'a [UnusedWaiver],
-    coverage_line: Option<String>,
-    verifiers_line: Option<String>,
+    heading: String,
+    eval: Option<&'a EvaluatedCheck>,
     diagnostics: Vec<DiagnosticTextView<'a>>,
-}
-
-struct GoverningDecisionView<'a> {
-    key: &'a EntityKey,
-    statement: &'a str,
-    rationale: &'a str,
-    rejected: Option<String>,
+    decisions: BTreeMap<&'a EntityKey, &'a GoverningDecision>,
 }
 
 struct DiagnosticTextView<'a> {
@@ -93,33 +81,25 @@ struct DiagnosticTextView<'a> {
     binding_guidance: Option<&'a str>,
     witness: Option<String>,
     hint: Option<String>,
-    governing_decisions: Vec<GoverningDecisionView<'a>>,
-    fix_in_code: Option<&'a str>,
-    escalate_hint: Option<&'a str>,
-    doc: Option<&'a str>,
+    fix: Option<&'a str>,
+    precedent: Option<&'a str>,
+    ask: Option<&'a str>,
 }
 
 impl<'a> DiagnosticTextView<'a> {
     fn from_diag(d: &'a AgentDiagnostic) -> Self {
         let (message, binding_guidance) = binding_guidance(d);
-        let governing_decisions = if d.rule == Rule::LockNeedsUpdate {
-            Vec::new()
-        } else {
-            d.governing_decisions
-                .iter()
-                .map(|dec| GoverningDecisionView {
-                    key: &dec.key,
-                    statement: &dec.statement,
-                    rationale: &dec.rationale,
-                    rejected: (!dec.rejected_alternatives.is_empty()).then(|| {
-                        dec.rejected_alternatives
-                            .iter()
-                            .map(|(k, v)| format!("{k}: {v}"))
-                            .join("; ")
-                    }),
-                })
-                .collect()
-        };
+        // The enriched JSON hint also lists rejected alternatives from nearby decisions.
+        let ask = d.rule.guidance().1;
+        let mut fix = d.fix_in_code.as_str();
+        let mut precedent = None;
+        if d.rule == Rule::ArchForbiddenDep
+            && let Some((advice, example)) = fix.rsplit_once('\n')
+            && example.starts_with("precedent: ")
+        {
+            fix = advice;
+            precedent = Some(example);
+        }
         Self {
             severity: d.severity,
             rule: d.rule,
@@ -131,10 +111,9 @@ impl<'a> DiagnosticTextView<'a> {
             binding_guidance,
             witness: None,
             hint: None,
-            governing_decisions,
-            fix_in_code: (!d.fix_in_code.is_empty()).then_some(&d.fix_in_code),
-            escalate_hint: (!d.escalate_hint.is_empty()).then_some(&d.escalate_hint),
-            doc: (!d.doc.is_empty()).then_some(&d.doc),
+            fix: (!fix.is_empty()).then_some(fix),
+            ask: (!ask.is_empty()).then_some(ask),
+            precedent,
         }
     }
 }
@@ -176,8 +155,11 @@ impl<'a> RoutedForbid<'a> {
     }
 }
 
-fn diagnostic_text_views(diagnostics: &[AgentDiagnostic]) -> Vec<DiagnosticTextView<'_>> {
-    let routes: Vec<_> = diagnostics.iter().map(RoutedForbid::from_diag).collect();
+fn diagnostic_text_views<'a>(diagnostics: &[&'a AgentDiagnostic]) -> Vec<DiagnosticTextView<'a>> {
+    let routes: Vec<_> = diagnostics
+        .iter()
+        .map(|diag| RoutedForbid::from_diag(diag))
+        .collect();
     let mut files_by_route = BTreeMap::<_, BTreeSet<_>>::new();
     for route in routes.iter().flatten() {
         files_by_route
@@ -186,34 +168,38 @@ fn diagnostic_text_views(diagnostics: &[AgentDiagnostic]) -> Vec<DiagnosticTextV
             .insert(route.file);
     }
     let mut emitted = BTreeSet::new();
-    diagnostics.iter().zip(routes).filter_map(|(diag, route)| {
-        let Some((route, count)) = route
-            .map(|route| {
-                let count = files_by_route[&route.key()].len();
-                (route, count)
-            })
-            .filter(|(_, count)| *count > 1)
-        else {
-            return Some(DiagnosticTextView::from_diag(diag));
-        };
-        if !emitted.insert(route.key()) {
-            return None;
-        }
+    let mut repairs = BTreeSet::new();
+    let mut precedents = BTreeSet::new();
+    let mut views = Vec::new();
+    for (&diag, route) in diagnostics.iter().zip(routes) {
         let mut view = DiagnosticTextView::from_diag(diag);
-        view.message = format!(
-            "{} -> {} ({count} files via {})",
-            route.source, route.target, route.route,
-        ).into();
-        view.witness = Some(format!(
-            "{} -> {}:{} -> {}", route.file, route.route, route.line, route.origin,
-        ));
-        view.hint = Some(format!(
-            "Conflicts with shared header/barrel `{}`; narrow the include/re-export or remove this import forbid.",
-            route.route,
-        ));
-        view.loc = None;
-        view.fix_in_code = None;
-        view.escalate_hint = None;
-        Some(view)
-    }).collect()
+        if let Some(route) = route {
+            let count = files_by_route[&route.key()].len();
+            if count > 1 {
+                if !emitted.insert(route.key()) {
+                    continue;
+                }
+                view.message = format!(
+                    "{} -> {} ({count} files via {})",
+                    route.source, route.target, route.route
+                )
+                .into();
+                view.witness = Some(format!(
+                    "{} -> {}:{} -> {}",
+                    route.file, route.route, route.line, route.origin
+                ));
+            }
+            view.hint = Some(format!(
+                "Narrow the imports or re-exports in `{}` or import the allowed dependency directly.",
+                route.route,
+            ));
+        }
+        if !repairs.insert((diag.rule, &diag.entity, view.fix, view.ask)) {
+            view.fix = None;
+            view.ask = None;
+        }
+        view.precedent = view.precedent.filter(|p| precedents.insert(*p));
+        views.push(view);
+    }
+    views
 }

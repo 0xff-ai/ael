@@ -37,10 +37,10 @@ pub enum RuleCategory {
     Security,
     /// Static code-to-spec binding rules (`owns`, `code`, `verified_by`; errors, with `bind/unowned-file` non-waivable).
     Bind,
-    /// Blocking differences against the lock or base revision.
+    /// Blocking differences against the pins or base revision.
     Drift,
-    /// Non-waivable reminders to refresh the lock.
-    Lock,
+    /// Non-waivable reminders to refresh the pins.
+    Pin,
     /// Reminders to rerun affected verifiers.
     Verify,
     /// Lint warnings (waivable warnings; fail `--strict`).
@@ -53,7 +53,7 @@ impl RuleCategory {
     #[must_use]
     pub const fn is_waivable(self) -> bool {
         match self {
-            Self::Spec | Self::Lock => false,
+            Self::Spec | Self::Pin => false,
             Self::Arch | Self::Security | Self::Bind | Self::Drift | Self::Verify | Self::Lint => {
                 true
             }
@@ -175,7 +175,7 @@ define_rules! {
         slug: "spec/invalid-waiver",
         category: Spec,
         statement: "Fires when a `Change` waiver does not name exactly one waivable rule slug, or its `scope` is empty.",
-        fix: "Name one waivable rule slug per waiver (`ael doc rules` lists them). Not waivable: `spec/*`, `arch/deprecated-caller`, `bind/unowned-file`, `drift/verifier-modified`, `drift/label-modified`, `lock/needs-update`.",
+        fix: "Name one waivable rule slug per waiver (`ael doc rules` lists them). Not waivable: `spec/*`, `arch/deprecated-caller`, `bind/unowned-file`, `drift/verifier-modified`, `drift/label-modified`, `pin/needs-update`.",
         escalate: "Ask a maintainer to fix the underlying violation in the design instead of waiving it.",
     },
     SpecConfigGate => {
@@ -202,9 +202,9 @@ define_rules! {
     SpecReadonly => {
         slug: "spec/readonly",
         category: Spec,
-        statement: "Fires when a file under `.ael/` (outside `.ael/.gen/`) differs from a base that contains `.ael/`, or is untracked there, and the change was not accepted with `ael check --allow-spec-edit`, the pre-commit prompt, or an authorized hook session.",
-        fix: "Revert edits or untracked files under `.ael/**` (outside `.ael/.gen/**`). `.ael/` is read-only when the base contains it.",
-        escalate: "Ask a maintainer to review intentional `.ael/` changes. They can accept them with `ael check --allow-spec-edit`, `git -c ael.allowSpecEdit=true commit`, or a human-launched Claude Code hook session with `AEL_ALLOW_SPEC_EDIT=1`.",
+        statement: "Fires when a file under `.ael/` outside `.ael/.gen/` differs from a protected base without human acceptance.",
+        fix: "Review the listed paths against the base. Undo only your own unintended changes. Leave other edits intact.",
+        escalate: "Ask the user to review intentional changes.",
     },
     ArchVisibility => {
         slug: "arch/visibility",
@@ -252,8 +252,8 @@ define_rules! {
         slug: "arch/invariant-coverage",
         category: Arch,
         statement: "Fires when an invariant declares a `scope` but no in-scope component, interface, state, operation or flow lists it in `preserves`, and no in-scope operation `sanitizes` it.",
-        fix: "Ensure at least one in-scope `Component`, `Interface`, `State`, `Operation`, or `Flow` explicitly declares `preserves = [ref.invariant(\"<id>\")]` (or an in-scope `Operation` declares `security.Label(...) { sanitizes = [ref.invariant(\"<id>\")] }`).",
-        escalate: "Escalate if the invariant's scope is obsolete or no component owns enforcement.",
+        fix: "Check where the invariant is enforced. There is no code-only fix for a missing relationship.",
+        escalate: "On an uncommitted first spec, update `.ael/` directly. On a protected spec, ask the user to review the scope and the enforcing entity’s `preserves` or sanitizing operation’s `sanitizes` list.",
     },
     ArchDeprecatedCaller => {
         slug: "arch/deprecated-caller",
@@ -266,57 +266,57 @@ define_rules! {
         slug: "bind/unowned-file",
         category: Bind,
         statement: "Fires when a source file that `[ael] ignore` does not exclude matches no component's `owns` glob.",
-        fix: "Assign the source file to an owning `impl.Bind(ref.component(\"<id>\")) { owns = [impl.glob(\"...\")] }` glob or move the file inside an existing component's owned paths.",
-        escalate: "Ask the owner for review if a new component or `[ael] ignore` pattern in `.ael/kcl.mod` is required.",
+        fix: "Move the file into the appropriate component’s existing source paths.",
+        escalate: "On an uncommitted first spec, update `.ael/` directly. On a protected spec, ask the user to review the component’s `owns` globs, a new component, or an ignore pattern for generated files.",
     },
     BindBrokenAnchor => {
         slug: "bind/broken-anchor",
         category: Bind,
         statement: "Fires when an `owns` glob matches no source file, or a `code` anchor (`impl.symbol`, `impl.file` or `impl.label`) matches nothing in the owning component's files or, for a symbol, more than one declaration.",
-        fix: "Restore the expected source symbol/file/label or update the missing/ambiguous `impl.Bind(...) { code = [...] }` entry so it resolves uniquely within the owning component.",
-        escalate: "Ask the owner for review if public symbols or `.ael/` anchors need intentional updates.",
+        fix: "Restore the expected file, symbol or label and make its name unambiguous.",
+        escalate: "On an uncommitted first spec, update `.ael/` directly. On a protected spec, ask the user to review the ownership glob or `code = [...]` binding if the target intentionally moved.",
     },
     BindMissingVerifier => {
         slug: "bind/missing-verifier",
         category: Bind,
         statement: "Fires when a `verified_by` entry (`impl.symbol`, `impl.label` or `impl.file`) matches no test, label or file, or a symbol matches more than one declaration.",
-        fix: "Add or restore the missing `impl.Bind(...) { verified_by = [...] }` verifier (`impl.symbol(...)`, `impl.label(...)`, `impl.file(...)`).",
-        escalate: "Ask the owner for review if the verification strategy for the invariant or measure should change.",
+        fix: "Restore the missing test, label or proof file. Give duplicate tests distinct names.",
+        escalate: "On an uncommitted first spec, update `.ael/` directly. On a protected spec, ask the user to review the `verified_by` binding if the verification strategy changed.",
     },
     DriftSignatureChanged => {
         slug: "drift/signature-changed",
         category: Drift,
-        statement: "Fires when the signature of a symbol anchored in `code` differs from `.ael/ael.lock`, or, for a symbol the lock does not record, from the base revision; it is an error until a maintainer runs `ael lock`.",
-        fix: "Restore the expected anchored symbol signature in code or update the contract in `.ael/` if the change is intentional.",
-        escalate: "Ask the owner for review if a breaking signature change is intentional and `.ael/` contracts should be updated.",
+        statement: "Fires when the signature of a symbol anchored in `code` differs from `.ael/ael.pins`, or, for an unpinned symbol, from the base revision; it is an error until a maintainer runs `ael pin`.",
+        fix: "Restore the expected signature in code.",
+        escalate: "For an intentional signature change, ask the user to review the API and run `ael pin`.",
     },
     DriftLabelModified => {
         slug: "drift/label-modified",
         category: Drift,
-        statement: "Fires when code inside a bound `@ael-label` section differs from `.ael/ael.lock` or the base revision, loses its scope, or has fewer occurrences; it is an error and cannot be waived.",
-        fix: "Restore the code inside the `@ael-label` section; do not wrap, bypass, or move it.",
-        escalate: "If the labeled code must change, ask a maintainer to review it and run `ael lock`. This rule cannot be waived.",
+        statement: "Fires when code inside a bound `@ael-label` section differs from `.ael/ael.pins` or the base revision, loses its scope, or has fewer occurrences; it is an error and cannot be waived.",
+        fix: "Restore the code inside the `@ael-label` section. Keep its scope and location intact.",
+        escalate: "If the labeled section must change, ask the user to review it and update the pins. This rule cannot be waived.",
     },
     DriftVerifierModified => {
         slug: "drift/verifier-modified",
         category: Drift,
-        statement: "Fires when a verifier (a test or file bound in `verified_by`) was edited, moved or removed since `.ael/ael.lock` or the base revision without a matching `ael lock`; it is an error and cannot be waived.",
+        statement: "Fires when a verifier (a test or file bound in `verified_by`) was edited, moved or removed since `.ael/ael.pins` or the base revision without a matching `ael pin`; it is an error and cannot be waived.",
         fix: "Restore the bound test or proof file. To test new behavior, add a new test instead.",
-        escalate: "If the verifier must change, ask a maintainer to review it and run `ael lock`. This rule cannot be waived.",
+        escalate: "If the verifier must change, ask the user to review it and update the pins. This rule cannot be waived.",
     },
-    LockNeedsUpdate => {
-        slug: "lock/needs-update",
-        category: Lock,
-        statement: "Fires when `.ael/ael.lock` is missing, when a bound code signature, verifier, or label is not in the lock, when a locked code symbol moved to another file, or when the lock records a binding the spec no longer has; it is a warning and cannot be waived.",
-        fix: "No code change is needed. The lock does not record this binding yet. Do not edit `.ael/ael.lock` by hand.",
-        escalate: "Ask a maintainer to review the binding and run `ael lock`. This rule cannot be waived.",
+    PinNeedsUpdate => {
+        slug: "pin/needs-update",
+        category: Pin,
+        statement: "Fires when `.ael/ael.pins` is missing, when a bound code signature, verifier, or label is not pinned, when a pinned code symbol moved to another file, or when the pin file records a binding the spec no longer has; it is a warning and cannot be waived.",
+        fix: "No code change is needed. The pins do not match the current bindings.",
+        escalate: "For a first spec, review the bindings and run `ael pin`. For an existing spec, ask the user to review the bindings and update the pins. This rule cannot be waived.",
     },
     VerifyRerunRequired => {
         slug: "verify/rerun-required",
         category: Verify,
         statement: "Fires when lines changed since the base revision fall inside code anchored to an entity that `preserves` or `sanitizes` an invariant, so that invariant's verifiers should be rerun.",
         fix: "Check that the changed code still upholds this invariant, and run its verifiers.",
-        escalate: "If the invariant contract itself changed, update `.ael/` and refresh `.ael/ael.lock` after owner review.",
+        escalate: "If the invariant contract itself changed, update `.ael/` and refresh `.ael/ael.pins` after owner review.",
     },
     LintOrphanRequirement => {
         slug: "lint/orphan-requirement",
@@ -370,7 +370,7 @@ impl Rule {
             | RuleCategory::Security
             | RuleCategory::Bind
             | RuleCategory::Drift => Severity::Error,
-            RuleCategory::Lock | RuleCategory::Verify | RuleCategory::Lint => Severity::Warning,
+            RuleCategory::Pin | RuleCategory::Verify | RuleCategory::Lint => Severity::Warning,
         }
     }
 }

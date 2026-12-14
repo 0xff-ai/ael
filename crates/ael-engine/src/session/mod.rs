@@ -24,7 +24,10 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use ael_ast::{IgnoreFilter, SymbolIndex};
-use ael_model::{AgentDiagnostic, Diagnostic, EntityKey, Lockfile, Rule, Severity, Workspace};
+use ael_model::{
+    AgentDiagnostic, CheckPhases, Diagnostic, EntityKey, PhaseState, Pinfile, Rule, Severity,
+    Workspace,
+};
 use anyhow::{Context as _, anyhow, ensure};
 use gix::objs::tree::EntryKind;
 use tempfile::TempDir;
@@ -48,13 +51,19 @@ use crate::vet::{VetOptions, VetReport};
 
 pub use self::reports::{
     CheckOptions, CheckOutcome, CheckReport, EngineConfig, EvaluatedCheck, FindingId,
-    KnownFindings, LockDelta, LockReport, RefreshStatus, ShowEntityDetail, ShowQuery, ShowReport,
+    KnownFindings, PinDelta, PinReport, RefreshStatus, ShowEntityDetail, ShowQuery, ShowReport,
     SourceSlice, binding_guidance, split_reexport_location,
 };
 
 pub(crate) const MAX_SOURCE_BYTES: u64 = 2 * 1024 * 1024;
 const MAX_CHECK_BASELINES: usize = 8;
 type ChangeBaseResolutions = BTreeMap<GitRev, Result<String, String>>;
+
+/// Inputs specific to evaluating the exported Git tree for an incremental check.
+struct BaselineInputs<'a> {
+    pins: anyhow::Result<Option<Pinfile>>,
+    change_bases: &'a mut ChangeBaseResolutions,
+}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct CheckBaselineKey {
@@ -248,7 +257,11 @@ impl Engine {
         let mut change_bases = BTreeMap::new();
         let diagnostics = if baseline_root.is_dir() {
             let mut baseline = Self::new(EngineConfig::new(baseline_root))?;
-            match baseline.evaluate_check(opts, pinned, Some(pinned), Some(&mut change_bases)) {
+            let inputs = BaselineInputs {
+                pins: GitRepo::new(self.repo_root()).read_revision_pins(pinned),
+                change_bases: &mut change_bases,
+            };
+            match baseline.evaluate_check(opts, pinned, Some(pinned), Some(inputs)) {
                 Ok(base_report) => base_report.into_diagnostics(),
                 Err(EngineError::MissingSpec | EngineError::EmptySpec) => Vec::new(),
                 Err(err) => return Err(err),
@@ -287,7 +300,7 @@ impl Engine {
         opts: &CheckOptions,
         base: &GitRev,
         pinned_base: Option<&GitRev>,
-        mut change_bases: Option<&mut ChangeBaseResolutions>,
+        mut baseline: Option<BaselineInputs<'_>>,
     ) -> EngineResult<CheckReport> {
         let git = GitRepo::new(&self.config.repo_root);
         let make_readonly_blocked = |diags: &[Diagnostic]| CheckReport {
@@ -351,10 +364,11 @@ impl Engine {
         let git_cache = &mut self.git_cache;
 
         let mut change_report = change::evaluate_changes_with_base_loader(ws, &mut diags, |rev| {
-            let workspace = if let Some(bases) = change_bases.as_deref_mut()
+            let workspace = if let Some(inputs) = baseline.as_mut()
                 && gix::ObjectId::from_hex(rev.as_str().as_bytes()).is_err()
             {
-                let oid = bases
+                let oid = inputs
+                    .change_bases
                     .entry(rev.clone())
                     .or_insert_with(|| git.resolve_rev(rev).map_err(|err| format!("{err:#}")));
                 oid.as_ref().map_err(Clone::clone).and_then(|oid| {
@@ -377,10 +391,14 @@ impl Engine {
             })
         });
 
-        let mut code_verified = false;
+        let mut phases = CheckPhases {
+            spec_compile: PhaseState::Ran,
+            static_graph: PhaseState::Ran,
+            code_boundaries: PhaseState::Blocked,
+            drift_and_pins: PhaseState::Blocked,
+        };
         let mut forbidden_imports = None;
         if !diags.iter().any(|d| d.severity == Severity::Error) {
-            code_verified = true;
             let cached_base = if let Some(pinned) = pinned_base {
                 git_cache
                     .ensure_index(repo_root, pinned.as_str(), effective_ignore)
@@ -394,12 +412,23 @@ impl Engine {
                 display_rev: base,
                 cached_index: cached_base,
             };
+            let pins = match baseline {
+                Some(inputs) => inputs.pins,
+                None => SpecDir::new(repo_root).read_pins(),
+            };
             let code_outcome = bound.verify_code_detailed(
                 &base,
                 effective_ignore,
+                pins,
                 resolved_verifiers == total_verifiers,
                 Some(clean_sources),
             );
+            phases.code_boundaries = if code_outcome.source_checked {
+                PhaseState::Ran
+            } else {
+                PhaseState::Inapplicable
+            };
+            phases.drift_and_pins = PhaseState::Ran;
             let mut code_diags = code_outcome.diagnostics;
             let code_waivers = ws.apply_waivers(&mut code_diags);
             change_report.waived.extend(code_waivers.waived);
@@ -415,8 +444,7 @@ impl Engine {
             forbidden_imports = Some(code_outcome.forbidden_imports);
 
             diags.extend(code_diags);
-        }
-        if !code_verified {
+        } else {
             // Do not flag waivers as unused when code verification was skipped due to earlier errors.
             change_report.unused_waivers.clear();
         }
@@ -443,7 +471,7 @@ impl Engine {
                         .map(|entity| {
                             if matches!(
                                 raw.rule,
-                                Rule::LockNeedsUpdate | Rule::DriftSignatureChanged
+                                Rule::PinNeedsUpdate | Rule::DriftSignatureChanged
                             ) {
                                 bound.anchor_governing_decisions(entity)
                             } else {
@@ -471,6 +499,10 @@ impl Engine {
         Ok(CheckReport {
             strict: opts.strict,
             outcome: CheckOutcome::Evaluated(Box::new(EvaluatedCheck {
+                phases,
+                incremental_base: opts.incremental.then(|| {
+                    pinned_base.map_or_else(|| "none".to_owned(), |oid| format!("{base} ({oid})"))
+                }),
                 entities: ws.graph.entities.len(),
                 active_changes: ws.active_changes.clone(),
                 change_report,
@@ -534,12 +566,12 @@ impl Engine {
         let ws = self
             .live
             .ensure_workspace(&self.config.repo_root, &self.ael_dir)?;
-        let lock_status = match SpecDir::new(&self.config.repo_root).read_lock() {
-            Ok(Some(_)) => crate::map::MapLockStatus::Present,
-            Ok(None) => crate::map::MapLockStatus::Missing,
-            Err(_) => crate::map::MapLockStatus::Unreadable,
+        let pin_status = match SpecDir::new(&self.config.repo_root).read_pins() {
+            Ok(Some(_)) => crate::map::MapPinStatus::Present,
+            Ok(None) => crate::map::MapPinStatus::Missing,
+            Err(_) => crate::map::MapPinStatus::Unreadable,
         };
-        Ok(crate::map::MapReport::from_workspace(ws, lock_status))
+        Ok(crate::map::MapReport::from_workspace(ws, pin_status))
     }
 
     /// Build [`crate::contract::EditContractBatch`] edit contracts for one or more paths in a
@@ -555,8 +587,8 @@ impl Engine {
             .live
             .ensure_loaded(&self.config.repo_root, &self.ael_dir)?;
         let bound = BoundWorkspace::new(&self.config.repo_root, &ws.graph, index);
-        let lock = SpecDir::new(&self.config.repo_root)
-            .read_lock()
+        let pin = SpecDir::new(&self.config.repo_root)
+            .read_pins()
             .ok()
             .flatten();
         let corpus_status = if ws.compile_error_messages().is_empty() {
@@ -566,7 +598,7 @@ impl Engine {
         };
         Ok(crate::contract::EditContractBatch::for_paths_with_status(
             &bound,
-            lock.as_ref(),
+            pin.as_ref(),
             paths,
             corpus_status,
         ))
@@ -622,12 +654,12 @@ impl Engine {
             .ensure_loaded(&self.config.repo_root, &self.ael_dir)?;
         let bound =
             BoundWorkspace::new(&self.config.repo_root, &ws.graph, index).with_path_ignore(ignore);
-        let lock = SpecDir::new(&self.config.repo_root)
-            .read_lock()
+        let pin = SpecDir::new(&self.config.repo_root)
+            .read_pins()
             .ok()
             .flatten();
         Ok(ContextBuilder::new(&bound, *opts)
-            .with_lockfile(lock.as_ref())
+            .with_pinfile(pin.as_ref())
             .with_compile_errors(ws.compile_error_messages())
             .build(queries))
     }
@@ -759,7 +791,7 @@ impl Engine {
             ws_a,
             ws_b,
             drift_res.findings,
-            drift_res.locked_changes,
+            drift_res.pinned_changes,
             |findings| {
                 after_bound.dedup_signature_diagnostics(findings);
                 drift_res
@@ -1058,26 +1090,26 @@ impl Engine {
         })
     }
 
-    /// Recompute and atomically write `.ael/ael.lock` for all currently bound `code` symbol
+    /// Recompute and atomically write `.ael/ael.pins` for all currently bound `code` symbol
     /// signatures, verifiers, and `@ael-label` anchors.
     ///
-    /// The new lock is a `.ael/` change, so the next check against a base that contains `.ael/`
+    /// The new pin file is a `.ael/` change, so the next check against a base that contains `.ael/`
     /// needs it accepted.
     ///
     /// # Errors
-    /// Returns an error if `.ael/` is missing or fails to compile, or atomic lockfile I/O fails.
-    pub fn lock(&mut self) -> EngineResult<LockReport> {
+    /// Returns an error if `.ael/` is missing or fails to compile, or atomic pinfile I/O fails.
+    pub fn pin(&mut self) -> EngineResult<PinReport> {
         let (ws, index, _) = self
             .live
             .ensure_loaded(&self.config.repo_root, &self.ael_dir)?;
         if let Some(msg) = ws.compile_error_summary() {
             return Err(EngineError::Compile(anyhow!(
-                "refusing to update `.ael/ael.lock` with incomplete spec:\n{msg}"
+                "refusing to update `.ael/ael.pins` with incomplete spec:\n{msg}"
             )));
         }
         let bound = BoundWorkspace::new(&self.config.repo_root, &ws.graph, index);
         // Narrow preflight: verify candidate workspace soundness (`bind/broken-anchor` and
-        // `bind/missing-verifier`) without reading the prior lockfile so corrupt lockfiles recover
+        // `bind/missing-verifier`) without reading the prior pinfile so corrupt pinfiles recover
         // cleanly.
         let anchor_errors: Vec<String> = bound
             .verify_anchors()
@@ -1097,47 +1129,47 @@ impl Engine {
                 .map(|n| format!("\n  - ... and {n} more anchor/verifier error(s)"))
                 .unwrap_or_default();
             return Err(EngineError::Compile(anyhow!(
-                "refusing to update `.ael/ael.lock` with unresolved anchors or verifiers:\n{}{extra}",
+                "refusing to update `.ael/ael.pins` with unresolved anchors or verifiers:\n{}{extra}",
                 shown.join("\n")
             )));
         }
         let spec_dir = SpecDir::new(&self.config.repo_root);
-        let prior_lock = spec_dir.read_lock().ok().flatten();
-        let lock = bound.compute_lock();
-        let delta = LockDelta::between(prior_lock.as_ref(), &lock);
-        spec_dir.write_lock(&lock).map_err(EngineError::Io)?;
-        Ok(LockReport {
-            path: drift::LOCK_REL_PATH.to_string(),
-            entities: lock.entities.len(),
-            signatures: lock.total_signatures(),
-            verifiers: lock.total_verifiers(),
-            labels: lock.total_labels(),
+        let prior_pin = spec_dir.read_pins().ok().flatten();
+        let pin = bound.compute_pins();
+        let delta = PinDelta::between(prior_pin.as_ref(), &pin);
+        spec_dir.write_pins(&pin).map_err(EngineError::Io)?;
+        Ok(PinReport {
+            path: drift::PINS_REL_PATH.to_string(),
+            entities: pin.entities.len(),
+            signatures: pin.total_signatures(),
+            verifiers: pin.total_verifiers(),
+            labels: pin.total_labels(),
             delta: Some(delta),
         })
     }
 
-    /// True when `.ael/ael.lock` exists and equals what `ael lock` would write now.
+    /// True when `.ael/ael.pins` exists and equals what `ael pin` would write now.
     ///
     /// # Errors
-    /// Returns an error if `.ael/` is missing or fails to compile, or if `.ael/ael.lock` cannot
+    /// Returns an error if `.ael/` is missing or fails to compile, or if `.ael/ael.pins` cannot
     /// be read or parsed.
-    pub fn lock_is_current(&mut self) -> EngineResult<bool> {
+    pub fn pins_are_current(&mut self) -> EngineResult<bool> {
         let (ws, index, _) = self
             .live
             .ensure_loaded(&self.config.repo_root, &self.ael_dir)?;
         if let Some(msg) = ws.compile_error_summary() {
             return Err(EngineError::Compile(anyhow!(
-                "cannot compare `.ael/ael.lock` with an incomplete spec:\n{msg}"
+                "cannot compare `.ael/ael.pins` with an incomplete spec:\n{msg}"
             )));
         }
-        let Some(lock) = SpecDir::new(&self.config.repo_root)
-            .read_lock()
+        let Some(pin) = SpecDir::new(&self.config.repo_root)
+            .read_pins()
             .map_err(EngineError::Io)?
         else {
             return Ok(false);
         };
         let bound = BoundWorkspace::new(&self.config.repo_root, &ws.graph, index);
-        Ok(bound.compute_lock() == lock)
+        Ok(bound.compute_pins() == pin)
     }
 
     /// Return compact Git branch, HEAD OID, and dirty state for this workspace.
@@ -1344,8 +1376,8 @@ fn git_os_str(bytes: &[u8]) -> anyhow::Result<&OsStr> {
     Ok(OsStr::new(std::str::from_utf8(bytes)?))
 }
 
-impl LockDelta {
-    fn between(prior: Option<&Lockfile>, next: &Lockfile) -> Self {
+impl PinDelta {
+    pub(crate) fn between(prior: Option<&Pinfile>, next: &Pinfile) -> Self {
         let mut delta = Self::default();
         let mut all_entities: BTreeSet<&EntityKey> = BTreeSet::new();
         if let Some(p) = prior {

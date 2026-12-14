@@ -76,7 +76,7 @@ function CodeAnchorView({ anchor }: { anchor: CodeAnchor }) {
             file={anchor.file}
             start={anchor.start}
             end={anchor.end}
-            locked={anchor.locked}
+            pinned={anchor.pinned}
           />
           {links === 'workbench' && (
             <button

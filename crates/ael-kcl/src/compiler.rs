@@ -59,6 +59,21 @@ pub fn init_workspace_with_ignores(
     packs: &[PackId],
     ignores: &[String],
 ) -> Result<InitReport> {
+    let configured = ignores.iter().any(|glob| !glob.trim().is_empty());
+    init_workspace(repo_root, name, packs, configured.then_some(ignores))
+}
+
+/// Scaffold a workspace. Pass an explicit ignore list, even if empty, to expose
+/// the setting in the generated manifest.
+///
+/// # Errors
+/// Returns an error on an existing manifest or if workspace creation fails.
+pub fn init_workspace(
+    repo_root: &Path,
+    name: Option<&str>,
+    packs: &[PackId],
+    ignores: Option<&[String]>,
+) -> Result<InitReport> {
     let ael_dir = repo_root.join(".ael");
     reject_if_symlink(&ael_dir)?;
     let manifest_path = ael_dir.join("kcl.mod");
@@ -77,6 +92,7 @@ pub fn init_workspace_with_ignores(
     let enabled_packs: BTreeSet<PackId> = packs.iter().copied().collect();
     let ordered_packs: Vec<PackId> = enabled_packs.iter().copied().collect();
     let ordered_ignores: Vec<String> = ignores
+        .unwrap_or_default()
         .iter()
         .map(|s| s.trim())
         .filter(|s| !s.is_empty())
@@ -85,7 +101,11 @@ pub fn init_workspace_with_ignores(
         .into_iter()
         .collect();
 
-    let manifest = render_manifest(&package_name, &ordered_packs, &ordered_ignores);
+    let manifest = manifest_text(
+        &package_name,
+        &ordered_packs,
+        ignores.map(|_| ordered_ignores.as_slice()),
+    );
 
     fs::write(&manifest_path, &manifest)?;
     let mut created_files = vec![manifest_path];
@@ -117,10 +137,14 @@ pub fn init_workspace_with_ignores(
 /// template. Callers pass `packs` and `ignores` already sorted and deduplicated.
 #[must_use]
 pub fn render_manifest(package_name: &str, packs: &[PackId], ignores: &[String]) -> String {
+    manifest_text(package_name, packs, Some(ignores))
+}
+
+fn manifest_text(package_name: &str, packs: &[PackId], ignores: Option<&[String]>) -> String {
     let mut manifest = format!(
         "[package]\nname = \"{package_name}\"\nedition = \"{KCL_EDITION}\"\nversion = \"0.1.0\"\n\n[dependencies]\nael = {{ path = \".gen/ael\" }}\npacks = {{ path = \".gen/packs\" }}\n"
     );
-    if !packs.is_empty() || !ignores.is_empty() {
+    if !packs.is_empty() || ignores.is_some() {
         manifest.push_str("\n[ael]\n");
         if !packs.is_empty() {
             let quoted: Vec<String> = packs
@@ -129,7 +153,8 @@ pub fn render_manifest(package_name: &str, packs: &[PackId], ignores: &[String])
                 .collect();
             let _ = writeln!(manifest, "packs = [{}]", quoted.join(", "));
         }
-        if !ignores.is_empty() {
+        if let Some(ignores) = ignores {
+            manifest.push_str("# Repository-relative globs excluded from source indexing.\n");
             let quoted: Vec<String> = ignores
                 .iter()
                 .map(|ig| toml::Value::String(ig.clone()).to_string())
@@ -203,6 +228,14 @@ fn infer_name_from_go_mod(repo_root: &Path) -> Option<String> {
             .unwrap_or(without_comment)
             .trim()
             .trim_end_matches('/');
+        let unquoted = unquoted
+            .rsplit_once('/')
+            .filter(|(_, suffix)| {
+                suffix.strip_prefix('v').is_some_and(|digits| {
+                    !digits.is_empty() && digits.bytes().all(|b| b.is_ascii_digit())
+                })
+            })
+            .map_or(unquoted, |(path, _)| path);
         if let Some(seg) = unquoted.rsplit('/').next().filter(|s| !s.is_empty()) {
             return Some(seg.to_owned());
         }

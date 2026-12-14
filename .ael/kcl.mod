@@ -1,5 +1,5 @@
 [package]
-name = "ael"
+name = "agentic_engineering_language"
 edition = "v0.13.3"
 version = "0.1.0"
 
@@ -8,13 +8,5 @@ ael = { path = ".gen/ael" }
 packs = { path = ".gen/packs" }
 
 [ael]
-packs = ["security"]
-ignore = [
-    "crates/ael-testkit/**",
-    "ui/playwright.config.ts",
-    "ui/playwright.pages.config.ts",
-    "ui/src/atlas/testing.ts",
-    "ui/src/diagrams/testing.ts",
-    "ui/src/testing/**",
-    "ui/vite.config.ts",
-]
+# Repository-relative globs excluded from source indexing.
+ignore = ["ui/src/ael/schema.generated.ts", "crates/ael-testkit/fixtures/**"]

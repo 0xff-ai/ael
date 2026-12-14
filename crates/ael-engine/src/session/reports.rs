@@ -71,9 +71,12 @@ pub struct CheckOptions {
     pub incremental: bool,
 }
 
-/// Full evaluation payload when a workspace was compiled and verified.
+/// Workspace evaluation with phase state independent of incremental filtering.
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 pub struct EvaluatedCheck {
+    pub phases: ael_model::CheckPhases,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub incremental_base: Option<String>,
     pub entities: usize,
     pub active_changes: Vec<Change>,
     #[serde(flatten)]
@@ -94,7 +97,7 @@ pub struct EvaluatedCheck {
 pub enum CheckOutcome {
     /// Read-only `.ael/` check failed before/instead of full workspace evaluation.
     ReadonlySpecBlocked { diagnostics: Vec<AgentDiagnostic> },
-    /// Full workspace and code verification ran to completion.
+    /// The workspace was evaluated, possibly with blocked source checks.
     // Embed the payload so a flattened report closes over both the payload and envelope fields.
     #[schemars(with = "EvaluatedCheck")]
     Evaluated(Box<EvaluatedCheck>),
@@ -249,7 +252,13 @@ impl CheckReport {
         });
     }
 
-    /// Whether the reported findings pass under the current strictness.
+    /// Earlier errors prevented verification, even if the baseline also had those errors.
+    #[must_use]
+    pub fn verification_blocked(&self) -> bool {
+        self.evaluated().is_some_and(|eval| eval.phases.blocked())
+    }
+
+    /// Whether all required phases completed and the findings pass under the current strictness.
     #[must_use]
     pub fn passed(&self) -> bool {
         match &self.outcome {
@@ -259,7 +268,9 @@ impl CheckReport {
                     .diagnostics
                     .iter()
                     .any(|d| d.severity == Severity::Error);
-                !has_errors && (!self.strict || eval.diagnostics.is_empty())
+                !eval.phases.blocked()
+                    && !has_errors
+                    && (!self.strict || eval.diagnostics.is_empty())
             }
         }
     }
@@ -333,22 +344,22 @@ pub struct SourceSlice {
     pub lines: Vec<String>,
 }
 
-/// Changes between the prior `.ael/ael.lock` and the newly written one: every added, removed,
+/// Changes between the prior `.ael/ael.pins` and the newly written one: every added, removed,
 /// or updated signature, verifier, and label, each of which needs review.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub struct LockDelta {
+pub struct PinDelta {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub items: Vec<String>,
 }
 
-/// Structured report returned by [`crate::Engine::lock`].
+/// Structured report returned by [`crate::Engine::pin`].
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct LockReport {
+pub struct PinReport {
     pub path: String,
     pub entities: usize,
     pub signatures: usize,
     pub verifiers: usize,
     pub labels: usize,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub delta: Option<LockDelta>,
+    pub delta: Option<PinDelta>,
 }

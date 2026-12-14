@@ -10,7 +10,7 @@ use ael_model::{Entity, VerifierRef};
 
 use crate::bound::AnchorResolution;
 use crate::context::{
-    AnchorLockKind, CodeSnippet, ContextBuilder, ResolvedAnchor, SnippetOptions, UnresolvedAnchor,
+    AnchorPinKind, CodeSnippet, ContextBuilder, ResolvedAnchor, SnippetOptions, UnresolvedAnchor,
 };
 use crate::session::MAX_SOURCE_BYTES;
 
@@ -26,9 +26,7 @@ impl ContextBuilder<'_> {
         let mut unresolved = BTreeSet::new();
 
         for entity in entities {
-            let locked_entity = self
-                .lockfile
-                .and_then(|lock| lock.entities.get(&entity.key));
+            let pinned_entity = self.pinfile.and_then(|pin| pin.entities.get(&entity.key));
 
             if entity.key.kind.is_anchorable() {
                 for sym in graph.symbol_refs(&entity.key) {
@@ -36,14 +34,14 @@ impl ContextBuilder<'_> {
                     match resolution {
                         AnchorResolution::Unique(span) => {
                             let canonical = span.canonical_name();
-                            let locked = locked_entity
+                            let pinned = pinned_entity
                                 .is_some_and(|le| le.signatures.contains_key(canonical.as_ref()))
-                                .then_some(AnchorLockKind::Signature);
+                                .then_some(AnchorPinKind::Signature);
                             matched_spans.push((
                                 &entity.key,
                                 sym.to_string(),
                                 span,
-                                locked,
+                                pinned,
                                 sym.purpose.clone(),
                             ));
                         }
@@ -63,16 +61,16 @@ impl ContextBuilder<'_> {
                     match resolution {
                         AnchorResolution::Unique(span) => {
                             let canonical = span.canonical_name();
-                            let locked = locked_entity
+                            let pinned = pinned_entity
                                 .is_some_and(|le| {
                                     le.verifier_symbols.contains_key(canonical.as_ref())
                                 })
-                                .then_some(AnchorLockKind::Verifier);
+                                .then_some(AnchorPinKind::Verifier);
                             matched_spans.push((
                                 &entity.key,
                                 sym.to_string(),
                                 span,
-                                locked,
+                                pinned,
                                 sym.purpose.clone(),
                             ));
                         }
@@ -101,14 +99,14 @@ impl ContextBuilder<'_> {
                             });
                         }
                     } else {
-                        let locked = locked_entity
+                        let pinned = pinned_entity
                             .is_some_and(|le| le.labels.contains_key(&label.tag))
-                            .then_some(AnchorLockKind::Label);
+                            .then_some(AnchorPinKind::Label);
                         for label_span in matches {
                             matched_labels.push((
                                 &entity.key,
                                 label_span,
-                                locked,
+                                pinned,
                                 label.purpose.clone(),
                             ));
                         }
@@ -134,7 +132,7 @@ impl ContextBuilder<'_> {
             .unwrap_or_default();
 
         let mut resolved = BTreeSet::new();
-        for (entity_key, anchor, span, locked, purpose) in matched_spans {
+        for (entity_key, anchor, span, pinned, purpose) in matched_spans {
             let dirty = dirty_by_file
                 .get(span.file.as_str())
                 .is_some_and(|lines| span.span.intersects(lines));
@@ -146,11 +144,11 @@ impl ContextBuilder<'_> {
                 end_line: span.end_line(),
                 qualified: span.canonical_name().into_owned(),
                 dirty,
-                locked,
+                pinned,
                 purpose,
             });
         }
-        for (entity_key, label_span, locked, purpose) in matched_labels {
+        for (entity_key, label_span, pinned, purpose) in matched_labels {
             let dirty = dirty_by_file
                 .get(label_span.file.as_str())
                 .is_some_and(|lines| lines.contains(&label_span.line));
@@ -163,7 +161,7 @@ impl ContextBuilder<'_> {
                 end_line: label_span.line,
                 qualified: display,
                 dirty,
-                locked,
+                pinned,
                 purpose,
             });
         }
@@ -191,12 +189,12 @@ impl ContextBuilder<'_> {
             .collect();
         // Prioritize code/label anchors ahead of verifier anchors for deterministic, high-signal snippets.
         eligible.sort_by_key(|a| {
-            let lock_rank = match a.locked {
-                Some(AnchorLockKind::Signature) | None => 0u8,
-                Some(AnchorLockKind::Label) => 1,
-                Some(AnchorLockKind::Verifier) => 2,
+            let pin_rank = match a.pinned {
+                Some(AnchorPinKind::Signature) | None => 0u8,
+                Some(AnchorPinKind::Label) => 1,
+                Some(AnchorPinKind::Verifier) => 2,
             };
-            (lock_rank, &a.file, a.start_line, &a.anchor)
+            (pin_rank, &a.file, a.start_line, &a.anchor)
         });
 
         let mut seen_spans = BTreeSet::new();

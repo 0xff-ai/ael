@@ -32,7 +32,7 @@ describe('groupDiagnostics', () => {
       'security',
       'bind',
       'drift',
-      'lock',
+      'pin',
       'lint',
     ]);
   });

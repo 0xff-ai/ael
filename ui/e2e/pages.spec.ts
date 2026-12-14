@@ -285,7 +285,7 @@ test('findings and label anchors sit on their lines; the tree marks the file and
       end_line: 640,
       entity: { kind: 'component', id: 'pager' },
       file: 'src/pager.c',
-      locked: 'label',
+      pinned: 'label',
       purpose: 'Hot-journal rollback on open.',
       qualified: '@ael-label hot_journal',
     });

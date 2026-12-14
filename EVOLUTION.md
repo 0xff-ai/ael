@@ -43,7 +43,7 @@ Expect changes across the language, schemas, CLI, integrations, and machine-read
 
 We aim to keep upgrades straightforward, explain significant changes in the [Changelog](https://ael.sh/changelog), and provide migration instructions you can hand to your coding agent.
 
-If you're using AEL in CI, pin the same version locally and in CI. When upgrading, run the new binary against your existing spec and lockfile. Review new findings and any changes to the spec or lockfile before adopting the new version.
+If you're using AEL in CI, pin the same version locally and in CI. When upgrading, run the new binary against your existing spec and pin file. Review new findings and any changes to the spec or pin file before adopting the new version.
 
 The `main` branch often contains work ahead of the latest published release. Run `ael doc` for documentation that matches your installed binary.
 

@@ -1,12 +1,13 @@
 //! Read-only `.ael/` directory verification (`spec/readonly`) on [`GitRepo`].
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::fs;
 
 use ael_ast::normalize_repo_path;
 use ael_model::{Diagnostic, Rule, SourceLoc};
 use anyhow::{Context, Result, bail};
 use gix::bstr::ByteSlice as _;
+use similar::{ChangeTag, TextDiff};
 use walkdir::WalkDir;
 
 use crate::git::{GitRepo, GitRev};
@@ -87,7 +88,7 @@ impl GitRepo<'_> {
         };
 
         let mut expected: BTreeMap<String, Vec<u8>> = BTreeMap::new();
-        let mut offending: BTreeSet<String> = BTreeSet::new();
+        let mut offending = BTreeMap::new();
 
         let entries = base_ael_tree
             .traverse()
@@ -101,7 +102,7 @@ impl GitRepo<'_> {
                 continue;
             }
             if !entry.mode.is_blob() {
-                offending.insert(format!(".ael/{rel}"));
+                offending.insert(format!(".ael/{rel}"), None);
                 continue;
             }
             let obj = repo
@@ -118,7 +119,7 @@ impl GitRepo<'_> {
         let ael_dir_ok = match fs::symlink_metadata(&ael_dir) {
             Ok(meta) => {
                 if meta.file_type().is_symlink() || !meta.is_dir() {
-                    offending.insert(".ael".to_string());
+                    offending.insert(".ael".to_string(), None);
                     false
                 } else {
                     true
@@ -132,18 +133,13 @@ impl GitRepo<'_> {
 
         for (rel, expected_bytes) in &expected {
             if !ael_dir_ok {
-                offending.insert(format!(".ael/{rel}"));
+                offending.insert(format!(".ael/{rel}"), None);
                 continue;
             }
             let disk_path = ael_dir.join(rel);
-            let unchanged = match fs::symlink_metadata(&disk_path) {
-                Ok(meta) if !meta.file_type().is_symlink() && meta.is_file() => {
-                    fs::read(&disk_path).ok().as_deref() == Some(expected_bytes.as_slice())
-                }
-                _ => false,
-            };
-            if !unchanged {
-                offending.insert(format!(".ael/{rel}"));
+            let current = crate::git::read_worktree_file_bytes(&disk_path);
+            if current.as_ref() != Some(expected_bytes) {
+                offending.insert(format!(".ael/{rel}"), current);
             }
         }
 
@@ -168,7 +164,7 @@ impl GitRepo<'_> {
                 let rel_lossy = rel_path.to_string_lossy();
                 let rel_norm = normalize_repo_path(&rel_lossy).into_owned();
                 if entry.file_type().is_symlink() {
-                    offending.insert(format!(".ael/{rel_norm}"));
+                    offending.insert(format!(".ael/{rel_norm}"), None);
                     continue;
                 }
                 if entry.file_type().is_dir() {
@@ -179,30 +175,91 @@ impl GitRepo<'_> {
                     .map(normalize_repo_path)
                     .is_some_and(|s| expected.contains_key(s.as_ref()));
                 if !is_expected_utf8 {
-                    offending.insert(format!(".ael/{rel_norm}"));
+                    offending.insert(
+                        format!(".ael/{rel_norm}"),
+                        crate::git::read_worktree_file_bytes(entry.path()),
+                    );
                 }
             }
         }
 
-        Ok(offending
+        if offending.is_empty() {
+            return Ok(Vec::new());
+        }
+        let matches_head = self.head_matcher(&repo)?;
+        offending
             .into_iter()
-            .map(|path| {
-                Diagnostic::new(
+            .map(|(path, current)| {
+                let prior = path.strip_prefix(".ael/").and_then(|rel| expected.get(rel));
+                let current = current.as_deref();
+                let state =
+                    if (prior.is_some() || current.is_some()) && matches_head(&path, current)? {
+                        "committed change"
+                    } else {
+                        "uncommitted edit"
+                    };
+                let (line, summary) = change_summary(&path, prior.map(Vec::as_slice), current);
+                Ok(Diagnostic::new(
                     Rule::SpecReadonly,
-                    format!(
-                        "read-only `.ael/` specification violated by `{path}` (relative to `{display_rev}`)"
-                    ),
+                    format!("{state} to `{path}` (relative to `{display_rev}`): {summary}"),
                 )
                 .with_loc(Some(SourceLoc {
-                    file: std::path::PathBuf::from(&path),
-                    line: 1,
-                }))
+                    file: path.into(),
+                    line,
+                })))
             })
-            .collect())
+            .collect()
     }
 }
 
 fn is_gen_rel(path: &str) -> bool {
     let norm = path.trim_end_matches('/');
     norm == ".gen" || norm.starts_with(".gen/")
+}
+
+fn change_summary(path: &str, old: Option<&[u8]>, new: Option<&[u8]>) -> (u64, String) {
+    let before = String::from_utf8_lossy(old.unwrap_or_default());
+    let after = String::from_utf8_lossy(new.unwrap_or_default());
+    let diff = TextDiff::from_lines(&before, &after);
+    let mut line = None;
+    let mut changes = Vec::new();
+    let mut count = 0;
+    for change in diff.iter_all_changes() {
+        let sign = match change.tag() {
+            ChangeTag::Equal => continue,
+            ChangeTag::Delete => "-",
+            ChangeTag::Insert => "+",
+        };
+        line.get_or_insert_with(|| change.new_index().or(change.old_index()).unwrap() as u64 + 1);
+        count += 1;
+        if changes.len() < 4 {
+            let item: String = change
+                .value()
+                .trim()
+                .chars()
+                .filter(|c| !c.is_control())
+                .take(120)
+                .collect();
+            changes.push(format!("{sign} {item}"));
+        }
+    }
+    let line = line.unwrap_or(1);
+    if path == crate::spec_fs::PINS_REL_PATH {
+        let parse = |bytes| serde_json::from_slice::<ael_model::Pinfile>(bytes).ok();
+        if let (Some(prior), Some(current)) =
+            (parse(old.unwrap_or(b"{}")), parse(new.unwrap_or(b"{}")))
+        {
+            let delta = crate::session::PinDelta::between(Some(&prior), &current);
+            if !delta.items.is_empty() {
+                return (line, delta.items.join(", "));
+            }
+        }
+    }
+    if count > changes.len() {
+        changes.push(format!("{} more lines", count - changes.len()));
+    }
+    if changes.is_empty() {
+        changes.push("file added, removed or replaced".into());
+    }
+    (line, changes.join(" | "))
 }

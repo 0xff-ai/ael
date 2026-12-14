@@ -1,3 +1,5 @@
+mod support;
+
 use std::fs;
 use std::os::unix::fs::{PermissionsExt, symlink};
 use std::path::Path;
@@ -311,12 +313,7 @@ fn ael_allow_spec_edit_commit_accepts_a_valid_policy_edit() {
 
     let refused = commit(&repo, tmp.path());
     assert_eq!(refused.status.code(), Some(1), "{}", diagnostics(&refused));
-    assert!(
-        diagnostics(&refused).contains("spec/readonly")
-            && diagnostics(&refused).contains("git -c ael.allowSpecEdit=true commit"),
-        "{}",
-        diagnostics(&refused)
-    );
+    support::assert_human_review(&diagnostics(&refused));
     let accepted = run(
         &repo,
         "git",

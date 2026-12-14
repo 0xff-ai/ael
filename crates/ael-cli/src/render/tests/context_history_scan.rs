@@ -1,7 +1,7 @@
 use std::collections::BTreeSet;
 
 use ael_engine::{
-    AnchorLockKind, BoundWorkspace, ContextEnvelope, ContextOptions, ContextScope,
+    AnchorPinKind, BoundWorkspace, ContextEnvelope, ContextOptions, ContextScope,
     DEFAULT_HISTORY_COMMIT_LIMIT, Engine, EngineConfig, HistoryGitProvenance, HistoryReport,
     ProvenanceEvent, RepoScan, ScanOptions, ShowEntityDetail, ShowReport, SnippetOptions,
 };
@@ -326,7 +326,7 @@ security.Label(ref.component("vault").operation("unseal")) { sanitizes = [ref.in
 }
 
 #[test]
-fn context_test_file_checks_reverse_lookup_locked_badges_and_config_description() {
+fn context_test_file_checks_reverse_lookup_pinned_badges_and_config_description() {
     let (mut repo, mut engine) = engine_with(
         &kcl(r#"
 ael.Component("ledger") {
@@ -380,22 +380,22 @@ impl.Bind(ref.invariant("wal_before_balance")) {
         ],
     );
     repo.commit("baseline");
-    engine.lock().expect("lockfile generation");
+    engine.pin().expect("pinfile generation");
 
-    // The invariant's context marks the locked check, label and code anchors.
+    // The invariant's context marks the pinned check, label and code anchors.
     let inv_key = key(EntityKind::Invariant, "wal_before_balance");
     let test_env = engine
         .context(&[inv_key.to_string()], &ContextOptions::default())
         .unwrap();
     for (kind, file) in [
-        (AnchorLockKind::Verifier, "tests/ledger_tests.rs"),
-        (AnchorLockKind::Label, "src/ledger/mod.rs"),
+        (AnchorPinKind::Verifier, "tests/ledger_tests.rs"),
+        (AnchorPinKind::Label, "src/ledger/mod.rs"),
     ] {
         assert!(
             test_env
                 .resolved_anchors
                 .iter()
-                .any(|a| a.entity == inv_key && a.locked == Some(kind) && a.file == file),
+                .any(|a| a.entity == inv_key && a.pinned == Some(kind) && a.file == file),
             "missing {kind:?} anchor at {file}: {:?}",
             test_env.resolved_anchors
         );
@@ -403,9 +403,9 @@ impl.Bind(ref.invariant("wal_before_balance")) {
     assert_md(
         &render::context(&test_env),
         &[
-            "[LOCKED: verifier]",
-            "[LOCKED: label]",
-            "[LOCKED: signature]",
+            "[PINNED: verifier]",
+            "[PINNED: label]",
+            "[PINNED: signature]",
         ],
         &[],
     );
@@ -484,7 +484,7 @@ ael.Flow("hot_loop") {
             ("tests/hot_test.rs", "#[test]\nfn test_no_blocking() {}\n"),
         ],
     );
-    engine.lock().unwrap();
+    engine.pin().unwrap();
 
     let opts = ContextOptions {
         snippets: Some(SnippetOptions::default()),
@@ -680,7 +680,11 @@ ael.Decision("use_wal") {
         Some("Torn writes on crash.")
     );
     let decision_md = render::history::item(&decision, false);
-    assert_md(&decision_md, &["Rejected alternatives", "in_place"], &[]);
+    assert_md(
+        &decision_md,
+        &["Rejected alternatives", "in_place"],
+        &["## Governing decisions", "\n\n\n"],
+    );
 
     // A non-Git directory degrades to `HistoryGitProvenance::Unavailable`.
     let non_git = TestRepo::non_git();
@@ -945,6 +949,25 @@ fn scan_report_scopes_sections_and_renders_anchor_recipes() {
         .map(|g| g.group.as_str())
         .collect();
     assert_eq!(groups, ["crates/journal"]);
+    assert_eq!(scoped.build_units.total, 1);
+    assert_eq!(scoped.build_units.items[0].name, "journal");
+    assert_md(
+        &render::scan(&scoped),
+        &["1 unit omitted"],
+        &["crates/billing"],
+    );
+    let file_scan = engine
+        .scan_jsonl(&ScanOptions {
+            path: Some("crates/journal/src/manager.rs".into()),
+            ..Default::default()
+        })
+        .unwrap();
+    let units: Vec<_> = jsonl_rows(&file_scan)
+        .into_iter()
+        .filter(|row| row["record_type"] == "unit")
+        .map(|row| row["name"].clone())
+        .collect();
+    assert_eq!(units, ["journal"]);
     let symbols = &scoped.symbols.as_ref().unwrap().items;
     assert!(
         symbols

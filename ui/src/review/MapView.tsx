@@ -1,4 +1,4 @@
-import type { MapLockStatus, MapReport } from '../ael/schema';
+import type { MapPinStatus, MapReport } from '../ael/schema';
 import { Stamp } from '../atoms';
 import {
   ContractField,
@@ -9,7 +9,7 @@ import {
 } from './contractParts';
 import { Section } from './parts';
 
-const LOCK_LABEL: Record<MapLockStatus, string> = {
+const PIN_LABEL: Record<MapPinStatus, string> = {
   present: 'present (unverified)',
   missing: 'missing',
   unreadable: 'unreadable',
@@ -29,8 +29,8 @@ export function MapView({ map }: { map: MapReport }) {
         <ContractText>{map.system}</ContractText>
       </header>
       <dl className="flex flex-col gap-1.5">
-        <ContractField label="Lock">
-          <Stamp tone="inherited">{LOCK_LABEL[map.lock_status]}</Stamp>
+        <ContractField label="Pins">
+          <Stamp tone="inherited">{PIN_LABEL[map.pin_status]}</Stamp>
         </ContractField>
         {map.corpus_status === 'partial' && (
           <ContractField label="Spec">

@@ -5,7 +5,7 @@ pub mod diagnostics;
 pub mod diff;
 pub mod entity;
 pub mod graph;
-pub mod lock;
+pub mod pin;
 pub mod rule;
 mod rules;
 pub mod views;
@@ -31,20 +31,21 @@ pub use graph::{
     ConfigGateSpec, Edge, EdgeRel, ForbiddenOrigin, Graph, OpTransitiveClosure, ParsedBound,
     ParsedTradeoff, ResolveEntityError,
 };
-pub use lock::{LockedEntity, LockedFile, LockedLabel, LockedSignature, LockedSymbol, Lockfile};
+pub use pin::{Pinfile, PinnedEntity, PinnedFile, PinnedLabel, PinnedSignature, PinnedSymbol};
 pub use rule::{Rule, RuleCategory};
 pub use rules::FlowTraversal;
 pub use strum::VariantArray;
 pub use views::{
-    AlsoInScopeDto, AnchorLockKind, AnchoredSymbolDto, BoundVerifierDto, ChangeRelation,
-    CodeSnippet, ComponentDeps, ContextEnvelope, ContextScope, ContractNoteCode, ContractNoteDto,
-    CorpusStatus, CoverageSummary, DEFAULT_HISTORY_COMMIT_LIMIT, DecisionRefDto, EditContract,
-    EditContractBatch, EditContractItem, EffectForbidDto, EffectiveForbid, EntityConfigGate,
-    FileKind, ForbidRuleDto, GitCommitSummary, GitHistoryStatus, GitRefSummary, GitRevisions,
-    GitState, HistoryAssumption, HistoryBatch, HistoryBatchItem, HistoryChange,
-    HistoryGitProvenance, HistoryReport, ItemError, ItemErrorCode, LockState, MIN_SHALLOW_COMMITS,
-    MapComponent, MapEffectForbid, MapLockStatus, MapReport, MapRule, OperationContractDto,
-    OperationFootprint, OwnerRef, ProvenanceCommit, ProvenanceEvent, RenderedContext,
-    ResolvedAnchor, ScopeLevel, ScopedRuleDto, ShowEntityDetail, UnresolvedAnchor,
+    AlsoInScopeDto, AnchorPinKind, AnchoredSymbolDto, BoundVerifierDto, ChangeRelation,
+    CheckPhases, CodeSnippet, ComponentDeps, ContextEnvelope, ContextScope, ContractNoteCode,
+    ContractNoteDto, CorpusStatus, CoverageSummary, DEFAULT_HISTORY_COMMIT_LIMIT, DecisionRefDto,
+    EditContract, EditContractBatch, EditContractItem, EffectForbidDto, EffectiveForbid,
+    EntityConfigGate, FileKind, ForbidRuleDto, GitCommitSummary, GitHistoryStatus, GitRefSummary,
+    GitRevisions, GitState, HistoryAssumption, HistoryBatch, HistoryBatchItem, HistoryChange,
+    HistoryGitProvenance, HistoryReport, ItemError, ItemErrorCode, MIN_SHALLOW_COMMITS,
+    MapComponent, MapEffectForbid, MapPinStatus, MapReport, MapRule, OperationContractDto,
+    OperationFootprint, OwnerRef, OwnershipOutcome, PhaseState, PinState, ProvenanceCommit,
+    ProvenanceEvent, RenderedContext, ResolvedAnchor, ScopeLevel, ScopedRuleDto, ShowEntityDetail,
+    UnresolvedAnchor,
 };
 pub use workspace::{Change, Waiver, WaiverRule, Workspace};

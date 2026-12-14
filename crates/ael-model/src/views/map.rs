@@ -7,6 +7,7 @@ use serde::{Deserialize, Serialize};
 use super::reference_ids;
 use crate::entity::{
     ComponentSpec, ConfigGate, Effect, EffectSpec, Entity, EntityBody, EntityKey, EntityKind,
+    EntityLayer,
 };
 use crate::graph::{Graph, ParsedBound};
 use crate::workspace::Workspace;
@@ -20,29 +21,29 @@ pub enum CorpusStatus {
     Partial,
 }
 
-/// Whether `.ael/ael.lock` could be read. The map does not compare it with the code.
+/// Whether `.ael/ael.pins` could be read. The map does not compare it with the code.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-pub enum MapLockStatus {
+pub enum MapPinStatus {
     Present,
     Missing,
     Unreadable,
 }
 
-impl MapLockStatus {
+impl MapPinStatus {
     /// Human-readable status label rendered in the system map header.
     #[must_use]
     pub const fn label(self) -> &'static str {
         match self {
-            Self::Present => "present (unverified)",
+            Self::Present => "present",
             Self::Missing => "missing",
             Self::Unreadable => "unreadable",
         }
     }
 }
 
-/// One internal component: its place in the tree, its boundaries, and its statement.
+/// A component with local details: its place in the tree, its boundaries, and its statement.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
@@ -95,6 +96,51 @@ pub struct MapEffectForbid {
     pub effects: Vec<Effect>,
 }
 
+/// Counts cover all compiled entities, independent of the navigation limit.
+#[derive(Debug, Default, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+pub struct MapFacets {
+    pub intent: usize,
+    pub architecture: usize,
+    pub behavior: usize,
+    pub reasoning: usize,
+    pub requirements: MapIds,
+    pub decisions: MapIds,
+    pub flows: MapIds,
+}
+
+#[derive(Debug, Default, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+pub struct MapIds {
+    pub ids: Vec<String>,
+    pub omitted: usize,
+}
+
+impl MapFacets {
+    fn record(&mut self, key: &EntityKey) {
+        match key.kind.layer() {
+            EntityLayer::Intent => self.intent += 1,
+            EntityLayer::Architecture => self.architecture += 1,
+            EntityLayer::Behavior => self.behavior += 1,
+            EntityLayer::Reasoning => self.reasoning += 1,
+        }
+        let list = match key.kind {
+            EntityKind::Requirement => &mut self.requirements,
+            EntityKind::Decision => &mut self.decisions,
+            EntityKind::Flow => &mut self.flows,
+            _ => return,
+        };
+        // The graph iterates in key order.
+        if list.ids.len() < 12 {
+            list.ids.push(key.id.to_string());
+        } else {
+            list.omitted += 1;
+        }
+    }
+}
+
 /// The system map: components with what they own and forbid, then the rules across them.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -104,11 +150,12 @@ pub struct MapReport {
     pub system: String,
     pub corpus_status: CorpusStatus,
     pub total_entities: usize,
+    pub facets: MapFacets,
     pub unverified_gaps: usize,
-    pub lock_status: MapLockStatus,
-    /// Internal components, each subtree after its parent.
+    pub pin_status: MapPinStatus,
+    /// Detailed components, each subtree after its parent.
     pub components: Vec<MapComponent>,
-    /// IDs of external components.
+    /// External components without declared forbids.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub external_components: Vec<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -126,7 +173,7 @@ pub struct MapReport {
 impl MapReport {
     /// Project the compiled spec, including the healthy entities of a partial workspace.
     #[must_use]
-    pub fn from_workspace(ws: &Workspace, lock_status: MapLockStatus) -> Self {
+    pub fn from_workspace(ws: &Workspace, pin_status: MapPinStatus) -> Self {
         let graph = &ws.graph;
         let roots = graph.root_components();
         let mut map = Self {
@@ -140,12 +187,13 @@ impl MapReport {
                 CorpusStatus::Partial
             },
             total_entities: graph.entities.len(),
+            facets: MapFacets::default(),
             unverified_gaps: graph
                 .impl_bindings
                 .values()
                 .map(|b| b.unverified.len())
                 .sum(),
-            lock_status,
+            pin_status,
             components: Vec::new(),
             external_components: Vec::new(),
             constraints: Vec::new(),
@@ -155,8 +203,9 @@ impl MapReport {
         };
 
         for (key, entity) in &graph.entities {
+            map.facets.record(key);
             match &entity.body {
-                EntityBody::Component(spec) if spec.is_external() => {
+                EntityBody::Component(spec) if spec.is_external() && spec.forbids.is_empty() => {
                     map.external_components.push(key.id.to_string());
                 }
                 EntityBody::Component(spec) => {

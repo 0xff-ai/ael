@@ -27,7 +27,7 @@ enum Id {
     Git,
     Corpus,
     SpecChanges,
-    Lock,
+    Pin,
     ClaudeCode,
     Skill,
     GitPreCommit,
@@ -42,7 +42,7 @@ impl Id {
             Self::Git => "Git",
             Self::Corpus => "AEL spec",
             Self::SpecChanges => "Git status",
-            Self::Lock => "Lock",
+            Self::Pin => "Pin",
             Self::ClaudeCode => "Claude Code",
             Self::Skill => "Agent skills",
             Self::GitPreCommit => "Git pre-commit",
@@ -129,7 +129,7 @@ pub(crate) fn run(
     let kcl = kcl_check();
     let git = git_check(&root);
     let mut corpus = inspect_corpus(&root);
-    let lock = lock_check(&root, corpus.as_mut().ok().map(|(engine, _)| engine));
+    let pin = pin_check(&root, corpus.as_mut().ok().map(|(engine, _)| engine));
     let corpus = match corpus {
         Ok((_, entities)) => {
             let noun = if entities == 1 { "entity" } else { "entities" };
@@ -137,8 +137,11 @@ pub(crate) fn run(
         }
         Err(check) => check,
     };
-    let mut results = vec![kcl, git, corpus, lock];
-    results.extend(spec_changes_check(&root));
+    let ready = corpus.status == Status::Ok;
+    let mut results = vec![kcl, git, corpus, pin];
+    if ready {
+        results.extend(spec_changes_check(&root));
+    }
     results.extend(integration_checks(&root));
     results.push(daemon_check(&root, use_daemon));
     let report = Report {
@@ -254,9 +257,6 @@ fn git_check(root: &Path) -> Check {
 }
 
 fn spec_changes_check(root: &Path) -> Option<Check> {
-    if !root.join(".ael").is_dir() {
-        return None;
-    }
     let output = Command::new("git")
         .current_dir(root)
         .args([
@@ -269,29 +269,48 @@ fn spec_changes_check(root: &Path) -> Option<Check> {
         ])
         .output()
         .ok()?;
-    (output.status.success() && !output.stdout.is_empty()).then(|| {
-        Check::new(
-            Id::SpecChanges,
-            Status::Warn,
-            "uncommitted .ael/ changes (`ael check` asks to accept them)",
-            Some(r#"git add .ael && git commit -m "chore: add AEL architecture spec""#),
-        )
-    })
+    if !output.status.success() || output.stdout.is_empty() {
+        return None;
+    }
+    let tracked = Command::new("git")
+        .current_dir(root)
+        .args(["rev-parse", "--verify", "--quiet", "HEAD:./.ael"])
+        .output()
+        .ok()?;
+    let fix = if tracked.status.success() {
+        "ael diff"
+    } else {
+        r#"git add .ael && git commit -m "chore: add AEL architecture spec""#
+    };
+    Some(Check::new(
+        Id::SpecChanges,
+        Status::Warn,
+        "uncommitted .ael/ changes",
+        Some(fix),
+    ))
 }
 
 fn inspect_corpus(root: &Path) -> std::result::Result<(Engine, usize), Check> {
     let compile_failure = |detail| Check::new(Id::Corpus, Status::Fail, detail, Some("ael check"));
-    match root.join(".ael").try_exists() {
+    let ael_dir = root.join(".ael");
+    match ael_dir.try_exists() {
         Ok(true) => {}
         Ok(false) => {
             return Err(Check::new(
                 Id::Corpus,
                 Status::Fail,
                 ".ael/ missing",
-                Some("ael init"),
+                Some("ael setup"),
             ));
         }
         Err(err) => return Err(compile_failure(format!("cannot inspect .ael/ ({err})"))),
+    }
+
+    let author = |detail| Check::new(Id::Corpus, Status::Fail, detail, Some("ael doc authoring"));
+    if !ael_engine::has_authored_files(&ael_dir)
+        .map_err(|err| compile_failure(format!("cannot inspect .ael/ ({err:#})")))?
+    {
+        return Err(author("Write the first spec in .ael/system.k"));
     }
 
     // The local compiler may regenerate .ael/.gen, which read-only checks ignore.
@@ -303,23 +322,28 @@ fn inspect_corpus(root: &Path) -> std::result::Result<(Engine, usize), Check> {
     if let Some(error) = workspace.compile_error_messages().first() {
         return Err(compile_failure(format!("compile failed ({error})")));
     }
+    if map.total_entities == 0 {
+        return Err(author(
+            "Spec compiled with 0 entities. Define the first entity in .ael/.",
+        ));
+    }
     Ok((engine, map.total_entities))
 }
 
-fn lock_check(root: &Path, engine: Option<&mut Engine>) -> Check {
-    let warn = |detail| Check::new(Id::Lock, Status::Warn, detail, Some("ael lock"));
-    match SpecDir::new(root).read_lock() {
-        Ok(None) => return warn(".ael/ael.lock missing".to_owned()),
+fn pin_check(root: &Path, engine: Option<&mut Engine>) -> Check {
+    let Some(engine) = engine else {
+        return Check::new(Id::Pin, Status::Warn, "waiting for a healthy spec", None);
+    };
+    let warn = |detail| Check::new(Id::Pin, Status::Warn, detail, Some("ael pin"));
+    match SpecDir::new(root).read_pins() {
+        Ok(None) => return warn(".ael/ael.pins missing".to_owned()),
         Err(err) => return warn(format!("{err:#}")),
         Ok(Some(_)) => {}
     }
-    let Some(engine) = engine else {
-        return Check::new(Id::Lock, Status::Warn, "waiting for a healthy spec", None);
-    };
-    match engine.lock_is_current() {
-        Ok(true) => Check::ok(Id::Lock, "in sync"),
+    match engine.pins_are_current() {
+        Ok(true) => Check::ok(Id::Pin, "in sync"),
         Ok(false) => warn("out of date; run `ael check` to see what changed".to_owned()),
-        Err(err) => warn(format!("cannot check the lock ({err})")),
+        Err(err) => warn(format!("cannot check the pins ({err})")),
     }
 }
 
@@ -403,13 +427,23 @@ fn integration_checks(root: &Path) -> Vec<Check> {
             Id::Skill,
             Status::Warn,
             issues.join("; "),
-            Some("ael skill install"),
+            Some("ael skill install --all"),
         )
+    };
+    let git_fix = if local
+        .git_pre_commit
+        .error
+        .as_deref()
+        .is_some_and(|e| e.contains("repository-local core.hooksPath"))
+    {
+        "git config --local core.hooksPath .githooks"
+    } else {
+        GIT_FIX
     };
     let mut results = vec![
         claude.claude_code.check(Id::ClaudeCode, scope, CLAUDE_FIX),
         skill,
-        local.git_pre_commit.check(Id::GitPreCommit, "", GIT_FIX),
+        local.git_pre_commit.check(Id::GitPreCommit, "", git_fix),
     ];
     if ael_missing
         && (local.claude_code.claude_uses_bare_ael()
