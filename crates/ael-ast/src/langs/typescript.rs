@@ -76,6 +76,7 @@ impl LanguageSpec for TypeScriptLang {
     fn extract_symbols_from_tree(&self, path: &Path, source: &str, tree: &Tree) -> Vec<SymbolSpan> {
         let mut out = SpanBuilder::new(path, ts_module(path), source);
 
+        let mut functions = BTreeSet::new();
         let path_is_test = ts_path_is_test(path);
         let query = self.query_for(path);
         let src = source.as_bytes();
@@ -188,7 +189,7 @@ impl LanguageSpec for TypeScriptLang {
             };
 
             if tag == "var_decl" {
-                extract_ts_var_decl(node, exported, &mut out);
+                extract_ts_var_decl(node, exported, &mut functions, &mut out);
                 continue;
             }
 
@@ -205,6 +206,9 @@ impl LanguageSpec for TypeScriptLang {
                 _ => continue,
             };
 
+            if kind == DeclKind::Function {
+                functions.insert(name.to_owned());
+            }
             let sig = node_header_before(node, src, body);
             out.push_decl(
                 DeclSpec::new(node, kind, name)
@@ -1347,7 +1351,12 @@ fn ts_top_level_exported(node: Node<'_>) -> Option<bool> {
     }
 }
 
-fn extract_ts_var_decl(node: Node<'_>, exported: bool, out: &mut SpanBuilder<'_>) {
+fn extract_ts_var_decl(
+    node: Node<'_>,
+    exported: bool,
+    functions: &mut BTreeSet<String>,
+    out: &mut SpanBuilder<'_>,
+) {
     let src = out.source();
     let is_const = node.kind() == "lexical_declaration"
         && node
@@ -1370,7 +1379,8 @@ fn extract_ts_var_decl(node: Node<'_>, exported: bool, out: &mut SpanBuilder<'_>
             continue;
         };
         let val = child.child_by_field_name("value");
-        if let Some(fn_val) = val.and_then(|v| ts_fn_value_node(v, src)) {
+        if let Some(fn_val) = val.and_then(|v| ts_callable_initializer(v, src, functions)) {
+            functions.insert(name.to_owned());
             let sig = node_header_before(child, src, fn_val.child_by_field_name("body"));
             out.push_decl(
                 DeclSpec::new(child, DeclKind::Function, name)
@@ -1486,6 +1496,31 @@ fn is_ts_fn_expr(node: Node<'_>) -> bool {
         node.kind(),
         "arrow_function" | "function_expression" | "generator_function"
     )
+}
+
+// A bare wrapper taking one callable is a common higher-order function pattern.
+// Member calls such as items.map(callback) usually produce data instead.
+fn ts_callable_initializer<'tree>(
+    value: Node<'tree>,
+    src: &[u8],
+    functions: &BTreeSet<String>,
+) -> Option<Node<'tree>> {
+    let mut node = unwrap_transparent_ts_expr(value);
+    if let Some(body) = ts_effect_fn_expr(node, src) {
+        return Some(body);
+    }
+    while node.kind() == "call_expression"
+        && node.child_by_field_name("function")?.kind() == "identifier"
+    {
+        let args = node.child_by_field_name("arguments")?;
+        if args.named_child_count() != 1 {
+            return None;
+        }
+        node = unwrap_transparent_ts_expr(first_ts_child(args)?);
+    }
+    (is_ts_fn_expr(node)
+        || (node.kind() == "identifier" && functions.contains(node.utf8_text(src).ok()?)))
+    .then_some(node)
 }
 
 fn ts_fn_value_node<'tree>(val: Node<'tree>, src: &[u8]) -> Option<Node<'tree>> {

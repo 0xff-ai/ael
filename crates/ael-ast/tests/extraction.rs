@@ -29,3 +29,28 @@ fn rust_glob_distinguishes_variants_from_references() {
     assert!(targets.iter().any(|t| t == "src/dry_run.rs"), "{targets:?}");
     assert!(!targets.iter().any(|t| t == "src/shell.rs"), "{targets:?}");
 }
+
+#[test]
+fn typescript_callable_exports_keep_wrapped_implementations() {
+    let source = r#"
+const impl = () => 1;
+export const cast = impl as unknown as T;
+export const checked = impl satisfies T;
+export const grouped = (() => 2);
+export const wrapped = wrap(impl);
+export const inline = memo((x: number) => x);
+export const data = (1 as number);
+export const items = xs.map(x => x);
+export const plain = () => 0;
+"#;
+    let spans = extract_symbols(Path::new("src/store.ts"), source);
+    let functions: Vec<_> = spans
+        .iter()
+        .filter(|s| s.is_public_declaration() && s.kind().is_callable())
+        .map(|s| s.name.as_str())
+        .collect();
+    assert_eq!(
+        functions,
+        ["cast", "checked", "grouped", "wrapped", "inline", "plain"]
+    );
+}
