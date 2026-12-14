@@ -555,10 +555,22 @@ fn workspace_root(cli: &mut Cli) -> Result<PathBuf> {
     let Some(top) = GitRepo::discover_worktree_root(&cwd) else {
         return Ok(cwd);
     };
-    for dir in cwd.ancestors().take_while(|dir| dir.starts_with(&top)) {
+    if !cwd
+        .canonicalize()
+        .is_ok_and(|canonical| canonical.starts_with(&top))
+    {
+        return Ok(cwd);
+    }
+    for dir in cwd.ancestors() {
+        let at_top = dir.canonicalize().ok().as_deref() == Some(top.as_path());
         let spec = dir.join(".ael");
         match spec.symlink_metadata() {
-            Err(err) if err.kind() == io::ErrorKind::NotFound => continue,
+            Err(err) if err.kind() == io::ErrorKind::NotFound => {
+                if at_top {
+                    break;
+                }
+                continue;
+            }
             Err(err) => return Err(err).with_context(|| format!("reading {}", spec.display())),
             Ok(meta) if !meta.is_dir() => anyhow::bail!(
                 "{} must be a directory, not a symlink or file",

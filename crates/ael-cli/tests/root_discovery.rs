@@ -78,14 +78,22 @@ ael.Component("inner") {title = "Nested", statement = "Runs inner ticks."}"#,
 }
 
 #[test]
-fn symlink_and_inner_git_root_stop_lookup() {
+fn non_directory_and_inner_git_root_stop_lookup() {
     let repo = fixture();
     let src = repo.path("src");
-    std::os::unix::fs::symlink(repo.path(".ael"), src.join(".ael")).unwrap();
+    std::fs::write(src.join(".ael"), "not a directory").unwrap();
     let refused = run(&src, &["map"], false);
     assert!(!refused.status.success());
-    assert!(String::from_utf8_lossy(&refused.stderr).contains("symlink"));
+    assert!(String::from_utf8_lossy(&refused.stderr).contains("must be a directory"));
     std::fs::remove_file(src.join(".ael")).unwrap();
+    #[cfg(unix)]
+    {
+        std::os::unix::fs::symlink(repo.path(".ael"), src.join(".ael")).unwrap();
+        let refused = run(&src, &["map"], false);
+        assert!(!refused.status.success());
+        assert!(String::from_utf8_lossy(&refused.stderr).contains("symlink"));
+        std::fs::remove_file(src.join(".ael")).unwrap();
+    }
     repo.git(&["init", "-q", "src"]);
     assert!(run(&src, &["init"], false).status.success());
 }
