@@ -66,4 +66,4 @@ pub use crate::session::{
 pub use crate::spec_fs::{SpecDir, SpecPath};
 pub use crate::vet::{DEFAULT_VET_LIMIT, EdgePrecision, PagedSection, VetOptions, VetReport};
 pub use ael_ast::{EXCLUDED_DIRS, IgnoreFilter, LanguageId, RepoPath};
-pub use ael_kcl::{InitReport, KclError, init_workspace_with_ignores};
+pub use ael_kcl::{InitReport, KclError, has_authored_files, init_workspace_with_ignores};

@@ -207,6 +207,61 @@ fn readonly_summary_locates_changes_and_names_lock_entries() {
 }
 
 #[test]
+fn doctor_guides_each_stage_before_commit() {
+    let repo = TestRepo::new();
+    let config = repo.path("global");
+    repo.write("global", "[core]\n hooksPath = /tmp/shared-hooks\n");
+    let inspect = |code| {
+        let output = Command::new(env!("CARGO_BIN_EXE_ael"))
+            .current_dir(repo.root())
+            .env("AEL_NO_DAEMON", "1")
+            .env("GIT_CONFIG_GLOBAL", &config)
+            .args(["doctor", "--json"])
+            .output()
+            .unwrap();
+        assert_eq!(output.status.code(), Some(code), "{output:?}");
+        let report: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+        let checks = report["checks"].as_array().unwrap();
+        let check = |id: &str| checks.iter().find(|c| c["id"] == id);
+        assert_eq!(check("skill").unwrap()["fix"], "ael skill install --all");
+        assert_eq!(
+            check("git_pre_commit").unwrap()["fix"],
+            "git config --local core.hooksPath .githooks"
+        );
+        if code == 0 {
+            assert!(
+                check("spec_changes").unwrap()["fix"]
+                    .as_str()
+                    .unwrap()
+                    .starts_with("git add .ael")
+            );
+        } else {
+            assert!(check("spec_changes").is_none());
+            assert!(check("lock").unwrap().get("fix").is_none());
+        }
+        check("corpus").unwrap().clone()
+    };
+    assert_eq!(inspect(1)["fix"], "ael setup");
+    repo.with_kcl_mod("fixture", &[]);
+    let empty = inspect(1);
+    assert_eq!(empty["fix"], "ael doc authoring");
+    assert!(empty["detail"].as_str().unwrap().contains(".ael/system.k"));
+    repo.spec("system.k", "x = {");
+    assert_eq!(inspect(1)["fix"], "ael check");
+    repo.spec("system.k", "x = 1");
+    let no_entities = inspect(1);
+    assert_eq!(no_entities["fix"], "ael doc authoring");
+    assert!(
+        no_entities["detail"]
+            .as_str()
+            .unwrap()
+            .contains("0 entities")
+    );
+    repo.spec("system.k", PORTABLE_SYSTEM_K);
+    assert_eq!(inspect(0)["status"], "ok");
+}
+
+#[test]
 fn listed_skills_open_by_either_name() {
     let repo = TestRepo::new();
     let list = ael_stdout(repo.root(), &["skill", "list"]);

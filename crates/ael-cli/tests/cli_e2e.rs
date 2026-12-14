@@ -3750,7 +3750,7 @@ fn doctor_fails_without_a_corpus_and_leaves_the_repo_untouched() {
     assert_eq!(report["ok"], false);
     let corpus = doctor_check(&report, "corpus");
     assert_eq!(corpus["status"], "fail");
-    assert_eq!(corpus["fix"], "ael init");
+    assert_eq!(corpus["fix"], "ael setup");
     assert_eq!(doctor_check(&report, "git")["status"], "warn");
     assert!(!repo.path(".ael").exists());
 }
@@ -3821,15 +3821,10 @@ fn doctor_warns_about_uncommitted_spec_changes() {
         "extra.k",
         "import ael\nael.Component(\"extra\") { title = \"Fixture\", statement = \"Untracked component.\" }\n",
     );
-    let out = run_doctor(&repo, &[], 0);
-    let text = String::from_utf8(out).unwrap();
-    assert!(
-        text.lines().any(|line| line.starts_with("[WARN]")
-            && line.contains("uncommitted .ael/ changes (`ael check` asks to accept them)")
-            && line
-                .contains(r#"git add .ael && git commit -m "chore: add AEL architecture spec""#)),
-        "{text}"
-    );
+    let report: Value = serde_json::from_slice(&run_doctor(&repo, &["--json"], 0)).unwrap();
+    let changes = doctor_check(&report, "spec_changes");
+    assert_eq!(changes["status"], "warn");
+    assert_eq!(changes["fix"], "ael diff");
 }
 
 #[test]
