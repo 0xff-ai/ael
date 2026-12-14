@@ -250,9 +250,9 @@ mod tests {
     }
 
     #[test]
-    fn map_marks_a_present_lock_as_unverified() {
+    fn map_reports_lock_presence() {
         let map = MapReport::from_workspace(&Workspace::default(), MapLockStatus::Present);
-        assert!(super::map(&map).contains("lock: present (unverified)"));
+        assert!(super::map(&map).contains("lock: present |"));
         assert_eq!(
             serde_json::to_value(&map).unwrap()["lock_status"],
             "present"
@@ -332,6 +332,8 @@ mod tests {
             "{markdown}"
         );
         assert!(!markdown.contains("scope:"));
+        assert!(markdown.contains("Flows: dispatch"));
+        assert!(markdown.contains("Forbidden effects on 2"));
         assert!(markdown.len() < 5_000, "{} Markdown bytes", markdown.len());
         assert!(json_bytes < 5_000, "{json_bytes} JSON bytes");
     }

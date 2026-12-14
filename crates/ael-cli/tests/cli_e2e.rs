@@ -2161,7 +2161,7 @@ fn map_ends_with_what_an_agent_runs_next() {
     assert!(markdown.starts_with("# System map: "), "{markdown}");
     assert!(
         markdown.trim_end().ends_with(
-            "Before you edit a file, run `ael contract <file>`. To expand an id, run `ael inspect <id>`. Before you finish, run `ael check`."
+            "Before you edit a file, run `ael contract <file>`. List a kind with `ael inspect --kind <kind>`. Expand an ID with `ael inspect <id>`. Before you finish, run `ael check`."
         ),
         "{markdown}"
     );
