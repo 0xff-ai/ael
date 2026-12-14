@@ -47,6 +47,7 @@ fn incremental_header_counts_suppressed_errors() {
     repo.write("loose/old.rs", "pub fn old() {}");
     repo.commit("unowned source");
     let text = ael_stdout(repo.root(), &["check", "--incremental", "--base", "HEAD"]);
+    assert!(text.contains("base: HEAD ("), "{text}");
     assert!(
         text.contains("0 new errors (1 pre-existing suppressed)"),
         "{text}"
@@ -160,6 +161,11 @@ ael.Constraint("standalone") {
     category = "platform", title = "Standalone", statement = "Use standalone services."
     scope = [ref.component("caller")]
 }
+ael.Decision("isolation") {
+    title = "Isolation", statement = "Keep services separate."
+    rationale = "Avoid coupling."
+    governs = [ref.constraint("standalone")]
+}
 impl.Bind(ref.component("caller")) { owns = [impl.glob("caller/**")] }
 impl.Bind(ref.component("legacy")) { owns = [impl.glob("legacy/**")] }
 "#,
@@ -171,6 +177,7 @@ impl.Bind(ref.component("legacy")) { owns = [impl.glob("legacy/**")] }
         let output = run_ael(repo.root(), &["check"]);
         assert_eq!(output.status.code(), Some(1));
         let text = String::from_utf8(output.stdout).unwrap();
+        assert_eq!(text.matches("why: decision.isolation").count(), 1, "{text}");
         assert_eq!(
             text.matches("Narrow the imports or re-exports in `caller/server.h`")
                 .count(),
@@ -333,4 +340,22 @@ fn contracts_warn_only_for_unowned_production_files() {
             "{markdown}"
         );
     }
+}
+
+#[test]
+fn check_distinguishes_a_spec_only_workspace_from_deleted_sources() {
+    let mut repo = TestRepo::new();
+    repo.with_kcl_mod("fixture", &[]).spec("system.k", PORTABLE_SYSTEM_K);
+    let phases = || {
+        let out = run_ael(repo.root(), &["check", "--json"]);
+        serde_json::from_slice::<serde_json::Value>(&out.stdout).unwrap()["phases"].clone()
+    };
+    assert_eq!(phases()["code_boundaries"], "inapplicable");
+    repo.write("src/lib.rs", "pub fn tick() {}");
+    assert_eq!(phases()["code_boundaries"], "ran");
+    repo.commit("source");
+    repo.remove("src/lib.rs");
+    let out = run_ael(repo.root(), &["check", "--json"]);
+    let report: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(report["phases"]["code_boundaries"], "ran");
 }

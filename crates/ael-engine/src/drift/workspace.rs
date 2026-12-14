@@ -43,6 +43,7 @@ impl<'a> DriftBase<'a> {
 /// `arch/forbidden-dep` diagnostics.
 #[derive(Debug, Default)]
 pub(crate) struct CodeVerifyOutcome {
+    pub source_checked: bool,
     pub diagnostics: Vec<Diagnostic>,
     pub forbidden_imports: ForbiddenImports,
 }
@@ -687,6 +688,7 @@ impl BoundWorkspace<'_> {
         }
 
         CodeVerifyOutcome {
+            source_checked: expect_source,
             diagnostics,
             forbidden_imports,
         }

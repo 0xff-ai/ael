@@ -1420,9 +1420,9 @@ impl HookRequest {
 }
 
 /// A repository without a compiled spec has nothing to check.
-fn agent_hook_exit(result: Result<()>) -> Result<ExitCode> {
+fn agent_hook_exit(result: Result<ExitCode>) -> Result<ExitCode> {
     match result {
-        Ok(()) => Ok(ExitCode::SUCCESS),
+        Ok(code) => Ok(code),
         Err(err) if command_error_code(&err) == Some(ApiErrorCode::MissingSpec) => {
             Ok(ExitCode::SUCCESS)
         }
@@ -1437,10 +1437,10 @@ fn run_agent_hook(
     base: Option<GitRev>,
     use_daemon: bool,
     out: &mut impl Write,
-) -> Result<()> {
+) -> Result<ExitCode> {
     // Gate all agent hooks on whether the committed Git base has `.ael/**/*.k`.
     let Some(resolved_root) = request.root(root, base.as_ref())? else {
-        return Ok(());
+        return Ok(ExitCode::SUCCESS);
     };
     let root = resolved_root.as_path();
     let allow_spec_edit = env_flag("AEL_ALLOW_SPEC_EDIT");
@@ -1450,7 +1450,8 @@ fn run_agent_hook(
                 return hook::write_output(
                     out,
                     Some(request.encode(event, hook::Response::Context(render::map(&map)))),
-                );
+                )
+                .map(|()| ExitCode::SUCCESS);
             }
             Err(err) => {
                 if !allow_spec_edit {
@@ -1465,7 +1466,8 @@ fn run_agent_hook(
                         return hook::write_output(
                             out,
                             Some(request.encode(event, hook::Response::Context(notice))),
-                        );
+                        )
+                        .map(|()| ExitCode::SUCCESS);
                     }
                 }
                 return Err(err);
@@ -1479,9 +1481,11 @@ fn run_agent_hook(
         incremental: true,
     };
     let state_path = hook::session_state_path(root, request.session_id())?;
-    let response = hook::with_session_state(&state_path, |state| {
-        let check = hook::HookCheck::new(call_or_local(root, use_daemon, &check_request)?);
-        Ok(match (&request, event) {
+    let (response, blocked) = hook::with_session_state(&state_path, |state| {
+        let report = call_or_local(root, use_daemon, &check_request)?;
+        let blocked = report.verification_blocked();
+        let check = hook::HookCheck::new(report);
+        let response = match (&request, event) {
             (_, HookEvent::SessionStart) => unreachable!("session start handled above"),
             (HookRequest::Claude(_), HookEvent::PostToolUse) => {
                 hook::handle_post_tool_use(&check, state)
@@ -1491,9 +1495,11 @@ fn run_agent_hook(
             }
             (_, HookEvent::Stop) => hook::stop(request.stop_hook_active(), &check, state)
                 .map(|r| request.encode(event, r)),
-        })
+        };
+        Ok((response, blocked))
     })?;
-    hook::write_output(out, response)
+    hook::write_output(out, response)?;
+    Ok(exit_from_bool(!blocked))
 }
 
 fn env_flag(name: &str) -> bool {

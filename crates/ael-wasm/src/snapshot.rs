@@ -8,12 +8,13 @@ use ael_model::views::context::{ContextNeighborhood, ForbiddenOrigins};
 use ael_model::views::contract::{FileBindings, OwnerScope, ScopedRules, SymbolBindings};
 use ael_model::views::one_line;
 use ael_model::{
-    AgentDiagnostic, AlsoInScopeDto, BoundVerifierDto, Change, ChangeReport, ContextEnvelope,
-    ContextScope, ContractNoteCode, ContractNoteDto, CorpusStatus, CoverageSummary, Diagnostic,
-    EditContract, EditContractBatch, EditContractItem, EffectForbidDto, Entity, EntityKey,
-    EntityKind, FileKind, ForbidRuleDto, GitHistoryStatus, GitRevisions, GitState, Graph,
-    HistoryGitProvenance, HistoryReport, MapLockStatus, MapReport, OperationContractDto,
-    RenderedContext, ShowEntityDetail, SourceLoc, VerifierRef, Workspace,
+    AgentDiagnostic, AlsoInScopeDto, BoundVerifierDto, Change, ChangeReport, CheckPhases,
+    ContextEnvelope, ContextScope, ContractNoteCode, ContractNoteDto, CorpusStatus,
+    CoverageSummary, Diagnostic, EditContract, EditContractBatch, EditContractItem,
+    EffectForbidDto, Entity, EntityKey, EntityKind, FileKind, ForbidRuleDto, GitHistoryStatus,
+    GitRevisions, GitState, Graph, HistoryGitProvenance, HistoryReport, MapLockStatus, MapReport,
+    OperationContractDto, OwnershipOutcome, PhaseState, RenderedContext, ShowEntityDetail,
+    SourceLoc, VerifierRef, Workspace,
 };
 use globset::Glob;
 use serde::Serialize;
@@ -82,6 +83,7 @@ pub struct GraphReport {
 
 #[derive(Debug, Serialize)]
 pub struct CheckReport {
+    phases: CheckPhases,
     strict: bool,
     status: &'static str,
     entities: usize,
@@ -333,6 +335,12 @@ impl SnapshotProjection<'_> {
             .sum();
 
         CheckReport {
+            phases: CheckPhases {
+                spec_compile: PhaseState::Ran,
+                static_graph: PhaseState::Ran,
+                code_boundaries: PhaseState::Inapplicable,
+                drift_and_locks: PhaseState::Inapplicable,
+            },
             strict: false,
             status: "evaluated",
             entities: ws.graph.entities.len(),
@@ -466,9 +474,9 @@ impl SnapshotProjection<'_> {
 
         let mut contract = EditContract {
             ownership: if exists {
-                ael_model::views::contract::OwnershipOutcome::NonSource
+                OwnershipOutcome::NonSource
             } else {
-                ael_model::views::contract::OwnershipOutcome::SourceUnavailable
+                OwnershipOutcome::SourceUnavailable
             },
             kind,
             exists,

@@ -14,6 +14,7 @@ mod tests;
 mod vet;
 
 pub use check::check;
+pub(crate) use check::error_reason;
 pub use context::{compact_context, context};
 pub use contract::contract;
 pub use diff::{diff, pr_comment};

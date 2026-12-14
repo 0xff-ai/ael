@@ -1,6 +1,7 @@
 mod install;
 
 use crate::install::resolve_state_path;
+use crate::render::error_reason;
 pub use install::Manage;
 pub(crate) use install::{HookStatus, State, statuses};
 
@@ -12,14 +13,12 @@ use std::os::unix::fs::DirBuilderExt;
 use std::path::{Path, PathBuf};
 
 use ael_engine::{CheckReport, FindingId};
-use ael_model::{AgentDiagnostic, Rule, Severity};
+use ael_model::{AgentDiagnostic, Severity};
 use anyhow::{Context, Result, ensure};
 use itertools::Itertools as _;
 use rustix::fs::{FlockOperation, Mode, OFlags, flock, open};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-
-const BASE_SPEC_WARNING: &str = "AEL: base .ael/ spec has errors; code boundary checks could not run. Run `ael check` to inspect.";
 
 #[derive(Debug, Deserialize)]
 pub struct ClaudeHookInput {
@@ -40,8 +39,6 @@ pub struct HookSessionState {
     #[serde(with = "error_counts")]
     open_errors: BTreeMap<FindingId, usize>,
     last_stop_blocked: bool,
-    #[serde(default)]
-    reported_broken_base_spec: bool,
 }
 
 mod error_counts {
@@ -213,7 +210,6 @@ impl Response {
 pub struct HookCheck {
     delta: CheckReport,
     total_errors: usize,
-    base_spec_broken: bool,
 }
 
 impl HookCheck {
@@ -221,14 +217,9 @@ impl HookCheck {
     pub fn new(report: CheckReport) -> Self {
         let known = report.known.unwrap_or_default();
         let total_errors = report.error_count() + known.errors;
-        // Errors in the evaluated `.ael/` skip code verification. When every one of them is
-        // known, the base spec is broken.
-        let base_spec_broken =
-            report.evaluated().is_some() && known.spec_errors > 0 && report.error_count() == 0;
         Self {
             delta: report,
             total_errors,
-            base_spec_broken,
         }
     }
 }
@@ -240,6 +231,10 @@ pub fn handle_post_tool_use(check: &HookCheck, state: &mut HookSessionState) -> 
 /// Report the errors an edit added or resolved since the session's last check.
 pub fn post_tool_use(check: &HookCheck, state: &mut HookSessionState) -> Option<Response> {
     let report = &check.delta;
+    if report.verification_blocked() {
+        // An incomplete run cannot establish that previously open errors were resolved.
+        return Some(Response::Block(crate::render::check(report)));
+    }
     let mut current = BTreeMap::new();
     let mut added = Vec::new();
     for diagnostic in errors(report) {
@@ -273,28 +268,19 @@ pub fn post_tool_use(check: &HookCheck, state: &mut HookSessionState) -> Option<
         return Some(Response::Block(error_reason(heading, added)));
     }
 
-    let warn_broken_base =
-        check.base_spec_broken && !std::mem::replace(&mut state.reported_broken_base_spec, true);
     if state.open_errors.is_empty() && !resolved.is_empty() {
-        let mut status = if check.total_errors > 0 {
+        let status = if check.total_errors > 0 {
             open_error_status(check.total_errors)
         } else if report.diagnostics().is_empty() {
             "No open findings.".into()
         } else {
             "No open errors (warnings remain).".into()
         };
-        if warn_broken_base {
-            status.push(' ');
-            status.push_str(BASE_SPEC_WARNING);
-        }
         return Some(Response::Context(format!(
             "ael check: resolved {resolved}. {status}"
         )));
     }
 
-    if warn_broken_base {
-        return Some(Response::Context(BASE_SPEC_WARNING.to_owned()));
-    }
     None
 }
 
@@ -314,6 +300,15 @@ pub fn stop(
     state: &mut HookSessionState,
 ) -> Option<Response> {
     let report = &check.delta;
+    if report.verification_blocked() {
+        state.last_stop_blocked = !stop_hook_active;
+        let message = crate::render::check(report);
+        return Some(if stop_hook_active {
+            Response::Notice(message)
+        } else {
+            Response::Block(message)
+        });
+    }
     let errors: Vec<_> = errors(report).collect();
     state.last_stop_blocked = !stop_hook_active && !errors.is_empty();
 
@@ -328,9 +323,6 @@ pub fn stop(
         });
     }
 
-    if check.base_spec_broken {
-        return Some(Response::Notice(BASE_SPEC_WARNING.to_owned()));
-    }
     None
 }
 
@@ -353,66 +345,6 @@ fn open_error_status(count: usize) -> String {
     let (count, noun, _) = error_count(count);
     let verb = if count == 1 { "blocks" } else { "block" };
     format!("{count} open {noun} still {verb} `ael check`.")
-}
-
-fn diagnostic_summary(diag: &AgentDiagnostic) -> String {
-    match &diag.loc {
-        Some(loc) => format!(
-            "{} {}:{}: {}",
-            diag.rule,
-            loc.file.display(),
-            loc.line,
-            diag.message
-        ),
-        None => format!("{}: {}", diag.rule, diag.message),
-    }
-}
-
-fn split_repair(diag: &AgentDiagnostic) -> (&str, Option<&str>) {
-    if diag.rule == Rule::ArchForbiddenDep
-        && let Some((fix, precedent)) = diag.fix_in_code.rsplit_once('\n')
-        && precedent.starts_with("precedent: ")
-    {
-        return (fix, Some(precedent));
-    }
-    (&diag.fix_in_code, None)
-}
-
-fn error_reason(heading: String, errors: Vec<&AgentDiagnostic>) -> String {
-    let mut groups = Vec::<Vec<&AgentDiagnostic>>::new();
-    let mut forbidden_groups = BTreeMap::new();
-    for diag in errors {
-        let next = groups.len();
-        let group = if diag.rule == Rule::ArchForbiddenDep {
-            *forbidden_groups
-                .entry((&diag.entity, split_repair(diag).0, &diag.escalate_hint))
-                .or_insert(next)
-        } else {
-            next
-        };
-        if group == next {
-            groups.push(Vec::new());
-        }
-        groups[group].push(diag);
-    }
-
-    let mut reason = format!("ael check: {heading}.");
-    for group in groups {
-        for diag in &group {
-            reason.push_str(&format!("\n- {}", diagnostic_summary(diag)));
-        }
-        let advice = group[0];
-        reason.push_str(&format!("\n  {}", split_repair(advice).0));
-        let precedents: BTreeSet<_> = group
-            .into_iter()
-            .filter_map(|diag| split_repair(diag).1)
-            .collect();
-        for precedent in precedents {
-            reason.push_str(&format!("\n{precedent}"));
-        }
-        reason.push_str(&format!("\n  {}\n  {}", advice.escalate_hint, advice.doc));
-    }
-    reason
 }
 
 fn block(reason: impl AsRef<str>) -> Value {
@@ -471,6 +403,13 @@ mod tests {
         CheckReport {
             strict: false,
             outcome: CheckOutcome::Evaluated(Box::new(EvaluatedCheck {
+                phases: ael_model::CheckPhases {
+                    spec_compile: ael_model::PhaseState::Ran,
+                    static_graph: ael_model::PhaseState::Ran,
+                    code_boundaries: ael_model::PhaseState::Ran,
+                    drift_and_locks: ael_model::PhaseState::Ran,
+                },
+                incremental_base: None,
                 entities: 1,
                 active_changes: Vec::new(),
                 change_report: Default::default(),
@@ -636,7 +575,7 @@ mod tests {
             &error.message,
             &error.fix_in_code,
             &error.escalate_hint,
-            &error.doc,
+            "Explain a rule with ael doc <rule>.",
         ] {
             assert!(reason.contains(detail), "{reason}");
         }

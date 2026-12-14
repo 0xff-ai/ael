@@ -20,7 +20,10 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use ael_ast::{IgnoreFilter, SymbolIndex};
-use ael_model::{AgentDiagnostic, Diagnostic, EntityKey, Lockfile, Rule, Severity, Workspace};
+use ael_model::{
+    AgentDiagnostic, CheckPhases, Diagnostic, EntityKey, Lockfile, PhaseState, Rule, Severity,
+    Workspace,
+};
 use anyhow::{Context as _, anyhow, ensure};
 use gix::objs::tree::EntryKind;
 use tempfile::TempDir;
@@ -373,10 +376,14 @@ impl Engine {
             })
         });
 
-        let mut code_verified = false;
+        let mut phases = CheckPhases {
+            spec_compile: PhaseState::Ran,
+            static_graph: PhaseState::Ran,
+            code_boundaries: PhaseState::Blocked,
+            drift_and_locks: PhaseState::Blocked,
+        };
         let mut forbidden_imports = None;
         if !diags.iter().any(|d| d.severity == Severity::Error) {
-            code_verified = true;
             let cached_base = if let Some(pinned) = pinned_base {
                 git_cache
                     .ensure_index(repo_root, pinned.as_str(), effective_ignore)
@@ -396,6 +403,12 @@ impl Engine {
                 resolved_verifiers == total_verifiers,
                 Some(clean_sources),
             );
+            phases.code_boundaries = if code_outcome.source_checked {
+                PhaseState::Ran
+            } else {
+                PhaseState::Inapplicable
+            };
+            phases.drift_and_locks = PhaseState::Ran;
             let mut code_diags = code_outcome.diagnostics;
             let code_waivers = ws.apply_waivers(&mut code_diags);
             change_report.waived.extend(code_waivers.waived);
@@ -411,8 +424,7 @@ impl Engine {
             forbidden_imports = Some(code_outcome.forbidden_imports);
 
             diags.extend(code_diags);
-        }
-        if !code_verified {
+        } else {
             // Do not flag waivers as unused when code verification was skipped due to earlier errors.
             change_report.unused_waivers.clear();
         }
@@ -467,6 +479,10 @@ impl Engine {
         Ok(CheckReport {
             strict: opts.strict,
             outcome: CheckOutcome::Evaluated(Box::new(EvaluatedCheck {
+                phases,
+                incremental_base: opts.incremental.then(|| {
+                    pinned_base.map_or_else(|| "none".to_owned(), |oid| format!("{base} ({oid})"))
+                }),
                 entities: ws.graph.entities.len(),
                 active_changes: ws.active_changes.clone(),
                 change_report,

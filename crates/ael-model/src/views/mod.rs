@@ -20,8 +20,8 @@ pub use context::{
 pub use contract::{
     AlsoInScopeDto, AnchoredSymbolDto, BoundVerifierDto, ContractNoteCode, ContractNoteDto,
     DecisionRefDto, EditContract, EditContractBatch, EditContractItem, EffectForbidDto, FileKind,
-    ForbidRuleDto, ItemError, ItemErrorCode, LockState, OperationContractDto, OwnerRef, ScopeLevel,
-    ScopedRuleDto,
+    ForbidRuleDto, ItemError, ItemErrorCode, LockState, OperationContractDto, OwnerRef,
+    OwnershipOutcome, ScopeLevel, ScopedRuleDto,
 };
 pub use dependency::{DependencyDto, DependencyUsage, PartOrigin};
 pub use git::{
@@ -38,6 +38,38 @@ pub use map::{
 
 fn reference_ids(values: &[impl ToString]) -> Vec<String> {
     values.iter().map(ToString::to_string).collect()
+}
+
+/// Execution state before baseline diagnostics are subtracted. Ran says nothing about success.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+pub enum PhaseState {
+    Ran,
+    Inapplicable,
+    Blocked,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+pub struct CheckPhases {
+    pub spec_compile: PhaseState,
+    pub static_graph: PhaseState,
+    pub code_boundaries: PhaseState,
+    pub drift_and_locks: PhaseState,
+}
+
+impl CheckPhases {
+    #[must_use]
+    pub fn blocked(self) -> bool {
+        [
+            self.spec_compile,
+            self.static_graph,
+            self.code_boundaries,
+            self.drift_and_locks,
+        ]
+        .contains(&PhaseState::Blocked)
+    }
 }
 
 /// Coverage of public declarations in the indexed production source.

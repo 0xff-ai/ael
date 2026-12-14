@@ -52,7 +52,6 @@ impl.Bind(ref.invariant("safe")) { verified_by = [impl.symbol("test_present"), i
         .write("tests/core_tests.rs", "#[test]\nfn test_present() {}\n");
     repo.commit("baseline");
 
-    // The banner names no role and reports resolved verifiers with their `doc:` hints.
     let report = Engine::new(EngineConfig::new(repo.root()))
         .unwrap()
         .check(&CheckOptions::default())
@@ -64,8 +63,12 @@ impl.Bind(ref.invariant("safe")) { verified_by = [impl.symbol("test_present"), i
     assert!(text.starts_with("ael check: "), "{text}");
     let resolved = text.contains("verified by: 1/2 anchors resolved");
     assert!(resolved, "missing resolved verifiers summary:\n{text}");
-    let hint = text.contains("doc: ael doc bind/missing-verifier");
-    assert!(hint, "missing doc hint in rendered diagnostics:\n{text}");
+    assert_eq!(
+        text.matches("Explain a rule with ael doc <rule>.").count(),
+        1
+    );
+    assert!(text.contains("fix: ") && text.contains("ask: "), "{text}");
+    assert!(!text.contains("doc: ") && !text.contains("%)"), "{text}");
 
     // An explicit `HEAD` base over a clean `.ael/` is no violation and keeps the banner.
     let frozen = Engine::new(EngineConfig::new(repo.root()))

@@ -1853,20 +1853,27 @@ fn claude_hook_reports_preexisting_spec_errors_that_skip_code_checks() {
     assert!(diagnostics.contains("spec/schema"), "{diagnostics}");
     assert!(!diagnostics.contains("arch/forbidden-dep"), "{diagnostics}");
 
-    let out = claude_hook(&repo, state.path(), "post-tool-use");
-    let response: Value = serde_json::from_slice(&out.stdout).unwrap_or_else(|_| panic!("{out:?}"));
-    let message = "AEL: base .ael/ spec has errors; code boundary checks could not run. Run `ael check` to inspect.";
-    assert_eq!(
-        response,
-        json!({"hookSpecificOutput": {
-            "hookEventName": "PostToolUse", "additionalContext": message
-        }})
-    );
-    let out = claude_hook(&repo, state.path(), "post-tool-use");
-    assert!(out.stdout.is_empty() && out.stderr.is_empty(), "{out:?}");
-    let out = claude_hook(&repo, state.path(), "stop");
-    let response: Value = serde_json::from_slice(&out.stdout).unwrap_or_else(|_| panic!("{out:?}"));
-    assert_eq!(response, json!({"systemMessage": message}));
+    let out = run_ael(repo.root(), &["check", "--incremental", "--json"]);
+    assert_eq!(out.status.code(), Some(1), "{out:?}");
+    let report: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(report["phases"]["code_boundaries"], "blocked");
+    assert_eq!(report["diagnostics"], json!([]));
+    assert!(report["known"]["errors"].as_u64().unwrap() > 0);
+    for event in ["post-tool-use", "post-tool-use", "stop"] {
+        let out = ael_with_stdin(
+            repo.root(),
+            &["hook", "claude-code", event],
+            &serde_json::to_vec(&json!({"session_id":"shared-session","cwd":repo.root()})).unwrap(),
+            Some(state.path()),
+        );
+        assert_eq!(out.status.code(), Some(1), "{out:?}");
+        let response: Value = serde_json::from_slice(&out.stdout).unwrap();
+        assert_eq!(response["decision"], "block");
+        assert!(
+            response["reason"].as_str().unwrap().contains("blocked"),
+            "{response}"
+        );
+    }
 }
 
 #[test]
@@ -2408,7 +2415,7 @@ fn check_collapses_umbrella_routes_in_text_only() {
         "{text}"
     );
     assert_eq!(
-        text.matches("[ERROR] arch/forbidden-dep:").count(),
+        text.matches("[ERROR] arch/forbidden-dep  src/").count(),
         3,
         "{text}"
     );
