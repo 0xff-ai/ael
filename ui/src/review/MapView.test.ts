@@ -10,6 +10,7 @@ const baseMap = (): MapReport => ({
   system: 'AEL',
   corpus_status: 'complete',
   total_entities: 137,
+  unverified_gaps: 0,
   lock_status: 'present',
   components: [
     {
@@ -30,6 +31,7 @@ const baseMap = (): MapReport => ({
     { entity: 'invariant.safe_io', category: 'safety', statement: 'Confine workspace reads.' },
   ],
   local_invariants: 4,
+  forbidden_effects: [{ entity: 'flow.preview', effects: ['unsafe'] }],
 });
 
 const render = (map: MapReport) =>
@@ -48,6 +50,8 @@ it('renders the lock and the rule statements, without the boundaries the overvie
   expect(rendered).toContain('present (unverified)');
   expect(rendered).toContain('The model stays pure.');
   expect(rendered).toContain('Confine workspace reads.');
+  expect(rendered).toContain('flow.preview');
+  expect(rendered).toContain('unsafe');
   // Component boundaries are the overview's matrix, not repeated here.
   expect(rendered).not.toContain('crates/ael-cli/**');
   expect(rendered).not.toContain('The command line.');
@@ -55,4 +59,53 @@ it('renders the lock and the rule statements, without the boundaries the overvie
   expect(rendered).not.toContain('137');
   expect(rendered).not.toContain('4');
   expect(rendered).not.toContain('ael contract');
+});
+
+it('keeps the active modes, premise and workload with the rule they limit', () => {
+  const rendered = render({
+    ...baseMap(),
+    constraints: [
+      {
+        entity: 'constraint.offline',
+        statement: 'Keep the job on this host.',
+        scope: ['tasks'],
+        when: [{ config: { kind: 'config', id: 'tasks::mode' }, any_of: ['disconnected'] }],
+      },
+    ],
+    invariants: [
+      {
+        entity: 'invariant.durable',
+        statement: 'Wait for sync.',
+        description: 'A receipt alone never confirms a job.',
+        when: [{ config: { kind: 'config', id: 'tasks::mode' }, any_of: ['remote', 'local'] }],
+        assumes: ['assumption.storage'],
+        bounds: [
+          {
+            owner: { kind: 'invariant', id: 'durable' },
+            measure: { kind: 'measure', id: 'lag' },
+            op: '<=',
+            limit: 20,
+            unit: 'ms',
+            workload: 'single job',
+          },
+        ],
+      },
+    ],
+  });
+  const [constraints, invariants] = rendered.split('Wait for sync.');
+  expect(constraints).toContain('component.tasks');
+  expect(constraints).toContain('disconnected');
+  expect(constraints).not.toContain('assumption.storage');
+  for (const detail of [
+    'A receipt alone never confirms a job.',
+    'config.tasks::mode',
+    'remote',
+    'local',
+    'assumption.storage',
+    'measure.lag',
+    '≤ 20 ms',
+    'single job',
+  ]) {
+    expect(invariants).toContain(detail);
+  }
 });

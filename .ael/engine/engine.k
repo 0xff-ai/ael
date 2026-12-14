@@ -5,12 +5,12 @@ import ext
 import packs.security as security
 
 # ---------------------------------------------------------------------------
-# ael_engine (R4): Stateful Engine session, SpecDir containment, drift/lock, contracts, reconcile, schemas
+# ael_engine (R4): Stateful Engine session, SpecDir containment, drift/lock, contracts, vet, schemas
 # ---------------------------------------------------------------------------
 
 ext.AelContract("engine_session_api") {
     title = "Stateful Engine Session API"
-    statement = "Synchronous Rust facade exposing check, lock, edit_contracts, map, show, context, diff, history, scan_report, scan_anchors, and reconcile over split cached layers."
+    statement = "Synchronous Rust facade exposing check, lock, edit_contracts, map, show, context, diff, history, scan_report, scan_anchors, and vet over split cached layers."
     mechanism = "api"
     contract_surface = "rust_api"
     schema_synced = True
@@ -25,7 +25,7 @@ ext.AelContract("engine_session_api") {
 
 ext.AelContract("workbench_json_schema_registry") {
     title = "Closed Draft 2020-12 Report Schema Registry"
-    statement = "Registry of derived JSON Schemas for every Workbench API and CLI JSON report (`ael schema --all`), enforcing `additionalProperties: false` with zero hand-written JsonSchema impls."
+    statement = "Registry of derived JSON Schemas for every Workbench API and CLI JSON report (`ael dev json-schema --all`), enforcing `additionalProperties: false` with zero hand-written JsonSchema impls."
     mechanism = "format"
     contract_surface = "http_api"
     schema_synced = True
@@ -53,7 +53,7 @@ ext.AelState(ref.component("ael_engine"), "engine_session") {
         ael.Transition {
             from = "spec_warm"
             to = "fully_warm"
-            via = [ref.component("ael_engine").operation("run_check"), ref.component("ael_engine").operation("reconcile_workspace")]
+            via = [ref.component("ael_engine").operation("run_check"), ref.component("ael_engine").operation("vet_workspace")]
             condition = "code binding, drift, or scan builds SymbolIndex"
         }
         ael.Transition {
@@ -149,6 +149,7 @@ ext.AelOp(ref.component("ael_engine"), "run_check") {
     ]
     effects = { has = ["io"] }
     post = [
+        "With --incremental, only findings absent from the pinned base affect diagnostics and pass status."
         "Every diagnostic carries rule slug, severity, source location, governing decision, and fix/escalate guidance."
         "Base-protected lock checks catch modified verifiers, modified @ael-label scopes, and fake relocks."
     ]
@@ -185,14 +186,15 @@ ext.AelOp(ref.component("ael_engine"), "project_edit_contracts") {
     ]
     effects = { has = ["io"] }
     post = [
+        "Reports declared gaps on applicable rules and satisfied requirements even when the file has direct tests."
         "Confines requested file paths to the repository root."
         "Prospective files receive their future component ownership and forbidden-import rules."
     ]
     preserves = [ref.invariant("split_cache_staleness_isolation")]
 }
 
-ext.AelOp(ref.component("ael_engine"), "reconcile_workspace") {
-    title = "Reconcile draft spec against AST and Git"
+ext.AelOp(ref.component("ael_engine"), "vet_workspace") {
+    title = "Vet draft spec against AST and Git"
     statement = "Compares declared component ownership, uses, and forbids against live AST imports and Git co-change, reporting coverage, agreements, divergences, absences, failing forbids, and co-changed tests."
     interface = ref.interface("engine_session_api")
     runtime_context = "git_io"
@@ -204,6 +206,9 @@ ext.AelOp(ref.component("ael_engine"), "reconcile_workspace") {
     ]
     effects = { has = ["io"] }
     post = [
+        "Filters obligations by component before grouping whole-file claims. A purpose documents a claim but does not establish coverage."
+        "Reports declared gaps and engineering questions even for drafts without components."
+        "Missing or empty specs produce coverage reports. Modeling advisories never fail vet."
         "Never promotes neutral one-way edges into forbids automatically."
         "Excludes user-ignored production files from co-changed test recommendations while recognizing non-indexed test suites."
     ]
@@ -212,7 +217,8 @@ ext.AelOp(ref.component("ael_engine"), "reconcile_workspace") {
 
 ext.AelOp(ref.component("ael_engine"), "compute_diff") {
     title = "Compute revision diff"
-    statement = "Compiles base and target revisions from immutable Git trees, computes rename-aware GraphDiff, classifies locked signature/label/verifier changes, and flags breaking or contract-text changes."
+    post = ["Removing the last verifier from a surviving obligation breaks the gate even after a re-lock. Gap edits alone remain visible and non-breaking."]
+    statement = "Compiles base and target revisions from immutable Git trees, computes rename-aware GraphDiff, identifies breaking changes, and carries authored promises, evidence changes, verification gaps and waiver decisions into review."
     interface = ref.interface("engine_session_api")
     runtime_context = "git_io"
     determinism = "deterministic"
@@ -277,6 +283,8 @@ impl.Bind(ref.component("ael_engine").state("spec_lockfile_store")) {
 impl.Bind(ref.component("ael_engine").operation("run_check")) {
     code = [impl.symbol("Engine::check", file = "crates/ael-engine/src/session/mod.rs")]
     verified_by = [
+        impl.symbol("gap_policy_preserves_verifier_protections", file = "crates/ael-cli/tests/cli_e2e.rs")
+        impl.symbol("check_incremental_filters_output_and_exit_status", file = "crates/ael-cli/tests/cli_e2e.rs")
         impl.symbol("spec_changes_against_a_base_with_ael_need_acceptance", file = "crates/ael-engine/tests/it/session_and_security.rs")
         impl.symbol("readonly_spec_cannot_be_bypassed_by_git_index_flags_or_untracked_config", file = "crates/ael-engine/tests/it/session_and_security.rs")
         impl.symbol("guard_critical_section_drift_blocks_bypass_and_ignores_unrelated_edits", file = "crates/ael-engine/tests/it/session_and_security.rs")
@@ -295,14 +303,20 @@ impl.Bind(ref.component("ael_engine").operation("write_lockfile")) {
 impl.Bind(ref.component("ael_engine").operation("project_edit_contracts")) {
     code = [impl.symbol("ContractWorkspace::project", file = "crates/ael-engine/src/contract.rs")]
     verified_by = [
+        impl.symbol("contract_keeps_inherited_and_satisfied_gaps_alongside_direct_tests", file = "crates/ael-cli/tests/cli_e2e.rs")
         impl.symbol("glob_ownership_resolves_prospective_ignored_and_directory_paths", file = "crates/ael-engine/tests/it/drift_change_diff.rs")
         impl.symbol("typescript_forbids_follow_external_barrel_exports", file = "crates/ael-engine/tests/it/external_forbids.rs")
     ]
 }
 
-impl.Bind(ref.component("ael_engine").operation("reconcile_workspace")) {
-    code = [impl.symbol("ReconcileReport::build", file = "crates/ael-engine/src/reconcile.rs")]
+impl.Bind(ref.component("ael_engine").operation("vet_workspace")) {
+    code = [impl.symbol("VetReport::build", file = "crates/ael-engine/src/vet.rs")]
     verified_by = [
+        impl.symbol("vet_scopes_claims_before_grouping_and_handles_componentless_entities", file = "crates/ael-cli/tests/cli_e2e.rs")
+        impl.symbol("vet_reports_coverage_without_creating_a_spec", file = "crates/ael-cli/tests/cli_e2e.rs")
+        impl.symbol("vet_distinguishes_state_links_and_flow_conditions_from_decision_refs", file = "crates/ael-cli/tests/cli_e2e.rs")
+        impl.symbol("vet_reports_non_blocking_phase_advisories", file = "crates/ael-cli/tests/cli_e2e.rs")
+        impl.symbol("vet_flags_catchall_root_component_and_allows_extensible_subsystems", file = "crates/ael-cli/tests/cli_e2e.rs")
         impl.symbol("build_ignore_summary_truncates_long_configured_ignore_lists", file = "crates/ael-engine/src/scan.rs")
         impl.symbol("scan_escapes_globs_and_emits_file_anchors", file = "crates/ael-engine/tests/it/context_history_scan.rs")
     ]
@@ -311,8 +325,12 @@ impl.Bind(ref.component("ael_engine").operation("reconcile_workspace")) {
 impl.Bind(ref.component("ael_engine").operation("compute_diff")) {
     code = [impl.symbol("Engine::diff", file = "crates/ael-engine/src/session/mod.rs")]
     verified_by = [
+        impl.symbol("gap_policy_preserves_verifier_protections", file = "crates/ael-cli/tests/cli_e2e.rs")
         impl.symbol("diff_handles_renames_layer3_extra_fields_granularity_and_git_revisions", file = "crates/ael-engine/tests/it/drift_change_diff.rs")
         impl.symbol("diff_emits_verify_rerun_required_with_source_loc_relocked_label_and_gate_banner", file = "crates/ael-cli/src/render/tests/diff.rs")
+        impl.symbol("promise_and_proof_changes", file = "crates/ael-cli/src/render/tests/pr_comment.rs")
+        impl.symbol("verification_file_modified", file = "crates/ael-cli/src/render/tests/pr_comment.rs")
+        impl.symbol("new_gap_and_waiver", file = "crates/ael-cli/src/render/tests/pr_comment.rs")
         impl.symbol("pr_comment_breaking_and_drift_details_escape_pr_content", file = "crates/ael-cli/src/render/tests/pr_comment.rs")
     ]
 }

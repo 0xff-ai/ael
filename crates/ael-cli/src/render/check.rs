@@ -1,6 +1,5 @@
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
-use std::fmt::Write as _;
 
 use ael_engine::{
     CheckOutcome, CheckReport,
@@ -62,17 +61,7 @@ pub fn check(report: &CheckReport) -> String {
             }
         }
     };
-    let mut rendered = super::render_with_newline(tpl);
-    if let Some(depth) = report.evaluated().and_then(|eval| eval.depth.as_deref()) {
-        for advisory in depth {
-            let _ = writeln!(rendered, "  [advisory] {advisory}");
-        }
-    }
-    if !report.passed() && report.shown_passed() {
-        rendered
-            .push_str("note: the full workspace check failed. Only new diagnostics are shown.\n");
-    }
-    rendered
+    super::render_with_newline(tpl)
 }
 
 #[derive(Template)]
@@ -105,9 +94,9 @@ struct DiagnosticTextView<'a> {
     witness: Option<String>,
     hint: Option<String>,
     governing_decisions: Vec<GoverningDecisionView<'a>>,
-    fix_in_code: &'a str,
-    escalate_hint: &'a str,
-    doc: &'a str,
+    fix_in_code: Option<&'a str>,
+    escalate_hint: Option<&'a str>,
+    doc: Option<&'a str>,
 }
 
 impl<'a> DiagnosticTextView<'a> {
@@ -143,9 +132,9 @@ impl<'a> DiagnosticTextView<'a> {
             witness: None,
             hint: None,
             governing_decisions,
-            fix_in_code: &d.fix_in_code,
-            escalate_hint: &d.escalate_hint,
-            doc: &d.doc,
+            fix_in_code: (!d.fix_in_code.is_empty()).then_some(&d.fix_in_code),
+            escalate_hint: (!d.escalate_hint.is_empty()).then_some(&d.escalate_hint),
+            doc: (!d.doc.is_empty()).then_some(&d.doc),
         }
     }
 }
@@ -223,8 +212,8 @@ fn diagnostic_text_views(diagnostics: &[AgentDiagnostic]) -> Vec<DiagnosticTextV
             route.route,
         ));
         view.loc = None;
-        view.fix_in_code = "";
-        view.escalate_hint = "";
+        view.fix_in_code = None;
+        view.escalate_hint = None;
         Some(view)
     }).collect()
 }

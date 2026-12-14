@@ -1,60 +1,67 @@
-use ael_engine::{
-    DiffReport, DiffTarget, Engine, EngineConfig, GitRev, LockedChange, LockedChangeKind,
-    LockedChangeStatus,
-};
-use ael_model::{Diagnostic, EntityKey, EntityKind, Graph, Rule, SourceLoc};
+use ael_engine::{DiffReport, DiffTarget, Engine, EngineConfig, GitRev};
+use ael_model::{Diagnostic, Graph, Rule, SourceLoc};
 use ael_testkit::TestRepo;
 
-const MARKER: &str = "<!-- ael-pr-review -->";
-
-fn assert_comment(report: &DiffReport, verdict: &str) -> String {
-    let comment = crate::render::pr_comment(report);
-    assert_eq!(comment, crate::render::pr_comment(report));
-    assert_eq!(comment.matches(MARKER).count(), 1, "{comment}");
-    assert_eq!(comment.lines().next(), Some(MARKER));
-    assert!(
-        comment
-            .lines()
-            .any(|line| line.starts_with("## ") && line.contains(verdict)),
-        "{comment}"
-    );
-    assert_eq!(
-        comment.matches("<details>").count(),
-        comment.matches("</details>").count(),
-        "{comment}"
-    );
-    comment
+#[test]
+fn routine_diff_is_silent() {
+    let mut repo = TestRepo::new();
+    repo.with_kcl_mod("repo", &[])
+        .spec(
+            "owner.k",
+            r#"import ael
+import ael.impl
+import ael.ref
+ael.Component("core") { title = "Core", statement = "Core." }
+impl.Bind(ref.component("core")) { owns = [impl.glob("src/**")] }
+"#,
+        )
+        .write("src/lib.rs", "fn run() {}");
+    repo.commit("baseline");
+    repo.write("src/lib.rs", "fn run() { println!(\"ok\"); }")
+        .spec(
+            "system.k",
+            r#"import ael
+import ael.impl
+import ael.ref
+ael.Requirement("safe") { title = "Durability", statement = "Keep records." }
+impl.Bind(ref.requirement("safe")) { verified_by = [impl.file("proof.txt")] }
+"#,
+        )
+        .write("proof.txt", "ok");
+    assert!(comment_for(&repo).is_empty());
 }
 
-fn empty_diff() -> DiffReport {
-    DiffReport::from_graphs(
+#[test]
+fn oversized_findings_are_omitted_whole() {
+    let mut findings = vec![Diagnostic::new(
+        Rule::ArchForbiddenDep,
+        "oversized".repeat(8000),
+    )];
+    for i in 0..10 {
+        findings.push(Diagnostic::new(
+            Rule::ArchForbiddenDep,
+            format!("Dependency {i}"),
+        ));
+    }
+    let report = DiffReport::from_graphs(
         GitRev::head(),
         DiffTarget::Worktree,
         &Graph::default(),
         &Graph::default(),
-        Vec::new(),
-    )
-}
-
-#[test]
-fn pr_comment_clean_stays_under_ten_lines() {
-    let comment = assert_comment(&empty_diff(), "PASS (0 breaking changes)");
-    assert!(comment.lines().count() < 10, "{comment}");
-    assert!(comment.contains(
-        "| Added | Removed | Modified | Breaking | Contract text | Locked changes | Code drift |"
-    ));
-    assert!(
-        comment.contains("| 0 | 0 | 0 | 0 | 0 | 0 | 0 |"),
-        "{comment}"
+        findings,
     );
-    assert!(!comment.contains("<details>"), "{comment}");
+    let comment = crate::render::pr_comment(&report);
+    assert!(!comment.contains("oversized"));
+    assert!(comment.contains("Dependency 9"));
+    assert!(comment.contains("</details>"));
+    assert!(comment.contains("1 more finding"));
 }
 
 #[test]
 fn pr_comment_breaking_and_drift_details_escape_pr_content() {
     let diagnostic = Diagnostic::new(
         Rule::ArchForbiddenDep,
-        "Forbidden dependency.\n</details> <!-- ael-pr-review --> [unexpected](https://example.com)",
+        "Forbidden dependency.\n</details> <!-- ael-diff-comment --> [unexpected](https://example.com)",
     )
     .with_loc(Some(SourceLoc { file: "src/lib.rs".into(), line: 17 }));
     let report = DiffReport::from_graphs(
@@ -64,19 +71,10 @@ fn pr_comment_breaking_and_drift_details_escape_pr_content() {
         &Graph::default(),
         vec![diagnostic],
     );
-    let comment = assert_comment(&report, "BREAKING CHANGES (1)");
-    assert!(
-        comment.contains("| 0 | 0 | 0 | 1 | 0 | 0 | 1 |"),
-        "{comment}"
-    );
-    assert!(
-        comment.contains("<summary>Breaking changes (1)</summary>"),
-        "{comment}"
-    );
-    assert!(
-        comment.contains("<summary>Code drift findings (1)</summary>"),
-        "{comment}"
-    );
+    let comment = crate::render::pr_comment(&report);
+    assert!(comment.starts_with("<!-- ael-diff-comment -->"));
+    assert_eq!(comment.matches("<!-- ael-diff-comment -->").count(), 1);
+    assert!(!comment.contains("</details>"));
     assert!(comment.contains("Forbidden dependency"), "{comment}");
     assert!(comment.contains("src/lib.rs:17"), "{comment}");
     assert!(
@@ -85,52 +83,173 @@ fn pr_comment_breaking_and_drift_details_escape_pr_content() {
     );
 }
 
-#[test]
-fn pr_comment_contract_text_requires_review() {
-    let mut repo = TestRepo::new();
-    repo.with_kcl_mod("repo", &[]).spec(
-        "system.k",
-        "import ael\nael.Requirement(\"availability\") { title = \"Fixture\", statement = \"Keep records online.\" }\n",
-    );
-    repo.commit("baseline requirement");
-    repo.spec(
-        "system.k",
-        "import ael\nael.Requirement(\"availability\") { title = \"Fixture\", statement = \"Keep records online during maintenance.\" }\n",
-    );
-    let report = Engine::new(EngineConfig::new(repo.root()))
-        .unwrap()
+fn engine(repo: &TestRepo) -> Engine {
+    Engine::new(EngineConfig::new(repo.root())).unwrap()
+}
+
+fn comment_for(repo: &TestRepo) -> String {
+    let report = engine(repo)
         .diff(&GitRev::head(), &DiffTarget::Worktree)
         .unwrap();
-    let comment = assert_comment(&report, "REVIEW REQUIRED (1)");
+    crate::render::pr_comment(&report)
+}
+
+#[test]
+fn verification_file_modified() {
+    let mut repo = TestRepo::new();
+    let spec = r#"import ael
+import ael.impl
+import ael.ref
+ael.Requirement("safe") { title = "Durability", statement = "Keep records." }
+impl.Bind(ref.requirement("safe")) { verified_by = [impl.file("proof.txt")] }
+"#;
+    repo.with_kcl_mod("repo", &[])
+        .spec("system.k", spec)
+        .write("proof.txt", "ok");
+    engine(&repo).lock().unwrap();
+    repo.commit("baseline evidence");
+    repo.write("proof.txt", "changed");
+    for comment in [comment_for(&repo), {
+        engine(&repo).lock().unwrap();
+        comment_for(&repo)
+    }] {
+        for needle in [
+            "Verification file modified",
+            "proof.txt",
+            "Durability",
+            "requirement",
+            "preserves the assertions",
+        ] {
+            assert!(comment.contains(needle), "{comment}");
+        }
+        assert!(!comment.contains("locked"));
+    }
+    repo.spec(
+        "system.k",
+        &spec.replace(
+            r#"verified_by = [impl.file("proof.txt")]"#,
+            r#"unverified = [impl.Gap { reason = "Recovery pending" }]"#,
+        ),
+    );
+    let comment = comment_for(&repo);
+    assert!(
+        comment.contains("Last verification evidence removed"),
+        "{comment}"
+    );
+    assert_eq!(comment.matches("Recovery pending").count(), 1);
+    assert!(!comment.contains("Verification binding removed"));
+}
+
+#[test]
+fn promise_and_proof_changes() {
+    let mut repo = TestRepo::new();
+    let spec = r#"import ael
+import ael.impl
+import ael.ref
+ael.Component("core") { title = "Core", statement = "Core." }
+ael.Operation(ref.component("core"), "save") { title = "Save records", statement = "Save.", post = ["Persisted"] }
+ael.Requirement("safe") { title = "Durability", statement = "Keep records." }
+impl.Bind(ref.requirement("safe")) { verified_by = [impl.symbol("check_records"), impl.symbol("check_backup")] }
+"#;
+    repo.with_kcl_mod("repo", &[])
+        .spec("system.k", spec)
+        .spec(
+            "old.k",
+            r#"import ael
+ael.Requirement("old") { title = "Offline mode", statement = "Work offline." }
+"#,
+        )
+        .write(
+            "tests/check.rs",
+            "#[test]\nfn check_records() {assert!(true);}\n#[test]\nfn check_backup() {}\n",
+        );
+    engine(&repo).lock().unwrap();
+    repo.commit("baseline contracts");
+    repo.remove(".ael/old.k")
+        .spec(
+            "system.k",
+            &spec
+                .replace("Persisted", "Queued")
+                .replace("Keep records.", "Retain records.")
+                .replace(r#", impl.symbol("check_backup")"#, ""),
+        )
+        .write("tests/check.rs", "#[test]\nfn check_records() {}\n");
+    engine(&repo).lock().unwrap();
+    let comment = comment_for(&repo);
     for needle in [
-        "| 0 | 0 | 1 | 0 | 1 | 0 | 0 |",
-        "<summary>Contract text changes (1)</summary>",
-        "Keep records online during maintenance.",
+        "Offline mode",
+        "Removed",
+        "Keep records.",
+        "Retain records.",
+        "Save records",
+        "Postcondition changed",
+        "Persisted",
+        "Queued",
+        "Verification test modified",
+        "Verification binding removed or redirected",
     ] {
-        assert!(comment.contains(needle), "missing {needle:?}:\n{comment}");
+        assert!(comment.contains(needle), "{needle}: {comment}");
     }
 }
 
 #[test]
-fn pr_comment_locked_change_requires_review() {
-    let mut report = empty_diff();
-    report.locked_changes.push(LockedChange {
-        kind: LockedChangeKind::VerifierSymbol,
-        status: LockedChangeStatus::Relocked,
-        entity: EntityKey::try_new(EntityKind::Invariant, "availability").unwrap(),
-        target: "availability_check".to_owned(),
-        file: Some("tests/check.rs".to_owned()),
-        detail: "Verifier body changed and was re-locked.".to_owned(),
-    });
-    let comment = assert_comment(&report, "REVIEW REQUIRED (1)");
+fn unavailable_comparison_has_no_review_report() {
+    let mut repo = TestRepo::new();
+    repo.with_kcl_mod("repo", &[])
+        .spec("system.k", "invalid = [");
+    repo.commit("invalid base");
+    repo.spec("system.k", "import ael\n");
     assert!(
-        comment.contains("| 0 | 0 | 0 | 0 | 0 | 1 | 0 |"),
-        "{comment}"
+        engine(&repo)
+            .diff(&GitRev::head(), &DiffTarget::Worktree)
+            .is_err()
     );
-    assert!(
-        comment.contains("<summary>Locked changes (1)</summary>"),
-        "{comment}"
+}
+
+#[test]
+fn new_gap_and_waiver() {
+    let mut repo = TestRepo::new();
+    repo.with_kcl_mod("repo", &[]).spec(
+        "system.k",
+        r#"import ael
+ael.Component("core") { title = "Core", statement = "Core." }
+"#,
     );
-    assert!(comment.contains("availability&#95;check"));
-    assert!(comment.contains("Verifier body changed and was re-locked."));
+    repo.commit("baseline");
+    repo.spec(
+        "gap.k",
+        r#"import ael
+import ael.ref
+import ael.impl
+ael.Requirement("safe") { title = "Durability", statement = "Keep records." }
+impl.Bind(ref.requirement("safe")) { unverified = [impl.Gap { reason = "Recovery pending" }] }
+"#,
+    );
+    repo.spec("changes/migrate.k", r#"import ael.change
+import ael.ref
+change.Change("migrate") {
+    title = "Migration", statement = "Move core.", base = "HEAD"
+    rationale = "In stages."
+    waivers = [change.Waiver { rule = "arch/forbidden-dep", scope = [ref.component("core")], reason = "Temporary dependency" }]
+}
+"#);
+    let comment = comment_for(&repo);
+    for needle in [
+        "Verification gap declared",
+        "Durability",
+        "Recovery pending",
+        "Waiver",
+        "Migration",
+        "Temporary dependency",
+    ] {
+        assert!(comment.contains(needle), "{comment}");
+    }
+    repo.commit("declared exceptions");
+    repo.remove(".ael/changes/migrate.k").spec(
+        "gap.k",
+        r#"import ael
+ael.Requirement("safe") { title = "Durability", statement = "Keep records." }
+"#,
+    );
+    assert!(comment_for(&repo).is_empty());
 }

@@ -4,8 +4,11 @@ use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
-use crate::entity::{ComponentSpec, Effect, EffectSpec, Entity, EntityBody, EntityKey, EntityKind};
-use crate::graph::Graph;
+use super::reference_ids;
+use crate::entity::{
+    ComponentSpec, ConfigGate, Effect, EffectSpec, Entity, EntityBody, EntityKey, EntityKind,
+};
+use crate::graph::{Graph, ParsedBound};
 use crate::workspace::Workspace;
 
 /// Whether all available spec directories compiled successfully.
@@ -72,6 +75,15 @@ pub struct MapRule {
     /// Component IDs, and qualified keys of other kinds. Empty when the rule covers the system.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub scope: Vec<String>,
+    /// A description can qualify the statement with runtime exceptions.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub when: Vec<ConfigGate>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub assumes: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub bounds: Vec<ParsedBound>,
 }
 
 /// Effects an operation or flow forbids.
@@ -92,6 +104,7 @@ pub struct MapReport {
     pub system: String,
     pub corpus_status: CorpusStatus,
     pub total_entities: usize,
+    pub unverified_gaps: usize,
     pub lock_status: MapLockStatus,
     /// Internal components, each subtree after its parent.
     pub components: Vec<MapComponent>,
@@ -127,6 +140,11 @@ impl MapReport {
                 CorpusStatus::Partial
             },
             total_entities: graph.entities.len(),
+            unverified_gaps: graph
+                .impl_bindings
+                .values()
+                .map(|b| b.unverified.len())
+                .sum(),
             lock_status,
             components: Vec::new(),
             external_components: Vec::new(),
@@ -147,6 +165,7 @@ impl MapReport {
                 }
                 EntityBody::Constraint(spec) => {
                     map.constraints.push(MapRule::from_entity(
+                        graph,
                         entity,
                         spec.category.as_ref(),
                         compact_scope(&spec.scope, &roots),
@@ -158,6 +177,7 @@ impl MapReport {
                         || (roots.len() == 1 && spec.scope.contains(&roots[0].key))
                     {
                         map.invariants.push(MapRule::from_entity(
+                            graph,
                             entity,
                             spec.category.as_ref(),
                             compact_scope(&spec.scope, &roots),
@@ -206,11 +226,18 @@ impl MapComponent {
 }
 
 impl MapRule {
-    fn from_entity(entity: &Entity, category: &str, scope: &[EntityKey]) -> Self {
+    fn from_entity(graph: &Graph, entity: &Entity, category: &str, scope: &[EntityKey]) -> Self {
         Self {
             entity: entity.key.to_string(),
             category: category.to_owned(),
             statement: one_line(&entity.statement),
+            description: entity.description.as_deref().map(one_line),
+            when: entity.config_gates().to_vec(),
+            assumes: entity
+                .as_invariant()
+                .map(|inv| reference_ids(&inv.assumes))
+                .unwrap_or_default(),
+            bounds: graph.bounds_for_entity(&entity.key),
             scope: scope
                 .iter()
                 .map(|key| {

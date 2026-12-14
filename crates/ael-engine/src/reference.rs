@@ -12,7 +12,7 @@ use crate::drift::DEFAULT_PRODUCTION_IGNORES;
 use crate::error::{EngineError, EngineResult};
 use crate::ignore::AUTO_IGNORE_DIRS;
 use crate::render::{code_list, md_cell};
-use crate::session::DepthAdvisory;
+use crate::vet::DepthAdvisory;
 
 pub use ael_kcl::{
     CompactTemplateState, FieldDoc, FieldRequirement, FunctionDoc, InheritedFieldDoc, ModuleDoc,
@@ -143,11 +143,11 @@ pub struct RuleDoc {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct RulesReference {
     pub rules: Vec<RuleDoc>,
-    /// `ael check --depth` advisories. Filled only for the whole registry (`ael doc rules`).
+    /// `ael vet` advisories. Filled only for the whole registry (`ael doc rules`).
     pub advisories: Vec<DepthAdvisoryDoc>,
 }
 
-/// One `ael check --depth` advisory, from [`DepthAdvisory::TABLE`].
+/// One `ael vet` advisory, from [`DepthAdvisory::TABLE`].
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct DepthAdvisoryDoc {
     pub slug: String,
@@ -264,16 +264,14 @@ impl RulesReference {
         out
     }
 
-    /// Append the `ael check --depth` advisories as a list. Rule slugs stay the only first-column
+    /// Append the `ael vet` advisories as a list. Rule slugs stay the only first-column
     /// table cells, because `ui/src/ael/schema.test.ts` reads them from there.
     fn render_advisories(&self, out: &mut String) {
         if self.advisories.is_empty() {
             return;
         }
-        out.push_str("\n## Depth advisories\n\n");
-        out.push_str(
-            "`ael check --depth` reports these advisories. They never fail a check, even with `--strict`.\n\n",
-        );
+        out.push_str("\n## Modeling advisories\n\n");
+        out.push_str("`ael vet` reports these advisories. They do not affect its exit status.\n\n");
         for advisory in &self.advisories {
             let _ = writeln!(out, "- `{}`: {}", advisory.slug, advisory.statement);
         }

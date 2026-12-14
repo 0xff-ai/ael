@@ -90,7 +90,7 @@ impl Hook {
             .env("GIT_CONFIG_NOSYSTEM", "1")
             .env("GIT_CONFIG_GLOBAL", "/dev/null")
             .env_remove("AEL_BASE")
-            .env_remove("AEL_ARCHITECT")
+            .env_remove("AEL_ALLOW_SPEC_EDIT")
             .args(["hook", "pi", event, "--session-id", session])
             .args(flags)
             .output()

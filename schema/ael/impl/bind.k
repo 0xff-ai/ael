@@ -87,6 +87,13 @@ label = lambda tag: str, purpose: str = "" -> Label {
     }
 }
 
+schema Gap:
+    """Describe what is untested and what regression could escape."""
+    reason: str # What remains untested and what regression could escape.
+
+    check:
+        len(reason.strip()) > 0, "Gap reason must be non-blank"
+
 schema Bind[ref: ael.Ref]:
     """Attaches file ownership, external packages, code anchors, or verifiers to an entity.
 
@@ -105,9 +112,11 @@ schema Bind[ref: ael.Ref]:
     owns?: [Glob] # File globs claiming repo files (non-external `Component` targets only; unowned files fail `bind/unowned-file`).
     packages?: [str] # Import specifiers for an external `Component`, in addition to its ID.
     code?: [Symbol | File | Label] # Live code anchors (valid on `Component`, `Interface`, `State`, `Operation`, `Flow`, `Config`). A symbol or label is looked up in the files owned by this entity's component, or by its nearest ancestor with `owns`. With none, as for an interface or a flow, every file that is not ignored is searched. A file anchor may name any file in the repository.
+    unverified?: [Gap] # May coexist with verifiers to describe partial coverage.
     verified_by?: [Symbol | File | Label] # Verifiers: tests, property tests, benchmarks, or proofs that verify this entity. A symbol resolves in any indexed file, ignored test files included, and a file anchor may name any file in the repository. A label is looked up only in files that are not ignored, and only in those owned by the components tied to this entity when there are any.
 
     check:
-        (owns and len(owns) > 0) or (packages and len(packages) > 0) or (code and len(code) > 0) or (verified_by and len(verified_by) > 0), "impl.Bind must declare at least one non-empty binding field"
+        target.kind in ["requirement", "invariant", "constraint", "operation"] if unverified != Undefined, "impl.Bind.unverified requires a requirement, invariant, constraint or operation"
+        (unverified and len(unverified) > 0) or (owns and len(owns) > 0) or (packages and len(packages) > 0) or (code and len(code) > 0) or (verified_by and len(verified_by) > 0), "impl.Bind must declare at least one non-empty binding field"
         target.kind == "component" if (owns and len(owns) > 0), "impl.Bind.owns is only valid on component targets"
         target.kind in ["component", "interface", "state", "operation", "flow", "config"] if (code and len(code) > 0), "impl.Bind.code is only valid on architecture or behavior targets"

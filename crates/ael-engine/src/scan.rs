@@ -15,9 +15,9 @@ use crate::error::{EngineError, EngineResult};
 use crate::git::{DEFAULT_GIT_WINDOW, GitBehaviorReport, GitHistoryStatus};
 use crate::ignore::suggested_ignore_for_path;
 use crate::manifests::{BuildUnit, ManifestFacts};
-use crate::reconcile::{EdgePrecision, PagedSection, instability, tarjan_sccs};
 use crate::render::code_list;
 use crate::shell::quote;
+use crate::vet::{EdgePrecision, PagedSection, instability, tarjan_sccs};
 
 const SUMMARY_DIRECTORY_LIMIT: usize = 5;
 

@@ -1,21 +1,25 @@
-use ael_engine::{Engine, EngineConfig, ReconcileOptions, init_workspace_with_auto_ignores};
+use ael_engine::{Engine, EngineConfig, VetOptions, init_workspace_with_auto_ignores};
 use ael_testkit::{TestRepo, kcl};
 
 #[test]
-fn reconcile_handles_empty_workspace_without_k_files() {
+fn vet_handles_empty_workspace_without_k_files() {
     let repo = TestRepo::non_git();
     repo.write("src/api/handler.ts", "export function handle() {}\n")
         .write("src/db/store.ts", "export function save() {}\n");
     init_workspace_with_auto_ignores(repo.root(), Some("empty_demo"), &[], &[]).unwrap();
 
     let mut engine = Engine::new(EngineConfig::new(repo.root())).unwrap();
-    let report = engine.reconcile(&ReconcileOptions::default()).unwrap();
+    let report = engine.vet(&VetOptions::default()).unwrap();
     assert!(report.empty_spec);
     assert_eq!(report.component_count, 0);
     assert_eq!(report.unowned_files, 2);
     assert_eq!(report.unowned_prefixes.total, 2);
-    let md = crate::render::reconcile(&report);
-    assert!(md.starts_with("# AEL reconcile"), "{md}");
+    let md = crate::render::vet(&report);
+    assert!(md.starts_with("# AEL vet"), "{md}");
+    assert!(
+        md.contains("src/api") && !md.contains("| Directory prefix"),
+        "{md}"
+    );
     assert!(
         md.contains("## Coverage") && !md.contains("## Agreements"),
         "{md}"
@@ -23,7 +27,7 @@ fn reconcile_handles_empty_workspace_without_k_files() {
 }
 
 #[test]
-fn reconcile_uses_primary_owners_for_nested_globs_cohesion_none_and_excludes_externals() {
+fn vet_uses_primary_owners_for_nested_globs_cohesion_none_and_excludes_externals() {
     let repo = TestRepo::non_git();
     repo.write("src/core/root.ts", "export const r = 1;\n")
             .write(
@@ -59,7 +63,7 @@ impl.Bind(ref.component("axios")) { packages = ["axios"] }
 
     let mut engine = Engine::new(EngineConfig::new(repo.root())).unwrap();
     let report = engine
-        .reconcile(&ReconcileOptions {
+        .vet(&VetOptions {
             git_window: 0,
             ..Default::default()
         })
@@ -102,11 +106,26 @@ impl.Bind(ref.component("axios")) { packages = ["axios"] }
         .unwrap();
     assert_eq!(sub_row.owned_files, 2);
 
-    assert!(crate::render::reconcile(&report).contains("**Git:** disabled"));
+    let summary = crate::render::vet(&report);
+    assert!(summary.contains("**Git:** disabled"));
+    assert!(summary.contains("ael vet --section cohesion"));
+    assert!(!summary.contains("Fan-in"));
+    let metrics = engine
+        .vet(&VetOptions {
+            section: Some("cohesion".into()),
+            git_window: 0,
+            ..Default::default()
+        })
+        .unwrap();
+    let detail = crate::render::vet(&metrics);
+    assert!(
+        detail.contains("Fan-in") && detail.contains("`core_sub`"),
+        "{detail}"
+    );
 }
 
 #[test]
-fn reconcile_notes_umbrella_header_mediated_c_absences() {
+fn vet_notes_umbrella_header_mediated_c_absences() {
     let repo = TestRepo::new();
     repo.with_kcl_mod("c_umbrella", &[]);
     repo.write("src/b.h", "int b_fn(void);\n");
@@ -134,7 +153,7 @@ impl.Bind(ref.component("umbrella")) { owns = [impl.glob("src/server.h")] }
 
     let mut engine = Engine::new(EngineConfig::new(repo.root())).unwrap();
     let report = engine
-        .reconcile(&ReconcileOptions {
+        .vet(&VetOptions {
             git_window: 0,
             ..Default::default()
         })
@@ -148,7 +167,7 @@ impl.Bind(ref.component("umbrella")) { owns = [impl.glob("src/server.h")] }
     assert_eq!(absence.transitive, 1);
 
     assert!(
-        crate::render::reconcile(&report)
+        crate::render::vet(&report)
             .contains("0 direct, 1 transitive *(likely umbrella-header mediated)*")
     );
 }

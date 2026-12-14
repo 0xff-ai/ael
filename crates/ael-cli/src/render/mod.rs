@@ -7,11 +7,11 @@ mod diff;
 mod history;
 mod lock;
 mod map;
-mod reconcile;
 mod scan;
 mod show;
 #[cfg(test)]
 mod tests;
+mod vet;
 
 pub use check::check;
 pub use context::context;
@@ -20,9 +20,9 @@ pub use diff::{diff, pr_comment};
 pub use history::history;
 pub use lock::lock;
 pub use map::map;
-pub use reconcile::reconcile;
 pub use scan::scan;
 pub use show::show;
+pub use vet::vet;
 
 use std::collections::BTreeSet;
 use std::fmt::{self, Write as _};
@@ -82,40 +82,28 @@ fn format_config_gates(gates: &[ConfigGateSpec]) -> String {
     gates.iter().map(format_config_gate).join(" && ")
 }
 
-fn format_workload_suffix(bound: &ParsedBound) -> String {
-    bound
-        .bound
-        .workload
-        .as_deref()
-        .map(|w| format!(" ({w})"))
-        .unwrap_or_default()
+fn threshold(bound: &ParsedBound) -> String {
+    let mut text = format!("{} {}", bound.bound.op, bound.bound.limit);
+    if let Some(unit) = &bound.unit {
+        let _ = write!(text, " {unit}");
+    }
+    if let Some(workload) = &bound.bound.workload {
+        let _ = write!(text, " ({workload})");
+    }
+    text
 }
 
-/// Format a [`ParsedBound`] as a compact inline expression.
-#[must_use]
 fn format_bound_inline(bound: &ParsedBound, show_owner: bool) -> String {
-    let wl = format_workload_suffix(bound);
+    let expression = format!("`{}` {}", bound.bound.measure, threshold(bound));
     if show_owner {
-        format!(
-            "`{}` bounds `{}` {} {}{wl}",
-            bound.owner, bound.bound.measure, bound.bound.op, bound.bound.limit
-        )
+        format!("`{}` bounds {expression}", bound.owner)
     } else {
-        format!(
-            "`{}` {} {}{wl}",
-            bound.bound.measure, bound.bound.op, bound.bound.limit
-        )
+        expression
     }
 }
 
-/// Format a [`ParsedBound`] under a `Measure` section (displaying the owning entity and threshold).
-#[must_use]
 fn format_measure_bound_inline(bound: &ParsedBound) -> String {
-    let wl = format_workload_suffix(bound);
-    format!(
-        "`{}` {} {}{wl}",
-        bound.owner, bound.bound.op, bound.bound.limit
-    )
+    format!("`{}` {}", bound.owner, threshold(bound))
 }
 
 /// Format a set of items distinguishing direct members from transitive members.
@@ -315,4 +303,24 @@ fn join_items(items: impl Iterator<Item = String>) -> String {
         .join("\n\n---\n\n");
     body.push('\n');
     body
+}
+
+fn git_status(git: &ael_engine::git::GitHistoryStatus) -> String {
+    if git.disabled {
+        "disabled".into()
+    } else if !git.git_available {
+        "unavailable".into()
+    } else if git.shallow {
+        format!("shallow ({} commits)", git.commits_scanned)
+    } else {
+        format!("{} commits", git.commits_scanned)
+    }
+}
+
+fn cycle_marker(in_cycle: bool) -> &'static str {
+    if in_cycle { "yes" } else { "—" }
+}
+
+fn alternatives(values: &[String]) -> String {
+    values.iter().map(|value| format!("`{value}`")).join(" or ")
 }

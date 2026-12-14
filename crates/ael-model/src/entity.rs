@@ -241,6 +241,11 @@ macro_rules! define_entities {
             /// All 13 canonical entity kinds in display order.
             pub const ALL: [Self; 13] = [$(Self::$variant),+];
 
+            /// Obligations whose last verifier is protected by the semantic diff gate.
+            pub const OBLIGATIONS: &'static [Self] = &[
+                Self::Requirement, Self::Invariant, Self::Constraint, Self::Operation, Self::Measure,
+            ];
+
             /// Canonical lowercase entity kind name (e.g. `"requirement"`, `"component"`).
             #[must_use]
             pub const fn as_str(self) -> &'static str {
@@ -1752,6 +1757,13 @@ pub struct AssumptionSpec {
     pub status: AssumptionStatus,
 }
 
+/// A declared limit of the evidence for an obligation.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+pub struct Gap {
+    pub reason: String,
+}
+
 /// Raw `impl.Bind(ref)` overlay record collected from KCL evaluation (`schema/ael/impl/bind.k`).
 #[serde_as]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -1769,6 +1781,8 @@ pub struct ImplBinding {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     #[serde_as(deserialize_as = "DefaultOnNull")]
     pub verified_by: Vec<VerifierRef>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub unverified: Vec<Gap>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub loc: Option<SourceLoc>,
 }
@@ -1787,6 +1801,8 @@ pub struct MergedImplBinding {
     pub code: Vec<CodeRef>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub verified_by: Vec<VerifierRef>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub unverified: Vec<Gap>,
 }
 
 impl MergedImplBinding {

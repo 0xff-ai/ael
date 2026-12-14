@@ -90,7 +90,7 @@ AEL is versioned alongside the code itself, living under `.ael/`. You can think 
 
    `ael setup` scans your repository, initializes `.ael/kcl.mod`, installs the agent skills, summarizes what it found, and prints a ready-to-paste prompt for your coding agent. To run `ael check` automatically, install hooks separately with `ael hook install claude-code` or `ael hook install git-pre-commit`; for pi, `pi install npm:@0xff-ai/pi-ael` loads the same feedback as an extension.
 
-2. **Hand the prompt to your coding agent.** Your agent drafts `.ael/` from the codebase, reconciles it against live imports and Git history (`ael reconcile`), and checks it (`ael check`).
+2. **Hand the prompt to your coding agent.** Your agent drafts `.ael/` from the codebase, reconciles it against live imports and Git history (`ael vet`), and checks it (`ael check`).
 
 3. **Open the Workbench** to inspect the system map, forbidden boundaries, and `.ael/` specs side by side, review what was drafted, and commit `.ael/`:
 
@@ -208,16 +208,12 @@ $ ael contract src/ae.c
 # Edit contract: src/ae.c
 
 owner `component.event_loop` (`src/ae*`) | source | boundaries enforced
-
-## Must not import
-- `component.networking` — declared by `component.event_loop` (per decision.threaded_io_not_execution)
+- !IMPORT `component.networking` (by component.event_loop, per decision.threaded_io_not_execution)
 
 ## Verify after editing
 No verifier covers this file or its component.
 
 Decision: `decision.threaded_io_not_execution` (via `component.event_loop`)
-
-History: `ael history component.event_loop`
 ```
 
 </details>
@@ -268,9 +264,9 @@ See `ael doc overview` for `.ael/` directory layout and multi-file subsystem spl
 
 ## Trust model
 
-Once `.ael/` is committed, it is read-only. Editing `.ael/` makes `ael check` exit `3` until explicitly accepted (via `[y/N]`, `ael check --yes`, or `git -c ael.architect=true commit`). Bound tests are protected the same way: changing one fails until `ael lock` rewrites `.ael/ael.lock`, which itself requires spec acceptance.
+Once `.ael/` is committed, it is read-only. Editing `.ael/` makes `ael check` exit `3` until explicitly accepted (via `[y/N]`, `ael check --allow-spec-edit`, or `git -c ael.allowSpecEdit=true commit`). Bound tests are protected the same way: changing one fails until `ael lock` rewrites `.ael/ael.lock`, which itself requires spec acceptance.
 
-Local acceptance is self-declared. An agent with shell access can pass `--yes`. Real enforcement happens in review: run `ael check --yes --strict` in CI against the target branch's merge base, and protect `.ael/` and `.github/` with `CODEOWNERS`. Run `ael doc workflow` for the CI setup.
+Local acceptance is self-declared. An agent with shell access can pass `--allow-spec-edit`. Real enforcement happens in review: run `ael check --allow-spec-edit --strict` in CI against the target branch's merge base, and protect `.ael/` and `.github/` with `CODEOWNERS`. Run `ael doc workflow` for the CI setup.
 
 ## Scope and limits
 

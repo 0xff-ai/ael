@@ -1,42 +1,43 @@
+{% macro rows(items) -%}
+{%- for item in items.iter() %}
+- {{ item.headline }}
+{%- for detail in item.details %}
+  - {{ detail }}
+{%- endfor %}
+{%- endfor %}
+{%- endmacro -%}
 {% include "compile_warning.md" -%}
 # Context: {{ title }}
 {%- if empty_entities %}
 
 _No matching entities found._
 {%- else %}
-{%- if !must_not_violate_boundaries.is_empty() || !must_not_violate_effects.is_empty() || !invariants.is_empty() %}
+{{- rows(targets) }}
+{%- if !restrictions.is_empty() || !invariants.is_empty() %}
 
 ## Must not violate
-{% for line in must_not_violate_boundaries %}
+{%- for line in restrictions %}
 - {{ line }}
 {%- endfor %}
-{% for line in must_not_violate_effects %}
-- {{ line }}
-{%- endfor %}
-{% for inv in invariants %}
-- `{{ inv.key }}`{{ inv.category }}: {{ inv.statement }}
-{%- for detail in inv.details %}
-  - {{ detail }}
-{%- endfor %}
-{%- endfor %}
+{{- rows(invariants) }}
 {%- endif %}
 {%- if !verifiers.is_empty() %}
 
 ## Verify after editing
-{% for verifier in verifiers %}
+{%- for verifier in verifiers %}
 - `{{ verifier.target }}`{% if let Some(loc) = verifier.loc %} (`{{ loc }}`){% endif %}{{ verifier.badges }} — verifies {{ verifier.entities }}
 {%- endfor %}
 
-_Verifiers are resolved anchors, not executed by `ael` — run your test suite._
+_Run these tests separately. AEL resolves anchors only._
 {%- endif %}
-{%- if has_anchors_or_behavior %}
+{%- if !related_anchors.is_empty() || !unresolved_anchors.is_empty() %}
 
 ## Anchors & behavior
-{%- if !related_anchors.is_empty() || !unresolved_anchors.is_empty() %}
-{% for a in related_anchors %}
-- `{{ a.anchor }}` (`{{ a.entity }}`) → `{{ a.file }}:{{ a.start_line }}-{{ a.end_line }}`{% if let Some(kind) = a.locked %} [LOCKED: {{ kind }}]{% endif %}{% if a.dirty %} [DIRTY]{% endif %}
+{%- for a in related_anchors %}
+- `{{ a.anchor }}` (`{{ a.entity }}`) → `{{ a.file }}:{{ a.start_line }}-{{ a.end_line }}`{% if let Some(kind) = a.locked %} [LOCKED: {{ kind }}]{% endif %}
+  {%- if a.dirty %} [DIRTY]{% endif %}
 {%- endfor %}
-{% for a in unresolved_anchors %}
+{%- for a in unresolved_anchors %}
 - `{{ a.anchor }}` (`{{ a.entity }}`) → [UNRESOLVED — symbol missing or ambiguous]
 {%- endfor %}
 {%- if let Some(legend) = anchor_legend %}
@@ -47,7 +48,7 @@ _Legend: {{ legend }}._
 {%- if !snippets.is_empty() %}
 
 ### Snippets
-{% for s in snippets %}
+{%- for s in snippets %}
 #### `{{ s.anchor }}` (`{{ s.file }}:{{ s.start_line }}-{{ s.end_line }}`{% if s.truncated %} [TRUNCATED]{% endif %})
 ```{{ self::code_fence_lang(s.file) }}
 {{ s.body.trim_end_matches('\n') }}
@@ -58,28 +59,17 @@ _Legend: {{ legend }}._
 {%- if !items.is_empty() %}
 
 ### {{ heading }}
-{% for item in items.iter() %}
-- {{ item.headline }}
-{%- for detail in item.details %}
-  - {{ detail }}
-{%- endfor %}
-{%- endfor %}
+{{- rows(items) }}
 {%- endif %}
 {%- endfor %}
-{%- endif %}
 {%- if !rationale_items.is_empty() || !tradeoff_blocks.is_empty() || !remaining_gates.is_empty() %}
 
 ## Rationale
-{% for item in rationale_items %}
-- {{ item.headline }}
-{%- for detail in item.details %}
-  - {{ detail }}
-{%- endfor %}
-{%- endfor %}
-{% for block in tradeoff_blocks %}
+{{- rows(rationale_items) }}
+{%- for block in tradeoff_blocks %}
 {{ block }}
 {%- endfor %}
-{% for gate in remaining_gates %}
+{%- for gate in remaining_gates %}
 - {{ gate }}
 {%- endfor %}
 {%- endif %}

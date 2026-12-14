@@ -825,7 +825,7 @@ fn modifying_bound_checks_symbol_or_file_triggers_drift_check_modified(
     fixture.write("tests/spec.rs", test_src);
     fixture.write("proofs/inv.tla", proof_src);
 
-    // `--yes` accepts `.ael/` changes only: a modified verifier stays an error either way, while
+    // `--allow-spec-edit` accepts `.ael/` changes only: a modified verifier stays an error either way, while
     // a whitespace-only edit keeps the strict check clean.
     for opts in [strict_opts(), accepted_opts()] {
         let report = fixture.check(&opts);
@@ -1141,7 +1141,7 @@ impl.Bind(ref.invariant("durable")) {
         "restoring source back to base lock hash must be a clean restoration: {restored:?}"
     );
 
-    // 4. Remove the bound check in `.ael/system.k`: non-blocking `LockedChange (RemovedOrRepointed)`.
+    // The last verifier is both a semantic break and a reviewable lock change.
     repo.spec(
         "system.k",
         r#"import ael
@@ -1160,10 +1160,12 @@ impl.Bind(ref.component("core")) { owns = [impl.glob("src/**")] }
     let removed_check = engine
         .diff(&GitRev::parse(&v1).unwrap(), &DiffTarget::Worktree)
         .unwrap();
-    assert!(
-        !removed_check.has_breaking_changes(),
-        "removing check binding touches .ael/ (CODEOWNERS) and is advisory: {:?}",
-        removed_check.diff.breaking_changes
+    assert_eq!(
+        removed_check.diff.breaking_changes,
+        [BreakingChange::FieldChanged {
+            key: EntityKey::new(EntityKind::Invariant, "durable"),
+            field: "impl.verified_by".into(),
+        }]
     );
     assert_eq!(removed_check.locked_changes.len(), 1);
     assert_eq!(
@@ -1785,7 +1787,7 @@ fn lock_entries_the_spec_no_longer_binds_need_lock_until_relocked() {
     let proof = "impl.file(\"proofs/safe.tla\"), ";
     fixture.spec(&LOCK_SPEC.replace(&bind, "").replace(proof, ""));
 
-    // The spec edit and the relock are `.ael/` changes, accepted as an architect would.
+    // The spec edit and the relock are `.ael/` changes, accepted as a spec owner would.
     let report = fixture.check(&accepted_opts());
     assert!(report.passed(), "{report:?}");
     let leftovers = hits(report.diagnostics(), Rule::LockNeedsUpdate);

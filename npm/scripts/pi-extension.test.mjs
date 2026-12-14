@@ -53,7 +53,7 @@ const gitEnv = {
 // Hooks run in process (no daemon) and keep their session state outside the repository.
 const aelEnv = { ...gitEnv, AEL_NO_DAEMON: '1', XDG_STATE_HOME: join(scratch, 'state') };
 delete aelEnv.AEL_BASE;
-delete aelEnv.AEL_ARCHITECT;
+delete aelEnv.AEL_ALLOW_SPEC_EDIT;
 
 function write(root, rel, text) {
   mkdirSync(dirname(join(root, rel)), { recursive: true });

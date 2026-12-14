@@ -31,7 +31,7 @@ const GIT_SCRIPT: &str = "# ael-original-script: ";
 pub enum Manage {
     /// Install AEL hooks without replacing unrelated configuration.
     ///
-    /// The `git-pre-commit` hook runs `ael check` on the staged snapshot. A commit that changes `.ael/` against a base that has it asks `[y/N]` at a terminal, or needs `git -c ael.architect=true commit`; an accepted spec commit then runs `ael check --yes --strict`.
+    /// The `git-pre-commit` hook runs `ael check` on the staged snapshot. A commit that changes `.ael/` against a base that has it asks `[y/N]` at a terminal, or needs `git -c ael.allowSpecEdit=true commit`; an accepted spec commit then runs `ael check --allow-spec-edit --strict`.
     Install {
         #[command(flatten)]
         selection: Selection,
@@ -772,8 +772,8 @@ fn git_hook_command(
         r#"(
     set -e
     git_env=$(git rev-parse --local-env-vars)
-    # `git -c ael.architect=true commit` accepts a `.ael/` change; read it before `unset`.
-    architect=$(git config --type=bool --get ael.architect || true)
+    # `git -c ael.allowSpecEdit=true commit` accepts a `.ael/` change; read it before `unset`.
+    allow_spec_edit=$(git config --type=bool --get ael.allowSpecEdit || true)
     checkout=$(git rev-parse --show-toplevel)
     common=$(git rev-parse --path-format=absolute --git-common-dir)
     objects=$(git rev-parse --path-format=absolute --git-path objects)
@@ -822,21 +822,21 @@ fn git_hook_command(
         cat "$tmp/check.out"
         exit "$status"
     fi
-    if [ "$architect" != true ]; then
+    if [ "$allow_spec_edit" != true ]; then
         cat "$tmp/check.out"
         if [ -t 2 ] && ( : </dev/tty ) 2>/dev/null; then
-            printf 'This commit changes .ael/. Accept as architect? [y/N] ' >&2
+            printf 'This commit changes .ael/. Allow spec edit? [y/N] ' >&2
             read -r answer </dev/tty || answer=
             case $answer in
                 [yY] | [yY][eE][sS]) ;;
                 *) exit 3 ;;
             esac
         else
-            echo 'ael: this commit changes .ael/. To accept it, commit with `git -c ael.architect=true commit`.' >&2
+            echo 'ael: this commit changes .ael/. To accept it, commit with `git -c ael.allowSpecEdit=true commit`.' >&2
             exit 3
         fi
     fi
-    {bin} --no-daemon --root "$snapshot" check --yes --strict
+    {bin} --no-daemon --root "$snapshot" check --allow-spec-edit --strict
 )
 ael_status=$?
 [ "$ael_status" -eq 0 ] || exit "$ael_status""#

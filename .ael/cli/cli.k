@@ -35,7 +35,7 @@ ext.AelContract("workbench_http_api") {
     contract_surface = "http_api"
     schema_synced = True
     sync_gate = "ui/src/ael/schema.test.ts and ui/e2e/smoke.spec.ts"
-    backwards_compat = "All `/api/w/*` payloads match `ael schema --all` closed Draft 2020-12 schemas and strip host tempdirs before returning."
+    backwards_compat = "All `/api/w/*` payloads match `ael dev json-schema --all` closed Draft 2020-12 schemas and strip host tempdirs before returning."
     preserves = [ref.invariant("http_localhost_and_path_guard")]
 }
 
@@ -85,10 +85,10 @@ ext.AelConfig(ref.component("ael_cli"), "no_daemon_mode") {
     trust_sensitive = False
 }
 
-ext.AelConfig(ref.component("ael_cli"), "architect_session_gate") {
-    title = "Human-launched architect authorization"
-    statement = "Allows committed `.ael/` edits during interactive Claude Code or pi sessions or Git commits (`git -c ael.architect=true commit` / `AEL_ARCHITECT=1`)."
-    env_or_flag = "AEL_ARCHITECT / git -c ael.architect=true"
+ext.AelConfig(ref.component("ael_cli"), "spec_edit_session_gate") {
+    title = "Spec edit authorization for hooks"
+    statement = "Allows committed `.ael/` edits during interactive Claude Code or pi sessions or Git commits (`git -c ael.allowSpecEdit=true commit` / `AEL_ALLOW_SPEC_EDIT=1`)."
+    env_or_flag = "AEL_ALLOW_SPEC_EDIT / git -c ael.allowSpecEdit=true"
     set_at = "boot"
     default = "unset"
     trust_sensitive = True
@@ -149,7 +149,7 @@ ext.AelOp(ref.component("ael_cli"), "dispatch_cli") {
         ref.component("ael_engine").operation("run_check")
         ref.component("ael_engine").operation("write_lockfile")
         ref.component("ael_engine").operation("project_edit_contracts")
-        ref.component("ael_engine").operation("reconcile_workspace")
+        ref.component("ael_engine").operation("vet_workspace")
         ref.component("ael_engine").operation("compute_diff")
         ref.component("ael_engine").operation("build_context_envelope")
     ]
@@ -307,7 +307,7 @@ impl.Bind(ref.component("ael_cli").operation("enforce_agent_and_git_hooks")) {
         impl.symbol("createAelExtension", file = "npm/pi-ael/ael.ts")
     ]
     verified_by = [
-        impl.symbol("ael_architect_commit_accepts_a_valid_policy_edit", file = "crates/ael-cli/tests/hook_safety.rs")
+        impl.symbol("ael_allow_spec_edit_commit_accepts_a_valid_policy_edit", file = "crates/ael-cli/tests/hook_safety.rs")
         impl.symbol("managing_a_shared_hook_preserves_the_other_repository", file = "crates/ael-cli/tests/hook_safety.rs")
         impl.symbol("post_tool_use_blocks_a_new_error_until_the_edit_is_reverted", file = "crates/ael-cli/tests/pi_hook.rs")
         impl.symbol("stop_blocks_once_and_then_only_notifies", file = "crates/ael-cli/tests/pi_hook.rs")

@@ -34,12 +34,12 @@ Run this on every pull request:
 
 ```bash
 TARGET="$(git merge-base "origin/$GITHUB_BASE_REF" HEAD)" || exit 1
-ael check --yes --strict --base "$TARGET" || exit 1
+ael check --allow-spec-edit --strict --base "$TARGET" || exit 1
 ael diff --base "$TARGET" HEAD >> "$GITHUB_STEP_SUMMARY"
 ```
 
 - **The base is the merge base with the target branch.** GitHub Actions sets `GITHUB_BASE_REF` on `pull_request` events. Fetch `origin/$GITHUB_BASE_REF` first. If the merge base cannot be resolved, fail. A fallback to `HEAD` would compare the pull request with itself.
-- **`--yes` belongs here.** CI cannot know whether a spec change is wanted. It accepts the change so that the code is checked against the new spec, and leaves the decision to review.
+- **`--allow-spec-edit` belongs here.** CI cannot know whether a spec change is wanted. It accepts the change so that the code is checked against the new spec, and leaves the decision to review.
 - **`--strict` fails on warnings.** One of them is a binding that nobody locked.
 - **`ael diff` is for the reviewer.** It summarizes what the pull request changes in the design. Add `--fail-on-breaking` to fail the job when the pull request weakens the spec; `ael diff --help` lists what counts. That flag fails an intended weakening too, so use it where such a change should need an override.
 
@@ -49,7 +49,11 @@ On that pull request the script fails at its last line, after the check has pass
 
 `ael check` has the same limit in one case: a `Change` that lists `deprecates`, when its own `base` no longer compiles. Finish that migration before the upgrade, or point its `base` at the upgraded commit.
 
-Review is what guards `.ael/`. Put `/.ael/`, `/.github/` and the gate script under `CODEOWNERS`, require Code Owner review, and require this job to pass. Without that, `--yes` accepts whatever the pull request says.
+Review is what guards `.ael/`. Put `/.ael/`, `/.github/` and the gate script under `CODEOWNERS`, require Code Owner review, and require this job to pass. Without that, `--allow-spec-edit` accepts whatever the pull request says.
+
+## Checking only new findings
+
+When adopting AEL on a branch with existing errors, run `ael check --incremental --base "$TARGET"`. Only findings absent from the base appear in diagnostics and count toward the exit status. Existing errors alone yield exit 0. A new error yields exit 1, as does a new warning with `--strict`. Spec edits still require acceptance.
 
 ## A migration across several pull requests
 

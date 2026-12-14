@@ -128,7 +128,7 @@ jobs:
   publish-npm:
     if: github.repository == '0xff-ai/ael'
     needs: [ui, binaries]
-    # npm provenance and trusted publishing require a GitHub-hosted runner, so this job stays off instabox.
+    # npm provenance and trusted publishing require a GitHub-hosted runner.
     runs-on: ubuntu-latest
     permissions:
       contents: read

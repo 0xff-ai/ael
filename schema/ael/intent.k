@@ -32,7 +32,7 @@ schema Invariant[slug: str](Entity):
     """Property that must always hold. Must be preserved by an in-scope entity (`arch/invariant-coverage`)."""
     id = slug
     kind = "invariant"
-    category: InvariantCategory = "safety" # Guarantee class (`safety` and `security` trigger `lint/unverified-invariant` without `verified_by`).
+    category: InvariantCategory = "safety" # Guarantee class (`safety` and `security` trigger `lint/unverified-invariant` without `verified_by` or `unverified`).
     scope: [Ref] # Non-empty list of entities over which this invariant holds.
     when?: [ConfigGate] # Config gates restricting when this invariant is enforced.
     bounds?: [Bound] # Quantitative thresholds backing this invariant.
