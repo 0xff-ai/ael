@@ -3585,3 +3585,173 @@ describe.concurrent.only("valid", () => it.concurrent.skip("nested", fn));
         "!duplicate !invalid !conflict Function:leaf Function:valid::nested",
     );
 }
+
+#[test]
+fn java_declared_package_visibility_and_overloads() {
+    let source = r#"package com.example.billing;
+public sealed interface Bill permits Invoice {
+    int total();
+    private void helper() {}
+    @interface Rate { int value(); }
+    enum Status { READY }
+    record Price(int cents) { public Price { check(); } }
+}
+final class Invoice implements Bill { public int total() { return 0; } }
+public class Service {
+    public Service() {}
+    public static final int LOW = 1, HIGH = 2;
+    static int mutable;
+    public void calculate(int i) { class Local {} }
+    public void calculate(String s) {}
+    Runnable task = new Runnable() { public void run() {} };
+}"#;
+    let mut index = SymbolIndex::default();
+    index.insert("Other.java", source);
+    assert_decls(
+        index.file("Other.java"),
+        "
+        +Interface:Bill +Method:Bill::total -Method:Bill::helper
+        +Interface:Bill::Rate +Method:Bill::Rate::value +Enum:Bill::Status
+        +Class:Bill::Price +Method:Bill::Price::Price -Method:Invoice::total
+        +Method:Service::Service +Const:Service::LOW +Const:Service::HIGH
+        !mutable !Local !run",
+    );
+    let methods: Vec<_> = index
+        .resolve("com.example.billing.Service.calculate")
+        .collect();
+    assert_eq!(methods.len(), 2);
+    assert_ne!(methods[0].signature(), methods[1].signature());
+    assert_eq!(methods[0].module_path, "com::example::billing");
+    assert!(
+        index
+            .resolve("Bill")
+            .next()
+            .unwrap()
+            .signature()
+            .unwrap()
+            .contains("permits Invoice")
+    );
+}
+
+#[test]
+fn java_signatures_and_constructor_scope() {
+    let path = Path::new("Service.java");
+    let source = r#"public class Service {
+    Service() {
+        init();
+        // @ael-label setup
+        finish();
+    }
+    /**
+     * @ael-label route
+     */
+    @GetMapping("/items")
+    public static <T> T get(T key) throws Failure { return key; }
+    String s = """
+        // @ael-label fake
+        """;
+}"#;
+    let signature = |src: &str| {
+        find_sym(&extract_symbols(path, src), K::Method, "get")
+            .signature()
+            .unwrap()
+            .to_owned()
+    };
+    let original = signature(source);
+    let body = source.replace("return key", "return null");
+    assert_eq!(original, signature(&body));
+    assert_eq!(original, signature(&source.replace("T key", "\n  T key\n")));
+    for (from, to) in [
+        ("/items", "/all"),
+        ("static", "final"),
+        ("<T>", "<T extends Number>"),
+        ("T get", "Object get"),
+        ("T key", "int key"),
+        ("Failure", "Exception"),
+    ] {
+        assert_ne!(original, signature(&source.replace(from, to)));
+    }
+    let labels = extract_labels(path, source);
+    assert_eq!(labels.len(), 2);
+    let changed = extract_labels(path, &body);
+    assert_eq!(labels[0].scope_hash, changed[0].scope_hash);
+    assert_ne!(labels[1].scope_hash, changed[1].scope_hash);
+    assert_ne!(
+        labels[0].scope_hash,
+        extract_labels(path, &source.replace("init()", "reset()"))[0].scope_hash
+    );
+}
+
+#[test]
+fn java_imports_follow_declared_types_across_modules_and_updates() {
+    const APP: &str = "web/src/main/java/Controller.java";
+    const STORE: &str = "core/src/main/java/Storage.java";
+    const SOURCE: &str = "package com.acme; public class Store { public static class Item {} public static void open() {} }";
+    let repo = TestRepo::new();
+    repo.write("core/pom.xml", "<project/>")
+        .write("web/build.gradle.kts", "")
+        .write(
+            APP,
+            r#"package web;
+import com.acme.Store;
+import com.acme.Store.Item;
+import static com.acme.Store.open;
+import static com.acme.Store.*;
+import com.acme.*;
+import org.springframework.stereotype.Controller;
+@Controller class Orders {}"#,
+        )
+        .write(STORE, SOURCE)
+        .write("extra.java", "package com.acme; class Extra {}")
+        .write(
+            "internal.java",
+            "package com.acme.internal; class Helper {}",
+        )
+        .write("core/src/test/java/Store.java", SOURCE);
+    let mut index = SymbolIndex::build(repo.root(), &[]);
+    let routes = |idx: &SymbolIndex| {
+        idx.file_imports(APP)
+            .map(|s| idx.resolve_import(s))
+            .collect::<Vec<_>>()
+    };
+    let initial = routes(&index);
+    assert_eq!(initial.len(), 6);
+    for resolution in &initial[..4] {
+        assert_eq!(resolution.files.len(), 1);
+        assert_eq!(resolution.files[0].file, STORE);
+    }
+    assert_eq!(
+        initial[4]
+            .files
+            .iter()
+            .map(|t| t.file.as_str())
+            .collect::<Vec<_>>(),
+        [STORE, "extra.java"]
+    );
+    assert_eq!(
+        initial[5].external[0].import.specifier(),
+        "org.springframework.stereotype.Controller"
+    );
+    for (file, source) in [
+        ("other.java", Some(SOURCE)),
+        (STORE, Some("package moved; class Store {}")),
+        ("other.java", None),
+        ("renamed.java", Some(SOURCE)),
+        ("renamed.java", None),
+    ] {
+        if let Some(src) = source {
+            repo.write(file, src);
+            index.replace_file(file, src);
+        } else {
+            repo.remove(file);
+            index.remove_file(file);
+        }
+        let updated = routes(&index);
+        let fresh = routes(&SymbolIndex::build(repo.root(), &[]));
+        assert_eq!(updated.len(), fresh.len());
+        for (updated, fresh) in updated.iter().zip(fresh) {
+            assert_eq!(updated.files, fresh.files);
+            assert_eq!(updated.external, fresh.external);
+        }
+    }
+}
