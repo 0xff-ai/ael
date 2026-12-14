@@ -199,7 +199,7 @@
     "invariant.npm_wrapper_signal_and_exit_fidelity": {
       "verifier_files": {
         "npm/scripts/npm-wrapper.test.mjs": {
-          "content_hash": "93ec98719febc4fd6e3d13d4d8b0edfc1b44e063df62b2b5fbc937b4d9f9fd2d"
+          "content_hash": "cd9b76599e86482b852cd7bc8e6e64a20f74d956772637218e5a0615f041ab29"
         }
       }
     },
@@ -670,7 +670,7 @@
       },
       "verifier_files": {
         "npm/scripts/pi-extension.test.mjs": {
-          "content_hash": "f712bbb704b16b6518aba447bec32c20459a526c9681372b4ba4794eb23c1bb9"
+          "content_hash": "18e42717b3618c78ddedd80b0dca8aebcd49ec067670f7e3efd59e4e58876424"
         }
       },
       "verifier_symbols": {
@@ -1135,7 +1135,7 @@
     "operation.npm_distribution::launch_platform_binary": {
       "verifier_files": {
         "npm/scripts/npm-wrapper.test.mjs": {
-          "content_hash": "93ec98719febc4fd6e3d13d4d8b0edfc1b44e063df62b2b5fbc937b4d9f9fd2d"
+          "content_hash": "cd9b76599e86482b852cd7bc8e6e64a20f74d956772637218e5a0615f041ab29"
         }
       }
     },
@@ -1148,7 +1148,7 @@
       },
       "verifier_files": {
         "npm/scripts/npm-wrapper.test.mjs": {
-          "content_hash": "93ec98719febc4fd6e3d13d4d8b0edfc1b44e063df62b2b5fbc937b4d9f9fd2d"
+          "content_hash": "cd9b76599e86482b852cd7bc8e6e64a20f74d956772637218e5a0615f041ab29"
         }
       }
     },

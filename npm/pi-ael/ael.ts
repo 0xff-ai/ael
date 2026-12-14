@@ -137,6 +137,7 @@ export function createAelExtension(options: AelExtensionOptions = {}) {
 
     const owner = {};
     let owns = false;
+    let ownedSessionId: string | undefined = undefined;
     /** True after a blocked stop continued the run, until the next run starts. */
     let stopHookActive = false;
     /** Calls whose nested calls changed files: codemode scripts and other tool callers. */
@@ -191,8 +192,16 @@ export function createAelExtension(options: AelExtensionOptions = {}) {
     pi.on("session_start", (_event, ctx) => {
       const owners = sessionOwners();
       const id = ctx.sessionManager.getSessionId();
+      if (ownedSessionId !== undefined && ownedSessionId !== id && owners.get(ownedSessionId) === owner) {
+        owners.delete(ownedSessionId);
+      }
       owns = !owners.has(id) || owners.get(id) === owner;
-      if (owns) owners.set(id, owner);
+      if (owns) {
+        owners.set(id, owner);
+        ownedSessionId = id;
+      } else {
+        ownedSessionId = undefined;
+      }
       stopHookActive = false;
       changedCalls.clear();
       cachedMap = undefined;
@@ -202,7 +211,11 @@ export function createAelExtension(options: AelExtensionOptions = {}) {
       const owners = sessionOwners();
       const id = ctx.sessionManager.getSessionId();
       if (owners.get(id) === owner) owners.delete(id);
+      if (ownedSessionId !== undefined && owners.get(ownedSessionId) === owner) {
+        owners.delete(ownedSessionId);
+      }
       owns = false;
+      ownedSessionId = undefined;
       cachedMap = undefined;
     });
 

@@ -349,6 +349,31 @@ test('a second instance in the same session stays silent until the first one shu
   write(repo, CALLER, CLEAN);
 });
 
+test('starting a new session on the same instance releases ownership of the previous session', async () => {
+  write(repo, CALLER, CLEAN);
+  let activeSession = 'session-a';
+  const handlers = new Map();
+  const calls = [];
+  createAelExtension({ bin })({
+    on: (name, cb) => handlers.set(name, cb),
+    exec: exec(calls),
+  });
+  const ctx = {
+    cwd: repo,
+    hasUI: true,
+    ui: { notify: () => {} },
+    sessionManager: { getSessionId: () => activeSession },
+  };
+  await handlers.get('session_start')?.({ type: 'session_start', reason: 'startup' }, ctx);
+  activeSession = 'session-b';
+  await handlers.get('session_start')?.({ type: 'session_start', reason: 'new' }, ctx);
+
+  // Another instance can now own session-a since the first instance moved on without session_shutdown.
+  const successor = await session('session-a');
+  assert.match((await start(successor)).ael_system_map, /# System map/);
+  await handlers.get('session_shutdown')?.({ type: 'session_shutdown', reason: 'quit' }, ctx);
+});
+
 test('a repository without a committed spec gets nothing and caches the miss per session', async () => {
   const plain = repository('plain', { spec: false });
   const pi = await session('plain', { cwd: plain });

@@ -246,12 +246,12 @@ ael.Decision("reject_pages_demo_in_embedded_ui") {
 
 ael.Decision("pi_extension_is_a_separate_package") {
     title = "The pi extension ships as its own package, and `ael` writes nothing under `.pi/`"
-    statement = "`npm/pi-ael/ael.ts` is published as `@0xff-ai/pi-ael` and loaded with `pi install npm:@0xff-ai/pi-ael`; it runs `ael hook pi <event> --session-id <id>` in the session folder and reads the one-line `{decision, message}` response. The binary has no install, status, or uninstall surface for pi, and a pi session loads the `ael` skill from `.agents/skills/ael/SKILL.md` like every other agent."
-    rationale = "pi installs its own packages, so the extension travels with them instead of as a managed copy inside an `ael` binary that would then own a file pi owns. One hook response renders for every agent, and `.ael/` stays the only thing `ael` writes into a repository."
+    statement = "`npm/pi-ael/ael.ts` is published as `@0xff-ai/pi-ael` and loaded with `pi install npm:@0xff-ai/pi-ael`; it runs `ael hook pi <event> --session-id <id>` in the session folder and reads the one-line `{decision, message}` response. The binary has no install, status, or uninstall surface for pi, writes nothing under `.pi/`, and a pi session loads the AEL skills (`ael-init`, `ael-edit`, `ael-code`) from `.agents/skills/` like every other agent."
+    rationale = "pi installs its own packages, so the extension travels with them instead of as a managed copy inside an `ael` binary that would then own files under `.pi/` that pi owns. One hook response renders for every agent, and `ael` stays out of `.pi/`."
     governs = [ref.component("ael_cli"), ref.component("npm_distribution")]
     rejected_alternatives = {
         managed_extension_file = "A managed `.pi/extensions/ael.ts` with a content digest needs `ael hook install pi` and its status/doctor/uninstall surface, duplicates pi's own package manager, and put a second copy of the extension source inside the binary."
-        pi_skill_copy = "Writing `.pi/skills/ael/SKILL.md` duplicates `.agents/skills/ael/SKILL.md`, which pi already loads once under the name `ael`: a hook is not a skill."
+        pi_skill_copy = "Writing copies under `.pi/skills/` duplicates `.agents/skills/` (`ael-init`, `ael-edit`, `ael-code`), which pi already loads directly: a hook is not a skill."
     }
 }
 

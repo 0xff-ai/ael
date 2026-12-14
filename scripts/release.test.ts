@@ -27,6 +27,15 @@ const SAMPLE_NPM = JSON.stringify(
   2
 );
 
+const SAMPLE_PI_NPM = JSON.stringify(
+  {
+    name: '@0xff-ai/pi-ael',
+    version: '0.2.0',
+  },
+  null,
+  2
+);
+
 const SAMPLE_CHANGELOG = `# Changelog
 
 ## [Unreleased]
@@ -50,26 +59,29 @@ describe('release helpers', () => {
     ).toEqual([3, 12, 28]);
   });
 
-  it('bumps Cargo.toml and npm/ael/package.json and passes parity validation', () => {
+  it('bumps Cargo.toml, npm/ael/package.json, and npm/pi-ael/package.json and passes parity validation', () => {
     const cargo = bumpCargoToml(SAMPLE_CARGO, '0.3.0');
     const npm = bumpNpmPackageJson(SAMPLE_NPM, '0.3.0');
+    const piNpm = bumpNpmPackageJson(SAMPLE_PI_NPM, '0.3.0');
     expect(
       validateReleaseFiles({
         version: '0.3.0',
         cargoToml: cargo,
         npmPackageJson: npm,
+        piPackageJson: piNpm,
         changelog: SAMPLE_CHANGELOG,
       })
     ).toEqual([]);
   });
 
-  it('reports mismatches when changelog or optionalDependencies are out of sync', () => {
+  it('reports mismatches when changelog, pi-ael, or optionalDependencies are out of sync', () => {
     const errors = validateReleaseFiles({
       version: '0.3.0',
       cargoToml: SAMPLE_CARGO,
       npmPackageJson: SAMPLE_NPM,
+      piPackageJson: SAMPLE_PI_NPM,
       changelog: '# Changelog\n',
     });
-    expect(errors.length).toBeGreaterThanOrEqual(4);
+    expect(errors.length).toBeGreaterThanOrEqual(5);
   });
 });

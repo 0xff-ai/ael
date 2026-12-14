@@ -9,8 +9,9 @@ npm install -g @0xff-ai/ael    # the binary the extension runs
 pi install npm:@0xff-ai/pi-ael
 ```
 
-The extension runs `ael hook pi <event> --session-id <id>` in the session folder, so `ael` must be
-on `PATH`. Copying `ael.ts` to `.pi/extensions/ael.ts` loads it per project instead.
+The extension runs `ael hook pi <event> --session-id <id>` in the session folder, so
+`@0xff-ai/ael` (`>= 0.3.0`) must be on `PATH` (`0.2.0` does not include `ael hook pi` and fails
+open with one warning). Copying `ael.ts` to `.pi/extensions/ael.ts` loads it per project instead.
 
 | pi event              | Effect                                                       |
 | --------------------- | ------------------------------------------------------------ |
