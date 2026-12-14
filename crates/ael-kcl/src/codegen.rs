@@ -30,6 +30,10 @@ pub const ONTOLOGY_FILES: &[(&str, &str)] = &[
     ),
     ("ref/ref.k", include_str!("../../../schema/ael/ref/ref.k")),
     (
+        "author/main.k",
+        include_str!("../../../schema/ael/author/main.k"),
+    ),
+    (
         "impl/bind.k",
         include_str!("../../../schema/ael/impl/bind.k"),
     ),

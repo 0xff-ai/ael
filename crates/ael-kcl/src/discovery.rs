@@ -68,33 +68,15 @@ impl SchemaHierarchy {
         let mut seen_ids: BTreeSet<EntityKey> = BTreeSet::new();
 
         for parsed in modules {
-            for stmt in &parsed.module.body {
-                let schema_expr = match &stmt.node {
-                    Stmt::Expr(expr_stmt) => expr_stmt.exprs.first().and_then(|e| match &e.node {
-                        Expr::Schema(s) => Some((s, e.line)),
-                        _ => None,
-                    }),
-                    Stmt::Assign(assign) => match &assign.value.node {
-                        Expr::Schema(s) => Some((s, assign.value.line)),
-                        _ => None,
-                    },
-                    Stmt::Unification(unif) => Some((&unif.value.node, unif.value.line)),
-                    _ => None,
-                };
-
-                let Some((schema_expr, line)) = schema_expr else {
-                    continue;
-                };
-
-                let name = schema_expr.name.node.get_name();
-                let Some(kind) = self.resolve(&name) else {
-                    continue;
-                };
-                let Some(raw_id) = extract_entity_id(kind, schema_expr) else {
-                    continue;
-                };
+            let tree_name = parsed.module.body.iter().find_map(|stmt| match &stmt.node {
+                Stmt::Import(import) if import.path.node == "ael.author" => {
+                    Some(format!("{}.ComponentTree", import.name))
+                }
+                _ => None,
+            });
+            let mut record = |kind, raw_id: String, line| {
                 let Ok(id) = EntityId::try_from(raw_id) else {
-                    continue;
+                    return;
                 };
                 let loc = SourceLoc {
                     file: parsed.path.clone(),
@@ -114,12 +96,65 @@ impl SchemaHierarchy {
                 }
 
                 out.push(DiscoveredEntity { key, loc });
+            };
+
+            for stmt in &parsed.module.body {
+                let schema_expr = match &stmt.node {
+                    Stmt::Expr(expr_stmt) => expr_stmt.exprs.first().and_then(|e| match &e.node {
+                        Expr::Schema(s) => Some((s, e.line)),
+                        _ => None,
+                    }),
+                    Stmt::Assign(assign) => match &assign.value.node {
+                        Expr::Schema(s) => Some((s, assign.value.line)),
+                        _ => None,
+                    },
+                    Stmt::Unification(unif) => Some((&unif.value.node, unif.value.line)),
+                    _ => None,
+                };
+
+                let Some((schema_expr, line)) = schema_expr else {
+                    continue;
+                };
+
+                let name = schema_expr.name.node.get_name();
+                if tree_name.as_ref() == Some(&name) {
+                    if let Some(owner) = extract_entity_id(EntityKind::Component, schema_expr) {
+                        for_each_child(&schema_expr.config.node, &owner, &mut record);
+                        record(EntityKind::Component, owner, line);
+                    }
+                } else if let Some(kind) = self.resolve(&name)
+                    && let Some(id) = extract_entity_id(kind, schema_expr)
+                {
+                    record(kind, id, line);
+                }
             }
         }
 
         out.sort_by(|a, b| a.key.cmp(&b.key));
 
         out
+    }
+}
+
+// Computed keys have no literal declaration site. Evaluation still supplies their identity.
+fn for_each_child(config: &Expr, owner: &str, mut record: impl FnMut(EntityKind, String, u64)) {
+    for (field, child_kind) in [
+        ("states", EntityKind::State),
+        ("operations", EntityKind::Operation),
+        ("configs", EntityKind::Config),
+    ] {
+        let Some(Expr::Config(children)) = find_config_value(config, field) else {
+            continue;
+        };
+        for child in &children.items {
+            let Some(key) = &child.node.key else { continue };
+            let slug = match &key.node {
+                Expr::Identifier(id) => id.get_name(),
+                Expr::StringLit(lit) => lit.value.clone(),
+                _ => continue,
+            };
+            record(child_kind, format!("{owner}::{slug}"), key.line);
+        }
     }
 }
 
