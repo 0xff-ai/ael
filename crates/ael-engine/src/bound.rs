@@ -753,6 +753,16 @@ fn external_import_matches(import: &ExternalImport, name: &str) -> bool {
             name.split(['.', '/'])
                 .all(|part| module.next() == Some(part))
         }
+        ExternalImport::CSharpNamespace(path) => {
+            let import = path.replace("::", ".");
+            let name = name.replace("::", ".");
+            import
+                .strip_prefix(&name)
+                .is_some_and(|suffix| suffix.is_empty() || suffix.starts_with('.'))
+        }
+        ExternalImport::GdScriptResource(path) | ExternalImport::LuauModule(path) => path
+            .strip_prefix(name)
+            .is_some_and(|suffix| suffix.is_empty() || suffix.starts_with('/')),
         ExternalImport::CHeader(path) => {
             name.strip_prefix('<')
                 .and_then(|name| name.strip_suffix('>'))

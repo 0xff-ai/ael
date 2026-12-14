@@ -1,7 +1,10 @@
 //! Pluggable Tree-sitter language specifications and built-in registry.
 
 pub mod c;
+pub mod csharp;
+pub mod gdscript;
 pub mod go;
+pub mod luau;
 pub mod python;
 pub mod rust;
 pub(crate) mod ts_resolver;
@@ -16,7 +19,10 @@ use crate::model::{ImportRef, LabelSpan, LanguageId, ResolvedImportTarget, Symbo
 use crate::query::{extract_comment_labels, extract_comment_labels_from_tree, parse_tree};
 
 pub use self::c::CLang;
+pub use self::csharp::CSharpLang;
+pub use self::gdscript::GdScriptLang;
 pub use self::go::GoLang;
+pub use self::luau::LuauLang;
 pub use self::python::PythonLang;
 pub use self::rust::RustLang;
 pub use self::typescript::TypeScriptLang;
@@ -101,8 +107,11 @@ pub trait LanguageSpec: Send + Sync {
 
 static RUST_LANG: RustLang = RustLang;
 static C_LANG: CLang = CLang;
+static CSHARP_LANG: CSharpLang = CSharpLang;
+static GDSCRIPT_LANG: GdScriptLang = GdScriptLang;
 static TS_LANG: TypeScriptLang = TypeScriptLang;
 static GO_LANG: GoLang = GoLang;
+static LUAU_LANG: LuauLang = LuauLang;
 static PYTHON_LANG: PythonLang = PythonLang;
 
 /// Look up the built-in language specification for a [`LanguageId`].
@@ -111,9 +120,12 @@ pub fn language_for_id(id: LanguageId) -> &'static dyn LanguageSpec {
     match id {
         LanguageId::Rust => &RUST_LANG,
         LanguageId::C => &C_LANG,
+        LanguageId::CSharp => &CSHARP_LANG,
+        LanguageId::GdScript => &GDSCRIPT_LANG,
         LanguageId::TypeScript => &TS_LANG,
         LanguageId::Go => &GO_LANG,
         LanguageId::Python => &PYTHON_LANG,
+        LanguageId::Luau => &LUAU_LANG,
     }
 }
 

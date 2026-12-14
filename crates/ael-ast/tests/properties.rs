@@ -9,6 +9,9 @@ const SAMPLE_PATHS: &[(&str, LanguageId)] = &[
     ("src/lib.rs", LanguageId::Rust),
     ("src/core.c", LanguageId::C),
     ("include/core.h", LanguageId::C),
+    ("src/service.cs", LanguageId::CSharp),
+    ("game/world.gd", LanguageId::GdScript),
+    ("src/module.luau", LanguageId::Luau),
     ("src/app.ts", LanguageId::TypeScript),
     ("src/view.tsx", LanguageId::TypeScript),
     ("pkg/service.go", LanguageId::Go),
@@ -111,6 +114,15 @@ fn extract_symbols_preserves_utf8_boundaries_inside_valid_multilingual_syntax(tc
         ),
         LanguageId::C => format!(
             "// {comment_line}\n// @ael-label {label_tag}\nconst char *{ident}(void) {{\n    return \"{escaped_literal}\";\n}}\n"
+        ),
+        LanguageId::CSharp => format!(
+            "// {comment_line}\n// @ael-label {label_tag}\npublic class Sample {{\n    public void {ident}() {{\n        var value = \"{escaped_literal}\";\n    }}\n}}\n"
+        ),
+        LanguageId::GdScript => format!(
+            "# {comment_line}\n# @ael-label {label_tag}\nfunc {ident}():\n    var value = \"{escaped_literal}\"\n"
+        ),
+        LanguageId::Luau => format!(
+            "-- {comment_line}\n-- @ael-label {label_tag}\nlocal function {ident}()\n    local value = \"{escaped_literal}\"\nend\n"
         ),
         LanguageId::TypeScript => format!(
             "// {comment_line}\n// @ael-label {label_tag}\nexport function {ident}(): string {{\n    return \"{escaped_literal}\";\n}}\n"
