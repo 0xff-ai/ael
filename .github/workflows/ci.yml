@@ -84,7 +84,7 @@ jobs:
           # Keep `ael check --strict` fatal; publish `ael diff` as its own check run so
           # accepted breaking merges don't leave `main` red or skip UI/WASM/E2E checks.
           AEL_DIFF_NONFATAL: "1"
-          AEL_DIFF_OUT: ${{ runner.temp }}/ael-pr-diff/ael-diff.txt
+          AEL_DIFF_OUT: ${{ runner.temp }}/ael-pr-diff/review.json
         run: mise run ci -- --no-ui
 
       - name: Save the AEL diff for the pull request
@@ -92,7 +92,7 @@ jobs:
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: ael-pr-diff
-          path: ${{ runner.temp }}/ael-pr-diff/
+          path: ${{ runner.temp }}/ael-pr-diff/review.json
           if-no-files-found: ignore
           retention-days: 1
 
@@ -133,12 +133,12 @@ jobs:
           EVENT_NAME: ${{ github.event_name }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
         run: |
-          status="$RUNNER_TEMP/ael-pr-diff/ael-diff.txt.status"
-          if [[ ! -f "$status" ]]; then
+          review="$RUNNER_TEMP/ael-pr-diff/review.json"
+          if [[ ! -f "$review" ]]; then
             echo "::notice::No AEL diff was recorded"
             exit 0
           fi
-          case "$(<"$status")" in
+          case "$(jq -r '.exitCode // empty' "$review")" in
             0)
               conclusion=success
               summary="No breaking changes detected"

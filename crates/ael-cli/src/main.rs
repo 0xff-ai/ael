@@ -349,9 +349,12 @@ enum Commands {
         /// Print JSON instead of Markdown.
         #[arg(long)]
         json: bool,
-        /// Print the review as a collapsible Markdown comment for a GitHub pull request.
+        /// Print GitHub Markdown, or nothing when review is unnecessary.
         #[arg(long, conflicts_with = "json")]
         pr_comment: bool,
+        /// Also write the GitHub comment to FILE (empty for a clean comparison).
+        #[arg(long, value_name = "FILE", conflicts_with = "pr_comment")]
+        pr_comment_out: Option<PathBuf>,
     },
     /// Stream live architecture check results as the workspace changes.
     Watch(watch::WatchArgs),
@@ -790,8 +793,12 @@ fn dispatch(
             fail_on_breaking,
             json,
             pr_comment,
+            pr_comment_out,
         } => {
             let report = call_or_local(root, use_daemon, &CliDiffRequest { base, head })?;
+            if let Some(path) = pr_comment_out {
+                std::fs::write(path, render::pr_comment(&report))?;
+            }
             write_report(out, json, true, &report, || {
                 if pr_comment {
                     render::pr_comment(&report)

@@ -1,21 +1,53 @@
-import { describe, expect, it } from 'bun:test';
+import { expect, test } from 'bun:test';
 import { COMMENT_MARKER, formatDiffComment } from './post-ael-diff-comment.ts';
 
-describe('post-ael-diff-comment', () => {
-  it('detects review-required badges and neutralizes inner triple backticks', () => {
-    const body = formatDiffComment({
-      diffText: 'Locked changes — review required\n```kcl\nx = 1\n```',
-      exitCode: 0,
-      runUrl: 'https://github.com/0xff-ai/ael/actions/runs/1',
-    });
-    expect(body).toStartWith(COMMENT_MARKER);
-    expect(body).toContain('### AEL semantic diff — Review required');
-    const inner = body.slice(body.indexOf('```text\n') + 8, body.lastIndexOf('\n```'));
-    expect(inner).not.toContain('```');
-  });
+const clean = { status: 'clean', exitCode: 0 };
+const previous = COMMENT_MARKER + '\nwarning';
+const render = (artifact: unknown, existing?: string, head = 'abc') =>
+  formatDiffComment(artifact, existing, 'abc', head, 'https://github.com/org/repo/actions/runs/1');
 
-  it('marks non-zero exit codes as breaking', () => {
-    const body = formatDiffComment({ diffText: 'breaking diff', exitCode: 1 });
-    expect(body).toContain('### AEL semantic diff — Breaking change detected');
+test('clean comparisons stay silent or clear once', () => {
+  expect(render(clean)).toBeUndefined();
+  const cleared = render(clean, previous);
+  expect(cleared).toContain('🟢 AEL — No changes requiring review.');
+  expect(render(clean, cleared)).toBeUndefined();
+});
+
+test('missing, malformed and stale artifacts never clear a warning', () => {
+  for (const artifact of [undefined, {}, { status: 'clean' }, { status: 'review', exitCode: 1, body: '' }]) {
+    expect(render(artifact, previous)).toBeUndefined();
+  }
+  expect(render(clean, previous, 'new')).toBeUndefined();
+});
+
+test('exit 70 shows bounded diagnostics and CI link', () => {
+  const body = render({
+    status: 'unavailable',
+    exitCode: 70,
+    diagnostics: 'base compile <error> @team ' + 'x'.repeat(70000),
   });
+  expect(body).toContain('### ⚪ AEL — Comparison unavailable');
+  expect(body).toContain('base compile');
+  expect(body).toContain('[CI run]');
+  expect(body).not.toContain('<error>');
+  expect(body).not.toContain('Breaking');
+  expect(body!.length).toBeLessThan(10000);
+});
+
+test('review uses native Markdown', () => {
+  const body = render({
+    status: 'review',
+    exitCode: 1,
+    body: COMMENT_MARKER + '\n### 🔴 AEL — Breaking changes\n\n- **Requirement removed**',
+  });
+  expect(body).toStartWith(COMMENT_MARKER);
+  expect(body).toContain('**Requirement removed**');
+  expect(body).not.toContain('```');
+});
+
+test('untrusted artifact markup cannot introduce links, mentions or another marker', () => {
+  for (const payload of ['[click](https://example.com)', '@team', COMMENT_MARKER, '<img src=x>']) {
+    const artifact = { status: 'review', exitCode: 0, body: COMMENT_MARKER + '\n' + payload };
+    expect(render(artifact, previous)).toBeUndefined();
+  }
 });

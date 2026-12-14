@@ -165,11 +165,33 @@ fn check_sarif_preserves_the_verdict_and_reports_diagnostics() {
 }
 
 #[test]
+fn diff_base_compile_error_leaves_no_clean_artifact() {
+    let mut repo = portable_repo();
+    repo.spec("broken.k", "invalid = [");
+    repo.commit("broken base");
+    repo.remove(".ael/broken.k");
+    let out = run_ael(
+        repo.root(),
+        &[
+            "diff",
+            "--base",
+            "HEAD",
+            "--pr-comment-out",
+            "review.md",
+            "--fail-on-breaking",
+        ],
+    );
+    assert_eq!(out.status.code(), Some(70), "{out:?}");
+    assert!(!out.stderr.is_empty());
+    assert!(!repo.path("review.md").exists());
+}
+
+#[test]
 fn diff_pr_comment_preserves_the_breaking_gate() {
     let repo = portable_repo();
     let root = repo.root();
-    let marker = "<!-- ael-pr-review -->";
-    assert!(ael_stdout(root, &["diff", "--base", "HEAD", "--pr-comment"]).starts_with(marker));
+    let marker = "<!-- ael-diff-comment -->";
+    assert!(ael_stdout(root, &["diff", "--base", "HEAD", "--pr-comment"]).is_empty());
     assert!(
         ael_stdout(
             root,
@@ -181,7 +203,7 @@ fn diff_pr_comment_preserves_the_breaking_gate() {
                 "--fail-on-breaking"
             ]
         )
-        .starts_with(marker)
+        .is_empty()
     );
 
     repo.spec(
@@ -4771,6 +4793,7 @@ fn gate_script_fails_on_pr_errors_and_accepts_pr_spec_changes_with_a_summary() {
         .env("AEL_GATE_ROOT", &root)
         .env("AEL_BIN", ael_bin())
         .env("AEL_BASE", &base_sha)
+        .env_remove("AEL_DIFF_OUT")
         .env("GITHUB_STEP_SUMMARY", &summary_file)
         .output()
         .expect("run gate.sh --spec-only");
@@ -4823,6 +4846,7 @@ impl.Bind(ref.invariant("monotonic")) { verified_by = [impl.file("src/lib.rs")] 
         .env("AEL_GATE_ROOT", &root)
         .env("AEL_BIN", ael_bin())
         .env("AEL_BASE", &base2)
+        .env("AEL_DIFF_OUT", repo.path("review.json"))
         .env("GITHUB_STEP_SUMMARY", &summary_file)
         .output()
         .expect("run gate.sh --spec-only for statement edit");
@@ -4833,9 +4857,15 @@ impl.Bind(ref.invariant("monotonic")) { verified_by = [impl.file("src/lib.rs")] 
         String::from_utf8_lossy(&gate_ok.stderr)
     );
     assert!(
-        ok_stdout.contains("::warning::AEL diff detected contract text changes (review required)"),
+        ok_stdout.contains("::warning::AEL diff requires review"),
         "expected GitHub warning annotation:\n{ok_stdout}"
     );
+    let artifact: Value =
+        serde_json::from_slice(&fs::read(repo.path("review.json")).unwrap()).unwrap();
+    assert_eq!(artifact["status"], "review");
+    let body = artifact["body"].as_str().unwrap();
+    assert!(body.contains("Clock strictly advances on every tick."));
+    assert!(!body.contains("Invariant impact"));
     let summary_text = fs::read_to_string(&summary_file).expect("read GITHUB_STEP_SUMMARY");
     assert!(
         summary_text.contains("Contract text changed — review required"),

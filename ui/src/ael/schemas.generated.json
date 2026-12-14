@@ -2567,9 +2567,31 @@
           {
             "additionalProperties": false,
             "properties": {
+              "entity": {
+                "anyOf": [
+                  {
+                    "$ref": "#/$defs/EntityKey"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null
+              },
               "kind": {
                 "const": "drift",
                 "type": "string"
+              },
+              "loc": {
+                "anyOf": [
+                  {
+                    "$ref": "#/$defs/SourceLoc"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null
               },
               "message": {
                 "type": "string"
@@ -2579,9 +2601,20 @@
               },
               "severity": {
                 "$ref": "#/$defs/Severity"
+              },
+              "verifier_kind": {
+                "anyOf": [
+                  {
+                    "$ref": "#/$defs/VerifierKind"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null
               }
             },
-            "required": ["kind", "severity", "rule", "message"],
+            "required": ["kind", "entity", "loc", "verifier_kind", "severity", "rule", "message"],
             "type": "object"
           }
         ]
@@ -2890,6 +2923,30 @@
         "required": ["field", "before", "after"],
         "type": "object"
       },
+      "GapChange": {
+        "additionalProperties": false,
+        "properties": {
+          "after": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "uniqueItems": true
+          },
+          "before": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "uniqueItems": true
+          },
+          "key": {
+            "$ref": "#/$defs/EntityKey"
+          }
+        },
+        "required": ["key", "before", "after"],
+        "type": "object"
+      },
       "GitRev": {
         "description": "Validated non-empty Git revision identifier (never starts with `-`).",
         "type": "string"
@@ -2939,6 +2996,32 @@
             "type": "string"
           }
         ]
+      },
+      "ReviewEntity": {
+        "additionalProperties": false,
+        "properties": {
+          "key": {
+            "$ref": "#/$defs/EntityKey"
+          },
+          "loc": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/SourceLoc"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "statement": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          }
+        },
+        "required": ["key", "title", "statement", "loc"],
+        "type": "object"
       },
       "Rule": {
         "description": "Typed identifier for every AEL diagnostic rule.",
@@ -3020,6 +3103,11 @@
         "required": ["change_id", "rule", "scope", "reason"],
         "type": "object"
       },
+      "VerifierKind": {
+        "description": "Typed verifier kind matching `schema/ael/impl/bind.k`.",
+        "enum": ["symbol", "label", "file"],
+        "type": "string"
+      },
       "WaivedDiagnostic": {
         "additionalProperties": false,
         "description": "A diagnostic exempted by an active [`Change`] waiver.",
@@ -3059,9 +3147,65 @@
         "required": ["rule", "scope", "reason"],
         "type": "object"
       },
+      "WaiverChange": {
+        "additionalProperties": false,
+        "properties": {
+          "after": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/WaiverTerms"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "applied": {
+            "type": "boolean"
+          },
+          "before": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/WaiverTerms"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "change_id": {
+            "type": "string"
+          },
+          "change_title": {
+            "type": "string"
+          },
+          "rule": {
+            "$ref": "#/$defs/WaiverRule"
+          }
+        },
+        "required": ["change_id", "change_title", "rule", "before", "after", "applied"],
+        "type": "object"
+      },
       "WaiverRule": {
         "description": "Target of a scoped rule waiver: must be a single explicit waivable [`Rule`] slug.\n\nUnrecognized strings (including category names like `\"drift\"` or wildcards like `\"*\"`) are\npreserved as [`WaiverRule::Unknown`] so validation emits a structured `spec/invalid-waiver`\ndiagnostic instead of aborting deserialization.",
         "type": "string"
+      },
+      "WaiverTerms": {
+        "additionalProperties": false,
+        "properties": {
+          "justification": {
+            "type": "string"
+          },
+          "scope": {
+            "items": {
+              "$ref": "#/$defs/EntityKey"
+            },
+            "type": "array",
+            "uniqueItems": true
+          }
+        },
+        "required": ["scope", "justification"],
+        "type": "object"
       }
     },
     "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -3101,6 +3245,13 @@
         },
         "type": "array"
       },
+      "gap_changes": {
+        "default": [],
+        "items": {
+          "$ref": "#/$defs/GapChange"
+        },
+        "type": "array"
+      },
       "head": {
         "$ref": "#/$defs/DiffTarget"
       },
@@ -3122,6 +3273,13 @@
         },
         "type": "array"
       },
+      "review_entities": {
+        "default": [],
+        "items": {
+          "$ref": "#/$defs/ReviewEntity"
+        },
+        "type": "array"
+      },
       "unmatched_waivers": {
         "items": {
           "$ref": "#/$defs/UnusedWaiver"
@@ -3133,9 +3291,19 @@
           "$ref": "#/$defs/WaivedDiagnostic"
         },
         "type": "array"
+      },
+      "waiver_changes": {
+        "default": [],
+        "items": {
+          "$ref": "#/$defs/WaiverChange"
+        },
+        "type": "array"
       }
     },
     "required": [
+      "review_entities",
+      "gap_changes",
+      "waiver_changes",
       "base",
       "head",
       "changes",
@@ -7603,9 +7771,31 @@
           {
             "additionalProperties": false,
             "properties": {
+              "entity": {
+                "anyOf": [
+                  {
+                    "$ref": "#/$defs/EntityKey"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null
+              },
               "kind": {
                 "const": "drift",
                 "type": "string"
+              },
+              "loc": {
+                "anyOf": [
+                  {
+                    "$ref": "#/$defs/SourceLoc"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null
               },
               "message": {
                 "type": "string"
@@ -7615,9 +7805,20 @@
               },
               "severity": {
                 "$ref": "#/$defs/Severity"
+              },
+              "verifier_kind": {
+                "anyOf": [
+                  {
+                    "$ref": "#/$defs/VerifierKind"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null
               }
             },
-            "required": ["kind", "severity", "rule", "message"],
+            "required": ["kind", "entity", "loc", "verifier_kind", "severity", "rule", "message"],
             "type": "object"
           }
         ]
@@ -7775,6 +7976,13 @@
             },
             "type": "array"
           },
+          "gap_changes": {
+            "default": [],
+            "items": {
+              "$ref": "#/$defs/GapChange"
+            },
+            "type": "array"
+          },
           "head": {
             "$ref": "#/$defs/DiffTarget"
           },
@@ -7796,6 +8004,13 @@
             },
             "type": "array"
           },
+          "review_entities": {
+            "default": [],
+            "items": {
+              "$ref": "#/$defs/ReviewEntity"
+            },
+            "type": "array"
+          },
           "unmatched_waivers": {
             "items": {
               "$ref": "#/$defs/UnusedWaiver"
@@ -7807,9 +8022,19 @@
               "$ref": "#/$defs/WaivedDiagnostic"
             },
             "type": "array"
+          },
+          "waiver_changes": {
+            "default": [],
+            "items": {
+              "$ref": "#/$defs/WaiverChange"
+            },
+            "type": "array"
           }
         },
         "required": [
+          "review_entities",
+          "gap_changes",
+          "waiver_changes",
           "base",
           "head",
           "changes",
@@ -8007,6 +8232,30 @@
         "required": ["field", "before", "after"],
         "type": "object"
       },
+      "GapChange": {
+        "additionalProperties": false,
+        "properties": {
+          "after": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "uniqueItems": true
+          },
+          "before": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "uniqueItems": true
+          },
+          "key": {
+            "$ref": "#/$defs/EntityKey"
+          }
+        },
+        "required": ["key", "before", "after"],
+        "type": "object"
+      },
       "GitRev": {
         "description": "Validated non-empty Git revision identifier (never starts with `-`).",
         "type": "string"
@@ -8056,6 +8305,32 @@
             "type": "string"
           }
         ]
+      },
+      "ReviewEntity": {
+        "additionalProperties": false,
+        "properties": {
+          "key": {
+            "$ref": "#/$defs/EntityKey"
+          },
+          "loc": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/SourceLoc"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "statement": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          }
+        },
+        "required": ["key", "title", "statement", "loc"],
+        "type": "object"
       },
       "Rule": {
         "description": "Typed identifier for every AEL diagnostic rule.",
@@ -8137,6 +8412,11 @@
         "required": ["change_id", "rule", "scope", "reason"],
         "type": "object"
       },
+      "VerifierKind": {
+        "description": "Typed verifier kind matching `schema/ael/impl/bind.k`.",
+        "enum": ["symbol", "label", "file"],
+        "type": "string"
+      },
       "WaivedDiagnostic": {
         "additionalProperties": false,
         "description": "A diagnostic exempted by an active [`Change`] waiver.",
@@ -8176,9 +8456,65 @@
         "required": ["rule", "scope", "reason"],
         "type": "object"
       },
+      "WaiverChange": {
+        "additionalProperties": false,
+        "properties": {
+          "after": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/WaiverTerms"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "applied": {
+            "type": "boolean"
+          },
+          "before": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/WaiverTerms"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "change_id": {
+            "type": "string"
+          },
+          "change_title": {
+            "type": "string"
+          },
+          "rule": {
+            "$ref": "#/$defs/WaiverRule"
+          }
+        },
+        "required": ["change_id", "change_title", "rule", "before", "after", "applied"],
+        "type": "object"
+      },
       "WaiverRule": {
         "description": "Target of a scoped rule waiver: must be a single explicit waivable [`Rule`] slug.\n\nUnrecognized strings (including category names like `\"drift\"` or wildcards like `\"*\"`) are\npreserved as [`WaiverRule::Unknown`] so validation emits a structured `spec/invalid-waiver`\ndiagnostic instead of aborting deserialization.",
         "type": "string"
+      },
+      "WaiverTerms": {
+        "additionalProperties": false,
+        "properties": {
+          "justification": {
+            "type": "string"
+          },
+          "scope": {
+            "items": {
+              "$ref": "#/$defs/EntityKey"
+            },
+            "type": "array",
+            "uniqueItems": true
+          }
+        },
+        "required": ["scope", "justification"],
+        "type": "object"
       }
     },
     "$schema": "https://json-schema.org/draft/2020-12/schema",

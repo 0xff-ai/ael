@@ -3,7 +3,8 @@
 use std::collections::BTreeSet;
 
 use ael_model::{
-    Change, Diagnostic, EntityKey, Graph, Rule, UnusedWaiver, WaivedDiagnostic, Workspace,
+    Change, Diagnostic, EntityKey, Graph, Rule, SourceLoc, UnusedWaiver, WaivedDiagnostic, Waiver,
+    WaiverRule, Workspace,
 };
 use serde::{Deserialize, Serialize};
 
@@ -14,9 +15,128 @@ pub use ael_model::diff::{
 use crate::drift::LockedChange;
 use crate::git::{DiffTarget, GitRev};
 
+#[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema)]
+pub struct ReviewEntity {
+    pub key: EntityKey,
+    pub title: String,
+    pub statement: String,
+    pub loc: Option<SourceLoc>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema)]
+pub struct GapChange {
+    pub key: EntityKey,
+    pub before: BTreeSet<String>,
+    pub after: BTreeSet<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema)]
+pub struct WaiverChange {
+    pub change_id: String,
+    pub change_title: String,
+    pub rule: WaiverRule,
+    pub before: Option<WaiverTerms>,
+    pub after: Option<WaiverTerms>,
+    pub applied: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+pub struct WaiverTerms {
+    pub scope: BTreeSet<EntityKey>,
+    pub justification: String,
+}
+
+impl From<&Waiver> for WaiverTerms {
+    fn from(w: &Waiver) -> Self {
+        Self {
+            scope: w.scope.iter().cloned().collect(),
+            justification: w.reason.clone(),
+        }
+    }
+}
+
+impl WaiverChange {
+    #[must_use]
+    pub fn needs_review(&self) -> bool {
+        self.applied
+            || self.after.as_ref().is_some_and(|new| {
+                self.before.as_ref().is_none_or(|old| {
+                    !new.scope.is_subset(&old.scope) || new.justification != old.justification
+                })
+            })
+    }
+}
+
+fn waiver_changes(
+    before: &[Change],
+    after: &[Change],
+    unused: &[UnusedWaiver],
+) -> Vec<WaiverChange> {
+    fn declarations(changes: &[Change]) -> Vec<(&Change, &Waiver, WaiverTerms)> {
+        changes
+            .iter()
+            .flat_map(|c| c.waivers.iter().map(move |w| (c, w, w.into())))
+            .collect()
+    }
+
+    let mut remaining = declarations(before);
+    let mut head = declarations(after);
+    let mut changes = Vec::new();
+    // Reserve identical declarations before pairing edits to the same rule.
+    head.sort_by_key(|(c, w, new)| {
+        !remaining
+            .iter()
+            .any(|(b, v, old)| b.id == c.id && v.rule == w.rule && old == new)
+    });
+    for (c, w, new) in head {
+        let index = remaining
+            .iter()
+            .enumerate()
+            .filter(|(_, (b, v, _))| b.id == c.id && v.rule == w.rule)
+            .min_by_key(|(_, (_, _, old))| {
+                (
+                    old.scope != new.scope,
+                    old.justification != new.justification,
+                )
+            })
+            .map(|(i, _)| i);
+        let old = index.map(|i| remaining.remove(i).2);
+        let applied = !unused.iter().any(|u| {
+            u.change_id == c.id && u.rule == w.rule && u.scope == w.scope && u.reason == w.reason
+        });
+        if applied || old.as_ref() != Some(&new) {
+            changes.push(WaiverChange {
+                change_id: c.id.clone(),
+                change_title: c.title.clone(),
+                rule: w.rule.clone(),
+                before: old,
+                after: Some(new),
+                applied,
+            });
+        }
+    }
+    for (c, w, old) in remaining {
+        changes.push(WaiverChange {
+            change_id: c.id.clone(),
+            change_title: c.title.clone(),
+            rule: w.rule.clone(),
+            before: Some(old),
+            after: None,
+            applied: false,
+        });
+    }
+    changes
+}
+
 /// Complete semantic diff, impact, locked-change, and code-drift report between two revisions.
 #[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct DiffReport {
+    #[serde(default)]
+    pub review_entities: Vec<ReviewEntity>,
+    #[serde(default)]
+    pub gap_changes: Vec<GapChange>,
+    #[serde(default)]
+    pub waiver_changes: Vec<WaiverChange>,
     pub base: GitRev,
     pub head: DiffTarget,
     #[serde(flatten)]
@@ -44,6 +164,9 @@ impl DiffReport {
     ) -> Self {
         let diff = before.diff(after, &drift_findings);
         Self {
+            review_entities: Vec::new(),
+            gap_changes: Vec::new(),
+            waiver_changes: Vec::new(),
             base,
             head,
             diff,
@@ -53,6 +176,7 @@ impl DiffReport {
             waived_drift: Vec::new(),
             unmatched_waivers: Vec::new(),
         }
+        .with_review(before, after)
     }
 
     /// Build a [`DiffReport`] from two compiled workspaces, validating head `Change` waivers,
@@ -104,6 +228,13 @@ impl DiffReport {
             });
         }
         Self {
+            review_entities: Vec::new(),
+            gap_changes: Vec::new(),
+            waiver_changes: waiver_changes(
+                &ws_a.active_changes,
+                &ws_b.active_changes,
+                &waiver_report.unused_waivers,
+            ),
             base,
             head,
             diff,
@@ -113,6 +244,83 @@ impl DiffReport {
             waived_drift: waiver_report.waived,
             unmatched_waivers: waiver_report.unused_waivers,
         }
+        .with_review(&ws_a.graph, &ws_b.graph)
+    }
+
+    fn with_review(mut self, before: &Graph, after: &Graph) -> Self {
+        let mut keys = BTreeSet::new();
+        for change in &self.diff.changes {
+            let key = change.key();
+            let old = match change {
+                EntityChange::RenamedEntity { from_key, .. } => from_key,
+                _ => key,
+            };
+            let reasons = |graph: &Graph, key: &EntityKey| -> BTreeSet<String> {
+                graph
+                    .impl_bindings
+                    .get(key)
+                    .into_iter()
+                    .flat_map(|b| &b.unverified)
+                    .map(|g| g.reason.clone())
+                    .collect()
+            };
+            let from = reasons(before, old);
+            let to = reasons(after, key);
+            if from != to {
+                keys.insert(key);
+                self.gap_changes.push(GapChange {
+                    key: key.clone(),
+                    before: from,
+                    after: to,
+                });
+            }
+        }
+        for change in &self.diff.breaking_changes {
+            match change {
+                BreakingChange::EntityRemoved { key }
+                | BreakingChange::FieldChanged { key, .. }
+                | BreakingChange::Drift {
+                    entity: Some(key), ..
+                } => {
+                    keys.insert(key);
+                }
+                _ => {}
+            }
+        }
+        keys.extend(self.diff.contract_text_changes.iter().map(|c| &c.key));
+        keys.extend(self.locked_changes.iter().map(|c| &c.entity));
+        keys.extend(
+            self.waived_drift
+                .iter()
+                .filter_map(|w| w.diagnostic.entity.as_ref()),
+        );
+        for w in &self.waiver_changes {
+            for terms in w.before.iter().chain(&w.after) {
+                keys.extend(&terms.scope);
+            }
+        }
+        self.review_entities = keys
+            .into_iter()
+            .filter_map(|key| after.entities.get(key).or_else(|| before.entities.get(key)))
+            .map(|e| ReviewEntity {
+                key: e.key.clone(),
+                title: e.title.clone(),
+                statement: e.statement.clone(),
+                loc: e.loc.clone(),
+            })
+            .collect();
+        self
+    }
+
+    #[must_use]
+    pub fn needs_pr_review(&self) -> bool {
+        self.has_breaking_changes()
+            || self.has_review_required()
+            || self
+                .gap_changes
+                .iter()
+                .any(|g| !g.after.is_subset(&g.before))
+            || self.waiver_changes.iter().any(WaiverChange::needs_review)
     }
 
     /// True if any breaking semantic change or unwaived blocking code drift was detected.

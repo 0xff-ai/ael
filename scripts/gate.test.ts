@@ -1,24 +1,19 @@
-import { describe, expect, it } from 'bun:test';
+import { describe, expect, it, test } from 'bun:test';
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { analyzeDiffOutput } from './gate.ts';
+import { diffArtifact } from './gate.ts';
 
-describe('analyzeDiffOutput', () => {
-  it('detects contract text and locked change warnings independently', () => {
-    expect(analyzeDiffOutput('No changes')).toEqual({
-      contractTextChanged: false,
-      lockedChanges: false,
-    });
-    expect(analyzeDiffOutput('Contract text changed — review required')).toEqual({
-      contractTextChanged: true,
-      lockedChanges: false,
-    });
-    expect(analyzeDiffOutput('Locked changes — review required')).toEqual({
-      contractTextChanged: false,
-      lockedChanges: true,
-    });
+test('only an explicitly empty successful projection clears a review', () => {
+  expect(diffArtifact(0, '', '')).toEqual({ status: 'clean', exitCode: 0 });
+  expect(diffArtifact(0, undefined, '').status).toBe('unavailable');
+  expect(diffArtifact(1, '', '').status).toBe('unavailable');
+  expect(diffArtifact(1, 'finding', '').status).toBe('review');
+  expect(diffArtifact(70, undefined, 'compile failed')).toEqual({
+    status: 'unavailable',
+    exitCode: 70,
+    diagnostics: 'compile failed',
   });
 });
 
@@ -43,7 +38,7 @@ describe('spec gate', () => {
       }
 
       const bin = path.join(root, 'ael');
-      const out = path.join(root, 'diff.txt');
+      const out = path.join(root, 'review.json');
       fs.writeFileSync(bin, `#!/bin/sh
 case "$1" in
   check) exit ${check} ;;
@@ -63,10 +58,7 @@ esac
         },
       });
       expect(result.exitCode).toBe(expected);
-      if (check === 0) {
-        expect(fs.readFileSync(out, 'utf8')).toBe('report\n');
-        expect(fs.readFileSync(`${out}.status`, 'utf8')).toBe(`${diff}\n`);
-      }
+      expect(JSON.parse(fs.readFileSync(out, 'utf8')).exitCode).toBe(diff);
     } finally {
       fs.rmSync(root, { recursive: true, force: true });
     }
