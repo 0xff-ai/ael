@@ -34,8 +34,9 @@ impl PythonLang {
     pub(crate) fn extract_indexed(
         path: &Path,
         source: &str,
+        include_labels: bool,
     ) -> (Vec<SymbolSpan>, Vec<LabelSpan>, PythonModule) {
-        super::extract_indexed(&Self, path, source, true, |tree| {
+        super::extract_indexed(&Self, path, source, include_labels, |tree| {
             Self.extract_module(path, source, tree)
         })
     }

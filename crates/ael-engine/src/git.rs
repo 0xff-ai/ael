@@ -606,10 +606,7 @@ pub(crate) fn lookup_subtree<'r>(
     Ok(Some(entry.object()?.try_into_tree()?))
 }
 
-pub(crate) fn read_tree_blob_bytes(
-    tree: &gix::Tree<'_>,
-    rel_path: &str,
-) -> Result<Option<Vec<u8>>> {
+fn read_tree_blob_bytes(tree: &gix::Tree<'_>, rel_path: &str) -> Result<Option<Vec<u8>>> {
     let Some(entry) = tree.lookup_entry_by_path(rel_path)? else {
         return Ok(None);
     };

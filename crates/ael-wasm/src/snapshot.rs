@@ -372,15 +372,13 @@ impl SnapshotProjection<'_> {
             }
             if let Some(op) = entity.as_operation() {
                 let closure = closure_cache
-                    .entry(entity.key.clone())
-                    .or_insert_with(|| graph.transitive_closure_for_op(&entity.key));
+                    .remove(&entity.key)
+                    .unwrap_or_else(|| graph.transitive_closure_for_op(&entity.key));
                 let direct_calls: BTreeSet<EntityKey> =
                     op.calls.iter().cloned().map(Into::into).collect();
-                let direct_reads: BTreeSet<EntityKey> =
-                    op.reads.iter().cloned().map(Into::into).collect();
-                let direct_writes: BTreeSet<EntityKey> =
-                    op.writes.iter().cloned().map(Into::into).collect();
-                let direct_effects: BTreeSet<Effect> = op.effects.has.iter().cloned().collect();
+                let direct_reads = closure.direct_reads;
+                let direct_writes = closure.direct_writes;
+                let direct_effects = closure.direct_effects;
                 let transitive_calls: BTreeSet<EntityKey> = closure
                     .called_ops
                     .difference(&direct_calls)
@@ -395,7 +393,7 @@ impl SnapshotProjection<'_> {
                     .difference(&direct_effects)
                     .cloned()
                     .collect();
-                let op_gates: Vec<ConfigGateSpec> = closure.config_gates.iter().cloned().collect();
+                let op_gates: Vec<ConfigGateSpec> = closure.config_gates.into_iter().collect();
 
                 if !direct_calls.is_empty()
                     || !transitive_calls.is_empty()

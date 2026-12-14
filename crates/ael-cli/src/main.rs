@@ -944,8 +944,13 @@ fn contract(
     let mut paths = expand_stdin(files, stdin.stdin_format, true)?;
     let canonical_root = root.canonicalize().ok();
     let mut seen = HashSet::new();
+    // Keep the first spelling for item errors. The engine resolves filesystem aliases and validates
+    // confinement, while this key collapses lexical aliases before serializing the request.
     paths.retain(|path| {
-        seen.insert(contract_path_key(canonical_root.as_deref(), path).ok_or_else(|| path.clone()))
+        seen.insert(
+            ael_engine::contract::lexical_path_key(canonical_root.as_deref(), path)
+                .ok_or_else(|| path.clone()),
+        )
     });
     let request = CliContractsRequest { paths };
     let batch = call_or_local(root, use_daemon, &request)?;
@@ -1045,12 +1050,6 @@ fn history(
         batch.items.len(),
         "history lookups",
     ))
-}
-
-// Keep the first spelling for item errors. The engine resolves filesystem aliases and validates
-// confinement, while this key collapses lexical aliases before serializing the request.
-fn contract_path_key(root: Option<&Path>, input: &str) -> Option<String> {
-    ael_engine::contract::lexical_path_key(root, input)
 }
 
 /// Replace each `-` in `values` with the list read from stdin.

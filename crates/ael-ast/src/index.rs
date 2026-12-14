@@ -1637,7 +1637,8 @@ fn parse_source_file(file: String, source: &str, production: bool) -> ParsedSour
             (spans, labels)
         }
         Some(LanguageId::Python) => {
-            let (spans, labels, module) = python::PythonLang::extract_indexed(path, source);
+            let (spans, labels, module) =
+                python::PythonLang::extract_indexed(path, source, production);
             python_module = Some(module);
             (spans, labels)
         }
