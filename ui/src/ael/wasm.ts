@@ -15,7 +15,7 @@ import { EntitySnapshot, FileSnapshot, SnapshotIndex, sliceSourceLines } from '.
 import type { CompileMeta } from './wasiRunner';
 import type { WasmWorkerRequest, WasmWorkerResponse } from './wasm.worker';
 
-export const WasmBundle = z.object({
+export const WasmBundle = z.strictObject({
   graph: GraphReport,
   map: MapReport,
   check: CheckReport,
