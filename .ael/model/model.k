@@ -4,12 +4,12 @@ import ael.ref
 import ext
 
 # ---------------------------------------------------------------------------
-# ael_model (R4): Pure domain IR, semantic graph, 30 rules, alias-aware diff, lockfile
+# ael_model (R4): Pure domain IR, semantic graph, 29 rules, rename-aware diff, lockfile
 # ---------------------------------------------------------------------------
 
 ext.AelContract("domain_model_ir") {
     title = "AEL Domain Model IR"
-    statement = "KCL-agnostic Rust types for all 13 entities, typed Refs, Graph, 30 Rule slugs, Diagnostics, Change waivers, and GraphDiff."
+    statement = "KCL-agnostic Rust types for all 13 entities, typed Refs, Graph, 29 Rule slugs, Diagnostics, Change waivers, and GraphDiff."
     mechanism = "api"
     contract_surface = "rust_api"
     schema_synced = True
@@ -33,7 +33,7 @@ ext.AelContract("lockfile_format") {
 
 ext.AelState(ref.component("ael_model"), "semantic_graph") {
     title = "Compiled semantic graph"
-    statement = "Immutable in-memory BTreeMap entity store with reverse indices, alias lookup tables, merged impl/security bindings, and computed static diagnostics."
+    statement = "Immutable in-memory BTreeMap entity store with reverse indices, merged impl/security bindings, and computed static diagnostics."
     form = "model"
     persistence = "memory"
     access = "shared_read"
@@ -43,7 +43,7 @@ ext.AelState(ref.component("ael_model"), "semantic_graph") {
 
 ael.Invariant("deterministic_model_evaluation") {
     title = "Insertion-order-independent graph, taint, and diff evaluation"
-    statement = "Graph construction, security/taint memoization (even on cyclic diamonds), and alias-aware GraphDiff produce identical results regardless of entity insertion order."
+    statement = "Graph construction, security/taint memoization (even on cyclic diamonds), and rename-aware GraphDiff produce identical results regardless of entity insertion order."
     rationale = "Ensures deterministic CI checks, SARIF fingerprints, lockfiles, and PR comments across platforms and KCL directory traversal orders."
     category = "consistency"
     scope = [ref.component("ael_model")]
@@ -59,7 +59,7 @@ ael.Invariant("semantic_diff_separates_breaking_from_prose") {
 
 ext.AelOp(ref.component("ael_model"), "build_and_check_graph") {
     title = "Build and check semantic graph"
-    statement = "Constructs Graph from entities, impl/security bindings, and enabled packs, then evaluates all static model, arch, security/taint, and lint rules."
+    statement = "Constructs Graph from entities, impl/security bindings, and enabled packs, then evaluates all static spec, arch, security/taint, and lint rules."
     interface = ref.interface("domain_model_ir")
     runtime_context = "pure_sync"
     determinism = "deterministic"
@@ -67,7 +67,7 @@ ext.AelOp(ref.component("ael_model"), "build_and_check_graph") {
     writes = [ref.component("ael_model").state("semantic_graph")]
     effects = { forbids = ["io", "blocking", "unsafe"] }
     post = [
-        "All entity references, aliases, component dependencies, visibility, forbids, state access, effects, taint, and invariant scopes are validated."
+        "All entity references, component dependencies, visibility, forbids, state access, effects, taint, and invariant scopes are validated."
         "Diagnostics are enriched with governing Decisions and rejected_alternatives."
     ]
     preserves = [
@@ -77,8 +77,8 @@ ext.AelOp(ref.component("ael_model"), "build_and_check_graph") {
 }
 
 ext.AelOp(ref.component("ael_model"), "diff_graphs") {
-    title = "Compute alias-aware semantic diff"
-    statement = "Compares base and head Graphs across entity renames/aliases, classifying breaking contract weakenings, contract-text edits, and deprecated-caller additions."
+    title = "Compute rename-aware semantic diff"
+    statement = "Compares base and head Graphs across entity renames, classifying breaking contract weakenings, contract-text edits, and deprecated-caller additions."
     interface = ref.interface("domain_model_ir")
     runtime_context = "pure_sync"
     determinism = "deterministic"
@@ -86,7 +86,7 @@ ext.AelOp(ref.component("ael_model"), "diff_graphs") {
     reads = [ref.component("ael_model").state("semantic_graph")]
     effects = { forbids = ["io", "blocking", "unsafe"] }
     post = [
-        "Entities matched via declared aliases are reported as renames rather than spurious delete+add pairs."
+        "Entities with unique matching statements or bindings are reported as renames rather than spurious delete+add pairs."
         "Weakened bounds, removed forbids, and downgraded security axes are emitted as BreakingChange entries."
     ]
     preserves = [
@@ -105,7 +105,7 @@ ext.AelOp(ref.component("ael_model"), "apply_change_waivers") {
     reads = [ref.component("ael_model").state("semantic_graph")]
     effects = { forbids = ["io", "blocking", "unsafe"] }
     post = [
-        "Wildcard or non-waivable rule slugs fail with model/invalid-waiver."
+        "Wildcard or non-waivable rule slugs fail with spec/invalid-waiver."
         "Unused waivers are reported so stale exemptions expire cleanly."
     ]
     preserves = [ref.invariant("non_waivable_trust_rules")]

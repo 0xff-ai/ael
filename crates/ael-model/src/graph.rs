@@ -7,12 +7,12 @@ use std::str::FromStr;
 use serde::{Deserialize, Serialize};
 use serde_with::{DeserializeFromStr, DisplayFromStr, SerializeDisplay, serde_as};
 
-use crate::diagnostics::{AgentDiagnostic, Diagnostic, GoverningDecision, Severity, SourceLoc};
+use crate::diagnostics::{AgentDiagnostic, Diagnostic, GoverningDecision, Severity};
 use crate::entity::{
     Bound, CodeRef, ComponentForbid, Confidentiality, ConfigGate, ConfigTiming, DataIntegrity,
-    Effect, Entity, EntityBody, EntityId, EntityKey, EntityKind, FileRef, ImplBinding,
-    InvariantCategory, InvariantRef, LabelRef, MergedImplBinding, MergedSecurityBinding, PackId,
-    Privilege, SecurityBinding, SymbolRef, TradeoffSpec, VerifierAnchor, VerifierRef,
+    Effect, Entity, EntityBody, EntityKey, EntityKind, FileRef, ImplBinding, InvariantCategory,
+    InvariantRef, LabelRef, MergedImplBinding, MergedSecurityBinding, PackId, Privilege,
+    SecurityBinding, SymbolRef, TradeoffSpec, VerifierAnchor, VerifierRef,
 };
 use crate::rule::Rule;
 use crate::rules::RuleRunner;
@@ -216,9 +216,6 @@ pub struct Graph {
     pub forward: BTreeMap<EntityKey, Vec<Edge>>,
     #[serde_as(as = "BTreeMap<DisplayFromStr, _>")]
     pub reverse: BTreeMap<EntityKey, Vec<Edge>>,
-    #[serde(default)]
-    #[serde_as(as = "BTreeMap<DisplayFromStr, _>")]
-    pub alias_index: BTreeMap<EntityKey, EntityKey>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     #[serde_as(as = "BTreeMap<DisplayFromStr, _>")]
     pub impl_bindings: BTreeMap<EntityKey, MergedImplBinding>,
@@ -228,6 +225,32 @@ pub struct Graph {
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     pub enabled_packs: BTreeSet<PackId>,
     pub diagnostics: Vec<Diagnostic>,
+}
+
+impl SecurityBinding {
+    fn merge_scalar<T: Copy + Eq + std::fmt::Display>(
+        &self,
+        field: &str,
+        value: Option<T>,
+        merged: &mut Option<T>,
+        diagnostics: &mut Vec<Diagnostic>,
+    ) {
+        let Some(value) = value else { return };
+        let prev = merged.get_or_insert(value);
+        if *prev != value {
+            diagnostics.push(
+                Diagnostic::new(
+                    Rule::SpecInvalidBind,
+                    format!(
+                        "conflicting `security.Label.{field}` on {}: `{prev}` vs `{value}`",
+                        self.target
+                    ),
+                )
+                .with_entity(self.target.clone())
+                .with_loc(self.loc.clone()),
+            );
+        }
+    }
 }
 
 impl Graph {
@@ -243,7 +266,7 @@ impl Graph {
         )
     }
 
-    /// Build a validated graph from evaluated entities, `impl.Bind` overlays, `security.Bind`
+    /// Build a validated graph from evaluated entities, `impl.Bind` overlays, `security.Label`
     /// overlays, enabled packs, and pre-existing diagnostics.
     #[must_use]
     pub fn build_with_overlays(
@@ -258,7 +281,7 @@ impl Graph {
             if entity_map.contains_key(&entity.key) {
                 diagnostics.push(
                     Diagnostic::new(
-                        Rule::ModelDuplicateId,
+                        Rule::SpecDuplicateId,
                         format!("duplicate entity {}", entity.key),
                     )
                     .with_entity(entity.key.clone())
@@ -269,14 +292,6 @@ impl Graph {
             }
         }
 
-        // Validate alias uniqueness and ensure aliases do not collide with canonical ids.
-        let alias_index = validate_alias_collisions(
-            entity_map
-                .iter()
-                .map(|(key, entity)| (key, entity.aliases.as_slice(), entity.loc.as_ref())),
-            &mut diagnostics,
-        );
-
         let mut forward: BTreeMap<EntityKey, Vec<Edge>> = BTreeMap::new();
         let mut reverse: BTreeMap<EntityKey, Vec<Edge>> = BTreeMap::new();
 
@@ -285,7 +300,7 @@ impl Graph {
                 if !entity_map.contains_key(&dst_key) {
                     diagnostics.push(
                         Diagnostic::new(
-                            Rule::ModelUnresolvedRef,
+                            Rule::SpecUnresolvedRef,
                             format!("{src_key} references unresolved target {dst_key} in `{rel}`"),
                         )
                         .with_entity(src_key.clone())
@@ -311,7 +326,7 @@ impl Graph {
             let Some(target_entity) = entity_map.get(&bind.target) else {
                 diagnostics.push(
                     Diagnostic::new(
-                        Rule::ModelUnresolvedRef,
+                        Rule::SpecUnresolvedRef,
                         format!("impl.Bind references unresolved target {}", bind.target),
                     )
                     .with_entity(bind.target.clone())
@@ -321,7 +336,7 @@ impl Graph {
             };
 
             // Per-instance target-kind constraints (`owns` on Component, `code` on anchorable
-            // kinds) are enforced by KCL `impl.Bind` checks under `model/schema`; here we check
+            // kinds) are enforced by KCL `impl.Bind` checks under `spec/schema`; here we check
             // the cross-entity constraint that external components cannot own repo files.
             let mut owns_valid = bind.target.kind == EntityKind::Component;
             if !bind.owns.is_empty()
@@ -332,7 +347,7 @@ impl Graph {
                 owns_valid = false;
                 diagnostics.push(
                     Diagnostic::new(
-                        Rule::ModelInvalidBind,
+                        Rule::SpecInvalidBind,
                         format!(
                             "external component {} cannot claim repo file ownership via `impl.Bind.owns`",
                             bind.target
@@ -353,7 +368,7 @@ impl Graph {
                 }
                 diagnostics.push(
                     Diagnostic::new(
-                        Rule::ModelInvalidBind,
+                        Rule::SpecInvalidBind,
                         format!(
                             "`impl.Bind.packages` requires an external component, found {}",
                             bind.target
@@ -403,14 +418,17 @@ impl Graph {
             merged.verified_by.dedup();
         }
 
-        // Merge and validate `security.Bind` overlays deterministically, and index `sanitizes` edges.
+        // Merge and validate `security.Label` overlays deterministically, and index `sanitizes` edges.
         let mut security_bindings: BTreeMap<EntityKey, MergedSecurityBinding> = BTreeMap::new();
         for bind in security_binds {
             if !entity_map.contains_key(&bind.target) {
                 diagnostics.push(
                     Diagnostic::new(
-                        Rule::ModelUnresolvedRef,
-                        format!("security.Bind references unresolved target {}", bind.target),
+                        Rule::SpecUnresolvedRef,
+                        format!(
+                            "security.Label references unresolved target {}",
+                            bind.target
+                        ),
                     )
                     .with_entity(bind.target.clone())
                     .with_loc(bind.loc.clone()),
@@ -420,137 +438,73 @@ impl Graph {
 
             // Per-instance target-kind constraints (`privilege` on Component, `integrity`/
             // `confidentiality` on Interface|State, `sanitizes` on Operation) are enforced by KCL
-            // `security.Bind` checks under `model/schema`; here we validate cross-entity refs,
+            // `security.Label` checks under `spec/schema`; here we validate cross-entity refs,
             // invariant categories, and conflicting scalar bindings.
-            let privilege_valid =
-                bind.privilege.is_some() && bind.target.kind == EntityKind::Component;
-            let integrity_valid = bind.integrity.is_some()
-                && matches!(bind.target.kind, EntityKind::Interface | EntityKind::State);
-            let confidentiality_valid = bind.confidentiality.is_some()
-                && matches!(bind.target.kind, EntityKind::Interface | EntityKind::State);
-            let sanitizes_valid =
-                !bind.sanitizes.is_empty() && bind.target.kind == EntityKind::Operation;
-
-            if !(privilege_valid || integrity_valid || confidentiality_valid || sanitizes_valid) {
-                continue;
-            }
-
-            let mut resolved_sanitizes = Vec::new();
-            if sanitizes_valid {
-                for inv_ref in bind.sanitizes {
-                    let dst_key = inv_ref.key();
-                    let Some(target_entity) = entity_map.get(&dst_key) else {
-                        diagnostics.push(
-                            Diagnostic::new(
-                                Rule::ModelUnresolvedRef,
-                                format!(
-                                    "security.Bind on {} references unresolved target {dst_key} in `sanitizes`",
-                                    bind.target
-                                ),
-                            )
-                            .with_entity(bind.target.clone())
-                            .with_loc(bind.loc.clone()),
-                        );
-                        continue;
-                    };
-                    let valid_category = target_entity.as_invariant().is_some_and(|inv| {
-                        matches!(
-                            inv.category,
-                            InvariantCategory::Security | InvariantCategory::Safety
-                        )
-                    });
-                    if !valid_category {
-                        let cat_desc = target_entity
-                            .as_invariant()
-                            .map_or("unknown", |inv| inv.category.as_ref());
-                        diagnostics.push(
-                            Diagnostic::new(
-                                Rule::ModelInvalidBind,
-                                format!(
-                                    "security.Bind on {} declares `sanitizes` targeting {dst_key} with category `{cat_desc}`; only `security` or `safety` invariants may be sanitized",
-                                    bind.target
-                                ),
-                            )
-                            .with_entity(bind.target.clone())
-                            .with_loc(bind.loc.clone()),
-                        );
-                        continue;
-                    }
-                    resolved_sanitizes.push((inv_ref, dst_key));
-                }
-            }
-
-            if !(privilege_valid
-                || integrity_valid
-                || confidentiality_valid
-                || !resolved_sanitizes.is_empty())
-            {
-                continue;
-            }
-
-            let merged = security_bindings.entry(bind.target.clone()).or_default();
-
-            if privilege_valid && let Some(privilege) = bind.privilege {
-                if let Some(prev) = merged.privilege
-                    && prev != privilege
-                {
-                    diagnostics.push(
-                        Diagnostic::new(
-                            Rule::ModelInvalidBind,
-                            format!(
-                                "conflicting `security.Bind.privilege` on {}: `{prev}` vs `{privilege}`",
-                                bind.target
-                            ),
-                        )
-                        .with_entity(bind.target.clone())
-                        .with_loc(bind.loc.clone()),
+            match bind.target.kind {
+                EntityKind::Component if bind.privilege.is_some() => {
+                    let merged = security_bindings.entry(bind.target.clone()).or_default();
+                    bind.merge_scalar(
+                        "privilege",
+                        bind.privilege,
+                        &mut merged.privilege,
+                        &mut diagnostics,
                     );
-                } else {
-                    merged.privilege = Some(privilege);
+                    continue;
                 }
-            }
-
-            if integrity_valid && let Some(integrity) = bind.integrity {
-                if let Some(prev) = merged.integrity
-                    && prev != integrity
+                EntityKind::Interface | EntityKind::State
+                    if bind.integrity.is_some() || bind.confidentiality.is_some() =>
                 {
-                    diagnostics.push(
-                        Diagnostic::new(
-                            Rule::ModelInvalidBind,
-                            format!(
-                                "conflicting `security.Bind.integrity` on {}: `{prev}` vs `{integrity}`",
-                                bind.target
-                            ),
-                        )
-                        .with_entity(bind.target.clone())
-                        .with_loc(bind.loc.clone()),
+                    let merged = security_bindings.entry(bind.target.clone()).or_default();
+                    bind.merge_scalar(
+                        "integrity",
+                        bind.integrity,
+                        &mut merged.integrity,
+                        &mut diagnostics,
                     );
-                } else {
-                    merged.integrity = Some(integrity);
+                    bind.merge_scalar(
+                        "confidentiality",
+                        bind.confidentiality,
+                        &mut merged.confidentiality,
+                        &mut diagnostics,
+                    );
+                    continue;
                 }
+                EntityKind::Operation => {}
+                _ => continue,
             }
 
-            if confidentiality_valid && let Some(confidentiality) = bind.confidentiality {
-                if let Some(prev) = merged.confidentiality
-                    && prev != confidentiality
-                {
-                    diagnostics.push(
-                        Diagnostic::new(
-                            Rule::ModelInvalidBind,
-                            format!(
-                                "conflicting `security.Bind.confidentiality` on {}: `{prev}` vs `{confidentiality}`",
-                                bind.target
-                            ),
-                        )
-                        .with_entity(bind.target.clone())
-                        .with_loc(bind.loc.clone()),
-                    );
-                } else {
-                    merged.confidentiality = Some(confidentiality);
+            let finding = |rule, message| {
+                Diagnostic::new(rule, message)
+                    .with_entity(bind.target.clone())
+                    .with_loc(bind.loc.clone())
+            };
+            for inv_ref in bind.sanitizes {
+                let dst_key = inv_ref.key();
+                let Some(target_entity) = entity_map.get(&dst_key) else {
+                    diagnostics.push(finding(
+                        Rule::SpecUnresolvedRef,
+                        format!(
+                            "security.Label on {} references unresolved target {dst_key} in `sanitizes`",
+                            bind.target
+                        ),
+                    ));
+                    continue;
+                };
+                let category = target_entity.as_invariant().map(|inv| &inv.category);
+                if !matches!(
+                    category,
+                    Some(InvariantCategory::Security | InvariantCategory::Safety)
+                ) {
+                    let cat_desc = category.map_or("unknown", AsRef::as_ref);
+                    diagnostics.push(finding(
+                        Rule::SpecInvalidBind,
+                        format!(
+                            "security.Label on {} declares `sanitizes` targeting {dst_key} with category `{cat_desc}`; only `security` or `safety` invariants may be sanitized",
+                            bind.target
+                        ),
+                    ));
+                    continue;
                 }
-            }
-
-            for (inv_ref, dst_key) in resolved_sanitizes {
                 let edge = Edge {
                     src: bind.target.clone(),
                     rel: EdgeRel::Sanitizes,
@@ -561,7 +515,11 @@ impl Graph {
                     .or_default()
                     .push(edge.clone());
                 reverse.entry(dst_key).or_default().push(edge);
-                merged.sanitizes.push(inv_ref);
+                security_bindings
+                    .entry(bind.target.clone())
+                    .or_default()
+                    .sanitizes
+                    .push(inv_ref);
             }
         }
         for merged in security_bindings.values_mut() {
@@ -582,7 +540,6 @@ impl Graph {
             entities: entity_map,
             forward,
             reverse,
-            alias_index,
             impl_bindings,
             security_bindings,
             enabled_packs,
@@ -671,7 +628,7 @@ impl Graph {
             .unwrap_or_default()
     }
 
-    /// Execution privilege level attached to a `Component` via `security.Bind.privilege` (defaults to `internal`).
+    /// Execution privilege level attached to a `Component` via `security.Label.privilege` (defaults to `internal`).
     #[must_use]
     pub fn component_privilege(&self, key: &EntityKey) -> Privilege {
         self.security_bindings
@@ -680,7 +637,7 @@ impl Graph {
             .unwrap_or_default()
     }
 
-    /// Data integrity classification attached to an `Interface` or `State` via `security.Bind.integrity`
+    /// Data integrity classification attached to an `Interface` or `State` via `security.Label.integrity`
     /// (defaults to `trusted`).
     #[must_use]
     pub fn data_integrity(&self, key: &EntityKey) -> DataIntegrity {
@@ -690,7 +647,7 @@ impl Graph {
             .unwrap_or_default()
     }
 
-    /// Data confidentiality classification attached to an `Interface` or `State` via `security.Bind.confidentiality`
+    /// Data confidentiality classification attached to an `Interface` or `State` via `security.Label.confidentiality`
     /// (defaults to `internal`).
     #[must_use]
     pub fn data_confidentiality(&self, key: &EntityKey) -> Confidentiality {
@@ -700,7 +657,7 @@ impl Graph {
             .unwrap_or_default()
     }
 
-    /// Sanitized invariants attached to an `Operation` via `security.Bind.sanitizes`.
+    /// Sanitized invariants attached to an `Operation` via `security.Label.sanitizes`.
     #[must_use]
     pub fn sanitizes(&self, key: &EntityKey) -> &[InvariantRef] {
         self.security_bindings
@@ -908,9 +865,6 @@ impl Graph {
                 e.key.id.as_str().to_ascii_lowercase().contains(&needle)
                     || e.key.to_string().to_ascii_lowercase().contains(&needle)
                     || e.title.to_ascii_lowercase().contains(&needle)
-                    || e.aliases
-                        .iter()
-                        .any(|a| a.to_ascii_lowercase().contains(&needle))
                     || e.headline()
                         .is_some_and(|h| h.to_ascii_lowercase().contains(&needle))
             })
@@ -918,36 +872,17 @@ impl Graph {
     }
 
     /// Resolve an exact entity reference like `component.aof`, `component:aof`, or unambiguous
-    /// bare ID / alias (`aof`), with precedence:
-    /// canonical key (`kind.id` or `kind.alias`) > exact unique ID > exact unique bare alias.
+    /// bare ID (`aof`).
     #[must_use]
     pub fn resolve_exact(&self, query: &str) -> Option<&Entity> {
-        if let Ok(key) = EntityKey::from_str(query) {
-            if let Some(entity) = self.entities.get(&key) {
-                return Some(entity);
-            }
-            if let Some(canonical) = self.alias_index.get(&key) {
-                return self.entities.get(canonical);
-            }
+        if let Ok(key) = EntityKey::from_str(query)
+            && let Some(entity) = self.entities.get(&key)
+        {
+            return Some(entity);
         }
-        let id_matches: Vec<&Entity> = self
-            .entities
-            .values()
-            .filter(|e| e.key.id == query)
-            .collect();
-        if id_matches.len() == 1 {
-            return Some(id_matches[0]);
-        }
-        if !id_matches.is_empty() {
-            return None;
-        }
-        let alias_matches: Vec<&Entity> = self
-            .alias_index
-            .iter()
-            .filter(|(alias_key, _)| alias_key.id == query)
-            .filter_map(|(_, canonical)| self.entities.get(canonical))
-            .collect();
-        (alias_matches.len() == 1).then(|| alias_matches[0])
+        let mut matches = self.entities.values().filter(|e| e.key.id == query);
+        let entity = matches.next()?;
+        matches.next().is_none().then_some(entity)
     }
 
     /// Resolve `query` to a single unique [`Entity`], falling back from exact match to substring search.
@@ -1261,49 +1196,4 @@ impl Graph {
     pub fn enrich_diagnostics(&self, diags: &[Diagnostic]) -> Vec<AgentDiagnostic> {
         diags.iter().map(|d| self.enrich_diagnostic(d)).collect()
     }
-}
-
-/// Validate that declared entity aliases do not collide with any canonical entity key or with
-/// another entity's alias, emitting [`Rule::ModelDuplicateId`] diagnostics and returning the
-/// resolved `alias_key -> canonical_key` index.
-pub fn validate_alias_collisions<'a>(
-    entries: impl IntoIterator<Item = (&'a EntityKey, &'a [EntityId], Option<&'a SourceLoc>)>,
-    diagnostics: &mut Vec<Diagnostic>,
-) -> BTreeMap<EntityKey, EntityKey> {
-    let items: Vec<_> = entries.into_iter().collect();
-    let id_set: BTreeSet<&EntityKey> = items.iter().map(|(key, _, _)| *key).collect();
-    let mut alias_index: BTreeMap<EntityKey, EntityKey> = BTreeMap::new();
-
-    for (key, aliases, loc) in items {
-        for alias in aliases {
-            let alias_key = EntityKey::from_id(key.kind, alias.clone());
-            if id_set.contains(&alias_key) {
-                diagnostics.push(
-                    Diagnostic::new(
-                        Rule::ModelDuplicateId,
-                        format!(
-                            "{key} declares alias `{alias}` that collides with existing entity {alias_key}"
-                        ),
-                    )
-                    .with_entity(key.clone())
-                    .with_loc(loc.cloned()),
-                );
-            } else if let Some(prev) = alias_index.get(&alias_key) {
-                diagnostics.push(
-                    Diagnostic::new(
-                        Rule::ModelDuplicateId,
-                        format!(
-                            "{key} declares duplicate alias `{alias}` already claimed by {prev}"
-                        ),
-                    )
-                    .with_entity(key.clone())
-                    .with_loc(loc.cloned()),
-                );
-            } else {
-                alias_index.insert(alias_key, key.clone());
-            }
-        }
-    }
-
-    alias_index
 }

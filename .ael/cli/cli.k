@@ -92,7 +92,7 @@ ext.AelConfig(ref.component("ael_cli"), "architect_session_gate") {
     set_at = "boot"
     default = "unset"
     trust_sensitive = True
-    security_note = "Accepting a `.ael/` change unlocks `model/readonly-spec` only and must still enforce `--strict` checks and every other error."
+    security_note = "Accepting a `.ael/` change unlocks `spec/readonly` only and must still enforce `--strict` checks and every other error."
 }
 
 ael.Invariant("cli_exit_code_table_parity") {
@@ -246,11 +246,11 @@ ael.Decision("reject_pages_demo_in_embedded_ui") {
 
 # Security & Code/Verifier Bindings
 
-security.Bind(ref.component("ael_cli").operation("serve_workbench_http")) {
+security.Label(ref.component("ael_cli").operation("serve_workbench_http")) {
     sanitizes = [ref.invariant("http_localhost_and_path_guard")]
 }
 
-security.Bind(ref.component("ael_cli").operation("enforce_agent_and_git_hooks")) {
+security.Label(ref.component("ael_cli").operation("enforce_agent_and_git_hooks")) {
     sanitizes = [ref.invariant("hook_state_and_config_safety")]
 }
 

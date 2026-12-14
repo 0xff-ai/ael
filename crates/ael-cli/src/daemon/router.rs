@@ -1034,7 +1034,7 @@ impl ApiRejection {
                 StatusCode::CONFLICT
             }
             EngineError::InvalidRepoRoot { .. }
-            | EngineError::MissingCorpus
+            | EngineError::MissingSpec
             | EngineError::Compile(_)
             | EngineError::Io(_) => StatusCode::INTERNAL_SERVER_ERROR,
         };

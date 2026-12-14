@@ -57,7 +57,7 @@ fn doc_report_empty_index_is_compact_and_complete() {
         "`ael.change`",
         "`packs.security`",
         "`rules`",
-        "`model`",
+        "`spec`",
         "`arch`",
         "`security`",
         "`bind`",
@@ -76,8 +76,8 @@ fn doc_report_empty_index_is_compact_and_complete() {
 #[test]
 fn doc_report_rejects_command_names() {
     for topic in [
-        "map", "contract", "inspect", "history", "scan", "check", "diff", "lock", "init", "hook",
-        "mcp", "serve",
+        "map", "contract", "inspect", "history", "scan", "check", "diff", "init", "hook", "mcp",
+        "serve",
     ] {
         let err =
             doc_report(&[topic.to_owned()], false).expect_err("command names are not doc topics");
@@ -129,7 +129,7 @@ fn doc_report_rules_compact_vs_full() {
     let compact_md = doc_markdown("rules", false);
     let full_md = doc_markdown("rules", true);
     assert!(compact_md.contains("| Rule | Category | Severity | Waivable | Statement |"));
-    assert!(compact_md.contains("`drift/invariant-changed`"));
+    assert!(compact_md.contains("`verify/rerun-required`"));
     assert!(!compact_md.contains("- **Escalate:**"));
     assert!(full_md.contains("- **Escalate:**"));
     assert!(compact_md.len() < full_md.len());
@@ -164,17 +164,18 @@ fn doc_report_kcl_mod_and_variadic_topics() {
 
 #[test]
 fn doc_report_resolves_rule_slug_category_and_rejects_unknown() {
-    let drift_rule =
-        doc_report(&["drift/invariant-changed".to_owned()], false).expect("drift rule");
-    assert_eq!(drift_rule.sections.len(), 1);
-    assert_eq!(drift_rule.sections[0].kind, "rules");
-    assert_eq!(drift_rule.sections[0].topic, "drift/invariant-changed");
+    let verify_rule =
+        doc_report(&["verify/rerun-required".to_owned()], false).expect("verification reminder");
+    assert_eq!(verify_rule.sections.len(), 1);
+    assert_eq!(verify_rule.sections[0].kind, "rules");
+    assert_eq!(verify_rule.sections[0].topic, "verify/rerun-required");
     assert!(
-        drift_rule
+        verify_rule
             .render_markdown()
-            .contains("drift/invariant-changed")
+            .contains("verify/rerun-required")
     );
 
+    assert!(doc_markdown("lock", false).contains("lock/needs-update"));
     let bind_cat = doc_report(&["bind".to_owned()], false).expect("bind rule category");
     assert_eq!(bind_cat.sections[0].kind, "rules");
     assert!(bind_cat.render_markdown().contains("bind/unowned-file"));
@@ -317,12 +318,16 @@ fn doc_topics_preserve_semantic_facts() {
             false,
             "A path or symlink that leaves the repository is rejected.",
         ),
-        ("security.Bind", true, "must have the same value"),
-        ("security.Bind", true, "takes in untrusted data when"),
-        ("security.Bind", false, "Unset means `\"trusted\"`"),
-        ("security.Bind", false, "Unset means `\"internal\"`"),
-        ("security.Bind", false, "is protected from untrusted writes"),
-        ("security.Bind", false, "`preserves` does not"),
+        ("security.Label", true, "must have the same value"),
+        ("security.Label", true, "takes in untrusted data when"),
+        ("security.Label", false, "Unset means `\"trusted\"`"),
+        ("security.Label", false, "Unset means `\"internal\"`"),
+        (
+            "security.Label",
+            false,
+            "is protected from untrusted writes",
+        ),
+        ("security.Label", false, "`preserves` does not"),
     ];
 
     let mut cache = std::collections::BTreeMap::<(&str, bool), String>::new();

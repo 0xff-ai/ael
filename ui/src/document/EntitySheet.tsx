@@ -6,7 +6,7 @@ import { staticDemo } from '../ael/api';
 import { type EntityKind, keyOf, layerOf } from '../ael/keys';
 import type { Entity, ShowEntityDetail } from '../ael/schema';
 import { titleOf } from '../ael/title';
-import { CapsLabel, KindIcon, Note, Prose, useScope } from '../atoms';
+import { CapsLabel, KindIcon, Prose, useScope } from '../atoms';
 import { FieldValue } from './FieldValue';
 import { classifyFields, type FieldRow, fieldLabel } from './fields';
 import { Group, Row, Rows } from './layout';
@@ -34,9 +34,6 @@ function Heading({ entity }: { entity: Entity }) {
       <p className="mt-0.5 flex flex-wrap items-baseline gap-x-2">
         <span className="t-mono-s">{keyOf(entity.key)}</span>
         {entity.subtype !== undefined && <span className="t-mono-s">{entity.subtype}</span>}
-        {entity.aliases !== undefined && entity.aliases.length > 0 && (
-          <Note>formerly {entity.aliases.join(', ')}</Note>
-        )}
       </p>
       <p className="mt-3">
         <Prose text={entity.statement} className="t-lead" />

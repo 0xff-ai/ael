@@ -114,7 +114,7 @@ enum CheckScenario {
 #[case::clean_workspace(CheckScenario::Clean, &["check", "--json"], 0, None, false)]
 #[case::unowned_file(CheckScenario::UnownedFile, &["check", "--json"], 1, Some(Rule::BindUnownedFile), false)]
 #[case::forbidden_import(CheckScenario::ForbiddenImport, &["check", "--json"], 1, Some(Rule::ArchForbiddenDep), false)]
-#[case::readonly_spec_blocked(CheckScenario::ReadonlySpecBlocked, &["check", "--json"], 3, Some(Rule::ModelReadonlySpec), true)]
+#[case::readonly_spec_blocked(CheckScenario::ReadonlySpecBlocked, &["check", "--json"], 3, Some(Rule::SpecReadonly), true)]
 #[case::readonly_spec_accepted(CheckScenario::ReadonlySpecAccepted, &["check", "--yes", "--json"], 0, None, false)]
 fn check_json_contract(
     #[case] scenario: CheckScenario,

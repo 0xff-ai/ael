@@ -152,7 +152,7 @@ pub fn diff(report: &DiffReport, fail_on_breaking: bool) -> String {
     let mut non_invariant_drift = Vec::new();
     let mut invariant_findings = Vec::new();
     for d in &report.drift_findings {
-        if d.rule == Rule::DriftInvariantChanged {
+        if d.rule == Rule::VerifyRerunRequired {
             invariant_findings.push(d);
         } else {
             non_invariant_drift.push(DriftLineView {

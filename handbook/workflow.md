@@ -9,9 +9,11 @@ This guide covers what happens after `.ael/` is committed: how a spec change is 
 - Accepting a change accepts the change under `.ael/` and nothing else. Every other rule still applies to it.
 - `git commit --no-verify` skips the check along with the question. Do not use it to get a spec change through.
 
-When you rename an entity, list its old id in `aliases`, so that `ael diff` reports a rename and not a removal. Delete an entity when the thing it describes is gone. The spec describes the system as it is now.
+When you rename an entity, update all references in the same commit. Stable statements or code and test bindings help `ael history` trace the old ID. Delete an entity when the thing it describes is gone. The spec describes the system as it is now.
 
 ## Locking
+
+A `drift/*` error blocks the check. The warnings `lock/needs-update` and `verify/rerun-required` ask you to refresh the lock or rerun affected tests. Warnings fail `--strict`.
 
 Run `ael lock` when you mean to change something the lock records: the signature of an anchored symbol, a verifier, or an `@ael-label` section. Run it also after you bind something new, because `ael check --strict` fails while a binding is not locked.
 
@@ -77,4 +79,4 @@ change.Change("retire_legacy_signer") {
 
 A waiver covers the findings attributed to the entities in its `scope`. The operation scope above covers what the operation declares, such as its `calls` and `reads`. A forbidden import is attributed to the component that owns the file, so waiving one takes `scope = [ref.component("gateway")]`.
 
-Not every rule can be waived. `ael doc rules` says which.
+Adding a change file requires accepting the spec edit. Waivers cannot bypass `spec/*`, `drift/label-modified`, or `drift/verifier-modified`. `ael doc rules` says which.

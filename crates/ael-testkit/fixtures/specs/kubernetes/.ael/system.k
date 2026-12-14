@@ -362,18 +362,18 @@ impl.Bind(ref.component("scheduler").operation("bind_pod")) {
 
 # --- Security Pack Bindings ---
 
-security.Bind(ref.component("etcd")) {
+security.Label(ref.component("etcd")) {
     privilege = "privileged"
 }
 
-security.Bind(ref.component("container_runtime")) {
+security.Label(ref.component("container_runtime")) {
     privilege = "untrusted"
 }
 
-security.Bind(ref.component("apiserver")) {
+security.Label(ref.component("apiserver")) {
     privilege = "privileged"
 }
 
-security.Bind(ref.component("kubelet")) {
+security.Label(ref.component("kubelet")) {
     privilege = "privileged"
 }

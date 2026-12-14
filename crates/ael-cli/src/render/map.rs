@@ -280,7 +280,7 @@ mod tests {
         let mut ws = hono_workspace();
         ws.graph
             .diagnostics
-            .push(Diagnostic::new(Rule::ModelSchema, "failed to compile"));
+            .push(Diagnostic::new(Rule::SpecSchema, "failed to compile"));
         let map = MapReport::from_workspace(&ws, MapLockStatus::Missing);
         assert_eq!(map.corpus_status, CorpusStatus::Partial);
         let markdown = super::map(&map);

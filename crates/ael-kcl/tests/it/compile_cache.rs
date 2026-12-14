@@ -146,7 +146,7 @@ fn cache_preserves_syntax_and_schema_diagnostics() {
         fs::write(repo.path().join(".ael/system.k"), source).unwrap();
         let fresh = run(repo.path(), cache.path(), true);
         let parsed: Value = serde_json::from_slice(&fresh).unwrap();
-        assert_eq!(parsed["graph"]["diagnostics"][0]["rule"], "model/schema");
+        assert_eq!(parsed["graph"]["diagnostics"][0]["rule"], "spec/schema");
         assert_eq!(run(repo.path(), cache.path(), false), fresh);
         assert_eq!(entries(cache.path()).len(), 1);
         let other = fixture();

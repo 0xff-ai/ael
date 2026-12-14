@@ -305,7 +305,7 @@ fn rule_to_doc(rule: Rule) -> RuleDoc {
 
 const fn category_summary(category: RuleCategory) -> &'static str {
     match category {
-        RuleCategory::Model => {
+        RuleCategory::Spec => {
             "Structural, referential, and read-only integrity of `.ael/` specs (non-waivable errors)."
         }
         RuleCategory::Arch => {
@@ -318,8 +318,10 @@ const fn category_summary(category: RuleCategory) -> &'static str {
             "Static code-to-spec binding rules (`owns`, `code`, `verified_by`; `bind/unowned-file` is non-waivable)."
         }
         RuleCategory::Drift => {
-            "Code changed since the lockfile or base revision. signature-changed, label-modified, and verifier-modified are errors; needs-lock and invariant-changed are warnings. verifier-modified, label-modified, and needs-lock cannot be waived: intentional changes require architect review and `ael lock`."
+            "Blocking changes to signatures, labels or verifiers. Only signature changes allow scoped waivers."
         }
+        RuleCategory::Lock => "Non-waivable warnings to review bindings and refresh the lock.",
+        RuleCategory::Verify => "Warnings to rerun verifiers for affected invariants.",
         RuleCategory::Lint => "Quality warnings (waivable; fail `ael check --strict`).",
     }
 }

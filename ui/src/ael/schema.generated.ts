@@ -80,15 +80,15 @@ export const SourceLoc = z.strictObject({
 export type SourceLoc = z.infer<typeof SourceLoc>;
 
 export const Rule = z.enum([
-  'model/import-isolation',
-  'model/unresolved-ref',
-  'model/duplicate-id',
-  'model/invalid-bind',
-  'model/invalid-waiver',
-  'model/config-gate',
-  'model/schema',
-  'model/invalid-dependency',
-  'model/readonly-spec',
+  'spec/import-isolation',
+  'spec/unresolved-ref',
+  'spec/duplicate-id',
+  'spec/invalid-bind',
+  'spec/invalid-waiver',
+  'spec/config-gate',
+  'spec/schema',
+  'spec/invalid-dependency',
+  'spec/readonly',
   'arch/visibility',
   'arch/forbidden-dep',
   'arch/undeclared-call',
@@ -103,13 +103,12 @@ export const Rule = z.enum([
   'drift/signature-changed',
   'drift/label-modified',
   'drift/verifier-modified',
-  'drift/needs-lock',
-  'drift/invariant-changed',
+  'lock/needs-update',
+  'verify/rerun-required',
   'lint/orphan-requirement',
   'lint/unverified-invariant',
   'lint/unverified-measure',
   'lint/challenged-assumption',
-  'lint/external-aliases-without-packages',
 ]);
 export type Rule = z.infer<typeof Rule>;
 
@@ -723,7 +722,6 @@ export const EntityBody = z.xor([
 export type EntityBody = z.infer<typeof EntityBody>;
 
 export const Entity = z.strictObject({
-  aliases: z.array(EntityId).optional(),
   body: EntityBody,
   description: z.string().optional(),
   extra: safeRecord(jsonValue).optional(),
@@ -1000,7 +998,16 @@ export const DiffReport = z.strictObject({
 });
 export type DiffReport = z.infer<typeof DiffReport>;
 
-export const RuleCategory = z.enum(['model', 'arch', 'security', 'bind', 'drift', 'lint']);
+export const RuleCategory = z.enum([
+  'spec',
+  'arch',
+  'security',
+  'bind',
+  'drift',
+  'lock',
+  'verify',
+  'lint',
+]);
 export type RuleCategory = z.infer<typeof RuleCategory>;
 
 export const RuleDoc = z.strictObject({
@@ -1331,7 +1338,6 @@ export type HistoryGitProvenance = z.infer<typeof HistoryGitProvenance>;
 
 export const HistoryReport = z.strictObject({
   active_changes: z.array(HistoryChange).optional(),
-  aliases: z.array(EntityId).optional(),
   assumptions: z.array(HistoryAssumption).optional(),
   bounds: z.array(ParsedBound).optional(),
   compile_errors: z.array(z.string()).optional(),

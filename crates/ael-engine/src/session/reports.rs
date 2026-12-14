@@ -69,7 +69,7 @@ pub struct CheckOptions {
     /// Base revision to compare against. `None` uses the engine's default base, or `HEAD`.
     /// `.ael/` is read-only when the base contains `.ael/`.
     pub base: Option<GitRev>,
-    /// Accept a `.ael/` change against the base: skip `model/readonly-spec` and nothing else.
+    /// Accept a `.ael/` change against the base: skip `spec/readonly` and nothing else.
     pub yes: bool,
     /// Report only diagnostics the base does not have. The full check still decides
     /// [`CheckReport::passed`].
@@ -325,14 +325,14 @@ fn normalize_reexport_location(message: &str) -> String {
 
 impl CheckReport {
     /// True if this report reflects a read-only `.ael/` specification violation
-    /// (`CheckOutcome::ReadonlySpecBlocked` or any `model/readonly-spec` diagnostic).
+    /// (`CheckOutcome::ReadonlySpecBlocked` or any `spec/readonly` diagnostic).
     #[must_use]
     pub fn is_readonly_spec_violation(&self) -> bool {
         matches!(self.outcome, CheckOutcome::ReadonlySpecBlocked { .. })
             || self
                 .diagnostics()
                 .iter()
-                .any(|d| d.rule == Rule::ModelReadonlySpec)
+                .any(|d| d.rule == Rule::SpecReadonly)
     }
 
     /// Borrow full evaluation details when the check evaluated the workspace.
@@ -379,8 +379,8 @@ impl CheckReport {
                     Severity::Warning => known.warnings += 1,
                 }
                 if diag.severity == Severity::Error
-                    && diag.rule.category() == RuleCategory::Model
-                    && diag.rule != Rule::ModelReadonlySpec
+                    && diag.rule.category() == RuleCategory::Spec
+                    && diag.rule != Rule::SpecReadonly
                 {
                     known.spec_errors += 1;
                 }

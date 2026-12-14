@@ -184,8 +184,8 @@ fn build_ontology_reference() -> OntologyReference {
 impl OntologyReference {
     /// Filter this reference by a case-insensitive query matching:
     /// - a schema name (e.g. `"Component"`, `"Bind"`, `"Waiver"`),
-    /// - a qualified `module.Schema` or `module.TypeAlias` name (e.g. `"security.Bind"`,
-    ///   `"impl.Bind"`, `"packs.security.Bind"`, `"ael.Component"`),
+    /// - a qualified `module.Schema` or `module.TypeAlias` name (e.g. `"security.Label"`,
+    ///   `"impl.Bind"`, `"packs.security.Label"`, `"ael.Component"`),
     /// - a type alias name (e.g. `"Privilege"`, `"Visibility"`), or
     /// - a module/pack name (e.g. `"security"`, `"packs.security"`, `"impl"`, `"change"`,
     ///   `"arch"`, `"ael.arch"`, `"ael"`).
@@ -201,7 +201,7 @@ impl OntologyReference {
         let dotted = query.rsplit_once('.');
 
         // Tier 1: exact case-sensitive item matches (unqualified `Ref`/`Change`, or qualified
-        // `ael.Ref`/`security.Bind`/`ref.component`/`impl.symbol`) take precedence over
+        // `ael.Ref`/`security.Label`/`ref.component`/`impl.symbol`) take precedence over
         // case-insensitive module collisions (e.g. `ael.Ref` vs module `ael.ref`).
         let mut exact_item_modules = Vec::new();
         for module in &self.modules {

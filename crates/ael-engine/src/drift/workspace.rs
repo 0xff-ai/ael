@@ -692,13 +692,13 @@ impl BoundWorkspace<'_> {
         }
     }
 
-    /// One `drift/needs-lock` warning when `.ael/ael.lock` is missing but the spec binds
+    /// One `lock/needs-update` warning when `.ael/ael.lock` is missing but the spec binds
     /// signatures, verifiers, or labels that it would record.
     fn missing_lock_diagnostic(&self) -> Option<Diagnostic> {
         let unlocked = self.verify_lock(&Lockfile::new()).diagnostics.len();
         (unlocked > 0).then(|| {
             Diagnostic::new(
-                Rule::DriftNeedsLock,
+                Rule::LockNeedsUpdate,
                 format!(
                     "`{LOCK_REL_PATH}` is missing. The spec binds {unlocked} signature(s), verifier(s), or label(s) that are not locked. Run `ael lock`."
                 ),

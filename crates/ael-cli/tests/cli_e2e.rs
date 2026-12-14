@@ -151,7 +151,7 @@ fn check_sarif_preserves_the_verdict_and_reports_diagnostics() {
         .map(|finding| finding["ruleId"].as_str().unwrap())
         .collect();
     rules.sort_unstable();
-    assert_eq!(rules, ["bind/unowned-file", "model/readonly-spec"]);
+    assert_eq!(rules, ["bind/unowned-file", "spec/readonly"]);
 
     for conflicting in ["--json", "--ndjson"] {
         let out = run_ael(root, &["check", "--sarif", conflicting]);
@@ -271,7 +271,7 @@ fn doc_command_works_outside_git_in_markdown_and_json() {
     let rules_compact = ael_stdout(root, &["doc", "rules"]);
     assert!(rules_compact.contains("security/taint"), "{rules_compact}");
     assert!(
-        rules_compact.contains("drift/invariant-changed"),
+        rules_compact.contains("verify/rerun-required"),
         "{rules_compact}"
     );
     let rules_full = ael_stdout(root, &["doc", "rules", "--full"]);
@@ -297,12 +297,12 @@ fn doc_command_works_outside_git_in_markdown_and_json() {
     );
     let multi_json: Value = serde_json::from_str(&ael_stdout(
         root,
-        &["doc", "Component", "drift/invariant-changed", "--json"],
+        &["doc", "Component", "verify/rerun-required", "--json"],
     ))
     .unwrap();
     assert_eq!(
         multi_json["topics"],
-        json!(["Component", "drift/invariant-changed"])
+        json!(["Component", "verify/rerun-required"])
     );
     assert_eq!(multi_json["sections"].as_array().map(Vec::len), Some(2));
 
@@ -547,47 +547,10 @@ impl.Bind(ref.constraint("standalone")) { packages = ["node:fs"] }
         .as_array()
         .unwrap()
         .iter()
-        .filter(|finding| finding["rule"] == "model/invalid-bind")
+        .filter(|finding| finding["rule"] == "spec/invalid-bind")
         .map(|finding| finding["entity"]["id"].as_str().unwrap())
         .collect();
     assert_eq!(invalid_targets, ["adapter", "standalone"]);
-}
-
-#[test]
-fn check_warns_about_external_aliases_until_packages_are_bound() {
-    let repo = boundary_repo();
-    repo.spec(
-        "external.k",
-        r#"import ael
-
-ael.Component("node_fs") {
-    title = "Node filesystem"
-    statement = "Node's filesystem module."
-    external = True
-    aliases = ["filesystem"]
-}
-"#,
-    );
-    let output = ael_stdout(repo.root(), &["check", "--yes", "--json"]);
-    let report: Value = serde_json::from_str(&output).unwrap();
-    let [finding] = report["diagnostics"].as_array().unwrap().as_slice() else {
-        panic!("{report}");
-    };
-    assert_eq!(finding["rule"], "lint/external-aliases-without-packages");
-    assert_eq!(finding["severity"], "warning");
-    assert_eq!(finding["entity"]["id"], "node_fs");
-
-    repo.spec(
-        "packages.k",
-        r#"import ael.impl
-import ael.ref
-
-impl.Bind(ref.component("node_fs")) { packages = ["node:fs"] }
-"#,
-    );
-    let output = ael_stdout(repo.root(), &["check", "--yes", "--strict", "--json"]);
-    let report: Value = serde_json::from_str(&output).unwrap();
-    assert_eq!(report["diagnostics"], json!([]));
 }
 
 fn ael_with_stdin(root: &Path, args: &[&str], input: &[u8], state: Option<&Path>) -> Output {
@@ -870,7 +833,7 @@ fn claude_hook_blocks_spec_edits_against_the_base() {
         blocked["reason"]
             .as_str()
             .unwrap()
-            .contains("model/readonly-spec"),
+            .contains("spec/readonly"),
         "{blocked}"
     );
 
@@ -888,7 +851,7 @@ fn claude_hook_blocks_spec_edits_against_the_base() {
         assert!(out.status.success(), "{out:?}");
         let stdout = String::from_utf8(out.stdout).unwrap();
         assert_eq!(
-            stdout.contains("model/readonly-spec"),
+            stdout.contains("spec/readonly"),
             blocks,
             "{session}: {stdout}"
         );
@@ -1621,7 +1584,7 @@ fn claude_hook_post_tool_use_autostarts_daemon_when_cold() {
 }
 
 #[test]
-fn claude_hook_no_daemon_and_missing_corpus_never_spawn_daemon() {
+fn claude_hook_no_daemon_and_missing_spec_never_spawn_daemon() {
     let repo = boundary_repo();
     let daemon = HookDaemon::new(&repo);
     let mut empty = TestRepo::new();
@@ -1697,29 +1660,26 @@ fn claude_hook_enforces_readonly_spec_on_deleted_lock_deleted_k_and_supports_arc
     ael_stdout(repo.root(), &["lock"]);
     repo.commit("commit lock");
 
-    // 1. Deleting `.ael/ael.lock` must report `model/readonly-spec`.
+    // 1. Deleting `.ael/ael.lock` must report `spec/readonly`.
     fs::remove_file(repo.root().join(".ael/ael.lock")).unwrap();
     let out = claude_hook(&repo, state.path(), "post-tool-use");
     assert!(out.status.success(), "{out:?}");
     let stdout = String::from_utf8(out.stdout).unwrap();
-    assert!(stdout.contains("model/readonly-spec"), "{stdout}");
+    assert!(stdout.contains("spec/readonly"), "{stdout}");
 
-    // 2. Deleting all `.k` files must still report `model/readonly-spec` (never "no `.k` files").
+    // 2. Deleting all `.k` files must still report `spec/readonly` (never "no `.k` files").
     fs::remove_file(repo.root().join(".ael/system.k")).unwrap();
     let out = claude_hook(&repo, state.path(), "post-tool-use");
     assert!(out.status.success(), "{out:?}");
     let stdout = String::from_utf8(out.stdout).unwrap();
-    assert!(stdout.contains("model/readonly-spec"), "{stdout}");
+    assert!(stdout.contains("spec/readonly"), "{stdout}");
     assert!(!stdout.contains("no `.k` files"), "{stdout}");
 
-    // SessionStart with deleted `.k` files also reports `model/readonly-spec`.
+    // SessionStart with deleted `.k` files also reports `spec/readonly`.
     let start_out = claude_hook(&repo, state.path(), "session-start");
     assert!(start_out.status.success(), "{start_out:?}");
     let start_stdout = String::from_utf8(start_out.stdout).unwrap();
-    assert!(
-        start_stdout.contains("model/readonly-spec"),
-        "{start_stdout}"
-    );
+    assert!(start_stdout.contains("spec/readonly"), "{start_stdout}");
 
     // 3. Restoring `.ael/system.k`, editing it, and running with `AEL_ARCHITECT=1` accepts the change.
     repo.git(&["checkout", "HEAD", "--", ".ael"]);
@@ -1737,7 +1697,7 @@ fn claude_hook_enforces_readonly_spec_on_deleted_lock_deleted_k_and_supports_arc
     assert!(architect_out.status.success(), "{architect_out:?}");
     let arch_stdout = String::from_utf8(architect_out.stdout).unwrap();
     assert!(
-        !arch_stdout.contains("model/readonly-spec"),
+        !arch_stdout.contains("spec/readonly"),
         "AEL_ARCHITECT=1 must accept `.ael/` edits: {arch_stdout}"
     );
 
@@ -1758,7 +1718,7 @@ fn claude_hook_enforces_readonly_spec_on_deleted_lock_deleted_k_and_supports_arc
     assert!(nested_out.status.success(), "{nested_out:?}");
     let nested_stdout = String::from_utf8(nested_out.stdout).unwrap();
     assert!(
-        nested_stdout.contains("model/readonly-spec"),
+        nested_stdout.contains("spec/readonly"),
         "empty nested src/b/.ael/ must not silence root hook: {nested_stdout}"
     );
 
@@ -1785,7 +1745,7 @@ fn claude_hook_enforces_readonly_spec_on_deleted_lock_deleted_k_and_supports_arc
     assert!(anchored_out.status.success(), "{anchored_out:?}");
     let anchored_stdout = String::from_utf8(anchored_out.stdout).unwrap();
     assert!(
-        anchored_stdout.contains("model/readonly-spec"),
+        anchored_stdout.contains("spec/readonly"),
         "CLAUDE_PROJECT_DIR must anchor hook even when cwd enters a nested git init dir: {anchored_stdout}"
     );
 }
@@ -1806,7 +1766,7 @@ fn claude_hook_enforces_committed_nested_workspace_spec() {
     fs::write(sub.join("src/lib.rs"), "pub fn ok() {}\n").unwrap();
     repo.commit("commit nested sub/.ael workspace");
 
-    // Mutate nested sub/.ael/system.k; hook invoked with cwd=sub must block via model/readonly-spec.
+    // Mutate nested sub/.ael/system.k; hook invoked with cwd=sub must block via spec/readonly.
     fs::write(
         sub.join(".ael/system.k"),
         "import ael\nimport ael.impl\nimport ael.ref\nael.Component(\"core\") { title = \"Mutated\", statement = \"Core.\" }\nimpl.Bind(ref.component(\"core\")) { owns = [impl.glob(\"src/**\")] }\n",
@@ -1827,7 +1787,7 @@ fn claude_hook_enforces_committed_nested_workspace_spec() {
     assert!(out.status.success(), "{out:?}");
     let stdout = String::from_utf8(out.stdout).unwrap();
     assert!(
-        stdout.contains("model/readonly-spec"),
+        stdout.contains("spec/readonly"),
         "committed nested sub/.ael/ must be enforced from sub: {stdout}"
     );
 }
@@ -1843,7 +1803,7 @@ fn claude_hook_reports_preexisting_spec_errors_that_skip_code_checks() {
     let out = run_ael(repo.root(), &["check", "--ndjson"]);
     assert_eq!(out.status.code(), Some(1), "{out:?}");
     let diagnostics = String::from_utf8(out.stdout).unwrap();
-    assert!(diagnostics.contains("model/schema"), "{diagnostics}");
+    assert!(diagnostics.contains("spec/schema"), "{diagnostics}");
     assert!(!diagnostics.contains("arch/forbidden-dep"), "{diagnostics}");
 
     let out = claude_hook(&repo, state.path(), "post-tool-use");
@@ -2709,7 +2669,7 @@ fn check_spec_change_exit_codes_and_acceptance() {
             .as_array()
             .unwrap()
             .iter()
-            .any(|d| d["rule"] == "model/readonly-spec"),
+            .any(|d| d["rule"] == "spec/readonly"),
         "{refused_json}"
     );
 
@@ -2789,11 +2749,7 @@ fn check_asks_to_accept_a_spec_change_at_a_terminal() {
             "{shown}"
         );
         let stdout = String::from_utf8_lossy(&out.stdout);
-        assert_eq!(
-            stdout.contains("model/readonly-spec"),
-            code == 3,
-            "{stdout}"
-        );
+        assert_eq!(stdout.contains("spec/readonly"), code == 3, "{stdout}");
     }
     for machine in ["--json", "--ndjson", "--sarif"] {
         let (out, shown) = at_terminal(&["check", machine], "y\n");
@@ -2930,7 +2886,7 @@ fn watch_base_comes_from_the_flag_or_ael_base() {
             .as_array()
             .unwrap()
             .iter()
-            .any(|d| d["rule"] == "model/readonly-spec")
+            .any(|d| d["rule"] == "spec/readonly")
     };
 
     let plain = first_event(run_ael(root, &watch));
@@ -3080,7 +3036,7 @@ fn readonly_spec_diagnostic_shows_how_to_accept_and_commit() {
     let output = run_ael(repo.root(), &["check"]);
     assert_eq!(output.status.code(), Some(3), "{output:?}");
     let stdout = String::from_utf8_lossy(&output.stdout);
-    assert!(stdout.contains("model/readonly-spec"), "{stdout}");
+    assert!(stdout.contains("spec/readonly"), "{stdout}");
     assert!(stdout.contains("ael check --yes"), "{stdout}");
     assert!(
         stdout.contains("git -c ael.architect=true commit"),
@@ -3263,7 +3219,7 @@ fn setup_rolls_back_a_failed_check_and_can_be_retried() {
     );
     assert_eq!(out.status.code(), Some(1), "{out:?}");
     assert!(
-        String::from_utf8_lossy(&out.stdout).contains("model/readonly-spec"),
+        String::from_utf8_lossy(&out.stdout).contains("spec/readonly"),
         "{out:?}"
     );
     assert!(!repo.path(".ael").exists());
@@ -3692,14 +3648,14 @@ fn cli_lock_writes_signatures_not_bodies_and_check_reports_needs_lock() {
     let repo = portable_repo();
     let root = repo.root();
 
-    // Missing lockfile: plain `check` passes with a `drift/needs-lock` warning, `--strict` fails.
+    // Missing lockfile: plain `check` passes with a `lock/needs-update` warning, `--strict` fails.
     // Removing the committed lock is a `.ael/` change, so both checks accept it.
     fs::remove_file(repo.path(".ael/ael.lock")).unwrap();
     assert_eq!(run_ael(root, &["check", "--yes"]).status.code(), Some(0));
     let missing = run_ael(root, &["check", "--yes", "--strict", "--json"]);
     assert_eq!(missing.status.code(), Some(1));
     let missing: Value = serde_json::from_slice(&missing.stdout).unwrap();
-    assert_eq!(missing["diagnostics"][0]["rule"], "drift/needs-lock");
+    assert_eq!(missing["diagnostics"][0]["rule"], "lock/needs-update");
     assert!(!repo.path(".ael/ael.lock").exists());
 
     // `lock` writes `.ael/ael.lock`; `--check` no longer exists.
@@ -4194,20 +4150,20 @@ fn per_worktree_daemon_auto_starts_serves_cli_and_stops_cleanly() {
     assert_eq!(diff_json["base"], "HEAD");
     assert_eq!(diff_json["head"]["kind"], "worktree");
 
-    // Without a lockfile the daemon's accepted strict check fails on `drift/needs-lock`;
+    // Without a lockfile the daemon's accepted strict check fails on `lock/needs-update`;
     // `/_cli/lock` records the new signature, and the strict check passes once accepted.
     fs::remove_file(repo.path(".ael/ael.lock")).unwrap();
     let missing_lock = run_ael_with_daemon(root, &["check", "--yes", "--strict", "--json"]);
     assert_eq!(missing_lock.status.code(), Some(1), "{missing_lock:?}");
     let missing_json: Value = serde_json::from_slice(&missing_lock.stdout).unwrap();
-    assert_eq!(missing_json["diagnostics"][0]["rule"], "drift/needs-lock");
+    assert_eq!(missing_json["diagnostics"][0]["rule"], "lock/needs-update");
 
     repo.write("src/lib.rs", "pub fn tick(_x: i32) {}\n");
     let lock_json: Value =
         serde_json::from_str(&ael_daemon_stdout(root, &["lock", "--json"])).unwrap();
     assert_eq!(lock_json["path"], ".ael/ael.lock");
 
-    // Daemon `/_cli/check` enforces model/readonly-spec with exit code 3 until accepted.
+    // Daemon `/_cli/check` enforces spec/readonly with exit code 3 until accepted.
     let violation = run_ael_with_daemon(root, &["check", "--strict"]);
     assert_eq!(
         violation.status.code(),
@@ -4215,7 +4171,7 @@ fn per_worktree_daemon_auto_starts_serves_cli_and_stops_cleanly() {
         "expected daemon check to exit 3 on uncommitted .ael/ael.lock: {violation:?}"
     );
     assert!(
-        String::from_utf8_lossy(&violation.stdout).contains("model/readonly-spec"),
+        String::from_utf8_lossy(&violation.stdout).contains("spec/readonly"),
         "{}",
         String::from_utf8_lossy(&violation.stdout)
     );
@@ -4932,7 +4888,7 @@ fn cli_and_daemon_verdict_parity_with_and_without_acceptance() {
     assert_parity("signature-drift", true, 1);
     assert_parity("signature-drift", false, 1);
 
-    // Scenario C: an unaccepted `.ael/` edit exits 3 (`model/readonly-spec`), while an accepted
+    // Scenario C: an unaccepted `.ael/` edit exits 3 (`spec/readonly`), while an accepted
     // one still fails with exit 1 on signature drift.
     repo.spec(
         "extra.k",

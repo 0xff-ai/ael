@@ -186,26 +186,13 @@ fn resolve_base_to_head_entities(
     before_graph: &Graph,
     after_graph: &Graph,
 ) -> BTreeMap<EntityKey, EntityKey> {
-    let mut map = BTreeMap::new();
-    let mut matched_new = BTreeSet::new();
-    for key in before_graph.entities.keys() {
-        if after_graph.entities.contains_key(key) {
-            map.insert(key.clone(), key.clone());
-            matched_new.insert(key.clone());
-        }
-    }
-    for (new_key, after_entity) in &after_graph.entities {
-        if matched_new.contains(new_key) {
-            continue;
-        }
-        for alias in &after_entity.aliases {
-            let candidate_old = EntityKey::from_id(new_key.kind, alias.clone());
-            if let std::collections::btree_map::Entry::Vacant(entry) = map.entry(candidate_old) {
-                entry.insert(new_key.clone());
-                matched_new.insert(new_key.clone());
-                break;
-            }
-        }
+    let mut map = before_graph.renames_to(after_graph);
+    for key in before_graph
+        .entities
+        .keys()
+        .filter(|key| after_graph.entities.contains_key(*key))
+    {
+        map.insert(key.clone(), key.clone());
     }
     map
 }
@@ -794,7 +781,7 @@ impl CodeDriftComparer<'_> {
                 .map(|(_, loc)| loc)
                 .or_else(|| invariant.loc.clone());
             findings.push(
-                Diagnostic::new(Rule::DriftInvariantChanged, message)
+                Diagnostic::new(Rule::VerifyRerunRequired, message)
                     .with_entity(invariant.key.clone())
                     .with_loc(loc),
             );

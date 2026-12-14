@@ -96,7 +96,7 @@ const GENERIC_LABEL: Record<(typeof FIELD_ORDER)[number], string> = {
   code: 'code',
   security: 'trust',
   provenance: 'history',
-  id: 'id and aliases',
+  id: 'id',
 };
 
 const kindFieldCache = new Map<EntityKind, FieldDef[]>();

@@ -7,7 +7,7 @@ use ael_model::{ChangeReport, Diagnostic, EntityKey, Graph, Rule, SourceLoc, Wor
 
 use crate::git::GitRev;
 
-/// Evaluate active `Change` rules (`model/unresolved-ref`, `model/invalid-waiver`,
+/// Evaluate active `Change` rules (`spec/unresolved-ref`, `spec/invalid-waiver`,
 /// `lint/challenged-assumption`, Git-backed `arch/deprecated-caller`) and apply scoped waivers,
 /// delegating `base` graph compilation to `load_base_graph`.
 pub(crate) fn evaluate_changes_with_base_loader<F>(

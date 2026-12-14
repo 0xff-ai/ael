@@ -134,7 +134,7 @@ ext.AelOp(ref.component("ael_kcl"), "load_workspace") {
     effects = { has = ["io", "blocking"] }
     errors = {
         CompileTimeout = "Returned when slot admission plus KCL evaluation exceeds timeout; worker slot stays accounted until thread exits."
-        ModelSchemaError = "Returned as a non-waivable model/schema diagnostic preserving KCL source spans."
+        ModelSchemaError = "Returned as a non-waivable spec/schema diagnostic preserving KCL source spans."
     }
     preserves = [
         ref.invariant("kcl_import_isolation")
@@ -145,13 +145,13 @@ ext.AelOp(ref.component("ael_kcl"), "load_workspace") {
 
 ext.AelOp(ref.component("ael_kcl"), "check_import_isolation") {
     title = "Enforce KCL import isolation"
-    statement = "Parses all `.ael/` import statements in Pass 1 and emits non-waivable `model/import-isolation` diagnostics for escaping, cross-subsystem, or disallowed external imports."
+    statement = "Parses all `.ael/` import statements in Pass 1 and emits non-waivable `spec/import-isolation` diagnostics for escaping, cross-subsystem, or disallowed external imports."
     interface = ref.interface("kcl_compiler_api")
     runtime_context = "pure_sync"
     determinism = "deterministic"
     wasi_compatible = True
     trust_boundary = "import_isolation"
-    fail_closed_behavior = "Any non-allowlisted external package or escaping relative import fails Pass 1 with model/import-isolation before KCL evaluation runs."
+    fail_closed_behavior = "Any non-allowlisted external package or escaping relative import fails Pass 1 with spec/import-isolation before KCL evaluation runs."
     effects = { forbids = ["io", "blocking", "unsafe"] }
     preserves = [ref.invariant("kcl_import_isolation")]
 }
@@ -196,11 +196,11 @@ ael.Decision("three_pass_isolated_kcl_frontend") {
 
 # Security & Code/Verifier Bindings
 
-security.Bind(ref.component("ael_kcl").operation("check_import_isolation")) {
+security.Label(ref.component("ael_kcl").operation("check_import_isolation")) {
     sanitizes = [ref.invariant("kcl_import_isolation")]
 }
 
-security.Bind(ref.component("ael_kcl").operation("materialize_embedded_ontology")) {
+security.Label(ref.component("ael_kcl").operation("materialize_embedded_ontology")) {
     sanitizes = [ref.invariant("kcl_gen_and_cache_symlink_safety")]
 }
 
@@ -211,7 +211,7 @@ impl.Bind(ref.interface("kcl_ontology_schema")) {
         impl.file("schema/ael/base.k")
         impl.file("schema/ael/arch.k")
         impl.file("schema/ael/impl/bind.k")
-        impl.file("schema/packs/security/bind.k")
+        impl.file("schema/packs/security/label.k")
     ]
     verified_by = [
         impl.symbol("embedded_ontology_and_pack_files_match_disk", file = "crates/ael-kcl/tests/it/ontology_parity.rs")

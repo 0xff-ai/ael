@@ -1,4 +1,4 @@
-//! Subsystem import isolation checker enforcing [`Rule::ModelImportIsolation`].
+//! Subsystem import isolation checker enforcing [`Rule::SpecImportIsolation`].
 
 use std::collections::BTreeSet;
 use std::path::{Component, Path};
@@ -73,7 +73,7 @@ impl<'a> KclImportPath<'a> {
     }
 }
 
-/// Typed reason an internal KCL import violates `model/import-isolation`.
+/// Typed reason an internal KCL import violates `spec/import-isolation`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, strum::Display)]
 pub enum IsolationViolation {
     #[strum(serialize = "relative import escapes the `.ael/` workspace root")]
@@ -89,7 +89,7 @@ pub enum IsolationViolation {
 }
 
 impl WorkspaceLayout {
-    /// Inspect every parsed module and append [`Rule::ModelImportIsolation`] diagnostics
+    /// Inspect every parsed module and append [`Rule::SpecImportIsolation`] diagnostics
     /// for any disallowed import statement.
     pub(crate) fn check_import_isolation(
         &self,
@@ -129,7 +129,7 @@ impl WorkspaceLayout {
                 if let Some(violation) = violation {
                     diagnostics.push(
                         Diagnostic::new(
-                            Rule::ModelImportIsolation,
+                            Rule::SpecImportIsolation,
                             format!(
                                 "`{}` imports `{}`: {violation} (use `import ael.ref` typed handles instead)",
                                 rel.display(),

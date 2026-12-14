@@ -52,7 +52,7 @@ impl SpecPath {
         }
         if trimmed.ends_with('/') || trimmed.ends_with('\\') {
             return Err(EngineError::InvalidInput(format!(
-                "architect spec tools may only modify `.k` files under `.ael/`, got `{rel_path}`"
+                "spec tools may only modify `.k` files under `.ael/`, got `{rel_path}`"
             )));
         }
         let rel = Path::new(trimmed);
@@ -94,7 +94,7 @@ impl SpecPath {
         };
         if Path::new(file_name).extension().and_then(|e| e.to_str()) != Some("k") {
             return Err(EngineError::InvalidInput(format!(
-                "architect spec tools may only modify `.k` files under `.ael/`, got `{rel_path}`"
+                "spec tools may only modify `.k` files under `.ael/`, got `{rel_path}`"
             )));
         }
 
