@@ -2883,6 +2883,13 @@ fn direct_forbidden_origin_matches_expansion(#[case] components: Vec<(&str, Valu
     keys.push(key(K::Component, "missing"));
     keys.push(key(K::Operation, "not_a_component"));
     for source in &keys {
+        assert_eq!(
+            graph.component_forbids(source).is_empty(),
+            expanded
+                .get(source)
+                .is_none_or(|targets| targets.is_empty()),
+            "{source}",
+        );
         for target in &keys {
             assert_eq!(
                 graph.forbidden_component_origin(source, target).as_ref(),

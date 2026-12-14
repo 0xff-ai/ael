@@ -101,6 +101,15 @@ pub struct ForbiddenOrigin {
     pub entry: ComponentForbid,
 }
 
+impl From<(&EntityKey, &ComponentForbid)> for ForbiddenOrigin {
+    fn from((declared_by, entry): (&EntityKey, &ComponentForbid)) -> Self {
+        Self {
+            declared_by: declared_by.clone(),
+            entry: entry.clone(),
+        }
+    }
+}
+
 impl ForbiddenOrigin {
     /// Format a concise diagnostic detail suffix citing inherited provenance, `per` rules,
     /// and/or `reason`. Returns an empty string for a direct bare `forbids` edge.
@@ -121,6 +130,70 @@ impl ForbiddenOrigin {
             let _ = write!(out, " — {reason}");
         }
         out
+    }
+}
+
+/// Forbid declarations inherited by one source component, nearest source first.
+/// Reuse this view when checking several imports from the same owner.
+pub struct ComponentForbids<'g> {
+    graph: &'g Graph,
+    layers: Vec<(&'g EntityKey, &'g [ComponentForbid])>,
+}
+
+impl<'g> ComponentForbids<'g> {
+    /// Whether no resolved component target is forbidden.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        !self.layers.iter().any(|(_, entries)| {
+            entries
+                .iter()
+                .any(|entry| self.graph.entities.contains_key(&entry.key()))
+        })
+    }
+
+    /// Declaring component and winning entry for one target, in source then target depth order.
+    /// Each depth identifies a unique ancestor. The first duplicate at that depth wins.
+    #[must_use]
+    pub fn origin(&self, target: &EntityKey) -> Option<(&'g EntityKey, &'g ComponentForbid)> {
+        if self.layers.is_empty() {
+            return None;
+        }
+        let targets = self.graph.component_ancestors(target);
+        for &(declared_by, entries) in &self.layers {
+            for ancestor in &targets {
+                if let Some(entry) = entries.iter().find(|entry| entry.target == *ancestor) {
+                    return Some((declared_by, entry));
+                }
+            }
+        }
+        None
+    }
+
+    /// Expand only subtrees forbidden by this source, retaining the winning declaration per target.
+    pub fn expanded(
+        &self,
+    ) -> impl Iterator<Item = (EntityKey, (&'g EntityKey, &'g ComponentForbid))> {
+        let mut best = BTreeMap::new();
+        for (source_depth, &(declared_by, entries)) in self.layers.iter().enumerate() {
+            for entry in entries {
+                for target in self.graph.component_subtree(&entry.key()) {
+                    let target_depth = self
+                        .graph
+                        .component_ancestors(&target)
+                        .iter()
+                        .position(|ancestor| entry.target == *ancestor)
+                        .expect("subtree member descends from its root");
+                    let rank = (source_depth, target_depth);
+                    if best
+                        .get(&target)
+                        .is_none_or(|(previous, _)| rank < *previous)
+                    {
+                        best.insert(target, (rank, (declared_by, entry)));
+                    }
+                }
+            }
+        }
+        best.into_iter().map(|(key, (_, origin))| (key, origin))
     }
 }
 
@@ -800,54 +873,34 @@ impl Graph {
         visited
     }
 
+    /// Collect the source's own and inherited prohibitions without expanding their targets.
+    #[must_use]
+    pub fn component_forbids(&self, source: &EntityKey) -> ComponentForbids<'_> {
+        let layers = self
+            .component_ancestors(source)
+            .into_iter()
+            .filter_map(|ancestor| {
+                let entity = &self.entities[&ancestor];
+                let entries = &entity.as_component()?.forbids;
+                (!entries.is_empty()).then_some((&entity.key, entries.as_slice()))
+            })
+            .collect();
+        ComponentForbids {
+            graph: self,
+            layers,
+        }
+    }
+
     /// Find the highest-precedence forbidden origin for one component-to-component pair.
-    ///
-    /// Unlike [`Self::forbidden_component_origins`], this resolves only the requested pair and
-    /// does not materialize the inherited, subtree-expanded map for the entire graph.
     #[must_use]
     pub fn forbidden_component_origin(
         &self,
         source: &EntityKey,
         target: &EntityKey,
     ) -> Option<ForbiddenOrigin> {
-        if source.kind != EntityKind::Component {
-            return None;
-        }
-        type OriginRank = (usize, usize, EntityKey, EntityKey);
-
-        let target_ancestors = self.component_ancestors(target);
-        let mut best: Option<(OriginRank, ForbiddenOrigin)> = None;
-        for (source_depth, ancestor) in self.component_ancestors(source).into_iter().enumerate() {
-            let Some(component) = self.entities.get(&ancestor).and_then(Entity::as_component)
-            else {
-                continue;
-            };
-            for entry in &component.forbids {
-                let declared_target = entry.target.key();
-                let Some(target_depth) = target_ancestors
-                    .iter()
-                    .position(|key| key == &declared_target)
-                else {
-                    continue;
-                };
-                let rank = (
-                    source_depth,
-                    target_depth,
-                    ancestor.clone(),
-                    declared_target,
-                );
-                if best.as_ref().is_none_or(|(previous, _)| rank < *previous) {
-                    best = Some((
-                        rank,
-                        ForbiddenOrigin {
-                            declared_by: ancestor.clone(),
-                            entry: entry.clone(),
-                        },
-                    ));
-                }
-            }
-        }
-        best.map(|(_, origin)| origin)
+        self.component_forbids(source)
+            .origin(target)
+            .map(ForbiddenOrigin::from)
     }
 
     /// Compute the inherited, subtree-expanded forbidden component map with declaring provenance
@@ -862,58 +915,18 @@ impl Graph {
     pub fn forbidden_component_origins(
         &self,
     ) -> BTreeMap<EntityKey, BTreeMap<EntityKey, ForbiddenOrigin>> {
-        type OriginRank = (usize, usize, EntityKey, EntityKey);
-
-        let mut out = BTreeMap::new();
-        for key in self
-            .entities
+        self.entities
             .keys()
-            .filter(|k| k.kind == EntityKind::Component)
-        {
-            let mut best: BTreeMap<EntityKey, (OriginRank, ForbiddenOrigin)> = BTreeMap::new();
-            for (anc_depth, anc) in self.component_ancestors(key).into_iter().enumerate() {
-                let Some(cmp) = self.entities.get(&anc).and_then(Entity::as_component) else {
-                    continue;
-                };
-                for entry in &cmp.forbids {
-                    let declared_target = entry.target.key();
-                    for desc in self.component_subtree(&declared_target) {
-                        let target_depth = self
-                            .component_ancestors(&desc)
-                            .iter()
-                            .position(|a| a == &declared_target)
-                            .unwrap_or(usize::MAX);
-                        let rank = (
-                            anc_depth,
-                            target_depth,
-                            anc.clone(),
-                            declared_target.clone(),
-                        );
-                        let replace = best
-                            .get(&desc)
-                            .is_none_or(|(prev_rank, _)| rank < *prev_rank);
-                        if replace {
-                            best.insert(
-                                desc,
-                                (
-                                    rank,
-                                    ForbiddenOrigin {
-                                        declared_by: anc.clone(),
-                                        entry: entry.clone(),
-                                    },
-                                ),
-                            );
-                        }
-                    }
-                }
-            }
-            let origins = best
-                .into_iter()
-                .map(|(target, (_, origin))| (target, origin))
-                .collect();
-            out.insert(key.clone(), origins);
-        }
-        out
+            .filter(|key| key.kind == EntityKind::Component)
+            .map(|source| {
+                let origins = self
+                    .component_forbids(source)
+                    .expanded()
+                    .map(|(target, origin)| (target, ForbiddenOrigin::from(origin)))
+                    .collect();
+                (source.clone(), origins)
+            })
+            .collect()
     }
 
     /// True iff `entity_key` lies within `scope` directly, via its owning component ancestor chain,

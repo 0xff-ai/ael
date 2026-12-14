@@ -913,6 +913,7 @@ impl<'a> BoundWorkspace<'a> {
             if uses.is_empty() {
                 continue;
             }
+            let forbids = graph.component_forbids(source);
             let mut reported = BTreeSet::new();
             for span in spans
                 .iter()
@@ -920,7 +921,7 @@ impl<'a> BoundWorkspace<'a> {
             {
                 for (target, precedence) in self.import_components(span) {
                     if target == source
-                        || graph.forbidden_component_origin(source, target).is_some()
+                        || forbids.origin(target).is_some()
                         || !precedence.is_primary()
                         || uses.contains(target)
                     {

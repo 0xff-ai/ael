@@ -508,19 +508,10 @@ impl<'b, 'a> ContractWorkspace<'b, 'a> {
         let mut rules = BTreeMap::new();
         let graph = self.bound.graph();
         for owner in owners {
-            for target in graph
-                .entities
-                .keys()
-                .filter(|key| key.kind == EntityKind::Component)
-            {
-                let Some(origin) = graph.forbidden_component_origin(owner, target) else {
-                    continue;
-                };
+            for (target, (declared_by, entry)) in graph.component_forbids(owner).expanded() {
                 // Apply the self-edge exemption before grouping by the declaration.
-                if target != *owner {
-                    rules
-                        .entry((origin.entry.key(), origin.declared_by.clone()))
-                        .or_insert(origin.entry);
+                if &target != *owner {
+                    rules.entry((entry.key(), declared_by)).or_insert(entry);
                 }
             }
         }
