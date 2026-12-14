@@ -17,12 +17,12 @@ import { type RelGroup, relationGroups } from './relations';
 
 /** `body.<field>` or one of the generic fields in FIELD_ORDER. */
 export type FieldId = string;
-export type Place = 'inline' | 'folded';
+type Place = 'inline' | 'folded';
 /** Per kind, the place of each of the kind's fields. */
 export type Placement = Readonly<Record<EntityKind, Readonly<Record<FieldId, Place>>>>;
 
 /** Fields every kind may have besides its body fields, in passage order around them. */
-export const FIELD_ORDER = [
+const FIELD_ORDER = [
   'statement',
   'description',
   'rationale',

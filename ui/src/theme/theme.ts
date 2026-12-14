@@ -5,7 +5,7 @@ import { useEffect } from 'react';
 import { useMedia } from './media';
 
 export const THEMES = ['light', 'dark'] as const;
-export type Theme = (typeof THEMES)[number];
+type Theme = (typeof THEMES)[number];
 
 const isTheme = (value: unknown): value is Theme => THEMES.some((t) => t === value);
 

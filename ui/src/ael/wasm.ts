@@ -91,7 +91,7 @@ function defaultWasmUrl(): string {
 }
 
 /** Compile an in-memory `.ael/` file map in the background WASM worker. */
-export async function compileSpecFiles(
+async function compileSpecFiles(
   files: Record<string, Uint8Array>,
   meta: CompileMeta = {},
   wasmUrl = defaultWasmUrl(),

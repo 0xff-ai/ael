@@ -3,7 +3,7 @@
 // `raw.githubusercontent.com` (CORS-enabled and outside the GitHub API rate limit).
 import { z } from 'zod';
 
-export interface GithubRepository {
+interface GithubRepository {
   owner: string;
   repo: string;
 }
@@ -19,7 +19,7 @@ const REPO_PATTERN = /^[a-z0-9_.-]{1,100}$/i;
 const MAX_SPEC_FILES = 200;
 const MAX_TOTAL_BYTES = 5 * 1024 * 1024;
 
-export function parseRepository(owner: string, repo: string): GithubRepository | undefined {
+function parseRepository(owner: string, repo: string): GithubRepository | undefined {
   if (!OWNER_PATTERN.test(owner) || !REPO_PATTERN.test(repo) || /^\.+$/.test(repo)) {
     return undefined;
   }
