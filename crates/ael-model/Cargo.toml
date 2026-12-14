@@ -2,6 +2,7 @@
 name = "ael-model"
 version.workspace = true
 edition.workspace = true
+rust-version.workspace = true
 license.workspace = true
 description = "KCL-agnostic domain model, typed entities, semantic graph, and static rules for AEL"
 

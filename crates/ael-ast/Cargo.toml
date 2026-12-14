@@ -2,6 +2,7 @@
 name = "ael-ast"
 version.workspace = true
 edition.workspace = true
+rust-version.workspace = true
 license.workspace = true
 description = "Multilingual Tree-sitter symbol, label, and import extraction for AEL"
 

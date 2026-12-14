@@ -2,6 +2,7 @@
 name = "ael-engine"
 version.workspace = true
 edition.workspace = true
+rust-version.workspace = true
 license.workspace = true
 description = "Stateful in-process AEL query, verification, drift, diff, and spec-mutation engine"
 
