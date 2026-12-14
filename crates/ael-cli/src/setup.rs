@@ -45,8 +45,8 @@ const SECTION_RULE: &str = "─────────────────�
 #[derive(Args)]
 pub(crate) struct SetupArgs {
     /// Use the detected or explicitly requested defaults without prompting.
-    #[arg(short, long)]
-    yes: bool,
+    #[arg(long)]
+    non_interactive: bool,
     /// Choose how to initialize the architecture.
     #[arg(long, value_enum, default_value = "auto")]
     mode: InitMode,
@@ -55,7 +55,7 @@ pub(crate) struct SetupArgs {
     /// Hooks are separate: see `ael hook install`.
     #[arg(long, value_enum, default_value = "auto")]
     skills: SkillMode,
-    /// Skip the Workbench prompt. Implied by --yes.
+    /// Skip the Workbench prompt. Implied by --non-interactive.
     #[arg(long)]
     no_serve: bool,
 }
@@ -235,8 +235,10 @@ impl SetupPlan {
 }
 
 pub(crate) fn run(root: &Path, args: SetupArgs) -> Result<ExitCode> {
-    if !args.yes && !io::stdin().is_terminal() {
-        print_error("ael setup needs a terminal. Run `ael setup --yes`, or use `ael init`.");
+    if !args.non_interactive && !io::stdin().is_terminal() {
+        print_error(
+            "ael setup needs a terminal. Run `ael setup --non-interactive`, or use `ael init`.",
+        );
         return Ok(ExitCode::from(USAGE_OR_LOOKUP_EXIT_CODE));
     }
 
@@ -259,8 +261,8 @@ fn run_wizard(root: &Path, args: SetupArgs) -> Result<ExitCode> {
         .canonicalize()
         .with_context(|| format!("resolving {}", root.display()))?;
     let render = setup_render_config(styled_terminal(Stream::Stderr));
-    print_splash(!args.yes)?;
-    if !args.yes {
+    print_splash(!args.non_interactive)?;
+    if !args.non_interactive {
         print_step_heading(1, "Workspace")?;
     }
     let started = Instant::now();
@@ -276,7 +278,7 @@ fn run_wizard(root: &Path, args: SetupArgs) -> Result<ExitCode> {
     for note in &skills.notes {
         println!("{note}");
     }
-    if !args.yes && !confirm_planned_changes(&root, &plan, &skills, render)? {
+    if !args.non_interactive && !confirm_planned_changes(&root, &plan, &skills, render)? {
         eprintln!("\nSetup stopped. No files were written.");
         return Ok(ExitCode::SUCCESS);
     }
@@ -307,7 +309,7 @@ fn run_wizard(root: &Path, args: SetupArgs) -> Result<ExitCode> {
         report.write(&mut out, &root)?;
     }
 
-    if args.yes || args.no_serve || !has_spec {
+    if args.non_interactive || args.no_serve || !has_spec {
         return Ok(ExitCode::SUCCESS);
     }
     let serve = choose_serve(render)?;
@@ -1050,7 +1052,7 @@ fn choose_spec(
         println!(".ael/ already present, skipping init.");
         return Ok(SetupPlan::Existing { has_spec });
     }
-    let mode = if args.yes || args.mode != InitMode::Auto {
+    let mode = if args.non_interactive || args.mode != InitMode::Auto {
         args.mode.resolve(summary.file_count)
     } else {
         Select::new(
@@ -1064,7 +1066,7 @@ fn choose_spec(
     Ok(match mode {
         InitMode::Agent => SetupPlan::Agent,
         InitMode::Greenfield => SetupPlan::Greenfield {
-            starter: args.yes
+            starter: args.non_interactive
                 || Confirm::new("Create a starter .ael/system.k?")
                     .with_default(true)
                     .with_render_config(render)

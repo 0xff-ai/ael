@@ -1,8 +1,12 @@
-# AEL reconcile
+# AEL vet
 
 **Components:** {{ report.component_count }} | **Files:** {{ report.owned_files }} owned, {{ report.unowned_files }} unowned, {{ report.multi_owned_files }} multi-owned, {{ report.ignored_files }} ignored | **Git:** {% if report.git.disabled %}disabled{% else if report.git.git_available %}{% if report.git.shallow %}shallow ({{ report.git.commits_scanned }} commits){% else %}{{ report.git.commits_scanned }} commits{% endif %}{% else %}unavailable{% endif %}{% if !report.focus_components.is_empty() %} | **Focus:** {{ report.focus_components.join(", ") }}{% endif %}
-{% if report.empty_spec %}
-_Workspace has no declared components yet. Add components and `owns` globs in `.ael/system.k`, then re-run `ael reconcile`._
+{% if report.selected_section.is_none() && !report.advisories.is_empty() %}
+## Modeling advisories
+{% for advisory in report.advisories %}
+  [advisory] {{ advisory }}{% endfor %}
+{% endif %}{% if report.empty_spec %}
+_Workspace has no declared components yet. Add components and `owns` globs in `.ael/system.k`, then re-run `ael vet`._
 {% endif %}{% if show_coverage %}
 ## Coverage
 {% if report.unowned_prefixes.items.is_empty() && report.multi_owned.items.is_empty() %}

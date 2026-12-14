@@ -287,7 +287,7 @@ change.Change("bad_waiver") {
     );
     let chk = engine
         .check(&CheckOptions {
-            yes: true,
+            allow_spec_edit: true,
             ..Default::default()
         })
         .unwrap();
@@ -347,7 +347,7 @@ change.Change("mig_dep") {
 
     let chk_waived = engine
         .check(&CheckOptions {
-            yes: true,
+            allow_spec_edit: true,
             ..Default::default()
         })
         .unwrap();

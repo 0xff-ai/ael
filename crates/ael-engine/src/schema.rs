@@ -137,11 +137,6 @@ const ENTRIES: &[SchemaEntry] = &[
         generate: || json_schema_for::<crate::MapReport>(),
     },
     SchemaEntry {
-        name: "ReconcileReport",
-        cli_command: "ael reconcile --json",
-        generate: || json_schema_for::<crate::ReconcileReport>(),
-    },
-    SchemaEntry {
         name: "RenderedContext",
         cli_command: "GET /api/w/WORKSPACE/context/ENTITY?format=markdown",
         generate: || json_schema_for::<RenderedContext>(),
@@ -158,7 +153,7 @@ const ENTRIES: &[SchemaEntry] = &[
     },
     SchemaEntry {
         name: "SchemaIndex",
-        cli_command: "ael schema --list --json",
+        cli_command: "ael dev json-schema --list --json",
         generate: || json_schema_for::<SchemaIndex>(),
     },
     SchemaEntry {
@@ -170,6 +165,11 @@ const ENTRIES: &[SchemaEntry] = &[
         name: "SourceSlice",
         cli_command: "GET /api/w/WORKSPACE/source?file=FILE&start=START&end=END",
         generate: || json_schema_for::<crate::SourceSlice>(),
+    },
+    SchemaEntry {
+        name: "VetReport",
+        cli_command: "ael vet --json",
+        generate: || json_schema_for::<crate::VetReport>(),
     },
     SchemaEntry {
         name: "WorkspacesReport",
@@ -317,7 +317,7 @@ mod tests {
             .iter()
             .find(|entry| entry.name == "SchemaIndex")
             .expect("SchemaIndex is registered");
-        assert_eq!(entry.cli_command, "ael schema --list --json");
+        assert_eq!(entry.cli_command, "ael dev json-schema --list --json");
 
         let by_name = schema_by_name("SchemaIndex").expect("SchemaIndex resolves");
         assert_eq!(by_name, json_schema_for::<SchemaIndex>());
@@ -360,13 +360,13 @@ mod tests {
                 "HistoryBatch",
                 "HistoryReport",
                 "MapReport",
-                "ReconcileReport",
                 "RenderedContext",
                 "RenderedDiff",
                 "RepoScan",
                 "SchemaIndex",
                 "ShowReport",
                 "SourceSlice",
+                "VetReport",
                 "WorkspacesReport",
             ]
         );

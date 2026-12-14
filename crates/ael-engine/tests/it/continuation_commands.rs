@@ -1,11 +1,11 @@
-//! `ael scan` and `ael reconcile` print a continuation command (`next_command`) the reader is
+//! `ael scan` and `ael vet` print a continuation command (`next_command`) the reader is
 //! expected to copy into a shell. Every argument in it has to survive that copy: a path or a
 //! component name with a space stays one argument, and an ordinary one is printed unchanged.
 
 use std::path::Path;
 use std::process::Command;
 
-use ael_engine::{Engine, EngineConfig, ReconcileOptions, ScanGroupBy, ScanOptions};
+use ael_engine::{Engine, EngineConfig, ScanGroupBy, ScanOptions, VetOptions};
 
 /// The arguments a POSIX shell would pass for `command`, without running the program.
 fn shell_words(command: &str) -> Vec<String> {
@@ -95,7 +95,7 @@ fn scan_continues_an_ordinary_path_unchanged() {
 }
 
 #[test]
-fn reconcile_continuation_command_round_trips_through_a_shell() {
+fn vet_continuation_command_round_trips_through_a_shell() {
     let repo = repo_with_spaced_dir();
     repo.with_kcl_mod("paging", &[])
         .spec(
@@ -104,13 +104,13 @@ fn reconcile_continuation_command_round_trips_through_a_shell() {
         );
     let mut engine = Engine::new(EngineConfig::new(repo.root())).expect("engine");
     let report = engine
-        .reconcile(&ReconcileOptions {
+        .vet(&VetOptions {
             components: vec!["plain".to_owned()],
             section: Some("coverage".to_owned()),
             limit: 1,
             ..Default::default()
         })
-        .expect("reconcile");
+        .expect("vet");
     let command = report
         .unowned_prefixes
         .next_command
@@ -120,7 +120,7 @@ fn reconcile_continuation_command_round_trips_through_a_shell() {
         shell_words(&command),
         [
             "ael",
-            "reconcile",
+            "vet",
             "--section",
             "coverage",
             "--offset",

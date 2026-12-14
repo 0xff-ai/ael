@@ -284,13 +284,6 @@ export const CoverageSummary = z.strictObject({
 });
 export type CoverageSummary = z.infer<typeof CoverageSummary>;
 
-export const DepthAdvisory = z.discriminatedUnion('kind', [
-  z.strictObject({ entity: EntityKey, kind: z.literal('no_transitions') }),
-  z.strictObject({ entity: EntityKey, kind: z.literal('isolated_phase'), phase: z.string() }),
-  z.strictObject({ entity: EntityKey, glob: z.string(), kind: z.literal('catchall_component') }),
-]);
-export type DepthAdvisory = z.infer<typeof DepthAdvisory>;
-
 export const UnusedWaiver = z.strictObject({
   change_id: z.string(),
   reason: z.string(),
@@ -328,7 +321,6 @@ export const CheckReport = z.discriminatedUnion('status', [
     active_changes: z.array(Change),
     coverage: CoverageSummary,
     coverage_label: z.string().optional(),
-    depth: z.array(DepthAdvisory).nullable().optional(),
     diagnostics: z.array(AgentDiagnostic),
     entities: z
       .number()
@@ -913,6 +905,13 @@ export const DeclaredEdgeRow = z.strictObject({
     .refine(Number.isInteger, 'Expected an integer'),
 });
 export type DeclaredEdgeRow = z.infer<typeof DeclaredEdgeRow>;
+
+export const DepthAdvisory = z.discriminatedUnion('kind', [
+  z.strictObject({ entity: EntityKey, kind: z.literal('no_transitions') }),
+  z.strictObject({ entity: EntityKey, kind: z.literal('isolated_phase'), phase: z.string() }),
+  z.strictObject({ entity: EntityKey, glob: z.string(), kind: z.literal('catchall_component') }),
+]);
+export type DepthAdvisory = z.infer<typeof DepthAdvisory>;
 
 export const DepthAdvisoryDoc = z.strictObject({ slug: z.string(), statement: z.string() });
 export type DepthAdvisoryDoc = z.infer<typeof DepthAdvisoryDoc>;
@@ -1654,45 +1653,6 @@ export const PagedSection_NeutralOneWayEdge = z.strictObject({
 });
 export type PagedSection_NeutralOneWayEdge = z.infer<typeof PagedSection_NeutralOneWayEdge>;
 
-export const ReconcileEdgeRow = z.strictObject({
-  from: z.string(),
-  importing_files: z
-    .number()
-    .min(0)
-    .max(18446744073709552000)
-    .refine(Number.isInteger, 'Expected an integer'),
-  precision: EdgePrecision,
-  samples: z.array(z.string()).optional(),
-  to: z.string(),
-  transitive: z
-    .number()
-    .min(0)
-    .max(18446744073709552000)
-    .refine(Number.isInteger, 'Expected an integer'),
-});
-export type ReconcileEdgeRow = z.infer<typeof ReconcileEdgeRow>;
-
-export const PagedSection_ReconcileEdgeRow = z.strictObject({
-  items: z.array(ReconcileEdgeRow),
-  limit: z
-    .number()
-    .min(0)
-    .max(18446744073709552000)
-    .refine(Number.isInteger, 'Expected an integer'),
-  next_command: z.string().nullable().optional(),
-  offset: z
-    .number()
-    .min(0)
-    .max(18446744073709552000)
-    .refine(Number.isInteger, 'Expected an integer'),
-  total: z
-    .number()
-    .min(0)
-    .max(18446744073709552000)
-    .refine(Number.isInteger, 'Expected an integer'),
-});
-export type PagedSection_ReconcileEdgeRow = z.infer<typeof PagedSection_ReconcileEdgeRow>;
-
 export const ScanCoChangeRow = z.strictObject({
   file_a: z.string(),
   file_b: z.string(),
@@ -1828,6 +1788,45 @@ export const PagedSection_UnownedPrefixRow = z.strictObject({
 });
 export type PagedSection_UnownedPrefixRow = z.infer<typeof PagedSection_UnownedPrefixRow>;
 
+export const VetEdgeRow = z.strictObject({
+  from: z.string(),
+  importing_files: z
+    .number()
+    .min(0)
+    .max(18446744073709552000)
+    .refine(Number.isInteger, 'Expected an integer'),
+  precision: EdgePrecision,
+  samples: z.array(z.string()).optional(),
+  to: z.string(),
+  transitive: z
+    .number()
+    .min(0)
+    .max(18446744073709552000)
+    .refine(Number.isInteger, 'Expected an integer'),
+});
+export type VetEdgeRow = z.infer<typeof VetEdgeRow>;
+
+export const PagedSection_VetEdgeRow = z.strictObject({
+  items: z.array(VetEdgeRow),
+  limit: z
+    .number()
+    .min(0)
+    .max(18446744073709552000)
+    .refine(Number.isInteger, 'Expected an integer'),
+  next_command: z.string().nullable().optional(),
+  offset: z
+    .number()
+    .min(0)
+    .max(18446744073709552000)
+    .refine(Number.isInteger, 'Expected an integer'),
+  total: z
+    .number()
+    .min(0)
+    .max(18446744073709552000)
+    .refine(Number.isInteger, 'Expected an integer'),
+});
+export type PagedSection_VetEdgeRow = z.infer<typeof PagedSection_VetEdgeRow>;
+
 export const ProdTestCoChangeRow = z.strictObject({
   component: z.string(),
   jaccard: z.number(),
@@ -1840,51 +1839,6 @@ export const ProdTestCoChangeRow = z.strictObject({
   test_file: z.string(),
 });
 export type ProdTestCoChangeRow = z.infer<typeof ProdTestCoChangeRow>;
-
-export const ReconcileReport = z.strictObject({
-  absences: PagedSection_DeclaredEdgeRow,
-  agreements: PagedSection_ReconcileEdgeRow,
-  cohesion: PagedSection_ComponentCohesionRow,
-  component_count: z
-    .number()
-    .min(0)
-    .max(18446744073709552000)
-    .refine(Number.isInteger, 'Expected an integer'),
-  cross_boundary_cochange: PagedSection_CrossBoundaryCoChangeRow,
-  cycles: z.array(ComponentCycle),
-  divergences: PagedSection_ReconcileEdgeRow,
-  empty_spec: z.boolean(),
-  failing_forbids: PagedSection_FailingForbidRow,
-  focus_components: z.array(z.string()).optional(),
-  git: GitHistoryStatus,
-  has_c_files: z.boolean(),
-  ignored_files: z
-    .number()
-    .min(0)
-    .max(18446744073709552000)
-    .refine(Number.isInteger, 'Expected an integer'),
-  multi_owned: PagedSection_MultiOwnedFile,
-  multi_owned_files: z
-    .number()
-    .min(0)
-    .max(18446744073709552000)
-    .refine(Number.isInteger, 'Expected an integer'),
-  one_way_edges: PagedSection_ReconcileEdgeRow,
-  owned_files: z
-    .number()
-    .min(0)
-    .max(18446744073709552000)
-    .refine(Number.isInteger, 'Expected an integer'),
-  prod_test_cochange: z.array(ProdTestCoChangeRow),
-  selected_section: z.string().nullable().optional(),
-  unowned_files: z
-    .number()
-    .min(0)
-    .max(18446744073709552000)
-    .refine(Number.isInteger, 'Expected an integer'),
-  unowned_prefixes: PagedSection_UnownedPrefixRow,
-});
-export type ReconcileReport = z.infer<typeof ReconcileReport>;
 
 export const RenderedContext = z.strictObject({ envelope: ContextEnvelope, markdown: z.string() });
 export type RenderedContext = z.infer<typeof RenderedContext>;
@@ -2002,6 +1956,52 @@ export const SourceSlice = z.strictObject({
     .refine(Number.isInteger, 'Expected an integer'),
 });
 export type SourceSlice = z.infer<typeof SourceSlice>;
+
+export const VetReport = z.strictObject({
+  absences: PagedSection_DeclaredEdgeRow,
+  advisories: z.array(DepthAdvisory),
+  agreements: PagedSection_VetEdgeRow,
+  cohesion: PagedSection_ComponentCohesionRow,
+  component_count: z
+    .number()
+    .min(0)
+    .max(18446744073709552000)
+    .refine(Number.isInteger, 'Expected an integer'),
+  cross_boundary_cochange: PagedSection_CrossBoundaryCoChangeRow,
+  cycles: z.array(ComponentCycle),
+  divergences: PagedSection_VetEdgeRow,
+  empty_spec: z.boolean(),
+  failing_forbids: PagedSection_FailingForbidRow,
+  focus_components: z.array(z.string()).optional(),
+  git: GitHistoryStatus,
+  has_c_files: z.boolean(),
+  ignored_files: z
+    .number()
+    .min(0)
+    .max(18446744073709552000)
+    .refine(Number.isInteger, 'Expected an integer'),
+  multi_owned: PagedSection_MultiOwnedFile,
+  multi_owned_files: z
+    .number()
+    .min(0)
+    .max(18446744073709552000)
+    .refine(Number.isInteger, 'Expected an integer'),
+  one_way_edges: PagedSection_VetEdgeRow,
+  owned_files: z
+    .number()
+    .min(0)
+    .max(18446744073709552000)
+    .refine(Number.isInteger, 'Expected an integer'),
+  prod_test_cochange: z.array(ProdTestCoChangeRow),
+  selected_section: z.string().nullable().optional(),
+  unowned_files: z
+    .number()
+    .min(0)
+    .max(18446744073709552000)
+    .refine(Number.isInteger, 'Expected an integer'),
+  unowned_prefixes: PagedSection_UnownedPrefixRow,
+});
+export type VetReport = z.infer<typeof VetReport>;
 
 export const WorkspacesReport = z.strictObject({ workspaces: z.array(z.string()) });
 export type WorkspacesReport = z.infer<typeof WorkspacesReport>;

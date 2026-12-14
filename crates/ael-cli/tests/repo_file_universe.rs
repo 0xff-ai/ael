@@ -94,7 +94,10 @@ fn check_rejects_only_globs_that_match_no_repository_file(
 ) {
     let repo = repository(layout, spec_glob);
 
-    let (success, check) = run_json(repo.root(), &["check", "--yes", "--strict", "--json"]);
+    let (success, check) = run_json(
+        repo.root(),
+        &["check", "--allow-spec-edit", "--strict", "--json"],
+    );
 
     assert_eq!(
         rules(&check).contains(&BROKEN_ANCHOR),
@@ -135,7 +138,10 @@ fn non_source_assets_are_not_reported_as_unowned_files() {
         .write("db/schema.sql", "create table t(x int);\n");
     repo.commit("assets");
 
-    let (_, check) = run_json(repo.root(), &["check", "--yes", "--strict", "--json"]);
+    let (_, check) = run_json(
+        repo.root(),
+        &["check", "--allow-spec-edit", "--strict", "--json"],
+    );
 
     assert!(
         !rules(&check).contains(&UNOWNED_FILE),

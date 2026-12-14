@@ -184,7 +184,7 @@ pub struct HookCheck {
 }
 
 impl HookCheck {
-    /// `report` comes from an only-new check: its diagnostics are the new ones.
+    /// `report` comes from an incremental check: its diagnostics are the new ones.
     pub fn new(report: CheckReport) -> Self {
         let known = report.known.unwrap_or_default();
         let total_errors = report.error_count() + known.errors;
@@ -432,7 +432,6 @@ mod tests {
                 coverage_label: String::new(),
                 resolved_verifiers: 0,
                 total_verifiers: 0,
-                depth: None,
             })),
             known: None,
         }

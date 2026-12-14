@@ -318,58 +318,6 @@
         "required": ["modeled_public_symbols", "total_public_symbols"],
         "type": "object"
       },
-      "DepthAdvisory": {
-        "oneOf": [
-          {
-            "additionalProperties": false,
-            "properties": {
-              "entity": {
-                "$ref": "#/$defs/EntityKey"
-              },
-              "kind": {
-                "const": "no_transitions",
-                "type": "string"
-              }
-            },
-            "required": ["kind", "entity"],
-            "type": "object"
-          },
-          {
-            "additionalProperties": false,
-            "properties": {
-              "entity": {
-                "$ref": "#/$defs/EntityKey"
-              },
-              "kind": {
-                "const": "isolated_phase",
-                "type": "string"
-              },
-              "phase": {
-                "type": "string"
-              }
-            },
-            "required": ["kind", "entity", "phase"],
-            "type": "object"
-          },
-          {
-            "additionalProperties": false,
-            "properties": {
-              "entity": {
-                "$ref": "#/$defs/EntityKey"
-              },
-              "glob": {
-                "type": "string"
-              },
-              "kind": {
-                "const": "catchall_component",
-                "type": "string"
-              }
-            },
-            "required": ["kind", "entity", "glob"],
-            "type": "object"
-          }
-        ]
-      },
       "Diagnostic": {
         "additionalProperties": false,
         "description": "Validation, grounding, lock, or lint diagnostic.",
@@ -656,12 +604,6 @@
           "coverage_label": {
             "type": "string"
           },
-          "depth": {
-            "items": {
-              "$ref": "#/$defs/DepthAdvisory"
-            },
-            "type": ["array", "null"]
-          },
           "diagnostics": {
             "items": {
               "$ref": "#/$defs/AgentDiagnostic"
@@ -727,7 +669,7 @@
             "type": "null"
           }
         ],
-        "description": "Counts of the diagnostics the base already had, which only-new left out."
+        "description": "Counts of the diagnostics the base already had, omitted by `--incremental`."
       },
       "strict": {
         "type": "boolean"
@@ -3187,7 +3129,7 @@
     "$defs": {
       "DepthAdvisoryDoc": {
         "additionalProperties": false,
-        "description": "One `ael check --depth` advisory, from [`DepthAdvisory::TABLE`].",
+        "description": "One `ael vet` advisory, from [`DepthAdvisory::TABLE`].",
         "properties": {
           "slug": {
             "type": "string"
@@ -3315,7 +3257,7 @@
         "description": "Complete or filtered live AEL rule registry.",
         "properties": {
           "advisories": {
-            "description": "`ael check --depth` advisories. Filled only for the whole registry (`ael doc rules`).",
+            "description": "`ael vet` advisories. Filled only for the whole registry (`ael doc rules`).",
             "items": {
               "$ref": "#/$defs/DepthAdvisoryDoc"
             },
@@ -5214,674 +5156,6 @@
       "local_invariants"
     ],
     "title": "MapReport",
-    "type": "object"
-  },
-  "ReconcileReport": {
-    "$defs": {
-      "ComponentCohesionRow": {
-        "additionalProperties": false,
-        "description": "Per-component cohesion, coupling, and instability metrics.",
-        "properties": {
-          "cohesion": {
-            "format": "double",
-            "type": ["number", "null"]
-          },
-          "component": {
-            "type": "string"
-          },
-          "external_edges": {
-            "format": "uint",
-            "maximum": 18446744073709551615,
-            "minimum": 0,
-            "type": "integer"
-          },
-          "fan_in": {
-            "format": "uint",
-            "maximum": 18446744073709551615,
-            "minimum": 0,
-            "type": "integer"
-          },
-          "fan_out": {
-            "format": "uint",
-            "maximum": 18446744073709551615,
-            "minimum": 0,
-            "type": "integer"
-          },
-          "in_cycle": {
-            "type": "boolean"
-          },
-          "instability": {
-            "format": "double",
-            "type": "number"
-          },
-          "internal_edges": {
-            "format": "uint",
-            "maximum": 18446744073709551615,
-            "minimum": 0,
-            "type": "integer"
-          },
-          "owned_files": {
-            "format": "uint",
-            "maximum": 18446744073709551615,
-            "minimum": 0,
-            "type": "integer"
-          }
-        },
-        "required": [
-          "component",
-          "owned_files",
-          "internal_edges",
-          "external_edges",
-          "fan_in",
-          "fan_out",
-          "instability",
-          "in_cycle"
-        ],
-        "type": "object"
-      },
-      "ComponentCycle": {
-        "additionalProperties": false,
-        "description": "Strongly connected component (import cycle) of 2+ declared components.",
-        "properties": {
-          "components": {
-            "items": {
-              "type": "string"
-            },
-            "type": "array"
-          },
-          "crossing_edges": {
-            "format": "uint",
-            "maximum": 18446744073709551615,
-            "minimum": 0,
-            "type": "integer"
-          }
-        },
-        "required": ["components", "crossing_edges"],
-        "type": "object"
-      },
-      "CrossBoundaryCoChangeRow": {
-        "additionalProperties": false,
-        "description": "Production file pair co-changing across component boundaries.",
-        "properties": {
-          "component_a": {
-            "type": "string"
-          },
-          "component_b": {
-            "type": "string"
-          },
-          "file_a": {
-            "type": "string"
-          },
-          "file_b": {
-            "type": "string"
-          },
-          "has_import": {
-            "type": "boolean"
-          },
-          "jaccard": {
-            "format": "double",
-            "type": "number"
-          },
-          "shared_commits": {
-            "format": "uint",
-            "maximum": 18446744073709551615,
-            "minimum": 0,
-            "type": "integer"
-          }
-        },
-        "required": [
-          "file_a",
-          "component_a",
-          "file_b",
-          "component_b",
-          "shared_commits",
-          "jaccard",
-          "has_import"
-        ],
-        "type": "object"
-      },
-      "DeclaredEdgeRow": {
-        "additionalProperties": false,
-        "description": "Declared `uses` edge with zero direct observed imports.",
-        "properties": {
-          "from": {
-            "type": "string"
-          },
-          "purpose": {
-            "type": ["string", "null"]
-          },
-          "to": {
-            "type": "string"
-          },
-          "transitive": {
-            "default": 0,
-            "format": "uint",
-            "maximum": 18446744073709551615,
-            "minimum": 0,
-            "type": "integer"
-          }
-        },
-        "required": ["from", "to", "transitive"],
-        "type": "object"
-      },
-      "EdgePrecision": {
-        "description": "Granularity of an observed import edge between two components or groups.",
-        "enum": ["file-level", "file-level (direct-include on C)"],
-        "type": "string"
-      },
-      "FailingForbidRow": {
-        "additionalProperties": false,
-        "description": "Declared `forbids` edge currently violated by live imports (exact `ael check` semantics).",
-        "properties": {
-          "from": {
-            "type": "string"
-          },
-          "samples": {
-            "items": {
-              "type": "string"
-            },
-            "type": "array"
-          },
-          "to": {
-            "type": "string"
-          },
-          "violation_count": {
-            "format": "uint",
-            "maximum": 18446744073709551615,
-            "minimum": 0,
-            "type": "integer"
-          }
-        },
-        "required": ["from", "to", "violation_count", "samples"],
-        "type": "object"
-      },
-      "GitHistoryStatus": {
-        "additionalProperties": false,
-        "description": "Availability and coverage metadata for Git behavioral analysis.",
-        "properties": {
-          "commits_scanned": {
-            "format": "uint",
-            "maximum": 18446744073709551615,
-            "minimum": 0,
-            "type": "integer"
-          },
-          "disabled": {
-            "default": false,
-            "type": "boolean"
-          },
-          "git_available": {
-            "type": "boolean"
-          },
-          "shallow": {
-            "type": "boolean"
-          }
-        },
-        "required": ["git_available", "disabled", "shallow", "commits_scanned"],
-        "type": "object"
-      },
-      "MultiOwnedFile": {
-        "additionalProperties": false,
-        "description": "Production file matched by more than one component's `owns` globs.",
-        "properties": {
-          "components": {
-            "items": {
-              "type": "string"
-            },
-            "type": "array"
-          },
-          "file": {
-            "type": "string"
-          }
-        },
-        "required": ["file", "components"],
-        "type": "object"
-      },
-      "PagedSection_ComponentCohesionRow": {
-        "additionalProperties": false,
-        "description": "Paginated slice of a ranked section, preserving total row count and continuation metadata.",
-        "properties": {
-          "items": {
-            "items": {
-              "$ref": "#/$defs/ComponentCohesionRow"
-            },
-            "type": "array"
-          },
-          "limit": {
-            "format": "uint",
-            "maximum": 18446744073709551615,
-            "minimum": 0,
-            "type": "integer"
-          },
-          "next_command": {
-            "type": ["string", "null"]
-          },
-          "offset": {
-            "format": "uint",
-            "maximum": 18446744073709551615,
-            "minimum": 0,
-            "type": "integer"
-          },
-          "total": {
-            "format": "uint",
-            "maximum": 18446744073709551615,
-            "minimum": 0,
-            "type": "integer"
-          }
-        },
-        "required": ["total", "offset", "limit", "items"],
-        "type": "object"
-      },
-      "PagedSection_CrossBoundaryCoChangeRow": {
-        "additionalProperties": false,
-        "description": "Paginated slice of a ranked section, preserving total row count and continuation metadata.",
-        "properties": {
-          "items": {
-            "items": {
-              "$ref": "#/$defs/CrossBoundaryCoChangeRow"
-            },
-            "type": "array"
-          },
-          "limit": {
-            "format": "uint",
-            "maximum": 18446744073709551615,
-            "minimum": 0,
-            "type": "integer"
-          },
-          "next_command": {
-            "type": ["string", "null"]
-          },
-          "offset": {
-            "format": "uint",
-            "maximum": 18446744073709551615,
-            "minimum": 0,
-            "type": "integer"
-          },
-          "total": {
-            "format": "uint",
-            "maximum": 18446744073709551615,
-            "minimum": 0,
-            "type": "integer"
-          }
-        },
-        "required": ["total", "offset", "limit", "items"],
-        "type": "object"
-      },
-      "PagedSection_DeclaredEdgeRow": {
-        "additionalProperties": false,
-        "description": "Paginated slice of a ranked section, preserving total row count and continuation metadata.",
-        "properties": {
-          "items": {
-            "items": {
-              "$ref": "#/$defs/DeclaredEdgeRow"
-            },
-            "type": "array"
-          },
-          "limit": {
-            "format": "uint",
-            "maximum": 18446744073709551615,
-            "minimum": 0,
-            "type": "integer"
-          },
-          "next_command": {
-            "type": ["string", "null"]
-          },
-          "offset": {
-            "format": "uint",
-            "maximum": 18446744073709551615,
-            "minimum": 0,
-            "type": "integer"
-          },
-          "total": {
-            "format": "uint",
-            "maximum": 18446744073709551615,
-            "minimum": 0,
-            "type": "integer"
-          }
-        },
-        "required": ["total", "offset", "limit", "items"],
-        "type": "object"
-      },
-      "PagedSection_FailingForbidRow": {
-        "additionalProperties": false,
-        "description": "Paginated slice of a ranked section, preserving total row count and continuation metadata.",
-        "properties": {
-          "items": {
-            "items": {
-              "$ref": "#/$defs/FailingForbidRow"
-            },
-            "type": "array"
-          },
-          "limit": {
-            "format": "uint",
-            "maximum": 18446744073709551615,
-            "minimum": 0,
-            "type": "integer"
-          },
-          "next_command": {
-            "type": ["string", "null"]
-          },
-          "offset": {
-            "format": "uint",
-            "maximum": 18446744073709551615,
-            "minimum": 0,
-            "type": "integer"
-          },
-          "total": {
-            "format": "uint",
-            "maximum": 18446744073709551615,
-            "minimum": 0,
-            "type": "integer"
-          }
-        },
-        "required": ["total", "offset", "limit", "items"],
-        "type": "object"
-      },
-      "PagedSection_MultiOwnedFile": {
-        "additionalProperties": false,
-        "description": "Paginated slice of a ranked section, preserving total row count and continuation metadata.",
-        "properties": {
-          "items": {
-            "items": {
-              "$ref": "#/$defs/MultiOwnedFile"
-            },
-            "type": "array"
-          },
-          "limit": {
-            "format": "uint",
-            "maximum": 18446744073709551615,
-            "minimum": 0,
-            "type": "integer"
-          },
-          "next_command": {
-            "type": ["string", "null"]
-          },
-          "offset": {
-            "format": "uint",
-            "maximum": 18446744073709551615,
-            "minimum": 0,
-            "type": "integer"
-          },
-          "total": {
-            "format": "uint",
-            "maximum": 18446744073709551615,
-            "minimum": 0,
-            "type": "integer"
-          }
-        },
-        "required": ["total", "offset", "limit", "items"],
-        "type": "object"
-      },
-      "PagedSection_ReconcileEdgeRow": {
-        "additionalProperties": false,
-        "description": "Paginated slice of a ranked section, preserving total row count and continuation metadata.",
-        "properties": {
-          "items": {
-            "items": {
-              "$ref": "#/$defs/ReconcileEdgeRow"
-            },
-            "type": "array"
-          },
-          "limit": {
-            "format": "uint",
-            "maximum": 18446744073709551615,
-            "minimum": 0,
-            "type": "integer"
-          },
-          "next_command": {
-            "type": ["string", "null"]
-          },
-          "offset": {
-            "format": "uint",
-            "maximum": 18446744073709551615,
-            "minimum": 0,
-            "type": "integer"
-          },
-          "total": {
-            "format": "uint",
-            "maximum": 18446744073709551615,
-            "minimum": 0,
-            "type": "integer"
-          }
-        },
-        "required": ["total", "offset", "limit", "items"],
-        "type": "object"
-      },
-      "PagedSection_UnownedPrefixRow": {
-        "additionalProperties": false,
-        "description": "Paginated slice of a ranked section, preserving total row count and continuation metadata.",
-        "properties": {
-          "items": {
-            "items": {
-              "$ref": "#/$defs/UnownedPrefixRow"
-            },
-            "type": "array"
-          },
-          "limit": {
-            "format": "uint",
-            "maximum": 18446744073709551615,
-            "minimum": 0,
-            "type": "integer"
-          },
-          "next_command": {
-            "type": ["string", "null"]
-          },
-          "offset": {
-            "format": "uint",
-            "maximum": 18446744073709551615,
-            "minimum": 0,
-            "type": "integer"
-          },
-          "total": {
-            "format": "uint",
-            "maximum": 18446744073709551615,
-            "minimum": 0,
-            "type": "integer"
-          }
-        },
-        "required": ["total", "offset", "limit", "items"],
-        "type": "object"
-      },
-      "ProdTestCoChangeRow": {
-        "additionalProperties": false,
-        "description": "Production-to-test file pair frequently co-changing in Git history.",
-        "properties": {
-          "component": {
-            "type": "string"
-          },
-          "jaccard": {
-            "format": "double",
-            "type": "number"
-          },
-          "prod_file": {
-            "type": "string"
-          },
-          "shared_commits": {
-            "format": "uint",
-            "maximum": 18446744073709551615,
-            "minimum": 0,
-            "type": "integer"
-          },
-          "test_file": {
-            "type": "string"
-          }
-        },
-        "required": ["component", "prod_file", "test_file", "shared_commits", "jaccard"],
-        "type": "object"
-      },
-      "ReconcileEdgeRow": {
-        "additionalProperties": false,
-        "description": "Observed component-to-component import edge (agreement, divergence, or neutral one-way edge).",
-        "properties": {
-          "from": {
-            "type": "string"
-          },
-          "importing_files": {
-            "format": "uint",
-            "maximum": 18446744073709551615,
-            "minimum": 0,
-            "type": "integer"
-          },
-          "precision": {
-            "$ref": "#/$defs/EdgePrecision"
-          },
-          "samples": {
-            "items": {
-              "type": "string"
-            },
-            "type": "array"
-          },
-          "to": {
-            "type": "string"
-          },
-          "transitive": {
-            "default": 0,
-            "format": "uint",
-            "maximum": 18446744073709551615,
-            "minimum": 0,
-            "type": "integer"
-          }
-        },
-        "required": ["from", "to", "importing_files", "transitive", "precision"],
-        "type": "object"
-      },
-      "UnownedPrefixRow": {
-        "additionalProperties": false,
-        "description": "Unowned production files rolled up by directory prefix.",
-        "properties": {
-          "file_count": {
-            "format": "uint",
-            "maximum": 18446744073709551615,
-            "minimum": 0,
-            "type": "integer"
-          },
-          "prefix": {
-            "type": "string"
-          },
-          "samples": {
-            "items": {
-              "type": "string"
-            },
-            "type": "array"
-          }
-        },
-        "required": ["prefix", "file_count", "samples"],
-        "type": "object"
-      }
-    },
-    "$schema": "https://json-schema.org/draft/2020-12/schema",
-    "additionalProperties": false,
-    "description": "Full structured report for `ael reconcile`.",
-    "properties": {
-      "absences": {
-        "$ref": "#/$defs/PagedSection_DeclaredEdgeRow"
-      },
-      "agreements": {
-        "$ref": "#/$defs/PagedSection_ReconcileEdgeRow"
-      },
-      "cohesion": {
-        "$ref": "#/$defs/PagedSection_ComponentCohesionRow"
-      },
-      "component_count": {
-        "format": "uint",
-        "maximum": 18446744073709551615,
-        "minimum": 0,
-        "type": "integer"
-      },
-      "cross_boundary_cochange": {
-        "$ref": "#/$defs/PagedSection_CrossBoundaryCoChangeRow"
-      },
-      "cycles": {
-        "items": {
-          "$ref": "#/$defs/ComponentCycle"
-        },
-        "type": "array"
-      },
-      "divergences": {
-        "$ref": "#/$defs/PagedSection_ReconcileEdgeRow"
-      },
-      "empty_spec": {
-        "type": "boolean"
-      },
-      "failing_forbids": {
-        "$ref": "#/$defs/PagedSection_FailingForbidRow"
-      },
-      "focus_components": {
-        "items": {
-          "type": "string"
-        },
-        "type": "array"
-      },
-      "git": {
-        "$ref": "#/$defs/GitHistoryStatus"
-      },
-      "has_c_files": {
-        "type": "boolean"
-      },
-      "ignored_files": {
-        "format": "uint",
-        "maximum": 18446744073709551615,
-        "minimum": 0,
-        "type": "integer"
-      },
-      "multi_owned": {
-        "$ref": "#/$defs/PagedSection_MultiOwnedFile"
-      },
-      "multi_owned_files": {
-        "format": "uint",
-        "maximum": 18446744073709551615,
-        "minimum": 0,
-        "type": "integer"
-      },
-      "one_way_edges": {
-        "$ref": "#/$defs/PagedSection_ReconcileEdgeRow"
-      },
-      "owned_files": {
-        "format": "uint",
-        "maximum": 18446744073709551615,
-        "minimum": 0,
-        "type": "integer"
-      },
-      "prod_test_cochange": {
-        "items": {
-          "$ref": "#/$defs/ProdTestCoChangeRow"
-        },
-        "type": "array"
-      },
-      "selected_section": {
-        "type": ["string", "null"]
-      },
-      "unowned_files": {
-        "format": "uint",
-        "maximum": 18446744073709551615,
-        "minimum": 0,
-        "type": "integer"
-      },
-      "unowned_prefixes": {
-        "$ref": "#/$defs/PagedSection_UnownedPrefixRow"
-      }
-    },
-    "required": [
-      "empty_spec",
-      "has_c_files",
-      "component_count",
-      "owned_files",
-      "unowned_files",
-      "multi_owned_files",
-      "ignored_files",
-      "git",
-      "unowned_prefixes",
-      "multi_owned",
-      "agreements",
-      "divergences",
-      "absences",
-      "failing_forbids",
-      "one_way_edges",
-      "cross_boundary_cochange",
-      "prod_test_cochange",
-      "cohesion",
-      "cycles"
-    ],
-    "title": "ReconcileReport",
     "type": "object"
   },
   "RenderedContext": {
@@ -10807,6 +10081,770 @@
     },
     "required": ["file", "start", "end", "total", "lines"],
     "title": "SourceSlice",
+    "type": "object"
+  },
+  "VetReport": {
+    "$defs": {
+      "ComponentCohesionRow": {
+        "additionalProperties": false,
+        "description": "Per-component cohesion, coupling, and instability metrics.",
+        "properties": {
+          "cohesion": {
+            "format": "double",
+            "type": ["number", "null"]
+          },
+          "component": {
+            "type": "string"
+          },
+          "external_edges": {
+            "format": "uint",
+            "maximum": 18446744073709551615,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "fan_in": {
+            "format": "uint",
+            "maximum": 18446744073709551615,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "fan_out": {
+            "format": "uint",
+            "maximum": 18446744073709551615,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "in_cycle": {
+            "type": "boolean"
+          },
+          "instability": {
+            "format": "double",
+            "type": "number"
+          },
+          "internal_edges": {
+            "format": "uint",
+            "maximum": 18446744073709551615,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "owned_files": {
+            "format": "uint",
+            "maximum": 18446744073709551615,
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "component",
+          "owned_files",
+          "internal_edges",
+          "external_edges",
+          "fan_in",
+          "fan_out",
+          "instability",
+          "in_cycle"
+        ],
+        "type": "object"
+      },
+      "ComponentCycle": {
+        "additionalProperties": false,
+        "description": "Strongly connected component (import cycle) of 2+ declared components.",
+        "properties": {
+          "components": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "crossing_edges": {
+            "format": "uint",
+            "maximum": 18446744073709551615,
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": ["components", "crossing_edges"],
+        "type": "object"
+      },
+      "CrossBoundaryCoChangeRow": {
+        "additionalProperties": false,
+        "description": "Production file pair co-changing across component boundaries.",
+        "properties": {
+          "component_a": {
+            "type": "string"
+          },
+          "component_b": {
+            "type": "string"
+          },
+          "file_a": {
+            "type": "string"
+          },
+          "file_b": {
+            "type": "string"
+          },
+          "has_import": {
+            "type": "boolean"
+          },
+          "jaccard": {
+            "format": "double",
+            "type": "number"
+          },
+          "shared_commits": {
+            "format": "uint",
+            "maximum": 18446744073709551615,
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "file_a",
+          "component_a",
+          "file_b",
+          "component_b",
+          "shared_commits",
+          "jaccard",
+          "has_import"
+        ],
+        "type": "object"
+      },
+      "DeclaredEdgeRow": {
+        "additionalProperties": false,
+        "description": "Declared `uses` edge with zero direct observed imports.",
+        "properties": {
+          "from": {
+            "type": "string"
+          },
+          "purpose": {
+            "type": ["string", "null"]
+          },
+          "to": {
+            "type": "string"
+          },
+          "transitive": {
+            "default": 0,
+            "format": "uint",
+            "maximum": 18446744073709551615,
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": ["from", "to", "transitive"],
+        "type": "object"
+      },
+      "DepthAdvisory": {
+        "oneOf": [
+          {
+            "additionalProperties": false,
+            "properties": {
+              "entity": {
+                "$ref": "#/$defs/EntityKey"
+              },
+              "kind": {
+                "const": "no_transitions",
+                "type": "string"
+              }
+            },
+            "required": ["kind", "entity"],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "entity": {
+                "$ref": "#/$defs/EntityKey"
+              },
+              "kind": {
+                "const": "isolated_phase",
+                "type": "string"
+              },
+              "phase": {
+                "type": "string"
+              }
+            },
+            "required": ["kind", "entity", "phase"],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "entity": {
+                "$ref": "#/$defs/EntityKey"
+              },
+              "glob": {
+                "type": "string"
+              },
+              "kind": {
+                "const": "catchall_component",
+                "type": "string"
+              }
+            },
+            "required": ["kind", "entity", "glob"],
+            "type": "object"
+          }
+        ]
+      },
+      "EdgePrecision": {
+        "description": "Granularity of an observed import edge between two components or groups.",
+        "enum": ["file-level", "file-level (direct-include on C)"],
+        "type": "string"
+      },
+      "EntityId": {
+        "description": "Validated non-empty canonical entity slug (`Entity.id`).",
+        "type": "string"
+      },
+      "EntityKey": {
+        "additionalProperties": false,
+        "description": "Stable canonical identifier for an entity across renames and file moves.",
+        "properties": {
+          "id": {
+            "$ref": "#/$defs/EntityId"
+          },
+          "kind": {
+            "$ref": "#/$defs/EntityKind"
+          }
+        },
+        "required": ["kind", "id"],
+        "type": "object"
+      },
+      "EntityKind": {
+        "description": "The 13 canonical entity kinds in AEL.",
+        "enum": [
+          "requirement",
+          "constraint",
+          "invariant",
+          "measure",
+          "component",
+          "interface",
+          "state",
+          "operation",
+          "flow",
+          "config",
+          "decision",
+          "tradeoff",
+          "assumption"
+        ],
+        "type": "string"
+      },
+      "FailingForbidRow": {
+        "additionalProperties": false,
+        "description": "Declared `forbids` edge currently violated by live imports (exact `ael check` semantics).",
+        "properties": {
+          "from": {
+            "type": "string"
+          },
+          "samples": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "to": {
+            "type": "string"
+          },
+          "violation_count": {
+            "format": "uint",
+            "maximum": 18446744073709551615,
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": ["from", "to", "violation_count", "samples"],
+        "type": "object"
+      },
+      "GitHistoryStatus": {
+        "additionalProperties": false,
+        "description": "Availability and coverage metadata for Git behavioral analysis.",
+        "properties": {
+          "commits_scanned": {
+            "format": "uint",
+            "maximum": 18446744073709551615,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "disabled": {
+            "default": false,
+            "type": "boolean"
+          },
+          "git_available": {
+            "type": "boolean"
+          },
+          "shallow": {
+            "type": "boolean"
+          }
+        },
+        "required": ["git_available", "disabled", "shallow", "commits_scanned"],
+        "type": "object"
+      },
+      "MultiOwnedFile": {
+        "additionalProperties": false,
+        "description": "Production file matched by more than one component's `owns` globs.",
+        "properties": {
+          "components": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "file": {
+            "type": "string"
+          }
+        },
+        "required": ["file", "components"],
+        "type": "object"
+      },
+      "PagedSection_ComponentCohesionRow": {
+        "additionalProperties": false,
+        "description": "Paginated slice of a ranked section, preserving total row count and continuation metadata.",
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/$defs/ComponentCohesionRow"
+            },
+            "type": "array"
+          },
+          "limit": {
+            "format": "uint",
+            "maximum": 18446744073709551615,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "next_command": {
+            "type": ["string", "null"]
+          },
+          "offset": {
+            "format": "uint",
+            "maximum": 18446744073709551615,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "total": {
+            "format": "uint",
+            "maximum": 18446744073709551615,
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": ["total", "offset", "limit", "items"],
+        "type": "object"
+      },
+      "PagedSection_CrossBoundaryCoChangeRow": {
+        "additionalProperties": false,
+        "description": "Paginated slice of a ranked section, preserving total row count and continuation metadata.",
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/$defs/CrossBoundaryCoChangeRow"
+            },
+            "type": "array"
+          },
+          "limit": {
+            "format": "uint",
+            "maximum": 18446744073709551615,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "next_command": {
+            "type": ["string", "null"]
+          },
+          "offset": {
+            "format": "uint",
+            "maximum": 18446744073709551615,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "total": {
+            "format": "uint",
+            "maximum": 18446744073709551615,
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": ["total", "offset", "limit", "items"],
+        "type": "object"
+      },
+      "PagedSection_DeclaredEdgeRow": {
+        "additionalProperties": false,
+        "description": "Paginated slice of a ranked section, preserving total row count and continuation metadata.",
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/$defs/DeclaredEdgeRow"
+            },
+            "type": "array"
+          },
+          "limit": {
+            "format": "uint",
+            "maximum": 18446744073709551615,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "next_command": {
+            "type": ["string", "null"]
+          },
+          "offset": {
+            "format": "uint",
+            "maximum": 18446744073709551615,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "total": {
+            "format": "uint",
+            "maximum": 18446744073709551615,
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": ["total", "offset", "limit", "items"],
+        "type": "object"
+      },
+      "PagedSection_FailingForbidRow": {
+        "additionalProperties": false,
+        "description": "Paginated slice of a ranked section, preserving total row count and continuation metadata.",
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/$defs/FailingForbidRow"
+            },
+            "type": "array"
+          },
+          "limit": {
+            "format": "uint",
+            "maximum": 18446744073709551615,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "next_command": {
+            "type": ["string", "null"]
+          },
+          "offset": {
+            "format": "uint",
+            "maximum": 18446744073709551615,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "total": {
+            "format": "uint",
+            "maximum": 18446744073709551615,
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": ["total", "offset", "limit", "items"],
+        "type": "object"
+      },
+      "PagedSection_MultiOwnedFile": {
+        "additionalProperties": false,
+        "description": "Paginated slice of a ranked section, preserving total row count and continuation metadata.",
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/$defs/MultiOwnedFile"
+            },
+            "type": "array"
+          },
+          "limit": {
+            "format": "uint",
+            "maximum": 18446744073709551615,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "next_command": {
+            "type": ["string", "null"]
+          },
+          "offset": {
+            "format": "uint",
+            "maximum": 18446744073709551615,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "total": {
+            "format": "uint",
+            "maximum": 18446744073709551615,
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": ["total", "offset", "limit", "items"],
+        "type": "object"
+      },
+      "PagedSection_UnownedPrefixRow": {
+        "additionalProperties": false,
+        "description": "Paginated slice of a ranked section, preserving total row count and continuation metadata.",
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/$defs/UnownedPrefixRow"
+            },
+            "type": "array"
+          },
+          "limit": {
+            "format": "uint",
+            "maximum": 18446744073709551615,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "next_command": {
+            "type": ["string", "null"]
+          },
+          "offset": {
+            "format": "uint",
+            "maximum": 18446744073709551615,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "total": {
+            "format": "uint",
+            "maximum": 18446744073709551615,
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": ["total", "offset", "limit", "items"],
+        "type": "object"
+      },
+      "PagedSection_VetEdgeRow": {
+        "additionalProperties": false,
+        "description": "Paginated slice of a ranked section, preserving total row count and continuation metadata.",
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/$defs/VetEdgeRow"
+            },
+            "type": "array"
+          },
+          "limit": {
+            "format": "uint",
+            "maximum": 18446744073709551615,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "next_command": {
+            "type": ["string", "null"]
+          },
+          "offset": {
+            "format": "uint",
+            "maximum": 18446744073709551615,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "total": {
+            "format": "uint",
+            "maximum": 18446744073709551615,
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": ["total", "offset", "limit", "items"],
+        "type": "object"
+      },
+      "ProdTestCoChangeRow": {
+        "additionalProperties": false,
+        "description": "Production-to-test file pair frequently co-changing in Git history.",
+        "properties": {
+          "component": {
+            "type": "string"
+          },
+          "jaccard": {
+            "format": "double",
+            "type": "number"
+          },
+          "prod_file": {
+            "type": "string"
+          },
+          "shared_commits": {
+            "format": "uint",
+            "maximum": 18446744073709551615,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "test_file": {
+            "type": "string"
+          }
+        },
+        "required": ["component", "prod_file", "test_file", "shared_commits", "jaccard"],
+        "type": "object"
+      },
+      "UnownedPrefixRow": {
+        "additionalProperties": false,
+        "description": "Unowned production files rolled up by directory prefix.",
+        "properties": {
+          "file_count": {
+            "format": "uint",
+            "maximum": 18446744073709551615,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "prefix": {
+            "type": "string"
+          },
+          "samples": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "required": ["prefix", "file_count", "samples"],
+        "type": "object"
+      },
+      "VetEdgeRow": {
+        "additionalProperties": false,
+        "description": "Observed component-to-component import edge (agreement, divergence, or neutral one-way edge).",
+        "properties": {
+          "from": {
+            "type": "string"
+          },
+          "importing_files": {
+            "format": "uint",
+            "maximum": 18446744073709551615,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "precision": {
+            "$ref": "#/$defs/EdgePrecision"
+          },
+          "samples": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "to": {
+            "type": "string"
+          },
+          "transitive": {
+            "default": 0,
+            "format": "uint",
+            "maximum": 18446744073709551615,
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": ["from", "to", "importing_files", "transitive", "precision"],
+        "type": "object"
+      }
+    },
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "additionalProperties": false,
+    "description": "Full structured report for `ael vet`.",
+    "properties": {
+      "absences": {
+        "$ref": "#/$defs/PagedSection_DeclaredEdgeRow"
+      },
+      "advisories": {
+        "items": {
+          "$ref": "#/$defs/DepthAdvisory"
+        },
+        "type": "array"
+      },
+      "agreements": {
+        "$ref": "#/$defs/PagedSection_VetEdgeRow"
+      },
+      "cohesion": {
+        "$ref": "#/$defs/PagedSection_ComponentCohesionRow"
+      },
+      "component_count": {
+        "format": "uint",
+        "maximum": 18446744073709551615,
+        "minimum": 0,
+        "type": "integer"
+      },
+      "cross_boundary_cochange": {
+        "$ref": "#/$defs/PagedSection_CrossBoundaryCoChangeRow"
+      },
+      "cycles": {
+        "items": {
+          "$ref": "#/$defs/ComponentCycle"
+        },
+        "type": "array"
+      },
+      "divergences": {
+        "$ref": "#/$defs/PagedSection_VetEdgeRow"
+      },
+      "empty_spec": {
+        "type": "boolean"
+      },
+      "failing_forbids": {
+        "$ref": "#/$defs/PagedSection_FailingForbidRow"
+      },
+      "focus_components": {
+        "items": {
+          "type": "string"
+        },
+        "type": "array"
+      },
+      "git": {
+        "$ref": "#/$defs/GitHistoryStatus"
+      },
+      "has_c_files": {
+        "type": "boolean"
+      },
+      "ignored_files": {
+        "format": "uint",
+        "maximum": 18446744073709551615,
+        "minimum": 0,
+        "type": "integer"
+      },
+      "multi_owned": {
+        "$ref": "#/$defs/PagedSection_MultiOwnedFile"
+      },
+      "multi_owned_files": {
+        "format": "uint",
+        "maximum": 18446744073709551615,
+        "minimum": 0,
+        "type": "integer"
+      },
+      "one_way_edges": {
+        "$ref": "#/$defs/PagedSection_VetEdgeRow"
+      },
+      "owned_files": {
+        "format": "uint",
+        "maximum": 18446744073709551615,
+        "minimum": 0,
+        "type": "integer"
+      },
+      "prod_test_cochange": {
+        "items": {
+          "$ref": "#/$defs/ProdTestCoChangeRow"
+        },
+        "type": "array"
+      },
+      "selected_section": {
+        "type": ["string", "null"]
+      },
+      "unowned_files": {
+        "format": "uint",
+        "maximum": 18446744073709551615,
+        "minimum": 0,
+        "type": "integer"
+      },
+      "unowned_prefixes": {
+        "$ref": "#/$defs/PagedSection_UnownedPrefixRow"
+      }
+    },
+    "required": [
+      "empty_spec",
+      "advisories",
+      "has_c_files",
+      "component_count",
+      "owned_files",
+      "unowned_files",
+      "multi_owned_files",
+      "ignored_files",
+      "git",
+      "unowned_prefixes",
+      "multi_owned",
+      "agreements",
+      "divergences",
+      "absences",
+      "failing_forbids",
+      "one_way_edges",
+      "cross_boundary_cochange",
+      "prod_test_cochange",
+      "cohesion",
+      "cycles"
+    ],
+    "title": "VetReport",
     "type": "object"
   },
   "WorkspacesReport": {

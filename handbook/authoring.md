@@ -11,15 +11,15 @@ This guide is about judgment. The facts are in the reference: `ael doc schema` f
 
 ## Procedure
 
-- **Existing code (brownfield):** Follow `ael doc onboarding` for the full meet-in-the-middle reflexion loop (`ael scan` → `ael init` → ownership-only draft → `ael reconcile` → intent-backed `forbids` → deepen by risk R0–R4 → `ael check --strict --depth` and `ael lock`).
+- **Existing code (brownfield):** Follow `ael doc onboarding` for the full meet-in-the-middle reflexion loop (`ael scan` → `ael init` → ownership-only draft → `ael vet` → intent-backed `forbids` → deepen by risk R0–R4 → `ael check --strict` and `ael lock`).
 - **New project (greenfield, spec-first):** Run `ael init`, author `.ael/system.k` before writing code, verify with `ael check`, and add `impl.Bind` as code and tests land.
-- **Review and lock:** Run `ael check --strict --depth`, apply the contract test on each risky file with `ael contract <file>`, run `ael lock`, and re-verify before committing `.ael/`.
+- **Review and lock:** Run `ael check --strict`, apply the contract test on each risky file with `ael contract <file>`, run `ael lock`, and re-verify before committing `.ael/`.
 
 ## Depth by risk
 
 Do not size a spec by lines of code or by entity count. A storage engine of ten thousand lines needs deeper contracts than a CRUD service ten times its size. Size each component by what a wrong edit to it would cost.
 
-| Risk | Examples | What to model |
+| Risk | Examples | What to specify |
 | --- | --- | --- |
 | **R0** Vendored code, thin utilities | Stateless helpers | Ownership and one code anchor. |
 | **R1** Pure leaf library | Data structures, codecs | R0, the rationale for hard choices, and the `forbids` that keep the leaf pure. |
@@ -31,13 +31,13 @@ Do not size a spec by lines of code or by entity count. A storage engine of ten 
 
 **Component.** Create one when a distinct owner, trust boundary or dependency rule changes how its code may change. A parent `Component` can be a pure logical container (no `owns` glob); its children own the files, inherit its `forbids`, and can set `visibility = "internal"` to stay private to that container. When unrelated concerns share a flat directory, give each its own top-level component with specific `owns` globs, and put vendored or generated files in `[ael] ignore`.
 
-Never create a component whose only job is to own whatever is left, such as a `repo_root` that owns `src/**`. It silences the unowned-file error and hides every boundary beneath it. `ael check --depth` reports one.
+Never create a component whose only job is to own whatever is left, such as a `repo_root` that owns `src/**`. It silences the unowned-file error and hides every boundary beneath it. `ael vet` reports one.
 
 A broad glob is right in one case: a subsystem that grows by adding siblings, such as `src/plugins/**`. Put the broad glob on that subsystem and narrower globs on its children. A new plugin directory is then owned on the day it appears, where a list of today's directories would leave it unowned.
 
-**Operation.** Model the place where a contract changes, not every function. That is an entry point callers use, a handoff of responsibility, a state transition, an effect, or a recovery step. Group implementations whose preconditions, effects, failures and ordering are the same. Split them when a difference would change a patch or a test.
+**Operation.** Describe the place where a contract changes, not every function. That is an entry point callers use, a handoff of responsibility, a state transition, an effect, or a recovery step. Group implementations whose preconditions, effects, failures and ordering are the same. Split them when a difference would change a patch or a test.
 
-**State.** Model state when its ownership, lifecycle, derivation, sharing or consistency changes what a correct edit looks like. Otherwise it is an implementation detail.
+**State.** Describe state when its ownership, lifecycle, derivation, sharing or consistency changes what a correct edit looks like. Otherwise it is an implementation detail.
 
 **Fields.** An entity with only a title and a statement is thin. For a subsystem at R2 or above, go through `ael doc <Kind>` and fill every field that applies. Say whether a write is accepted, applied or durable. Put a config gate on a guarantee that holds only in some modes, so that the spec does not claim "always" where it is not true.
 
@@ -254,7 +254,7 @@ One person owns `[ael] ignore`, `.ael/system.k` and the final review. Each other
 
 Stop when all of these hold.
 
-1. `ael check --strict --depth` passes, and no advisory is left that you would act on.
+1. `ael check --strict` passes, and you have addressed actionable advisories from `ael vet`.
 2. The contracts for risky edits pass the contract test.
 3. Every subsystem at R2 or above has the fields that apply to it.
 4. One more entity would change no check result, no contract and no recorded reason.

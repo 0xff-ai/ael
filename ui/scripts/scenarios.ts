@@ -55,7 +55,11 @@ interface Scenario {
 }
 
 /** Accept intentional scenario edits unless the scenario tests read-only enforcement. */
-const check = { op: 'capture', name: 'check', args: ['check', '--yes', '--json'] } as const;
+const check = {
+  op: 'capture',
+  name: 'check',
+  args: ['check', '--allow-spec-edit', '--json'],
+} as const;
 const readonlyCheck = { op: 'capture', name: 'check', args: ['check', '--json'] } as const;
 /** Every scenario ends with this, so its captures resolve refs against the scenario's own graph. */
 const graph: Step = { op: 'capture', name: 'graph', args: ['inspect', '--all', '--json'] };

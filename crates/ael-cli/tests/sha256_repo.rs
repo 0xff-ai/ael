@@ -38,7 +38,7 @@ fn run_ael(dir: &std::path::Path, args: &[&str]) -> Output {
 }
 
 #[test]
-fn sha256_repository_supports_check_lock_only_new_and_history() {
+fn sha256_repository_supports_check_lock_incremental_and_history() {
     let repo = TestRepo::non_git();
     repo.git(&["init", "--object-format=sha256", "-q"]);
     repo.write(
@@ -57,8 +57,8 @@ fn sha256_repository_supports_check_lock_only_new_and_history() {
     repo.git(&["add", "."]);
     repo.git(&["commit", "-qm", "feat: sha256 fixture"]);
 
-    // `check --strict --depth` must open the SHA-256 repo and respect `.gitignore`.
-    let clean = run_ael(root, &["check", "--strict", "--depth"]);
+    // `check --strict` must open the SHA-256 repo and respect `.gitignore`.
+    let clean = run_ael(root, &["check", "--strict"]);
     assert!(clean.status.success(), "{clean:?}");
 
     // `history --json` must round-trip 64-character SHA-256 commit hashes.
@@ -73,14 +73,17 @@ fn sha256_repository_supports_check_lock_only_new_and_history() {
         .expect("commit hash");
     assert_eq!(hash.len(), 64, "expected SHA-256 hash, got {hash}");
 
-    // `check --only-new` exercises `snapshot_check_base` against the SHA-256 repository.
+    // `check --incremental` exercises `snapshot_check_base` against the SHA-256 repository.
     repo.write("loose/new.rs", "pub fn extra() {}\n");
-    let only_new = run_ael(root, &["check", "--only-new", "--json"]);
-    assert_eq!(only_new.status.code(), Some(1), "{only_new:?}");
-    let only_new_json: Value = serde_json::from_slice(&only_new.stdout).unwrap();
-    assert_eq!(only_new_json["diagnostics"][0]["rule"], "bind/unowned-file");
+    let incremental = run_ael(root, &["check", "--incremental", "--json"]);
+    assert_eq!(incremental.status.code(), Some(1), "{incremental:?}");
+    let incremental_json: Value = serde_json::from_slice(&incremental.stdout).unwrap();
     assert_eq!(
-        only_new_json["diagnostics"][0]["loc"]["file"],
+        incremental_json["diagnostics"][0]["rule"],
+        "bind/unowned-file"
+    );
+    assert_eq!(
+        incremental_json["diagnostics"][0]["loc"]["file"],
         "loose/new.rs"
     );
 }
