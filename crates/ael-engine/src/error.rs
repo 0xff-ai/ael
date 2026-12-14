@@ -69,11 +69,16 @@ pub enum EngineError {
         #[source]
         source: std::io::Error,
     },
-    /// Repository has no `.ael/` spec: `.ael/` is absent or holds no authored `.k` file.
+    /// The repository has no workspace.
     #[error(
-        "no `.ael/` here yet: run `ael doc onboarding` and `ael scan`, then initialize `.ael/` with `ael init` and write its first `.k` file"
+        "no `.ael/` here yet: run `ael setup` (or `ael init`), then follow `ael skill show init`"
     )]
     MissingSpec,
+    /// The workspace has a manifest but no authored KCL files.
+    #[error(
+        "`.ael/kcl.mod` is initialized with no `.k` files yet: follow `ael skill show init` to author `.ael/system.k` (do not re-run `ael init`)"
+    )]
+    EmptySpec,
     /// Caller supplied invalid input (e.g. invalid Git revision, unsafe `.ael/` path, or mutually
     /// exclusive query parameters).
     #[error("{0}")]
@@ -99,21 +104,12 @@ pub enum EngineError {
 }
 
 impl EngineError {
-    /// Classify a workspace load failure: an empty `.ael/` is [`Self::MissingSpec`], and
-    /// every other failure is [`Self::Compile`].
-    pub(crate) fn from_workspace_load(err: anyhow::Error) -> Self {
-        if is_empty_workspace(&err) {
-            Self::MissingSpec
-        } else {
-            Self::Compile(err)
-        }
-    }
     /// Stable machine-readable error code for structured callers (daemon API, JSON logs, tests).
     #[must_use]
     pub const fn code(&self) -> ErrorCode {
         match self {
             Self::InvalidRepoRoot { .. } => ErrorCode::InvalidRepoRoot,
-            Self::MissingSpec => ErrorCode::MissingSpec,
+            Self::MissingSpec | Self::EmptySpec => ErrorCode::MissingSpec,
             Self::InvalidInput(_) | Self::UnknownTopic(_) => ErrorCode::InvalidInput,
             Self::FileNotFound(_) => ErrorCode::FileNotFound,
             Self::EntityResolution(ResolveEntityError::NotFound(_)) => ErrorCode::EntityNotFound,

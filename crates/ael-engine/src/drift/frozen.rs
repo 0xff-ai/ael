@@ -52,7 +52,7 @@ impl GitRepo<'_> {
 
     /// Verify that `.ael/**` (excluding `.ael/.gen/**`) has no tracked diff vs `base` and no
     /// untracked files, emitting [`Rule::SpecReadonly`] on violations. `.ael/` is read-only
-    /// only when `base` contains `.ael/`.
+    /// only when `base` contains an authored `.k` file.
     ///
     /// # Errors
     /// Returns an error if `base` is invalid or Git repository inspection fails.
@@ -108,6 +108,10 @@ impl GitRepo<'_> {
                 .find_object(entry.oid)
                 .with_context(|| format!("reading base blob `.ael/{rel}`"))?;
             expected.insert(rel, obj.detach().data);
+        }
+
+        if !expected.keys().any(|rel| rel.ends_with(".k")) {
+            return Ok(Vec::new());
         }
 
         let ael_dir = repo_root.join(".ael");

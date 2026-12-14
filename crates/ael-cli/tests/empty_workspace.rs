@@ -19,6 +19,14 @@ enum BaseModel {
     Empty,
 }
 
+const SPEC: &str = r#"import ael
+import ael.impl
+import ael.ref
+
+ael.Component("fixture") { title = "Fixture", statement = "Owns the source." }
+impl.Bind(ref.component("fixture")) { owns = [impl.glob("src/**")] }
+"#;
+
 struct Fixture {
     repo: TestRepo,
     state: TempDir,
@@ -42,9 +50,7 @@ impl Fixture {
 
     /// Commit a one-file spec on top of the base.
     fn add_spec(&mut self) {
-        self.repo
-            .with_kcl_mod("demo", &[])
-            .spec("system.k", "import ael\n");
+        self.repo.with_kcl_mod("demo", &[]).spec("system.k", SPEC);
         self.repo.commit("spec");
     }
 
@@ -188,4 +194,55 @@ fn claude_hook_succeeds_on_an_empty_model(#[case] event: &str) {
     let out = fixture.run_with_stdin(&["hook", "claude-code", event], &input);
 
     assert!(out.status.success(), "{event}: {out:?}");
+}
+
+#[test]
+fn check_guidance_depends_on_whether_init_has_run() {
+    let (absent, empty) = run_both(|_| vec!["check".into()], false);
+    let absent = String::from_utf8(absent.stderr).unwrap();
+    let empty = String::from_utf8(empty.stderr).unwrap();
+    assert!(absent.contains("ael setup"), "{absent}");
+    assert!(empty.contains("ael skill show init"), "{empty}");
+    assert!(empty.contains(".ael/system.k"), "{empty}");
+    assert!(!empty.contains("initialize `.ael/`"), "{empty}");
+}
+
+#[test]
+fn first_spec_on_an_initialized_base_is_writable() {
+    let fixture = Fixture::new(BaseModel::Empty);
+    fixture.repo.spec("system.k", SPEC);
+    let out = fixture.run(&["check", "--base", &fixture.base]);
+    assert!(out.status.success(), "{out:?}");
+}
+
+#[test]
+fn diff_reports_removals_when_only_the_manifest_remains() {
+    let mut fixture = Fixture::new(BaseModel::Empty);
+    fixture.add_spec();
+    fixture.repo.remove(".ael/system.k");
+    let out = fixture.run(&["diff", "--base", "HEAD", "--json"]);
+    assert!(out.status.success(), "{out:?}");
+    let report: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(report["changes"][0]["change"], "removed");
+    assert_eq!(report["changes"][0]["key"]["id"], "fixture");
+}
+
+#[test]
+fn diff_requires_a_spec_on_at_least_one_side() {
+    let (absent, empty) = run_both(|_| vec!["diff".into()], false);
+    for out in [absent, empty] {
+        assert_eq!(exit_code(&out), 1, "{out:?}");
+    }
+}
+
+#[test]
+fn an_uninitialized_directory_still_needs_setup() {
+    let fixture = Fixture::new(BaseModel::Absent);
+    fixture.repo.spec(".gitignore", ".gen/\n");
+    let out = fixture.run(&["check"]);
+    assert_eq!(exit_code(&out), 1);
+    assert!(
+        String::from_utf8_lossy(&out.stderr).contains("ael setup"),
+        "{out:?}"
+    );
 }
