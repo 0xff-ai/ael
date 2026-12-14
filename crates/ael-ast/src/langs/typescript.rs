@@ -17,8 +17,8 @@ use crate::model::{
 };
 use crate::paths::{dir_of, normalize_rel_path, normalize_repo_path};
 use crate::query::{
-    DeclSpec, SpanBuilder, compile_query, extract_comment_labels_from_tree, has_child_text,
-    node_header_before, parse_tree, path_is_test_or_bench, path_module_parts, strip_quotes,
+    DeclSpec, SpanBuilder, compile_query, has_child_text, node_header_before, parse_tree,
+    path_is_test_or_bench, path_module_parts, strip_quotes,
 };
 
 const SYMBOLS_SCM: &str = include_str!("../../queries/typescript/symbols.scm");
@@ -35,20 +35,13 @@ impl TypeScriptLang {
         source: &str,
         include_labels: bool,
     ) -> (Vec<SymbolSpan>, Vec<LabelSpan>, TypeScriptModule) {
-        let lang = Self;
         let path = Path::new(file);
-        let Some(tree) = parse_tree(&lang.ts_language(path), source) else {
-            return (Vec::new(), Vec::new(), TypeScriptModule::default());
-        };
-        let symbols = lang.extract_symbols_from_tree(path, source, &tree);
-        let root = tree.root_node();
-        let labels = if include_labels {
-            extract_comment_labels_from_tree(root, path, source, lang.comment_node_kinds())
-        } else {
-            Vec::new()
-        };
-        let module = TypeScriptModule::extract(root, file, source.as_bytes());
-        (symbols, labels, module)
+        super::extract_indexed(&Self, path, source, include_labels, |tree| {
+            (
+                Self.extract_symbols_from_tree(path, source, tree),
+                TypeScriptModule::extract(tree.root_node(), file, source.as_bytes()),
+            )
+        })
     }
 
     fn query_for(&self, path: &Path) -> &'static Query {
@@ -1414,6 +1407,35 @@ fn extract_ts_var_decl(
     }
 }
 
+struct ClassMember<'a> {
+    class_name: &'a str,
+    name: &'a str,
+    public: bool,
+}
+
+fn class_member<'a>(
+    member: Node<'_>,
+    name_node: Option<Node<'_>>,
+    src: &'a [u8],
+) -> Option<ClassMember<'a>> {
+    let body = member.parent().filter(|p| p.kind() == "class_body")?;
+    let class = body
+        .parent()
+        .filter(|p| matches!(p.kind(), "class_declaration" | "abstract_class_declaration"))?;
+    let exported = ts_top_level_exported(class)?;
+    let class_name = class.child_by_field_name("name")?.utf8_text(src).ok()?;
+    let name = name_node?.utf8_text(src).ok()?;
+    let private = name.starts_with('#')
+        || has_child_text(member, src, "accessibility_modifier", |t| {
+            matches!(t, "private" | "protected")
+        });
+    Some(ClassMember {
+        class_name,
+        name,
+        public: exported && !private,
+    })
+}
+
 fn extract_ts_method(
     member: Node<'_>,
     name_node: Option<Node<'_>>,
@@ -1421,34 +1443,17 @@ fn extract_ts_method(
     out: &mut SpanBuilder<'_>,
 ) {
     let src = out.source();
-    let Some(class_body) = member.parent().filter(|p| p.kind() == "class_body") else {
-        return;
-    };
-    let Some(class_node) = class_body
-        .parent()
-        .filter(|p| matches!(p.kind(), "class_declaration" | "abstract_class_declaration"))
+    let Some(ClassMember {
+        class_name,
+        name: mname,
+        public,
+    }) = class_member(member, name_node, src)
     else {
-        return;
-    };
-    let Some(class_exported) = ts_top_level_exported(class_node) else {
-        return;
-    };
-    let Some(class_name) = class_node
-        .child_by_field_name("name")
-        .and_then(|n| n.utf8_text(src).ok())
-    else {
-        return;
-    };
-    let Some(mname) = name_node.and_then(|n| n.utf8_text(src).ok()) else {
         return;
     };
     if mname == "constructor" {
         return;
     }
-    let is_private = mname.starts_with('#')
-        || has_child_text(member, src, "accessibility_modifier", |t| {
-            matches!(t, "private" | "protected")
-        });
     let is_setter = has_ts_keyword_child(member, src, "set");
     let qualified = if is_setter {
         format!("{class_name}::set_{mname}")
@@ -1459,7 +1464,7 @@ fn extract_ts_method(
     out.push_decl(
         DeclSpec::new(member, DeclKind::Method, mname)
             .qualified(qualified)
-            .public(class_exported && !is_private)
+            .public(public)
             .test(path_is_test || mname.starts_with("test_"))
             .signature(sig),
     );
@@ -1478,31 +1483,14 @@ fn extract_ts_field(
     out: &mut SpanBuilder<'_>,
 ) {
     let src = out.source();
-    let Some(class_body) = member.parent().filter(|p| p.kind() == "class_body") else {
-        return;
-    };
-    let Some(class_node) = class_body
-        .parent()
-        .filter(|p| matches!(p.kind(), "class_declaration" | "abstract_class_declaration"))
+    let Some(ClassMember {
+        class_name,
+        name: fname,
+        public,
+    }) = class_member(member, name_node, src)
     else {
         return;
     };
-    let Some(class_exported) = ts_top_level_exported(class_node) else {
-        return;
-    };
-    let Some(class_name) = class_node
-        .child_by_field_name("name")
-        .and_then(|n| n.utf8_text(src).ok())
-    else {
-        return;
-    };
-    let Some(fname) = name_node.and_then(|n| n.utf8_text(src).ok()) else {
-        return;
-    };
-    let is_private = fname.starts_with('#')
-        || has_child_text(member, src, "accessibility_modifier", |t| {
-            matches!(t, "private" | "protected")
-        });
     let val = member.child_by_field_name("value");
     let (kind, body) = if let Some(fn_val) = val.and_then(|v| ts_fn_value_node(v, src)) {
         (DeclKind::Method, fn_val.child_by_field_name("body"))
@@ -1513,7 +1501,7 @@ fn extract_ts_field(
     out.push_decl(
         DeclSpec::new(member, kind, fname)
             .qualified(format!("{class_name}::{fname}"))
-            .public(class_exported && !is_private)
+            .public(public)
             .test(path_is_test && kind == DeclKind::Method && fname.starts_with("test_"))
             .signature(sig),
     );
