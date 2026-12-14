@@ -15,7 +15,7 @@ If `.ael/` is missing or starter-only, report the absence and carry out the auth
 
 1. From the repository root, run `ael map` and `ael check </dev/null`. If this baseline exits 3 (`spec/readonly`), report the pending `.ael/` edits and wait for confirmation before changing any file. Record pre-existing findings separately. Leave unrelated drift alone.
 2. Run `ael contract <file>` before editing each path, including tests and planned files. Repeat as the patch grows. Note ownership, forbidden imports and effects, locked signatures, locked `@ael-label` sections and bound verifiers. Report unowned production files.
-3. In v0.3, `ael inspect <id>` prints the entity and its direct relations. Pass `--full` (`--scope full`) for the 2-hop neighborhood and anchors. Read `ael history <id>` for rationale and rejected alternatives. For new capabilities or changed promises, also run `ael inspect --kind requirement` and `ael inspect --kind decision`.
+3. `ael inspect <id>` prints the entity and its direct relations. Pass `--full` (`--scope full`) for the 2-hop neighborhood and anchors. Read `ael history <id>` for rationale and rejected alternatives. For new capabilities or changed promises, also run `ael inspect --kind requirement` and `ael inspect --kind decision`.
 
    Proposals and pending tasks grant no authority to break active commitments. Check each active `Change`. A `Waiver` relaxes only its named rule within its scope. `deprecates` blocks new callers.
 
@@ -32,7 +32,7 @@ If `.ael/` is missing or starter-only, report the absence and carry out the auth
 ## Verify and report
 
 7. Run `ael check </dev/null` and compare against the baseline. On a noisy base, `ael check --incremental` isolates new findings. Still report baseline counts.
-8. On exit 3, report pending acceptance and stop. Every acceptance route belongs to a human, including those printed by the CLI.
+8. On exit 3, undo any unintended edit you made under `.ael/`, leave intentional spec edits intact, report pending acceptance, and stop. Every acceptance route belongs to a human, including those printed by the CLI.
 9. Consult `ael doc <rule>` for new findings, fix violations and recheck. AEL checks bindings deterministically but neither runs tests nor proves prose. Run affected tests with the project's runner. Report results, new findings and coverage gaps.
 
 If the installed CLI differs, follow `ael skill show code`.

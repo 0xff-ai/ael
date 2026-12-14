@@ -31,7 +31,7 @@ AEL represents a system in four facets through typed KCL entities in `.ael/`. **
 
 ## Verify and read back
 
-10. **Check and lock.** Rerun `ael vet` and resolve divergences. Run `ael check --strict </dev/null`. Warnings fail, including a missing first lock for protected bindings. Resolve other findings, run `ael lock`, review every delta and recheck strictly. Leave exit 3 (`spec/readonly`) for human acceptance. Run project tests separately. AEL checks relationships and bindings deterministically but neither runs tests nor proves prose.
+10. **Check and lock.** Rerun `ael vet` and resolve divergences. Run `ael check --strict </dev/null`. Warnings fail, including a missing initial lock when code or test bindings exist. Resolve other findings, run `ael lock`, review every delta and recheck strictly. Leave exit 3 (`spec/readonly`) for human acceptance. Run project tests separately. AEL checks relationships and bindings deterministically but neither runs tests nor proves prose.
 
 11. **Read as a newcomer.** Run `ael map`, `ael inspect --kind requirement` and `ael inspect --kind decision`. Check risky source paths with `ael contract <file>` where available. Could a newcomer explain the system and spot a costly mistake before editing? Report coverage by facet, gaps, deliberate omissions and at most eight open questions.
 
