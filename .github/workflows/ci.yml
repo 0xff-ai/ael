@@ -81,7 +81,9 @@ jobs:
 
       - name: Check Rust, scripts and the AEL spec
         env:
-          AEL_DIFF_NONFATAL: ${{ github.event_name == 'pull_request' && '1' || '0' }}
+          # Keep `ael check --strict` fatal; publish `ael diff` as its own check run so
+          # accepted breaking merges don't leave `main` red or skip UI/WASM/E2E checks.
+          AEL_DIFF_NONFATAL: "1"
           AEL_DIFF_OUT: ${{ runner.temp }}/ael-pr-diff/ael-diff.txt
         run: mise run ci -- --no-ui
 
@@ -125,10 +127,11 @@ jobs:
         run: bun run --cwd ui e2e
 
       - name: Publish AEL Semantic Diff
-        if: always() && github.event_name == 'pull_request' && !github.event.pull_request.head.repo.fork
+        if: always() && (github.event_name == 'push' || (github.event_name == 'pull_request' && !github.event.pull_request.head.repo.fork))
         env:
           GH_TOKEN: ${{ github.token }}
-          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          EVENT_NAME: ${{ github.event_name }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
         run: |
           status="$RUNNER_TEMP/ael-pr-diff/ael-diff.txt.status"
           if [[ ! -f "$status" ]]; then
@@ -145,8 +148,13 @@ jobs:
               summary="Base specification could not be compiled — comparison unavailable (e.g. schema migration)"
               ;;
             *)
-              conclusion=failure
-              summary="Breaking semantic or lock drift change detected"
+              if [[ "$EVENT_NAME" == "push" ]]; then
+                conclusion=neutral
+                summary="Breaking semantic or lock drift change merged onto main (reviewed on PR)"
+              else
+                conclusion=failure
+                summary="Breaking semantic or lock drift change detected"
+              fi
               ;;
           esac
           if ! gh api "repos/$GITHUB_REPOSITORY/check-runs" --silent \
