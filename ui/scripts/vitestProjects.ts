@@ -2,7 +2,7 @@
 // Pure unit tests are the default; tests requiring live `ael serve` captures must opt in via
 // `*.live.test.{ts,tsx}` (or remain in LEGACY_LIVE_TESTS until migrated, which may only shrink).
 
-export const ALL_TESTS = ['src/**/*.test.{ts,tsx}'] as const;
+const ALL_TESTS = ['src/**/*.test.{ts,tsx}'] as const;
 
 export const LEGACY_LIVE_TESTS = [
   'src/ael/graph.test.ts',

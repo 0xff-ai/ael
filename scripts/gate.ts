@@ -287,6 +287,7 @@ function runCi(root: string, opts: CiOptions): void {
   runInherited(['bun', 'run', '--cwd', 'ui', 'typecheck'], root);
   runInherited(['bun', 'run', '--cwd', 'ui', 'lint'], root);
   runInherited(['bun', 'run', '--cwd', 'ui', 'test:discovery'], root);
+  runInherited(['bun', 'run', '--cwd', 'ui', 'check:dead'], root, { AEL_BIN: aelBin });
   runInherited(['bun', 'run', '--cwd', 'ui', 'test:unit'], root, {
     AEL_LIVE_CAPTURES: undefined,
     AEL_BIN: '/absent',
