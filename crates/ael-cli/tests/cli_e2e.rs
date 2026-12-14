@@ -1363,7 +1363,8 @@ fn skill_reference_and_project_lifecycle() {
     assert_eq!(out.status.code(), Some(2));
     let err = String::from_utf8(out.stderr).unwrap();
     assert!(
-        err.contains("ael skill list") && err.contains("ael skill show <understand|init|edit|code>"),
+        err.contains("ael skill list")
+            && err.contains("ael skill show <understand|init|edit|code>"),
         "{err}"
     );
 }
