@@ -93,7 +93,7 @@ impl.Bind(ref.component("ledger").operation("post_entry")) {
 }
 ```
 
-With both symbols present, `ael pin` reports the operation’s signature and verifier.
+With both symbols present, `ael pin` reports the operation's signature and verifier.
 
 ```text
 ael pin: wrote .ael/ael.pins — 1 entities (1 signatures, 1 verifiers, 0 labels)
