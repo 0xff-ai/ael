@@ -1,6 +1,6 @@
 ---
 name: ael-edit
-description: Audit an AEL spec, propose a revision, or prepare authorized changes to existing claims, code, verifiers and locks for human review.
+description: Audit an AEL spec, propose a revision, or prepare authorized changes to existing claims, code, verifiers and pins for human review.
 ---
 
 # Revise an AEL spec
@@ -28,22 +28,22 @@ For an audit, review or proposal, stop here. Report IDs, paths, evidence, conseq
 
 ## 2. Prepare the authorized revision
 
-- Stay within the user's approval. For a coordinated revision, update the approved bound test, source and `.ael/` together. Include locked signatures or `@ael-label` sections only as authorized. Never edit a verifier or spec to silence a failure.
+- Stay within the user's approval. For a coordinated revision, update the approved bound test, source and `.ael/` together. Include pinned signatures or `@ael-label` sections only as authorized. Never edit a verifier or spec to silence a failure.
 - Trace changed promises through consumers, flows and decisions. Preserve IDs or repair every reference on rename. Remove claims only with evidence that intent changed.
 - For a multi-PR migration, put a temporary `Change` in `.ael/changes/<slug>.k`. Use `Change.deprecates` to block new callers. Give each `Waiver` one waivable rule, a narrow `scope` and a `reason`. Delete the file when the migration lands.
 
-## 3. Verify and lock
+## 3. Verify and pin
 
 Run `ael vet` when ownership or dependencies change. Resolve anchors with `ael scan --path <file> --anchors`. Run affected tests separately. AEL checks bindings deterministically but neither executes tests nor proves prose.
 
-Run `ael check --strict </dev/null`. Investigate every finding even on exit 3. For approved binding or hash changes, run `ael lock` and review every delta. Keep only authorized deltas. If `ael lock` changes unrelated entries or cannot isolate the revision, report extra changes and stop before declaring readiness.
+Run `ael check --strict </dev/null`. Investigate every finding even on exit 3. For approved binding or hash changes, run `ael pin` and review every delta. Keep only authorized deltas. If `ael pin` changes unrelated entries or cannot isolate the revision, report extra changes and stop before declaring readiness.
 
 Resolve in-scope errors and warnings, recheck strictly, inspect `ael diff` and reread affected contracts.
 
 ## 4. Hand over for human acceptance
 
-A protected revision is ready only when `ael check --strict </dev/null` exits 3 and every remaining finding is `spec/readonly`. Expect one per changed spec or lock file. Report unrelated blockers separately.
+A protected revision is ready only when `ael check --strict </dev/null` exits 3 and every remaining finding is `spec/readonly`. Expect one per changed spec or pin file. Report unrelated blockers separately.
 
-List changed IDs, weakened or removed guarantees and their evidence, lock deltas, test results and open questions. Only a human can accept the revision.
+List changed IDs, weakened or removed guarantees and their evidence, pin changes, test results and open questions. Only a human can accept the revision.
 
 If the installed CLI differs, follow `ael skill show edit`.

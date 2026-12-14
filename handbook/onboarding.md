@@ -86,6 +86,6 @@ ael contract --full src/ledger/posting.rs
 ael inspect operation.ledger::post_entry
 ```
 
-## Review and lock
+## Review and pin
 
-Read the `ael vet` advisories and run the tests separately. For a new spec, review the bindings, run `ael lock`, inspect the lock diff and run `ael check --strict`. For changes to a committed spec, follow the human review process in `ael doc workflow`.
+Read the `ael vet` advisories and run the tests separately. For a new spec, review the bindings, run `ael pin`, inspect the pin file diff and run `ael check --strict`. For changes to a committed spec, follow the human review process in `ael doc workflow`.

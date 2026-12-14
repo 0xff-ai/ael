@@ -27,7 +27,7 @@ schema Symbol:
         len(purpose) > 0 if purpose, "Symbol purpose must be non-empty when specified"
 
 schema Label:
-    """Inline `@ael-label <tag>` source marker anchor (`impl.label(...)`) hashed into `.ael/ael.lock`.
+    """Inline `@ael-label <tag>` source marker anchor (`impl.label(...)`) hashed into `.ael/ael.pins`.
 
     Inside a function, a label covers that function. Above a top-level item, it covers that item. Changes to comments do not count.
     """
@@ -97,7 +97,7 @@ schema Gap:
 schema Bind[ref: ael.Ref]:
     """Attaches file ownership, external packages, code anchors, or verifiers to an entity.
 
-    Multiple `impl.Bind` blocks on the same `ref` merge deterministically; `ael check` resolves the anchors and `ael lock` records them.
+    Multiple `impl.Bind` blocks on the same `ref` merge deterministically; `ael check` resolves the anchors and `ael pin` records them.
 
     When several blocks target one entity, their lists are joined and duplicates are dropped.
 

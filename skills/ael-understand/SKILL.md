@@ -25,7 +25,7 @@ AEL connects intent, architecture, behavior and reasoning in a typed KCL graph i
    | Why this design? | Reasoning | `decision`, `tradeoff`, `assumption` |
 
 3. `ael inspect <id>` prints the entity and its direct relations. Pass `--full` (`--scope full`) for the 2-hop neighborhood and anchors. Read rejected alternatives and use `ael history <id>` for the commits behind a choice.
-4. Run `ael contract <file>` for the owner, forbidden imports, locked signatures, governing entities and bound tests. Read the implementation and assertions wherever current behavior matters.
+4. Run `ael contract <file>` for the owner, forbidden imports, pinned signatures, governing entities and bound tests. Read the implementation and assertions wherever current behavior matters.
 
 ## Review a change
 

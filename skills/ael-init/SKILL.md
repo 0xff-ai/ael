@@ -33,13 +33,13 @@ For questions, audits, PR reviews and proposals, leave all files untouched acros
 7. **Behavior.** Model boundary entry points as `Operation`s and paths where order or failure matters as `Flow`s. Who may write? When is success safe to report? What survives failure? Can callers retry? Use typed fields such as `reads`, `writes`, `calls`, `errors` and `when`.
 8. **Reasoning.** Record each consequential `Decision` with `governs`, rationale and documented alternatives. State unverified premises as `Assumption`s. Leave unsourced reasons open.
 
-**Without source files**, run `ael check --strict </dev/null` without bindings or a lock. Resolve graph errors and warnings, leaving `spec/readonly` for human acceptance. Report deferred bindings and unavailable tests, then skip to step 11.
+**Without source files**, run `ael check --strict </dev/null` without bindings or a pin file. Resolve graph errors and warnings, leaving `spec/readonly` for human acceptance. Report deferred bindings and unavailable tests, then skip to step 11.
 
 9. **Bind.** Find anchors with `ael scan --path <file> --anchors`. Read each test's assertions. What broken implementation would still pass? Keep `verified_by` for partial proof and name the missed regression in `unverified`. Omit the verifier only if it proves none of the claim.
 
 ## Verify and read back
 
-10. **Check and lock.** Rerun `ael vet` and resolve divergences. Run `ael check --strict </dev/null`. Warnings fail, including a missing initial lock when code or test bindings exist. Resolve other findings, run `ael lock`, review every delta and recheck strictly. Expect exit 0 for an uncommitted first spec. If the protected base contains `.ael/`, leave exit 3 (`spec/readonly`) for human acceptance. Run project tests separately. AEL checks bindings but neither runs tests nor proves prose.
+10. **Check and pin.** Rerun `ael vet` and resolve divergences. Run `ael check --strict </dev/null`. Warnings fail, including a missing initial pin file when code or test bindings exist. Resolve other findings, run `ael pin`, review every delta and recheck strictly. Expect exit 0 for an uncommitted first spec. If the protected base contains `.ael/`, leave exit 3 (`spec/readonly`) for human acceptance. Run project tests separately. AEL checks bindings but neither runs tests nor proves prose.
 
 11. **Read as a newcomer.** Run `ael map`, `ael inspect --kind requirement` and `ael inspect --kind decision`. Check risky source paths with `ael contract <file>` where available. Could a newcomer explain the system and spot a costly mistake before editing? Report coverage by facet, gaps, deliberate omissions and at most eight open questions.
 
@@ -91,6 +91,12 @@ impl.Bind(ref.component("ledger").operation("post_entry")) {
     verified_by = [impl.symbol("rejects_unbalanced_entry")]
     unverified = [impl.Gap {reason = "No test reads the log after a rejection, so a partial write would pass."}]
 }
+```
+
+With both symbols present, `ael pin` reports the operation’s signature and verifier.
+
+```text
+ael pin: wrote .ael/ael.pins — 1 entities (1 signatures, 1 verifiers, 0 labels)
 ```
 
 Reference operations and states through their component. For recurring domain rules, define a repo-local subclass in `.ael/ext/*.k`. See `ael doc <Kind>` for fields and `ael doc authoring` for depth and stopping criteria.
