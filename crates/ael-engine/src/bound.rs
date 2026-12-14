@@ -88,6 +88,11 @@ impl<'a> AnchorResolution<'a> {
             .resolve_verification_target_in(sym.file.as_deref(), &sym.name)
             .into_iter()
             .filter(|span| span.kind().is_callable())
+            .filter(|span| {
+                span.is_test()
+                    || span.language() != Some(ael_ast::LanguageId::TypeScript)
+                    || !ael_ast::langs::typescript::ts_path_is_test(Path::new(span.file.as_str()))
+            })
             .collect();
         let resolution = Self::classify(&matches);
         (resolution, matches)

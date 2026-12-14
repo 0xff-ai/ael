@@ -115,12 +115,12 @@ impl LanguageSpec for TypeScriptLang {
             };
 
             if tag == "method" {
-                extract_ts_method(node, name_node, path_is_test, &mut out);
+                extract_ts_method(node, name_node, &mut out);
                 continue;
             }
 
             if tag == "field" {
-                extract_ts_field(node, name_node, path_is_test, &mut out);
+                extract_ts_field(node, name_node, &mut out);
                 continue;
             }
 
@@ -188,7 +188,7 @@ impl LanguageSpec for TypeScriptLang {
             };
 
             if tag == "var_decl" {
-                extract_ts_var_decl(node, exported, path_is_test, &mut out);
+                extract_ts_var_decl(node, exported, &mut out);
                 continue;
             }
 
@@ -196,20 +196,12 @@ impl LanguageSpec for TypeScriptLang {
                 continue;
             };
 
-            let (kind, body, is_test) = match tag {
-                "function" => (
-                    DeclKind::Function,
-                    node.child_by_field_name("body"),
-                    path_is_test || name.starts_with("test_"),
-                ),
-                "class" => (DeclKind::Class, node.child_by_field_name("body"), false),
-                "interface" => (DeclKind::Interface, node.child_by_field_name("body"), false),
-                "type_alias" => (
-                    DeclKind::TypeAlias,
-                    node.child_by_field_name("value"),
-                    false,
-                ),
-                "enum" => (DeclKind::Enum, node.child_by_field_name("body"), false),
+            let (kind, body) = match tag {
+                "function" => (DeclKind::Function, node.child_by_field_name("body")),
+                "class" => (DeclKind::Class, node.child_by_field_name("body")),
+                "interface" => (DeclKind::Interface, node.child_by_field_name("body")),
+                "type_alias" => (DeclKind::TypeAlias, node.child_by_field_name("value")),
+                "enum" => (DeclKind::Enum, node.child_by_field_name("body")),
                 _ => continue,
             };
 
@@ -217,7 +209,6 @@ impl LanguageSpec for TypeScriptLang {
             out.push_decl(
                 DeclSpec::new(node, kind, name)
                     .public(exported)
-                    .test(is_test)
                     .signature(sig),
             );
         }
@@ -1328,7 +1319,8 @@ fn ts_module(path: &Path) -> String {
     parts.join("::")
 }
 
-fn ts_path_is_test(path: &Path) -> bool {
+#[must_use]
+pub fn ts_path_is_test(path: &Path) -> bool {
     if path_is_test_or_bench(path) {
         return true;
     }
@@ -1355,12 +1347,7 @@ fn ts_top_level_exported(node: Node<'_>) -> Option<bool> {
     }
 }
 
-fn extract_ts_var_decl(
-    node: Node<'_>,
-    exported: bool,
-    path_is_test: bool,
-    out: &mut SpanBuilder<'_>,
-) {
+fn extract_ts_var_decl(node: Node<'_>, exported: bool, out: &mut SpanBuilder<'_>) {
     let src = out.source();
     let is_const = node.kind() == "lexical_declaration"
         && node
@@ -1388,7 +1375,6 @@ fn extract_ts_var_decl(
             out.push_decl(
                 DeclSpec::new(child, DeclKind::Function, name)
                     .public(exported)
-                    .test(path_is_test || name.starts_with("test_"))
                     .signature(sig),
             );
         } else {
@@ -1436,12 +1422,7 @@ fn class_member<'a>(
     })
 }
 
-fn extract_ts_method(
-    member: Node<'_>,
-    name_node: Option<Node<'_>>,
-    path_is_test: bool,
-    out: &mut SpanBuilder<'_>,
-) {
+fn extract_ts_method(member: Node<'_>, name_node: Option<Node<'_>>, out: &mut SpanBuilder<'_>) {
     let src = out.source();
     let Some(ClassMember {
         class_name,
@@ -1465,7 +1446,6 @@ fn extract_ts_method(
         DeclSpec::new(member, DeclKind::Method, mname)
             .qualified(qualified)
             .public(public)
-            .test(path_is_test || mname.starts_with("test_"))
             .signature(sig),
     );
 }
@@ -1476,12 +1456,7 @@ fn has_ts_keyword_child(node: Node<'_>, src: &[u8], kw: &str) -> bool {
         .any(|c| !c.is_named() && c.utf8_text(src) == Ok(kw))
 }
 
-fn extract_ts_field(
-    member: Node<'_>,
-    name_node: Option<Node<'_>>,
-    path_is_test: bool,
-    out: &mut SpanBuilder<'_>,
-) {
+fn extract_ts_field(member: Node<'_>, name_node: Option<Node<'_>>, out: &mut SpanBuilder<'_>) {
     let src = out.source();
     let Some(ClassMember {
         class_name,
@@ -1502,7 +1477,6 @@ fn extract_ts_field(
         DeclSpec::new(member, kind, fname)
             .qualified(format!("{class_name}::{fname}"))
             .public(public)
-            .test(path_is_test && kind == DeclKind::Method && fname.starts_with("test_"))
             .signature(sig),
     );
 }

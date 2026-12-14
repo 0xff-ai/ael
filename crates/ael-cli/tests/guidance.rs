@@ -50,3 +50,26 @@ fn incremental_header_counts_suppressed_errors() {
         "{text}"
     );
 }
+
+#[test]
+fn typescript_verifier_requires_registration_in_test_files() {
+    let mut repo = portable_repo();
+    repo.write(
+        "tests/test-utils.ts",
+        "export function replacer() {}\nit('works', () => {});",
+    );
+    for (name, resolved) in [("replacer", 0), ("works", 1)] {
+        let spec = PORTABLE_SYSTEM_K.replace(
+            "code = [",
+            &format!(
+                "verified_by = [impl.symbol(\"{name}\", \"tests/test-utils.ts\")]\n    code = ["
+            ),
+        );
+        repo.spec("system.k", &spec);
+        repo.commit(name);
+        let result = run_ael(repo.root(), &["check", "--json"]);
+        let report: serde_json::Value = serde_json::from_slice(&result.stdout).unwrap();
+        assert_eq!(report["total_verifiers"], 1);
+        assert_eq!(report["resolved_verifiers"], resolved);
+    }
+}
