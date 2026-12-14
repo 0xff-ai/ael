@@ -195,11 +195,22 @@ export const BoundVerifierDto = z.strictObject({
 });
 export type BoundVerifierDto = z.infer<typeof BoundVerifierDto>;
 
+export const VerifierKind = z.enum(['symbol', 'label', 'file']);
+export type VerifierKind = z.infer<typeof VerifierKind>;
+
 export const BreakingChange = z.discriminatedUnion('kind', [
   z.strictObject({ key: EntityKey, kind: z.literal('entity_removed') }),
   z.strictObject({ field: z.string(), key: EntityKey, kind: z.literal('field_changed') }),
   z.strictObject({ detail: z.string(), field: z.string(), kind: z.literal('config_changed') }),
-  z.strictObject({ kind: z.literal('drift'), message: z.string(), rule: Rule, severity: Severity }),
+  z.strictObject({
+    entity: z.union([EntityKey, z.null()]),
+    kind: z.literal('drift'),
+    loc: z.union([SourceLoc, z.null()]),
+    message: z.string(),
+    rule: Rule,
+    severity: Severity,
+    verifier_kind: z.union([VerifierKind, z.null()]),
+  }),
 ]);
 export type BreakingChange = z.infer<typeof BreakingChange>;
 
@@ -989,6 +1000,13 @@ export const EntityChange = z.discriminatedUnion('change', [
 ]);
 export type EntityChange = z.infer<typeof EntityChange>;
 
+export const GapChange = z.strictObject({
+  after: z.array(z.string()).refine(uniqueItems, 'Expected unique items'),
+  before: z.array(z.string()).refine(uniqueItems, 'Expected unique items'),
+  key: EntityKey,
+});
+export type GapChange = z.infer<typeof GapChange>;
+
 export const DiffTarget = z.discriminatedUnion('kind', [
   z.strictObject({ kind: z.literal('worktree') }),
   z.strictObject({ kind: z.literal('revision'), rev: GitRev }),
@@ -1011,6 +1029,30 @@ export const LockedChange = z.strictObject({
 });
 export type LockedChange = z.infer<typeof LockedChange>;
 
+export const ReviewEntity = z.strictObject({
+  key: EntityKey,
+  loc: z.union([SourceLoc, z.null()]),
+  statement: z.string(),
+  title: z.string(),
+});
+export type ReviewEntity = z.infer<typeof ReviewEntity>;
+
+export const WaiverTerms = z.strictObject({
+  justification: z.string(),
+  scope: z.array(EntityKey).refine(uniqueItems, 'Expected unique items'),
+});
+export type WaiverTerms = z.infer<typeof WaiverTerms>;
+
+export const WaiverChange = z.strictObject({
+  after: z.union([WaiverTerms, z.null()]),
+  applied: z.boolean(),
+  before: z.union([WaiverTerms, z.null()]),
+  change_id: z.string(),
+  change_title: z.string(),
+  rule: WaiverRule,
+});
+export type WaiverChange = z.infer<typeof WaiverChange>;
+
 export const DiffReport = z.strictObject({
   active_changes: z.array(Change).optional(),
   base: GitRev,
@@ -1018,12 +1060,15 @@ export const DiffReport = z.strictObject({
   changes: z.array(EntityChange),
   contract_text_changes: z.array(ContractTextChange).optional(),
   drift_findings: z.array(Diagnostic),
+  gap_changes: z.array(GapChange),
   head: DiffTarget,
   impacted_decisions: z.array(EntityKey),
   impacted_invariants: z.array(EntityKey),
   locked_changes: z.array(LockedChange).optional(),
+  review_entities: z.array(ReviewEntity),
   unmatched_waivers: z.array(UnusedWaiver).optional(),
   waived_drift: z.array(WaivedDiagnostic).optional(),
+  waiver_changes: z.array(WaiverChange),
 });
 export type DiffReport = z.infer<typeof DiffReport>;
 

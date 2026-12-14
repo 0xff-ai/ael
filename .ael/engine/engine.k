@@ -218,7 +218,7 @@ ext.AelOp(ref.component("ael_engine"), "vet_workspace") {
 ext.AelOp(ref.component("ael_engine"), "compute_diff") {
     title = "Compute revision diff"
     post = ["Removing the last verifier from a surviving obligation breaks the gate even after a re-lock. Gap edits alone remain visible and non-breaking."]
-    statement = "Compiles base and target revisions from immutable Git trees, computes rename-aware GraphDiff, classifies locked signature/label/verifier changes, and flags breaking or contract-text changes."
+    statement = "Compiles base and target revisions from immutable Git trees, computes rename-aware GraphDiff, identifies breaking changes, and carries authored promises, evidence changes, verification gaps and waiver decisions into review."
     interface = ref.interface("engine_session_api")
     runtime_context = "git_io"
     determinism = "deterministic"
@@ -328,6 +328,9 @@ impl.Bind(ref.component("ael_engine").operation("compute_diff")) {
         impl.symbol("gap_policy_preserves_verifier_protections", file = "crates/ael-cli/tests/cli_e2e.rs")
         impl.symbol("diff_handles_renames_layer3_extra_fields_granularity_and_git_revisions", file = "crates/ael-engine/tests/it/drift_change_diff.rs")
         impl.symbol("diff_emits_verify_rerun_required_with_source_loc_relocked_label_and_gate_banner", file = "crates/ael-cli/src/render/tests/diff.rs")
+        impl.symbol("promise_and_proof_changes", file = "crates/ael-cli/src/render/tests/pr_comment.rs")
+        impl.symbol("verification_file_modified", file = "crates/ael-cli/src/render/tests/pr_comment.rs")
+        impl.symbol("new_gap_and_waiver", file = "crates/ael-cli/src/render/tests/pr_comment.rs")
         impl.symbol("pr_comment_breaking_and_drift_details_escape_pr_content", file = "crates/ael-cli/src/render/tests/pr_comment.rs")
     ]
 }

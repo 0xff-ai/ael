@@ -680,7 +680,7 @@
     "operation.ael_cli::run_interactive_setup": {
       "verifier_files": {
         "crates/ael-cli/tests/cli_e2e.rs": {
-          "content_hash": "9dc8ede28971a329dbcec4c738ff762903b3cd223bd53e828954f3969f89f42a"
+          "content_hash": "752e15160f758e77bb6e08623d5d0f2004aa9c76844cf8bb280b3165a280fb2d"
         }
       }
     },
@@ -747,10 +747,25 @@
           "signature_hash": "ee1d9ed5d0a74a255fc85be874f66abf4ee6dd0631f4141966da91da77dd23ad",
           "body_hash": "4ec1ddbc095de2a377b6d02ab2e3f32bf3ace9703b0c34295cab0d6510602158"
         },
+        "crates::ael-cli::src::render::tests::pr_comment::new_gap_and_waiver": {
+          "file": "crates/ael-cli/src/render/tests/pr_comment.rs",
+          "signature_hash": "02b2814b722b86e3f6beb6f45f71435d3e206b9287bdf265c47626cd53b59248",
+          "body_hash": "279a8dd1c31976e898cb752550af5a3f07c1a580c7e488b54d77a78b470f28e2"
+        },
         "crates::ael-cli::src::render::tests::pr_comment::pr_comment_breaking_and_drift_details_escape_pr_content": {
           "file": "crates/ael-cli/src/render/tests/pr_comment.rs",
           "signature_hash": "def54993a03084f7774ba7d9288ce99c63eb2b46a6d7cde1c1f10fcc9931c075",
-          "body_hash": "361ce0d07d882aa4082b7d8a831a74b629ea18224651baeadfca42b3eac6a0a5"
+          "body_hash": "7383e45dd819a47f74f80a92c0fe4b4c93dff2e1383de2237f512e4614ee1258"
+        },
+        "crates::ael-cli::src::render::tests::pr_comment::promise_and_proof_changes": {
+          "file": "crates/ael-cli/src/render/tests/pr_comment.rs",
+          "signature_hash": "75fff13308a8def037d38ee2dc78b628142f1b6575713dd31bdb9383b8d9965d",
+          "body_hash": "b45a18dc0cfbcf7b6065f3a3b859eaa3d5c6c17d6d6164ff5a6843b76fae0752"
+        },
+        "crates::ael-cli::src::render::tests::pr_comment::verification_file_modified": {
+          "file": "crates/ael-cli/src/render/tests/pr_comment.rs",
+          "signature_hash": "104bc26f58a8946e45e8f03eb06107898e4252da3f40acfea69a4ae4a8620149",
+          "body_hash": "907744a92d388df368129419be222cd0207b74686648770b45020fe7956d4921"
         },
         "crates::ael-cli::tests::cli_e2e::gap_policy_preserves_verifier_protections": {
           "file": "crates/ael-cli/tests/cli_e2e.rs",

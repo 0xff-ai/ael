@@ -97,6 +97,12 @@ pub enum BreakingChange {
         detail: String,
     },
     Drift {
+        #[serde(default)]
+        entity: Option<EntityKey>,
+        #[serde(default)]
+        loc: Option<crate::SourceLoc>,
+        #[serde(default)]
+        verifier_kind: Option<crate::VerifierKind>,
         severity: Severity,
         rule: Rule,
         message: String,
@@ -115,6 +121,7 @@ impl fmt::Display for BreakingChange {
                 severity,
                 rule,
                 message,
+                ..
             } => write!(f, "[{severity}] {rule}: {message}"),
         }
     }
@@ -1104,6 +1111,20 @@ impl<'a> GraphDiffer<'a> {
         }
     }
 
+    fn verifier_kind(&self, diag: &Diagnostic) -> Option<crate::VerifierKind> {
+        if diag.rule != Rule::DriftVerifierModified {
+            return None;
+        }
+        let refs = self.after.verifier_refs(diag.entity.as_ref()?);
+        if let Some(loc) = &diag.loc && refs.iter().any(|v| {
+            matches!(v, crate::VerifierRef::File(f) if loc.file == std::path::Path::new(&f.path))
+        }) {
+            Some(crate::VerifierKind::File)
+        } else {
+            Some(crate::VerifierKind::Symbol)
+        }
+    }
+
     fn classify_changes(
         &self,
         changes: &[EntityChange],
@@ -1135,6 +1156,9 @@ impl<'a> GraphDiffer<'a> {
         for diag in drift_findings {
             if ChangeRule::for_drift(diag).is_some_and(|row| row.tier.fails_gate()) {
                 breaking.push(BreakingChange::Drift {
+                    verifier_kind: self.verifier_kind(diag),
+                    entity: diag.entity.clone(),
+                    loc: diag.loc.clone(),
                     severity: diag.severity,
                     rule: diag.rule,
                     message: diag.message.clone(),
@@ -1458,6 +1482,9 @@ mod change_rule_tests {
         assert_eq!(
             diff.breaking_changes,
             vec![BreakingChange::Drift {
+                verifier_kind: None,
+                entity: None,
+                loc: None,
                 severity: Severity::Warning,
                 rule: Rule::DriftVerifierModified,
                 message: "verifier changed".to_owned(),
