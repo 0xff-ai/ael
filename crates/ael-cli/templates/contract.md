@@ -160,6 +160,13 @@ Decision: {% for decision in contract.decisions -%}
   `{{ decision.entity }}` (via `{{ decision.via }}`)
 {%- endfor %}
 {%- endif %}
+{%- if !contract.linked_records.is_empty() %}
+
+## Linked pack records
+{%- for rec in contract.linked_records %}
+- `{{ rec.base_schema }}`{% if let Some(id) = rec.id %} `{{ id }}`{% endif %}{% if rec.priority.is_some() || rec.status.is_some() %} [{% if let Some(p) = rec.priority %}{{ p }}{% endif %}{% if rec.priority.is_some() && rec.status.is_some() %}, {% endif %}{% if let Some(s) = rec.status %}{{ s }}{% endif %}]{% endif %}{% if let Some(title) = rec.title %} — {{ title }}{% endif %} (via `{{ rec.via }}`)
+{%- endfor %}
+{%- endif %}
 {%- if !contract.also_in_scope.is_empty() %}
 
 ## Also in scope

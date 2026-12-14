@@ -39,12 +39,58 @@ pub const ONTOLOGY_FILES: &[(&str, &str)] = &[
     ),
 ];
 
+/// Declarative metadata describing one collected base schema from a built-in opt-in pack.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PackSchemaSpec {
+    pub pack: PackId,
+    pub kcl_import: &'static str,
+    pub kcl_alias: &'static str,
+    pub bundle_key: &'static str,
+    pub base_schema: &'static str,
+    pub kcl_expr: &'static str,
+}
+
+/// Built-in pack schemas collected into `ael_live_bundle` whenever their owning pack is enabled.
+pub const PACK_SCHEMAS: &[PackSchemaSpec] = &[
+    PackSchemaSpec {
+        pack: PackId::Security,
+        kcl_import: "packs.security",
+        kcl_alias: "security",
+        bundle_key: "security_binds",
+        base_schema: "security.Label",
+        kcl_expr: "security.Label.instances(True)",
+    },
+    PackSchemaSpec {
+        pack: PackId::Work,
+        kcl_import: "packs.work",
+        kcl_alias: "work",
+        bundle_key: "work_milestones",
+        base_schema: "work.Milestone",
+        kcl_expr: "work.Milestone.instances(True)",
+    },
+    PackSchemaSpec {
+        pack: PackId::Work,
+        kcl_import: "packs.work",
+        kcl_alias: "work",
+        bundle_key: "work_items",
+        base_schema: "work.Item",
+        kcl_expr: "work.Item.instances(True)",
+    },
+];
+
 /// Embedded `(pack_id, relative_path, content)` tuples from `schema/packs/`.
-pub const PACK_FILES: &[(PackId, &str, &str)] = &[(
-    PackId::Security,
-    "security/label.k",
-    include_str!("../../../schema/packs/security/label.k"),
-)];
+pub const PACK_FILES: &[(PackId, &str, &str)] = &[
+    (
+        PackId::Security,
+        "security/label.k",
+        include_str!("../../../schema/packs/security/label.k"),
+    ),
+    (
+        PackId::Work,
+        "work/work.k",
+        include_str!("../../../schema/packs/work/work.k"),
+    ),
+];
 
 /// Write all embedded ontology files into `dir`, creating nested subpackage directories if needed
 /// and refusing to traverse or overwrite symlinks.

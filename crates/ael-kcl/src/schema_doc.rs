@@ -368,8 +368,8 @@ impl OntologyReference {
         }
     }
 
-    /// Render a compact, deterministic Markdown index (< 8 KB) listing every module, its schemas
-    /// (name, constructor args, and first sentence of doc), type aliases (name and first sentence),
+    /// Render a compact, deterministic Markdown index (< 10 KiB) listing every module, its schemas
+    /// (name, constructor args, and first sentence of doc), type aliases (name and definition),
     /// and helper functions (`ref.*`, `impl.*`).
     #[must_use]
     pub fn render_compact_index(&self) -> String {

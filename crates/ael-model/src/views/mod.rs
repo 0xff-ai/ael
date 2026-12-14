@@ -12,6 +12,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::entity::{Entity, MergedImplBinding, MergedSecurityBinding};
 use crate::graph::{Edge, Graph, ParsedBound, ParsedTradeoff};
+use crate::pack::PackRecord;
 
 pub use context::{
     AnchorLockKind, CodeSnippet, ComponentDeps, ContextEnvelope, ContextScope, EffectiveForbid,
@@ -20,8 +21,8 @@ pub use context::{
 pub use contract::{
     AlsoInScopeDto, AnchoredSymbolDto, BoundVerifierDto, ContractNoteCode, ContractNoteDto,
     DecisionRefDto, EditContract, EditContractBatch, EditContractItem, EffectForbidDto, FileKind,
-    ForbidRuleDto, ItemError, ItemErrorCode, LockState, OperationContractDto, OwnerRef, ScopeLevel,
-    ScopedRuleDto,
+    ForbidRuleDto, ItemError, ItemErrorCode, LinkedPackRecordDto, LockState, OperationContractDto,
+    OwnerRef, ScopeLevel, ScopedRuleDto,
 };
 pub use dependency::{DependencyDto, DependencyUsage, PartOrigin};
 pub use git::{
@@ -67,6 +68,8 @@ pub struct ShowEntityDetail {
     pub outgoing: Vec<Edge>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub incoming: Vec<Edge>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub linked_pack_records: Vec<PackRecord>,
 }
 
 impl ShowEntityDetail {
@@ -81,6 +84,7 @@ impl ShowEntityDetail {
             tradeoffs: graph.tradeoffs_for(&entity.key),
             outgoing: graph.outgoing(&entity.key).to_vec(),
             incoming: graph.incoming(&entity.key).to_vec(),
+            linked_pack_records: graph.pack_records_for(&entity.key).cloned().collect(),
         }
     }
 }

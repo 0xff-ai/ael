@@ -7,6 +7,7 @@ mod diff;
 mod history;
 mod lock;
 mod map;
+pub(crate) mod query;
 mod scan;
 mod show;
 #[cfg(test)]

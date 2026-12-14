@@ -95,7 +95,11 @@
           "lint/orphan-requirement",
           "lint/unverified-invariant",
           "lint/unverified-measure",
-          "lint/challenged-assumption"
+          "lint/challenged-assumption",
+          "work/duplicate-id",
+          "work/unresolved-ref",
+          "work/dep-cycle",
+          "work/status-mismatch"
         ],
         "type": "string"
       },
@@ -476,7 +480,11 @@
           "lint/orphan-requirement",
           "lint/unverified-invariant",
           "lint/unverified-measure",
-          "lint/challenged-assumption"
+          "lint/challenged-assumption",
+          "work/duplicate-id",
+          "work/unresolved-ref",
+          "work/dep-cycle",
+          "work/status-mismatch"
         ],
         "type": "string"
       },
@@ -1918,6 +1926,61 @@
         "required": ["component"],
         "type": "object"
       },
+      "PackId": {
+        "description": "Built-in opt-in AEL pack identifiers enabled via `[ael] packs = [...]`.",
+        "enum": ["security", "work"],
+        "type": "string"
+      },
+      "PackRecord": {
+        "additionalProperties": false,
+        "description": "Uniform compiled record emitted by any enabled opt-in pack or `.ael/ext/*.k` subclass.",
+        "properties": {
+          "base_schema": {
+            "description": "Base pack schema collected by `_collect.k` (e.g., `\"work.Item\"`, `\"work.Milestone\"`, `\"security.Label\"`).",
+            "type": "string"
+          },
+          "fields": {
+            "additionalProperties": true,
+            "description": "All non-null scalar, list, map, and repo-local custom fields as deterministic JSON values.",
+            "type": "object"
+          },
+          "id": {
+            "description": "Record slug/identifier when the schema declares a non-empty `id: str` field.",
+            "type": ["string", "null"]
+          },
+          "loc": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/SourceLoc"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Repo-relative source location when statically discovered."
+          },
+          "pack": {
+            "$ref": "#/$defs/PackId",
+            "description": "Owning built-in pack (`security`, `work`, ...)."
+          },
+          "refs": {
+            "additionalProperties": {
+              "items": {
+                "$ref": "#/$defs/EntityKey"
+              },
+              "type": "array"
+            },
+            "description": "All `ael.Ref` (and `[ael.Ref]`) values extracted automatically from `fields`, keyed by field name.",
+            "type": "object"
+          },
+          "schema": {
+            "description": "Concrete schema name as authored (e.g., `\"ext.WorkItem\"`, `\"work.Item\"`, `\"security.Label\"`).",
+            "type": "string"
+          }
+        },
+        "required": ["pack", "schema", "base_schema"],
+        "type": "object"
+      },
       "ParsedBound": {
         "additionalProperties": false,
         "description": "Quantitative threshold bound declared on a `Requirement`, `Constraint`, or `Invariant`.",
@@ -2126,6 +2189,23 @@
             "type": "object"
           }
         ]
+      },
+      "SourceLoc": {
+        "additionalProperties": false,
+        "description": "Source file and 1-based line location of an entity declaration or diagnostic.",
+        "properties": {
+          "file": {
+            "type": "string"
+          },
+          "line": {
+            "format": "uint64",
+            "maximum": 18446744073709551615,
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": ["file", "line"],
+        "type": "object"
       },
       "StateAccess": {
         "description": "Cross-component access policy for a `State` entity matching `schema/ael/arch.k`.",
@@ -2451,6 +2531,12 @@
           "$ref": "#/$defs/MergedImplBinding"
         },
         "type": "object"
+      },
+      "linked_pack_records": {
+        "items": {
+          "$ref": "#/$defs/PackRecord"
+        },
+        "type": "array"
       },
       "measure_bounds": {
         "additionalProperties": {
@@ -3054,7 +3140,11 @@
           "lint/orphan-requirement",
           "lint/unverified-invariant",
           "lint/unverified-measure",
-          "lint/challenged-assumption"
+          "lint/challenged-assumption",
+          "work/duplicate-id",
+          "work/unresolved-ref",
+          "work/dep-cycle",
+          "work/status-mismatch"
         ],
         "type": "string"
       },
@@ -3374,6 +3464,11 @@
           {
             "const": "security",
             "description": "Opt-in Security Pack trust-boundary, taint, and secret-isolation rules.",
+            "type": "string"
+          },
+          {
+            "const": "work",
+            "description": "Opt-in Work Pack backlog reference, dependency-cycle, and status rules.",
             "type": "string"
           },
           {
@@ -3851,6 +3946,13 @@
           "kind": {
             "$ref": "#/$defs/FileKind"
           },
+          "linked_records": {
+            "description": "High-signal active pack records targeting entities in this file's contract.",
+            "items": {
+              "$ref": "#/$defs/LinkedPackRecordDto"
+            },
+            "type": "array"
+          },
           "notes": {
             "items": {
               "$ref": "#/$defs/ContractNoteDto"
@@ -4078,6 +4180,35 @@
         "description": "Machine-readable error code for a failed item in a batch report.",
         "enum": ["outside_repo", "invalid_path", "unknown_target", "workspace_error"],
         "type": "string"
+      },
+      "LinkedPackRecordDto": {
+        "additionalProperties": false,
+        "description": "Compact reverse-indexed pack record surfaced on a file's edit contract.",
+        "properties": {
+          "base_schema": {
+            "type": "string"
+          },
+          "id": {
+            "type": ["string", "null"]
+          },
+          "priority": {
+            "type": ["string", "null"]
+          },
+          "schema": {
+            "type": "string"
+          },
+          "status": {
+            "type": ["string", "null"]
+          },
+          "title": {
+            "type": ["string", "null"]
+          },
+          "via": {
+            "type": "string"
+          }
+        },
+        "required": ["base_schema", "schema", "via"],
+        "type": "object"
       },
       "LockState": {
         "description": "Signature lock status for an [`AnchoredSymbolDto`].",
@@ -5667,6 +5798,16 @@
             },
             "type": "array"
           },
+          "pack_counts": {
+            "additionalProperties": {
+              "format": "uint",
+              "maximum": 18446744073709551615,
+              "minimum": 0,
+              "type": "integer"
+            },
+            "description": "Counts of linked active pack records referencing this component, grouped by `base_schema`.",
+            "type": "object"
+          },
           "parent": {
             "description": "Parent component ID.",
             "type": ["string", "null"]
@@ -6320,6 +6461,12 @@
               "$ref": "#/$defs/MergedImplBinding"
             },
             "type": "object"
+          },
+          "linked_pack_records": {
+            "items": {
+              "$ref": "#/$defs/PackRecord"
+            },
+            "type": "array"
           },
           "measure_bounds": {
             "additionalProperties": {
@@ -7218,6 +7365,61 @@
         "required": ["component"],
         "type": "object"
       },
+      "PackId": {
+        "description": "Built-in opt-in AEL pack identifiers enabled via `[ael] packs = [...]`.",
+        "enum": ["security", "work"],
+        "type": "string"
+      },
+      "PackRecord": {
+        "additionalProperties": false,
+        "description": "Uniform compiled record emitted by any enabled opt-in pack or `.ael/ext/*.k` subclass.",
+        "properties": {
+          "base_schema": {
+            "description": "Base pack schema collected by `_collect.k` (e.g., `\"work.Item\"`, `\"work.Milestone\"`, `\"security.Label\"`).",
+            "type": "string"
+          },
+          "fields": {
+            "additionalProperties": true,
+            "description": "All non-null scalar, list, map, and repo-local custom fields as deterministic JSON values.",
+            "type": "object"
+          },
+          "id": {
+            "description": "Record slug/identifier when the schema declares a non-empty `id: str` field.",
+            "type": ["string", "null"]
+          },
+          "loc": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/SourceLoc"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Repo-relative source location when statically discovered."
+          },
+          "pack": {
+            "$ref": "#/$defs/PackId",
+            "description": "Owning built-in pack (`security`, `work`, ...)."
+          },
+          "refs": {
+            "additionalProperties": {
+              "items": {
+                "$ref": "#/$defs/EntityKey"
+              },
+              "type": "array"
+            },
+            "description": "All `ael.Ref` (and `[ael.Ref]`) values extracted automatically from `fields`, keyed by field name.",
+            "type": "object"
+          },
+          "schema": {
+            "description": "Concrete schema name as authored (e.g., `\"ext.WorkItem\"`, `\"work.Item\"`, `\"security.Label\"`).",
+            "type": "string"
+          }
+        },
+        "required": ["pack", "schema", "base_schema"],
+        "type": "object"
+      },
       "ParsedBound": {
         "additionalProperties": false,
         "description": "Quantitative threshold bound declared on a `Requirement`, `Constraint`, or `Invariant`.",
@@ -7426,6 +7628,23 @@
             "type": "object"
           }
         ]
+      },
+      "SourceLoc": {
+        "additionalProperties": false,
+        "description": "Source file and 1-based line location of an entity declaration or diagnostic.",
+        "properties": {
+          "file": {
+            "type": "string"
+          },
+          "line": {
+            "format": "uint64",
+            "maximum": 18446744073709551615,
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": ["file", "line"],
+        "type": "object"
       },
       "StateAccess": {
         "description": "Cross-component access policy for a `State` entity matching `schema/ael/arch.k`.",
@@ -8363,7 +8582,11 @@
           "lint/orphan-requirement",
           "lint/unverified-invariant",
           "lint/unverified-measure",
-          "lint/challenged-assumption"
+          "lint/challenged-assumption",
+          "work/duplicate-id",
+          "work/unresolved-ref",
+          "work/dep-cycle",
+          "work/status-mismatch"
         ],
         "type": "string"
       },
@@ -10379,6 +10602,61 @@
         "required": ["component"],
         "type": "object"
       },
+      "PackId": {
+        "description": "Built-in opt-in AEL pack identifiers enabled via `[ael] packs = [...]`.",
+        "enum": ["security", "work"],
+        "type": "string"
+      },
+      "PackRecord": {
+        "additionalProperties": false,
+        "description": "Uniform compiled record emitted by any enabled opt-in pack or `.ael/ext/*.k` subclass.",
+        "properties": {
+          "base_schema": {
+            "description": "Base pack schema collected by `_collect.k` (e.g., `\"work.Item\"`, `\"work.Milestone\"`, `\"security.Label\"`).",
+            "type": "string"
+          },
+          "fields": {
+            "additionalProperties": true,
+            "description": "All non-null scalar, list, map, and repo-local custom fields as deterministic JSON values.",
+            "type": "object"
+          },
+          "id": {
+            "description": "Record slug/identifier when the schema declares a non-empty `id: str` field.",
+            "type": ["string", "null"]
+          },
+          "loc": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/SourceLoc"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Repo-relative source location when statically discovered."
+          },
+          "pack": {
+            "$ref": "#/$defs/PackId",
+            "description": "Owning built-in pack (`security`, `work`, ...)."
+          },
+          "refs": {
+            "additionalProperties": {
+              "items": {
+                "$ref": "#/$defs/EntityKey"
+              },
+              "type": "array"
+            },
+            "description": "All `ael.Ref` (and `[ael.Ref]`) values extracted automatically from `fields`, keyed by field name.",
+            "type": "object"
+          },
+          "schema": {
+            "description": "Concrete schema name as authored (e.g., `\"ext.WorkItem\"`, `\"work.Item\"`, `\"security.Label\"`).",
+            "type": "string"
+          }
+        },
+        "required": ["pack", "schema", "base_schema"],
+        "type": "object"
+      },
       "ParsedBound": {
         "additionalProperties": false,
         "description": "Quantitative threshold bound declared on a `Requirement`, `Constraint`, or `Invariant`.",
@@ -10545,6 +10823,12 @@
             },
             "type": "array"
           },
+          "linked_pack_records": {
+            "items": {
+              "$ref": "#/$defs/PackRecord"
+            },
+            "type": "array"
+          },
           "outgoing": {
             "items": {
               "$ref": "#/$defs/Edge"
@@ -10650,6 +10934,23 @@
             "type": "object"
           }
         ]
+      },
+      "SourceLoc": {
+        "additionalProperties": false,
+        "description": "Source file and 1-based line location of an entity declaration or diagnostic.",
+        "properties": {
+          "file": {
+            "type": "string"
+          },
+          "line": {
+            "format": "uint64",
+            "maximum": 18446744073709551615,
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": ["file", "line"],
+        "type": "object"
       },
       "StateAccess": {
         "description": "Cross-component access policy for a `State` entity matching `schema/ael/arch.k`.",

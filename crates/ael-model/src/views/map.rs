@@ -60,6 +60,9 @@ pub struct MapComponent {
     pub forbids: Vec<String>,
     /// The statement on one line.
     pub statement: String,
+    /// Counts of linked active pack records referencing this component, grouped by `base_schema`.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub pack_counts: BTreeMap<String, usize>,
 }
 
 /// A constraint or a system-wide invariant.
@@ -221,8 +224,25 @@ impl MapComponent {
                 .map(|forbid| forbid.key().id.to_string())
                 .collect(),
             statement: one_line(&entity.statement),
+            pack_counts: component_pack_counts(graph, &entity.key),
         }
     }
+}
+
+fn component_pack_counts(graph: &Graph, key: &EntityKey) -> BTreeMap<String, usize> {
+    let mut counts: BTreeMap<String, usize> = BTreeMap::new();
+    for record in graph.pack_records_for(key) {
+        if let Some(status) = record
+            .fields
+            .get("status")
+            .and_then(serde_json::Value::as_str)
+            && matches!(status, "done" | "closed" | "completed" | "wontfix")
+        {
+            continue;
+        }
+        *counts.entry(record.base_schema.clone()).or_default() += 1;
+    }
+    counts
 }
 
 impl MapRule {

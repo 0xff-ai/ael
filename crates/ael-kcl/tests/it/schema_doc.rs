@@ -474,8 +474,8 @@ fn render_compact_index_is_concise_complete_and_deterministic() {
         "render_compact_index() must be deterministic"
     );
     assert!(
-        index.len() < 8_192,
-        "compact index must stay under 8 KB, got {} bytes",
+        index.len() < 10_240,
+        "compact index must stay under 10 KB, got {} bytes",
         index.len()
     );
 

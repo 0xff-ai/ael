@@ -12,8 +12,10 @@ use crate::entity::{
     Bound, CodeRef, ComponentForbid, Confidentiality, ConfigGate, ConfigTiming, DataIntegrity,
     Effect, Entity, EntityBody, EntityKey, EntityKind, FileRef, ImplBinding, InvariantCategory,
     InvariantRef, LabelRef, MergedImplBinding, MergedSecurityBinding, PackId, Privilege,
-    SecurityBinding, SymbolRef, TradeoffSpec, VerifierAnchor, VerifierRef,
+    SecurityBinding, SymbolRef, TradeoffSpec, VerifierAnchor, VerifierRef, WorkItem, WorkMilestone,
 };
+use crate::pack::PackRecord;
+use crate::query::CompiledView;
 use crate::rule::Rule;
 use crate::rules::RuleRunner;
 
@@ -225,6 +227,17 @@ pub struct Graph {
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     #[serde_as(as = "BTreeMap<DisplayFromStr, _>")]
     pub security_bindings: BTreeMap<EntityKey, MergedSecurityBinding>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub work_milestones: BTreeMap<String, WorkMilestone>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub work_items: BTreeMap<String, WorkItem>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub pack_records: Vec<PackRecord>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    #[serde_as(as = "BTreeMap<DisplayFromStr, _>")]
+    pub reverse_pack_refs: BTreeMap<EntityKey, Vec<usize>>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub views: BTreeMap<String, CompiledView>,
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     pub enabled_packs: BTreeSet<PackId>,
     pub diagnostics: Vec<Diagnostic>,
@@ -276,6 +289,70 @@ impl Graph {
         entities: Vec<Entity>,
         impl_binds: Vec<ImplBinding>,
         security_binds: Vec<SecurityBinding>,
+        enabled_packs: BTreeSet<PackId>,
+        diagnostics: Vec<Diagnostic>,
+    ) -> Self {
+        Self::build_with_packs(
+            entities,
+            impl_binds,
+            security_binds,
+            Vec::new(),
+            Vec::new(),
+            enabled_packs,
+            diagnostics,
+        )
+    }
+
+    /// Build a validated graph from evaluated entities, `impl.Bind` overlays, `security.Label`
+    /// overlays, `packs.work` milestones/items, enabled packs, and pre-existing diagnostics.
+    #[must_use]
+    pub fn build_with_packs(
+        entities: Vec<Entity>,
+        impl_binds: Vec<ImplBinding>,
+        security_binds: Vec<SecurityBinding>,
+        work_milestones_raw: Vec<WorkMilestone>,
+        work_items_raw: Vec<WorkItem>,
+        enabled_packs: BTreeSet<PackId>,
+        diagnostics: Vec<Diagnostic>,
+    ) -> Self {
+        let mut pack_records = Vec::with_capacity(
+            security_binds.len() + work_milestones_raw.len() + work_items_raw.len(),
+        );
+        for bind in &security_binds {
+            pack_records.push(PackRecord::from_security_binding(bind));
+        }
+        for milestone in &work_milestones_raw {
+            pack_records.push(PackRecord::from_work_milestone(milestone));
+        }
+        for item in &work_items_raw {
+            pack_records.push(PackRecord::from_work_item(item));
+        }
+        Self::build_with_pack_records(
+            entities,
+            impl_binds,
+            security_binds,
+            work_milestones_raw,
+            work_items_raw,
+            pack_records,
+            enabled_packs,
+            diagnostics,
+        )
+    }
+
+    /// Build a validated graph from evaluated entities, typed pack overlays, uniform
+    /// [`PackRecord`] entries, enabled packs, and pre-existing diagnostics.
+    #[must_use]
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "typed pack overlays remain alongside uniform PackRecord until specialized rules migrate"
+    )]
+    pub fn build_with_pack_records(
+        entities: Vec<Entity>,
+        impl_binds: Vec<ImplBinding>,
+        security_binds: Vec<SecurityBinding>,
+        work_milestones_raw: Vec<WorkMilestone>,
+        work_items_raw: Vec<WorkItem>,
+        mut pack_records: Vec<PackRecord>,
         enabled_packs: BTreeSet<PackId>,
         mut diagnostics: Vec<Diagnostic>,
     ) -> Self {
@@ -545,12 +622,80 @@ impl Graph {
             edges.dedup();
         }
 
+        let mut work_milestones: BTreeMap<String, WorkMilestone> = BTreeMap::new();
+        for milestone in work_milestones_raw {
+            if work_milestones.contains_key(&milestone.id) {
+                diagnostics.push(
+                    Diagnostic::new(
+                        Rule::WorkDuplicateId,
+                        format!("duplicate work.Milestone `{}`", milestone.id),
+                    )
+                    .with_loc(milestone.loc.clone()),
+                );
+            } else {
+                work_milestones.insert(milestone.id.clone(), milestone);
+            }
+        }
+
+        let mut work_items: BTreeMap<String, WorkItem> = BTreeMap::new();
+        for item in work_items_raw {
+            if work_items.contains_key(&item.id) {
+                diagnostics.push(
+                    Diagnostic::new(
+                        Rule::WorkDuplicateId,
+                        format!("duplicate work.Item `{}`", item.id),
+                    )
+                    .with_loc(item.loc.clone()),
+                );
+            } else {
+                work_items.insert(item.id.clone(), item);
+            }
+        }
+
+        // Sort uniform pack records deterministically and build the automatic `ael.Ref` reverse index.
+        pack_records.sort_by(|a, b| {
+            a.pack
+                .cmp(&b.pack)
+                .then_with(|| a.base_schema.cmp(&b.base_schema))
+                .then_with(|| a.id.cmp(&b.id))
+                .then_with(|| a.schema.cmp(&b.schema))
+                .then_with(|| {
+                    a.refs
+                        .values()
+                        .next()
+                        .and_then(|v| v.first())
+                        .cmp(&b.refs.values().next().and_then(|v| v.first()))
+                })
+                .then_with(|| {
+                    a.loc
+                        .as_ref()
+                        .map(|l| (&l.file, l.line))
+                        .cmp(&b.loc.as_ref().map(|l| (&l.file, l.line)))
+                })
+        });
+        let mut reverse_pack_refs: BTreeMap<EntityKey, Vec<usize>> = BTreeMap::new();
+        for (idx, record) in pack_records.iter().enumerate() {
+            let mut seen = BTreeSet::new();
+            for keys in record.refs.values() {
+                for key in keys {
+                    if entity_map.contains_key(key) && seen.insert(key) {
+                        reverse_pack_refs.entry(key.clone()).or_default().push(idx);
+                    }
+                }
+            }
+        }
+
         let mut graph = Self {
             entities: entity_map,
             forward,
             reverse,
             impl_bindings,
             security_bindings,
+            work_milestones,
+            work_items,
+            pack_records,
+            reverse_pack_refs,
+            views: BTreeMap::new(),
             enabled_packs,
             diagnostics: Vec::new(),
         };
@@ -558,6 +703,25 @@ impl Graph {
         RuleRunner::new(&graph, &mut diagnostics).run_all();
         graph.diagnostics = diagnostics;
         graph
+    }
+
+    /// Iterate over all uniform [`PackRecord`]s that reference `key` in any `ael.Ref` field.
+    pub fn pack_records_for(&self, key: &EntityKey) -> impl Iterator<Item = &PackRecord> {
+        self.reverse_pack_refs
+            .get(key)
+            .into_iter()
+            .flatten()
+            .filter_map(|&idx| self.pack_records.get(idx))
+    }
+
+    /// Iterate over all [`PackRecord`]s matching `schema` (either `base_schema` or concrete `schema`).
+    pub fn pack_records_by_schema<'a>(
+        &'a self,
+        schema: &'a str,
+    ) -> impl Iterator<Item = &'a PackRecord> {
+        self.pack_records
+            .iter()
+            .filter(move |record| record.matches_schema(schema))
     }
 
     /// Repo-relative ownership globs attached to `key` via `impl.Bind.owns`.

@@ -2050,8 +2050,9 @@ fn missing_ael_dir_hint_help_surface_and_quiet_broken_pipe_handling() {
     assert_eq!(
         listed,
         [
-            "setup", "skill", "map", "contract", "inspect", "history", "check", "diff", "watch",
-            "lock", "scan", "vet", "init", "doc", "dev", "hook", "serve", "doctor", "help",
+            "setup", "skill", "map", "contract", "inspect", "query", "history", "check", "diff",
+            "watch", "lock", "scan", "vet", "init", "doc", "dev", "hook", "serve", "doctor",
+            "help",
         ],
         "{root_help}"
     );
@@ -5760,5 +5761,233 @@ impl.Bind(ref.component("fixture").operation("tick")) { verified_by = [impl.file
     assert_eq!(
         vet["gaps"]["next_command"],
         "ael vet --section gaps --offset 1 --limit 1 --component fixture"
+    );
+}
+
+#[test]
+fn query_and_pack_surfacing_across_inspect_contract_and_map() {
+    let repo = TestRepo::non_git();
+    repo.with_kcl_mod("pack_surf", &["security", "work"])
+        .spec(
+            "system.k",
+            r#"import ael
+import ael.impl
+import ael.ref
+import packs.security as security
+
+ael.Component("engine") { title = "Engine", statement = "Core engine." }
+ael.Invariant("no_bypass") {
+    title = "No bypass"
+    statement = "Checks never bypass."
+    category = "security"
+    scope = [ref.component("engine")]
+}
+impl.Bind(ref.component("engine")) { owns = [impl.glob("src/**")] }
+security.Label(ref.component("engine")) { privilege = "internal" }
+"#,
+        )
+        .spec(
+            "work/items.k",
+            r#"import ael.ref
+import packs.work as work
+
+work.Item("urgent_fix") {
+    title = "Urgent fix"
+    statement = "Fix bypass in engine."
+    kind = "bug"
+    priority = "p0"
+    status = "ready"
+    targets = [ref.component("engine")]
+}
+
+work.Item("low_chore") {
+    title = "Low chore"
+    statement = "Minor cleanup."
+    kind = "chore"
+    priority = "p3"
+    status = "proposed"
+    targets = [ref.component("engine")]
+}
+
+work.Item("completed_p0") {
+    title = "Done p0"
+    statement = "Already finished."
+    kind = "bug"
+    priority = "p0"
+    status = "done"
+    targets = [ref.component("engine")]
+}
+"#,
+        )
+        .write("src/lib.rs", "pub fn run() {}\n");
+
+    // 1. `ael query` with --where, --target, and --jsonl filters accurately.
+    let q_out = run_ael(
+        repo.root(),
+        &[
+            "query",
+            "work.Item",
+            "--where",
+            "priority=p0",
+            "--where",
+            "status!=done",
+            "--target",
+            "component.engine",
+            "--jsonl",
+        ],
+    );
+    assert!(q_out.status.success(), "{q_out:?}");
+    let lines: Vec<Value> = String::from_utf8_lossy(&q_out.stdout)
+        .lines()
+        .map(|l| serde_json::from_str(l).expect("valid jsonl"))
+        .collect();
+    assert_eq!(lines.len(), 1);
+    assert_eq!(lines[0]["id"], "urgent_fix");
+
+    // Unknown --target exits 2.
+    let bad_target = run_ael(
+        repo.root(),
+        &["query", "work.Item", "--target", "component.nonexistent"],
+    );
+    assert_eq!(bad_target.status.code(), Some(2));
+
+    // 2. `ael contract` surfaces active p0/p1 work items while omitting done, p3, and security.Label.
+    let contract = run_ael(repo.root(), &["contract", "src/lib.rs"]);
+    assert!(contract.status.success(), "{contract:?}");
+    let contract_md = String::from_utf8_lossy(&contract.stdout);
+    assert!(contract_md.contains("urgent_fix"), "{contract_md}");
+    assert!(!contract_md.contains("low_chore"), "{contract_md}");
+    assert!(!contract_md.contains("completed_p0"), "{contract_md}");
+    assert!(!contract_md.contains("security.Label"), "{contract_md}");
+
+    // 3. `ael inspect` surfaces reverse-indexed records across all enabled packs.
+    let inspect = run_ael(repo.root(), &["inspect", "component.engine"]);
+    assert!(inspect.status.success(), "{inspect:?}");
+    let inspect_md = String::from_utf8_lossy(&inspect.stdout);
+    assert!(
+        inspect_md.contains("## Linked pack records"),
+        "{inspect_md}"
+    );
+    assert!(inspect_md.contains("security.Label"), "{inspect_md}");
+    assert!(inspect_md.contains("urgent_fix"), "{inspect_md}");
+
+    // 4. `ael map` counts active linked pack records per component (excluding done work items).
+    let map = run_ael(repo.root(), &["map", "--json"]);
+    assert!(map.status.success(), "{map:?}");
+    let map_json: Value = serde_json::from_slice(&map.stdout).expect("map json");
+    let counts = &map_json["components"][0]["pack_counts"];
+    assert_eq!(counts["security.Label"], 1);
+    assert_eq!(counts["work.Item"], 2);
+}
+
+#[test]
+fn compile_cached_kcl_views_support_builtin_work_ready_custom_views_and_overrides() {
+    let repo = TestRepo::non_git();
+    repo.with_kcl_mod("views_demo", &["work"])
+        .spec(
+            "system.k",
+            r#"import ael
+
+ael.Component("engine") { title = "Engine", statement = "Core engine." }
+ael.Component("cli") { title = "CLI", statement = "CLI surface." }
+"#,
+        )
+        .spec(
+            "work/items.k",
+            r#"import ael
+import ael.ref
+import packs.work as work
+
+work.Item("done_dep") {
+    title = "Finished prerequisite"
+    statement = "Already landed."
+    kind = "feature"
+    priority = "p1"
+    status = "done"
+    targets = [ref.component("engine")]
+}
+
+work.Item("unblocked_p0") {
+    title = "Unblocked P0"
+    statement = "Depends only on done_dep."
+    kind = "bug"
+    priority = "p0"
+    status = "ready"
+    depends_on = [work.item("done_dep")]
+    targets = [ref.component("engine")]
+}
+
+work.Item("blocked_on_open") {
+    title = "Blocked item"
+    statement = "Depends on unblocked_p0 which is not done."
+    kind = "feature"
+    priority = "p0"
+    status = "ready"
+    depends_on = [work.item("unblocked_p0")]
+    targets = [ref.component("cli")]
+}
+
+work.Item("explicitly_blocked") {
+    title = "Blocked status"
+    statement = "Waiting on external decision."
+    kind = "chore"
+    priority = "p0"
+    status = "blocked"
+    blocked_reason = "Waiting on review."
+    targets = [ref.component("engine")]
+}
+
+ael.View("p0_items") {
+    description = "All P0 items regardless of dependency state."
+    records = [i for i in work.Item.instances(True) if i.priority == "p0"]
+}
+"#,
+        );
+
+    // 1. Built-in `work.ready` includes only open items whose depends_on are all `done`.
+    let ready_out = run_ael(repo.root(), &["query", "--view", "work.ready", "--jsonl"]);
+    assert!(ready_out.status.success(), "{ready_out:?}");
+    let ready_ids: Vec<String> = String::from_utf8_lossy(&ready_out.stdout)
+        .lines()
+        .map(|l| {
+            serde_json::from_str::<Value>(l).unwrap()["id"]
+                .as_str()
+                .unwrap()
+                .to_owned()
+        })
+        .collect();
+    assert_eq!(ready_ids, vec!["unblocked_p0"]);
+
+    // 2. Repo-defined `ael.View("p0_items")` supports `--target` and `--where` layering.
+    let custom_out = run_ael(
+        repo.root(),
+        &[
+            "query",
+            "--view",
+            "p0_items",
+            "--target",
+            "component.cli",
+            "--jsonl",
+        ],
+    );
+    assert!(custom_out.status.success(), "{custom_out:?}");
+    let custom_ids: Vec<String> = String::from_utf8_lossy(&custom_out.stdout)
+        .lines()
+        .map(|l| {
+            serde_json::from_str::<Value>(l).unwrap()["id"]
+                .as_str()
+                .unwrap()
+                .to_owned()
+        })
+        .collect();
+    assert_eq!(custom_ids, vec!["blocked_on_open"]);
+
+    // 3. Unknown view exits 2 and lists available views.
+    let missing = run_ael(repo.root(), &["query", "--view", "nonexistent"]);
+    assert_eq!(missing.status.code(), Some(2));
+    let stderr = String::from_utf8_lossy(&missing.stderr);
+    assert!(
+        stderr.contains("work.ready") && stderr.contains("p0_items"),
+        "{stderr}"
     );
 }

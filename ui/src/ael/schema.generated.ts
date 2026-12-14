@@ -109,6 +109,10 @@ export const Rule = z.enum([
   'lint/unverified-invariant',
   'lint/unverified-measure',
   'lint/challenged-assumption',
+  'work/duplicate-id',
+  'work/unresolved-ref',
+  'work/dep-cycle',
+  'work/status-mismatch',
 ]);
 export type Rule = z.infer<typeof Rule>;
 
@@ -791,6 +795,20 @@ export const MergedImplBinding = z.strictObject({
 });
 export type MergedImplBinding = z.infer<typeof MergedImplBinding>;
 
+export const PackId = z.enum(['security', 'work']);
+export type PackId = z.infer<typeof PackId>;
+
+export const PackRecord = z.strictObject({
+  base_schema: z.string(),
+  fields: safeRecord(jsonValue).optional(),
+  id: z.string().nullable().optional(),
+  loc: z.union([SourceLoc, z.null()]).optional(),
+  pack: PackId,
+  refs: safeRecord(z.array(EntityKey)).optional(),
+  schema: z.string(),
+});
+export type PackRecord = z.infer<typeof PackRecord>;
+
 export const OperationFootprint = z.strictObject({
   calls: z.array(EntityKey).refine(uniqueItems, 'Expected unique items').optional(),
   config_gates: z.array(ConfigGateSpec).optional(),
@@ -860,6 +878,7 @@ export const ContextEnvelope = z.strictObject({
   entities: z.array(Entity),
   entity_bounds: safeRecord(z.array(ParsedBound)).optional(),
   impl_bindings: safeRecord(MergedImplBinding).optional(),
+  linked_pack_records: z.array(PackRecord).optional(),
   measure_bounds: safeRecord(z.array(ParsedBound)).optional(),
   operation_footprints: z.array(OperationFootprint).optional(),
   resolved_anchors: z.array(ResolvedAnchor),
@@ -1076,6 +1095,7 @@ export const RuleCategory = z.enum([
   'spec',
   'arch',
   'security',
+  'work',
   'bind',
   'drift',
   'lock',
@@ -1206,6 +1226,17 @@ export type ForbidRuleDto = z.infer<typeof ForbidRuleDto>;
 export const FileKind = z.enum(['directory', 'source', 'test', 'other']);
 export type FileKind = z.infer<typeof FileKind>;
 
+export const LinkedPackRecordDto = z.strictObject({
+  base_schema: z.string(),
+  id: z.string().nullable().optional(),
+  priority: z.string().nullable().optional(),
+  schema: z.string(),
+  status: z.string().nullable().optional(),
+  title: z.string().nullable().optional(),
+  via: z.string(),
+});
+export type LinkedPackRecordDto = z.infer<typeof LinkedPackRecordDto>;
+
 export const OperationContractDto = z.strictObject({
   description: z.string().nullable().optional(),
   direct_effects: z.array(Effect).refine(uniqueItems, 'Expected unique items').optional(),
@@ -1254,6 +1285,7 @@ export const EditContract = z.strictObject({
   forbids: z.array(ForbidRuleDto).optional(),
   invariants: z.array(ScopedRuleDto).optional(),
   kind: FileKind,
+  linked_records: z.array(LinkedPackRecordDto).optional(),
   notes: z.array(ContractNoteDto).optional(),
   operations: safeRecord(OperationContractDto).optional(),
   owners: z.array(OwnerRef),
@@ -1513,6 +1545,9 @@ export const MapComponent = z.strictObject({
   forbids: z.array(z.string()).optional(),
   id: z.string(),
   owns: z.array(z.string()).optional(),
+  pack_counts: safeRecord(
+    z.number().min(0).max(18446744073709552000).refine(Number.isInteger, 'Expected an integer'),
+  ).optional(),
   parent: z.string().nullable().optional(),
   statement: z.string(),
 });
@@ -2137,6 +2172,7 @@ export const ShowEntityDetail = z.strictObject({
     })
     .optional(),
   incoming: z.array(Edge).optional(),
+  linked_pack_records: z.array(PackRecord).optional(),
   outgoing: z.array(Edge).optional(),
   security_binding: z
     .strictObject({

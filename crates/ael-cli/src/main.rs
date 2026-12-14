@@ -27,7 +27,7 @@ use ael_engine::{
     init_workspace_with_auto_ignores,
 };
 use ael_model::diff::render_change_rules_help;
-use ael_model::{EntityKey, EntityKind, PackId, Rule};
+use ael_model::{EntityKey, EntityKind, PackId, Rule, WhereFilter};
 use anyhow::{Context, Result};
 use clap::{ArgGroup, Args, Parser, Subcommand, ValueEnum};
 use serde::Deserialize;
@@ -176,6 +176,32 @@ struct InspectArgs {
 }
 
 #[derive(Args)]
+struct QueryArgs {
+    /// Core entity kind (`Invariant`, `Component`), pack schema (`work.Item`, `security.Label`),
+    /// or repo-local `.ael/ext/` subclass (`ext.WorkItem`). Omit to list available schemas and views.
+    #[arg(value_name = "SCHEMA", conflicts_with = "view")]
+    schema: Option<String>,
+    /// Query a compile-cached named KCL view (e.g. `work.ready`) declared by a pack or `ael.View`.
+    #[arg(long, value_name = "VIEW", conflicts_with = "schema")]
+    view: Option<String>,
+    /// Filter records by field predicate (`field=val`, `field!=val`, or `field~=val`). Repeatable (AND).
+    #[arg(long = "where", value_name = "EXPR")]
+    filters: Vec<WhereFilter>,
+    /// Keep only records referencing or connected to this entity (`component.ael_engine` or ID). Repeatable (AND).
+    #[arg(long = "target", value_name = "ENTITY")]
+    targets: Vec<String>,
+    /// Print JSON instead of Markdown.
+    #[arg(long, conflicts_with = "jsonl")]
+    json: bool,
+    /// Print one compact JSON record per line (ideal for piping into `jq`).
+    #[arg(long, conflicts_with = "json")]
+    jsonl: bool,
+    /// Pretty-print JSON output.
+    #[arg(long, requires = "json")]
+    pretty: bool,
+}
+
+#[derive(Args)]
 struct HistoryArgs {
     /// Entity keys or ids. `-` reads a list from stdin. A JSON object names its entity
     /// in `entity`, or is an entity key itself.
@@ -296,6 +322,12 @@ enum Commands {
     /// verifiers, anchors and rationale. Exit code 2 means nothing
     /// matched.
     Inspect(InspectArgs),
+    /// Query core entities, opt-in pack records, or `.ael/ext/` subclasses in memory.
+    ///
+    /// Runs against the compiled graph without invoking KCL per query. Supports repeatable
+    /// `--where field=val` (`=`, `!=`, `~=`) and `--target <entity>` filters plus `--jsonl` for
+    /// piping into `jq`. Omit `<SCHEMA>` to list every queryable schema and its record count.
+    Query(QueryArgs),
     /// Explain entities: their decisions, rejected alternatives, active changes, and the commits
     /// that touched their spec.
     ///
@@ -819,6 +851,7 @@ fn dispatch(
         }
         Commands::Contract(args) => contract(root, args, use_daemon, out),
         Commands::Inspect(args) => inspect(root, args, use_daemon, out),
+        Commands::Query(args) => query(root, args, out),
         Commands::History(args) => history(root, args, use_daemon, out),
         Commands::Dev(DevCommand::JsonSchema {
             name,
@@ -1007,6 +1040,50 @@ fn inspect(
         return Ok(ExitCode::from(USAGE_OR_LOOKUP_EXIT_CODE));
     }
     write_report(out, output.json, output.pretty, &envelope, || markdown)?;
+    Ok(ExitCode::SUCCESS)
+}
+
+fn query(root: &Path, args: QueryArgs, out: &mut impl Write) -> Result<ExitCode> {
+    let mut engine = open_engine(root)?;
+    let result = if let Some(view) = args.view {
+        engine.query_view(&view, &args.filters, &args.targets)
+    } else if let Some(schema) = args.schema {
+        engine.query(&schema, &args.filters, &args.targets)
+    } else {
+        let schemas = engine.query_schemas()?;
+        let views = engine.query_views()?;
+        if args.jsonl {
+            for item in &schemas {
+                write_json(out, item, false)?;
+            }
+        } else if args.json {
+            let payload = serde_json::json!({ "schemas": schemas, "views": views });
+            write_json(out, &payload, args.pretty)?;
+        } else {
+            out.write_all(
+                render::query::render_schemas_and_views_markdown(&schemas, &views).as_bytes(),
+            )?;
+        }
+        return Ok(ExitCode::SUCCESS);
+    };
+
+    let report = match result {
+        Ok(report) => report,
+        Err(err @ (EngineError::EntityResolution(_) | EngineError::InvalidInput(_))) => {
+            eprintln!("error: {err}");
+            return Ok(ExitCode::from(USAGE_OR_LOOKUP_EXIT_CODE));
+        }
+        Err(err) => return Err(err.into()),
+    };
+    if args.jsonl {
+        for record in &report.records {
+            write_json(out, record, false)?;
+        }
+    } else {
+        write_report(out, args.json, args.pretty, &report, || {
+            render::query::render_query_markdown(&report)
+        })?;
+    }
     Ok(ExitCode::SUCCESS)
 }
 

@@ -10,7 +10,7 @@ import packs.security as security
 
 ext.AelContract("engine_session_api") {
     title = "Stateful Engine Session API"
-    statement = "Synchronous Rust facade exposing check, lock, edit_contracts, map, show, context, diff, history, scan_report, scan_anchors, and vet over split cached layers."
+    statement = "Synchronous Rust facade exposing check, lock, edit_contracts, map, show, context, query, diff, history, scan_report, scan_anchors, and vet over split cached layers."
     mechanism = "api"
     contract_surface = "rust_api"
     schema_synced = True
@@ -89,7 +89,7 @@ ext.AelConfig(ref.component("ael_engine"), "ignore_globs") {
 
 ael.Invariant("readonly_spec_fail_closed") {
     title = "Unaccepted `.ael/` edits fail closed before normal check pass"
-    statement = "Whenever the Git base contains `.ael/**/*.k`, any tracked diff or untracked file under `.ael/` (outside `.ael/.gen/`) returns `CheckOutcome::ReadonlySpecBlocked` unless explicitly accepted—and accepting a spec edit never downgrades any other error."
+    statement = "Whenever the Git base contains `.ael/**/*.k`, any tracked diff or untracked file under `.ael/` (outside `.ael/.gen/` and AST-verified pure `packs.work` files under `.ael/work/*.k` when `packs.work` is enabled in base `kcl.mod`) returns `CheckOutcome::ReadonlySpecBlocked` unless explicitly accepted—and accepting a spec edit never downgrades any other error."
     rationale = "Stops agents from bypassing failing checks by mutating `.ael/` or planting untracked spec files or Git index flags."
     category = "security"
     scope = [ref.component("ael_engine")]

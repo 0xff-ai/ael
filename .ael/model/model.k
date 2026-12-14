@@ -4,12 +4,12 @@ import ael.ref
 import ext
 
 # ---------------------------------------------------------------------------
-# ael_model (R4): Pure domain IR, semantic graph, 29 rules, rename-aware diff, lockfile
+# ael_model (R4): Pure domain IR, semantic graph, 33 rules, rename-aware diff, lockfile
 # ---------------------------------------------------------------------------
 
 ext.AelContract("domain_model_ir") {
     title = "AEL Domain Model IR"
-    statement = "KCL-agnostic Rust types for all 13 entities, typed Refs, Graph, 29 Rule slugs, Diagnostics, Change waivers, and GraphDiff."
+    statement = "KCL-agnostic Rust types for all 13 entities, typed Refs, Graph, opt-in pack records, 33 Rule slugs, Diagnostics, Change waivers, and GraphDiff."
     mechanism = "api"
     contract_surface = "rust_api"
     schema_synced = True
@@ -33,7 +33,7 @@ ext.AelContract("lockfile_format") {
 
 ext.AelState(ref.component("ael_model"), "semantic_graph") {
     title = "Compiled semantic graph"
-    statement = "Immutable in-memory BTreeMap entity store with reverse indices, merged impl/security bindings, and computed static diagnostics."
+    statement = "Immutable in-memory BTreeMap entity store with reverse indices, merged impl/security bindings, uniform PackRecord table with automatic ael.Ref reverse_pack_refs, and computed static diagnostics."
     form = "model"
     persistence = "memory"
     access = "shared_read"
@@ -59,7 +59,7 @@ ael.Invariant("semantic_diff_separates_breaking_from_prose") {
 
 ext.AelOp(ref.component("ael_model"), "build_and_check_graph") {
     title = "Build and check semantic graph"
-    statement = "Constructs Graph from entities, impl/security bindings, and enabled packs, then evaluates all static spec, arch, security/taint, and lint rules."
+    statement = "Constructs Graph from entities, impl/security bindings, work milestones/items, and enabled packs, then evaluates all static spec, arch, security/taint, work, and lint rules."
     interface = ref.interface("domain_model_ir")
     runtime_context = "pure_sync"
     determinism = "deterministic"
@@ -129,11 +129,18 @@ impl.Bind(ref.interface("lockfile_format")) {
 }
 
 impl.Bind(ref.component("ael_model").state("semantic_graph")) {
-    code = [impl.symbol("Graph", file = "crates/ael-model/src/graph.rs")]
+    code = [
+        impl.symbol("Graph", file = "crates/ael-model/src/graph.rs")
+        impl.symbol("PackRecord", file = "crates/ael-model/src/pack.rs")
+    ]
 }
 
 impl.Bind(ref.component("ael_model").operation("build_and_check_graph")) {
-    code = [impl.symbol("Graph::build_with_overlays", file = "crates/ael-model/src/graph.rs")]
+    code = [
+        impl.symbol("Graph::build_with_overlays", file = "crates/ael-model/src/graph.rs")
+        impl.symbol("Graph::build_with_packs", file = "crates/ael-model/src/graph.rs")
+        impl.symbol("Graph::build_with_pack_records", file = "crates/ael-model/src/graph.rs")
+    ]
     verified_by = [
         impl.symbol("arch_forbids_effects_and_invariant_coverage_cases", file = "crates/ael-model/src/tests.rs")
         impl.symbol("security_taint_cases", file = "crates/ael-model/src/tests.rs")

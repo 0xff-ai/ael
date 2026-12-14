@@ -73,4 +73,15 @@ _Legend: {{ legend }}._
 - {{ gate }}
 {%- endfor %}
 {%- endif %}
+{%- if !linked_pack_groups.is_empty() %}
+
+## Linked pack records
+{% for (schema, items) in linked_pack_groups %}
+
+### `{{ schema }}` ({{ items.len() }})
+{% for line in items.iter() %}
+- {{ line }}
+{%- endfor %}
+{%- endfor %}
+{%- endif %}
 {%- endif %}

@@ -306,6 +306,7 @@ fn build_graph_report(root: &Path, ws: &Workspace, compile_errors: &[String]) ->
             tradeoffs: graph.tradeoffs_for(&entity.key),
             outgoing: graph.outgoing(&entity.key).to_vec(),
             incoming: graph.incoming(&entity.key).to_vec(),
+            linked_pack_records: graph.pack_records_for(&entity.key).cloned().collect(),
         })
         .collect();
 
@@ -723,6 +724,12 @@ fn build_file_contract(
     };
 
     let mut contract = EditContract {
+        linked_records: ael_model::views::contract::relevant_linked_pack_records(
+            graph,
+            &primary,
+            &local,
+            rules.invariants.keys().copied(),
+        ),
         kind,
         exists,
         owners,

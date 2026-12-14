@@ -302,6 +302,95 @@ pub enum ConcurrencyModel {
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub enum PackId {
     Security,
+    Work,
+}
+
+/// Priority tier for a `work.Item` matching `schema/packs/work/work.k`.
+#[derive(
+    Debug,
+    Clone,
+    Copy,
+    PartialEq,
+    Eq,
+    PartialOrd,
+    Ord,
+    Hash,
+    Serialize,
+    Deserialize,
+    AsRefStr,
+    Display,
+    EnumString,
+    IntoStaticStr,
+    VariantArray,
+)]
+#[serde(rename_all = "snake_case")]
+#[strum(serialize_all = "snake_case")]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+pub enum WorkPriority {
+    P0,
+    P1,
+    P2,
+    P3,
+}
+
+/// Lifecycle state for a `work.Item` matching `schema/packs/work/work.k`.
+#[derive(
+    Debug,
+    Clone,
+    Copy,
+    Default,
+    PartialEq,
+    Eq,
+    PartialOrd,
+    Ord,
+    Hash,
+    Serialize,
+    Deserialize,
+    AsRefStr,
+    Display,
+    EnumString,
+    IntoStaticStr,
+    VariantArray,
+)]
+#[serde(rename_all = "snake_case")]
+#[strum(serialize_all = "snake_case")]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+pub enum WorkStatus {
+    #[default]
+    Proposed,
+    Ready,
+    InProgress,
+    Blocked,
+    Deferred,
+    Done,
+}
+
+/// Classification of a `work.Item` matching `schema/packs/work/work.k`.
+#[derive(
+    Debug,
+    Clone,
+    Copy,
+    PartialEq,
+    Eq,
+    PartialOrd,
+    Ord,
+    Hash,
+    Serialize,
+    Deserialize,
+    AsRefStr,
+    Display,
+    EnumString,
+    IntoStaticStr,
+    VariantArray,
+)]
+#[serde(rename_all = "snake_case")]
+#[strum(serialize_all = "snake_case")]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+pub enum WorkItemKind {
+    Bug,
+    Feature,
+    Chore,
+    Research,
 }
 
 /// Runtime hazard classification for `Operation.effects` and `Flow.effects`.

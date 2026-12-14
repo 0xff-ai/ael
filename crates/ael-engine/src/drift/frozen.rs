@@ -132,19 +132,58 @@ impl GitRepo<'_> {
             }
         };
 
+        // When the base commit's `.ael/kcl.mod` enables `packs.work`, agents may add, edit, or
+        // prune pure `work.Item` / `work.Milestone` `.k` files under `.ael/work/` without tripping
+        // `spec/readonly`. Any attempt to smuggle non-work entities, bindings, schema
+        // definitions, symlinks, or invalid KCL fails closed.
+        let work_pack_writable = expected
+            .get("kcl.mod")
+            .and_then(|bytes| std::str::from_utf8(bytes).ok())
+            .is_some_and(ael_kcl::manifest_enables_work_pack);
+        let base_ext_sources: Vec<(String, String)> = if work_pack_writable {
+            expected
+                .iter()
+                .filter(|(rel, _)| rel.starts_with("ext/") && rel.ends_with(".k"))
+                .filter_map(|(rel, bytes)| {
+                    std::str::from_utf8(bytes)
+                        .ok()
+                        .map(|src| (format!(".ael/{rel}"), src.to_owned()))
+                })
+                .collect()
+        } else {
+            Vec::new()
+        };
+
+        let pure_work = |rel: &str, bytes: &[u8]| {
+            work_pack_writable
+                && is_work_k_rel(rel)
+                && std::str::from_utf8(bytes).is_ok_and(|src| {
+                    ael_kcl::is_pure_work_pack_kcl_source(
+                        &format!(".ael/{rel}"),
+                        src,
+                        &base_ext_sources,
+                    )
+                })
+        };
+
         for (rel, expected_bytes) in &expected {
             if !ael_dir_ok {
                 offending.insert(format!(".ael/{rel}"));
                 continue;
             }
             let disk_path = ael_dir.join(rel);
-            let unchanged = match fs::symlink_metadata(&disk_path) {
-                Ok(meta) if !meta.file_type().is_symlink() && meta.is_file() => {
-                    fs::read(&disk_path).ok().as_deref() == Some(expected_bytes.as_slice())
+            // A work directory can also contain protected declarations in the base.
+            let allowed = match fs::symlink_metadata(&disk_path) {
+                Ok(meta) if meta.is_file() => fs::read(&disk_path).is_ok_and(|bytes| {
+                    &bytes == expected_bytes
+                        || (pure_work(rel, expected_bytes) && pure_work(rel, &bytes))
+                }),
+                Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
+                    pure_work(rel, expected_bytes)
                 }
                 _ => false,
             };
-            if !unchanged {
+            if !allowed {
                 offending.insert(format!(".ael/{rel}"));
             }
         }
@@ -176,12 +215,18 @@ impl GitRepo<'_> {
                 if entry.file_type().is_dir() {
                     continue;
                 }
-                let is_expected_utf8 = rel_path
-                    .to_str()
-                    .map(normalize_repo_path)
-                    .is_some_and(|s| expected.contains_key(s.as_ref()));
+                let rel_utf8 = rel_path.to_str().map(normalize_repo_path);
+                let is_expected_utf8 = rel_utf8
+                    .as_deref()
+                    .is_some_and(|s| expected.contains_key(s));
                 if !is_expected_utf8 {
-                    offending.insert(format!(".ael/{rel_norm}"));
+                    let allowed_new_work_file = work_pack_writable
+                        && entry.file_type().is_file()
+                        && rel_utf8.as_deref().is_some_and(is_work_k_rel)
+                        && fs::read(entry.path()).is_ok_and(|bytes| pure_work(&rel_norm, &bytes));
+                    if !allowed_new_work_file {
+                        offending.insert(format!(".ael/{rel_norm}"));
+                    }
                 }
             }
         }
@@ -207,4 +252,8 @@ impl GitRepo<'_> {
 fn is_gen_rel(path: &str) -> bool {
     let norm = path.trim_end_matches('/');
     norm == ".gen" || norm.starts_with(".gen/")
+}
+
+fn is_work_k_rel(path: &str) -> bool {
+    path.starts_with("work/") && path.ends_with(".k")
 }

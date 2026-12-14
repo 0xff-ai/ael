@@ -406,6 +406,12 @@ impl<'b, 'a> ContractWorkspace<'b, 'a> {
                 kind,
                 exists: state != PathState::Prospective,
                 notes: contract_notes(graph, &owners, kind, ignored),
+                linked_records: ael_model::views::contract::relevant_linked_pack_records(
+                    graph,
+                    &primary,
+                    &local_entities,
+                    rules.invariants.keys().copied(),
+                ),
                 owners: owners.into_values().collect(),
                 boundaries_enforced,
                 forbids: if boundaries_enforced {

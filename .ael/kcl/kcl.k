@@ -10,7 +10,7 @@ import packs.security as security
 
 ext.AelContract("kcl_ontology_schema") {
     title = "Embedded Four-Facet KCL Ontology"
-    statement = "Embedded KCL definitions for ael.base, ael.intent, ael.arch, ael.behavior, ael.reasoning, ael.ref, ael.impl, ael.change, and packs.security materialized to .ael/.gen/."
+    statement = "Embedded KCL definitions for ael.base, ael.intent, ael.arch, ael.behavior, ael.reasoning, ael.ref, ael.impl, ael.change, packs.security, and packs.work materialized to .ael/.gen/."
     mechanism = "format"
     contract_surface = "kcl_ontology"
     schema_synced = True
@@ -35,7 +35,7 @@ ext.AelContract("kcl_compiler_api") {
 
 ext.AelState(ref.component("ael_kcl"), "portable_compile_cache") {
     title = "Portable on-disk KCL compile cache"
-    statement = "Content-addressed cache (`ael-kcl-workspace-v2`) storing serialized Workspace snapshots keyed by BLAKE3 hash of staged input bytes."
+    statement = "Content-addressed cache (`ael-kcl-workspace-v4`) storing serialized Workspace snapshots keyed by BLAKE3 hash of staged input bytes."
     form = "cache"
     persistence = "disk"
     access = "owner_only"
@@ -194,6 +194,20 @@ ael.Decision("three_pass_isolated_kcl_frontend") {
     }
 }
 
+ael.Decision("open_str_pack_vocabularies") {
+    title = "Open string pack vocabularies with subclass narrowing"
+    statement = "Declare user-customizable pack fields (`kind`, `priority`, `status`) as open `str` on base schemas alongside exported default literal unions so `.ael/ext/*.k` subclasses can narrow or replace them."
+    rationale = "KCL v0.13.3 has no generic type parameters and forbids widening a closed literal union in a subclass, while covariant `str` narrowing gives full static type checking and automatic collection via `Base.instances(True)`."
+    governs = [
+        ref.interface("kcl_ontology_schema")
+        ref.component("ael_model")
+    ]
+    rejected_alternatives = {
+        closed_pack_unions = "Typing base `work.Item` fields with closed literal unions prevents repos from extending or replacing team-specific priorities, kinds, or statuses."
+        kcl_mod_vocab_config = "Moving allowed values into `.ael/kcl.mod` validated only in Rust loses KCL compile-time type checking and editor autocomplete."
+    }
+}
+
 # Security & Code/Verifier Bindings
 
 security.Label(ref.component("ael_kcl").operation("check_import_isolation")) {
@@ -212,10 +226,12 @@ impl.Bind(ref.interface("kcl_ontology_schema")) {
         impl.file("schema/ael/arch.k")
         impl.file("schema/ael/impl/bind.k")
         impl.file("schema/packs/security/label.k")
+        impl.file("schema/packs/work/work.k")
     ]
     verified_by = [
         impl.symbol("embedded_ontology_and_pack_files_match_disk", file = "crates/ael-kcl/tests/it/ontology_parity.rs")
         impl.symbol("ontology_kcl_checks_reject_invalid_declarations", file = "crates/ael-kcl/tests/it/compiler_pipeline.rs")
+        impl.symbol("work_pack_extensible_subclasses_and_rules_e2e", file = "crates/ael-kcl/tests/it/compiler_pipeline.rs")
     ]
 }
 

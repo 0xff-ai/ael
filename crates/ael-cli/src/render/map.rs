@@ -7,11 +7,21 @@ use askama::Template;
 pub fn map(report: &MapReport) -> String {
     super::render_with_newline(MapTemplate {
         map: report,
+        has_pack_counts: report.components.iter().any(|c| !c.pack_counts.is_empty()),
         rule_sections: [
             ("Constraints", &report.constraints),
             ("System invariants", &report.invariants),
         ],
     })
+}
+
+fn pack_counts(component: &MapComponent) -> String {
+    component
+        .pack_counts
+        .iter()
+        .map(|(schema, count)| format!("`{}` ({count})", md_cell(schema)))
+        .collect::<Vec<_>>()
+        .join(", ")
 }
 
 fn ownership(component: &MapComponent) -> String {
@@ -22,6 +32,7 @@ fn ownership(component: &MapComponent) -> String {
 #[template(path = "map.md", escape = "none")]
 struct MapTemplate<'a> {
     map: &'a MapReport,
+    has_pack_counts: bool,
     rule_sections: [(&'static str, &'a [MapRule]); 2],
 }
 

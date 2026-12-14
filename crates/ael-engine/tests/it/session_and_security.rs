@@ -918,6 +918,128 @@ change.Change("dep") {
 "#;
 
 #[test]
+fn work_pack_readonly_spec_allows_pure_work_edits_and_blocks_smuggled_spec_changes() {
+    let mut repo = TestRepo::new();
+    repo.with_kcl_mod("work_policy", &["work"])
+        .spec(
+            "system.k",
+            r#"import ael
+import ael.impl
+import ael.ref
+
+ael.Component("core") { title = "Core", statement = "Core component." }
+impl.Bind(ref.component("core")) { owns = [impl.glob("src/**")] }
+"#,
+        )
+        .spec(
+            "ext/work.k",
+            r#"import packs.work as work
+
+schema WorkItem[slug: str](work.Item):
+    id = slug
+    kind: work.WorkItemKind
+    priority: work.WorkPriority
+    status: work.WorkStatus = "proposed"
+"#,
+        )
+        .spec(
+            "work/backlog.k",
+            r#"import ael.ref
+import ext
+
+ext.WorkItem("initial_item") {
+    title = "Initial"
+    statement = "Initial tracked item."
+    kind = "bug"
+    priority = "p1"
+    status = "ready"
+    targets = [ref.component("core")]
+}
+"#,
+        )
+        .write("src/lib.rs", "pub fn core_entry() {}\n");
+    repo.commit("baseline");
+
+    // 1. Adding a pure `.ael/work/discovered.k` with `ext.WorkItem` passes `spec/readonly`.
+    repo.spec(
+        "work/discovered.k",
+        r#"import ael.ref
+import ext
+
+ext.WorkItem("agent_deferred_bug") {
+    title = "Deferred bug"
+    statement = "Agent flagged an out-of-scope bug."
+    kind = "bug"
+    priority = "p0"
+    status = "proposed"
+    targets = [ref.component("core")]
+}
+"#,
+    );
+    let mut engine = Engine::new(EngineConfig::new(repo.root())).unwrap();
+    let allowed = engine.check(&CheckOptions::default()).unwrap();
+    assert!(
+        !allowed.is_readonly_spec_violation(),
+        "pure work item in .ael/work/ must be allowed: {:?}",
+        allowed.diagnostics()
+    );
+
+    // 2. Smuggling a core entity, impl.Bind, or schema definition inside `.ael/work/` fails closed.
+    let smuggle_cases = [
+        (
+            "smuggled core component",
+            "import ael\nael.Component(\"sneaky\") { title = \"Sneaky\", statement = \"Sneaky.\" }\n",
+        ),
+        (
+            "smuggled impl.Bind",
+            "import ael.impl\nimport ael.ref\nimpl.Bind(ref.component(\"core\")) { owns = [impl.glob(\"**\")] }\n",
+        ),
+        (
+            "smuggled schema declaration",
+            "import packs.work as work\nschema Evil(work.Item):\n    id = \"x\"\n",
+        ),
+    ];
+    for (label, body) in smuggle_cases {
+        repo.spec("work/discovered.k", body);
+        let mut fresh = Engine::new(EngineConfig::new(repo.root())).unwrap();
+        let report = fresh.check(&CheckOptions::default()).unwrap();
+        assert!(
+            report.is_readonly_spec_violation(),
+            "{label} must trigger spec/readonly: {:?}",
+            report.diagnostics()
+        );
+    }
+
+    // 3. Removing the smuggled file restores cleanliness, while mutating `.ael/ext/work.k` blocks.
+    std::fs::remove_file(repo.path(".ael/work/discovered.k")).unwrap();
+    repo.spec(
+        "ext/work.k",
+        "import packs.work as work\nschema WorkItem[slug: str](work.Item):\n    id = slug\n",
+    );
+    let mut ext_engine = Engine::new(EngineConfig::new(repo.root())).unwrap();
+    let ext_report = ext_engine.check(&CheckOptions::default()).unwrap();
+    assert!(
+        ext_report.is_readonly_spec_violation(),
+        "mutating .ael/ext/work.k must still trigger spec/readonly"
+    );
+
+    // 4. Without `packs = ["work"]` in base `kcl.mod`, `.ael/work/*.k` stays strictly read-only.
+    let mut no_pack = TestRepo::new();
+    write_minimal_workspace(&no_pack);
+    no_pack.commit("baseline");
+    no_pack.spec(
+        "work/discovered.k",
+        "import packs.work as work\nwork.Item(\"x\") { title = \"X\", statement = \"X.\", kind = \"bug\", priority = \"p1\" }\n",
+    );
+    let mut no_pack_engine = Engine::new(EngineConfig::new(no_pack.root())).unwrap();
+    let no_pack_report = no_pack_engine.check(&CheckOptions::default()).unwrap();
+    assert!(
+        no_pack_report.is_readonly_spec_violation(),
+        ".ael/work/ must stay read-only when base kcl.mod does not enable packs.work"
+    );
+}
+
+#[test]
 fn model_schema_keeps_healthy_directories_queryable_and_guards_deprecated_base() {
     let mut repo = kcl_repo(
         r#"
@@ -2140,4 +2262,19 @@ impl.Bind(ref.component("private")) { owns = [impl.glob("private/**")] }
     assert!(!engine.cached_index().unwrap().contains_file(target));
     repo.remove(target);
     assert!(assert_warm_cold_parity(&repo, &mut engine, &opts).passed());
+}
+
+#[test]
+fn work_pack_readonly_preserves_committed_non_work_declarations() {
+    let mut repo = TestRepo::new();
+    repo.with_kcl_mod("work_policy", &["work"]).spec(
+        "work/core.k",
+        &kcl(r#"ael.Component("core") { title = "Core", statement = "Core." }"#),
+    );
+    repo.commit("protected declaration under work");
+    let git = GitRepo::new(repo.root());
+    repo.remove(".ael/work/core.k");
+    assert_eq!(git.check_readonly_spec(&GitRev::head()).unwrap().len(), 1);
+    repo.spec("work/core.k", "import packs.work as work\n");
+    assert_eq!(git.check_readonly_spec(&GitRev::head()).unwrap().len(), 1);
 }

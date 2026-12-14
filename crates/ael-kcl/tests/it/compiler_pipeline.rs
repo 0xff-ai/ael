@@ -1704,3 +1704,153 @@ impl.Bind(ref.{target}("example")) {{ unverified = [impl.Gap {{ reason = "{reaso
         );
     }
 }
+
+#[test]
+fn work_pack_extensible_subclasses_and_rules_e2e() {
+    // 1. Valid workspace with `.ael/ext/work.k` narrowing `kind` additively and adding `area`.
+    let repo = TestRepo::non_git();
+    init_workspace_with_ignores(repo.root(), Some("work_demo"), &[PackId::Work], &[]).unwrap();
+    repo.write(
+        ".ael/system.k",
+        "import ael\nael.Component(\"engine\") { title = \"Engine\", statement = \"Core engine.\" }\n",
+    )
+    .write(
+        ".ael/ext/work.k",
+        r#"import packs.work as work
+
+type Kind = work.WorkItemKind | "eval"
+
+schema WorkItem[slug: str](work.Item):
+    id = slug
+    kind: Kind
+    priority: work.WorkPriority
+    status: work.WorkStatus = "proposed"
+    area?: "engine" | "evals"
+"#,
+    )
+    .write(
+        ".ael/work/backlog.k",
+        r#"import ael.ref
+import ext
+import packs.work as work
+
+work.Milestone("m1") {
+    title = "Trust and evals"
+    statement = "Ship trust fixes and eval harness."
+    target_window = "horizon_1"
+}
+
+work.Item("base_fix") {
+    title = "Base item"
+    statement = "Fix engine bug."
+    kind = "bug"
+    priority = "p0"
+    status = "ready"
+    milestone = work.milestone("m1")
+    targets = [ref.component("engine")]
+}
+
+ext.WorkItem("custom_eval") {
+    title = "Custom eval item"
+    statement = "Run Harbor evals."
+    kind = "eval"
+    priority = "p1"
+    status = "proposed"
+    area = "evals"
+    milestone = work.milestone("m1")
+    depends_on = [work.item("base_fix")]
+}
+"#,
+    );
+
+    let ws = load_workspace(repo.root()).expect("work pack workspace must compile");
+    assert!(ws.packs.contains(&PackId::Work));
+    assert!(
+        ws.graph.diagnostics.is_empty(),
+        "expected zero diagnostics, got: {:?}",
+        ws.graph.diagnostics
+    );
+    assert_eq!(ws.graph.work_milestones.len(), 1);
+    assert_eq!(ws.graph.work_items.len(), 2);
+    let eval_item = ws.graph.work_items.get("custom_eval").expect("custom_eval");
+    assert_eq!(eval_item.kind, "eval");
+    assert_eq!(
+        eval_item.extra.get("area").and_then(|v| v.as_str()),
+        Some("evals")
+    );
+
+    // Unified PackRecord preserves concrete `.ael/ext/` schema name, exact file/line loc,
+    // and automatic `ael.Ref` reverse-indexing onto target entities.
+    assert_eq!(ws.graph.pack_records.len(), 3);
+    let custom_rec = ws
+        .graph
+        .pack_records_by_schema("ext.WorkItem")
+        .next()
+        .expect("ext.WorkItem PackRecord");
+    assert_eq!(custom_rec.base_schema, "work.Item");
+    assert_eq!(custom_rec.id.as_deref(), Some("custom_eval"));
+    assert_eq!(
+        custom_rec
+            .loc
+            .as_ref()
+            .map(|l| l.file.to_string_lossy().into_owned()),
+        Some(".ael/work/backlog.k".to_string())
+    );
+    let engine_linked: Vec<Option<&str>> = ws
+        .graph
+        .pack_records_for(&EntityKey::new(EntityKind::Component, "engine"))
+        .map(|r| r.id.as_deref())
+        .collect();
+    assert_eq!(engine_linked, vec![Some("base_fix")]);
+
+    // 2. Static rules: unresolved ref, cycle, duplicate id, status mismatch.
+    let bad = TestRepo::non_git();
+    init_workspace_with_ignores(bad.root(), Some("work_bad"), &[PackId::Work], &[]).unwrap();
+    bad.write(
+        ".ael/system.k",
+        "import ael\nael.Component(\"engine\") { title = \"Engine\", statement = \"Core engine.\" }\n",
+    )
+    .write(
+        ".ael/work/bad.k",
+        r#"import ael.ref
+import packs.work as work
+
+work.Item("a") {
+    title = "Item A"
+    statement = "Depends on B and missing refs."
+    kind = "bug"
+    priority = "p0"
+    status = "done"
+    milestone = work.milestone("missing_ms")
+    targets = [ref.component("missing_comp")]
+    depends_on = [work.item("b")]
+}
+
+work.Item("b") {
+    title = "Item B"
+    statement = "Depends on A."
+    kind = "bug"
+    priority = "p1"
+    status = "ready"
+    depends_on = [work.item("a")]
+}
+
+work.Item("b") {
+    title = "Duplicate B"
+    statement = "Duplicate slug."
+    kind = "chore"
+    priority = "p2"
+}
+"#,
+    );
+
+    let bad_ws = load_workspace(bad.root()).expect("bad work pack compiles with diagnostics");
+    let rules: Vec<Rule> = bad_ws.graph.diagnostics.iter().map(|d| d.rule).collect();
+    assert!(rules.contains(&Rule::WorkDuplicateId), "rules: {rules:?}");
+    assert!(rules.contains(&Rule::WorkUnresolvedRef), "rules: {rules:?}");
+    assert!(rules.contains(&Rule::WorkDepCycle), "rules: {rules:?}");
+    assert!(
+        rules.contains(&Rule::WorkStatusMismatch),
+        "rules: {rules:?}"
+    );
+}
