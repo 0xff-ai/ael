@@ -17,6 +17,10 @@ fn vet_handles_empty_workspace_without_k_files() {
     let md = crate::render::vet(&report);
     assert!(md.starts_with("# AEL vet"), "{md}");
     assert!(
+        md.contains("src/api") && !md.contains("| Directory prefix"),
+        "{md}"
+    );
+    assert!(
         md.contains("## Coverage") && !md.contains("## Agreements"),
         "{md}"
     );
@@ -102,7 +106,22 @@ impl.Bind(ref.component("axios")) { packages = ["axios"] }
         .unwrap();
     assert_eq!(sub_row.owned_files, 2);
 
-    assert!(crate::render::vet(&report).contains("**Git:** disabled"));
+    let summary = crate::render::vet(&report);
+    assert!(summary.contains("**Git:** disabled"));
+    assert!(summary.contains("ael vet --section cohesion"));
+    assert!(!summary.contains("Fan-in"));
+    let metrics = engine
+        .vet(&VetOptions {
+            section: Some("cohesion".into()),
+            git_window: 0,
+            ..Default::default()
+        })
+        .unwrap();
+    let detail = crate::render::vet(&metrics);
+    assert!(
+        detail.contains("Fan-in") && detail.contains("`core_sub`"),
+        "{detail}"
+    );
 }
 
 #[test]

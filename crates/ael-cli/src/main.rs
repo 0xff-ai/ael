@@ -125,6 +125,9 @@ struct StdinArgs {
 
 #[derive(Args)]
 struct ContractArgs {
+    /// Expand the Markdown contract with titles, rationale and navigation.
+    #[arg(long)]
+    full: bool,
     /// Repository files or directories, existing or not yet created. `-` reads a list from stdin,
     /// such as the output of `ael check --ndjson`. A JSON object names its file in `file`,
     /// `path` or `loc.file`.
@@ -926,6 +929,7 @@ fn contract(
     out: &mut impl Write,
 ) -> Result<ExitCode> {
     let ContractArgs {
+        full,
         files,
         stdin,
         output,
@@ -939,7 +943,7 @@ fn contract(
     let request = CliContractsRequest { paths };
     let batch = call_or_local(root, use_daemon, &request)?;
     write_report(out, output.json, output.pretty, &batch, || {
-        render::contract(&batch)
+        render::contract(&batch, full)
     })?;
     let errors = batch.items.iter().filter_map(|item| match item {
         EditContractItem::Error { file, .. } => Some(file.as_str()),

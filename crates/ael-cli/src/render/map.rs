@@ -1,38 +1,21 @@
-use crate::render::md_cell;
+use crate::render::{code_list, md_cell};
 use ael_engine::map::{CorpusStatus, MapComponent, MapReport, MapRule};
 use askama::Template;
-use itertools::Itertools as _;
 
 /// Render the map as Markdown. Its last lines tell an agent what to run next.
 #[must_use]
 pub fn map(report: &MapReport) -> String {
-    let mut markdown = MapTemplate {
+    super::render_with_newline(MapTemplate {
         map: report,
         rule_sections: [
             ("Constraints", &report.constraints),
-            ("Invariants", &report.invariants),
+            ("System invariants", &report.invariants),
         ],
-    }
-    .render()
-    .expect("system map template renders to a string");
-    markdown.push('\n');
-    markdown
+    })
 }
 
 fn owns_markdown(component: &MapComponent) -> String {
-    component
-        .owns
-        .iter()
-        .format_with(", ", |glob, f| f(&format_args!("`{}`", md_cell(glob))))
-        .to_string()
-}
-
-fn forbids_markdown(component: &MapComponent) -> String {
-    component
-        .forbids
-        .iter()
-        .format_with(", ", |target, f| f(&md_cell(target)))
-        .to_string()
+    code_list(component.owns.iter().map(|glob| md_cell(glob)))
 }
 
 #[derive(Template)]
@@ -195,7 +178,7 @@ mod tests {
         let markdown = super::map(&map);
         assert!(markdown.starts_with("# System map: hono\n"), "{markdown}");
         assert!(
-            markdown.contains("jsx | Authenticate requests."),
+            markdown.contains("!jsx — Authenticate requests."),
             "{markdown}"
         );
         assert!(!markdown.contains("Authentication runs independently of rendering."));
@@ -362,6 +345,11 @@ mod tests {
             })),
             entity(json!({
                 "kind": "component",
+                "id": "worker",
+                "statement": "Background work"
+            })),
+            entity(json!({
+                "kind": "component",
                 "id": "acl",
                 "statement": "Access control"
             })),
@@ -398,6 +386,7 @@ mod tests {
         );
         assert_eq!(map.local_invariants, 1);
         let md = super::map(&map);
+        assert!(md.contains("scope server,acl"), "{md}");
         assert!(md.contains("+1 component-local invariants"));
         assert!(!md.contains("acl_only_rule"));
     }
