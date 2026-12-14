@@ -3532,3 +3532,56 @@ layer(TestLive)((it) => {
         );
     }
 }
+
+#[test]
+fn ts_distinguishes_effect_fn_definitions_from_invocations() {
+    let source = r#"
+export const applied = Effect.fn(function* (cb) { return cb() })(() => 42);
+export const wrapped = Effect.fn(((cb) => cb()))(() => 42);
+export const pipeline = Effect.fn("p")({}, value, () => 42);
+export class Repo {
+  find = Effect.fn("find")({ self: this }, /* body */ function* () { return this.id });
+}
+"#;
+    let syms = extract_symbols(Path::new("repo.ts"), source);
+    assert_decls(&syms, "+Const:applied +Const:wrapped +Const:pipeline");
+    assert_eq!(
+        find_sym(&syms, K::Method, "find").signature(),
+        Some(r#"find = Effect.fn("find")({ self: this }, /* body */ function* ()"#)
+    );
+}
+
+#[test]
+fn ts_ordinary_generators_and_concurrent_suites() {
+    let source = r#"
+export const stream = function* () { yield 1 };
+export class Repo { rows = function* () { yield 2 }; }
+describe.concurrent("Readers", () => it("works", () => {}));
+"#;
+    let syms = extract_symbols(Path::new("repo.test.ts"), source);
+    assert_eq!(
+        find_sym(&syms, K::Function, "stream").signature(),
+        Some("stream = function* ()")
+    );
+    assert_eq!(
+        find_sym(&syms, K::Method, "rows").signature(),
+        Some("rows = function* ()")
+    );
+    assert_decls(&syms, "Function:readers::works");
+}
+
+#[test]
+fn ts_rejects_invalid_runner_and_suite_modifiers() {
+    let source = r#"
+it.effect.only.only("duplicate", fn);
+it.prop.concurrent("invalid", fn);
+test.concurrent.sequential("conflict", fn);
+describe.skip.skip("ignored", () => it("leaf", fn));
+describe.concurrent.only("valid", () => it.concurrent.skip("nested", fn));
+"#;
+    let syms = extract_symbols(Path::new("repo.test.ts"), source);
+    assert_decls(
+        &syms,
+        "!duplicate !invalid !conflict Function:leaf Function:valid::nested",
+    );
+}

@@ -1538,35 +1538,42 @@ fn ts_effect_fn_expr<'tree>(node: Node<'tree>, src: &[u8]) -> Option<Node<'tree>
         return None;
     }
     let callee = node.child_by_field_name("function")?;
-    let is_direct = is_effect_fn_callee(callee, src, true);
-    let is_curried = !is_direct
-        && callee.kind() == "call_expression"
-        && callee
-            .child_by_field_name("function")
-            .is_some_and(|inner| is_effect_fn_callee(inner, src, false));
-    if !is_direct && !is_curried {
+    let curried = callee.kind() == "call_expression";
+    let member = if curried {
+        callee.child_by_field_name("function")?
+    } else {
+        callee
+    };
+    if member.kind() != "member_expression"
+        || member.child_by_field_name("object")?.utf8_text(src).ok()? != "Effect"
+    {
         return None;
     }
+    let property = member
+        .child_by_field_name("property")?
+        .utf8_text(src)
+        .ok()?;
+    if property != "fn" && (curried || property != "fnUntraced") {
+        return None;
+    }
+    // An inner call with a body already defines a function. The outer call invokes it.
+    if curried {
+        let config = first_ts_child(callee.child_by_field_name("arguments")?)?;
+        if is_ts_fn_expr(unwrap_transparent_ts_expr(config)) {
+            return None;
+        }
+    }
     let args = node.child_by_field_name("arguments")?;
-    let mut fn_arg = first_ts_child(args)?;
-    while fn_arg.kind() == "parenthesized_expression" {
-        let Some(inner) = first_ts_child(fn_arg) else {
-            break;
-        };
-        fn_arg = inner;
-    }
-    is_ts_fn_expr(fn_arg).then_some(fn_arg)
-}
-
-fn is_effect_fn_callee(node: Node<'_>, src: &[u8], allow_untraced: bool) -> bool {
-    let Some(chain) = ts_member_chain(node, src) else {
-        return false;
+    let mut cursor = args.walk();
+    let mut args = args.named_children(&mut cursor).filter(|n| !n.is_extra());
+    let first = unwrap_transparent_ts_expr(args.next()?);
+    // The { self } overload puts the body second. Later callbacks are pipeline steps.
+    let body = if curried && first.kind() == "object" {
+        unwrap_transparent_ts_expr(args.next()?)
+    } else {
+        first
     };
-    match chain.as_slice() {
-        ["Effect", "fn"] => true,
-        ["Effect", "fnUntraced"] => allow_untraced,
-        _ => false,
-    }
+    is_ts_fn_expr(body).then_some(body)
 }
 
 fn ts_member_chain<'a>(mut node: Node<'_>, src: &'a [u8]) -> Option<Vec<&'a str>> {
@@ -1591,37 +1598,36 @@ fn ts_member_chain<'a>(mut node: Node<'_>, src: &'a [u8]) -> Option<Vec<&'a str>
     }
 }
 
-fn is_ts_test_callee(chain: &[&str]) -> bool {
-    match chain {
-        ["Deno", "test"] => true,
-        ["it" | "test", rest @ ..] => {
-            let mut idx = 0;
-            if matches!(
-                rest.get(idx),
-                Some(&("effect" | "scoped" | "live" | "scopedLive"))
-            ) {
-                idx += 1;
-            }
-            let mut saw_prop = false;
-            for &seg in &rest[idx..] {
-                match seg {
-                    "only" | "skip" | "fails" | "concurrent" | "sequential" => {}
-                    "prop" if !saw_prop => saw_prop = true,
-                    _ => return false,
-                }
-            }
-            true
+fn valid_ts_modifiers(modifiers: &[&str], allow_fails: bool) -> bool {
+    let (mut selection, mut scheduling, mut fails) = (false, false, false);
+    for modifier in modifiers {
+        match *modifier {
+            "only" | "skip" if !selection => selection = true,
+            "concurrent" | "sequential" if !scheduling => scheduling = true,
+            "fails" if allow_fails && !fails => fails = true,
+            _ => return false,
         }
-        _ => false,
+    }
+    true
+}
+
+fn is_ts_test_callee(chain: &[&str]) -> bool {
+    let ["it" | "test", rest @ ..] = chain else {
+        return chain == ["Deno", "test"];
+    };
+    match rest {
+        ["effect" | "scoped" | "live" | "scopedLive", suffix @ ..] => {
+            matches!(suffix, [] | ["only" | "skip" | "fails" | "prop"])
+        }
+        ["prop"] => true,
+        _ => valid_ts_modifiers(rest, true),
     }
 }
 
 fn is_ts_suite_callee(func: Node<'_>, src: &[u8]) -> bool {
     if let Some(chain) = ts_member_chain(func, src) {
         return match chain.as_slice() {
-            ["describe", rest @ ..] => rest
-                .iter()
-                .all(|seg| matches!(*seg, "only" | "skip" | "concurrent" | "sequential")),
+            ["describe", rest @ ..] => valid_ts_modifiers(rest, false),
             _ => false,
         };
     }
