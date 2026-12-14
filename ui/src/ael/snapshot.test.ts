@@ -29,6 +29,15 @@ const bundle = {
   map: {
     components: [],
     corpus_status: 'complete',
+    facets: {
+      architecture: 0,
+      behavior: 0,
+      decisions: { ids: [], omitted: 0 },
+      flows: { ids: [], omitted: 0 },
+      intent: 0,
+      reasoning: 0,
+      requirements: { ids: [], omitted: 0 },
+    },
     local_invariants: 0,
     lock_status: 'missing',
     system: 'Queue',
