@@ -251,6 +251,17 @@ export type Change = z.infer<typeof Change>;
 export const ChangeRelation = z.enum(['deprecated', 'motivated_by', 'waived']);
 export type ChangeRelation = z.infer<typeof ChangeRelation>;
 
+export const PhaseState = z.enum(['ran', 'inapplicable', 'blocked']);
+export type PhaseState = z.infer<typeof PhaseState>;
+
+export const CheckPhases = z.strictObject({
+  code_boundaries: PhaseState,
+  drift_and_locks: PhaseState,
+  spec_compile: PhaseState,
+  static_graph: PhaseState,
+});
+export type CheckPhases = z.infer<typeof CheckPhases>;
+
 export const KnownFindings = z.strictObject({
   errors: z
     .number()
@@ -327,6 +338,8 @@ export const CheckReport = z.discriminatedUnion('status', [
       .min(0)
       .max(18446744073709552000)
       .refine(Number.isInteger, 'Expected an integer'),
+    incremental_base: z.string().nullable().optional(),
+    phases: CheckPhases,
     resolved_verifiers: z
       .number()
       .min(0)
@@ -1232,6 +1245,17 @@ export const OwnerRef = z.strictObject({
 });
 export type OwnerRef = z.infer<typeof OwnerRef>;
 
+export const OwnershipOutcome = z.enum([
+  'owned',
+  'unowned_will_fail',
+  'ignored',
+  'test',
+  'non_source',
+  'directory',
+  'source_unavailable',
+]);
+export type OwnershipOutcome = z.infer<typeof OwnershipOutcome>;
+
 export const UnverifiedGap = z.strictObject({
   entity: z.string(),
   partial: z.boolean(),
@@ -1257,6 +1281,7 @@ export const EditContract = z.strictObject({
   notes: z.array(ContractNoteDto).optional(),
   operations: safeRecord(OperationContractDto).optional(),
   owners: z.array(OwnerRef),
+  ownership: OwnershipOutcome,
   tests: z.array(z.string()).optional(),
   under_test: z.array(z.string()).optional(),
   unverified_gaps: z.array(UnverifiedGap).optional(),
@@ -1521,6 +1546,43 @@ export type MapComponent = z.infer<typeof MapComponent>;
 export const MapEffectForbid = z.strictObject({ effects: z.array(Effect), entity: z.string() });
 export type MapEffectForbid = z.infer<typeof MapEffectForbid>;
 
+export const MapIds = z.strictObject({
+  ids: z.array(z.string()),
+  omitted: z
+    .number()
+    .min(0)
+    .max(18446744073709552000)
+    .refine(Number.isInteger, 'Expected an integer'),
+});
+export type MapIds = z.infer<typeof MapIds>;
+
+export const MapFacets = z.strictObject({
+  architecture: z
+    .number()
+    .min(0)
+    .max(18446744073709552000)
+    .refine(Number.isInteger, 'Expected an integer'),
+  behavior: z
+    .number()
+    .min(0)
+    .max(18446744073709552000)
+    .refine(Number.isInteger, 'Expected an integer'),
+  decisions: MapIds,
+  flows: MapIds,
+  intent: z
+    .number()
+    .min(0)
+    .max(18446744073709552000)
+    .refine(Number.isInteger, 'Expected an integer'),
+  reasoning: z
+    .number()
+    .min(0)
+    .max(18446744073709552000)
+    .refine(Number.isInteger, 'Expected an integer'),
+  requirements: MapIds,
+});
+export type MapFacets = z.infer<typeof MapFacets>;
+
 export const MapLockStatus = z.enum(['present', 'missing', 'unreadable']);
 export type MapLockStatus = z.infer<typeof MapLockStatus>;
 
@@ -1541,6 +1603,7 @@ export const MapReport = z.strictObject({
   constraints: z.array(MapRule).optional(),
   corpus_status: CorpusStatus,
   external_components: z.array(z.string()).optional(),
+  facets: MapFacets,
   forbidden_effects: z.array(MapEffectForbid).optional(),
   invariants: z.array(MapRule).optional(),
   local_invariants: z

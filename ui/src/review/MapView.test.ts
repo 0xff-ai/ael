@@ -10,6 +10,15 @@ const baseMap = (): MapReport => ({
   system: 'AEL',
   corpus_status: 'complete',
   total_entities: 137,
+  facets: {
+    intent: 37,
+    architecture: 42,
+    behavior: 39,
+    reasoning: 19,
+    requirements: { ids: [], omitted: 0 },
+    decisions: { ids: [], omitted: 0 },
+    flows: { ids: ['preview'], omitted: 0 },
+  },
   unverified_gaps: 0,
   lock_status: 'present',
   components: [

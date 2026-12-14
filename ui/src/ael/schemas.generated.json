@@ -298,6 +298,25 @@
         ],
         "type": "object"
       },
+      "CheckPhases": {
+        "additionalProperties": false,
+        "properties": {
+          "code_boundaries": {
+            "$ref": "#/$defs/PhaseState"
+          },
+          "drift_and_locks": {
+            "$ref": "#/$defs/PhaseState"
+          },
+          "spec_compile": {
+            "$ref": "#/$defs/PhaseState"
+          },
+          "static_graph": {
+            "$ref": "#/$defs/PhaseState"
+          }
+        },
+        "required": ["spec_compile", "static_graph", "code_boundaries", "drift_and_locks"],
+        "type": "object"
+      },
       "CoverageSummary": {
         "additionalProperties": false,
         "description": "Coverage of public declarations in the indexed production source.",
@@ -445,6 +464,11 @@
         "required": ["errors", "warnings", "spec_errors"],
         "type": "object"
       },
+      "PhaseState": {
+        "description": "Execution state before baseline diagnostics are subtracted. Ran says nothing about success.",
+        "enum": ["ran", "inapplicable", "blocked"],
+        "type": "string"
+      },
       "Rule": {
         "description": "Typed identifier for every AEL diagnostic rule.",
         "enum": [
@@ -590,7 +614,7 @@
         "type": "object"
       },
       {
-        "description": "Full workspace and code verification ran to completion.",
+        "description": "The workspace was evaluated, possibly with blocked source checks.",
         "properties": {
           "active_changes": {
             "items": {
@@ -615,6 +639,12 @@
             "maximum": 18446744073709551615,
             "minimum": 0,
             "type": "integer"
+          },
+          "incremental_base": {
+            "type": ["string", "null"]
+          },
+          "phases": {
+            "$ref": "#/$defs/CheckPhases"
           },
           "resolved_verifiers": {
             "default": 0,
@@ -649,6 +679,7 @@
         },
         "required": [
           "status",
+          "phases",
           "entities",
           "active_changes",
           "diagnostics",
@@ -3803,7 +3834,7 @@
             "type": "array"
           },
           "component_verifiers": {
-            "description": "Verifiers of the owning components and of the rules scoped to them. Filled only when no\nverifier covers this file.",
+            "description": "Verifiers of the owning components and of the rules scoped to them.",
             "items": {
               "$ref": "#/$defs/BoundVerifierDto"
             },
@@ -3870,6 +3901,9 @@
             },
             "type": "array"
           },
+          "ownership": {
+            "$ref": "#/$defs/OwnershipOutcome"
+          },
           "tests": {
             "items": {
               "type": "string"
@@ -3901,7 +3935,7 @@
             "type": "array"
           }
         },
-        "required": ["kind", "exists", "owners", "boundaries_enforced"],
+        "required": ["kind", "ownership", "exists", "owners", "boundaries_enforced"],
         "type": "object"
       },
       "EditContractItem": {
@@ -4194,6 +4228,19 @@
         },
         "required": ["entity", "glob", "primary"],
         "type": "object"
+      },
+      "OwnershipOutcome": {
+        "description": "Production ownership eligibility is independent of which globs match a path.",
+        "enum": [
+          "owned",
+          "unowned_will_fail",
+          "ignored",
+          "test",
+          "non_source",
+          "directory",
+          "source_unavailable"
+        ],
+        "type": "string"
       },
       "ParsedBound": {
         "additionalProperties": false,
@@ -5647,7 +5694,7 @@
       },
       "MapComponent": {
         "additionalProperties": false,
-        "description": "One internal component: its place in the tree, its boundaries, and its statement.",
+        "description": "A component with local details: its place in the tree, its boundaries, and its statement.",
         "properties": {
           "forbids": {
             "description": "IDs of the components it declares forbidden.",
@@ -5694,6 +5741,74 @@
           }
         },
         "required": ["entity", "effects"],
+        "type": "object"
+      },
+      "MapFacets": {
+        "additionalProperties": false,
+        "description": "Counts cover all compiled entities, independent of the navigation limit.",
+        "properties": {
+          "architecture": {
+            "format": "uint",
+            "maximum": 18446744073709551615,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "behavior": {
+            "format": "uint",
+            "maximum": 18446744073709551615,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "decisions": {
+            "$ref": "#/$defs/MapIds"
+          },
+          "flows": {
+            "$ref": "#/$defs/MapIds"
+          },
+          "intent": {
+            "format": "uint",
+            "maximum": 18446744073709551615,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "reasoning": {
+            "format": "uint",
+            "maximum": 18446744073709551615,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "requirements": {
+            "$ref": "#/$defs/MapIds"
+          }
+        },
+        "required": [
+          "intent",
+          "architecture",
+          "behavior",
+          "reasoning",
+          "requirements",
+          "decisions",
+          "flows"
+        ],
+        "type": "object"
+      },
+      "MapIds": {
+        "additionalProperties": false,
+        "properties": {
+          "ids": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "omitted": {
+            "format": "uint",
+            "maximum": 18446744073709551615,
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": ["ids", "omitted"],
         "type": "object"
       },
       "MapLockStatus": {
@@ -5796,7 +5911,7 @@
     "description": "The system map: components with what they own and forbid, then the rules across them.",
     "properties": {
       "components": {
-        "description": "Internal components, each subtree after its parent.",
+        "description": "Detailed components, each subtree after its parent.",
         "items": {
           "$ref": "#/$defs/MapComponent"
         },
@@ -5812,11 +5927,14 @@
         "$ref": "#/$defs/CorpusStatus"
       },
       "external_components": {
-        "description": "IDs of external components.",
+        "description": "External components without declared forbids.",
         "items": {
           "type": "string"
         },
         "type": "array"
+      },
+      "facets": {
+        "$ref": "#/$defs/MapFacets"
       },
       "forbidden_effects": {
         "items": {
@@ -5862,6 +5980,7 @@
       "system",
       "corpus_status",
       "total_entities",
+      "facets",
       "unverified_gaps",
       "lock_status",
       "components",
