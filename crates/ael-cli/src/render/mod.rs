@@ -14,7 +14,7 @@ mod tests;
 mod vet;
 
 pub use check::check;
-pub use context::context;
+pub use context::{compact_context, context};
 pub use contract::contract;
 pub use diff::{diff, pr_comment};
 pub use history::history;

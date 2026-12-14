@@ -26,6 +26,15 @@ impl ContextBuilder<'_> {
             self.options.scope,
             Entity::clone,
         );
+        let full_neighbor_count = neighborhood
+            .keys(ael_model::views::ContextScope::Full)
+            .filter(|key| !root_keys.contains(key) && graph.entities.contains_key(*key))
+            .count();
+        let root_edges = root_keys
+            .iter()
+            .flat_map(|key| graph.outgoing(key).iter().chain(graph.incoming(key)))
+            .cloned()
+            .collect();
         let mut closure_cache = neighborhood.closures;
         let direct_invariants = neighborhood.direct_invariants;
         let entity_distance = neighborhood.entity_distance;
@@ -78,6 +87,8 @@ impl ContextBuilder<'_> {
 
         let envelope = ContextEnvelope {
             inner,
+            root_edges,
+            full_neighbor_count,
             direct_invariants,
             entity_distance,
             enforced_flow_forbids,

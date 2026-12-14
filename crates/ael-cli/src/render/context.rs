@@ -58,8 +58,77 @@ impl<'a> PendingGates<'a> {
     }
 }
 
+/// Expand only the requested rows. Relations include references omitted from semantic traversal.
+pub fn compact_context(env: &ContextEnvelope) -> String {
+    let mut groups = BTreeMap::<_, BTreeSet<_>>::new();
+    let roots = &env.roots;
+    for edge in &env.root_edges {
+        if roots.contains(&edge.src) {
+            groups
+                .entry((&edge.src, edge.rel.to_string()))
+                .or_default()
+                .insert(&edge.dst);
+        }
+        if roots.contains(&edge.dst) {
+            let inverse = match edge.rel {
+                ael_model::EdgeRel::Satisfies => "satisfied_by".to_string(),
+                ael_model::EdgeRel::Governs => "governed_by".to_string(),
+                ael_model::EdgeRel::Component => "component_of".to_string(),
+                _ => format!("incoming {}", edge.rel),
+            };
+            groups
+                .entry((&edge.dst, inverse))
+                .or_default()
+                .insert(&edge.src);
+        }
+    }
+    let mut lines = Vec::new();
+    for ((root, relation), ids) in groups {
+        let prefix = if roots.len() > 1 {
+            format!("`{root}` ")
+        } else {
+            String::new()
+        };
+        lines.push(format!("{prefix}{relation}: {}", code_list(ids)));
+    }
+    let mut direct = env.clone();
+    direct.entities.retain(|e| roots.contains(&e.key));
+    direct
+        .resolved_anchors
+        .retain(|a| roots.contains(&a.entity));
+    direct
+        .unresolved_anchors
+        .retain(|a| roots.contains(&a.entity));
+    direct.config_gates.retain(|g| roots.contains(&g.entity));
+    direct.tradeoffs.retain(|t| roots.contains(&t.key));
+    render_context(
+        &direct,
+        Some(Neighborhood {
+            relations: lines,
+            decisions: env
+                .entities
+                .iter()
+                .filter(|e| e.as_decision().is_some() && !roots.contains(&e.key))
+                .collect(),
+            omitted: env.full_neighbor_count,
+            query: roots.iter().join(" "),
+        }),
+    )
+}
+
+struct Neighborhood<'a> {
+    relations: Vec<String>,
+    decisions: Vec<&'a Entity>,
+    omitted: usize,
+    query: String,
+}
+
 /// Render all selected context as Markdown.
 pub fn context(env: &ContextEnvelope) -> String {
+    render_context(env, None)
+}
+
+fn render_context(env: &ContextEnvelope, neighborhood: Option<Neighborhood<'_>>) -> String {
     let root_set: BTreeSet<&EntityKey> = env.roots.iter().collect();
 
     let title = if env.roots.is_empty() {
@@ -238,7 +307,16 @@ pub fn context(env: &ContextEnvelope) -> String {
             if let Some(bind) = env.impl_bindings.get(&cmp.key)
                 && !bind.owns.is_empty()
             {
-                details.push(format!("`owns`: {}", bind.owns.join(", ")));
+                details.push(format!(
+                    "`owns`: {}",
+                    bind.owns
+                        .iter()
+                        .map(|path| match bind.own_purposes.get(path) {
+                            Some(purpose) => format!("{path} ({purpose})"),
+                            None => path.clone(),
+                        })
+                        .join(", ")
+                ));
             }
             if let Some(sec) = env.security_bindings.get(&cmp.key)
                 && let Some(privilege) = sec.privilege
@@ -606,6 +684,7 @@ pub fn context(env: &ContextEnvelope) -> String {
         .collect();
 
     let tpl = InspectTemplate {
+        neighborhood,
         compile_errors: &env.compile_errors,
         title,
         empty_entities: env.entities.is_empty(),
@@ -771,6 +850,7 @@ fn format_extra_value(v: &Value) -> String {
 #[derive(Template)]
 #[template(path = "inspect.md", escape = "none")]
 struct InspectTemplate<'a> {
+    neighborhood: Option<Neighborhood<'a>>,
     compile_errors: &'a [String],
     title: String,
     empty_entities: bool,

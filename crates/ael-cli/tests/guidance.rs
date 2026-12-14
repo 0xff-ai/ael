@@ -285,3 +285,24 @@ fn setup_explains_empty_ignores() {
     assert!(section.lines().any(|line| line.starts_with('#')));
     assert!(section.lines().any(|line| line == "ignore = []"));
 }
+
+#[test]
+fn inspect_follows_reverse_edges_without_expanding_neighbors() {
+    let repo = portable_repo();
+    let compact = ael_stdout(repo.root(), &["inspect", "component.fixture"]);
+    assert!(
+        compact.contains("operation.fixture::tick") && compact.contains("component_of"),
+        "{compact}"
+    );
+    assert!(!compact.contains("Run a tick."));
+    assert!(compact.contains("ael inspect component.fixture --full"));
+    let full = ael_stdout(repo.root(), &["inspect", "component.fixture", "--full"]);
+    assert!(full.contains("Run a tick."));
+    assert_eq!(
+        full,
+        ael_stdout(
+            repo.root(),
+            &["inspect", "component.fixture", "--scope", "full"]
+        )
+    );
+}

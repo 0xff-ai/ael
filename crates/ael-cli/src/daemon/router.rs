@@ -535,6 +535,7 @@ async fn context_response(
         markdown,
     } = query;
     let request = CliContextRequest {
+        compact: false,
         targets,
         snippets,
         scope,

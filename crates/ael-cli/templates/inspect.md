@@ -35,6 +35,7 @@ _Run these tests separately. AEL resolves anchors only._
 ## Anchors & behavior
 {%- for a in related_anchors %}
 - `{{ a.anchor }}` (`{{ a.entity }}`) → `{{ a.file }}:{{ a.start_line }}-{{ a.end_line }}`{% if let Some(kind) = a.locked %} [LOCKED: {{ kind }}]{% endif %}
+  {%- if let Some(purpose) = a.purpose %} — {{ purpose }}{% endif %}
   {%- if a.dirty %} [DIRTY]{% endif %}
 {%- endfor %}
 {%- for a in unresolved_anchors %}
@@ -73,4 +74,22 @@ _Legend: {{ legend }}._
 - {{ gate }}
 {%- endfor %}
 {%- endif %}
+{%- endif %}
+{%- if let Some(view) = neighborhood %}
+{%- if !view.relations.is_empty() %}
+
+## Direct relations
+{%- for line in view.relations %}
+- {{ line }}
+{%- endfor %}
+{%- endif %}
+{%- if !view.decisions.is_empty() %}
+
+## Governing decisions
+{%- for decision in view.decisions %}
+- `{{ decision.key }}` — {{ decision.statement.replace("\n", " ") }} (`ael history {{ decision.key }}`)
+{%- endfor %}
+{%- endif %}
+
+{{ view.omitted }} neighbors omitted. Expand with `ael inspect {{ view.query }} --full`.
 {%- endif %}

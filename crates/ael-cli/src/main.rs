@@ -163,8 +163,11 @@ struct InspectArgs {
     #[arg(long)]
     snippets: bool,
     /// Select full context or just roots, direct invariants, constraints and root decisions.
-    #[arg(long, default_value = "full", value_name = "full|essential", conflicts_with_all = ["kind","all","mermaid"])]
-    scope: ContextScope,
+    #[arg(long, value_name = "full|essential", conflicts_with_all = ["kind","all","mermaid"])]
+    scope: Option<ContextScope>,
+    /// Expand the full semantic neighborhood instead of direct relations.
+    #[arg(long, conflicts_with_all = ["scope","kind","all","mermaid"])]
+    full: bool,
     #[command(flatten)]
     output: OutputArgs,
     /// Draw a Mermaid flowchart of the workspace, or of one component's neighborhood.
@@ -1079,6 +1082,7 @@ fn inspect(
         all,
         snippets,
         scope,
+        full,
         output,
         mermaid,
         with_check,
@@ -1096,10 +1100,17 @@ fn inspect(
         })?;
         return Ok(ExitCode::SUCCESS);
     }
+    // Keep the existing machine-readable envelope unless a scope was requested.
+    let compact = !full && scope.is_none() && !output.json;
     let request = CliContextRequest {
         targets,
         snippets,
-        scope,
+        compact,
+        scope: if compact {
+            ContextScope::Essential
+        } else {
+            scope.unwrap_or_default()
+        },
     };
     let RenderedContext { envelope, markdown } = call_or_local(root, use_daemon, &request)?;
     if envelope.roots.is_empty() {

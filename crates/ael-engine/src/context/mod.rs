@@ -59,6 +59,11 @@ pub struct ContextEnvelope {
     #[deref]
     #[deref_mut]
     pub inner: ael_model::views::ContextEnvelope,
+    /// Edges excluded from semantic expansion still matter for direct navigation.
+    #[serde(skip)]
+    pub root_edges: Vec<ael_model::Edge>,
+    #[serde(skip)]
+    pub full_neighbor_count: usize,
     #[serde(skip)]
     pub(crate) direct_invariants: BTreeSet<EntityKey>,
     #[serde(skip)]

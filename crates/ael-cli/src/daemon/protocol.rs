@@ -211,6 +211,8 @@ impl CliRpc for CliHistoryRequest {
 /// Request body for `POST /_cli/context`.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub(crate) struct CliContextRequest {
+    #[serde(default)]
+    pub(crate) compact: bool,
     pub(crate) targets: Vec<String>,
     pub(crate) snippets: bool,
     pub(crate) scope: ContextScope,
@@ -228,7 +230,11 @@ impl CliRpc for CliContextRequest {
         };
         let envelope = engine.context(&self.targets, &opts)?;
         Ok(RenderedContext {
-            markdown: crate::render::context(&envelope),
+            markdown: if self.compact {
+                crate::render::compact_context(&envelope)
+            } else {
+                crate::render::context(&envelope)
+            },
             envelope,
         })
     }
