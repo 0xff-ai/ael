@@ -4,6 +4,31 @@ use ael_model::{Rule, Severity};
 use ael_testkit::TestRepo;
 
 #[test]
+fn contract_text_requires_review_but_passes_the_breaking_gate() {
+    let mut repo = TestRepo::new();
+    repo.with_kcl_mod("repo", &[]);
+    let spec = |text| {
+        format!(
+            r#"import ael
+ael.Requirement("store") {{ title = "Store", statement = "{text}" }}
+"#
+        )
+    };
+    repo.spec("system.k", &spec("Stores records."));
+    repo.commit("base");
+    repo.spec("system.k", &spec("Stores records on disk."));
+    let report = Engine::new(EngineConfig::new(repo.root()))
+        .unwrap()
+        .diff(&GitRev::head(), &DiffTarget::Worktree)
+        .unwrap();
+    let md = render::diff(&report, false);
+    assert!(
+        md.contains("Status: human review required") && md.contains("passes `--fail-on-breaking`"),
+        "{md}"
+    );
+}
+
+#[test]
 fn structural_addition_prompts_granularity_review() {
     let mut repo = TestRepo::new();
     repo.with_kcl_mod("repo", &[])
@@ -421,6 +446,10 @@ impl.Bind(ref.component("engine")) { owns = [impl.glob("packages/engine/src/**")
         report.diff.breaking_changes
     );
     let md = render::diff(&report, false);
+    assert!(
+        md.contains("Status: FAIL") && md.contains("--fail-on-breaking"),
+        "{md}"
+    );
     assert!(md.contains("## Breaking changes"), "{md}");
     assert!(md.contains("packages/unowned/**"), "{md}");
 

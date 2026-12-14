@@ -331,24 +331,28 @@ fn comment_body(breaking: bool, items: Vec<String>) -> String {
 /// `--fail-on-breaking` gate verdict line.
 #[must_use]
 pub fn diff(report: &DiffReport, fail_on_breaking: bool) -> String {
-    let gate_line = fail_on_breaking.then(|| {
-            if report.has_breaking_changes() {
-                format!(
-                    "FAIL ({} breaking change(s) failed `--fail-on-breaking`)",
-                    report.diff.breaking_changes.len()
-                )
-            } else if report.has_review_required() {
-                "PASS (review required — contract text or locked changes below) — run `ael check --strict` for full architecture & lock validation".to_string()
-            } else if report
-                .drift_findings
-                .iter()
-                .any(|d| d.severity == Severity::Warning)
-            {
-                "PASS (warnings do not fail --fail-on-breaking) — run `ael check --strict` for full architecture & lock validation".to_string()
-            } else {
-                "PASS (no breaking changes) — run `ael check --strict` for full architecture & lock validation".to_string()
-            }
-        });
+    let (status, gate) = if report.has_breaking_changes() {
+        (
+            "FAIL under `--fail-on-breaking` for breaking changes or blocking drift.",
+            "FAIL",
+        )
+    } else if report.has_review_required() {
+        (
+            "human review required for contract text or locked changes. This diff passes `--fail-on-breaking`.",
+            "PASS (review required)",
+        )
+    } else if report
+        .drift_findings
+        .iter()
+        .any(|d| d.severity == Severity::Warning)
+    {
+        (
+            "warnings only. Run `ael check --strict` for full validation.",
+            "PASS (warnings do not fail --fail-on-breaking)",
+        )
+    } else {
+        ("no breaking changes.", "PASS")
+    };
 
     let added_structural = report
         .diff
@@ -417,7 +421,8 @@ pub fn diff(report: &DiffReport, fail_on_breaking: bool) -> String {
     let tpl = DiffTemplate {
         base: &report.base,
         head: &report.head,
-        gate_line,
+        status,
+        gate: fail_on_breaking.then_some(gate),
         breaking_changes: &report.diff.breaking_changes,
         contract_text_changes: &report.diff.contract_text_changes,
         locked_changes,
@@ -440,7 +445,8 @@ pub fn diff(report: &DiffReport, fail_on_breaking: bool) -> String {
 struct DiffTemplate<'a> {
     base: &'a GitRev,
     head: &'a DiffTarget,
-    gate_line: Option<String>,
+    status: &'static str,
+    gate: Option<&'static str>,
     breaking_changes: &'a [BreakingChange],
     contract_text_changes: &'a [ContractTextChange],
     locked_changes: Vec<LockedChangeView<'a>>,

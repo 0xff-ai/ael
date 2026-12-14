@@ -680,7 +680,11 @@ ael.Decision("use_wal") {
         Some("Torn writes on crash.")
     );
     let decision_md = render::history::item(&decision, false);
-    assert_md(&decision_md, &["Rejected alternatives", "in_place"], &[]);
+    assert_md(
+        &decision_md,
+        &["Rejected alternatives", "in_place"],
+        &["## Governing decisions", "\n\n\n"],
+    );
 
     // A non-Git directory degrades to `HistoryGitProvenance::Unavailable`.
     let non_git = TestRepo::non_git();
@@ -945,6 +949,25 @@ fn scan_report_scopes_sections_and_renders_anchor_recipes() {
         .map(|g| g.group.as_str())
         .collect();
     assert_eq!(groups, ["crates/journal"]);
+    assert_eq!(scoped.build_units.total, 1);
+    assert_eq!(scoped.build_units.items[0].name, "journal");
+    assert_md(
+        &render::scan(&scoped),
+        &["1 unit omitted"],
+        &["crates/billing"],
+    );
+    let file_scan = engine
+        .scan_jsonl(&ScanOptions {
+            path: Some("crates/journal/src/manager.rs".into()),
+            ..Default::default()
+        })
+        .unwrap();
+    let units: Vec<_> = jsonl_rows(&file_scan)
+        .into_iter()
+        .filter(|row| row["record_type"] == "unit")
+        .map(|row| row["name"].clone())
+        .collect();
+    assert_eq!(units, ["journal"]);
     let symbols = &scoped.symbols.as_ref().unwrap().items;
     assert!(
         symbols

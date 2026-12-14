@@ -108,6 +108,16 @@ impl.Bind(ref.component("axios")) { packages = ["axios"] }
 
     let summary = crate::render::vet(&report);
     assert!(summary.contains("**Git:** disabled"));
+    let clean = summary
+        .lines()
+        .find(|line| line.starts_with("Clean: "))
+        .unwrap();
+    assert!(clean.contains("0 divergences") && clean.contains("0 failing forbids"));
+    assert!(!clean.contains("co-change"));
+    assert!(
+        !summary.contains(" (0)") && !summary.contains("\n\n\n"),
+        "{summary}"
+    );
     assert!(summary.contains("ael vet --section cohesion"));
     assert!(!summary.contains("Fan-in"));
     let metrics = engine
