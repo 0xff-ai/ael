@@ -1,6 +1,4 @@
-// One field of an entity, typeset. The same renderer writes a field into the document (`doc`:
-// run-in labels, references as running text) and into the inspector (`sheet`: caps label
-// above). Values are read from the entity and parsed where their shape is open; never cast.
+// Fields use run-in labels and references read as prose. Parse open values at the boundary.
 import { useQuery } from '@tanstack/react-query';
 import { Fragment, type ReactNode } from 'react';
 import { z } from 'zod';
@@ -39,8 +37,6 @@ import { ProvenanceLedger } from '../review/ProvenanceLedger';
 import { bodyLabel, type FieldId, fieldOfGroup } from './passage';
 import { activeVerb, relationGroups } from './relations';
 
-type FieldMode = 'doc' | 'sheet';
-
 const Refs = z.array(RefValue);
 const Strings = z.array(z.string());
 const Named = z.record(z.string(), z.string());
@@ -75,27 +71,16 @@ function RefRun({ keys, tone }: { keys: readonly EntityKey[]; tone?: 'forbid' })
   );
 }
 
-/** A run-in label (doc) or a caps label above (sheet) around a field's content. */
 function Labelled({
-  mode,
   label,
   inline = true,
   children,
 }: {
-  mode: FieldMode;
   label: string;
-  /** Doc mode: content continues the label's line (a sentence) rather than starting below it. */
+  /** Content continues the label's line (a sentence) rather than starting below it. */
   inline?: boolean;
   children: ReactNode;
 }) {
-  if (mode === 'sheet') {
-    return (
-      <div className="flex flex-col gap-1">
-        <span className="t-caps">{label}</span>
-        <div className="t-body">{children}</div>
-      </div>
-    );
-  }
   return inline ? (
     <p className="t-body">
       <span className="font-medium text-secondary">{cap(label)}.</span> {children}
@@ -108,22 +93,19 @@ function Labelled({
   );
 }
 
-/** A reference field: a sentence led by its verb (doc), or the refs under a caps label (sheet). */
 function RefsField({
   d,
   name,
-  mode,
   keys,
   tone,
 }: {
   d: ShowEntityDetail;
   name: string;
-  mode: FieldMode;
   keys: readonly EntityKey[];
   tone?: 'forbid';
 }) {
   const verb = cap(activeLabel(name, d.entity.key.kind));
-  return mode === 'doc' ? (
+  return (
     <p className="t-body">
       {tone === 'forbid' && (
         <span className="inline-flex translate-y-[2px] pr-1">
@@ -133,14 +115,6 @@ function RefsField({
       <span className={tone === 'forbid' ? 'text-forbid' : 'text-secondary'}>{verb}</span>{' '}
       <RefRun keys={keys} tone={tone} />.
     </p>
-  ) : (
-    <Labelled mode={mode} label={bodyLabel(name)}>
-      <span className="flex flex-wrap gap-x-3 gap-y-0.5">
-        {keys.map((k) => (
-          <Ref key={keyOf(k)} entityKey={k} tone={tone} />
-        ))}
-      </span>
-    </Labelled>
   );
 }
 
@@ -158,12 +132,12 @@ function Bullets({ items }: { items: readonly ReactNode[] }) {
   );
 }
 
-function BodyField({ d, name, mode }: { d: ShowEntityDetail; name: string; mode: FieldMode }) {
+function BodyField({ d, name }: { d: ShowEntityDetail; name: string }) {
   const value = bodyValue(d, name);
   const label = bodyLabel(name);
   if (typeof value === 'string' && !isFact(d, `body.${name}`)) {
     return (
-      <Labelled mode={mode} label={label}>
+      <Labelled label={label}>
         <Prose text={value} />
       </Labelled>
     );
@@ -172,10 +146,10 @@ function BodyField({ d, name, mode }: { d: ShowEntityDetail; name: string; mode:
     const uses = z.array(ComponentUse).safeParse(value);
     if (uses.success) {
       if (uses.data.every((u) => !('target' in u))) {
-        return <RefsField d={d} name={name} mode={mode} keys={uses.data.map(useTarget)} />;
+        return <RefsField d={d} name={name} keys={uses.data.map(useTarget)} />;
       }
       return (
-        <Labelled mode={mode} label={label} inline={false}>
+        <Labelled label={label} inline={false}>
           <FieldValue field={name} value={value} />
         </Labelled>
       );
@@ -186,10 +160,10 @@ function BodyField({ d, name, mode }: { d: ShowEntityDetail; name: string; mode:
     if (forbids.success) {
       if (forbids.data.every((f) => !('target' in f))) {
         const keys = forbids.data.map(forbidTarget);
-        return <RefsField d={d} name={name} mode={mode} keys={keys} tone="forbid" />;
+        return <RefsField d={d} name={name} keys={keys} tone="forbid" />;
       }
       return (
-        <Labelled mode={mode} label={label} inline={false}>
+        <Labelled label={label} inline={false}>
           <FieldValue field={name} value={value} />
         </Labelled>
       );
@@ -199,13 +173,13 @@ function BodyField({ d, name, mode }: { d: ShowEntityDetail; name: string; mode:
   const one = RefValue.safeParse(value);
   if (refs.success || one.success) {
     const keys = refs.success ? refs.data : one.success ? [one.data] : [];
-    return <RefsField d={d} name={name} mode={mode} keys={keys} />;
+    return <RefsField d={d} name={name} keys={keys} />;
   }
   const strings = Strings.safeParse(value);
   if (strings.success) {
     const mono = name === 'values' || name === 'phases';
     return (
-      <Labelled mode={mode} label={label} inline={false}>
+      <Labelled label={label} inline={false}>
         {mono ? (
           <span className="flex flex-wrap gap-x-3">
             {strings.data.map((s) => (
@@ -221,7 +195,7 @@ function BodyField({ d, name, mode }: { d: ShowEntityDetail; name: string; mode:
   const named = Named.safeParse(value);
   if (named.success) {
     return (
-      <Labelled mode={mode} label={label} inline={false}>
+      <Labelled label={label} inline={false}>
         <Bullets
           items={Object.entries(named.data).map(([k, text]) => (
             <span key={k}>
@@ -241,7 +215,7 @@ function BodyField({ d, name, mode }: { d: ShowEntityDetail; name: string; mode:
     const effects = EffectSpec.safeParse(value);
     if (effects.success) {
       return (
-        <Labelled mode={mode} label="effects">
+        <Labelled label="effects">
           <span className="inline-flex translate-y-[-1px] align-middle">
             <EffectStamps effects={effects.data} />
           </span>
@@ -274,7 +248,7 @@ function BodyField({ d, name, mode }: { d: ShowEntityDetail; name: string; mode:
     }
   }
   return (
-    <Labelled mode={mode} label={label} inline={false}>
+    <Labelled label={label} inline={false}>
       <FieldValue field={name} value={value} />
     </Labelled>
   );
@@ -318,27 +292,8 @@ function Diagram({ d }: { d: ShowEntityDetail }) {
   }
 }
 
-function Relations({ d, field, mode }: { d: ShowEntityDetail; field: FieldId; mode: FieldMode }) {
+function Relations({ d, field }: { d: ShowEntityDetail; field: FieldId }) {
   const groups = relationGroups(d).filter((g) => fieldOfGroup(d, g) === field);
-  if (mode === 'sheet') {
-    return (
-      <div className="flex flex-col gap-1.5">
-        {groups.map((g) => (
-          <Labelled key={g.id} mode={mode} label={g.verb}>
-            <span className="flex flex-wrap gap-x-3 gap-y-0.5">
-              {g.refs.map((k) => (
-                <Ref
-                  key={keyOf(k)}
-                  entityKey={k}
-                  tone={isForbidRel(g.rel) ? 'forbid' : undefined}
-                />
-              ))}
-            </span>
-          </Labelled>
-        ))}
-      </div>
-    );
-  }
   return (
     <p className="t-body">
       {groups.map((g, i) => (
@@ -355,7 +310,7 @@ function Relations({ d, field, mode }: { d: ShowEntityDetail; field: FieldId; mo
   );
 }
 
-function Governed({ d, mode }: { d: ShowEntityDetail; mode: FieldMode }) {
+function Governed({ d }: { d: ShowEntityDetail }) {
   const { graph } = useScope();
   const decisions = (d.incoming ?? []).filter((e) => e.rel === 'governs').map((e) => e.src);
   return (
@@ -364,8 +319,7 @@ function Governed({ d, mode }: { d: ShowEntityDetail; mode: FieldMode }) {
         const statement = graph.get(k)?.entity.statement;
         return (
           <p key={keyOf(k)} className="t-body">
-            <span className="text-secondary">{mode === 'doc' ? 'Decision' : ''}</span>{' '}
-            <Ref entityKey={k} />
+            <span className="text-secondary">Decision</span> <Ref entityKey={k} />
             {statement !== undefined && (
               <>
                 <span className="text-secondary">: </span>
@@ -379,13 +333,13 @@ function Governed({ d, mode }: { d: ShowEntityDetail; mode: FieldMode }) {
   );
 }
 
-function Code({ d, mode }: { d: ShowEntityDetail; mode: FieldMode }) {
+function Code({ d }: { d: ShowEntityDetail }) {
   const binding = d.impl_binding ?? {};
   const code = binding.code ?? [];
   const targets = code.filter((ref) => ref.kind !== 'symbol');
   const anchors = useCodeAnchors(d.entity.key, code);
   return (
-    <CodeFrame mode={mode}>
+    <Labelled label="code" inline={false}>
       <div className="flex flex-col gap-1.5 pt-0.5">
         {anchors.map((a) =>
           a.state === 'declared' ? (
@@ -419,27 +373,16 @@ function Code({ d, mode }: { d: ShowEntityDetail; mode: FieldMode }) {
           </span>
         ))}
       </div>
-    </CodeFrame>
-  );
-}
-
-/** In the inspector the Code facet already names it; the document labels it. */
-function CodeFrame({ mode, children }: { mode: FieldMode; children: ReactNode }) {
-  return mode === 'sheet' ? (
-    children
-  ) : (
-    <Labelled mode={mode} label="code" inline={false}>
-      {children}
     </Labelled>
   );
 }
 
-function Provenance({ d, mode }: { d: ShowEntityDetail; mode: FieldMode }) {
+function Provenance({ d }: { d: ShowEntityDetail }) {
   const { ws } = useScope();
   const key = keyOf(d.entity.key);
   const { data } = useQuery(historyQuery(ws, key));
   return (
-    <Labelled mode={mode} label="history" inline={false}>
+    <Labelled label="history" inline={false}>
       {data === undefined ? (
         <Note>{d.entity.loc === undefined ? '' : `${d.entity.loc.file}:${d.entity.loc.line}`}</Note>
       ) : (
@@ -449,31 +392,19 @@ function Provenance({ d, mode }: { d: ShowEntityDetail; mode: FieldMode }) {
   );
 }
 
-export function FieldView({
-  d,
-  field,
-  mode,
-}: {
-  d: ShowEntityDetail;
-  field: FieldId;
-  mode: FieldMode;
-}) {
+export function FieldView({ d, field }: { d: ShowEntityDetail; field: FieldId }) {
   const { entity } = d;
   switch (field) {
     case 'statement':
-      return mode === 'doc' ? (
+      return (
         <p className="t-body">
           <Prose text={entity.statement} />
-        </p>
-      ) : (
-        <p className="t-lead">
-          <Prose text={entity.statement} className="t-lead" />
         </p>
       );
     case 'description':
     case 'rationale':
       return (
-        <Labelled mode={mode} label={field}>
+        <Labelled label={field}>
           <Prose text={entity[field] ?? ''} />
         </Labelled>
       );
@@ -492,11 +423,7 @@ export function FieldView({
     case 'extra': {
       const rows = classifyFields(entity).extra;
       return (
-        <Labelled
-          mode={mode}
-          label={entity.subtype?.replaceAll('_', ' ') ?? 'extension'}
-          inline={false}
-        >
+        <Labelled label={entity.subtype?.replaceAll('_', ' ') ?? 'extension'} inline={false}>
           <div className="flex flex-col gap-0.5">
             {rows.map((r) => (
               <div key={r.field} className="flex items-baseline gap-2">
@@ -510,15 +437,15 @@ export function FieldView({
     }
     case 'relations.out':
     case 'relations.in':
-      return <Relations d={d} field={field} mode={mode} />;
+      return <Relations d={d} field={field} />;
     case 'governed':
-      return <Governed d={d} mode={mode} />;
+      return <Governed d={d} />;
     case 'code':
-      return <Code d={d} mode={mode} />;
+      return <Code d={d} />;
     case 'security': {
       const s = d.security_binding;
       return (
-        <Labelled mode={mode} label="trust">
+        <Labelled label="trust">
           <span className="inline-flex flex-wrap gap-x-2">
             {[s?.privilege, s?.integrity, s?.confidentiality]
               .filter((v) => v !== undefined)
@@ -536,7 +463,7 @@ export function FieldView({
       );
     }
     case 'provenance':
-      return <Provenance d={d} mode={mode} />;
+      return <Provenance d={d} />;
     case 'id':
       return (
         <p className="flex flex-wrap gap-x-2">
@@ -545,6 +472,6 @@ export function FieldView({
         </p>
       );
     default:
-      return <BodyField d={d} name={field.slice(5)} mode={mode} />;
+      return <BodyField d={d} name={field.slice(5)} />;
   }
 }

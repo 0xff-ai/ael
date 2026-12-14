@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { ShowEntityDetail } from '../ael/schema';
 import { classifyFields, DENSITIES } from '../document/fields';
 import { fixtureGraph, WORKSPACES } from '../testing/live';
-import { bodyFieldId, kindFields, passage, placementOf, presentFields } from './passage';
+import { bodyFieldId, kindFields, passage, presentFields } from './passage';
 
 const all = WORKSPACES.flatMap((ws) => fixtureGraph(ws).all.map((d) => [ws, d] as const));
 
@@ -10,9 +10,8 @@ describe('passage', () => {
   it.each(DENSITIES)(
     '%s: every present field lands in exactly one of inline and folded',
     (preset) => {
-      const placement = placementOf(preset);
       for (const [, d] of all) {
-        const { inline, folded } = passage(d, placement);
+        const { inline, folded } = passage(d, preset);
         const ins = inline.map((b) => b.field);
         const outs = folded.map((f) => f.field);
         expect(new Set(ins).size).toBe(ins.length);
@@ -41,8 +40,8 @@ describe('passage', () => {
 
   it('full inlines everything but the id, headline the statement alone', () => {
     for (const [, d] of all) {
-      expect(passage(d, placementOf('full')).folded.map((f) => f.field)).toEqual(['id']);
-      expect(passage(d, placementOf('headline')).inline.map((b) => b.field)).toEqual(['statement']);
+      expect(passage(d, 'full').folded.map((f) => f.field)).toEqual(['id']);
+      expect(passage(d, 'headline').inline.map((b) => b.field)).toEqual(['statement']);
     }
   });
 
@@ -56,17 +55,15 @@ describe('passage', () => {
         description: 'The parent keeps serving while the child writes.',
       },
     });
-    const inline = passage(described, placementOf('prose')).inline.map((b) => b.field);
+    const inline = passage(described, 'prose').inline.map((b) => b.field);
     expect(inline.slice(0, 3)).toEqual(['statement', 'description', 'rationale']);
-    expect(passage(described, placementOf('headline')).inline.map((b) => b.field)).toEqual([
-      'statement',
-    ]);
+    expect(passage(described, 'headline').inline.map((b) => b.field)).toEqual(['statement']);
   });
 
   it('blocks and folds follow the kind’s field order', () => {
     for (const [, d] of all) {
       const order = kindFields(d.entity.key.kind).map((f) => f.id);
-      const { inline, folded } = passage(d, placementOf('prose'));
+      const { inline, folded } = passage(d, 'prose');
       for (const list of [inline.map((b) => b.field), folded.map((f) => f.field)]) {
         const at = list.map((f) => order.indexOf(f));
         expect(at).toEqual([...at].sort((a, b) => a - b));

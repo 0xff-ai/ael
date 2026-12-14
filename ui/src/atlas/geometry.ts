@@ -39,7 +39,7 @@ const CARD = {
 } as const;
 
 /** Whether a projection mixes entity kinds (so cards name their kind above the title). */
-export function hasMixedKinds(nodes: readonly AtlasNode[]): boolean {
+function hasMixedKinds(nodes: readonly AtlasNode[]): boolean {
   let seen: string | undefined;
   const walk = (list: readonly AtlasNode[]): boolean => {
     for (const n of list) {

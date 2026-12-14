@@ -15,7 +15,7 @@ import { EntitySnapshot, FileSnapshot, SnapshotIndex, sliceSourceLines } from '.
 import type { CompileMeta } from './wasiRunner';
 import type { WasmWorkerRequest, WasmWorkerResponse } from './wasm.worker';
 
-export const WasmBundle = z.object({
+export const WasmBundle = z.strictObject({
   graph: GraphReport,
   map: MapReport,
   check: CheckReport,
@@ -91,7 +91,7 @@ function defaultWasmUrl(): string {
 }
 
 /** Compile an in-memory `.ael/` file map in the background WASM worker. */
-export async function compileSpecFiles(
+async function compileSpecFiles(
   files: Record<string, Uint8Array>,
   meta: CompileMeta = {},
   wasmUrl = defaultWasmUrl(),

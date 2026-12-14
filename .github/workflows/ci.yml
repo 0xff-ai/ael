@@ -114,7 +114,10 @@ jobs:
           test -s target/wasm32-wasip1/wasm-release/ael-wasm.wasm
 
       - name: Run UI tests
-        run: bun run --cwd ui test
+        run: |
+          bun run --cwd ui check:dead
+          env -u AEL_LIVE_CAPTURES AEL_BIN=/absent bun run --cwd ui test:unit
+          bun run --cwd ui test -- --project live --project wasi
 
       - name: Cache Playwright browsers
         id: playwright-cache

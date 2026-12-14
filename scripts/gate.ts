@@ -286,7 +286,13 @@ function runCi(root: string, opts: CiOptions): void {
   console.log('==> ui typecheck, lint & live-engine tests');
   runInherited(['bun', 'run', '--cwd', 'ui', 'typecheck'], root);
   runInherited(['bun', 'run', '--cwd', 'ui', 'lint'], root);
-  runInherited(['bun', 'run', '--cwd', 'ui', 'test'], root);
+  runInherited(['bun', 'run', '--cwd', 'ui', 'test:discovery'], root);
+  runInherited(['bun', 'run', '--cwd', 'ui', 'check:dead'], root, { AEL_BIN: aelBin });
+  runInherited(['bun', 'run', '--cwd', 'ui', 'test:unit'], root, {
+    AEL_LIVE_CAPTURES: undefined,
+    AEL_BIN: '/absent',
+  });
+  runInherited(['bun', 'run', '--cwd', 'ui', 'test', '--', '--project', 'live', '--project', 'wasi'], root);
 
   if (opts.e2e) {
     console.log('==> ui playwright e2e');

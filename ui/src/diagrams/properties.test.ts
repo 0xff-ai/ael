@@ -20,7 +20,7 @@ import { layoutBlastRadius } from './BlastRadius.layout';
 import { layoutBoundaryMatrix } from './BoundaryMatrix.layout';
 import { layoutFlowLine } from './FlowLine.layout';
 import { type Box, type Drawing, STROKE } from './geometry';
-import type { Measure, TypeRole } from './measure';
+import { charMeasure } from './measurer';
 import { layoutStateRail } from './StateRail.layout';
 import { layoutTradeoffBeam } from './TradeoffBeam.layout';
 
@@ -29,22 +29,6 @@ const HEGEL_SETTINGS: hegel.Settings = {
   seed: 42n,
   testCases: 40,
 };
-
-// Local deterministic measurer matching src/diagrams/testing.ts without importing testing/live.ts
-// so this property suite can run standalone under vitest.stryker.config.ts.
-const ADVANCE: Record<TypeRole, number> = {
-  strong: 7.2,
-  body: 6.9,
-  mono: 7.2,
-  'mono-s': 6.6,
-  note: 5.9,
-  caps: 7.4,
-};
-
-const charMeasure =
-  (scale: number): Measure =>
-  (text, role) =>
-    text.length * ADVANCE[role] * scale;
 
 const measureScaleGen = gs.sampledFrom([0.75, 1, 2]);
 const EPS = 0.01;

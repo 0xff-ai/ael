@@ -1,21 +1,21 @@
 import { z } from 'zod';
 import { EditContractBatch, HistoryReport, RenderedContext } from './schema';
 
-export const SnapshotIndex = z.object({
+export const SnapshotIndex = z.strictObject({
   entities: z.record(z.string(), z.number().int().nonnegative()),
   files: z.record(
     z.string(),
-    z.object({ index: z.number().int().nonnegative(), hasSource: z.boolean() }),
+    z.strictObject({ index: z.number().int().nonnegative(), hasSource: z.boolean() }),
   ),
 });
 
-export const EntitySnapshot = z.object({
+export const EntitySnapshot = z.strictObject({
   context: RenderedContext,
   essential: z.array(z.string()),
   history: HistoryReport,
 });
 
-export const FileSnapshot = z.object({ contract: EditContractBatch });
+export const FileSnapshot = z.strictObject({ contract: EditContractBatch });
 
 export interface SourceSliceResult {
   file: string;

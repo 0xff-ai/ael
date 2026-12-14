@@ -6,20 +6,19 @@ import { memo, useRef, useState } from 'react';
 import type { Graph } from '../ael/graph';
 import { keyOf } from '../ael/keys';
 import type { AgentDiagnostic, CheckReport } from '../ael/schema';
-import { HOSTED, ITEM_GAP } from './DocItem';
+import type { Density } from '../document/fields';
+import type { ItemStyle } from './DocItem';
 import { DocSection } from './DocSection';
 import { ExpansionMemoryProvider } from './Inline';
-import type { Design } from './options';
-import type { Section } from './order';
+import { entitiesOf, type Section } from './order';
 import { Passage, type PassageProps } from './PassageView';
-import type { Placement } from './passage';
 import { PassageWindowProvider, usePassageWindow, Windowed } from './window';
 
 interface ReadingDocumentProps {
   graph: Graph;
   sections: readonly Section[];
-  placement: Placement;
-  design: Design;
+  density: Density;
+  item: ItemStyle;
   check?: CheckReport;
   selected?: string;
   onOpen?: (key: string, target?: string) => void;
@@ -30,16 +29,6 @@ interface ReadingDocumentProps {
 /** Passages either side of the reader's place that mount whatever the view: a landing is whole. */
 const AROUND = 6;
 const NONE: readonly AgentDiagnostic[] = [];
-
-/** Every passage key in reading order: a section's lead, its items, then its subsections. */
-function readingOrder(sections: readonly Section[], out: string[] = []): string[] {
-  for (const s of sections) {
-    if (s.lead !== undefined) out.push(keyOf(s.lead.entity.key));
-    for (const d of s.items) out.push(keyOf(d.entity.key));
-    readingOrder(s.sections, out);
-  }
-  return out;
-}
 
 /** The check's findings by entity, once per report rather than once per passage. */
 function findingsByEntity(check: CheckReport | undefined): Map<string, AgentDiagnostic[]> {
@@ -71,8 +60,8 @@ const DocPassage = memo(function DocPassage({ entityKey, onOpen, ...props }: Doc
 export function ReadingDocument({
   graph,
   sections,
-  placement,
-  design,
+  density,
+  item,
   check,
   selected,
   onOpen,
@@ -82,22 +71,18 @@ export function ReadingDocument({
   const win = usePassageWindow(host);
   const [memory] = useState(() => new Map<string, string[]>());
   const findings = findingsByEntity(check);
-  const order = readingOrder(sections);
+  const order = entitiesOf(sections).map((d) => keyOf(d.entity.key));
   const at = selected === undefined ? -1 : order.indexOf(selected);
   const landing = new Set(at < 0 ? [] : order.slice(Math.max(0, at - AROUND), at + AROUND + 1));
   return (
     <PassageWindowProvider value={win}>
       <ExpansionMemoryProvider value={memory}>
         <div ref={host} className="flex flex-col">
-          {sections.map((s, i) => (
+          {sections.map((s) => (
             <DocSection
               key={s.id}
               section={s}
-              style={design.sec}
-              rule={design.rule}
-              number={String(i + 1)}
-              itemGap={ITEM_GAP[design.item]}
-              hosted={HOSTED[design.item]}
+              item={item}
               renderItem={(d, ctx) => {
                 const key = keyOf(d.entity.key);
                 return (
@@ -105,7 +90,7 @@ export function ReadingDocument({
                     detail={d}
                     graph={graph}
                     incoming={incoming}
-                    placement={placement}
+                    density={density}
                     lead={ctx.lead !== undefined}
                     forced={landing.has(key)}
                   >
@@ -113,11 +98,10 @@ export function ReadingDocument({
                       entityKey={key}
                       detail={d}
                       graph={graph}
-                      placement={placement}
-                      design={design}
+                      density={density}
+                      item={item}
                       findings={findings.get(key) ?? NONE}
                       selected={key === selected}
-                      number={ctx.number}
                       lead={ctx.lead}
                       showKind={ctx.showKind}
                       onOpen={onOpen}

@@ -5,7 +5,7 @@
   "testRunner": "vitest",
   "tsconfigFile": "",
   "vitest": {
-    "configFile": "src/testing/vitest.stryker.config.ts"
+    "configFile": "scripts/vitest.stryker.config.ts"
   },
   "mutate": [
     "src/ael/keys.ts",
