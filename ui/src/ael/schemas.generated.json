@@ -722,7 +722,7 @@
         "type": "object"
       },
       "AssumptionStatus": {
-        "description": "Lifecycle status of an `Assumption` matching `schema/ael/reasoning.k`.",
+        "description": "Status of an `Assumption` (`active` or `challenged`).",
         "enum": ["active", "challenged"],
         "type": "string"
       },
@@ -986,7 +986,7 @@
             "type": "string"
           },
           "set_at": {
-            "description": "Lifecycle timing for a `Config` entity matching `schema/ael/behavior.k`.",
+            "description": "Lifecycle phase when a `Config` knob is bound.",
             "enum": ["compile", "boot", "dynamic"],
             "type": "string"
           }
@@ -1034,12 +1034,12 @@
         "type": "object"
       },
       "ConfigTiming": {
-        "description": "Lifecycle timing for a `Config` entity matching `schema/ael/behavior.k`.",
+        "description": "Lifecycle phase when a `Config` knob is bound.",
         "enum": ["compile", "boot", "dynamic"],
         "type": "string"
       },
       "ConstraintCategory": {
-        "description": "Classification of a `Constraint` entity matching `schema/ael/intent.k`.",
+        "description": "Classification of an external or policy `Constraint`.",
         "enum": ["platform", "resource", "security", "compatibility", "policy"],
         "type": "string"
       },
@@ -1149,7 +1149,7 @@
         "type": "object"
       },
       "Effect": {
-        "description": "Runtime hazard classification for `Operation.effects` and `Flow.effects`.",
+        "description": "Transitive runtime hazard tracked by `arch/forbidden-effect`.",
         "enum": ["blocking", "allocates", "io", "unsafe"],
         "type": "string"
       },
@@ -1447,7 +1447,7 @@
         "type": "number"
       },
       "FlowMode": {
-        "description": "Execution mode for a `Flow` entity matching `schema/ael/behavior.k`.",
+        "description": "Execution topology of a `Flow` (`recovery` requires `recovers`).",
         "enum": ["pipeline", "reconcile", "loop", "recovery"],
         "type": "string"
       },
@@ -1591,7 +1591,7 @@
         "type": "object"
       },
       "InvariantCategory": {
-        "description": "Classification of an `Invariant` entity matching `schema/ael/intent.k`.",
+        "description": "Classification of an `Invariant` (`safety` and `security` require `verified_by`).",
         "enum": ["safety", "security", "consistency", "liveness", "budget"],
         "type": "string"
       },
@@ -1680,7 +1680,7 @@
         "type": "object"
       },
       "Mechanism": {
-        "description": "Interface communication mechanism matching `schema/ael/arch.k`.",
+        "description": "Interface boundary form (`api`, `wire`, `format`, `plugin`, or `stream`).",
         "enum": ["api", "wire", "format", "plugin", "stream"],
         "type": "string"
       },
@@ -1732,17 +1732,17 @@
         "description": "Deterministic merged security binding attached to an entity in [`crate::Graph`].",
         "properties": {
           "confidentiality": {
-            "description": "Data confidentiality classification for interfaces and state matching `schema/packs/security/label.k`.",
+            "description": "Interface or State data sensitivity (`public`, `internal`, or `secret`).",
             "enum": ["public", "internal", "secret"],
             "type": "string"
           },
           "integrity": {
-            "description": "Data integrity classification for interfaces and state matching `schema/packs/security/label.k`.",
+            "description": "Interface or State data trustworthiness (`trusted`, `validated`, or `untrusted`).",
             "enum": ["trusted", "validated", "untrusted"],
             "type": "string"
           },
           "privilege": {
-            "description": "Component execution privilege level matching `schema/packs/security/label.k`.",
+            "description": "Component execution privilege tier (`privileged`, `internal`, or `untrusted`).",
             "enum": ["privileged", "internal", "untrusted"],
             "type": "string"
           },
@@ -2053,7 +2053,7 @@
         "type": "object"
       },
       "Persistence": {
-        "description": "Durability tier of a `State` entity matching `schema/ael/arch.k`.",
+        "description": "Durability tier of a `State` (`memory`, `disk`, `replicated`, or `kernel`).",
         "enum": ["memory", "disk", "replicated", "kernel"],
         "type": "string"
       },
@@ -2208,12 +2208,12 @@
         "type": "object"
       },
       "StateAccess": {
-        "description": "Cross-component access policy for a `State` entity matching `schema/ael/arch.k`.",
+        "description": "Cross-component `State` access policy (`arch/state-access`).",
         "enum": ["owner_only", "shared_read", "shared_write"],
         "type": "string"
       },
       "StateForm": {
-        "description": "Structural form of a `State` entity matching `schema/ael/arch.k`.",
+        "description": "Structural archetype of a `State` (`cache` requires `invalidation`).",
         "enum": ["store", "log", "stream", "cache", "model", "ir", "pool"],
         "type": "string"
       },
@@ -2244,7 +2244,7 @@
             "$ref": "#/$defs/ComponentRef"
           },
           "concurrency": {
-            "description": "Concurrency discipline for a `State` entity matching `schema/ael/arch.k`.",
+            "description": "Synchronization discipline protecting a `State`.",
             "enum": [
               "immutable",
               "single_owner",
@@ -2356,7 +2356,7 @@
         "description": "Target executed by a [`Step`] (`OperationRef | FlowRef | ComponentRef | str`)."
       },
       "TradeoffDirection": {
-        "description": "Direction of impact for a [`TradeoffSide`] matching `schema/ael/reasoning.k`.",
+        "description": "Whether a `TradeoffSide` improves or degrades a commitment.",
         "enum": ["improves", "degrades"],
         "type": "string"
       },
@@ -2475,7 +2475,7 @@
         "description": "Concrete target-owned entity referenced by [`ComponentUse::parts`]\n(`OperationRef | StateRef | ConfigRef`, matching `schema/ael/arch.k`)."
       },
       "Visibility": {
-        "description": "Component encapsulation visibility matching `schema/ael/arch.k`.",
+        "description": "Component encapsulation boundary (`public` or `internal` to `parent` subtree).",
         "enum": ["public", "internal"],
         "type": "string"
       }
@@ -3670,7 +3670,7 @@
         "type": "object"
       },
       "AssumptionStatus": {
-        "description": "Lifecycle status of an `Assumption` matching `schema/ael/reasoning.k`.",
+        "description": "Status of an `Assumption` (`active` or `challenged`).",
         "enum": ["active", "challenged"],
         "type": "string"
       },
@@ -4045,7 +4045,7 @@
         ]
       },
       "Effect": {
-        "description": "Runtime hazard classification for `Operation.effects` and `Flow.effects`.",
+        "description": "Transitive runtime hazard tracked by `arch/forbidden-effect`.",
         "enum": ["blocking", "allocates", "io", "unsafe"],
         "type": "string"
       },
@@ -4585,7 +4585,7 @@
         "type": "object"
       },
       "AssumptionStatus": {
-        "description": "Lifecycle status of an `Assumption` matching `schema/ael/reasoning.k`.",
+        "description": "Status of an `Assumption` (`active` or `challenged`).",
         "enum": ["active", "challenged"],
         "type": "string"
       },
@@ -5104,7 +5104,7 @@
         "type": "object"
       },
       "TradeoffDirection": {
-        "description": "Direction of impact for a [`TradeoffSide`] matching `schema/ael/reasoning.k`.",
+        "description": "Whether a `TradeoffSide` improves or degrades a commitment.",
         "enum": ["improves", "degrades"],
         "type": "string"
       },
@@ -5179,7 +5179,7 @@
         "type": "object"
       },
       "AssumptionStatus": {
-        "description": "Lifecycle status of an `Assumption` matching `schema/ael/reasoning.k`.",
+        "description": "Status of an `Assumption` (`active` or `challenged`).",
         "enum": ["active", "challenged"],
         "type": "string"
       },
@@ -5539,7 +5539,7 @@
         "type": "object"
       },
       "TradeoffDirection": {
-        "description": "Direction of impact for a [`TradeoffSide`] matching `schema/ael/reasoning.k`.",
+        "description": "Whether a `TradeoffSide` improves or degrades a commitment.",
         "enum": ["improves", "degrades"],
         "type": "string"
       },
@@ -5730,7 +5730,7 @@
         "type": "string"
       },
       "Effect": {
-        "description": "Runtime hazard classification for `Operation.effects` and `Flow.effects`.",
+        "description": "Transitive runtime hazard tracked by `arch/forbidden-effect`.",
         "enum": ["blocking", "allocates", "io", "unsafe"],
         "type": "string"
       },
@@ -6045,7 +6045,7 @@
         "type": "object"
       },
       "AssumptionStatus": {
-        "description": "Lifecycle status of an `Assumption` matching `schema/ael/reasoning.k`.",
+        "description": "Status of an `Assumption` (`active` or `challenged`).",
         "enum": ["active", "challenged"],
         "type": "string"
       },
@@ -6309,7 +6309,7 @@
             "type": "string"
           },
           "set_at": {
-            "description": "Lifecycle timing for a `Config` entity matching `schema/ael/behavior.k`.",
+            "description": "Lifecycle phase when a `Config` knob is bound.",
             "enum": ["compile", "boot", "dynamic"],
             "type": "string"
           }
@@ -6357,12 +6357,12 @@
         "type": "object"
       },
       "ConfigTiming": {
-        "description": "Lifecycle timing for a `Config` entity matching `schema/ael/behavior.k`.",
+        "description": "Lifecycle phase when a `Config` knob is bound.",
         "enum": ["compile", "boot", "dynamic"],
         "type": "string"
       },
       "ConstraintCategory": {
-        "description": "Classification of a `Constraint` entity matching `schema/ael/intent.k`.",
+        "description": "Classification of an external or policy `Constraint`.",
         "enum": ["platform", "resource", "security", "compatibility", "policy"],
         "type": "string"
       },
@@ -6588,7 +6588,7 @@
         "type": "object"
       },
       "Effect": {
-        "description": "Runtime hazard classification for `Operation.effects` and `Flow.effects`.",
+        "description": "Transitive runtime hazard tracked by `arch/forbidden-effect`.",
         "enum": ["blocking", "allocates", "io", "unsafe"],
         "type": "string"
       },
@@ -6886,7 +6886,7 @@
         "type": "number"
       },
       "FlowMode": {
-        "description": "Execution mode for a `Flow` entity matching `schema/ael/behavior.k`.",
+        "description": "Execution topology of a `Flow` (`recovery` requires `recovers`).",
         "enum": ["pipeline", "reconcile", "loop", "recovery"],
         "type": "string"
       },
@@ -7030,7 +7030,7 @@
         "type": "object"
       },
       "InvariantCategory": {
-        "description": "Classification of an `Invariant` entity matching `schema/ael/intent.k`.",
+        "description": "Classification of an `Invariant` (`safety` and `security` require `verified_by`).",
         "enum": ["safety", "security", "consistency", "liveness", "budget"],
         "type": "string"
       },
@@ -7119,7 +7119,7 @@
         "type": "object"
       },
       "Mechanism": {
-        "description": "Interface communication mechanism matching `schema/ael/arch.k`.",
+        "description": "Interface boundary form (`api`, `wire`, `format`, `plugin`, or `stream`).",
         "enum": ["api", "wire", "format", "plugin", "stream"],
         "type": "string"
       },
@@ -7171,17 +7171,17 @@
         "description": "Deterministic merged security binding attached to an entity in [`crate::Graph`].",
         "properties": {
           "confidentiality": {
-            "description": "Data confidentiality classification for interfaces and state matching `schema/packs/security/label.k`.",
+            "description": "Interface or State data sensitivity (`public`, `internal`, or `secret`).",
             "enum": ["public", "internal", "secret"],
             "type": "string"
           },
           "integrity": {
-            "description": "Data integrity classification for interfaces and state matching `schema/packs/security/label.k`.",
+            "description": "Interface or State data trustworthiness (`trusted`, `validated`, or `untrusted`).",
             "enum": ["trusted", "validated", "untrusted"],
             "type": "string"
           },
           "privilege": {
-            "description": "Component execution privilege level matching `schema/packs/security/label.k`.",
+            "description": "Component execution privilege tier (`privileged`, `internal`, or `untrusted`).",
             "enum": ["privileged", "internal", "untrusted"],
             "type": "string"
           },
@@ -7492,7 +7492,7 @@
         "type": "object"
       },
       "Persistence": {
-        "description": "Durability tier of a `State` entity matching `schema/ael/arch.k`.",
+        "description": "Durability tier of a `State` (`memory`, `disk`, `replicated`, or `kernel`).",
         "enum": ["memory", "disk", "replicated", "kernel"],
         "type": "string"
       },
@@ -7647,12 +7647,12 @@
         "type": "object"
       },
       "StateAccess": {
-        "description": "Cross-component access policy for a `State` entity matching `schema/ael/arch.k`.",
+        "description": "Cross-component `State` access policy (`arch/state-access`).",
         "enum": ["owner_only", "shared_read", "shared_write"],
         "type": "string"
       },
       "StateForm": {
-        "description": "Structural form of a `State` entity matching `schema/ael/arch.k`.",
+        "description": "Structural archetype of a `State` (`cache` requires `invalidation`).",
         "enum": ["store", "log", "stream", "cache", "model", "ir", "pool"],
         "type": "string"
       },
@@ -7683,7 +7683,7 @@
             "$ref": "#/$defs/ComponentRef"
           },
           "concurrency": {
-            "description": "Concurrency discipline for a `State` entity matching `schema/ael/arch.k`.",
+            "description": "Synchronization discipline protecting a `State`.",
             "enum": [
               "immutable",
               "single_owner",
@@ -7795,7 +7795,7 @@
         "description": "Target executed by a [`Step`] (`OperationRef | FlowRef | ComponentRef | str`)."
       },
       "TradeoffDirection": {
-        "description": "Direction of impact for a [`TradeoffSide`] matching `schema/ael/reasoning.k`.",
+        "description": "Whether a `TradeoffSide` improves or degrades a commitment.",
         "enum": ["improves", "degrades"],
         "type": "string"
       },
@@ -7914,7 +7914,7 @@
         "description": "Concrete target-owned entity referenced by [`ComponentUse::parts`]\n(`OperationRef | StateRef | ConfigRef`, matching `schema/ael/arch.k`)."
       },
       "Visibility": {
-        "description": "Component encapsulation visibility matching `schema/ael/arch.k`.",
+        "description": "Component encapsulation boundary (`public` or `internal` to `parent` subtree).",
         "enum": ["public", "internal"],
         "type": "string"
       }
@@ -9623,7 +9623,7 @@
         "type": "object"
       },
       "AssumptionStatus": {
-        "description": "Lifecycle status of an `Assumption` matching `schema/ael/reasoning.k`.",
+        "description": "Status of an `Assumption` (`active` or `challenged`).",
         "enum": ["active", "challenged"],
         "type": "string"
       },
@@ -9651,6 +9651,26 @@
         "description": "Comparison operator for a quantitative [`Bound`] matching `schema/ael/base.k`.",
         "enum": ["<=", "<", ">=", ">", "=="],
         "type": "string"
+      },
+      "CompiledView": {
+        "additionalProperties": false,
+        "description": "Compile-cached named KCL view stored on [`Graph`] and queried via `ael query --view <name>`.",
+        "properties": {
+          "description": {
+            "type": ["string", "null"]
+          },
+          "name": {
+            "type": "string"
+          },
+          "records": {
+            "items": {
+              "$ref": "#/$defs/QueryRecord"
+            },
+            "type": "array"
+          }
+        },
+        "required": ["name"],
+        "type": "object"
       },
       "ComponentForbid": {
         "anyOf": [
@@ -9855,12 +9875,12 @@
         "type": "object"
       },
       "ConfigTiming": {
-        "description": "Lifecycle timing for a `Config` entity matching `schema/ael/behavior.k`.",
+        "description": "Lifecycle phase when a `Config` knob is bound.",
         "enum": ["compile", "boot", "dynamic"],
         "type": "string"
       },
       "ConstraintCategory": {
-        "description": "Classification of a `Constraint` entity matching `schema/ael/intent.k`.",
+        "description": "Classification of an external or policy `Constraint`.",
         "enum": ["platform", "resource", "security", "compatibility", "policy"],
         "type": "string"
       },
@@ -10014,7 +10034,7 @@
         "description": "Directed relation label between two entities in the semantic graph."
       },
       "Effect": {
-        "description": "Runtime hazard classification for `Operation.effects` and `Flow.effects`.",
+        "description": "Transitive runtime hazard tracked by `arch/forbidden-effect`.",
         "enum": ["blocking", "allocates", "io", "unsafe"],
         "type": "string"
       },
@@ -10267,7 +10287,7 @@
         "type": "number"
       },
       "FlowMode": {
-        "description": "Execution mode for a `Flow` entity matching `schema/ael/behavior.k`.",
+        "description": "Execution topology of a `Flow` (`recovery` requires `recovers`).",
         "enum": ["pipeline", "reconcile", "loop", "recovery"],
         "type": "string"
       },
@@ -10411,7 +10431,7 @@
         "type": "object"
       },
       "InvariantCategory": {
-        "description": "Classification of an `Invariant` entity matching `schema/ael/intent.k`.",
+        "description": "Classification of an `Invariant` (`safety` and `security` require `verified_by`).",
         "enum": ["safety", "security", "consistency", "liveness", "budget"],
         "type": "string"
       },
@@ -10500,7 +10520,7 @@
         "type": "object"
       },
       "Mechanism": {
-        "description": "Interface communication mechanism matching `schema/ael/arch.k`.",
+        "description": "Interface boundary form (`api`, `wire`, `format`, `plugin`, or `stream`).",
         "enum": ["api", "wire", "format", "plugin", "stream"],
         "type": "string"
       },
@@ -10729,9 +10749,49 @@
         "type": "object"
       },
       "Persistence": {
-        "description": "Durability tier of a `State` entity matching `schema/ael/arch.k`.",
+        "description": "Durability tier of a `State` (`memory`, `disk`, `replicated`, or `kernel`).",
         "enum": ["memory", "disk", "replicated", "kernel"],
         "type": "string"
+      },
+      "QueryRecord": {
+        "additionalProperties": false,
+        "description": "Uniform query output record shared across core entities, built-in packs, and `.ael/ext/*.k`.",
+        "properties": {
+          "base_schema": {
+            "type": "string"
+          },
+          "fields": {
+            "additionalProperties": true,
+            "type": "object"
+          },
+          "id": {
+            "type": ["string", "null"]
+          },
+          "loc": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/SourceLoc"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "refs": {
+            "additionalProperties": {
+              "items": {
+                "$ref": "#/$defs/EntityKey"
+              },
+              "type": "array"
+            },
+            "type": "object"
+          },
+          "schema": {
+            "type": "string"
+          }
+        },
+        "required": ["schema", "base_schema"],
+        "type": "object"
       },
       "RequirementRef": {
         "additionalProperties": false,
@@ -10840,17 +10900,17 @@
             "description": "Deterministic merged security binding attached to an entity in [`crate::Graph`].",
             "properties": {
               "confidentiality": {
-                "description": "Data confidentiality classification for interfaces and state matching `schema/packs/security/label.k`.",
+                "description": "Interface or State data sensitivity (`public`, `internal`, or `secret`).",
                 "enum": ["public", "internal", "secret"],
                 "type": "string"
               },
               "integrity": {
-                "description": "Data integrity classification for interfaces and state matching `schema/packs/security/label.k`.",
+                "description": "Interface or State data trustworthiness (`trusted`, `validated`, or `untrusted`).",
                 "enum": ["trusted", "validated", "untrusted"],
                 "type": "string"
               },
               "privilege": {
-                "description": "Component execution privilege level matching `schema/packs/security/label.k`.",
+                "description": "Component execution privilege tier (`privileged`, `internal`, or `untrusted`).",
                 "enum": ["privileged", "internal", "untrusted"],
                 "type": "string"
               },
@@ -10953,12 +11013,12 @@
         "type": "object"
       },
       "StateAccess": {
-        "description": "Cross-component access policy for a `State` entity matching `schema/ael/arch.k`.",
+        "description": "Cross-component `State` access policy (`arch/state-access`).",
         "enum": ["owner_only", "shared_read", "shared_write"],
         "type": "string"
       },
       "StateForm": {
-        "description": "Structural form of a `State` entity matching `schema/ael/arch.k`.",
+        "description": "Structural archetype of a `State` (`cache` requires `invalidation`).",
         "enum": ["store", "log", "stream", "cache", "model", "ir", "pool"],
         "type": "string"
       },
@@ -10989,7 +11049,7 @@
             "$ref": "#/$defs/ComponentRef"
           },
           "concurrency": {
-            "description": "Concurrency discipline for a `State` entity matching `schema/ael/arch.k`.",
+            "description": "Synchronization discipline protecting a `State`.",
             "enum": [
               "immutable",
               "single_owner",
@@ -11101,7 +11161,7 @@
         "description": "Target executed by a [`Step`] (`OperationRef | FlowRef | ComponentRef | str`)."
       },
       "TradeoffDirection": {
-        "description": "Direction of impact for a [`TradeoffSide`] matching `schema/ael/reasoning.k`.",
+        "description": "Whether a `TradeoffSide` improves or degrades a commitment.",
         "enum": ["improves", "degrades"],
         "type": "string"
       },
@@ -11206,7 +11266,7 @@
         "description": "Concrete target-owned entity referenced by [`ComponentUse::parts`]\n(`OperationRef | StateRef | ConfigRef`, matching `schema/ael/arch.k`)."
       },
       "Visibility": {
-        "description": "Component encapsulation visibility matching `schema/ael/arch.k`.",
+        "description": "Component encapsulation boundary (`public` or `internal` to `parent` subtree).",
         "enum": ["public", "internal"],
         "type": "string"
       }
@@ -11255,12 +11315,41 @@
             },
             "type": "array"
           },
+          "pack_records": {
+            "items": {
+              "$ref": "#/$defs/PackRecord"
+            },
+            "type": "array"
+          },
+          "pack_schemas": {
+            "additionalProperties": true,
+            "description": "Effective Draft 2020-12 JSON Schemas extracted from KCL for enabled packs and\nrepo-local `.ael/ext/*.k` subclasses (keyed by KCL-qualified schema name).",
+            "type": "object"
+          },
           "query": {
             "type": "string"
+          },
+          "reverse_pack_refs": {
+            "additionalProperties": {
+              "items": {
+                "format": "uint",
+                "maximum": 18446744073709551615,
+                "minimum": 0,
+                "type": "integer"
+              },
+              "type": "array"
+            },
+            "type": "object"
           },
           "view": {
             "const": "query",
             "type": "string"
+          },
+          "views": {
+            "items": {
+              "$ref": "#/$defs/CompiledView"
+            },
+            "type": "array"
           }
         },
         "required": ["view", "query", "matches"],
@@ -11412,7 +11501,7 @@
             "type": "string"
           },
           "set_at": {
-            "description": "Lifecycle timing for a `Config` entity matching `schema/ael/behavior.k`.",
+            "description": "Lifecycle phase when a `Config` knob is bound.",
             "enum": ["compile", "boot", "dynamic"],
             "type": "string"
           }

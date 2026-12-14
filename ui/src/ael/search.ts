@@ -133,6 +133,34 @@ export const shellSearch = themeSearch.extend({
   spec: flag,
   /** File: the edit contract or the source. Absent: the source when a `#L` range is named. */
   tab: z.enum(['contract', 'source']).optional().catch(undefined),
+
+  // Packs. A record's key is `pack:id`, or for an id-less record `pack:schema@target[#n]`.
+  /** The pack record inspected beside the subject (the docked pane, or a sheet on a phone). */
+  rec: z
+    .string()
+    .regex(/^[\w.:@#-]{1,200}$/)
+    .optional()
+    .catch(undefined),
+  /** A pack table's query: `key=value` terms and free text. */
+  q: z.string().max(400).optional().catch(undefined),
+  /** A pack table's view preset (a compiled view's name, `work.ready`). Absent: every record. */
+  preset: z
+    .string()
+    .regex(/^[\w.-]{1,80}$/)
+    .optional()
+    .catch(undefined),
+  /** A pack table's grouping field; `none` for flat. Absent: the pack's own grouping. */
+  group: z
+    .string()
+    .regex(/^[\w.-]{1,80}$/)
+    .optional()
+    .catch(undefined),
+  /** Graph: the packs whose records the map shows, comma-separated. Absent: none. */
+  packs: z
+    .string()
+    .regex(/^[\w.,-]{1,200}$/)
+    .optional()
+    .catch(undefined),
 });
 
 export type ShellSearch = z.output<typeof shellSearch>;
@@ -170,3 +198,8 @@ export function withOverlay(search: ShellSearch, overlay: Overlay, on: boolean):
 }
 
 export { atDocument, atMap, atSpec, carried } from './moves';
+
+/** The packs the map shows. */
+export function packsOn(search: Pick<ShellSearch, 'packs'>): ReadonlySet<string> {
+  return new Set((search.packs ?? '').split(',').filter((p) => p !== ''));
+}

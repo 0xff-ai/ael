@@ -35,6 +35,7 @@ import { ChangeSubject } from './subjects/Change';
 import { CheckSubject } from './subjects/Check';
 import { EntitySubject } from './subjects/Entity';
 import { FileSubject } from './subjects/File';
+import { PackSubject } from './subjects/Pack';
 import { SystemSubject } from './subjects/System';
 
 const rootRoute = createRootRouteWithContext<{ queryClient: QueryClient }>()({
@@ -118,6 +119,17 @@ const fileRoute = createRoute({
   },
 });
 
+const packRoute = createRoute({
+  getParentRoute: () => shellRoute,
+  path: 'pack/$pack',
+  pendingComponent: PagePending,
+  errorComponent: PageError,
+  component: function Pack() {
+    const { ws, pack } = packRoute.useParams();
+    return <PackSubject ws={ws} pack={pack} search={packRoute.useSearch()} />;
+  },
+});
+
 const changeRoute = createRoute({
   getParentRoute: () => shellRoute,
   path: 'change',
@@ -177,7 +189,7 @@ const routeTree = rootRoute.addChildren([
   indexRoute,
   githubRepoRoute,
   githubRepoRefRoute,
-  shellRoute.addChildren([systemRoute, entityRoute, fileRoute, changeRoute, checkRoute]),
+  shellRoute.addChildren([systemRoute, entityRoute, fileRoute, packRoute, changeRoute, checkRoute]),
 ]);
 
 export function createWorkbenchRouter(options?: {

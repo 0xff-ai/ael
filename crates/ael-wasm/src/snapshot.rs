@@ -8,12 +8,12 @@ use ael_model::views::context::{ContextNeighborhood, ForbiddenOrigins};
 use ael_model::views::contract::{FileBindings, OwnerScope, ScopedRules, SymbolBindings};
 use ael_model::views::one_line;
 use ael_model::{
-    AgentDiagnostic, AlsoInScopeDto, BoundVerifierDto, Change, ChangeReport, ConfigGateSpec,
-    ContextEnvelope, ContextScope, ContractNoteCode, ContractNoteDto, CorpusStatus,
+    AgentDiagnostic, AlsoInScopeDto, BoundVerifierDto, Change, ChangeReport, CompiledView,
+    ConfigGateSpec, ContextEnvelope, ContextScope, ContractNoteCode, ContractNoteDto, CorpusStatus,
     CoverageSummary, Diagnostic, EditContract, EditContractBatch, EditContractItem, Effect,
     EffectForbidDto, EffectiveForbid, Entity, EntityConfigGate, EntityKey, EntityKind, FileKind,
     ForbidRuleDto, GitHistoryStatus, GitRevisions, GitState, Graph, HistoryGitProvenance,
-    HistoryReport, MapLockStatus, MapReport, OperationContractDto, OperationFootprint,
+    HistoryReport, MapLockStatus, MapReport, OperationContractDto, OperationFootprint, PackRecord,
     RenderedContext, ShowEntityDetail, SourceLoc, VerifierRef, Workspace,
 };
 use globset::Glob;
@@ -77,6 +77,14 @@ pub struct GraphReport {
     view: &'static str,
     query: String,
     matches: Vec<ShowEntityDetail>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pack_records: Vec<PackRecord>,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    reverse_pack_refs: BTreeMap<String, Vec<usize>>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    views: Vec<CompiledView>,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pack_schemas: BTreeMap<String, serde_json::Value>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     compile_errors: Vec<String>,
 }
@@ -314,6 +322,14 @@ fn build_graph_report(root: &Path, ws: &Workspace, compile_errors: &[String]) ->
         view: "query",
         query: String::new(),
         matches,
+        pack_records: graph.pack_records.clone(),
+        reverse_pack_refs: graph
+            .reverse_pack_refs
+            .iter()
+            .map(|(k, v)| (k.to_string(), v.clone()))
+            .collect(),
+        views: graph.views.values().cloned().collect(),
+        pack_schemas: graph.pack_schemas.clone(),
         compile_errors: compile_errors.to_vec(),
     }
 }

@@ -7,6 +7,7 @@
 //
 // The Explorer, the sidemap and Jump take the reader to an entity where they are looking: on the
 // System Map they select it, anywhere else the document scrolls to its passage (`at`).
+
 import { useQuery } from '@tanstack/react-query';
 import { Outlet, useLocation, useNavigate, useParams } from '@tanstack/react-router';
 import { Allotment, LayoutPriority } from 'allotment';
@@ -50,6 +51,8 @@ import { Sidemap } from '../chrome/Sidemap';
 import { SpecPane } from '../chrome/SpecPane';
 import { TopBar } from '../chrome/TopBar';
 import { SectionsProvider, sections } from '../document';
+import { packsFor } from '../packs/model';
+import { RecordPane, RecordSheet } from '../packs/ui/RecordPane';
 import { itemId } from '../reading/DocItem';
 import { entitiesOf, orderDocument, type Section } from '../reading/order';
 import { atPerspective, findPerspective, useWorkbenchPerspectives } from '../Workbench';
@@ -116,13 +119,16 @@ function runsOf(sections: readonly Section[]): ShowEntityDetail[][] {
 }
 
 function useSubject(ws: string, search: ShellSearch, extraIds: ReadonlySet<string>): Subject {
-  const params = useParams({ strict: false }) as { key?: string; _splat?: string };
+  const params = useParams({ strict: false }) as { key?: string; _splat?: string; pack?: string };
   const pathname = useLocation({ select: (l) => l.pathname });
   const base = `/w/${encodeURIComponent(ws)}`;
   const rest = pathname.startsWith(base) ? pathname.slice(base.length) : pathname;
   if (params.key !== undefined && rest.startsWith('/e/'))
     return { kind: 'entity', key: params.key };
   if (rest.startsWith('/file/')) return { kind: 'file', path: params._splat ?? '' };
+  if (params.pack !== undefined && rest.startsWith('/pack/')) {
+    return { kind: 'pack', pack: params.pack };
+  }
   if (rest === '/change') return { kind: 'change' };
   if (rest === '/check') return { kind: 'check' };
   return {
@@ -181,6 +187,17 @@ export function Shell({ ws, search }: { ws: string; search: ShellSearch }) {
       }),
     [navigate],
   );
+  const closeRecord = useCallback(
+    () =>
+      void navigate({
+        to: '.',
+        search: (prev) => ({ ...shellSearch.parse(prev), rec: undefined }),
+        hash: true,
+        hashScrollIntoView: false,
+        resetScroll: false,
+      }),
+    [navigate],
+  );
   // The workspace's column, which scrolls it. In state: what watches it follows it as it remounts.
   const [scroller, setScroller] = useState<HTMLDivElement | null>(null);
   const inView = useEntitiesInView(scroller);
@@ -193,7 +210,23 @@ export function Shell({ ws, search }: { ws: string; search: ShellSearch }) {
     subject.kind === 'system' && (subject.view === 'graph' || activePerspective?.usesMap === true);
   const documentView = subject.kind === 'system' && subject.view === 'read';
   const specView = subject.kind === 'system' && subject.view === 'spec';
-  const specOpen = !single && !specView && subject.kind !== 'file' && search.spec !== false;
+  const packed = useMemo(() => {
+    const packs = packsFor(graph);
+    const out = new Map<string, number>();
+    for (const d of graph.all) {
+      const key = keyOf(d.entity.key);
+      const first = packs.rowsFor(key)[0];
+      const p = first === undefined ? undefined : packs.get(first.pack);
+      if (p !== undefined) out.set(key, p.ordinal);
+    }
+    return out;
+  }, [graph]);
+  const record = search.rec === undefined ? undefined : packsFor(graph).row(search.rec);
+  const specOpen =
+    !single &&
+    subject.kind !== 'file' &&
+    // A ledger is wide: the `.ael` pane comes up there only to inspect a record.
+    (record !== undefined || (!specView && subject.kind !== 'pack' && search.spec !== false));
   /** Where the Explorer, the sidemap and Jump take the reader. */
   const place: Place = mapView ? 'map' : specView ? 'spec' : 'document';
   // The entity the reader is at: the page's, else the one the document, map, or `.ael` view is at.
@@ -467,6 +500,7 @@ export function Shell({ ws, search }: { ws: string; search: ShellSearch }) {
                           groups={runs}
                           here={here}
                           marks={marks}
+                          packed={packed}
                           width={SIDEMAP}
                           onSelect={onMap}
                         />
@@ -482,27 +516,35 @@ export function Shell({ ws, search }: { ws: string; search: ShellSearch }) {
                   <Allotment.Pane priority={LayoutPriority.High} minSize={320}>
                     <div className="flex h-full">{workspace}</div>
                   </Allotment.Pane>
-                  {specOpen && (
-                    <Allotment.Pane
-                      minSize={SPEC_PANE.min}
-                      maxSize={SPEC_PANE.max}
-                      preferredSize={specWidth}
-                    >
+                  {/* Always there, shown or hidden: a pane mounting mid-session would make the
+                      split re-spread every size, widening the Explorer. */}
+                  <Allotment.Pane
+                    minSize={SPEC_PANE.min}
+                    maxSize={SPEC_PANE.max}
+                    preferredSize={specWidth}
+                    visible={specOpen}
+                  >
+                    {specOpen && (
                       <div className="flex h-full border-resting border-l">
-                        <SpecPane
-                          ws={ws}
-                          graph={graph}
-                          current={current}
-                          mapView={mapView}
-                          documentView={documentView}
-                          onClose={closeSpec}
-                        />
+                        {record !== undefined ? (
+                          <RecordPane row={record} onClose={closeRecord} />
+                        ) : (
+                          <SpecPane
+                            ws={ws}
+                            graph={graph}
+                            current={current}
+                            mapView={mapView}
+                            documentView={documentView}
+                            onClose={closeSpec}
+                          />
+                        )}
                       </div>
-                    </Allotment.Pane>
-                  )}
+                    )}
+                  </Allotment.Pane>
                 </Allotment>
               )}
             </div>
+            {single && <RecordSheet row={record} onClose={closeRecord} />}
             <Sheet kind="left" label="Explorer" open={drawer} onClose={() => setDrawer(false)}>
               <div className="h-full">{explorer(true)}</div>
             </Sheet>

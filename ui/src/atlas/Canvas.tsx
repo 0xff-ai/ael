@@ -8,6 +8,7 @@
 // hover or focus lights a node's own edges (those the resting skeleton leaves out drawn for the
 // moment, every lit one labelled) and fades the rest. Emphasis only restyles what is drawn, so
 // nothing here moves a node.
+
 import {
   ArrowRightIcon,
   ArrowsInSimpleIcon,
@@ -48,10 +49,12 @@ import { layerText } from '../atoms/layer';
 import { useScope } from '../atoms/scope';
 import type { Box, Point } from '../diagrams/geometry';
 import { STROKE } from '../diagrams/geometry';
+import type { Placed } from '../packs/placement';
+import { Glyph, rankSize } from '../packs/ui/Glyph';
 import { type AtlasGeometry, elbow, FRAME_HEAD, type PlacedNode } from './elk';
 import type { Highlight, NodeMarks, SpotClass, Spotlight, TrustMark } from './focus';
 import { markWords, spotClass } from './focus';
-import { type AtlasDrawing, type Card, nodeTitle, partsText } from './geometry';
+import { type AtlasDrawing, type Card, memberLabel, nodeTitle, partsText } from './geometry';
 import type { AtlasEdge, AtlasNode, AtlasRel } from './projection';
 import {
   type Area,
@@ -94,6 +97,8 @@ interface CanvasProps {
   inset?: { top: number; right: number; bottom: number; left: number };
   /** Where the zoom controls sit: the top band's right end, or the bottom left (a phone). */
   controls?: 'top' | 'bottom';
+  /** The shown packs' records on each drawn node, and each pack's ordinal (its glyph). */
+  packs?: { placed: ReadonlyMap<string, readonly Placed[]>; ordinal: ReadonlyMap<string, number> };
 }
 
 const STEP_K = 1.25;
@@ -101,6 +106,8 @@ const STEP_K = 1.25;
 const DRAG = { mouse: 4, touch: 10 };
 /** Room kept around a node panned into view. */
 const REVEAL = 24;
+/** Glyphs a card's rail shows before it stops. */
+const RAIL_MAX = 10;
 const NO_INSET = { top: 0, right: 0, bottom: 0, left: 0 };
 
 /** `view` zoomed to `k` about the viewport point `at`. */
@@ -688,6 +695,7 @@ function NodeView({
   const spot = p.spotlight === undefined ? undefined : spotClass(p.spotlight, key);
   const marks = p.marks.get(key);
   const trust = p.trust?.glyphs.get(key) ?? [];
+  const records = p.packs?.placed.get(key) ?? [];
   const steps = p.steps ? p.highlight.steps.get(key) : undefined;
   const essential = p.spotlight?.essential.has(key) ?? false;
   const selected = p.selected === key;
@@ -745,6 +753,7 @@ function NodeView({
     essential ? 'essential' : undefined,
     ...markWords(marks),
     ...trust,
+    records.length > 0 ? 'pack records' : undefined,
     steps === undefined ? undefined : `step ${steps.join(', ')}`,
   ].filter((w) => w !== undefined);
 
@@ -813,6 +822,28 @@ function NodeView({
             )}
           </span>
         )}
+        {card.members !== undefined && p.packs !== undefined && (
+          <span className="mt-1 flex flex-col">
+            {card.members.map((m) => (
+              <span key={m} className="flex h-4 min-w-0 items-center gap-1">
+                <span className="flex shrink-0 items-center gap-[2px]">
+                  {records
+                    .filter((r) => r.member === m)
+                    .slice(0, 3)
+                    .map((r) => (
+                      <Glyph
+                        key={r.row.key}
+                        ordinal={p.packs?.ordinal.get(r.row.pack) ?? 0}
+                        phase={r.row.phase}
+                        size={7}
+                      />
+                    ))}
+                </span>
+                <span className={`t-mono-s truncate ${textTone}`}>{memberLabel(m)}</span>
+              </span>
+            ))}
+          </span>
+        )}
       </span>
     </>
   );
@@ -827,6 +858,25 @@ function NodeView({
           className="t-note pointer-events-none absolute -top-2.5 -left-2 z-10 bg-invert px-1 font-medium text-on-invert"
         >
           {steps.join(', ')}
+        </span>
+      )}
+      {records.some((r) => r.member === undefined) && p.packs !== undefined && (
+        // The records on the node itself, as a rail on its bottom edge.
+        <span
+          aria-hidden
+          className={`pointer-events-none absolute -bottom-[6px] left-2 z-10 flex h-3 items-center gap-[3px] px-0.5 ${container ? 'bg-(image:--notch)' : 'bg-ground'}`}
+        >
+          {records
+            .filter((r) => r.member === undefined)
+            .slice(0, RAIL_MAX)
+            .map((r) => (
+              <Glyph
+                key={r.row.key}
+                ordinal={p.packs?.ordinal.get(r.row.pack) ?? 0}
+                phase={r.row.phase}
+                size={rankSize(r.row.rank, 8)}
+              />
+            ))}
         </span>
       )}
       {!forbidden && (

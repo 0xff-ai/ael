@@ -74,6 +74,10 @@ fn render_show_query(graph: &Graph, id: &str) -> String {
     render::show(&ShowReport::Query {
         query: id.to_owned(),
         matches: vec![ShowEntityDetail::from_graph(graph, &entity)],
+        pack_records: Vec::new(),
+        reverse_pack_refs: Default::default(),
+        views: Vec::new(),
+        pack_schemas: Default::default(),
         compile_errors: Vec::new(),
     })
 }

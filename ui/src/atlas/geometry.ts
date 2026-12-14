@@ -66,7 +66,12 @@ export interface Card {
   owner?: string;
   /** Mixed-kind level (interior or Interfaces on): plain kind word above the title. */
   kind?: string;
+  /** Member rows under the title: owned entities a shown pack's records name (their keys). */
+  members?: readonly string[];
 }
+
+/** A card's member rows: one 16px mono line each, at most this many. */
+export const MEMBER = { row: 16, max: 4, gap: 4 } as const;
 
 /**
  * `text` broken into at most two lines no wider than `max`, at spaces and at code segment
@@ -111,7 +116,13 @@ function factsWidth(node: AtlasNode, measure: Measure): number {
 const buttonsOf = (node: AtlasNode): number =>
   node.open === true ? 1 + (node.interior ? 1 : 0) : node.parts !== undefined ? 1 : 0;
 
-function cardOf(graph: Graph, node: AtlasNode, measure: Measure, mixed: boolean): Card {
+function cardOf(
+  graph: Graph,
+  node: AtlasNode,
+  measure: Measure,
+  mixed: boolean,
+  members: readonly string[] | undefined,
+): Card {
   const title = nodeTitle(graph, node.key);
   const role: TypeRole = title.mono ? 'mono' : 'strong';
   const owner = node.owner === undefined ? undefined : nodeTitle(graph, node.owner).text;
@@ -122,8 +133,17 @@ function cardOf(graph: Graph, node: AtlasNode, measure: Measure, mixed: boolean)
     mono: title.mono,
     ...(owner === undefined ? {} : { owner }),
     ...(kind === undefined ? {} : { kind }),
+    ...(members === undefined || members.length === 0 || node.open === true
+      ? {}
+      : { members: members.slice(0, MEMBER.max) }),
   };
 }
+
+/** A member row's label: the owned entity's own name, after its component. */
+export const memberLabel = (key: string): string => {
+  const id = key.slice(key.indexOf('.') + 1);
+  return id.slice(id.lastIndexOf(':') + 1);
+};
 
 function box(
   graph: Graph,
@@ -131,8 +151,9 @@ function box(
   measure: Measure,
   cards: Map<string, Card>,
   mixed: boolean,
+  members: ReadonlyMap<string, readonly string[]>,
 ): LayoutBox {
-  const card = cardOf(graph, node, measure, mixed);
+  const card = cardOf(graph, node, measure, mixed, members.get(node.key));
   cards.set(node.key, card);
   const role: TypeRole = card.mono ? 'mono' : 'strong';
   const kicker =
@@ -157,20 +178,32 @@ function box(
       key: node.key,
       w: Math.ceil(chrome + title),
       h: HEADER,
-      members: node.members.map((m) => box(graph, m, measure, cards, mixed)),
+      members: node.members.map((m) => box(graph, m, measure, cards, mixed, members)),
       side: node.stub,
     };
   }
   const lines = card.lines.length + (kicker === undefined ? 0 : 1);
+  const rows = card.members ?? [];
+  // Member rows: a glyph slot, then the name, never wider than a title.
+  const memberW = Math.max(
+    0,
+    ...rows.map((m) => Math.min(CARD.text, 14 + measure(memberLabel(m), 'mono-s'))),
+  );
   return {
     key: node.key,
-    w: Math.ceil(chrome + text),
+    w: Math.ceil(chrome + Math.max(text, memberW)),
     h:
-      CARD.border + CARD.padY * 2 + CARD.line * lines + (node.parts === undefined ? 0 : CARD.facts),
+      CARD.border +
+      CARD.padY * 2 +
+      CARD.line * lines +
+      (node.parts === undefined ? 0 : CARD.facts) +
+      (rows.length === 0 ? 0 : MEMBER.gap + MEMBER.row * rows.length),
     members: [],
     side: node.stub,
   };
 }
+
+const NO_MEMBERS: ReadonlyMap<string, readonly string[]> = new Map();
 
 /** One projection drawn: its geometry and the cards the layout sized. */
 export interface AtlasDrawing {
@@ -183,10 +216,11 @@ export async function atlasDrawing(
   p: Projection,
   graph: Graph,
   measure: Measure,
+  members: ReadonlyMap<string, readonly string[]> = NO_MEMBERS,
 ): Promise<AtlasDrawing> {
   const cards = new Map<string, Card>();
   const mixed = hasMixedKinds(p.nodes);
-  const nodes = p.nodes.map((n) => box(graph, n, measure, cards, mixed));
+  const nodes = p.nodes.map((n) => box(graph, n, measure, cards, mixed, members));
   const geometry = await layoutAtlas({
     nodes,
     // The resting skeleton is laid out; the rest is drawn only while an end is lit.
@@ -208,18 +242,22 @@ export async function atlasDrawing(
  * projection is laid out the last drawing stays (with its own projection), so a container
  * opening never blanks the canvas.
  */
-export function useAtlasDrawing(projection: Projection, graph: Graph): AtlasDrawing | null {
+export function useAtlasDrawing(
+  projection: Projection,
+  graph: Graph,
+  members: ReadonlyMap<string, readonly string[]> = NO_MEMBERS,
+): AtlasDrawing | null {
   const measure = useMeasure();
   const [drawing, setDrawing] = useState<AtlasDrawing | null>(null);
   useEffect(() => {
     if (measure === null) return;
     let live = true;
-    void atlasDrawing(projection, graph, measure).then((d) => {
+    void atlasDrawing(projection, graph, measure, members).then((d) => {
       if (live) setDrawing(d);
     });
     return () => {
       live = false;
     };
-  }, [projection, graph, measure]);
+  }, [projection, graph, measure, members]);
   return drawing;
 }

@@ -5,6 +5,7 @@ mod codegen;
 mod compiler;
 mod discovery;
 mod isolation;
+mod json_schema;
 mod layout;
 mod schema_doc;
 mod timeout;
@@ -19,6 +20,7 @@ pub use compiler::{
     load_workspace_from_ael_dir, load_workspace_with_timeout, render_manifest,
 };
 pub use discovery::{is_pure_work_pack_kcl_source, manifest_enables_work_pack};
+pub use json_schema::{JsonSchemaDialect, extract_ontology_json_schema};
 pub use schema_doc::{
     CompactTemplateState, FieldDoc, FieldRequirement, FunctionDoc, InheritedFieldDoc, ModuleDoc,
     OntologyReference, SchemaDoc, TypeAliasDoc, load_ontology_reference,

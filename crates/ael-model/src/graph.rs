@@ -238,6 +238,11 @@ pub struct Graph {
     pub reverse_pack_refs: BTreeMap<EntityKey, Vec<usize>>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub views: BTreeMap<String, CompiledView>,
+    /// Effective Draft 2020-12 JSON Schemas extracted from KCL for all enabled packs and
+    /// repo-local `.ael/ext/*.k` pack subclasses (keyed by KCL-qualified schema name, e.g.
+    /// `"work.Item"` or `"ext.WorkItem"`).
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub pack_schemas: BTreeMap<String, serde_json::Value>,
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     pub enabled_packs: BTreeSet<PackId>,
     pub diagnostics: Vec<Diagnostic>,
@@ -696,6 +701,7 @@ impl Graph {
             pack_records,
             reverse_pack_refs,
             views: BTreeMap::new(),
+            pack_schemas: BTreeMap::new(),
             enabled_packs,
             diagnostics: Vec::new(),
         };
