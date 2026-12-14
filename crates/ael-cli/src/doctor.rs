@@ -27,7 +27,7 @@ enum Id {
     Git,
     Corpus,
     SpecChanges,
-    Lock,
+    Pin,
     ClaudeCode,
     Skill,
     GitPreCommit,
@@ -42,7 +42,7 @@ impl Id {
             Self::Git => "Git",
             Self::Corpus => "AEL spec",
             Self::SpecChanges => "Git status",
-            Self::Lock => "Lock",
+            Self::Pin => "Pin",
             Self::ClaudeCode => "Claude Code",
             Self::Skill => "Agent skills",
             Self::GitPreCommit => "Git pre-commit",
@@ -129,7 +129,7 @@ pub(crate) fn run(
     let kcl = kcl_check();
     let git = git_check(&root);
     let mut corpus = inspect_corpus(&root);
-    let lock = lock_check(&root, corpus.as_mut().ok().map(|(engine, _)| engine));
+    let pin = pin_check(&root, corpus.as_mut().ok().map(|(engine, _)| engine));
     let corpus = match corpus {
         Ok((_, entities)) => {
             let noun = if entities == 1 { "entity" } else { "entities" };
@@ -138,7 +138,7 @@ pub(crate) fn run(
         Err(check) => check,
     };
     let ready = corpus.status == Status::Ok;
-    let mut results = vec![kcl, git, corpus, lock];
+    let mut results = vec![kcl, git, corpus, pin];
     if ready {
         results.extend(spec_changes_check(&root));
     }
@@ -330,20 +330,20 @@ fn inspect_corpus(root: &Path) -> std::result::Result<(Engine, usize), Check> {
     Ok((engine, map.total_entities))
 }
 
-fn lock_check(root: &Path, engine: Option<&mut Engine>) -> Check {
+fn pin_check(root: &Path, engine: Option<&mut Engine>) -> Check {
     let Some(engine) = engine else {
-        return Check::new(Id::Lock, Status::Warn, "waiting for a healthy spec", None);
+        return Check::new(Id::Pin, Status::Warn, "waiting for a healthy spec", None);
     };
-    let warn = |detail| Check::new(Id::Lock, Status::Warn, detail, Some("ael lock"));
-    match SpecDir::new(root).read_lock() {
-        Ok(None) => return warn(".ael/ael.lock missing".to_owned()),
+    let warn = |detail| Check::new(Id::Pin, Status::Warn, detail, Some("ael pin"));
+    match SpecDir::new(root).read_pins() {
+        Ok(None) => return warn(".ael/ael.pins missing".to_owned()),
         Err(err) => return warn(format!("{err:#}")),
         Ok(Some(_)) => {}
     }
-    match engine.lock_is_current() {
-        Ok(true) => Check::ok(Id::Lock, "in sync"),
+    match engine.pins_are_current() {
+        Ok(true) => Check::ok(Id::Pin, "in sync"),
         Ok(false) => warn("out of date; run `ael check` to see what changed".to_owned()),
-        Err(err) => warn(format!("cannot check the lock ({err})")),
+        Err(err) => warn(format!("cannot check the pins ({err})")),
     }
 }
 

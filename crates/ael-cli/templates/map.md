@@ -6,7 +6,7 @@
 {% import "rules.md" as facts -%}
 # System map: {{ map.system }}
 
-{{ map.total_entities }} entities | lock: {{ map.lock_status.label() }} | unverified gaps: {{ map.unverified_gaps }}
+{{ map.total_entities }} entities | pins: {{ map.pin_status.label() }} | unverified gaps: {{ map.unverified_gaps }}
 intent: {{ map.facets.intent }} | architecture: {{ map.facets.architecture }} | behavior: {{ map.facets.behavior }} | reasoning: {{ map.facets.reasoning }}
 {{- ids("Requirements", map.facets.requirements) }}
 {{- ids("Decisions", map.facets.decisions) }}

@@ -29,15 +29,15 @@ pub mod vet;
 
 pub use crate::bound::{AnchorResolution, BoundWorkspace, ImportPrecedence};
 pub use crate::context::{
-    AnchorLockKind, ContextEnvelope, ContextOptions, ContextScope, SnippetOptions, UnresolvedAnchor,
+    AnchorPinKind, ContextEnvelope, ContextOptions, ContextScope, SnippetOptions, UnresolvedAnchor,
 };
 pub use crate::contract::{EditContractBatch, EditContractItem};
 pub use crate::diff::{
     BreakingChange, ContractTextChange, DiffReport, EntityChange, FieldChange, GraphDiff,
 };
 pub use crate::drift::{
-    CodeDriftComparer, DriftBase, LOCK_REL_PATH, LockedChange, LockedChangeKind,
-    LockedChangeStatus, effective_ignore_filter,
+    CodeDriftComparer, DriftBase, PINS_REL_PATH, PinnedChange, PinnedChangeKind,
+    PinnedChangeStatus, effective_ignore_filter,
 };
 pub use crate::error::{EngineError, EngineResult, ErrorCode};
 pub use crate::git::{
@@ -61,7 +61,7 @@ pub use crate::scan::{
 };
 pub use crate::session::{
     CheckOptions, CheckOutcome, CheckReport, Engine, EngineConfig, EvaluatedCheck, FindingId,
-    KnownFindings, LockReport, ShowEntityDetail, ShowQuery, ShowReport, SourceSlice,
+    KnownFindings, PinReport, ShowEntityDetail, ShowQuery, ShowReport, SourceSlice,
 };
 pub use crate::spec_fs::{SpecDir, SpecPath};
 pub use crate::vet::{DEFAULT_VET_LIMIT, EdgePrecision, PagedSection, VetOptions, VetReport};

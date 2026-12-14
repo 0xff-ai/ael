@@ -17,10 +17,10 @@ Status: {{ status }}{% if let Some(verdict) = gate %} | **Gate:** {{ verdict }}{
   - after:  {{ ctc.after }}
 {%- endfor %}
 {%- endif %}
-{%- if !locked_changes.is_empty() %}
+{%- if !pinned_changes.is_empty() %}
 
-## Locked changes — review required
-{% for d in locked_changes %}
+## Pinned changes — review required
+{% for d in pinned_changes %}
 - **[{{ d.badge }}]** {{ d.kind }} `{{ d.target_short }}` on `{{ d.entity }}`{% if let Some(file) = d.file %} (`{{ file }}`){% endif %} — {{ d.detail }}
 {%- endfor %}
 {%- endif %}

@@ -36,7 +36,7 @@ const CHAPTERS: &[Chapter] = &[
     },
     Chapter {
         slug: "workflow",
-        summary: "Review changes, update the lock, set up CI, and plan migrations",
+        summary: "Review changes, update the pins, set up CI, and plan migrations",
         markdown: include_str!("../../../../handbook/workflow.md"),
     },
 ];

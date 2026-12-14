@@ -571,17 +571,17 @@ pub static CHANGE_RULES: &[ChangeRule] = &[
     ChangeRule {
         tier: DiffTier::DriftBlocker,
         matches: ChangeMatch::DriftRule(Rule::DriftSignatureChanged),
-        statement: "A changed signature of an anchored symbol that is not re-locked in `.ael/ael.lock` blocks the gate at any severity.",
+        statement: "A changed signature of an anchored symbol that is not repinned in `.ael/ael.pins` blocks the gate at any severity.",
     },
     ChangeRule {
         tier: DiffTier::DriftBlocker,
         matches: ChangeMatch::DriftRule(Rule::DriftLabelModified),
-        statement: "An `@ael-label` section changed without a re-lock in `.ael/ael.lock` blocks the gate at any severity.",
+        statement: "An `@ael-label` section changed without a repin in `.ael/ael.pins` blocks the gate at any severity.",
     },
     ChangeRule {
         tier: DiffTier::DriftBlocker,
         matches: ChangeMatch::DriftRule(Rule::DriftVerifierModified),
-        statement: "A verifier changed without a re-lock in `.ael/ael.lock` blocks the gate at any severity.",
+        statement: "A verifier changed without a repin in `.ael/ael.pins` blocks the gate at any severity.",
     },
     ChangeRule {
         tier: DiffTier::ReviewRequired,

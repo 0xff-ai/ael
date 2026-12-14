@@ -1954,7 +1954,7 @@ mod tests {
     #[test]
     fn raw_ontology_sources_document_every_declared_field_and_attributes() {
         // The rendered-doc presence of every module, schema, field, alias, and function is
-        // covered by the locked `schema_doc` integration test; this asserts the raw-source
+        // covered by the pinned `schema_doc` integration test; this asserts the raw-source
         // invariants that need the private parsers.
         let parsed_files = parse_embedded_files();
         assert!(!parsed_files.is_empty());

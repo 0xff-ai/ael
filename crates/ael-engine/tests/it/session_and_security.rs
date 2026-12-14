@@ -928,11 +928,11 @@ impl.Bind(ref.component("healthy")) { owns = [impl.glob("src/healthy.rs")] }
     repo.write("src/healthy.rs", "pub fn ok() {}\n");
     repo.commit("clean baseline");
 
-    // Lock the clean graph so a later partial graph cannot silently overwrite `.ael/ael.lock`.
+    // Pin the clean graph so a later partial graph cannot silently overwrite `.ael/ael.pins`.
     let mut engine = engine(&repo);
-    engine.lock().expect("lock must succeed on clean workspace");
-    let lock = fs::read_to_string(repo.path(".ael/ael.lock")).unwrap();
-    repo.commit("commit clean lockfile");
+    engine.pin().expect("pin must succeed on clean workspace");
+    let pin = fs::read_to_string(repo.path(".ael/ael.pins")).unwrap();
+    repo.commit("commit clean pinfile");
 
     // A healthy workspace reports no compile errors and no `compile_errors` wire field.
     let healthy = "component.healthy";
@@ -946,11 +946,11 @@ impl.Bind(ref.component("healthy")) { owns = [impl.glob("src/healthy.rs")] }
     // A sibling directory with a `spec/schema` error leaves the healthy directories queryable.
     repo.spec("broken/bad.k", &kcl(DUPLICATE_TRADEOFF_SIDES));
 
-    // 1. `lock` refuses to overwrite `.ael/ael.lock` from a partial graph.
-    let lock_err = engine.lock().expect_err("lock must refuse incomplete");
-    assert!(matches!(lock_err, EngineError::Compile(_)), "{lock_err:?}");
-    let lock_now = fs::read_to_string(repo.path(".ael/ael.lock")).unwrap();
-    assert_eq!(lock_now, lock);
+    // 1. `pin` refuses to overwrite `.ael/ael.pins` from a partial graph.
+    let pin_err = engine.pin().expect_err("pin must refuse incomplete");
+    assert!(matches!(pin_err, EngineError::Compile(_)), "{pin_err:?}");
+    let pin_now = fs::read_to_string(repo.path(".ael/ael.pins")).unwrap();
+    assert_eq!(pin_now, pin);
 
     // 2. `diff` refuses a worktree with `spec/schema` errors and names it.
     let refuse = |engine: &mut Engine| engine.diff(&GitRev::head(), &DiffTarget::Worktree);
@@ -1113,33 +1113,33 @@ pub fn entry() {
 }
 
 #[test]
-fn lock_is_current_tracks_missing_current_and_stale_lockfile_without_writing() {
+fn pins_are_current_tracks_missing_current_and_stale_pinfile_without_writing() {
     let mut repo = TestRepo::new();
     write_minimal_workspace(&repo);
     repo.commit("baseline");
 
-    let mut locker = Engine::new(EngineConfig::new(repo.root())).unwrap();
+    let mut engine = Engine::new(EngineConfig::new(repo.root())).unwrap();
 
-    // 1. A missing lockfile is not current, and asking does not create one.
-    assert!(!locker.lock_is_current().unwrap());
-    assert!(!repo.path(".ael/ael.lock").exists());
+    // 1. A missing pinfile is not current, and asking does not create one.
+    assert!(!engine.pins_are_current().unwrap());
+    assert!(!repo.path(".ael/ael.pins").exists());
 
-    // 2. After `engine.lock()` the lockfile is current.
-    locker.lock().unwrap();
-    let lock_bytes_before = fs::read(repo.path(".ael/ael.lock")).unwrap();
-    assert!(locker.lock_is_current().unwrap());
+    // 2. After `engine.pin()` the pinfile is current.
+    engine.pin().unwrap();
+    let pin_bytes_before = fs::read(repo.path(".ael/ael.pins")).unwrap();
+    assert!(engine.pins_are_current().unwrap());
 
-    // 3. A body-only edit keeps it current: the lock holds no code bodies.
+    // 3. A body-only edit keeps it current: the pin file holds no code bodies.
     repo.write("src/lib.rs", "pub fn alpha() -> i32 { 99 }\n");
-    assert!(locker.lock_is_current().unwrap());
+    assert!(engine.pins_are_current().unwrap());
 
-    // 4. A signature edit makes it stale without mutating `.ael/ael.lock`.
+    // 4. A signature edit makes it stale without mutating `.ael/ael.pins`.
     repo.write("src/lib.rs", "pub fn alpha() -> i64 { 99 }\n");
-    assert!(!locker.lock_is_current().unwrap());
+    assert!(!engine.pins_are_current().unwrap());
     assert_eq!(
-        fs::read(repo.path(".ael/ael.lock")).unwrap(),
-        lock_bytes_before,
-        "lock_is_current must never write to `.ael/ael.lock`"
+        fs::read(repo.path(".ael/ael.pins")).unwrap(),
+        pin_bytes_before,
+        "pins_are_current must never write to `.ael/ael.pins`"
     );
 }
 
@@ -1239,7 +1239,7 @@ fn computes_without_api() {
     repo.spec("system.k", MODEL)
         .write("src/core.rs", CORE_RS)
         .spec("bindings.k", BINDINGS);
-    engine.lock().unwrap();
+    engine.pin().unwrap();
     let report = engine.check(&strict_opts()).unwrap();
     assert!(
         report.passed() && report.diagnostics().is_empty(),
@@ -1324,10 +1324,10 @@ fn guide_kcl_blocks_compile_and_pass_strict_check_with_negative_extension_check(
         .spec("ext/endpoint.k", &blocks[1])
         .spec("api/endpoints.k", &blocks[2]);
     repo.commit("init authoring guide workspace");
-    let mut locked = engine(&repo);
-    locked.lock().expect("authoring guide blocks");
-    repo.commit("lock authoring guide workspace");
-    let report = locked.check(&strict_opts()).expect("authoring blocks");
+    let mut pinned = engine(&repo);
+    pinned.pin().expect("authoring guide blocks");
+    repo.commit("pin authoring guide workspace");
+    let report = pinned.check(&strict_opts()).expect("authoring blocks");
     assert_passed(&report);
 
     // 2. The Endpoint `check:` rejects `idempotent = True` without `idempotency_header`.
@@ -1520,7 +1520,7 @@ fn rust_external_forbids_match_component_ids_and_normalized_packages(
 }
 
 #[test]
-fn check_reports_one_lock_finding_per_shared_symbol_with_operation_decisions() {
+fn check_reports_one_pin_finding_per_shared_symbol_with_operation_decisions() {
     let repo = kcl_repo(
         r#"
 ael.Component("core") { title = "Fixture", statement = "Core." }
@@ -1540,16 +1540,16 @@ impl.Bind(ref.component("core").operation("run")) { code = [impl.symbol("run")] 
     repo.write("src/lib.rs", "pub fn run() -> u32 { 1 }\n");
     let mut engine = engine(&repo);
 
-    // Without a lockfile the shared anchor is one finding, not one per binding.
-    let unlocked = engine.check(&CheckOptions::default()).unwrap();
-    let [missing] = unlocked.diagnostics() else {
-        panic!("{unlocked:?}");
+    // Without a pinfile the shared anchor is one finding, not one per binding.
+    let unpinned = engine.check(&CheckOptions::default()).unwrap();
+    let [missing] = unpinned.diagnostics() else {
+        panic!("{unpinned:?}");
     };
-    assert_eq!(missing.rule, Rule::LockNeedsUpdate);
-    let needs_lock = missing.message.contains("`.ael/ael.lock` is missing");
-    assert!(needs_lock, "{}", missing.message);
+    assert_eq!(missing.rule, Rule::PinNeedsUpdate);
+    let needs_pin = missing.message.contains("`.ael/ael.pins` is missing");
+    assert!(needs_pin, "{}", missing.message);
 
-    engine.lock().unwrap();
+    engine.pin().unwrap();
     repo.write("src/lib.rs", "pub fn run() -> u64 { 2 }\n");
     let report = engine.check(&CheckOptions::default()).unwrap();
     let [drift] = report.diagnostics() else {

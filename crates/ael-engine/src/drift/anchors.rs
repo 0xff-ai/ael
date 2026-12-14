@@ -87,7 +87,7 @@ impl BoundWorkspace<'_> {
     }
 
     /// Like [`Self::verify_anchors`], allowing callers to pass `expect_source = true` whenever
-    /// either the live index, a comparison baseline index, or `.ael/ael.lock` indicates the
+    /// either the live index, a comparison baseline index, or `.ael/ael.pins` indicates the
     /// repository has anchored source code (so deleting the last source file still triggers
     /// broken-anchor and missing-verifier diagnostics).
     pub(crate) fn verify_anchors_expecting_source(&self, expect_source: bool) -> Vec<Diagnostic> {

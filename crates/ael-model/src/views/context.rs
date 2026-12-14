@@ -433,7 +433,7 @@ pub struct CodeSnippet {
     pub body: String,
 }
 
-/// What `.ael/ael.lock` records for a [`ResolvedAnchor`]: a signature, a verifier, or a label.
+/// What `.ael/ael.pins` records for a [`ResolvedAnchor`]: a signature, a verifier, or a label.
 #[derive(
     Debug,
     Clone,
@@ -452,7 +452,7 @@ pub struct CodeSnippet {
 #[serde(rename_all = "snake_case")]
 #[strum(serialize_all = "snake_case")]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-pub enum AnchorLockKind {
+pub enum AnchorPinKind {
     Signature,
     Verifier,
     Label,
@@ -471,7 +471,7 @@ pub struct ResolvedAnchor {
     pub dirty: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "schema", schemars(required))]
-    pub locked: Option<AnchorLockKind>,
+    pub pinned: Option<AnchorPinKind>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub purpose: Option<String>,
 }

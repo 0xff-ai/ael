@@ -38,7 +38,7 @@ fn run_ael(dir: &std::path::Path, args: &[&str]) -> Output {
 }
 
 #[test]
-fn sha256_repository_supports_check_lock_incremental_and_history() {
+fn sha256_repository_supports_check_pin_incremental_and_history() {
     let repo = TestRepo::non_git();
     repo.git(&["init", "--object-format=sha256", "-q"]);
     repo.write(
@@ -52,8 +52,8 @@ fn sha256_repository_supports_check_lock_incremental_and_history() {
     .spec("system.k", SYSTEM_K);
 
     let root = repo.root();
-    let locked = run_ael(root, &["lock"]);
-    assert!(locked.status.success(), "{locked:?}");
+    let pinned = run_ael(root, &["pin"]);
+    assert!(pinned.status.success(), "{pinned:?}");
     repo.git(&["add", "."]);
     repo.git(&["commit", "-qm", "feat: sha256 fixture"]);
 

@@ -288,33 +288,33 @@ fn contract_keeps_only_file_local_operations_and_verifiers() {
 }
 
 #[test]
-fn contract_projects_live_signature_and_lock_state() {
+fn contract_projects_live_signature_and_pin_state() {
     let repo = middleware_repo();
     let workspace = ael_kcl::load_workspace(repo.root()).unwrap();
     let graph = &workspace.graph;
     let index = SymbolIndex::build(repo.root(), &[]);
     let bound = BoundWorkspace::new(repo.root(), graph, &index);
-    let lock = bound.compute_lock();
-    let contract = EditContract::for_path(&bound, Some(&lock), AUTH).unwrap();
-    assert_eq!(contract.anchors[0].lock_state, LockState::Match);
-    let unlocked = EditContract::for_path(&bound, Some(&Lockfile::new()), AUTH).unwrap();
-    assert_eq!(unlocked.anchors[0].lock_state, LockState::Unlocked);
+    let pin = bound.compute_pins();
+    let contract = EditContract::for_path(&bound, Some(&pin), AUTH).unwrap();
+    assert_eq!(contract.anchors[0].pin_state, PinState::Match);
+    let unpinned = EditContract::for_path(&bound, Some(&Pinfile::new()), AUTH).unwrap();
+    assert_eq!(unpinned.anchors[0].pin_state, PinState::Unpinned);
 
     for (source, expected) in [
         (
             "export function authorize(token: string): boolean { return false; }",
-            LockState::Match,
+            PinState::Match,
         ),
         (
             "export function authorize(token: number): boolean { return false; }",
-            LockState::SignatureChanged,
+            PinState::SignatureChanged,
         ),
     ] {
         repo.write(AUTH, source);
         let index = SymbolIndex::build(repo.root(), &[]);
         let bound = BoundWorkspace::new(repo.root(), graph, &index);
-        let edited = EditContract::for_path(&bound, Some(&lock), AUTH).unwrap();
-        assert_eq!(edited.anchors[0].lock_state, expected);
+        let edited = EditContract::for_path(&bound, Some(&pin), AUTH).unwrap();
+        assert_eq!(edited.anchors[0].pin_state, expected);
     }
 }
 

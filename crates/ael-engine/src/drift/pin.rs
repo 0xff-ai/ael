@@ -1,4 +1,4 @@
-//! Structural lockfile (`.ael/ael.lock`) computation and verification using BLAKE3 on
+//! Structural pinfile (`.ael/ael.pins`) computation and verification using BLAKE3 on
 //! [`BoundWorkspace`].
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -7,71 +7,71 @@ use std::path::{Path, PathBuf};
 
 use ael_ast::SymbolSpan;
 use ael_model::{
-    Diagnostic, EdgeRel, Entity, EntityKey, EntityKind, GoverningDecision, LockedEntity,
-    LockedFile, LockedLabel, LockedSignature, LockedSymbol, Lockfile, Rule, SourceLoc, SymbolRef,
+    Diagnostic, EdgeRel, Entity, EntityKey, EntityKind, GoverningDecision, Pinfile, PinnedEntity,
+    PinnedFile, PinnedLabel, PinnedSignature, PinnedSymbol, Rule, SourceLoc, SymbolRef,
     VerifierRef,
 };
 
 use crate::bound::{AnchorResolution, BoundWorkspace};
 use crate::drift::anchors::{diff_label_scope_hashes, governing_decision};
 use crate::drift::workspace::{append_other_bindings, primary_symbol_owner};
-pub(crate) use crate::spec_fs::LOCK_FILENAME;
-pub use crate::spec_fs::LOCK_REL_PATH;
+pub(crate) use crate::spec_fs::PINS_FILENAME;
+pub use crate::spec_fs::PINS_REL_PATH;
 use crate::spec_fs::SpecDir;
 
-/// Coverage record returned by [`BoundWorkspace::verify_lock`] so `HEAD`-based drift checks do
-/// not duplicate diagnostics for symbols or labels already governed by `.ael/ael.lock`.
+/// Coverage record returned by [`BoundWorkspace::verify_pins`] so `HEAD`-based drift checks do
+/// not duplicate diagnostics for symbols or labels already governed by `.ael/ael.pins`.
 #[derive(Debug, Default)]
-pub(crate) struct LockedCoverage {
-    /// `(repo_relative_file, canonical_symbol_name)` pairs checked against `.ael/ael.lock`.
+pub(crate) struct PinnedCoverage {
+    /// `(repo_relative_file, canonical_symbol_name)` pairs checked against `.ael/ael.pins`.
     pub symbols: BTreeSet<(String, String)>,
-    /// `(entity_key, label_tag)` pairs checked against `.ael/ael.lock`.
+    /// `(entity_key, label_tag)` pairs checked against `.ael/ael.pins`.
     pub labels: BTreeSet<(EntityKey, String)>,
 }
 
-/// Full lock verification result.
+/// Full pin verification result.
 #[derive(Debug, Default)]
-pub(crate) struct LockVerifyOutcome {
+pub(crate) struct PinVerifyOutcome {
     pub diagnostics: Vec<Diagnostic>,
-    pub coverage: LockedCoverage,
+    pub coverage: PinnedCoverage,
 }
 
 pub(crate) fn blake3_hex(bytes: &[u8]) -> String {
     blake3::hash(bytes).to_hex().to_string()
 }
 
-/// A locked symbol entry that records the file it was found in.
-pub(crate) trait LockedInFile {
-    fn locked_file(&self) -> &str;
+/// A pinned symbol entry that records the file it was found in.
+pub(crate) trait PinnedInFile {
+    fn pinned_file(&self) -> &str;
 }
 
-impl LockedInFile for LockedSymbol {
-    fn locked_file(&self) -> &str {
+impl PinnedInFile for PinnedSymbol {
+    fn pinned_file(&self) -> &str {
         &self.file
     }
 }
 
-impl LockedInFile for LockedSignature {
-    fn locked_file(&self) -> &str {
+impl PinnedInFile for PinnedSignature {
+    fn pinned_file(&self) -> &str {
         &self.file
     }
 }
 
-/// Look up a locked symbol by exact canonical name, falling back to a unique relocated entry
+/// Look up a pinned symbol by exact canonical name, falling back to a unique relocated entry
 /// matching `span.qualified` in a different file so cross-file moves are reported as moves
-/// rather than as missing lock entries.
-pub(crate) fn find_locked_symbol<'a, V: LockedInFile>(
-    locked_map: &'a BTreeMap<String, V>,
+/// rather than as missing pin entries.
+pub(crate) fn find_pinned_symbol<'a, V: PinnedInFile>(
+    pinned_map: &'a BTreeMap<String, V>,
     canonical: &str,
     span: &SymbolSpan,
 ) -> Option<(&'a String, &'a V)> {
-    if let Some(exact) = locked_map.get_key_value(canonical) {
+    if let Some(exact) = pinned_map.get_key_value(canonical) {
         return Some(exact);
     }
-    let matches: Vec<(&String, &V)> = locked_map
+    let matches: Vec<(&String, &V)> = pinned_map
         .iter()
-        .filter(|(locked_canonical, locked_sym)| {
-            is_relocation(locked_canonical, locked_sym.locked_file(), span)
+        .filter(|(pinned_canonical, pinned_sym)| {
+            is_relocation(pinned_canonical, pinned_sym.pinned_file(), span)
         })
         .collect();
     match matches.as_slice() {
@@ -80,21 +80,21 @@ pub(crate) fn find_locked_symbol<'a, V: LockedInFile>(
     }
 }
 
-/// Whether `span` is the symbol locked as `locked_canonical` in `locked_file`, moved to another
-/// file: its qualified name equals the locked name or is a `::`-aligned suffix of it.
-pub(crate) fn is_relocation(locked_canonical: &str, locked_file: &str, span: &SymbolSpan) -> bool {
-    locked_file != span.file.as_str()
-        && (locked_canonical == span.qualified
-            || locked_canonical
+/// Whether `span` is the symbol pinned as `pinned_canonical` in `pinned_file`, moved to another
+/// file: its qualified name equals the pinned name or is a `::`-aligned suffix of it.
+pub(crate) fn is_relocation(pinned_canonical: &str, pinned_file: &str, span: &SymbolSpan) -> bool {
+    pinned_file != span.file.as_str()
+        && (pinned_canonical == span.qualified
+            || pinned_canonical
                 .strip_suffix(span.qualified.as_str())
                 .is_some_and(|prefix| prefix.ends_with("::")))
 }
 
-fn lock_file_entry(
+fn pin_file_entry(
     spec_dir: SpecDir<'_>,
     canon_root: Option<&Path>,
     rel_path: &str,
-) -> Option<(String, LockedFile)> {
+) -> Option<(String, PinnedFile)> {
     let canon_root = canon_root?;
     let canon = spec_dir
         .resolve_local_file_with_canon(canon_root, rel_path)
@@ -102,20 +102,20 @@ fn lock_file_entry(
     let bytes = fs::read(&canon).ok()?;
     Some((
         rel_path.to_string(),
-        LockedFile {
+        PinnedFile {
             content_hash: blake3_hex(&bytes),
         },
     ))
 }
 
-/// Lock entry for a verifier symbol: its file, signature hash, and body hash.
-pub(crate) fn lock_symbol_entry(span: &SymbolSpan) -> (String, LockedSymbol) {
+/// Pin entry for a verifier symbol: its file, signature hash, and body hash.
+pub(crate) fn pin_symbol_entry(span: &SymbolSpan) -> (String, PinnedSymbol) {
     let canonical = span.canonical_name().into_owned();
     let signature_hash = span.signature().map(|sig| blake3_hex(sig.as_bytes()));
     let body_hash = span.body_hash().map(str::to_owned);
     (
         canonical,
-        LockedSymbol {
+        PinnedSymbol {
             file: span.file.as_str().to_string(),
             signature_hash,
             body_hash,
@@ -123,46 +123,46 @@ pub(crate) fn lock_symbol_entry(span: &SymbolSpan) -> (String, LockedSymbol) {
     )
 }
 
-/// Lock entry for an anchored `code` symbol: its file and signature hash, never its body.
-pub(crate) fn lock_signature_entry(span: &SymbolSpan) -> (String, LockedSignature) {
+/// Pin entry for an anchored `code` symbol: its file and signature hash, never its body.
+pub(crate) fn pin_signature_entry(span: &SymbolSpan) -> (String, PinnedSignature) {
     let canonical = span.canonical_name().into_owned();
     (
         canonical,
-        LockedSignature {
+        PinnedSignature {
             file: span.file.as_str().to_string(),
             signature_hash: span.signature().map(|sig| blake3_hex(sig.as_bytes())),
         },
     )
 }
 
-use crate::drift::LockedChangeKind;
+use crate::drift::PinnedChangeKind;
 
-struct LockVerifier<'a> {
+struct PinVerifier<'a> {
     bound: &'a BoundWorkspace<'a>,
     canon_root: Option<PathBuf>,
-    coverage: LockedCoverage,
+    coverage: PinnedCoverage,
     diagnostics: Vec<Diagnostic>,
-    /// Lock entries the live bindings matched, so leftover entries can be reported.
-    matched: BTreeSet<(EntityKey, LockedChangeKind, String)>,
+    /// Pin entries the live bindings matched, so leftover entries can be reported.
+    matched: BTreeSet<(EntityKey, PinnedChangeKind, String)>,
     /// Entities with a symbol anchor that did not resolve; their leftover signature and verifier
     /// symbol entries are not reported because `bind/broken-anchor` already is.
     unresolved: BTreeSet<EntityKey>,
-    /// Bound signatures missing from the lock, grouped by `(file, canonical_name)` so a symbol
-    /// bound by several entities yields one `lock/needs-update` warning.
-    unlocked_signatures: BTreeMap<(String, String), BTreeMap<EntityKey, (String, usize)>>,
+    /// Bound signatures missing from the pin file, grouped by `(file, canonical_name)` so a symbol
+    /// bound by several entities yields one `pin/needs-update` warning.
+    unpinned_signatures: BTreeMap<(String, String), BTreeMap<EntityKey, (String, usize)>>,
 }
 
-impl<'a> LockVerifier<'a> {
+impl<'a> PinVerifier<'a> {
     fn new(bound: &'a BoundWorkspace<'a>) -> Self {
         let canon_root = bound.repo_root().and_then(|r| r.canonicalize().ok());
         Self {
             bound,
             canon_root,
-            coverage: LockedCoverage::default(),
+            coverage: PinnedCoverage::default(),
             diagnostics: Vec::new(),
             matched: BTreeSet::new(),
             unresolved: BTreeSet::new(),
-            unlocked_signatures: BTreeMap::new(),
+            unpinned_signatures: BTreeMap::new(),
         }
     }
 
@@ -187,17 +187,17 @@ impl<'a> LockVerifier<'a> {
         );
     }
 
-    fn needs_lock(&mut self, entity: &EntityKey, message: String, loc: Option<SourceLoc>) {
-        self.mismatch(Rule::LockNeedsUpdate, entity, message, loc);
+    fn needs_pin(&mut self, entity: &EntityKey, message: String, loc: Option<SourceLoc>) {
+        self.mismatch(Rule::PinNeedsUpdate, entity, message, loc);
     }
 
-    fn verify_all(mut self, lock: &Lockfile) -> LockVerifyOutcome {
+    fn verify_all(mut self, pin: &Pinfile) -> PinVerifyOutcome {
         let graph = self.bound.graph();
         let has_source = self.bound.index().has_source();
 
         for entity in graph.entities.values() {
             let entity_key = &entity.key;
-            let locked = lock.entities.get(entity_key);
+            let pinned = pin.entities.get(entity_key);
 
             if entity_key.kind.is_anchorable() && has_source {
                 for sym in graph.symbol_refs(entity_key) {
@@ -207,7 +207,7 @@ impl<'a> LockVerifier<'a> {
                         self.unresolved.insert(entity_key.clone());
                         continue;
                     };
-                    self.verify_signature(entity, sym, span, locked.map(|e| &e.signatures));
+                    self.verify_signature(entity, sym, span, pinned.map(|e| &e.signatures));
                 }
             }
 
@@ -217,7 +217,7 @@ impl<'a> LockVerifier<'a> {
                         self.verify_verifier_file(
                             entity,
                             &file_ref.path,
-                            locked.map(|e| &e.verifier_files),
+                            pinned.map(|e| &e.verifier_files),
                         );
                     }
                     VerifierRef::Symbol(sym) => {
@@ -234,7 +234,7 @@ impl<'a> LockVerifier<'a> {
                             entity,
                             sym,
                             span,
-                            locked.map(|e| &e.verifier_symbols),
+                            pinned.map(|e| &e.verifier_symbols),
                         );
                     }
                     VerifierRef::Label(_) => {}
@@ -242,28 +242,28 @@ impl<'a> LockVerifier<'a> {
             }
 
             if has_source {
-                self.verify_labels(entity, locked);
+                self.verify_labels(entity, pinned);
             }
         }
 
-        self.report_unlocked_signatures();
-        self.report_leftover_entries(lock, has_source);
+        self.report_unpinned_signatures();
+        self.report_leftover_entries(pin, has_source);
 
-        LockVerifyOutcome {
+        PinVerifyOutcome {
             diagnostics: self.diagnostics,
             coverage: self.coverage,
         }
     }
 
-    fn report_unlocked_signatures(&mut self) {
-        for ((file, _), bindings) in std::mem::take(&mut self.unlocked_signatures) {
+    fn report_unpinned_signatures(&mut self) {
+        for ((file, _), bindings) in std::mem::take(&mut self.unpinned_signatures) {
             let owners: BTreeSet<&EntityKey> = bindings.keys().collect();
             let primary = primary_symbol_owner(&owners);
             let (sym, line) = &bindings[primary];
             let mut diag = Diagnostic::new(
-                Rule::LockNeedsUpdate,
+                Rule::PinNeedsUpdate,
                 format!(
-                    "signature of `{sym}` on {primary} is not in `{LOCK_REL_PATH}`. Run `ael lock`."
+                    "signature of `{sym}` on {primary} is not in `{PINS_REL_PATH}`. Run `ael pin`."
                 ),
             )
             .with_entity(primary.clone())
@@ -273,30 +273,30 @@ impl<'a> LockVerifier<'a> {
         }
     }
 
-    /// Report lock entries that no live binding matched, so a clean `ael check --strict` means
-    /// `ael lock` would not change the lock.
-    fn report_leftover_entries(&mut self, lock: &Lockfile, has_source: bool) {
+    /// Report pin entries that no live binding matched, so a clean `ael check --strict` means
+    /// `ael pin` would not change the pin file.
+    fn report_leftover_entries(&mut self, pin: &Pinfile, has_source: bool) {
         let graph = self.bound.graph();
-        for (entity_key, entry) in &lock.entities {
+        for (entity_key, entry) in &pin.entities {
             let skip_symbols = !has_source || self.unresolved.contains(entity_key);
             let sections = [
                 (
-                    LockedChangeKind::Signature,
+                    PinnedChangeKind::Signature,
                     entry.signatures.keys().collect::<Vec<_>>(),
                     skip_symbols,
                 ),
                 (
-                    LockedChangeKind::VerifierSymbol,
+                    PinnedChangeKind::VerifierSymbol,
                     entry.verifier_symbols.keys().collect(),
                     skip_symbols,
                 ),
                 (
-                    LockedChangeKind::VerifierFile,
+                    PinnedChangeKind::VerifierFile,
                     entry.verifier_files.keys().collect(),
                     false,
                 ),
                 (
-                    LockedChangeKind::Label,
+                    PinnedChangeKind::Label,
                     entry.labels.keys().collect(),
                     !has_source,
                 ),
@@ -313,14 +313,14 @@ impl<'a> LockVerifier<'a> {
                         continue;
                     }
                     let target = match section {
-                        LockedChangeKind::Label => format!("`@ael-label {key}`"),
+                        PinnedChangeKind::Label => format!("`@ael-label {key}`"),
                         _ => format!("`{key}`"),
                     };
                     let loc = graph.entities.get(entity_key).and_then(|e| e.loc.clone());
-                    self.needs_lock(
+                    self.needs_pin(
                         entity_key,
                         format!(
-                            "`{LOCK_REL_PATH}` records the {} {target} for {entity_key}, but the spec no longer binds it. Run `ael lock`.",
+                            "`{PINS_REL_PATH}` records the {} {target} for {entity_key}, but the spec no longer binds it. Run `ael pin`.",
                             section.noun()
                         ),
                         loc,
@@ -334,12 +334,12 @@ impl<'a> LockVerifier<'a> {
         &mut self,
         entity: &Entity,
         rel_path: &str,
-        locked_files: Option<&BTreeMap<String, LockedFile>>,
+        pinned_files: Option<&BTreeMap<String, PinnedFile>>,
     ) {
         let entity_key = &entity.key;
         self.matched.insert((
             entity_key.clone(),
-            LockedChangeKind::VerifierFile,
+            PinnedChangeKind::VerifierFile,
             rel_path.to_string(),
         ));
         let (Some(spec_dir), Some(canon_root)) =
@@ -353,23 +353,23 @@ impl<'a> LockVerifier<'a> {
         let Ok(bytes) = fs::read(&canon) else {
             return;
         };
-        match locked_files.and_then(|files| files.get(rel_path)) {
-            Some(locked_file) => {
-                if blake3_hex(&bytes) != locked_file.content_hash {
+        match pinned_files.and_then(|files| files.get(rel_path)) {
+            Some(pinned_file) => {
+                if blake3_hex(&bytes) != pinned_file.content_hash {
                     self.mismatch(
                         Rule::DriftVerifierModified,
                         entity_key,
                         format!(
-                            "verifier file `{rel_path}` for {entity_key} changed since `{LOCK_REL_PATH}`"
+                            "verifier file `{rel_path}` for {entity_key} changed since `{PINS_REL_PATH}`"
                         ),
                         Self::loc_for(rel_path, 1),
                     );
                 }
             }
-            None => self.needs_lock(
+            None => self.needs_pin(
                 entity_key,
                 format!(
-                    "verifier file `{rel_path}` on {entity_key} is not in `{LOCK_REL_PATH}`. Run `ael lock`."
+                    "verifier file `{rel_path}` on {entity_key} is not in `{PINS_REL_PATH}`. Run `ael pin`."
                 ),
                 entity.loc.clone(),
             ),
@@ -381,15 +381,15 @@ impl<'a> LockVerifier<'a> {
         entity: &Entity,
         sym: &SymbolRef,
         span: &SymbolSpan,
-        locked_signatures: Option<&BTreeMap<String, LockedSignature>>,
+        pinned_signatures: Option<&BTreeMap<String, PinnedSignature>>,
     ) {
         let entity_key = &entity.key;
         let canonical = span.canonical_name().into_owned();
         let loc = Self::loc_for(span.file.as_str(), span.start_line() as u64);
-        let Some((locked_key, locked)) =
-            locked_signatures.and_then(|sigs| find_locked_symbol(sigs, &canonical, span))
+        let Some((pinned_key, pinned)) =
+            pinned_signatures.and_then(|sigs| find_pinned_symbol(sigs, &canonical, span))
         else {
-            self.unlocked_signatures
+            self.unpinned_signatures
                 .entry((span.file.as_str().to_string(), canonical))
                 .or_default()
                 .insert(entity_key.clone(), (sym.to_string(), span.start_line()));
@@ -397,30 +397,30 @@ impl<'a> LockVerifier<'a> {
         };
         self.matched.insert((
             entity_key.clone(),
-            LockedChangeKind::Signature,
-            locked_key.clone(),
+            PinnedChangeKind::Signature,
+            pinned_key.clone(),
         ));
         self.coverage
             .symbols
             .insert((span.file.as_str().to_string(), canonical));
 
-        let (_, live) = lock_signature_entry(span);
-        if live.signature_hash != locked.signature_hash {
+        let (_, live) = pin_signature_entry(span);
+        if live.signature_hash != pinned.signature_hash {
             self.mismatch(
                 Rule::DriftSignatureChanged,
                 entity_key,
                 format!(
-                    "signature of anchored symbol `{sym}` for {entity_key} changed since `{LOCK_REL_PATH}` in `{}`",
+                    "signature of anchored symbol `{sym}` for {entity_key} changed since `{PINS_REL_PATH}` in `{}`",
                     span.file
                 ),
                 loc,
             );
-        } else if live.file != locked.file {
-            self.needs_lock(
+        } else if live.file != pinned.file {
+            self.needs_pin(
                 entity_key,
                 format!(
-                    "anchored symbol `{sym}` for {entity_key} moved from `{}` to `{}` since `{LOCK_REL_PATH}`. Its signature is unchanged. Run `ael lock`.",
-                    locked.file, span.file
+                    "anchored symbol `{sym}` for {entity_key} moved from `{}` to `{}` since `{PINS_REL_PATH}`. Its signature is unchanged. Run `ael pin`.",
+                    pinned.file, span.file
                 ),
                 loc,
             );
@@ -432,17 +432,17 @@ impl<'a> LockVerifier<'a> {
         entity: &Entity,
         sym: &SymbolRef,
         span: &SymbolSpan,
-        locked_symbols: Option<&BTreeMap<String, LockedSymbol>>,
+        pinned_symbols: Option<&BTreeMap<String, PinnedSymbol>>,
     ) {
         let entity_key = &entity.key;
         let canonical = span.canonical_name().into_owned();
-        let Some((locked_key, locked_sym)) =
-            locked_symbols.and_then(|symbols| find_locked_symbol(symbols, &canonical, span))
+        let Some((pinned_key, pinned_sym)) =
+            pinned_symbols.and_then(|symbols| find_pinned_symbol(symbols, &canonical, span))
         else {
-            self.needs_lock(
+            self.needs_pin(
                 entity_key,
                 format!(
-                    "verifier symbol `{sym}` on {entity_key} is not in `{LOCK_REL_PATH}`. Run `ael lock`."
+                    "verifier symbol `{sym}` on {entity_key} is not in `{PINS_REL_PATH}`. Run `ael pin`."
                 ),
                 entity.loc.clone(),
             );
@@ -450,8 +450,8 @@ impl<'a> LockVerifier<'a> {
         };
         self.matched.insert((
             entity_key.clone(),
-            LockedChangeKind::VerifierSymbol,
-            locked_key.clone(),
+            PinnedChangeKind::VerifierSymbol,
+            pinned_key.clone(),
         ));
         self.coverage
             .symbols
@@ -460,26 +460,26 @@ impl<'a> LockVerifier<'a> {
         let live_sig = span.signature().map(|sig| blake3_hex(sig.as_bytes()));
         let live_body = span.body_hash();
         let sig_changed =
-            locked_sym.signature_hash.is_some() && live_sig != locked_sym.signature_hash;
-        let file_moved = span.file.as_str() != locked_sym.file;
+            pinned_sym.signature_hash.is_some() && live_sig != pinned_sym.signature_hash;
+        let file_moved = span.file.as_str() != pinned_sym.file;
         let body_changed =
-            locked_sym.body_hash.is_some() && live_body != locked_sym.body_hash.as_deref();
+            pinned_sym.body_hash.is_some() && live_body != pinned_sym.body_hash.as_deref();
         if sig_changed || file_moved || body_changed {
             let detail = if file_moved {
-                format!("moved from `{}` to `{}`", locked_sym.file, span.file)
+                format!("moved from `{}` to `{}`", pinned_sym.file, span.file)
             } else {
                 format!("modified in `{}`", span.file)
             };
             self.mismatch(
                 Rule::DriftVerifierModified,
                 entity_key,
-                format!("verifier `{sym}` for {entity_key} {detail} since `{LOCK_REL_PATH}`"),
+                format!("verifier `{sym}` for {entity_key} {detail} since `{PINS_REL_PATH}`"),
                 Self::loc_for(span.file.as_str(), span.start_line() as u64),
             );
         }
     }
 
-    fn verify_labels(&mut self, entity: &Entity, locked: Option<&LockedEntity>) {
+    fn verify_labels(&mut self, entity: &Entity, pinned: Option<&PinnedEntity>) {
         let entity_key = &entity.key;
         let local_labels = self.bound.graph().label_refs(entity_key);
         if local_labels.is_empty() {
@@ -489,7 +489,7 @@ impl<'a> LockVerifier<'a> {
         for label in local_labels {
             self.matched.insert((
                 entity_key.clone(),
-                LockedChangeKind::Label,
+                PinnedChangeKind::Label,
                 label.tag.clone(),
             ));
             let all_live = self
@@ -503,8 +503,8 @@ impl<'a> LockVerifier<'a> {
                 .collect();
             if live_labels.is_empty() {
                 if let Some(first_unscoped) = all_live.first()
-                    && let Some(locked_label) = locked.and_then(|e| e.labels.get(&label.tag))
-                    && !locked_label.scope_hashes.is_empty()
+                    && let Some(pinned_label) = pinned.and_then(|e| e.labels.get(&label.tag))
+                    && !pinned_label.scope_hashes.is_empty()
                 {
                     self.coverage
                         .labels
@@ -513,7 +513,7 @@ impl<'a> LockVerifier<'a> {
                         Rule::DriftLabelModified,
                         entity_key,
                         format!(
-                            "labeled critical section `@ael-label {}` for {entity_key} lost its protected AST scope vs `{LOCK_REL_PATH}` in `{}`",
+                            "labeled critical section `@ael-label {}` for {entity_key} lost its protected AST scope vs `{PINS_REL_PATH}` in `{}`",
                             first_unscoped.tag, first_unscoped.file
                         ),
                         Self::loc_for(first_unscoped.file.as_str(), first_unscoped.line as u64),
@@ -522,11 +522,11 @@ impl<'a> LockVerifier<'a> {
                 continue;
             }
 
-            let Some(locked_label) = locked.and_then(|e| e.labels.get(&label.tag)) else {
-                self.needs_lock(
+            let Some(pinned_label) = pinned.and_then(|e| e.labels.get(&label.tag)) else {
+                self.needs_pin(
                     entity_key,
                     format!(
-                        "label `@ael-label {}` on {entity_key} is not in `{LOCK_REL_PATH}`. Run `ael lock`.",
+                        "label `@ael-label {}` on {entity_key} is not in `{PINS_REL_PATH}`. Run `ael pin`.",
                         label.tag
                     ),
                     entity.loc.clone(),
@@ -534,7 +534,7 @@ impl<'a> LockVerifier<'a> {
                 continue;
             };
 
-            if locked_label.scope_hashes.is_empty() {
+            if pinned_label.scope_hashes.is_empty() {
                 continue;
             }
 
@@ -543,7 +543,7 @@ impl<'a> LockVerifier<'a> {
                 .insert((entity_key.clone(), label.tag.clone()));
 
             let diff = diff_label_scope_hashes(
-                locked_label.scope_hashes.iter().map(String::as_str),
+                pinned_label.scope_hashes.iter().map(String::as_str),
                 &live_labels,
             );
             for live_label in &diff.modified {
@@ -551,7 +551,7 @@ impl<'a> LockVerifier<'a> {
                     Rule::DriftLabelModified,
                     entity_key,
                     format!(
-                        "labeled critical section `@ael-label {}` for {entity_key} modified since `{LOCK_REL_PATH}` in `{}`",
+                        "labeled critical section `@ael-label {}` for {entity_key} modified since `{PINS_REL_PATH}` in `{}`",
                         live_label.tag, live_label.file
                     ),
                     Self::loc_for(live_label.file.as_str(), live_label.line as u64),
@@ -563,7 +563,7 @@ impl<'a> LockVerifier<'a> {
                     Rule::DriftLabelModified,
                     entity_key,
                     format!(
-                        "labeled critical section `@ael-label {}` for {entity_key} has fewer occurrences than recorded in `{LOCK_REL_PATH}`",
+                        "labeled critical section `@ael-label {}` for {entity_key} has fewer occurrences than recorded in `{PINS_REL_PATH}`",
                         loc_label.tag
                     ),
                     Self::loc_for(loc_label.file.as_str(), loc_label.line as u64),
@@ -574,27 +574,27 @@ impl<'a> LockVerifier<'a> {
 }
 
 impl BoundWorkspace<'_> {
-    /// Compute a deterministic [`Lockfile`] snapshot (BLAKE3 digests) for all currently bound
+    /// Compute a deterministic [`Pinfile`] snapshot (BLAKE3 digests) for all currently bound
     /// local `code` symbol signatures, verifier files and symbols, and `@ael-label` anchors, reusing
     /// memoized component ownership tables.
     #[must_use]
-    pub fn compute_lock(&self) -> Lockfile {
-        let mut lock = Lockfile::new();
+    pub fn compute_pins(&self) -> Pinfile {
+        let mut pin = Pinfile::new();
         let spec_dir = self.spec_dir();
         let canon_root = self.repo_root().and_then(|r| r.canonicalize().ok());
         let graph = self.graph();
         let index = self.index();
 
         for entity in graph.entities.values() {
-            let mut entry = LockedEntity::default();
+            let mut entry = PinnedEntity::default();
 
             if entity.key.kind.is_anchorable() && index.has_source() {
                 for sym in graph.symbol_refs(&entity.key) {
                     if let (AnchorResolution::Unique(span), _) =
                         self.resolve_symbol_for(&entity.key, sym)
                     {
-                        let (canonical, locked) = lock_signature_entry(span);
-                        entry.signatures.insert(canonical, locked);
+                        let (canonical, pinned) = pin_signature_entry(span);
+                        entry.signatures.insert(canonical, pinned);
                     }
                 }
             }
@@ -603,10 +603,10 @@ impl BoundWorkspace<'_> {
                 match check {
                     VerifierRef::File(file_ref) => {
                         if let Some(dir) = spec_dir
-                            && let Some((path, locked_file)) =
-                                lock_file_entry(dir, canon_root.as_deref(), &file_ref.path)
+                            && let Some((path, pinned_file)) =
+                                pin_file_entry(dir, canon_root.as_deref(), &file_ref.path)
                         {
-                            entry.verifier_files.insert(path, locked_file);
+                            entry.verifier_files.insert(path, pinned_file);
                         }
                     }
                     VerifierRef::Symbol(sym) => {
@@ -614,8 +614,8 @@ impl BoundWorkspace<'_> {
                             && let (AnchorResolution::Unique(span), _) =
                                 self.resolve_verification_symbol(sym)
                         {
-                            let (canonical, locked_sym) = lock_symbol_entry(span);
-                            entry.verifier_symbols.insert(canonical, locked_sym);
+                            let (canonical, pinned_sym) = pin_symbol_entry(span);
+                            entry.verifier_symbols.insert(canonical, pinned_sym);
                         }
                     }
                     VerifierRef::Label(_) => {}
@@ -636,32 +636,32 @@ impl BoundWorkspace<'_> {
                         if !scope_hashes.is_empty() {
                             entry
                                 .labels
-                                .insert(label.tag.clone(), LockedLabel { scope_hashes });
+                                .insert(label.tag.clone(), PinnedLabel { scope_hashes });
                         }
                     }
                 }
             }
 
             if !entry.is_empty() {
-                lock.entities.insert(entity.key.clone(), entry);
+                pin.entities.insert(entity.key.clone(), entry);
             }
         }
 
-        lock
+        pin
     }
 
-    /// Verify the live workspace against a loaded [`Lockfile`] (pass an empty one when
-    /// `.ael/ael.lock` is missing).
+    /// Verify the live workspace against a loaded [`Pinfile`] (pass an empty one when
+    /// `.ael/ael.pins` is missing).
     ///
     /// - `code` symbol `signature_hash` mismatch → [`Rule::DriftSignatureChanged`] (error).
     /// - verifier symbol (`file`, `signature_hash`, or `body_hash`) or verifier file
     ///   (`content_hash`) mismatch → [`Rule::DriftVerifierModified`] (error).
     /// - Label `scope_hashes` multiset mismatch → [`Rule::DriftLabelModified`] (error).
-    /// - Bound signature, verifier, or label absent from the lock, a `code` symbol that moved
-    ///   files with an unchanged signature, or a lock entry the spec no longer binds →
-    ///   [`Rule::LockNeedsUpdate`] (warning; fails `--strict`).
-    pub(crate) fn verify_lock(&self, lock: &Lockfile) -> LockVerifyOutcome {
-        LockVerifier::new(self).verify_all(lock)
+    /// - Bound signature, verifier, or label absent from the pin file, a `code` symbol that moved
+    ///   files with an unchanged signature, or a pin entry the spec no longer binds →
+    ///   [`Rule::PinNeedsUpdate`] (warning; fails `--strict`).
+    pub(crate) fn verify_pins(&self, pin: &Pinfile) -> PinVerifyOutcome {
+        PinVerifier::new(self).verify_all(pin)
     }
 
     pub(crate) fn anchor_governing_decisions(&self, entity: &EntityKey) -> Vec<GoverningDecision> {

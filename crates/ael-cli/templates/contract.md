@@ -49,7 +49,7 @@ No file-local bindings.
 
 **Signatures**
 {%- for anchor in contract.anchors %}
-- `{{ anchor.symbol }}` ({{ self::anchor_range(anchor.lines) }}) | {{ anchor.entities|join(", ") }} | {{ anchor.lock_state.label() }}
+- `{{ anchor.symbol }}` ({{ self::anchor_range(anchor.lines) }}) | {{ anchor.entities|join(", ") }} | {{ anchor.pin_state.label() }}
   {%- for (entity, purposes) in anchor.purposes %}
   - `{{ entity }}` purpose: {{ purposes|join(" ") }}
   {%- endfor %}

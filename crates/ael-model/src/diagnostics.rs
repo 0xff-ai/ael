@@ -55,7 +55,7 @@ impl GoverningDecision {
     }
 }
 
-/// Validation, grounding, lock, or lint diagnostic.
+/// Validation, grounding, pin, or lint diagnostic.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct Diagnostic {
@@ -158,7 +158,7 @@ pub struct AgentDiagnostic {
     pub diagnostic: Diagnostic,
     /// Decisions behind this diagnostic, usually those that govern its entity or that entity's
     /// component. For `arch/forbidden-dep`, the decisions behind the `forbids` entry. For a
-    /// changed or unlocked anchor, also the decisions behind the invariants the entity preserves.
+    /// changed or unpinned anchor, also the decisions behind the invariants the entity preserves.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub governing_decisions: Vec<GoverningDecision>,
     pub fix_in_code: String,

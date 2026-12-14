@@ -545,7 +545,7 @@ mod tests {
     }
 
     /// A symlinked subdirectory inside `.ael/` and a symlinked `.ael/` itself are both rejected;
-    /// a symlinked `.k` file is covered end-to-end by the locked compiler-pipeline test.
+    /// a symlinked `.k` file is covered end-to-end by the pinned compiler-pipeline test.
     #[test]
     fn workspace_layout_rejects_symlinked_ael_dirs() {
         use std::os::unix::fs::symlink;

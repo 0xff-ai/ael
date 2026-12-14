@@ -28,7 +28,7 @@ use tokio::sync::{Mutex, Notify};
 
 use super::protocol::{
     ApiErrorEnvelope, CliAnchorScanRequest, CliContextRequest, CliContractsRequest, CliDiffRequest,
-    CliHistoryRequest, CliLockRequest, CliMapRequest, CliRpc, CliScanJsonlRequest, CliScanRequest,
+    CliHistoryRequest, CliMapRequest, CliPinRequest, CliRpc, CliScanJsonlRequest, CliScanRequest,
     CliShowRequest, DaemonInfo,
 };
 
@@ -176,7 +176,7 @@ pub(crate) fn build_uds_router(state: Arc<DaemonState>) -> Router {
         .route("/_daemon/health", get(daemon_health))
         .route("/_daemon/shutdown", post(daemon_shutdown))
         .route(CheckOptions::PATH, post(cli_rpc::<CheckOptions>))
-        .route(CliLockRequest::PATH, post(cli_rpc_unit::<CliLockRequest>))
+        .route(CliPinRequest::PATH, post(cli_rpc_unit::<CliPinRequest>))
         .route(CliDiffRequest::PATH, post(cli_rpc::<CliDiffRequest>))
         .route(CliShowRequest::PATH, post(cli_rpc::<CliShowRequest>))
         .route(CliMapRequest::PATH, post(cli_rpc_unit::<CliMapRequest>))

@@ -2,5 +2,5 @@
 //! the compiled spec alone.
 
 pub use ael_model::views::{
-    CorpusStatus, MapComponent, MapEffectForbid, MapLockStatus, MapReport, MapRule,
+    CorpusStatus, MapComponent, MapEffectForbid, MapPinStatus, MapReport, MapRule,
 };

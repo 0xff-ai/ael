@@ -244,12 +244,12 @@ fn change_summary(path: &str, old: Option<&[u8]>, new: Option<&[u8]>) -> (u64, S
         }
     }
     let line = line.unwrap_or(1);
-    if path == ".ael/ael.lock" {
-        let parse = |bytes| serde_json::from_slice::<ael_model::Lockfile>(bytes).ok();
+    if path == crate::spec_fs::PINS_REL_PATH {
+        let parse = |bytes| serde_json::from_slice::<ael_model::Pinfile>(bytes).ok();
         if let (Some(prior), Some(current)) =
             (parse(old.unwrap_or(b"{}")), parse(new.unwrap_or(b"{}")))
         {
-            let delta = crate::session::LockDelta::between(Some(&prior), &current);
+            let delta = crate::session::PinDelta::between(Some(&prior), &current);
             if !delta.items.is_empty() {
                 return (line, delta.items.join(", "));
             }

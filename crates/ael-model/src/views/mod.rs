@@ -14,14 +14,14 @@ use crate::entity::{Entity, MergedImplBinding, MergedSecurityBinding};
 use crate::graph::{Edge, Graph, ParsedBound, ParsedTradeoff};
 
 pub use context::{
-    AnchorLockKind, CodeSnippet, ComponentDeps, ContextEnvelope, ContextScope, EffectiveForbid,
+    AnchorPinKind, CodeSnippet, ComponentDeps, ContextEnvelope, ContextScope, EffectiveForbid,
     EntityConfigGate, OperationFootprint, RenderedContext, ResolvedAnchor, UnresolvedAnchor,
 };
 pub use contract::{
     AlsoInScopeDto, AnchoredSymbolDto, BoundVerifierDto, ContractNoteCode, ContractNoteDto,
     DecisionRefDto, EditContract, EditContractBatch, EditContractItem, EffectForbidDto, FileKind,
-    ForbidRuleDto, ItemError, ItemErrorCode, LockState, OperationContractDto, OwnerRef,
-    OwnershipOutcome, ScopeLevel, ScopedRuleDto,
+    ForbidRuleDto, ItemError, ItemErrorCode, OperationContractDto, OwnerRef, OwnershipOutcome,
+    PinState, ScopeLevel, ScopedRuleDto,
 };
 pub use dependency::{DependencyDto, DependencyUsage, PartOrigin};
 pub use git::{
@@ -33,7 +33,7 @@ pub use history::{
     ProvenanceEvent,
 };
 pub use map::{
-    CorpusStatus, MapComponent, MapEffectForbid, MapLockStatus, MapReport, MapRule, one_line,
+    CorpusStatus, MapComponent, MapEffectForbid, MapPinStatus, MapReport, MapRule, one_line,
 };
 
 fn reference_ids(values: &[impl ToString]) -> Vec<String> {
@@ -56,7 +56,7 @@ pub struct CheckPhases {
     pub spec_compile: PhaseState,
     pub static_graph: PhaseState,
     pub code_boundaries: PhaseState,
-    pub drift_and_locks: PhaseState,
+    pub drift_and_pins: PhaseState,
 }
 
 impl CheckPhases {
@@ -66,7 +66,7 @@ impl CheckPhases {
             self.spec_compile,
             self.static_graph,
             self.code_boundaries,
-            self.drift_and_locks,
+            self.drift_and_pins,
         ]
         .contains(&PhaseState::Blocked)
     }

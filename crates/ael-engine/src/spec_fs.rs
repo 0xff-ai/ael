@@ -1,4 +1,4 @@
-//! Directory-fd contained `.ael/` specification, lockfile, and repo-local file operations.
+//! Directory-fd contained `.ael/` specification, pinfile, and repo-local file operations.
 //!
 //! Callers construct a [`SpecDir`] rooted at the repository directory and a validated [`SpecPath`]
 //! before calling [`SpecDir::write_k`] or [`SpecDir::delete_k`]. On Unix, every path component
@@ -9,7 +9,7 @@
 use std::path::{Component, Path, PathBuf};
 use std::str::FromStr;
 
-use ael_model::Lockfile;
+use ael_model::Pinfile;
 use anyhow::{Context, Result, ensure};
 use derive_more::Display;
 use serde::Serialize;
@@ -17,11 +17,11 @@ use serde_with::DeserializeFromStr;
 
 use crate::error::{EngineError, EngineResult};
 
-/// Repository-relative path to the structural lockfile.
-pub const LOCK_REL_PATH: &str = ".ael/ael.lock";
+/// Repository-relative path to the structural pinfile.
+pub const PINS_REL_PATH: &str = ".ael/ael.pins";
 
-/// Lockfile filename inside `.ael/`.
-pub(crate) const LOCK_FILENAME: &str = "ael.lock";
+/// Pinfile filename inside `.ael/`.
+pub(crate) const PINS_FILENAME: &str = "ael.pins";
 
 /// Validated `.ael/`-relative `.k` specification path guaranteed free of traversal,
 /// absolute roots, and `.gen`/`.git` components.
@@ -169,7 +169,7 @@ impl<'a> SpecDir<'a> {
         platform::delete_spec_file(self.repo_root, path.segments(), path.as_str())
     }
 
-    /// Read a controlled regular file directly under `.ael/` (e.g. `ael.lock`) using
+    /// Read a controlled regular file directly under `.ael/` (e.g. `ael.pins`) using
     /// dirfd-contained `O_DIRECTORY | O_NOFOLLOW` traversal.
     ///
     /// Returns `Ok(None)` if `.ael/` or `.ael/<filename>` does not exist, and errors if `.ael/` or
@@ -186,7 +186,7 @@ impl<'a> SpecDir<'a> {
         platform::read_spec_file(self.repo_root, filename)
     }
 
-    /// Atomically write `content` to a controlled file path under `.ael/` (e.g. `ael.lock`)
+    /// Atomically write `content` to a controlled file path under `.ael/` (e.g. `ael.pins`)
     /// while preventing symlink escapes.
     pub(crate) fn write_raw(
         &self,
@@ -197,31 +197,31 @@ impl<'a> SpecDir<'a> {
         platform::write_spec_file(self.repo_root, segments, rel_path, content)
     }
 
-    /// Read `.ael/ael.lock` if present, refusing symlinked `.ael/` or escaping lockfiles.
+    /// Read `.ael/ael.pins` if present, refusing symlinked `.ael/` or escaping pinfiles.
     ///
     /// # Errors
-    /// Returns an error if `.ael/` or `.ael/ael.lock` is a symlink or escapes `.ael/`, cannot be
+    /// Returns an error if `.ael/` or `.ael/ael.pins` is a symlink or escapes `.ael/`, cannot be
     /// read, or fails JSON deserialization.
-    pub fn read_lock(&self) -> Result<Option<Lockfile>> {
-        let Some(raw) = self.read_raw(LOCK_FILENAME)? else {
+    pub fn read_pins(&self) -> Result<Option<Pinfile>> {
+        let Some(raw) = self.read_raw(PINS_FILENAME)? else {
             return Ok(None);
         };
-        let lock: Lockfile =
-            serde_json::from_str(&raw).with_context(|| format!("parsing `{LOCK_REL_PATH}`"))?;
-        Ok(Some(lock))
+        let pin: Pinfile =
+            serde_json::from_str(&raw).with_context(|| format!("parsing `{PINS_REL_PATH}`"))?;
+        Ok(Some(pin))
     }
 
-    /// Atomically write `.ael/ael.lock` inside `.ael/` using dirfd-contained symlink-safe I/O.
+    /// Atomically write `.ael/ael.pins` inside `.ael/` using dirfd-contained symlink-safe I/O.
     ///
     /// # Errors
     /// Returns an error if `.ael/` is missing/symlinked, serialization fails, or atomic write
     /// fails.
-    pub fn write_lock(&self, lock: &Lockfile) -> Result<PathBuf> {
-        let mut json = serde_json::to_string_pretty(lock).context("serializing `.ael/ael.lock`")?;
+    pub fn write_pins(&self, pin: &Pinfile) -> Result<PathBuf> {
+        let mut json = serde_json::to_string_pretty(pin).context("serializing `.ael/ael.pins`")?;
         json.push('\n');
-        let segments = [LOCK_FILENAME.to_string()];
-        self.write_raw(&segments, LOCK_FILENAME, &json)?;
-        Ok(self.repo_root.join(LOCK_REL_PATH))
+        let segments = [PINS_FILENAME.to_string()];
+        self.write_raw(&segments, PINS_FILENAME, &json)?;
+        Ok(self.repo_root.join(PINS_REL_PATH))
     }
 
     /// Resolve a repository-relative regular file path safely contained inside `repo_root`.

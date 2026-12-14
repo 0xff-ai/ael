@@ -695,42 +695,42 @@ fn null_defaults_for_change_base_and_effect_spec() {
 }
 
 #[test]
-fn ael_lock_json_round_trip() {
-    let mut grounding = LockedEntity::default();
+fn ael_pin_json_round_trip() {
+    let mut grounding = PinnedEntity::default();
     grounding.signatures.insert(
         "core::run".to_string(),
-        LockedSignature {
+        PinnedSignature {
             file: "src/core.rs".to_string(),
             signature_hash: Some("0123456789abcdef".to_string()),
         },
     );
     grounding.verifier_files.insert(
         "docs/contract.md".to_string(),
-        LockedFile {
+        PinnedFile {
             content_hash: "0123456789abcdef".to_string(),
         },
     );
     grounding.verifier_symbols.insert(
         "tests::spec::test_run".to_string(),
-        LockedSymbol {
+        PinnedSymbol {
             file: "tests/spec.rs".to_string(),
             signature_hash: Some("dddddddddddddddd".to_string()),
             body_hash: Some("eeeeeeeeeeeeeeee".to_string()),
         },
     );
 
-    let mut lock = Lockfile::new();
-    lock.entities
+    let mut pin = Pinfile::new();
+    pin.entities
         .insert(key(K::Operation, "core::run"), grounding);
 
-    let json = serde_json::to_value(&lock).expect("serialize Lockfile");
+    let json = serde_json::to_value(&pin).expect("serialize Pinfile");
     assert!(json["entities"]["operation.core::run"].is_object());
     assert_eq!(
         json["entities"]["operation.core::run"]["signatures"]["core::run"],
         json!({ "file": "src/core.rs", "signature_hash": "0123456789abcdef" }),
         "a signature entry holds no body hash"
     );
-    assert_eq!(serde_json::from_value::<Lockfile>(json).unwrap(), lock);
+    assert_eq!(serde_json::from_value::<Pinfile>(json).unwrap(), pin);
 }
 
 #[test]
@@ -2709,11 +2709,11 @@ fn deprecated_caller_ignores_forbids_and_governs_edges_but_flags_new_callers() {
 }
 
 #[test]
-fn lock_drift_rules_are_non_waivable_and_guidance_never_suggests_waivers() {
+fn pin_drift_rules_are_non_waivable_and_guidance_never_suggests_waivers() {
     for rule in [
         Rule::DriftVerifierModified,
         Rule::DriftLabelModified,
-        Rule::LockNeedsUpdate,
+        Rule::PinNeedsUpdate,
     ] {
         assert!(!rule.is_waivable(), "{rule} must be non-waivable");
         let (_, escalate) = rule.guidance();
@@ -2725,7 +2725,7 @@ fn lock_drift_rules_are_non_waivable_and_guidance_never_suggests_waivers() {
         let parsed: WaiverRule = rule.as_str().parse().unwrap();
         let diag = parsed
             .validate("chg_bad", None)
-            .expect("waiving a non-waivable lock rule must fail spec/invalid-waiver");
+            .expect("waiving a non-waivable pin rule must fail spec/invalid-waiver");
         assert_eq!(diag.rule, Rule::SpecInvalidWaiver);
     }
     assert!(Rule::DriftSignatureChanged.is_waivable());
@@ -2733,7 +2733,7 @@ fn lock_drift_rules_are_non_waivable_and_guidance_never_suggests_waivers() {
 }
 
 #[test]
-fn lock_mismatch_rules_default_to_error_and_needs_lock_to_warning() {
+fn pin_mismatch_rules_default_to_error_and_needs_pin_to_warning() {
     for rule in [
         Rule::DriftSignatureChanged,
         Rule::DriftLabelModified,
@@ -2741,7 +2741,7 @@ fn lock_mismatch_rules_default_to_error_and_needs_lock_to_warning() {
     ] {
         assert_eq!(rule.default_severity(), Severity::Error, "{rule}");
     }
-    assert_eq!(Rule::LockNeedsUpdate.default_severity(), Severity::Warning);
+    assert_eq!(Rule::PinNeedsUpdate.default_severity(), Severity::Warning);
     assert_eq!(
         Rule::VerifyRerunRequired.default_severity(),
         Severity::Warning

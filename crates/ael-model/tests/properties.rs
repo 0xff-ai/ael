@@ -1,8 +1,8 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use ael_model::{
-    Entity, EntityChange, EntityKey, EntityKind, Graph, LockedEntity, LockedFile, LockedLabel,
-    LockedSignature, LockedSymbol, Lockfile, Rule,
+    Entity, EntityChange, EntityKey, EntityKind, Graph, Pinfile, PinnedEntity, PinnedFile,
+    PinnedLabel, PinnedSignature, PinnedSymbol, Rule,
 };
 use hegel::Database;
 use hegel::TestCase;
@@ -295,29 +295,29 @@ fn graph_build_duplicate_key_diagnostic_multiset_is_order_independent(tc: TestCa
 }
 
 // ---------------------------------------------------------------------------
-// Lockfile JSON round-trip property
+// Pinfile JSON round-trip property
 // ---------------------------------------------------------------------------
 
 #[hegel::test(database = Database::Disabled)]
-fn lockfile_json_roundtrip_preserves_exact_equality(tc: TestCase) {
+fn pinfile_json_roundtrip_preserves_exact_equality(tc: TestCase) {
     let entity_count = tc.draw(gs::integers::<usize>().max_value(5));
-    let mut lockfile = Lockfile::new();
+    let mut pinfile = Pinfile::new();
 
     for _ in 0..entity_count {
         let kind = draw_entity_kind(&tc);
         let id = draw_valid_id(&tc);
         let key = EntityKey::new(kind, &id);
 
-        let mut locked = LockedEntity::default();
+        let mut pinned = PinnedEntity::default();
 
         let sig_count = tc.draw(gs::integers::<usize>().max_value(3));
         for _ in 0..sig_count {
             let sym = tc.draw(gs::from_regex("[a-z_]{1,12}(::[a-z_]{1,10})?"));
             let file = tc.draw(gs::from_regex("src/[a-z_]{1,10}\\.rs"));
             let signature_hash = tc.draw(gs::optional(gs::from_regex("[0-9a-f]{8,16}")));
-            locked.signatures.insert(
+            pinned.signatures.insert(
                 sym,
-                LockedSignature {
+                PinnedSignature {
                     file,
                     signature_hash,
                 },
@@ -328,9 +328,9 @@ fn lockfile_json_roundtrip_preserves_exact_equality(tc: TestCase) {
         for _ in 0..vf_count {
             let file = tc.draw(gs::from_regex("tests/[a-z_]{1,10}\\.rs"));
             let content_hash = tc.draw(gs::from_regex("[0-9a-f]{8,16}"));
-            locked
+            pinned
                 .verifier_files
-                .insert(file, LockedFile { content_hash });
+                .insert(file, PinnedFile { content_hash });
         }
 
         let vs_count = tc.draw(gs::integers::<usize>().max_value(2));
@@ -339,9 +339,9 @@ fn lockfile_json_roundtrip_preserves_exact_equality(tc: TestCase) {
             let file = tc.draw(gs::from_regex("tests/[a-z_]{1,10}\\.rs"));
             let signature_hash = tc.draw(gs::optional(gs::from_regex("[0-9a-f]{8,16}")));
             let body_hash = tc.draw(gs::optional(gs::from_regex("[0-9a-f]{8,16}")));
-            locked.verifier_symbols.insert(
+            pinned.verifier_symbols.insert(
                 sym,
-                LockedSymbol {
+                PinnedSymbol {
                     file,
                     signature_hash,
                     body_hash,
@@ -353,23 +353,23 @@ fn lockfile_json_roundtrip_preserves_exact_equality(tc: TestCase) {
         for _ in 0..label_count {
             let tag = tc.draw(gs::from_regex("[a-z][a-z0-9_-]{0,10}"));
             let scope_hashes = tc.draw(gs::vecs(gs::from_regex("[0-9a-f]{8,16}")).max_size(3));
-            locked.labels.insert(tag, LockedLabel { scope_hashes });
+            pinned.labels.insert(tag, PinnedLabel { scope_hashes });
         }
 
-        lockfile.entities.insert(key, locked);
+        pinfile.entities.insert(key, pinned);
     }
 
-    let json = serde_json::to_string_pretty(&lockfile).expect("serialize Lockfile");
-    let decoded: Lockfile = serde_json::from_str(&json).expect("deserialize Lockfile");
-    assert_eq!(decoded, lockfile);
+    let json = serde_json::to_string_pretty(&pinfile).expect("serialize Pinfile");
+    let decoded: Pinfile = serde_json::from_str(&json).expect("deserialize Pinfile");
+    assert_eq!(decoded, pinfile);
 
-    let expected_sigs: usize = lockfile.entities.values().map(|e| e.signatures.len()).sum();
-    let expected_verifiers: usize = lockfile
+    let expected_sigs: usize = pinfile.entities.values().map(|e| e.signatures.len()).sum();
+    let expected_verifiers: usize = pinfile
         .entities
         .values()
         .map(|e| e.verifier_symbols.len() + e.verifier_files.len())
         .sum();
-    let expected_labels: usize = lockfile.entities.values().map(|e| e.labels.len()).sum();
+    let expected_labels: usize = pinfile.entities.values().map(|e| e.labels.len()).sum();
     assert_eq!(decoded.total_signatures(), expected_sigs);
     assert_eq!(decoded.total_verifiers(), expected_verifiers);
     assert_eq!(decoded.total_labels(), expected_labels);
