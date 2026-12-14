@@ -1,63 +1,44 @@
 # Overview
 
-AEL keeps a repository's design in `.ael/` as typed KCL and checks the code against it. This guide explains why the design is typed, what binding it to code means, and how far a passing check can be trusted. `ael doc authoring` covers writing a spec. `ael doc workflow` covers review and CI.
+AEL describes a system in four facets. **Intent** says what the system is for and what it must uphold. **Architecture** identifies the parts and their boundaries. **Behavior** describes how they interact and fail. **Reasoning** explains why the design took this shape.
 
-Start with `ael setup` to initialize the spec and install agent skills. For manual authoring, run `ael init` alone. Both create `.ael/kcl.mod`. Its `[ael] ignore` globs skip production ownership checks while keeping tests indexed for `verified_by`. Excluded directories are never indexed.
+The spec lives in `.ael/` as typed KCL. Its entities bind to source files, symbols and tests. `ael check` checks the spec and its bindings deterministically with zero LLM calls. It never runs tests or proves the claims in prose.
 
-Run `ael vet` to compare the spec with imports and Git co-change and review non-blocking modeling advisories. For integrations, `ael dev json-schema --list` lists the available report schemas. Use `ael dev json-schema CheckReport` to print one.
+## Follow a claim into the code
 
-## Why a typed spec
+Suppose an offline importer needs to post entries without linking an HTTP server. Record that outcome as a `Requirement`. A `Decision` explains why the ledger handles validation and which alternatives the team rejected. The ledger component forbids a dependency on the server. Its posting operation describes what happens when validation fails.
 
-An architecture document states rules that a reader has to remember and a reviewer has to enforce. No sentence in it is connected to the code it describes, so nothing reports when the two part.
+`impl.Bind` connects these claims to the repository.
 
-AEL states the same knowledge as typed entities: components, invariants, operations, decisions. `ael doc schema` lists every kind. Typing buys three things.
+- `owns` assigns files to components. If a ledger file imports the server, AEL can identify both owners and report the forbidden dependency.
+- `code` anchors an entity to its implementation. If the posting symbol disappears, its anchor fails to resolve.
+- `verified_by` identifies evidence such as a test that submits an unbalanced entry. AEL checks that the verifier resolves. Read its assertions and run the test separately.
 
-- **The spec is checked before the code is.** A reference to an entity that does not exist, or a field of the wrong type, is an error in the spec itself.
-- **An entity can be bound to code.** A tool can then compare the two, which no tool can do with a paragraph.
-- **A tool can answer a narrow question.** `ael contract <file>` prints only what applies to one file. `ael diff` prints what changed in the design between two commits.
+Run `ael contract <file>` before editing to see the file's owner, restrictions and verifiers. Follow an ID with `ael inspect <id>` or read the reasons behind a choice with `ael history <id>`.
 
-A decision records the alternatives that were rejected, and why. A finding that traces back to the decision prints them, so an agent does not propose them again.
+## What a passing check covers
 
-## What binding means
+AEL checks field types, references and the rules in `ael doc rules`. It sees dependencies in indexed imports and declared relationships. A dependency injected at runtime can escape both. See `ael doc languages` for the languages AEL indexes.
 
-An entity on its own is a claim. `impl.Bind` attaches it to code, and each kind of attachment gives `ael check` something to compare.
+`ael lock` records anchored signatures, verifiers and `@ael-label` sections. A change to a locked item raises a drift error. A function body can change under the same signature, and an unchanged test can still fail. Review ordering, failure behavior and other prose against the implementation.
 
-- **Ownership.** `owns` assigns files to a component, and every source file needs an owner. An import from one owned file to another is then a dependency between two components, and the check tests it against `forbids`.
-- **Code anchors.** `code` names the symbols that implement an entity. The check fails when an anchor no longer resolves.
-- **Verifiers.** `verified_by` names the tests or proofs that verify an entity. The check fails when one is missing. AEL never runs them.
+## Who accepts changes
 
-`ael lock` then records what must not change without review: the signature of each anchored symbol, each verifier, and each `@ael-label` section. `ael doc impl.Bind` describes the fields.
+When the base revision contains `.ael/`, an unaccepted change under it exits 3 (`spec/readonly`). The base defaults to `HEAD`. Replacing the lock changes the spec too. During coding tasks, agents leave the spec and locked verifiers alone and bring any required change to a human reviewer.
+
+Require Code Owner review for changes to `/.ael/` and the CI gate. Human reviewers can find acceptance commands, lock review guidance and CI setup in `ael doc workflow`.
 
 ## Layout
 
 ```text
 .ael/
-├── kcl.mod            # package manifest, packs and ignore globs (`ael doc kcl.mod`)
-├── system.k           # entities that span subsystems
-├── <subsystem>/*.k    # one directory for each subsystem
-├── ext/*.k            # repo-local KCL schema subclasses with compile-time `check:` blocks
-├── changes/<slug>.k   # a migration in progress; delete the file when it is done
-├── ael.lock           # hashes of locked signatures, verifiers and labels, written by `ael lock`
-└── .gen/              # the AEL schemas, regenerated by `ael init` and `ael check`; not committed
+├── kcl.mod            # package manifest, packs and ignore globs
+├── system.k           # claims that span subsystems
+├── <subsystem>/*.k    # local entities and bindings
+├── ext/*.k            # repo-local schema extensions
+├── changes/<slug>.k   # one active migration
+├── ael.lock           # written by ael lock
+└── .gen/              # generated schemas, excluded from commits
 ```
 
-## Trust model
-
-A passing check is worth as much as the protection around the spec and the lock. There are two protections, and both depend on review.
-
-**The spec is read-only against a base.** `ael check` compares `.ael/` with a base revision, which is `HEAD` unless you pass `--base`. When the base has `.ael/` and the working tree differs from it, the check exits 3 until someone accepts the change. An agent cannot delete the rule it broke and get a pass.
-
-**Locked things cannot change quietly.** A signature, verifier or label that differs from the lock is an error for everyone. `ael lock` accepts the new state by rewriting `.ael/ael.lock`, and that is a change under `.ael/`, which needs the same acceptance. An agent cannot weaken a test and get a pass.
-
-**On your machine, acceptance is self-declared.** `ael check --allow-spec-edit`, the `[y/N]` prompt and `git -c ael.allowSpecEdit=true commit` all say "I may change the spec". For Claude Code hooks, launch the session with `AEL_ALLOW_SPEC_EDIT=1`. The standalone check ignores this variable. Nothing verifies the authorization, and an agent with a shell can say it too. The local guards make a spec change a separate, visible step. They do not stop someone who means to get around them.
-
-**Enforcement is review.** Both protections turn a change of the rules into a diff under `.ael/`. CI checks against the merge base with the target branch, which the author of a pull request does not control. `CODEOWNERS` on `.ael/` sends the diff to a person. `ael doc workflow` has the script.
-
-## What AEL does not prove
-
-- **That the tests pass.** AEL resolves and hashes verifiers. It does not run them. A verifier that matches its lock can still fail, or assert nothing. Run your test suite.
-- **That the code does what a statement says.** `statement`, `pre` and `post` are prose that people review. `ael doc rules` lists everything that is checked mechanically.
-- **That a function body is unchanged.** The lock holds signatures, not bodies. Editing the body of a locked function passes.
-- **Dependencies that are not imports.** Boundaries are checked on imports and on the edges the spec declares. A dependency passed in as a value is not seen.
-- **Code in other languages.** `ael doc languages` lists what AEL parses. It does not read a file in any other language, and such a file needs no owner.
-- **Anything you did not bind.** An invariant with no verifier is a sentence.
+Start with `ael setup` to install agent skills and initialize the spec, or `ael init` for manual authoring. Use `ael doc onboarding` to map an existing repository and `ael doc authoring` to decide which claims to keep.

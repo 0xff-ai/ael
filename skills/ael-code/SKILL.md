@@ -1,26 +1,38 @@
 ---
 name: ael-code
-description: Implement, debug, or refactor code in a repository that uses AEL.
+description: Implement, fix, test or refactor code under AEL contracts while preserving active commitments and protected verifiers.
 ---
 
-# Change code with AEL
+# Change code under AEL contracts
 
-AEL models a system and the engineering work around it in `.ael/` (written in KCL). It checks declared relationships and bindings to source code and tests deterministically with zero LLM calls. It neither runs tests nor proves prose.
+For questions, audits, PR reviews and proposals, leave all files untouched across skill switches, even if `.ael/` is absent or contains only starter files.
 
-Work from the repository root. If you find only `.ael/kcl.mod` or starter files, follow `ael skill show init` for the first spec. Get authorization before creating it.
+AEL binds intent, architecture, behavior and reasoning to code and tests through typed KCL entities in `.ael/`. For reviews, follow `ael skill show understand`.
+
+If `.ael/` is missing or starter-only, report the absence. Follow `ael skill show init` only if explicitly authorized to initialize. Otherwise skip steps 1 through 9. Reproduce the issue with a focused test, implement the authorized fix using source, tests and repository conventions, run project tests, report results and stop.
 
 ## Before editing
 
-1. Run `ael map` and `ael check`. Locate the components involved and their shared constraints. Note and report existing failures separately from any your patch introduces. Leave unrelated drift alone.
-2. Run `ael contract <file>` for each path before editing, including tests and planned files. Check ownership (`owns` globs), forbidden imports, locked signatures and `@ael-label` sections, configuration conditions, and bound verifiers. Repeat as the patch grows.
-3. Follow relevant IDs with `ael inspect <id>`. Use `ael history <id>` for decisions, rejected alternatives, and active changes. Distinguish descriptive context from active commitments (checked rules like `forbids`, locks, and typed bindings; normative commitments like `Invariant`, `Constraint`, and `Requirement`). A proposal or pending task alone gives no authority to change a contract; an accepted `Change`/`Waiver` only relaxes the specific rule and scope it names.
-4. Read code and tests on both sides of the boundary. Identify the promise a local edit could silently break. After a timeout, for example, can the caller safely retry? Check the failure path even when the signature stays the same. For an unowned file or missing verifier, investigate directly and report the gap.
+1. From the repository root, run `ael map` and `ael check </dev/null`. If the baseline exits 3 (`spec/readonly`), report pending `.ael/` edits. Write nothing until the user resolves them or confirms work may proceed with them pending. Confirmation never authorizes acceptance. Record existing findings and leave unrelated drift alone.
+2. Run `ael contract <file>` before editing each path, including tests and planned files. Repeat as the patch grows. Note ownership, forbidden imports and effects, locked signatures, locked `@ael-label` sections and bound verifiers. Report unowned production files.
+3. `ael inspect <id>` prints the entity and its direct relations. Pass `--full` (`--scope full`) for the 2-hop neighborhood and anchors. Review the rationale and rejected alternatives. For new capabilities or changed promises, also run `ael inspect --kind requirement` and `ael inspect --kind decision`.
 
-## Implement and verify
+   Read active `Change` files in `.ael/changes/*.k` (and check `ael history <id>`). A `Waiver` relaxes only its named rule within its scope. `deprecates` blocks new callers. Proposals and pending tasks grant no authority to break active commitments.
 
-5. Reproduce the bug or pin the expected behavior with a focused test before changing the implementation. You may add a new unbound test. Committed `.ael/` and existing bound verifiers are read-only during routine coding. Never change the spec or tests to silence failures. Do not run `ael lock` (which updates recorded hashes in `.ael/ael.lock`).
-6. If the task requires changing `.ael/` (for example, adding a production file outside existing `owns` globs), a locked signature or `@ael-label` section, or an existing bound verifier, stop. Explain the conflict, affected IDs, and smallest revision needed. Ask for explicit authorization before following `ael skill show edit`.
-7. After editing, run `ael check` and execute the relevant tests with the project's runner. Compare findings with the baseline. Look up `ael doc <rule>`, fix violations in your code, and recheck.
-8. Exit 3 means `.ael/` differs from the protected base without human acceptance (via `ael check --allow-spec-edit` or its `[y/N]` prompt). Leave it for human review. Never pass `--allow-spec-edit` or approve the prompt. Report the check result, tests run, any new unbound tests that could close a verifier gap, and remaining uncertainty separately.
+4. Read code and test assertions on both sides of each boundary. What promise could a local edit silently break? After a timeout, can the caller safely retry? Trace failure paths even when signatures stay unchanged. Unchecked commitments still apply.
 
-Use `ael doc` for the Handbook (`overview`, `workflow`) and Reference (`rules`, `languages`, `commands`). If the installed CLI differs from this file, follow `ael skill show code` from the running CLI.
+## Implement
+
+5. Keep `.ael/`, its lock, locked signatures, `@ael-label` sections and bound verifiers read-only. Never run `ael lock` here or weaken a promise to silence a failure.
+
+   If a protected revision is needed, including changes to `owns` or `forbids`, check authorization. Without it, report the conflict, IDs and smallest necessary revision, then stop. With it, switch to `ael skill show edit`. Complete verification and handoff there without resuming routine coding.
+
+6. Reproduce the bug or pin expected behavior with a focused test first. Check `ael contract <test-file>` before adding an unbound test. Choose a path without a whole-file verifier lock. Implement the fix in the owning component.
+
+## Verify and report
+
+7. Compare `ael check </dev/null` against the baseline. On a noisy base, `ael check --incremental </dev/null` isolates new findings. Still report baseline counts.
+8. On exit 3, undo any unintended edit you made under `.ael/`, leave intentional spec edits intact, report pending acceptance, and stop. Every acceptance route belongs to a human, including those printed by the CLI.
+9. Consult `ael doc <rule>` for new findings, fix violations and recheck. AEL checks bindings deterministically but neither runs tests nor proves prose. Run affected tests with the project's runner. Report results, new findings and coverage gaps.
+
+If the installed CLI differs, follow `ael skill show code`.
