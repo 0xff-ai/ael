@@ -19,6 +19,45 @@ use ael_engine::context::{
     ResolvedAnchor, UnresolvedAnchor,
 };
 
+struct PendingGates<'a> {
+    entries: &'a [EntityConfigGate],
+    by_entity: BTreeMap<&'a EntityKey, &'a [ConfigGateSpec]>,
+}
+
+impl<'a> PendingGates<'a> {
+    fn new(entries: &'a [EntityConfigGate]) -> Self {
+        let by_entity = entries
+            .iter()
+            .map(|entry| (&entry.entity, entry.gates.as_slice()))
+            .collect();
+        Self { entries, by_entity }
+    }
+
+    fn take(&mut self, key: &EntityKey) -> Option<String> {
+        Self::when(self.by_entity.remove(key)?)
+    }
+
+    fn footprint(&mut self, key: &EntityKey, gates: &[ConfigGateSpec]) -> Option<String> {
+        let condition = Self::when(gates)?;
+        self.by_entity.remove(key);
+        Some(condition)
+    }
+
+    fn when(gates: &[ConfigGateSpec]) -> Option<String> {
+        (!gates.is_empty()).then(|| format!("`when`: {}", format_config_gates(gates)))
+    }
+
+    fn remaining(self) -> Vec<String> {
+        self.entries
+            .iter()
+            .filter(|entry| self.by_entity.contains_key(&entry.entity))
+            .filter_map(|entry| {
+                Self::when(&entry.gates).map(|when| format!("`{}` {when}", entry.entity))
+            })
+            .collect()
+    }
+}
+
 /// Render all selected context as Markdown.
 pub fn context(env: &ContextEnvelope) -> String {
     let root_set: BTreeSet<&EntityKey> = env.roots.iter().collect();
@@ -29,15 +68,7 @@ pub fn context(env: &ContextEnvelope) -> String {
         env.roots.iter().join(", ")
     };
 
-    let mut gates_by_entity: BTreeMap<&EntityKey, &[ConfigGateSpec]> = env
-        .config_gates
-        .iter()
-        .map(|entry| (&entry.entity, entry.gates.as_slice()))
-        .collect();
-    let when = |gates: Option<&[ConfigGateSpec]>| {
-        let gates = gates.filter(|g| !g.is_empty())?;
-        Some(format!("`when`: {}", format_config_gates(gates)))
-    };
+    let mut gates = PendingGates::new(&env.config_gates);
 
     // 1. Must not violate: effective forbids (direct + ancestor-inherited), effects.forbids,
     //    invariants & constraints (direct obligations first).
@@ -157,7 +188,7 @@ pub fn context(env: &ContextEnvelope) -> String {
                 details.push(format!("`assumes`: {}", code_list(&inv.assumes)));
             }
             details.extend(bounds_for(e));
-            details.extend(when(gates_by_entity.remove(&e.key)));
+            details.extend(gates.take(&e.key));
             append_extra_fields(&e.extra, &[], &mut details);
             row(e, &category, details)
         })
@@ -236,6 +267,17 @@ pub fn context(env: &ContextEnvelope) -> String {
         })
         .collect();
 
+    let append_security = |key: &EntityKey, details: &mut Vec<String>| {
+        if let Some(sec) = env.security_bindings.get(key) {
+            if let Some(integrity) = sec.integrity {
+                details.push(format!("`security.integrity`: {integrity}"));
+            }
+            if let Some(confidentiality) = sec.confidentiality {
+                details.push(format!("`security.confidentiality`: {confidentiality}"));
+            }
+        }
+    };
+
     // Interfaces.
     let interfaces: Vec<EntitySectionItem> = env
         .entities
@@ -268,14 +310,7 @@ pub fn context(env: &ContextEnvelope) -> String {
                     details.push(format!("`preserves`: {}", code_list(&spec.preserves)));
                 }
             }
-            if let Some(sec) = env.security_bindings.get(&iface.key) {
-                if let Some(integrity) = sec.integrity {
-                    details.push(format!("`security.integrity`: {integrity}"));
-                }
-                if let Some(confidentiality) = sec.confidentiality {
-                    details.push(format!("`security.confidentiality`: {confidentiality}"));
-                }
-            }
+            append_security(&iface.key, &mut details);
             let implementers = code_list(
                 env.entities
                     .iter()
@@ -323,14 +358,7 @@ pub fn context(env: &ContextEnvelope) -> String {
                     ));
                 }
             }
-            if let Some(sec) = env.security_bindings.get(&st.key) {
-                if let Some(integrity) = sec.integrity {
-                    details.push(format!("`security.integrity`: {integrity}"));
-                }
-                if let Some(confidentiality) = sec.confidentiality {
-                    details.push(format!("`security.confidentiality`: {confidentiality}"));
-                }
-            }
+            append_security(&st.key, &mut details);
             append_extra_fields(&st.extra, &[], &mut details);
             row(st, "", details)
         })
@@ -396,10 +424,7 @@ pub fn context(env: &ContextEnvelope) -> String {
                         )
                     ));
                 }
-                if let Some(condition) = when(Some(&fp.config_gates)) {
-                    gates_by_entity.remove(&op.key);
-                    details.push(condition);
-                }
+                details.extend(gates.footprint(&op.key, &fp.config_gates));
             }
             if let Some(sec) = env.security_bindings.get(&op.key)
                 && !sec.sanitizes.is_empty()
@@ -427,7 +452,7 @@ pub fn context(env: &ContextEnvelope) -> String {
         .filter_map(|flow| {
             let spec = flow.as_flow()?;
             let mut details = Vec::new();
-            details.extend(when(gates_by_entity.remove(&flow.key)));
+            details.extend(gates.take(&flow.key));
             for step in &spec.steps {
                 match &step.target {
                     StepTarget::Prose(s) => details.push(s.clone()),
@@ -546,7 +571,7 @@ pub fn context(env: &ContextEnvelope) -> String {
                     details.push(format!("`description`: {first_line}"));
                 }
             }
-            details.extend(when(gates_by_entity.remove(&item.key)));
+            details.extend(gates.take(&item.key));
             append_extra_fields(&item.extra, &[], &mut details);
             row(item, "", details)
         })
@@ -562,18 +587,7 @@ pub fn context(env: &ContextEnvelope) -> String {
         })
         .collect();
 
-    let remaining_gates: Vec<String> = env
-        .config_gates
-        .iter()
-        .filter(|entry| gates_by_entity.contains_key(&entry.entity))
-        .map(|entry: &EntityConfigGate| {
-            format!(
-                "`{}` `when`: {}",
-                entry.entity,
-                format_config_gates(&entry.gates)
-            )
-        })
-        .collect();
+    let remaining_gates = gates.remaining();
 
     let mut entity_sections = [
         ("Components", components),
@@ -622,6 +636,13 @@ fn collect_verifiers(env: &ContextEnvelope, root_set: &BTreeSet<&EntityKey>) -> 
         entities: BTreeSet<String>,
     }
 
+    impl Acc {
+        fn record(&mut self, entity: &EntityKey, tier: u8) {
+            self.best_tier = self.best_tier.min(tier);
+            self.entities.insert(format!("`{entity}`"));
+        }
+    }
+
     // Index ALL resolved verifier/label anchors by (entity, anchor) so multi-location labels stay intact.
     let mut resolved_lookup: BTreeMap<(&EntityKey, &str), Vec<&ResolvedAnchor>> = BTreeMap::new();
     for a in &env.resolved_anchors {
@@ -655,17 +676,15 @@ fn collect_verifiers(env: &ContextEnvelope, root_set: &BTreeSet<&EntityKey>) -> 
 
             if let Some(matches) = resolved_lookup.get(&(&entity.key, lookup_name.as_str())) {
                 for ra in matches {
-                    let tier = entity_tier;
                     let dedup_key = (target_key.clone(), ra.file.clone());
                     let entry = by_key.entry(dedup_key).or_insert_with(|| Acc {
                         loc: Some(format!("{}:{}-{}", ra.file, ra.start_line, ra.end_line)),
                         locked: ra.locked,
                         dirty: ra.dirty,
-                        best_tier: tier,
+                        best_tier: entity_tier,
                         entities: BTreeSet::new(),
                     });
-                    entry.best_tier = entry.best_tier.min(tier);
-                    entry.entities.insert(format!("`{}`", entity.key));
+                    entry.record(&entity.key, entity_tier);
                     if ra.locked.is_some() {
                         entry.locked = ra.locked;
                     }
@@ -677,17 +696,15 @@ fn collect_verifiers(env: &ContextEnvelope, root_set: &BTreeSet<&EntityKey>) -> 
                 } else {
                     String::new()
                 };
-                let tier = entity_tier;
-                let dedup_key = (target_key.clone(), file_str.clone());
+                let dedup_key = (target_key, file_str.clone());
                 let entry = by_key.entry(dedup_key).or_insert_with(|| Acc {
                     loc: (!file_str.is_empty()).then_some(file_str),
                     locked: None,
                     dirty: false,
-                    best_tier: tier,
+                    best_tier: entity_tier,
                     entities: BTreeSet::new(),
                 });
-                entry.best_tier = entry.best_tier.min(tier);
-                entry.entities.insert(format!("`{}`", entity.key));
+                entry.record(&entity.key, entity_tier);
             }
         }
     }

@@ -33,7 +33,7 @@ use clap::{ArgGroup, Args, Parser, Subcommand, ValueEnum};
 use serde::Deserialize;
 use serde_json::Value;
 
-use crate::daemon::client::{ClientError, ensure_daemon, read_daemon_info, stop_existing_daemon};
+use crate::daemon::client::{ClientError, DaemonPaths, ensure_daemon, stop_existing_daemon};
 use crate::daemon::protocol::{
     ApiErrorCode, ApiErrorDetail, CliContextRequest, CliContractsRequest, CliDiffRequest,
     CliHistoryRequest, CliLockRequest, CliMapRequest, CliRpc, CliScanJsonlRequest, CliScanRequest,
@@ -516,7 +516,7 @@ enum Commands {
 
 fn main() -> ExitCode {
     let cli = Cli::parse();
-    let use_daemon = !cli.no_daemon && !daemon_disabled_by_env();
+    let use_daemon = !cli.no_daemon && !env_flag("AEL_NO_DAEMON");
 
     match cli.command {
         Commands::Setup(args) => match setup::run(&cli.root, args) {
@@ -659,7 +659,7 @@ fn dispatch(
             let canon = root
                 .canonicalize()
                 .with_context(|| format!("resolving root {}", root.display()))?;
-            let stopped = block_on(stop_existing_daemon(&canon));
+            let stopped = block_on(stop_existing_daemon(&DaemonPaths::new(&canon)));
             if stopped {
                 writeln!(out, "Stopped ael server for {}", canon.display())?;
             } else {
@@ -673,7 +673,7 @@ fn dispatch(
             let canon = root
                 .canonicalize()
                 .with_context(|| format!("resolving root {}", root.display()))?;
-            if let Some(info) = read_daemon_info(&canon) {
+            if let Some(info) = DaemonPaths::new(&canon).read_info() {
                 let alive = block_on(
                     crate::daemon::client::DaemonClient::new(info.socket.clone()).health(),
                 )
@@ -1365,10 +1365,6 @@ fn call_or_local<R: CliRpc>(root: &Path, use_daemon: bool, request: &R) -> Resul
         }
     }
     Ok(request.evaluate(&mut open_engine(root)?)?)
-}
-
-fn daemon_disabled_by_env() -> bool {
-    env_flag("AEL_NO_DAEMON")
 }
 
 fn open_engine(root: &Path) -> Result<Engine> {
