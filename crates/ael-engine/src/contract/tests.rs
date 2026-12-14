@@ -69,22 +69,21 @@ fn contract_component_anchor_keeps_sibling_invariant_at_component_scope() {
 fn contract_test_file_lists_only_verifiers_in_that_file() {
     let repo = middleware_repo();
     let file = "src/utils/buffer.test.ts";
-    repo.write(file, "export function checksBuffer() {}\n")
-        .spec(
-            "buffer.k",
-            &kcl(r#"
+    repo.write(file, "test('checks buffer', () => {});\n").spec(
+        "buffer.k",
+        &kcl(r#"
 ael.Invariant("buffer_size") {
 title = "Fixture", statement = "Buffer sizes are stable."
 scope = [ref.component("middleware")]
 }
 impl.Bind(ref.invariant("buffer_size")) {
 verified_by = [
-    impl.symbol("checksBuffer"),
+    impl.symbol("checks_buffer"),
     impl.file("src/middleware/jwt/jwt.test.ts")
 ]
 }
 "#),
-        );
+    );
     let workspace = ael_kcl::load_workspace(repo.root()).unwrap();
     assert!(
         workspace.compile_errors().is_empty(),
