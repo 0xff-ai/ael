@@ -8,15 +8,15 @@ pub(crate) struct Snapshot<'a> {
     pub(crate) vendor_empty: bool,
 }
 
-#[cfg(target_arch = "wasm32")]
+#[cfg(any(windows, target_arch = "wasm32"))]
 pub(crate) fn load(ael_dir: &std::path::Path) -> anyhow::Result<ael_model::Workspace> {
     WorkspaceLayout::discover(ael_dir)?.compile(None)
 }
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(unix)]
 pub(crate) use native::load;
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(unix)]
 mod native {
     use super::Snapshot;
     use std::borrow::Cow;

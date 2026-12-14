@@ -2,7 +2,7 @@
 //! loading, and `.gen/` management.
 
 use std::collections::{BTreeMap, BTreeSet};
-#[cfg(unix)]
+#[cfg(not(target_arch = "wasm32"))]
 use std::io::Write as _;
 #[cfg(unix)]
 use std::os::unix::fs::PermissionsExt as _;
@@ -434,21 +434,23 @@ pub(crate) fn write_if_changed(path: &Path, content: &str) -> Result<()> {
     if fs::read_to_string(path).ok().as_deref() == Some(content) {
         return Ok(());
     }
-    #[cfg(not(unix))]
+    #[cfg(target_arch = "wasm32")]
     {
         fs::write(path, content)?;
         Ok(())
     }
-    #[cfg(unix)]
+    #[cfg(not(target_arch = "wasm32"))]
     {
         let file_name = path
             .file_name()
             .and_then(|n| n.to_str())
             .unwrap_or("generated");
 
-        let mut staged = tempfile::Builder::new()
+        let mut builder = tempfile::Builder::new();
+        #[cfg(unix)]
+        builder.permissions(std::fs::Permissions::from_mode(0o666));
+        let mut staged = builder
             .prefix(&format!(".{file_name}.tmp.{}.", std::process::id()))
-            .permissions(std::fs::Permissions::from_mode(0o666))
             .tempfile_in(parent)
             .with_context(|| format!("creating a staging file in {}", parent.display()))?;
         staged

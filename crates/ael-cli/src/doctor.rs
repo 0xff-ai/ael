@@ -1,13 +1,17 @@
-use std::fs::{self, Permissions};
+use std::fs;
 use std::io::Write;
+#[cfg(unix)]
 use std::os::unix::fs::{FileTypeExt, PermissionsExt};
 use std::path::Path;
 use std::process::{Command, ExitCode};
 
 use ael_engine::{Engine, SpecDir};
 use anyhow::{Context, Result};
+#[cfg(unix)]
 use rustix::fs::{Access, access};
+#[cfg(unix)]
 use rustix::io::Errno;
+#[cfg(unix)]
 use rustix::process::{Pid, test_kill_process};
 use serde::Serialize;
 use serde_json::Value;
@@ -108,9 +112,11 @@ pub(crate) fn run(
     let root = root
         .canonicalize()
         .with_context(|| format!("resolving {}", root.display()))?;
-    let scratch = tempfile::Builder::new()
+    let mut builder = tempfile::Builder::new();
+    #[cfg(unix)]
+    builder.permissions(fs::Permissions::from_mode(0o700));
+    let scratch = builder
         .prefix("ael-doctor-")
-        .permissions(Permissions::from_mode(0o700))
         .tempdir()
         .context("creating KCL scratch directory")?;
     // SAFETY: CLI dispatch reaches this command on the main thread before any threads
@@ -175,8 +181,13 @@ pub(crate) fn ael_on_path() -> bool {
 pub(crate) fn on_path(name: &str) -> bool {
     std::env::var_os("PATH").is_some_and(|paths| {
         std::env::split_paths(&paths).any(|dir| {
-            let bin = dir.join(name);
-            bin.is_file() && access(&bin, Access::EXEC_OK).is_ok()
+            #[cfg(unix)]
+            {
+                let bin = dir.join(name);
+                bin.is_file() && access(&bin, Access::EXEC_OK).is_ok()
+            }
+            #[cfg(windows)]
+            dir.join(name).with_extension("exe").is_file()
         })
     })
 }
@@ -422,12 +433,7 @@ fn daemon_check(root: &Path, use_daemon: bool) -> Check {
     if let Some(info) = read_daemon_info(root)
         && info.root == root
         && info.socket == socket_path_for(root)
-        && info
-            .socket
-            .symlink_metadata()
-            .is_ok_and(|meta| meta.file_type().is_socket())
-        && let Some(pid) = i32::try_from(info.pid).ok().and_then(Pid::from_raw)
-        && matches!(test_kill_process(pid), Ok(()) | Err(Errno::PERM))
+        && daemon_alive(&info)
     {
         return Check::ok(Id::Daemon, format!("running (pid {})", info.pid));
     }
@@ -435,4 +441,22 @@ fn daemon_check(root: &Path, use_daemon: bool) -> Check {
         Id::Daemon,
         "idle/on-demand (auto-starts on first hook or CLI call)",
     )
+}
+
+fn daemon_alive(info: &crate::daemon::protocol::DaemonInfo) -> bool {
+    #[cfg(unix)]
+    {
+        if info
+            .socket
+            .symlink_metadata()
+            .is_ok_and(|meta| meta.file_type().is_socket())
+            && let Some(pid) = i32::try_from(info.pid).ok().and_then(Pid::from_raw)
+        {
+            return matches!(test_kill_process(pid), Ok(()) | Err(Errno::PERM));
+        }
+        false
+    }
+    #[cfg(windows)]
+    crate::daemon::block_on(crate::daemon::client::DaemonClient::new(info.socket.clone()).health())
+        .is_ok_and(|status| status.pid == info.pid)
 }

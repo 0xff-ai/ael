@@ -6,8 +6,11 @@ pub(crate) use install::{HookStatus, State, statuses};
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::env;
-use std::fs::{DirBuilder, File};
+use std::fs::DirBuilder;
+#[cfg(unix)]
+use std::fs::{File, OpenOptions};
 use std::io::{Read, Write};
+#[cfg(unix)]
 use std::os::unix::fs::DirBuilderExt;
 use std::path::{Path, PathBuf};
 
@@ -15,9 +18,10 @@ use ael_engine::{CheckReport, FindingId};
 use ael_model::{AgentDiagnostic, Rule, Severity};
 use anyhow::{Context, Result, ensure};
 use itertools::Itertools as _;
-use rustix::fs::{FlockOperation, Mode, OFlags, flock, open};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
+#[cfg(unix)]
+use std::os::unix::fs::OpenOptionsExt as _;
 
 const BASE_SPEC_WARNING: &str = "AEL: base .ael/ spec has errors; code boundary checks could not run. Run `ael check` to inspect.";
 
@@ -119,30 +123,37 @@ fn safe_session_name(session_id: &str) -> String {
     }
 }
 
+#[cfg(unix)]
+fn session_file(path: &Path, lock: bool) -> std::io::Result<File> {
+    OpenOptions::new()
+        .read(true)
+        .write(lock)
+        .create(lock)
+        .mode(0o600)
+        .custom_flags(rustix::fs::OFlags::NOFOLLOW.bits() as i32)
+        .open(path)
+}
+
+#[cfg(windows)]
+use ael_engine::spec_fs::windows::open_file as session_file;
+
 fn update_session_file<T>(
     path: &Path,
     update: impl FnOnce(&mut HookSessionState) -> Result<T>,
 ) -> Result<T> {
-    DirBuilder::new()
+    let mut builder = DirBuilder::new();
+    #[cfg(unix)]
+    builder.mode(0o700);
+    builder
         .recursive(true)
-        .mode(0o700)
         .create(path.parent().expect("session file has a parent"))?;
 
-    // Keep the lock on a separate inode so it still protects the state after rename.
-    let lock = open(
-        path.with_extension("lock"),
-        OFlags::CREATE | OFlags::RDWR | OFlags::CLOEXEC | OFlags::NOFOLLOW,
-        Mode::RUSR | Mode::WUSR,
-    )?;
-    flock(&lock, FlockOperation::LockExclusive)?;
-
-    let previous: HookSessionState = match open(
-        path,
-        OFlags::RDONLY | OFlags::CLOEXEC | OFlags::NOFOLLOW,
-        Mode::empty(),
-    ) {
-        Ok(file) => serde_json::from_reader(File::from(file))?,
-        Err(rustix::io::Errno::NOENT) => HookSessionState::default(),
+    // Keep the lock on a separate file so it still protects the state after rename.
+    let lock = session_file(&path.with_extension("lock"), true)?;
+    lock.lock()?;
+    let previous: HookSessionState = match session_file(path, false) {
+        Ok(file) => serde_json::from_reader(file)?,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => HookSessionState::default(),
         Err(error) => return Err(error.into()),
     };
 

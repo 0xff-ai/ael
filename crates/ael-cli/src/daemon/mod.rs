@@ -1,9 +1,9 @@
-//! Per-worktree AEL server lifecycle: binds a Unix domain socket + metadata under a unified
+//! Per-worktree AEL server lifecycle: binds a local control endpoint + metadata under a unified
 //! runtime directory (`$XDG_RUNTIME_DIR/ael/<hash>/`), optional HTTP listener for the UI, and
 //! optional foreground `tailscale serve` HTTPS proxy (`--tailscale`).
 
-#[cfg(not(unix))]
-compile_error!("ael daemon requires Unix domain sockets and flock");
+#[cfg(windows)]
+mod pipe;
 
 pub(crate) mod client;
 pub(crate) mod protocol;
@@ -18,8 +18,12 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use anyhow::{Context, Result, bail};
+#[cfg(windows)]
+use pipe::ControlListener;
 use tokio::io::{AsyncBufReadExt, BufReader};
-use tokio::net::{TcpListener, UnixListener};
+use tokio::net::TcpListener;
+#[cfg(unix)]
+use tokio::net::UnixListener as ControlListener;
 use tokio::process::{Child, Command as TokioCommand};
 use tokio::sync::{Mutex, Notify};
 
@@ -163,8 +167,8 @@ async fn run_daemon(cfg: DaemonRunConfig) -> Result<()> {
 
     let socket_path = socket_path_for(&canonical_root);
     let _ = fs::remove_file(&socket_path);
-    let uds_listener = UnixListener::bind(&socket_path)
-        .with_context(|| format!("binding Unix socket {}", socket_path.display()))?;
+    let uds_listener = ControlListener::bind(&socket_path)
+        .with_context(|| format!("binding control endpoint {}", socket_path.display()))?;
 
     let (tcp_listener, local_http_url, bound_port) = if let Some(addr) = http_addr {
         let listener = TcpListener::bind(addr)
@@ -445,7 +449,13 @@ fn watchdog_interval_ms() -> u64 {
         .unwrap_or(DEFAULT_WATCHDOG_MS)
 }
 
-async fn wait_for_signal(foreground: bool) -> std::io::Result<()> {
+#[cfg(windows)]
+pub(crate) async fn wait_for_signal(_: bool) -> std::io::Result<()> {
+    tokio::signal::ctrl_c().await
+}
+
+#[cfg(unix)]
+pub(crate) async fn wait_for_signal(foreground: bool) -> std::io::Result<()> {
     use tokio::signal::unix::{SignalKind, signal};
     let mut sigterm = signal(SignalKind::terminate())?;
     if foreground {

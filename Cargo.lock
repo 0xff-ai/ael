@@ -67,6 +67,7 @@ dependencies = [
  "tempfile",
  "tokio",
  "walkdir 3.1.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]

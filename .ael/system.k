@@ -42,10 +42,10 @@ ael.Requirement("agent_hook_and_cli_distribution") {
     rationale = "Enforces architectural rules automatically inside developer and agent loops without requiring a Rust toolchain to install."
 }
 
-ael.Constraint("unix_only_native_workspace") {
-    title = "Unix-only native workspace"
-    statement = "Native ael-kcl, ael-engine, and ael-cli rely on Unix directory-fd (openat/O_NOFOLLOW/renameat), flock, POSIX permissions, and Unix domain sockets."
-    rationale = "Directory-fd containment and UID-scoped Unix sockets eliminate symlink TOCTOU races and port conflicts across worktrees."
+ael.Constraint("native_workspace_isolation") {
+    title = "Native workspace isolation"
+    statement = "Use directory descriptors, flock and Unix sockets on Unix. On Windows pin directories against rename, reject reparse points for spec writes, use file locks and local named pipes, and compile without the Unix persistent KCL cache."
+    rationale = "Spec writes must stay under the selected worktree and control traffic must stay off the browser-facing TCP listener."
     category = "platform"
     scope = [ref.component("ael_kcl"), ref.component("ael_engine"), ref.component("ael_cli")]
 }
