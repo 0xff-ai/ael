@@ -600,6 +600,7 @@ impl<'a> CommentLabelExtractor<'a> {
                 | "method_declaration" => return Some(parent),
                 "arrow_function"
                 | "function_expression"
+                | "generator_function"
                 | "func_literal"
                 | "closure_expression"
                     if anonymous_callable.is_none() =>
