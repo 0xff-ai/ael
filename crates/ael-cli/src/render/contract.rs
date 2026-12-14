@@ -2,7 +2,8 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use super::join_items;
 use ael_engine::contract::{
-    EditContract, EditContractBatch, EditContractItem, OwnerRef, ScopeLevel, ScopedRuleDto,
+    EditContract, EditContractBatch, EditContractItem, OwnerRef, OwnershipOutcome, ScopeLevel,
+    ScopedRuleDto,
 };
 use ael_engine::map::CorpusStatus;
 use askama::Template;
@@ -48,7 +49,8 @@ fn item(contract: &EditContract, file: &str, full: bool) -> String {
     ] {
         for v in entries {
             let key = (&v.kind, &v.target, v.file.as_deref(), v.line);
-            let test = tests.entry(key).or_insert_with(|| Evidence::new(direct));
+            let test = tests.entry(key).or_insert_with(Evidence::default);
+            test.direct |= direct;
             test.claims.insert(&v.entity);
             test.purposes.extend(v.purpose.as_deref());
         }
@@ -122,23 +124,25 @@ struct Section<'a> {
     tests: BTreeMap<String, Vec<String>>,
 }
 
+#[derive(Default)]
 struct Evidence<'a> {
     direct: bool,
     claims: BTreeSet<&'a str>,
     purposes: BTreeSet<&'a str>,
 }
 
-impl Evidence<'_> {
-    fn new(direct: bool) -> Self {
-        Self {
-            direct,
-            claims: BTreeSet::new(),
-            purposes: BTreeSet::new(),
+impl ContractTemplate<'_> {
+    fn owner_label(&self) -> &'static str {
+        match self.contract.ownership {
+            OwnershipOutcome::UnownedWillFail => "unowned",
+            OwnershipOutcome::Ignored => "ignored",
+            OwnershipOutcome::Test | OwnershipOutcome::NonSource => "ownership not required",
+            OwnershipOutcome::Directory => "no matching owner",
+            OwnershipOutcome::SourceUnavailable => "source unavailable",
+            OwnershipOutcome::Owned => unreachable!("owned paths have a primary owner"),
         }
     }
-}
 
-impl ContractTemplate<'_> {
     fn cue(&self, id: &str) -> String {
         let gaps = self
             .contract

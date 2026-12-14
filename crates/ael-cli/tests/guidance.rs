@@ -301,6 +301,7 @@ fn inspect_follows_reverse_edges_without_expanding_neighbors() {
         compact.contains("operation.fixture::tick") && compact.contains("component_of"),
         "{compact}"
     );
+    assert!(compact.contains("Fixture"), "{compact}");
     assert!(!compact.contains("Run a tick."));
     assert!(compact.contains("ael inspect component.fixture --full"));
     let full = ael_stdout(repo.root(), &["inspect", "component.fixture", "--full"]);
@@ -334,6 +335,9 @@ fn contracts_warn_only_for_unowned_production_files() {
         let contract = &wire["items"][0]["contract"];
         assert_eq!(contract["ownership"], expected, "{path}");
         let markdown = ael_stdout(repo.root(), &["contract", path]);
+        if matches!(expected, "ignored" | "test") {
+            assert!(!markdown.contains("unowned"), "{markdown}");
+        }
         assert_eq!(
             markdown.contains("bind/unowned-file"),
             expected == "unowned_will_fail",
@@ -345,7 +349,8 @@ fn contracts_warn_only_for_unowned_production_files() {
 #[test]
 fn check_distinguishes_a_spec_only_workspace_from_deleted_sources() {
     let mut repo = TestRepo::new();
-    repo.with_kcl_mod("fixture", &[]).spec("system.k", PORTABLE_SYSTEM_K);
+    repo.with_kcl_mod("fixture", &[])
+        .spec("system.k", PORTABLE_SYSTEM_K);
     let phases = || {
         let out = run_ael(repo.root(), &["check", "--json"]);
         serde_json::from_slice::<serde_json::Value>(&out.stdout).unwrap()["phases"].clone()
@@ -358,4 +363,48 @@ fn check_distinguishes_a_spec_only_workspace_from_deleted_sources() {
     let out = run_ael(repo.root(), &["check", "--json"]);
     let report: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
     assert_eq!(report["phases"]["code_boundaries"], "ran");
+}
+
+#[test]
+fn inspect_retains_whole_file_purposes_and_shared_test_claims() {
+    let repo = portable_repo();
+    let spec = PORTABLE_SYSTEM_K.replace(
+        "impl.file(\"src/lib.rs\")",
+        "impl.file(\"src/lib.rs\", purpose = \"Whole-file tick entrypoint.\")",
+    );
+    repo.write("tests/tick.rs", "#[test] fn tick_test() {}")
+        .spec(
+            "system.k",
+            &format!(
+                r#"{spec}
+ael.Invariant("once") {{
+    category = "safety", title = "Once", statement = "Never duplicate ticks."
+    scope = [ref.component("fixture")]
+}}
+impl.Bind(ref.component("fixture").operation("tick")) {{
+    verified_by = [impl.file("tests/tick.rs", purpose = "Exercises tick.")]
+}}
+impl.Bind(ref.invariant("once")) {{
+    verified_by = [impl.file("tests/tick.rs", purpose = "Checks timing.")]
+}}
+"#
+            ),
+        );
+    let inspect = ael_stdout(repo.root(), &["inspect", "operation.fixture::tick"]);
+    assert!(inspect.contains("Whole-file tick entrypoint."), "{inspect}");
+    assert!(inspect.contains("Exercises tick."), "{inspect}");
+    let contract = ael_stdout(repo.root(), &["contract", "src/lib.rs"]);
+    assert_eq!(contract.matches("tests/tick.rs").count(), 1);
+    let test = contract
+        .lines()
+        .find(|line| line.contains("tests/tick.rs"))
+        .unwrap();
+    for detail in [
+        "operation.fixture::tick",
+        "invariant.once",
+        "Exercises tick.",
+        "Checks timing.",
+    ] {
+        assert!(test.contains(detail), "{test}");
+    }
 }

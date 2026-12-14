@@ -1,4 +1,8 @@
 {% macro obligations(section) -%}
+{%- if !section.rules.is_empty() %}
+
+**Obligations**
+{%- endif %}
 {%- for rule in section.rules.iter() %}
 - `{{ rule.entity }}` ({{ rule.category }}{% if full %}, via `{{ rule.via }}`{% endif %}){{ self.cue(rule.entity) }} — {% if full %}{{ rule.title }} — {% endif %}{{ rule.statement }}
   {{- facts::qualifications(rule) }}
@@ -23,7 +27,7 @@
   owner `{{ owner.entity }}` ({% if owner.glob.is_empty() %}anchor binding{% else %}`{{ owner.glob }}`{% endif %})
   {%- if let Some(parent) = owner.parent %}, child of `{{ parent }}`{% endif %}
 {%- else -%}
-  unowned
+  {{ self.owner_label() }}
 {%- endfor %} | {{ contract.kind }} | boundaries {% if !contract.boundaries_enforced %}not {% endif %}enforced
 {%- for owner in owners %}
   {%- if let Some(purpose) = owner.purpose %}
@@ -38,6 +42,9 @@
 {%- endfor %}
 
 ## This file
+{%- if contract.anchors.is_empty() && contract.code_bindings.is_empty() && contract.operations.is_empty() && local.rules.is_empty() && local.tests.is_empty() %}
+No file-local bindings.
+{%- endif %}
 {%- if !contract.anchors.is_empty() %}
 
 **Signatures**
@@ -105,6 +112,9 @@ Under test: {{ contract.under_test|join(", ") }}
 {%- endif %}
 
 ## Its component
+{%- if owners.is_empty() %}
+No matching component.
+{%- endif %}
 {%- for (decisions, targets) in forbids %}
 - Must not import {{ targets.join(", ") }}{% if !decisions.is_empty() %} (per {{ decisions }}){% endif %}
 {%- endfor %}
@@ -130,15 +140,12 @@ Under test: {{ contract.under_test|join(", ") }}
 - `{{ gap.entity }}` [gap: {{ gap.reason }}]{% if gap.partial %} (partial){% endif %}
 {%- endif %}
 {%- endfor %}
-{%- if full %}
-{%- if !contract.assumptions.is_empty() %}
+{%- if full && !contract.assumptions.is_empty() %}
 
 **Assumptions**
 {%- for assumption in contract.assumptions %}
 - `{{ assumption.key }}` ({{ assumption.status }}): {{ assumption.statement }} If broken: {{ assumption.if_broken }}
 {%- endfor %}
-{%- endif %}
-
 {%- endif %}
 {%- if !contract.decisions.is_empty() %}
 

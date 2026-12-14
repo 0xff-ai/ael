@@ -91,5 +91,5 @@ _Legend: {{ legend }}._
 {%- endfor %}
 {%- endif %}
 
-{{ view.omitted }} neighbors omitted. Expand with `ael inspect {{ view.query }} --full`.
+{{ view.omitted }} neighbor{% if view.omitted != 1 %}s{% endif %} omitted. Expand with `ael inspect {{ view.query }} --full`.
 {%- endif %}

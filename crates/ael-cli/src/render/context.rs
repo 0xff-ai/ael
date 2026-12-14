@@ -226,14 +226,57 @@ fn render_context(env: &ContextEnvelope, neighborhood: Option<Neighborhood<'_>>)
             .join(", ");
         Some(format!("`bounds`: {limits}"))
     };
-    let row = |entity: &Entity, tag: &str, details| EntitySectionItem {
-        is_root: root_set.contains(&entity.key),
-        headline: format!(
-            "`{}`{tag} — {}",
-            entity.key,
-            entity.headline().unwrap_or("")
-        ),
-        details,
+    let row = |entity: &Entity, tag: &str, mut details: Vec<String>| {
+        let is_root = root_set.contains(&entity.key);
+        if is_root {
+            if !entity.title.is_empty() && entity.headline().is_some_and(|s| s != entity.title) {
+                details.insert(0, format!("`title`: {}", entity.title));
+            }
+            if let Some(binding) = env.impl_bindings.get(&entity.key) {
+                if !binding.packages.is_empty() {
+                    details.push(format!("`packages`: {}", binding.packages.join(", ")));
+                }
+                for anchor in &binding.code {
+                    if let ael_model::CodeRef::File(file) = anchor {
+                        let purpose = file
+                            .purpose
+                            .as_deref()
+                            .map(|p| format!(" — {p}"))
+                            .unwrap_or_default();
+                        details.push(format!("file: `{file}`{purpose}"));
+                    }
+                }
+            }
+            if !matches!(
+                entity.key.kind,
+                EntityKind::Invariant
+                    | EntityKind::Constraint
+                    | EntityKind::Operation
+                    | EntityKind::Config
+            ) {
+                details.extend(entity.description.iter().cloned());
+            }
+            if !matches!(
+                entity.key.kind,
+                EntityKind::Decision | EntityKind::Requirement
+            ) {
+                details.extend(
+                    entity
+                        .rationale
+                        .iter()
+                        .map(|why| format!("`rationale`: {why}")),
+                );
+            }
+        }
+        EntitySectionItem {
+            is_root,
+            headline: format!(
+                "`{}`{tag} — {}",
+                entity.key,
+                entity.headline().unwrap_or(&entity.title)
+            ),
+            details,
+        }
     };
 
     let mut inv_entities: Vec<&Entity> = env
@@ -309,6 +352,17 @@ fn render_context(env: &ContextEnvelope, neighborhood: Option<Neighborhood<'_>>)
         .filter(|e| e.key.kind == EntityKind::Component)
         .map(|cmp| {
             let mut details = Vec::new();
+            if let Some(spec) = cmp.as_component() {
+                details.push(format!("`visibility`: {}", spec.visibility));
+                details.extend(
+                    spec.runtime
+                        .iter()
+                        .map(|runtime| format!("`runtime`: {runtime}")),
+                );
+                if spec.is_external() {
+                    details.push("`external`: true".to_owned());
+                }
+            }
             if let Some(bind) = env.impl_bindings.get(&cmp.key)
                 && !bind.owns.is_empty()
             {
@@ -406,7 +460,8 @@ fn render_context(env: &ContextEnvelope, neighborhood: Option<Neighborhood<'_>>)
             if !implementers.is_empty() {
                 details.push(format!("`implemented_by`: {implementers}"));
             }
-            if let Some(bind) = env.impl_bindings.get(&iface.key)
+            if !root_set.contains(&iface.key)
+                && let Some(bind) = env.impl_bindings.get(&iface.key)
                 && !bind.code.is_empty()
             {
                 details.push(format!("`anchors`: {}", bind.code.iter().join(", ")));
@@ -424,6 +479,23 @@ fn render_context(env: &ContextEnvelope, neighborhood: Option<Neighborhood<'_>>)
         .map(|st| {
             let mut details = Vec::new();
             if let Some(spec) = st.as_state() {
+                details.push(format!(
+                    "{} | {} | {}",
+                    spec.form, spec.persistence, spec.access
+                ));
+                if let Some(model) = spec.concurrency {
+                    details.push(format!("`concurrency`: {model}"));
+                }
+                details.extend(
+                    spec.consistency
+                        .iter()
+                        .map(|s| format!("`consistency`: {s}")),
+                );
+                details.extend(
+                    spec.invalidation
+                        .iter()
+                        .map(|s| format!("`invalidation`: {s}")),
+                );
                 if !spec.phases.is_empty() {
                     details.push(format!("`phases`: [{}]", spec.phases.join(", ")));
                 }
@@ -536,6 +608,12 @@ fn render_context(env: &ContextEnvelope, neighborhood: Option<Neighborhood<'_>>)
             let spec = flow.as_flow()?;
             let mut details = Vec::new();
             details.extend(gates.take(&flow.key));
+            if let Some(ael_model::entity::FlowTrigger::Prose(trigger)) = &spec.trigger {
+                details.push(format!("`trigger`: {trigger}"));
+            }
+            if !spec.effects.has.is_empty() {
+                details.push(format!("`effects`: {}", spec.effects.has.iter().join(", ")));
+            }
             for step in &spec.steps {
                 match &step.target {
                     StepTarget::Prose(s) => details.push(s.clone()),
@@ -619,10 +697,11 @@ fn render_context(env: &ContextEnvelope, neighborhood: Option<Neighborhood<'_>>)
         })
         .map(|item| {
             let mut details = Vec::new();
-            if let Some(asm) = item.as_assumption()
-                && !asm.if_broken.is_empty()
-            {
-                details.push(format!("`if_broken`: {}", asm.if_broken));
+            if let Some(asm) = item.as_assumption() {
+                details.push(format!("`status`: {}", asm.status));
+                if !asm.if_broken.is_empty() {
+                    details.push(format!("`if_broken`: {}", asm.if_broken));
+                }
             }
             if let Some(dec) = item.as_decision() {
                 if let Some(rationale) = item.rationale.as_deref()
@@ -721,9 +800,13 @@ fn collect_verifiers(env: &ContextEnvelope, root_set: &BTreeSet<&EntityKey>) -> 
     }
 
     impl Acc {
-        fn record(&mut self, entity: &EntityKey, tier: u8) {
+        fn record(&mut self, entity: &EntityKey, tier: u8, purpose: Option<&str>) {
             self.best_tier = self.best_tier.min(tier);
-            self.entities.insert(format!("`{entity}`"));
+            let mut claim = format!("`{entity}`");
+            if let Some(purpose) = purpose {
+                claim.push_str(&format!(" — {purpose}"));
+            }
+            self.entities.insert(claim);
         }
     }
 
@@ -750,12 +833,12 @@ fn collect_verifiers(env: &ContextEnvelope, root_set: &BTreeSet<&EntityKey>) -> 
             3
         };
 
-        for verifier in bind.verifier_anchors() {
-            let target_key = format!("{}:{}", verifier.kind, verifier.target);
-            let lookup_name = if verifier.kind == ael_model::VerifierKind::Label {
-                format!("@ael-label {}", verifier.target)
+        for verifier in &bind.verified_by {
+            let target_key = verifier.to_string();
+            let lookup_name = if verifier.kind() == ael_model::VerifierKind::Label {
+                format!("@ael-label {}", verifier.display_target())
             } else {
-                verifier.target.clone()
+                verifier.display_target()
             };
 
             if let Some(matches) = resolved_lookup.get(&(&entity.key, lookup_name.as_str())) {
@@ -768,15 +851,15 @@ fn collect_verifiers(env: &ContextEnvelope, root_set: &BTreeSet<&EntityKey>) -> 
                         best_tier: entity_tier,
                         entities: BTreeSet::new(),
                     });
-                    entry.record(&entity.key, entity_tier);
+                    entry.record(&entity.key, entity_tier, verifier.purpose());
                     if ra.locked.is_some() {
                         entry.locked = ra.locked;
                     }
                     entry.dirty |= ra.dirty;
                 }
             } else {
-                let file_str = if verifier.kind == ael_model::VerifierKind::File {
-                    verifier.target.clone()
+                let file_str = if verifier.kind() == ael_model::VerifierKind::File {
+                    verifier.display_target()
                 } else {
                     String::new()
                 };
@@ -788,7 +871,7 @@ fn collect_verifiers(env: &ContextEnvelope, root_set: &BTreeSet<&EntityKey>) -> 
                     best_tier: entity_tier,
                     entities: BTreeSet::new(),
                 });
-                entry.record(&entity.key, entity_tier);
+                entry.record(&entity.key, entity_tier, verifier.purpose());
             }
         }
     }
