@@ -170,7 +170,7 @@ impl Workspace {
     pub fn compile_error_messages(&self) -> Vec<String> {
         self.compile_errors()
             .into_iter()
-            .map(format_compile_error)
+            .map(Diagnostic::compile_error_line)
             .collect()
     }
 
@@ -186,7 +186,7 @@ impl Workspace {
         let mut lines: Vec<String> = errors
             .iter()
             .take(MAX_SHOWN)
-            .map(|d| format!("  - {}", format_compile_error(d)))
+            .map(|d| format!("  - {}", d.compile_error_line()))
             .collect();
         if errors.len() > MAX_SHOWN {
             lines.push(format!(
@@ -195,19 +195,6 @@ impl Workspace {
             ));
         }
         Some(lines.join("\n"))
-    }
-}
-
-fn format_compile_error(d: &Diagnostic) -> String {
-    match &d.loc {
-        Some(loc) => format!(
-            "{} ({}:{}): {}",
-            d.rule,
-            loc.file.display(),
-            loc.line,
-            d.message
-        ),
-        None => format!("{}: {}", d.rule, d.message),
     }
 }
 
