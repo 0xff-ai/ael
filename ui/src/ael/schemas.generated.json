@@ -3414,12 +3414,12 @@
           },
           {
             "const": "drift",
-            "description": "Blocking differences against the pin or base revision.",
+            "description": "Blocking differences against the pins or base revision.",
             "type": "string"
           },
           {
             "const": "pin",
-            "description": "Non-waivable reminders to refresh the pin.",
+            "description": "Non-waivable reminders to refresh the pins.",
             "type": "string"
           },
           {
@@ -4113,11 +4113,6 @@
         "enum": ["outside_repo", "invalid_path", "unknown_target", "workspace_error"],
         "type": "string"
       },
-      "PinState": {
-        "description": "Signature pin status for an [`AnchoredSymbolDto`].",
-        "enum": ["unavailable", "match", "unpinned", "signature_changed"],
-        "type": "string"
-      },
       "MeasureRef": {
         "additionalProperties": false,
         "description": "Kind-constrained reference to an entity whose [`EntityKind`] is enforced at compile time and\nvalidated on deserialization.",
@@ -4288,6 +4283,11 @@
         },
         "required": ["declared"],
         "type": "object"
+      },
+      "PinState": {
+        "description": "Signature pin status for an [`AnchoredSymbolDto`].",
+        "enum": ["unavailable", "match", "unpinned", "signature_changed"],
+        "type": "string"
       },
       "ScopeLevel": {
         "description": "Specificity level at which a rule applies to a file.",
