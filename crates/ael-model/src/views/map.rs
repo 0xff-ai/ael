@@ -21,17 +21,17 @@ pub enum CorpusStatus {
     Partial,
 }
 
-/// Whether `.ael/ael.lock` could be read. The map does not compare it with the code.
+/// Whether `.ael/ael.pins` could be read. The map does not compare it with the code.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-pub enum MapLockStatus {
+pub enum MapPinStatus {
     Present,
     Missing,
     Unreadable,
 }
 
-impl MapLockStatus {
+impl MapPinStatus {
     /// Human-readable status label rendered in the system map header.
     #[must_use]
     pub const fn label(self) -> &'static str {
@@ -152,7 +152,7 @@ pub struct MapReport {
     pub total_entities: usize,
     pub facets: MapFacets,
     pub unverified_gaps: usize,
-    pub lock_status: MapLockStatus,
+    pub pin_status: MapPinStatus,
     /// Detailed components, each subtree after its parent.
     pub components: Vec<MapComponent>,
     /// External components without declared forbids.
@@ -173,7 +173,7 @@ pub struct MapReport {
 impl MapReport {
     /// Project the compiled spec, including the healthy entities of a partial workspace.
     #[must_use]
-    pub fn from_workspace(ws: &Workspace, lock_status: MapLockStatus) -> Self {
+    pub fn from_workspace(ws: &Workspace, pin_status: MapPinStatus) -> Self {
         let graph = &ws.graph;
         let roots = graph.root_components();
         let mut map = Self {
@@ -193,7 +193,7 @@ impl MapReport {
                 .values()
                 .map(|b| b.unverified.len())
                 .sum(),
-            lock_status,
+            pin_status,
             components: Vec::new(),
             external_components: Vec::new(),
             constraints: Vec::new(),

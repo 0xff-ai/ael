@@ -15,7 +15,7 @@ use crate::render::{
     format_measure_bound_inline, render_tradeoff_item,
 };
 use ael_engine::context::{
-    AnchorLockKind, CodeSnippet, ContextEnvelope, EntityConfigGate, OperationFootprint,
+    AnchorPinKind, CodeSnippet, ContextEnvelope, EntityConfigGate, OperationFootprint,
     ResolvedAnchor, UnresolvedAnchor,
 };
 
@@ -317,26 +317,26 @@ fn render_context(env: &ContextEnvelope, neighborhood: Option<Neighborhood<'_>>)
     let mut related_anchors: Vec<&ResolvedAnchor> = env
         .resolved_anchors
         .iter()
-        .filter(|a| a.locked != Some(AnchorLockKind::Verifier))
+        .filter(|a| a.pinned != Some(AnchorPinKind::Verifier))
         .collect();
     related_anchors.sort_by_key(|a| {
         let root_rank = u8::from(!root_set.contains(&a.entity));
-        let lock_rank = match a.locked {
-            Some(AnchorLockKind::Signature) => 0u8,
-            Some(AnchorLockKind::Label) => 1,
+        let pin_rank = match a.pinned {
+            Some(AnchorPinKind::Signature) => 0u8,
+            Some(AnchorPinKind::Label) => 1,
             None => 2,
-            Some(AnchorLockKind::Verifier) => 3,
+            Some(AnchorPinKind::Verifier) => 3,
         };
-        (root_rank, lock_rank, &a.file, a.start_line, &a.anchor)
+        (root_rank, pin_rank, &a.file, a.start_line, &a.anchor)
     });
-    let shown_has_locked = related_anchors.iter().any(|a| a.locked.is_some())
-        || verifiers.iter().any(|c| c.has_locked);
+    let shown_has_pinned = related_anchors.iter().any(|a| a.pinned.is_some())
+        || verifiers.iter().any(|c| c.has_pinned);
     let shown_has_dirty = related_anchors.iter().any(|a| a.dirty);
-    let anchor_legend = (shown_has_locked || shown_has_dirty).then(|| {
+    let anchor_legend = (shown_has_pinned || shown_has_dirty).then(|| {
             let mut parts = Vec::new();
-            if shown_has_locked {
+            if shown_has_pinned {
                 parts.push(
-                    "`[LOCKED: signature|verifier|label]` = recorded in `.ael/ael.lock`; a change fails `ael check` until a spec owner runs `ael lock`",
+                    "`[PINNED: signature|verifier|label]` = recorded in `.ael/ael.pins`; a change fails `ael check` until a spec owner runs `ael pin`",
                 );
             }
             if shown_has_dirty {
@@ -793,7 +793,7 @@ fn collect_verifiers(env: &ContextEnvelope, root_set: &BTreeSet<&EntityKey>) -> 
     // their distinct file locations.
     struct Acc {
         loc: Option<String>,
-        locked: Option<AnchorLockKind>,
+        pinned: Option<AnchorPinKind>,
         dirty: bool,
         best_tier: u8,
         entities: BTreeSet<String>,
@@ -846,14 +846,14 @@ fn collect_verifiers(env: &ContextEnvelope, root_set: &BTreeSet<&EntityKey>) -> 
                     let dedup_key = (target_key.clone(), ra.file.clone());
                     let entry = by_key.entry(dedup_key).or_insert_with(|| Acc {
                         loc: Some(format!("{}:{}-{}", ra.file, ra.start_line, ra.end_line)),
-                        locked: ra.locked,
+                        pinned: ra.pinned,
                         dirty: ra.dirty,
                         best_tier: entity_tier,
                         entities: BTreeSet::new(),
                     });
                     entry.record(&entity.key, entity_tier, verifier.purpose());
-                    if ra.locked.is_some() {
-                        entry.locked = ra.locked;
+                    if ra.pinned.is_some() {
+                        entry.pinned = ra.pinned;
                     }
                     entry.dirty |= ra.dirty;
                 }
@@ -866,7 +866,7 @@ fn collect_verifiers(env: &ContextEnvelope, root_set: &BTreeSet<&EntityKey>) -> 
                 let dedup_key = (target_key, file_str.clone());
                 let entry = by_key.entry(dedup_key).or_insert_with(|| Acc {
                     loc: (!file_str.is_empty()).then_some(file_str),
-                    locked: None,
+                    pinned: None,
                     dirty: false,
                     best_tier: entity_tier,
                     entities: BTreeSet::new(),
@@ -880,8 +880,8 @@ fn collect_verifiers(env: &ContextEnvelope, root_set: &BTreeSet<&EntityKey>) -> 
         .into_iter()
         .map(|((target, _), acc)| {
             let mut badges = String::new();
-            if let Some(kind) = acc.locked {
-                badges.push_str(&format!(" [LOCKED: {kind}]"));
+            if let Some(kind) = acc.pinned {
+                badges.push_str(&format!(" [PINNED: {kind}]"));
             }
             if acc.dirty {
                 badges.push_str(" [DIRTY]");
@@ -890,7 +890,7 @@ fn collect_verifiers(env: &ContextEnvelope, root_set: &BTreeSet<&EntityKey>) -> 
                 target: target.clone(),
                 loc: acc.loc.clone(),
                 badges,
-                has_locked: acc.locked.is_some(),
+                has_pinned: acc.pinned.is_some(),
                 entities: acc.entities.into_iter().join(", "),
             };
             (acc.best_tier, target, acc.loc, view)
@@ -960,7 +960,7 @@ struct VerifierView {
     target: String,
     loc: Option<String>,
     badges: String,
-    has_locked: bool,
+    has_pinned: bool,
     entities: String,
 }
 

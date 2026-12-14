@@ -129,15 +129,15 @@ fn code_remedies_leave_binding_changes_for_review() {
         );
     }
     let (fix, review) = Rule::DriftSignatureChanged.guidance();
-    assert!(!fix.contains("ael lock") && review.contains("ael lock"));
+    assert!(!fix.contains("ael pin") && review.contains("ael pin"));
     for rule in [Rule::DriftLabelModified, Rule::DriftVerifierModified] {
         let (_, review) = rule.guidance();
         assert!(
-            review.contains("ask the user") && !review.contains("ael lock"),
+            review.contains("ask the user") && !review.contains("ael pin"),
             "{rule}"
         );
     }
-    assert!(!Rule::LockNeedsUpdate.guidance().1.contains("maintainer"));
+    assert!(!Rule::PinNeedsUpdate.guidance().1.contains("maintainer"));
 }
 
 #[test]
@@ -188,13 +188,13 @@ impl.Bind(ref.component("legacy")) { owns = [impl.glob("legacy/**")] }
 }
 
 #[test]
-fn readonly_summary_locates_changes_and_names_lock_entries() {
+fn readonly_summary_locates_changes_and_names_pin_entries() {
     let repo = portable_repo();
     repo.spec(
         "system.k",
         &PORTABLE_SYSTEM_K.replace("Runs ticks.", "Schedules ticks."),
     );
-    repo.spec("ael.lock", r#"{"entities":{"component.fixture":{"verifier_files":{"proof.txt":{"content_hash":"new"}}}}}"#);
+    repo.spec("ael.pins", r#"{"entities":{"component.fixture":{"verifier_files":{"proof.txt":{"content_hash":"new"}}}}}"#);
     let output = run_ael(repo.root(), &["check", "--json"]);
     assert_eq!(output.status.code(), Some(3));
     let report: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
@@ -210,7 +210,7 @@ fn readonly_summary_locates_changes_and_names_lock_entries() {
     };
     let spec = message(".ael/system.k", 4);
     assert!(spec.contains("Runs ticks.") && spec.contains("Schedules ticks."));
-    assert!(message(".ael/ael.lock", 1).contains("verifier file `proof.txt`"));
+    assert!(message(".ael/ael.pins", 1).contains("verifier file `proof.txt`"));
 }
 
 #[test]
@@ -244,7 +244,7 @@ fn doctor_guides_each_stage_before_commit() {
             );
         } else {
             assert!(check("spec_changes").is_none());
-            assert!(check("lock").unwrap().get("fix").is_none());
+            assert!(check("pin").unwrap().get("fix").is_none());
         }
         check("corpus").unwrap().clone()
     };

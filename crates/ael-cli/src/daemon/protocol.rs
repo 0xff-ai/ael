@@ -5,8 +5,8 @@ use std::{fmt, path::PathBuf};
 use ael_engine::schema::RenderedContext;
 use ael_engine::{
     CheckOptions, CheckReport, ContextOptions, ContextScope, DEFAULT_GIT_WINDOW, DiffReport,
-    DiffTarget, EditContractBatch, Engine, EngineResult, GitRev, HistoryBatch, LockReport,
-    MapReport, RepoScan, ScanOptions, ShowQuery, ShowReport, SnippetOptions, VetOptions, VetReport,
+    DiffTarget, EditContractBatch, Engine, EngineResult, GitRev, HistoryBatch, MapReport,
+    PinReport, RepoScan, ScanOptions, ShowQuery, ShowReport, SnippetOptions, VetOptions, VetReport,
 };
 use ael_model::EntityKind;
 use clap::Args;
@@ -111,16 +111,16 @@ impl CliRpc for CheckOptions {
     }
 }
 
-/// Request body for `POST /_cli/lock`.
+/// Request body for `POST /_cli/pin`.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
-pub(crate) struct CliLockRequest {}
+pub(crate) struct CliPinRequest {}
 
-impl CliRpc for CliLockRequest {
-    const PATH: &'static str = "/_cli/lock";
-    type Response = LockReport;
+impl CliRpc for CliPinRequest {
+    const PATH: &'static str = "/_cli/pin";
+    type Response = PinReport;
 
-    fn evaluate(&self, engine: &mut Engine) -> EngineResult<LockReport> {
-        engine.lock()
+    fn evaluate(&self, engine: &mut Engine) -> EngineResult<PinReport> {
+        engine.pin()
     }
 }
 

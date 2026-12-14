@@ -83,9 +83,9 @@ impl.Bind(ref.invariant("safe")) { verified_by = [impl.symbol("test_present"), i
 }
 
 #[test]
-fn lock_distinguishes_an_absent_delta_from_an_empty_one() {
-    let mut report = ael_engine::LockReport {
-        path: ".ael/ael.lock".into(),
+fn pin_distinguishes_an_absent_delta_from_an_empty_one() {
+    let mut report = ael_engine::PinReport {
+        path: ".ael/ael.pins".into(),
         entities: 1,
         signatures: 2,
         verifiers: 3,
@@ -93,11 +93,11 @@ fn lock_distinguishes_an_absent_delta_from_an_empty_one() {
         delta: None,
     };
     let header =
-        "ael lock: wrote .ael/ael.lock — 1 entities (2 signatures, 3 verifiers, 4 labels)\n";
-    assert_eq!(render::lock(&report), header);
+        "ael pin: wrote .ael/ael.pins — 1 entities (2 signatures, 3 verifiers, 4 labels)\n";
+    assert_eq!(render::pin(&report), header);
     report.delta = Some(Default::default());
     assert_eq!(
-        render::lock(&report),
+        render::pin(&report),
         format!("{header}delta:     no changes\n")
     );
 }

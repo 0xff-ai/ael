@@ -10,7 +10,7 @@ use anyhow::{Context, Result};
 use walkdir::WalkDir;
 
 use crate::bound::{CleanSources, ComponentOwnership};
-use crate::drift::{LOCK_FILENAME, effective_ignore_filter};
+use crate::drift::{PINS_FILENAME, effective_ignore_filter};
 use crate::error::{EngineError, EngineResult};
 use crate::git::{GitRepo, GitRev};
 
@@ -29,7 +29,7 @@ impl Fingerprint {
                 .into_iter()
                 .filter_entry(|e| {
                     let name = e.file_name().to_str().unwrap_or("");
-                    e.file_type().is_symlink() || (name != ".gen" && name != LOCK_FILENAME)
+                    e.file_type().is_symlink() || (name != ".gen" && name != PINS_FILENAME)
                 })
                 .filter_map(Result::ok)
                 .filter(|e| {

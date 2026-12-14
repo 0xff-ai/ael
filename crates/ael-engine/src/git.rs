@@ -7,7 +7,7 @@ use std::str::FromStr;
 
 use ael_ast::git::strip_repo_prefix;
 use ael_ast::{normalize_repo_path, workdir_prefix};
-use ael_model::Workspace;
+use ael_model::{Pinfile, Workspace};
 use anyhow::{Context, Result, bail};
 use derive_more::{AsRef, Display};
 use gix::bstr::{BString, ByteSlice};
@@ -18,6 +18,7 @@ use similar::{DiffOp, TextDiff};
 use tempfile::TempDir;
 
 use crate::error::{EngineError, EngineResult, is_empty_workspace};
+use crate::spec_fs::PINS_FILENAME;
 
 /// Validated non-empty Git revision identifier (never starts with `-`).
 #[derive(
@@ -321,7 +322,29 @@ impl<'a> GitRepo<'a> {
         })
     }
 
-    pub(crate) fn read_revision_file(&self, rev: &GitRev, path: &str) -> Option<Vec<u8>> {
+    /// Only historical trees can supply legacy pins. Choose the entry before reading it
+    /// so a malformed or non-regular pin file never revives older fingerprints.
+    pub(crate) fn read_revision_pins(&self, rev: &GitRev) -> Result<Option<Pinfile>> {
+        let repo = self.open_repo()?;
+        let Some(tree) = self.ael_tree(&repo, rev.as_str())? else {
+            return Ok(None);
+        };
+        for name in [PINS_FILENAME, "ael.lock"] {
+            let Some(entry) = tree.lookup_entry_by_path(name)? else {
+                continue;
+            };
+            if !entry.mode().is_blob() {
+                bail!("expected a regular file at `{rev}:.ael/{name}`");
+            }
+            let blob = entry.object()?;
+            return serde_json::from_slice(&blob.data)
+                .map(Some)
+                .with_context(|| format!("parsing `{rev}:.ael/{name}`"));
+        }
+        Ok(None)
+    }
+
+    fn read_revision_file(&self, rev: &GitRev, path: &str) -> Option<Vec<u8>> {
         let repo = self.open_repo().ok()?;
         let prefix = self.repo_prefix(&repo);
         let tree = resolve_commit_tree(&repo, rev.as_str()).ok()?;

@@ -135,7 +135,7 @@ impl LanguageId {
             ],
             Self::Go => &[
                 "Imports resolve to production package files through `go.mod` module roots, including nested modules, `go.work` workspaces and local `replace` directives.",
-                "A declaration is also named through its package: `binding::Binding` or `gin::Context`. When build tags give one declaration a file per platform, the anchor resolves to the file with the shortest path, and the lock tracks that file only.",
+                "A declaration is also named through its package: `binding::Binding` or `gin::Context`. When build tags give one declaration a file per platform, the anchor resolves to the file with the shortest path, and the pin file tracks that file only.",
                 "`t.Run(\"name\", ...)` subtests with a literal name are test symbols under their test, with `_` for whitespace: `TestContext::serves_file`. Subtests named by a variable, as in table-driven tests, are not indexed.",
                 "Files with a `// Code generated ... DO NOT EDIT.` header are owned, checked and anchorable, but `ael scan` leaves their symbols out of its counts and lists.",
             ],

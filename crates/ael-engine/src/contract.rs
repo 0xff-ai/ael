@@ -13,10 +13,10 @@ pub use ael_model::views::contract::OwnershipOutcome;
 use ael_model::views::contract::{CodeBindingDto, OwnerScope, ScopedRules};
 pub use ael_model::views::{
     AlsoInScopeDto, AnchoredSymbolDto, BoundVerifierDto, ContractNoteCode, ContractNoteDto,
-    DecisionRefDto, EffectForbidDto, FileKind, ForbidRuleDto, ItemError, ItemErrorCode, LockState,
-    OperationContractDto, OwnerRef, ScopeLevel, ScopedRuleDto,
+    DecisionRefDto, EffectForbidDto, FileKind, ForbidRuleDto, ItemError, ItemErrorCode,
+    OperationContractDto, OwnerRef, PinState, ScopeLevel, ScopedRuleDto,
 };
-use ael_model::{EdgeRel, EntityKey, EntityKind, ForbiddenOrigin, Graph, Lockfile, VerifierRef};
+use ael_model::{EdgeRel, EntityKey, EntityKind, ForbiddenOrigin, Graph, Pinfile, VerifierRef};
 use fs_err as fs;
 use serde::{Deserialize, Serialize};
 
@@ -82,10 +82,10 @@ impl EditContract {
     /// The path must identify a file or directory location within the workspace.
     pub fn for_path(
         bound: &BoundWorkspace<'_>,
-        lock: Option<&Lockfile>,
+        pin: Option<&Pinfile>,
         path: &str,
     ) -> Result<Self, ItemError> {
-        let workspace = ContractWorkspace::new(bound, lock)?;
+        let workspace = ContractWorkspace::new(bound, pin)?;
         let (file, state) = workspace.resolve_path(path)?;
         Ok(workspace.project(&file, state))
     }
@@ -94,23 +94,19 @@ impl EditContract {
 impl EditContractBatch {
     /// Resolve distinct paths in first-seen order, keeping errors alongside successful items.
     #[must_use]
-    pub fn for_paths(
-        bound: &BoundWorkspace<'_>,
-        lock: Option<&Lockfile>,
-        paths: &[String],
-    ) -> Self {
-        Self::for_paths_with_status(bound, lock, paths, CorpusStatus::Complete)
+    pub fn for_paths(bound: &BoundWorkspace<'_>, pin: Option<&Pinfile>, paths: &[String]) -> Self {
+        Self::for_paths_with_status(bound, pin, paths, CorpusStatus::Complete)
     }
 
     /// Resolve distinct paths in first-seen order with the caller's spec compilation status.
     #[must_use]
     pub fn for_paths_with_status(
         bound: &BoundWorkspace<'_>,
-        lock: Option<&Lockfile>,
+        pin: Option<&Pinfile>,
         paths: &[String],
         corpus_status: CorpusStatus,
     ) -> Self {
-        let workspace = ContractWorkspace::new(bound, lock);
+        let workspace = ContractWorkspace::new(bound, pin);
         let mut seen = BTreeSet::new();
         let items = paths
             .iter()
@@ -146,7 +142,7 @@ impl EditContractBatch {
 
 struct ContractWorkspace<'b, 'a> {
     bound: &'b BoundWorkspace<'a>,
-    lock: Option<&'b Lockfile>,
+    pin: Option<&'b Pinfile>,
     root: Option<PathBuf>,
     ignore: IgnoreFilter,
     forbidden: BTreeMap<EntityKey, BTreeMap<EntityKey, ForbiddenOrigin>>,
@@ -210,7 +206,7 @@ fn lexical_path<'a>(
 }
 
 impl<'b, 'a> ContractWorkspace<'b, 'a> {
-    fn new(bound: &'b BoundWorkspace<'a>, lock: Option<&'b Lockfile>) -> Result<Self, ItemError> {
+    fn new(bound: &'b BoundWorkspace<'a>, pin: Option<&'b Pinfile>) -> Result<Self, ItemError> {
         let root = bound
             .repo_root()
             .map(Path::canonicalize)
@@ -224,7 +220,7 @@ impl<'b, 'a> ContractWorkspace<'b, 'a> {
             .unwrap_or_default();
         Ok(Self {
             bound,
-            lock,
+            pin,
             root,
             ignore: effective_ignore_filter(&custom),
             forbidden: bound.graph().forbidden_component_origins(),
@@ -550,7 +546,7 @@ impl<'b, 'a> ContractWorkspace<'b, 'a> {
                 local_entities.extend(bindings.owners());
                 let symbol = span.canonical_name();
                 Some(AnchoredSymbolDto {
-                    lock_state: lock_state(self.lock, bindings.owners(), &symbol, span),
+                    pin_state: pin_state(self.pin, bindings.owners(), &symbol, span),
                     lines: [span.start_line(), span.end_line()],
                     signature: span.signature().map(str::to_owned),
                     ..bindings.anchor(symbol.into_owned())
@@ -697,37 +693,37 @@ impl<'b, 'a> ContractWorkspace<'b, 'a> {
     }
 }
 
-fn lock_state<'a>(
-    lock: Option<&Lockfile>,
+fn pin_state<'a>(
+    pin: Option<&Pinfile>,
     owners: impl Iterator<Item = &'a EntityKey>,
     symbol: &str,
     span: &SymbolSpan,
-) -> LockState {
-    let Some(lock) = lock else {
-        return LockState::Unavailable;
+) -> PinState {
+    let Some(pin) = pin else {
+        return PinState::Unavailable;
     };
     let signature = span
         .signature()
         .map(|sig| blake3::hash(sig.as_bytes()).to_hex());
     owners
         .map(|key| {
-            let Some(entry) = lock
+            let Some(entry) = pin
                 .entities
                 .get(key)
                 .and_then(|entity| entity.signatures.get(symbol))
             else {
-                return LockState::Unlocked;
+                return PinState::Unpinned;
             };
             if entry
                 .signature_hash
                 .as_deref()
                 .is_some_and(|hash| signature.as_ref().is_none_or(|live| live.as_str() != hash))
             {
-                LockState::SignatureChanged
+                PinState::SignatureChanged
             } else if entry.file != span.file.as_str() {
-                LockState::Unlocked
+                PinState::Unpinned
             } else {
-                LockState::Match
+                PinState::Match
             }
         })
         .max()

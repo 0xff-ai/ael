@@ -6,7 +6,7 @@ use ael_ast::SymbolIndex;
 use ael_engine::{
     AnchorResolution, BoundWorkspace, BreakingChange, CheckOptions, CheckReport, CodeDriftComparer,
     DiffReport, DiffTarget, DriftBase, Engine, EngineConfig, EntityChange, GitRepo, GitRev,
-    ImportPrecedence, LOCK_REL_PATH, LockReport, LockedChangeKind, LockedChangeStatus, SpecDir,
+    ImportPrecedence, PINS_REL_PATH, PinReport, PinnedChangeKind, PinnedChangeStatus, SpecDir,
     effective_ignore_filter,
 };
 use ael_model::{
@@ -37,14 +37,14 @@ fn kcl_repo(body: &str) -> TestRepo {
 }
 
 /// A KCL workspace plus a warm [`Engine`], so a drift scenario reads as one spec body and its
-/// source files followed by `check` / `diff` / `lock` instead of repo and engine plumbing.
+/// source files followed by `check` / `diff` / `pin` instead of repo and engine plumbing.
 struct DriftFixture {
     repo: TestRepo,
     engine: Engine,
 }
 
 impl DriftFixture {
-    /// A committed, unlocked workspace whose `system.k` is `kcl(spec_body)`.
+    /// A committed, unpinned workspace whose `system.k` is `kcl(spec_body)`.
     fn new(spec_body: &str, files: &[(&str, &str)]) -> Self {
         let mut repo = kcl_repo(spec_body);
         for (path, contents) in files {
@@ -55,11 +55,11 @@ impl DriftFixture {
         Self { repo, engine }
     }
 
-    /// A committed workspace plus a committed `.ael/ael.lock`.
-    fn locked(spec_body: &str, files: &[(&str, &str)]) -> Self {
+    /// A committed workspace plus a committed `.ael/ael.pins`.
+    fn pinned(spec_body: &str, files: &[(&str, &str)]) -> Self {
         let mut fixture = Self::new(spec_body, files);
-        fixture.lock();
-        fixture.repo.commit("lock");
+        fixture.pin();
+        fixture.repo.commit("pin");
         fixture
     }
 
@@ -82,8 +82,8 @@ impl DriftFixture {
         self.engine.check(opts).expect("check")
     }
 
-    fn lock(&mut self) -> LockReport {
-        self.engine.lock().expect("lock")
+    fn pin(&mut self) -> PinReport {
+        self.engine.pin().expect("pin")
     }
 
     fn diff(&mut self, base: &GitRev) -> DiffReport {
@@ -549,7 +549,7 @@ fn impl_bind_files_refuses_a_symlink_escaping_the_repo() {
 }
 
 #[test]
-fn grounding_lock_end_to_end_drift_and_readonly_lockfile() {
+fn grounding_pin_end_to_end_drift_and_readonly_pinfile() {
     let write_src = |repo: &TestRepo, body_expr: &str, sig: &str, guard_stmt: &str| {
         repo.write(
             "src/lib.rs",
@@ -616,33 +616,33 @@ impl.Bind(ref.invariant("positive_output")) {
     reset_baseline(&repo);
     repo.commit("initial corpus");
 
-    let mut locker = Engine::new(EngineConfig::new(repo.root())).unwrap();
+    let mut engine = Engine::new(EngineConfig::new(repo.root())).unwrap();
 
-    // 1. Lock, verify LockReport counts + on-disk lockfile, and commit it.
-    let report = locker.lock().unwrap();
-    assert_eq!(report.path, LOCK_REL_PATH);
+    // 1. Pin, verify PinReport counts + on-disk pinfile, and commit it.
+    let report = engine.pin().unwrap();
+    assert_eq!(report.path, PINS_REL_PATH);
     assert_eq!(report.entities, 2);
     assert_eq!(report.signatures, 1);
     assert_eq!(report.verifiers, 0);
     assert_eq!(report.labels, 1);
-    assert!(repo.path(LOCK_REL_PATH).is_file());
-    assert!(SpecDir::new(repo.root()).read_lock().unwrap().is_some());
-    repo.commit("commit ael lock");
+    assert!(repo.path(PINS_REL_PATH).is_file());
+    assert!(SpecDir::new(repo.root()).read_pins().unwrap().is_some());
+    repo.commit("commit ael pin");
 
-    let clean = locker.check(&strict_opts()).unwrap();
+    let clean = engine.check(&strict_opts()).unwrap();
     assert!(clean.passed(), "expected clean check, got: {clean:?}");
 
-    // 2. Named mutation table against the committed lockfile (each case commits its change
-    //    so post-commit drift is verified via `.ael/ael.lock`, not merely worktree diff).
-    struct LockCase {
+    // 2. Named mutation table against the committed pinfile (each case commits its change
+    //    so post-commit drift is verified via `.ael/ael.pins`, not merely worktree diff).
+    struct PinCase {
         name: &'static str,
         mutate: fn(&TestRepo),
         expect_strict_pass: bool,
         want: &'static [(Rule, Severity, &'static str)],
     }
 
-    let cases: &[LockCase] = &[
-        LockCase {
+    let cases: &[PinCase] = &[
+        PinCase {
             name: "whitespace_and_comment_only",
             mutate: |r| {
                 r.write(
@@ -653,7 +653,7 @@ impl.Bind(ref.invariant("positive_output")) {
             expect_strict_pass: true,
             want: &[],
         },
-        LockCase {
+        PinCase {
             name: "body_token_change",
             mutate: |r| {
                 r.write(
@@ -661,20 +661,20 @@ impl.Bind(ref.invariant("positive_output")) {
                     "pub fn process(x: i32) -> i32 {\n    x + 2\n}\n\npub fn enforce_invariant(flag: bool) -> i32 {\n    // @ael-label safety_barrier\n    if flag {\n        1\n    } else {\n        0\n    }\n}\n",
                 );
             },
-            // The lock holds signatures, not code bodies.
+            // The pin holds signatures, not code bodies.
             expect_strict_pass: true,
             want: &[],
         },
-        LockCase {
+        PinCase {
             name: "bound_file_edit",
             mutate: |r| {
                 r.write("config/settings.toml", "mode = \"relaxed\"\n");
             },
-            // `code` files are not locked.
+            // `code` files are not pinned.
             expect_strict_pass: true,
             want: &[],
         },
-        LockCase {
+        PinCase {
             name: "signature_change",
             mutate: |r| {
                 r.write(
@@ -685,7 +685,7 @@ impl.Bind(ref.invariant("positive_output")) {
             expect_strict_pass: false,
             want: &[(Rule::DriftSignatureChanged, Severity::Error, "process")],
         },
-        LockCase {
+        PinCase {
             name: "labeled_scope_change",
             mutate: |r| {
                 r.write(
@@ -696,7 +696,7 @@ impl.Bind(ref.invariant("positive_output")) {
             expect_strict_pass: false,
             want: &[(Rule::DriftLabelModified, Severity::Error, "safety_barrier")],
         },
-        LockCase {
+        PinCase {
             name: "label_detached_from_protected_scope",
             mutate: |r| {
                 r.write(
@@ -714,7 +714,7 @@ impl.Bind(ref.invariant("positive_output")) {
         (case.mutate)(&repo);
         repo.commit(case.name);
 
-        let strict_res = locker.check(&strict_opts()).unwrap();
+        let strict_res = engine.check(&strict_opts()).unwrap();
         assert_eq!(
             strict_res.passed(),
             case.expect_strict_pass,
@@ -727,36 +727,36 @@ impl.Bind(ref.invariant("positive_output")) {
         }
     }
 
-    // 3. Refresh via engine.lock() -> an accepted strict check passes, while a plain check
-    //    blocks an uncommitted or tampered `.ael/ael.lock` via SpecReadonly.
+    // 3. Refresh via engine.pin() -> an accepted strict check passes, while a plain check
+    //    blocks an uncommitted or tampered `.ael/ael.pins` via SpecReadonly.
     write_src(&repo, "    x + 2", "process(x: i64) -> i64", "42");
-    repo.commit("drifted state before relock");
-    assert_eq!(locker.lock().unwrap().entities, 2);
-    let accepted = locker.check(&accepted_strict_opts()).unwrap();
+    repo.commit("drifted state before repin");
+    assert_eq!(engine.pin().unwrap().entities, 2);
+    let accepted = engine.check(&accepted_strict_opts()).unwrap();
     assert!(accepted.passed(), "{accepted:?}");
 
-    let uncommitted_lock = locker.check(&CheckOptions::default()).unwrap();
-    assert!(!uncommitted_lock.passed());
+    let uncommitted_pin = engine.check(&CheckOptions::default()).unwrap();
+    assert!(!uncommitted_pin.passed());
     assert_diag(
-        uncommitted_lock.diagnostics(),
+        uncommitted_pin.diagnostics(),
         Rule::SpecReadonly,
         None,
         "",
-        "uncommitted lockfile",
+        "uncommitted pinfile",
     );
 
-    repo.commit("commit refreshed lockfile");
-    assert!(locker.check(&CheckOptions::default()).unwrap().passed());
+    repo.commit("commit refreshed pinfile");
+    assert!(engine.check(&CheckOptions::default()).unwrap().passed());
 
-    repo.write(LOCK_REL_PATH, "{\"entities\":{}}\n");
-    let tampered_lock = locker.check(&CheckOptions::default()).unwrap();
-    assert!(!tampered_lock.passed());
+    repo.write(PINS_REL_PATH, "{\"entities\":{}}\n");
+    let tampered_pin = engine.check(&CheckOptions::default()).unwrap();
+    assert!(!tampered_pin.passed());
     assert_diag(
-        tampered_lock.diagnostics(),
+        tampered_pin.diagnostics(),
         Rule::SpecReadonly,
         None,
         "",
-        "tampered lockfile",
+        "tampered pinfile",
     );
 }
 
@@ -820,8 +820,8 @@ fn modifying_bound_checks_symbol_or_file_triggers_drift_check_modified(
         ("proofs/inv.tla", INVARIANT_PROOF),
     ];
     let mut fixture = DriftFixture::new(VERIFIER_SPEC, &files);
-    assert_eq!(fixture.lock().verifiers, 2);
-    fixture.commit("lock verifiers");
+    assert_eq!(fixture.pin().verifiers, 2);
+    fixture.commit("pin verifiers");
     fixture.write("tests/spec.rs", test_src);
     fixture.write("proofs/inv.tla", proof_src);
 
@@ -862,11 +862,11 @@ const RELOCATION_FILES: &[(&str, &str)] = &[
 ];
 
 #[test]
-fn lock_anchor_relocation_respelling_and_unrecorded_table() {
+fn pin_anchor_relocation_respelling_and_unrecorded_table() {
     let body = relocation_body("[impl.symbol(\"do_work\")]");
     let mut fixture = DriftFixture::new(&body, RELOCATION_FILES);
-    fixture.lock();
-    fixture.commit("lock");
+    fixture.pin();
+    fixture.commit("pin");
 
     // Re-spelling `do_work` as `a::do_work` names the same canonical symbol: no drift, no warning.
     let respelled_body = relocation_body("[impl.symbol(\"a::do_work\")]");
@@ -875,11 +875,11 @@ fn lock_anchor_relocation_respelling_and_unrecorded_table() {
     assert!(respelled.passed(), "{respelled:?}");
     assert_eq!(respelled.warning_count(), 0);
 
-    // Adding an unrecorded anchor warns `lock/needs-update` on the operation that binds it.
+    // Adding an unrecorded anchor warns `pin/needs-update` on the operation that binds it.
     let unrecorded_body = "[impl.symbol(\"a::do_work\"), impl.symbol(\"bar\")]";
     fixture.spec(&relocation_body(unrecorded_body));
     let unrecorded = fixture.check(&accepted_opts());
-    let hit = only(unrecorded.diagnostics(), Rule::LockNeedsUpdate);
+    let hit = only(unrecorded.diagnostics(), Rule::PinNeedsUpdate);
     assert_eq!(hit.severity, Severity::Warning);
     assert_eq!(hit.entity, Some(op_key("core::work")));
     assert!(cites(hit.loc.as_ref(), "src/a.rs"), "{hit:?}");
@@ -889,7 +889,7 @@ fn lock_anchor_relocation_respelling_and_unrecorded_table() {
     fixture.write("src/a.rs", "pub fn placeholder_a() {}\n");
     fixture.write("src/b.rs", "pub fn do_work(x: i32) -> i32 { x + 1 }\n");
     let moved_report = fixture.check(&CheckOptions::default());
-    let moved = only(moved_report.diagnostics(), Rule::LockNeedsUpdate);
+    let moved = only(moved_report.diagnostics(), Rule::PinNeedsUpdate);
     assert_eq!(moved.severity, Severity::Warning);
     assert!(cites(moved.loc.as_ref(), "src/b.rs"), "{moved:?}");
     assert!(moved.message.contains("moved from `src/a.rs`"));
@@ -897,17 +897,17 @@ fn lock_anchor_relocation_respelling_and_unrecorded_table() {
 
 #[cfg(unix)]
 #[test]
-fn read_lock_rejects_symlinked_ael_dir_and_lockfile() {
+fn read_pins_rejects_symlinked_ael_dir_and_pinfile() {
     use std::os::unix::fs::symlink;
 
     let outside = TestRepo::non_git();
-    outside.write("ael.lock", "{\"entities\":{}}\n");
+    outside.write("ael.pins", "{\"entities\":{}}\n");
 
     // 1. Missing `.ael/` returns Ok(None).
     let empty_repo = TestRepo::non_git();
     assert!(
         SpecDir::new(empty_repo.root())
-            .read_lock()
+            .read_pins()
             .unwrap()
             .is_none()
     );
@@ -916,20 +916,20 @@ fn read_lock_rejects_symlinked_ael_dir_and_lockfile() {
     let symlink_dir_repo = TestRepo::non_git();
     symlink(outside.root(), symlink_dir_repo.path(".ael")).unwrap();
     let dir_err = SpecDir::new(symlink_dir_repo.root())
-        .read_lock()
+        .read_pins()
         .unwrap_err();
     assert!(format!("{dir_err:#}").contains("symlink"), "{dir_err:#}");
 
-    // 3. Real `.ael/` directory containing symlinked `ael.lock` must be refused.
+    // 3. Real `.ael/` directory containing symlinked `ael.pins` must be refused.
     let symlink_file_repo = TestRepo::non_git();
     fs::create_dir_all(symlink_file_repo.path(".ael")).unwrap();
     symlink(
-        outside.path("ael.lock"),
-        symlink_file_repo.path(LOCK_REL_PATH),
+        outside.path("ael.pins"),
+        symlink_file_repo.path(PINS_REL_PATH),
     )
     .unwrap();
     let file_err = SpecDir::new(symlink_file_repo.root())
-        .read_lock()
+        .read_pins()
         .unwrap_err();
     assert!(format!("{file_err:#}").contains("symlink"), "{file_err:#}");
 }
@@ -1063,7 +1063,7 @@ impl.Bind(ref.invariant("check")) { verified_by = [impl.label("guard")] }
 }
 
 #[test]
-fn base_protected_lock_handles_test_only_edits_fake_relock_stale_restore_and_removed_verifiers() {
+fn base_protected_pin_handles_test_only_edits_fake_repin_stale_restore_and_removed_verifiers() {
     let mut repo = TestRepo::new();
     repo.with_kcl_mod("repo", &[])
         .spec(
@@ -1091,44 +1091,44 @@ impl.Bind(ref.invariant("durable")) {
         );
 
     let mut engine = Engine::new(EngineConfig::new(repo.root())).unwrap();
-    engine.lock().expect("initial lock");
-    let v1 = repo.commit("v1 locked");
+    engine.pin().expect("initial pin");
+    let v1 = repo.commit("v1 pinned");
 
-    // 1. Edit ONLY the locked test file (zero production file changes): must STILL fail diff!
+    // 1. Edit ONLY the pinned test file (zero production file changes): must STILL fail diff!
     repo.write(
         "tests/durable_test.rs",
         "#[test]\nfn test_durable() { /* weakened */ }\n",
     );
-    let unlocked = engine
+    let unpinned = engine
         .diff(&GitRev::parse(&v1).unwrap(), &DiffTarget::Worktree)
         .unwrap();
-    assert!(unlocked.has_breaking_changes());
+    assert!(unpinned.has_breaking_changes());
     assert_diag(
-        &unlocked.drift_findings,
+        &unpinned.drift_findings,
         Rule::DriftVerifierModified,
         Some(Severity::Error),
         "test_durable",
-        "test-only edit without a re-lock",
+        "test-only edit without a repin",
     );
 
-    // 2. Tamper `.ael/ael.lock` with a bogus hash that does NOT match live test source:
-    //    must STILL fail (a matching re-lock requires lock entry == live head source).
-    let raw_lock = std::fs::read_to_string(repo.path(".ael/ael.lock")).unwrap();
-    let fake_lock = raw_lock.replace("\"body_hash\": \"", "\"body_hash\": \"deadbeef");
-    assert_ne!(raw_lock, fake_lock);
-    std::fs::write(repo.path(".ael/ael.lock"), fake_lock).unwrap();
+    // 2. Tamper `.ael/ael.pins` with a bogus hash that does NOT match live test source:
+    //    must STILL fail (a matching repin requires pin entry == live head source).
+    let raw_pin = std::fs::read_to_string(repo.path(".ael/ael.pins")).unwrap();
+    let fake_pin = raw_pin.replace("\"body_hash\": \"", "\"body_hash\": \"deadbeef");
+    assert_ne!(raw_pin, fake_pin);
+    std::fs::write(repo.path(".ael/ael.pins"), fake_pin).unwrap();
     let fake_diff = engine
         .diff(&GitRev::parse(&v1).unwrap(), &DiffTarget::Worktree)
         .unwrap();
     assert!(
         fake_diff.has_breaking_changes(),
-        "fake lock hash that disagrees with live source must fail"
+        "fake pin hash that disagrees with live source must fail"
     );
 
-    // 3. Stale-base restoration: commit the drifted test while lockfile still holds v1 hash,
-    //    then restore test source back to v1 without changing `.ael/ael.lock` -> clean!
-    std::fs::write(repo.path(".ael/ael.lock"), &raw_lock).unwrap();
-    let stale_base = repo.commit("v2 stale base lock");
+    // 3. Stale-base restoration: commit the drifted test while pinfile still holds v1 hash,
+    //    then restore test source back to v1 without changing `.ael/ael.pins` -> clean!
+    std::fs::write(repo.path(".ael/ael.pins"), &raw_pin).unwrap();
+    let stale_base = repo.commit("v2 stale base pin");
     repo.write(
         "tests/durable_test.rs",
         "#[test]\nfn test_durable() { assert!(true); }\n",
@@ -1137,11 +1137,11 @@ impl.Bind(ref.invariant("durable")) {
         .diff(&GitRev::parse(&stale_base).unwrap(), &DiffTarget::Worktree)
         .unwrap();
     assert!(
-        !restored.has_breaking_changes() && restored.locked_changes.is_empty(),
-        "restoring source back to base lock hash must be a clean restoration: {restored:?}"
+        !restored.has_breaking_changes() && restored.pinned_changes.is_empty(),
+        "restoring source back to base pin hash must be a clean restoration: {restored:?}"
     );
 
-    // The last verifier is both a semantic break and a reviewable lock change.
+    // The last verifier is both a semantic break and a reviewable pin change.
     repo.spec(
         "system.k",
         r#"import ael
@@ -1167,19 +1167,19 @@ impl.Bind(ref.component("core")) { owns = [impl.glob("src/**")] }
             field: "impl.verified_by".into(),
         }]
     );
-    assert_eq!(removed_check.locked_changes.len(), 1);
+    assert_eq!(removed_check.pinned_changes.len(), 1);
     assert_eq!(
-        removed_check.locked_changes[0].status,
-        ael_engine::LockedChangeStatus::RemovedOrRepointed
+        removed_check.pinned_changes[0].status,
+        ael_engine::PinnedChangeStatus::RemovedOrRepointed
     );
     assert_eq!(
-        removed_check.locked_changes[0].entity,
+        removed_check.pinned_changes[0].entity,
         EntityKey::new(EntityKind::Invariant, "durable")
     );
 }
 
 #[test]
-fn shared_symbol_body_edit_passes_signature_drift_dedups_and_lock_preflight() {
+fn shared_symbol_body_edit_passes_signature_drift_dedups_and_pin_preflight() {
     let spec = r#"
 ael.Component("core") { title = "Fixture", statement = "Core." }
 ael.Operation(ref.component("core"), "run") { title = "Fixture", statement = "Run." }
@@ -1189,9 +1189,9 @@ impl.Bind(ref.component("core")) {
 }
 impl.Bind(ref.component("core").operation("run")) { code = [impl.symbol("run", file = "src/lib.rs")] }
 "#;
-    let mut fixture = DriftFixture::locked(spec, &[("src/lib.rs", "pub fn run() -> i32 { 1 }\n")]);
+    let mut fixture = DriftFixture::pinned(spec, &[("src/lib.rs", "pub fn run() -> i32 { 1 }\n")]);
 
-    // A body-only edit passes strict: the lock holds signatures, not bodies.
+    // A body-only edit passes strict: the pin file holds signatures, not bodies.
     fixture.write("src/lib.rs", "pub fn run() -> i32 { 2 }\n");
     let mut cold = fixture.cold();
     let body = cold.check(&strict_opts()).unwrap();
@@ -1209,17 +1209,17 @@ impl.Bind(ref.component("core").operation("run")) { code = [impl.symbol("run", f
     assert!(cites(signature.loc.as_ref(), "src/lib.rs"));
     assert!(signature.message.contains("also bound to component.core"));
 
-    // A corrupt prior lockfile recovers; a broken anchor is refused without clobbering the lock.
-    let lock_path = fixture.repo.path(LOCK_REL_PATH);
-    fs::write(&lock_path, "{corrupt json").unwrap();
-    fixture.lock();
-    let good_lock = fs::read_to_string(&lock_path).unwrap();
+    // A corrupt prior pinfile recovers; a broken anchor is refused without clobbering the pin.
+    let pin_path = fixture.repo.path(PINS_REL_PATH);
+    fs::write(&pin_path, "{corrupt json").unwrap();
+    fixture.pin();
+    let good_pin = fs::read_to_string(&pin_path).unwrap();
     fixture.write("src/lib.rs", "pub fn renamed_run() -> i32 { 2 }\n");
     assert!(
-        fixture.engine.lock().is_err(),
-        "lock must refuse a broken anchor"
+        fixture.engine.pin().is_err(),
+        "pin must refuse a broken anchor"
     );
-    assert_eq!(fs::read_to_string(&lock_path).unwrap(), good_lock);
+    assert_eq!(fs::read_to_string(&pin_path).unwrap(), good_pin);
 }
 
 #[test]
@@ -1419,18 +1419,17 @@ impl.Bind(ref.component("core").operation("second")) { code = [impl.symbol("run"
 "#;
     let mut fixture = DriftFixture::new(spec, &[("src/lib.rs", RUN_U32)]);
     fixture.write(".ael/changes/waive_first.k", WAIVE_FIRST_OPERATION_CHANGE);
-    fixture.lock();
+    fixture.pin();
 
-    // The waiver is scoped by the spec, so an unlocked and a locked lockfile both waive
-    // `core::first` and only `core::first`.
-    let lock = SpecDir::new(fixture.repo.root()).read_lock().unwrap();
-    for (locked, lock) in [("none", None), ("full", lock.as_ref())] {
+    // The spec scopes the waiver to `core::first` with or without a pin file.
+    let pin = SpecDir::new(fixture.repo.root()).read_pins().unwrap();
+    for (pinned, pin) in [("none", None), ("full", pin.as_ref())] {
         fixture.write("src/lib.rs", RUN_U32);
-        if let Some(lock) = lock {
+        if let Some(pin) = pin {
             let spec_dir = SpecDir::new(fixture.repo.root());
-            spec_dir.write_lock(lock).unwrap();
+            spec_dir.write_pins(pin).unwrap();
         } else {
-            fixture.repo.remove(LOCK_REL_PATH);
+            fixture.repo.remove(PINS_REL_PATH);
         }
         let base = fixture.commit("baseline");
         fixture.write("src/lib.rs", RUN_U64);
@@ -1440,16 +1439,16 @@ impl.Bind(ref.component("core").operation("second")) { code = [impl.symbol("run"
         let report = cold.check(&frozen_head_opts()).unwrap();
         let signature = only(report.diagnostics(), Rule::DriftSignatureChanged);
         let owner = signature.entity.as_ref().unwrap().id.as_str();
-        assert_eq!(owner, "core::second", "{locked}");
+        assert_eq!(owner, "core::second", "{pinned}");
 
         // The same scoped waiver holds for a two-revision diff.
         let head = DiffTarget::Revision(fixture.commit("change signature"));
         let diff = cold.diff(&base, &head).unwrap();
         let diffed = only_owned(&diff.drift_findings, Rule::DriftSignatureChanged);
         assert_eq!(diffed.entity.as_ref().unwrap().id.as_str(), "core::second");
-        assert_eq!(diff.waived_drift.len(), 1, "{locked}");
+        assert_eq!(diff.waived_drift.len(), 1, "{pinned}");
         assert_eq!(diff.waived_drift[0].change_id, "change.waive_first");
-        assert!(diff.unmatched_waivers.is_empty(), "{locked}");
+        assert!(diff.unmatched_waivers.is_empty(), "{pinned}");
     }
 }
 
@@ -1715,7 +1714,7 @@ impl.Bind(ref.component("private")) { owns = [impl.glob("src/private/**")] }
     );
 }
 
-const LOCK_SPEC: &str = r#"
+const PIN_SPEC: &str = r#"
 ael.Component("core") { title = "Fixture", statement = "Core." }
 ael.Operation(ref.component("core"), "run") { title = "Fixture", statement = "Run.", preserves = [ref.invariant("safe")] }
 ael.Invariant("safe") {
@@ -1726,13 +1725,13 @@ impl.Bind(ref.component("core").operation("run")) { code = [impl.symbol("run", f
 impl.Bind(ref.invariant("safe")) { verified_by = [impl.symbol("tests::spec::run_is_safe"), impl.file("proofs/safe.tla"), impl.label("guard")] }
 "#;
 
-const LOCK_LIB: &str = "pub fn run(x: i32) -> i32 {\n    x * 2\n}\n\nfn guard(x: i32) -> i32 {\n    // @ael-label guard\n    if x < 0 {\n        return 0;\n    }\n    x\n}\n";
+const PIN_LIB: &str = "pub fn run(x: i32) -> i32 {\n    x * 2\n}\n\nfn guard(x: i32) -> i32 {\n    // @ael-label guard\n    if x < 0 {\n        return 0;\n    }\n    x\n}\n";
 
-/// A locked corpus: a shared signature, a `code` file, a verifier symbol, a verifier file, and a
+/// A pinned corpus: a shared signature, a `code` file, a verifier symbol, a verifier file, and a
 /// label.
-fn lock_fixture() -> DriftFixture {
+fn pin_fixture() -> DriftFixture {
     let files = [
-        ("src/lib.rs", LOCK_LIB),
+        ("src/lib.rs", PIN_LIB),
         ("src/data.txt", "mode = strict\n"),
         (
             "tests/spec.rs",
@@ -1740,15 +1739,46 @@ fn lock_fixture() -> DriftFixture {
         ),
         ("proofs/safe.tla", "---- MODULE safe ----\n====\n"),
     ];
-    DriftFixture::locked(LOCK_SPEC, &files)
+    DriftFixture::pinned(PIN_SPEC, &files)
 }
 
 #[test]
-fn lock_records_signatures_verifiers_and_labels_but_no_code_bodies_or_files() {
-    let mut fixture = lock_fixture();
-    let raw = fs::read(fixture.repo.path(LOCK_REL_PATH)).unwrap();
-    let lock: Value = serde_json::from_slice(&raw).unwrap();
-    let entities = lock["entities"].as_object().unwrap();
+fn legacy_pins_are_only_used_for_revisions_without_a_pin_file() {
+    let mut fixture = pin_fixture();
+    let legacy = fixture.repo.path(".ael/ael.lock");
+    let current = fixture.repo.path(PINS_REL_PATH);
+    fs::rename(&current, &legacy).unwrap();
+    let base = fixture.commit("legacy pins");
+    assert!(!fixture.engine.pins_are_current().unwrap());
+
+    // Only the live tree lacks pins. Incremental check must report the new warning.
+    let report = fixture.check(&CheckOptions {
+        base: Some(base.clone()),
+        incremental: true,
+        ..strict_opts()
+    });
+    only(report.diagnostics(), Rule::PinNeedsUpdate);
+
+    fixture.write("proofs/safe.tla", "changed proof");
+    let drift = fixture.diff(&base);
+    only_owned(&drift.drift_findings, Rule::DriftVerifierModified);
+
+    fixture.pin();
+    let both = fixture.commit("repin proof");
+    assert_eq!(fixture.diff(&base).pinned_changes.len(), 1);
+    assert!(!fixture.diff(&both).has_review_required());
+
+    fs::write(current, "invalid").unwrap();
+    let invalid = fixture.commit("invalid pins");
+    assert!(!fixture.diff(&invalid).has_breaking_changes());
+}
+
+#[test]
+fn pin_records_signatures_verifiers_and_labels_but_no_code_bodies_or_files() {
+    let mut fixture = pin_fixture();
+    let raw = fs::read(fixture.repo.path(PINS_REL_PATH)).unwrap();
+    let pin: Value = serde_json::from_slice(&raw).unwrap();
+    let entities = pin["entities"].as_object().unwrap();
     for key in ["component.core", "operation.core::run"] {
         let entry = entities[key].as_object().unwrap();
         assert_eq!(entry.keys().collect::<Vec<_>>(), ["signatures"], "{key}");
@@ -1770,27 +1800,27 @@ fn lock_records_signatures_verifiers_and_labels_but_no_code_bodies_or_files() {
     let verifier = invariant["verifier_symbols"].as_object().unwrap().values();
     assert!(verifier.into_iter().next().unwrap()["body_hash"].is_string());
 
-    // What `ael lock` computes, lock verification accepts; a `code` file or an anchored body edit
-    // changes nothing the lock records.
+    // What `ael pin` computes, pin verification accepts; a `code` file or an anchored body edit
+    // changes nothing the pin file records.
     fixture.write("src/data.txt", "mode = relaxed\n");
-    fixture.write("src/lib.rs", &LOCK_LIB.replace("x * 2", "x * 3"));
+    fixture.write("src/lib.rs", &PIN_LIB.replace("x * 2", "x * 3"));
     let clean = fixture.check(&strict_opts());
     assert!(clean.diagnostics().is_empty(), "{clean:?}");
-    assert!(fixture.engine.lock_is_current().unwrap());
+    assert!(fixture.engine.pins_are_current().unwrap());
 }
 
 #[test]
-fn lock_entries_the_spec_no_longer_binds_need_lock_until_relocked() {
-    let mut fixture = lock_fixture();
+fn stale_pin_entries_warn_until_repinned() {
+    let mut fixture = pin_fixture();
     let bind = "impl.Bind(ref.component(\"core\").operation(\"run\"))";
     let bind = format!("{bind} {{ code = [impl.symbol(\"run\", file = \"src/lib.rs\")] }}\n");
     let proof = "impl.file(\"proofs/safe.tla\"), ";
-    fixture.spec(&LOCK_SPEC.replace(&bind, "").replace(proof, ""));
+    fixture.spec(&PIN_SPEC.replace(&bind, "").replace(proof, ""));
 
-    // The spec edit and the relock are `.ael/` changes, accepted as a spec owner would.
+    // The spec edit and the repin are `.ael/` changes, accepted as a spec owner would.
     let report = fixture.check(&accepted_opts());
     assert!(report.passed(), "{report:?}");
-    let leftovers = hits(report.diagnostics(), Rule::LockNeedsUpdate);
+    let leftovers = hits(report.diagnostics(), Rule::PinNeedsUpdate);
     assert_eq!(leftovers.len(), 2, "{report:?}");
     assert!(leftovers.iter().all(|d| d.severity == Severity::Warning));
     let operation = |d: &&AgentDiagnostic| {
@@ -1806,39 +1836,39 @@ fn lock_entries_the_spec_no_longer_binds_need_lock_until_relocked() {
     );
     assert!(!fixture.check(&accepted_strict_opts()).passed());
 
-    fixture.lock();
-    let relocked = fixture.check(&accepted_strict_opts());
-    assert!(relocked.diagnostics().is_empty(), "{relocked:?}");
+    fixture.pin();
+    let repinned = fixture.check(&accepted_strict_opts());
+    assert!(repinned.diagnostics().is_empty(), "{repinned:?}");
 }
 
 #[test]
-fn diff_lists_a_relocked_signature_as_review_required_and_an_unlocked_one_as_a_blocker() {
-    let mut fixture = lock_fixture();
+fn diff_lists_a_repinned_signature_as_review_required_and_an_unpinned_one_as_a_blocker() {
+    let mut fixture = pin_fixture();
     let base = GitRev::head();
-    let edited = LOCK_LIB.replace("run(x: i32) -> i32", "run(x: i64) -> i64");
+    let edited = PIN_LIB.replace("run(x: i32) -> i32", "run(x: i64) -> i64");
     fixture.write("src/lib.rs", &edited);
 
-    // Not re-locked: a blocking `drift/signature-changed` error, and no review item.
-    let unlocked = fixture.diff(&base);
-    assert!(unlocked.has_breaking_changes());
-    assert!(unlocked.locked_changes.is_empty());
-    let signature = only_owned(&unlocked.drift_findings, Rule::DriftSignatureChanged);
+    // Not repinned: a blocking `drift/signature-changed` error, and no review item.
+    let unpinned = fixture.diff(&base);
+    assert!(unpinned.has_breaking_changes());
+    assert!(unpinned.pinned_changes.is_empty());
+    let signature = only_owned(&unpinned.drift_findings, Rule::DriftSignatureChanged);
     assert_eq!(signature.severity, Severity::Error);
 
-    // Re-locked: review required, not breaking, and typed as a signature on the live file.
-    fixture.lock();
-    let relocked = fixture.diff(&base);
-    assert!(hits_owned(&relocked.drift_findings, Rule::DriftSignatureChanged).is_empty());
+    // Repinned: review required, not breaking, and typed as a signature on the live file.
+    fixture.pin();
+    let repinned = fixture.diff(&base);
+    assert!(hits_owned(&repinned.drift_findings, Rule::DriftSignatureChanged).is_empty());
     assert!(
-        !relocked.has_breaking_changes(),
+        !repinned.has_breaking_changes(),
         "{:?}",
-        relocked.diff.breaking_changes
+        repinned.diff.breaking_changes
     );
-    assert!(relocked.has_review_required());
-    assert_eq!(relocked.locked_changes.len(), 2);
-    for change in &relocked.locked_changes {
-        assert_eq!(change.kind, LockedChangeKind::Signature);
-        assert_eq!(change.status, LockedChangeStatus::Relocked);
+    assert!(repinned.has_review_required());
+    assert_eq!(repinned.pinned_changes.len(), 2);
+    for change in &repinned.pinned_changes {
+        assert_eq!(change.kind, PinnedChangeKind::Signature);
+        assert_eq!(change.status, PinnedChangeStatus::Repinned);
         assert!(change.target.ends_with("run"), "{}", change.target);
         assert_eq!(change.file.as_deref(), Some("src/lib.rs"));
     }

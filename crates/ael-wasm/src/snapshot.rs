@@ -12,7 +12,7 @@ use ael_model::{
     ContextEnvelope, ContextScope, ContractNoteCode, ContractNoteDto, CorpusStatus,
     CoverageSummary, Diagnostic, EditContract, EditContractBatch, EditContractItem,
     EffectForbidDto, Entity, EntityKey, EntityKind, FileKind, ForbidRuleDto, GitHistoryStatus,
-    GitRevisions, GitState, Graph, HistoryGitProvenance, HistoryReport, MapLockStatus, MapReport,
+    GitRevisions, GitState, Graph, HistoryGitProvenance, HistoryReport, MapPinStatus, MapReport,
     OperationContractDto, OwnershipOutcome, PhaseState, RenderedContext, ShowEntityDetail,
     SourceLoc, VerifierRef, Workspace,
 };
@@ -133,7 +133,7 @@ pub struct RepoScan {
 // ---------------------------------------------------------------------------
 
 pub(crate) fn build_bundle(root: &Path, ws: &Workspace, git: GitMetadata) -> WorkbenchBundle {
-    let map = MapReport::from_workspace(ws, MapLockStatus::Missing);
+    let map = MapReport::from_workspace(ws, MapPinStatus::Missing);
     let projection = SnapshotProjection {
         root,
         ws,
@@ -339,7 +339,7 @@ impl SnapshotProjection<'_> {
                 spec_compile: PhaseState::Ran,
                 static_graph: PhaseState::Ran,
                 code_boundaries: PhaseState::Inapplicable,
-                drift_and_locks: PhaseState::Inapplicable,
+                drift_and_pins: PhaseState::Inapplicable,
             },
             strict: false,
             status: "evaluated",
@@ -887,6 +887,8 @@ impl.Bind(ref.component("core")) {
         assert_matches_registered_schema("RepoScan", &bundle.scan);
         assert_matches_registered_schema("GitRevisions", &bundle.revisions);
         assert_matches_registered_schema("GitState", &bundle.git);
+        assert_eq!(bundle.map.pin_status, MapPinStatus::Missing);
+        assert_eq!(bundle.check.phases.drift_and_pins, PhaseState::Inapplicable);
 
         let core = &bundle.entities[bundle.index.entities["component.core"]];
         assert_eq!(core.essential[0], "component.core");
@@ -1033,6 +1035,7 @@ impl.Bind(ref.component("queue").operation("inspect")) {
         assert_eq!(anchor.symbol, "route");
         assert_eq!(anchor.lines, [0, 0]);
         assert!(anchor.signature.is_none());
+        assert_eq!(anchor.pin_state, ael_model::PinState::Unavailable);
         assert_eq!(
             anchor.entities,
             ["operation.queue::enqueue", "operation.queue::inspect"]

@@ -2842,7 +2842,7 @@ fn go_declarations_are_named_through_their_package_after_their_file() {
         files(&index, "binding_nomsgpack::Binding"),
         ["binding/binding_nomsgpack.go"]
     );
-    // Lock keys stay the file names.
+    // Pin keys stay the file names.
     let context = index.resolve("gin.Context").next().unwrap();
     assert_eq!(context.canonical_name(), "context::Context");
 

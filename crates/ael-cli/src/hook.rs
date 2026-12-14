@@ -418,7 +418,7 @@ mod tests {
                     spec_compile: ael_model::PhaseState::Ran,
                     static_graph: ael_model::PhaseState::Ran,
                     code_boundaries: ael_model::PhaseState::Ran,
-                    drift_and_locks: ael_model::PhaseState::Ran,
+                    drift_and_pins: ael_model::PhaseState::Ran,
                 },
                 incremental_base: None,
                 entities: 1,
@@ -456,11 +456,11 @@ mod tests {
         diag
     }
 
-    fn needs_lock(line: u64) -> AgentDiagnostic {
+    fn needs_pin(line: u64) -> AgentDiagnostic {
         diagnostic(
-            Rule::LockNeedsUpdate,
+            Rule::PinNeedsUpdate,
             Severity::Warning,
-            "signature of `Writer::write` on operation.write is not in `.ael/ael.lock`. Run `ael lock`.",
+            "signature of `Writer::write` on operation.write is not in `.ael/ael.pins`. Run `ael pin`.",
             line,
         )
     }
@@ -540,7 +540,7 @@ mod tests {
         // Resolution down to warnings still acknowledges the resolved rule.
         let mut state = HookSessionState::default();
         handle_post_tool_use(&evaluated(vec![error()]), &mut state).unwrap();
-        let warning = evaluated(vec![needs_lock(12)]);
+        let warning = evaluated(vec![needs_pin(12)]);
         let response = handle_post_tool_use(&warning, &mut state).unwrap();
         assert_eq!(
             response["hookSpecificOutput"]["additionalContext"],

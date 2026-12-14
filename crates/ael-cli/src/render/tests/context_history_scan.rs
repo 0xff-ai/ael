@@ -1,7 +1,7 @@
 use std::collections::BTreeSet;
 
 use ael_engine::{
-    AnchorLockKind, BoundWorkspace, ContextEnvelope, ContextOptions, ContextScope,
+    AnchorPinKind, BoundWorkspace, ContextEnvelope, ContextOptions, ContextScope,
     DEFAULT_HISTORY_COMMIT_LIMIT, Engine, EngineConfig, HistoryGitProvenance, HistoryReport,
     ProvenanceEvent, RepoScan, ScanOptions, ShowEntityDetail, ShowReport, SnippetOptions,
 };
@@ -326,7 +326,7 @@ security.Label(ref.component("vault").operation("unseal")) { sanitizes = [ref.in
 }
 
 #[test]
-fn context_test_file_checks_reverse_lookup_locked_badges_and_config_description() {
+fn context_test_file_checks_reverse_lookup_pinned_badges_and_config_description() {
     let (mut repo, mut engine) = engine_with(
         &kcl(r#"
 ael.Component("ledger") {
@@ -380,22 +380,22 @@ impl.Bind(ref.invariant("wal_before_balance")) {
         ],
     );
     repo.commit("baseline");
-    engine.lock().expect("lockfile generation");
+    engine.pin().expect("pinfile generation");
 
-    // The invariant's context marks the locked check, label and code anchors.
+    // The invariant's context marks the pinned check, label and code anchors.
     let inv_key = key(EntityKind::Invariant, "wal_before_balance");
     let test_env = engine
         .context(&[inv_key.to_string()], &ContextOptions::default())
         .unwrap();
     for (kind, file) in [
-        (AnchorLockKind::Verifier, "tests/ledger_tests.rs"),
-        (AnchorLockKind::Label, "src/ledger/mod.rs"),
+        (AnchorPinKind::Verifier, "tests/ledger_tests.rs"),
+        (AnchorPinKind::Label, "src/ledger/mod.rs"),
     ] {
         assert!(
             test_env
                 .resolved_anchors
                 .iter()
-                .any(|a| a.entity == inv_key && a.locked == Some(kind) && a.file == file),
+                .any(|a| a.entity == inv_key && a.pinned == Some(kind) && a.file == file),
             "missing {kind:?} anchor at {file}: {:?}",
             test_env.resolved_anchors
         );
@@ -403,9 +403,9 @@ impl.Bind(ref.invariant("wal_before_balance")) {
     assert_md(
         &render::context(&test_env),
         &[
-            "[LOCKED: verifier]",
-            "[LOCKED: label]",
-            "[LOCKED: signature]",
+            "[PINNED: verifier]",
+            "[PINNED: label]",
+            "[PINNED: signature]",
         ],
         &[],
     );
@@ -484,7 +484,7 @@ ael.Flow("hot_loop") {
             ("tests/hot_test.rs", "#[test]\nfn test_no_blocking() {}\n"),
         ],
     );
-    engine.lock().unwrap();
+    engine.pin().unwrap();
 
     let opts = ContextOptions {
         snippets: Some(SnippetOptions::default()),

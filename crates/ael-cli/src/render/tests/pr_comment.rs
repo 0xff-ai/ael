@@ -106,11 +106,11 @@ impl.Bind(ref.requirement("safe")) { verified_by = [impl.file("proof.txt")] }
     repo.with_kcl_mod("repo", &[])
         .spec("system.k", spec)
         .write("proof.txt", "ok");
-    engine(&repo).lock().unwrap();
+    engine(&repo).pin().unwrap();
     repo.commit("baseline evidence");
     repo.write("proof.txt", "changed");
     for comment in [comment_for(&repo), {
-        engine(&repo).lock().unwrap();
+        engine(&repo).pin().unwrap();
         comment_for(&repo)
     }] {
         for needle in [
@@ -122,7 +122,7 @@ impl.Bind(ref.requirement("safe")) { verified_by = [impl.file("proof.txt")] }
         ] {
             assert!(comment.contains(needle), "{comment}");
         }
-        assert!(!comment.contains("locked"));
+        assert!(!comment.contains("pinned"));
     }
     repo.spec(
         "system.k",
@@ -163,7 +163,7 @@ ael.Requirement("old") { title = "Offline mode", statement = "Work offline." }
             "tests/check.rs",
             "#[test]\nfn check_records() {assert!(true);}\n#[test]\nfn check_backup() {}\n",
         );
-    engine(&repo).lock().unwrap();
+    engine(&repo).pin().unwrap();
     repo.commit("baseline contracts");
     repo.remove(".ael/old.k")
         .spec(
@@ -174,7 +174,7 @@ ael.Requirement("old") { title = "Offline mode", statement = "Work offline." }
                 .replace(r#", impl.symbol("check_backup")"#, ""),
         )
         .write("tests/check.rs", "#[test]\nfn check_records() {}\n");
-    engine(&repo).lock().unwrap();
+    engine(&repo).pin().unwrap();
     let comment = comment_for(&repo);
     for needle in [
         "Offline mode",

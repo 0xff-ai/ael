@@ -344,22 +344,22 @@ pub struct SourceSlice {
     pub lines: Vec<String>,
 }
 
-/// Changes between the prior `.ael/ael.lock` and the newly written one: every added, removed,
+/// Changes between the prior `.ael/ael.pins` and the newly written one: every added, removed,
 /// or updated signature, verifier, and label, each of which needs review.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub struct LockDelta {
+pub struct PinDelta {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub items: Vec<String>,
 }
 
-/// Structured report returned by [`crate::Engine::lock`].
+/// Structured report returned by [`crate::Engine::pin`].
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct LockReport {
+pub struct PinReport {
     pub path: String,
     pub entities: usize,
     pub signatures: usize,
     pub verifiers: usize,
     pub labels: usize,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub delta: Option<LockDelta>,
+    pub delta: Option<PinDelta>,
 }

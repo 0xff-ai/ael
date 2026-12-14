@@ -9,7 +9,7 @@ use similar::{ChangeTag, TextDiff};
 
 use crate::render::code_list;
 use ael_engine::DiffReport;
-use ael_engine::drift::{LockedChangeKind, LockedChangeStatus};
+use ael_engine::drift::{PinnedChangeKind, PinnedChangeStatus};
 use ael_engine::git::{DiffTarget, GitRev};
 
 /// Keep authored text inside a single Markdown item, including multiline statements.
@@ -95,18 +95,18 @@ fn field_delta(field: &FieldChange) -> String {
     format!("**{label}** — {delta}")
 }
 
-fn proof(kind: LockedChangeKind, removed: bool, key: Option<&EntityKey>, location: &str) -> String {
+fn proof(kind: PinnedChangeKind, removed: bool, key: Option<&EntityKey>, location: &str) -> String {
     let label = match (kind, removed) {
-        (LockedChangeKind::Signature, _) => "Bound signature changed",
-        (LockedChangeKind::Label, true) => "Labeled code binding removed or redirected",
-        (LockedChangeKind::Label, false) => "Labeled code block modified",
+        (PinnedChangeKind::Signature, _) => "Bound signature changed",
+        (PinnedChangeKind::Label, true) => "Labeled code binding removed or redirected",
+        (PinnedChangeKind::Label, false) => "Labeled code block modified",
         (_, true) => "Verification binding removed or redirected",
-        (LockedChangeKind::VerifierSymbol, false) => {
+        (PinnedChangeKind::VerifierSymbol, false) => {
             return format!(
                 "**Verification test modified**{location}<br>Check that the assertion wasn't weakened."
             );
         }
-        (LockedChangeKind::VerifierFile, false) => {
+        (PinnedChangeKind::VerifierFile, false) => {
             let noun = key.map_or("promise", |k| k.kind.as_str());
             return format!(
                 "**Verification file modified**{location}<br>Check that the edit preserves the assertions supporting this {noun}."
@@ -167,14 +167,14 @@ fn breaking_item(
                 .map(|l| format!(" · {}:{}", escape(l.file.display()), l.line))
                 .unwrap_or_default();
             let kind = match rule {
-                Rule::DriftSignatureChanged => Some(LockedChangeKind::Signature),
-                Rule::DriftLabelModified => Some(LockedChangeKind::Label),
+                Rule::DriftSignatureChanged => Some(PinnedChangeKind::Signature),
+                Rule::DriftLabelModified => Some(PinnedChangeKind::Label),
                 Rule::DriftVerifierModified
                     if *verifier_kind == Some(ael_model::VerifierKind::File) =>
                 {
-                    Some(LockedChangeKind::VerifierFile)
+                    Some(PinnedChangeKind::VerifierFile)
                 }
-                Rule::DriftVerifierModified => Some(LockedChangeKind::VerifierSymbol),
+                Rule::DriftVerifierModified => Some(PinnedChangeKind::VerifierSymbol),
                 _ => None,
             };
             if let Some(kind) = kind {
@@ -236,19 +236,19 @@ pub fn pr_comment(report: &DiffReport) -> String {
             escape(&c.after)
         ));
     }
-    for c in &report.locked_changes {
-        let removed = c.status == LockedChangeStatus::RemovedOrRepointed;
+    for c in &report.pinned_changes {
+        let removed = c.status == PinnedChangeStatus::RemovedOrRepointed;
         if removed
             && last.contains(&c.entity)
             && matches!(
                 c.kind,
-                LockedChangeKind::VerifierSymbol | LockedChangeKind::VerifierFile
+                PinnedChangeKind::VerifierSymbol | PinnedChangeKind::VerifierFile
             )
         {
             continue;
         }
         let target = match c.kind {
-            LockedChangeKind::VerifierSymbol | LockedChangeKind::Signature => {
+            PinnedChangeKind::VerifierSymbol | PinnedChangeKind::Signature => {
                 escape(short_symbol_name(&c.target))
             }
             _ => escape(&c.target),
@@ -338,7 +338,7 @@ pub fn diff(report: &DiffReport, fail_on_breaking: bool) -> String {
         )
     } else if report.has_review_required() {
         (
-            "human review required for contract text or locked changes. This diff passes `--fail-on-breaking`.",
+            "human review required for contract text or pinned changes. This diff passes `--fail-on-breaking`.",
             "PASS (review required)",
         )
     } else if report
@@ -378,19 +378,19 @@ pub fn diff(report: &DiffReport, fail_on_breaking: bool) -> String {
         .map(SemanticEntryView::from_change)
         .collect();
 
-    let locked_changes: Vec<LockedChangeView<'_>> = report
-        .locked_changes
+    let pinned_changes: Vec<PinnedChangeView<'_>> = report
+        .pinned_changes
         .iter()
-        .map(|d| LockedChangeView {
+        .map(|d| PinnedChangeView {
             badge: match d.status {
-                LockedChangeStatus::Relocked => "re-locked",
-                LockedChangeStatus::RemovedOrRepointed => "removed/repointed",
+                PinnedChangeStatus::Repinned => "repinned",
+                PinnedChangeStatus::RemovedOrRepointed => "removed/repointed",
             },
             kind: match d.kind {
-                LockedChangeKind::Signature => "signature",
-                LockedChangeKind::VerifierSymbol => "verifier",
-                LockedChangeKind::VerifierFile => "verifier file",
-                LockedChangeKind::Label => "label",
+                PinnedChangeKind::Signature => "signature",
+                PinnedChangeKind::VerifierSymbol => "verifier",
+                PinnedChangeKind::VerifierFile => "verifier file",
+                PinnedChangeKind::Label => "label",
             },
             target_short: short_symbol_name(&d.target),
             entity: &d.entity,
@@ -425,7 +425,7 @@ pub fn diff(report: &DiffReport, fail_on_breaking: bool) -> String {
         gate: fail_on_breaking.then_some(gate),
         breaking_changes: &report.diff.breaking_changes,
         contract_text_changes: &report.diff.contract_text_changes,
-        locked_changes,
+        pinned_changes,
         active_changes: &report.active_changes,
         granularity_note,
         semantic_entries,
@@ -449,7 +449,7 @@ struct DiffTemplate<'a> {
     gate: Option<&'static str>,
     breaking_changes: &'a [BreakingChange],
     contract_text_changes: &'a [ContractTextChange],
-    locked_changes: Vec<LockedChangeView<'a>>,
+    pinned_changes: Vec<PinnedChangeView<'a>>,
     active_changes: &'a [Change],
     granularity_note: Option<String>,
     semantic_entries: Vec<SemanticEntryView>,
@@ -474,7 +474,7 @@ impl DiffTemplate<'_> {
     }
 }
 
-struct LockedChangeView<'a> {
+struct PinnedChangeView<'a> {
     badge: &'static str,
     kind: &'static str,
     target_short: String,

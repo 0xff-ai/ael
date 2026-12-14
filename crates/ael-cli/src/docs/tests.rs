@@ -185,7 +185,7 @@ fn doc_report_resolves_rule_slug_category_and_rejects_unknown() {
             .contains("verify/rerun-required")
     );
 
-    assert!(doc_markdown("lock", false).contains("lock/needs-update"));
+    assert!(doc_markdown("pin", false).contains("pin/needs-update"));
     let bind_cat = doc_report(&["bind".to_owned()], false).expect("bind rule category");
     assert_eq!(bind_cat.sections[0].kind, "rules");
     assert!(bind_cat.render_markdown().contains("bind/unowned-file"));

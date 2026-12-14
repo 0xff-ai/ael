@@ -12,7 +12,7 @@ pub use ael_model::diff::{
     BreakingChange, ContractTextChange, EntityChange, FieldChange, GraphDiff,
 };
 
-use crate::drift::LockedChange;
+use crate::drift::PinnedChange;
 use crate::git::{DiffTarget, GitRev};
 
 #[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema)]
@@ -128,7 +128,7 @@ fn waiver_changes(
     changes
 }
 
-/// Complete semantic diff, impact, locked-change, and code-drift report between two revisions.
+/// Complete semantic diff, impact, pinned-change, and code-drift report between two revisions.
 #[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct DiffReport {
     #[serde(default)]
@@ -145,7 +145,7 @@ pub struct DiffReport {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub active_changes: Vec<Change>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub locked_changes: Vec<LockedChange>,
+    pub pinned_changes: Vec<PinnedChange>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub waived_drift: Vec<WaivedDiagnostic>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -172,7 +172,7 @@ impl DiffReport {
             diff,
             drift_findings,
             active_changes: Vec::new(),
-            locked_changes: Vec::new(),
+            pinned_changes: Vec::new(),
             waived_drift: Vec::new(),
             unmatched_waivers: Vec::new(),
         }
@@ -181,7 +181,7 @@ impl DiffReport {
 
     /// Build a [`DiffReport`] from two compiled workspaces, validating head `Change` waivers,
     /// applying active head waivers to `drift_findings` before classifying breaking changes, and
-    /// attaching base-protected [`LockedChange`] entries.
+    /// attaching base-protected [`PinnedChange`] entries.
     #[must_use]
     pub(crate) fn from_workspaces(
         base: GitRev,
@@ -189,7 +189,7 @@ impl DiffReport {
         ws_a: &Workspace,
         ws_b: &Workspace,
         mut drift_findings: Vec<Diagnostic>,
-        locked_changes: Vec<LockedChange>,
+        pinned_changes: Vec<PinnedChange>,
         dedup: impl FnOnce(&mut Vec<Diagnostic>),
     ) -> Self {
         let mut seen_invalid: BTreeSet<(Option<EntityKey>, String)> = BTreeSet::new();
@@ -240,7 +240,7 @@ impl DiffReport {
             diff,
             drift_findings,
             active_changes: ws_b.active_changes.clone(),
-            locked_changes,
+            pinned_changes,
             waived_drift: waiver_report.waived,
             unmatched_waivers: waiver_report.unused_waivers,
         }
@@ -288,7 +288,7 @@ impl DiffReport {
             }
         }
         keys.extend(self.diff.contract_text_changes.iter().map(|c| &c.key));
-        keys.extend(self.locked_changes.iter().map(|c| &c.entity));
+        keys.extend(self.pinned_changes.iter().map(|c| &c.entity));
         keys.extend(
             self.waived_drift
                 .iter()
@@ -329,11 +329,11 @@ impl DiffReport {
         !self.diff.breaking_changes.is_empty()
     }
 
-    /// True if any advisory `review required` item (a contract text edit or a locked change) is
+    /// True if any advisory `review required` item (a contract text edit or a pinned change) is
     /// present in this diff.
     #[must_use]
     pub fn has_review_required(&self) -> bool {
-        !self.diff.contract_text_changes.is_empty() || !self.locked_changes.is_empty()
+        !self.diff.contract_text_changes.is_empty() || !self.pinned_changes.is_empty()
     }
 }
 #[cfg(test)]

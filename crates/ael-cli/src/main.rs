@@ -36,7 +36,7 @@ use serde_json::Value;
 use crate::daemon::client::{ClientError, DaemonPaths, ensure_daemon, stop_existing_daemon};
 use crate::daemon::protocol::{
     ApiErrorCode, ApiErrorDetail, CliContextRequest, CliContractsRequest, CliDiffRequest,
-    CliHistoryRequest, CliLockRequest, CliMapRequest, CliRpc, CliScanJsonlRequest, CliScanRequest,
+    CliHistoryRequest, CliMapRequest, CliPinRequest, CliRpc, CliScanJsonlRequest, CliScanRequest,
     CliShowRequest, DaemonInfo, ScanPath,
 };
 use crate::daemon::{
@@ -55,7 +55,7 @@ const EXIT_CODES: &[(u8, &str)] = &[
     (0, "pass"),
     (
         1,
-        "check or breaking-diff failure; `lock` refused (spec does not compile or anchors are unresolved); failed `doctor`; or `serve --status` when stopped",
+        "check or breaking-diff failure; `pin` refused (spec does not compile or anchors are unresolved); failed `doctor`; or `serve --status` when stopped",
     ),
     (
         USAGE_OR_LOOKUP_EXIT_CODE,
@@ -304,7 +304,7 @@ enum Commands {
     /// Print the system map: each component's ownership, forbids and statement, then the rules
     /// that apply across the system.
     ///
-    /// The header says whether `.ael/ael.lock` is present; the map does not check it. The map
+    /// The header says whether `.ael/ael.pins` is present; the map does not check it. The map
     /// ends with the commands to run next. It reads the spec only, never the code.
     Map {
         #[command(flatten)]
@@ -312,7 +312,7 @@ enum Commands {
     },
     /// Print the edit contract of each file: what to obey before you edit it.
     ///
-    /// A contract names the owning components, the imports and effects they forbid, the locked
+    /// A contract names the owning components, the imports and effects they forbid, the pinned
     /// code in the file, the invariants and constraints in scope, and the verifiers to run after
     /// editing.
     /// When no verifier covers the file, it lists the verifiers of its component. "Also in
@@ -331,7 +331,7 @@ enum Commands {
     ///
     /// Exit code 4 means some items in the batch failed; the others still print.
     History(HistoryArgs),
-    /// Check the code against `.ael/`: boundaries, anchors, verifiers, and lock.
+    /// Check the code against `.ael/`: boundaries, anchors, verifiers, and pins.
     ///
     /// Changes to a protected spec exit 3 (`spec/readonly`) pending human review.
     #[command(group(ArgGroup::new("check_format").args(["json", "sarif"])))]
@@ -363,8 +363,8 @@ enum Commands {
     },
     /// Compare two snapshots: structural breaks, drift, and review-required deltas.
     ///
-    /// Signatures, verifiers, and labels re-locked in `.ael/ael.lock`, and removed or repointed
-    /// base verifiers, are also `review required`; they come from the lock comparison, not the rules
+    /// Signatures, verifiers, and labels repinned in `.ael/ael.pins`, and removed or repointed
+    /// base verifiers, are also `review required`; they come from the pin comparison, not the rules
     /// below. Protect `/.ael/` with `CODEOWNERS`.
     #[command(after_long_help = render_change_rules_help())]
     Diff {
@@ -388,16 +388,16 @@ enum Commands {
     },
     /// Stream live architecture check results as the workspace changes.
     Watch(watch::WatchArgs),
-    /// Record accepted signature, label, and verifier hashes in `.ael/ael.lock`.
+    /// Record accepted signature, label, and verifier hashes in `.ael/ael.pins`.
     ///
-    /// The lockfile holds BLAKE3 hashes of the signatures of anchored code, of bound tests and proofs, and of `@ael-label` sections. It holds no code bodies.
+    /// The pinfile holds BLAKE3 hashes of the signatures of anchored code, of bound tests and proofs, and of `@ael-label` sections. It holds no code bodies.
     ///
-    /// The output lists each signature, verifier, and label that changed since the last lock. Review each one before you commit.
+    /// The output lists each signature, verifier, and label that changed since the last pin. Review each one before you commit.
     ///
-    /// `ael lock` refuses to write, and exits 1, while `.ael/` fails to compile or has `bind/broken-anchor` or `bind/missing-verifier` errors.
+    /// `ael pin` refuses to write, and exits 1, while `.ael/` fails to compile or has `bind/broken-anchor` or `bind/missing-verifier` errors.
     ///
-    /// The new lock is a `.ael/` change, so `ael check` asks to accept it when the base contains `.ael/`.
-    Lock {
+    /// The new pin file is a `.ael/` change, so `ael check` asks to accept it when the base contains `.ael/`.
+    Pin {
         /// Print JSON instead of text.
         #[arg(long)]
         json: bool,
@@ -699,7 +699,7 @@ fn main() -> ExitCode {
         other => {
             let policy = match &other {
                 Commands::Hook { .. } => CommandFailurePolicy::Hook,
-                Commands::Lock { .. } | Commands::Vet { .. } => {
+                Commands::Pin { .. } | Commands::Vet { .. } => {
                     CommandFailurePolicy::RejectInvalidSpec
                 }
                 Commands::Map { .. }
@@ -893,9 +893,9 @@ fn dispatch(
             }
             Ok(exit)
         }
-        Commands::Lock { json } => {
-            let report = call_or_local(root, use_daemon, &CliLockRequest {})?;
-            write_report(out, json, true, &report, || render::lock(&report))?;
+        Commands::Pin { json } => {
+            let report = call_or_local(root, use_daemon, &CliPinRequest {})?;
+            write_report(out, json, true, &report, || render::pin(&report))?;
             Ok(ExitCode::SUCCESS)
         }
         Commands::Diff {
@@ -1672,7 +1672,7 @@ fn command_error_code(err: &anyhow::Error) -> Option<ApiErrorCode> {
 }
 
 /// Map a structured command error to its CLI exit code according to the failing command's policy:
-/// a missing spec is a lookup error only for read commands, and a spec that `ael lock`
+/// a missing spec is a lookup error only for read commands, and a spec that `ael pin`
 /// or `ael vet` refuses is a failure the user fixes.
 fn command_error_exit(err: &anyhow::Error, policy: CommandFailurePolicy) -> ExitCode {
     if matches!(policy, CommandFailurePolicy::Hook) {
