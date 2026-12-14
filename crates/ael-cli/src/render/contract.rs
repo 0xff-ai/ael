@@ -43,15 +43,9 @@ fn item(contract: &EditContract, file: &str) -> String {
         })
         .join(" | ");
     let history = contract
-        .anchors
-        .iter()
-        .find(|anchor| anchor.operation.is_some())
-        .and_then(|anchor| {
-            anchor
-                .entities
-                .iter()
-                .find(|key| key.starts_with("operation."))
-        })
+        .operations
+        .keys()
+        .next()
         .or_else(|| {
             contract
                 .owners
@@ -75,10 +69,6 @@ fn item(contract: &EditContract, file: &str) -> String {
         },
         history: history.map(String::as_str),
         also_in_scope: contract.also_in_scope.groups(),
-        has_operations: contract
-            .anchors
-            .iter()
-            .any(|anchor| anchor.operation.is_some()),
     }
     .render()
     .expect("rendering edit contract to String is infallible")
@@ -92,5 +82,4 @@ struct ContractTemplate<'a> {
     owners: &'a str,
     history: Option<&'a str>,
     also_in_scope: [(&'static str, &'a [String]); 4],
-    has_operations: bool,
 }

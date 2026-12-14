@@ -3,6 +3,7 @@
 
 pub mod context;
 pub mod contract;
+pub mod dependency;
 pub mod git;
 pub mod history;
 pub mod map;
@@ -22,6 +23,7 @@ pub use contract::{
     ForbidRuleDto, ItemError, ItemErrorCode, LockState, OperationContractDto, OwnerRef, ScopeLevel,
     ScopedRuleDto,
 };
+pub use dependency::{DependencyDto, DependencyUsage, PartOrigin};
 pub use git::{
     GitCommitSummary, GitHistoryStatus, GitRefSummary, GitRevisions, GitState, MIN_SHALLOW_COMMITS,
 };
@@ -33,6 +35,10 @@ pub use history::{
 pub use map::{
     CorpusStatus, MapComponent, MapEffectForbid, MapLockStatus, MapReport, MapRule, one_line,
 };
+
+fn reference_ids(values: &[impl ToString]) -> Vec<String> {
+    values.iter().map(ToString::to_string).collect()
+}
 
 /// Coverage of public declarations in the indexed production source.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]

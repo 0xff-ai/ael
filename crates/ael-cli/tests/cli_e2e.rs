@@ -2215,7 +2215,7 @@ schema WorkerOp[comp: ael.ComponentRef, slug: str](ael.Operation):
     args.push("--json");
     let json: Value = serde_json::from_str(&ael_stdout(repo.root(), &args)).unwrap();
     assert_eq!(
-        json["items"][0]["contract"]["anchors"][0]["operation"]["extra"],
+        json["items"][0]["contract"]["operations"]["operation.fixture::tick"]["extra"],
         json!({"durability_stage": "media", "executor": "io_threads"})
     );
 }

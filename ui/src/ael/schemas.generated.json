@@ -1917,6 +1917,10 @@
           "owner": {
             "$ref": "#/$defs/EntityKey"
           },
+          "unit": {
+            "description": "Unit of the referenced measure, when it resolves in this graph.",
+            "type": ["string", "null"]
+          },
           "workload": {
             "type": "string"
           }
@@ -3351,6 +3355,7 @@
             "type": "array"
           },
           "lines": {
+            "description": "Inclusive source lines, or `[0, 0]` for an explicit file binding without a source index.",
             "items": {
               "format": "uint",
               "maximum": 18446744073709551615,
@@ -3364,18 +3369,15 @@
           "lock_state": {
             "$ref": "#/$defs/LockState"
           },
-          "operation": {
-            "anyOf": [
-              {
-                "$ref": "#/$defs/OperationContractDto"
+          "purposes": {
+            "additionalProperties": {
+              "items": {
+                "type": "string"
               },
-              {
-                "type": "null"
-              }
-            ]
-          },
-          "purpose": {
-            "type": ["string", "null"]
+              "type": "array"
+            },
+            "description": "Distinct purposes per owner. An owner with no purpose has no entry.",
+            "type": "object"
           },
           "signature": {
             "type": ["string", "null"]
@@ -3384,8 +3386,18 @@
             "type": "string"
           }
         },
-        "required": ["symbol", "lines", "entities", "signature", "lock_state", "operation"],
+        "required": ["symbol", "lines", "entities", "signature", "lock_state"],
         "type": "object"
+      },
+      "AssumptionStatus": {
+        "description": "Lifecycle status of an `Assumption` matching `schema/ael/reasoning.k`.",
+        "enum": ["active", "challenged"],
+        "type": "string"
+      },
+      "BoundOp": {
+        "description": "Comparison operator for a quantitative [`Bound`] matching `schema/ael/base.k`.",
+        "enum": ["<=", "<", ">=", ">", "=="],
+        "type": "string"
       },
       "BoundVerifierDto": {
         "additionalProperties": false,
@@ -3416,10 +3428,84 @@
         "required": ["entity", "kind", "target", "file", "line"],
         "type": "object"
       },
+      "CodeBindingDto": {
+        "additionalProperties": false,
+        "description": "A whole-file binding has no label and carries no implied signature or line number.",
+        "properties": {
+          "entity": {
+            "type": "string"
+          },
+          "label": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/CodeLabelDto"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "purpose": {
+            "type": ["string", "null"]
+          }
+        },
+        "required": ["entity"],
+        "type": "object"
+      },
+      "CodeLabelDto": {
+        "additionalProperties": false,
+        "properties": {
+          "line": {
+            "format": "uint",
+            "maximum": 18446744073709551615,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "tag": {
+            "type": "string"
+          }
+        },
+        "required": ["tag", "line"],
+        "type": "object"
+      },
+      "ConfigGate": {
+        "additionalProperties": false,
+        "description": "Conditional activation gate referencing one `Config` knob and its active values.",
+        "properties": {
+          "any_of": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "config": {
+            "$ref": "#/$defs/ConfigRef"
+          }
+        },
+        "required": ["config", "any_of"],
+        "type": "object"
+      },
+      "ConfigRef": {
+        "additionalProperties": false,
+        "description": "Kind-constrained reference to an entity whose [`EntityKind`] is enforced at compile time and\nvalidated on deserialization.",
+        "properties": {
+          "id": {
+            "$ref": "#/$defs/EntityId"
+          },
+          "kind": {
+            "enum": ["config"],
+            "type": "string"
+          }
+        },
+        "required": ["kind", "id"],
+        "type": "object"
+      },
       "ContractNoteCode": {
         "description": "Machine-readable code for a [`ContractNoteDto`].",
         "enum": [
           "unowned",
+          "source_unavailable",
           "tests_not_boundary_checked",
           "sibling_component_not_matched",
           "ignored_file"
@@ -3459,9 +3545,50 @@
         "required": ["entity", "via"],
         "type": "object"
       },
+      "DependencyDto": {
+        "additionalProperties": false,
+        "description": "A declared component edge with the origin of each referenced part.",
+        "properties": {
+          "from": {
+            "type": "string"
+          },
+          "observed_import_lines": {
+            "description": "One-based lines of indexed source imports resolving to this component.\nAbsent without a source index. An import does not establish a call or interface route.",
+            "items": {
+              "format": "uint",
+              "maximum": 18446744073709551615,
+              "minimum": 0,
+              "type": "integer"
+            },
+            "type": ["array", "null"],
+            "uniqueItems": true
+          },
+          "parts": {
+            "additionalProperties": {
+              "$ref": "#/$defs/PartOrigin"
+            },
+            "type": "object"
+          },
+          "purpose": {
+            "type": ["string", "null"]
+          },
+          "to": {
+            "type": "string"
+          },
+          "via": {
+            "description": "Only explicitly declared interfaces. A call alone cannot establish the route.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "required": ["from", "to"],
+        "type": "object"
+      },
       "EditContract": {
         "additionalProperties": false,
-        "description": "Local obligations for a repository file or directory.\n\nWraps [`ael_model::views::EditContract`] transparently on the wire while adding workspace\nprojection and Askama Markdown rendering.",
+        "description": "Local obligations for a repository file or directory.\n\nWraps [`ael_model::views::EditContract`] transparently on the wire while adding workspace\nprojection.",
         "properties": {
           "also_in_scope": {
             "$ref": "#/$defs/AlsoInScopeDto",
@@ -3473,8 +3600,22 @@
             },
             "type": "array"
           },
+          "assumptions": {
+            "description": "One definition for each resolved assumption referenced by the file's invariants.",
+            "items": {
+              "$ref": "#/$defs/HistoryAssumption"
+            },
+            "type": "array"
+          },
           "boundaries_enforced": {
             "type": "boolean"
+          },
+          "code_bindings": {
+            "description": "Code attached to the whole file or a labeled section, independent of symbol ownership.",
+            "items": {
+              "$ref": "#/$defs/CodeBindingDto"
+            },
+            "type": "array"
           },
           "component_verifiers": {
             "description": "Verifiers of the owning components and of the rules scoped to them. Filled only when no\nverifier covers this file.",
@@ -3492,6 +3633,12 @@
           "decisions": {
             "items": {
               "$ref": "#/$defs/DecisionRefDto"
+            },
+            "type": "array"
+          },
+          "dependencies": {
+            "items": {
+              "$ref": "#/$defs/DependencyDto"
             },
             "type": "array"
           },
@@ -3524,6 +3671,13 @@
               "$ref": "#/$defs/ContractNoteDto"
             },
             "type": "array"
+          },
+          "operations": {
+            "additionalProperties": {
+              "$ref": "#/$defs/OperationContractDto"
+            },
+            "description": "One body per operation, keyed by the IDs in `anchors` and `code_bindings`.",
+            "type": "object"
           },
           "owners": {
             "items": {
@@ -3622,10 +3776,52 @@
         "required": ["entity", "title", "effects"],
         "type": "object"
       },
+      "EntityId": {
+        "description": "Validated non-empty canonical entity slug (`Entity.id`).",
+        "type": "string"
+      },
+      "EntityKey": {
+        "additionalProperties": false,
+        "description": "Stable canonical identifier for an entity across renames and file moves.",
+        "properties": {
+          "id": {
+            "$ref": "#/$defs/EntityId"
+          },
+          "kind": {
+            "$ref": "#/$defs/EntityKind"
+          }
+        },
+        "required": ["kind", "id"],
+        "type": "object"
+      },
+      "EntityKind": {
+        "description": "The 13 canonical entity kinds in AEL.",
+        "enum": [
+          "requirement",
+          "constraint",
+          "invariant",
+          "measure",
+          "component",
+          "interface",
+          "state",
+          "operation",
+          "flow",
+          "config",
+          "decision",
+          "tradeoff",
+          "assumption"
+        ],
+        "type": "string"
+      },
       "FileKind": {
         "description": "Classification of a file or directory target in an [`EditContract`].",
         "enum": ["directory", "source", "test", "other"],
         "type": "string"
+      },
+      "FiniteF64": {
+        "description": "Finite 64-bit floating-point value (rejects `NaN` and `±inf`, enabling total `Eq`/`Ord`/`Hash`).",
+        "format": "double",
+        "type": "number"
       },
       "ForbidRuleDto": {
         "additionalProperties": false,
@@ -3648,6 +3844,29 @@
           }
         },
         "required": ["target", "declared_by", "reason", "per"],
+        "type": "object"
+      },
+      "HistoryAssumption": {
+        "additionalProperties": false,
+        "description": "A referenced assumption and the consequence of relying on it.",
+        "properties": {
+          "if_broken": {
+            "type": "string"
+          },
+          "key": {
+            "$ref": "#/$defs/EntityKey"
+          },
+          "statement": {
+            "type": "string"
+          },
+          "status": {
+            "$ref": "#/$defs/AssumptionStatus"
+          },
+          "title": {
+            "type": "string"
+          }
+        },
+        "required": ["key", "title", "statement", "if_broken", "status"],
         "type": "object"
       },
       "ItemError": {
@@ -3674,10 +3893,36 @@
         "enum": ["unavailable", "match", "unlocked", "signature_changed"],
         "type": "string"
       },
+      "MeasureRef": {
+        "additionalProperties": false,
+        "description": "Kind-constrained reference to an entity whose [`EntityKind`] is enforced at compile time and\nvalidated on deserialization.",
+        "properties": {
+          "id": {
+            "$ref": "#/$defs/EntityId"
+          },
+          "kind": {
+            "enum": ["measure"],
+            "type": "string"
+          }
+        },
+        "required": ["kind", "id"],
+        "type": "object"
+      },
       "OperationContractDto": {
         "additionalProperties": false,
-        "description": "Operation contract details attached to an anchored symbol.",
+        "description": "Caller contract for one operation bound to a file.",
         "properties": {
+          "description": {
+            "type": ["string", "null"]
+          },
+          "direct_effects": {
+            "description": "Effects declared here. Restrictions inherited from callers apply to the file separately.",
+            "items": {
+              "$ref": "#/$defs/Effect"
+            },
+            "type": "array",
+            "uniqueItems": true
+          },
           "errors": {
             "additionalProperties": {
               "type": "string"
@@ -3700,11 +3945,32 @@
             },
             "type": "array"
           },
+          "preserves": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "rationale": {
+            "type": ["string", "null"]
+          },
+          "satisfies": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
           "statement": {
             "type": "string"
           },
           "title": {
             "type": "string"
+          },
+          "when": {
+            "items": {
+              "$ref": "#/$defs/ConfigGate"
+            },
+            "type": "array"
           }
         },
         "required": ["title", "statement", "pre", "post", "errors"],
@@ -3738,20 +4004,94 @@
         "required": ["entity", "glob", "primary"],
         "type": "object"
       },
+      "ParsedBound": {
+        "additionalProperties": false,
+        "description": "Quantitative threshold bound declared on a `Requirement`, `Constraint`, or `Invariant`.",
+        "properties": {
+          "limit": {
+            "$ref": "#/$defs/FiniteF64"
+          },
+          "measure": {
+            "$ref": "#/$defs/MeasureRef"
+          },
+          "op": {
+            "$ref": "#/$defs/BoundOp"
+          },
+          "owner": {
+            "$ref": "#/$defs/EntityKey"
+          },
+          "unit": {
+            "description": "Unit of the referenced measure, when it resolves in this graph.",
+            "type": ["string", "null"]
+          },
+          "workload": {
+            "type": "string"
+          }
+        },
+        "required": ["owner", "measure", "op", "limit"],
+        "type": "object"
+      },
+      "PartOrigin": {
+        "additionalProperties": false,
+        "description": "A part can be named in `Use.parts`, called by an operation, or both.",
+        "properties": {
+          "declared": {
+            "description": "Listed in Use.parts.",
+            "type": "boolean"
+          },
+          "declared_callers": {
+            "description": "Local operations declaring this part in Operation.calls, independent of source observations.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "uniqueItems": true
+          }
+        },
+        "required": ["declared"],
+        "type": "object"
+      },
       "ScopeLevel": {
         "description": "Specificity level at which a rule applies to a file.",
-        "enum": ["symbol", "component", "ancestor"],
-        "type": "string"
+        "oneOf": [
+          {
+            "enum": ["symbol", "component", "ancestor"],
+            "type": "string"
+          },
+          {
+            "const": "binding",
+            "description": "Local code identified by a whole-file or label binding.",
+            "type": "string"
+          }
+        ]
       },
       "ScopedRuleDto": {
         "additionalProperties": false,
-        "description": "Invariant or constraint scoped to a file's symbol, owning component, or ancestor component.",
+        "description": "Invariant or constraint scoped to bound code, the owning component, or an ancestor.",
         "properties": {
+          "assumes": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "bounds": {
+            "items": {
+              "$ref": "#/$defs/ParsedBound"
+            },
+            "type": "array"
+          },
           "category": {
             "type": "string"
           },
+          "description": {
+            "type": ["string", "null"]
+          },
           "entity": {
             "type": "string"
+          },
+          "rationale": {
+            "type": ["string", "null"]
           },
           "scope": {
             "$ref": "#/$defs/ScopeLevel"
@@ -3764,6 +4104,12 @@
           },
           "via": {
             "type": "string"
+          },
+          "when": {
+            "items": {
+              "$ref": "#/$defs/ConfigGate"
+            },
+            "type": "array"
           }
         },
         "required": ["entity", "title", "category", "statement", "scope", "via"],
@@ -4000,7 +4346,7 @@
       },
       "HistoryAssumption": {
         "additionalProperties": false,
-        "description": "Live `Assumption` linked to an entity or one of its governing `Decision`s.",
+        "description": "A referenced assumption and the consequence of relying on it.",
         "properties": {
           "if_broken": {
             "type": "string"
@@ -4303,6 +4649,10 @@
           "owner": {
             "$ref": "#/$defs/EntityKey"
           },
+          "unit": {
+            "description": "Unit of the referenced measure, when it resolves in this graph.",
+            "type": ["string", "null"]
+          },
           "workload": {
             "type": "string"
           }
@@ -4590,7 +4940,7 @@
       },
       "HistoryAssumption": {
         "additionalProperties": false,
-        "description": "Live `Assumption` linked to an entity or one of its governing `Decision`s.",
+        "description": "A referenced assumption and the consequence of relying on it.",
         "properties": {
           "if_broken": {
             "type": "string"
@@ -4733,6 +5083,10 @@
           },
           "owner": {
             "$ref": "#/$defs/EntityKey"
+          },
+          "unit": {
+            "description": "Unit of the referenced measure, when it resolves in this graph.",
+            "type": ["string", "null"]
           },
           "workload": {
             "type": "string"
@@ -4994,6 +5348,44 @@
   },
   "MapReport": {
     "$defs": {
+      "BoundOp": {
+        "description": "Comparison operator for a quantitative [`Bound`] matching `schema/ael/base.k`.",
+        "enum": ["<=", "<", ">=", ">", "=="],
+        "type": "string"
+      },
+      "ConfigGate": {
+        "additionalProperties": false,
+        "description": "Conditional activation gate referencing one `Config` knob and its active values.",
+        "properties": {
+          "any_of": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "config": {
+            "$ref": "#/$defs/ConfigRef"
+          }
+        },
+        "required": ["config", "any_of"],
+        "type": "object"
+      },
+      "ConfigRef": {
+        "additionalProperties": false,
+        "description": "Kind-constrained reference to an entity whose [`EntityKind`] is enforced at compile time and\nvalidated on deserialization.",
+        "properties": {
+          "id": {
+            "$ref": "#/$defs/EntityId"
+          },
+          "kind": {
+            "enum": ["config"],
+            "type": "string"
+          }
+        },
+        "required": ["kind", "id"],
+        "type": "object"
+      },
       "CorpusStatus": {
         "description": "Whether all available spec directories compiled successfully.",
         "enum": ["complete", "partial"],
@@ -5003,6 +5395,48 @@
         "description": "Runtime hazard classification for `Operation.effects` and `Flow.effects`.",
         "enum": ["blocking", "allocates", "io", "unsafe"],
         "type": "string"
+      },
+      "EntityId": {
+        "description": "Validated non-empty canonical entity slug (`Entity.id`).",
+        "type": "string"
+      },
+      "EntityKey": {
+        "additionalProperties": false,
+        "description": "Stable canonical identifier for an entity across renames and file moves.",
+        "properties": {
+          "id": {
+            "$ref": "#/$defs/EntityId"
+          },
+          "kind": {
+            "$ref": "#/$defs/EntityKind"
+          }
+        },
+        "required": ["kind", "id"],
+        "type": "object"
+      },
+      "EntityKind": {
+        "description": "The 13 canonical entity kinds in AEL.",
+        "enum": [
+          "requirement",
+          "constraint",
+          "invariant",
+          "measure",
+          "component",
+          "interface",
+          "state",
+          "operation",
+          "flow",
+          "config",
+          "decision",
+          "tradeoff",
+          "assumption"
+        ],
+        "type": "string"
+      },
+      "FiniteF64": {
+        "description": "Finite 64-bit floating-point value (rejects `NaN` and `±inf`, enabling total `Eq`/`Ord`/`Hash`).",
+        "format": "double",
+        "type": "number"
       },
       "MapComponent": {
         "additionalProperties": false,
@@ -5064,8 +5498,24 @@
         "additionalProperties": false,
         "description": "A constraint or a system-wide invariant.",
         "properties": {
+          "assumes": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "bounds": {
+            "items": {
+              "$ref": "#/$defs/ParsedBound"
+            },
+            "type": "array"
+          },
           "category": {
             "type": "string"
+          },
+          "description": {
+            "description": "A description can qualify the statement with runtime exceptions.",
+            "type": ["string", "null"]
           },
           "entity": {
             "type": "string"
@@ -5080,9 +5530,57 @@
           "statement": {
             "description": "The statement on one line.",
             "type": "string"
+          },
+          "when": {
+            "items": {
+              "$ref": "#/$defs/ConfigGate"
+            },
+            "type": "array"
           }
         },
         "required": ["entity", "statement"],
+        "type": "object"
+      },
+      "MeasureRef": {
+        "additionalProperties": false,
+        "description": "Kind-constrained reference to an entity whose [`EntityKind`] is enforced at compile time and\nvalidated on deserialization.",
+        "properties": {
+          "id": {
+            "$ref": "#/$defs/EntityId"
+          },
+          "kind": {
+            "enum": ["measure"],
+            "type": "string"
+          }
+        },
+        "required": ["kind", "id"],
+        "type": "object"
+      },
+      "ParsedBound": {
+        "additionalProperties": false,
+        "description": "Quantitative threshold bound declared on a `Requirement`, `Constraint`, or `Invariant`.",
+        "properties": {
+          "limit": {
+            "$ref": "#/$defs/FiniteF64"
+          },
+          "measure": {
+            "$ref": "#/$defs/MeasureRef"
+          },
+          "op": {
+            "$ref": "#/$defs/BoundOp"
+          },
+          "owner": {
+            "$ref": "#/$defs/EntityKey"
+          },
+          "unit": {
+            "description": "Unit of the referenced measure, when it resolves in this graph.",
+            "type": ["string", "null"]
+          },
+          "workload": {
+            "type": "string"
+          }
+        },
+        "required": ["owner", "measure", "op", "limit"],
         "type": "object"
       }
     },
@@ -6504,6 +7002,10 @@
           },
           "owner": {
             "$ref": "#/$defs/EntityKey"
+          },
+          "unit": {
+            "description": "Unit of the referenced measure, when it resolves in this graph.",
+            "type": ["string", "null"]
           },
           "workload": {
             "type": "string"
@@ -9482,6 +9984,10 @@
           },
           "owner": {
             "$ref": "#/$defs/EntityKey"
+          },
+          "unit": {
+            "description": "Unit of the referenced measure, when it resolves in this graph.",
+            "type": ["string", "null"]
           },
           "workload": {
             "type": "string"
