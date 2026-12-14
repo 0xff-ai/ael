@@ -74,7 +74,7 @@ ext.AelState(ref.component("ael_engine"), "spec_lockfile_store") {
     access = "owner_only"
     concurrency = "atomic"
     fs_containment = "dir_fd_nofollow"
-    containment_note = "SpecDir traverses every path segment under `.ael/` via Unix `openat`/`O_NOFOLLOW` and persists via exclusive temp file + `renameat`."
+    containment_note = "SpecDir traverses every path segment under `.ael/` with Unix directory descriptors or Windows handles denying delete sharing and persists via atomic replacement."
     preserves = [ref.invariant("spec_fs_symlink_containment")]
 }
 
@@ -97,8 +97,8 @@ ael.Invariant("readonly_spec_fail_closed") {
 }
 
 ael.Invariant("spec_fs_symlink_containment") {
-    title = "Directory-fd O_NOFOLLOW containment on `.ael/` I/O"
-    statement = "`SpecDir` and `read_lock`/`write_lock` reject symlinks, FIFOs, and `..` traversal across every path segment under `.ael/` and write through exclusive temp files + atomic `renameat`."
+    title = "Directory handle containment on `.ael/` I/O"
+    statement = "`SpecDir` and `read_lock`/`write_lock` reject symlinks, FIFOs, and `..` traversal across every path segment under `.ael/` and write through exclusive temp files and atomic replacement."
     rationale = "Prevents symlink escapes or TOCTOU races from redirecting `.ael/ael.lock` or spec mutations outside the repository."
     category = "security"
     scope = [ref.component("ael_engine")]
@@ -243,9 +243,9 @@ ext.AelOp(ref.component("ael_engine"), "build_context_envelope") {
 }
 
 ael.Decision("dir_fd_spec_containment") {
-    title = "Directory-fd O_NOFOLLOW containment for `.ael/` mutations"
-    statement = "Route all `.ael/` file reads, writes, deletes, and lockfile persistence through `SpecDir` using Unix `openat`/`O_NOFOLLOW`, `statat`/`SYMLINK_NOFOLLOW`, and atomic `renameat`."
-    rationale = "Path-string canonicalization checks suffer from TOCTOU symlink swaps between check and write; holding directory fds with `O_NOFOLLOW` closes the race at the kernel boundary."
+    title = "Directory handle containment for `.ael/` mutations"
+    statement = "Route all `.ael/` file reads, writes, deletes, and lockfile persistence through `SpecDir` using `openat` with `O_NOFOLLOW` on Unix or pinned directory handles and reparse point checks on Windows. Publish writes by atomic replacement."
+    rationale = "Path-string canonicalization checks suffer from TOCTOU symlink swaps between check and write; holding directory handles keeps the write inside the verified parent."
     governs = [ref.component("ael_engine")]
     assumes = [ref.assumption("unix_host_enforces_nofollow_and_uid_mode")]
     rejected_alternatives = {

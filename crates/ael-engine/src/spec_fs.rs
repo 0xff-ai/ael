@@ -294,9 +294,13 @@ impl<'a> SpecDir<'a> {
     }
 }
 
-#[cfg(not(unix))]
-compile_error!("ael requires a Unix target for O_NOFOLLOW/dirfd containment");
+#[cfg(windows)]
+#[path = "windows.rs"]
+pub mod windows;
+#[cfg(windows)]
+use windows as platform;
 
+#[cfg(unix)]
 mod platform {
     use std::fs;
     use std::io::{Read as _, Write as _};

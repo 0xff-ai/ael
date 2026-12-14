@@ -70,6 +70,7 @@ tree-sitter-python = "0.25"
 tree-sitter-rust = "0.24"
 tree-sitter-typescript = "0.23"
 walkdir = "3"
+windows-sys = "0.61"
 
 [workspace.lints.clippy]
 all = { level = "warn", priority = -1 }

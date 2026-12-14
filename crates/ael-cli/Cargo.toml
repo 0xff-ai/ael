@@ -36,13 +36,19 @@ inquire.workspace = true
 itertools.workspace = true
 owo-colors.workspace = true
 reqwest.workspace = true
-rustix.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 similar.workspace = true
 strum.workspace = true
 tempfile.workspace = true
 tokio = { workspace = true, features = ["rt-multi-thread", "net", "process", "sync", "time", "signal", "macros", "io-util"] }
+
+[target.'cfg(unix)'.dependencies]
+rustix.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+getrandom = "0.4"
+windows-sys = { workspace = true, features = ["Win32_System_Threading"] }
 
 [dev-dependencies]
 ael-testkit.workspace = true

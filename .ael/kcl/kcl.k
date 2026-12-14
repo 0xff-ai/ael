@@ -35,7 +35,7 @@ ext.AelContract("kcl_compiler_api") {
 
 ext.AelState(ref.component("ael_kcl"), "portable_compile_cache") {
     title = "Portable on-disk KCL compile cache"
-    statement = "Content-addressed cache (`ael-kcl-workspace-v2`) storing serialized Workspace snapshots keyed by BLAKE3 hash of staged input bytes."
+    statement = "Unix-only content-addressed cache (`ael-kcl-workspace-v2`) storing serialized Workspace snapshots keyed by BLAKE3 hash of staged input bytes."
     form = "cache"
     persistence = "disk"
     access = "owner_only"

@@ -1,6 +1,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::{self, Write};
 use std::num::{NonZeroU64, NonZeroUsize};
+#[cfg(unix)]
 use std::os::unix::fs::MetadataExt as _;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -15,7 +16,6 @@ use clap::Args;
 use fs_err as fs;
 use itertools::Itertools as _;
 use serde::Serialize;
-use tokio::signal::unix::{SignalKind, signal};
 
 #[derive(Args)]
 pub(crate) struct WatchArgs {
@@ -53,8 +53,8 @@ pub(crate) fn run(root: &Path, args: WatchArgs) -> Result<ExitCode> {
 }
 
 async fn stream(engine: &mut Engine, args: WatchArgs) -> Result<()> {
-    let mut interrupt = signal(SignalKind::interrupt())?;
-    let mut terminate = signal(SignalKind::terminate())?;
+    let shutdown = crate::daemon::wait_for_signal(false);
+    tokio::pin!(shutdown);
     let mut polls = tokio::time::interval(Duration::from_millis(args.interval_ms.get()));
     let options = CheckOptions {
         strict: args.strict,
@@ -70,8 +70,7 @@ async fn stream(engine: &mut Engine, args: WatchArgs) -> Result<()> {
     loop {
         tokio::select! {
             biased;
-            _ = interrupt.recv() => return Ok(()),
-            _ = terminate.recv() => return Ok(()),
+            result = &mut shutdown => return Ok(result?),
             _ = polls.tick() => {}
         }
 
@@ -169,12 +168,21 @@ struct WorkspaceState {
 }
 
 #[derive(PartialEq, Eq)]
+#[cfg(unix)]
 struct FileStamp {
     device: u64,
     inode: u64,
     size: u64,
     modified: (i64, i64),
     changed: (i64, i64),
+}
+
+#[cfg(windows)]
+#[derive(PartialEq, Eq)]
+struct FileStamp {
+    size: u64,
+    modified: SystemTime,
+    created: SystemTime,
 }
 
 impl WorkspaceState {
@@ -228,12 +236,19 @@ fn collect_files(
         } else {
             files.insert(
                 path,
+                #[cfg(unix)]
                 FileStamp {
                     device: metadata.dev(),
                     inode: metadata.ino(),
                     size: metadata.size(),
                     modified: (metadata.mtime(), metadata.mtime_nsec()),
                     changed: (metadata.ctime(), metadata.ctime_nsec()),
+                },
+                #[cfg(windows)]
+                FileStamp {
+                    size: metadata.len(),
+                    modified: metadata.modified()?,
+                    created: metadata.created()?,
                 },
             );
         }
