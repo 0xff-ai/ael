@@ -87,7 +87,7 @@ _Legend: {{ legend }}._
 
 ## Governing decisions
 {%- for decision in view.decisions %}
-- `{{ decision.key }}` — {{ decision.statement.replace("\n", " ") }} (`ael history {{ decision.key }}`)
+- `{{ decision.key }}` — {{ decision.title.replace("\n", " ") }} (`ael history {{ decision.key }}`)
 {%- endfor %}
 {%- endif %}
 
