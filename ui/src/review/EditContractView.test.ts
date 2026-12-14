@@ -27,6 +27,7 @@ const single = (patch: Partial<EditContract> = {}): EditContractBatch => ({
       file: 'crates/ael-engine/src/lib.rs',
       contract: {
         kind: 'source',
+        ownership: 'owned',
         exists: true,
         boundaries_enforced: true,
         owners: [{ entity: 'component.ael_engine', glob: 'crates/ael-engine/**', primary: true }],
@@ -413,4 +414,18 @@ it('names an incomplete symbol index in the reader’s words', () => {
   const rendered = text({ ...single(), corpus_status: 'partial' });
   expect(rendered).toContain('incomplete symbol index');
   expect(rendered).not.toContain('corpus');
+});
+
+it('keeps component tests alongside direct evidence', () => {
+  const test = { kind: 'file', file: null, line: null };
+  const rendered = text(
+    single({
+      verifiers: [
+        { ...test, entity: 'operation.ael_engine::run_check', target: 'tests/direct.rs' },
+      ],
+      component_verifiers: [{ ...test, entity: 'invariant.all', target: 'tests/inherited.rs' }],
+    }),
+  );
+  expect(rendered).toContain('tests/direct.rs');
+  expect(rendered).toContain('tests/inherited.rs');
 });

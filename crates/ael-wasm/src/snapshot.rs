@@ -433,11 +433,8 @@ impl SnapshotProjection<'_> {
                 .into_iter()
                 .filter(|v| v.file.as_deref() != Some(file)),
         );
-        let component_verifiers = if verifiers.is_empty() {
-            declared_verifiers(graph, rules.component_verifier_owners(graph, &primary))
-        } else {
-            Vec::new()
-        };
+        let component_verifiers =
+            declared_verifiers(graph, rules.component_verifier_owners(graph, &primary));
 
         for owner_key in owner_keys {
             if let Some(origin_map) = self.forbidden_origins.get(owner_key) {
@@ -461,13 +458,6 @@ impl SnapshotProjection<'_> {
                 message: "This snapshot has no source for the declared path.".to_owned(),
             });
         }
-        if owners.is_empty() && !file.starts_with(".ael/") {
-            notes.push(ContractNoteDto {
-                code: ContractNoteCode::Unowned,
-                message: format!("No component owns `{file}` via `impl.Bind.owns`."),
-            });
-        }
-
         let kind = if file.starts_with(".ael/") {
             FileKind::Other
         } else {
@@ -475,6 +465,11 @@ impl SnapshotProjection<'_> {
         };
 
         let mut contract = EditContract {
+            ownership: if exists {
+                ael_model::views::contract::OwnershipOutcome::NonSource
+            } else {
+                ael_model::views::contract::OwnershipOutcome::SourceUnavailable
+            },
             kind,
             exists,
             owners,

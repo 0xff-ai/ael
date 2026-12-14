@@ -98,11 +98,26 @@ impl UnverifiedGap {
     }
 }
 
+/// Production ownership eligibility is independent of which globs match a path.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+pub enum OwnershipOutcome {
+    Owned,
+    UnownedWillFail,
+    Ignored,
+    Test,
+    NonSource,
+    Directory,
+    SourceUnavailable,
+}
+
 /// Local obligations for a repository file or directory.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct EditContract {
     pub kind: FileKind,
+    pub ownership: OwnershipOutcome,
     pub exists: bool,
     pub owners: Vec<OwnerRef>,
     pub boundaries_enforced: bool,
@@ -131,8 +146,7 @@ pub struct EditContract {
     pub assumptions: Vec<HistoryAssumption>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub verifiers: Vec<BoundVerifierDto>,
-    /// Verifiers of the owning components and of the rules scoped to them. Filled only when no
-    /// verifier covers this file.
+    /// Verifiers of the owning components and of the rules scoped to them.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub component_verifiers: Vec<BoundVerifierDto>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]

@@ -213,7 +213,7 @@ impl<'a> ScopedRules<'a> {
         bindings.chain(preserved)
     }
 
-    /// Fall back to the file's owners and their rules only when direct verifiers are absent.
+    /// Include the owning components and inherited rules independently of direct evidence.
     pub fn component_verifier_owners<'s>(
         &'s self,
         graph: &'s Graph,
@@ -222,15 +222,16 @@ impl<'a> ScopedRules<'a> {
         // A more specific path may have won the display slot for the same rule.
         let rules = self
             .invariants
-            .keys()
-            .chain(self.constraints.keys())
-            .copied()
-            .filter(|key| {
-                graph
-                    .outgoing(key)
-                    .iter()
-                    .any(|edge| edge.rel == EdgeRel::Scope && primary.contains(&edge.dst))
-            });
+            .iter()
+            .chain(&self.constraints)
+            .filter(|(key, rule)| {
+                rule.scope == ScopeLevel::Ancestor
+                    || graph
+                        .outgoing(key)
+                        .iter()
+                        .any(|edge| edge.rel == EdgeRel::Scope && primary.contains(&edge.dst))
+            })
+            .map(|(&key, _)| key);
         primary.iter().copied().chain(rules)
     }
 }

@@ -306,3 +306,31 @@ fn inspect_follows_reverse_edges_without_expanding_neighbors() {
         )
     );
 }
+
+#[test]
+fn contracts_warn_only_for_unowned_production_files() {
+    let repo = portable_repo();
+    let manifest = std::fs::read_to_string(repo.path(".ael/kcl.mod")).unwrap();
+    repo.spec(
+        "kcl.mod",
+        &format!("{manifest}\n[ael]\nignore = [\"generated/**\"]\n"),
+    );
+    for (path, expected) in [
+        ("new.rs", "unowned_will_fail"),
+        ("src/new.rs", "owned"),
+        ("tests/new.rs", "test"),
+        ("generated/new.rs", "ignored"),
+        ("notes.md", "non_source"),
+    ] {
+        let wire: serde_json::Value =
+            serde_json::from_str(&ael_stdout(repo.root(), &["contract", path, "--json"])).unwrap();
+        let contract = &wire["items"][0]["contract"];
+        assert_eq!(contract["ownership"], expected, "{path}");
+        let markdown = ael_stdout(repo.root(), &["contract", path]);
+        assert_eq!(
+            markdown.contains("bind/unowned-file"),
+            expected == "unowned_will_fail",
+            "{markdown}"
+        );
+    }
+}

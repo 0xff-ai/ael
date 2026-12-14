@@ -9,6 +9,7 @@ use ael_ast::{
     glob_matches, glob_specificity, normalize_rel_path, normalize_repo_path, supported_source,
 };
 use ael_model::views::DependencyDto;
+pub use ael_model::views::contract::OwnershipOutcome;
 use ael_model::views::contract::{CodeBindingDto, OwnerScope, ScopedRules};
 pub use ael_model::views::{
     AlsoInScopeDto, AnchoredSymbolDto, BoundVerifierDto, ContractNoteCode, ContractNoteDto,
@@ -316,20 +317,26 @@ impl<'b, 'a> ContractWorkspace<'b, 'a> {
             PathState::File if indexed => FileKind::Source,
             _ => file_kind_for_path(file, excluded_from_production),
         };
-        let supported = supported_source(file);
-        let ignored = state != PathState::Directory
-            && !indexed
-            && (excluded_from_production
-                || (kind != FileKind::Other && !supported)
-                || (kind == FileKind::Source
-                    && supported
-                    && self.git_excludes(file).unwrap_or_default()));
-        let boundaries_enforced = !file_owners.is_empty()
-            && match state {
-                PathState::File => indexed,
-                PathState::Directory => true,
-                PathState::Prospective => kind == FileKind::Source && supported && !ignored,
-            };
+        let ownership = match kind {
+            FileKind::Directory => OwnershipOutcome::Directory,
+            FileKind::Test => OwnershipOutcome::Test,
+            FileKind::Other => OwnershipOutcome::NonSource,
+            FileKind::Source
+                if !indexed
+                    && (excluded_from_production
+                        || !supported_source(file)
+                        || self.git_excludes(file).unwrap_or_default()) =>
+            {
+                OwnershipOutcome::Ignored
+            }
+            FileKind::Source if file_owners.is_empty() => OwnershipOutcome::UnownedWillFail,
+            FileKind::Source => OwnershipOutcome::Owned,
+        };
+        let boundaries_enforced = match state {
+            PathState::File => indexed && !file_owners.is_empty(),
+            PathState::Directory => !file_owners.is_empty(),
+            PathState::Prospective => ownership == OwnershipOutcome::Owned,
+        };
         let owners: BTreeMap<_, _> = owner_globs
             .into_iter()
             .map(|(key, glob)| (key, scope.owner(graph, key, glob)))
@@ -396,11 +403,8 @@ impl<'b, 'a> ContractWorkspace<'b, 'a> {
                 }
             }
         }
-        let component_verifiers = if verifiers.is_empty() {
-            self.verifiers(rules.component_verifier_owners(graph, &primary), None)
-        } else {
-            Vec::new()
-        };
+        let component_verifiers =
+            self.verifiers(rules.component_verifier_owners(graph, &primary), None);
         let tests = if state == PathState::Directory {
             Vec::new()
         } else {
@@ -415,8 +419,9 @@ impl<'b, 'a> ContractWorkspace<'b, 'a> {
         let mut contract = EditContract {
             inner: ael_model::views::EditContract {
                 kind,
+                ownership,
                 exists: state != PathState::Prospective,
-                notes: contract_notes(graph, &owners, kind, ignored),
+                notes: contract_notes(graph, &owners, ownership),
                 owners: owners.into_values().collect(),
                 boundaries_enforced,
                 forbids: if boundaries_enforced {
@@ -732,37 +737,33 @@ fn lock_state<'a>(
 fn contract_notes(
     graph: &Graph,
     owners: &BTreeMap<&EntityKey, OwnerRef>,
-    kind: FileKind,
-    ignored: bool,
+    ownership: OwnershipOutcome,
 ) -> Vec<ContractNoteDto> {
     let mut notes = Vec::new();
-    if owners.is_empty() {
+    let note = match ownership {
+        OwnershipOutcome::UnownedWillFail => Some((
+            ContractNoteCode::Unowned,
+            "No component owns this production source. It fails `ael check` with `bind/unowned-file`.",
+        )),
+        OwnershipOutcome::Test => Some((
+            ContractNoteCode::TestsNotBoundaryChecked,
+            "Tests are exempt from import boundary checks.",
+        )),
+        OwnershipOutcome::Ignored => Some((
+            ContractNoteCode::IgnoredFile,
+            "This file is excluded from production indexing.",
+        )),
+        _ => None,
+    };
+    if let Some((code, message)) = note {
         notes.push(ContractNoteDto {
-            code: ContractNoteCode::Unowned,
-            message: format!(
-                "No component owns this {}.",
-                if kind == FileKind::Directory {
-                    "directory"
-                } else {
-                    "file"
-                }
-            ),
-        });
-    }
-    if kind == FileKind::Test {
-        notes.push(ContractNoteDto {
-            code: ContractNoteCode::TestsNotBoundaryChecked,
-            message: "Tests are exempt from import boundary checks.".to_owned(),
-        });
-    } else if ignored {
-        notes.push(ContractNoteDto {
-            code: ContractNoteCode::IgnoredFile,
-            message: "This file is excluded from production indexing.".to_owned(),
+            code,
+            message: message.to_owned(),
         });
     }
     for (key, owner) in owners
         .iter()
-        .filter(|(_, owner)| owner.primary && kind != FileKind::Directory)
+        .filter(|(_, owner)| owner.primary && ownership != OwnershipOutcome::Directory)
     {
         if owner.glob.is_empty() {
             continue;

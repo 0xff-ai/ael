@@ -92,7 +92,9 @@ pub fn compact_context(env: &ContextEnvelope) -> String {
         lines.push(format!("{prefix}{relation}: {}", code_list(ids)));
     }
     let mut direct = env.clone();
-    direct.entities.retain(|e| roots.contains(&e.key) || env.direct_invariants().contains(&e.key));
+    direct
+        .entities
+        .retain(|e| roots.contains(&e.key) || env.direct_invariants().contains(&e.key));
     direct.impl_bindings.retain(|key, _| roots.contains(key));
     direct
         .resolved_anchors
@@ -100,7 +102,9 @@ pub fn compact_context(env: &ContextEnvelope) -> String {
     direct
         .unresolved_anchors
         .retain(|a| roots.contains(&a.entity));
-    direct.config_gates.retain(|g| roots.contains(&g.entity) || env.direct_invariants().contains(&g.entity));
+    direct
+        .config_gates
+        .retain(|g| roots.contains(&g.entity) || env.direct_invariants().contains(&g.entity));
     direct.tradeoffs.retain(|t| roots.contains(&t.key));
     render_context(
         &direct,
