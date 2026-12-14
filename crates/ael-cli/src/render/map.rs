@@ -14,7 +14,7 @@ pub fn map(report: &MapReport) -> String {
     })
 }
 
-fn owns_markdown(component: &MapComponent) -> String {
+fn ownership(component: &MapComponent) -> String {
     code_list(component.owns.iter().map(|glob| md_cell(glob)))
 }
 

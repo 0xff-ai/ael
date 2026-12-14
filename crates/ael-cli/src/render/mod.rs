@@ -304,3 +304,23 @@ fn join_items(items: impl Iterator<Item = String>) -> String {
     body.push('\n');
     body
 }
+
+fn git_status(git: &ael_engine::git::GitHistoryStatus) -> String {
+    if git.disabled {
+        "disabled".into()
+    } else if !git.git_available {
+        "unavailable".into()
+    } else if git.shallow {
+        format!("shallow ({} commits)", git.commits_scanned)
+    } else {
+        format!("{} commits", git.commits_scanned)
+    }
+}
+
+fn cycle_marker(in_cycle: bool) -> &'static str {
+    if in_cycle { "yes" } else { "—" }
+}
+
+fn alternatives(values: &[String]) -> String {
+    values.iter().map(|value| format!("`{value}`")).join(" or ")
+}

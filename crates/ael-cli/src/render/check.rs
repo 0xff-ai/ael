@@ -94,9 +94,9 @@ struct DiagnosticTextView<'a> {
     witness: Option<String>,
     hint: Option<String>,
     governing_decisions: Vec<GoverningDecisionView<'a>>,
-    fix_in_code: &'a str,
-    escalate_hint: &'a str,
-    doc: &'a str,
+    fix_in_code: Option<&'a str>,
+    escalate_hint: Option<&'a str>,
+    doc: Option<&'a str>,
 }
 
 impl<'a> DiagnosticTextView<'a> {
@@ -132,9 +132,9 @@ impl<'a> DiagnosticTextView<'a> {
             witness: None,
             hint: None,
             governing_decisions,
-            fix_in_code: &d.fix_in_code,
-            escalate_hint: &d.escalate_hint,
-            doc: &d.doc,
+            fix_in_code: (!d.fix_in_code.is_empty()).then_some(&d.fix_in_code),
+            escalate_hint: (!d.escalate_hint.is_empty()).then_some(&d.escalate_hint),
+            doc: (!d.doc.is_empty()).then_some(&d.doc),
         }
     }
 }
@@ -212,8 +212,8 @@ fn diagnostic_text_views(diagnostics: &[AgentDiagnostic]) -> Vec<DiagnosticTextV
             route.route,
         ));
         view.loc = None;
-        view.fix_in_code = "";
-        view.escalate_hint = "";
+        view.fix_in_code = None;
+        view.escalate_hint = None;
         Some(view)
     }).collect()
 }

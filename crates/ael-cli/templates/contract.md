@@ -1,12 +1,17 @@
 {% import "rules.md" as facts -%}
+{% let multiple_owners = contract.owners.len() > 1 -%}
 # Edit contract: {{ file }}{% if !contract.exists %} (does not exist yet){% endif %}
 
 {% for owner in owners -%}
-{% if !loop.first %} | {% endif %}owner `{{ owner.entity }}` ({% if owner.glob.is_empty() %}anchor binding{% else %}`{{ owner.glob }}`{% endif %}){% if let Some(parent) = owner.parent %}, child of `{{ parent }}`{% endif %}
-{%- else %}unowned{% endfor %} | {{ contract.kind }} | boundaries {% if !contract.boundaries_enforced %}not {% endif %}enforced
+  {% if !loop.first %} | {% endif -%}
+  owner `{{ owner.entity }}` ({% if owner.glob.is_empty() %}anchor binding{% else %}`{{ owner.glob }}`{% endif %})
+  {%- if let Some(parent) = owner.parent %}, child of `{{ parent }}`{% endif %}
+{%- else -%}
+  unowned
+{%- endfor %} | {{ contract.kind }} | boundaries {% if !contract.boundaries_enforced %}not {% endif %}enforced
 {%- for owner in owners %}
   {%- if let Some(purpose) = owner.purpose %}
-- {% if contract.owners.len() > 1 %}`{{ owner.entity }}`: {% endif %}{{ purpose }}
+- {% if multiple_owners %}`{{ owner.entity }}`: {% endif %}{{ purpose }}
   {%- endif %}
   {%- for (name, value) in owner.extra %}
 - `{{ owner.entity }}` ext `{{ name }}` = `{{ value }}`
@@ -19,13 +24,16 @@
 Import boundaries for owned files:
 {%- endif %}
 {%- for rule in contract.forbids %}
-- !IMPORT `{{ rule.target }}` (by {{ rule.declared_by }}{% if !rule.per.is_empty() %}, per {{ rule.per|join(", ") }}{% endif %}){% if let Some(reason) = rule.reason %} — {{ reason }}{% endif %}
+- !IMPORT `{{ rule.target }}` (by {{ rule.declared_by }}{% if !rule.per.is_empty() %}, per {{ rule.per|join(", ") }}{% endif %})
+  {%- if let Some(reason) = rule.reason %} — {{ reason }}{% endif %}
 {%- endfor %}
 {%- for rule in contract.forbidden_effects %}
 - !EFFECTS {{ rule.entity }}: {{ rule.effects|join(", ") }}
 {%- endfor %}
 {%- for dep in contract.dependencies %}
-- USE {% if full || contract.owners.len() > 1 %}{{ dep.from }} → {% endif %}{{ dep.to }}{% if !dep.usage.via.is_empty() %} via {{ dep.usage.via|join(", ") }}{% endif %}{% if full && let Some(purpose) = dep.purpose %} — {{ purpose }}{% endif %}
+- USE {% if full || multiple_owners %}{{ dep.from }} → {% endif %}{{ dep.to }}
+  {%- if !dep.usage.via.is_empty() %} via {{ dep.usage.via|join(", ") }}{% endif %}
+  {%- if full && let Some(purpose) = dep.purpose %} — {{ purpose }}{% endif %}
   {%- for (part, origin) in dep.usage.parts %}
     {%- if origin.declared %}
   - Use.parts {{ part }}
@@ -42,7 +50,7 @@ Import boundaries for owned files:
 
 LOCKED
 {%- for anchor in contract.anchors %}
-- `{{ anchor.symbol }}` {% if *anchor.lines[0] == 0 %}(unresolved){% else %}(L{{ anchor.lines[0] }}-{{ anchor.lines[1] }}){% endif %} | {{ anchor.entities|join(", ") }} | {{ anchor.lock_state.label() }}
+- `{{ anchor.symbol }}` ({{ self::anchor_range(anchor.lines) }}) | {{ anchor.entities|join(", ") }} | {{ anchor.lock_state.label() }}
   {%- for (entity, purposes) in anchor.purposes %}
   - `{{ entity }}` purpose: {{ purposes|join(" ") }}
   {%- endfor %}
@@ -55,7 +63,8 @@ LOCKED
 
 ## Code bindings
 {%- for binding in contract.code_bindings %}
-- `{{ binding.entity }}`{% if let Some(label) = binding.label %} at `@ael-label {{ label.tag }}` (line {{ label.line }}){% endif %}{% if let Some(purpose) = binding.purpose %}: {{ purpose }}{% endif %}
+- `{{ binding.entity }}`{% if let Some(label) = binding.label %} at `@ael-label {{ label.tag }}` (line {{ label.line }}){% endif %}
+  {%- if let Some(purpose) = binding.purpose %}: {{ purpose }}{% endif %}
 {%- endfor %}
 {%- endif %}
 {%- if !contract.operations.is_empty() %}
@@ -121,16 +130,21 @@ OP {{ id }}: {% if full %}{{ operation.title }} — {% endif %}{{ operation.stat
 
 ## Verify after editing
 {%- if contract.verifiers.is_empty() %}
-{%- if !contract.component_verifiers.is_empty() %}
+  {%- if !contract.component_verifiers.is_empty() %}
 No verifier covers this file. Run the verifiers of its component:
-{%- else if contract.owners.is_empty() %}
+  {%- else if contract.owners.is_empty() %}
 No verifier covers this file.
-{%- else %}
+  {%- else %}
 No verifier covers this file or its component.
-{%- endif %}
+  {%- endif %}
 {%- endif %}
 {%- for verifier in verifiers %}
-- `{{ verifier.target }}`{% if verifier.kind != "file" && let Some(file) = verifier.file %} (`{{ file }}{% if let Some(line) = verifier.line %}:{{ line }}{% endif %}`){% endif %} — {{ verifier.entity }}{% if let Some(purpose) = verifier.purpose %}: {{ purpose }}{% endif %}
+- `{{ verifier.target }}`
+  {%- if verifier.kind != "file" && let Some(path) = verifier.file %} (`{{ path }}
+    {%- if let Some(line) = verifier.line %}:{{ line }}{% endif -%}
+  `)
+  {%- endif %} — {{ verifier.entity }}
+  {%- if let Some(purpose) = verifier.purpose %}: {{ purpose }}{% endif %}
 {%- endfor %}
 {%- if !contract.tests.is_empty() %}
 - co-located, not bound: {{ contract.tests|join(", ") }}
@@ -141,7 +155,10 @@ Under test: {{ contract.under_test|join(", ") }}
 {%- endif %}
 {%- if !contract.decisions.is_empty() %}
 
-Decision: {% for decision in contract.decisions %}{% if !loop.first %}, {% endif %}`{{ decision.entity }}` (via `{{ decision.via }}`){% endfor %}
+Decision: {% for decision in contract.decisions -%}
+  {% if !loop.first %}, {% endif -%}
+  `{{ decision.entity }}` (via `{{ decision.via }}`)
+{%- endfor %}
 {%- endif %}
 {%- if !contract.also_in_scope.is_empty() %}
 

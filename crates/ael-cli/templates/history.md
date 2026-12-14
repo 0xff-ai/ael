@@ -1,3 +1,11 @@
+{% macro rejected(items) -%}
+{%- if !items.is_empty() %}
+- **Rejected alternatives:**
+{%- for (name, reason) in items.iter() %}
+  - `{{ name }}`: {{ reason }}
+{%- endfor %}
+{%- endif %}
+{%- endmacro -%}
 {% include "compile_warning.md" -%}
 # History: `{{ report.entity }}`
 {% if let Some(sub) = report.subtype %}
@@ -18,12 +26,7 @@
 {%- if let Some(rat) = report.rationale %}
 - **Rationale:** {{ rat }}
 {%- endif %}
-{%- if !report.rejected_alternatives.is_empty() %}
-- **Rejected alternatives:**
-{%- for (name, reason) in report.rejected_alternatives %}
-  - `{{ name }}`: {{ reason }}
-{%- endfor %}
-{%- endif %}
+{{- rejected(report.rejected_alternatives) }}
 
 ## Governing decisions
 {% if report.governing_decisions.is_empty() %}
@@ -34,12 +37,7 @@ _No live governing `Decision` entities._
 
 - **Statement:** {{ dec.statement }}
 - **Rationale:** {{ dec.rationale }}
-{%- if !dec.rejected_alternatives.is_empty() %}
-- **Rejected alternatives:**
-{%- for (name, reason) in dec.rejected_alternatives %}
-  - `{{ name }}`: {{ reason }}
-{%- endfor %}
-{%- endif %}
+{{- rejected(dec.rejected_alternatives) }}
 {% endfor %}
 {%- endif %}
 {%- if !bounds.is_empty() %}

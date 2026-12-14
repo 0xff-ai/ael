@@ -75,3 +75,25 @@ fn question(row: &Question) -> String {
         }
     }
 }
+
+fn edge_counts(row: &ael_engine::vet::VetEdgeRow, has_c: bool, precision: bool) -> String {
+    use std::fmt::Write as _;
+    let files = row.importing_files;
+    let noun = if files == 1 { "file" } else { "files" };
+    let mut counts = format!("{files} {noun}");
+    if has_c {
+        let _ = write!(counts, ", {} transitive", row.transitive);
+    }
+    if precision {
+        let _ = write!(counts, ", {}", row.precision);
+    }
+    counts
+}
+
+fn absence_detail(transitive: usize) -> String {
+    if transitive == 0 {
+        "0 direct or transitive".into()
+    } else {
+        format!("0 direct, {transitive} transitive *(likely umbrella-header mediated)*")
+    }
+}

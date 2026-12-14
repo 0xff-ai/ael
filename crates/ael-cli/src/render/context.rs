@@ -41,7 +41,7 @@ pub fn context(env: &ContextEnvelope) -> String {
 
     // 1. Must not violate: effective forbids (direct + ancestor-inherited), effects.forbids,
     //    invariants & constraints (direct obligations first).
-    let mut must_not_violate_boundaries = Vec::new();
+    let mut restrictions = Vec::new();
     for cmp in env
         .entities
         .iter()
@@ -54,14 +54,14 @@ pub fn context(env: &ContextEnvelope) -> String {
             let render_annotated = is_root && deps.forbids.iter().any(ComponentForbid::has_context);
             if render_annotated {
                 for entry in &deps.forbids {
-                    must_not_violate_boundaries.push(format!(
+                    restrictions.push(format!(
                         "`{}` forbids {}",
                         cmp.key,
                         format_component_forbid_inline(entry)
                     ));
                 }
             } else {
-                must_not_violate_boundaries.push(format!(
+                restrictions.push(format!(
                     "`{}` forbids {}",
                     cmp.key,
                     code_list(deps.forbids.iter().map(|f| &f.target))
@@ -76,7 +76,7 @@ pub fn context(env: &ContextEnvelope) -> String {
                         .as_deref()
                         .map(|r| format!(": {r}"))
                         .unwrap_or_default();
-                    must_not_violate_boundaries.push(format!(
+                    restrictions.push(format!(
                         "`{}` forbids `{}` (inherited from `{}`){reason_suffix}",
                         cmp.key, eff.target, parent
                     ));
@@ -85,7 +85,6 @@ pub fn context(env: &ContextEnvelope) -> String {
         }
     }
 
-    let mut must_not_violate_effects = Vec::new();
     let mut emitted_effect_entities: BTreeSet<&EntityKey> = BTreeSet::new();
     for e in &env.entities {
         let forbids = e
@@ -93,7 +92,7 @@ pub fn context(env: &ContextEnvelope) -> String {
             .map(|op| &op.effects.forbids)
             .or_else(|| e.as_flow().map(|flow| &flow.effects.forbids));
         if let Some(forbids) = forbids.filter(|effects| !effects.is_empty()) {
-            must_not_violate_effects.push(format!(
+            restrictions.push(format!(
                 "`{}` forbids effects: [{}]",
                 e.key,
                 forbids.iter().join(", ")
@@ -105,7 +104,7 @@ pub fn context(env: &ContextEnvelope) -> String {
         if emitted_effect_entities.contains(flow_key) || forbids.is_empty() {
             continue;
         }
-        must_not_violate_effects.push(format!(
+        restrictions.push(format!(
             "`{flow_key}` forbids effects: [{}]",
             forbids.iter().join(", ")
         ));
@@ -596,8 +595,7 @@ pub fn context(env: &ContextEnvelope) -> String {
         compile_errors: &env.compile_errors,
         title,
         empty_entities: env.entities.is_empty(),
-        must_not_violate_boundaries,
-        must_not_violate_effects,
+        restrictions,
         invariants,
         verifiers,
         targets,
@@ -759,8 +757,7 @@ struct InspectTemplate<'a> {
     compile_errors: &'a [String],
     title: String,
     empty_entities: bool,
-    must_not_violate_boundaries: Vec<String>,
-    must_not_violate_effects: Vec<String>,
+    restrictions: Vec<String>,
     invariants: Vec<EntitySectionItem>,
     verifiers: Vec<VerifierView>,
     targets: Vec<EntitySectionItem>,

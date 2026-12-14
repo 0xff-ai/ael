@@ -13,13 +13,10 @@
 _No matching entities found._
 {%- else %}
 {{- rows(targets) }}
-{%- if !must_not_violate_boundaries.is_empty() || !must_not_violate_effects.is_empty() || !invariants.is_empty() %}
+{%- if !restrictions.is_empty() || !invariants.is_empty() %}
 
 ## Must not violate
-{%- for line in must_not_violate_boundaries %}
-- {{ line }}
-{%- endfor %}
-{%- for line in must_not_violate_effects %}
+{%- for line in restrictions %}
 - {{ line }}
 {%- endfor %}
 {{- rows(invariants) }}
@@ -37,7 +34,8 @@ _Run these tests separately. AEL resolves anchors only._
 
 ## Anchors & behavior
 {%- for a in related_anchors %}
-- `{{ a.anchor }}` (`{{ a.entity }}`) → `{{ a.file }}:{{ a.start_line }}-{{ a.end_line }}`{% if let Some(kind) = a.locked %} [LOCKED: {{ kind }}]{% endif %}{% if a.dirty %} [DIRTY]{% endif %}
+- `{{ a.anchor }}` (`{{ a.entity }}`) → `{{ a.file }}:{{ a.start_line }}-{{ a.end_line }}`{% if let Some(kind) = a.locked %} [LOCKED: {{ kind }}]{% endif %}
+  {%- if a.dirty %} [DIRTY]{% endif %}
 {%- endfor %}
 {%- for a in unresolved_anchors %}
 - `{{ a.anchor }}` (`{{ a.entity }}`) → [UNRESOLVED — symbol missing or ambiguous]

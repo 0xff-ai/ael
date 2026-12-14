@@ -5,7 +5,7 @@
 {%- endmacro -%}
 {% macro qualifications(rule) -%}
 {%- for gate in rule.when.iter() %}
-  - {% if loop.first %}Only when{% else %}and{% endif %} `{{ gate.config }}` is {% for value in gate.any_of %}{% if !loop.first %} or {% endif %}`{{ value }}`{% endfor %}
+  - {% if loop.first %}Only when{% else %}and{% endif %} `{{ gate.config }}` is {{ super::alternatives(gate.any_of) }}
 {%- endfor %}
   {%- if let Some(description) = rule.description %}
   - {{ description }}

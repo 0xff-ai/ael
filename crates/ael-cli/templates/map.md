@@ -9,7 +9,11 @@
 
 ! marks forbidden imports across both subtrees.
 {%- for c in map.components %}
-- {{ c.id }}{% if let Some(parent) = c.parent %} (in {{ parent }}){% endif %}{% if !c.owns.is_empty() %} [{{ self::owns_markdown(c) }}]{% endif %}{% if !c.forbids.is_empty() %} !{{ c.forbids.join(", ") }}{% endif %}{% if !c.statement.is_empty() %} — {{ crate::render::md_cell(c.statement) }}{% endif %}
+- {{ c.id }}
+  {%- if let Some(parent) = c.parent %} (in {{ parent }}){% endif %}
+  {%- if !c.owns.is_empty() %} [{{ self::ownership(c) }}]{% endif %}
+  {%- if !c.forbids.is_empty() %} !{{ c.forbids|join(", ") }}{% endif %}
+  {%- if !c.statement.is_empty() %} — {{ self::md_cell(c.statement) }}{% endif %}
 {%- endfor %}
 {%- if !map.external_components.is_empty() %}
 
@@ -20,7 +24,8 @@ External components: {{ map.external_components.join(", ") }}
 
 ## {{ heading }}
 {%- for rule in rules.iter() %}
-- `{{ rule.entity }}`{% if !rule.category.is_empty() %} ({{ rule.category }}){% endif %}: {{ rule.statement }}{% if !rule.scope.is_empty() %} scope {{ rule.scope|join(",") }}{% endif %}
+- `{{ rule.entity }}`{% if !rule.category.is_empty() %} ({{ rule.category }}){% endif %}: {{ rule.statement }}
+  {%- if !rule.scope.is_empty() %} scope {{ rule.scope|join(",") }}{% endif %}
   {{- facts::qualifications(rule) }}
 {%- endfor %}
 {%- endif %}
