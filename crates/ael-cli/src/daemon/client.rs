@@ -53,6 +53,7 @@ pub(crate) fn current_binary_id() -> String {
 pub(crate) fn runtime_dir_for(canonical_root: &Path) -> PathBuf {
     let hash = blake3::hash(canonical_root.as_os_str().as_encoded_bytes());
     let short = &hash.to_hex()[..16];
+    #[cfg(unix)]
     if let Some(xdg) = std::env::var_os("XDG_RUNTIME_DIR")
         .map(PathBuf::from)
         .filter(|p| p.is_dir())
@@ -85,7 +86,7 @@ pub(crate) fn ensure_runtime_dir(dir: &Path) -> Result<()> {
     Ok(())
 }
 
-/// Path to the per-worktree Unix domain socket.
+/// Path to the Unix socket or Windows pipe discovery file.
 pub(crate) fn socket_path_for(canonical_root: &Path) -> PathBuf {
     runtime_dir_for(canonical_root).join("ael.sock")
 }
@@ -95,7 +96,7 @@ pub(crate) fn info_path_for(canonical_root: &Path) -> PathBuf {
     runtime_dir_for(canonical_root).join("daemon.json")
 }
 
-/// Path to the startup file lock file (`daemon.lock`).
+/// Path to the startup lock (`daemon.lock`).
 pub(crate) fn lock_path_for(canonical_root: &Path) -> PathBuf {
     runtime_dir_for(canonical_root).join("daemon.lock")
 }
@@ -313,7 +314,10 @@ async fn acquire_daemon(canonical_root: &Path) -> Result<DaemonClient> {
     // Put auto-started background servers in their own process group so terminal signals
     // (Ctrl-C / SIGHUP) in the invoking shell do not abruptly kill the warm server.
     #[cfg(windows)]
-    std::os::windows::process::CommandExt::creation_flags(&mut cmd, 0x0800_0000);
+    std::os::windows::process::CommandExt::creation_flags(
+        &mut cmd,
+        windows_sys::Win32::System::Threading::CREATE_NO_WINDOW,
+    );
     #[cfg(unix)]
     std::os::unix::process::CommandExt::process_group(&mut cmd, 0);
     cmd.spawn().context("spawning background ael server")?;

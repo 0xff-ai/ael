@@ -100,7 +100,7 @@ AEL is versioned alongside the code itself, living under `.ael/`. You can think 
 
 > Hooks invoke `ael` from `PATH`, so install it globally rather than running through `npx`.
 >
-> **Windows:** [Native Windows support](https://github.com/0xff-ai/ael/issues/45) is still open. Use WSL2 or a Linux devcontainer in the meantime.
+> **Windows:** For a native x64 build, download the `ael-x86_64-pc-windows-msvc` artifact from a successful [CI run on main](https://github.com/0xff-ai/ael/actions/workflows/ci.yml?query=branch%3Amain), extract it, and run `.\ael.exe --version` in PowerShell. The [npm installer](https://github.com/0xff-ai/ael/issues/45) still requires WSL2 or a Linux devcontainer on Windows.
 
 ### Agent skills
 

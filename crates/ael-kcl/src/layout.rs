@@ -92,7 +92,7 @@ impl KclManifest {
     pub fn load(ael_dir: &Path) -> Result<Self> {
         let manifest = ael_dir.join("kcl.mod");
         match fs::symlink_metadata(&manifest) {
-            Ok(meta) if meta.file_type().is_symlink() => {
+            Ok(meta) if is_redirect(&meta) => {
                 bail!("refusing symlinked manifest {}", manifest.display());
             }
             Ok(_) => {}
@@ -171,7 +171,7 @@ impl WorkspaceLayout {
     /// outside `.gen/` and `.git/`, or `kcl.mod` is invalid TOML.
     pub(crate) fn discover(ael_dir: &Path) -> Result<Self> {
         let ael_meta = fs::symlink_metadata(ael_dir)?;
-        if ael_meta.file_type().is_symlink() {
+        if is_redirect(&ael_meta) {
             bail!(
                 "symlinked `.ael/` directory is not allowed: {}",
                 ael_dir.display()
@@ -202,7 +202,7 @@ impl WorkspaceLayout {
             let rel = path.strip_prefix(&ael_dir).unwrap_or(path);
 
             let symlink_meta = fs::symlink_metadata(path)?;
-            if entry.file_type().is_symlink() || symlink_meta.file_type().is_symlink() {
+            if entry.file_type().is_symlink() || is_redirect(&symlink_meta) {
                 bail!(
                     "symlink `{}` is not allowed inside `.ael/` ({})",
                     rel.display(),
@@ -257,6 +257,18 @@ impl WorkspaceLayout {
     }
 }
 
+/// Windows junctions can redirect directory traversal without being symlinks.
+pub(crate) fn is_redirect(meta: &std::fs::Metadata) -> bool {
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        use windows_sys::Win32::Storage::FileSystem::FILE_ATTRIBUTE_REPARSE_POINT;
+        meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0
+    }
+    #[cfg(not(windows))]
+    meta.is_symlink()
+}
+
 /// Reject `path` if `lstat` reports it is a symlink.
 ///
 /// Missing paths are allowed so callers can safely check before creating files or directories.
@@ -266,7 +278,7 @@ impl WorkspaceLayout {
 /// `NotFound`.
 pub(crate) fn reject_if_symlink(path: &Path) -> Result<()> {
     match fs::symlink_metadata(path) {
-        Ok(meta) if meta.file_type().is_symlink() => {
+        Ok(meta) if is_redirect(&meta) => {
             bail!("refusing to write through symlink {}", path.display());
         }
         Ok(_) => Ok(()),
@@ -282,7 +294,7 @@ pub(crate) fn reject_if_symlink(path: &Path) -> Result<()> {
 /// Returns an error if `root` or any descendant is a symlink, or if walking/inspecting fails.
 pub(crate) fn reject_symlinks_under(root: &Path) -> Result<()> {
     match fs::symlink_metadata(root) {
-        Ok(meta) if meta.file_type().is_symlink() => {
+        Ok(meta) if is_redirect(&meta) => {
             bail!("refusing to write through symlink {}", root.display());
         }
         Ok(meta) if !meta.is_dir() => return Ok(()),
@@ -309,7 +321,7 @@ pub(crate) fn reject_symlinks_under(root: &Path) -> Result<()> {
             Err(err) if err.kind() == std::io::ErrorKind::NotFound => continue,
             Err(err) => return Err(err.into()),
         };
-        if entry.file_type().is_symlink() || meta.file_type().is_symlink() {
+        if entry.file_type().is_symlink() || is_redirect(&meta) {
             bail!("refusing to write through symlink {}", path.display());
         }
     }
@@ -323,7 +335,7 @@ pub(crate) fn reject_symlinks_under(root: &Path) -> Result<()> {
 /// non-directory, or if creating the directory fails.
 pub(crate) fn ensure_real_dir(dir: &Path) -> Result<()> {
     match fs::symlink_metadata(dir) {
-        Ok(meta) if meta.file_type().is_symlink() => {
+        Ok(meta) if is_redirect(&meta) => {
             bail!("refusing to write through symlink {}", dir.display());
         }
         Ok(meta) if !meta.is_dir() => {
@@ -347,7 +359,7 @@ pub(crate) fn ensure_real_dir(dir: &Path) -> Result<()> {
         Ok(()) => Ok(()),
         Err(err) if err.kind() == std::io::ErrorKind::AlreadyExists => {
             let meta = fs::symlink_metadata(dir)?;
-            if meta.file_type().is_symlink() {
+            if is_redirect(&meta) {
                 bail!("refusing to write through symlink {}", dir.display());
             }
             if !meta.is_dir() {
@@ -361,7 +373,7 @@ pub(crate) fn ensure_real_dir(dir: &Path) -> Result<()> {
         Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
             fs::create_dir_all(dir)?;
             let meta = fs::symlink_metadata(dir)?;
-            if meta.file_type().is_symlink() {
+            if is_redirect(&meta) {
                 bail!("refusing to write through symlink {}", dir.display());
             }
             Ok(())

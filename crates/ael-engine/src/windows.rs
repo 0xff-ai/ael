@@ -2,19 +2,20 @@
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Read, Write};
 use std::os::windows::fs::{MetadataExt, OpenOptionsExt};
-use std::path::{Component, Path};
+use std::path::{Component, Path, PathBuf};
 
 use anyhow::{Result, ensure};
 
-const OPEN_REPARSE_POINT: u32 = 0x0020_0000;
-const BACKUP_SEMANTICS: u32 = 0x0200_0000;
-const REPARSE_POINT: u32 = 0x400;
+use windows_sys::Win32::Storage::FileSystem::{
+    FILE_ATTRIBUTE_REPARSE_POINT, FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT,
+    FILE_READ_ATTRIBUTES, FILE_SHARE_READ, FILE_SHARE_WRITE,
+};
 
 /// Hold each ancestor without FILE_SHARE_DELETE so a rename cannot redirect a write.
 /// The path must be absolute. Junctions and other reparse points are refused.
 pub fn pin_directory(path: &Path, create: bool) -> io::Result<Vec<File>> {
     let mut handles = Vec::new();
-    let mut current = std::path::PathBuf::new();
+    let mut current = PathBuf::new();
     for component in path.components() {
         current.push(component);
         if !matches!(component, Component::Normal(_)) {
@@ -22,9 +23,9 @@ pub fn pin_directory(path: &Path, create: bool) -> io::Result<Vec<File>> {
         }
         let open = || {
             OpenOptions::new()
-                .access_mode(0x80)
-                .share_mode(3)
-                .custom_flags(BACKUP_SEMANTICS | OPEN_REPARSE_POINT)
+                .access_mode(FILE_READ_ATTRIBUTES)
+                .share_mode(FILE_SHARE_READ | FILE_SHARE_WRITE)
+                .custom_flags(FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT)
                 .open(&current)
         };
         let handle = match open() {
@@ -37,7 +38,7 @@ pub fn pin_directory(path: &Path, create: bool) -> io::Result<Vec<File>> {
             result => result?,
         };
         let meta = handle.metadata()?;
-        if !meta.is_dir() || meta.file_attributes() & REPARSE_POINT != 0 {
+        if !meta.is_dir() || meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidInput,
                 format!("expected a plain directory: {}", current.display()),
@@ -54,10 +55,10 @@ pub fn open_file(path: &Path, lock: bool) -> io::Result<File> {
         .read(true)
         .write(lock)
         .create(lock)
-        .custom_flags(OPEN_REPARSE_POINT)
+        .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT)
         .open(path)?;
     let meta = file.metadata()?;
-    if !meta.is_file() || meta.file_attributes() & REPARSE_POINT != 0 {
+    if !meta.is_file() || meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
         return Err(io::Error::new(
             io::ErrorKind::InvalidInput,
             "expected a regular file",
@@ -80,11 +81,7 @@ pub(super) fn read_spec_file(root: &Path, name: &str) -> Result<Option<String>> 
     }
 }
 
-fn target(
-    root: &Path,
-    segments: &[String],
-    create: bool,
-) -> Result<(std::path::PathBuf, Vec<File>)> {
+fn target(root: &Path, segments: &[String], create: bool) -> Result<(PathBuf, Vec<File>)> {
     let mut path = root.join(".ael");
     for name in segments {
         ensure!(
@@ -99,7 +96,7 @@ fn target(
     let parents = pin_directory(path.parent().unwrap(), create)?;
     match fs::symlink_metadata(&path) {
         Ok(meta) => ensure!(
-            meta.is_file() && meta.file_attributes() & REPARSE_POINT == 0,
+            meta.is_file() && meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT == 0,
             "expected a regular spec file"
         ),
         Err(e) if create && e.kind() == io::ErrorKind::NotFound => {}

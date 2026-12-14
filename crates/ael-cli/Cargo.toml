@@ -46,7 +46,8 @@ tokio = { workspace = true, features = ["rt-multi-thread", "net", "process", "sy
 rustix.workspace = true
 
 [target.'cfg(windows)'.dependencies]
-windows-sys = { version = "0.61", features = ["Win32_System_Threading"] }
+getrandom = "0.4"
+windows-sys = { workspace = true, features = ["Win32_System_Threading"] }
 
 [dev-dependencies]
 ael-testkit.workspace = true
