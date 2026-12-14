@@ -97,6 +97,12 @@ pub enum BreakingChange {
         detail: String,
     },
     Drift {
+        #[serde(default)]
+        entity: Option<EntityKey>,
+        #[serde(default)]
+        loc: Option<crate::SourceLoc>,
+        #[serde(default)]
+        verifier_kind: Option<crate::VerifierKind>,
         severity: Severity,
         rule: Rule,
         message: String,
@@ -115,6 +121,7 @@ impl fmt::Display for BreakingChange {
                 severity,
                 rule,
                 message,
+                ..
             } => write!(f, "[{severity}] {rule}: {message}"),
         }
     }
@@ -177,6 +184,8 @@ pub enum FieldCondition {
     AnyChange,
     /// An array item present before is absent after.
     ItemsRemoved,
+    /// An obligation loses all declared verifiers, regardless of its gap declarations.
+    LastVerifierRemoved,
     /// A `Bound` present before has no equally tight or tighter bound after.
     BoundsLoosened,
     /// Visibility after is narrower than before (unset counts as public).
@@ -193,6 +202,7 @@ impl FieldCondition {
     pub const fn describe(self) -> &'static str {
         match self {
             Self::AnyChange => "any change",
+            Self::LastVerifierRemoved => "the last verifier is removed",
             Self::ItemsRemoved => "an item is removed",
             Self::BoundsLoosened => "a bound is loosened or dropped",
             Self::VisibilityNarrowed => "visibility narrows",
@@ -206,6 +216,12 @@ impl FieldCondition {
     fn holds(self, before: Option<&Value>, after: Option<&Value>) -> bool {
         match self {
             Self::AnyChange => true,
+            Self::LastVerifierRemoved => {
+                before
+                    .and_then(Value::as_array)
+                    .is_some_and(|v| !v.is_empty())
+                    && after.and_then(Value::as_array).is_none_or(Vec::is_empty)
+            }
             Self::ItemsRemoved => GraphDiffer::array_items_removed(before, after),
             Self::BoundsLoosened => GraphDiffer::bounds_loosened(before, after),
             Self::VisibilityNarrowed => GraphDiffer::visibility_narrowed(
@@ -537,6 +553,15 @@ pub static CHANGE_RULES: &[ChangeRule] = &[
             when: FieldCondition::ItemsRemoved,
         },
         statement: "Dropping a valid value from a config's `values` breaks deployments that use it.",
+    },
+    ChangeRule {
+        tier: DiffTier::Breaking,
+        matches: ChangeMatch::Field {
+            kinds: EntityKind::OBLIGATIONS,
+            fields: &["impl.verified_by"],
+            when: FieldCondition::LastVerifierRemoved,
+        },
+        statement: "Removing the last verifier breaks an obligation even if a gap is declared.",
     },
     ChangeRule {
         tier: DiffTier::DriftBlocker,
@@ -1006,28 +1031,20 @@ impl<'a> GraphDiffer<'a> {
     }
 
     fn insert_overlay_fields(graph: &Graph, key: &EntityKey, out: &mut Map<String, Value>) {
+        fn insert_list(out: &mut Map<String, Value>, field: &str, items: &[impl Serialize]) {
+            if !items.is_empty()
+                && let Ok(value) = serde_json::to_value(items)
+            {
+                out.insert(field.to_owned(), value);
+            }
+        }
+
         if let Some(bind) = graph.impl_bindings.get(key) {
-            if !bind.owns.is_empty()
-                && let Ok(val) = serde_json::to_value(&bind.owns)
-            {
-                out.insert("impl.owns".to_string(), val);
-            }
-            if !bind.packages.is_empty() {
-                out.insert(
-                    "impl.packages".to_string(),
-                    serde_json::json!(bind.packages),
-                );
-            }
-            if !bind.code.is_empty()
-                && let Ok(val) = serde_json::to_value(&bind.code)
-            {
-                out.insert("impl.code".to_string(), val);
-            }
-            if !bind.verified_by.is_empty()
-                && let Ok(val) = serde_json::to_value(&bind.verified_by)
-            {
-                out.insert("impl.verified_by".to_string(), val);
-            }
+            insert_list(out, "impl.owns", &bind.owns);
+            insert_list(out, "impl.packages", &bind.packages);
+            insert_list(out, "impl.code", &bind.code);
+            insert_list(out, "impl.unverified", &bind.unverified);
+            insert_list(out, "impl.verified_by", &bind.verified_by);
         }
         if let Some(sec) = graph.security_bindings.get(key) {
             if let Some(privilege) = sec.privilege
@@ -1045,11 +1062,7 @@ impl<'a> GraphDiffer<'a> {
             {
                 out.insert("security.confidentiality".to_string(), val);
             }
-            if !sec.sanitizes.is_empty()
-                && let Ok(val) = serde_json::to_value(&sec.sanitizes)
-            {
-                out.insert("security.sanitizes".to_string(), val);
-            }
+            insert_list(out, "security.sanitizes", &sec.sanitizes);
         }
     }
 
@@ -1098,6 +1111,20 @@ impl<'a> GraphDiffer<'a> {
         }
     }
 
+    fn verifier_kind(&self, diag: &Diagnostic) -> Option<crate::VerifierKind> {
+        if diag.rule != Rule::DriftVerifierModified {
+            return None;
+        }
+        let refs = self.after.verifier_refs(diag.entity.as_ref()?);
+        if let Some(loc) = &diag.loc && refs.iter().any(|v| {
+            matches!(v, crate::VerifierRef::File(f) if loc.file == std::path::Path::new(&f.path))
+        }) {
+            Some(crate::VerifierKind::File)
+        } else {
+            Some(crate::VerifierKind::Symbol)
+        }
+    }
+
     fn classify_changes(
         &self,
         changes: &[EntityChange],
@@ -1129,6 +1156,9 @@ impl<'a> GraphDiffer<'a> {
         for diag in drift_findings {
             if ChangeRule::for_drift(diag).is_some_and(|row| row.tier.fails_gate()) {
                 breaking.push(BreakingChange::Drift {
+                    verifier_kind: self.verifier_kind(diag),
+                    entity: diag.entity.clone(),
+                    loc: diag.loc.clone(),
                     severity: diag.severity,
                     rule: diag.rule,
                     message: diag.message.clone(),
@@ -1452,6 +1482,9 @@ mod change_rule_tests {
         assert_eq!(
             diff.breaking_changes,
             vec![BreakingChange::Drift {
+                verifier_kind: None,
+                entity: None,
+                loc: None,
                 severity: Severity::Warning,
                 rule: Rule::DriftVerifierModified,
                 message: "verifier changed".to_owned(),

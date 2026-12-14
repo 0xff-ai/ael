@@ -9,7 +9,7 @@ This repository dogfoods AEL. Use `ael` itself rather than relying on prose for 
 1. **Orient:** Run `ael map` to see the repository's components, forbidden dependencies, constraints, and invariants.
 2. **Before editing a file:** Run `ael contract <file>` to see its owner, forbidden imports, governing decisions, and bound tests. Use `ael inspect <id>` or `ael history <id>` when you need more detail.
 3. **After editing:** Run `ael check`.
-4. **Do not edit `.ael/` or bound tests to silence a failure.** Committed specs and bound verifiers are read-only during routine edits (`ael check` exits `3`). Never pass `--yes` yourself; if a task requires a spec or verifier change, stop and ask.
+4. **Do not edit `.ael/` or bound tests to silence a failure.** Committed specs and bound verifiers are read-only during routine edits (`ael check` exits `3`). Never pass `--allow-spec-edit` yourself; if a task requires a spec or verifier change, stop and ask.
 
 ## Repository layout
 

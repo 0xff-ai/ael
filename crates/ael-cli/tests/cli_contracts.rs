@@ -47,7 +47,7 @@ impl.Bind(ref.component("storage")) {
 }
 
 impl.Bind(ref.component("api").operation("handle")) {
-    code = [impl.symbol("handle", file = "src/api.rs")]
+    code = [impl.symbol("handle", file = "src/api.rs", purpose = "Request handler.")]
 }
 
 impl.Bind(ref.invariant("isolated_storage")) {
@@ -115,7 +115,7 @@ enum CheckScenario {
 #[case::unowned_file(CheckScenario::UnownedFile, &["check", "--json"], 1, Some(Rule::BindUnownedFile), false)]
 #[case::forbidden_import(CheckScenario::ForbiddenImport, &["check", "--json"], 1, Some(Rule::ArchForbiddenDep), false)]
 #[case::readonly_spec_blocked(CheckScenario::ReadonlySpecBlocked, &["check", "--json"], 3, Some(Rule::SpecReadonly), true)]
-#[case::readonly_spec_accepted(CheckScenario::ReadonlySpecAccepted, &["check", "--yes", "--json"], 0, None, false)]
+#[case::readonly_spec_accepted(CheckScenario::ReadonlySpecAccepted, &["check", "--allow-spec-edit", "--json"], 0, None, false)]
 fn check_json_contract(
     #[case] scenario: CheckScenario,
     #[case] args: &[&str],
@@ -405,6 +405,12 @@ fn edit_contract_json_contract(
                     .any(|f| f.target == "component.storage")
             );
             if expect_first_exists {
+                let wire: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+                let item = &wire["items"][0]["contract"];
+                let id = "operation.api::handle";
+                assert_eq!(item["operations"][id]["title"], "Handle");
+                assert_eq!(item["anchors"][0]["purposes"][id][0], "Request handler.");
+                assert!(item["anchors"][0].get("operation").is_none());
                 assert!(
                     contract.anchors.iter().any(|a| {
                         a.symbol == "crate::api::handle"
@@ -433,5 +439,105 @@ fn edit_contract_json_contract(
                 panic!("expected OutsideRepo error for {file}");
             }
         }
+    }
+}
+
+#[test]
+fn compact_views_keep_inherited_conditions_and_dependency_origins() {
+    let repo = TestRepo::non_git();
+    repo.with_kcl_mod("views", &[]).write("src/storage.rs", "pub fn persist() {}")
+        .write("src/api.rs", "use crate::storage::persist;\npub fn handle() {}")
+        .spec("system.k", &ael_testkit::kcl(r#"
+ael.Interface("store") { title = "Store", statement = "Write records.", mechanism = "api" }
+ael.Component("storage") { title = "Storage", statement = "Store records.", implements = [ref.interface("store")] }
+ael.Component("api") {
+    title = "API", statement = "Handle requests."
+    uses = [ael.Use(ref.component("storage")) {
+        via = [ref.interface("store")]
+        parts = [ref.component("storage").operation("list")]
+    }]
+}
+impl.Bind(ref.component("storage")) { owns = [impl.glob("src/storage.rs")] }
+impl.Bind(ref.component("api")) { owns = [impl.glob("src/api.rs")] }
+ael.Operation(ref.component("storage"), "persist") { title = "Persist", statement = "Write." }
+ael.Operation(ref.component("storage"), "list") { title = "List", statement = "Read." }
+ael.Operation(ref.component("api"), "handle") {
+    title = "Handle", statement = "Accept requests."
+    calls = [ref.component("storage").operation("persist")]
+    preserves = [ref.invariant("latency")]
+    rationale = "Clients time out."
+}
+impl.Bind(ref.component("api").operation("handle")) { code = [impl.symbol("handle")] }
+ael.Config(ref.component("api"), "mode") { title = "Mode", statement = "Delivery mode.", values = ["sync", "async"] }
+ael.Assumption("local") { title = "Local", statement = "Storage is local.", if_broken = "Remote writes may stall." }
+ael.Measure("lag") { title = "Lag", statement = "Write delay.", unit = "ms", scope = [ref.component("api")] }
+ael.Constraint("local_storage") {
+    title = "Storage location", category = "platform", statement = "Use local storage."
+    description = "Except during migration."
+    scope = [ref.component("storage")]
+    when = [ael.ConfigGate { config = ref.component("api").config("mode"), any_of = ["sync"] }]
+    rationale = "Network partitions interrupt writes."
+}
+ael.Invariant("latency") {
+    title = "Latency", statement = "Bound write delay."
+    description = "Excludes recovery."
+    scope = [ref.component("api"), ref.component("storage")]
+    when = [ael.ConfigGate { config = ref.component("api").config("mode"), any_of = ["sync"] }]
+    assumes = [ref.assumption("local")]
+    bounds = [ael.Bound { measure = ref.measure("lag"), op = "<=", limit = 20, workload = "single writer" }]
+}
+"#));
+    let render = |args: &[&str]| {
+        let out = run_ael(repo.root(), args);
+        assert!(out.status.success(), "{out:?}");
+        String::from_utf8(out.stdout).unwrap()
+    };
+    let compact = render(&["contract", "src/api.rs"]);
+    let full = render(&["contract", "--full", "src/api.rs"]);
+    let inherited = render(&["contract", "src/storage.rs"]);
+    let inspect = render(&["inspect", "operation.api::handle"]);
+    let map = render(&["map"]);
+    for view in [&map, &inherited] {
+        let rule = view.split_once("constraint.local_storage").unwrap().1;
+        assert!(
+            rule.contains("Except during migration.") && rule.contains("config.api::mode"),
+            "{view}"
+        );
+    }
+    assert!(!inherited.contains("Network partitions interrupt writes."));
+    assert!(
+        render(&["contract", "--full", "src/storage.rs"])
+            .contains("Network partitions interrupt writes.")
+    );
+    for view in [&compact, &full, &inherited, &inspect, &map] {
+        for fact in [
+            "Excludes recovery.",
+            "config.api::mode",
+            "sync",
+            "assumption.local",
+            "measure.lag` <= 20 ms (single writer)",
+        ] {
+            assert!(view.contains(fact), "missing {fact} in {view}");
+        }
+    }
+    assert!(
+        inspect.contains("`preserves`: `invariant.latency`"),
+        "{inspect}"
+    );
+    assert!(
+        inspect.find("Accept requests.").unwrap() < inspect.find("## Must not violate").unwrap()
+    );
+    assert!(!compact.contains("Clients time out."));
+    assert!(full.contains("Clients time out."));
+    for view in [compact, full] {
+        for fact in [
+            "via interface.store",
+            "Use.parts operation.storage::list",
+            "Operation.calls operation.api::handle → operation.storage::persist",
+            "observed import lines 1",
+        ] {
+            assert!(view.contains(fact), "missing {fact} in {view}");
+        }
+        assert!(!view.contains("Use.parts operation.storage::persist"));
     }
 }

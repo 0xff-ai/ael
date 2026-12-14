@@ -289,12 +289,15 @@ impl BoundWorkspace<'_> {
     /// reusing this workspace's memoized `component_files`.
     #[must_use]
     pub fn verifier_scoped_files(&self, key: &EntityKey) -> BTreeSet<String> {
-        let mut components = BTreeSet::new();
-        let mut visited = BTreeSet::new();
-        collect_check_components(self.graph(), key, &mut visited, &mut components);
+        let mut scope = VerifierScope {
+            graph: self.graph(),
+            visited: BTreeSet::new(),
+            components: BTreeSet::new(),
+        };
+        scope.check(key);
 
         let mut files = BTreeSet::new();
-        for cmp in components {
+        for cmp in scope.components {
             files.extend(self.owned_files_for_component(cmp).iter().cloned());
         }
         files
@@ -398,106 +401,99 @@ impl BoundWorkspace<'_> {
     }
 }
 
-/// Collect the components behind `key`, following a Flow through its trigger, steps, watches and
-/// recovery.
-fn collect_components<'a>(
+struct VerifierScope<'a> {
     graph: &'a Graph,
-    key: &'a EntityKey,
-    visited_flows: &mut BTreeSet<&'a EntityKey>,
-    components: &mut BTreeSet<&'a EntityKey>,
-) {
-    if key.kind != EntityKind::Flow {
-        collect_entity_components(graph, key, components);
-        return;
-    }
-    if !visited_flows.insert(key) {
-        return;
-    }
-    for edge in graph.outgoing(key) {
-        if matches!(
-            edge.rel,
-            EdgeRel::Trigger | EdgeRel::Steps | EdgeRel::Watches | EdgeRel::Recovers
-        ) {
-            collect_components(graph, &edge.dst, visited_flows, components);
-        }
-    }
+    visited: BTreeSet<&'a EntityKey>,
+    components: BTreeSet<&'a EntityKey>,
 }
 
-fn collect_check_components<'a>(
-    graph: &'a Graph,
-    key: &'a EntityKey,
-    visited: &mut BTreeSet<&'a EntityKey>,
-    components: &mut BTreeSet<&'a EntityKey>,
-) {
-    if !visited.insert(key) {
-        return;
+impl<'a> VerifierScope<'a> {
+    fn collect(&mut self, key: &'a EntityKey) {
+        self.flow(key, &mut BTreeSet::new());
     }
-    collect_components(graph, key, &mut BTreeSet::new(), components);
-    for edge in graph.outgoing(key) {
-        if edge.rel == EdgeRel::Scope {
-            collect_components(graph, &edge.dst, &mut BTreeSet::new(), components);
+
+    /// Collect the components behind `key`, following a Flow through its trigger, steps, watches and
+    /// recovery.
+    fn flow(&mut self, key: &'a EntityKey, visited_flows: &mut BTreeSet<&'a EntityKey>) {
+        if key.kind != EntityKind::Flow {
+            self.entity(key);
+            return;
+        }
+        if !visited_flows.insert(key) {
+            return;
+        }
+        for edge in self.graph.outgoing(key) {
+            if matches!(
+                edge.rel,
+                EdgeRel::Trigger | EdgeRel::Steps | EdgeRel::Watches | EdgeRel::Recovers
+            ) {
+                self.flow(&edge.dst, visited_flows);
+            }
         }
     }
-    for edge in graph.incoming(key) {
-        match edge.rel {
-            EdgeRel::Preserves | EdgeRel::Sanitizes | EdgeRel::Satisfies => {
-                collect_components(graph, &edge.src, &mut BTreeSet::new(), components);
+
+    fn check(&mut self, key: &'a EntityKey) {
+        if !self.visited.insert(key) {
+            return;
+        }
+        self.collect(key);
+        for edge in self.graph.outgoing(key) {
+            if edge.rel == EdgeRel::Scope {
+                self.collect(&edge.dst);
             }
-            EdgeRel::Assumes => {
-                if edge.src.kind == EntityKind::Decision {
-                    collect_decision_governed_components(graph, &edge.src, visited, components);
-                } else if matches!(
-                    edge.src.kind,
-                    EntityKind::Invariant | EntityKind::Constraint | EntityKind::Requirement
-                ) {
-                    collect_check_components(graph, &edge.src, visited, components);
+        }
+        for edge in self.graph.incoming(key) {
+            match edge.rel {
+                EdgeRel::Preserves | EdgeRel::Sanitizes | EdgeRel::Satisfies => {
+                    self.collect(&edge.src);
                 }
+                EdgeRel::Assumes => {
+                    if edge.src.kind == EntityKind::Decision {
+                        self.decision(&edge.src);
+                    } else if matches!(
+                        edge.src.kind,
+                        EntityKind::Invariant | EntityKind::Constraint | EntityKind::Requirement
+                    ) {
+                        self.check(&edge.src);
+                    }
+                }
+                EdgeRel::Governs if edge.src.kind == EntityKind::Decision => {
+                    self.decision(&edge.src);
+                }
+                _ => {}
             }
-            EdgeRel::Governs if edge.src.kind == EntityKind::Decision => {
-                collect_decision_governed_components(graph, &edge.src, visited, components);
+        }
+    }
+
+    fn decision(&mut self, dec_key: &'a EntityKey) {
+        if !self.visited.insert(dec_key) {
+            return;
+        }
+        for edge in self.graph.outgoing(dec_key) {
+            if edge.rel != EdgeRel::Governs {
+                continue;
             }
-            _ => {}
+            if matches!(
+                edge.dst.kind,
+                EntityKind::Invariant | EntityKind::Constraint | EntityKind::Requirement
+            ) {
+                self.check(&edge.dst);
+            } else {
+                self.collect(&edge.dst);
+            }
         }
     }
-}
 
-fn collect_decision_governed_components<'a>(
-    graph: &'a Graph,
-    dec_key: &'a EntityKey,
-    visited: &mut BTreeSet<&'a EntityKey>,
-    components: &mut BTreeSet<&'a EntityKey>,
-) {
-    if !visited.insert(dec_key) {
-        return;
-    }
-    for edge in graph.outgoing(dec_key) {
-        if edge.rel != EdgeRel::Governs {
-            continue;
-        }
-        if matches!(
-            edge.dst.kind,
-            EntityKind::Invariant | EntityKind::Constraint | EntityKind::Requirement
-        ) {
-            collect_check_components(graph, &edge.dst, visited, components);
-        } else {
-            collect_components(graph, &edge.dst, &mut BTreeSet::new(), components);
-        }
-    }
-}
-
-fn collect_entity_components<'a>(
-    graph: &'a Graph,
-    key: &'a EntityKey,
-    components: &mut BTreeSet<&'a EntityKey>,
-) {
-    if let Some(cmp) = graph.owning_component(key)
-        && let Some((cmp_ref, _)) = graph.entities.get_key_value(&cmp)
-    {
-        components.insert(cmp_ref);
-    } else if key.kind == EntityKind::Interface {
-        for edge in graph.incoming(key) {
-            if edge.rel == EdgeRel::Implements && edge.src.kind == EntityKind::Component {
-                components.insert(&edge.src);
+    fn entity(&mut self, key: &'a EntityKey) {
+        if let Some(cmp) = self.graph.owning_component(key)
+            && let Some((cmp_ref, _)) = self.graph.entities.get_key_value(&cmp)
+        {
+            self.components.insert(cmp_ref);
+        } else if key.kind == EntityKind::Interface {
+            for edge in self.graph.incoming(key) {
+                if edge.rel == EdgeRel::Implements && edge.src.kind == EntityKind::Component {
+                    self.components.insert(&edge.src);
+                }
             }
         }
     }

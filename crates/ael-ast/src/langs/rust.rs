@@ -8,7 +8,7 @@ use std::sync::OnceLock;
 
 use tree_sitter::{Language, Node, Query, QueryCursor, StreamingIterator, Tree};
 
-use crate::index::{ImportResolveCtx, RustTargetScope, SymbolIndex};
+use crate::index::{ImportResolveCtx, RustBindingEntry, RustTargetScope, SymbolIndex};
 use crate::langs::LanguageSpec;
 use crate::model::{
     DeclKind, ImportBinding, ImportRef, LanguageId, ResolvedImportTarget, SymbolSpan,
@@ -162,28 +162,20 @@ impl LanguageSpec for RustLang {
             );
         }
 
-        let mut seen_inline: BTreeSet<(String, String, usize)> = BTreeSet::new();
-        collect_rust_inline_and_body_imports(
-            tree.root_node(),
-            src,
-            &base_module,
-            false,
-            &mut seen_inline,
-            &mut out,
-        );
+        InlineImports {
+            out: &mut out,
+            seen: BTreeSet::new(),
+        }
+        .walk(tree.root_node(), &base_module, false);
 
         out.finish()
     }
 
     fn resolve_import(&self, ctx: &ImportResolveCtx<'_>, import: &ImportRef) -> Vec<String> {
-        let mut seen = BTreeSet::new();
-        let mut out = Vec::new();
-        for target in self.resolve_import_detailed(ctx, import) {
-            if seen.insert(target.file.clone()) {
-                out.push(target.file);
-            }
-        }
-        out
+        self.resolve_import_detailed(ctx, import)
+            .into_iter()
+            .map(|t| t.file)
+            .collect()
     }
 
     fn resolve_import_detailed(
@@ -216,44 +208,27 @@ fn resolve_rust_import_detailed(
     let is_trailing_glob = trimmed.ends_with("::*");
     let base_raw = trimmed.strip_suffix("::*").unwrap_or(trimmed);
 
-    let mut initial_paths = Vec::new();
-    let mut binding_visited = BTreeSet::new();
-    resolve_raw_start(
-        ctx.index,
-        base_raw,
-        ctx.module_path,
-        caller_scope,
-        0,
-        &mut binding_visited,
-        &mut initial_paths,
-    );
-
-    let mut results: BTreeSet<ResolvedImportTarget> = BTreeSet::new();
-    let mut visited = BTreeSet::new();
-    for (canonical, crate_root, cross_crate) in initial_paths {
-        resolve_canonical_with_reexports(
-            ctx,
+    let caller = RustScope::local(ctx.index, ctx.module_path, caller_scope);
+    let mut resolver = RustResolver {
+        ctx,
+        visited: BTreeSet::new(),
+        results: BTreeSet::new(),
+    };
+    for (canonical, root, cross) in caller.resolve_bases(base_raw, ctx.module_path) {
+        resolver.resolve(
             &canonical,
-            &crate_root,
-            if cross_crate {
-                RustTargetScope::Lib
-            } else {
-                caller_scope
-            },
-            cross_crate,
+            caller.follow(&root, caller_scope, cross),
             is_trailing_glob,
             0,
-            &mut visited,
             None,
             &[],
-            &mut results,
         );
     }
 
     // Deduplicate targets by file, preferring entries that explain a re-export hop.
     let mut by_file: std::collections::BTreeMap<String, Option<(String, usize)>> =
         std::collections::BTreeMap::new();
-    for target in results {
+    for target in resolver.results {
         by_file
             .entry(target.file)
             .and_modify(|existing| {
@@ -269,29 +244,54 @@ fn resolve_rust_import_detailed(
         .collect()
 }
 
-/// Resolve an initial raw Rust path (possibly prefixed with `::`, `crate::`, `self::`, `super::`,
-/// a local binding alias, a child submodule, or a workspace crate ident) into canonical
-/// `(canonical_path, crate_root, is_cross_crate)` targets.
-fn resolve_raw_start(
-    index: &SymbolIndex,
-    raw: &str,
-    source_module: &str,
-    caller_scope: RustTargetScope,
-    depth: usize,
-    visited: &mut BTreeSet<(String, String)>,
-    out: &mut Vec<(String, String, bool)>,
-) {
-    if depth > MAX_REEXPORT_HOPS || raw.is_empty() {
-        return;
-    }
-    if !visited.insert((source_module.to_string(), raw.to_string())) {
-        return;
+impl RustBindingEntry {
+    fn base_target(&self) -> &str {
+        self.raw_target
+            .strip_suffix("::*")
+            .unwrap_or(&self.raw_target)
     }
 
-    // Leading `::` in Rust 2021 starts in the extern crate prelude — never captured by local `mod`.
-    if let Some(extern_path) = raw.strip_prefix("::") {
-        let (first, rest) = extern_path.split_once("::").unwrap_or((extern_path, ""));
-        if let Some(roots) = index.rust_crate_roots_for(first) {
+    fn resolve_bases(&self, index: &SymbolIndex) -> Vec<(String, String, bool)> {
+        RustScope::local(index, &self.source_module, self.target_scope)
+            .resolve_bases(self.base_target(), &self.source_module)
+    }
+}
+
+#[derive(Clone, Copy)]
+struct RustScope<'a> {
+    index: &'a SymbolIndex,
+    crate_root: &'a str,
+    target: RustTargetScope,
+    cross_crate: bool,
+}
+
+impl<'a> RustScope<'a> {
+    fn local(index: &'a SymbolIndex, module: &'a str, target: RustTargetScope) -> Self {
+        Self {
+            index,
+            crate_root: rust_crate_root(module),
+            target,
+            cross_crate: false,
+        }
+    }
+
+    fn follow(self, root: &'a str, target: RustTargetScope, cross: bool) -> Self {
+        Self {
+            index: self.index,
+            crate_root: root,
+            target: if cross { RustTargetScope::Lib } else { target },
+            cross_crate: self.cross_crate || cross,
+        }
+    }
+
+    fn resolve_bases(self, raw: &str, module: &str) -> Vec<(String, String, bool)> {
+        let mut bases = Vec::new();
+        self.resolve_raw_start(raw, module, 0, &mut BTreeSet::new(), &mut bases);
+        bases
+    }
+
+    fn workspace_paths(self, first: &str, rest: &str, out: &mut Vec<(String, String, bool)>) {
+        if let Some(roots) = self.index.rust_crate_roots_for(first) {
             for root in roots {
                 let canonical = if rest.is_empty() {
                     root.clone()
@@ -301,432 +301,510 @@ fn resolve_raw_start(
                 out.push((canonical, root.clone(), true));
             }
         }
-        return;
     }
 
-    let (first, rest) = raw.split_once("::").unwrap_or((raw, ""));
-    let crate_root = rust_crate_root(source_module);
-    if matches!(first, "crate" | "self" | "super") {
-        if let Some(canonical) = resolve_rust_path(raw, source_module) {
-            out.push((canonical, crate_root.to_string(), false));
-        }
-        return;
-    }
-
-    let logical_mod = logical_rust_module(source_module, crate_root);
-    let logical_key = logical_mod.as_ref();
-
-    // 1. Bare relative child module or local symbol inside `source_module` (e.g. `pub use
-    //    batch::WriteBatch;` in `src/lib.rs` or `use writer::PersistMode;` in `src/journal/mod.rs`).
-    if has_local_child_or_symbol(index, logical_key, first, crate_root, caller_scope, false) {
-        out.push((
-            format!("{logical_key}::{raw}"),
-            crate_root.to_string(),
-            false,
-        ));
-        return;
-    }
-
-    // 2. Local binding in `source_module` (including private `use crate::backend as b;` referenced
-    //    by a sibling `pub use b::Secret;`).
-    if let Some(entries) = index.rust_bindings_for(logical_key, first) {
-        let mut matched = false;
-        for entry in entries {
-            if !target_scope_allows(caller_scope, entry.target_scope, crate_root, index, false) {
-                continue;
-            }
-            let entry_base = entry
-                .raw_target
-                .strip_suffix("::*")
-                .unwrap_or(&entry.raw_target);
-            if (entry_base == raw || entry_base == first) && entry.source_module == source_module {
-                continue;
-            }
-            matched = true;
-            let rewritten = if rest.is_empty() {
-                entry_base.to_string()
-            } else {
-                format!("{entry_base}::{rest}")
-            };
-            resolve_raw_start(
-                index,
-                &rewritten,
-                &entry.source_module,
-                entry.target_scope,
-                depth + 1,
-                visited,
-                out,
-            );
-        }
-        if matched {
+    /// Resolve an initial raw Rust path (possibly prefixed with `::`, `crate::`, `self::`, `super::`,
+    /// a local binding alias, a child submodule, or a workspace crate ident) into canonical
+    /// `(canonical_path, crate_root, is_cross_crate)` targets.
+    fn resolve_raw_start(
+        self,
+        raw: &str,
+        source_module: &str,
+        depth: usize,
+        visited: &mut BTreeSet<(String, String)>,
+        out: &mut Vec<(String, String, bool)>,
+    ) {
+        if depth > MAX_REEXPORT_HOPS || raw.is_empty() {
             return;
         }
+        if !visited.insert((source_module.to_string(), raw.to_string())) {
+            return;
+        }
+
+        // Leading `::` in Rust 2021 starts in the extern crate prelude — never captured by local `mod`.
+        if let Some(extern_path) = raw.strip_prefix("::") {
+            let (first, rest) = extern_path.split_once("::").unwrap_or((extern_path, ""));
+
+            self.workspace_paths(first, rest, out);
+            return;
+        }
+
+        let (first, rest) = raw.split_once("::").unwrap_or((raw, ""));
+        let crate_root = self.crate_root;
+        if matches!(first, "crate" | "self" | "super") {
+            if let Some(canonical) = resolve_rust_path(raw, source_module) {
+                out.push((canonical, crate_root.to_string(), false));
+            }
+            return;
+        }
+
+        let logical_mod = logical_rust_module(source_module, crate_root);
+        let logical_key = logical_mod.as_ref();
+
+        // 1. Bare relative child module or local symbol inside `source_module` (e.g. `pub use
+        //    batch::WriteBatch;` in `src/lib.rs` or `use writer::PersistMode;` in `src/journal/mod.rs`).
+        if self.has_local(logical_key, first) {
+            out.push((
+                format!("{logical_key}::{raw}"),
+                crate_root.to_string(),
+                false,
+            ));
+            return;
+        }
+
+        // 2. Local binding in `source_module` (including private `use crate::backend as b;` referenced
+        //    by a sibling `pub use b::Secret;`).
+        if let Some(entries) = self.index.rust_bindings_for(logical_key, first) {
+            let mut matched = false;
+            for entry in entries {
+                if !self.allows(entry.target_scope) {
+                    continue;
+                }
+
+                let entry_base = entry.base_target();
+                if (entry_base == raw || entry_base == first)
+                    && entry.source_module == source_module
+                {
+                    continue;
+                }
+                matched = true;
+                let rewritten = if rest.is_empty() {
+                    entry_base.to_string()
+                } else {
+                    format!("{entry_base}::{rest}")
+                };
+
+                RustScope::local(self.index, &entry.source_module, entry.target_scope)
+                    .resolve_raw_start(&rewritten, &entry.source_module, depth + 1, visited, out);
+            }
+            if matched {
+                return;
+            }
+        }
+
+        // 3. Cross-crate workspace member lookup (e.g. `ael_model::Graph`).
+
+        self.workspace_paths(first, rest, out);
     }
 
-    // 3. Cross-crate workspace member lookup (e.g. `ael_model::Graph`).
-    if let Some(roots) = index.rust_crate_roots_for(first) {
-        for root in roots {
-            let canonical = if rest.is_empty() {
-                root.clone()
-            } else {
-                format!("{root}::{rest}")
-            };
-            out.push((canonical, root.clone(), true));
+    fn allows(self, entry_scope: RustTargetScope) -> bool {
+        if self.cross_crate {
+            return matches!(entry_scope, RustTargetScope::Lib | RustTargetScope::Shared);
         }
+        match self.target {
+            RustTargetScope::Lib => {
+                matches!(entry_scope, RustTargetScope::Lib | RustTargetScope::Shared)
+            }
+            RustTargetScope::Bin => {
+                matches!(entry_scope, RustTargetScope::Bin | RustTargetScope::Shared)
+            }
+            RustTargetScope::Shared => {
+                if self.index.rust_crate_has_lib(self.crate_root) {
+                    matches!(entry_scope, RustTargetScope::Lib | RustTargetScope::Shared)
+                } else {
+                    true
+                }
+            }
+        }
+    }
+
+    fn matches_file(self, file: &str) -> bool {
+        self.allows(self.index.rust_effective_target_scope(file))
+    }
+
+    fn reexports(self, module: &str, name: &str) -> bool {
+        self.index
+            .rust_bindings_for(module, name)
+            .is_some_and(|entries| {
+                entries
+                    .iter()
+                    .any(|e| e.is_reexport && self.allows(e.target_scope))
+            })
+    }
+
+    fn collect_exports(
+        self,
+        logical_mod: &str,
+        depth: usize,
+        visited: &mut BTreeSet<String>,
+        out: &mut BTreeSet<String>,
+    ) {
+        if depth > MAX_REEXPORT_HOPS || !visited.insert(logical_mod.to_string()) {
+            return;
+        }
+        if let Some(names) = self.index.rust_reexport_names_in(logical_mod) {
+            for name in names {
+                if self.reexports(logical_mod, name) {
+                    out.insert(name.clone());
+                }
+            }
+        }
+
+        if let Some(globs) = self.index.rust_globs_for(logical_mod) {
+            for entry in globs {
+                if !entry.is_reexport || !self.allows(entry.target_scope) {
+                    continue;
+                }
+                for (next_mod, next_root, next_cross) in entry.resolve_bases(self.index) {
+                    if self.cross_crate && next_root != self.crate_root {
+                        continue;
+                    }
+                    self.follow(&next_root, entry.target_scope, next_cross)
+                        .collect_exports(&next_mod, depth + 1, visited, out);
+                }
+            }
+        }
+    }
+
+    fn root_files(self) -> &'static [&'static str] {
+        if self.cross_crate || self.target == RustTargetScope::Lib {
+            &["lib"]
+        } else if self.target == RustTargetScope::Bin {
+            &["main"]
+        } else if self.index.rust_crate_has_lib(self.crate_root) {
+            &["lib"]
+        } else {
+            &["lib", "main"]
+        }
+    }
+
+    fn has_local(self, logical_mod: &str, name: &str) -> bool {
+        let index = self.index;
+        let crate_root = self.crate_root;
+        let child_mod = format!("{logical_mod}::{name}");
+        if index
+            .rust_files_for_module(&child_mod)
+            .is_some_and(|files| files.iter().any(|f| self.matches_file(f)))
+        {
+            return true;
+        }
+        if index.rust_has_routing_module(&child_mod)
+            || index.rust_has_inline_module(logical_mod, name)
+        {
+            return true;
+        }
+        if index
+            .rust_routing_decl_scopes(logical_mod, name)
+            .is_some_and(|scopes| scopes.iter().any(|&s| self.allows(s)))
+        {
+            return true;
+        }
+        if self.has_concrete_decl(&child_mod) {
+            return true;
+        }
+        if crate_root != "crate" && logical_mod == crate_root {
+            for rf in self.root_files() {
+                let root_child = format!("{crate_root}::{rf}::{name}");
+                if self.has_concrete_decl(&root_child) {
+                    return true;
+                }
+            }
+        }
+        false
+    }
+
+    fn has_concrete_decl(self, canonical: &str) -> bool {
+        self.index.resolve(canonical).any(|s| {
+            s.canonical_name_eq(canonical) && !s.is_import() && self.matches_file(s.file.as_str())
+        })
+    }
+
+    fn exports_or_declares(
+        self,
+        logical_mod: &str,
+        name: &str,
+        depth: usize,
+        visited: &mut BTreeSet<String>,
+    ) -> bool {
+        if depth > MAX_REEXPORT_HOPS || !visited.insert(logical_mod.to_string()) {
+            return false;
+        }
+
+        if self.has_local(logical_mod, name) || self.reexports(logical_mod, name) {
+            return true;
+        }
+
+        if let Some(globs) = self.index.rust_globs_for(logical_mod) {
+            for entry in globs {
+                if !entry.is_reexport || !self.allows(entry.target_scope) {
+                    continue;
+                }
+                for (next_mod, next_root, next_cross) in entry.resolve_bases(self.index) {
+                    if self
+                        .follow(&next_root, entry.target_scope, next_cross)
+                        .exports_or_declares(&next_mod, name, depth + 1, visited)
+                    {
+                        return true;
+                    }
+                }
+            }
+        }
+        false
     }
 }
 
-#[allow(clippy::too_many_arguments)]
-fn resolve_canonical_with_reexports(
-    ctx: &ImportResolveCtx<'_>,
-    canonical: &str,
-    crate_root: &str,
-    scope: RustTargetScope,
-    cross_crate: bool,
-    is_trailing_glob: bool,
-    depth: usize,
-    visited: &mut BTreeSet<(String, RustTargetScope, bool)>,
-    first_hop: Option<(String, usize)>,
-    barrels: &[String],
-    out: &mut BTreeSet<ResolvedImportTarget>,
-) {
-    if depth > MAX_REEXPORT_HOPS {
-        return;
-    }
-    if !visited.insert((canonical.to_string(), scope, cross_crate)) {
-        return;
-    }
+struct RustResolver<'a> {
+    ctx: &'a ImportResolveCtx<'a>,
+    visited: BTreeSet<(String, RustTargetScope, bool)>,
+    results: BTreeSet<ResolvedImportTarget>,
+}
 
-    // Strip any virtual `::lib` / `::main` segment right after `crate_root` when scanning prefixes.
-    let norm_canonical = logical_rust_module(canonical, crate_root);
-    let tail_str = norm_canonical
-        .as_ref()
-        .strip_prefix(crate_root)
-        .and_then(|s| s.strip_prefix("::"))
-        .unwrap_or("");
-    let tail_segs: Vec<&str> = if tail_str.is_empty() {
-        Vec::new()
-    } else {
-        tail_str.split("::").collect()
-    };
+impl RustResolver<'_> {
+    fn resolve(
+        &mut self,
+        canonical: &str,
+        scope: RustScope<'_>,
+        is_trailing_glob: bool,
+        depth: usize,
+        first_hop: Option<(String, usize)>,
+        barrels: &[String],
+    ) {
+        let ctx = self.ctx;
+        let RustScope {
+            crate_root,
+            cross_crate,
+            ..
+        } = scope;
+        if depth > MAX_REEXPORT_HOPS {
+            return;
+        }
+        if !self
+            .visited
+            .insert((canonical.to_string(), scope.target, cross_crate))
+        {
+            return;
+        }
 
-    // Walk left-to-right across prefixes `(prefix, seg)` to rewrite any `pub use` re-exports
-    // before falling back to module/symbol resolution.
-    let mut prefix = crate_root.to_string();
-    for (idx, &seg) in tail_segs.iter().enumerate() {
-        let rest_segs = &tail_segs[idx + 1..];
+        // Strip any virtual `::lib` / `::main` segment right after `crate_root` when scanning prefixes.
+        let norm_canonical = logical_rust_module(canonical, crate_root);
+        let tail_str = norm_canonical
+            .as_ref()
+            .strip_prefix(crate_root)
+            .and_then(|s| s.strip_prefix("::"))
+            .unwrap_or("");
+        let tail_segs: Vec<&str> = if tail_str.is_empty() {
+            Vec::new()
+        } else {
+            tail_str.split("::").collect()
+        };
 
-        // Precedence: a concrete local child module or declaration takes precedence over globs and
-        // avoids hijacking a locally defined name.
-        let has_local =
-            has_local_child_or_symbol(ctx.index, &prefix, seg, crate_root, scope, cross_crate);
+        // Walk left-to-right across prefixes `(prefix, seg)` to rewrite any `pub use` re-exports
+        // before falling back to module/symbol resolution.
+        let mut prefix = crate_root.to_string();
+        for (idx, &seg) in tail_segs.iter().enumerate() {
+            let rest_segs = &tail_segs[idx + 1..];
 
-        if !has_local {
-            // 1. Explicit named re-export `(prefix, seg)` (union over `#[cfg]` alternatives).
-            if let Some(entries) = ctx.index.rust_bindings_for(&prefix, seg) {
-                let matching: Vec<_> = entries
-                    .iter()
-                    .filter(|e| {
-                        e.is_reexport
-                            && target_scope_allows(
-                                scope,
-                                e.target_scope,
-                                crate_root,
-                                ctx.index,
-                                cross_crate,
-                            )
-                    })
-                    .collect();
-                if !matching.is_empty() {
-                    for entry in matching {
-                        let next_hop = first_hop
-                            .clone()
-                            .or_else(|| Some((entry.from_file.clone(), entry.line)));
-                        let mut next_barrels = barrels.to_vec();
-                        if (prefix != crate_root || cross_crate)
-                            && entry.from_file != ctx.from_file
-                            && ctx.index.contains_file(&entry.from_file)
-                            && !next_barrels.contains(&entry.from_file)
-                        {
-                            next_barrels.push(entry.from_file.clone());
-                        }
-                        let entry_base = entry
-                            .raw_target
-                            .strip_suffix("::*")
-                            .unwrap_or(&entry.raw_target);
-                        let mut resolved_targets = Vec::new();
-                        let mut b_vis = BTreeSet::new();
-                        resolve_raw_start(
-                            ctx.index,
-                            entry_base,
-                            &entry.source_module,
-                            entry.target_scope,
-                            0,
-                            &mut b_vis,
-                            &mut resolved_targets,
-                        );
-                        if resolved_targets.is_empty() {
-                            // External crate rewrite (e.g. `pub use lsm_tree::Slice;`):
-                            // same-crate importers end empty; cross-crate importers still depend
-                            // on the target workspace crate's `lib.rs`.
-                            if cross_crate {
-                                emit_cross_crate_lib_fallback(ctx, crate_root, &None, out);
-                            }
-                            continue;
-                        }
-                        for (base_canon, next_crate_root, next_cross) in resolved_targets {
-                            // Do not jump across a third Cargo crate boundary through an allowed
-                            // facade crate's `pub use other_crate::Item;` re-export; a caller
-                            // importing `facade::Item` depends on `facade`, not `other_crate`.
-                            if cross_crate && next_crate_root != crate_root {
-                                emit_cross_crate_lib_fallback(ctx, crate_root, &None, out);
+            // Precedence: a concrete local child module or declaration takes precedence over globs and
+            // avoids hijacking a locally defined name.
+            if !scope.has_local(&prefix, seg) {
+                let reexport_path = |entry: &RustBindingEntry| {
+                    let next_hop = first_hop
+                        .clone()
+                        .or_else(|| Some((entry.from_file.clone(), entry.line)));
+                    let mut next_barrels = barrels.to_vec();
+                    if (prefix != crate_root || cross_crate)
+                        && entry.from_file != ctx.from_file
+                        && ctx.index.contains_file(&entry.from_file)
+                        && !next_barrels.contains(&entry.from_file)
+                    {
+                        next_barrels.push(entry.from_file.clone());
+                    }
+
+                    (next_hop, next_barrels)
+                };
+
+                // 1. Explicit named re-export `(prefix, seg)` (union over `#[cfg]` alternatives).
+                if let Some(entries) = ctx.index.rust_bindings_for(&prefix, seg) {
+                    let matching: Vec<_> = entries
+                        .iter()
+                        .filter(|e| e.is_reexport && scope.allows(e.target_scope))
+                        .collect();
+                    if !matching.is_empty() {
+                        for entry in matching {
+                            let (next_hop, next_barrels) = reexport_path(entry);
+                            let resolved_targets = entry.resolve_bases(ctx.index);
+                            if resolved_targets.is_empty() {
+                                // External crate rewrite (e.g. `pub use lsm_tree::Slice;`):
+                                // same-crate importers end empty; cross-crate importers still depend
+                                // on the target workspace crate's `lib.rs`.
+                                if cross_crate {
+                                    self.emit_lib_fallback(crate_root, &None);
+                                }
                                 continue;
                             }
+                            for (base_canon, next_crate_root, next_cross) in resolved_targets {
+                                // Do not jump across a third Cargo crate boundary through an allowed
+                                // facade crate's `pub use other_crate::Item;` re-export; a caller
+                                // importing `facade::Item` depends on `facade`, not `other_crate`.
+                                if cross_crate && next_crate_root != crate_root {
+                                    self.emit_lib_fallback(crate_root, &None);
+                                    continue;
+                                }
+                                let rewritten = if rest_segs.is_empty() {
+                                    base_canon
+                                } else {
+                                    format!("{base_canon}::{}", rest_segs.join("::"))
+                                };
+
+                                let target = if next_crate_root == crate_root {
+                                    scope.target
+                                } else {
+                                    entry.target_scope
+                                };
+                                let next = scope.follow(&next_crate_root, target, next_cross);
+                                self.resolve(
+                                    &rewritten,
+                                    next,
+                                    is_trailing_glob,
+                                    depth + 1,
+                                    next_hop.clone(),
+                                    &next_barrels,
+                                );
+                            }
+                        }
+                        return;
+                    }
+                }
+
+                // 2. Glob re-exports `pub use target::*;` in `prefix`.
+                if let Some(globs) = ctx.index.rust_globs_for(&prefix) {
+                    let matching_globs: Vec<_> = globs
+                        .iter()
+                        .filter(|e| e.is_reexport && scope.allows(e.target_scope))
+                        .collect();
+                    let mut resolved_any_glob = false;
+                    for entry in matching_globs {
+                        for (glob_base, next_crate_root, next_cross) in
+                            entry.resolve_bases(ctx.index)
+                        {
+                            if cross_crate && next_crate_root != crate_root {
+                                self.emit_lib_fallback(crate_root, &None);
+                                resolved_any_glob = true;
+                                continue;
+                            }
+
+                            let next =
+                                scope.follow(&next_crate_root, entry.target_scope, next_cross);
+                            if !next.exports_or_declares(&glob_base, seg, 0, &mut BTreeSet::new()) {
+                                continue;
+                            }
+                            resolved_any_glob = true;
+
+                            let (next_hop, next_barrels) = reexport_path(entry);
                             let rewritten = if rest_segs.is_empty() {
-                                base_canon
+                                format!("{glob_base}::{seg}")
                             } else {
-                                format!("{base_canon}::{}", rest_segs.join("::"))
+                                format!("{glob_base}::{seg}::{}", rest_segs.join("::"))
                             };
-                            let next_scope = if next_cross {
-                                RustTargetScope::Lib
-                            } else if next_crate_root == crate_root {
-                                scope
-                            } else {
-                                entry.target_scope
-                            };
-                            resolve_canonical_with_reexports(
-                                ctx,
+
+                            self.resolve(
                                 &rewritten,
-                                &next_crate_root,
-                                next_scope,
-                                cross_crate || next_cross,
+                                next,
                                 is_trailing_glob,
                                 depth + 1,
-                                visited,
-                                next_hop.clone(),
+                                next_hop,
                                 &next_barrels,
-                                out,
                             );
                         }
                     }
-                    return;
-                }
-            }
-
-            // 2. Glob re-exports `pub use target::*;` in `prefix`.
-            if let Some(globs) = ctx.index.rust_globs_for(&prefix) {
-                let matching_globs: Vec<_> = globs
-                    .iter()
-                    .filter(|e| {
-                        e.is_reexport
-                            && target_scope_allows(
-                                scope,
-                                e.target_scope,
-                                crate_root,
-                                ctx.index,
-                                cross_crate,
-                            )
-                    })
-                    .collect();
-                let mut resolved_any_glob = false;
-                for entry in matching_globs {
-                    let entry_base = entry
-                        .raw_target
-                        .strip_suffix("::*")
-                        .unwrap_or(&entry.raw_target);
-                    let mut glob_bases = Vec::new();
-                    let mut b_vis = BTreeSet::new();
-                    resolve_raw_start(
-                        ctx.index,
-                        entry_base,
-                        &entry.source_module,
-                        entry.target_scope,
-                        0,
-                        &mut b_vis,
-                        &mut glob_bases,
-                    );
-                    for (glob_base, next_crate_root, next_cross) in glob_bases {
-                        if cross_crate && next_crate_root != crate_root {
-                            emit_cross_crate_lib_fallback(ctx, crate_root, &None, out);
-                            resolved_any_glob = true;
-                            continue;
-                        }
-                        let next_scope = if next_cross {
-                            RustTargetScope::Lib
-                        } else {
-                            entry.target_scope
-                        };
-                        if !module_exports_or_declares(
-                            ctx.index,
-                            &glob_base,
-                            seg,
-                            &next_crate_root,
-                            next_scope,
-                            cross_crate || next_cross,
-                            0,
-                            &mut BTreeSet::new(),
-                        ) {
-                            continue;
-                        }
-                        resolved_any_glob = true;
-                        let next_hop = first_hop
-                            .clone()
-                            .or_else(|| Some((entry.from_file.clone(), entry.line)));
-                        let mut next_barrels = barrels.to_vec();
-                        if (prefix != crate_root || cross_crate)
-                            && entry.from_file != ctx.from_file
-                            && ctx.index.contains_file(&entry.from_file)
-                            && !next_barrels.contains(&entry.from_file)
-                        {
-                            next_barrels.push(entry.from_file.clone());
-                        }
-                        let rewritten = if rest_segs.is_empty() {
-                            format!("{glob_base}::{seg}")
-                        } else {
-                            format!("{glob_base}::{seg}::{}", rest_segs.join("::"))
-                        };
-                        resolve_canonical_with_reexports(
-                            ctx,
-                            &rewritten,
-                            &next_crate_root,
-                            next_scope,
-                            cross_crate || next_cross,
-                            is_trailing_glob,
-                            depth + 1,
-                            visited,
-                            next_hop,
-                            &next_barrels,
-                            out,
-                        );
+                    if resolved_any_glob {
+                        return;
                     }
                 }
-                if resolved_any_glob {
-                    return;
-                }
             }
+
+            prefix.push_str("::");
+            prefix.push_str(seg);
         }
 
-        prefix.push_str("::");
-        prefix.push_str(seg);
-    }
-
-    // Consumer wildcard (`use crate::facade::*;`): follow only re-exported names actually
-    // referenced as unqualified identifiers in the importing file AND not shadowed by a local
-    // declaration or explicit `use` binding in the importing module.
-    if is_trailing_glob && let Some(used_idents) = ctx.index.rust_file_idents(ctx.from_file) {
-        let caller_crate_root = rust_crate_root(ctx.module_path);
-        let caller_logical_mod = logical_rust_module(ctx.module_path, caller_crate_root);
-        let caller_scope = ctx.index.rust_effective_target_scope(ctx.from_file);
-        let mut candidate_names = BTreeSet::new();
-        collect_exported_names_in_module(
-            ctx.index,
-            norm_canonical.as_ref(),
-            crate_root,
-            scope,
-            cross_crate,
-            0,
-            &mut BTreeSet::new(),
-            &mut candidate_names,
-        );
-        for name in candidate_names {
-            if !used_idents.contains(&name) {
-                continue;
-            }
-            let shadowed_by_local = has_local_child_or_symbol(
+        // Consumer wildcard (`use crate::facade::*;`): follow only re-exported names actually
+        // referenced as unqualified identifiers in the importing file AND not shadowed by a local
+        // declaration or explicit `use` binding in the importing module.
+        if is_trailing_glob && let Some(used_idents) = ctx.index.rust_file_idents(ctx.from_file) {
+            let caller = RustScope::local(
                 ctx.index,
-                caller_logical_mod.as_ref(),
-                &name,
-                caller_crate_root,
-                caller_scope,
-                false,
+                ctx.module_path,
+                ctx.index.rust_effective_target_scope(ctx.from_file),
             );
-            let shadowed_by_binding = ctx
-                .index
-                .rust_bindings_for(caller_logical_mod.as_ref(), &name)
-                .is_some_and(|es| {
-                    es.iter().any(|e| {
-                        target_scope_allows(
-                            caller_scope,
-                            e.target_scope,
-                            caller_crate_root,
-                            ctx.index,
-                            false,
-                        )
-                    })
-                });
-            if shadowed_by_local || shadowed_by_binding {
-                continue;
-            }
-            let expanded = format!("{norm_canonical}::{name}");
-            resolve_canonical_with_reexports(
-                ctx,
-                &expanded,
-                crate_root,
-                scope,
-                cross_crate,
-                false,
-                depth + 1,
-                visited,
-                first_hop.clone(),
-                barrels,
-                out,
+            let caller_logical_mod = logical_rust_module(ctx.module_path, caller.crate_root);
+            let mut candidate_names = BTreeSet::new();
+            scope.collect_exports(
+                &norm_canonical,
+                0,
+                &mut BTreeSet::new(),
+                &mut candidate_names,
             );
-        }
-    }
+            for name in candidate_names {
+                if !used_idents.contains(&name) {
+                    continue;
+                }
 
-    // No further re-export rewrite matched: resolve directly to defining module or symbol file.
-    let final_match =
-        resolve_final_rust_target(ctx, norm_canonical.as_ref(), crate_root, scope, cross_crate);
-    match final_match {
-        RustTargetMatch::External(files) => {
-            for file in files {
-                out.insert(ResolvedImportTarget {
-                    file,
-                    via_reexport: first_hop.clone(),
-                });
+                let shadowed_by_local = caller.has_local(&caller_logical_mod, &name);
+                let shadowed_by_binding = ctx
+                    .index
+                    .rust_bindings_for(caller_logical_mod.as_ref(), &name)
+                    .is_some_and(|es| es.iter().any(|e| caller.allows(e.target_scope)));
+                if shadowed_by_local || shadowed_by_binding {
+                    continue;
+                }
+                let expanded = format!("{norm_canonical}::{name}");
+
+                self.resolve(
+                    &expanded,
+                    scope,
+                    false,
+                    depth + 1,
+                    first_hop.clone(),
+                    barrels,
+                );
             }
-            for barrel in barrels {
-                if barrel != ctx.from_file {
-                    out.insert(ResolvedImportTarget {
-                        file: barrel.clone(),
-                        via_reexport: None,
+        }
+
+        // No further re-export rewrite matched: resolve directly to defining module or symbol file.
+        let final_match = resolve_final_rust_target(ctx, norm_canonical.as_ref(), scope);
+        match final_match {
+            RustTargetMatch::External(files) => {
+                for file in files {
+                    self.results.insert(ResolvedImportTarget {
+                        file,
+                        via_reexport: first_hop.clone(),
                     });
                 }
+                self.emit_barrels(barrels);
             }
-        }
-        RustTargetMatch::SelfOnly => {}
-        RustTargetMatch::None => {
-            if cross_crate {
-                emit_cross_crate_lib_fallback(ctx, crate_root, &first_hop, out);
-            } else if is_trailing_glob && norm_canonical.as_ref() != crate_root {
-                // Bare `use crate::sub::*;` where `sub` itself is an ignored barrel: keep barrels.
-                for barrel in barrels {
-                    if barrel != ctx.from_file {
-                        out.insert(ResolvedImportTarget {
-                            file: barrel.clone(),
-                            via_reexport: None,
-                        });
-                    }
+            RustTargetMatch::SelfOnly => {}
+            RustTargetMatch::None => {
+                if cross_crate {
+                    self.emit_lib_fallback(crate_root, &first_hop);
+                } else if is_trailing_glob && norm_canonical.as_ref() != crate_root {
+                    // Bare `use crate::sub::*;` where `sub` itself is an ignored barrel: keep barrels.
+                    self.emit_barrels(barrels);
                 }
             }
         }
     }
-}
 
-fn emit_cross_crate_lib_fallback(
-    ctx: &ImportResolveCtx<'_>,
-    crate_root: &str,
-    via_reexport: &Option<(String, usize)>,
-    out: &mut BTreeSet<ResolvedImportTarget>,
-) {
-    let lib_root = format!("{crate_root}::lib");
-    if let Some(files) = ctx.index.rust_files_for_module(&lib_root) {
-        for file in files {
-            if file.as_str() != ctx.from_file {
-                out.insert(ResolvedImportTarget {
-                    file: file.clone(),
-                    via_reexport: via_reexport.clone(),
+    fn emit_barrels(&mut self, barrels: &[String]) {
+        for barrel in barrels {
+            if barrel != self.ctx.from_file {
+                self.results.insert(ResolvedImportTarget {
+                    file: barrel.clone(),
+                    via_reexport: None,
                 });
+            }
+        }
+    }
+
+    fn emit_lib_fallback(&mut self, crate_root: &str, via_reexport: &Option<(String, usize)>) {
+        let lib_root = format!("{crate_root}::lib");
+        if let Some(files) = self.ctx.index.rust_files_for_module(&lib_root) {
+            for file in files {
+                if file.as_str() != self.ctx.from_file {
+                    self.results.insert(ResolvedImportTarget {
+                        file: file.clone(),
+                        via_reexport: via_reexport.clone(),
+                    });
+                }
             }
         }
     }
@@ -735,12 +813,11 @@ fn emit_cross_crate_lib_fallback(
 fn resolve_final_rust_target(
     ctx: &ImportResolveCtx<'_>,
     resolved: &str,
-    crate_root: &str,
-    scope: RustTargetScope,
-    cross_crate: bool,
+    scope: RustScope<'_>,
 ) -> RustTargetMatch {
+    let crate_root = scope.crate_root;
     if resolved == crate_root {
-        if cross_crate {
+        if scope.cross_crate {
             let lib_root = format!("{crate_root}::lib");
             if let Some(files) = ctx.index.rust_files_for_module(&lib_root) {
                 let targets: Vec<String> = files
@@ -757,14 +834,14 @@ fn resolve_final_rust_target(
     }
 
     // 1. Module-path file match.
-    match resolve_rust_module_targets(ctx, resolved, crate_root, scope, cross_crate) {
+    match resolve_rust_module_targets(ctx, resolved, crate_root, scope) {
         RustTargetMatch::External(targets) => return RustTargetMatch::External(targets),
         RustTargetMatch::SelfOnly => return RustTargetMatch::SelfOnly,
         RustTargetMatch::None => {}
     }
 
     // 2. Symbol-level fallback (direct).
-    match resolve_rust_symbol_targets(ctx, resolved, crate_root, scope, cross_crate) {
+    match resolve_rust_symbol_targets(ctx, resolved, crate_root, scope) {
         RustTargetMatch::External(targets) => return RustTargetMatch::External(targets),
         RustTargetMatch::SelfOnly => return RustTargetMatch::SelfOnly,
         RustTargetMatch::None => {}
@@ -776,20 +853,10 @@ fn resolve_final_rust_target(
             .strip_prefix(crate_root)
             .and_then(|s| s.strip_prefix("::"))
     {
-        let root_files: &[&str] = if cross_crate || scope == RustTargetScope::Lib {
-            &["lib"]
-        } else if scope == RustTargetScope::Bin {
-            &["main"]
-        } else if ctx.index.rust_crate_has_lib(crate_root) {
-            &["lib"]
-        } else {
-            &["lib", "main"]
-        };
-
-        for root_file in root_files {
+        for root_file in scope.root_files() {
             let root_mod = format!("{crate_root}::{root_file}");
             let root_resolved = format!("{root_mod}::{rel}");
-            match resolve_rust_symbol_targets(ctx, &root_resolved, &root_mod, scope, cross_crate) {
+            match resolve_rust_symbol_targets(ctx, &root_resolved, &root_mod, scope) {
                 RustTargetMatch::External(targets) => return RustTargetMatch::External(targets),
                 RustTargetMatch::SelfOnly => return RustTargetMatch::SelfOnly,
                 RustTargetMatch::None => {}
@@ -800,275 +867,11 @@ fn resolve_final_rust_target(
     RustTargetMatch::None
 }
 
-fn target_scope_allows(
-    caller_scope: RustTargetScope,
-    entry_scope: RustTargetScope,
-    crate_root: &str,
-    index: &SymbolIndex,
-    cross_crate: bool,
-) -> bool {
-    if cross_crate {
-        return matches!(entry_scope, RustTargetScope::Lib | RustTargetScope::Shared);
-    }
-    match caller_scope {
-        RustTargetScope::Lib => {
-            matches!(entry_scope, RustTargetScope::Lib | RustTargetScope::Shared)
-        }
-        RustTargetScope::Bin => {
-            matches!(entry_scope, RustTargetScope::Bin | RustTargetScope::Shared)
-        }
-        RustTargetScope::Shared => {
-            if index.rust_crate_has_lib(crate_root) {
-                matches!(entry_scope, RustTargetScope::Lib | RustTargetScope::Shared)
-            } else {
-                true
-            }
-        }
-    }
-}
-
-fn file_matches_scope(
-    file: &str,
-    crate_root: &str,
-    scope: RustTargetScope,
-    index: &SymbolIndex,
-    cross_crate: bool,
-) -> bool {
-    let fscope = index.rust_effective_target_scope(file);
-    target_scope_allows(scope, fscope, crate_root, index, cross_crate)
-}
-
-#[allow(clippy::too_many_arguments)]
-fn collect_exported_names_in_module(
-    index: &SymbolIndex,
-    logical_mod: &str,
-    crate_root: &str,
-    scope: RustTargetScope,
-    cross_crate: bool,
-    depth: usize,
-    visited: &mut BTreeSet<String>,
-    out: &mut BTreeSet<String>,
-) {
-    if depth > MAX_REEXPORT_HOPS || !visited.insert(logical_mod.to_string()) {
-        return;
-    }
-    if let Some(names) = index.rust_reexport_names_in(logical_mod) {
-        for name in names {
-            if index
-                .rust_bindings_for(logical_mod, name)
-                .is_some_and(|es| {
-                    es.iter().any(|e| {
-                        e.is_reexport
-                            && target_scope_allows(
-                                scope,
-                                e.target_scope,
-                                crate_root,
-                                index,
-                                cross_crate,
-                            )
-                    })
-                })
-            {
-                out.insert(name.clone());
-            }
-        }
-    }
-    if let Some(globs) = index.rust_globs_for(logical_mod) {
-        for entry in globs {
-            if !entry.is_reexport
-                || !target_scope_allows(scope, entry.target_scope, crate_root, index, cross_crate)
-            {
-                continue;
-            }
-            let entry_base = entry
-                .raw_target
-                .strip_suffix("::*")
-                .unwrap_or(&entry.raw_target);
-            let mut bases = Vec::new();
-            let mut b_vis = BTreeSet::new();
-            resolve_raw_start(
-                index,
-                entry_base,
-                &entry.source_module,
-                entry.target_scope,
-                0,
-                &mut b_vis,
-                &mut bases,
-            );
-            for (next_mod, next_root, next_cross) in bases {
-                if cross_crate && next_root != crate_root {
-                    continue;
-                }
-                let next_scope = if next_cross {
-                    RustTargetScope::Lib
-                } else {
-                    entry.target_scope
-                };
-                collect_exported_names_in_module(
-                    index,
-                    &next_mod,
-                    &next_root,
-                    next_scope,
-                    cross_crate || next_cross,
-                    depth + 1,
-                    visited,
-                    out,
-                );
-            }
-        }
-    }
-}
-
-fn has_local_child_or_symbol(
-    index: &SymbolIndex,
-    logical_mod: &str,
-    name: &str,
-    crate_root: &str,
-    scope: RustTargetScope,
-    cross_crate: bool,
-) -> bool {
-    let child_mod = format!("{logical_mod}::{name}");
-    if index
-        .rust_files_for_module(&child_mod)
-        .is_some_and(|files| {
-            files
-                .iter()
-                .any(|f| file_matches_scope(f, crate_root, scope, index, cross_crate))
-        })
-    {
-        return true;
-    }
-    if index.rust_has_routing_module(&child_mod) || index.rust_has_inline_module(logical_mod, name)
-    {
-        return true;
-    }
-    if index
-        .rust_routing_decl_scopes(logical_mod, name)
-        .is_some_and(|scopes| {
-            scopes
-                .iter()
-                .any(|&s| target_scope_allows(scope, s, crate_root, index, cross_crate))
-        })
-    {
-        return true;
-    }
-    if has_concrete_decl(index, &child_mod, crate_root, scope, cross_crate) {
-        return true;
-    }
-    if crate_root != "crate" && logical_mod == crate_root {
-        let roots: &[&str] = if cross_crate || scope == RustTargetScope::Lib {
-            &["lib"]
-        } else if scope == RustTargetScope::Bin {
-            &["main"]
-        } else if index.rust_crate_has_lib(crate_root) {
-            &["lib"]
-        } else {
-            &["lib", "main"]
-        };
-        for rf in roots {
-            let root_child = format!("{crate_root}::{rf}::{name}");
-            if has_concrete_decl(index, &root_child, crate_root, scope, cross_crate) {
-                return true;
-            }
-        }
-    }
-    false
-}
-
-fn has_concrete_decl(
-    index: &SymbolIndex,
-    canonical: &str,
-    crate_root: &str,
-    scope: RustTargetScope,
-    cross_crate: bool,
-) -> bool {
-    index.resolve(canonical).any(|s| {
-        s.canonical_name_eq(canonical)
-            && !s.is_import()
-            && file_matches_scope(s.file.as_str(), crate_root, scope, index, cross_crate)
-    })
-}
-
-#[allow(clippy::too_many_arguments)]
-fn module_exports_or_declares(
-    index: &SymbolIndex,
-    logical_mod: &str,
-    name: &str,
-    crate_root: &str,
-    scope: RustTargetScope,
-    cross_crate: bool,
-    depth: usize,
-    visited: &mut BTreeSet<String>,
-) -> bool {
-    if depth > MAX_REEXPORT_HOPS || !visited.insert(logical_mod.to_string()) {
-        return false;
-    }
-    if has_local_child_or_symbol(index, logical_mod, name, crate_root, scope, cross_crate) {
-        return true;
-    }
-    if index
-        .rust_bindings_for(logical_mod, name)
-        .is_some_and(|entries| {
-            entries.iter().any(|e| {
-                e.is_reexport
-                    && target_scope_allows(scope, e.target_scope, crate_root, index, cross_crate)
-            })
-        })
-    {
-        return true;
-    }
-    if let Some(globs) = index.rust_globs_for(logical_mod) {
-        for entry in globs {
-            if !entry.is_reexport
-                || !target_scope_allows(scope, entry.target_scope, crate_root, index, cross_crate)
-            {
-                continue;
-            }
-            let entry_base = entry
-                .raw_target
-                .strip_suffix("::*")
-                .unwrap_or(&entry.raw_target);
-            let mut bases = Vec::new();
-            let mut b_vis = BTreeSet::new();
-            resolve_raw_start(
-                index,
-                entry_base,
-                &entry.source_module,
-                entry.target_scope,
-                0,
-                &mut b_vis,
-                &mut bases,
-            );
-            for (next_mod, next_root, next_cross) in bases {
-                let next_scope = if next_cross {
-                    RustTargetScope::Lib
-                } else {
-                    entry.target_scope
-                };
-                if module_exports_or_declares(
-                    index,
-                    &next_mod,
-                    name,
-                    &next_root,
-                    next_scope,
-                    cross_crate || next_cross,
-                    depth + 1,
-                    visited,
-                ) {
-                    return true;
-                }
-            }
-        }
-    }
-    false
-}
-
 fn resolve_rust_module_targets(
     ctx: &ImportResolveCtx<'_>,
     resolved: &str,
     stop_at: &str,
-    scope: RustTargetScope,
-    cross_crate: bool,
+    scope: RustScope<'_>,
 ) -> RustTargetMatch {
     let mut candidate = resolved;
     while candidate != stop_at {
@@ -1079,7 +882,7 @@ fn resolve_rust_module_targets(
             let mut saw_self = false;
             let mut targets = Vec::new();
             for file in files {
-                if !file_matches_scope(file, stop_at, scope, ctx.index, cross_crate) {
+                if !scope.matches_file(file) {
                     continue;
                 }
                 if file.as_str() == ctx.from_file {
@@ -1104,10 +907,12 @@ fn resolve_rust_symbol_targets(
     ctx: &ImportResolveCtx<'_>,
     start: &str,
     stop_at: &str,
-    scope: RustTargetScope,
-    cross_crate: bool,
+    scope: RustScope<'_>,
 ) -> RustTargetMatch {
-    let crate_root = rust_crate_root(stop_at);
+    let scope = RustScope {
+        crate_root: rust_crate_root(stop_at),
+        ..scope
+    };
     let mut candidate = start;
     while candidate != stop_at {
         let Some((parent, _)) = candidate.rsplit_once("::") else {
@@ -1120,13 +925,7 @@ fn resolve_rust_symbol_targets(
             .resolve(candidate)
             .filter(|s| s.canonical_name_eq(candidate))
         {
-            if !file_matches_scope(
-                span.file.as_str(),
-                crate_root,
-                scope,
-                ctx.index,
-                cross_crate,
-            ) {
+            if !scope.matches_file(span.file.as_str()) {
                 continue;
             }
             if span.file.as_str() == ctx.from_file {
@@ -1158,12 +957,6 @@ pub(crate) fn workspace_crate_ident_and_root(module: &str) -> Option<(String, &s
     (!pkg.is_empty()).then(|| (pkg.replace('-', "_"), crate_root))
 }
 
-/// Derive the crate-root module prefix for `from_module` (crate-internal visibility for `index.rs`).
-#[must_use]
-pub(crate) fn rust_crate_root_for(from_module: &str) -> &str {
-    rust_crate_root(from_module)
-}
-
 /// Normalize a Rust module path to its logical key (stripping virtual workspace `::lib`/`::main`).
 #[must_use]
 pub(crate) fn logical_rust_module_key(from_module: &str) -> String {
@@ -1175,7 +968,8 @@ pub(crate) fn logical_rust_module_key(from_module: &str) -> String {
 ///
 /// Single-crate layouts (`src/...`) use `"crate"`; Cargo workspace members
 /// (`crates/foo/src/...`, `packages/bar/src/...`) use `"<prefix>::src"`.
-fn rust_crate_root(from_module: &str) -> &str {
+#[must_use]
+pub(crate) fn rust_crate_root(from_module: &str) -> &str {
     if from_module == "crate" || from_module.starts_with("crate::") {
         return "crate";
     }
@@ -1440,128 +1234,216 @@ fn rust_imports_detailed<'a>(
     }
 }
 
-/// Walk a Rust AST to extract:
-/// - function-local `use` statements (skipped by top-level `rust_context`),
-/// - inline qualified paths (`scoped_identifier` / `scoped_type_identifier`), including paths inside
-///   generic type arguments (`Allowed::<crate::tx::Secret>::new()`) and `<T as crate::tx::Trait>`,
-/// - macro-argument `crate::`/`self::`/`super::` paths inside `token_tree`.
-///
-/// Skips attributes, `visibility_modifier` (`pub(in crate::...)`), `macro_definition`, comments,
-/// `#[cfg(test)]` items/modules, and `#[test]` functions.
-fn collect_rust_inline_and_body_imports(
-    node: Node<'_>,
-    src: &[u8],
-    module_path: &str,
-    in_fn_body: bool,
-    seen: &mut BTreeSet<(String, String, usize)>,
-    out: &mut SpanBuilder<'_>,
-) {
-    // Explicit work list: hostile sources nest arbitrarily deep (`((((...))))`), so this walk must
-    // not recurse or it overflows the thread stack. Children are pushed in reverse to preserve
-    // source order, and `Rc<str>` keeps the per-node module path a refcount bump.
-    let mut stack: Vec<(Node<'_>, Rc<str>, bool)> = vec![(node, Rc::from(module_path), in_fn_body)];
-    while let Some((node, module, in_fn_body)) = stack.pop() {
-        let module_path = module.as_ref();
-        match node.kind() {
-            "attribute_item"
-            | "inner_attribute_item"
-            | "visibility_modifier"
-            | "macro_definition"
-            | "line_comment"
-            | "block_comment" => continue,
-            "mod_item" => {
-                if has_cfg_test_attribute(node, src) {
-                    continue;
-                }
-                if let Some(body) = node.child_by_field_name("body") {
-                    let next_mod: Rc<str> = Rc::from(
-                        node.child_by_field_name("name")
-                            .and_then(|n| n.utf8_text(src).ok())
-                            .map_or_else(
-                                || module_path.to_string(),
-                                |name| format!("{module_path}::{name}"),
-                            ),
-                    );
-                    for child in named_child_nodes(body).into_iter().rev() {
-                        stack.push((child, Rc::clone(&next_mod), false));
+struct InlineImports<'a, 'src> {
+    out: &'a mut SpanBuilder<'src>,
+    seen: BTreeSet<(String, String, usize)>,
+}
+
+impl InlineImports<'_, '_> {
+    fn emit(&mut self, node: Node<'_>, module: &str, path: String) {
+        let line = node.start_position().row + 1;
+        if self.seen.insert((module.to_string(), path.clone(), line)) {
+            self.out.push_import_in(
+                node,
+                module.to_string(),
+                path.clone(),
+                ImportRef::RustPath(path),
+                None,
+            );
+        }
+    }
+
+    /// Walk a Rust AST to extract:
+    /// - function-local `use` statements (skipped by top-level `rust_context`),
+    /// - inline qualified paths (`scoped_identifier` / `scoped_type_identifier`), including paths inside
+    ///   generic type arguments (`Allowed::<crate::tx::Secret>::new()`) and `<T as crate::tx::Trait>`,
+    /// - macro-argument `crate::`/`self::`/`super::` paths inside `token_tree`.
+    ///
+    /// Skips attributes, `visibility_modifier` (`pub(in crate::...)`), `macro_definition`, comments,
+    /// `#[cfg(test)]` items/modules, and `#[test]` functions.
+    fn walk(&mut self, node: Node<'_>, module_path: &str, in_fn_body: bool) {
+        let src = self.out.source();
+        // Explicit work list: hostile sources nest arbitrarily deep (`((((...))))`), so this walk must
+        // not recurse or it overflows the thread stack. Children are pushed in reverse to preserve
+        // source order, and `Rc<str>` keeps the per-node module path a refcount bump.
+        let mut stack: Vec<(Node<'_>, Rc<str>, bool)> =
+            vec![(node, Rc::from(module_path), in_fn_body)];
+        while let Some((node, module, in_fn_body)) = stack.pop() {
+            let module_path = module.as_ref();
+            match node.kind() {
+                "attribute_item"
+                | "inner_attribute_item"
+                | "visibility_modifier"
+                | "macro_definition"
+                | "line_comment"
+                | "block_comment" => continue,
+                "mod_item" => {
+                    if has_cfg_test_attribute(node, src) {
+                        continue;
                     }
-                }
-                continue;
-            }
-            "function_item" => {
-                if has_cfg_test_attribute(node, src) || has_test_attribute(node, src) {
-                    continue;
-                }
-                let body_id = node.child_by_field_name("body").map(|b| b.id());
-                for child in named_child_nodes(node).into_iter().rev() {
-                    let child_in_body = in_fn_body || Some(child.id()) == body_id;
-                    stack.push((child, Rc::clone(&module), child_in_body));
-                }
-                continue;
-            }
-            "impl_item" | "struct_item" | "enum_item" | "trait_item" | "type_item"
-            | "const_item" | "static_item" => {
-                if has_cfg_test_attribute(node, src) {
-                    continue;
-                }
-            }
-            "macro_invocation" => {
-                if has_cfg_test_attribute(node, src) || is_non_code_rust_macro(node, src) {
-                    continue;
-                }
-            }
-            "use_declaration" => {
-                if !in_fn_body || has_cfg_test_attribute(node, src) {
-                    continue;
-                }
-                if let Some(arg) = node.child_by_field_name("argument") {
-                    let mut imports = Vec::new();
-                    rust_imports_detailed(arg, src, "", &mut imports);
-                    for imp in imports {
-                        let line = node.start_position().row + 1;
-                        if seen.insert((module_path.to_string(), imp.raw_path.clone(), line)) {
-                            out.push_import_in(
-                                node,
-                                module_path.to_string(),
-                                imp.raw_path.clone(),
-                                ImportRef::RustPath(imp.raw_path),
-                                None,
-                            );
+                    if let Some(body) = node.child_by_field_name("body") {
+                        let next_mod: Rc<str> = Rc::from(
+                            node.child_by_field_name("name")
+                                .and_then(|n| n.utf8_text(src).ok())
+                                .map_or_else(
+                                    || module_path.to_string(),
+                                    |name| format!("{module_path}::{name}"),
+                                ),
+                        );
+                        for child in named_child_nodes(body).into_iter().rev() {
+                            stack.push((child, Rc::clone(&next_mod), false));
                         }
                     }
+                    continue;
                 }
-                continue;
-            }
-            "scoped_identifier" | "scoped_type_identifier" => {
-                if let Some(path) = extract_scoped_rust_path(node, src)
-                    && should_emit_inline_rust_path(&path)
-                {
-                    let line = node.start_position().row + 1;
-                    if seen.insert((module_path.to_string(), path.clone(), line)) {
-                        out.push_import_in(
-                            node,
-                            module_path.to_string(),
-                            path.clone(),
-                            ImportRef::RustPath(path),
-                            None,
-                        );
+                "function_item" => {
+                    if has_cfg_test_attribute(node, src) || has_test_attribute(node, src) {
+                        continue;
+                    }
+                    let body_id = node.child_by_field_name("body").map(|b| b.id());
+                    for child in named_child_nodes(node).into_iter().rev() {
+                        let child_in_body = in_fn_body || Some(child.id()) == body_id;
+                        stack.push((child, Rc::clone(&module), child_in_body));
+                    }
+                    continue;
+                }
+                "impl_item" | "struct_item" | "enum_item" | "trait_item" | "type_item"
+                | "const_item" | "static_item" => {
+                    if has_cfg_test_attribute(node, src) {
+                        continue;
                     }
                 }
-                // Still descend into generic type arguments and `<T as Trait>` bracketed types so
-                // `Allowed::<crate::tx::Secret>::new()` and `<T as crate::tx::Trait>::f` are caught
-                // without re-emitting inner prefixes of this same scoped path.
-                collect_nested_type_args(node, src, module_path, in_fn_body, seen, out);
-                continue;
+                "macro_invocation" => {
+                    if has_cfg_test_attribute(node, src) || is_non_code_rust_macro(node, src) {
+                        continue;
+                    }
+                }
+                "use_declaration" => {
+                    if !in_fn_body || has_cfg_test_attribute(node, src) {
+                        continue;
+                    }
+                    if let Some(arg) = node.child_by_field_name("argument") {
+                        let mut imports = Vec::new();
+                        rust_imports_detailed(arg, src, "", &mut imports);
+                        for imp in imports {
+                            self.emit(node, module_path, imp.raw_path);
+                        }
+                    }
+                    continue;
+                }
+                "scoped_identifier" | "scoped_type_identifier" => {
+                    if let Some(path) = extract_scoped_rust_path(node, src)
+                        && should_emit_inline_rust_path(&path)
+                    {
+                        self.emit(node, module_path, path);
+                    }
+                    // Still descend into generic type arguments and `<T as Trait>` bracketed types so
+                    // `Allowed::<crate::tx::Secret>::new()` and `<T as crate::tx::Trait>::f` are caught
+                    // without re-emitting inner prefixes of this same scoped path.
+                    self.nested_type_args(node, module_path, in_fn_body);
+                    continue;
+                }
+                "token_tree" => {
+                    self.token_tree(node, module_path);
+                    continue;
+                }
+                _ => {}
             }
-            "token_tree" => {
-                collect_token_tree_rust_paths(node, src, module_path, seen, out);
-                continue;
+
+            for child in named_child_nodes(node).into_iter().rev() {
+                stack.push((child, Rc::clone(&module), in_fn_body));
             }
-            _ => {}
+        }
+    }
+
+    fn nested_type_args(&mut self, node: Node<'_>, module_path: &str, in_fn_body: bool) {
+        // Iterative pre-order walk: type-argument nesting follows AST depth, which is unbounded.
+        let mut stack = vec![node];
+        while let Some(node) = stack.pop() {
+            for child in named_child_nodes(node).into_iter().rev() {
+                match child.kind() {
+                    "type_arguments" | "bracketed_type" => {
+                        self.walk(child, module_path, in_fn_body);
+                    }
+                    "scoped_identifier"
+                    | "scoped_type_identifier"
+                    | "generic_type"
+                    | "generic_function" => stack.push(child),
+                    _ => {}
+                }
+            }
+        }
+    }
+
+    fn token_tree(&mut self, node: Node<'_>, module_path: &str) {
+        let src = self.out.source();
+        // Manual DFS with explicit frames: macro `token_tree`s nest arbitrarily deep, and a frame keeps
+        // the parent scan position so nested trees are visited in source order without recursion.
+        struct Frame<'tree> {
+            children: Vec<Node<'tree>>,
+            index: usize,
         }
 
-        for child in named_child_nodes(node).into_iter().rev() {
-            stack.push((child, Rc::clone(&module), in_fn_body));
+        let mut stack = vec![Frame {
+            children: all_child_nodes(node),
+            index: 0,
+        }];
+        while let Some(frame) = stack.last_mut() {
+            if frame.index >= frame.children.len() {
+                stack.pop();
+                continue;
+            }
+            let i = frame.index;
+            frame.index += 1;
+            let children = &frame.children;
+            let ch = children[i];
+            let mut resume_at = None;
+            let mut descend = None;
+            if ch.kind() == "token_tree" {
+                let preceded_by_non_code_macro = i >= 2
+                    && children[i - 1].utf8_text(src).unwrap_or("").trim() == "!"
+                    && is_non_code_macro_name(children[i - 2].utf8_text(src).unwrap_or("").trim());
+                if !preceded_by_non_code_macro {
+                    descend = Some(ch);
+                }
+            } else {
+                let text = ch.utf8_text(src).unwrap_or("").trim();
+                if matches!(text, "crate" | "self" | "super")
+                    && i + 2 < children.len()
+                    && children[i + 1].utf8_text(src).unwrap_or("").trim() == "::"
+                {
+                    let mut path = text.to_string();
+                    let mut j = i + 1;
+                    while j + 1 < children.len()
+                        && children[j].utf8_text(src).unwrap_or("").trim() == "::"
+                    {
+                        let seg = children[j + 1].utf8_text(src).unwrap_or("").trim();
+                        let is_ident = !seg.is_empty()
+                            && seg.chars().all(|c| c.is_ascii_alphanumeric() || c == '_');
+                        if !is_ident {
+                            break;
+                        }
+                        path.push_str("::");
+                        path.push_str(seg);
+                        j += 2;
+                    }
+                    if path.contains("::") {
+                        self.emit(ch, module_path, path);
+                    }
+                    resume_at = Some(j);
+                }
+            }
+            if let Some(j) = resume_at
+                && let Some(frame) = stack.last_mut()
+            {
+                frame.index = j;
+            }
+            if let Some(child) = descend {
+                stack.push(Frame {
+                    children: all_child_nodes(child),
+                    index: 0,
+                });
+            }
         }
     }
 }
@@ -1574,39 +1456,6 @@ fn named_child_nodes(node: Node<'_>) -> Vec<Node<'_>> {
 fn all_child_nodes(node: Node<'_>) -> Vec<Node<'_>> {
     let mut cursor = node.walk();
     node.children(&mut cursor).collect()
-}
-
-fn collect_nested_type_args(
-    node: Node<'_>,
-    src: &[u8],
-    module_path: &str,
-    in_fn_body: bool,
-    seen: &mut BTreeSet<(String, String, usize)>,
-    out: &mut SpanBuilder<'_>,
-) {
-    // Iterative pre-order walk: type-argument nesting follows AST depth, which is unbounded.
-    let mut stack = vec![node];
-    while let Some(node) = stack.pop() {
-        for child in named_child_nodes(node).into_iter().rev() {
-            match child.kind() {
-                "type_arguments" | "bracketed_type" => {
-                    collect_rust_inline_and_body_imports(
-                        child,
-                        src,
-                        module_path,
-                        in_fn_body,
-                        seen,
-                        out,
-                    );
-                }
-                "scoped_identifier"
-                | "scoped_type_identifier"
-                | "generic_type"
-                | "generic_function" => stack.push(child),
-                _ => {}
-            }
-        }
-    }
 }
 
 fn extract_scoped_rust_path(node: Node<'_>, src: &[u8]) -> Option<String> {
@@ -1705,92 +1554,6 @@ fn should_emit_inline_rust_path(path: &str) -> bool {
             | "f32"
             | "f64"
     )
-}
-
-fn collect_token_tree_rust_paths(
-    node: Node<'_>,
-    src: &[u8],
-    module_path: &str,
-    seen: &mut BTreeSet<(String, String, usize)>,
-    out: &mut SpanBuilder<'_>,
-) {
-    // Manual DFS with explicit frames: macro `token_tree`s nest arbitrarily deep, and a frame keeps
-    // the parent scan position so nested trees are visited in source order without recursion.
-    struct Frame<'tree> {
-        children: Vec<Node<'tree>>,
-        index: usize,
-    }
-
-    let mut stack = vec![Frame {
-        children: all_child_nodes(node),
-        index: 0,
-    }];
-    while let Some(frame) = stack.last_mut() {
-        if frame.index >= frame.children.len() {
-            stack.pop();
-            continue;
-        }
-        let i = frame.index;
-        frame.index += 1;
-        let children = &frame.children;
-        let ch = children[i];
-        let mut resume_at = None;
-        let mut descend = None;
-        if ch.kind() == "token_tree" {
-            let preceded_by_non_code_macro = i >= 2
-                && children[i - 1].utf8_text(src).unwrap_or("").trim() == "!"
-                && is_non_code_macro_name(children[i - 2].utf8_text(src).unwrap_or("").trim());
-            if !preceded_by_non_code_macro {
-                descend = Some(ch);
-            }
-        } else {
-            let text = ch.utf8_text(src).unwrap_or("").trim();
-            if matches!(text, "crate" | "self" | "super")
-                && i + 2 < children.len()
-                && children[i + 1].utf8_text(src).unwrap_or("").trim() == "::"
-            {
-                let mut path = text.to_string();
-                let mut j = i + 1;
-                while j + 1 < children.len()
-                    && children[j].utf8_text(src).unwrap_or("").trim() == "::"
-                {
-                    let seg = children[j + 1].utf8_text(src).unwrap_or("").trim();
-                    let is_ident = !seg.is_empty()
-                        && seg.chars().all(|c| c.is_ascii_alphanumeric() || c == '_');
-                    if !is_ident {
-                        break;
-                    }
-                    path.push_str("::");
-                    path.push_str(seg);
-                    j += 2;
-                }
-                if path.contains("::") {
-                    let line = ch.start_position().row + 1;
-                    if seen.insert((module_path.to_string(), path.clone(), line)) {
-                        out.push_import_in(
-                            ch,
-                            module_path.to_string(),
-                            path.clone(),
-                            ImportRef::RustPath(path),
-                            None,
-                        );
-                    }
-                }
-                resume_at = Some(j);
-            }
-        }
-        if let Some(j) = resume_at
-            && let Some(frame) = stack.last_mut()
-        {
-            frame.index = j;
-        }
-        if let Some(child) = descend {
-            stack.push(Frame {
-                children: all_child_nodes(child),
-                index: 0,
-            });
-        }
-    }
 }
 
 fn rust_signature(node: Node<'_>, src: &[u8]) -> Option<String> {

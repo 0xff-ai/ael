@@ -139,16 +139,6 @@ export type AlsoInScopeDto = z.infer<typeof AlsoInScopeDto>;
 export const LockState = z.enum(['unavailable', 'match', 'unlocked', 'signature_changed']);
 export type LockState = z.infer<typeof LockState>;
 
-export const OperationContractDto = z.strictObject({
-  errors: safeRecord(z.string()),
-  extra: safeRecord(jsonValue).optional(),
-  post: z.array(z.string()),
-  pre: z.array(z.string()),
-  statement: z.string(),
-  title: z.string(),
-});
-export type OperationContractDto = z.infer<typeof OperationContractDto>;
-
 export const AnchoredSymbolDto = z.strictObject({
   entities: z.array(z.string()),
   lines: z
@@ -158,8 +148,7 @@ export const AnchoredSymbolDto = z.strictObject({
     .min(2)
     .max(2),
   lock_state: LockState,
-  operation: z.union([OperationContractDto, z.null()]),
-  purpose: z.string().nullable().optional(),
+  purposes: safeRecord(z.array(z.string())).optional(),
   signature: z.string().nullable(),
   symbol: z.string(),
 });
@@ -206,11 +195,22 @@ export const BoundVerifierDto = z.strictObject({
 });
 export type BoundVerifierDto = z.infer<typeof BoundVerifierDto>;
 
+export const VerifierKind = z.enum(['symbol', 'label', 'file']);
+export type VerifierKind = z.infer<typeof VerifierKind>;
+
 export const BreakingChange = z.discriminatedUnion('kind', [
   z.strictObject({ key: EntityKey, kind: z.literal('entity_removed') }),
   z.strictObject({ field: z.string(), key: EntityKey, kind: z.literal('field_changed') }),
   z.strictObject({ detail: z.string(), field: z.string(), kind: z.literal('config_changed') }),
-  z.strictObject({ kind: z.literal('drift'), message: z.string(), rule: Rule, severity: Severity }),
+  z.strictObject({
+    entity: z.union([EntityKey, z.null()]),
+    kind: z.literal('drift'),
+    loc: z.union([SourceLoc, z.null()]),
+    message: z.string(),
+    rule: Rule,
+    severity: Severity,
+    verifier_kind: z.union([VerifierKind, z.null()]),
+  }),
 ]);
 export type BreakingChange = z.infer<typeof BreakingChange>;
 
@@ -284,13 +284,6 @@ export const CoverageSummary = z.strictObject({
 });
 export type CoverageSummary = z.infer<typeof CoverageSummary>;
 
-export const DepthAdvisory = z.discriminatedUnion('kind', [
-  z.strictObject({ entity: EntityKey, kind: z.literal('no_transitions') }),
-  z.strictObject({ entity: EntityKey, kind: z.literal('isolated_phase'), phase: z.string() }),
-  z.strictObject({ entity: EntityKey, glob: z.string(), kind: z.literal('catchall_component') }),
-]);
-export type DepthAdvisory = z.infer<typeof DepthAdvisory>;
-
 export const UnusedWaiver = z.strictObject({
   change_id: z.string(),
   reason: z.string(),
@@ -328,7 +321,6 @@ export const CheckReport = z.discriminatedUnion('status', [
     active_changes: z.array(Change),
     coverage: CoverageSummary,
     coverage_label: z.string().optional(),
-    depth: z.array(DepthAdvisory).nullable().optional(),
     diagnostics: z.array(AgentDiagnostic),
     entities: z
       .number()
@@ -351,6 +343,19 @@ export const CheckReport = z.discriminatedUnion('status', [
   }),
 ]);
 export type CheckReport = z.infer<typeof CheckReport>;
+
+export const CodeLabelDto = z.strictObject({
+  line: z.number().min(0).max(18446744073709552000).refine(Number.isInteger, 'Expected an integer'),
+  tag: z.string(),
+});
+export type CodeLabelDto = z.infer<typeof CodeLabelDto>;
+
+export const CodeBindingDto = z.strictObject({
+  entity: z.string(),
+  label: z.union([CodeLabelDto, z.null()]).optional(),
+  purpose: z.string().nullable().optional(),
+});
+export type CodeBindingDto = z.infer<typeof CodeBindingDto>;
 
 export const CodeOwnerRule = z.strictObject({ owners: z.array(z.string()), pattern: z.string() });
 export type CodeOwnerRule = z.infer<typeof CodeOwnerRule>;
@@ -748,6 +753,7 @@ export const ParsedBound = z.strictObject({
   measure: MeasureRef,
   op: BoundOp,
   owner: EntityKey,
+  unit: z.string().nullable().optional(),
   workload: z.string().optional(),
 });
 export type ParsedBound = z.infer<typeof ParsedBound>;
@@ -772,11 +778,15 @@ export const SourceAnchor = z.discriminatedUnion('kind', [
 ]);
 export type SourceAnchor = z.infer<typeof SourceAnchor>;
 
+export const Gap = z.strictObject({ reason: z.string() });
+export type Gap = z.infer<typeof Gap>;
+
 export const MergedImplBinding = z.strictObject({
   code: z.array(SourceAnchor).optional(),
   own_purposes: safeRecord(z.string()).optional(),
   owns: z.array(z.string()).optional(),
   packages: z.array(z.string()).optional(),
+  unverified: z.array(Gap).optional(),
   verified_by: z.array(SourceAnchor).optional(),
 });
 export type MergedImplBinding = z.infer<typeof MergedImplBinding>;
@@ -864,6 +874,7 @@ export type ContextEnvelope = z.infer<typeof ContextEnvelope>;
 
 export const ContractNoteCode = z.enum([
   'unowned',
+  'source_unavailable',
   'tests_not_boundary_checked',
   'sibling_component_not_matched',
   'ignored_file',
@@ -914,6 +925,35 @@ export const DeclaredEdgeRow = z.strictObject({
 });
 export type DeclaredEdgeRow = z.infer<typeof DeclaredEdgeRow>;
 
+export const PartOrigin = z.strictObject({
+  declared: z.boolean(),
+  declared_callers: z.array(z.string()).refine(uniqueItems, 'Expected unique items').optional(),
+});
+export type PartOrigin = z.infer<typeof PartOrigin>;
+
+export const DependencyDto = z.strictObject({
+  from: z.string(),
+  observed_import_lines: z
+    .array(
+      z.number().min(0).max(18446744073709552000).refine(Number.isInteger, 'Expected an integer'),
+    )
+    .refine(uniqueItems, 'Expected unique items')
+    .nullable()
+    .optional(),
+  parts: safeRecord(PartOrigin).optional(),
+  purpose: z.string().nullable().optional(),
+  to: z.string(),
+  via: z.array(z.string()).optional(),
+});
+export type DependencyDto = z.infer<typeof DependencyDto>;
+
+export const DepthAdvisory = z.discriminatedUnion('kind', [
+  z.strictObject({ entity: EntityKey, kind: z.literal('no_transitions') }),
+  z.strictObject({ entity: EntityKey, kind: z.literal('isolated_phase'), phase: z.string() }),
+  z.strictObject({ entity: EntityKey, glob: z.string(), kind: z.literal('catchall_component') }),
+]);
+export type DepthAdvisory = z.infer<typeof DepthAdvisory>;
+
 export const DepthAdvisoryDoc = z.strictObject({ slug: z.string(), statement: z.string() });
 export type DepthAdvisoryDoc = z.infer<typeof DepthAdvisoryDoc>;
 
@@ -960,6 +1000,13 @@ export const EntityChange = z.discriminatedUnion('change', [
 ]);
 export type EntityChange = z.infer<typeof EntityChange>;
 
+export const GapChange = z.strictObject({
+  after: z.array(z.string()).refine(uniqueItems, 'Expected unique items'),
+  before: z.array(z.string()).refine(uniqueItems, 'Expected unique items'),
+  key: EntityKey,
+});
+export type GapChange = z.infer<typeof GapChange>;
+
 export const DiffTarget = z.discriminatedUnion('kind', [
   z.strictObject({ kind: z.literal('worktree') }),
   z.strictObject({ kind: z.literal('revision'), rev: GitRev }),
@@ -982,6 +1029,30 @@ export const LockedChange = z.strictObject({
 });
 export type LockedChange = z.infer<typeof LockedChange>;
 
+export const ReviewEntity = z.strictObject({
+  key: EntityKey,
+  loc: z.union([SourceLoc, z.null()]),
+  statement: z.string(),
+  title: z.string(),
+});
+export type ReviewEntity = z.infer<typeof ReviewEntity>;
+
+export const WaiverTerms = z.strictObject({
+  justification: z.string(),
+  scope: z.array(EntityKey).refine(uniqueItems, 'Expected unique items'),
+});
+export type WaiverTerms = z.infer<typeof WaiverTerms>;
+
+export const WaiverChange = z.strictObject({
+  after: z.union([WaiverTerms, z.null()]),
+  applied: z.boolean(),
+  before: z.union([WaiverTerms, z.null()]),
+  change_id: z.string(),
+  change_title: z.string(),
+  rule: WaiverRule,
+});
+export type WaiverChange = z.infer<typeof WaiverChange>;
+
 export const DiffReport = z.strictObject({
   active_changes: z.array(Change).optional(),
   base: GitRev,
@@ -989,12 +1060,15 @@ export const DiffReport = z.strictObject({
   changes: z.array(EntityChange),
   contract_text_changes: z.array(ContractTextChange).optional(),
   drift_findings: z.array(Diagnostic),
+  gap_changes: z.array(GapChange),
   head: DiffTarget,
   impacted_decisions: z.array(EntityKey),
   impacted_invariants: z.array(EntityKey),
   locked_changes: z.array(LockedChange).optional(),
+  review_entities: z.array(ReviewEntity),
   unmatched_waivers: z.array(UnusedWaiver).optional(),
   waived_drift: z.array(WaivedDiagnostic).optional(),
+  waiver_changes: z.array(WaiverChange),
 });
 export type DiffReport = z.infer<typeof DiffReport>;
 
@@ -1084,16 +1158,33 @@ export type Edge = z.infer<typeof Edge>;
 export const EdgePrecision = z.enum(['file-level', 'file-level (direct-include on C)']);
 export type EdgePrecision = z.infer<typeof EdgePrecision>;
 
-export const ScopeLevel = z.enum(['symbol', 'component', 'ancestor']);
+export const HistoryAssumption = z.strictObject({
+  if_broken: z.string(),
+  key: EntityKey,
+  statement: z.string(),
+  status: AssumptionStatus,
+  title: z.string(),
+});
+export type HistoryAssumption = z.infer<typeof HistoryAssumption>;
+
+export const ScopeLevel = z.xor([
+  z.enum(['symbol', 'component', 'ancestor']),
+  z.literal('binding'),
+]);
 export type ScopeLevel = z.infer<typeof ScopeLevel>;
 
 export const ScopedRuleDto = z.strictObject({
+  assumes: z.array(z.string()).optional(),
+  bounds: z.array(ParsedBound).optional(),
   category: z.string(),
+  description: z.string().nullable().optional(),
   entity: z.string(),
+  rationale: z.string().nullable().optional(),
   scope: ScopeLevel,
   statement: z.string(),
   title: z.string(),
   via: z.string(),
+  when: z.array(ConfigGate).optional(),
 });
 export type ScopedRuleDto = z.infer<typeof ScopedRuleDto>;
 
@@ -1115,6 +1206,22 @@ export type ForbidRuleDto = z.infer<typeof ForbidRuleDto>;
 export const FileKind = z.enum(['directory', 'source', 'test', 'other']);
 export type FileKind = z.infer<typeof FileKind>;
 
+export const OperationContractDto = z.strictObject({
+  description: z.string().nullable().optional(),
+  direct_effects: z.array(Effect).refine(uniqueItems, 'Expected unique items').optional(),
+  errors: safeRecord(z.string()),
+  extra: safeRecord(jsonValue).optional(),
+  post: z.array(z.string()),
+  pre: z.array(z.string()),
+  preserves: z.array(z.string()).optional(),
+  rationale: z.string().nullable().optional(),
+  satisfies: z.array(z.string()).optional(),
+  statement: z.string(),
+  title: z.string(),
+  when: z.array(ConfigGate).optional(),
+});
+export type OperationContractDto = z.infer<typeof OperationContractDto>;
+
 export const OwnerRef = z.strictObject({
   entity: z.string(),
   extra: safeRecord(jsonValue).optional(),
@@ -1125,22 +1232,34 @@ export const OwnerRef = z.strictObject({
 });
 export type OwnerRef = z.infer<typeof OwnerRef>;
 
+export const UnverifiedGap = z.strictObject({
+  entity: z.string(),
+  partial: z.boolean(),
+  reason: z.string(),
+});
+export type UnverifiedGap = z.infer<typeof UnverifiedGap>;
+
 export const EditContract = z.strictObject({
   also_in_scope: AlsoInScopeDto.optional(),
   anchors: z.array(AnchoredSymbolDto).optional(),
+  assumptions: z.array(HistoryAssumption).optional(),
   boundaries_enforced: z.boolean(),
+  code_bindings: z.array(CodeBindingDto).optional(),
   component_verifiers: z.array(BoundVerifierDto).optional(),
   constraints: z.array(ScopedRuleDto).optional(),
   decisions: z.array(DecisionRefDto).optional(),
+  dependencies: z.array(DependencyDto).optional(),
   exists: z.boolean(),
   forbidden_effects: z.array(EffectForbidDto).optional(),
   forbids: z.array(ForbidRuleDto).optional(),
   invariants: z.array(ScopedRuleDto).optional(),
   kind: FileKind,
   notes: z.array(ContractNoteDto).optional(),
+  operations: safeRecord(OperationContractDto).optional(),
   owners: z.array(OwnerRef),
   tests: z.array(z.string()).optional(),
   under_test: z.array(z.string()).optional(),
+  unverified_gaps: z.array(UnverifiedGap).optional(),
   uses: z.array(z.string()).optional(),
   verifiers: z.array(BoundVerifierDto).optional(),
 });
@@ -1180,6 +1299,24 @@ export const FailingForbidRow = z.strictObject({
     .refine(Number.isInteger, 'Expected an integer'),
 });
 export type FailingForbidRow = z.infer<typeof FailingForbidRow>;
+
+export const FileClaim = z.strictObject({
+  assumes: z.array(EntityKey),
+  bounds: z.array(ParsedBound),
+  description: z.string().nullable(),
+  entity: EntityKey,
+  errors: safeRecord(z.string()),
+  post: z.array(z.string()),
+  pre: z.array(z.string()),
+  purposes: z.array(z.string()),
+  scope: z.array(EntityKey),
+  statement: z.string(),
+  when: z.array(ConfigGateSpec),
+});
+export type FileClaim = z.infer<typeof FileClaim>;
+
+export const FileEvidence = z.strictObject({ claims: z.array(FileClaim), file: z.string() });
+export type FileEvidence = z.infer<typeof FileEvidence>;
 
 export const GitCommitSummary = z.strictObject({
   date: z.string(),
@@ -1294,15 +1431,6 @@ export const GroupScanRow = z.strictObject({
 });
 export type GroupScanRow = z.infer<typeof GroupScanRow>;
 
-export const HistoryAssumption = z.strictObject({
-  if_broken: z.string(),
-  key: EntityKey,
-  statement: z.string(),
-  status: AssumptionStatus,
-  title: z.string(),
-});
-export type HistoryAssumption = z.infer<typeof HistoryAssumption>;
-
 export const HistoryChange = z.strictObject({
   base: z.string(),
   id: z.string(),
@@ -1397,10 +1525,14 @@ export const MapLockStatus = z.enum(['present', 'missing', 'unreadable']);
 export type MapLockStatus = z.infer<typeof MapLockStatus>;
 
 export const MapRule = z.strictObject({
+  assumes: z.array(z.string()).optional(),
+  bounds: z.array(ParsedBound).optional(),
   category: z.string().optional(),
+  description: z.string().nullable().optional(),
   entity: z.string(),
   scope: z.array(z.string()).optional(),
   statement: z.string(),
+  when: z.array(ConfigGate).optional(),
 });
 export type MapRule = z.infer<typeof MapRule>;
 
@@ -1419,6 +1551,11 @@ export const MapReport = z.strictObject({
   lock_status: MapLockStatus,
   system: z.string(),
   total_entities: z
+    .number()
+    .min(0)
+    .max(18446744073709552000)
+    .refine(Number.isInteger, 'Expected an integer'),
+  unverified_gaps: z
     .number()
     .min(0)
     .max(18446744073709552000)
@@ -1549,6 +1686,27 @@ export const PagedSection_FailingForbidRow = z.strictObject({
 });
 export type PagedSection_FailingForbidRow = z.infer<typeof PagedSection_FailingForbidRow>;
 
+export const PagedSection_FileEvidence = z.strictObject({
+  items: z.array(FileEvidence),
+  limit: z
+    .number()
+    .min(0)
+    .max(18446744073709552000)
+    .refine(Number.isInteger, 'Expected an integer'),
+  next_command: z.string().nullable().optional(),
+  offset: z
+    .number()
+    .min(0)
+    .max(18446744073709552000)
+    .refine(Number.isInteger, 'Expected an integer'),
+  total: z
+    .number()
+    .min(0)
+    .max(18446744073709552000)
+    .refine(Number.isInteger, 'Expected an integer'),
+});
+export type PagedSection_FileEvidence = z.infer<typeof PagedSection_FileEvidence>;
+
 export const PagedSection_GitHotspotRow = z.strictObject({
   items: z.array(GitHotspotRow),
   limit: z
@@ -1654,26 +1812,32 @@ export const PagedSection_NeutralOneWayEdge = z.strictObject({
 });
 export type PagedSection_NeutralOneWayEdge = z.infer<typeof PagedSection_NeutralOneWayEdge>;
 
-export const ReconcileEdgeRow = z.strictObject({
-  from: z.string(),
-  importing_files: z
-    .number()
-    .min(0)
-    .max(18446744073709552000)
-    .refine(Number.isInteger, 'Expected an integer'),
-  precision: EdgePrecision,
-  samples: z.array(z.string()).optional(),
-  to: z.string(),
-  transitive: z
-    .number()
-    .min(0)
-    .max(18446744073709552000)
-    .refine(Number.isInteger, 'Expected an integer'),
-});
-export type ReconcileEdgeRow = z.infer<typeof ReconcileEdgeRow>;
+export const Question = z.discriminatedUnion('rule', [
+  z.strictObject({ entity: EntityKey, rule: z.literal('vet/no-transitions') }),
+  z.strictObject({ entity: EntityKey, phase: z.string(), rule: z.literal('vet/isolated-phase') }),
+  z.strictObject({ entity: EntityKey, rule: z.literal('vet/unconnected-state') }),
+  z.strictObject({ entity: EntityKey, rule: z.literal('vet/invariant-without-evidence') }),
+  z.strictObject({ entity: EntityKey, rule: z.literal('vet/unresolved-verifier') }),
+  z.strictObject({ entity: EntityKey, rule: z.literal('vet/unconditioned-config-ref') }),
+  z.strictObject({
+    entity: EntityKey,
+    file: z.string(),
+    rule: z.literal('vet/missing-file-purpose'),
+  }),
+  z.strictObject({
+    file: z.string(),
+    obligations: z
+      .number()
+      .min(0)
+      .max(18446744073709552000)
+      .refine(Number.isInteger, 'Expected an integer'),
+    rule: z.literal('vet/sole-file-evidence'),
+  }),
+]);
+export type Question = z.infer<typeof Question>;
 
-export const PagedSection_ReconcileEdgeRow = z.strictObject({
-  items: z.array(ReconcileEdgeRow),
+export const PagedSection_Question = z.strictObject({
+  items: z.array(Question),
   limit: z
     .number()
     .min(0)
@@ -1691,7 +1855,7 @@ export const PagedSection_ReconcileEdgeRow = z.strictObject({
     .max(18446744073709552000)
     .refine(Number.isInteger, 'Expected an integer'),
 });
-export type PagedSection_ReconcileEdgeRow = z.infer<typeof PagedSection_ReconcileEdgeRow>;
+export type PagedSection_Question = z.infer<typeof PagedSection_Question>;
 
 export const ScanCoChangeRow = z.strictObject({
   file_a: z.string(),
@@ -1828,6 +1992,66 @@ export const PagedSection_UnownedPrefixRow = z.strictObject({
 });
 export type PagedSection_UnownedPrefixRow = z.infer<typeof PagedSection_UnownedPrefixRow>;
 
+export const PagedSection_UnverifiedGap = z.strictObject({
+  items: z.array(UnverifiedGap),
+  limit: z
+    .number()
+    .min(0)
+    .max(18446744073709552000)
+    .refine(Number.isInteger, 'Expected an integer'),
+  next_command: z.string().nullable().optional(),
+  offset: z
+    .number()
+    .min(0)
+    .max(18446744073709552000)
+    .refine(Number.isInteger, 'Expected an integer'),
+  total: z
+    .number()
+    .min(0)
+    .max(18446744073709552000)
+    .refine(Number.isInteger, 'Expected an integer'),
+});
+export type PagedSection_UnverifiedGap = z.infer<typeof PagedSection_UnverifiedGap>;
+
+export const VetEdgeRow = z.strictObject({
+  from: z.string(),
+  importing_files: z
+    .number()
+    .min(0)
+    .max(18446744073709552000)
+    .refine(Number.isInteger, 'Expected an integer'),
+  precision: EdgePrecision,
+  samples: z.array(z.string()).optional(),
+  to: z.string(),
+  transitive: z
+    .number()
+    .min(0)
+    .max(18446744073709552000)
+    .refine(Number.isInteger, 'Expected an integer'),
+});
+export type VetEdgeRow = z.infer<typeof VetEdgeRow>;
+
+export const PagedSection_VetEdgeRow = z.strictObject({
+  items: z.array(VetEdgeRow),
+  limit: z
+    .number()
+    .min(0)
+    .max(18446744073709552000)
+    .refine(Number.isInteger, 'Expected an integer'),
+  next_command: z.string().nullable().optional(),
+  offset: z
+    .number()
+    .min(0)
+    .max(18446744073709552000)
+    .refine(Number.isInteger, 'Expected an integer'),
+  total: z
+    .number()
+    .min(0)
+    .max(18446744073709552000)
+    .refine(Number.isInteger, 'Expected an integer'),
+});
+export type PagedSection_VetEdgeRow = z.infer<typeof PagedSection_VetEdgeRow>;
+
 export const ProdTestCoChangeRow = z.strictObject({
   component: z.string(),
   jaccard: z.number(),
@@ -1840,51 +2064,6 @@ export const ProdTestCoChangeRow = z.strictObject({
   test_file: z.string(),
 });
 export type ProdTestCoChangeRow = z.infer<typeof ProdTestCoChangeRow>;
-
-export const ReconcileReport = z.strictObject({
-  absences: PagedSection_DeclaredEdgeRow,
-  agreements: PagedSection_ReconcileEdgeRow,
-  cohesion: PagedSection_ComponentCohesionRow,
-  component_count: z
-    .number()
-    .min(0)
-    .max(18446744073709552000)
-    .refine(Number.isInteger, 'Expected an integer'),
-  cross_boundary_cochange: PagedSection_CrossBoundaryCoChangeRow,
-  cycles: z.array(ComponentCycle),
-  divergences: PagedSection_ReconcileEdgeRow,
-  empty_spec: z.boolean(),
-  failing_forbids: PagedSection_FailingForbidRow,
-  focus_components: z.array(z.string()).optional(),
-  git: GitHistoryStatus,
-  has_c_files: z.boolean(),
-  ignored_files: z
-    .number()
-    .min(0)
-    .max(18446744073709552000)
-    .refine(Number.isInteger, 'Expected an integer'),
-  multi_owned: PagedSection_MultiOwnedFile,
-  multi_owned_files: z
-    .number()
-    .min(0)
-    .max(18446744073709552000)
-    .refine(Number.isInteger, 'Expected an integer'),
-  one_way_edges: PagedSection_ReconcileEdgeRow,
-  owned_files: z
-    .number()
-    .min(0)
-    .max(18446744073709552000)
-    .refine(Number.isInteger, 'Expected an integer'),
-  prod_test_cochange: z.array(ProdTestCoChangeRow),
-  selected_section: z.string().nullable().optional(),
-  unowned_files: z
-    .number()
-    .min(0)
-    .max(18446744073709552000)
-    .refine(Number.isInteger, 'Expected an integer'),
-  unowned_prefixes: PagedSection_UnownedPrefixRow,
-});
-export type ReconcileReport = z.infer<typeof ReconcileReport>;
 
 export const RenderedContext = z.strictObject({ envelope: ContextEnvelope, markdown: z.string() });
 export type RenderedContext = z.infer<typeof RenderedContext>;
@@ -1953,6 +2132,7 @@ export const ShowEntityDetail = z.strictObject({
       own_purposes: safeRecord(z.string()).optional(),
       owns: z.array(z.string()).optional(),
       packages: z.array(z.string()).optional(),
+      unverified: z.array(Gap).optional(),
       verified_by: z.array(SourceAnchor).optional(),
     })
     .optional(),
@@ -2002,6 +2182,55 @@ export const SourceSlice = z.strictObject({
     .refine(Number.isInteger, 'Expected an integer'),
 });
 export type SourceSlice = z.infer<typeof SourceSlice>;
+
+export const VetReport = z.strictObject({
+  absences: PagedSection_DeclaredEdgeRow,
+  advisories: z.array(DepthAdvisory),
+  agreements: PagedSection_VetEdgeRow,
+  cohesion: PagedSection_ComponentCohesionRow,
+  component_count: z
+    .number()
+    .min(0)
+    .max(18446744073709552000)
+    .refine(Number.isInteger, 'Expected an integer'),
+  cross_boundary_cochange: PagedSection_CrossBoundaryCoChangeRow,
+  cycles: z.array(ComponentCycle),
+  divergences: PagedSection_VetEdgeRow,
+  empty_spec: z.boolean(),
+  evidence: PagedSection_FileEvidence,
+  failing_forbids: PagedSection_FailingForbidRow,
+  focus_components: z.array(z.string()).optional(),
+  gaps: PagedSection_UnverifiedGap,
+  git: GitHistoryStatus,
+  has_c_files: z.boolean(),
+  ignored_files: z
+    .number()
+    .min(0)
+    .max(18446744073709552000)
+    .refine(Number.isInteger, 'Expected an integer'),
+  multi_owned: PagedSection_MultiOwnedFile,
+  multi_owned_files: z
+    .number()
+    .min(0)
+    .max(18446744073709552000)
+    .refine(Number.isInteger, 'Expected an integer'),
+  one_way_edges: PagedSection_VetEdgeRow,
+  owned_files: z
+    .number()
+    .min(0)
+    .max(18446744073709552000)
+    .refine(Number.isInteger, 'Expected an integer'),
+  prod_test_cochange: z.array(ProdTestCoChangeRow),
+  questions: PagedSection_Question,
+  selected_section: z.string().nullable().optional(),
+  unowned_files: z
+    .number()
+    .min(0)
+    .max(18446744073709552000)
+    .refine(Number.isInteger, 'Expected an integer'),
+  unowned_prefixes: PagedSection_UnownedPrefixRow,
+});
+export type VetReport = z.infer<typeof VetReport>;
 
 export const WorkspacesReport = z.strictObject({ workspaces: z.array(z.string()) });
 export type WorkspacesReport = z.infer<typeof WorkspacesReport>;

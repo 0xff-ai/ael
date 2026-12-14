@@ -439,6 +439,25 @@ mod platform {
         Ok(Some(content))
     }
 
+    fn existing_regular_mode(parent: &OwnedFd, name: &str, rel_path: &str) -> Result<Option<Mode>> {
+        match statat(parent, name, AtFlags::SYMLINK_NOFOLLOW) {
+            Ok(st) => {
+                let ft = FileType::from_raw_mode(st.st_mode);
+                ensure!(
+                    ft != FileType::Symlink,
+                    "target escapes `.ael/` via symlink: `{rel_path}`"
+                );
+                ensure!(
+                    ft == FileType::RegularFile,
+                    "target `.ael/{rel_path}` is not a regular file"
+                );
+                Ok(Some(Mode::from_raw_mode(st.st_mode & 0o7777)))
+            }
+            Err(Errno::NOENT) => Ok(None),
+            Err(err) => Err(err).with_context(|| format!("stat `.ael/{rel_path}`")),
+        }
+    }
+
     pub fn write_spec_file(
         repo_root: &Path,
         segments: &[String],
@@ -450,24 +469,8 @@ mod platform {
             .context("rel_path must point to a `.k` file")?;
         let parent_fd = open_ael_parent_fd(repo_root, dir_segments, true, rel_path)?;
 
-        let mode = match statat(&parent_fd, file_name.as_str(), AtFlags::SYMLINK_NOFOLLOW) {
-            Ok(st) => {
-                let ft = FileType::from_raw_mode(st.st_mode);
-                ensure!(
-                    ft != FileType::Symlink,
-                    "target escapes `.ael/` via symlink: `{rel_path}`"
-                );
-                ensure!(
-                    ft == FileType::RegularFile,
-                    "target `.ael/{rel_path}` is not a regular file"
-                );
-                st.st_mode & 0o7777
-            }
-            Err(Errno::NOENT) => 0o644,
-            Err(err) => {
-                return Err(err).with_context(|| format!("stat `.ael/{rel_path}`"));
-            }
-        };
+        let mode = existing_regular_mode(&parent_fd, file_name, rel_path)?
+            .unwrap_or_else(|| Mode::from_raw_mode(0o644));
 
         let seq = TMP_COUNTER.fetch_add(1, Ordering::Relaxed);
         let tmp_name = format!(".{file_name}.{}.{seq}.tmp", std::process::id());
@@ -487,7 +490,7 @@ mod platform {
             tmp_file
                 .sync_all()
                 .with_context(|| format!("syncing `.ael/{rel_path}`"))?;
-            fchmod(&tmp_file, Mode::from_raw_mode(mode))
+            fchmod(&tmp_file, mode)
                 .with_context(|| format!("setting permissions on `.ael/{rel_path}`"))?;
             drop(tmp_file);
             renameat(
@@ -512,24 +515,8 @@ mod platform {
             .context("rel_path must point to a `.k` file")?;
         let parent_fd = open_ael_parent_fd(repo_root, dir_segments, false, rel_path)?;
 
-        match statat(&parent_fd, file_name.as_str(), AtFlags::SYMLINK_NOFOLLOW) {
-            Ok(st) => {
-                let ft = FileType::from_raw_mode(st.st_mode);
-                ensure!(
-                    ft != FileType::Symlink,
-                    "target escapes `.ael/` via symlink: `{rel_path}`"
-                );
-                ensure!(
-                    ft == FileType::RegularFile,
-                    "target `.ael/{rel_path}` is not a regular file"
-                );
-            }
-            Err(Errno::NOENT) => {
-                bail!("spec file `.ael/{rel_path}` does not exist");
-            }
-            Err(err) => {
-                return Err(err).with_context(|| format!("stat `.ael/{rel_path}`"));
-            }
+        if existing_regular_mode(&parent_fd, file_name, rel_path)?.is_none() {
+            bail!("spec file `.ael/{rel_path}` does not exist");
         }
 
         unlinkat(&parent_fd, file_name.as_str(), AtFlags::empty())

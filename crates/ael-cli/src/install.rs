@@ -208,6 +208,33 @@ pub(crate) struct Change {
     pub(crate) next: Option<ConfigEntry>,
 }
 
+enum ChangeKind {
+    Unchanged,
+    Create,
+    Remove,
+    Update,
+}
+
+impl ChangeKind {
+    fn completed(self) -> &'static str {
+        match self {
+            Self::Unchanged => "unchanged",
+            Self::Create => "created",
+            Self::Remove => "removed",
+            Self::Update => "updated",
+        }
+    }
+
+    fn planned(self) -> Option<&'static str> {
+        match self {
+            Self::Unchanged => None,
+            Self::Create => Some("create"),
+            Self::Remove => Some("remove"),
+            Self::Update => Some("update"),
+        }
+    }
+}
+
 impl Change {
     pub(crate) fn report(&self, out: &mut impl Write, dry_run: bool) -> io::Result<()> {
         let path = self.file.path.display();
@@ -218,20 +245,19 @@ impl Change {
     }
 
     pub(crate) fn planned_action(&self) -> Option<&'static str> {
-        match self.action() {
-            "unchanged" => None,
-            "created" => Some("create"),
-            "removed" => Some("remove"),
-            _ => Some("update"),
-        }
+        self.kind().planned()
     }
 
     pub(crate) fn action(&self) -> &'static str {
+        self.kind().completed()
+    }
+
+    fn kind(&self) -> ChangeKind {
         match (&self.file.entry, &self.next) {
-            (current, next) if current == next => "unchanged",
-            (None, Some(_)) => "created",
-            (Some(_), None) => "removed",
-            _ => "updated",
+            (current, next) if current == next => ChangeKind::Unchanged,
+            (None, Some(_)) => ChangeKind::Create,
+            (Some(_), None) => ChangeKind::Remove,
+            _ => ChangeKind::Update,
         }
     }
 

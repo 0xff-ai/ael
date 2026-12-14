@@ -33,8 +33,7 @@ mod native {
     use walkdir::WalkDir;
 
     use crate::codegen::{
-        ONTOLOGY_FILES, PACK_FILES, is_gen_subpath, materialized_gen_dirs, prune_gen_dir,
-        resolve_contained_dep_path,
+        ONTOLOGY_FILES, PACK_FILES, is_gen_subpath, prune_gen_dir, resolve_contained_dep_path,
     };
     use crate::layout::{KclManifest, WorkspaceLayout, reject_symlinks_under};
 
@@ -119,7 +118,7 @@ mod native {
             return Some(());
         }
         if gen_dir.exists() {
-            let (include_ael, include_packs) = materialized_gen_dirs(manifest, &enabled_packs);
+            let (include_ael, include_packs) = manifest.materialized_gen_dirs(&enabled_packs);
             prune_gen_dir(gen_dir, &enabled_packs, include_ael, include_packs).ok()?;
         }
         Some(())

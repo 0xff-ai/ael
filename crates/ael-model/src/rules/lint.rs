@@ -30,6 +30,7 @@ impl RuleRunner<'_> {
                         inv.category,
                         InvariantCategory::Safety | InvariantCategory::Security
                     ) && !self.graph.has_verifiers_for(key)
+                        && !self.graph.has_declared_gaps_for(key)
                     {
                         self.emit(
                             Rule::LintUnverifiedInvariant,

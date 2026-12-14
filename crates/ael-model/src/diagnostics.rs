@@ -67,6 +67,19 @@ pub struct Diagnostic {
 }
 
 impl Diagnostic {
+    pub(crate) fn compile_error_line(&self) -> String {
+        match &self.loc {
+            Some(loc) => format!(
+                "{} ({}:{}): {}",
+                self.rule,
+                loc.file.display(),
+                loc.line,
+                self.message
+            ),
+            None => format!("{}: {}", self.rule, self.message),
+        }
+    }
+
     /// Create a diagnostic with `rule.default_severity()`.
     #[must_use]
     pub fn new(rule: Rule, message: impl Into<String>) -> Self {

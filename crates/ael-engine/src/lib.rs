@@ -17,7 +17,6 @@ pub mod ignore;
 pub mod manifests;
 pub mod map;
 pub mod mermaid;
-pub mod reconcile;
 pub mod reference;
 pub mod render;
 pub mod sarif;
@@ -26,6 +25,7 @@ pub mod schema;
 pub mod session;
 pub(crate) mod shell;
 pub mod spec_fs;
+pub mod vet;
 
 pub use crate::bound::{AnchorResolution, BoundWorkspace, ImportPrecedence};
 pub use crate::context::{
@@ -51,9 +51,6 @@ pub use crate::history::{
 pub use crate::ignore::{collect_auto_ignores, init_workspace_with_auto_ignores};
 pub use crate::manifests::{BuildUnit, BuildUnitKind, CodeOwnerRule, ManifestFacts};
 pub use crate::map::MapReport;
-pub use crate::reconcile::{
-    DEFAULT_RECONCILE_LIMIT, EdgePrecision, PagedSection, ReconcileOptions, ReconcileReport,
-};
 pub use crate::reference::{
     DocReport, DocSection, FieldDoc, FieldRequirement, FunctionDoc, InheritedFieldDoc, ModuleDoc,
     OntologyReference, SchemaDoc, TypeAliasDoc, rules_reference,
@@ -67,5 +64,6 @@ pub use crate::session::{
     KnownFindings, LockReport, ShowEntityDetail, ShowQuery, ShowReport, SourceSlice,
 };
 pub use crate::spec_fs::{SpecDir, SpecPath};
+pub use crate::vet::{DEFAULT_VET_LIMIT, EdgePrecision, PagedSection, VetOptions, VetReport};
 pub use ael_ast::{EXCLUDED_DIRS, IgnoreFilter, LanguageId, RepoPath};
 pub use ael_kcl::{InitReport, KclError, init_workspace_with_ignores};

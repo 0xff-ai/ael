@@ -17,7 +17,7 @@ concurrency:
 jobs:
   deploy:
     if: github.repository == '0xff-ai/ael' && github.event.repository.has_pages
-    runs-on: instabox-medium
+    runs-on: ubuntu-latest
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}

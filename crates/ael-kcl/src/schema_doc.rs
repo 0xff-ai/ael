@@ -169,11 +169,11 @@ fn build_ontology_reference() -> OntologyReference {
 
     // Build an index of declared attribute types and schema parents so subclass field overrides
     // (`id = slug`, `kind = "component"`) inherit their parent attribute's exact type.
-    let (schema_attr_types, schema_parents) = build_schema_type_index(&parsed_files);
+    let types = SchemaTypeIndex::build(&parsed_files);
 
     let mut modules: Vec<ModuleDoc> = parsed_files
         .iter()
-        .map(|file| extract_module_doc(file, &schema_attr_types, &schema_parents))
+        .map(|file| extract_module_doc(file, &types))
         .collect();
 
     populate_inherited_fields(&mut modules);
@@ -399,7 +399,7 @@ impl OntologyReference {
                         ref_subtypes.push(inline_code(&schema.name));
                         continue;
                     }
-                    let sig = format_compact_schema_signature(schema);
+                    let sig = schema.compact_signature();
                     let field_suffix = if fields.is_empty() {
                         String::new()
                     } else {
@@ -490,7 +490,7 @@ impl OntologyReference {
             if !module.schemas.is_empty() {
                 out.push_str("\n### Schemas\n");
                 for schema in &module.schemas {
-                    let signature = format_schema_signature(schema);
+                    let signature = schema.signature();
                     let _ = writeln!(out, "\n#### `{signature}`");
                     if let Some(doc) = &schema.doc {
                         let _ = writeln!(out, "\n{doc}");
@@ -571,7 +571,7 @@ impl OntologyReference {
                 type_aliases.entry(alias.name.as_str()).or_insert(alias);
             }
             for schema in &module.schemas {
-                if is_inlineable_helper_schema(schema) {
+                if schema.is_inlineable_helper() {
                     helper_schemas
                         .entry(schema.name.as_str())
                         .or_insert((module, schema));
@@ -629,7 +629,7 @@ impl OntologyReference {
             }
 
             for schema in &module.schemas {
-                let compact_sig = format_compact_schema_signature(schema);
+                let compact_sig = schema.compact_signature();
                 let _ = writeln!(
                     out,
                     "\n### `{compact_sig}` (`{prefix}.{}`, KCL template)",
@@ -656,7 +656,7 @@ impl OntologyReference {
                     .fields
                     .iter()
                     .filter(|f| f.requirement == FieldRequirement::Auto)
-                    .map(format_compact_auto_field)
+                    .map(FieldDoc::compact_auto_field)
                     .collect();
                 if !auto_fields.is_empty() {
                     let _ = writeln!(out, "    # auto-set: {}", auto_fields.join(", "));
@@ -666,7 +666,7 @@ impl OntologyReference {
                     .inherited_fields
                     .iter()
                     .filter(|inh| inh.field.requirement != FieldRequirement::Auto)
-                    .map(|inh| format_compact_inherited_name(&inh.field))
+                    .map(|inh| inh.field.compact_inherited_name())
                     .collect();
                 if !inherited_items.is_empty() {
                     let parent_label = schema
@@ -693,7 +693,7 @@ impl OntologyReference {
                     .iter()
                     .filter(|f| f.requirement != FieldRequirement::Auto)
                 {
-                    let _ = writeln!(out, "    {}", format_compact_field_with_doc(field));
+                    let _ = writeln!(out, "    {}", field.compact_with_doc());
                 }
 
                 for check in &schema.checks {
@@ -802,66 +802,88 @@ fn module_import_prefix(module: &str) -> &str {
     }
 }
 
-fn is_inlineable_helper_schema(schema: &SchemaDoc) -> bool {
-    if matches!(schema.name.as_str(), "Ref" | "Entity" | "Documented")
-        || schema.name.ends_with("Ref")
-    {
-        return false;
-    }
-    if schema
-        .parent
-        .as_deref()
-        .is_some_and(|p| matches!(p.rsplit('.').next().unwrap_or(p), "Entity" | "Documented"))
-    {
-        return false;
-    }
-    true
-}
-
-fn format_compact_auto_field(field: &FieldDoc) -> String {
-    match field.default.as_deref() {
-        Some(default) if default.len() <= 24 && !default.contains("if ") => {
-            format!("{} = {}", field.name, collapse_whitespace(default))
+impl SchemaDoc {
+    fn is_inlineable_helper(&self) -> bool {
+        if matches!(self.name.as_str(), "Ref" | "Entity" | "Documented")
+            || self.name.ends_with("Ref")
+        {
+            return false;
         }
-        _ => field.name.clone(),
+        if self
+            .parent
+            .as_deref()
+            .is_some_and(|p| matches!(p.rsplit('.').next().unwrap_or(p), "Entity" | "Documented"))
+        {
+            return false;
+        }
+        true
+    }
+
+    fn compact_signature(&self) -> String {
+        let mut sig = self.name.clone();
+        if !self.args.is_empty() {
+            let _ = write!(sig, "[{}]", self.args.join(", "));
+        }
+        sig
+    }
+
+    fn signature(&self) -> String {
+        let mut sig = self.compact_signature();
+        if let Some(parent) = &self.parent {
+            let _ = write!(sig, "({parent})");
+        }
+        sig
     }
 }
 
-fn format_compact_inherited_name(field: &FieldDoc) -> String {
-    match field.requirement {
-        FieldRequirement::Required => format!("{}*", field.name),
-        FieldRequirement::Optional => format!("{}?", field.name),
-        FieldRequirement::Defaulted => match field.default.as_deref() {
-            Some(def) if def.len() <= 16 => format!("{}={}", field.name, collapse_whitespace(def)),
-            _ => field.name.clone(),
-        },
-        FieldRequirement::Auto => field.name.clone(),
+impl FieldDoc {
+    fn compact_auto_field(&self) -> String {
+        match self.default.as_deref() {
+            Some(default) if default.len() <= 24 && !default.contains("if ") => {
+                format!("{} = {}", self.name, collapse_whitespace(default))
+            }
+            _ => self.name.clone(),
+        }
     }
-}
 
-fn format_compact_field_line(field: &FieldDoc) -> String {
-    let opt = if field.requirement == FieldRequirement::Optional {
-        "?"
-    } else {
-        ""
-    };
-    match field.default.as_deref() {
-        Some(default) => format!(
-            "{}{opt}: {} = {}",
-            field.name,
-            field.ty,
-            collapse_whitespace(default)
-        ),
-        None => format!("{}{opt}: {}", field.name, field.ty),
+    fn compact_inherited_name(&self) -> String {
+        match self.requirement {
+            FieldRequirement::Required => format!("{}*", self.name),
+            FieldRequirement::Optional => format!("{}?", self.name),
+            FieldRequirement::Defaulted => match self.default.as_deref() {
+                Some(def) if def.len() <= 16 => {
+                    format!("{}={}", self.name, collapse_whitespace(def))
+                }
+                _ => self.name.clone(),
+            },
+            FieldRequirement::Auto => self.name.clone(),
+        }
     }
-}
 
-/// Compact template line for a schema's own field, followed by its doc comment.
-fn format_compact_field_with_doc(field: &FieldDoc) -> String {
-    let line = format_compact_field_line(field);
-    match field.doc.as_deref().map(collapse_whitespace) {
-        Some(doc) if !doc.is_empty() => format!("{line} # {doc}"),
-        _ => line,
+    fn compact_line(&self) -> String {
+        let opt = if self.requirement == FieldRequirement::Optional {
+            "?"
+        } else {
+            ""
+        };
+        match self.default.as_deref() {
+            Some(default) => format!(
+                "{}{opt}: {} = {}",
+                self.name,
+                self.ty,
+                collapse_whitespace(default)
+            ),
+            None => format!("{}{opt}: {}", self.name, self.ty),
+        }
+    }
+
+    /// Compact template line for a schema's own field, followed by its doc comment.
+    fn compact_with_doc(&self) -> String {
+        let line = self.compact_line();
+        match self.doc.as_deref().map(collapse_whitespace) {
+            Some(doc) if !doc.is_empty() => format!("{line} # {doc}"),
+            _ => line,
+        }
     }
 }
 
@@ -909,12 +931,12 @@ fn format_inlined_helper_schema(module: &ModuleDoc, schema: &SchemaDoc) -> Strin
         };
     }
 
-    let sig = format_compact_schema_signature(schema);
+    let sig = schema.compact_signature();
     let fields: Vec<String> = schema
         .fields
         .iter()
         .filter(|f| f.requirement != FieldRequirement::Auto)
-        .map(format_compact_field_line)
+        .map(FieldDoc::compact_line)
         .map(|line| inline_code(&line))
         .collect();
     let mut rendered = format!("`{sig}`");
@@ -988,79 +1010,84 @@ fn item_matches_query(
     }
 }
 
-type SchemaAttrTypeIndex = BTreeMap<String, BTreeMap<String, String>>;
-type SchemaParentIndex = BTreeMap<String, String>;
+struct SchemaTypeIndex {
+    attr_types: BTreeMap<String, BTreeMap<String, String>>,
+    parents: BTreeMap<String, String>,
+}
 
-fn build_schema_type_index(files: &[ParsedSourceFile]) -> (SchemaAttrTypeIndex, SchemaParentIndex) {
-    let mut attr_types: SchemaAttrTypeIndex = BTreeMap::new();
-    let mut parents: SchemaParentIndex = BTreeMap::new();
+impl SchemaTypeIndex {
+    fn build(files: &[ParsedSourceFile]) -> Self {
+        let mut attr_types = BTreeMap::new();
+        let mut parents = BTreeMap::new();
 
-    for file in files {
-        for stmt in &file.ast.body {
-            let Stmt::Schema(schema) = &stmt.node else {
-                continue;
-            };
-            let schema_key = format!("{}.{}", file.module_name, schema.name.node);
-            if let Some(parent) = &schema.parent_name {
-                parents.insert(schema_key.clone(), parent.node.get_name());
-                parents.insert(schema.name.node.clone(), parent.node.get_name());
-            }
-
-            let mut fields = BTreeMap::new();
-            for body_stmt in &schema.body {
-                if let Stmt::SchemaAttr(attr) = &body_stmt.node {
-                    fields.insert(attr.name.node.clone(), format_type(&attr.ty.node));
+        for file in files {
+            for stmt in &file.ast.body {
+                let Stmt::Schema(schema) = &stmt.node else {
+                    continue;
+                };
+                let schema_key = format!("{}.{}", file.module_name, schema.name.node);
+                if let Some(parent) = &schema.parent_name {
+                    parents.insert(schema_key.clone(), parent.node.get_name());
+                    parents.insert(schema.name.node.clone(), parent.node.get_name());
                 }
+
+                let mut fields = BTreeMap::new();
+                for body_stmt in &schema.body {
+                    if let Stmt::SchemaAttr(attr) = &body_stmt.node {
+                        fields.insert(attr.name.node.clone(), format_type(&attr.ty.node));
+                    }
+                }
+                attr_types.insert(schema_key, fields.clone());
+                attr_types.entry(schema.name.node.clone()).or_insert(fields);
             }
-            attr_types.insert(schema_key, fields.clone());
-            attr_types.entry(schema.name.node.clone()).or_insert(fields);
+        }
+
+        Self {
+            attr_types,
+            parents,
         }
     }
 
-    (attr_types, parents)
-}
-
-fn resolve_inherited_field_type(
-    module: &str,
-    schema_name: &str,
-    field_name: &str,
-    attr_types: &SchemaAttrTypeIndex,
-    parents: &SchemaParentIndex,
-) -> Option<String> {
-    let qualified = format!("{module}.{schema_name}");
-    let mut current = parents
-        .get(&qualified)
-        .or_else(|| parents.get(schema_name))
-        .map(String::as_str);
-    let mut depth = 0usize;
-
-    while let Some(parent_raw) = current {
-        if depth > 16 {
-            break;
-        }
-        depth += 1;
-        let parent_leaf = parent_raw.rsplit('.').next().unwrap_or(parent_raw);
-        if let Some(ty) = attr_types
-            .get(parent_raw)
-            .or_else(|| attr_types.get(parent_leaf))
-            .and_then(|fields| fields.get(field_name))
-        {
-            return Some(ty.clone());
-        }
-        current = parents
-            .get(parent_raw)
-            .or_else(|| parents.get(parent_leaf))
+    fn inherited_field_type(
+        &self,
+        module: &str,
+        schema_name: &str,
+        field_name: &str,
+    ) -> Option<String> {
+        let qualified = format!("{module}.{schema_name}");
+        let mut current = self
+            .parents
+            .get(&qualified)
+            .or_else(|| self.parents.get(schema_name))
             .map(String::as_str);
-    }
+        let mut depth = 0usize;
 
-    None
+        while let Some(parent_raw) = current {
+            if depth > 16 {
+                break;
+            }
+            depth += 1;
+            let parent_leaf = parent_raw.rsplit('.').next().unwrap_or(parent_raw);
+            if let Some(ty) = self
+                .attr_types
+                .get(parent_raw)
+                .or_else(|| self.attr_types.get(parent_leaf))
+                .and_then(|fields| fields.get(field_name))
+            {
+                return Some(ty.clone());
+            }
+            current = self
+                .parents
+                .get(parent_raw)
+                .or_else(|| self.parents.get(parent_leaf))
+                .map(String::as_str);
+        }
+
+        None
+    }
 }
 
-fn extract_module_doc(
-    file: &ParsedSourceFile,
-    attr_types: &SchemaAttrTypeIndex,
-    parents: &SchemaParentIndex,
-) -> ModuleDoc {
+fn extract_module_doc(file: &ParsedSourceFile, types: &SchemaTypeIndex) -> ModuleDoc {
     let lines: Vec<&str> = file.source.lines().collect();
     let doc = file
         .ast
@@ -1100,8 +1127,7 @@ fn extract_module_doc(
                     schema,
                     stmt.line,
                     &lines,
-                    attr_types,
-                    parents,
+                    types,
                 ));
             }
             _ => {}
@@ -1212,8 +1238,7 @@ fn extract_schema_doc(
     schema: &SchemaStmt,
     schema_line: u64,
     lines: &[&str],
-    attr_types: &SchemaAttrTypeIndex,
-    parents: &SchemaParentIndex,
+    types: &SchemaTypeIndex,
 ) -> SchemaDoc {
     let name = schema.name.node.clone();
     let parent = schema.parent_name.as_ref().map(|p| p.node.get_name());
@@ -1267,11 +1292,7 @@ fn extract_schema_doc(
                         .ty
                         .as_ref()
                         .map(|t| format_type(&t.node))
-                        .or_else(|| {
-                            resolve_inherited_field_type(
-                                module, &name, field_name, attr_types, parents,
-                            )
-                        })
+                        .or_else(|| types.inherited_field_type(module, &name, field_name))
                         .unwrap_or_else(|| "any".to_owned());
                     let field_doc = parsed_doc
                         .attributes
@@ -1777,22 +1798,6 @@ fn format_type(ty: &Type) -> String {
     }
 }
 
-fn format_compact_schema_signature(schema: &SchemaDoc) -> String {
-    let mut sig = schema.name.clone();
-    if !schema.args.is_empty() {
-        let _ = write!(sig, "[{}]", schema.args.join(", "));
-    }
-    sig
-}
-
-fn format_schema_signature(schema: &SchemaDoc) -> String {
-    let mut sig = format_compact_schema_signature(schema);
-    if let Some(parent) = &schema.parent {
-        let _ = write!(sig, "({parent})");
-    }
-    sig
-}
-
 fn inline_code(text: &str) -> String {
     let collapsed = collapse_whitespace(text);
     if collapsed.contains('`') {
@@ -1925,9 +1930,9 @@ mod tests {
 
         // Verify raw `.k` sources document every non-auto field explicitly, and validate
         // `Attributes` keys 1:1 whenever a schema includes an `Attributes` section.
-        let (schema_attr_types, schema_parents) = build_schema_type_index(&parsed_files);
+        let types = SchemaTypeIndex::build(&parsed_files);
         for file in &parsed_files {
-            let raw_module = extract_module_doc(file, &schema_attr_types, &schema_parents);
+            let raw_module = extract_module_doc(file, &types);
             for schema in &raw_module.schemas {
                 for field in &schema.fields {
                     if field.requirement != FieldRequirement::Auto {

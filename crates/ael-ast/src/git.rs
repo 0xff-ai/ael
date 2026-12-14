@@ -68,7 +68,9 @@ pub fn workdir_prefix(repo_root: &Path, workdir: &Path) -> Option<String> {
     Some(normalize_repo_path(rel_str).into_owned())
 }
 
-fn strip_repo_prefix<'a>(path: &'a str, prefix: &str) -> Option<&'a str> {
+/// Strip a workdir-relative directory prefix at a path boundary. An empty prefix denotes the root.
+#[must_use]
+pub fn strip_repo_prefix<'a>(path: &'a str, prefix: &str) -> Option<&'a str> {
     if prefix.is_empty() {
         Some(path)
     } else {
@@ -302,6 +304,7 @@ mod tests {
             .write("local_only.rs", "pub fn local_only() {}\n")
             .write("new_dir/nested.rs", "pub fn nested() {}\n")
             .write("target/unignored_gen.rs", "pub fn gen() {}\n")
+            .write(".pi/extensions/ael.ts", "export const pi = true;\n")
             .write("README.md", "# readme\n")
             .write("crates/a/src/untracked.rs", "pub fn a_new() {}\n")
             .write("crates/a/foo.generated.rs", "pub fn a_gen() {}\n")

@@ -76,25 +76,38 @@ pub(crate) fn ensure_runtime_dir(dir: &Path) -> Result<()> {
     Ok(())
 }
 
-/// Path to the per-worktree Unix domain socket.
-pub(crate) fn socket_path_for(canonical_root: &Path) -> PathBuf {
-    runtime_dir_for(canonical_root).join("ael.sock")
+#[derive(Clone)]
+pub(crate) struct DaemonPaths {
+    dir: PathBuf,
 }
 
-/// Path to the server metadata file (`daemon.json`).
-pub(crate) fn info_path_for(canonical_root: &Path) -> PathBuf {
-    runtime_dir_for(canonical_root).join("daemon.json")
-}
+impl DaemonPaths {
+    pub(crate) fn new(canonical_root: &Path) -> Self {
+        Self {
+            dir: runtime_dir_for(canonical_root),
+        }
+    }
 
-/// Path to the startup flock file (`daemon.lock`).
-pub(crate) fn lock_path_for(canonical_root: &Path) -> PathBuf {
-    runtime_dir_for(canonical_root).join("daemon.lock")
-}
+    pub(crate) fn dir(&self) -> &Path {
+        &self.dir
+    }
 
-/// Read `daemon.json` for `canonical_root` if present and valid.
-pub(crate) fn read_daemon_info(canonical_root: &Path) -> Option<DaemonInfo> {
-    let bytes = fs::read(info_path_for(canonical_root)).ok()?;
-    serde_json::from_slice(&bytes).ok()
+    pub(crate) fn socket(&self) -> PathBuf {
+        self.dir.join("ael.sock")
+    }
+
+    pub(crate) fn info(&self) -> PathBuf {
+        self.dir.join("daemon.json")
+    }
+
+    fn lock(&self) -> PathBuf {
+        self.dir.join("daemon.lock")
+    }
+
+    pub(crate) fn read_info(&self) -> Option<DaemonInfo> {
+        let bytes = fs::read(self.info()).ok()?;
+        serde_json::from_slice(&bytes).ok()
+    }
 }
 
 /// Distinguishes UDS transport/connect failures (safe to fall back to local execution) from
@@ -136,6 +149,16 @@ impl DaemonClient {
             .await
             .map_err(ClientError::into_anyhow)?;
         Ok(())
+    }
+
+    async fn wait_until_gone(&self, paths: &DaemonPaths) -> Result<()> {
+        timeout(SHUTDOWN_WAIT_TIMEOUT, async {
+            while paths.read_info().is_some() || self.health().await.is_ok() {
+                sleep(POLL_INTERVAL).await;
+            }
+        })
+        .await
+        .context("timed out waiting for ael server to shut down")
     }
 
     pub(crate) async fn get_json<R: DeserializeOwned>(&self, path: &str) -> Result<R> {
@@ -244,25 +267,25 @@ pub(crate) async fn ensure_daemon(canonical_root: &Path) -> Result<DaemonClient>
 }
 
 async fn acquire_daemon(canonical_root: &Path) -> Result<DaemonClient> {
+    let paths = DaemonPaths::new(canonical_root);
     let want_id = current_binary_id();
-    if let Some(client) = probe_matching_daemon(canonical_root, &want_id).await {
+    if let Some(client) = probe_matching_daemon(&paths, &want_id).await {
         return Ok(client);
     }
 
-    let run_dir = runtime_dir_for(canonical_root);
-    ensure_runtime_dir(&run_dir)?;
+    ensure_runtime_dir(paths.dir())?;
     let lock_file = OpenOptions::new()
         .create(true)
         .read(true)
         .write(true)
         .truncate(false)
-        .open(lock_path_for(canonical_root))
+        .open(paths.lock())
         .context("opening server lock file")?;
     timeout(LOCK_WAIT_TIMEOUT, lock_startup(&lock_file))
         .await
         .context("timed out acquiring server startup lock")??;
 
-    if let Some(stale) = read_daemon_info(canonical_root) {
+    if let Some(stale) = paths.read_info() {
         let stale_client = DaemonClient::new(stale.socket.clone());
         let health = stale_client.health().await;
         if health.as_ref().is_ok_and(|info| info.binary_id == want_id) {
@@ -279,14 +302,14 @@ async fn acquire_daemon(canonical_root: &Path) -> Result<DaemonClient> {
                 bail!("existing ael server (pid {}) is unresponsive", stale.pid);
             }
             stale_client.shutdown().await?;
-            wait_until_gone(canonical_root, &stale_client).await?;
+            stale_client.wait_until_gone(&paths).await?;
         } else {
             let _ = fs::remove_file(&stale.socket);
-            let _ = fs::remove_file(info_path_for(canonical_root));
+            let _ = fs::remove_file(paths.info());
         }
     }
 
-    let socket = socket_path_for(canonical_root);
+    let socket = paths.socket();
     let _ = fs::remove_file(&socket);
 
     let exe = std::env::current_exe().context("locating current ael executable")?;
@@ -329,41 +352,28 @@ fn is_pid_alive(pid: u32) -> bool {
     pid.is_none_or(|pid| test_kill_process(pid) != Err(Errno::SRCH))
 }
 
-/// Stop any running server for `canonical_root` (best-effort). Returns `true` if a live server was
-/// stopped.
-pub(crate) async fn stop_existing_daemon(canonical_root: &Path) -> bool {
-    let Some(info) = read_daemon_info(canonical_root) else {
-        let sock = socket_path_for(canonical_root);
-        let client = DaemonClient::new(sock.clone());
-        if client.shutdown().await.is_ok() {
-            let _ = wait_until_gone(canonical_root, &client).await;
-            let _ = fs::remove_file(&sock);
-            return true;
-        }
-        return false;
-    };
-    let client = DaemonClient::new(info.socket.clone());
+/// Best-effort shutdown. Without metadata, only remove a socket that answered.
+pub(crate) async fn stop_existing_daemon(paths: &DaemonPaths) -> bool {
+    let info = paths.read_info();
+    let socket = info
+        .as_ref()
+        .map_or_else(|| paths.socket(), |info| info.socket.clone());
+    let client = DaemonClient::new(socket);
     let stopped = client.shutdown().await.is_ok();
     if stopped {
-        let _ = wait_until_gone(canonical_root, &client).await;
+        let _ = client.wait_until_gone(paths).await;
     }
-    let _ = fs::remove_file(&info.socket);
-    let _ = fs::remove_file(info_path_for(canonical_root));
+    if stopped || info.is_some() {
+        let _ = fs::remove_file(&client.socket);
+    }
+    if info.is_some() {
+        let _ = fs::remove_file(paths.info());
+    }
     stopped
 }
 
-async fn wait_until_gone(canonical_root: &Path, client: &DaemonClient) -> Result<()> {
-    timeout(SHUTDOWN_WAIT_TIMEOUT, async {
-        while read_daemon_info(canonical_root).is_some() || client.health().await.is_ok() {
-            sleep(POLL_INTERVAL).await;
-        }
-    })
-    .await
-    .context("timed out waiting for ael server to shut down")
-}
-
-async fn probe_matching_daemon(canonical_root: &Path, want_id: &str) -> Option<DaemonClient> {
-    let info = read_daemon_info(canonical_root)?;
+async fn probe_matching_daemon(paths: &DaemonPaths, want_id: &str) -> Option<DaemonClient> {
+    let info = paths.read_info()?;
     if info.binary_id != want_id {
         return None;
     }

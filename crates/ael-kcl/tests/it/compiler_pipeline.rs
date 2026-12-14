@@ -1677,3 +1677,30 @@ fn concurrent_compiles_of_same_ael_dir_do_not_collide_in_gen() {
         }
     }
 }
+
+#[test]
+fn gap_rejects_blank_reasons_and_non_obligation_targets() {
+    for (target, reason) in [
+        ("requirement", "   "),
+        ("component", "Untested"),
+        ("measure", "Missing benchmark"),
+    ] {
+        let spec = format!(
+            r#"import ael
+import ael.impl
+import ael.ref
+impl.Bind(ref.{target}("example")) {{ unverified = [impl.Gap {{ reason = "{reason}" }}] }}
+"#
+        );
+        let repo = workspace(&[(".ael/system.k", &spec)]);
+        let ws = load_workspace(repo.root()).unwrap();
+        assert!(
+            ws.graph
+                .diagnostics
+                .iter()
+                .any(|d| d.rule == Rule::SpecSchema),
+            "{target}: {:?}",
+            ws.graph.diagnostics
+        );
+    }
+}

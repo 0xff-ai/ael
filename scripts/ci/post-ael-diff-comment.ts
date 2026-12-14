@@ -1,61 +1,90 @@
 #!/usr/bin/env bun
 import { Octokit } from '@octokit/rest';
 import { Command } from 'commander';
+import { z } from 'zod';
 import fs from 'node:fs';
 import path from 'node:path';
 
 export const COMMENT_MARKER = '<!-- ael-diff-comment -->';
-const MAX_DIFF_CHARS = 58000;
+const artifactSchema = z.discriminatedUnion('status', [
+  z.object({ status: z.literal('clean'), exitCode: z.literal(0) }).strict(),
+  z
+    .object({
+      status: z.literal('review'),
+      exitCode: z.union([z.literal(0), z.literal(1)]),
+      body: z
+        .string()
+        .max(58000)
+        .startsWith(COMMENT_MARKER + '\n'),
+    })
+    .strict(),
+  z
+    .object({
+      status: z.literal('unavailable'),
+      exitCode: z.number().int(),
+      diagnostics: z.string(),
+    })
+    .strict(),
+]);
 
-export function formatDiffComment(params: { diffText: string; exitCode: number; runUrl?: string }): string {
-  const trimmed = params.diffText.trim();
-  const safeBody = trimmed.slice(0, MAX_DIFF_CHARS).replace(/```/g, '``\u200b`');
-  const truncated = trimmed.length > MAX_DIFF_CHARS;
+function readArtifact(file: string): unknown {
+  if (!fs.existsSync(file)) return;
+  try {
+    return JSON.parse(fs.readFileSync(file, 'utf8'));
+  } catch (error) {
+    if (!(error instanceof SyntaxError)) throw error;
+  }
+}
 
-  const needsReview =
-    trimmed.includes('Contract text changed — review required') ||
-    trimmed.includes('Locked changes — review required');
-
-  let badge = 'Passed';
-  if (params.exitCode !== 0) badge = 'Breaking change detected';
-  else if (needsReview) badge = 'Review required';
-
-  const lines = [
-    COMMENT_MARKER,
-    `### AEL semantic diff — ${badge}`,
-    '',
-    '```text',
-    safeBody || '(no semantic diff output)',
-    '```',
-  ];
-
-  if (truncated && params.runUrl) {
-    lines.push('', `_(Output truncated to ${MAX_DIFF_CHARS} characters; see [CI run](${params.runUrl}) for full output.)_`);
-  } else if (params.runUrl) {
-    lines.push('', `<sub>Updated from [CI run](${params.runUrl}).</sub>`);
+export function formatDiffComment(
+  artifact: unknown,
+  existing: string | undefined,
+  runSha: string,
+  headSha: string,
+  runUrl: string
+): string | undefined {
+  if (!runSha || runSha !== headSha) return;
+  const result = artifactSchema.safeParse(artifact).data;
+  if (!result) return;
+  if (result.status === 'clean') {
+    const cleared = COMMENT_MARKER + '\n### 🟢 AEL — No changes requiring review.';
+    return existing && existing !== cleared ? cleared : undefined;
   }
 
-  return lines.join('\n');
+  let body: string;
+  if (result.status === 'unavailable') {
+    const preview = result.diagnostics
+      .trim()
+      .slice(0, 1000)
+      .replace(/[&<>\[\]()`*_~!\\@#|]/g, (ch) => `&#${ch.charCodeAt(0)};`)
+      .replace(/[\r\n]+/g, '<br>');
+    body = `${COMMENT_MARKER}\n### ⚪ AEL — Comparison unavailable\n\nExit ${result.exitCode}`;
+    if (preview) body += `<br>${preview}`;
+  } else {
+    // PR artifacts are untrusted even though this workflow runs on the default branch.
+    const markdown = result.body.slice(COMMENT_MARKER.length).trim();
+    if (!markdown || /[<>\[\]`@\\]/.test(markdown.replace(/<br>|<\/?(?:details|summary)>/g, ''))) return;
+    body = `${COMMENT_MARKER}\n${markdown}`;
+  }
+  return `${body}\n\n[CI run](${runUrl})`;
 }
 
 async function main(): Promise<void> {
   const program = new Command()
     .name('post-ael-diff-comment')
     .description('Post or update a sticky AEL semantic diff comment on a pull request')
-    .requiredOption('--artifact-dir <dir>', 'Directory containing ael-diff.txt and ael-diff.txt.status')
+    .requiredOption('--artifact-dir <dir>', 'Directory containing review.json')
     .option('--repo <owner/repo>', 'Target repository', process.env.GITHUB_REPOSITORY)
     .option('--event-path <path>', 'Path to GitHub Actions event JSON', process.env.GITHUB_EVENT_PATH)
     .parse(process.argv);
 
   const opts = program.opts<{ artifactDir: string; repo?: string; eventPath?: string }>();
-  const diffPath = path.join(opts.artifactDir, 'ael-diff.txt');
-  const statusPath = path.join(opts.artifactDir, 'ael-diff.txt.status');
-
-  if (!fs.existsSync(diffPath)) {
-    console.log('No ael-diff.txt artifact found; skipping PR comment.');
+  const artifact = readArtifact(path.join(opts.artifactDir, 'review.json'));
+  if (!artifactSchema.safeParse(artifact).success) {
+    console.log('Missing or invalid AEL review artifact. Skipping comment.');
     return;
   }
-  if (!opts.repo || !opts.repo.includes('/')) {
+  if (!opts.repo?.includes('/')) {
     throw new Error('Missing --repo (or GITHUB_REPOSITORY) in owner/repo format');
   }
   const token = process.env.GITHUB_TOKEN || process.env.GH_TOKEN;
@@ -63,24 +92,19 @@ async function main(): Promise<void> {
     throw new Error('Missing GITHUB_TOKEN or GH_TOKEN');
   }
 
-  const diffText = fs.readFileSync(diffPath, 'utf8');
-  const exitCode = fs.existsSync(statusPath)
-    ? Number.parseInt(fs.readFileSync(statusPath, 'utf8').trim(), 10) || 0
-    : 0;
-
-  const eventPayload = opts.eventPath && fs.existsSync(opts.eventPath)
-    ? (JSON.parse(fs.readFileSync(opts.eventPath, 'utf8')) as {
-        workflow_run?: {
-          head_sha?: string;
-          html_url?: string;
-          pull_requests?: Array<{ number: number }>;
-        };
-      })
-    : {};
+  const run =
+    opts.eventPath && fs.existsSync(opts.eventPath)
+      ? (JSON.parse(fs.readFileSync(opts.eventPath, 'utf8')) as {
+          workflow_run?: {
+            head_sha?: string;
+            html_url?: string;
+            pull_requests?: Array<{ number: number }>;
+          };
+        }).workflow_run
+      : undefined;
 
   const [owner, repo] = opts.repo.split('/');
   const octokit = new Octokit({ auth: token });
-  const run = eventPayload.workflow_run;
   let prNumber = run?.pull_requests?.[0]?.number;
 
   // Fork PRs omit workflow_run.pull_requests; resolve by head_sha instead.
@@ -99,7 +123,7 @@ async function main(): Promise<void> {
     return;
   }
 
-  const body = formatDiffComment({ diffText, exitCode, runUrl: run?.html_url });
+  if (!run?.head_sha || !run.html_url) return;
   const comments = await octokit.paginate(octokit.rest.issues.listComments, {
     owner,
     repo,
@@ -108,8 +132,13 @@ async function main(): Promise<void> {
   });
 
   const existing = comments.find(
-    (c) => c.user?.type === 'Bot' && typeof c.body === 'string' && c.body.includes(COMMENT_MARKER)
+    (c) => c.user?.login === 'github-actions[bot]' && c.body?.startsWith(COMMENT_MARKER)
   );
+
+  const { data: pr } = await octokit.rest.pulls.get({ owner, repo, pull_number: prNumber });
+  if (pr.state !== 'open') return;
+  const body = formatDiffComment(artifact, existing?.body, run.head_sha, pr.head.sha, run.html_url);
+  if (!body) return;
 
   if (existing) {
     if (existing.body === body) {

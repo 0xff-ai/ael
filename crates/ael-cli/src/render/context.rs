@@ -19,6 +19,45 @@ use ael_engine::context::{
     ResolvedAnchor, UnresolvedAnchor,
 };
 
+struct PendingGates<'a> {
+    entries: &'a [EntityConfigGate],
+    by_entity: BTreeMap<&'a EntityKey, &'a [ConfigGateSpec]>,
+}
+
+impl<'a> PendingGates<'a> {
+    fn new(entries: &'a [EntityConfigGate]) -> Self {
+        let by_entity = entries
+            .iter()
+            .map(|entry| (&entry.entity, entry.gates.as_slice()))
+            .collect();
+        Self { entries, by_entity }
+    }
+
+    fn take(&mut self, key: &EntityKey) -> Option<String> {
+        Self::when(self.by_entity.remove(key)?)
+    }
+
+    fn footprint(&mut self, key: &EntityKey, gates: &[ConfigGateSpec]) -> Option<String> {
+        let condition = Self::when(gates)?;
+        self.by_entity.remove(key);
+        Some(condition)
+    }
+
+    fn when(gates: &[ConfigGateSpec]) -> Option<String> {
+        (!gates.is_empty()).then(|| format!("`when`: {}", format_config_gates(gates)))
+    }
+
+    fn remaining(self) -> Vec<String> {
+        self.entries
+            .iter()
+            .filter(|entry| self.by_entity.contains_key(&entry.entity))
+            .filter_map(|entry| {
+                Self::when(&entry.gates).map(|when| format!("`{}` {when}", entry.entity))
+            })
+            .collect()
+    }
+}
+
 /// Render all selected context as Markdown.
 pub fn context(env: &ContextEnvelope) -> String {
     let root_set: BTreeSet<&EntityKey> = env.roots.iter().collect();
@@ -29,16 +68,11 @@ pub fn context(env: &ContextEnvelope) -> String {
         env.roots.iter().join(", ")
     };
 
-    let gates_by_entity: BTreeMap<&EntityKey, &[ConfigGateSpec]> = env
-        .config_gates
-        .iter()
-        .map(|entry| (&entry.entity, entry.gates.as_slice()))
-        .collect();
-    let mut rendered_gate_entities: BTreeSet<&EntityKey> = BTreeSet::new();
+    let mut gates = PendingGates::new(&env.config_gates);
 
     // 1. Must not violate: effective forbids (direct + ancestor-inherited), effects.forbids,
     //    invariants & constraints (direct obligations first).
-    let mut must_not_violate_boundaries = Vec::new();
+    let mut restrictions = Vec::new();
     for cmp in env
         .entities
         .iter()
@@ -51,14 +85,14 @@ pub fn context(env: &ContextEnvelope) -> String {
             let render_annotated = is_root && deps.forbids.iter().any(ComponentForbid::has_context);
             if render_annotated {
                 for entry in &deps.forbids {
-                    must_not_violate_boundaries.push(format!(
+                    restrictions.push(format!(
                         "`{}` forbids {}",
                         cmp.key,
                         format_component_forbid_inline(entry)
                     ));
                 }
             } else {
-                must_not_violate_boundaries.push(format!(
+                restrictions.push(format!(
                     "`{}` forbids {}",
                     cmp.key,
                     code_list(deps.forbids.iter().map(|f| &f.target))
@@ -73,7 +107,7 @@ pub fn context(env: &ContextEnvelope) -> String {
                         .as_deref()
                         .map(|r| format!(": {r}"))
                         .unwrap_or_default();
-                    must_not_violate_boundaries.push(format!(
+                    restrictions.push(format!(
                         "`{}` forbids `{}` (inherited from `{}`){reason_suffix}",
                         cmp.key, eff.target, parent
                     ));
@@ -82,7 +116,6 @@ pub fn context(env: &ContextEnvelope) -> String {
         }
     }
 
-    let mut must_not_violate_effects = Vec::new();
     let mut emitted_effect_entities: BTreeSet<&EntityKey> = BTreeSet::new();
     for e in &env.entities {
         let forbids = e
@@ -90,7 +123,7 @@ pub fn context(env: &ContextEnvelope) -> String {
             .map(|op| &op.effects.forbids)
             .or_else(|| e.as_flow().map(|flow| &flow.effects.forbids));
         if let Some(forbids) = forbids.filter(|effects| !effects.is_empty()) {
-            must_not_violate_effects.push(format!(
+            restrictions.push(format!(
                 "`{}` forbids effects: [{}]",
                 e.key,
                 forbids.iter().join(", ")
@@ -102,11 +135,32 @@ pub fn context(env: &ContextEnvelope) -> String {
         if emitted_effect_entities.contains(flow_key) || forbids.is_empty() {
             continue;
         }
-        must_not_violate_effects.push(format!(
+        restrictions.push(format!(
             "`{flow_key}` forbids effects: [{}]",
             forbids.iter().join(", ")
         ));
     }
+
+    let bounds_for = |entity: &Entity| {
+        let bounds = env
+            .entity_bounds
+            .get(&entity.key)
+            .filter(|b| !b.is_empty())?;
+        let limits = bounds
+            .iter()
+            .map(|b| format_bound_inline(b, false))
+            .join(", ");
+        Some(format!("`bounds`: {limits}"))
+    };
+    let row = |entity: &Entity, tag: &str, details| EntitySectionItem {
+        is_root: root_set.contains(&entity.key),
+        headline: format!(
+            "`{}`{tag} — {}",
+            entity.key,
+            entity.headline().unwrap_or("")
+        ),
+        details,
+    };
 
     let mut inv_entities: Vec<&Entity> = env
         .entities
@@ -118,7 +172,7 @@ pub fn context(env: &ContextEnvelope) -> String {
         let dist = env.entity_distance().get(&e.key).copied().unwrap_or(2);
         (direct_rank, dist, &e.key)
     });
-    let invariants: Vec<InvariantRowView<'_>> = inv_entities
+    let mut invariants: Vec<EntitySectionItem> = inv_entities
         .into_iter()
         .map(|e| {
             let category = e
@@ -127,36 +181,21 @@ pub fn context(env: &ContextEnvelope) -> String {
                 .or_else(|| e.as_constraint().map(|c| c.category.as_ref()))
                 .map(|c| format!(" [{c}]"))
                 .unwrap_or_default();
-            let mut details = Vec::new();
-            if let Some(bounds) = env.entity_bounds.get(&e.key)
-                && !bounds.is_empty()
+            let mut details: Vec<_> = e.description.iter().cloned().collect();
+            if let Some(inv) = e.as_invariant()
+                && !inv.assumes.is_empty()
             {
-                details.push(format!(
-                    "`bounds`: {}",
-                    bounds
-                        .iter()
-                        .map(|b| format_bound_inline(b, false))
-                        .join(", ")
-                ));
+                details.push(format!("`assumes`: {}", code_list(&inv.assumes)));
             }
-            if let Some(gates) = gates_by_entity.get(&e.key)
-                && !gates.is_empty()
-            {
-                rendered_gate_entities.insert(&e.key);
-                details.push(format!("`when`: {}", format_config_gates(gates)));
-            }
+            details.extend(bounds_for(e));
+            details.extend(gates.take(&e.key));
             append_extra_fields(&e.extra, &[], &mut details);
-            InvariantRowView {
-                key: &e.key,
-                category,
-                statement: e.headline().unwrap_or(""),
-                details,
-            }
+            row(e, &category, details)
         })
         .collect();
 
     // 2. Verify after editing: deduplicated verifiers across visible entities.
-    let verifiers = collect_verifiers(env);
+    let verifiers = collect_verifiers(env, &root_set);
 
     let mut related_anchors: Vec<&ResolvedAnchor> = env
         .resolved_anchors
@@ -180,7 +219,7 @@ pub fn context(env: &ContextEnvelope) -> String {
             let mut parts = Vec::new();
             if shown_has_locked {
                 parts.push(
-                    "`[LOCKED: signature|verifier|label]` = recorded in `.ael/ael.lock`; a change fails `ael check` until an architect runs `ael lock`",
+                    "`[LOCKED: signature|verifier|label]` = recorded in `.ael/ael.lock`; a change fails `ael check` until a spec owner runs `ael lock`",
                 );
             }
             if shown_has_dirty {
@@ -222,20 +261,22 @@ pub fn context(env: &ContextEnvelope) -> String {
                         ));
                     }
                 }
-                if !deps.forbids.is_empty() && !is_root {
-                    details.push(format!(
-                        "`forbids`: {}",
-                        deps.forbids.iter().map(|f| &f.target).join(", ")
-                    ));
-                }
             }
             append_extra_fields(&cmp.extra, &[], &mut details);
-            EntitySectionItem {
-                headline: format!("`{}` — {}", cmp.key, cmp.headline().unwrap_or("")),
-                details,
-            }
+            row(cmp, "", details)
         })
         .collect();
+
+    let append_security = |key: &EntityKey, details: &mut Vec<String>| {
+        if let Some(sec) = env.security_bindings.get(key) {
+            if let Some(integrity) = sec.integrity {
+                details.push(format!("`security.integrity`: {integrity}"));
+            }
+            if let Some(confidentiality) = sec.confidentiality {
+                details.push(format!("`security.confidentiality`: {confidentiality}"));
+            }
+        }
+    };
 
     // Interfaces.
     let interfaces: Vec<EntitySectionItem> = env
@@ -269,14 +310,7 @@ pub fn context(env: &ContextEnvelope) -> String {
                     details.push(format!("`preserves`: {}", code_list(&spec.preserves)));
                 }
             }
-            if let Some(sec) = env.security_bindings.get(&iface.key) {
-                if let Some(integrity) = sec.integrity {
-                    details.push(format!("`security.integrity`: {integrity}"));
-                }
-                if let Some(confidentiality) = sec.confidentiality {
-                    details.push(format!("`security.confidentiality`: {confidentiality}"));
-                }
-            }
+            append_security(&iface.key, &mut details);
             let implementers = code_list(
                 env.entities
                     .iter()
@@ -295,14 +329,7 @@ pub fn context(env: &ContextEnvelope) -> String {
                 details.push(format!("`anchors`: {}", bind.code.iter().join(", ")));
             }
             append_extra_fields(&iface.extra, &["protocol"], &mut details);
-            EntitySectionItem {
-                headline: format!(
-                    "`{}`{mech_tag} — {}",
-                    iface.key,
-                    iface.headline().unwrap_or("")
-                ),
-                details,
-            }
+            row(iface, &mech_tag, details)
         })
         .collect();
 
@@ -331,19 +358,9 @@ pub fn context(env: &ContextEnvelope) -> String {
                     ));
                 }
             }
-            if let Some(sec) = env.security_bindings.get(&st.key) {
-                if let Some(integrity) = sec.integrity {
-                    details.push(format!("`security.integrity`: {integrity}"));
-                }
-                if let Some(confidentiality) = sec.confidentiality {
-                    details.push(format!("`security.confidentiality`: {confidentiality}"));
-                }
-            }
+            append_security(&st.key, &mut details);
             append_extra_fields(&st.extra, &[], &mut details);
-            EntitySectionItem {
-                headline: format!("`{}` — {}", st.key, st.headline().unwrap_or("")),
-                details,
-            }
+            row(st, "", details)
         })
         .collect();
 
@@ -360,17 +377,18 @@ pub fn context(env: &ContextEnvelope) -> String {
         .map(|op| {
             let mut details = Vec::new();
             if let Some(spec) = op.as_operation() {
+                details.extend(op.description.iter().cloned());
+                if !spec.satisfies.is_empty() {
+                    details.push(format!("`satisfies`: {}", code_list(&spec.satisfies)));
+                }
+                if !spec.preserves.is_empty() {
+                    details.push(format!("`preserves`: {}", code_list(&spec.preserves)));
+                }
                 if !spec.pre.is_empty() {
                     details.push(format!("`pre`: {}", spec.pre.join("; ")));
                 }
                 if !spec.post.is_empty() {
                     details.push(format!("`post`: {}", spec.post.join("; ")));
-                }
-                if !spec.effects.forbids.is_empty() {
-                    details.push(format!(
-                        "`effects.forbids`: [{}]",
-                        spec.effects.forbids.iter().join(", ")
-                    ));
                 }
             }
             if let Some(fp) = footprints_by_op.get(&op.key) {
@@ -406,10 +424,7 @@ pub fn context(env: &ContextEnvelope) -> String {
                         )
                     ));
                 }
-                if !fp.config_gates.is_empty() {
-                    rendered_gate_entities.insert(&op.key);
-                    details.push(format!("`when`: {}", format_config_gates(&fp.config_gates)));
-                }
+                details.extend(gates.footprint(&op.key, &fp.config_gates));
             }
             if let Some(sec) = env.security_bindings.get(&op.key)
                 && !sec.sanitizes.is_empty()
@@ -425,10 +440,7 @@ pub fn context(env: &ContextEnvelope) -> String {
                 }
             }
             append_extra_fields(&op.extra, &[], &mut details);
-            EntitySectionItem {
-                headline: format!("`{}` — {}", op.key, op.headline().unwrap_or("")),
-                details,
-            }
+            row(op, "", details)
         })
         .collect();
 
@@ -440,18 +452,7 @@ pub fn context(env: &ContextEnvelope) -> String {
         .filter_map(|flow| {
             let spec = flow.as_flow()?;
             let mut details = Vec::new();
-            if !spec.effects.forbids.is_empty() {
-                details.push(format!(
-                    "`effects.forbids`: [{}]",
-                    spec.effects.forbids.iter().join(", ")
-                ));
-            }
-            if let Some(gates) = gates_by_entity.get(&flow.key)
-                && !gates.is_empty()
-            {
-                rendered_gate_entities.insert(&flow.key);
-                details.push(format!("`when`: {}", format_config_gates(gates)));
-            }
+            details.extend(gates.take(&flow.key));
             for step in &spec.steps {
                 match &step.target {
                     StepTarget::Prose(s) => details.push(s.clone()),
@@ -469,10 +470,7 @@ pub fn context(env: &ContextEnvelope) -> String {
                 }
             }
             append_extra_fields(&flow.extra, &[], &mut details);
-            Some(EntitySectionItem {
-                headline: format!("`{}` [{}]", flow.key, spec.mode),
-                details,
-            })
+            Some(row(flow, &format!(" [{}]", spec.mode), details))
         })
         .collect();
 
@@ -494,22 +492,9 @@ pub fn context(env: &ContextEnvelope) -> String {
             {
                 details.push(format!("`rationale`: {rationale}"));
             }
-            if let Some(bounds) = env.entity_bounds.get(&req.key)
-                && !bounds.is_empty()
-            {
-                details.push(format!(
-                    "`bounds`: {}",
-                    bounds
-                        .iter()
-                        .map(|b| format_bound_inline(b, false))
-                        .join(", ")
-                ));
-            }
+            details.extend(bounds_for(req));
             append_extra_fields(&req.extra, &["priority"], &mut details);
-            EntitySectionItem {
-                headline: format!("`{}` — {}", req.key, req.headline().unwrap_or("")),
-                details,
-            }
+            row(req, "", details)
         })
         .collect();
 
@@ -535,15 +520,12 @@ pub fn context(env: &ContextEnvelope) -> String {
                 ));
             }
             append_extra_fields(&msr.extra, &[], &mut details);
-            Some(EntitySectionItem {
-                headline: format!("`{}`{unit_tag} — {}", msr.key, msr.headline().unwrap_or("")),
-                details,
-            })
+            Some(row(msr, &unit_tag, details))
         })
         .collect();
 
     // 4. Rationale: Decisions, Assumptions, Configs, Tradeoffs, remaining gates.
-    let reasoning_entities: Vec<&Entity> = env
+    let mut rationale_items: Vec<EntitySectionItem> = env
         .entities
         .iter()
         .filter(|e| {
@@ -552,10 +534,6 @@ pub fn context(env: &ContextEnvelope) -> String {
                 EntityKind::Decision | EntityKind::Assumption | EntityKind::Config
             )
         })
-        .collect();
-    let rationale_items: Vec<EntitySectionItem> = reasoning_entities
-        .iter()
-        .copied()
         .map(|item| {
             let mut details = Vec::new();
             if let Some(asm) = item.as_assumption()
@@ -593,16 +571,9 @@ pub fn context(env: &ContextEnvelope) -> String {
                     details.push(format!("`description`: {first_line}"));
                 }
             }
-            if let Some(gates) = gates_by_entity.get(&item.key)
-                && !gates.is_empty()
-            {
-                details.push(format!("`when`: {}", format_config_gates(gates)));
-            }
+            details.extend(gates.take(&item.key));
             append_extra_fields(&item.extra, &[], &mut details);
-            EntitySectionItem {
-                headline: format!("`{}` — {}", item.key, item.headline().unwrap_or("")),
-                details,
-            }
+            row(item, "", details)
         })
         .collect();
 
@@ -616,25 +587,9 @@ pub fn context(env: &ContextEnvelope) -> String {
         })
         .collect();
 
-    let remaining_gates: Vec<String> = env
-        .config_gates
-        .iter()
-        .filter(|entry| {
-            !rendered_gate_entities.contains(&entry.entity)
-                && !reasoning_entities
-                    .iter()
-                    .any(|item| item.key == entry.entity)
-        })
-        .map(|entry: &EntityConfigGate| {
-            format!(
-                "`{}` `when`: {}",
-                entry.entity,
-                format_config_gates(&entry.gates)
-            )
-        })
-        .collect();
+    let remaining_gates = gates.remaining();
 
-    let entity_sections = [
+    let mut entity_sections = [
         ("Components", components),
         ("Interfaces", interfaces),
         ("States", states),
@@ -643,20 +598,21 @@ pub fn context(env: &ContextEnvelope) -> String {
         ("Requirements", requirements),
         ("Measures", measures),
     ];
-    let has_anchors_or_behavior = !related_anchors.is_empty()
-        || !env.unresolved_anchors.is_empty()
-        || !env.snippets.is_empty()
-        || entity_sections.iter().any(|(_, items)| !items.is_empty());
+    let targets = entity_sections
+        .iter_mut()
+        .map(|(_, rows)| rows)
+        .chain([&mut invariants, &mut rationale_items])
+        .flat_map(|rows| rows.extract_if(.., |item| item.is_root))
+        .collect();
 
     let tpl = InspectTemplate {
         compile_errors: &env.compile_errors,
         title,
         empty_entities: env.entities.is_empty(),
-        must_not_violate_boundaries,
-        must_not_violate_effects,
+        restrictions,
         invariants,
         verifiers,
-        has_anchors_or_behavior,
+        targets,
         related_anchors,
         unresolved_anchors: &env.unresolved_anchors,
         anchor_legend,
@@ -669,7 +625,7 @@ pub fn context(env: &ContextEnvelope) -> String {
     super::render_with_newline(tpl)
 }
 
-fn collect_verifiers(env: &ContextEnvelope) -> Vec<VerifierView> {
+fn collect_verifiers(env: &ContextEnvelope, root_set: &BTreeSet<&EntityKey>) -> Vec<VerifierView> {
     // Key by (verifier target string, resolved file) so labels resolved in multiple scopes preserve
     // their distinct file locations.
     struct Acc {
@@ -680,7 +636,12 @@ fn collect_verifiers(env: &ContextEnvelope) -> Vec<VerifierView> {
         entities: BTreeSet<String>,
     }
 
-    let root_set: BTreeSet<&EntityKey> = env.roots.iter().collect();
+    impl Acc {
+        fn record(&mut self, entity: &EntityKey, tier: u8) {
+            self.best_tier = self.best_tier.min(tier);
+            self.entities.insert(format!("`{entity}`"));
+        }
+    }
 
     // Index ALL resolved verifier/label anchors by (entity, anchor) so multi-location labels stay intact.
     let mut resolved_lookup: BTreeMap<(&EntityKey, &str), Vec<&ResolvedAnchor>> = BTreeMap::new();
@@ -715,17 +676,15 @@ fn collect_verifiers(env: &ContextEnvelope) -> Vec<VerifierView> {
 
             if let Some(matches) = resolved_lookup.get(&(&entity.key, lookup_name.as_str())) {
                 for ra in matches {
-                    let tier = entity_tier;
                     let dedup_key = (target_key.clone(), ra.file.clone());
                     let entry = by_key.entry(dedup_key).or_insert_with(|| Acc {
                         loc: Some(format!("{}:{}-{}", ra.file, ra.start_line, ra.end_line)),
                         locked: ra.locked,
                         dirty: ra.dirty,
-                        best_tier: tier,
+                        best_tier: entity_tier,
                         entities: BTreeSet::new(),
                     });
-                    entry.best_tier = entry.best_tier.min(tier);
-                    entry.entities.insert(format!("`{}`", entity.key));
+                    entry.record(&entity.key, entity_tier);
                     if ra.locked.is_some() {
                         entry.locked = ra.locked;
                     }
@@ -737,17 +696,15 @@ fn collect_verifiers(env: &ContextEnvelope) -> Vec<VerifierView> {
                 } else {
                     String::new()
                 };
-                let tier = entity_tier;
-                let dedup_key = (target_key.clone(), file_str.clone());
+                let dedup_key = (target_key, file_str.clone());
                 let entry = by_key.entry(dedup_key).or_insert_with(|| Acc {
                     loc: (!file_str.is_empty()).then_some(file_str),
                     locked: None,
                     dirty: false,
-                    best_tier: tier,
+                    best_tier: entity_tier,
                     entities: BTreeSet::new(),
                 });
-                entry.best_tier = entry.best_tier.min(tier);
-                entry.entities.insert(format!("`{}`", entity.key));
+                entry.record(&entity.key, entity_tier);
             }
         }
     }
@@ -817,11 +774,10 @@ struct InspectTemplate<'a> {
     compile_errors: &'a [String],
     title: String,
     empty_entities: bool,
-    must_not_violate_boundaries: Vec<String>,
-    must_not_violate_effects: Vec<String>,
-    invariants: Vec<InvariantRowView<'a>>,
+    restrictions: Vec<String>,
+    invariants: Vec<EntitySectionItem>,
     verifiers: Vec<VerifierView>,
-    has_anchors_or_behavior: bool,
+    targets: Vec<EntitySectionItem>,
     related_anchors: Vec<&'a ResolvedAnchor>,
     unresolved_anchors: &'a [UnresolvedAnchor],
     anchor_legend: Option<String>,
@@ -830,13 +786,6 @@ struct InspectTemplate<'a> {
     rationale_items: Vec<EntitySectionItem>,
     tradeoff_blocks: Vec<String>,
     remaining_gates: Vec<String>,
-}
-
-struct InvariantRowView<'a> {
-    key: &'a EntityKey,
-    category: String,
-    statement: &'a str,
-    details: Vec<String>,
 }
 
 struct VerifierView {
@@ -848,6 +797,7 @@ struct VerifierView {
 }
 
 struct EntitySectionItem {
+    is_root: bool,
     headline: String,
     details: Vec<String>,
 }

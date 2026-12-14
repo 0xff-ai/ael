@@ -19,7 +19,7 @@ use itertools::Itertools as _;
 use owo_colors::{OwoColorize, Stream, Style};
 use rustix::fs::{FlockOperation, flock};
 
-use crate::daemon::client::{DaemonClient, read_daemon_info};
+use crate::daemon::client::{DaemonClient, DaemonPaths};
 use crate::daemon::{
     DaemonRunConfig, ExposeMode, ServerMode, UiMode, block_on, router::has_embedded_ui,
     run_daemon_blocking,
@@ -45,8 +45,8 @@ const SECTION_RULE: &str = "─────────────────�
 #[derive(Args)]
 pub(crate) struct SetupArgs {
     /// Use the detected or explicitly requested defaults without prompting.
-    #[arg(short, long)]
-    yes: bool,
+    #[arg(long)]
+    non_interactive: bool,
     /// Choose how to initialize the architecture.
     #[arg(long, value_enum, default_value = "auto")]
     mode: InitMode,
@@ -55,7 +55,7 @@ pub(crate) struct SetupArgs {
     /// Hooks are separate: see `ael hook install`.
     #[arg(long, value_enum, default_value = "auto")]
     skills: SkillMode,
-    /// Skip the Workbench prompt. Implied by --yes.
+    /// Skip the Workbench prompt. Implied by --non-interactive.
     #[arg(long)]
     no_serve: bool,
 }
@@ -235,8 +235,10 @@ impl SetupPlan {
 }
 
 pub(crate) fn run(root: &Path, args: SetupArgs) -> Result<ExitCode> {
-    if !args.yes && !io::stdin().is_terminal() {
-        print_error("ael setup needs a terminal. Run `ael setup --yes`, or use `ael init`.");
+    if !args.non_interactive && !io::stdin().is_terminal() {
+        print_error(
+            "ael setup needs a terminal. Run `ael setup --non-interactive`, or use `ael init`.",
+        );
         return Ok(ExitCode::from(USAGE_OR_LOOKUP_EXIT_CODE));
     }
 
@@ -259,8 +261,8 @@ fn run_wizard(root: &Path, args: SetupArgs) -> Result<ExitCode> {
         .canonicalize()
         .with_context(|| format!("resolving {}", root.display()))?;
     let render = setup_render_config(styled_terminal(Stream::Stderr));
-    print_splash(!args.yes)?;
-    if !args.yes {
+    print_splash(!args.non_interactive)?;
+    if !args.non_interactive {
         print_step_heading(1, "Workspace")?;
     }
     let started = Instant::now();
@@ -276,7 +278,7 @@ fn run_wizard(root: &Path, args: SetupArgs) -> Result<ExitCode> {
     for note in &skills.notes {
         println!("{note}");
     }
-    if !args.yes && !confirm_planned_changes(&root, &plan, &skills, render)? {
+    if !args.non_interactive && !confirm_planned_changes(&root, &plan, &skills, render)? {
         eprintln!("\nSetup stopped. No files were written.");
         return Ok(ExitCode::SUCCESS);
     }
@@ -307,7 +309,7 @@ fn run_wizard(root: &Path, args: SetupArgs) -> Result<ExitCode> {
         report.write(&mut out, &root)?;
     }
 
-    if args.yes || args.no_serve || !has_spec {
+    if args.non_interactive || args.no_serve || !has_spec {
         return Ok(ExitCode::SUCCESS);
     }
     let serve = choose_serve(render)?;
@@ -493,13 +495,13 @@ impl Report<'_> {
         if claude {
             hook_states.push(format!(
                 "Claude Code {}",
-                hook_label(hooks.claude_code.state)
+                hooks.claude_code.state.setup_label()
             ));
         }
         if git.error.is_some() {
             hook_states.push("Git pre-commit unavailable (see below)".to_owned());
         } else if git_repo {
-            hook_states.push(format!("Git pre-commit {}", hook_label(git.state)));
+            hook_states.push(format!("Git pre-commit {}", git.state.setup_label()));
         }
         if !hook_states.is_empty() {
             row(out, "Hooks", &hook_states.join(", "))?;
@@ -601,12 +603,14 @@ fn write_facet_bar(out: &mut impl io::Write, color: bool) -> io::Result<()> {
     writeln!(out)
 }
 
-fn hook_label(state: State) -> &'static str {
-    match state {
-        State::Installed => "installed",
-        State::Partial => "partly installed",
-        State::Missing => "not installed",
-        State::Stale => "out of date",
+impl State {
+    fn setup_label(self) -> &'static str {
+        match self {
+            State::Installed => "installed",
+            State::Partial => "partly installed",
+            State::Missing => "not installed",
+            State::Stale => "out of date",
+        }
     }
 }
 
@@ -653,7 +657,7 @@ struct RunningServer {
 }
 
 fn running_http_server(root: &Path) -> Option<RunningServer> {
-    let info = read_daemon_info(root)?;
+    let info = DaemonPaths::new(root).read_info()?;
     block_on(async {
         let live = DaemonClient::new(info.socket).health().await.ok()?;
         if live.root != root {
@@ -1050,7 +1054,7 @@ fn choose_spec(
         println!(".ael/ already present, skipping init.");
         return Ok(SetupPlan::Existing { has_spec });
     }
-    let mode = if args.yes || args.mode != InitMode::Auto {
+    let mode = if args.non_interactive || args.mode != InitMode::Auto {
         args.mode.resolve(summary.file_count)
     } else {
         Select::new(
@@ -1064,7 +1068,7 @@ fn choose_spec(
     Ok(match mode {
         InitMode::Agent => SetupPlan::Agent,
         InitMode::Greenfield => SetupPlan::Greenfield {
-            starter: args.yes
+            starter: args.non_interactive
                 || Confirm::new("Create a starter .ael/system.k?")
                     .with_default(true)
                     .with_render_config(render)

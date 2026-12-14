@@ -128,7 +128,7 @@ jobs:
   publish-npm:
     if: github.repository == '0xff-ai/ael'
     needs: [ui, binaries]
-    # npm provenance and trusted publishing require a GitHub-hosted runner, so this job stays off instabox.
+    # npm provenance and trusted publishing require a GitHub-hosted runner.
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -150,14 +150,12 @@ jobs:
       - name: Stage and publish platform packages before the CLI
         env:
           VERSION: ${{ needs.ui.outputs.version }}
-          # A granular automation token bootstraps the first publish of brand-new
-          # `@0xff-ai/ael*` packages; remove it once trusting-publisher OIDC suffices.
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
         run: |
           node npm/scripts/stage-packages.mjs --version "$VERSION" --binaries-dir binaries
           tag=latest
           if [[ "${VERSION%%+*}" == *-* ]]; then tag=next; fi
-          for package in dist/npm/ael-* dist/npm/ael; do
+          for package in dist/npm/ael-* dist/npm/ael dist/npm/pi-ael; do
             name=$(node -p "require('./$package/package.json').name")
             if npm view "${name}@${VERSION}" version >/dev/null 2>&1; then
               echo "Skipping ${name}@${VERSION} (already published)"
@@ -172,6 +170,9 @@ jobs:
     permissions:
       contents: write
     steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           pattern: '*-*'
@@ -180,7 +181,7 @@ jobs:
         with:
           name: wasm
           path: wasm/
-      - name: Archive binaries and publish checksums
+      - name: Publish binaries, checksums and Homebrew formula
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
@@ -195,9 +196,14 @@ jobs:
           cd release
           sha256sum ./*.tar.gz ael-wasm.wasm > SHA256SUMS
           flags=()
-          if [[ "${VERSION%%+*}" == *-* ]]; then flags+=(--prerelease); fi
-          if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
-            gh release upload "$GITHUB_REF_NAME" --clobber ./*.tar.gz ael-wasm.wasm SHA256SUMS
+          if [[ "${VERSION%%+*}" == *-* ]]; then
+            flags+=(--prerelease)
           else
-            gh release create "$GITHUB_REF_NAME" --verify-tag --generate-notes "${flags[@]}" ./*.tar.gz ael-wasm.wasm SHA256SUMS
+            # 0xff-ai/homebrew-tap syncs ael.rb from the latest stable release.
+            ruby ../.github/homebrew.rb "$VERSION" < SHA256SUMS > ael.rb
+          fi
+          if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
+            gh release upload "$GITHUB_REF_NAME" --clobber ./*
+          else
+            gh release create "$GITHUB_REF_NAME" --verify-tag --generate-notes "${flags[@]}" ./*
           fi

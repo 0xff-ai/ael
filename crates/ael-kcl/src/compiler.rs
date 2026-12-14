@@ -284,6 +284,12 @@ struct LiveEvalBundle {
     security_binds: Vec<(Value, SourceLoc)>,
 }
 
+struct CompiledDeclarations {
+    entities: Vec<Entity>,
+    impl_binds: Vec<ImplBinding>,
+    security_binds: Vec<SecurityBinding>,
+}
+
 const LIVE_BUNDLE_SELECTOR: &str = "ael_live_bundle";
 const CHANGES_SELECTOR: &str = "ael_changes";
 
@@ -387,7 +393,7 @@ impl WorkspaceLayout {
                 .collect()
         };
 
-        let (entities, impl_binds, security_binds) = decode_live_bundle(bundle, discovered)?;
+        let declarations = bundle.decode(discovered)?;
 
         // Pass 3: Evaluate active change files with `.gen/ael` in scope.
         let active_changes =
@@ -396,9 +402,9 @@ impl WorkspaceLayout {
         dedup_schema_diagnostics(&mut diagnostics);
 
         let mut graph = Graph::build_with_overlays(
-            entities,
-            impl_binds,
-            security_binds,
+            declarations.entities,
+            declarations.impl_binds,
+            declarations.security_binds,
             prepared.enabled_packs.clone(),
             diagnostics,
         );
@@ -510,16 +516,52 @@ enum KclExecOutput {
     Diagnostics(Vec<Diagnostic>),
 }
 
+struct Collection {
+    module: &'static str,
+    schema: &'static str,
+    output: &'static str,
+}
+
+const ENTITIES: Collection = Collection {
+    module: "ael",
+    schema: "ael.Entity",
+    output: "entities",
+};
+const IMPL_BINDS: Collection = Collection {
+    module: "ael.impl",
+    schema: "impl.Bind",
+    output: "impl_binds",
+};
+const SECURITY_BINDS: Collection = Collection {
+    module: "packs.security as security",
+    schema: "security.Label",
+    output: "security_binds",
+};
+
+fn live_collector(packs: &BTreeSet<PackId>) -> String {
+    let optional = packs.iter().map(|pack| match pack {
+        PackId::Security => SECURITY_BINDS,
+    });
+    let collections = [ENTITIES, IMPL_BINDS].into_iter().chain(optional);
+    let mut imports = String::new();
+    let mut bundle = format!("\n{LIVE_BUNDLE_SELECTOR} = {{\n");
+    for Collection {
+        module,
+        schema,
+        output,
+    } in collections
+    {
+        let _ = writeln!(imports, "import {module}");
+        let _ = writeln!(bundle, "    {output} = {schema}.instances(True)");
+    }
+    bundle.push_str("}\n");
+    imports + &bundle
+}
+
 impl PreparedWorkspace {
     fn materialize_live_collector(&self) -> Result<PathBuf> {
-        let has_security = self.enabled_packs.contains(&PackId::Security);
-        let source = if has_security {
-            "import ael\nimport ael.impl\nimport packs.security as security\n\nael_live_bundle = {\n    entities = ael.Entity.instances(True)\n    impl_binds = impl.Bind.instances(True)\n    security_binds = security.Label.instances(True)\n}\n"
-        } else {
-            "import ael\nimport ael.impl\n\nael_live_bundle = {\n    entities = ael.Entity.instances(True)\n    impl_binds = impl.Bind.instances(True)\n}\n"
-        };
         let path = self.gen_dir.join("_collect.k");
-        write_if_changed(&path, source)?;
+        write_if_changed(&path, &live_collector(&self.enabled_packs))?;
         Ok(path)
     }
 
@@ -672,15 +714,15 @@ impl PreparedWorkspace {
                 }
             };
             let mut obj = parse_kcl_bundle_json(&raw_json, LIVE_BUNDLE_SELECTOR)?;
-            if let Some(Value::Array(arr)) = obj.remove("entities") {
+            if let Some(Value::Array(arr)) = obj.remove(ENTITIES.output) {
                 combined.entities.extend(arr);
             }
-            if let Some(Value::Array(arr)) = obj.remove("impl_binds") {
+            if let Some(Value::Array(arr)) = obj.remove(IMPL_BINDS.output) {
                 combined
                     .impl_binds
                     .extend(arr.into_iter().map(|v| (v, dir_loc.clone())));
             }
-            if let Some(Value::Array(arr)) = obj.remove("security_binds") {
+            if let Some(Value::Array(arr)) = obj.remove(SECURITY_BINDS.output) {
                 combined
                     .security_binds
                     .extend(arr.into_iter().map(|v| (v, dir_loc.clone())));
@@ -755,43 +797,46 @@ impl PreparedWorkspace {
     }
 }
 
-fn decode_live_bundle(
-    bundle: LiveEvalBundle,
-    discovered: Vec<DiscoveredEntity>,
-) -> Result<(Vec<Entity>, Vec<ImplBinding>, Vec<SecurityBinding>)> {
-    let mut loc_map: BTreeMap<EntityKey, SourceLoc> = discovered
-        .into_iter()
-        .map(|item| (item.key, item.loc))
-        .collect();
+impl LiveEvalBundle {
+    fn decode(self, discovered: Vec<DiscoveredEntity>) -> Result<CompiledDeclarations> {
+        let mut loc_map: BTreeMap<EntityKey, SourceLoc> = discovered
+            .into_iter()
+            .map(|item| (item.key, item.loc))
+            .collect();
 
-    let mut entities = Vec::with_capacity(bundle.entities.len());
-    for val in bundle.entities {
-        let Value::Object(raw) = val else {
-            continue;
-        };
-        let mut entity = Entity::from_raw_map(raw)
-            .map_err(|err| anyhow!("decoding entity from KCL output: {err}"))?;
-        entity.loc = loc_map.remove(&entity.key);
-        entities.push(entity);
+        let mut entities = Vec::with_capacity(self.entities.len());
+        for val in self.entities {
+            let Value::Object(raw) = val else {
+                continue;
+            };
+            let mut entity = Entity::from_raw_map(raw)
+                .map_err(|err| anyhow!("decoding entity from KCL output: {err}"))?;
+            entity.loc = loc_map.remove(&entity.key);
+            entities.push(entity);
+        }
+
+        let mut impl_binds = Vec::with_capacity(self.impl_binds.len());
+        for (val, loc) in self.impl_binds {
+            let mut bind: ImplBinding = serde_json::from_value(val)
+                .map_err(|err| anyhow!("decoding impl.Bind from KCL output: {err}"))?;
+            bind.loc = Some(loc);
+            impl_binds.push(bind);
+        }
+
+        let mut security_binds = Vec::with_capacity(self.security_binds.len());
+        for (val, loc) in self.security_binds {
+            let mut bind: SecurityBinding = serde_json::from_value(val)
+                .map_err(|err| anyhow!("decoding security.Label from KCL output: {err}"))?;
+            bind.loc = Some(loc);
+            security_binds.push(bind);
+        }
+
+        Ok(CompiledDeclarations {
+            entities,
+            impl_binds,
+            security_binds,
+        })
     }
-
-    let mut impl_binds = Vec::with_capacity(bundle.impl_binds.len());
-    for (val, loc) in bundle.impl_binds {
-        let mut bind: ImplBinding = serde_json::from_value(val)
-            .map_err(|err| anyhow!("decoding impl.Bind from KCL output: {err}"))?;
-        bind.loc = Some(loc);
-        impl_binds.push(bind);
-    }
-
-    let mut security_binds = Vec::with_capacity(bundle.security_binds.len());
-    for (val, loc) in bundle.security_binds {
-        let mut bind: SecurityBinding = serde_json::from_value(val)
-            .map_err(|err| anyhow!("decoding security.Label from KCL output: {err}"))?;
-        bind.loc = Some(loc);
-        security_binds.push(bind);
-    }
-
-    Ok((entities, impl_binds, security_binds))
 }
 
 fn kcl_diagnostics_to_ael(
@@ -1002,6 +1047,41 @@ mod tests {
     use tempfile::TempDir;
 
     use super::*;
+
+    #[test]
+    fn live_collector_is_deterministic_with_and_without_security() {
+        for packs in [&[][..], &[PackId::Security][..]] {
+            let repo = TempDir::new().unwrap();
+            let report =
+                init_workspace_with_ignores(repo.path(), Some("demo"), packs, &[]).unwrap();
+            let mut spec = String::from("import ael\nimport ael.ref\nimport ael.impl\n");
+            if !packs.is_empty() {
+                spec.push_str("import packs.security as security\n");
+            }
+            spec.push_str(
+                r#"
+ael.Component("core") { title = "Core", statement = "Runs jobs." }
+impl.Bind(ref.component("core")) { owns = [impl.glob("src/**")] }
+"#,
+            );
+            if !packs.is_empty() {
+                spec.push_str(
+                    r#"security.Label(ref.component("core")) { privilege = "privileged" }"#,
+                );
+            }
+            fs::write(report.ael_dir.join("system.k"), spec).unwrap();
+            let compile = || {
+                let layout = WorkspaceLayout::discover(&report.ael_dir).unwrap();
+                let ws = layout.compile(None).unwrap();
+                assert!(!ws.graph.has_errors(), "{:?}", ws.graph.diagnostics);
+                assert_eq!(ws.graph.entities.len(), 1);
+                assert_eq!(ws.graph.impl_bindings.len(), 1);
+                assert_eq!(ws.graph.security_bindings.len(), packs.len());
+                fs::read_to_string(report.ael_dir.join(".gen/_collect.k")).unwrap()
+            };
+            assert_eq!(compile(), compile());
+        }
+    }
 
     static CWD_LOCK: Mutex<()> = Mutex::new(());
 

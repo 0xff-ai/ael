@@ -15,7 +15,7 @@ fn engine(repo: &TestRepo) -> Engine {
 
 fn scope_contract(engine: &mut Engine, path: &str) -> (EditContract, String) {
     let batch = engine.edit_contracts(&[path.to_owned()]).unwrap();
-    let markdown = render::contract(&batch);
+    let markdown = render::contract(&batch, false);
     let [EditContractItem::Ok { contract, .. }]: [EditContractItem; 1] =
         batch.items.try_into().expect("one contract item")
     else {
@@ -119,7 +119,7 @@ fn contract_batch_markdown_separates_success_and_error_items() {
     let batch = engine(&repo)
         .edit_contracts(&[AUTH.to_owned(), "../outside".to_owned()])
         .unwrap();
-    let markdown = render::contract(&batch);
+    let markdown = render::contract(&batch, false);
     assert!(
         markdown.contains("\n\n---\n\n# Edit contract: ../outside\n"),
         "{markdown}"
@@ -172,7 +172,7 @@ fn contract_keeps_file_local_details_and_marks_prospective_files() {
     );
     assert!(markdown.contains("Reject invalid tokens."), "{markdown}");
     assert!(
-        !markdown.contains("Middleware honors ordering."),
+        markdown.contains("Middleware honors ordering."),
         "{markdown}"
     );
 

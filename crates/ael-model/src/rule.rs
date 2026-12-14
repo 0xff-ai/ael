@@ -202,9 +202,9 @@ define_rules! {
     SpecReadonly => {
         slug: "spec/readonly",
         category: Spec,
-        statement: "Fires when a file under `.ael/` (outside `.ael/.gen/`) differs from a base that contains `.ael/`, or is untracked there, and the change was not accepted with `ael check --yes`, the pre-commit prompt, or an authorized hook session.",
+        statement: "Fires when a file under `.ael/` (outside `.ael/.gen/`) differs from a base that contains `.ael/`, or is untracked there, and the change was not accepted with `ael check --allow-spec-edit`, the pre-commit prompt, or an authorized hook session.",
         fix: "Revert edits or untracked files under `.ael/**` (outside `.ael/.gen/**`). `.ael/` is read-only when the base contains it.",
-        escalate: "Ask a maintainer to review intentional `.ael/` changes. They can accept them with `ael check --yes`, `git -c ael.architect=true commit`, or a human-launched Claude Code hook session with `AEL_ARCHITECT=1`.",
+        escalate: "Ask a maintainer to review intentional `.ael/` changes. They can accept them with `ael check --allow-spec-edit`, `git -c ael.allowSpecEdit=true commit`, or a human-launched Claude Code hook session with `AEL_ALLOW_SPEC_EDIT=1`.",
     },
     ArchVisibility => {
         slug: "arch/visibility",
@@ -328,8 +328,8 @@ define_rules! {
     LintUnverifiedInvariant => {
         slug: "lint/unverified-invariant",
         category: Lint,
-        statement: "Fires when a `safety` or `security` invariant has no `verified_by` entry in any `impl.Bind`.",
-        fix: "Attach at least one verifier via `impl.Bind(ref.invariant(\"<id>\")) { verified_by = [impl.symbol(\"...\")] }` (or `impl.label`/`impl.file`) to the safety/security `Invariant`.",
+        statement: "Fires when a `safety` or `security` invariant has neither `verified_by` nor `unverified` in any `impl.Bind`.",
+        fix: "Attach at least one verifier via `impl.Bind(ref.invariant(\"<id>\")) { verified_by = [impl.symbol(\"...\")] }` (or `impl.label`/`impl.file`) to the safety/security `Invariant`, or document the missing coverage with `unverified = [impl.Gap { reason = \"...\" }]`.",
         escalate: "Escalate if the invariant category or verification strategy should be reconsidered.",
     },
     LintUnverifiedMeasure => {

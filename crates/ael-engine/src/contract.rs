@@ -8,6 +8,8 @@ use ael_ast::{
     IgnoreFilter, RepoFileKind, SymbolSpan, classify_repo_path, dir_of, extract_symbols,
     glob_matches, glob_specificity, normalize_rel_path, normalize_repo_path, supported_source,
 };
+use ael_model::views::DependencyDto;
+use ael_model::views::contract::{CodeBindingDto, OwnerScope, ScopedRules};
 pub use ael_model::views::{
     AlsoInScopeDto, AnchoredSymbolDto, BoundVerifierDto, ContractNoteCode, ContractNoteDto,
     DecisionRefDto, EffectForbidDto, FileKind, ForbidRuleDto, ItemError, ItemErrorCode, LockState,
@@ -55,10 +57,6 @@ pub enum EditContractItem {
     derive_more::Deref,
     derive_more::DerefMut,
 )]
-// Keep the description in the published JSON schema stable.
-#[schemars(
-    description = "Local obligations for a repository file or directory.\n\nWraps [`ael_model::views::EditContract`] transparently on the wire while adding workspace\nprojection and Askama Markdown rendering."
-)]
 pub struct EditContract {
     #[serde(flatten)]
     #[deref]
@@ -77,37 +75,6 @@ fn file_kind_for_path(file: &str, excluded_from_production: bool) -> FileKind {
 }
 
 impl EditContract {
-    /// Every entity a section of this contract already names.
-    fn listed_entities(&self) -> BTreeSet<&str> {
-        let mut listed: BTreeSet<&str> = BTreeSet::new();
-        listed.extend(self.owners.iter().map(|owner| owner.entity.as_str()));
-        listed.extend(
-            self.anchors
-                .iter()
-                .flat_map(|anchor| &anchor.entities)
-                .map(String::as_str),
-        );
-        listed.extend(self.invariants.iter().map(|rule| rule.entity.as_str()));
-        listed.extend(self.constraints.iter().map(|rule| rule.entity.as_str()));
-        listed.extend(
-            self.decisions
-                .iter()
-                .map(|decision| decision.entity.as_str()),
-        );
-        listed.extend(
-            self.forbidden_effects
-                .iter()
-                .map(|rule| rule.entity.as_str()),
-        );
-        listed.extend(
-            self.verifiers
-                .iter()
-                .chain(&self.component_verifiers)
-                .map(|verifier| verifier.entity.as_str()),
-        );
-        listed
-    }
-
     /// Resolve local editing obligations, including glob ownership for directories and future files.
     ///
     /// # Errors
@@ -184,11 +151,61 @@ struct ContractWorkspace<'b, 'a> {
     forbidden: BTreeMap<EntityKey, BTreeMap<EntityKey, ForbiddenOrigin>>,
 }
 
+struct FileAnchors<'a> {
+    anchors: Vec<AnchoredSymbolDto>,
+    code_bindings: Vec<CodeBindingDto>,
+    operations: BTreeMap<String, OperationContractDto>,
+    local_entities: BTreeSet<&'a EntityKey>,
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum PathState {
     File,
     Directory,
     Prospective,
+}
+
+/// Deduplication key for contract requests. Absolute paths require a matching root.
+/// Filesystem aliases and symlink confinement are checked during resolution.
+#[must_use]
+pub fn lexical_path_key(root: Option<&Path>, input: &str) -> Option<String> {
+    lexical_path(root, input).ok()
+}
+
+fn outside() -> ItemError {
+    ItemError::new(
+        ItemErrorCode::OutsideRepo,
+        "Path escapes the repository root.",
+    )
+}
+
+fn invalid() -> ItemError {
+    ItemError::new(
+        ItemErrorCode::InvalidPath,
+        "Expected a repository file or directory path.",
+    )
+}
+
+fn lexical_path<'a>(
+    roots: impl IntoIterator<Item = &'a Path>,
+    input: &str,
+) -> Result<String, ItemError> {
+    if input.trim().is_empty() || input.contains('\0') {
+        return Err(invalid());
+    }
+    let input = input.replace('\\', "/");
+    let path = Path::new(&input);
+    let relative = if path.is_absolute() {
+        roots
+            .into_iter()
+            .find_map(|root| path.strip_prefix(root).ok())
+            .ok_or_else(outside)?
+            .to_str()
+            .ok_or_else(invalid)?
+    } else {
+        &input
+    };
+    normalize_rel_path(".", relative).ok_or_else(outside)
 }
 
 impl<'b, 'a> ContractWorkspace<'b, 'a> {
@@ -214,34 +231,12 @@ impl<'b, 'a> ContractWorkspace<'b, 'a> {
     }
 
     fn resolve_path(&self, input: &str) -> Result<(String, PathState), ItemError> {
-        let outside = || {
-            ItemError::new(
-                ItemErrorCode::OutsideRepo,
-                "Path escapes the repository root.",
-            )
-        };
-        let invalid = || {
-            ItemError::new(
-                ItemErrorCode::InvalidPath,
-                "Expected a repository file or directory path.",
-            )
-        };
-        if input.trim().is_empty() || input.contains('\0') {
-            return Err(invalid());
-        }
-        let input = input.replace('\\', "/");
-        let path = Path::new(&input);
-        let relative = if path.is_absolute() {
-            let root = self.root.as_deref().ok_or_else(outside)?;
-            path.strip_prefix(root)
-                .or_else(|_| path.strip_prefix(self.bound.repo_root().expect("backing root")))
-                .map_err(|_| outside())?
-                .to_str()
-                .ok_or_else(invalid)?
-        } else {
-            &input
-        };
-        let file = normalize_rel_path(".", relative).ok_or_else(outside)?;
+        let roots = self
+            .root
+            .as_deref()
+            .into_iter()
+            .chain(self.bound.repo_root());
+        let file = lexical_path(roots, input)?;
         let Some(root) = &self.root else {
             if file.is_empty() {
                 return Err(invalid());
@@ -313,15 +308,7 @@ impl<'b, 'a> ContractWorkspace<'b, 'a> {
                 .collect()
         };
         let file_owners: BTreeSet<_> = owner_globs.keys().copied().collect();
-        let ancestors: BTreeSet<_> = file_owners
-            .iter()
-            .flat_map(|key| graph.component_ancestors(key).into_iter().skip(1))
-            .collect();
-        let primary: BTreeSet<_> = file_owners
-            .iter()
-            .copied()
-            .filter(|key| !ancestors.contains(*key))
-            .collect();
+        let scope = OwnerScope::for_file(graph, &file_owners);
         let indexed = bound.index().contains_file(file);
         let excluded_from_production = self.ignore.is_ignored(file);
         let kind = match state {
@@ -345,85 +332,56 @@ impl<'b, 'a> ContractWorkspace<'b, 'a> {
             };
         let owners: BTreeMap<_, _> = owner_globs
             .into_iter()
-            .map(|(key, glob)| {
-                (
-                    key,
-                    OwnerRef {
-                        entity: key.to_string(),
-                        purpose: glob
-                            .and_then(|pattern| graph.owned_glob_purpose(key, pattern))
-                            .map(str::to_owned),
-                        glob: glob.unwrap_or_default().to_owned(),
-                        primary: primary.contains(key),
-                        parent: graph.entities[key]
-                            .as_component()
-                            .expect("component owner")
-                            .parent
-                            .as_ref()
-                            .map(|parent| parent.key().to_string()),
-                        extra: graph.entities[key].extra.clone(),
-                    },
-                )
-            })
+            .map(|(key, glob)| (key, scope.owner(graph, key, glob)))
             .collect();
-        let uses = primary
-            .iter()
-            .flat_map(|key| {
-                &graph.entities[*key]
-                    .as_component()
-                    .expect("component owner")
-                    .uses
-            })
-            .map(|dep| dep.key().to_string())
-            .collect::<BTreeSet<_>>()
-            .into_iter()
-            .collect();
-        let (anchors, local_entities) = self.anchors(file);
-        let scopes = scoped_rules(graph, &local_entities, &primary, &ancestors);
-        let direct_invariants = scopes.iter().filter_map(|(&key, &(scope, _))| {
-            (key.kind == EntityKind::Invariant && scope == ScopeLevel::Symbol).then_some(key)
-        });
-        let (invariants, constraints) = scopes
-            .iter()
-            .map(|(&key, &(scope, via))| {
-                let entity = &graph.entities[key];
-                let category = match &entity.body {
-                    ael_model::EntityBody::Invariant(inv) => inv.category.to_string(),
-                    ael_model::EntityBody::Constraint(constraint) => {
-                        constraint.category.to_string()
-                    }
-                    _ => unreachable!("scoped rule must be an invariant or constraint"),
-                };
-                (
-                    key.kind,
-                    ScopedRuleDto {
-                        entity: key.to_string(),
-                        title: entity.title.clone(),
-                        category,
-                        statement: entity.statement.clone(),
-                        scope,
-                        via: via.to_string(),
-                    },
-                )
-            })
-            .partition::<Vec<_>, _>(|(kind, _)| *kind == EntityKind::Invariant);
-        let operations = local_entities
-            .iter()
-            .copied()
-            .filter(|key| key.kind == EntityKind::Operation);
+        let OwnerScope { primary, ancestors } = scope;
+        let FileAnchors {
+            anchors,
+            code_bindings,
+            operations,
+            local_entities,
+        } = self.anchors(file);
+        let (uses, mut dependencies) =
+            DependencyDto::for_file(graph, primary.iter().copied(), &local_entities);
+        if indexed && !dependencies.is_empty() {
+            let mut imports = BTreeMap::<String, BTreeSet<usize>>::new();
+            for span in bound
+                .index()
+                .file(file)
+                .iter()
+                .filter(|span| span.is_import())
+            {
+                for target in bound.import_components(span).keys() {
+                    imports
+                        .entry(target.to_string())
+                        .or_default()
+                        .insert(span.start_line());
+                }
+            }
+            for dependency in &mut dependencies {
+                dependency.observed_import_lines =
+                    Some(imports.get(&dependency.to).cloned().unwrap_or_default());
+            }
+        }
+        let rules =
+            ScopedRules::for_file(graph, &local_entities, &code_bindings, &primary, &ancestors);
         let mut verifiers = if kind == FileKind::Test {
             Vec::new()
         } else {
-            bound_verifiers(bound, operations.chain(direct_invariants), None)
+            self.verifiers(rules.direct_verifier_owners(graph, &local_entities), None)
         };
+        let verified = bound.entities_for_verifier_path(file, bound.index());
+        let unverified_gaps = rules.unverified_gaps(
+            graph,
+            &local_entities,
+            &primary,
+            verified.iter().map(|entity| &entity.key),
+        );
         // A test file, or a non-code file such as a proof, can itself be a bound verifier.
         if matches!(kind, FileKind::Test | FileKind::Other) {
-            let entities = bound.entities_for_verifier_path(file, bound.index());
-            for verifier in bound_verifiers(
-                bound,
-                entities.into_iter().map(|entity| &entity.key),
-                Some(file),
-            ) {
+            for verifier in
+                self.verifiers(verified.into_iter().map(|entity| &entity.key), Some(file))
+            {
                 let seen = verifiers.iter().any(|known| {
                     (&known.entity, &known.target, &known.file, known.line)
                         == (
@@ -439,11 +397,7 @@ impl<'b, 'a> ContractWorkspace<'b, 'a> {
             }
         }
         let component_verifiers = if verifiers.is_empty() {
-            let component_rules = scopes
-                .iter()
-                .filter(|(_, (scope, _))| *scope == ScopeLevel::Component)
-                .map(|(&key, _)| key);
-            bound_verifiers(bound, primary.iter().copied().chain(component_rules), None)
+            self.verifiers(rules.component_verifier_owners(graph, &primary), None)
         } else {
             Vec::new()
         };
@@ -470,33 +424,26 @@ impl<'b, 'a> ContractWorkspace<'b, 'a> {
                 } else {
                     Vec::new()
                 },
-                forbidden_effects: forbidden_effects(graph, &local_entities),
+                forbidden_effects: EffectForbidDto::for_file(graph, &local_entities),
                 uses,
+                dependencies,
                 anchors,
-                decisions: relevant_decisions(
-                    graph,
-                    &primary,
-                    scopes
-                        .keys()
-                        .copied()
-                        .filter(|key| key.kind == EntityKind::Invariant),
-                ),
-                invariants: invariants.into_iter().map(|(_, rule)| rule).collect(),
-                constraints: constraints.into_iter().map(|(_, rule)| rule).collect(),
+                code_bindings,
+                operations,
+                decisions: rules.decisions(graph, &primary),
+                invariants: rules.invariants.into_values().collect(),
+                constraints: rules.constraints.into_values().collect(),
+                assumptions: rules.assumptions,
                 verifiers,
                 component_verifiers,
+                unverified_gaps,
                 tests,
                 under_test,
                 also_in_scope: AlsoInScopeDto::default(),
             },
         };
-        contract.also_in_scope = also_in_scope(
-            graph,
-            &primary,
-            &ancestors,
-            &local_entities,
-            &contract.listed_entities(),
-        );
+        contract.also_in_scope =
+            contract.related_entities(graph, &primary, &ancestors, &local_entities);
         contract
     }
 
@@ -536,17 +483,10 @@ impl<'b, 'a> ContractWorkspace<'b, 'a> {
         } else {
             format!("{directory}/")
         };
-        let paths: BTreeSet<_> = self
-            .bound
-            .repo_files()
-            .with_prefix(&prefix)
-            .map(str::to_owned)
-            .collect();
-
         let mut owners = BTreeMap::new();
-        for path in paths {
-            for owner in self.bound.file_components(&path) {
-                let found = self.matching_glob(owner, &path);
+        for path in self.bound.repo_files().with_prefix(&prefix) {
+            for owner in self.bound.file_components(path) {
+                let found = self.matching_glob(owner, path);
                 let best = owners.entry(owner).or_insert(None);
                 if found.map(glob_specificity) > best.map(glob_specificity) {
                     *best = found;
@@ -592,62 +532,42 @@ impl<'b, 'a> ContractWorkspace<'b, 'a> {
             .collect()
     }
 
-    fn anchors(&self, file: &str) -> (Vec<AnchoredSymbolDto>, BTreeSet<&'a EntityKey>) {
-        let mut symbols = BTreeMap::new();
-        let mut local = BTreeSet::new();
-        for span in self
+    fn anchors(&self, file: &str) -> FileAnchors<'a> {
+        let mut local_entities = BTreeSet::new();
+        let mut anchors: Vec<_> = self
             .bound
             .index()
             .file(file)
             .iter()
             .filter(|span| !span.is_import())
-        {
-            let owners: BTreeSet<_> = self.bound.concrete_owners(span).collect();
-            if owners.is_empty() {
-                continue;
-            }
-            local.extend(owners.iter().copied());
-            let (_, entities) = symbols
-                .entry(span.canonical_name())
-                .or_insert_with(|| (span, BTreeSet::new()));
-            entities.extend(owners);
-        }
-        let mut anchors: Vec<_> = symbols
-            .into_iter()
-            .map(|(symbol, (span, owners))| {
-                let operation = owners.iter().find_map(|key| {
-                    let entity = &self.bound.graph().entities[key];
-                    let operation = entity.as_operation()?;
-                    Some(OperationContractDto {
-                        title: entity.title.clone(),
-                        statement: entity.statement.clone(),
-                        pre: operation.pre.clone(),
-                        post: operation.post.clone(),
-                        errors: operation.errors.clone(),
-                        extra: entity.extra.clone(),
-                    })
-                });
-                let purpose = owners.iter().find_map(|key| {
-                    self.bound.graph().symbol_refs(key).iter().find_map(|sym| {
-                        let purpose = sym.purpose.as_deref()?;
-                        let (resolution, _) = self.bound.resolve_symbol_for(key, sym);
-                        matches!(resolution, crate::bound::AnchorResolution::Unique(matched) if matched.file == span.file && matched.span == span.span)
-                            .then(|| purpose.to_owned())
-                    })
-                });
-                AnchoredSymbolDto {
-                    lock_state: lock_state(self.lock, &owners, &symbol, span),
-                    symbol: symbol.into_owned(),
+            .filter_map(|span| {
+                let bindings = self.bound.concrete_bindings(span)?;
+                local_entities.extend(bindings.owners());
+                let symbol = span.canonical_name();
+                Some(AnchoredSymbolDto {
+                    lock_state: lock_state(self.lock, bindings.owners(), &symbol, span),
                     lines: [span.start_line(), span.end_line()],
-                    entities: owners.into_iter().map(ToString::to_string).collect(),
                     signature: span.signature().map(str::to_owned),
-                    purpose,
-                    operation,
-                }
+                    ..bindings.anchor(symbol.into_owned())
+                })
             })
             .collect();
         anchors.sort_by(|a, b| a.lines.cmp(&b.lines).then_with(|| a.symbol.cmp(&b.symbol)));
-        (anchors, local)
+        let code_bindings = self
+            .bound
+            .file_bindings(file)
+            .map_or_else(Vec::new, |bindings| {
+                local_entities.extend(&bindings.entities);
+                bindings.sites.clone()
+            });
+        let operations =
+            OperationContractDto::for_entities(self.bound.graph(), local_entities.iter().copied());
+        FileAnchors {
+            anchors,
+            code_bindings,
+            operations,
+            local_entities,
+        }
     }
 
     fn colocated_tests(&self, file: &str) -> Vec<String> {
@@ -664,18 +584,18 @@ impl<'b, 'a> ContractWorkspace<'b, 'a> {
                     .map(|span| span.file.as_str()),
             )
             .filter(|path| dir_of(path) == directory)
-            .map(str::to_owned)
             .collect();
         nearby
             .into_iter()
             .filter(|path| {
-                path != file
+                *path != file
                     && file_kind_for_path(path, self.ignore.is_ignored(path)) == FileKind::Test
                     && self
                         .bound
                         .entities_for_verifier_path(path, index)
                         .is_empty()
             })
+            .map(str::to_owned)
             .collect()
     }
 
@@ -704,11 +624,77 @@ impl<'b, 'a> ContractWorkspace<'b, 'a> {
             .map(|source| collect_imports(&extract_symbols(Path::new(file), &source)))
             .unwrap_or_default()
     }
+
+    fn verifiers<'k>(
+        &self,
+        entities: impl Iterator<Item = &'k EntityKey>,
+        only_file: Option<&str>,
+    ) -> Vec<BoundVerifierDto> {
+        let mut verifiers = Vec::new();
+        for key in entities {
+            for verifier in self.bound.graph().verifier_refs(key) {
+                let mut locations = Vec::new();
+                match verifier {
+                    VerifierRef::File(file) => {
+                        locations.push((Some(normalize_repo_path(&file.path).into_owned()), None));
+                    }
+                    VerifierRef::Symbol(symbol) => {
+                        let (resolution, matches) = self.bound.resolve_verification_symbol(symbol);
+                        let location = |span: &SymbolSpan| {
+                            (Some(span.file.as_str().to_owned()), Some(span.start_line()))
+                        };
+                        match resolution {
+                            AnchorResolution::Unique(span) => locations.push(location(span)),
+                            AnchorResolution::Ambiguous if only_file.is_some() => {
+                                locations.extend(matches.into_iter().map(location));
+                            }
+                            _ => locations.push((
+                                symbol
+                                    .file
+                                    .as_deref()
+                                    .map(|file| normalize_repo_path(file).into_owned()),
+                                None,
+                            )),
+                        }
+                    }
+                    VerifierRef::Label(label) => {
+                        let files = self.bound.verifier_scoped_files(key);
+                        locations.extend(
+                            self.bound
+                                .index()
+                                .resolve_label(&files, label.as_str())
+                                .into_iter()
+                                .map(|span| (Some(span.file.as_str().to_owned()), Some(span.line))),
+                        );
+                        if locations.is_empty() {
+                            locations.push((None, None));
+                        }
+                    }
+                }
+                verifiers.extend(
+                    locations
+                        .into_iter()
+                        .filter(|(file, _)| {
+                            only_file.is_none_or(|path| file.as_deref() == Some(path))
+                        })
+                        .map(|(file, line)| BoundVerifierDto {
+                            entity: key.to_string(),
+                            kind: verifier.kind().to_string(),
+                            target: verifier.display_target(),
+                            file,
+                            line,
+                            purpose: verifier.purpose().map(str::to_owned),
+                        }),
+                );
+            }
+        }
+        verifiers
+    }
 }
 
-fn lock_state(
+fn lock_state<'a>(
     lock: Option<&Lockfile>,
-    owners: &BTreeSet<&EntityKey>,
+    owners: impl Iterator<Item = &'a EntityKey>,
     symbol: &str,
     span: &SymbolSpan,
 ) -> LockState {
@@ -719,11 +705,10 @@ fn lock_state(
         .signature()
         .map(|sig| blake3::hash(sig.as_bytes()).to_hex());
     owners
-        .iter()
         .map(|key| {
             let Some(entry) = lock
                 .entities
-                .get(*key)
+                .get(key)
                 .and_then(|entity| entity.signatures.get(symbol))
             else {
                 return LockState::Unlocked;
@@ -742,279 +727,6 @@ fn lock_state(
         })
         .max()
         .expect("anchored symbol has owners")
-}
-
-fn scoped_rules<'a>(
-    graph: &'a Graph,
-    local: &BTreeSet<&'a EntityKey>,
-    primary: &BTreeSet<&'a EntityKey>,
-    ancestors: &'a BTreeSet<EntityKey>,
-) -> BTreeMap<&'a EntityKey, (ScopeLevel, &'a EntityKey)> {
-    let mut scoped = BTreeMap::new();
-    let scopes = local
-        .iter()
-        .filter(|key| key.kind != EntityKind::Component)
-        .map(|&key| (key, ScopeLevel::Symbol))
-        .chain(primary.iter().map(|&key| (key, ScopeLevel::Component)))
-        .chain(ancestors.iter().map(|key| (key, ScopeLevel::Ancestor)));
-    for (via, scope) in scopes {
-        let rules = graph
-            .incoming(via)
-            .iter()
-            .filter(|edge| {
-                edge.rel == EdgeRel::Scope
-                    && (scope != ScopeLevel::Symbol || edge.src.kind != EntityKind::Invariant)
-            })
-            .map(|edge| &edge.src)
-            .chain(
-                graph
-                    .outgoing(via)
-                    .iter()
-                    .filter(|edge| {
-                        edge.rel == EdgeRel::Preserves
-                            && (scope != ScopeLevel::Symbol
-                                || edge.dst.kind != EntityKind::Invariant
-                                || via.kind == EntityKind::Operation)
-                    })
-                    .map(|edge| &edge.dst),
-            );
-        for key in rules {
-            if let Some((key, _)) = graph.entities.get_key_value(key)
-                && matches!(key.kind, EntityKind::Invariant | EntityKind::Constraint)
-            {
-                scoped.entry(key).or_insert((scope, via));
-            }
-        }
-    }
-
-    scoped
-}
-
-/// Operations, rules and decisions reachable from the file's owners and anchors that no other
-/// section lists.
-fn also_in_scope(
-    graph: &Graph,
-    primary: &BTreeSet<&EntityKey>,
-    ancestors: &BTreeSet<EntityKey>,
-    local: &BTreeSet<&EntityKey>,
-    listed: &BTreeSet<&str>,
-) -> AlsoInScopeDto {
-    let mut operations: BTreeSet<&EntityKey> = primary
-        .iter()
-        .flat_map(|owner| graph.incoming(owner))
-        .filter(|edge| edge.rel == EdgeRel::Component && edge.src.kind == EntityKind::Operation)
-        .map(|edge| &edge.src)
-        .collect();
-    let mut pending: Vec<&EntityKey> = local
-        .iter()
-        .copied()
-        .filter(|key| key.kind == EntityKind::Operation)
-        .collect();
-    let mut visited = BTreeSet::new();
-    while let Some(operation) = pending.pop() {
-        if !visited.insert(operation) {
-            continue;
-        }
-        for edge in graph.outgoing(operation) {
-            if edge.rel == EdgeRel::Calls && edge.dst.kind == EntityKind::Operation {
-                operations.insert(&edge.dst);
-                pending.push(&edge.dst);
-            }
-        }
-    }
-
-    let in_scope: BTreeSet<&EntityKey> = primary
-        .iter()
-        .copied()
-        .chain(ancestors)
-        .chain(local.iter().copied())
-        .chain(operations.iter().copied())
-        .collect();
-    let is_rule =
-        |key: &EntityKey| matches!(key.kind, EntityKind::Invariant | EntityKind::Constraint);
-    let mut rules: BTreeSet<&EntityKey> = BTreeSet::new();
-    for key in &in_scope {
-        rules.extend(
-            graph
-                .incoming(key)
-                .iter()
-                .filter(|edge| edge.rel == EdgeRel::Scope && is_rule(&edge.src))
-                .map(|edge| &edge.src),
-        );
-        rules.extend(
-            graph
-                .outgoing(key)
-                .iter()
-                .filter(|edge| edge.rel == EdgeRel::Preserves && is_rule(&edge.dst))
-                .map(|edge| &edge.dst),
-        );
-    }
-    let decisions: BTreeSet<&EntityKey> = in_scope
-        .iter()
-        .chain(&rules)
-        .flat_map(|key| graph.incoming(key))
-        .filter(|edge| {
-            matches!(edge.rel, EdgeRel::Governs | EdgeRel::MotivatedBy)
-                && edge.src.kind == EntityKind::Decision
-        })
-        .map(|edge| &edge.src)
-        .collect();
-
-    let ids = |keys: &mut dyn Iterator<Item = &EntityKey>| -> Vec<String> {
-        keys.filter(|key| graph.entities.contains_key(*key))
-            .map(ToString::to_string)
-            .filter(|key| !listed.contains(key.as_str()))
-            .collect()
-    };
-    AlsoInScopeDto {
-        operations: ids(&mut operations.iter().copied()),
-        invariants: ids(&mut rules
-            .iter()
-            .copied()
-            .filter(|key| key.kind == EntityKind::Invariant)),
-        constraints: ids(&mut rules
-            .iter()
-            .copied()
-            .filter(|key| key.kind == EntityKind::Constraint)),
-        decisions: ids(&mut decisions.iter().copied()),
-    }
-}
-
-fn forbidden_effects(graph: &Graph, local_entities: &BTreeSet<&EntityKey>) -> Vec<EffectForbidDto> {
-    // Flow step edges include on-error handlers. Walking incoming edges also finds callers
-    // whose transitive effect restrictions apply to a local operation.
-    let mut reachable = BTreeSet::new();
-    let mut pending: Vec<_> = local_entities
-        .iter()
-        .copied()
-        .filter(|key| matches!(key.kind, EntityKind::Operation | EntityKind::Flow))
-        .collect();
-    while let Some(key) = pending.pop() {
-        if reachable.insert(key) {
-            pending.extend(
-                graph
-                    .incoming(key)
-                    .iter()
-                    .filter(|edge| {
-                        matches!(
-                            (&edge.rel, edge.src.kind),
-                            (EdgeRel::Steps, EntityKind::Flow)
-                                | (EdgeRel::Calls, EntityKind::Operation)
-                        )
-                    })
-                    .map(|edge| &edge.src),
-            );
-        }
-    }
-
-    reachable
-        .into_iter()
-        .filter_map(|key| {
-            let entity = graph.entities.get(key)?;
-            let effects = if let Some(op) = entity.as_operation() {
-                &op.effects
-            } else {
-                &entity.as_flow()?.effects
-            };
-            (!effects.forbids.is_empty()).then(|| EffectForbidDto {
-                entity: key.to_string(),
-                title: entity.title.clone(),
-                effects: effects.forbids.iter().copied().collect(),
-            })
-        })
-        .collect()
-}
-
-fn bound_verifiers<'a>(
-    bound: &BoundWorkspace<'_>,
-    entities: impl Iterator<Item = &'a EntityKey>,
-    only_file: Option<&str>,
-) -> Vec<BoundVerifierDto> {
-    let mut verifiers = Vec::new();
-    for key in entities {
-        for verifier in bound.graph().verifier_refs(key) {
-            let mut locations = Vec::new();
-            match verifier {
-                VerifierRef::File(file) => {
-                    locations.push((Some(normalize_repo_path(&file.path).into_owned()), None));
-                }
-                VerifierRef::Symbol(symbol) => {
-                    let (resolution, matches) = bound.resolve_verification_symbol(symbol);
-                    let location = |span: &SymbolSpan| {
-                        (Some(span.file.as_str().to_owned()), Some(span.start_line()))
-                    };
-                    match resolution {
-                        AnchorResolution::Unique(span) => locations.push(location(span)),
-                        AnchorResolution::Ambiguous if only_file.is_some() => {
-                            locations.extend(matches.into_iter().map(location));
-                        }
-                        _ => locations.push((
-                            symbol
-                                .file
-                                .as_deref()
-                                .map(|file| normalize_repo_path(file).into_owned()),
-                            None,
-                        )),
-                    }
-                }
-                VerifierRef::Label(label) => {
-                    let files = bound.verifier_scoped_files(key);
-                    locations.extend(
-                        bound
-                            .index()
-                            .resolve_label(&files, label.as_str())
-                            .into_iter()
-                            .map(|span| (Some(span.file.as_str().to_owned()), Some(span.line))),
-                    );
-                    if locations.is_empty() {
-                        locations.push((None, None));
-                    }
-                }
-            }
-            verifiers.extend(
-                locations
-                    .into_iter()
-                    .filter(|(file, _)| only_file.is_none_or(|path| file.as_deref() == Some(path)))
-                    .map(|(file, line)| BoundVerifierDto {
-                        entity: key.to_string(),
-                        kind: verifier.kind().to_string(),
-                        target: verifier.display_target(),
-                        file,
-                        line,
-                        purpose: verifier.purpose().map(str::to_owned),
-                    }),
-            );
-        }
-    }
-    verifiers
-}
-
-fn relevant_decisions<'a>(
-    graph: &Graph,
-    primary: &BTreeSet<&EntityKey>,
-    invariants: impl Iterator<Item = &'a EntityKey>,
-) -> Vec<DecisionRefDto> {
-    let governs = primary
-        .iter()
-        .flat_map(|key| graph.incoming(key))
-        .filter(|edge| edge.rel == EdgeRel::Governs);
-    let motivated = invariants
-        .flat_map(|key| graph.incoming(key))
-        .filter(|edge| edge.rel == EdgeRel::MotivatedBy);
-    let mut decisions = BTreeMap::new();
-    for edge in governs
-        .chain(motivated)
-        .filter(|edge| edge.src.kind == EntityKind::Decision)
-    {
-        decisions.entry(&edge.src).or_insert(&edge.dst);
-    }
-    decisions
-        .into_iter()
-        .map(|(decision, via)| DecisionRefDto {
-            entity: decision.to_string(),
-            via: via.to_string(),
-        })
-        .collect()
 }
 
 fn contract_notes(

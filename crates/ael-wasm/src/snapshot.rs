@@ -1,19 +1,19 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
+use ael_model::views::DependencyDto;
 use ael_model::views::context::{ContextNeighborhood, ForbiddenOrigins};
+use ael_model::views::contract::{FileBindings, OwnerScope, ScopedRules, SymbolBindings};
 use ael_model::views::one_line;
 use ael_model::{
-    AgentDiagnostic, AlsoInScopeDto, BoundVerifierDto, Change, ChangeReport, ConfigGateSpec,
-    ContextEnvelope, ContextScope, ContractNoteCode, ContractNoteDto, CorpusStatus,
-    CoverageSummary, DecisionRefDto, Diagnostic, EditContract, EditContractBatch, EditContractItem,
-    Effect, EffectForbidDto, EffectiveForbid, Entity, EntityBody, EntityConfigGate, EntityKey,
+    AgentDiagnostic, AlsoInScopeDto, BoundVerifierDto, Change, ChangeReport, ContextEnvelope,
+    ContextScope, ContractNoteCode, ContractNoteDto, CorpusStatus, CoverageSummary, Diagnostic,
+    EditContract, EditContractBatch, EditContractItem, EffectForbidDto, Entity, EntityKey,
     EntityKind, FileKind, ForbidRuleDto, GitHistoryStatus, GitRevisions, GitState, Graph,
-    HistoryGitProvenance, HistoryReport, MapLockStatus, MapReport, OperationFootprint, OwnerRef,
-    RenderedContext, ScopeLevel, ScopedRuleDto, ShowEntityDetail, SourceLoc, VerifierRef,
-    Workspace,
+    HistoryGitProvenance, HistoryReport, MapLockStatus, MapReport, OperationContractDto,
+    RenderedContext, ShowEntityDetail, SourceLoc, VerifierRef, Workspace,
 };
 use globset::Glob;
 use serde::Serialize;
@@ -131,33 +131,31 @@ pub struct RepoScan {
 // ---------------------------------------------------------------------------
 
 pub(crate) fn build_bundle(root: &Path, ws: &Workspace, git: GitMetadata) -> WorkbenchBundle {
-    let corpus_status = if ws.compile_errors().is_empty() {
-        CorpusStatus::Complete
-    } else {
-        CorpusStatus::Partial
+    let map = MapReport::from_workspace(ws, MapLockStatus::Missing);
+    let projection = SnapshotProjection {
+        root,
+        ws,
+        compile_errors: ws
+            .compile_error_messages()
+            .into_iter()
+            .map(|msg| SnapshotProjection::relative_text(&msg, root))
+            .collect(),
+        forbidden_origins: ws.graph.forbidden_component_origins(),
+        globs: compile_component_globs(&ws.graph),
+        corpus_status: map.corpus_status,
     };
-    let compile_errors: Vec<String> = ws
-        .compile_error_messages()
-        .into_iter()
-        .map(|msg| relativize_text(&msg, root))
-        .collect();
-
-    let graph = build_graph_report(root, ws, &compile_errors);
-    let map = build_map_report(ws, corpus_status);
-    let check = build_check_report(root, ws);
-    let forbidden_origins: ForbiddenOrigins = ws.graph.forbidden_component_origins();
 
     let mut entity_index = BTreeMap::new();
     let mut entities = Vec::with_capacity(ws.graph.entities.len());
     let mut files = collect_spec_files(root);
+    let mut bindings_by_file = BTreeMap::<&str, DeclaredBindings>::new();
 
     for (idx, entity) in ws.graph.entities.values().enumerate() {
         let key = entity.key.to_string();
         entity_index.insert(key, idx);
 
-        let (context, essential) =
-            build_entity_context(root, &ws.graph, &forbidden_origins, entity, &compile_errors);
-        let history = build_entity_history(root, ws, entity, &compile_errors);
+        let (context, essential) = projection.entity_context(entity);
+        let history = projection.entity_history(entity);
         entities.push(EntitySnapshot {
             context,
             essential,
@@ -165,18 +163,41 @@ pub(crate) fn build_bundle(root: &Path, ws: &Workspace, git: GitMetadata) -> Wor
         });
 
         if let Some(binding) = ws.graph.impl_bindings.get(&entity.key) {
-            for anchor in binding.code.iter().chain(&binding.verified_by) {
-                if let Some(file) = anchor.file_path() {
-                    files.insert(file.to_owned());
+            // Without a source index, only code anchors naming their file have a location.
+            for file in binding.file_refs() {
+                bindings_by_file.entry(&file.path).or_default().whole.bind(
+                    &entity.key,
+                    None,
+                    file.purpose.as_deref(),
+                );
+            }
+            for sym in binding.symbol_refs() {
+                if let Some(file) = sym.file.as_deref() {
+                    bindings_by_file
+                        .entry(file)
+                        .or_default()
+                        .symbols
+                        .entry(&sym.name)
+                        .or_default()
+                        .bind(&entity.key, sym.purpose.as_deref());
+                }
+            }
+            for verifier in &binding.verified_by {
+                if let Some(file) = verifier.file_path() {
+                    bindings_by_file
+                        .entry(file)
+                        .or_default()
+                        .verifiers
+                        .push((&entity.key, verifier));
                 }
             }
         }
     }
 
+    files.extend(bindings_by_file.keys().map(|file| (*file).to_owned()));
     let mut file_index = BTreeMap::new();
     let mut file_bundles = Vec::with_capacity(files.len());
     let mut sources = BTreeMap::new();
-    let compiled_globs = compile_component_globs(&ws.graph);
 
     for file in files {
         let idx = file_bundles.len();
@@ -186,13 +207,10 @@ pub(crate) fn build_bundle(root: &Path, ws: &Workspace, git: GitMetadata) -> Wor
         if let Some(lines) = source_lines {
             sources.insert(idx, lines);
         }
-        let contract = build_file_contract(
-            &ws.graph,
-            &forbidden_origins,
-            &compiled_globs,
+        let contract = projection.file_contract(
             &file,
+            bindings_by_file.remove(file.as_str()).unwrap_or_default(),
             has_source,
-            corpus_status,
         );
         file_index.insert(
             file,
@@ -205,9 +223,9 @@ pub(crate) fn build_bundle(root: &Path, ws: &Workspace, git: GitMetadata) -> Wor
     }
 
     WorkbenchBundle {
-        graph,
+        graph: projection.graph_report(),
         map,
-        check,
+        check: projection.check_report(),
         scan: RepoScan {
             group_by: "dir",
             languages: Vec::new(),
@@ -242,208 +260,269 @@ pub(crate) fn build_bundle(root: &Path, ws: &Workspace, git: GitMetadata) -> Wor
     }
 }
 
-fn relativize_path(path: &Path, root: &Path) -> PathBuf {
-    path.strip_prefix(root).unwrap_or(path).to_path_buf()
+struct SnapshotProjection<'a> {
+    root: &'a Path,
+    ws: &'a Workspace,
+    compile_errors: Vec<String>,
+    forbidden_origins: ForbiddenOrigins,
+    globs: Vec<CompiledOwnerGlob<'a>>,
+    corpus_status: CorpusStatus,
 }
 
-fn relativize_loc(loc: Option<&SourceLoc>, root: &Path) -> Option<SourceLoc> {
-    loc.map(|l| SourceLoc {
-        file: relativize_path(&l.file, root),
-        line: l.line,
-    })
-}
-
-fn relativize_entity(entity: &Entity, root: &Path) -> Entity {
-    let mut cloned = entity.clone();
-    cloned.loc = relativize_loc(entity.loc.as_ref(), root);
-    cloned
-}
-
-fn relativize_text(text: &str, root: &Path) -> String {
-    let root_str = root.to_string_lossy();
-    let with_slash = format!("{root_str}/");
-    text.replace(&with_slash, "")
-        .replace(root_str.as_ref(), ".")
-}
-
-fn build_graph_report(root: &Path, ws: &Workspace, compile_errors: &[String]) -> GraphReport {
-    let graph = &ws.graph;
-    let matches = graph
-        .entities
-        .values()
-        .map(|entity| ShowEntityDetail {
-            entity: relativize_entity(entity, root),
-            impl_binding: graph.impl_bindings.get(&entity.key).cloned(),
-            security_binding: graph.security_bindings.get(&entity.key).cloned(),
-            bounds: graph.bounds_for(&entity.key),
-            tradeoffs: graph.tradeoffs_for(&entity.key),
-            outgoing: graph.outgoing(&entity.key).to_vec(),
-            incoming: graph.incoming(&entity.key).to_vec(),
+impl SnapshotProjection<'_> {
+    fn relative_loc(&self, loc: Option<&SourceLoc>) -> Option<SourceLoc> {
+        loc.map(|loc| SourceLoc {
+            file: loc
+                .file
+                .strip_prefix(self.root)
+                .unwrap_or(&loc.file)
+                .to_path_buf(),
+            line: loc.line,
         })
-        .collect();
-
-    GraphReport {
-        view: "query",
-        query: String::new(),
-        matches,
-        compile_errors: compile_errors.to_vec(),
     }
-}
 
-fn build_map_report(ws: &Workspace, _corpus_status: CorpusStatus) -> MapReport {
-    MapReport::from_workspace(ws, MapLockStatus::Missing)
-}
-
-fn build_check_report(root: &Path, ws: &Workspace) -> CheckReport {
-    let mut raw: Vec<Diagnostic> = ws.graph.diagnostics.clone();
-    raw.extend(ws.validate_changes());
-    raw.extend(ws.evaluate_challenged_assumptions());
-    for diag in &mut raw {
-        diag.loc = relativize_loc(diag.loc.as_ref(), root);
-        diag.message = relativize_text(&diag.message, root);
+    fn relative_entity(&self, entity: &Entity) -> Entity {
+        let mut cloned = entity.clone();
+        cloned.loc = self.relative_loc(entity.loc.as_ref());
+        cloned
     }
-    let change_report = ws.apply_waivers(&mut raw);
-    let diagnostics = ws.graph.enrich_diagnostics(&raw);
-    let total_verifiers = ws
-        .graph
-        .impl_bindings
-        .values()
-        .map(|b| b.verified_by.len())
-        .sum();
 
-    CheckReport {
-        strict: false,
-        status: "evaluated",
-        entities: ws.graph.entities.len(),
-        active_changes: ws.active_changes.clone(),
-        change_report,
-        diagnostics,
-        coverage: CoverageSummary::default(),
-        coverage_label: String::new(),
-        resolved_verifiers: 0,
-        total_verifiers,
+    fn relative_text(text: &str, root: &Path) -> String {
+        let root_str = root.to_string_lossy();
+        let with_slash = format!("{root_str}/");
+        text.replace(&with_slash, "")
+            .replace(root_str.as_ref(), ".")
     }
-}
 
-fn build_entity_context(
-    root: &Path,
-    graph: &Graph,
-    forbidden_origins: &ForbiddenOrigins,
-    seed: &Entity,
-    compile_errors: &[String],
-) -> (RenderedContext, Vec<String>) {
-    let root_keys: BTreeSet<EntityKey> = BTreeSet::from([seed.key.clone()]);
-    let neighborhood = ContextNeighborhood::new(graph, root_keys);
-    let essential = neighborhood
-        .keys(ContextScope::Essential)
-        .map(ToString::to_string)
-        .collect();
-    let entities: Vec<Entity> = neighborhood
-        .keys(ContextScope::Full)
-        .filter_map(|k| graph.entities.get(k).map(|e| relativize_entity(e, root)))
-        .collect();
-    let mut closure_cache = neighborhood.closures;
-    let mut operation_footprints = Vec::new();
-    let mut config_gates = Vec::new();
-    for entity in &entities {
-        let gates = graph.entity_config_gates(&entity.key);
-        if !gates.is_empty() {
-            config_gates.push(EntityConfigGate {
-                entity: entity.key.clone(),
-                gates,
-            });
+    fn graph_report(&self) -> GraphReport {
+        let graph = &self.ws.graph;
+        let matches = graph
+            .entities
+            .values()
+            .map(|entity| {
+                let mut detail = ShowEntityDetail::from_graph(graph, entity);
+                detail.entity.loc = self.relative_loc(detail.entity.loc.as_ref());
+                detail
+            })
+            .collect();
+
+        GraphReport {
+            view: "query",
+            query: String::new(),
+            matches,
+            compile_errors: self.compile_errors.clone(),
         }
-        if let Some(op) = entity.as_operation() {
-            let closure = closure_cache
-                .entry(entity.key.clone())
-                .or_insert_with(|| graph.transitive_closure_for_op(&entity.key));
-            let direct_calls: BTreeSet<EntityKey> =
-                op.calls.iter().cloned().map(Into::into).collect();
-            let direct_reads: BTreeSet<EntityKey> =
-                op.reads.iter().cloned().map(Into::into).collect();
-            let direct_writes: BTreeSet<EntityKey> =
-                op.writes.iter().cloned().map(Into::into).collect();
-            let direct_effects: BTreeSet<Effect> = op.effects.has.iter().cloned().collect();
-            let transitive_calls: BTreeSet<EntityKey> = closure
-                .called_ops
-                .difference(&direct_calls)
-                .cloned()
-                .collect();
-            let transitive_reads: BTreeSet<EntityKey> =
-                closure.reads.difference(&direct_reads).cloned().collect();
-            let transitive_writes: BTreeSet<EntityKey> =
-                closure.writes.difference(&direct_writes).cloned().collect();
-            let transitive_effects: BTreeSet<Effect> = closure
-                .effects
-                .difference(&direct_effects)
-                .cloned()
-                .collect();
-            let op_gates: Vec<ConfigGateSpec> = closure.config_gates.iter().cloned().collect();
+    }
 
-            if !direct_calls.is_empty()
-                || !transitive_calls.is_empty()
-                || !direct_reads.is_empty()
-                || !transitive_reads.is_empty()
-                || !direct_writes.is_empty()
-                || !transitive_writes.is_empty()
-                || !direct_effects.is_empty()
-                || !transitive_effects.is_empty()
-                || !op_gates.is_empty()
-            {
-                operation_footprints.push(OperationFootprint {
-                    operation: entity.key.clone(),
-                    calls: direct_calls,
-                    transitive_calls,
-                    direct_reads,
-                    transitive_reads,
-                    direct_writes,
-                    transitive_writes,
-                    direct_effects,
-                    transitive_effects,
-                    config_gates: op_gates,
-                });
+    fn check_report(&self) -> CheckReport {
+        let ws = self.ws;
+        let mut raw: Vec<Diagnostic> = ws.graph.diagnostics.clone();
+        raw.extend(ws.validate_changes());
+        raw.extend(ws.evaluate_challenged_assumptions());
+        for diag in &mut raw {
+            diag.loc = self.relative_loc(diag.loc.as_ref());
+            diag.message = Self::relative_text(&diag.message, self.root);
+        }
+        let change_report = ws.apply_waivers(&mut raw);
+        let diagnostics = ws.graph.enrich_diagnostics(&raw);
+        let total_verifiers = ws
+            .graph
+            .impl_bindings
+            .values()
+            .map(|b| b.verified_by.len())
+            .sum();
+
+        CheckReport {
+            strict: false,
+            status: "evaluated",
+            entities: ws.graph.entities.len(),
+            active_changes: ws.active_changes.clone(),
+            change_report,
+            diagnostics,
+            coverage: CoverageSummary::default(),
+            coverage_label: String::new(),
+            resolved_verifiers: 0,
+            total_verifiers,
+        }
+    }
+
+    fn entity_context(&self, seed: &Entity) -> (RenderedContext, Vec<String>) {
+        let graph = &self.ws.graph;
+        let root_keys: BTreeSet<EntityKey> = BTreeSet::from([seed.key.clone()]);
+        let mut neighborhood = ContextNeighborhood::new(graph, root_keys);
+        let essential = neighborhood
+            .keys(ContextScope::Essential)
+            .map(ToString::to_string)
+            .collect();
+        let mut envelope = neighborhood.project(
+            graph,
+            &self.forbidden_origins,
+            ContextScope::Full,
+            |entity| self.relative_entity(entity),
+        );
+        envelope.compile_errors = self.compile_errors.clone();
+        let markdown = render_context_markdown(seed, &envelope);
+
+        (RenderedContext { envelope, markdown }, essential)
+    }
+
+    fn entity_history(&self, entity: &Entity) -> HistoryReport {
+        HistoryReport::from_entity(
+            self.ws,
+            entity,
+            self.relative_loc(entity.loc.as_ref()),
+            HistoryGitProvenance::Unavailable(
+                "Git provenance runs locally with the AEL CLI (`ael history`).".to_owned(),
+            ),
+            self.compile_errors.clone(),
+        )
+    }
+
+    fn file_contract(
+        &self,
+        file: &str,
+        bindings: DeclaredBindings<'_>,
+        exists: bool,
+    ) -> EditContractBatch {
+        let graph = &self.ws.graph;
+        let DeclaredBindings {
+            symbols,
+            whole,
+            verifiers,
+        } = bindings;
+        let mut local = whole.entities;
+        local.extend(symbols.values().flat_map(SymbolBindings::owners));
+        let operations = OperationContractDto::for_entities(graph, local.iter().copied());
+        let anchors = symbols
+            .into_iter()
+            .map(|(name, bindings)| bindings.anchor(name.to_owned()))
+            .collect();
+        let normalized = file.trim_start_matches("./");
+        let mut owner_keys = BTreeSet::new();
+        let matches: Vec<_> = self
+            .globs
+            .iter()
+            .filter(|entry| {
+                entry.matcher.is_match(normalized) && owner_keys.insert(entry.component)
+            })
+            .collect();
+        let scope = OwnerScope::for_file(graph, &owner_keys);
+        let owners: Vec<_> = matches
+            .into_iter()
+            .map(|entry| scope.owner(graph, entry.component, Some(entry.pattern)))
+            .collect();
+        let OwnerScope { primary, ancestors } = scope;
+
+        let rules = ScopedRules::for_file(graph, &local, &whole.sites, &primary, &ancestors);
+        let mut forbids = Vec::new();
+        let mut seen_forbids = BTreeSet::new();
+        let (uses, dependencies) = DependencyDto::for_file(graph, primary.iter().copied(), &local);
+        let unverified_gaps = rules.unverified_gaps(
+            graph,
+            &local,
+            &primary,
+            verifiers.iter().map(|&(key, _)| key),
+        );
+        let mut verifiers: Vec<_> = verifiers
+            .into_iter()
+            .map(|(key, verifier)| verifier_to_dto(key, verifier))
+            .collect();
+        // Explicit verifier paths are already included, even on files with no code anchors.
+        verifiers.extend(
+            declared_verifiers(graph, rules.direct_verifier_owners(graph, &local))
+                .into_iter()
+                .filter(|v| v.file.as_deref() != Some(file)),
+        );
+        let component_verifiers = if verifiers.is_empty() {
+            declared_verifiers(graph, rules.component_verifier_owners(graph, &primary))
+        } else {
+            Vec::new()
+        };
+
+        for owner_key in owner_keys {
+            if let Some(origin_map) = self.forbidden_origins.get(owner_key) {
+                for origin in origin_map.values() {
+                    if seen_forbids.insert((origin.entry.key(), &origin.declared_by)) {
+                        forbids.push(ForbidRuleDto {
+                            target: origin.entry.target.key().to_string(),
+                            declared_by: origin.declared_by.to_string(),
+                            reason: origin.entry.reason.clone(),
+                            per: origin.entry.per.iter().map(ToString::to_string).collect(),
+                        });
+                    }
+                }
             }
         }
+
+        let mut notes = Vec::new();
+        if !exists {
+            notes.push(ContractNoteDto {
+                code: ContractNoteCode::SourceUnavailable,
+                message: "This snapshot has no source for the declared path.".to_owned(),
+            });
+        }
+        if owners.is_empty() && !file.starts_with(".ael/") {
+            notes.push(ContractNoteDto {
+                code: ContractNoteCode::Unowned,
+                message: format!("No component owns `{file}` via `impl.Bind.owns`."),
+            });
+        }
+
+        let kind = if file.starts_with(".ael/") {
+            FileKind::Other
+        } else {
+            FileKind::Source
+        };
+
+        let mut contract = EditContract {
+            kind,
+            exists,
+            owners,
+            // This compiler has the spec and its declared paths, but no production import index.
+            boundaries_enforced: false,
+            forbids,
+            forbidden_effects: EffectForbidDto::for_file(graph, &local),
+            uses,
+            dependencies,
+            anchors,
+            code_bindings: whole.sites,
+            operations,
+            decisions: rules.decisions(graph, &primary),
+            invariants: rules.invariants.into_values().collect(),
+            constraints: rules.constraints.into_values().collect(),
+            assumptions: rules.assumptions,
+            verifiers,
+            component_verifiers,
+            unverified_gaps,
+            tests: Vec::new(),
+            under_test: Vec::new(),
+            notes,
+            also_in_scope: AlsoInScopeDto::default(),
+        };
+        contract.also_in_scope = contract.related_entities(graph, &primary, &ancestors, &local);
+        EditContractBatch {
+            corpus_status: self.corpus_status,
+            items: vec![EditContractItem::Ok {
+                file: file.to_owned(),
+                contract: Box::new(contract),
+            }],
+        }
     }
-
-    let mut envelope = ContextEnvelope::from_entities(
-        graph,
-        forbidden_origins,
-        vec![seed.key.clone()],
-        entities,
-        ContextScope::Full,
-    );
-    envelope.operation_footprints = operation_footprints;
-    envelope.config_gates = config_gates;
-    envelope.compile_errors = compile_errors.to_vec();
-    let markdown = render_context_markdown(
-        seed,
-        &envelope.entities,
-        &envelope.effective_forbids,
-        compile_errors,
-    );
-
-    (RenderedContext { envelope, markdown }, essential)
 }
 
-fn render_context_markdown(
-    seed: &Entity,
-    entities: &[Entity],
-    effective_forbids: &BTreeMap<EntityKey, Vec<EffectiveForbid>>,
-    compile_errors: &[String],
-) -> String {
+fn render_context_markdown(seed: &Entity, envelope: &ContextEnvelope) -> String {
     let mut out = String::new();
-    if !compile_errors.is_empty() {
+    if !envelope.compile_errors.is_empty() {
         let _ = writeln!(
             out,
             "> Warning: {} compile error(s) in `.ael/`; context is partial.\n",
-            compile_errors.len()
+            envelope.compile_errors.len()
         );
     }
     let _ = writeln!(out, "# Context: `{}`\n", seed.key);
     let _ = writeln!(out, "**{}** — {}\n", seed.title, one_line(&seed.statement));
 
-    if let Some(forbids) = effective_forbids.get(&seed.key)
+    if let Some(forbids) = envelope.effective_forbids.get(&seed.key)
         && !forbids.is_empty()
     {
         out.push_str("## Must not violate\n\n");
@@ -457,7 +536,8 @@ fn render_context_markdown(
         out.push('\n');
     }
 
-    let rules: Vec<&Entity> = entities
+    let rules: Vec<&Entity> = envelope
+        .entities
         .iter()
         .filter(|e| matches!(e.key.kind, EntityKind::Invariant | EntityKind::Constraint))
         .collect();
@@ -475,7 +555,8 @@ fn render_context_markdown(
         out.push('\n');
     }
 
-    let decisions: Vec<&Entity> = entities
+    let decisions: Vec<&Entity> = envelope
+        .entities
         .iter()
         .filter(|e| e.key.kind == EntityKind::Decision)
         .collect();
@@ -494,23 +575,6 @@ fn render_context_markdown(
     }
 
     out
-}
-
-fn build_entity_history(
-    root: &Path,
-    ws: &Workspace,
-    entity: &Entity,
-    compile_errors: &[String],
-) -> HistoryReport {
-    HistoryReport::from_entity(
-        ws,
-        entity,
-        relativize_loc(entity.loc.as_ref(), root),
-        HistoryGitProvenance::Unavailable(
-            "Git provenance runs locally with the AEL CLI (`ael history`).".to_owned(),
-        ),
-        compile_errors.to_vec(),
-    )
 }
 
 // ---------------------------------------------------------------------------
@@ -557,14 +621,14 @@ fn read_spec_source_lines(rel_path: &str, disk_path: &Path) -> Option<Vec<String
     Some(text.lines().map(ToOwned::to_owned).collect())
 }
 
-struct CompiledOwnerGlob {
-    component: EntityKey,
-    pattern: String,
+struct CompiledOwnerGlob<'a> {
+    component: &'a EntityKey,
+    pattern: &'a str,
     matcher: globset::GlobMatcher,
     specificity: usize,
 }
 
-fn compile_component_globs(graph: &Graph) -> Vec<CompiledOwnerGlob> {
+fn compile_component_globs(graph: &Graph) -> Vec<CompiledOwnerGlob<'_>> {
     let mut out = Vec::new();
     for entity in graph.entities.values() {
         if entity.key.kind != EntityKind::Component {
@@ -580,219 +644,49 @@ fn compile_component_globs(graph: &Graph) -> Vec<CompiledOwnerGlob> {
                     * 100
                     + trimmed.len();
                 out.push(CompiledOwnerGlob {
-                    component: entity.key.clone(),
-                    pattern: pattern.clone(),
+                    component: &entity.key,
+                    pattern,
                     matcher: glob.compile_matcher(),
                     specificity,
                 });
             }
         }
     }
+    // Rank once for all files. Stable ties keep the first declared glob per component.
+    out.sort_by_key(|entry| (std::cmp::Reverse(entry.specificity), entry.component));
     out
 }
 
-fn build_file_contract(
+#[derive(Default)]
+struct DeclaredBindings<'a> {
+    symbols: BTreeMap<&'a str, SymbolBindings<'a>>,
+    whole: FileBindings<'a>,
+    verifiers: Vec<(&'a EntityKey, &'a VerifierRef)>,
+}
+
+fn declared_verifiers<'a>(
     graph: &Graph,
-    forbidden_origins: &ForbiddenOrigins,
-    globs: &[CompiledOwnerGlob],
-    file: &str,
-    exists: bool,
-    corpus_status: CorpusStatus,
-) -> EditContractBatch {
-    let normalized = file.trim_start_matches("./");
-    let mut best_by_component: BTreeMap<EntityKey, (&str, usize)> = BTreeMap::new();
-    for entry in globs {
-        if entry.matcher.is_match(normalized) {
-            best_by_component
-                .entry(entry.component.clone())
-                .and_modify(|existing| {
-                    if entry.specificity > existing.1 {
-                        *existing = (&entry.pattern, entry.specificity);
-                    }
-                })
-                .or_insert((&entry.pattern, entry.specificity));
-        }
-    }
-
-    let mut ranked: Vec<(EntityKey, &str, usize)> = best_by_component
-        .into_iter()
-        .map(|(k, (pat, spec))| (k, pat, spec))
-        .collect();
-    ranked.sort_by(|a, b| b.2.cmp(&a.2).then_with(|| a.0.cmp(&b.0)));
-
-    let max_spec = ranked.first().map(|entry| entry.2).unwrap_or(0);
-    let owners: Vec<OwnerRef> = ranked
-        .iter()
-        .map(|(comp_key, pattern, spec)| {
-            let entity = graph.entities.get(comp_key);
-            OwnerRef {
-                entity: comp_key.to_string(),
-                glob: (*pattern).to_owned(),
-                purpose: graph
-                    .owned_glob_purpose(comp_key, pattern)
-                    .map(ToOwned::to_owned),
-                primary: *spec == max_spec,
-                parent: entity
-                    .and_then(|e| e.as_component())
-                    .and_then(|c| c.parent.as_ref())
-                    .map(|p| p.key().to_string()),
-                extra: entity.map(|e| e.extra.clone()).unwrap_or_default(),
-            }
+    owners: impl Iterator<Item = &'a EntityKey>,
+) -> Vec<BoundVerifierDto> {
+    owners
+        .flat_map(|owner| {
+            graph
+                .verifier_refs(owner)
+                .iter()
+                .map(move |v| verifier_to_dto(owner, v))
         })
-        .collect();
-
-    let owner_keys: Vec<EntityKey> = ranked.iter().map(|(k, _, _)| k.clone()).collect();
-    let mut forbids = Vec::new();
-    let mut seen_forbids = BTreeSet::new();
-    let mut uses_set = BTreeSet::new();
-    let mut invariants = Vec::new();
-    let mut constraints = Vec::new();
-    let mut seen_rules = BTreeSet::new();
-    let mut decisions = Vec::new();
-    let mut seen_decisions = BTreeSet::new();
-    let mut component_verifiers = Vec::new();
-    let mut forbidden_effects = Vec::new();
-
-    for owner_key in &owner_keys {
-        if let Some(origin_map) = forbidden_origins.get(owner_key) {
-            for origin in origin_map.values() {
-                let target = origin.entry.target.key().to_string();
-                let declared_by = origin.declared_by.to_string();
-                if seen_forbids.insert((target.clone(), declared_by.clone())) {
-                    forbids.push(ForbidRuleDto {
-                        target,
-                        declared_by,
-                        reason: origin.entry.reason.clone(),
-                        per: origin.entry.per.iter().map(ToString::to_string).collect(),
-                    });
-                }
-            }
-        }
-        if let Some(comp) = graph.entities.get(owner_key).and_then(|e| e.as_component()) {
-            for u in &comp.uses {
-                uses_set.insert(u.target.key().to_string());
-            }
-        }
-        for dec in graph.decisions_for(owner_key) {
-            if seen_decisions.insert(dec.key.clone()) {
-                decisions.push(DecisionRefDto {
-                    entity: dec.key.to_string(),
-                    via: owner_key.to_string(),
-                });
-            }
-        }
-        for verifier in graph.verifier_refs(owner_key) {
-            component_verifiers.push(verifier_to_dto(owner_key, verifier));
-        }
-
-        let scope_chain: Vec<(EntityKey, ScopeLevel)> =
-            std::iter::once((owner_key.clone(), ScopeLevel::Component))
-                .chain(
-                    graph
-                        .component_ancestors(owner_key)
-                        .into_iter()
-                        .map(|anc| (anc, ScopeLevel::Ancestor)),
-                )
-                .collect();
-
-        for &(ref target_key, scope_level) in &scope_chain {
-            for entity in graph.entities.values() {
-                if !seen_rules.contains(&entity.key) {
-                    match &entity.body {
-                        EntityBody::Invariant(spec) if spec.scope.contains(target_key) => {
-                            seen_rules.insert(entity.key.clone());
-                            invariants.push(ScopedRuleDto {
-                                entity: entity.key.to_string(),
-                                title: entity.title.clone(),
-                                category: spec.category.as_ref().to_owned(),
-                                statement: one_line(&entity.statement),
-                                scope: scope_level,
-                                via: target_key.to_string(),
-                            });
-                        }
-                        EntityBody::Constraint(spec) if spec.scope.contains(target_key) => {
-                            seen_rules.insert(entity.key.clone());
-                            constraints.push(ScopedRuleDto {
-                                entity: entity.key.to_string(),
-                                title: entity.title.clone(),
-                                category: spec.category.as_ref().to_owned(),
-                                statement: one_line(&entity.statement),
-                                scope: scope_level,
-                                via: target_key.to_string(),
-                            });
-                        }
-                        _ => {}
-                    }
-                }
-            }
-        }
-
-        for entity in graph.entities.values() {
-            if let Some(op) = entity.as_operation()
-                && graph.owning_component(&entity.key).as_ref() == Some(owner_key)
-                && !op.effects.forbids.is_empty()
-            {
-                forbidden_effects.push(EffectForbidDto {
-                    entity: entity.key.to_string(),
-                    title: entity.title.clone(),
-                    effects: op.effects.forbids.iter().copied().collect(),
-                });
-            }
-        }
-    }
-
-    let mut notes = Vec::new();
-    if owners.is_empty() && !file.starts_with(".ael/") {
-        notes.push(ContractNoteDto {
-            code: ContractNoteCode::Unowned,
-            message: format!("No component owns `{file}` via `impl.Bind.owns`."),
-        });
-    }
-
-    let kind = if file.starts_with(".ael/") {
-        FileKind::Other
-    } else {
-        FileKind::Source
-    };
-
-    EditContractBatch {
-        corpus_status,
-        items: vec![EditContractItem::Ok {
-            file: file.to_owned(),
-            contract: Box::new(EditContract {
-                kind,
-                exists,
-                owners,
-                boundaries_enforced: !owner_keys.is_empty(),
-                forbids,
-                forbidden_effects,
-                uses: uses_set.into_iter().collect(),
-                anchors: Vec::new(),
-                invariants,
-                constraints,
-                verifiers: Vec::new(),
-                component_verifiers,
-                tests: Vec::new(),
-                under_test: Vec::new(),
-                decisions,
-                notes,
-                also_in_scope: AlsoInScopeDto::default(),
-            }),
-        }],
-    }
+        .collect()
 }
 
 fn verifier_to_dto(owner: &EntityKey, verifier: &VerifierRef) -> BoundVerifierDto {
-    let (kind, target, file) = match verifier {
-        VerifierRef::Symbol(sym) => ("symbol", sym.name.clone(), sym.file.clone()),
-        VerifierRef::File(f) => ("file", f.path.clone(), Some(f.path.clone())),
-        VerifierRef::Label(lbl) => ("label", lbl.tag.clone(), None),
-    };
     BoundVerifierDto {
         entity: owner.to_string(),
-        kind: kind.to_owned(),
-        target,
-        file,
+        kind: verifier.kind().to_string(),
+        target: match verifier {
+            VerifierRef::Symbol(symbol) => symbol.name.clone(),
+            _ => verifier.display_target(),
+        },
+        file: verifier.file_path().map(str::to_owned),
         line: None,
         purpose: verifier.purpose().map(ToOwned::to_owned),
     }
@@ -802,6 +696,7 @@ fn verifier_to_dto(owner: &EntityKey, verifier: &VerifierRef) -> BoundVerifierDt
 mod tests {
     use super::*;
     use ael_engine::schema::schema_by_name;
+    use ael_model::Effect;
     use ael_testkit::TestRepo;
     use serde_json::Value;
 
@@ -878,6 +773,57 @@ mod tests {
             matches_schema(&schema, &schema, &wire),
             "{name} failed schema validation:\n{wire:#}"
         );
+    }
+
+    #[test]
+    fn context_matches_native_inclusive_footprints_and_gates() {
+        use ael_engine::{ContextOptions, Engine, EngineConfig};
+
+        let repo = TestRepo::non_git();
+        repo.with_kcl_mod("demo", &[]).spec(
+            "system.k",
+            r#"import ael
+import ael.ref
+
+core = ref.component("core")
+ael.Component("core") { title = "Core", statement = "Reads data." }
+ael.State(core, "index") { title = "Index", statement = "Lookup keys.", form = "model" }
+ael.State(core, "data") { title = "Data", statement = "Records.", form = "model" }
+ael.Config(core, "mode") { title = "Mode", statement = "Select storage." }
+ael.Operation(core, "lookup") {
+    title = "Lookup", statement = "Find a record."
+    reads = [core.state("index")]
+    calls = [core.operation("fetch")]
+}
+ael.Operation(core, "fetch") {
+    title = "Fetch", statement = "Read storage."
+    reads = [core.state("data")]
+    when = [ael.ConfigGate { config = core.config("mode"), any_of = ["disk"] }]
+}
+ael.Operation(core, "idle") { title = "Idle", statement = "Wait." }
+"#,
+        );
+        let bundle = crate::build_workbench_bundle(repo.root(), GitMetadata::default()).unwrap();
+        let mut engine = Engine::new(EngineConfig::new(repo.root())).unwrap();
+        for query in ["operation.core::lookup", "operation.core::idle"] {
+            let native = engine
+                .context(&[query.into()], &ContextOptions::default())
+                .unwrap();
+            let snapshot = &bundle.entities[bundle.index.entities[query]]
+                .context
+                .envelope;
+            let root = &native.operation_footprints[0];
+            if query == "operation.core::lookup" {
+                assert_eq!(root.direct_reads.len(), 1);
+                assert_eq!(root.transitive_reads.len(), 2);
+                assert!(root.direct_reads.is_subset(&root.transitive_reads));
+                assert_eq!(root.config_gates.len(), 1);
+                assert_eq!(native.config_gates[0].entity, root.operation);
+                assert_eq!(native.config_gates[0].gates, root.config_gates);
+            }
+            assert_eq!(snapshot.operation_footprints, native.operation_footprints);
+            assert_eq!(snapshot.config_gates, native.config_gates);
+        }
     }
 
     #[test]
@@ -963,6 +909,183 @@ impl.Bind(ref.component("core")) {
         for file in &bundle.files {
             assert_matches_registered_schema("EditContractBatch", &file.contract);
         }
+    }
+
+    #[test]
+    fn file_contract_keeps_explicit_symbol_bindings_without_claiming_source_resolution() {
+        let repo = TestRepo::non_git();
+        repo.with_kcl_mod("shared", &[]).spec(
+            "system.k",
+            r#"import ael
+import ael.impl
+import ael.ref
+
+ael.Component("queue") { title = "Queue", statement = "Accepts jobs.", uses = [ref.component("store")] }
+ael.Component("store") { title = "Store", statement = "Store jobs." }
+ael.Operation(ref.component("store"), "put") {
+    title = "Put", statement = "Save a job.", effects = ["io"]
+}
+ael.Requirement("receipt") { title = "Receipt", statement = "Every submission gets a ticket." }
+impl.Bind(ref.requirement("receipt")) { unverified = [impl.Gap { reason = "Duplicate submissions" }] }
+impl.Bind(ref.component("queue")) { owns = [impl.glob("src/**")] }
+ael.Config(ref.component("queue"), "mode") {
+    title = "Mode", statement = "Select the confirmation policy."
+}
+ael.Assumption("storage") {
+    title = "Barriers", statement = "Syncs survive a power loss."
+    if_broken = "The queue can lose confirmed jobs."
+}
+ael.Invariant("durable") {
+    title = "Durable", statement = "Wait for sync."
+    scope = [ref.component("queue").operation("enqueue")]
+    assumes = [ref.assumption("storage")]
+    when = [ael.ConfigGate { config = ref.component("queue").config("mode"), any_of = ["stable"] }]
+}
+impl.Bind(ref.invariant("durable")) {
+    verified_by = [impl.file("tests/sync.rs", purpose = "A receipt survives a restart.")]
+}
+ael.Decision("confirm_after_sync") {
+    title = "Confirmation order", statement = "Sync before sending the receipt."
+    rationale = "Clients rely on the receipt after a crash."
+    governs = [ref.component("store")]
+    motivated_by = [ref.invariant("durable")]
+}
+ael.Decision("memory_only") {
+    title = "Counters", statement = "Read counters from memory."
+    rationale = "Polling must work when the disk is unavailable."
+    governs = [ref.component("queue").operation("unrelated")]
+}
+ael.Operation(ref.component("queue"), "enqueue") {
+    title = "Enqueue", statement = "Queue a job."
+    preserves = [ref.invariant("durable")]
+    satisfies = [ref.requirement("receipt")]
+    effects = ["blocking"]
+    calls = [ref.component("store").operation("put")]
+}
+ael.Flow("submit") {
+    title = "Submit", statement = "Submit a job.", mode = "pipeline"
+    steps = [ref.component("queue").operation("enqueue")]
+    effects = { forbids = ["unsafe"] }
+}
+ael.Operation(ref.component("queue"), "unrelated") {
+    title = "Poll", statement = "Check an in-memory counter."
+    effects = { forbids = ["io"] }
+}
+impl.Bind(ref.component("queue").operation("unrelated")) {
+    code = [impl.file("src/poll.rs", purpose = "Reads job counters."), impl.label("counter")]
+    verified_by = [impl.file("tests/poll.rs")]
+}
+ael.Operation(ref.component("queue"), "inspect") { title = "Inspect", statement = "Look up a job." }
+impl.Bind(ref.component("queue").operation("enqueue")) {
+    code = [impl.symbol("route", "src/queue.rs", purpose = "Read the job."), impl.symbol("store")]
+}
+impl.Bind(ref.component("queue").operation("inspect")) {
+    code = [impl.symbol("route", "src/queue.rs", purpose = "Read the ticket.")]
+}
+"#,
+        );
+        let bundle = crate::build_workbench_bundle(repo.root(), GitMetadata::default()).unwrap();
+        let poll = &bundle.files[bundle.index.files["src/poll.rs"].index].contract;
+        assert_matches_registered_schema("EditContractBatch", poll);
+        let [EditContractItem::Ok { contract, .. }] = poll.items.as_slice() else {
+            panic!("expected the declared file binding");
+        };
+        assert!(contract.anchors.is_empty());
+        assert_eq!(contract.operations.len(), 1);
+        let poll_wire = serde_json::to_value(contract).unwrap();
+        assert!(!contract.boundaries_enforced);
+        assert!(
+            poll_wire["notes"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|note| { note["code"] == "source_unavailable" })
+        );
+        let sites = poll_wire["code_bindings"].as_array().unwrap();
+        assert_eq!(sites.len(), 1, "a label needs an index");
+        assert_eq!(sites[0]["purpose"], "Reads job counters.");
+        assert_eq!(sites[0]["entity"], "operation.queue::unrelated");
+        assert_eq!(contract.verifiers[0].target, "tests/poll.rs");
+        let test = &bundle.files[bundle.index.files["tests/poll.rs"].index].contract;
+        let [EditContractItem::Ok { contract, .. }] = test.items.as_slice() else {
+            panic!("expected the verifier file");
+        };
+        assert!(contract.operations.is_empty());
+        assert_eq!(contract.verifiers.len(), 1);
+        assert_eq!(contract.verifiers[0].target, "tests/poll.rs");
+        assert!(contract.component_verifiers.is_empty());
+        let entry = &bundle.index.files["src/queue.rs"];
+        assert!(!entry.has_source);
+        assert!(bundle.anchors.is_empty());
+        let batch = &bundle.files[entry.index].contract;
+        assert_matches_registered_schema("EditContractBatch", batch);
+        let [EditContractItem::Ok { contract, .. }] = batch.items.as_slice() else {
+            panic!("expected a file contract");
+        };
+        let [anchor] = contract.anchors.as_slice() else {
+            panic!("only the explicit file binding applies");
+        };
+        assert_eq!(contract.unverified_gaps.len(), 1);
+        assert_eq!(contract.unverified_gaps[0].entity, "requirement.receipt");
+        assert_eq!(anchor.symbol, "route");
+        assert_eq!(anchor.lines, [0, 0]);
+        assert!(anchor.signature.is_none());
+        assert_eq!(
+            anchor.entities,
+            ["operation.queue::enqueue", "operation.queue::inspect"]
+        );
+        let wire = serde_json::to_value(contract).unwrap();
+        let [forbid] = contract.forbidden_effects.as_slice() else {
+            panic!("only the calling flow restricts this file");
+        };
+        assert_eq!(forbid.entity, "flow.submit");
+        assert_eq!(forbid.effects, [Effect::Unsafe]);
+        let enqueue = &wire["operations"]["operation.queue::enqueue"];
+        assert_eq!(enqueue["direct_effects"], serde_json::json!(["blocking"]));
+        assert_eq!(enqueue["satisfies"][0], "requirement.receipt");
+        let store = &wire["dependencies"][0];
+        assert_eq!(store["to"], "component.store");
+        assert_eq!(
+            store["parts"]["operation.store::put"]["declared_callers"][0],
+            "operation.queue::enqueue"
+        );
+        assert!(store.get("observed_import_lines").is_none());
+        assert!(store.get("via").is_none());
+        assert_eq!(wire["invariants"][0]["when"][0]["any_of"][0], "stable");
+        assert_eq!(wire["invariants"][0]["scope"], "symbol");
+        assert_eq!(wire["assumptions"][0]["key"]["id"], "storage");
+        let [decision] = contract.decisions.as_slice() else {
+            panic!("expected the choice motivated by the local rule");
+        };
+        assert_eq!(decision.entity, "decision.confirm_after_sync");
+        assert_eq!(decision.via, "invariant.durable");
+        let related = &contract.also_in_scope;
+        assert_eq!(related.decisions, ["decision.memory_only"]);
+        assert_eq!(related.operations, ["operation.queue::unrelated"]);
+        assert!(related.invariants.is_empty());
+        let [verifier] = contract.verifiers.as_slice() else {
+            panic!("expected a declared verifier");
+        };
+        assert_eq!(verifier.entity, "invariant.durable");
+        assert_eq!(verifier.target, "tests/sync.rs");
+        assert_eq!(
+            verifier.purpose.as_deref(),
+            Some("A receipt survives a restart.")
+        );
+        assert!(verifier.line.is_none());
+        assert_eq!(bundle.check.resolved_verifiers, 0);
+        assert_eq!(
+            wire["operations"]["operation.queue::enqueue"]["preserves"][0],
+            "invariant.durable"
+        );
+        assert_eq!(
+            wire["operations"]["operation.queue::inspect"]["title"],
+            "Inspect"
+        );
+        assert_eq!(
+            wire["anchors"][0]["purposes"]["operation.queue::enqueue"][0],
+            "Read the job."
+        );
     }
 
     #[test]

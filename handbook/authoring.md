@@ -11,15 +11,15 @@ This guide is about judgment. The facts are in the reference: `ael doc schema` f
 
 ## Procedure
 
-- **Existing code (brownfield):** Follow `ael doc onboarding` for the full meet-in-the-middle reflexion loop (`ael scan` → `ael init` → ownership-only draft → `ael reconcile` → intent-backed `forbids` → deepen by risk R0–R4 → `ael check --strict --depth` and `ael lock`).
+- **Existing code (brownfield)** — Follow `ael doc onboarding` to establish ownership and import boundaries before deepening contracts by risk.
 - **New project (greenfield, spec-first):** Run `ael init`, author `.ael/system.k` before writing code, verify with `ael check`, and add `impl.Bind` as code and tests land.
-- **Review and lock:** Run `ael check --strict --depth`, apply the contract test on each risky file with `ael contract <file>`, run `ael lock`, and re-verify before committing `.ael/`.
+- **Review and lock:** Run `ael check --strict`, apply the contract test on each risky file with `ael contract <file>`, run `ael lock`, and re-verify before committing `.ael/`.
 
 ## Depth by risk
 
 Do not size a spec by lines of code or by entity count. A storage engine of ten thousand lines needs deeper contracts than a CRUD service ten times its size. Size each component by what a wrong edit to it would cost.
 
-| Risk | Examples | What to model |
+| Risk | Examples | What to specify |
 | --- | --- | --- |
 | **R0** Vendored code, thin utilities | Stateless helpers | Ownership and one code anchor. |
 | **R1** Pure leaf library | Data structures, codecs | R0, the rationale for hard choices, and the `forbids` that keep the leaf pure. |
@@ -27,39 +27,47 @@ Do not size a spec by lines of code or by entity count. A storage engine of ten 
 | **R3** Concurrency, durability, distribution, security | WAL, replication, locking, task abort | R2, state phases and transitions, verified invariants with their config gates, forbidden effects, tradeoffs, assumptions, and crash-recovery flows. |
 | **R4** Irreversible format, ABI or wire protocol | Disk formats, RPC, plugin ABI | R3, a named interface with its compatibility promise, corruption and abort flows, and decisions with rejected alternatives. |
 
+## Conditions and failure
+
+Trace a request from acceptance through scheduling, visibility, persistence and acknowledgment. At each step ask what the caller can observe if the process stops here.
+
+- Put `when` on the narrowest guarantee that changes with configuration. Each `ConfigGate.any_of` matches exact strings. A range like `2-128` would match one literal value. Keep runtime exceptions such as recovery in the description beside the claim.
+- Use `assumes` for external premises. A device honoring a completed sync is a premise. The writer waiting for that sync is an obligation. Record the consequence of a false premise in `if_broken`.
+- Give each distinct caller response an entry in `errors`. A validation failure can leave storage unchanged. A sync failure can leave a complete append on disk. Explain how to check for that append before retrying.
+- Separate claims that can fail independently. Link an operation to each invariant it protects with `preserves`. A conditional invariant repeated as an unconditional `post` would promise too much.
+
 ## Sizing entities
 
 **Component.** Create one when a distinct owner, trust boundary or dependency rule changes how its code may change. A parent `Component` can be a pure logical container (no `owns` glob); its children own the files, inherit its `forbids`, and can set `visibility = "internal"` to stay private to that container. When unrelated concerns share a flat directory, give each its own top-level component with specific `owns` globs, and put vendored or generated files in `[ael] ignore`.
 
-Never create a component whose only job is to own whatever is left, such as a `repo_root` that owns `src/**`. It silences the unowned-file error and hides every boundary beneath it. `ael check --depth` reports one.
+Never create a component whose only job is to own whatever is left, such as a `repo_root` that owns `src/**`. It silences the unowned-file error and hides every boundary beneath it. `ael vet` reports one.
 
 A broad glob is right in one case: a subsystem that grows by adding siblings, such as `src/plugins/**`. Put the broad glob on that subsystem and narrower globs on its children. A new plugin directory is then owned on the day it appears, where a list of today's directories would leave it unowned.
 
-**Operation.** Model the place where a contract changes, not every function. That is an entry point callers use, a handoff of responsibility, a state transition, an effect, or a recovery step. Group implementations whose preconditions, effects, failures and ordering are the same. Split them when a difference would change a patch or a test.
+**Operation.** Describe the place where a contract changes, not every function. That is an entry point callers use, a handoff of responsibility, a state transition, an effect, or a recovery step. Group implementations whose preconditions, effects, failures and ordering are the same. Split them when a difference would change a patch or a test.
 
-**State.** Model state when its ownership, lifecycle, derivation, sharing or consistency changes what a correct edit looks like. Otherwise it is an implementation detail.
+**State.** Describe state when its ownership, lifecycle, derivation, sharing or consistency changes what a correct edit looks like. Otherwise it is an implementation detail.
 
-**Fields.** An entity with only a title and a statement is thin. For a subsystem at R2 or above, go through `ael doc <Kind>` and fill every field that applies. Say whether a write is accepted, applied or durable. Put a config gate on a guarantee that holds only in some modes, so that the spec does not claim "always" where it is not true.
+**Fields.** An entity with only a title and a statement is thin. For a subsystem at R2 or above, go through `ael doc <Kind>` and fill every field that applies. Say whether a write is accepted, applied or durable.
 
 **Negative knowledge.** Record what must not happen, and what was tried and rejected: `forbids` with a reason on each intended boundary, `rejected_alternatives` on each decision, and forbidden effects on hot or pure paths.
 
 ## Checked, locked or reviewed
 
-Know which of the three each claim gets.
-
 - **Checked.** `ael doc rules` lists everything the engine compares with the code. A `check:` block in a schema, your own in `.ael/ext/` included, compares the spec with itself. It does not look at code.
 - **Locked.** AEL knows that an anchored signature, a verifier or a labeled section exists and has not changed. It does not know that a test passes. When you report on a change, say whether the verifiers ran.
 - **Reviewed.** Ordering, partial failure, retries, idempotency, and every `pre`, `post` and `statement` are prose. Confirm them against the source.
 
-Three rules follow for binding.
+## Binding claims to code and tests
 
 - Anchor each guard, state mutation or synchronization point that an entity names. There is no quota.
 - In `verified_by`, bind the smallest existing test that would fail if the claim broke. Do not bind a whole test directory when one test or one `@ael-label` section does the work.
-- When a guarantee has no test yet, make it an `Assumption`, or state the gap in its `description`.
+- Read the assertion before writing `purpose`. “Tests settlement” says little. “Submits unequal totals and asserts that the journal length stays unchanged” names a regression the test catches. Even a passing restart test can miss acknowledgment before sync. That needs a test that holds sync pending and checks that no confirmation escapes.
+- Keep an uncovered obligation in the spec. Describe the missing evidence and leave it unbound. Split a partially covered claim when the test proves only one part.
 
 ## A worked slice
 
-The slice below adds a `ledger` component to a spec that already declares `accounts` and `api` and owns their files. The code defines `posting::Ledger` and `balance::read_balance`, and the tests define `settlement::rejects_unbalanced_entry`.
+The slice below adds a `ledger` component to a spec that already declares `accounts` and `api` and owns their files. See the scratch project in `ael doc onboarding` for those declarations. The code defines `posting::Ledger` and `balance::read_balance`, and the tests define `settlement::rejects_unbalanced_entry`. Save this slice in `.ael/ledger/ledger.k`.
 
 ```kcl
 import ael
@@ -90,7 +98,7 @@ ael.Assumption("fsync_persists_to_media") {
 ael.Invariant("balanced_double_entry") {
     category = "safety"
     title = "Balanced double entry"
-    statement = "Every posted ledger entry sums debits and credits to zero before account balances update."
+    statement = "Reject unequal debit and credit totals before appending to the journal."
     scope = [ref.component("ledger"), ref.component("accounts")]
 }
 
@@ -109,7 +117,7 @@ ael.Component("ledger") {
     statement = "Validates and appends immutable double-entry postings before updating account views."
     implements = [ref.interface("posting_api")]
     uses = [ael.Use(ref.component("accounts")) { purpose = "Applies committed postings to cached account balances." }]
-    forbids = [ael.Forbid(ref.component("api")) { reason = "Ledger core never calls up into HTTP handlers." }]
+    forbids = [ael.Forbid(ref.component("api")) { reason = "The offline importer must link the ledger without the HTTP server." }]
     preserves = [ref.invariant("balanced_double_entry"), ref.invariant("durable_before_ack")]
 }
 
@@ -168,12 +176,12 @@ ael.Operation(ref.component("ledger"), "post_entry") {
     effects = ["io"]
     pre = ["Entry contains at least two legs whose signed amounts sum to zero."]
     post = [
-        "Journal record is durable (under sync_mode=full) before caller receives acknowledgment."
+        "Successful confirmation follows publication of the updated balances."
         "If validation fails before append, neither journal nor balance_cache is mutated."
     ]
     errors = {
         UnbalancedEntry = "Rejected before I/O when debit and credit sums differ; no state changes."
-        JournalIoError = "Returned if append or fsync fails; if append succeeded before fsync failed, the caller cannot assume the write is absent and must inspect or reconcile by entry ID."
+        JournalIoError = "Returned if append or fsync fails; if append succeeded before fsync failed, the caller cannot assume the write is absent and must look up the entry ID before retrying."
     }
     preserves = [ref.invariant("balanced_double_entry"), ref.invariant("durable_before_ack")]
 }
@@ -205,15 +213,17 @@ impl.Bind(ref.component("accounts").operation("read_balance")) {
 }
 
 impl.Bind(ref.invariant("balanced_double_entry")) {
-    verified_by = [impl.symbol("settlement::rejects_unbalanced_entry")]
+    verified_by = [impl.symbol("settlement::rejects_unbalanced_entry", purpose = "Submits unequal totals and asserts that the journal length stays unchanged.")]
 }
 ```
+
+The balance update belongs in `Operation.calls`. Use `Use.parts` to identify a specific part relied on, such as a setting. Declare `via` only when the dependency goes through that interface. An indexed import line can support the component edge without proving any of those details. Compare `ael contract src/ledger/posting.rs` with `ael inspect operation.ledger::post_entry` to see which claims are bound to code.
 
 ## Repo-local extensions
 
 The core kinds are general. Your stack's own vocabulary goes in `.ael/ext/*.k`: subclass a core kind, add typed fields, and constrain them in a `check:` block that fails at compile time. Typical additions are an execution context, a durability stage, the arity of a command, or a minimum reader version for a format.
 
-A top-level kind takes `[slug: str]` and sets `id = slug`. A kind owned by a component (`State`, `Operation`, `Config`) takes `[comp: ael.ComponentRef, slug: str]` and sets both `id` and `component`:
+A top-level kind takes `[slug: str]` and sets `id = slug`. A kind owned by a component (`State`, `Operation`, `Config`) takes `[comp: ael.ComponentRef, slug: str]` and sets both `id` and `component`. Save this schema in `.ael/ext/endpoint.k`.
 
 ```kcl
 import ael
@@ -230,7 +240,7 @@ schema Endpoint[comp: ael.ComponentRef, slug: str](ael.Operation):
 
 In a `check:` block, `expr if cond` tests `expr` only when `cond` holds. Do not add `else`.
 
-Use the new kind in a spec that declares `component.api`:
+Use the new kind in `.ael/api/endpoints.k` alongside the existing `component.api` declaration.
 
 ```kcl
 import ael.ref
@@ -238,13 +248,13 @@ import ext
 
 ext.Endpoint(ref.component("api"), "put") {
     title = "Put"
-    statement = "Accepts a client write and returns once its batch is durable."
+    statement = "Accepts a client write and identifies retries by their key."
     idempotent = True
     idempotency_header = "Idempotency-Key"
 }
 ```
 
-`ael contract` prints an extension's fields with the rest of the entity.
+Remove `idempotency_header` and run `ael check`. The schema should reject the endpoint. Restore the header and check again. This rule protects declarations of `ext.Endpoint` only. Inspect the handler and its tests to confirm that repeated keys actually suppress duplicate writes. Bind the operation to the handler so `ael contract` shows the extension fields.
 
 ## Several authors
 
@@ -254,7 +264,7 @@ One person owns `[ael] ignore`, `.ael/system.k` and the final review. Each other
 
 Stop when all of these hold.
 
-1. `ael check --strict --depth` passes, and no advisory is left that you would act on.
+1. `ael check --strict` passes, and you have addressed actionable advisories from `ael vet`.
 2. The contracts for risky edits pass the contract test.
 3. Every subsystem at R2 or above has the fields that apply to it.
 4. One more entity would change no check result, no contract and no recorded reason.

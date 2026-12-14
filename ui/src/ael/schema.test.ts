@@ -183,8 +183,8 @@ describe('strictness', () => {
   });
 });
 
-it('generated artifacts match live `ael schema --all`', async () => {
-  const { code, stdout, stderr } = await runAel(repoRoot(), ['schema', '--all']);
+it('generated artifacts match live `ael dev json-schema --all`', async () => {
+  const { code, stdout, stderr } = await runAel(repoRoot(), ['dev', 'json-schema', '--all']);
   expect(code, stderr).toBe(0);
   const generated = generateSchemas(stdout);
   expect(readFileSync(new URL('./schemas.generated.json', import.meta.url), 'utf8')).toBe(

@@ -35,13 +35,13 @@ verified by: {{ chk }}
       rejected_alternatives: {{ rej }}
 {%- endif %}
 {%- endfor %}
-{%- if !d.fix_in_code.is_empty() %}
-    fix_in_code: {{ d.fix_in_code }}
+{%- if let Some(fix) = d.fix_in_code %}
+    fix_in_code: {{ fix }}
 {%- endif %}
-{%- if !d.escalate_hint.is_empty() %}
-    escalate_hint: {{ d.escalate_hint }}
+{%- if let Some(hint) = d.escalate_hint %}
+    escalate_hint: {{ hint }}
 {%- endif %}
-{%- if !d.doc.is_empty() %}
-    doc: {{ d.doc }}
+{%- if let Some(doc) = d.doc %}
+    doc: {{ doc }}
 {%- endif %}
 {%- endfor %}
