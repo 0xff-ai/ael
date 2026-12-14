@@ -252,7 +252,7 @@ function runCi(root: string, opts: CiOptions): void {
   let diffExit = 0;
   const artifact = process.env.AEL_DIFF_OUT;
   if (artifact || baseOid !== headOid) {
-    console.log(`==> semantic & lock diff (${base}..HEAD)`);
+    console.log(`==> semantic & pin diff (${base}..HEAD)`);
     const projection = path.join(os.tmpdir(), `ael-review-${crypto.randomUUID()}.md`);
     const { stdout, stderr, exitCode } = capture(
       [aelBin, 'diff', '--base', base, 'HEAD', '--fail-on-breaking', '--pr-comment-out', projection],
@@ -276,7 +276,7 @@ function runCi(root: string, opts: CiOptions): void {
     }
   }
 
-  console.log(`==> self-spec check & lock verification (base: ${base})`);
+  console.log(`==> self-spec check & pin verification (base: ${base})`);
   // `--allow-spec-edit` accepts a pull request's `.ael/` change. Code owners review those changes separately.
   runInherited([aelBin, 'check', '--allow-spec-edit', '--strict', '--base', base], root);
 
@@ -306,7 +306,7 @@ if (import.meta.main) {
     .description('Run the Rust, script, AEL and browser checks')
     .option('--no-ui', 'Skip the UI and browser checks')
     .option('--no-e2e', 'Skip the Playwright e2e suite while iterating')
-    .option('--spec-only', 'Run only the spec, lock, and semantic-diff checks', false)
+    .option('--spec-only', 'Run only the spec, pin, and semantic-diff checks', false)
     .option('--worktree', 'Snapshot uncommitted changes into a throwaway commit in a detached worktree', false)
     .option('--base <rev>', 'Base revision for the semantic diff (default: AEL_BASE or merge-base with main)')
     .parse(process.argv);

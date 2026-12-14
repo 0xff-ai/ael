@@ -166,10 +166,10 @@ jobs:
             *)
               if [[ "$EVENT_NAME" == "push" ]]; then
                 conclusion=neutral
-                summary="Breaking semantic or lock drift change merged onto main (reviewed on PR)"
+                summary="Breaking semantic or pin drift change merged onto main (reviewed on PR)"
               else
                 conclusion=failure
-                summary="Breaking semantic or lock drift change detected"
+                summary="Breaking semantic or pin drift change detected"
               fi
               ;;
           esac
@@ -255,7 +255,7 @@ jobs:
           KCL
           cd "$root"
           trap '"$exe" serve --stop' EXIT
-          "$exe" lock
+          "$exe" pin
           "$exe" check --strict
           "$exe" serve --status
       - name: Reject redirected generated files on Windows
@@ -267,7 +267,7 @@ jobs:
           Move-Item "$root/.ael/.gen" "$env:RUNNER_TEMP/original-gen"
           New-Item -ItemType Junction -Path "$root/.ael/.gen" -Target $outside.FullName
           $env:AEL_NO_DAEMON = '1'
-          & "./target/$env:TARGET/debug/ael.exe" --root $root lock
+          & "./target/$env:TARGET/debug/ael.exe" --root $root pin
           if ($LASTEXITCODE -ne 1 -or (Get-ChildItem -Force $outside.FullName)) {
             throw 'The CLI must reject junctions before writing generated files'
           }
