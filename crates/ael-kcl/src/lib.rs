@@ -6,6 +6,8 @@ mod compiler;
 mod discovery;
 mod isolation;
 mod layout;
+#[cfg(not(target_arch = "wasm32"))]
+mod projection;
 mod schema_doc;
 mod timeout;
 
@@ -18,6 +20,8 @@ pub use compiler::{
     InitReport, init_workspace_with_ignores, load_ignore_patterns, load_workspace,
     load_workspace_from_ael_dir, load_workspace_with_timeout, render_manifest,
 };
+#[cfg(not(target_arch = "wasm32"))]
+pub use projection::{Projection, project};
 pub use schema_doc::{
     CompactTemplateState, FieldDoc, FieldRequirement, FunctionDoc, InheritedFieldDoc, ModuleDoc,
     OntologyReference, SchemaDoc, TypeAliasDoc, load_ontology_reference,

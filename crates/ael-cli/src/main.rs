@@ -5,6 +5,7 @@ mod docs;
 mod doctor;
 mod hook;
 mod install;
+mod projection;
 mod render;
 mod setup;
 mod skill;
@@ -277,6 +278,9 @@ enum Commands {
     /// The header says whether `.ael/ael.lock` is present; the map does not check it. The map
     /// ends with the commands to run next. It reads the spec only, never the code.
     Map {
+        /// Project selected RFCs and prerequisites over the working spec. Structural only.
+        #[arg(long, value_delimiter = ',', value_name = "0001,0002")]
+        with: Vec<String>,
         #[command(flatten)]
         output: OutputArgs,
     },
@@ -306,6 +310,9 @@ enum Commands {
     /// When the base contains `.ael/`, a change under `.ael/` exits 3 (`spec/readonly`) until it is accepted with `--allow-spec-edit` or at the `[y/N]` prompt.
     #[command(group(ArgGroup::new("check_format").args(["json", "sarif"])))]
     Check {
+        /// Project selected RFCs and prerequisites over the working spec. Structural only.
+        #[arg(long, value_delimiter = ',', value_name = "0001,0002", conflicts_with_all = ["ndjson", "sarif", "strict", "allow_spec_edit", "incremental", "base"])]
+        with: Vec<String>,
         /// Print the check report as JSON.
         #[arg(long)]
         json: bool,
@@ -338,6 +345,9 @@ enum Commands {
     /// below. Protect `/.ael/` with `CODEOWNERS`.
     #[command(after_long_help = render_change_rules_help())]
     Diff {
+        /// Project selected RFCs and prerequisites over the working spec. Structural only.
+        #[arg(long, value_delimiter = ',', value_name = "0001,0002", conflicts_with_all = ["base", "head", "pr_comment", "pr_comment_out"])]
+        with: Vec<String>,
         /// Base revision.
         #[arg(long, env = "AEL_BASE", value_name = "REV", default_value = "HEAD")]
         base: GitRev,
@@ -731,6 +741,7 @@ fn dispatch(
             Err(err) => Err(err.into()),
         },
         Commands::Check {
+            with,
             json,
             ndjson,
             sarif,
@@ -740,6 +751,9 @@ fn dispatch(
             strict,
             base,
         } => {
+            if !with.is_empty() {
+                return projection::check(root, &with, json, pretty, out);
+            }
             let format = CheckOutputFormat::from_flags(json, ndjson, sarif, pretty);
             let mut request = CheckOptions {
                 strict,
@@ -788,6 +802,7 @@ fn dispatch(
             Ok(ExitCode::SUCCESS)
         }
         Commands::Diff {
+            with,
             base,
             head,
             fail_on_breaking,
@@ -795,6 +810,9 @@ fn dispatch(
             pr_comment,
             pr_comment_out,
         } => {
+            if !with.is_empty() {
+                return projection::diff(root, &with, json, fail_on_breaking, out);
+            }
             let report = call_or_local(root, use_daemon, &CliDiffRequest { base, head })?;
             if let Some(path) = pr_comment_out {
                 std::fs::write(path, render::pr_comment(&report))?;
@@ -810,7 +828,10 @@ fn dispatch(
                 !(fail_on_breaking && report.has_breaking_changes()),
             ))
         }
-        Commands::Map { output } => {
+        Commands::Map { with, output } => {
+            if !with.is_empty() {
+                return projection::map(root, &with, output, out);
+            }
             let report = system_map(root, use_daemon)?;
             write_report(out, output.json, output.pretty, &report, || {
                 render::map(&report)

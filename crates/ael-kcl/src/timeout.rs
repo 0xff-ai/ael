@@ -18,7 +18,7 @@ pub(crate) fn load(
 }
 
 #[cfg(not(target_arch = "wasm32"))]
-pub(crate) use native::load;
+pub(crate) use native::{load, run};
 
 #[cfg(not(target_arch = "wasm32"))]
 mod native {
@@ -63,8 +63,16 @@ mod native {
     }
 
     pub(crate) fn load(ael_dir: &Path, timeout: Duration) -> anyhow::Result<Workspace> {
+        let dir = ael_dir.to_owned();
+        run(timeout, move || cache::load(&dir))
+    }
+
+    pub(crate) fn run<T: Send + 'static>(
+        timeout: Duration,
+        compile: impl FnOnce() -> anyhow::Result<T> + Send + 'static,
+    ) -> anyhow::Result<T> {
         if timeout.is_zero() {
-            return cache::load(ael_dir);
+            return compile();
         }
         let started = Instant::now();
         let timeout_error = || KclError::CompileTimeout { timeout };
@@ -73,13 +81,12 @@ mod native {
             return Err(timeout_error().into());
         }
 
-        let ael_dir = ael_dir.to_path_buf();
         let (send, receive) = mpsc::channel();
         let worker = thread::Builder::new()
             .name("ael-kcl".into())
             .spawn(move || {
                 let _slot = slot;
-                let _ = send.send(cache::load(&ael_dir));
+                let _ = send.send(compile());
             })
             .context("starting KCL compiler thread")?;
         match receive.recv_timeout(timeout.saturating_sub(started.elapsed())) {
