@@ -1,7 +1,4 @@
-// An entity as a passage of the reading document. Every piece of an entity's content is a
-// FIELD; a placement says, per kind, which fields are written into the document (`inline`) and
-// which the passage leaves to its chips and the inspector (`folded`). The inspector always shows
-// every field. `passage` is total: each field the entity has lands in exactly one list.
+// Every present field belongs to exactly one list, inline or folded.
 import type { EntityKind } from '../ael/keys';
 import { bodyOf, type ShowEntityDetail } from '../ael/schema';
 import {
@@ -17,9 +14,6 @@ import { type RelGroup, relationGroups } from './relations';
 
 /** `body.<field>` or one of the generic fields in FIELD_ORDER. */
 export type FieldId = string;
-type Place = 'inline' | 'folded';
-/** Per kind, the place of each of the kind's fields. */
-export type Placement = Readonly<Record<EntityKind, Readonly<Record<FieldId, Place>>>>;
 
 /** Fields every kind may have besides its body fields, in passage order around them. */
 const FIELD_ORDER = [
@@ -151,6 +145,10 @@ export function fieldOfGroup(d: ShowEntityDetail, g: RelGroup): FieldId {
 
 /** The fields `d` has a value for, in its kind's passage order. */
 export function presentFields(d: ShowEntityDetail): FieldId[] {
+  return presentDefinitions(d, relationGroups(d)).map((f) => f.id);
+}
+
+function presentDefinitions(d: ShowEntityDetail, groups: RelGroup[]): FieldDef[] {
   const { entity } = d;
   const kind = entity.key.kind;
   const sheet = classifyFields(entity);
@@ -169,7 +167,7 @@ export function presentFields(d: ShowEntityDetail): FieldId[] {
     if (BLAST.some((f) => !isEmptyValue(body[f]))) present.add('diagram');
   }
   if (sheet.extra.length > 0) present.add('extra');
-  for (const g of relationGroups(d)) {
+  for (const g of groups) {
     const f = fieldOfGroup(d, g);
     if (f === 'relations.out' || f === 'relations.in' || f === 'governed') present.add(f);
   }
@@ -190,9 +188,7 @@ export function presentFields(d: ShowEntityDetail): FieldId[] {
     present.add('security');
   }
   if (entity.loc !== undefined) present.add('provenance');
-  return kindFields(kind)
-    .map((f) => f.id)
-    .filter((id) => present.has(id));
+  return kindFields(kind).filter((f) => present.has(f.id));
 }
 
 interface Block {
@@ -202,7 +198,7 @@ interface Block {
 
 interface FoldedGroup {
   field: FieldId;
-  /** For relation fields: the relation groups folded here (the chips). */
+  /** For relation fields: the relation groups folded here. */
   groups: RelGroup[];
 }
 
@@ -215,42 +211,13 @@ export interface Passage {
   folded: FoldedGroup[];
 }
 
-export function passage(d: ShowEntityDetail, placement: Placement): Passage {
-  const kind = d.entity.key.kind;
-  const places = placement[kind];
-  const labels = new Map(kindFields(kind).map((f) => [f.id, f.label]));
+export function passage(d: ShowEntityDetail, density: Density): Passage {
   const groups = relationGroups(d);
   const out: Passage = { inline: [], folded: [] };
-  for (const field of presentFields(d)) {
-    if ((places[field] ?? 'folded') === 'inline')
-      out.inline.push({ field, label: labels.get(field) ?? field });
-    else out.folded.push(folded(d, field, groups));
+  for (const f of presentDefinitions(d, groups)) {
+    if (f.id !== 'id' && inlineAt(f.density, density))
+      out.inline.push({ field: f.id, label: f.label });
+    else out.folded.push(folded(d, f.id, groups));
   }
   return out;
 }
-
-export function placementOf(preset: Density): Placement {
-  const place = (f: FieldDef): Place => {
-    // Ids are for the inspector; a preset never puts them in the document (an edit can).
-    if (f.id === 'id') return 'folded';
-    return inlineAt(f.density, preset) ? 'inline' : 'folded';
-  };
-  return perKind((kind) => Object.fromEntries(kindFields(kind).map((f) => [f.id, place(f)])));
-}
-
-/** A value for every kind. */
-const perKind = <T>(f: (kind: EntityKind) => T): Record<EntityKind, T> => ({
-  requirement: f('requirement'),
-  constraint: f('constraint'),
-  invariant: f('invariant'),
-  measure: f('measure'),
-  component: f('component'),
-  interface: f('interface'),
-  state: f('state'),
-  operation: f('operation'),
-  flow: f('flow'),
-  config: f('config'),
-  decision: f('decision'),
-  tradeoff: f('tradeoff'),
-  assumption: f('assumption'),
-});

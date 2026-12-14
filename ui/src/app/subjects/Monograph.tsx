@@ -31,10 +31,8 @@ import { SEGMENT, SEGMENTS, SWITCH_NAME } from '../../chrome/controls';
 import { Sheet } from '../../chrome/Sheet';
 import { DENSITIES, type Density } from '../../document/fields';
 import { GroundingCard } from '../../document/Grounding';
-import { itemId } from '../../reading/DocItem';
-import { DESIGN_DEFAULTS, Design } from '../../reading/options';
+import { type ItemStyle, itemId } from '../../reading/DocItem';
 import { orderDocument } from '../../reading/order';
-import { placementOf } from '../../reading/passage';
 import { ReadingDocument } from '../../reading/ReadingDocument';
 import { Document, SubjectHeader, useSetSearch, useShellLayout } from '../document';
 import { oneColumn } from '../frame';
@@ -138,14 +136,10 @@ function entityAt(target: EventTarget | null): { key: string; el: HTMLElement } 
 export function Monograph({ ws, search }: { ws: string; search: ShellSearch }) {
   const graph = useGraph(ws);
   const navigate = useNavigate();
-  const order = search.order ?? DESIGN_DEFAULTS.order;
+  const order = search.order ?? 'layer';
   const density = search.density ?? 'prose';
   const single = oneColumn(useShellLayout());
-  const design = Design.parse({
-    ...DESIGN_DEFAULTS,
-    order,
-    item: single ? 'bullet' : DESIGN_DEFAULTS.item,
-  });
+  const item: ItemStyle = single ? 'bullet' : 'hang';
   const check = useCheckReport(ws);
   // Ordered once per graph and setting: a new array here re-renders every passage.
   const scope = search.scope;
@@ -401,8 +395,8 @@ export function Monograph({ ws, search }: { ws: string; search: ShellSearch }) {
             <ReadingDocument
               graph={graph}
               sections={sections}
-              placement={placementOf(density)}
-              design={design}
+              density={density}
+              item={item}
               check={check}
               selected={search.at}
               incoming={!margin}
