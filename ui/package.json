@@ -19,6 +19,8 @@
     "typecheck": "tsc --noEmit -p .",
     "lint": "biome check .",
     "test": "vitest run",
+    "test:unit": "vitest run --project unit",
+    "test:discovery": "node scripts/check-test-discovery.ts",
     "mutants": "stryker run",
     "e2e": "playwright test",
     "scenarios": "node scripts/scenarios.ts"

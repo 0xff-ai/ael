@@ -5,6 +5,7 @@ import babel from '@rolldown/plugin-babel';
 import tailwindcss from '@tailwindcss/vite';
 import react, { reactCompilerPreset } from '@vitejs/plugin-react';
 import { defineConfig, type Plugin } from 'vite';
+import { LIVE_TESTS, UNIT_TEST_CONFIG, WASI_TESTS } from './scripts/vitestProjects.ts';
 
 // Extra allowed hosts for dev/preview (for example, `VITE_ALLOWED_HOSTS=.ts.net`).
 const allowedHosts = (process.env.VITE_ALLOWED_HOSTS ?? '')
@@ -88,11 +89,20 @@ export default defineConfig({
   server: { allowedHosts, proxy: staticDemo ? undefined : proxy },
   preview: { allowedHosts, proxy: staticDemo ? undefined : proxy },
   test: {
-    include: ['src/**/*.test.ts'],
     environment: 'node',
-    isolate: false,
-    globalSetup: ['./src/testing/globalSetup.ts'],
     hookTimeout: 60_000,
     testTimeout: 30_000,
+    projects: [
+      { extends: true, test: { name: 'unit', ...UNIT_TEST_CONFIG } },
+      {
+        extends: true,
+        test: {
+          name: 'live',
+          include: [...LIVE_TESTS],
+          globalSetup: ['./src/testing/globalSetup.ts'],
+        },
+      },
+      { extends: true, test: { name: 'wasi', include: [...WASI_TESTS] } },
+    ],
   },
 });
