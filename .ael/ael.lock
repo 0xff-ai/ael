@@ -665,12 +665,12 @@
         },
         "npm::ael-pi::ael::createAelExtension": {
           "file": "npm/ael-pi/ael.ts",
-          "signature_hash": "beeb898d6e98fd64c5fdd2721021cc4b0c6d6a570503a18b3c84de3af436bc1a"
+          "signature_hash": "b787d42f4f8c7c8740f936ae2388d586de90914fb658de1c5633fad0057d2875"
         }
       },
       "verifier_files": {
         "npm/scripts/pi-extension.test.mjs": {
-          "content_hash": "0ec04ae8af9d045e4650ac1ed2142a13fe5e1a9d69033506ad685b5017001691"
+          "content_hash": "607b7cc00bfded95abb9036183c8d7e43b61b33922c30b10f06d1350bc4ce6f0"
         }
       },
       "verifier_symbols": {

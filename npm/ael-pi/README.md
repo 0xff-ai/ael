@@ -10,14 +10,22 @@ pi install npm:@0xff-ai/ael-pi
 ```
 
 The extension runs `ael hook pi <event> --session-id <id>` in the session folder, so `ael` must be
-on `PATH`; set `AEL_BIN` to use another binary. Copying `ael.ts` to `.pi/extensions/ael.ts` loads
-it per project instead.
+on `PATH`. Copying `ael.ts` to `.pi/extensions/ael.ts` loads it per project instead.
 
-| pi event              | Effect                                              |
-| --------------------- | --------------------------------------------------- |
-| `before_agent_start`  | the system map, as a system prompt section          |
-| `tool_result`         | new or resolved errors, added to the tool result    |
-| `agent_before_settle` | open errors continue the run once, then only notify |
+| pi event              | Effect                                                     |
+| --------------------- | ---------------------------------------------------------- |
+| `before_agent_start`  | the system map, fetched once per session as a prompt section |
+| `tool_result`         | new or resolved errors, added to the tool result           |
+| `agent_before_settle` | open errors continue the run once, then only notify        |
+
+## Environment variables
+
+| Variable | Effect |
+| --- | --- |
+| `AEL_BIN` | Override the `ael` executable path (default: `ael`). |
+| `AEL_PI_MUTATING_TOOLS` | Comma-separated additional tool names that trigger `post-tool-use` checks (defaults include `edit`, `write`, `bash`, `powershell`, `apply_patch`, `exec_command`, `exec`, `multiedit`, and non-`view` `str_replace_editor`). |
+| `AEL_PI_NO_MAP=1` | Skip `ael_system_map` prompt injection while keeping edit and stop checks. |
+| `AEL_PI_DISABLE=1` | Disable all AEL hooks (useful for read-only subagents). |
 
 A repository whose base revision has no `.ael/` gets no feedback, and a hook that cannot run fails
 open with one warning.

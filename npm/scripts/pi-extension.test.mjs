@@ -82,7 +82,8 @@ const repo = repository('spec', { spec: true });
 
 // pi.exec reports a process that cannot start as a failed run (exit 1, the error in stderr), and
 // a process it killed at its timeout or on abort as `killed`. `timeoutCapMs` shortens the timeout.
-const exec = (timeoutCapMs = Infinity) => (command, args, options) => {
+const exec = (calls, timeoutCapMs = Infinity) => (command, args, options) => {
+  calls.push({ command, args });
   const timeout = Math.min(options.timeout, timeoutCapMs);
   const { signal } = options;
   return new Promise((done) => {
@@ -95,12 +96,31 @@ const exec = (timeoutCapMs = Infinity) => (command, args, options) => {
   });
 };
 
-/** One loaded extension: its handlers, and the notices it showed. */
+/** Temporarily override process.env keys for the duration of `fn`. */
+async function withEnv(overrides, fn) {
+  const previous = new Map();
+  for (const [key, value] of Object.entries(overrides)) {
+    previous.set(key, process.env[key]);
+    if (value === undefined) delete process.env[key];
+    else process.env[key] = value;
+  }
+  try {
+    return await fn();
+  } finally {
+    for (const [key, value] of previous.entries()) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+  }
+}
+
+/** One loaded extension: its handlers, recorded exec calls, and notices. */
 function load({ install = { bin }, session, cwd = repo, timeoutCapMs = Infinity } = {}) {
   const handlers = new Map();
   const notices = [];
+  const calls = [];
   const handler = (name, callback) => handlers.set(name, callback);
-  createAelExtension(install.bin)({ on: handler, exec: exec(timeoutCapMs) });
+  createAelExtension(install)({ on: handler, exec: exec(calls, timeoutCapMs) });
   const ctx = {
     cwd,
     hasUI: true,
@@ -108,7 +128,7 @@ function load({ install = { bin }, session, cwd = repo, timeoutCapMs = Infinity 
     sessionManager: { getSessionId: () => session },
   };
   const fire = (name, event) => handlers.get(name)?.({ type: name, ...event }, ctx);
-  return { fire, notices };
+  return { fire, notices, calls };
 }
 
 async function session(name, options = {}) {
@@ -117,9 +137,10 @@ async function session(name, options = {}) {
   return pi;
 }
 
-function start(pi) {
+async function start(pi) {
   const event = { messageType: 'user', prompt: 'go', systemPrompt: '', systemPromptOptions: { sections: {} } };
-  return pi.fire('before_agent_start', event).then(() => event.systemPromptOptions.sections);
+  await pi.fire('before_agent_start', event);
+  return event.systemPromptOptions.sections;
 }
 
 function finalText(response) {
@@ -134,10 +155,22 @@ const result = (toolName, toolCallId, extra = {}) =>
 // As in pi: the run ends on an assistant message, so only an added entry makes it continuable.
 const settle = { entries: [], continue: false, outcome: 'completed', context: { canContinue: false } };
 
-test('each run start puts the system map in a system prompt section', async () => {
+test('the system map is fetched once per session and stays stable across follow-up runs', async () => {
   write(repo, CALLER, CLEAN);
   const pi = await session('map');
-  assert.match(await start(pi).then((sections) => sections.ael_system_map), /# System map/);
+  const first = (await start(pi)).ael_system_map;
+  assert.match(first, /# System map/);
+  assert.equal(pi.calls.length, 1);
+
+  const second = (await start(pi)).ael_system_map;
+  assert.equal(second, first);
+  assert.equal(pi.calls.length, 1, 'follow-up runs reuse the cached map without spawning ael');
+
+  await pi.fire('session_shutdown', { reason: 'reload' });
+  await pi.fire('session_start', { reason: 'reload' });
+  const reloaded = (await start(pi)).ael_system_map;
+  assert.equal(reloaded, first);
+  assert.equal(pi.calls.length, 2, 'session reload clears the cached map');
   assert.deepEqual(pi.notices, []);
 });
 
@@ -155,12 +188,55 @@ test('a write that adds a forbidden import gets the error in its tool result', a
   assert.match(finalText(await pi.fire('tool_result', result('edit', 'e1'))), /resolved arch\/forbidden-dep/);
 });
 
+test('common mutating tools trigger checks, str_replace_editor view is skipped, and custom tools extend the set', async () => {
+  for (const [index, tool] of [
+    ['apply_patch', {}],
+    ['exec_command', {}],
+    ['exec', {}],
+    ['multiedit', {}],
+    ['powershell', {}],
+    ['str_replace_editor', { command: 'str_replace' }],
+  ].entries()) {
+    const [toolName, input] = tool;
+    write(repo, CALLER, CLEAN);
+    const pi = await session(`mutator-${index}`);
+    write(repo, CALLER, FORBIDDEN);
+    const text = finalText(await pi.fire('tool_result', result(toolName, `t-${index}`, { input })));
+    assert.match(text, /arch\/forbidden-dep/, `${toolName} should run post-tool-use`);
+  }
+
+  write(repo, CALLER, FORBIDDEN);
+  const editorPi = await session('str-replace-view');
+  assert.equal(
+    await editorPi.fire('tool_result', result('str_replace_editor', 'v1', { input: { command: 'view' } })),
+    undefined,
+    'str_replace_editor view is read-only',
+  );
+  assert.equal(editorPi.calls.length, 0);
+
+  const optionPi = await session('custom-option', { install: { bin, mutatingTools: ['custom_patch'] } });
+  assert.match(
+    finalText(await optionPi.fire('tool_result', result('custom_patch', 'c1'))),
+    /arch\/forbidden-dep/,
+  );
+
+  await withEnv({ AEL_PI_MUTATING_TOOLS: ' custom_env_tool , another_tool ' }, async () => {
+    const envPi = await session('custom-env');
+    assert.match(
+      finalText(await envPi.fire('tool_result', result('custom_env_tool', 'e1'))),
+      /arch\/forbidden-dep/,
+    );
+  });
+
+  write(repo, CALLER, CLEAN);
+});
+
 test('a codemode script gets one check in its own result, not in its nested calls', async () => {
   write(repo, CALLER, CLEAN);
   const pi = await session('codemode');
   write(repo, CALLER, FORBIDDEN);
   const nested = { parentToolCallId: 'script' };
-  assert.equal(await pi.fire('tool_result', result('edit', 'script/1', nested)), undefined);
+  assert.equal(await pi.fire('tool_result', result('apply_patch', 'script/1', nested)), undefined);
   assert.match(finalText(await pi.fire('tool_result', result('codemode', 'script'))), /arch\/forbidden-dep/);
   write(repo, CALLER, CLEAN);
 });
@@ -183,7 +259,7 @@ test('open errors continue the run once, then only notify until the next run', a
   write(repo, CALLER, CLEAN);
 });
 
-test('a hook that cannot run fails open with one warning, and again after it recovers', async () => {
+test('a hook that cannot run fails open with one warning, keeps a cached map, and warns again after recovery', async () => {
   const missing = load({ install: { bin: join(scratch, 'missing-ael') }, session: 'broken' });
   await missing.fire('session_start', { reason: 'startup' });
   assert.equal((await start(missing)).ael_system_map, undefined);
@@ -198,12 +274,14 @@ test('a hook that cannot run fails open with one warning, and again after it rec
   writeFileSync(flaky, `#!/bin/sh\n[ -e '${healthy}' ] && exec '${bin}' "$@"\necho broken >&2; exit 3\n`);
   chmodSync(flaky, 0o755);
   const recovering = await session('flaky', { install: { bin: flaky } });
-  await start(recovering);
+  assert.equal((await start(recovering)).ael_system_map, undefined);
   assert.equal(recovering.notices.length, 1, 'one warning while the hook stays broken');
   writeFileSync(healthy, '');
-  assert.match((await start(recovering)).ael_system_map, /# System map/);
+  const map = (await start(recovering)).ael_system_map;
+  assert.match(map, /# System map/, 'a transient startup failure retries on the next run');
   rmSync(healthy);
-  await start(recovering);
+  assert.equal((await start(recovering)).ael_system_map, map, 'a later outage keeps the cached system map stable');
+  assert.equal(await recovering.fire('tool_result', result('write', 'w1')), undefined);
   assert.equal(recovering.notices.length, 2, 'a new failure after a success warns again');
   assert.match(recovering.notices[1].message, /exited 3: broken$/);
 });
@@ -216,6 +294,46 @@ test('a hook that does not finish in time fails open', async () => {
   assert.equal(await pi.fire('tool_result', result('edit', 'e1')), undefined);
   assert.equal(pi.notices.length, 1);
   assert.match(pi.notices[0].message, /hook pi post-tool-use` did not finish$/);
+});
+
+test('AEL_PI_DISABLE and AEL_PI_NO_MAP opt subagents out cleanly', async () => {
+  write(repo, CALLER, FORBIDDEN);
+
+  await withEnv({ AEL_PI_DISABLE: '1' }, async () => {
+    const disabled = await session('disabled-env');
+    assert.equal((await start(disabled)).ael_system_map, undefined);
+    assert.equal(await disabled.fire('tool_result', result('write', 'w1')), undefined);
+    assert.equal(await disabled.fire('agent_before_settle', settle), undefined);
+    assert.equal(disabled.calls.length, 0);
+    assert.deepEqual(disabled.notices, []);
+  });
+
+  await withEnv({ AEL_PI_DISABLE: '0', AEL_PI_NO_MAP: 'false' }, async () => {
+    const active = await session('falsy-env');
+    assert.match((await start(active)).ael_system_map, /# System map/);
+  });
+
+  await withEnv({ AEL_PI_NO_MAP: '1' }, async () => {
+    const noMap = await session('no-map-env');
+    assert.equal((await start(noMap)).ael_system_map, undefined);
+    assert.equal(noMap.calls.length, 0, 'no-map skips session-start subprocess');
+    assert.match(finalText(await noMap.fire('tool_result', result('write', 'w1'))), /arch\/forbidden-dep/);
+    assert.equal((await noMap.fire('agent_before_settle', settle)).continue, true);
+    assert.equal(await noMap.fire('agent_before_settle', settle), undefined);
+    await start(noMap);
+    assert.equal((await noMap.fire('agent_before_settle', settle)).continue, true, 'before_agent_start still resets stopHookActive');
+  });
+
+  const optDisabled = await session('disabled-opt', { install: { bin, disable: true } });
+  assert.equal((await start(optDisabled)).ael_system_map, undefined);
+  assert.equal(optDisabled.calls.length, 0);
+
+  const optNoMap = await session('no-map-opt', { install: { bin, noMap: true } });
+  assert.equal((await start(optNoMap)).ael_system_map, undefined);
+  assert.equal(optNoMap.calls.length, 0);
+  assert.match(finalText(await optNoMap.fire('tool_result', result('write', 'w1'))), /arch\/forbidden-dep/);
+
+  write(repo, CALLER, CLEAN);
 });
 
 test('a second instance in the same session stays silent until the first one shuts down', async () => {
@@ -232,10 +350,12 @@ test('a second instance in the same session stays silent until the first one shu
   write(repo, CALLER, CLEAN);
 });
 
-test('a repository without a committed spec gets nothing', async () => {
+test('a repository without a committed spec gets nothing and caches the miss per session', async () => {
   const plain = repository('plain', { spec: false });
   const pi = await session('plain', { cwd: plain });
   assert.equal((await start(pi)).ael_system_map, undefined);
+  assert.equal((await start(pi)).ael_system_map, undefined);
+  assert.equal(pi.calls.length, 1, 'non-AEL repos do not respawn session-start on follow-up runs');
   write(plain, CALLER, FORBIDDEN);
   assert.equal(await pi.fire('tool_result', result('write', 'w1')), undefined);
   assert.equal(await pi.fire('agent_before_settle', settle), undefined);

@@ -7,18 +7,50 @@
  *
  * | pi event              | `ael hook pi` | Effect                                              |
  * | --------------------- | ------------- | --------------------------------------------------- |
- * | `before_agent_start`  | session-start | the system map, as a system prompt section          |
+ * | `before_agent_start`  | session-start | the system map, cached per session                  |
  * | `tool_result`         | post-tool-use | new or resolved errors, added to the tool result    |
  * | `agent_before_settle` | stop          | open errors continue the run once, then only notify |
  */
-import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
+import type {
+  ExtensionAPI,
+  ExtensionContext,
+  ToolResultEvent,
+} from "@earendil-works/pi-coding-agent";
 
 type HookEvent = "session-start" | "post-tool-use" | "stop";
 /** What `ael hook pi` answers: one `{decision, message}` line, or nothing. */
 type Response = { readonly decision: "block" | "context" | "notice"; readonly message: string };
+type HookOutcome =
+  | { readonly ok: true; readonly response: Response | undefined }
+  | { readonly ok: false };
+type CachedMap =
+  | { readonly state: "unfetched" }
+  | { readonly state: "loaded"; readonly map: string | undefined };
+
+export type AelExtensionOptions = {
+  /** Path or name of the `ael` binary (defaults to `$AEL_BIN` or `"ael"`). */
+  readonly bin?: string;
+  /** Additional tool names that trigger `post-tool-use` checks. */
+  readonly mutatingTools?: Iterable<string>;
+  /** Disable all AEL hooks (defaults to `$AEL_PI_DISABLE`). */
+  readonly disable?: boolean;
+  /** Skip `<ael_system_map>` prompt injection while keeping edit and stop checks (defaults to `$AEL_PI_NO_MAP`). */
+  readonly noMap?: boolean;
+};
 
 /** Tools that can change files. A result of one runs a check, even a failed one. */
-const MUTATING_TOOLS: ReadonlySet<string> = new Set(["edit", "write", "bash"]);
+const DEFAULT_MUTATING_TOOLS: readonly string[] = [
+  "edit",
+  "write",
+  "bash",
+  "powershell",
+  "apply_patch",
+  "exec_command",
+  "exec",
+  "multiedit",
+  "str_replace_editor",
+];
+const TRUTHY_ENV_FLAGS: ReadonlySet<string> = new Set(["1", "true", "yes"]);
 /** The same limit as a Claude Code hook; Esc stops a post-tool-use check early (`ctx.signal`). */
 const HOOK_TIMEOUT_MS = 60_000;
 /**
@@ -40,6 +72,27 @@ function sessionOwners(): Map<string, object> {
   const registry: typeof globalThis & { [OWNERS]?: Map<string, object> } = globalThis;
   registry[OWNERS] ??= new Map();
   return registry[OWNERS];
+}
+
+function envFlag(name: string): boolean {
+  const value = process.env[name]?.trim().toLowerCase();
+  return value !== undefined && TRUTHY_ENV_FLAGS.has(value);
+}
+
+function envList(name: string): string[] {
+  return (process.env[name] ?? "")
+    .split(",")
+    .map((entry) => entry.trim())
+    .filter((entry) => entry.length > 0);
+}
+
+function isMutatingToolResult(
+  event: Pick<ToolResultEvent, "toolName" | "input">,
+  mutatingTools: ReadonlySet<string>,
+): boolean {
+  if (!mutatingTools.has(event.toolName)) return false;
+  if (event.toolName === "str_replace_editor" && event.input?.command === "view") return false;
+  return true;
 }
 
 function parseResponse(stdout: string): Response | undefined {
@@ -72,29 +125,42 @@ function warn(ctx: ExtensionContext, message: string): void {
   if (ctx.hasUI) ctx.ui.notify(message, "warning");
 }
 
-export function createAelExtension(bin: string = process.env.AEL_BIN ?? "ael") {
+export function createAelExtension(options: AelExtensionOptions = {}) {
   return function ael(pi: ExtensionAPI): void {
+    const disabled = options.disable ?? envFlag("AEL_PI_DISABLE");
+    if (disabled) return;
+
+    const bin = options.bin ?? process.env.AEL_BIN ?? "ael";
+    const noMap = options.noMap ?? envFlag("AEL_PI_NO_MAP");
+    const mutatingTools = new Set<string>([
+      ...DEFAULT_MUTATING_TOOLS,
+      ...envList("AEL_PI_MUTATING_TOOLS"),
+      ...(options.mutatingTools ?? []),
+    ]);
+
     const owner = {};
     let owns = false;
     /** True after a blocked stop continued the run, until the next run starts. */
     let stopHookActive = false;
     /** Calls whose nested calls changed files: codemode scripts and other tool callers. */
     const changedCalls = new Set<string>();
+    /** Cached per session so follow-up runs keep a stable system prompt section. */
+    let cachedMap: CachedMap = { state: "unfetched" };
     let failureShown = false;
 
     // A broken hook fails open, like a Claude Code hook error: the agent keeps working, and
     // the person sees the first failure until a hook succeeds again.
-    function hookFailed(ctx: ExtensionContext, detail: string): undefined {
+    function hookFailed(ctx: ExtensionContext, detail: string): HookOutcome {
       if (!failureShown) warn(ctx, `AEL: ${detail}`);
       failureShown = true;
-      return undefined;
+      return { ok: false };
     }
 
     async function hook(
       event: HookEvent,
       ctx: ExtensionContext,
       flags: readonly string[] = [],
-    ): Promise<Response | undefined> {
+    ): Promise<HookOutcome> {
       const args = ["hook", "pi", event, "--session-id", ctx.sessionManager.getSessionId(), ...flags];
       const command = `${bin} hook pi ${event}`;
       let result;
@@ -108,7 +174,9 @@ export function createAelExtension(bin: string = process.env.AEL_BIN ?? "ael") {
         return hookFailed(ctx, `cannot run \`${bin}\`: ${errorText(error)}`);
       }
       if (result.killed) {
-        return ctx.signal?.aborted ? undefined : hookFailed(ctx, `\`${command}\` did not finish`);
+        return ctx.signal?.aborted
+          ? { ok: false }
+          : hookFailed(ctx, `\`${command}\` did not finish`);
       }
       if (result.code !== 0) {
         return hookFailed(ctx, `\`${command}\` exited ${result.code}: ${result.stderr.trim()}`);
@@ -120,16 +188,17 @@ export function createAelExtension(bin: string = process.env.AEL_BIN ?? "ael") {
         return hookFailed(ctx, errorText(error));
       }
       failureShown = false;
-      return response;
+      return { ok: true, response };
     }
 
     pi.on("session_start", (_event, ctx) => {
       const owners = sessionOwners();
       const id = ctx.sessionManager.getSessionId();
-      owns = !owners.has(id);
+      owns = !owners.has(id) || owners.get(id) === owner;
       if (owns) owners.set(id, owner);
       stopHookActive = false;
       changedCalls.clear();
+      cachedMap = { state: "unfetched" };
     });
 
     pi.on("session_shutdown", (_event, ctx) => {
@@ -137,24 +206,34 @@ export function createAelExtension(bin: string = process.env.AEL_BIN ?? "ael") {
       const id = ctx.sessionManager.getSessionId();
       if (owners.get(id) === owner) owners.delete(id);
       owns = false;
+      cachedMap = { state: "unfetched" };
     });
 
     pi.on("before_agent_start", async (event, ctx) => {
       if (!owns) return;
       stopHookActive = false;
-      const response = await hook("session-start", ctx);
+      if (noMap) return;
       const sections = event.systemPromptOptions.sections;
+      if (cachedMap.state === "loaded") {
+        if (cachedMap.map !== undefined) sections[MAP_SECTION] = cachedMap.map;
+        return;
+      }
+      const outcome = await hook("session-start", ctx);
+      if (!outcome.ok) return;
+      const { response } = outcome;
       if (response?.decision === "context") {
+        cachedMap = { state: "loaded", map: response.message };
         sections[MAP_SECTION] = response.message;
       } else {
-        delete sections[MAP_SECTION];
+        cachedMap = { state: "loaded", map: undefined };
         if (response !== undefined) warn(ctx, response.message);
       }
     });
 
     pi.on("tool_result", async (event, ctx) => {
       if (!owns) return;
-      const changed = changedCalls.delete(event.toolCallId) || MUTATING_TOOLS.has(event.toolName);
+      const changed =
+        changedCalls.delete(event.toolCallId) || isMutatingToolResult(event, mutatingTools);
       if (!changed) return;
       // A nested result reaches only its caller's script, so the caller's result gets one
       // check after all of its changes.
@@ -162,8 +241,9 @@ export function createAelExtension(bin: string = process.env.AEL_BIN ?? "ael") {
         changedCalls.add(event.parentToolCallId);
         return;
       }
-      const response = await hook("post-tool-use", ctx);
-      if (response === undefined) return;
+      const outcome = await hook("post-tool-use", ctx);
+      if (!outcome.ok || outcome.response === undefined) return;
+      const { response } = outcome;
       if (response.decision === "notice") {
         warn(ctx, response.message);
         return;
@@ -179,8 +259,9 @@ export function createAelExtension(bin: string = process.env.AEL_BIN ?? "ael") {
 
     pi.on("agent_before_settle", async (event, ctx) => {
       if (!owns || event.outcome !== "completed") return;
-      const response = await hook("stop", ctx, stopHookActive ? ["--stop-hook-active"] : []);
-      if (response === undefined) return;
+      const outcome = await hook("stop", ctx, stopHookActive ? ["--stop-hook-active"] : []);
+      if (!outcome.ok || outcome.response === undefined) return;
+      const { response } = outcome;
       if (response.decision !== "block") {
         warn(ctx, response.message);
         return;
