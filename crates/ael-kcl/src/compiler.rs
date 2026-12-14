@@ -372,7 +372,7 @@ impl WorkspaceLayout {
                 .collect()
         };
 
-        let (entities, impl_binds, security_binds) = decode_live_bundle(bundle, discovered)?;
+        let (entities, impl_binds, security_binds) = bundle.decode(discovered)?;
 
         // Pass 3: Evaluate active change files with `.gen/ael` in scope.
         let active_changes =
@@ -740,43 +740,45 @@ impl PreparedWorkspace {
     }
 }
 
-fn decode_live_bundle(
-    bundle: LiveEvalBundle,
-    discovered: Vec<DiscoveredEntity>,
-) -> Result<(Vec<Entity>, Vec<ImplBinding>, Vec<SecurityBinding>)> {
-    let mut loc_map: BTreeMap<EntityKey, SourceLoc> = discovered
-        .into_iter()
-        .map(|item| (item.key, item.loc))
-        .collect();
+impl LiveEvalBundle {
+    fn decode(
+        self,
+        discovered: Vec<DiscoveredEntity>,
+    ) -> Result<(Vec<Entity>, Vec<ImplBinding>, Vec<SecurityBinding>)> {
+        let mut loc_map: BTreeMap<EntityKey, SourceLoc> = discovered
+            .into_iter()
+            .map(|item| (item.key, item.loc))
+            .collect();
 
-    let mut entities = Vec::with_capacity(bundle.entities.len());
-    for val in bundle.entities {
-        let Value::Object(raw) = val else {
-            continue;
-        };
-        let mut entity = Entity::from_raw_map(raw)
-            .map_err(|err| anyhow!("decoding entity from KCL output: {err}"))?;
-        entity.loc = loc_map.remove(&entity.key);
-        entities.push(entity);
+        let mut entities = Vec::with_capacity(self.entities.len());
+        for val in self.entities {
+            let Value::Object(raw) = val else {
+                continue;
+            };
+            let mut entity = Entity::from_raw_map(raw)
+                .map_err(|err| anyhow!("decoding entity from KCL output: {err}"))?;
+            entity.loc = loc_map.remove(&entity.key);
+            entities.push(entity);
+        }
+
+        let mut impl_binds = Vec::with_capacity(self.impl_binds.len());
+        for (val, loc) in self.impl_binds {
+            let mut bind: ImplBinding = serde_json::from_value(val)
+                .map_err(|err| anyhow!("decoding impl.Bind from KCL output: {err}"))?;
+            bind.loc = Some(loc);
+            impl_binds.push(bind);
+        }
+
+        let mut security_binds = Vec::with_capacity(self.security_binds.len());
+        for (val, loc) in self.security_binds {
+            let mut bind: SecurityBinding = serde_json::from_value(val)
+                .map_err(|err| anyhow!("decoding security.Label from KCL output: {err}"))?;
+            bind.loc = Some(loc);
+            security_binds.push(bind);
+        }
+
+        Ok((entities, impl_binds, security_binds))
     }
-
-    let mut impl_binds = Vec::with_capacity(bundle.impl_binds.len());
-    for (val, loc) in bundle.impl_binds {
-        let mut bind: ImplBinding = serde_json::from_value(val)
-            .map_err(|err| anyhow!("decoding impl.Bind from KCL output: {err}"))?;
-        bind.loc = Some(loc);
-        impl_binds.push(bind);
-    }
-
-    let mut security_binds = Vec::with_capacity(bundle.security_binds.len());
-    for (val, loc) in bundle.security_binds {
-        let mut bind: SecurityBinding = serde_json::from_value(val)
-            .map_err(|err| anyhow!("decoding security.Label from KCL output: {err}"))?;
-        bind.loc = Some(loc);
-        security_binds.push(bind);
-    }
-
-    Ok((entities, impl_binds, security_binds))
 }
 
 fn kcl_diagnostics_to_ael(
