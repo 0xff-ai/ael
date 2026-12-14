@@ -20,10 +20,15 @@ For questions, audits, PR reviews and proposals, leave all files untouched acros
 
 3. **Start the spec.** With authorization, run `ael init` if `.ael/kcl.mod` is missing. It creates no entities. Write `.ael/system.k` and split larger subsystems into `.ael/<subsystem>/*.k`.
 
+   Files form one graph via `ref.*` IDs and may import `ael*` and `ext.*`, never sibling subsystems.
+
 **Without source files**, model the agreed brief. Skip `owns` globs, import analysis and `ael vet`. Create no placeholder code or tests.
 
 4. **Architecture.** Write a `Component` per responsibility. In `.ael/kcl.mod`, use `[ael] ignore` for vendored, generated and fixture paths. Matching tests stay indexed for `verified_by`. Use repo-relative globs with `/` even on Windows. Give each indexed production file one meaningful owner via `impl.Bind` and `owns` globs. Logical parents need no globs.
 5. **Challenge the split.** Run `ael vet` immediately. Compare ownership with live imports and Git co-change. Redraw mistaken splits before declaring `uses` so accidental coupling stays visible. A one-way import alone cannot justify `forbids`. Supply a `reason` or a `per` decision. Add an `Interface` or `State` where a contract or lifecycle matters.
+
+   On large repos, vet `.ael/system.k` ownership first, then coordinate authoring and IDs while available subagents conduct parallel read-only subsystem research.
+
 6. **Intent.** Use `Requirement` for external capabilities, `Constraint` for hard boundaries and `Invariant` for properties that must always hold. Give each invariant a `scope` and an entity in scope that `preserves` it.
 7. **Behavior.** Model boundary entry points as `Operation`s and paths where order or failure matters as `Flow`s. Who may write? When is success safe to report? What survives failure? Can callers retry? Use typed fields such as `reads`, `writes`, `calls`, `errors` and `when`.
 8. **Reasoning.** Record each consequential `Decision` with `governs`, rationale and documented alternatives. State unverified premises as `Assumption`s. Leave unsourced reasons open.
