@@ -169,12 +169,7 @@ pub fn scan_summary(root: &Path) -> ScanSummary {
     let mut destinations = BTreeSet::new();
     for (&source, files) in &directories {
         for span in files.iter().flat_map(|file| index.file_imports(file)) {
-            for target in index.resolve_import_targets_detailed(span) {
-                if LanguageId::from_path(Path::new(span.file.as_str())) == Some(LanguageId::C)
-                    && target.via_reexport.is_some()
-                {
-                    continue;
-                }
+            for target in index.resolve_import(span).direct_files(span) {
                 let target = normalize_repo_path(&target.file);
                 let destination = dir_of(&target);
                 if source != destination
@@ -527,12 +522,7 @@ pub(crate) fn test_to_prod_import_links(index: &SymbolIndex) -> BTreeMap<String,
         }
         let imports = index.file_verification_imports(test_file);
         for import in imports {
-            for target in index.resolve_import_targets_detailed(import) {
-                if LanguageId::from_path(Path::new(test_file)) == Some(LanguageId::C)
-                    && target.via_reexport.is_some()
-                {
-                    continue;
-                }
+            for target in index.resolve_import(import).direct_files(import) {
                 let prod_file = normalize_repo_path(&target.file);
                 if prod_file != test_file && index.contains_file(&prod_file) {
                     by_test
@@ -670,23 +660,16 @@ impl RepoScan {
         let mut group_externals: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
 
         for &file in &scope.files {
-            let is_c = LanguageId::from_path(Path::new(file)) == Some(LanguageId::C);
             let src_grp = &file_to_group[file];
             for span in index.file_imports(file) {
                 let res = index.resolve_import(span);
-                for ext in &res.external {
-                    if is_c && ext.via_reexport.is_some() {
-                        continue;
-                    }
+                for ext in res.direct_external(span) {
                     group_externals
                         .entry(src_grp.clone())
                         .or_default()
                         .insert(ext.import.specifier().to_owned());
                 }
-                for target in &res.files {
-                    if is_c && target.via_reexport.is_some() {
-                        continue;
-                    }
+                for target in res.direct_files(span) {
                     let target_file = normalize_repo_path(&target.file);
                     if target_file == file {
                         continue;
@@ -893,13 +876,9 @@ impl RepoScan {
             }
             let mut importers: BTreeMap<(&str, &str), (BTreeSet<&str>, bool)> = BTreeMap::new();
             for file in index.parsed_files() {
-                let is_c = LanguageId::from_path(Path::new(file)) == Some(LanguageId::C);
                 for imp in index.file_imports(file) {
                     let resolution = index.resolve_import(imp);
-                    for target in resolution.files {
-                        if is_c && target.via_reexport.is_some() {
-                            continue;
-                        }
+                    for target in resolution.direct_files(imp) {
                         if target.file == file {
                             continue;
                         }
@@ -1167,31 +1146,25 @@ pub fn render_scan_jsonl(
             }
         }
 
-        let is_c = LanguageId::from_path(Path::new(file)) == Some(LanguageId::C);
         let mut seen_imports: BTreeSet<(String, usize, bool)> = BTreeSet::new();
         let mut seen_externals: BTreeSet<(String, usize)> = BTreeSet::new();
         for span in index.file_imports(file) {
             let res = index.resolve_import(span);
             let line = span.start_line();
-            for target in &res.files {
-                let transitive = target.via_reexport.is_some();
-                if is_c && transitive {
-                    continue;
-                }
+            for target in res.direct_files(span) {
+                let via_reexport = target.via_reexport.is_some();
                 let dst = normalize_repo_path(&target.file);
-                if dst != file && seen_imports.insert((dst.as_ref().to_owned(), line, transitive)) {
+                if dst != file && seen_imports.insert((dst.as_ref().to_owned(), line, via_reexport))
+                {
                     emit(ScanJsonlRecord::Import {
                         from: file,
                         to: dst.as_ref(),
                         line,
-                        via_reexport: transitive,
+                        via_reexport,
                     });
                 }
             }
-            for ext in &res.external {
-                if is_c && ext.via_reexport.is_some() {
-                    continue;
-                }
+            for ext in res.direct_external(span) {
                 let spec = ext.import.specifier();
                 if seen_externals.insert((spec.to_owned(), line)) {
                     emit(ScanJsonlRecord::ExternalImport {
@@ -1249,7 +1222,51 @@ pub fn render_scan_jsonl(
 
 #[cfg(test)]
 mod tests {
-    use super::build_ignore_summary;
+    use super::*;
+    use ael_testkit::TestRepo;
+
+    #[test]
+    fn scan_and_jsonl_count_only_direct_c_headers() {
+        let repo = TestRepo::non_git();
+        repo.write("app/main.c", "#include \"../api/public.h\"\n")
+            .write(
+                "api/public.h",
+                "#include \"../base/types.h\"\n#include <stdio.h>\n",
+            )
+            .write("base/types.h", "typedef int item;\n");
+        let index = SymbolIndex::build(repo.root(), &[]);
+        let scan = RepoScan::from_index(&index);
+        assert_eq!(scan.one_way_edges.items.len(), 2);
+        let [external] = scan.external_imports.items.as_slice() else {
+            panic!("only the API imports a system header");
+        };
+        assert_eq!(external.group, "api");
+        assert_eq!(external.imports, ["stdio.h"]);
+
+        let stream = render_scan_jsonl(
+            &index,
+            &ManifestFacts::default(),
+            &GitBehaviorReport::default(),
+            None,
+            &ScanOptions::default(),
+        );
+        let rows: Vec<serde_json::Value> = stream
+            .lines()
+            .map(|line| serde_json::from_str(line).unwrap())
+            .collect();
+        let imports: Vec<_> = rows
+            .iter()
+            .filter(|row| row["from"] == "app/main.c")
+            .collect();
+        assert_eq!(imports.len(), 1);
+        assert_eq!(imports[0]["to"], "api/public.h");
+        assert_eq!(
+            rows.iter()
+                .filter(|row| row["record_type"] == "external_import")
+                .count(),
+            1
+        );
+    }
 
     #[test]
     fn build_ignore_summary_truncates_long_configured_ignore_lists() {

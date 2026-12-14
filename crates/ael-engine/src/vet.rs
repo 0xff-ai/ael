@@ -8,13 +8,14 @@ use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
+use ael_ast::model::ImportRoute;
 use ael_ast::paths::dir_of;
 use ael_ast::{IgnoreFilter, LanguageId, SymbolIndex, normalize_repo_path};
 use ael_model::{EntityKey, EntityKind, Graph, Workspace};
 use itertools::Itertools as _;
 use serde::{Deserialize, Serialize};
 
-use crate::bound::{BoundWorkspace, ImportPrecedence};
+use crate::bound::BoundWorkspace;
 use crate::error::{EngineError, EngineResult};
 use crate::git::{DEFAULT_GIT_WINDOW, GitBehaviorReport, GitHistoryStatus};
 use crate::ignore::is_cochanged_test_candidate;
@@ -773,34 +774,19 @@ impl VetReport {
             let src_owners = bound.primary_file_components(file);
             for span in index.file_imports(file) {
                 let resolution = index.resolve_import(span);
-                let mut direct_target_comps: BTreeSet<String> = BTreeSet::new();
+                let mut direct_target_comps: BTreeSet<String> = bound
+                    .project_external_imports(resolution.direct_external(span))
+                    .into_keys()
+                    .map(|key| key.id.as_str().to_owned())
+                    .collect();
                 let mut transitive_target_comps: BTreeSet<String> = BTreeSet::new();
 
-                // External components declared in `.ael/`
-                for ext in &resolution.external {
-                    if is_c && ext.via_reexport.is_some() {
-                        continue;
-                    }
-                    for (cmp_key, hit) in bound.import_components_with_paths(span, None) {
-                        if graph
-                            .entities
-                            .get(cmp_key)
-                            .and_then(|e| e.as_component())
-                            .is_some_and(|c| c.external)
-                            && hit.precedence == ImportPrecedence::Primary
-                        {
-                            direct_target_comps.insert(cmp_key.id.as_str().to_owned());
-                        }
-                    }
-                }
-
-                // Workspace file targets
-                for target in &resolution.files {
+                for (target, route) in resolution.reachable_files(span) {
                     let target_file = normalize_repo_path(&target.file);
                     if target_file == file {
                         continue;
                     }
-                    let is_transitive_c = is_c && target.via_reexport.is_some();
+                    let is_transitive_c = route == ImportRoute::TransitiveInclude;
                     if !is_transitive_c {
                         let pair = if file < target_file.as_ref() {
                             (file.to_owned(), target_file.as_ref().to_owned())
