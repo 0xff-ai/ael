@@ -1,13 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import { keyOf } from '../ael/keys';
-import { CheckReport } from '../ael/schema';
-import { fixture, fixtureGraph } from '../testing/live';
-import { CONTENTS, chipLine } from './chips';
-import { findingsOf, relationGroups } from './relations';
+import { fixtureGraph } from '../testing/live';
+import { summarizeFindings } from './FindingsButton';
+import { relationGroups } from './relations';
 
 const self = fixtureGraph('self');
 const redis = fixtureGraph('redis');
-const drift = fixture('scenarios/drift/check.json', CheckReport);
 
 const detail = (graph: typeof self, key: string) => {
   const d = graph.get(key);
@@ -46,88 +44,42 @@ describe('relationGroups', () => {
       }
     }
   });
-
-  it('marks the justifying relations as why', () => {
-    const groups = relationGroups(detail(self, 'component.ael_engine'));
-    const why = groups.filter((g) => g.why).map((g) => g.id);
-    expect(why).toEqual(expect.arrayContaining(['out.satisfies', 'out.preserves', 'in.governs']));
-    expect(why).not.toContain('out.uses');
-  });
 });
 
-describe('chipLine', () => {
-  const engine = detail(self, 'component.ael_engine');
-  const groups = relationGroups(engine);
-  const related = new Set(groups.flatMap((g) => g.refs.map(keyOf)));
-  const bgsave = detail(redis, 'operation.rdb::bgsave_cmd');
-  const findings = findingsOf(drift, 'operation.rdb::bgsave_cmd');
+describe('summarizeFindings', () => {
+  const warning = {
+    entity: null,
+    loc: null,
+    message: '',
+    rule: 'bind/unowned-file',
+    severity: 'warning',
+  } as const;
+  const error = { ...warning, rule: 'bind/broken-anchor', severity: 'error' } as const;
 
-  // UI copy rules: a chip names what it points at in words, never a raw key or a count.
-  it.each(CONTENTS)('%s: every chip is named in words, and none says how many', (content) => {
-    const rawEntityKey =
-      /\b(requirement|constraint|invariant|measure|component|interface|state|operation|flow|config|decision|tradeoff|assumption)\.[a-z_]+/;
-    const number = /(^|\s)\d+(\s|$)/;
-    for (const [d, graph, found] of [
-      [engine, self, []],
-      [bgsave, redis, findings],
-    ] as const) {
-      for (const chip of chipLine(content, d, graph, found).runs.flatMap((r) => r.chips)) {
-        expect(chip.label.length).toBeGreaterThan(3);
-        expect(chip.label).not.toMatch(rawEntityKey);
-        expect(chip.label).not.toMatch(number);
-        expect(chip.text ?? '').not.toMatch(number);
-      }
-    }
+  it('omits empty findings', () => {
+    expect(summarizeFindings([])).toBeUndefined();
   });
 
-  it('kind: one chip per related kind, covering the distinct related entities', () => {
-    const chips = chipLine('kind', engine, self, []).runs.flatMap((r) => r.chips);
-    expect(new Set(chips.map((c) => c.icon)).size).toBe(chips.length);
-    expect(new Set(chips.map((c) => c.icon))).toEqual(
-      new Set([...related].map((k) => k.split('.')[0])),
-    );
-    // One way every relation to that kind runs, else both.
-    const dirs = chips.map((chip) => {
-      const kind = chip.target.slice('kind.'.length);
-      const ways = new Set(
-        groups.filter((g) => g.refs.some((k) => k.kind === kind)).map((g) => g.dir),
-      );
-      expect(chip.dir).toBe(ways.size === 1 ? [...ways][0] : 'both');
-      return chip.dir;
+  it.each([
+    [warning, 'unowned file'],
+    [error, 'broken anchor'],
+  ] as const)('names a single $severity by rule', (finding, text) => {
+    expect(summarizeFindings([finding])).toEqual({
+      tone: finding.severity,
+      label: `${finding.severity}s: ${text}`,
+      text,
     });
-    expect(dirs).toContain('both');
   });
 
-  it('verb: one chip per relation group; names: all when two or fewer, else the first', () => {
-    const chips = chipLine('verb', engine, self, []).runs.flatMap((r) => r.chips);
-    expect(chips.map((c) => c.target)).toEqual(groups.map((g) => g.id));
-    expect(chips.map((c) => c.dir)).toEqual(groups.map((g) => g.dir));
-    for (const chip of chipLine('names', engine, self, []).runs.flatMap((r) => r.chips)) {
-      const n = groups.find((g) => g.id === chip.target)?.refs.length ?? 0;
-      expect(chip.names?.length).toBe(n <= 2 ? n : 1);
-    }
+  it('keeps a repeated rule singular', () => {
+    expect(summarizeFindings([warning, warning])?.text).toBe('unowned file');
   });
 
-  it('split: outgoing run, then incoming run', () => {
-    const { runs } = chipLine('split', engine, self, []);
-    expect(runs.map((r) => r.dir)).toEqual(['out', 'in']);
-  });
-
-  it('why: the why groups, then one chip folding every other relation, both ways', () => {
-    const chips = chipLine('why', engine, self, []).runs.flatMap((r) => r.chips);
-    expect(chips.map((c) => c.target)).toEqual([
-      ...groups.filter((g) => g.why).map((g) => g.id),
-      'all',
-    ]);
-    expect(new Set(groups.filter((g) => !g.why).map((g) => g.dir)).size).toBe(2);
-    expect(chips.at(-1)?.dir).toBe('both');
-  });
-
-  it('puts a state chip first when the entity has findings, named by its rule', () => {
-    const first = chipLine('verb', bgsave, redis, findings).runs[0]?.chips[0];
-    expect(first?.tone).toBe('error');
-    expect(first?.text).toBe('broken anchor');
-    expect(first?.target).toBe('health');
-    expect(first?.dir).toBeUndefined();
+  it('prioritizes errors and lists distinct rules in encounter order', () => {
+    expect(summarizeFindings([warning, error, warning])).toEqual({
+      tone: 'error',
+      label: 'errors: unowned file, broken anchor',
+      text: 'rules',
+    });
   });
 });

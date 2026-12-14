@@ -2,7 +2,6 @@ import { describe, expect, it } from 'vitest';
 import { titleOf } from '../ael/title';
 import { spreadOf } from '../app/subjects/Monograph';
 import { fixtureGraph } from '../testing/live';
-import { placementOf } from './passage';
 import { relationGroups } from './relations';
 import { estimateHeight, searchText } from './window';
 
@@ -15,7 +14,7 @@ const bgsave = (() => {
 
 describe('searchText', () => {
   it('holds the title, the statement and every relation line a placeholder stands for', () => {
-    const text = searchText(bgsave, redis, true, placementOf('full'));
+    const text = searchText(bgsave, redis, true, 'full');
     expect(text).toContain(titleOf(bgsave.entity).text);
     if (bgsave.entity.statement !== '') expect(text).toContain(bgsave.entity.statement);
     const incoming = relationGroups(bgsave).filter((g) => g.dir === 'in');
@@ -23,7 +22,7 @@ describe('searchText', () => {
     for (const g of [...relationGroups(bgsave), ...incoming]) expect(text).toContain(g.verb);
 
     // The margin shows incoming relations instead: the placeholder leaves them out.
-    const withoutIncoming = searchText(bgsave, redis, false, placementOf('full'));
+    const withoutIncoming = searchText(bgsave, redis, false, 'full');
     for (const g of incoming) expect(withoutIncoming).not.toContain(`${g.verb} `);
   });
 });

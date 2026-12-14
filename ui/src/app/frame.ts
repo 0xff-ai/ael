@@ -12,9 +12,9 @@ export const SPEC_PANE = { min: 320, preferred: 460, max: 760 } as const;
 export const MAIN_WIDTH = 704;
 
 /** Below this the top bar is compact. */
-export const SINGLE = 1280;
+const SINGLE = 1280;
 /** Below this the shell is one column: the Explorer is a drawer. */
-export const TABLET = 1024;
+const TABLET = 1024;
 
 export interface ShellLayout {
   /** `drawer`: one column; a button in the top bar opens it over the workspace. */

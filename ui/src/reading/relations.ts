@@ -1,13 +1,7 @@
 // An entity's relations as the reading view shows them: every edge, grouped by direction and
 // relation, each group named by a verb that reads from this entity's side.
 import { byKey, type EntityKey, type EntityKind, keyOf } from '../ael/keys';
-import type {
-  AgentDiagnostic,
-  CheckReport,
-  CoreEdgeRel,
-  Edge,
-  ShowEntityDetail,
-} from '../ael/schema';
+import type { CoreEdgeRel, Edge, ShowEntityDetail } from '../ael/schema';
 import { relationPhrase } from '../document/references';
 
 /** A relation read from its source's side: "BGSAVE reads Keyspace". Kinds may override. */
@@ -54,15 +48,6 @@ const isCore = (rel: string): rel is CoreEdgeRel => Object.hasOwn(ACTIVE, rel);
 export const activeVerb = (rel: string, kind: EntityKind): string =>
   isCore(rel) ? (ACTIVE_BY_KIND[kind]?.[rel] ?? ACTIVE[rel]) : rel.replaceAll('_', ' ');
 
-/** Relations that say why this entity is the way it is, keyed `<dir>.<rel>`. */
-const WHY = new Set([
-  'out.satisfies',
-  'out.preserves',
-  'out.assumes',
-  'out.motivated_by',
-  'in.governs',
-]);
-
 /** Group order: why first, then what the entity does, then what points at it. */
 const REL_ORDER: readonly string[] = [
   'satisfies',
@@ -97,13 +82,12 @@ const REL_ORDER: readonly string[] = [
 ];
 
 export interface RelGroup {
-  /** `<dir>.<rel>`: the inspector target a chip opens (`rel=` in the URL). */
+  /** `<dir>.<rel>`. */
   id: string;
   dir: 'out' | 'in';
   rel: string;
   /** Read from this entity: "reads", "governed by". */
   verb: string;
-  why: boolean;
   /** Distinct entities on the other end, in kind order then id. */
   refs: EntityKey[];
 }
@@ -121,7 +105,7 @@ function groups(dir: 'out' | 'in', kind: EntityKind, edges: readonly Edge[]): Re
       const other = list.map((e) => (dir === 'out' ? e.dst : e.src));
       const refs = [...new Map(other.map((k) => [keyOf(k), k])).values()].sort(byKey);
       const verb = dir === 'in' ? relationPhrase(rel) : activeVerb(rel, kind);
-      return { id: `${dir}.${rel}`, dir, rel, verb, why: WHY.has(`${dir}.${rel}`), refs };
+      return { id: `${dir}.${rel}`, dir, rel, verb, refs };
     });
 }
 
@@ -130,12 +114,6 @@ export const relationGroups = (d: ShowEntityDetail): RelGroup[] => [
   ...groups('out', d.entity.key.kind, d.outgoing ?? []),
   ...groups('in', d.entity.key.kind, d.incoming ?? []),
 ];
-
-/** The check's findings on one entity. */
-export function findingsOf(check: CheckReport | undefined, key: string): AgentDiagnostic[] {
-  if (check === undefined) return [];
-  return check.diagnostics.filter((d) => d.entity !== null && keyOf(d.entity) === key);
-}
 
 /** "broken anchor" for `bind/broken-anchor`. */
 export const ruleWords = (rule: string): string =>

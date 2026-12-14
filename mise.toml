@@ -94,6 +94,7 @@ depends = ["ui-install"]
 run = [
   "bun run --cwd ui typecheck",
   "bun run --cwd ui lint",
+  "bun run --cwd ui test:discovery",
 ]
 
 [tasks.ui-test]

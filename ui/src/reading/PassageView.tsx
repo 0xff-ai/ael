@@ -1,28 +1,24 @@
-// An entity as a passage: DocItem's title treatment around the inline fields (FieldView, in
-// document mode; one-value fields gathered into fact lines), then its findings and its relation
-// lines. A plain click on any reference in it opens that entity in place, below (`Inline`).
+// A passage gathers single values into fact lines. References expand in place below it.
 import type { ReactNode } from 'react';
 import type { Graph } from '../ael/graph';
 import { keyOf } from '../ael/keys';
 import type { Diagnostic, ShowEntityDetail } from '../ael/schema';
 import { titleOf } from '../ael/title';
 import { RefHandlerProvider } from '../atoms';
-import { chipLine } from './chips';
-import { DocItem } from './DocItem';
+import type { Density } from '../document/fields';
+import { DocItem, type ItemStyle } from './DocItem';
 import { Facts, FieldView, isFact } from './FieldView';
+import { FindingsButton } from './FindingsButton';
 import { RelationLines, useExpanding } from './Inline';
-import type { Design } from './options';
-import { type FieldId, type Placement, passage } from './passage';
-import { RelationChips } from './RelationChips';
+import { type FieldId, passage } from './passage';
 
 export interface PassageProps {
   detail: ShowEntityDetail;
   graph: Graph;
-  placement: Placement;
-  design: Pick<Design, 'item' | 'mark' | 'chip' | 'cnt' | 'arr'>;
+  density: Density;
+  item: ItemStyle;
   findings: readonly Diagnostic[];
   selected: boolean;
-  number?: string;
   lead?: 2 | 3 | 4;
   /** True when the enclosing section does not already name this entity's kind. */
   showKind?: boolean;
@@ -50,7 +46,7 @@ function PassageBody({ detail, fields }: { detail: ShowEntityDetail; fields: rea
             <Facts key={r.join()} d={detail} fields={r} />
           ) : (
             <div key={r} data-field={r}>
-              <FieldView d={detail} field={r} mode="doc" />
+              <FieldView d={detail} field={r} />
             </div>
           ),
       )}
@@ -61,32 +57,28 @@ function PassageBody({ detail, fields }: { detail: ShowEntityDetail; fields: rea
 export function Passage({
   detail,
   graph,
-  placement,
-  design,
+  density,
+  item,
   findings,
   selected,
-  number,
   lead,
   showKind,
   onOpen,
   incoming = true,
 }: PassageProps) {
-  const { inline, folded } = passage(detail, placement);
+  const { inline, folded } = passage(detail, density);
   const key = keyOf(detail.entity.key);
   const expanding = useExpanding(graph, [key], incoming);
   // The verdict stays in sight; the relations read as quiet lines below.
-  const state = chipLine(design.cnt, detail, graph, findings, new Set());
   const groups = folded.flatMap((f) => f.groups).filter((g) => incoming || g.dir === 'out');
   const digest =
-    state.runs.length === 0 && groups.length === 0 && expanding.opened === null ? undefined : (
+    findings.length === 0 && groups.length === 0 && expanding.opened === null ? undefined : (
       <div className="flex flex-col gap-1.5">
-        {state.runs.length > 0 && (
-          <RelationChips
-            line={state}
-            style={design.chip}
-            arrow={design.arr}
+        {findings.length > 0 && (
+          <FindingsButton
+            findings={findings}
             label={`Findings on ${titleOf(detail.entity).text}`}
-            onPick={(t) => onOpen?.(t)}
+            onOpen={() => onOpen?.('health')}
           />
         )}
         <RelationLines groups={groups} />
@@ -97,10 +89,8 @@ export function Passage({
     <RefHandlerProvider value={expanding.handler}>
       <DocItem
         detail={detail}
-        style={design.item}
-        mark={design.mark}
+        style={item}
         selected={selected}
-        number={number}
         lead={lead}
         showKind={showKind}
         onOpen={() => onOpen?.()}

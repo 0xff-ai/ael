@@ -7,11 +7,11 @@ import { createContext, use, useMemo } from 'react';
 import { anchorsQuery, diffQuery, staticDemo, useCheckReport } from '../ael/api';
 import { anchoredKeys, type Graph } from '../ael/graph';
 import { keyOf } from '../ael/keys';
-import { DIFF_LETTER, type DiffMark, type MarkData, marksOn } from '../ael/marks';
+import type { DiffMark, MarkData } from '../ael/marks';
 import type { AnchorLockKind, CheckReport, ContextEnvelope, DiffReport } from '../ael/schema';
 import { marksOf, type ShellSearch } from '../ael/search';
 
-export { DIFF_LETTER, type DiffMark, type MarkData, marksOn };
+export type { MarkData };
 
 const NONE: MarkData = { on: new Set() };
 const MarksContext = createContext<MarkData>(NONE);

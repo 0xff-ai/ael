@@ -18,8 +18,9 @@ import type { Graph } from '../ael/graph';
 import { keyOf } from '../ael/keys';
 import { bodyOf, type ShowEntityDetail } from '../ael/schema';
 import { titleOf } from '../ael/title';
+import type { Density } from '../document/fields';
 import { ITEM_SCROLL, itemId } from './DocItem';
-import { type Placement, passage } from './passage';
+import { passage } from './passage';
 import { relationGroups } from './relations';
 
 /** How far past the view, in view heights, passages stay mounted. */
@@ -173,12 +174,12 @@ export function searchText(
   d: ShowEntityDetail,
   graph: Graph,
   incoming: boolean,
-  placement: Placement,
+  density: Density,
 ): string {
   const words = [titleOf(d.entity).text];
   const spec: Readonly<Record<string, unknown>> = bodyOf(d.entity.body).spec;
   const entity: Readonly<Record<string, unknown>> = d.entity;
-  for (const { field, label } of passage(d, placement).inline) {
+  for (const { field, label } of passage(d, density).inline) {
     words.push(label);
     if (field.startsWith('body.')) strings(spec[field.slice(5)], words);
     else if (field in entity) strings(entity[field], words);
@@ -200,7 +201,7 @@ interface WindowedProps {
   /** Relation lines list incoming relations too: the placeholder's words and size follow. */
   incoming: boolean;
   /** What the passage sets inline: the placeholder holds those words. */
-  placement: Placement;
+  density: Density;
   /** The passage leads its section: a heading-size title. */
   lead: boolean;
   /** Mounted whatever the view: the reader's place and its neighbours. */
@@ -213,7 +214,7 @@ export function Windowed({
   detail,
   graph,
   incoming,
-  placement,
+  density,
   lead,
   forced = false,
   children,
@@ -274,7 +275,7 @@ export function Windowed({
         height: held ?? estimateHeight(detail, graph, win?.width() ?? 0, incoming, lead),
       }}
     >
-      {shown ?? searchText(detail, graph, incoming, placement)}
+      {shown ?? searchText(detail, graph, incoming, density)}
     </div>
   );
 }

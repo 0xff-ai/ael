@@ -6,11 +6,11 @@
 // failing the route.
 
 import { z } from 'zod';
-import { THEMES, type Theme } from '../theme/theme';
+import { THEMES } from '../theme/theme';
 import { parseKey } from './keys';
 import { ContextScope } from './schema';
 
-export { THEMES, type Theme };
+export { THEMES };
 
 export const DENSITIES = ['headline', 'prose', 'full'] as const;
 export type Density = (typeof DENSITIES)[number];
