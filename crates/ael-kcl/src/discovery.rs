@@ -6,6 +6,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use ael_model::{Diagnostic, EntityId, EntityKey, EntityKind, PackId, Rule, SourceLoc};
 use kcl_ast::ast::{ConfigExpr, Expr, SchemaExpr, Stmt};
 
+use crate::codegen::PACK_SCHEMAS;
 use crate::layout::ParsedModule;
 
 /// Inheritance index mapping repo-local extension schemas (from `.ael/ext/*.k` or local files)
@@ -144,9 +145,7 @@ impl SchemaHierarchy {
         None
     }
 
-    /// Scan parsed KCL modules for pack record declarations (`security.Label`, `work.Milestone`,
-    /// `work.Item`, and any `.ael/ext/*.k` subclasses) to preserve exact concrete schema names
-    /// and source file/line locations.
+    /// Preserve concrete schema names and locations for built-in pack records and subclasses.
     #[must_use]
     pub fn discover_pack_records(&self, modules: &[ParsedModule]) -> Vec<DiscoveredPackRecord> {
         let mut out = Vec::new();
@@ -204,63 +203,66 @@ pub struct DiscoveredPackRecord {
 }
 
 fn match_builtin_pack_schema(schema_name: &str) -> Option<(PackId, &'static str)> {
-    match schema_name {
-        "security.Label" => Some((PackId::Security, "security.Label")),
-        "work.Milestone" => Some((PackId::Work, "work.Milestone")),
-        "work.Item" => Some((PackId::Work, "work.Item")),
-        _ => {
-            if let Some((prefix, leaf)) = schema_name.rsplit_once('.') {
-                if prefix == "impl" {
-                    return None;
-                }
-                return match leaf {
-                    "Milestone" => Some((PackId::Work, "work.Milestone")),
-                    "Item" => Some((PackId::Work, "work.Item")),
-                    _ => None,
-                };
-            }
-            None
-        }
+    let (prefix, leaf) = schema_name.rsplit_once('.')?;
+    // Work records also support package aliases. Entity and Bind are shared names.
+    let canonical = match (prefix, leaf) {
+        ("impl", _) => return None,
+        (_, "Item") => "work.Item",
+        (_, "Milestone") => "work.Milestone",
+        _ => schema_name,
+    };
+    PACK_SCHEMAS
+        .iter()
+        .find(|spec| spec.base_schema == canonical)
+        .map(|spec| (spec.pack, spec.base_schema))
+}
+
+fn arguments<'a>(
+    schema: &'a SchemaExpr,
+    position: usize,
+    name: &'a str,
+) -> impl Iterator<Item = &'a Expr> {
+    let positional = schema.args.get(position).map(|arg| &arg.node);
+    let named = schema
+        .kwargs
+        .iter()
+        .filter(move |kw| kw.node.arg.node.get_name() == name)
+        .filter_map(|kw| kw.node.value.as_ref().map(|value| &value.node));
+    positional.into_iter().chain(named)
+}
+
+fn string_literal(expr: &Expr) -> Option<&str> {
+    match expr {
+        Expr::StringLit(lit) => Some(&lit.value),
+        _ => None,
     }
 }
 
 fn extract_pack_record_id(schema_expr: &SchemaExpr) -> Option<String> {
-    if let Some(first_arg) = schema_expr.args.first()
-        && let Expr::StringLit(lit) = &first_arg.node
-        && !lit.value.is_empty()
-    {
-        return Some(lit.value.clone());
-    }
-    for kw in &schema_expr.kwargs {
-        if kw.node.arg.node.get_name() == "slug"
-            && let Some(val) = &kw.node.value
-            && let Expr::StringLit(lit) = &val.node
-            && !lit.value.is_empty()
-        {
-            return Some(lit.value.clone());
-        }
-    }
-    if let Some(Expr::StringLit(lit)) = find_config_value(&schema_expr.config.node, "id")
-        && !lit.value.is_empty()
-    {
-        return Some(lit.value.clone());
-    }
-    None
-}
-
-fn schema_argument<'a>(expr: &'a SchemaExpr, position: usize, name: &str) -> Option<&'a Expr> {
-    expr.args.get(position).map(|arg| &arg.node).or_else(|| {
-        expr.kwargs
-            .iter()
-            .filter(|kw| kw.node.arg.node.get_name() == name)
-            .find_map(|kw| kw.node.value.as_ref().map(|value| &value.node))
-    })
+    arguments(schema_expr, 0, "slug")
+        .chain(find_config_value(&schema_expr.config.node, "id"))
+        .filter_map(string_literal)
+        .find(|id| !id.is_empty())
+        .map(str::to_owned)
 }
 
 fn extract_pack_record_target_id(schema_expr: &SchemaExpr) -> Option<String> {
-    let target_expr = schema_argument(schema_expr, 0, "target")
+    let target_expr = arguments(schema_expr, 0, "target")
+        .next()
         .or_else(|| find_config_value(&schema_expr.config.node, "target"))?;
-    extract_component_ref_id(target_expr)
+    let id = extract_component_ref_id(target_expr)?;
+    // Scoped builders encode both slugs in the evaluated target ID.
+    if let Expr::Call(call) = target_expr
+        && let Expr::Selector(selector) = &call.func.node
+        && matches!(
+            selector.attr.node.get_name().as_str(),
+            "operation" | "state" | "config"
+        )
+    {
+        let component = extract_component_ref_id(&selector.value.node)?;
+        return Some(format!("{component}::{id}"));
+    }
+    Some(id)
 }
 
 /// Statically discovered entity metadata prior to KCL evaluation.
@@ -275,60 +277,35 @@ fn extract_entity_id(kind: EntityKind, schema_expr: &SchemaExpr) -> Option<Strin
         kind,
         EntityKind::State | EntityKind::Operation | EntityKind::Config
     ) {
-        let comp_expr = schema_argument(schema_expr, 0, "comp")?;
-        let slug_expr = schema_argument(schema_expr, 1, "slug")?;
-        let comp_id = extract_component_ref_id(comp_expr)?;
-        let Expr::StringLit(slug_lit) = slug_expr else {
-            return None;
-        };
-        if comp_id.is_empty() || slug_lit.value.is_empty() {
+        let comp_id = extract_component_ref_id(arguments(schema_expr, 0, "comp").next()?)?;
+        let slug = string_literal(arguments(schema_expr, 1, "slug").next()?)?;
+        if comp_id.is_empty() || slug.is_empty() {
             return None;
         }
-        return Some(format!("{comp_id}::{}", slug_lit.value));
+        return Some(format!("{comp_id}::{slug}"));
     }
 
-    if let Some(first_arg) = schema_expr.args.first()
-        && let Expr::StringLit(lit) = &first_arg.node
-    {
-        return Some(lit.value.clone());
-    }
-    for kw in &schema_expr.kwargs {
-        if kw.node.arg.node.get_name() == "slug"
-            && let Some(val) = &kw.node.value
-            && let Expr::StringLit(lit) = &val.node
-        {
-            return Some(lit.value.clone());
-        }
-    }
-    None
+    arguments(schema_expr, 0, "slug")
+        .find_map(string_literal)
+        .map(str::to_owned)
 }
 
 fn extract_component_ref_id(expr: &Expr) -> Option<String> {
-    match expr {
-        Expr::Call(call) => {
-            if let Some(first_arg) = call.args.first()
-                && let Expr::StringLit(lit) = &first_arg.node
-            {
-                return Some(lit.value.clone());
-            }
-            for kw in &call.keywords {
-                if matches!(kw.node.arg.node.get_name().as_str(), "slug" | "id")
-                    && let Some(val) = &kw.node.value
-                    && let Expr::StringLit(lit) = &val.node
-                {
-                    return Some(lit.value.clone());
-                }
-            }
-            None
-        }
-        Expr::Schema(s) => {
-            if let Some(Expr::StringLit(lit)) = find_config_value(&s.config.node, "id") {
-                return Some(lit.value.clone());
-            }
-            None
-        }
+    let id = match expr {
+        Expr::Call(call) => call
+            .args
+            .first()
+            .and_then(|arg| string_literal(&arg.node))
+            .or_else(|| {
+                call.keywords
+                    .iter()
+                    .filter(|kw| matches!(kw.node.arg.node.get_name().as_str(), "slug" | "id"))
+                    .find_map(|kw| string_literal(&kw.node.value.as_ref()?.node))
+            }),
+        Expr::Schema(schema) => string_literal(find_config_value(&schema.config.node, "id")?),
         _ => None,
-    }
+    };
+    id.map(str::to_owned)
 }
 
 fn find_config_value<'a>(expr: &'a Expr, key_name: &str) -> Option<&'a Expr> {

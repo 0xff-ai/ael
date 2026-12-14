@@ -795,7 +795,7 @@ export const MergedImplBinding = z.strictObject({
 });
 export type MergedImplBinding = z.infer<typeof MergedImplBinding>;
 
-export const PackId = z.enum(['security', 'work']);
+export const PackId = z.enum(['data', 'security', 'work']);
 export type PackId = z.infer<typeof PackId>;
 
 export const PackRecord = z.strictObject({

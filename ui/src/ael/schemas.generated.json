@@ -1928,7 +1928,7 @@
       },
       "PackId": {
         "description": "Built-in opt-in AEL pack identifiers enabled via `[ael] packs = [...]`.",
-        "enum": ["security", "work"],
+        "enum": ["data", "security", "work"],
         "type": "string"
       },
       "PackRecord": {
@@ -7367,7 +7367,7 @@
       },
       "PackId": {
         "description": "Built-in opt-in AEL pack identifiers enabled via `[ael] packs = [...]`.",
-        "enum": ["security", "work"],
+        "enum": ["data", "security", "work"],
         "type": "string"
       },
       "PackRecord": {
@@ -10604,7 +10604,7 @@
       },
       "PackId": {
         "description": "Built-in opt-in AEL pack identifiers enabled via `[ael] packs = [...]`.",
-        "enum": ["security", "work"],
+        "enum": ["data", "security", "work"],
         "type": "string"
       },
       "PackRecord": {

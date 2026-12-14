@@ -5,6 +5,7 @@
 //! bundled `.scm` Tree-sitter queries in a single parse pass per file, and resolves
 //! language-specific imports to indexed repository-relative files.
 
+mod fields;
 pub mod git;
 pub mod index;
 pub mod langs;
@@ -13,6 +14,7 @@ pub mod paths;
 pub mod query;
 mod repo_files;
 
+pub use crate::fields::{FieldInfo, extract_type_fields};
 pub use crate::git::{repo_source_files, symbols_touching_lines, workdir_prefix};
 pub use crate::index::{
     FileUpdate, FileUpdateMode, ImportResolveCtx, SymbolIndex, VerificationIndex,

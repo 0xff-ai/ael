@@ -213,7 +213,7 @@
         "crates::ael-kcl::tests::it::ontology_parity::all_ontology_string_unions_match_ael_model_enums": {
           "file": "crates/ael-kcl/tests/it/ontology_parity.rs",
           "signature_hash": "5fd1368276074d85f4c97d2534de8d5188a76bac13764a95b56e881c79c32134",
-          "body_hash": "5dc5a24549e59ee03c543c59007c0b3ae84d4f14ce614a758160ecd4f0cc6077"
+          "body_hash": "8f40961c26346da9b88cc6d520e1858d1a28e0f0241b392e3684c16de37a895f"
         },
         "crates::ael-kcl::tests::it::ontology_parity::embedded_ontology_and_pack_files_match_disk": {
           "file": "crates/ael-kcl/tests/it/ontology_parity.rs",
@@ -381,7 +381,7 @@
         },
         "crates::ael-kcl::src::codegen::PACK_FILES": {
           "file": "crates/ael-kcl/src/codegen.rs",
-          "signature_hash": "b90797a06759a264b8d8b3cd7552227d08c26dfb9348593f53fefa6e16a3a4e7"
+          "signature_hash": "70bafd5dd20ce5a41d066e111259de74aee581171ec09ea86aaa81282e68a0cb"
         }
       },
       "verifier_symbols": {

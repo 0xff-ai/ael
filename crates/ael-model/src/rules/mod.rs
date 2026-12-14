@@ -2,6 +2,7 @@
 
 mod call;
 mod config_gate;
+mod data;
 mod effect;
 mod forbidden;
 mod invariant;
@@ -42,6 +43,9 @@ impl<'a> RuleRunner<'a> {
         self.check_state_access();
         if self.graph.enabled_packs.contains(&PackId::Security) {
             self.check_taint();
+        }
+        if self.graph.enabled_packs.contains(&PackId::Data) {
+            self.check_data();
         }
         if self.graph.enabled_packs.contains(&PackId::Work) {
             self.check_work();
