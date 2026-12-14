@@ -16,7 +16,7 @@ pub use ael_model::views::{
     DecisionRefDto, EffectForbidDto, FileKind, ForbidRuleDto, ItemError, ItemErrorCode,
     OperationContractDto, OwnerRef, PinState, ScopeLevel, ScopedRuleDto,
 };
-use ael_model::{EdgeRel, EntityKey, EntityKind, ForbiddenOrigin, Graph, Pinfile, VerifierRef};
+use ael_model::{EdgeRel, EntityKey, EntityKind, Graph, Pinfile, VerifierRef};
 use fs_err as fs;
 use serde::{Deserialize, Serialize};
 
@@ -145,7 +145,6 @@ struct ContractWorkspace<'b, 'a> {
     pin: Option<&'b Pinfile>,
     root: Option<PathBuf>,
     ignore: IgnoreFilter,
-    forbidden: BTreeMap<EntityKey, BTreeMap<EntityKey, ForbiddenOrigin>>,
 }
 
 struct FileAnchors<'a> {
@@ -223,7 +222,6 @@ impl<'b, 'a> ContractWorkspace<'b, 'a> {
             pin,
             root,
             ignore: effective_ignore_filter(&custom),
-            forbidden: bound.graph().forbidden_component_origins(),
         })
     }
 
@@ -508,13 +506,21 @@ impl<'b, 'a> ContractWorkspace<'b, 'a> {
 
     fn forbids(&self, owners: &BTreeSet<&EntityKey>) -> Vec<ForbidRuleDto> {
         let mut rules = BTreeMap::new();
+        let graph = self.bound.graph();
         for owner in owners {
-            for (target, origin) in &self.forbidden[*owner] {
+            for target in graph
+                .entities
+                .keys()
+                .filter(|key| key.kind == EntityKind::Component)
+            {
+                let Some(origin) = graph.forbidden_component_origin(owner, target) else {
+                    continue;
+                };
                 // Apply the self-edge exemption before grouping by the declaration.
                 if target != *owner {
                     rules
-                        .entry((origin.entry.key(), &origin.declared_by))
-                        .or_insert(&origin.entry);
+                        .entry((origin.entry.key(), origin.declared_by.clone()))
+                        .or_insert(origin.entry);
                 }
             }
         }

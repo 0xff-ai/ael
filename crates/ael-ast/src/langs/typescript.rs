@@ -150,6 +150,11 @@ impl LanguageSpec for TypeScriptLang {
                         ts_statement_is_type_only(node, src)
                     };
                     let bindings = ts_bindings(node, src);
+                    let named_imports = if tag == "import" {
+                        ts_named_imports(node, src)
+                    } else {
+                        Vec::new()
+                    };
                     let type_only_names = match &bindings {
                         Some(TypeScriptBindings::Import(names)) if !type_only => {
                             let values = ts_import_names(node, src, true);
@@ -170,6 +175,7 @@ impl LanguageSpec for TypeScriptLang {
                             raw: spec,
                             normalized,
                             bindings,
+                            named_imports,
                             type_only_names,
                             type_only,
                         }
@@ -245,6 +251,7 @@ pub(crate) fn resolve_request(ctx: &ImportResolveCtx<'_>, import: &ImportRef) ->
             bindings,
             type_only_names,
             type_only,
+            ..
         } => (
             raw,
             normalized,
@@ -414,6 +421,31 @@ fn ts_import_names<'a>(
         }
     }
     names
+}
+
+fn ts_named_imports(node: Node<'_>, src: &[u8]) -> Vec<String> {
+    let mut cursor = node.walk();
+    let Some(clause) = node
+        .named_children(&mut cursor)
+        .find(|child| child.kind() == "import_clause")
+    else {
+        return Vec::new();
+    };
+    let mut cursor = clause.walk();
+    let Some(named) = clause
+        .named_children(&mut cursor)
+        .find(|child| child.kind() == "named_imports")
+    else {
+        return Vec::new();
+    };
+    let mut cursor = named.walk();
+    named
+        .named_children(&mut cursor)
+        .filter_map(|specifier| {
+            let name = specifier.child_by_field_name("name")?;
+            ts_export_name(name, src).map(str::to_owned)
+        })
+        .collect()
 }
 
 fn ts_bindings(node: Node<'_>, src: &[u8]) -> Option<TypeScriptBindings> {

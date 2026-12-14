@@ -800,6 +800,56 @@ impl Graph {
         visited
     }
 
+    /// Find the highest-precedence forbidden origin for one component-to-component pair.
+    ///
+    /// Unlike [`Self::forbidden_component_origins`], this resolves only the requested pair and
+    /// does not materialize the inherited, subtree-expanded map for the entire graph.
+    #[must_use]
+    pub fn forbidden_component_origin(
+        &self,
+        source: &EntityKey,
+        target: &EntityKey,
+    ) -> Option<ForbiddenOrigin> {
+        if source.kind != EntityKind::Component {
+            return None;
+        }
+        type OriginRank = (usize, usize, EntityKey, EntityKey);
+
+        let target_ancestors = self.component_ancestors(target);
+        let mut best: Option<(OriginRank, ForbiddenOrigin)> = None;
+        for (source_depth, ancestor) in self.component_ancestors(source).into_iter().enumerate() {
+            let Some(component) = self.entities.get(&ancestor).and_then(Entity::as_component)
+            else {
+                continue;
+            };
+            for entry in &component.forbids {
+                let declared_target = entry.target.key();
+                let Some(target_depth) = target_ancestors
+                    .iter()
+                    .position(|key| key == &declared_target)
+                else {
+                    continue;
+                };
+                let rank = (
+                    source_depth,
+                    target_depth,
+                    ancestor.clone(),
+                    declared_target,
+                );
+                if best.as_ref().is_none_or(|(previous, _)| rank < *previous) {
+                    best = Some((
+                        rank,
+                        ForbiddenOrigin {
+                            declared_by: ancestor.clone(),
+                            entry: entry.clone(),
+                        },
+                    ));
+                }
+            }
+        }
+        best.map(|(_, origin)| origin)
+    }
+
     /// Compute the inherited, subtree-expanded forbidden component map with declaring provenance
     /// for every `Component`.
     ///

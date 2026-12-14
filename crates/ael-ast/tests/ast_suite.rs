@@ -3585,3 +3585,34 @@ describe.concurrent.only("valid", () => it.concurrent.skip("nested", fn));
         "!duplicate !invalid !conflict Function:leaf Function:valid::nested",
     );
 }
+
+#[rstest]
+#[case::named_aliases_and_default_clause(
+    r#"import Default, { original as local, default as namedDefault, "x-y" as stringName } from 'pkg';"#,
+    &[
+        "original",
+        "default",
+        "x-y",
+    ]
+)]
+#[case::type_declaration("import type { TypeName as Local } from 'pkg';", &["TypeName"])]
+#[case::type_specifier("import { type TypeName, value as local } from 'pkg';", &["TypeName", "value"])]
+#[case::default_clause("import Default from 'pkg';", &[])]
+#[case::namespace("import * as Namespace from 'pkg';", &[])]
+#[case::side_effect("import 'pkg';", &[])]
+#[case::reexport("export { original as renamed } from 'pkg';", &[])]
+#[case::dynamic("import('pkg');", &[])]
+fn typescript_import_metadata_preserves_named_specifiers(
+    #[case] source: &str,
+    #[case] expected: &[&str],
+) {
+    let index = index_with(&[("consumer.ts", source)]);
+    let spans: Vec<_> = index.file_imports("consumer.ts").collect();
+    assert_eq!(spans.len(), 1);
+    let actual = match spans[0].import_ref().unwrap() {
+        ImportRef::TypeScriptPath { named_imports, .. } => named_imports.clone(),
+        ImportRef::RelativePath { .. } => Vec::new(),
+        other => panic!("unexpected import: {other:?}"),
+    };
+    assert_eq!(actual, expected);
+}

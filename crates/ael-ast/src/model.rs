@@ -463,6 +463,9 @@ pub enum ImportRef {
         raw: String,
         normalized: Option<RepoPath>,
         bindings: Option<TypeScriptBindings>,
+        /// Original names in a TypeScript import's named clause, including aliased specifiers.
+        /// Excludes default/namespace imports, re-exports, and dynamic imports.
+        named_imports: Vec<String>,
         /// Named imports that appear only as type specifiers in a mixed import.
         type_only_names: Vec<String>,
         /// Whether the request references only types.

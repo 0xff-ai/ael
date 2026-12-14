@@ -18,8 +18,8 @@ use rstest::rstest;
 use serde_json::{Value, json};
 
 use crate::{
-    accepted_opts, accepted_strict_opts, assert_diag, bind_owns, bind_symbols, empty_bind, entity,
-    frozen_head_opts, graph, strict_opts,
+    accepted_opts, accepted_strict_opts, assert_diag, assert_no_rule, bind_owns, bind_symbols,
+    empty_bind, entity, frozen_head_opts, graph, strict_opts,
 };
 
 const KCL_IMPORTS: &str = "import ael\nimport ael.impl\nimport ael.ref";
@@ -1592,6 +1592,75 @@ impl.Bind(ref.component("target")) { owns = [impl.glob("src/target.ts")] }
         original
             .fix_in_code
             .contains("precedent: src/caller/c_good.ts:1")
+    );
+}
+
+#[test]
+fn live_forbidden_import_checks_track_source_and_spec_refreshes() {
+    let spec = r#"
+ael.Component("caller") { title = "Fixture", statement = "Caller.", forbids = [ref.component("target")] }
+ael.Component("helper") { title = "Fixture", statement = "Helper." }
+ael.Component("target") { title = "Fixture", statement = "Target." }
+impl.Bind(ref.component("caller")) { owns = [impl.glob("src/**")] }
+impl.Bind(ref.component("helper")) { owns = [impl.glob("helper.ts")] }
+impl.Bind(ref.component("target")) { owns = [impl.glob("target.ts")] }
+"#;
+    let mut fixture = DriftFixture::new(
+        spec,
+        &[
+            (
+                "src/caller.ts",
+                "import { run } from '../helper';\nexport const value = run;\n",
+            ),
+            ("helper.ts", "export const run = 1;\n"),
+            ("target.ts", "export const run = 1;\n"),
+        ],
+    );
+
+    assert_no_rule(
+        fixture.check(&CheckOptions::default()).diagnostics(),
+        Rule::ArchForbiddenDep,
+        "initial allowed import",
+    );
+
+    fixture.write(
+        "src/caller.ts",
+        "import { run as targetRun } from '../target';\nexport const value = targetRun;\n",
+    );
+    assert_diag(
+        fixture.check(&CheckOptions::default()).diagnostics(),
+        Rule::ArchForbiddenDep,
+        None,
+        "",
+        "source edit introduces violation",
+    );
+
+    fixture.write(
+        "src/caller.ts",
+        "import { run } from '../helper';\nexport const value = run;\n",
+    );
+    assert_no_rule(
+        fixture.check(&CheckOptions::default()).diagnostics(),
+        Rule::ArchForbiddenDep,
+        "source edit removes violation",
+    );
+
+    fixture.spec(
+        r#"
+ael.Component("caller") { title = "Fixture", statement = "Caller.", forbids = [ref.component("target"), ref.component("helper")] }
+ael.Component("helper") { title = "Fixture", statement = "Helper." }
+ael.Component("target") { title = "Fixture", statement = "Target." }
+impl.Bind(ref.component("caller")) { owns = [impl.glob("src/**")] }
+impl.Bind(ref.component("helper")) { owns = [impl.glob("helper.ts")] }
+impl.Bind(ref.component("target")) { owns = [impl.glob("target.ts")] }
+"#,
+    );
+    assert_diag(
+        fixture.check(&CheckOptions::default()).diagnostics(),
+        Rule::ArchForbiddenDep,
+        None,
+        "",
+        "spec edit introduces violation",
     );
 }
 
