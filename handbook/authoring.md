@@ -42,10 +42,10 @@ Trace a request from acceptance through scheduling, visibility, persistence and 
 - Give each distinct caller response an entry in `errors`. A validation failure can leave storage unchanged. A sync failure can leave a complete append on disk. Explain how to check for that append before retrying.
 - Separate claims that can fail independently. Link an operation to each invariant it protects with `preserves`. A conditional invariant repeated as an unconditional `post` would promise too much.
 
-## Checked, locked or reviewed
+## Checked, pinned or reviewed
 
 - **Checked.** `ael doc rules` lists everything the engine compares with the code. Schema `check:` blocks, including those in `.ael/ext/`, validate declarations without reading source code.
-- **Locked.** AEL knows that an anchored signature, a verifier or a labeled section exists and has not changed. It does not know that a test passes. When you report on a change, say whether the verifiers ran.
+- **Pinned.** AEL knows that an anchored signature, a verifier or a labeled section exists and has not changed. It does not know that a test passes. When you report on a change, say whether the verifiers ran.
 - **Reviewed.** Ordering, partial failure, retries, idempotency, and every `pre`, `post` and `statement` are prose. Confirm them against the source.
 
 ## Binding claims to code and tests

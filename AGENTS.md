@@ -13,11 +13,11 @@ This repository dogfoods AEL. Use `ael` itself rather than relying on prose for 
 
 ## Repository layout
 
-- `crates/` — Unix-only Rust workspace (core crates, CLI/daemon, WASI compiler, and dev-only `ael-testkit`).
+- `crates/` — Rust workspace (core crates, CLI/daemon, WASI compiler, and dev-only `ael-testkit`).
 - `ui/` — Workbench web UI (TypeScript, Vite, Vitest, Playwright).
 - `schema/` — Built-in KCL schemas and packs.
 - `skills/` — Coding agent skill installed by `ael setup`.
-- `.ael/` — This repository's own specification and lockfile.
+- `.ael/` — This repository's own specification and pin file.
 
 ## Commands
 
@@ -25,7 +25,7 @@ Tooling is pinned by `mise.toml` and `rust-toolchain.toml` (`mise install` once;
 
 - **Rust tests:** `mise run test -- -p <crate> -E 'test(<substring>)'`
 - **UI tests:** `mise run ui-test` (builds `ael` first)
-- **CI checks:** `mise run ci` (pass `-- --no-e2e` while iterating, or `-- --spec-only` for spec/lock checks)
+- **CI checks:** `mise run ci` (pass `-- --no-e2e` while iterating, or `-- --spec-only` for spec and pin checks)
 
 ## Testing rules
 

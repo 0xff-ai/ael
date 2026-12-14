@@ -1,10 +1,10 @@
 # Workflow
 
-Before editing, run `ael contract <file>`. Afterward, run the tests that guard the affected claims and `ael check`. If a coding task requires changing the committed spec or a locked verifier, stop and show the human reviewer the affected rule and proposed change. Leave acceptance and re-locking to the reviewer.
+Before editing, run `ael contract <file>`. Afterward, run the tests that guard the affected claims and `ael check`. If a coding task requires changing the committed spec or a pinned verifier, stop and show the human reviewer the affected rule and proposed change. Leave acceptance and re-pinning to the reviewer.
 
 ## Changing the spec
 
-`ael check` compares `.ael/` with the base revision, normally `HEAD`. When the base contains a spec, an unaccepted edit exits 3 (`spec/readonly`). Inspect `git diff HEAD -- .ael/` for the text and `ael diff` for the effect on the design and lock.
+`ael check` compares `.ael/` with the base revision, normally `HEAD`. When the base contains a spec, an unaccepted edit exits 3 (`spec/readonly`). Inspect `git diff HEAD -- .ael/` for the text and `ael diff` for the effect on the design and pins.
 
 **For human reviewers only.** Accept an intentional edit after reviewing the diff. Each route has a different scope.
 
@@ -16,18 +16,26 @@ Before editing, run `ael contract <file>`. Afterward, run the tests that guard t
 
 Acceptance applies only to the spec edit. All other rules still apply. When renaming an entity, update references in the same commit. Stable statements or bindings help `ael history` trace the old ID. Delete obsolete claims.
 
-## Locking
+## Pinning
 
-A `drift/*` error blocks the check. Investigate the changed signature, verifier or `@ael-label` section. A `verify/rerun-required` warning calls for running the affected tests. A `lock/needs-update` warning means the lock needs refreshing, for example after adding a binding. Warnings fail `--strict`.
+Use these commands to see what AEL has pinned before reviewing a change.
 
-Run `ael lock` for intentional changes and review each delta. Here is the excerpt it prints after an edit to a bound test file.
+| Command | What to look for |
+| --- | --- |
+| `ael map` | The header reports `pins: present`, `pins: missing` or `pins: unreadable`. Presence alone does not verify the pins. |
+| `ael inspect <id> --full` | Anchor badges identify the pinned content with `[PINNED: signature]`, `[PINNED: verifier]` or `[PINNED: label]`. |
+| `ael contract <file>` | Check each signature for `no pin file`, `not pinned yet`, `signature pinned` or `signature differs from pins`. |
 
-```text title="ael lock"
+A `drift/*` error blocks the check. Investigate the changed signature, verifier or `@ael-label` section. A `verify/rerun-required` warning calls for running the affected tests. A `pin/needs-update` warning means the pin file needs refreshing, for example after adding a binding. Warnings fail `--strict`.
+
+Run `ael pin` for intentional changes and review each delta. Here is the excerpt it prints after an edit to a bound test file.
+
+```text title="ael pin"
 delta:     1 changed (review each one)
   - verifier file `src/storage/wal.test.ts` on `operation.storage::append` (updated)
 ```
 
-Open the test diff. In this example the edit emptied the test body. Restore the test and run it before deciding whether the lock needs to change. Review `.ael/ael.lock` like any other spec edit. `ael diff` marks re-locked items as requiring review.
+Open the test diff. In this example the edit emptied the test body. Restore the test and run it before deciding whether the pin file needs to change. Review `.ael/ael.pins` like any other spec edit. `ael diff` marks re-pinned items as requiring review.
 
 ## The CI gate
 

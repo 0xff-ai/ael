@@ -20,13 +20,13 @@ Run `ael contract <file>` before editing to see the file's owner, restrictions a
 
 AEL checks field types, references and the rules in `ael doc rules`. It sees dependencies in indexed imports and declared relationships. A dependency injected at runtime can escape both. See `ael doc languages` for the languages AEL indexes.
 
-`ael lock` records anchored signatures, verifiers and `@ael-label` sections. A change to a locked item raises a drift error. A function body can change under the same signature, and an unchanged test can still fail. Review ordering, failure behavior and other prose against the implementation.
+`ael pin` records anchored signatures, verifiers and `@ael-label` sections. A change to a pinned item raises a drift error. A function body can change under the same signature, and an unchanged test can still fail. Review ordering, failure behavior and other prose against the implementation.
 
 ## Who accepts changes
 
-When the base revision contains `.ael/`, an unaccepted change under it exits 3 (`spec/readonly`). The base defaults to `HEAD`. Replacing the lock changes the spec too. During coding tasks, agents leave the spec and locked verifiers alone and bring any required change to a human reviewer.
+When the base revision contains `.ael/`, an unaccepted change under it exits 3 (`spec/readonly`). The base defaults to `HEAD`. Updating the pin file changes the spec too. During coding tasks, agents leave the spec and pinned verifiers alone and bring any required change to a human reviewer.
 
-Require Code Owner review for changes to `/.ael/` and the CI gate. Human reviewers can find acceptance commands, lock review guidance and CI setup in `ael doc workflow`.
+Require Code Owner review for changes to `/.ael/` and the CI gate. Human reviewers can find acceptance commands, guidance on reviewing pins and CI setup in `ael doc workflow`.
 
 ## Layout
 
@@ -37,7 +37,7 @@ Require Code Owner review for changes to `/.ael/` and the CI gate. Human reviewe
 ├── <subsystem>/*.k    # local entities and bindings
 ├── ext/*.k            # repo-local schema extensions
 ├── changes/<slug>.k   # one active migration
-├── ael.lock           # written by ael lock
+├── ael.pins           # written by ael pin
 └── .gen/              # generated schemas, excluded from commits
 ```
 

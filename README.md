@@ -239,7 +239,7 @@ The day-to-day loop is three commands:
 
 1. **Orient before editing:** `ael contract <file>` prints the component owner, forbidden imports, governing decisions, and verifiers for that file.
 2. **Verify after editing:** `ael check` validates `.ael/` and compares it against your source ASTs deterministically.
-3. **Lock and review changes:** `ael lock` updates `.ael/ael.lock` when locked signatures or bound tests intentionally change; CI reports the differences for code owners to review.
+3. **Pin and review changes:** `ael pin` updates `.ael/ael.pins` when pinned signatures or bound tests intentionally change; CI reports the differences for code owners to review.
 
 ### Spec layers
 
@@ -277,7 +277,7 @@ See `ael doc overview` for `.ael/` directory layout and multi-file subsystem spl
 
 ## Trust model
 
-Once `.ael/` is committed, it is read-only. Editing `.ael/` makes `ael check` exit `3` until explicitly accepted (via `[y/N]`, `ael check --allow-spec-edit`, or `git -c ael.allowSpecEdit=true commit`). Bound tests are protected the same way: changing one fails until `ael lock` rewrites `.ael/ael.lock`, which itself requires spec acceptance.
+Once `.ael/` is committed, it is read-only. Editing `.ael/` makes `ael check` exit `3` until explicitly accepted (via `[y/N]`, `ael check --allow-spec-edit`, or `git -c ael.allowSpecEdit=true commit`). Bound tests are protected the same way: changing one fails until `ael pin` rewrites `.ael/ael.pins`, which itself requires spec acceptance.
 
 Local acceptance is self-declared. An agent with shell access can pass `--allow-spec-edit`. Real enforcement happens in review: run `ael check --allow-spec-edit --strict` in CI against the target branch's merge base, and protect `.ael/` and `.github/` with `CODEOWNERS`. Run `ael doc workflow` for the CI setup.
 
@@ -287,13 +287,13 @@ AEL checks only what is declared, bound, and statically observable:
 
 - **Does not run tests.** AEL resolves and hashes bound verifiers; your test runner still executes them.
 - **Does not prove prose.** `statement`, `pre`, and `post` are reviewed by people and agents, not formally proved.
-- **Locks signatures, not bodies.** Editing a locked function's body passes unless covered by `@ael-label` or a bound test.
+- **AEL pins function signatures.** Editing the body alone passes unless covered by `@ael-label` or a bound test.
 - **Static imports only.** Dependencies passed dynamically at runtime are not seen.
 - **Anything unbound is unchecked.** An invariant with no `verified_by` binding is a sentence.
 
 ## Language support
 
-Architecture modeling (`.ael/`), file-level bindings (`impl.file`, `impl.glob`), `@ael-label` sections, and Git churn/co-change work in **any language**. Built-in language support adds static import boundaries, symbol resolution, and signature locking:
+Architecture modeling (`.ael/`), file-level bindings (`impl.file`, `impl.glob`), `@ael-label` sections, and Git churn/co-change work in **any language**. Built-in language support adds static import boundaries, symbol resolution, and signature pinning:
 
 | Language | Coverage | Notes |
 | --- | --- | --- |
