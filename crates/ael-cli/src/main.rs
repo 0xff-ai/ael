@@ -91,9 +91,9 @@ fn exit_codes_help() -> String {
     after_help = exit_codes_help()
 )]
 struct Cli {
-    /// Repository root.
-    #[arg(long, global = true, default_value = ".")]
-    root: PathBuf,
+    /// Repository root. Defaults to the nearest .ael workspace in this Git worktree.
+    #[arg(long, global = true)]
+    root: Option<PathBuf>,
 
     /// Run in-process without the worktree daemon (also `AEL_NO_DAEMON=1`).
     #[arg(long, global = true, overrides_with = "no_daemon")]
@@ -541,19 +541,75 @@ enum Commands {
     },
 }
 
+fn workspace_root(cli: &mut Cli) -> Result<PathBuf> {
+    if let Some(root) = cli.root.take() {
+        return Ok(root);
+    }
+    if matches!(cli.command, Commands::Hook { .. }) {
+        return Ok(".".into());
+    }
+    let cwd = std::env::current_dir()?;
+    let Some(top) = GitRepo::discover_worktree_root(&cwd) else {
+        return Ok(cwd);
+    };
+    for dir in cwd.ancestors().take_while(|dir| dir.starts_with(&top)) {
+        let spec = dir.join(".ael");
+        match spec.symlink_metadata() {
+            Err(err) if err.kind() == io::ErrorKind::NotFound => continue,
+            Err(err) => return Err(err).with_context(|| format!("reading {}", spec.display())),
+            Ok(meta) if !meta.is_dir() => anyhow::bail!(
+                "{} must be a directory, not a symlink or file",
+                spec.display()
+            ),
+            Ok(_) => {}
+        }
+        if dir != cwd {
+            let prefix = cwd.strip_prefix(dir)?;
+            // Only command-line paths are cwd-relative. Piped findings are workspace-relative.
+            match &mut cli.command {
+                Commands::Init { .. } => anyhow::bail!(
+                    "existing workspace at {}. Use `ael --root . init` to create a nested workspace",
+                    spec.display()
+                ),
+                Commands::Contract(args) => {
+                    for file in &mut args.files {
+                        if file != "-" {
+                            *file = prefix
+                                .join(&*file)
+                                .into_os_string()
+                                .into_string()
+                                .map_err(|_| anyhow::anyhow!("file path is not UTF-8"))?;
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+        return Ok(dir.to_owned());
+    }
+    Ok(cwd)
+}
+
 fn main() -> ExitCode {
-    let cli = Cli::parse();
+    let mut cli = Cli::parse();
+    let root = match workspace_root(&mut cli) {
+        Ok(root) => root,
+        Err(err) => {
+            eprintln!("error: {err:#}");
+            return ExitCode::from(USAGE_OR_LOOKUP_EXIT_CODE);
+        }
+    };
     let use_daemon = !cli.no_daemon && !env_flag("AEL_NO_DAEMON");
 
     match cli.command {
-        Commands::Setup(args) => match setup::run(&cli.root, args) {
+        Commands::Setup(args) => match setup::run(&root, args) {
             Ok(code) => code,
             Err(err) => {
                 setup::print_error(format_args!("{err:#}"));
                 command_error_exit(&err, CommandFailurePolicy::Default)
             }
         },
-        Commands::Watch(args) => match watch::run(&cli.root, args) {
+        Commands::Watch(args) => match watch::run(&root, args) {
             Ok(code) => code,
             Err(err) => {
                 eprintln!("error: {err:#}");
@@ -601,7 +657,7 @@ fn main() -> ExitCode {
             };
             let effective_idle = idle_secs.unwrap_or(if uds_only { DEFAULT_IDLE_SECS } else { 0 });
             match run_daemon_blocking(DaemonRunConfig {
-                root: cli.root,
+                root,
                 workspaces,
                 mode,
                 idle_secs: effective_idle,
@@ -627,7 +683,7 @@ fn main() -> ExitCode {
                 _ => CommandFailurePolicy::Default,
             };
             let mut output = Vec::new();
-            let result = dispatch(&cli.root, other, use_daemon, &mut output).and_then(|code| {
+            let result = dispatch(&root, other, use_daemon, &mut output).and_then(|code| {
                 let mut stdout = io::stdout().lock();
                 match stdout.write_all(&output).and_then(|()| stdout.flush()) {
                     Ok(()) => Ok(code),
@@ -751,7 +807,9 @@ fn dispatch(
             Err(ref err @ EngineError::UnknownTopic(ref topic)) => {
                 eprintln!("error: {err}");
                 if topic.trim().eq_ignore_ascii_case("skill") {
-                    eprintln!("Use `ael skill list` or `ael skill show <understand|init|edit|code>`.");
+                    eprintln!(
+                        "Use `ael skill list` or `ael skill show <understand|init|edit|code>`."
+                    );
                 }
                 Ok(ExitCode::from(USAGE_OR_LOOKUP_EXIT_CODE))
             }
