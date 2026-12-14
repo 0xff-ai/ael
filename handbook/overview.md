@@ -26,9 +26,7 @@ AEL checks field types, references and the rules in `ael doc rules`. It sees dep
 
 When the base revision contains `.ael/`, an unaccepted change under it exits 3 (`spec/readonly`). The base defaults to `HEAD`. Replacing the lock changes the spec too. During coding tasks, agents leave the spec and locked verifiers alone and bring any required change to a human reviewer.
 
-**Human reviewers only.** After reviewing the diff, a reviewer can accept a spec edit for one check with `ael check --allow-spec-edit`, for a commit with `git -c ael.allowSpecEdit=true commit`, or for Claude Code hooks by starting the session with `AEL_ALLOW_SPEC_EDIT=1`. The standalone check ignores that variable. Acceptance leaves all other rules in force.
-
-Require review of `/.ael/` and the CI gate through `CODEOWNERS`. See `ael doc workflow` for lock review, pull requests and migrations.
+Require Code Owner review for changes to `/.ael/` and the CI gate. Human reviewers can find acceptance commands, lock review guidance and CI setup in `ael doc workflow`.
 
 ## Layout
 

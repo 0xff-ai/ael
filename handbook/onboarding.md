@@ -12,9 +12,11 @@ Look for reasoning in architecture decision records (ADRs), pull request discuss
 | --- | --- |
 | `Requirement` | An outcome that a caller relies on across implementations. |
 | `Constraint` | A platform, policy or compatibility limit in CI, manifests or wire schemas. |
-| `Invariant` | A property a regression test, crash test or safety comment protects. Scope it to the components it covers. |
+| `Invariant` | A property a regression test, crash test or safety comment protects. |
 | `Measure` and `Bound` | A measured quantity and an explicit budget, quota or threshold with units. |
 | `Decision` | A choice still in force and the reason it shapes today's boundaries. |
+
+Set `scope = [ref.component("<id>")]` on subsystem-local invariants so `ael map` stays focused and `ael contract <file>` shows the local guarantees. Put cross-component invariants in `.ael/system.k` and list the components they span in `scope`.
 
 ## Map ownership with `ael vet`
 

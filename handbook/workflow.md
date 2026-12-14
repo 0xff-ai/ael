@@ -33,6 +33,8 @@ Open the test diff. In this example the edit emptied the test body. Restore the 
 
 Pin the CLI version. Check the proposed merge tree against the **current target branch tip**. A stale fork point can miss a constraint added since the pull request opened. Fetch enough history to confirm the merge includes the tip. If the target advances, rebuild the merge and rerun the gate.
 
+Use `CODEOWNERS` to assign reviewers for `/.ael/`, `/.github/` and the gate script. Protect the target branch by requiring both a passing CI job and Code Owner approval. Pull request authors cannot approve their own spec changes.
+
 For a pull request targeting `main`, run these commands on the merge commit. Substitute the actual target branch for `main`.
 
 ```sh
@@ -40,12 +42,12 @@ set -e
 git fetch origin refs/heads/main:refs/remotes/origin/main
 git merge-base --is-ancestor origin/main HEAD
 ael diff --base origin/main --fail-on-breaking HEAD
-ael check --incremental --base origin/main --strict
+ael check --allow-spec-edit --incremental --base origin/main --strict
 ```
 
-- `ael diff --fail-on-breaking` fails on structural breaks and unwaived blocking drift. Items marked for review can still pass. Require Code Owner review for `/.ael/`, `/.github/` and the gate script.
+- `ael diff --fail-on-breaking` fails on structural breaks and unwaived blocking drift. Items marked for review can still pass.
+- In CI, `--allow-spec-edit` lets the job check the proposed spec and code together. Without it, an edit to a committed spec exits 3 even when intentional. The flag grants no review approval.
 - `ael check --incremental --base origin/<target-branch>` reports findings absent from the target tip. With `--strict`, new warnings also fail. Existing spec errors can prevent code verification. Resolve those first. On a clean baseline, drop `--incremental` to enforce the full check.
-- When the target already contains a spec, the check exits 3 for a spec edit, even an intentional one. Route that result to a human reviewer. Only the reviewer can approve the change and run `ael check --allow-spec-edit --strict --base origin/main` on that same tree. Configure the gate to require that reviewed result for spec edits.
 
 ### Upgrading AEL
 
