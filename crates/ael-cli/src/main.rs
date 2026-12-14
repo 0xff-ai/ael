@@ -13,7 +13,7 @@ mod watch;
 use std::collections::HashSet;
 use std::io::{self, IsTerminal as _, Read, Write};
 use std::net::{IpAddr, SocketAddr};
-use std::path::{Component, Path, PathBuf};
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use ael_engine::history::HistoryBatchItem;
@@ -33,7 +33,7 @@ use clap::{ArgGroup, Args, Parser, Subcommand, ValueEnum};
 use serde::Deserialize;
 use serde_json::Value;
 
-use crate::daemon::client::{ClientError, ensure_daemon, read_daemon_info, stop_existing_daemon};
+use crate::daemon::client::{ClientError, DaemonPaths, ensure_daemon, stop_existing_daemon};
 use crate::daemon::protocol::{
     ApiErrorCode, ApiErrorDetail, CliContextRequest, CliContractsRequest, CliDiffRequest,
     CliHistoryRequest, CliLockRequest, CliMapRequest, CliRpc, CliScanJsonlRequest, CliScanRequest,
@@ -543,7 +543,7 @@ enum Commands {
 
 fn main() -> ExitCode {
     let cli = Cli::parse();
-    let use_daemon = !cli.no_daemon && !daemon_disabled_by_env();
+    let use_daemon = !cli.no_daemon && !env_flag("AEL_NO_DAEMON");
 
     match cli.command {
         Commands::Setup(args) => match setup::run(&cli.root, args) {
@@ -686,7 +686,7 @@ fn dispatch(
             let canon = root
                 .canonicalize()
                 .with_context(|| format!("resolving root {}", root.display()))?;
-            let stopped = block_on(stop_existing_daemon(&canon));
+            let stopped = block_on(stop_existing_daemon(&DaemonPaths::new(&canon)));
             if stopped {
                 writeln!(out, "Stopped ael server for {}", canon.display())?;
             } else {
@@ -700,7 +700,7 @@ fn dispatch(
             let canon = root
                 .canonicalize()
                 .with_context(|| format!("resolving root {}", root.display()))?;
-            if let Some(info) = read_daemon_info(&canon) {
+            if let Some(info) = DaemonPaths::new(&canon).read_info() {
                 let alive = block_on(
                     crate::daemon::client::DaemonClient::new(info.socket.clone()).health(),
                 )
@@ -983,8 +983,13 @@ fn contract(
     let mut paths = expand_stdin(files, stdin.stdin_format, true)?;
     let canonical_root = root.canonicalize().ok();
     let mut seen = HashSet::new();
+    // Keep the first spelling for item errors. The engine resolves filesystem aliases and validates
+    // confinement, while this key collapses lexical aliases before serializing the request.
     paths.retain(|path| {
-        seen.insert(contract_path_key(canonical_root.as_deref(), path).ok_or_else(|| path.clone()))
+        seen.insert(
+            ael_engine::contract::lexical_path_key(canonical_root.as_deref(), path)
+                .ok_or_else(|| path.clone()),
+        )
     });
     let request = CliContractsRequest { paths };
     let batch = call_or_local(root, use_daemon, &request)?;
@@ -1084,33 +1089,6 @@ fn history(
         batch.items.len(),
         "history lookups",
     ))
-}
-
-// Keep the first spelling for item errors. The engine resolves filesystem aliases and validates
-// confinement, while this key collapses lexical aliases before serializing the request.
-fn contract_path_key(root: Option<&Path>, input: &str) -> Option<String> {
-    if input.trim().is_empty() || input.contains('\0') {
-        return None;
-    }
-    let input = input.replace('\\', "/");
-    let path = Path::new(&input);
-    let relative = if path.is_absolute() {
-        path.strip_prefix(root?).ok()?
-    } else {
-        path
-    };
-    let mut parts = Vec::new();
-    for component in relative.components() {
-        match component {
-            Component::Normal(part) => parts.push(part.to_str().expect("UTF-8 input")),
-            Component::CurDir => {}
-            Component::ParentDir => {
-                parts.pop()?;
-            }
-            Component::RootDir | Component::Prefix(_) => unreachable!("relative path"),
-        }
-    }
-    Some(parts.join("/"))
 }
 
 /// Replace each `-` in `values` with the list read from stdin.
@@ -1475,10 +1453,6 @@ fn call_or_local<R: CliRpc>(root: &Path, use_daemon: bool, request: &R) -> Resul
         }
     }
     Ok(request.evaluate(&mut open_engine(root)?)?)
-}
-
-fn daemon_disabled_by_env() -> bool {
-    env_flag("AEL_NO_DAEMON")
 }
 
 fn open_engine(root: &Path) -> Result<Engine> {

@@ -511,15 +511,7 @@ impl Engine {
                     .graph
                     .entities
                     .values()
-                    .map(|entity| ShowEntityDetail {
-                        entity: entity.clone(),
-                        impl_binding: ws.graph.impl_bindings.get(&entity.key).cloned(),
-                        security_binding: ws.graph.security_bindings.get(&entity.key).cloned(),
-                        bounds: ws.graph.bounds_for(&entity.key),
-                        tradeoffs: ws.graph.tradeoffs_for(&entity.key),
-                        outgoing: ws.graph.outgoing(&entity.key).to_vec(),
-                        incoming: ws.graph.incoming(&entity.key).to_vec(),
-                    })
+                    .map(|entity| ShowEntityDetail::from_graph(&ws.graph, entity))
                     .collect();
                 Ok(ShowReport::Query {
                     query: String::new(),
@@ -887,32 +879,10 @@ impl Engine {
     /// # Errors
     /// Returns an error if `.ael/kcl.mod` exists and cannot be parsed, or `--section` is invalid.
     pub fn scan_report(&mut self, opts: &ScanOptions) -> EngineResult<RepoScan> {
-        let custom_ignore =
-            ael_kcl::load_ignore_patterns(&self.ael_dir).map_err(EngineError::Compile)?;
-        let custom_ignore_filter = IgnoreFilter::new(custom_ignore.clone());
-        let ignore = effective_ignore_filter(&custom_ignore);
-        let mut manifests = ManifestFacts::discover(&self.config.repo_root);
-        let all_files = {
-            let index = self.live.ensure_index(&self.config.repo_root, &ignore);
-            collect_git_behavior_files(&self.config.repo_root, index, &custom_ignore_filter)
-        };
-        let git = self.cached_git_behavior(&all_files, opts.git_window);
-
-        if self.ael_dir.is_dir()
-            && ael_dir_has_k_files(&self.ael_dir)
-            && let Ok((ws, index, _)) = self
-                .live
-                .ensure_loaded(&self.config.repo_root, &self.ael_dir)
-            && ws.compile_error_summary().is_none()
-        {
-            manifests.add_nested_units(&self.config.repo_root, index);
-            let bound = BoundWorkspace::new(&self.config.repo_root, &ws.graph, index);
-            return RepoScan::build(index, &manifests, &git, Some(&bound), &custom_ignore, opts);
-        }
-
-        let index = self.live.ensure_index(&self.config.repo_root, &ignore);
-        manifests.add_nested_units(&self.config.repo_root, index);
-        RepoScan::build(index, &manifests, &git, None, &custom_ignore, opts)
+        self.with_scan_inputs(opts.git_window, |root, index, git, bound, ignores| {
+            let manifests = scan_manifests(root, index);
+            RepoScan::build(index, &manifests, git, bound, ignores.patterns(), opts)
+        })
     }
 
     /// Stream normalized relational rows (`--jsonl`) for ad-hoc agent slicing.
@@ -920,16 +890,32 @@ impl Engine {
     /// # Errors
     /// Returns an error if `.ael/kcl.mod` exists and cannot be parsed.
     pub fn scan_jsonl(&mut self, opts: &ScanOptions) -> EngineResult<String> {
-        let custom_ignore =
-            ael_kcl::load_ignore_patterns(&self.ael_dir).map_err(EngineError::Compile)?;
-        let custom_ignore_filter = IgnoreFilter::new(custom_ignore.clone());
-        let ignore = effective_ignore_filter(&custom_ignore);
-        let mut manifests = ManifestFacts::discover(&self.config.repo_root);
+        self.with_scan_inputs(opts.git_window, |root, index, git, bound, _| {
+            let manifests = scan_manifests(root, index);
+            Ok(render_scan_jsonl(index, &manifests, git, bound, opts))
+        })
+    }
+
+    fn with_scan_inputs<R>(
+        &mut self,
+        git_window: usize,
+        render: impl FnOnce(
+            &Path,
+            &SymbolIndex,
+            &GitBehaviorReport,
+            Option<&BoundWorkspace<'_>>,
+            &IgnoreFilter,
+        ) -> EngineResult<R>,
+    ) -> EngineResult<R> {
+        let custom_ignore = IgnoreFilter::new(
+            ael_kcl::load_ignore_patterns(&self.ael_dir).map_err(EngineError::Compile)?,
+        );
+        let ignore = effective_ignore_filter(custom_ignore.patterns());
         let all_files = {
             let index = self.live.ensure_index(&self.config.repo_root, &ignore);
-            collect_git_behavior_files(&self.config.repo_root, index, &custom_ignore_filter)
+            collect_git_behavior_files(&self.config.repo_root, index, &custom_ignore)
         };
-        let git = self.cached_git_behavior(&all_files, opts.git_window);
+        let git = self.cached_git_behavior(&all_files, git_window);
 
         if self.ael_dir.is_dir()
             && ael_dir_has_k_files(&self.ael_dir)
@@ -938,20 +924,18 @@ impl Engine {
                 .ensure_loaded(&self.config.repo_root, &self.ael_dir)
             && ws.compile_error_summary().is_none()
         {
-            manifests.add_nested_units(&self.config.repo_root, index);
             let bound = BoundWorkspace::new(&self.config.repo_root, &ws.graph, index);
-            return Ok(render_scan_jsonl(
+            return render(
+                &self.config.repo_root,
                 index,
-                &manifests,
                 &git,
                 Some(&bound),
-                opts,
-            ));
+                &custom_ignore,
+            );
         }
 
         let index = self.live.ensure_index(&self.config.repo_root, &ignore);
-        manifests.add_nested_units(&self.config.repo_root, index);
-        Ok(render_scan_jsonl(index, &manifests, &git, None, opts))
+        render(&self.config.repo_root, index, &git, None, &custom_ignore)
     }
 
     /// Render paste-ready anchors for an existing repository file or small directory prefix.
@@ -966,129 +950,103 @@ impl Engine {
         include_internal: bool,
         git_window: usize,
     ) -> EngineResult<String> {
-        let root = self.config.repo_root.clone();
+        let root = &self.config.repo_root;
         let norm = ael_ast::normalize_repo_path(path)
             .trim_end_matches('/')
             .to_owned();
         let disk_path = root.join(&norm);
         let is_dir = disk_path.is_dir();
         if !is_dir {
-            SpecDir::new(&root)
-                .resolve_local_file_with_canon(&root, &norm)
+            SpecDir::new(root)
+                .resolve_local_file_with_canon(root, &norm)
                 .map_err(EngineError::InvalidInput)?;
         }
 
-        let patterns =
-            ael_kcl::load_ignore_patterns(&self.ael_dir).map_err(EngineError::Compile)?;
-        let custom_ignore_filter = IgnoreFilter::new(patterns.clone());
-        let ignore = effective_ignore_filter(&patterns);
-        let all_files = {
-            let index = self.live.ensure_index(&root, &ignore);
-            collect_git_behavior_files(&root, index, &custom_ignore_filter)
-        };
-        let git = self.cached_git_behavior(&all_files, git_window);
+        self.with_scan_inputs(git_window, |_, index, git, bound, custom_ignore_filter| {
+            let target_files: Vec<String> = if is_dir {
+                let mut matched: Vec<String> = index
+                    .parsed_files()
+                    .filter(|f| {
+                        *f == norm.as_str()
+                            || f.strip_prefix(norm.as_str())
+                                .is_some_and(|rest| rest.starts_with('/'))
+                    })
+                    .map(str::to_owned)
+                    .collect();
+                matched.sort();
+                matched.truncate(20);
+                matched
+            } else {
+                vec![norm]
+            };
 
-        let has_valid_spec = self.ael_dir.is_dir()
-            && ael_dir_has_k_files(&self.ael_dir)
-            && self
-                .live
-                .ensure_loaded(&root, &self.ael_dir)
-                .ok()
-                .is_some_and(|(ws, _, _)| ws.compile_error_summary().is_none());
+            let test_imports = test_to_prod_import_links(index);
+            let mut prod_to_importing_tests: BTreeMap<String, Vec<String>> = BTreeMap::new();
+            for (test_file, prods) in test_imports {
+                for prod in prods {
+                    prod_to_importing_tests
+                        .entry(prod)
+                        .or_default()
+                        .push(test_file.clone());
+                }
+            }
 
-        let (index, bound_owners): (&SymbolIndex, BTreeMap<String, Vec<String>>) = if has_valid_spec
-        {
-            let (ws, index, _) = self.live.ensure_loaded(&root, &self.ael_dir)?;
-            let bound = BoundWorkspace::new(&root, &ws.graph, index);
-            let mut owners_map = BTreeMap::new();
-            for f in index.parsed_files().chain(index.verification_files()) {
+            let mut rendered = String::new();
+            for (i, file) in target_files.iter().enumerate() {
+                if is_dir {
+                    if i > 0 {
+                        rendered.push('\n');
+                    }
+                    rendered.push_str(&format!("# {file}\n"));
+                }
+                // Unindexed files must not acquire owners from fallback glob matches.
                 let owners: Vec<String> = bound
-                    .file_components(f)
+                    .filter(|_| {
+                        is_dir
+                            || index.contains_file(file)
+                            || index.verification_files().any(|f| f == file)
+                    })
                     .into_iter()
+                    .flat_map(|bound| bound.file_components(file))
                     .map(ToString::to_string)
                     .collect();
-                if !owners.is_empty() {
-                    owners_map.insert(f.to_owned(), owners);
-                }
-            }
-            (index, owners_map)
-        } else {
-            (self.live.ensure_index(&root, &ignore), BTreeMap::new())
-        };
-
-        let target_files: Vec<String> = if is_dir {
-            let mut matched: Vec<String> = index
-                .parsed_files()
-                .filter(|f| {
-                    *f == norm.as_str()
-                        || f.strip_prefix(norm.as_str())
-                            .is_some_and(|rest| rest.starts_with('/'))
-                })
-                .map(str::to_owned)
-                .collect();
-            matched.sort();
-            matched.truncate(20);
-            matched
-        } else {
-            vec![norm.clone()]
-        };
-
-        let test_imports = test_to_prod_import_links(index);
-        let mut prod_to_importing_tests: BTreeMap<String, Vec<String>> = BTreeMap::new();
-        for (test_file, prods) in test_imports {
-            for prod in prods {
-                prod_to_importing_tests
-                    .entry(prod)
-                    .or_default()
-                    .push(test_file.clone());
-            }
-        }
-
-        let mut rendered = String::new();
-        for (i, file) in target_files.iter().enumerate() {
-            if is_dir {
-                if i > 0 {
-                    rendered.push('\n');
-                }
-                rendered.push_str(&format!("# {file}\n"));
-            }
-            let owners = bound_owners.get(file).map_or(&[][..], Vec::as_slice);
-            let importing_tests = prod_to_importing_tests
-                .get(file)
-                .cloned()
-                .unwrap_or_default();
-            let sibling_tests = sibling_test_files(index, file);
-            let mut cochanged_tests = Vec::new();
-            if git.status.has_usable_history() {
-                for pair in &git.cochanges {
-                    if &pair.file_a == file
-                        && !index.contains_file(&pair.file_b)
-                        && is_cochanged_test_candidate(&pair.file_b, &custom_ignore_filter)
-                    {
-                        cochanged_tests.push(pair.file_b.clone());
-                    } else if &pair.file_b == file
-                        && !index.contains_file(&pair.file_a)
-                        && is_cochanged_test_candidate(&pair.file_a, &custom_ignore_filter)
-                    {
-                        cochanged_tests.push(pair.file_a.clone());
+                let importing_tests = prod_to_importing_tests
+                    .get(file)
+                    .cloned()
+                    .unwrap_or_default();
+                let sibling_tests = sibling_test_files(index, file);
+                let mut cochanged_tests = Vec::new();
+                if git.status.has_usable_history() {
+                    for pair in &git.cochanges {
+                        if &pair.file_a == file
+                            && !index.contains_file(&pair.file_b)
+                            && is_cochanged_test_candidate(&pair.file_b, custom_ignore_filter)
+                        {
+                            cochanged_tests.push(pair.file_b.clone());
+                        } else if &pair.file_b == file
+                            && !index.contains_file(&pair.file_a)
+                            && is_cochanged_test_candidate(&pair.file_a, custom_ignore_filter)
+                        {
+                            cochanged_tests.push(pair.file_a.clone());
+                        }
                     }
                 }
+                let links = crate::anchor_recipe::AnchorTestLinks {
+                    importing_tests,
+                    cochanged_tests,
+                    sibling_tests,
+                };
+                rendered.push_str(&crate::anchor_recipe::render_scan(
+                    index,
+                    file,
+                    name,
+                    include_internal,
+                    &owners,
+                    &links,
+                ));
             }
-            let links = crate::anchor_recipe::AnchorTestLinks {
-                importing_tests,
-                cochanged_tests,
-                sibling_tests,
-            };
-            rendered.push_str(&crate::anchor_recipe::render_scan(
-                index,
-                file,
-                name,
-                include_internal,
-                owners,
-                &links,
-            ));
-        }
-        Ok(rendered)
+            Ok(rendered)
+        })
     }
 
     /// Recompute and atomically write `.ael/ael.lock` for all currently bound `code` symbol
@@ -1137,7 +1095,7 @@ impl Engine {
         let spec_dir = SpecDir::new(&self.config.repo_root);
         let prior_lock = spec_dir.read_lock().ok().flatten();
         let lock = bound.compute_lock();
-        let delta = compute_lock_delta(prior_lock.as_ref(), &lock);
+        let delta = LockDelta::between(prior_lock.as_ref(), &lock);
         spec_dir.write_lock(&lock).map_err(EngineError::Io)?;
         Ok(LockReport {
             path: drift::LOCK_REL_PATH.to_string(),
@@ -1368,85 +1326,79 @@ fn snapshot_check_base(root: &Path, pinned: &GitRev) -> anyhow::Result<(TempDir,
     Ok((snapshot, git.repo_prefix(&repo).unwrap_or_default()))
 }
 
-fn compute_lock_delta(prior: Option<&Lockfile>, next: &Lockfile) -> LockDelta {
-    let mut delta = LockDelta::default();
-    let mut all_entities: BTreeSet<&EntityKey> = BTreeSet::new();
-    if let Some(p) = prior {
-        all_entities.extend(p.entities.keys());
-    }
-    all_entities.extend(next.entities.keys());
+impl LockDelta {
+    fn between(prior: Option<&Lockfile>, next: &Lockfile) -> Self {
+        let mut delta = Self::default();
+        let mut all_entities: BTreeSet<&EntityKey> = BTreeSet::new();
+        if let Some(p) = prior {
+            all_entities.extend(p.entities.keys());
+        }
+        all_entities.extend(next.entities.keys());
 
-    for entity in all_entities {
-        let old = prior.and_then(|p| p.entities.get(entity));
-        let new = next.entities.get(entity);
+        for entity in all_entities {
+            let old = prior.and_then(|p| p.entities.get(entity));
+            let new = next.entities.get(entity);
 
-        record_lock_map_changes(
-            "signature",
-            entity,
-            old.map(|e| &e.signatures),
-            new.map(|e| &e.signatures),
-            &mut delta,
-        );
-        record_lock_map_changes(
-            "verifier",
-            entity,
-            old.map(|e| &e.verifier_symbols),
-            new.map(|e| &e.verifier_symbols),
-            &mut delta,
-        );
-        record_lock_map_changes(
-            "verifier file",
-            entity,
-            old.map(|e| &e.verifier_files),
-            new.map(|e| &e.verifier_files),
-            &mut delta,
-        );
-        record_lock_map_changes(
-            "label",
-            entity,
-            old.map(|e| &e.labels),
-            new.map(|e| &e.labels),
-            &mut delta,
-        );
+            delta.record_map_changes(
+                "signature",
+                entity,
+                old.map(|e| &e.signatures),
+                new.map(|e| &e.signatures),
+            );
+            delta.record_map_changes(
+                "verifier",
+                entity,
+                old.map(|e| &e.verifier_symbols),
+                new.map(|e| &e.verifier_symbols),
+            );
+            delta.record_map_changes(
+                "verifier file",
+                entity,
+                old.map(|e| &e.verifier_files),
+                new.map(|e| &e.verifier_files),
+            );
+            delta.record_map_changes(
+                "label",
+                entity,
+                old.map(|e| &e.labels),
+                new.map(|e| &e.labels),
+            );
+        }
+
+        delta
     }
 
-    delta
-}
-
-fn record_lock_map_changes<V: PartialEq>(
-    kind: &str,
-    entity: &EntityKey,
-    old: Option<&BTreeMap<String, V>>,
-    new: Option<&BTreeMap<String, V>>,
-    delta: &mut LockDelta,
-) {
-    let mut keys: BTreeSet<&String> = BTreeSet::new();
-    if let Some(m) = old {
-        keys.extend(m.keys());
-    }
-    if let Some(m) = new {
-        keys.extend(m.keys());
-    }
-    for k in keys {
-        match (old.and_then(|m| m.get(k)), new.and_then(|m| m.get(k))) {
-            (None, Some(_)) => {
-                delta
-                    .items
-                    .push(format!("{kind} `{k}` on `{entity}` (added)"));
-            }
-            (Some(_), None) => {
-                delta
-                    .items
-                    .push(format!("{kind} `{k}` on `{entity}` (removed)"));
-            }
-            (Some(a), Some(b)) if a != b => {
-                delta
-                    .items
-                    .push(format!("{kind} `{k}` on `{entity}` (updated)"));
-            }
-            _ => {}
+    fn record_map_changes<V: PartialEq>(
+        &mut self,
+        kind: &str,
+        entity: &EntityKey,
+        old: Option<&BTreeMap<String, V>>,
+        new: Option<&BTreeMap<String, V>>,
+    ) {
+        let mut keys: BTreeSet<&String> = BTreeSet::new();
+        if let Some(m) = old {
+            keys.extend(m.keys());
+        }
+        if let Some(m) = new {
+            keys.extend(m.keys());
+        }
+        for k in keys {
+            let change = match (old.and_then(|m| m.get(k)), new.and_then(|m| m.get(k))) {
+                (None, Some(_)) => "added",
+                (Some(_), None) => "removed",
+                (Some(a), Some(b)) if a != b => "updated",
+                _ => continue,
+            };
+            self.items
+                .push(format!("{kind} `{k}` on `{entity}` ({change})"));
         }
     }
+}
+
+fn scan_manifests(root: &Path, index: &SymbolIndex) -> ManifestFacts {
+    let mut manifests = ManifestFacts::discover(root);
+    manifests.add_nested_units(root, index);
+    manifests
 }
 
 fn ael_dir_has_k_files(dir: &Path) -> bool {

@@ -12,9 +12,8 @@ use crate::langs::LanguageSpec;
 use crate::model::{DeclKind, ImportRef, LabelSpan, LanguageId, ResolvedImportTarget, SymbolSpan};
 use crate::paths::normalize_rel_path;
 use crate::query::{
-    DeclSpec, SpanBuilder, compile_query, extract_comment_labels_from_tree,
-    find_first_descendant_text, node_header_before, normalize_whitespace, parse_tree,
-    path_is_test_or_bench, path_module_parts,
+    DeclSpec, SpanBuilder, compile_query, find_first_descendant_text, node_header_before,
+    normalize_whitespace, path_is_test_or_bench, path_module_parts,
 };
 
 const SYMBOLS_SCM: &str = include_str!("../../queries/go/symbols.scm");
@@ -36,26 +35,12 @@ impl GoLang {
         source: &str,
         production: bool,
     ) -> (Vec<SymbolSpan>, Vec<LabelSpan>, GoFile) {
-        let lang = Self;
-        let Some(tree) = parse_tree(&lang.ts_language(path), source) else {
-            return Default::default();
-        };
-        let spans = lang.extract_symbols_from_tree(path, source, &tree);
-        let labels = if production {
-            extract_comment_labels_from_tree(
-                tree.root_node(),
-                path,
-                source,
-                lang.comment_node_kinds(),
+        super::extract_indexed(&Self, path, source, production, |tree| {
+            (
+                Self.extract_symbols_from_tree(path, source, tree),
+                GoFile::collect(tree.root_node(), source.as_bytes()),
             )
-        } else {
-            Vec::new()
-        };
-        (
-            spans,
-            labels,
-            GoFile::collect(tree.root_node(), source.as_bytes()),
-        )
+        })
     }
 }
 

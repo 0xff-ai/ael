@@ -38,12 +38,6 @@ impl EngineConfig {
         self.base = base;
         self
     }
-
-    /// The default base revision for diffs.
-    #[must_use]
-    pub fn base_or_head(&self) -> GitRev {
-        self.base.clone().unwrap_or_else(GitRev::head)
-    }
 }
 
 /// Cache invalidation result returned by [`crate::Engine::refresh_if_stale`].

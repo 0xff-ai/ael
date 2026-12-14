@@ -12,7 +12,7 @@ use rustix::process::{Pid, test_kill_process};
 use serde::Serialize;
 use serde_json::Value;
 
-use crate::daemon::client::{read_daemon_info, socket_path_for};
+use crate::daemon::client::DaemonPaths;
 use crate::hook::{self, HookStatus, State as HookState};
 use crate::{exit_from_bool, open_engine, write_json};
 
@@ -419,9 +419,10 @@ fn daemon_check(root: &Path, use_daemon: bool) -> Check {
     if !use_daemon {
         return Check::ok(Id::Daemon, "disabled (AEL_NO_DAEMON / --no-daemon)");
     }
-    if let Some(info) = read_daemon_info(root)
+    let paths = DaemonPaths::new(root);
+    if let Some(info) = paths.read_info()
         && info.root == root
-        && info.socket == socket_path_for(root)
+        && info.socket == paths.socket()
         && info
             .socket
             .symlink_metadata()

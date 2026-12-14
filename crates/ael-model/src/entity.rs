@@ -849,6 +849,13 @@ pub enum StepTarget {
 }
 
 impl StepTarget {
+    pub(crate) fn flow_key(&self) -> Option<EntityKey> {
+        match self {
+            Self::Flow(f) => Some(f.key()),
+            _ => None,
+        }
+    }
+
     /// Return the referenced [`EntityKey`] if this step is a typed reference (not prose).
     #[must_use]
     pub fn entity_key(&self) -> Option<EntityKey> {

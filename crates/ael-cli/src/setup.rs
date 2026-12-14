@@ -19,7 +19,7 @@ use itertools::Itertools as _;
 use owo_colors::{OwoColorize, Stream, Style};
 use rustix::fs::{FlockOperation, flock};
 
-use crate::daemon::client::{DaemonClient, read_daemon_info};
+use crate::daemon::client::{DaemonClient, DaemonPaths};
 use crate::daemon::{
     DaemonRunConfig, ExposeMode, ServerMode, UiMode, block_on, router::has_embedded_ui,
     run_daemon_blocking,
@@ -495,13 +495,13 @@ impl Report<'_> {
         if claude {
             hook_states.push(format!(
                 "Claude Code {}",
-                hook_label(hooks.claude_code.state)
+                hooks.claude_code.state.setup_label()
             ));
         }
         if git.error.is_some() {
             hook_states.push("Git pre-commit unavailable (see below)".to_owned());
         } else if git_repo {
-            hook_states.push(format!("Git pre-commit {}", hook_label(git.state)));
+            hook_states.push(format!("Git pre-commit {}", git.state.setup_label()));
         }
         if !hook_states.is_empty() {
             row(out, "Hooks", &hook_states.join(", "))?;
@@ -603,12 +603,14 @@ fn write_facet_bar(out: &mut impl io::Write, color: bool) -> io::Result<()> {
     writeln!(out)
 }
 
-fn hook_label(state: State) -> &'static str {
-    match state {
-        State::Installed => "installed",
-        State::Partial => "partly installed",
-        State::Missing => "not installed",
-        State::Stale => "out of date",
+impl State {
+    fn setup_label(self) -> &'static str {
+        match self {
+            State::Installed => "installed",
+            State::Partial => "partly installed",
+            State::Missing => "not installed",
+            State::Stale => "out of date",
+        }
     }
 }
 
@@ -655,7 +657,7 @@ struct RunningServer {
 }
 
 fn running_http_server(root: &Path) -> Option<RunningServer> {
-    let info = read_daemon_info(root)?;
+    let info = DaemonPaths::new(root).read_info()?;
     block_on(async {
         let live = DaemonClient::new(info.socket).health().await.ok()?;
         if live.root != root {

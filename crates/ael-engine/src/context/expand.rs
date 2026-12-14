@@ -4,7 +4,9 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use ael_model::views::context::ContextNeighborhood;
-use ael_model::{EdgeRel, Effect, Entity, EntityKey, EntityKind, OpTransitiveClosure};
+use ael_model::{
+    EdgeRel, Effect, Entity, EntityKey, EntityKind, FlowTraversal, OpTransitiveClosure,
+};
 
 use crate::context::{ContextBuilder, ContextEnvelope, EntityConfigGate, OperationFootprint};
 
@@ -60,18 +62,20 @@ impl ContextBuilder<'_> {
                 if flow.effects.forbids.is_empty() {
                     continue;
                 }
-                let mut visited_flows = BTreeSet::new();
-                let mut flow_ops = Vec::new();
-                collect_flow_ops(graph, flow_key, &mut visited_flows, &mut flow_ops);
-                let touches_locus = flow_ops.iter().any(|op_key| {
-                    if locus_ops.contains(op_key) {
-                        return true;
-                    }
-                    let closure = closure_cache
-                        .entry(op_key.clone())
-                        .or_insert_with(|| graph.transitive_closure_for_op(op_key));
-                    closure.called_ops.iter().any(|c| locus_ops.contains(c))
-                });
+                let traversal = FlowTraversal::from_flow(graph, flow_key);
+                let touches_locus = traversal
+                    .targets
+                    .iter()
+                    .filter(|target| target.kind == EntityKind::Operation)
+                    .any(|op_key| {
+                        if locus_ops.contains(op_key) {
+                            return true;
+                        }
+                        let closure = closure_cache
+                            .entry(op_key.clone())
+                            .or_insert_with(|| graph.transitive_closure_for_op(op_key));
+                        closure.called_ops.iter().any(|c| locus_ops.contains(c))
+                    });
                 if touches_locus {
                     enforced_flow_forbids.insert(
                         flow_key.clone(),
@@ -137,34 +141,5 @@ impl ContextBuilder<'_> {
         }
 
         (footprints, config_gates)
-    }
-}
-
-fn collect_flow_ops(
-    graph: &ael_model::Graph,
-    flow_key: &EntityKey,
-    visited_flows: &mut BTreeSet<EntityKey>,
-    out: &mut Vec<EntityKey>,
-) {
-    if !visited_flows.insert(flow_key.clone()) {
-        return;
-    }
-    let Some(flow) = graph.entities.get(flow_key).and_then(Entity::as_flow) else {
-        return;
-    };
-    for step in &flow.steps {
-        for target in [
-            step.target.entity_key(),
-            step.on_error.as_ref().map(|t| t.entity_key()),
-        ]
-        .into_iter()
-        .flatten()
-        {
-            match target.kind {
-                EntityKind::Operation => out.push(target),
-                EntityKind::Flow => collect_flow_ops(graph, &target, visited_flows, out),
-                _ => {}
-            }
-        }
     }
 }

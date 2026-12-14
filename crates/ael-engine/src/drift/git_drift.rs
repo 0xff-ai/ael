@@ -4,6 +4,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
+use ael_ast::git::strip_repo_prefix;
 use ael_ast::{IgnoreFilter, SymbolIndex, SymbolKind, SymbolSpan, symbols_touching_lines};
 use ael_model::{
     Diagnostic, EdgeRel, EntityKey, ForbiddenOrigin, Graph, Lockfile, Rule, Severity, SourceLoc,
@@ -20,10 +21,7 @@ use crate::drift::lock::{
 };
 use crate::drift::tiers::effective_ignore_filter;
 use crate::drift::workspace::{CodeDriftComparer, ForbiddenImports};
-use crate::git::{
-    DiffTarget, GitRepo, GitRev, join_repo_prefix, read_tree_blob_bytes, resolve_commit_tree,
-    strip_repo_prefix,
-};
+use crate::git::{DiffTarget, GitRepo, GitRev, resolve_commit_tree};
 use crate::spec_fs::SpecDir;
 
 /// Kind of locked item (signature, verifier or label) tracked across revisions.
@@ -167,11 +165,7 @@ impl InvariantProvenance {
 }
 
 fn read_lock_at_rev(git: GitRepo<'_>, rev: &GitRev) -> Option<Lockfile> {
-    let repo = git.open_repo().ok()?;
-    let prefix = git.repo_prefix(&repo);
-    let tree = resolve_commit_tree(&repo, rev.as_str()).ok()?;
-    let lock_repo_path = join_repo_prefix(prefix.as_deref(), LOCK_REL_PATH);
-    let bytes = read_tree_blob_bytes(&tree, &lock_repo_path).ok()??;
+    let bytes = git.read_revision_file(rev, LOCK_REL_PATH)?;
     serde_json::from_slice(&bytes).ok()
 }
 
@@ -842,7 +836,7 @@ impl GitRepo<'_> {
             .filter(|entry| entry.mode.is_blob_or_symlink())
             .filter_map(|entry| {
                 let path = std::str::from_utf8(entry.filepath.as_slice()).ok()?;
-                strip_repo_prefix(path, prefix.as_deref()).map(str::to_owned)
+                strip_repo_prefix(path, prefix.as_deref().unwrap_or_default()).map(str::to_owned)
             })
             .collect();
         Ok(BoundWorkspace::for_revision_snapshot(graph, index, files))

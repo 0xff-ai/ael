@@ -165,6 +165,49 @@ enum PathState {
     Prospective,
 }
 
+/// Deduplication key for contract requests. Absolute paths require a matching root.
+/// Filesystem aliases and symlink confinement are checked during resolution.
+#[must_use]
+pub fn lexical_path_key(root: Option<&Path>, input: &str) -> Option<String> {
+    lexical_path(root, input).ok()
+}
+
+fn outside() -> ItemError {
+    ItemError::new(
+        ItemErrorCode::OutsideRepo,
+        "Path escapes the repository root.",
+    )
+}
+
+fn invalid() -> ItemError {
+    ItemError::new(
+        ItemErrorCode::InvalidPath,
+        "Expected a repository file or directory path.",
+    )
+}
+
+fn lexical_path<'a>(
+    roots: impl IntoIterator<Item = &'a Path>,
+    input: &str,
+) -> Result<String, ItemError> {
+    if input.trim().is_empty() || input.contains('\0') {
+        return Err(invalid());
+    }
+    let input = input.replace('\\', "/");
+    let path = Path::new(&input);
+    let relative = if path.is_absolute() {
+        roots
+            .into_iter()
+            .find_map(|root| path.strip_prefix(root).ok())
+            .ok_or_else(outside)?
+            .to_str()
+            .ok_or_else(invalid)?
+    } else {
+        &input
+    };
+    normalize_rel_path(".", relative).ok_or_else(outside)
+}
+
 impl<'b, 'a> ContractWorkspace<'b, 'a> {
     fn new(bound: &'b BoundWorkspace<'a>, lock: Option<&'b Lockfile>) -> Result<Self, ItemError> {
         let root = bound
@@ -188,34 +231,12 @@ impl<'b, 'a> ContractWorkspace<'b, 'a> {
     }
 
     fn resolve_path(&self, input: &str) -> Result<(String, PathState), ItemError> {
-        let outside = || {
-            ItemError::new(
-                ItemErrorCode::OutsideRepo,
-                "Path escapes the repository root.",
-            )
-        };
-        let invalid = || {
-            ItemError::new(
-                ItemErrorCode::InvalidPath,
-                "Expected a repository file or directory path.",
-            )
-        };
-        if input.trim().is_empty() || input.contains('\0') {
-            return Err(invalid());
-        }
-        let input = input.replace('\\', "/");
-        let path = Path::new(&input);
-        let relative = if path.is_absolute() {
-            let root = self.root.as_deref().ok_or_else(outside)?;
-            path.strip_prefix(root)
-                .or_else(|_| path.strip_prefix(self.bound.repo_root().expect("backing root")))
-                .map_err(|_| outside())?
-                .to_str()
-                .ok_or_else(invalid)?
-        } else {
-            &input
-        };
-        let file = normalize_rel_path(".", relative).ok_or_else(outside)?;
+        let roots = self
+            .root
+            .as_deref()
+            .into_iter()
+            .chain(self.bound.repo_root());
+        let file = lexical_path(roots, input)?;
         let Some(root) = &self.root else {
             if file.is_empty() {
                 return Err(invalid());
@@ -347,11 +368,7 @@ impl<'b, 'a> ContractWorkspace<'b, 'a> {
         let mut verifiers = if kind == FileKind::Test {
             Vec::new()
         } else {
-            bound_verifiers(
-                bound,
-                rules.direct_verifier_owners(graph, &local_entities),
-                None,
-            )
+            self.verifiers(rules.direct_verifier_owners(graph, &local_entities), None)
         };
         let verified = bound.entities_for_verifier_path(file, bound.index());
         let unverified_gaps = rules.unverified_gaps(
@@ -362,11 +379,9 @@ impl<'b, 'a> ContractWorkspace<'b, 'a> {
         );
         // A test file, or a non-code file such as a proof, can itself be a bound verifier.
         if matches!(kind, FileKind::Test | FileKind::Other) {
-            for verifier in bound_verifiers(
-                bound,
-                verified.into_iter().map(|entity| &entity.key),
-                Some(file),
-            ) {
+            for verifier in
+                self.verifiers(verified.into_iter().map(|entity| &entity.key), Some(file))
+            {
                 let seen = verifiers.iter().any(|known| {
                     (&known.entity, &known.target, &known.file, known.line)
                         == (
@@ -382,11 +397,7 @@ impl<'b, 'a> ContractWorkspace<'b, 'a> {
             }
         }
         let component_verifiers = if verifiers.is_empty() {
-            bound_verifiers(
-                bound,
-                rules.component_verifier_owners(graph, &primary),
-                None,
-            )
+            self.verifiers(rules.component_verifier_owners(graph, &primary), None)
         } else {
             Vec::new()
         };
@@ -613,6 +624,72 @@ impl<'b, 'a> ContractWorkspace<'b, 'a> {
             .map(|source| collect_imports(&extract_symbols(Path::new(file), &source)))
             .unwrap_or_default()
     }
+
+    fn verifiers<'k>(
+        &self,
+        entities: impl Iterator<Item = &'k EntityKey>,
+        only_file: Option<&str>,
+    ) -> Vec<BoundVerifierDto> {
+        let mut verifiers = Vec::new();
+        for key in entities {
+            for verifier in self.bound.graph().verifier_refs(key) {
+                let mut locations = Vec::new();
+                match verifier {
+                    VerifierRef::File(file) => {
+                        locations.push((Some(normalize_repo_path(&file.path).into_owned()), None));
+                    }
+                    VerifierRef::Symbol(symbol) => {
+                        let (resolution, matches) = self.bound.resolve_verification_symbol(symbol);
+                        let location = |span: &SymbolSpan| {
+                            (Some(span.file.as_str().to_owned()), Some(span.start_line()))
+                        };
+                        match resolution {
+                            AnchorResolution::Unique(span) => locations.push(location(span)),
+                            AnchorResolution::Ambiguous if only_file.is_some() => {
+                                locations.extend(matches.into_iter().map(location));
+                            }
+                            _ => locations.push((
+                                symbol
+                                    .file
+                                    .as_deref()
+                                    .map(|file| normalize_repo_path(file).into_owned()),
+                                None,
+                            )),
+                        }
+                    }
+                    VerifierRef::Label(label) => {
+                        let files = self.bound.verifier_scoped_files(key);
+                        locations.extend(
+                            self.bound
+                                .index()
+                                .resolve_label(&files, label.as_str())
+                                .into_iter()
+                                .map(|span| (Some(span.file.as_str().to_owned()), Some(span.line))),
+                        );
+                        if locations.is_empty() {
+                            locations.push((None, None));
+                        }
+                    }
+                }
+                verifiers.extend(
+                    locations
+                        .into_iter()
+                        .filter(|(file, _)| {
+                            only_file.is_none_or(|path| file.as_deref() == Some(path))
+                        })
+                        .map(|(file, line)| BoundVerifierDto {
+                            entity: key.to_string(),
+                            kind: verifier.kind().to_string(),
+                            target: verifier.display_target(),
+                            file,
+                            line,
+                            purpose: verifier.purpose().map(str::to_owned),
+                        }),
+                );
+            }
+        }
+        verifiers
+    }
 }
 
 fn lock_state<'a>(
@@ -650,70 +727,6 @@ fn lock_state<'a>(
         })
         .max()
         .expect("anchored symbol has owners")
-}
-
-fn bound_verifiers<'a>(
-    bound: &BoundWorkspace<'_>,
-    entities: impl Iterator<Item = &'a EntityKey>,
-    only_file: Option<&str>,
-) -> Vec<BoundVerifierDto> {
-    let mut verifiers = Vec::new();
-    for key in entities {
-        for verifier in bound.graph().verifier_refs(key) {
-            let mut locations = Vec::new();
-            match verifier {
-                VerifierRef::File(file) => {
-                    locations.push((Some(normalize_repo_path(&file.path).into_owned()), None));
-                }
-                VerifierRef::Symbol(symbol) => {
-                    let (resolution, matches) = bound.resolve_verification_symbol(symbol);
-                    let location = |span: &SymbolSpan| {
-                        (Some(span.file.as_str().to_owned()), Some(span.start_line()))
-                    };
-                    match resolution {
-                        AnchorResolution::Unique(span) => locations.push(location(span)),
-                        AnchorResolution::Ambiguous if only_file.is_some() => {
-                            locations.extend(matches.into_iter().map(location));
-                        }
-                        _ => locations.push((
-                            symbol
-                                .file
-                                .as_deref()
-                                .map(|file| normalize_repo_path(file).into_owned()),
-                            None,
-                        )),
-                    }
-                }
-                VerifierRef::Label(label) => {
-                    let files = bound.verifier_scoped_files(key);
-                    locations.extend(
-                        bound
-                            .index()
-                            .resolve_label(&files, label.as_str())
-                            .into_iter()
-                            .map(|span| (Some(span.file.as_str().to_owned()), Some(span.line))),
-                    );
-                    if locations.is_empty() {
-                        locations.push((None, None));
-                    }
-                }
-            }
-            verifiers.extend(
-                locations
-                    .into_iter()
-                    .filter(|(file, _)| only_file.is_none_or(|path| file.as_deref() == Some(path)))
-                    .map(|(file, line)| BoundVerifierDto {
-                        entity: key.to_string(),
-                        kind: verifier.kind().to_string(),
-                        target: verifier.display_target(),
-                        file,
-                        line,
-                        purpose: verifier.purpose().map(str::to_owned),
-                    }),
-            );
-        }
-    }
-    verifiers
 }
 
 fn contract_notes(
