@@ -13,14 +13,21 @@
 </p>
 
 <p align="center">
-  <a href="#live-examples">Live examples</a> ·
-  <a href="#quick-start">Quick start</a> ·
-  <a href="#example">Example</a> ·
-  <a href="#how-it-works">How it works</a> ·
-  <a href="#trust-model">Trust model</a> ·
-  <a href="https://ael.sh/docs">Docs</a> ·
-  <a href="https://ael.sh/w/sqlite">Workbench</a>
+  <a href="#live-examples">Live examples</a> |
+  <a href="#quick-start">Quick start</a> |
+  <a href="#example">Example</a> |
+  <a href="#how-it-works">How it works</a> |
+  <a href="#trust-model">Trust model</a> |
+  <a href="https://ael.sh/docs">Docs</a> |
+  <a href="https://ael.sh/w/sqlite">Workbench</a> |
+  <a href="https://github.com/0xff-ai/ael/discussions">Discussions</a>
 </p>
+
+> **Help shape AEL.** We're building a common language for agentic engineering, and there's a lot left to discover. We're moving fast, experimenting with new ideas, and learning from every codebase people try AEL on.
+>
+> [Tell us what you're doing with AEL](https://github.com/0xff-ai/ael/discussions/84). If you hit a bug or a rough edge, ask your coding agent to [file an issue](https://github.com/0xff-ai/ael/issues/new/choose) with a small example.
+>
+> [Changelog](https://ael.sh/changelog) | [Roadmap](https://github.com/0xff-ai/ael/discussions/87) | [How AEL evolves](EVOLUTION.md)
 
 <a id="live-examples"></a>
 
@@ -55,10 +62,10 @@
 
 AEL is versioned alongside the code itself, living under `.ael/`. You can think of it as a typed [KCL](https://kcl-lang.io) overlay where components, boundaries, invariants, and design decisions bind directly to code via file globs, AST symbols, `@ael-label` sections, and test verifiers.
 
-- **Clear system understanding:** Inspect how a codebase is put together—its system map, forbidden boundaries, health checks, and `.ael/` specs—side by side in a live, source-bound Workbench (`ael serve`), or read decision history (`ael history`) and structured contract diffs (`ael diff`).
-- **Automatic drift checks:** `ael check` verifies the spec directly against syntax trees with zero LLM calls. Whenever an edit breaks a boundary, changes a locked signature, drops an anchor, or touches a bound test, the check fails and tells you what broke and why—without letting an agent quietly edit `.ael/` to make the error go away.
-- **Per-file rules for coding agents:** Before editing, `ael contract <file>` prints the rules and prior decisions for that file, addressing the core problem with prose Markdown docs: drift, verbosity, and the fact that prose cannot fail a build.
-- **Drafted with your agent, not by hand:** `ael setup` installs three skills that guide your coding agent through drafting a specification, revising it, and working within its boundaries.
+- **Explore the system.** Open the Workbench (`ael serve`) to see the system map, forbidden dependencies, health checks, and spec side by side. Read decision history with `ael history` and review contract changes with `ael diff`.
+- **Check for drift.** `ael check` compares the spec with syntax trees using zero LLM calls. It reports broken boundaries, changed signatures, missing anchors, and changes to bound tests.
+- **Before an edit**, `ael contract <file>` shows your agent the rules and decisions that apply to that file.
+- **Draft a spec with your agent.** `ael setup` installs guidance for drafting, revising, and working within a specification.
 
 <p>
   <a href="https://ael.sh/w/self">
@@ -92,14 +99,18 @@ AEL is versioned alongside the code itself, living under `.ael/`. You can think 
    ```
 
 > Hooks invoke `ael` from `PATH`, so install it globally rather than running through `npx`.
+>
+> **Windows:** [Native Windows support](https://github.com/0xff-ai/ael/issues/45) is still open. Use WSL2 or a Linux devcontainer in the meantime.
 
 ### Agent skills
 
-Run `ael skill list` anywhere. Use `ael skill show init` for the first meaningful specification, `ael skill show edit` to revise or review one, and `ael skill show code` to implement changes under existing contracts. Each command prints the complete workflow shipped with your CLI.
+Start with `ael setup`. If your CLI predates the `ael skill` command, setup installs the bundled skill automatically. Run `ael doc` for your installed version.
+
+On builds with skill management, run `ael skill list` anywhere. Use `ael skill show init` for the first meaningful specification, `ael skill show edit` to revise or review one, and `ael skill show code` to implement changes under existing contracts. Each command prints the complete workflow shipped with your CLI.
 
 `ael skill install` refreshes all three skills under `.agents/skills/` and also under `.claude/skills/` when the project has `CLAUDE.md` or `.claude/`. Use `--all` for both. Setup accepts `--skills auto|all|none` and defaults to `auto`. Hooks are managed separately.
 
-Preview with `ael skill install --dry-run` or `ael skill uninstall --dry-run`. Installation retires an unchanged legacy `ael` skill only after all three replacements are in place. Uninstall removes unchanged AEL-managed project copies from both directories. Edited and externally managed files stay in place. Run `ael doctor` to find conflicts or a legacy global Claude skill that needs manual review.
+Review changes with `ael skill install --dry-run` or `ael skill uninstall --dry-run`. Installation retires an unchanged legacy `ael` skill only after all three replacements are in place. Uninstall removes only unchanged AEL-managed project copies. Edited and externally managed files stay in place. Run `ael doctor` to find conflicts or a legacy global Claude skill that needs manual review.
 
 <details>
 <summary>Other install methods (shell script, build from source, manual setup)</summary>
@@ -259,7 +270,7 @@ See `ael doc overview` for `.ael/` directory layout and multi-file subsystem spl
 
 Once `.ael/` is committed, it is read-only. Editing `.ael/` makes `ael check` exit `3` until explicitly accepted (via `[y/N]`, `ael check --yes`, or `git -c ael.architect=true commit`). Bound tests are protected the same way: changing one fails until `ael lock` rewrites `.ael/ael.lock`, which itself requires spec acceptance.
 
-Local acceptance is self-declared—an agent with shell access can pass `--yes`. Real enforcement happens in review: run `ael check --yes --strict` in CI against the target branch's merge base, and protect `.ael/` and `.github/` with `CODEOWNERS`. Run `ael doc workflow` for the CI setup.
+Local acceptance is self-declared. An agent with shell access can pass `--yes`. Real enforcement happens in review: run `ael check --yes --strict` in CI against the target branch's merge base, and protect `.ael/` and `.github/` with `CODEOWNERS`. Run `ael doc workflow` for the CI setup.
 
 ## Scope and limits
 
@@ -275,13 +286,13 @@ AEL checks only what is declared, bound, and statically observable:
 
 Architecture modeling (`.ael/`), file-level bindings (`impl.file`, `impl.glob`), `@ael-label` sections, and Git churn/co-change work in **any language**. Built-in language support adds static import boundaries, symbol resolution, and signature locking:
 
-| Language | Enforcement maturity |
-| --- | --- |
-| **Rust** | Battle-tested |
-| **TypeScript / JavaScript** | Battle-tested (ESM/TS) |
-| **C** | Usable (with header caveats) |
-| **Python** | Experimental |
-| **Go** | Experimental |
+| Language | Coverage | Notes |
+| --- | --- | --- |
+| **Rust** | Symbols, signatures, static imports | Macro-generated items may need file anchors |
+| **TypeScript / JavaScript** | Symbols, signatures, static imports | ESM and workspace resolution |
+| **C** | Symbols, signatures, static imports | Header and macro limitations |
+| **Python** | Symbols, signatures, static imports | Experimental, enabled by default |
+| **Go** | Symbols, signatures, static imports | Experimental, enabled by default |
 
 Run `ael doc languages` for per-language import resolution and anchor rules.
 
@@ -289,7 +300,8 @@ Run `ael doc languages` for per-language import resolution and anchor rules.
 
 - **Built-in CLI docs:** run `ael doc` for guides and full schema, rule, command, and language references.
 - **Web docs:** [ael.sh/docs](https://ael.sh/docs) (same pages, searchable).
-- **Example specs:** [0xff-ai/ael-examples](https://github.com/0xff-ai/ael-examples).
+- [How AEL evolves](EVOLUTION.md) and the [Roadmap](https://github.com/0xff-ai/ael/discussions/87).
+- **Community & examples:** [GitHub Discussions](https://github.com/0xff-ai/ael/discussions) and [0xff-ai/ael-examples](https://github.com/0xff-ai/ael-examples).
 
 ## License
 
