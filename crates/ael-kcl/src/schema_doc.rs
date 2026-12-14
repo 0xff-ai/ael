@@ -443,6 +443,7 @@ impl OntologyReference {
                     let qualified = format!("{prefix}.{}{}", func.name, func.signature);
                     let _ = writeln!(out, "- {}", inline_code(&qualified));
                 }
+                module.render_component_builders(&mut out);
             }
         }
 
@@ -485,6 +486,7 @@ impl OntologyReference {
                     let desc = md_text_cell(func.doc.as_deref());
                     let _ = writeln!(out, "| {name} | {sig} | {desc} |");
                 }
+                module.render_component_builders(&mut out);
             }
 
             if !module.schemas.is_empty() {
@@ -685,7 +687,11 @@ impl OntologyReference {
                     .iter()
                     .any(|inh| inh.from == "Documented")
                 {
-                    out.push_str(DOCUMENTED_GUIDANCE_LINE);
+                    out.push_str(concat!(
+                        "    # title: 2-6 words in sentence case | statement: one active present-tense sentence (10-25 words)\n",
+                        "    # State the outcome, property, choice, responsibility, or effect; put mechanism in description.\n",
+                        "    # description: ordering, mechanism, failures or edge cases | rationale: why this design\n",
+                    ));
                 }
 
                 for field in schema
@@ -696,8 +702,12 @@ impl OntologyReference {
                     let _ = writeln!(out, "    {}", field.compact_with_doc());
                 }
 
-                for check in &schema.checks {
-                    let _ = writeln!(out, "    # check: {}", collapse_whitespace(check));
+                if let Some(summary) = schema.edge_check() {
+                    let _ = writeln!(out, "    # check: {summary}");
+                } else {
+                    for check in &schema.checks {
+                        let _ = writeln!(out, "    # check: {}", collapse_whitespace(check));
+                    }
                 }
 
                 out.push_str("}\n```\n");
@@ -777,9 +787,20 @@ impl OntologyReference {
     }
 }
 
-/// Printed under the `# inherits` line of every compact template that inherits `Documented`.
-const DOCUMENTED_GUIDANCE_LINE: &str =
-    "    # how to write title, statement, description: ael doc Documented\n";
+impl ModuleDoc {
+    fn render_component_builders(&self, out: &mut String) {
+        if self.module == "ael.ref" && self.functions.iter().any(|f| f.name == "component") {
+            out.push_str("\n**Component-scoped references:**\n");
+            for kind in ["Operation", "State", "Config"] {
+                let method = kind.to_ascii_lowercase();
+                let _ = writeln!(
+                    out,
+                    "- `ref.component(slug).{method}(slug) -> ael.{kind}Ref`"
+                );
+            }
+        }
+    }
+}
 
 /// Deduplication state shared across variadic compact KCL template lookups.
 #[derive(Debug, Default)]
@@ -803,6 +824,14 @@ fn module_import_prefix(module: &str) -> &str {
 }
 
 impl SchemaDoc {
+    fn edge_check(&self) -> Option<&'static str> {
+        match self.name.as_str() {
+            "Use" => Some("requires a nonblank purpose, via, or parts. Omit purpose if blank"),
+            "Forbid" => Some("requires nonempty per or reason. Omit reason if blank"),
+            _ => None,
+        }
+    }
+
     fn is_inlineable_helper(&self) -> bool {
         if matches!(self.name.as_str(), "Ref" | "Entity" | "Documented")
             || self.name.ends_with("Ref")
@@ -943,7 +972,9 @@ fn format_inlined_helper_schema(module: &ModuleDoc, schema: &SchemaDoc) -> Strin
     if !fields.is_empty() {
         let _ = write!(rendered, " — {}", fields.join(", "));
     }
-    if !schema.checks.is_empty() {
+    if let Some(summary) = schema.edge_check() {
+        let _ = write!(rendered, " ({summary})");
+    } else if !schema.checks.is_empty() {
         let check_blocks = schema
             .checks
             .iter()

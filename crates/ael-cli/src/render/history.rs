@@ -1,4 +1,5 @@
 use ael_engine::history::{HistoryBatch, HistoryBatchItem, HistoryGitProvenance, HistoryReport};
+use ael_model::EntityKind;
 use askama::Template;
 use itertools::Itertools as _;
 

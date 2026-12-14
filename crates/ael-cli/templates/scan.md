@@ -8,6 +8,8 @@
 
 {%- if self.show_manifests() %}
 ## Build units & ownership
+{%- let omitted = self.omitted_units() %}
+{%- if omitted > 0 %} ({{ omitted }} unit{% if omitted != 1 %}s{% endif %} omitted outside path){% endif %}
 {% if !report.build_units.items.is_empty() %}
 | Unit | Kind | Root | Exports |
 | --- | --- | --- | --- |
@@ -53,7 +55,7 @@ None.
 {% endif %}
 
 {%- if self.show("external") && !report.external_imports.items.is_empty() %}
-## Raw external imports ({{ report.external_imports.total }} groups)
+## External imports ({{ report.external_imports.total }} group{% if report.external_imports.total != 1 %}s{% endif %})
 
 | Group | External targets |
 | --- | --- |

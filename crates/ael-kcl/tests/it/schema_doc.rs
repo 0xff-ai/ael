@@ -545,7 +545,7 @@ fn render_compact_index_is_concise_complete_and_deterministic() {
 }
 
 #[test]
-fn compact_templates_print_field_comments_and_point_to_documented() {
+fn compact_templates_include_field_comments_and_writing_guidance() {
     let reference = load_ontology_reference();
     let render = |topic: &str| {
         reference
@@ -553,7 +553,7 @@ fn compact_templates_print_field_comments_and_point_to_documented() {
             .unwrap_or_else(|| panic!("expected `{topic}` in ontology reference"))
             .render_compact_templates(&reference, &mut ael_kcl::CompactTemplateState::default())
     };
-    let pointer = "    # how to write title, statement, description: ael doc Documented\n";
+    let guidance = "put mechanism in description";
 
     let assumption = render("Assumption");
     let schema = find_schema(&reference, "ael.reasoning", "Assumption");
@@ -569,7 +569,11 @@ fn compact_templates_print_field_comments_and_point_to_documented() {
             field.name
         );
     }
-    assert!(assumption.contains(pointer), "{assumption}");
-    assert!(render("Change").contains(pointer));
-    assert!(!render("Documented").contains(pointer));
+    assert!(assumption.contains(guidance), "{assumption}");
+    assert!(render("Change").contains(guidance));
+    assert!(!render("Documented").contains(guidance));
+    let component = render("Component");
+    assert!(component.contains("purpose, via, or parts"));
+    assert!(component.contains("per or reason"));
+    assert!(!component.contains(".strip()"));
 }

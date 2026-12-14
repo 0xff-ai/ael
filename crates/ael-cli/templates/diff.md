@@ -1,8 +1,6 @@
 # AEL change review (`{{ base }}..{{ head }}`)
-{%- if let Some(gate) = gate_line %}
 
-**Gate:** {{ gate }}
-{%- endif %}
+Status: {{ status }}{% if let Some(verdict) = gate %} | **Gate:** {{ verdict }}{% endif %}
 {%- if !breaking_changes.is_empty() %}
 
 ## Breaking changes

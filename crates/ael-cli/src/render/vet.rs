@@ -14,11 +14,43 @@ struct VetTemplate<'a> {
 }
 
 impl VetTemplate<'_> {
-    fn show_coverage(&self) -> bool {
-        matches!(
-            self.report.selected_section.as_deref(),
-            None | Some("coverage" | "multi-owned")
-        )
+    fn clean_sections(&self) -> Vec<&'static str> {
+        let r = self.report;
+        let mut clean = Vec::new();
+        if self.show_coverage() && r.unowned_prefixes.total == 0 && r.multi_owned.total == 0 {
+            clean.push("0 unowned or multi-owned files");
+        }
+        match r.selected_section.as_deref() {
+            Some("questions") if r.questions.total == 0 => clean.push("0 engineering questions"),
+            Some("gaps") if r.gaps.total == 0 => clean.push("0 declared gaps"),
+            Some("evidence") if r.evidence.total == 0 => clean.push("0 sole whole-file verifiers"),
+            _ => {}
+        }
+        if r.component_count > 0 {
+            for (section, total, summary) in [
+                ("agreements", r.agreements.total, "0 agreements"),
+                ("divergences", r.divergences.total, "0 divergences"),
+                ("absences", r.absences.total, "0 absences"),
+                (
+                    "failing-forbids",
+                    r.failing_forbids.total,
+                    "0 failing forbids",
+                ),
+                ("one-way", r.one_way_edges.total, "0 neutral one-way edges"),
+                ("cohesion", r.cohesion.total, "0 cohesion rows"),
+            ] {
+                if self.show(section) && total == 0 {
+                    clean.push(summary);
+                }
+            }
+            if self.show("cochange")
+                && r.git.has_usable_history()
+                && r.cross_boundary_cochange.total == 0
+            {
+                clean.push("0 cross-boundary co-changes");
+            }
+        }
+        clean
     }
 
     fn show(&self, section: &str) -> bool {
@@ -28,8 +60,8 @@ impl VetTemplate<'_> {
             .is_none_or(|s| s == section)
     }
 
-    fn show_component_section(&self, section: &str) -> bool {
-        self.report.component_count > 0 && self.show(section)
+    fn show_coverage(&self) -> bool {
+        self.show("coverage") || self.show("multi-owned")
     }
 }
 
