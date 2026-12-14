@@ -81,10 +81,21 @@ AEL is versioned alongside the code itself, living under `.ael/`. You can think 
 
 <a id="install"></a>
 
-1. **Install AEL** (macOS and Linux) and run `ael setup` inside any Git repository:
+1. **Install AEL** on macOS or Linux with [Homebrew](https://github.com/0xff-ai/homebrew-tap) or npm.
+
+   ```sh
+   brew install 0xff-ai/tap/ael
+   ```
+
+   Or with npm:
 
    ```sh
    npm install -g @0xff-ai/ael
+   ```
+
+   Then run this inside any Git repository:
+
+   ```sh
    ael setup
    ```
 
