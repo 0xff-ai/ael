@@ -228,9 +228,7 @@ export function createAelExtension(options: AelExtensionOptions = {}) {
         if (!outcome.ok) return;
         const { response } = outcome;
         if (response?.decision === "context") {
-          cachedMap =
-            "During routine coding, .ael/ and bound verifiers are read-only. Run ael contract <file> before editing.\n" +
-            response.message;
+          cachedMap = response.message;
         } else {
           cachedMap = null;
           if (response !== undefined) warn(ctx, response.message);

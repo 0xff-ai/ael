@@ -688,9 +688,9 @@ impl OntologyReference {
                     .any(|inh| inh.from == "Documented")
                 {
                     out.push_str(concat!(
-                        "    # title: 2-6 words in sentence case | statement: one active sentence in the present tense\n",
-                        "    # Name the mechanism and consequence in 10-25 words.\n",
-                        "    # description: ordering, failures or edge cases | rationale: why this design\n",
+                        "    # title: 2-6 words in sentence case | statement: one active present-tense sentence (10-25 words)\n",
+                        "    # State the outcome, property, choice, responsibility, or effect; put mechanism in description.\n",
+                        "    # description: ordering, mechanism, failures or edge cases | rationale: why this design\n",
                     ));
                 }
 

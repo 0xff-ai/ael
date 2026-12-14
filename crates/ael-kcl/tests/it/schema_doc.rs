@@ -553,7 +553,7 @@ fn compact_templates_include_field_comments_and_writing_guidance() {
             .unwrap_or_else(|| panic!("expected `{topic}` in ontology reference"))
             .render_compact_templates(&reference, &mut ael_kcl::CompactTemplateState::default())
     };
-    let guidance = "mechanism and consequence";
+    let guidance = "put mechanism in description";
 
     let assumption = render("Assumption");
     let schema = find_schema(&reference, "ael.reasoning", "Assumption");
