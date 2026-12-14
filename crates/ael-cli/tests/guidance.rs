@@ -146,3 +146,29 @@ impl.Bind(ref.component("legacy")) { owns = [impl.glob("legacy/**")] }
         );
     }
 }
+
+#[test]
+fn readonly_summary_locates_changes_and_names_lock_entries() {
+    let repo = portable_repo();
+    repo.spec(
+        "system.k",
+        &PORTABLE_SYSTEM_K.replace("Runs ticks.", "Schedules ticks."),
+    );
+    repo.spec("ael.lock", r#"{"entities":{"component.fixture":{"verifier_files":{"proof.txt":{"content_hash":"new"}}}}}"#);
+    let output = run_ael(repo.root(), &["check", "--json"]);
+    assert_eq!(output.status.code(), Some(3));
+    let report: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    let message = |path: &str, line: u64| {
+        let diag = report["diagnostics"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|d| d["rule"] == "spec/readonly" && d["loc"]["file"] == path)
+            .unwrap();
+        assert_eq!(diag["loc"]["line"], line);
+        diag["message"].as_str().unwrap()
+    };
+    let spec = message(".ael/system.k", 4);
+    assert!(spec.contains("Runs ticks.") && spec.contains("Schedules ticks."));
+    assert!(message(".ael/ael.lock", 1).contains("verifier file `proof.txt`"));
+}

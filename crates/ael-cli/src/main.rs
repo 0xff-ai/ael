@@ -1471,7 +1471,13 @@ fn accept_spec_change(report: &ael_engine::CheckReport) -> Result<bool> {
         if diag.rule == Rule::SpecReadonly
             && let Some(loc) = &diag.loc
         {
-            writeln!(stderr, "  {}", loc.file.display())?;
+            writeln!(
+                stderr,
+                "  {}:{} {}",
+                loc.file.display(),
+                loc.line,
+                diag.message
+            )?;
         }
     }
     write!(stderr, "Allow spec edit? [y/N] ")?;

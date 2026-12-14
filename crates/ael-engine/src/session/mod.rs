@@ -1332,7 +1332,7 @@ fn snapshot_check_base(root: &Path, pinned: &GitRev) -> anyhow::Result<(TempDir,
 }
 
 impl LockDelta {
-    fn between(prior: Option<&Lockfile>, next: &Lockfile) -> Self {
+    pub(crate) fn between(prior: Option<&Lockfile>, next: &Lockfile) -> Self {
         let mut delta = Self::default();
         let mut all_entities: BTreeSet<&EntityKey> = BTreeSet::new();
         if let Some(p) = prior {
