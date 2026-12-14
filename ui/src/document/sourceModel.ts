@@ -6,7 +6,7 @@ import { keyOf } from '../ael/keys';
 import type {
   AgentDiagnostic,
   AnchoredSymbolDto,
-  AnchorLockKind,
+  AnchorPinKind,
   ResolvedAnchor,
   Rule,
   Severity,
@@ -60,8 +60,8 @@ export interface SourceAnchor {
   start: number;
   end: number;
   purpose?: string;
-  /** Locked in `.ael/ael.lock`, and as what. */
-  locked?: AnchorLockKind;
+  /** Pinned in `.ael/ael.pins`, and as what. */
+  pinned?: AnchorPinKind;
   /** Modified against HEAD. */
   dirty: boolean;
 }
@@ -99,7 +99,7 @@ const byPlace = (a: SourceAnchor, b: SourceAnchor) =>
 
 /**
  * The anchors bound into `file`: the engine's resolved anchors there, then any symbol the edit
- * contract anchors that they leave out (one per entity). A label anchor is a `label`; a lock, or
+ * contract anchors that they leave out (one per entity). A label anchor is a `label`; a pin, or
  * a binding under `verified_by`, makes a `verifier`; everything else is `code`.
  */
 export function sourceAnchors(
@@ -117,7 +117,7 @@ export function sourceAnchors(
     const name = label ? a.qualified : anchorName(a.anchor);
     const kind: AnchorKind = label
       ? 'label'
-      : a.locked === 'verifier' || bindsVerifier(detailOf(entity), file, name)
+      : a.pinned === 'verifier' || bindsVerifier(detailOf(entity), file, name)
         ? 'verifier'
         : 'code';
     const key = id(entity, a.qualified, a.start_line);
@@ -129,7 +129,7 @@ export function sourceAnchors(
       start: a.start_line,
       end: Math.max(a.start_line, a.end_line),
       purpose: a.purpose ?? undefined,
-      locked: a.locked,
+      pinned: a.pinned,
       dirty: a.dirty,
     });
   }

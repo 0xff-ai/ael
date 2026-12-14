@@ -1,5 +1,5 @@
-// The marks every subject can switch on (`?marks=health,diff,locked`): which entities the check
-// names, which the diff changes, which have locked anchors. They annotate what is on
+// The marks every subject can switch on (`?marks=health,diff,pinned`): which entities the check
+// names, which the diff changes, which have pinned anchors. They annotate what is on
 // screen (rail glyphs, minimap tint, a line under an entity's heading) and never filter it. A
 // mark that is off, or whose report has not loaded, marks nothing.
 import { useQuery } from '@tanstack/react-query';
@@ -8,7 +8,7 @@ import { anchorsQuery, diffQuery, staticDemo, useCheckReport } from '../ael/api'
 import { anchoredKeys, type Graph } from '../ael/graph';
 import { keyOf } from '../ael/keys';
 import type { DiffMark, MarkData } from '../ael/marks';
-import type { AnchorLockKind, CheckReport, ContextEnvelope, DiffReport } from '../ael/schema';
+import type { AnchorPinKind, CheckReport, ContextEnvelope, DiffReport } from '../ael/schema';
 import { marksOf, type ShellSearch } from '../ael/search';
 
 export type { MarkData };
@@ -34,15 +34,15 @@ function diffMarks(diff: DiffReport): Map<string, DiffMark> {
   );
 }
 
-function lockedMarks(
+function pinnedMarks(
   anchors: Pick<ContextEnvelope, 'resolved_anchors'>,
-): Map<string, Set<AnchorLockKind>> {
-  const out = new Map<string, Set<AnchorLockKind>>();
+): Map<string, Set<AnchorPinKind>> {
+  const out = new Map<string, Set<AnchorPinKind>>();
   for (const a of anchors.resolved_anchors) {
-    if (a.locked === undefined) continue;
+    if (a.pinned === undefined) continue;
     const key = keyOf(a.entity);
     const kinds = out.get(key) ?? new Set();
-    kinds.add(a.locked);
+    kinds.add(a.pinned);
     out.set(key, kinds);
   }
   return out;
@@ -53,11 +53,11 @@ export function useMarkData(ws: string, graph: Graph, search: ShellSearch): Mark
   const check = useCheckReport(ws);
   const diff = useQuery({ ...diffQuery(ws), enabled: !staticDemo && on.has('diff') }).data;
   const keys = useMemo(() => anchoredKeys(graph), [graph]);
-  const anchors = useQuery({ ...anchorsQuery(ws, keys), enabled: on.has('locked') }).data;
+  const anchors = useQuery({ ...anchorsQuery(ws, keys), enabled: on.has('pinned') }).data;
   const health = useMemo(() => (check === undefined ? undefined : healthMarks(check)), [check]);
   const changed = useMemo(() => (diff === undefined ? undefined : diffMarks(diff)), [diff]);
-  const locked = useMemo(
-    () => (anchors === undefined ? undefined : lockedMarks({ resolved_anchors: anchors.resolved })),
+  const pinned = useMemo(
+    () => (anchors === undefined ? undefined : pinnedMarks({ resolved_anchors: anchors.resolved })),
     [anchors],
   );
   const marks = search.marks;
@@ -67,8 +67,8 @@ export function useMarkData(ws: string, graph: Graph, search: ShellSearch): Mark
       on,
       health: on.has('health') ? health : undefined,
       diff: on.has('diff') ? changed : undefined,
-      locked: on.has('locked') ? locked : undefined,
+      pinned: on.has('pinned') ? pinned : undefined,
     }),
-    [marks, health, changed, locked],
+    [marks, health, changed, pinned],
   );
 }

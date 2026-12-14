@@ -1,11 +1,11 @@
-import type { AnchorLockKind } from '../ael/schema';
+import type { AnchorPinKind } from '../ael/schema';
 import { FileLink } from './FileLink';
 import { Path } from './Path';
 import { Stamp } from './Stamp';
 
 /**
  * A code anchor. Resolved anchors (`clean` / `dirty`) carry coordinates from the engine's
- * `resolved_anchors`, and `locked` when the lock records them (a signature, verifier or label);
+ * `resolved_anchors`, and `pinned` when recorded in `.ael/ael.pins` (a signature, verifier or label);
  * an `unresolved` anchor has none, only its symbol. The file links to its source at those lines.
  */
 type AnchorProps =
@@ -15,7 +15,7 @@ type AnchorProps =
       start: number;
       end: number;
       symbol?: string;
-      locked?: AnchorLockKind;
+      pinned?: AnchorPinKind;
     }
   | { state: 'unresolved'; symbol: string };
 
@@ -35,10 +35,10 @@ export function Anchor(props: AnchorProps) {
       </span>
     );
   }
-  const { file, start, end, symbol, state, locked } = props;
+  const { file, start, end, symbol, state, pinned } = props;
   const stamps = (
     <>
-      {locked !== undefined && <Stamp tone="inherited">locked: {locked}</Stamp>}
+      {pinned !== undefined && <Stamp tone="inherited">pinned: {pinned}</Stamp>}
       {state === 'dirty' && <Stamp tone="direct">dirty</Stamp>}
     </>
   );

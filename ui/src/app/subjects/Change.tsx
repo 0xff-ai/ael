@@ -1,8 +1,8 @@
 // `/w/$ws/change?base&head`: a change's review dossier, the review `ael diff --fail-on-breaking`
-// prints, in its tiers and order: Gate, Breaking changes, Contract text changed, Locked changes,
+// prints, in its tiers and order: Gate, Breaking changes, Contract text changed, Pinned changes,
 // Active changes, then semantic changes, impacted invariants and decisions,
 // and code reconciliation & drift. HEAD → worktree by default: what an agent hands over for
-// review and locking; the handoff check (`ael check --base`) sits beside it.
+// review and pinning; the handoff check (`ael check --base`) sits beside it.
 import { Toggle } from '@base-ui/react/toggle';
 import { ArrowRightIcon } from '@phosphor-icons/react';
 import { keepPreviousData, useQuery } from '@tanstack/react-query';
@@ -145,7 +145,7 @@ function Tiers({ diff }: { diff: DiffReport }) {
   const tiers: [string, number][] = [
     ['Breaking', diff.breaking_changes?.length ?? 0],
     ['Contract text', diff.contract_text_changes?.length ?? 0],
-    ['Locked changes', diff.locked_changes?.length ?? 0],
+    ['Pinned changes', diff.pinned_changes?.length ?? 0],
     ['Active changes', diff.active_changes?.length ?? 0],
     ['Semantic', diff.changes.length],
     ['Impacted', diff.impacted_invariants.length + diff.impacted_decisions.length],

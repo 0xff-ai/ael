@@ -2,7 +2,7 @@
 // relation they arrive through, the decisions that govern it, and its code anchors.
 import { byKey, type EntityKey, keyOf } from '../ael/keys';
 import {
-  type AnchorLockKind,
+  type AnchorPinKind,
   CORE_EDGE_RELS,
   type CodeRef,
   type ContextEnvelope,
@@ -107,7 +107,7 @@ export type CodeAnchor =
       file: string;
       start: number;
       end: number;
-      locked?: AnchorLockKind;
+      pinned?: AnchorPinKind;
     }
   | { state: 'unresolved'; symbol: string };
 
@@ -129,7 +129,7 @@ export function codeAnchors(
         file: hit.file,
         start: hit.start_line,
         end: hit.end_line,
-        ...(hit.locked === undefined ? {} : { locked: hit.locked }),
+        ...(hit.pinned === undefined ? {} : { pinned: hit.pinned }),
       };
     }
     if (unresolved.some((a) => a.anchor === symbol)) return { state: 'unresolved', symbol };

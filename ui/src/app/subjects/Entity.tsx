@@ -95,8 +95,8 @@ function EntityMarks({ ws, entityKey }: { ws: string; entityKey: string }) {
   const marks = useMarks();
   const findings = marks.health?.get(entityKey);
   const change = marks.diff?.get(entityKey);
-  const locks = marks.locked?.get(entityKey);
-  if (findings === undefined && change === undefined && locks === undefined) return null;
+  const pins = marks.pinned?.get(entityKey);
+  if (findings === undefined && change === undefined && pins === undefined) return null;
   const keep = (prev: unknown) => carried(shellSearch.parse(prev));
   return (
     <div data-marks className="mt-3 flex flex-wrap items-center gap-2">
@@ -116,7 +116,7 @@ function EntityMarks({ ws, entityKey }: { ws: string; entityKey: string }) {
           <Stamp tone="direct">{change}</Stamp>
         </Link>
       )}
-      {locks !== undefined && <Stamp tone="inherited">locked: {[...locks].join(', ')}</Stamp>}
+      {pins !== undefined && <Stamp tone="inherited">pinned: {[...pins].join(', ')}</Stamp>}
     </div>
   );
 }

@@ -39,7 +39,7 @@ const bundle = {
       requirements: { ids: [], omitted: 0 },
     },
     local_invariants: 0,
-    lock_status: 'missing',
+    pin_status: 'missing',
     system: 'Queue',
     total_entities: 0,
     unverified_gaps: 0,

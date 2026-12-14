@@ -2,7 +2,7 @@
 // Explorer where the top bar is compact.
 import { Toggle } from '@base-ui/react/toggle';
 import { ToggleGroup } from '@base-ui/react/toggle-group';
-import { GitDiffIcon, HeartbeatIcon, type Icon, LockSimpleIcon } from '@phosphor-icons/react';
+import { GitDiffIcon, HeartbeatIcon, type Icon, PushPinSimpleIcon } from '@phosphor-icons/react';
 import { staticDemo } from '../ael/api';
 import { MARK_LABEL, MARKS, type Mark } from '../ael/search';
 import { SWITCH_NAME } from './controls';
@@ -12,7 +12,7 @@ const availableMarks = staticDemo ? MARKS.filter((mark) => mark !== 'diff') : MA
 const MARK_ICON: Record<Mark, Icon> = {
   health: HeartbeatIcon,
   diff: GitDiffIcon,
-  locked: LockSimpleIcon,
+  pinned: PushPinSimpleIcon,
 };
 
 export interface MarksControl {

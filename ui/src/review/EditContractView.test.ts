@@ -1,7 +1,7 @@
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { expect, it } from 'vitest';
-import type { EditContract, EditContractBatch, LockState } from '../ael/schema';
+import type { EditContract, EditContractBatch, PinState } from '../ael/schema';
 import { WorkspaceScope } from '../atoms';
 import { fixtureGraph } from '../testing/live';
 import { EditContractView } from './EditContractView';
@@ -50,7 +50,7 @@ it('renders ownership, live operation contracts and verifiers', () => {
     ],
     anchors: [
       {
-        lock_state: 'signature_changed',
+        pin_state: 'signature_changed',
         entities: ['operation.ael_engine::run_check'],
         lines: [20, 42],
         signature: 'pub fn check_0() -> Report',
@@ -87,7 +87,7 @@ it('renders ownership, live operation contracts and verifiers', () => {
     'crates/ael-engine/**',
     'decision.session_role',
     'Surfaces depend on the engine.',
-    'signature differs from the lock',
+    'signature differs from the pinned version',
     'session::check_0',
     'The repository is loaded.',
     'Return diagnostics.',
@@ -126,7 +126,7 @@ it('shows each operation body once, including a second operation on the same sym
   const inspect = 'operation.queue::inspect';
   const operation = { title: 'Enqueue', statement: 'Queue a job.', pre: [], post: [], errors: {} };
   const shared = {
-    lock_state: 'match' as const,
+    pin_state: 'match' as const,
     entities: [enqueue, inspect],
     lines: [3, 10],
     signature: null,
@@ -361,14 +361,14 @@ it('distinguishes a declared binding with no source index from a future file', (
           entities: ['component.queue'],
           lines: [0, 0],
           signature: null,
-          lock_state: 'unavailable',
+          pin_state: 'unavailable',
         },
       ],
     }),
   );
   expect(rendered).toContain('unresolved');
   expect(rendered).not.toContain('Prospective');
-  expect(rendered).not.toContain('no lock file');
+  expect(rendered).not.toContain('no pin file');
 });
 
 it('does not call an existing file prospective when the snapshot lacks its source', () => {
@@ -395,19 +395,19 @@ it('stamps nothing for an ordinary file, and a prospective one with unenforced b
   expect(future).toContain('Unenforced boundaries');
 });
 
-it('stamps an anchor only when its lock state departs from a match', () => {
-  const anchor = (lock_state: LockState, symbol: string) => ({
-    lock_state,
+it('stamps an anchor only when its pin state departs from a match', () => {
+  const anchor = (pin_state: PinState, symbol: string) => ({
+    pin_state,
     entities: ['operation.ael_engine::run_check'],
     lines: [1, 2],
     signature: null,
     symbol,
   });
   const rendered = text(
-    single({ anchors: [anchor('match', 'lib::a'), anchor('unlocked', 'lib::b')] }),
+    single({ anchors: [anchor('match', 'lib::a'), anchor('unpinned', 'lib::b')] }),
   );
-  expect(rendered).toContain('not in the lock yet');
-  expect(rendered).not.toContain('signature locked');
+  expect(rendered).toContain('not pinned yet');
+  expect(rendered).not.toContain('signature pinned');
 });
 
 it('names an incomplete symbol index in the reader’s words', () => {

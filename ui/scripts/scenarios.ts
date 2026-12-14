@@ -1,5 +1,5 @@
 // Drives the real `ael` engine into states no checked-in workspace shows (diagnostics,
-// waivers, locks, breaking diffs, drift) and saves its JSON as fixtures. Every scenario
+// waivers, pins, breaking diffs, drift) and saves its JSON as fixtures. Every scenario
 // starts from a fresh Git-committed scratch copy of the redis fixture spec; nothing here writes
 // or edits JSON by hand. The script exits non-zero when any scenario's expectation fails.
 //
@@ -33,7 +33,7 @@ type Edit =
 type Step =
   | Edit
   | { op: 'commit'; message: string }
-  /** Runs the engine for its effect on the workspace (`ael lock`); a non-zero exit fails the scenario. */
+  /** Runs the engine for its effect on the workspace (`ael pin`); a non-zero exit fails the scenario. */
   | { op: 'run'; args: readonly string[] }
   /**
    * Writes `<name>.json`; `args` exclude `--root`, which the bridge supplies. `select` keeps one
@@ -63,7 +63,7 @@ const check = {
 const readonlyCheck = { op: 'capture', name: 'check', args: ['check', '--json'] } as const;
 /** Every scenario ends with this, so its captures resolve refs against the scenario's own graph. */
 const graph: Step = { op: 'capture', name: 'graph', args: ['inspect', '--all', '--json'] };
-const lock = { op: 'run', args: ['lock'] } as const;
+const pin = { op: 'run', args: ['pin'] } as const;
 const history = (key: string): Step => ({
   op: 'capture',
   name: `history-${fixtureName(key)}`,
@@ -485,12 +485,12 @@ ael.Flow("bgsave_snapshot") {
     },
   },
   {
-    name: 'needs-lock',
-    intent: "lock key_write_cmd's anchors, then bind the `propagate` label without relocking",
+    name: 'needs-pin',
+    intent: "pin key_write_cmd's anchors, then bind the `propagate` label without repinning",
     steps: [
       ...serverSources,
-      // Provide stub definitions for the remaining Redis example code and verifier anchors so `ael lock`
-      // preflight sees a sound workspace before locking.
+      // Provide stub definitions for the remaining Redis example code and verifier anchors so `ael pin`
+      // preflight sees a sound workspace before pinning.
       { op: 'write', file: 'src/multi.c', text: 'void execCommand(void) {}\n' },
       {
         op: 'write',
@@ -516,10 +516,10 @@ ael.Flow("bgsave_snapshot") {
       },
       { op: 'write', file: 'tests/multi.c', text: 'void test_watched_key_aborts_exec(void) {}\n' },
       { op: 'write', file: 'tests/aof.c', text: 'void test_aof_always_durable(void) {}\n' },
-      // The engine indexes tracked sources only, so the lock sees server.c once it is committed.
+      // The engine indexes tracked sources only, so `ael pin` sees server.c once it is committed.
       { op: 'commit', message: 'add server sources' },
-      lock,
-      { op: 'commit', message: 'lock anchors' },
+      pin,
+      { op: 'commit', message: 'pin anchors' },
       {
         op: 'replace',
         file: '.ael/behavior.k',
@@ -528,13 +528,12 @@ ael.Flow("bgsave_snapshot") {
       },
       check,
     ],
-    // The new label is the only binding missing from the lock, so no other anchor may need a
-    // lock: that proves the lock recorded the anchors it was given.
+    // Only the new label should be missing from `.ael/ael.pins`.
     expect: (o) => [
-      ...wantRules(o, ['lock/needs-update']),
+      ...wantRules(o, ['pin/needs-update']),
       ...(o.check.diagnostics ?? [])
-        .filter((d: Json) => d.rule === 'lock/needs-update' && !d.message.includes('propagate'))
-        .map((d: Json) => `locked anchor flagged: ${d.message}`),
+        .filter((d: Json) => d.rule === 'pin/needs-update' && !d.message.includes('propagate'))
+        .map((d: Json) => `pinned anchor flagged: ${d.message}`),
     ],
   },
   {
@@ -561,7 +560,7 @@ ael.Flow("bgsave_snapshot") {
   },
   {
     name: 'verifier-modified',
-    intent: 'aof_always_durable is verified by a locked test file; the test is then weakened',
+    intent: 'aof_always_durable is verified by a pinned test file; the test is then weakened',
     steps: [
       {
         op: 'write',
@@ -574,8 +573,8 @@ ael.Flow("bgsave_snapshot") {
         from: 'verified_by = [impl.symbol("aof::test_aof_always_durable")]',
         to: 'verified_by = [impl.file("tests/integration/aof.tcl")]',
       },
-      lock,
-      { op: 'commit', message: 'bind the aof durability verifier and lock it' },
+      pin,
+      { op: 'commit', message: 'bind the aof durability verifier and pin it' },
       {
         op: 'replace',
         file: 'tests/integration/aof.tcl',

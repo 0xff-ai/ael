@@ -37,7 +37,7 @@ describe('jumpResults', () => {
   });
 
   it('finds reminders by category and slug', () => {
-    expect(labels(self, 'lock/needs')).toEqual(['rule:lock/needs-update']);
+    expect(labels(self, 'pin/needs')).toEqual(['rule:pin/needs-update']);
     expect(labels(self, 'rerun required')).toEqual(['rule:verify/rerun-required']);
   });
 

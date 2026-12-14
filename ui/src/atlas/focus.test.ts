@@ -125,31 +125,31 @@ describe('rollMarks', () => {
     expect(marks.get('component.ael_engine')).toEqual({
       findings: 3,
       diff: 'renamed',
-      locked: false,
+      pinned: false,
     });
   });
 
   it('shows a member’s change on its component, and marks nothing when no mark is on', () => {
     const marks = rollMarks(p, {
-      on: new Set(['diff', 'locked']),
+      on: new Set(['diff', 'pinned']),
       diff: new Map([['operation.ael_engine::run_check', 'added']]),
-      locked: new Map([['operation.ael_engine::run_check', new Set(['signature' as const])]]),
+      pinned: new Map([['operation.ael_engine::run_check', new Set(['signature' as const])]]),
     });
     expect(marks.get('component.ael_engine')).toEqual({
       findings: 0,
       diff: 'amended',
-      locked: true,
+      pinned: true,
     });
     expect(rollMarks(p, { on: new Set() }).size).toBe(0);
   });
 
   it('says the marks in words', () => {
-    expect(markWords({ findings: 2, diff: 'added', locked: true })).toEqual([
+    expect(markWords({ findings: 2, diff: 'added', pinned: true })).toEqual([
       '2 findings',
       'added',
-      'locked',
+      'pinned',
     ]);
-    expect(markWords({ findings: 1, locked: false })).toEqual(['1 finding']);
+    expect(markWords({ findings: 1, pinned: false })).toEqual(['1 finding']);
     expect(markWords(undefined)).toEqual([]);
   });
 });
