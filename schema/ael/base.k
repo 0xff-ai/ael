@@ -1,7 +1,7 @@
-"""Core Primitives — `Entity`, `Documented`, the `Ref` hierarchy, `ConfigGate`, and `Bound`.
+"""Core primitives include `Entity`, `Documented`, the `Ref` hierarchy, `ConfigGate`, and `Bound`.
 
-Every core entity inherits `Documented` and `Entity`. Build cross-references via `import ael.ref`
-rather than raw strings so dangling or wrong-kind links fail at KCL compile time.
+Every core entity inherits `Documented` and `Entity`. Use `import ael.ref` to build typed
+references. KCL checks their types and AEL checks that their targets exist.
 
 Write `.ael/` as the system is today. Git keeps the history, so edit or delete an entity once it stops being true.
 """
@@ -91,7 +91,7 @@ schema ComponentRef(Ref):
 schema ConfigGate:
     """Conditional activation gate tying an entity to specific `Config` values."""
     config: ConfigRef # Controlling `Config` entity (`ref.component("<comp>").config("<slug>")`).
-    any_of: [str] # Non-empty list of active values (validated against `Config.values` when declared).
+    any_of: [str] # List exact values from `Config.values` when declared. A string like "2-128" is a literal value, never a numeric interval.
 
     check:
         len(any_of) > 0, "ConfigGate must specify at least one active value"
@@ -112,8 +112,8 @@ schema Bound:
 schema Documented:
     """Shared present-tense prose contract inherited by every core `Entity` and active `Change`."""
     title: str # Display name of two to six words in sentence case. Keep acronyms and proper nouns as spelled, such as WAL, SQLite or B-Tree.
-    statement: str # One present-tense, active-voice sentence of 10 to 25 words that names the mechanism and its consequence. Read the enforcing code before you write it.
-    description?: str # Ordering, enforcement points, partial failures or edge cases that `statement` leaves out; never restate `statement`. Explain a single file or symbol in its anchor `purpose` instead.
+    statement: str # One present-tense, active-voice sentence of 10 to 25 words. A `Requirement` names the outcome callers depend on, an `Invariant` the property upheld, a `Decision` the architectural choice, a `Component` its responsibility, and an `Operation` its effect and failure behavior. Mechanism belongs in `description`. Read the supporting code or source first.
+    description?: str # Ordering, enforcement points, edge cases, or mechanism that `statement` leaves out; never restate `statement`. Explain a single file or symbol in its anchor `purpose` instead.
     rationale?: str # Why this design exists (required on `Decision`, `Tradeoff`, and `Change`).
 
     check:
