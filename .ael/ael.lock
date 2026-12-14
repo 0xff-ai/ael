@@ -680,7 +680,7 @@
     "operation.ael_cli::run_interactive_setup": {
       "verifier_files": {
         "crates/ael-cli/tests/cli_e2e.rs": {
-          "content_hash": "543e612d98bf8b234f05c4c777a1a02e158a0551848240fc089eb45853ef6855"
+          "content_hash": "9dc8ede28971a329dbcec4c738ff762903b3cd223bd53e828954f3969f89f42a"
         }
       }
     },
@@ -752,6 +752,11 @@
           "signature_hash": "def54993a03084f7774ba7d9288ce99c63eb2b46a6d7cde1c1f10fcc9931c075",
           "body_hash": "361ce0d07d882aa4082b7d8a831a74b629ea18224651baeadfca42b3eac6a0a5"
         },
+        "crates::ael-cli::tests::cli_e2e::gap_policy_preserves_verifier_protections": {
+          "file": "crates/ael-cli/tests/cli_e2e.rs",
+          "signature_hash": "acbdf8570a2bd634ff0878fde2022524bda2ea32ffffd16b7d7ed0167349dfe7",
+          "body_hash": "5e53e1fc98cb67cd9eabe2eb28e5efcf4c58aac404deda43146ad00a428228e3"
+        },
         "crates::ael-engine::tests::it::drift_change_diff::diff_handles_renames_layer3_extra_fields_granularity_and_git_revisions": {
           "file": "crates/ael-engine/tests/it/drift_change_diff.rs",
           "signature_hash": "8254d2f03c97600a350871e7a1510838b9c74843e978c0577860a7adb36e0721",
@@ -767,6 +772,11 @@
         }
       },
       "verifier_symbols": {
+        "crates::ael-cli::tests::cli_e2e::contract_keeps_inherited_and_satisfied_gaps_alongside_direct_tests": {
+          "file": "crates/ael-cli/tests/cli_e2e.rs",
+          "signature_hash": "e5a787989f8b8f8e4dc940217693c3f1257c98870a4af8e3e8262f9e1775fdd4",
+          "body_hash": "63989ed0428b10ca86412dfa9571f7da1a575bc8e516d45cab8e3e1dd9926a0b"
+        },
         "crates::ael-engine::tests::it::drift_change_diff::glob_ownership_resolves_prospective_ignored_and_directory_paths": {
           "file": "crates/ael-engine/tests/it/drift_change_diff.rs",
           "signature_hash": "303bc23bb177b75b9b24a4838abbebfe44952c45dd34a619c471bcd69b32508f",
@@ -792,10 +802,15 @@
           "signature_hash": "61e23a67d5ece632bd35c53661516188393ccfd02dcbd53576d9086b99e0e42f",
           "body_hash": "4b8227ccf4c9cf0773ab27f3d26655a3d6fb6e7d7c40f467d93000096a78c942"
         },
+        "crates::ael-cli::tests::cli_e2e::gap_policy_preserves_verifier_protections": {
+          "file": "crates/ael-cli/tests/cli_e2e.rs",
+          "signature_hash": "acbdf8570a2bd634ff0878fde2022524bda2ea32ffffd16b7d7ed0167349dfe7",
+          "body_hash": "5e53e1fc98cb67cd9eabe2eb28e5efcf4c58aac404deda43146ad00a428228e3"
+        },
         "crates::ael-engine::tests::it::drift_change_diff::base_protected_lock_handles_test_only_edits_fake_relock_stale_restore_and_removed_verifiers": {
           "file": "crates/ael-engine/tests/it/drift_change_diff.rs",
           "signature_hash": "ef4f0f48f14b1994d20d4a775a25d89306b658797b6c5dcf29cabe1fd11320e6",
-          "body_hash": "94730fd9a34841e9e9706bd97a9a1e8e5594511df263aa5b64f733d74a29ec97"
+          "body_hash": "e8c4f7adb66564a877c9b06033ab6b290fa9f6ea009623927c9a5f38601ad770"
         },
         "crates::ael-engine::tests::it::session_and_security::guard_critical_section_drift_blocks_bypass_and_ignores_unrelated_edits": {
           "file": "crates/ael-engine/tests/it/session_and_security.rs",
@@ -822,6 +837,11 @@
         }
       },
       "verifier_symbols": {
+        "crates::ael-cli::tests::cli_e2e::vet_distinguishes_state_links_and_flow_conditions_from_decision_refs": {
+          "file": "crates/ael-cli/tests/cli_e2e.rs",
+          "signature_hash": "48f95bbe3562ea75c2d01f0032e8b5388f7acecb8244e21615167e04dc46f37d",
+          "body_hash": "a0f9086521bbf554c73675ee6c9e0173ef5d6fd129231698aac7e715fd146417"
+        },
         "crates::ael-cli::tests::cli_e2e::vet_flags_catchall_root_component_and_allows_extensible_subsystems": {
           "file": "crates/ael-cli/tests/cli_e2e.rs",
           "signature_hash": "b9ae3357dcac942dde15cbe60d88d80f10822ef9b0036dafaf306b9dc054c8e8",
@@ -836,6 +856,11 @@
           "file": "crates/ael-cli/tests/cli_e2e.rs",
           "signature_hash": "0a227883d2eefeafd9d0be269ac48a05e9f6d44ec6ea655ef84b983e3b0e56aa",
           "body_hash": "e7274075443683979881e0b2f8b4c466937f10e5edbc28787aa888790d8ecadc"
+        },
+        "crates::ael-cli::tests::cli_e2e::vet_scopes_claims_before_grouping_and_handles_componentless_entities": {
+          "file": "crates/ael-cli/tests/cli_e2e.rs",
+          "signature_hash": "bc7baffff999dd186d4da188aa304edff213d6e92b26fea432fd18b251008f24",
+          "body_hash": "62aa1f00a5168dd64778f321617eca1d9277c8faec9abc62f64e9e027b4c6b79"
         },
         "crates::ael-engine::src::scan::tests::build_ignore_summary_truncates_long_configured_ignore_lists": {
           "file": "crates/ael-engine/src/scan.rs",

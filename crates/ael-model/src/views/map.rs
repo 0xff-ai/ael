@@ -104,6 +104,7 @@ pub struct MapReport {
     pub system: String,
     pub corpus_status: CorpusStatus,
     pub total_entities: usize,
+    pub unverified_gaps: usize,
     pub lock_status: MapLockStatus,
     /// Internal components, each subtree after its parent.
     pub components: Vec<MapComponent>,
@@ -139,6 +140,11 @@ impl MapReport {
                 CorpusStatus::Partial
             },
             total_entities: graph.entities.len(),
+            unverified_gaps: graph
+                .impl_bindings
+                .values()
+                .map(|b| b.unverified.len())
+                .sum(),
             lock_status,
             components: Vec::new(),
             external_components: Vec::new(),

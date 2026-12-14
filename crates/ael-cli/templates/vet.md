@@ -3,6 +3,9 @@
 _Showing {{ page.offset + 1 }}–{{ page.offset + page.items.len() }} of {{ page.total }}. Continue: `{{ cmd }}`_
 {%- endif %}
 {%- endmacro -%}
+{% macro brief_continuation(page) %}{% if let Some(cmd) = page.next_command %}
+_Continue: `{{ cmd }}`_
+{% endif %}{% endmacro -%}
 {% macro edges(page, has_c, precision) -%}
 {%- if page.items.is_empty() %}
 None.
@@ -17,10 +20,34 @@ None.
 
 **Components:** {{ report.component_count }} | **Files:** {{ report.owned_files }} owned, {{ report.unowned_files }} unowned, {{ report.multi_owned_files }} multi-owned, {{ report.ignored_files }} ignored | **Git:** {% if report.git.disabled %}disabled{% else if report.git.git_available %}{% if report.git.shallow %}shallow ({{ report.git.commits_scanned }} commits){% else %}{{ report.git.commits_scanned }} commits{% endif %}{% else %}unavailable{% endif %}{% if !report.focus_components.is_empty() %} | **Focus:** {{ report.focus_components.join(", ") }}
 {% endif %}
-{% if report.selected_section.is_none() && !report.advisories.is_empty() %}
-## Modeling advisories
-{% for advisory in report.advisories %}
-  [advisory] {{ advisory }}{% endfor %}
+{% if report.selected_section.is_none() %}
+{% for advisory in report.advisories %}{% if let DepthAdvisory::CatchallComponent { .. } = advisory %}
+  [advisory] {{ advisory }}{% endif %}{% endfor %}
+{% endif %}{% if self.show("questions") && report.questions.total > 0 %}
+## Engineering questions (informational)
+{% for row in report.questions.items %}
+{{ self::question(row) }}{% endfor %}
+{{ brief_continuation(report.questions) }}{% endif %}{% if self.show("gaps") && report.gaps.total > 0 %}
+## Declared unverified gaps ({{ report.gaps.total }})
+{% for gap in report.gaps.items %}
+- `{{ gap.entity }}`{% if gap.partial %} (partial){% endif %}: {{ gap.reason }}{% endfor %}
+{{ brief_continuation(report.gaps) }}{% endif %}{% if report.selected_section.as_deref() == Some("evidence") %}
+## Sole whole-file evidence ({{ report.evidence.total }} files)
+{% for row in report.evidence.items %}
+### `{{ row.file }}`
+{% for claim in row.claims %}
+- `{{ claim.entity }}` — {{ claim.statement }}
+{% if let Some(description) = claim.description %}  - {{ description }}
+{% endif %}{% for scope in claim.scope %}  - Scope: `{{ scope }}`
+{% endfor %}{% for assumption in claim.assumes %}  - Assumes: `{{ assumption }}`
+{% endfor %}{% for purpose in claim.purposes %}  - Claimed purpose: {{ purpose }}
+{% endfor %}{% if !claim.when.is_empty() %}  - When: {{ super::format_config_gates(claim.when) }}
+{% endif %}{% for bound in claim.bounds %}  - {{ super::format_bound_inline(bound,false) }}
+{% endfor %}{% for pre in claim.pre %}  - Requires: {{ pre }}
+{% endfor %}{% for post in claim.post %}  - Ensures: {{ post }}
+{% endfor %}{% for (error,detail) in claim.errors %}  - `{{ error }}`: {{ detail }}
+{% endfor %}{% endfor %}{% endfor %}
+{{ brief_continuation(report.evidence) }}
 {% endif %}{% if report.empty_spec %}
 _Workspace has no declared components yet. Add components and `owns` globs in `.ael/system.k`, then re-run `ael vet`._
 {% endif %}{% if self.show_coverage() %}
@@ -38,16 +65,16 @@ All indexed production files have single-component ownership.
 {%- for row in report.multi_owned.items %}
 - `{{ row.file }}` → {{ row.components.join(", ") }}{% endfor %}
 {{- continuation(report.multi_owned) }}
-{% endif %}{% endif %}{% endif %}{% if self.show("agreements") %}
+{% endif %}{% endif %}{% endif %}{% if self.show_component_section("agreements") %}
 ## Agreements ({{ report.agreements.total }})
 {%- if report.selected_section.is_none() %}
 List matching imports with `ael vet --section agreements`.
 {% else %}
 {{- edges(report.agreements, report.has_c_files, false) }}
-{% endif %}{% endif %}{% if self.show("divergences") %}
+{% endif %}{% endif %}{% if self.show_component_section("divergences") %}
 ## Divergences ({{ report.divergences.total }})
 {{- edges(report.divergences, report.has_c_files, true) }}
-{% endif %}{% if self.show("absences") %}
+{% endif %}{% if self.show_component_section("absences") %}
 ## Absences ({{ report.absences.total }})
 {%- if report.absences.items.is_empty() %}
 None.
@@ -55,7 +82,7 @@ None.
 {%- for row in report.absences.items %}
 - {{ row.from }} → {{ row.to }}{% if report.has_c_files %} — {% if row.transitive > 0 %}0 direct, {{ row.transitive }} transitive *(likely umbrella-header mediated)*{% else %}0 direct or transitive{% endif %}{% endif %}{% if let Some(p) = row.purpose %} — {{ p }}{% endif %}{% endfor %}
 {{- continuation(report.absences) }}
-{% endif %}{% endif %}{% if self.show("failing-forbids") %}
+{% endif %}{% endif %}{% if self.show_component_section("failing-forbids") %}
 ## Failing `forbids` ({{ report.failing_forbids.total }})
 {%- if report.failing_forbids.items.is_empty() %}
 None.
@@ -63,10 +90,10 @@ None.
 {%- for row in report.failing_forbids.items %}
 - {{ row.from }} → {{ row.to }} ({{ row.violation_count }} violations) — {{ row.samples.join(", ") }}{% endfor %}
 {{- continuation(report.failing_forbids) }}
-{% endif %}{% endif %}{% if self.show("one-way") %}
+{% endif %}{% endif %}{% if self.show_component_section("one-way") %}
 ## Neutral one-way edges ({{ report.one_way_edges.total }})
 {{- edges(report.one_way_edges, report.has_c_files, false) }}
-{% endif %}{% if self.show("cochange") && report.git.has_usable_history() %}
+{% endif %}{% if self.show_component_section("cochange") && report.git.has_usable_history() %}
 ## Cross-boundary Git co-change ({{ report.cross_boundary_cochange.total }})
 {%- if report.selected_section.is_none() %}
 List file pairs with `ael vet --section cochange`.
@@ -81,7 +108,7 @@ None.
 ### Co-changed tests per component
 {%- for row in report.prod_test_cochange %}
 - `{{ row.component }}`: `{{ row.prod_file }}` ↔ `{{ row.test_file }}` ({{ row.shared_commits }} commits, Jaccard {{ row.jaccard }}){% endfor %}
-{% endif %}{% endif %}{% if self.show("cohesion") %}
+{% endif %}{% endif %}{% if self.show_component_section("cohesion") %}
 ## Component cohesion ({{ report.cohesion.total }})
 {%- if report.selected_section.is_none() %}
 List metrics with `ael vet --section cohesion`.

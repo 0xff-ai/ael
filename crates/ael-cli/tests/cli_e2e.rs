@@ -5520,3 +5520,215 @@ fn serve_refuses_a_named_workspace_without_a_spec_before_listening() {
     let output = run_ael(repo.root(), &["serve", "--workspace", "self=."]);
     assert_eq!(output.status.code(), Some(2), "{output:?}");
 }
+
+#[test]
+fn gap_policy_preserves_verifier_protections() {
+    let mut repo = portable_repo();
+    let spec = PORTABLE_SYSTEM_K.replace(
+        "Run fixture tick.\"",
+        "Run fixture tick.\"\n    preserves = [ref.invariant(\"safe\")]",
+    );
+    let base = format!(
+        r#"{spec}
+ael.Invariant("safe") {{ title = "Safe", statement = "Safe tick.", scope = [ref.component("fixture")] }}
+"#
+    );
+    let gap = r#"impl.Bind(ref.invariant("safe")) { unverified = [impl.Gap { reason = "Crash recovery" }] }"#;
+    let proof = r#"impl.Bind(ref.invariant("safe")) { verified_by = [impl.file("proof.txt")] }"#;
+    repo.write("proof.txt", "ok")
+        .spec("system.k", &format!("{base}{proof}\n{gap}"));
+    let path = repo.root().to_owned();
+    let root = path.as_path();
+    ael_stdout(root, &["lock"]);
+    assert!(
+        !std::fs::read_to_string(repo.path(".ael/ael.lock"))
+            .unwrap()
+            .contains("Crash recovery")
+    );
+    repo.commit("partial coverage");
+    let reworded = proof.replace(
+        "impl.file(\"proof.txt\")",
+        "impl.file(\"proof.txt\", purpose = \"Checks tick\")",
+    );
+    repo.spec("system.k", &format!("{base}{reworded}\n{gap}"));
+    ael_stdout(root, &["diff", "--base", "HEAD", "--fail-on-breaking"]);
+    repo.spec("system.k", &format!("{base}{proof}\n{gap}"));
+    assert!(ael_stdout(root, &["contract", "src/lib.rs"]).contains("Crash recovery"));
+    repo.write("proof.txt", "changed")
+        .write("src/lib.rs", "pub fn tick() { panic!() }\n");
+    let check = |args: &[&str]| String::from_utf8(run_ael(root, args).stdout).unwrap();
+    let drift = check(&[
+        "check",
+        "--base",
+        "HEAD",
+        "--incremental",
+        "--allow-spec-edit",
+    ]);
+    assert!(drift.contains("drift/verifier-modified"), "{drift}");
+    let review = check(&["diff", "--base", "HEAD", "--json"]);
+    assert!(review.contains("verify/rerun-required"), "{review}");
+    repo.write("proof.txt", "ok")
+        .write("src/lib.rs", "pub fn tick() {}\n")
+        .spec("system.k", &format!("{base}{proof}"));
+    repo.commit("fully verified");
+    repo.spec("system.k", &format!("{base}{gap}"));
+    assert!(check(&["check", "--allow-spec-edit"]).contains("lock/needs-update"));
+    ael_stdout(root, &["lock"]);
+    let diff = run_ael(root, &["diff", "--base", "HEAD", "--fail-on-breaking"]);
+    assert_eq!(diff.status.code(), Some(1), "{diff:?}");
+    assert!(String::from_utf8_lossy(&diff.stdout).contains("impl.verified_by"));
+    ael_stdout(root, &["check", "--strict", "--allow-spec-edit"]);
+    repo.commit("gap only");
+    repo.spec("system.k", &base);
+    assert_eq!(run_ael(root, &["check"]).status.code(), Some(3));
+    assert!(
+        ael_stdout(root, &["diff", "--base", "HEAD", "--fail-on-breaking"])
+            .contains("impl.unverified")
+    );
+    assert!(
+        check(&[
+            "check",
+            "--incremental",
+            "--base",
+            "HEAD",
+            "--allow-spec-edit"
+        ])
+        .contains("lint/unverified-invariant")
+    );
+}
+
+#[test]
+fn vet_scopes_claims_before_grouping_and_handles_componentless_entities() {
+    let repo = portable_repo();
+    let report =
+        |args: &[&str]| serde_json::from_str::<Value>(&ael_stdout(repo.root(), args)).unwrap();
+    repo.spec(
+        "system.k",
+        r#"import ael
+import ael.impl
+import ael.ref
+ael.Requirement("r") { title = "R", statement = "R." }
+impl.Bind(ref.requirement("r")) { unverified = [impl.Gap { reason = " Missing " }] }
+impl.Bind(ref.requirement("r")) { unverified = [impl.Gap { reason = "Missing" }] }
+ael.Invariant("i") { title = "I", statement = "I.", scope = [ref.requirement("r")] }
+"#,
+    );
+    let draft = report(&["vet", "--json"]);
+    assert_eq!(draft["empty_spec"], false);
+    assert_eq!(draft["gaps"]["total"], 1);
+    assert_eq!(draft["gaps"]["items"][0]["partial"], false);
+    assert_eq!(draft["questions"]["total"], 1);
+    let shared = r#"
+ael.Component("other") { title = "Other", statement = "Other." }
+ael.Invariant("a") { title = "A", statement = "A.", scope = [ref.component("fixture")] }
+ael.Invariant("b") { title = "B", statement = "B.", scope = [ref.component("other")] }
+impl.Bind(ref.invariant("a")) { verified_by = [impl.file("proof.txt"), impl.file("proof.txt", purpose = "A")] }
+impl.Bind(ref.invariant("b")) { verified_by = [impl.file("proof.txt", purpose = "B")] }
+"#;
+    repo.spec("system.k", &format!("{PORTABLE_SYSTEM_K}{shared}"));
+    repo.write("proof.txt", "ok");
+    let focused = report(&["vet", "--json", "--component", "fixture"]);
+    assert_eq!(focused["questions"]["total"], 2);
+    assert_eq!(
+        focused["evidence"]["items"][0]["claims"]
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
+    let other = report(&["vet", "--json", "--component", "other"]);
+    assert_eq!(other["questions"]["total"], 1);
+    assert_eq!(
+        other["evidence"]["items"][0]["claims"][0]["purposes"],
+        json!(["B"])
+    );
+}
+
+#[test]
+fn vet_distinguishes_state_links_and_flow_conditions_from_decision_refs() {
+    let repo = portable_repo();
+    let extra = r#"
+ael.Component("quiet") { title = "Quiet", statement = "No operations." }
+ael.State(ref.component("quiet"), "idle") { title = "Idle", statement = "Idle.", form = "model" }
+ael.State(ref.component("fixture"), "free") { title = "Free", statement = "Free.", form = "model" }
+ael.State(ref.component("fixture"), "source") { title = "Source", statement = "Source.", form = "model" }
+ael.State(ref.component("fixture"), "derived") {
+    title = "Derived", statement = "Derived.", form = "model"
+    derived_from = ref.component("fixture").state("source")
+}
+ael.Config(ref.component("fixture"), "active") { title = "A", statement = "A.", set_at = "boot" }
+ael.Config(ref.component("fixture"), "unused") { title = "U", statement = "U.", set_at = "boot" }
+ael.Flow("run") {
+    title = "Run", statement = "Run.", mode = "pipeline"
+    steps = [ref.component("fixture").operation("tick")]
+    when = [ael.ConfigGate { config = ref.component("fixture").config("active"), any_of = ["yes"] }]
+}
+ael.Decision("choice") {
+    title = "Choice", statement = "Choice.", rationale = "For testing."
+    governs = [ref.component("fixture").config("unused")]
+}
+"#;
+    repo.spec("system.k", &format!("{PORTABLE_SYSTEM_K}{extra}"));
+    let report: Value = serde_json::from_str(&ael_stdout(
+        repo.root(),
+        &["vet", "--section", "questions", "--json"],
+    ))
+    .unwrap();
+    let subjects: Vec<_> = report["questions"]["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|q| q["entity"]["id"].as_str().unwrap())
+        .collect();
+    assert_eq!(subjects.len(), 2, "{report}");
+    assert!(subjects.contains(&"fixture::free"));
+    assert!(subjects.contains(&"fixture::unused"));
+}
+
+#[test]
+fn contract_keeps_inherited_and_satisfied_gaps_alongside_direct_tests() {
+    let repo = portable_repo();
+    let spec = PORTABLE_SYSTEM_K.replace(
+        "Portable fixture.\"",
+        r#"Portable fixture."
+    parent = ref.component("parent")
+    satisfies = [ref.requirement("durable")]"#,
+    );
+    let extra = r#"
+ael.Component("parent") { title = "Parent", statement = "Parent." }
+ael.Requirement("durable") { title = "Durable", statement = "Durable." }
+ael.Invariant("safe") { title = "Safe", statement = "Safe.", scope = [ref.component("parent")] }
+impl.Bind(ref.invariant("safe")) { unverified = [impl.Gap { reason = "Crash" }] }
+impl.Bind(ref.requirement("durable")) { unverified = [impl.Gap { reason = "Recovery" }] }
+impl.Bind(ref.component("fixture").operation("tick")) { verified_by = [impl.file("proof.txt")] }
+"#;
+    repo.write("proof.txt", "ok")
+        .spec("system.k", &format!("{spec}{extra}"));
+    let contract: Value = serde_json::from_str(&ael_stdout(
+        repo.root(),
+        &["contract", "src/lib.rs", "--json"],
+    ))
+    .unwrap();
+    let file = &contract["items"][0]["contract"];
+    assert_eq!(file["verifiers"].as_array().unwrap().len(), 1);
+    assert_eq!(file["unverified_gaps"].as_array().unwrap().len(), 2);
+    let vet: Value = serde_json::from_str(&ael_stdout(
+        repo.root(),
+        &[
+            "vet",
+            "--component",
+            "fixture",
+            "--section",
+            "gaps",
+            "--limit",
+            "1",
+            "--json",
+        ],
+    ))
+    .unwrap();
+    assert_eq!(vet["gaps"]["total"], 2);
+    assert_eq!(
+        vet["gaps"]["next_command"],
+        "ael vet --section gaps --offset 1 --limit 1 --component fixture"
+    );
+}

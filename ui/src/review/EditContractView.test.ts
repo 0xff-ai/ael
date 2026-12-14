@@ -66,6 +66,9 @@ it('renders ownership, live operation contracts and verifiers', () => {
         extra: { executor: 'io_threads', flags: ['async', 'buffered'] },
       },
     },
+    unverified_gaps: [
+      { entity: 'operation.ael_engine::run_check', reason: 'Cold cache', partial: true },
+    ],
     verifiers: [
       {
         entity: 'operation.ael_engine::run_check',
@@ -89,6 +92,7 @@ it('renders ownership, live operation contracts and verifiers', () => {
     'Return diagnostics.',
     'invalid_root',
     'verifies_rules',
+    'Partial coverage: Cold cache',
     'src/tests.rs:12',
     'src/session/tests.rs',
   ])

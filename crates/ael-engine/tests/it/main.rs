@@ -36,6 +36,7 @@ pub fn empty_bind(kind: EntityKind, id: &str) -> ImplBinding {
         packages: None,
         code: Vec::new(),
         verified_by: Vec::new(),
+        unverified: Vec::new(),
         loc: None,
     }
 }

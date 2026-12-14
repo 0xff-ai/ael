@@ -1,5 +1,9 @@
 //! Compare the spec with live imports and Git co-change and flag modeling issues.
 
+mod evidence;
+use ael_model::views::contract::UnverifiedGap;
+pub use evidence::{FileClaim, FileEvidence, Question};
+
 use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
@@ -21,6 +25,9 @@ pub const DEFAULT_VET_LIMIT: usize = 20;
 
 /// Valid `--section` values for `ael vet`.
 pub const VET_SECTIONS: &[&str] = &[
+    "gaps",
+    "questions",
+    "evidence",
     "coverage",
     "multi-owned",
     "agreements",
@@ -91,11 +98,8 @@ impl<T> PagedSection<T> {
     ) -> Self {
         let total = all.len();
         let start = offset.min(total);
-        let items: Vec<T> = if limit == 0 {
-            all.into_iter().skip(start).collect()
-        } else {
-            all.into_iter().skip(start).take(limit).collect()
-        };
+        let count = if limit == 0 { total } else { limit };
+        let items: Vec<_> = all.into_iter().skip(start).take(count).collect();
         let next_offset = start + items.len();
         let next_command = (next_offset < total).then(|| {
             format!(
@@ -319,9 +323,9 @@ impl DepthAdvisory {
         }
     }
 
-    fn collect(graph: &Graph) -> Vec<Self> {
+    fn collect(graph: &Graph, subjects: &BTreeSet<&EntityKey>) -> Vec<Self> {
         let mut advisories = Vec::new();
-        for entity in graph.entities.values() {
+        for entity in subjects.iter().filter_map(|key| graph.entities.get(*key)) {
             if entity
                 .as_component()
                 .is_some_and(|comp| comp.parent.is_none() && !comp.external)
@@ -398,6 +402,9 @@ impl std::fmt::Display for DepthAdvisory {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct VetReport {
     pub empty_spec: bool,
+    pub gaps: PagedSection<UnverifiedGap>,
+    pub questions: PagedSection<Question>,
+    pub evidence: PagedSection<FileEvidence>,
     pub advisories: Vec<DepthAdvisory>,
     pub has_c_files: bool,
     pub component_count: usize,
@@ -425,21 +432,24 @@ pub struct VetReport {
 
 /// Normalize and validate `--section` for `ael vet`.
 pub fn normalize_vet_section(raw: &str) -> EngineResult<&'static str> {
-    match raw.trim().to_ascii_lowercase().as_str() {
-        "coverage" => Ok("coverage"),
-        "multi-owned" | "multi_owned" => Ok("multi-owned"),
-        "agreements" => Ok("agreements"),
-        "divergences" => Ok("divergences"),
-        "absences" => Ok("absences"),
-        "failing-forbids" | "forbids" | "failing_forbids" => Ok("failing-forbids"),
-        "one-way" | "one_way" | "one-way-edges" => Ok("one-way"),
-        "cochange" | "co-change" => Ok("cochange"),
-        "cohesion" => Ok("cohesion"),
-        other => Err(EngineError::InvalidInput(format!(
-            "unknown --section `{other}`; expected one of: {}",
-            VET_SECTIONS.join(", ")
-        ))),
-    }
+    let normalized = raw.trim().to_ascii_lowercase();
+    let name = match normalized.as_str() {
+        "multi_owned" => "multi-owned",
+        "forbids" | "failing_forbids" => "failing-forbids",
+        "one_way" | "one-way-edges" => "one-way",
+        "co-change" => "cochange",
+        other => other,
+    };
+    VET_SECTIONS
+        .iter()
+        .copied()
+        .find(|&section| section == name)
+        .ok_or_else(|| {
+            EngineError::InvalidInput(format!(
+                "unknown --section `{name}`; expected one of: {}",
+                VET_SECTIONS.join(", ")
+            ))
+        })
 }
 
 /// Compute Tarjan strongly connected components with size > 1 over a directed adjacency map.
@@ -566,6 +576,9 @@ impl VetReport {
         let has_c_files = index.indexed_languages().contains(&LanguageId::C);
         Ok(Self {
             empty_spec: true,
+            gaps: PagedSection::default(),
+            questions: PagedSection::default(),
+            evidence: PagedSection::default(),
             advisories: Vec::new(),
             has_c_files,
             component_count: 0,
@@ -618,7 +631,7 @@ impl VetReport {
             }
         }
 
-        if component_keys.is_empty() {
+        if graph.entities.is_empty() {
             return Self::build_empty(index, ignored_files, git, opts);
         }
 
@@ -1104,9 +1117,14 @@ impl VetReport {
                 .then_with(|| a.component.cmp(&b.component))
         });
 
+        let review =
+            evidence::Review::collect(bound, &focus_set, pages.selected == Some("questions"));
         Ok(Self {
             empty_spec: false,
-            advisories: DepthAdvisory::collect(graph),
+            gaps: pages.page("gaps", review.gaps),
+            questions: pages.page("questions", review.questions),
+            evidence: pages.page("evidence", review.evidence),
+            advisories: review.advisories,
             has_c_files,
             component_count: component_keys.len(),
             owned_files,

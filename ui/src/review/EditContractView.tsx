@@ -239,6 +239,18 @@ function FileContract({ file, contract }: { file: string; contract: EditContract
           </div>
         </Section>
       )}
+      {contract.unverified_gaps && (
+        <Section label="Unverified gaps">
+          <ul className="flex flex-col gap-2">
+            {contract.unverified_gaps.map(({ entity, reason, partial }) => (
+              <li key={JSON.stringify([entity, reason])}>
+                <ContractRefs keys={[entity]} />
+                <ContractText>{partial ? `Partial coverage: ${reason}` : reason}</ContractText>
+              </li>
+            ))}
+          </ul>
+        </Section>
+      )}
       {verifiers && (
         <Section label={contract.verifiers ? 'Bound verifiers' : 'Component verifiers'}>
           <ul className="flex flex-col gap-2">

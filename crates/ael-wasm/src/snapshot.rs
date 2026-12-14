@@ -192,7 +192,7 @@ pub(crate) fn build_bundle(root: &Path, ws: &Workspace, git: GitMetadata) -> Wor
                         .entry(file)
                         .or_default()
                         .verifiers
-                        .push(verifier_to_dto(&entity.key, verifier));
+                        .push((&entity.key, verifier));
                 }
             }
         }
@@ -624,7 +624,7 @@ fn compile_component_globs(graph: &Graph) -> Vec<CompiledOwnerGlob<'_>> {
 struct DeclaredBindings<'a> {
     symbols: BTreeMap<&'a str, SymbolBindings<'a>>,
     whole: FileBindings<'a>,
-    verifiers: Vec<BoundVerifierDto>,
+    verifiers: Vec<(&'a EntityKey, &'a VerifierRef)>,
 }
 
 fn build_file_contract(
@@ -639,7 +639,7 @@ fn build_file_contract(
     let DeclaredBindings {
         symbols,
         whole,
-        mut verifiers,
+        verifiers,
     } = bindings;
     let mut local = whole.entities;
     local.extend(symbols.values().flat_map(SymbolBindings::owners));
@@ -665,6 +665,16 @@ fn build_file_contract(
     let mut forbids = Vec::new();
     let mut seen_forbids = BTreeSet::new();
     let (uses, dependencies) = DependencyDto::for_file(graph, primary.iter().copied(), &local);
+    let unverified_gaps = rules.unverified_gaps(
+        graph,
+        &local,
+        &primary,
+        verifiers.iter().map(|&(key, _)| key),
+    );
+    let mut verifiers: Vec<_> = verifiers
+        .into_iter()
+        .map(|(key, verifier)| verifier_to_dto(key, verifier))
+        .collect();
     // Explicit verifier paths are already included, even on files with no code anchors.
     verifiers.extend(
         declared_verifiers(graph, rules.direct_verifier_owners(graph, &local))
@@ -731,6 +741,7 @@ fn build_file_contract(
         assumptions: rules.assumptions,
         verifiers,
         component_verifiers,
+        unverified_gaps,
         tests: Vec::new(),
         under_test: Vec::new(),
         notes,
@@ -956,6 +967,7 @@ ael.Operation(ref.component("store"), "put") {
     title = "Put", statement = "Save a job.", effects = ["io"]
 }
 ael.Requirement("receipt") { title = "Receipt", statement = "Every submission gets a ticket." }
+impl.Bind(ref.requirement("receipt")) { unverified = [impl.Gap { reason = "Duplicate submissions" }] }
 impl.Bind(ref.component("queue")) { owns = [impl.glob("src/**")] }
 ael.Config(ref.component("queue"), "mode") {
     title = "Mode", statement = "Select the confirmation policy."
@@ -1054,6 +1066,8 @@ impl.Bind(ref.component("queue").operation("inspect")) {
         let [anchor] = contract.anchors.as_slice() else {
             panic!("only the explicit file binding applies");
         };
+        assert_eq!(contract.unverified_gaps.len(), 1);
+        assert_eq!(contract.unverified_gaps[0].entity, "requirement.receipt");
         assert_eq!(anchor.symbol, "route");
         assert_eq!(anchor.lines, [0, 0]);
         assert!(anchor.signature.is_none());

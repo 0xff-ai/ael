@@ -1,7 +1,7 @@
 {% import "rules.md" as facts -%}
 # System map: {{ map.system }}
 
-{{ map.total_entities }} entities | lock: {{ map.lock_status.label() }}
+{{ map.total_entities }} entities | lock: {{ map.lock_status.label() }} | unverified gaps: {{ map.unverified_gaps }}
 {%- if map.corpus_status == CorpusStatus::Partial %}
 
 > **Warning:** The spec compiled partially. This map shows the entities that compiled. Run `ael check` for details.

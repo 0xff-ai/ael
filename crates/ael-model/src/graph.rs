@@ -383,11 +383,11 @@ impl Graph {
                 false
             });
             let apply_code = bind.target.kind.is_anchorable() && !bind.code.is_empty();
-            let apply_verifiers = !bind.verified_by.is_empty();
             if apply_owns
                 || packages.as_ref().is_some_and(|p| !p.is_empty())
                 || apply_code
-                || apply_verifiers
+                || !bind.verified_by.is_empty()
+                || !bind.unverified.is_empty()
             {
                 let merged = impl_bindings.entry(bind.target).or_default();
                 if apply_owns {
@@ -405,9 +405,13 @@ impl Graph {
                 if apply_code {
                     merged.code.extend(bind.code);
                 }
-                if apply_verifiers {
-                    merged.verified_by.extend(bind.verified_by);
-                }
+                merged
+                    .unverified
+                    .extend(bind.unverified.into_iter().map(|mut gap| {
+                        gap.reason = gap.reason.trim().to_owned();
+                        gap
+                    }));
+                merged.verified_by.extend(bind.verified_by);
             }
         }
         for merged in impl_bindings.values_mut() {
@@ -417,6 +421,8 @@ impl Graph {
             merged.packages.dedup();
             merged.code.sort();
             merged.code.dedup();
+            merged.unverified.sort();
+            merged.unverified.dedup();
             merged.verified_by.sort();
             merged.verified_by.dedup();
         }
@@ -612,6 +618,48 @@ impl Graph {
         self.impl_bindings
             .get(key)
             .map_or(&[], |b| b.verified_by.as_slice())
+    }
+
+    /// Follow obligations from local subjects, including inherited rules and requirements
+    /// satisfied through flows. Flow references may form cycles.
+    #[must_use]
+    pub fn applicable_subjects<'a>(
+        &'a self,
+        seeds: impl IntoIterator<Item = &'a EntityKey>,
+    ) -> BTreeSet<&'a EntityKey> {
+        let mut pending: Vec<_> = seeds.into_iter().collect();
+        let mut subjects = BTreeSet::new();
+        while let Some(key) = pending.pop() {
+            if !subjects.insert(key) {
+                continue;
+            }
+            for edge in self.outgoing(key) {
+                if matches!(
+                    edge.rel,
+                    EdgeRel::Parent | EdgeRel::Satisfies | EdgeRel::Preserves | EdgeRel::Sanitizes
+                ) {
+                    pending.push(&edge.dst);
+                }
+            }
+            for edge in self.incoming(key) {
+                let flow = edge.src.kind == EntityKind::Flow
+                    && matches!(
+                        edge.rel,
+                        EdgeRel::Steps | EdgeRel::Trigger | EdgeRel::Watches | EdgeRel::Recovers
+                    );
+                if edge.rel == EdgeRel::Scope || flow {
+                    pending.push(&edge.src);
+                }
+            }
+        }
+        subjects
+    }
+
+    #[must_use]
+    pub fn has_declared_gaps_for(&self, key: &EntityKey) -> bool {
+        self.impl_bindings
+            .get(key)
+            .is_some_and(|b| !b.unverified.is_empty())
     }
 
     /// True if any verifier is populated for `key` via `impl.Bind.verified_by`.
