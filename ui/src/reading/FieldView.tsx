@@ -542,9 +542,6 @@ export function FieldView({
         <p className="flex flex-wrap gap-x-2">
           <span className="t-mono-s">{keyOf(entity.key)}</span>
           {entity.subtype !== undefined && <span className="t-mono-s">{entity.subtype}</span>}
-          {(entity.aliases ?? []).length > 0 && (
-            <span className="t-note">formerly {(entity.aliases ?? []).join(', ')}</span>
-          )}
         </p>
       );
     default:

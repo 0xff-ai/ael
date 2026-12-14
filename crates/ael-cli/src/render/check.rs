@@ -113,7 +113,7 @@ struct DiagnosticTextView<'a> {
 impl<'a> DiagnosticTextView<'a> {
     fn from_diag(d: &'a AgentDiagnostic) -> Self {
         let (message, binding_guidance) = binding_guidance(d);
-        let governing_decisions = if d.rule == Rule::DriftNeedsLock {
+        let governing_decisions = if d.rule == Rule::LockNeedsUpdate {
             Vec::new()
         } else {
             d.governing_decisions

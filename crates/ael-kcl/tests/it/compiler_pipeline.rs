@@ -1,4 +1,4 @@
-//! 3-pass KCL compiler tests: `model/import-isolation`, `model/unresolved-ref` collisions,
+//! 3-pass KCL compiler tests: `spec/import-isolation`, `spec/unresolved-ref` collisions,
 //! `.ael/ext/*.k` repo-local extensions (1-arg and 2-arg component-scoped), `import ael.ref`,
 //! declarative `impl.Bind` slots, `[ael] ignore` in `kcl.mod`, `Change` + `WaiverRule`
 //! validation.
@@ -69,7 +69,7 @@ type RejectionRow<'a> = (&'a str, &'a [FileEntry<'a>], ExpectedRejection);
 #[test]
 fn compiler_diagnostics_and_rejections() {
     use ExpectedRejection::{Diag, DiagN, Err};
-    use Rule::{ModelDuplicateId, ModelImportIsolation, ModelInvalidWaiver, ModelSchema};
+    use Rule::{SpecDuplicateId, SpecImportIsolation, SpecInvalidWaiver, SpecSchema};
 
     const WAL_K: &str =
         "import ael\nael.Component(\"wal\") { title = \"Fixture\", statement = \"WAL.\" }\n";
@@ -87,7 +87,7 @@ fn compiler_diagnostics_and_rejections() {
                     "import ael\nimport ..storage\nael.Component(\"core\") { title = \"Fixture\", statement = \"Core\" }\n",
                 ),
             ],
-            Diag(ModelImportIsolation, ""),
+            Diag(SpecImportIsolation, ""),
         ),
         (
             "sibling_subsystem_file_import",
@@ -101,7 +101,7 @@ fn compiler_diagnostics_and_rejections() {
                     "import ael\nael.Component(\"b\") { title = \"Fixture\", statement = \"B\" }\n",
                 ),
             ],
-            Diag(ModelImportIsolation, ""),
+            Diag(SpecImportIsolation, ""),
         ),
         (
             "live_imports_changes_absolute",
@@ -109,7 +109,7 @@ fn compiler_diagnostics_and_rejections() {
                 ".ael/engine/core.k",
                 "import ael\nimport changes.foo\nael.Component(\"core\") { title = \"Fixture\", statement = \"Core\" }\n",
             )],
-            Diag(ModelImportIsolation, ""),
+            Diag(SpecImportIsolation, ""),
         ),
         (
             "live_imports_changes_relative",
@@ -117,7 +117,7 @@ fn compiler_diagnostics_and_rejections() {
                 ".ael/engine/core.k",
                 "import ael\nimport ..changes.foo\nael.Component(\"core\") { title = \"Fixture\", statement = \"Core\" }\n",
             )],
-            Diag(ModelImportIsolation, ""),
+            Diag(SpecImportIsolation, ""),
         ),
         (
             "change_file_imports_subsystem",
@@ -129,7 +129,7 @@ fn compiler_diagnostics_and_rejections() {
                      change.Change(\"foo\") { title = \"Fixture\", statement = \"S.\", rationale = \"R.\" }\n",
                 ),
             ],
-            Diag(ModelImportIsolation, ""),
+            Diag(SpecImportIsolation, ""),
         ),
         (
             "out_of_bounds_relative_import",
@@ -137,7 +137,7 @@ fn compiler_diagnostics_and_rejections() {
                 ".ael/system.k",
                 "import ael\nimport ..ext\nael.Component(\"root\") { title = \"Fixture\", statement = \"Root.\" }\n",
             )],
-            Diag(ModelImportIsolation, "escapes the `.ael/` workspace"),
+            Diag(SpecImportIsolation, "escapes the `.ael/` workspace"),
         ),
         (
             "duplicate_entity_id",
@@ -147,37 +147,7 @@ fn compiler_diagnostics_and_rejections() {
                  ael.Component(\"dup\") { title = \"Fixture\", statement = \"D1\" }\n\
                  ael.Component(\"dup\") { title = \"Fixture\", statement = \"D2\" }\n",
             )],
-            Diag(ModelDuplicateId, "duplicate entity id"),
-        ),
-        (
-            "alias_collides_with_entity_id_after",
-            &[(
-                ".ael/system.k",
-                "import ael\n\
-                 ael.Component(\"alpha\") { title = \"Fixture\", statement = \"A\" }\n\
-                 ael.Component(\"beta\") { title = \"Fixture\", statement = \"B\", aliases = [\"alpha\"] }\n",
-            )],
-            Diag(ModelDuplicateId, "collides with existing entity"),
-        ),
-        (
-            "alias_collides_with_entity_id_before",
-            &[(
-                ".ael/system.k",
-                "import ael\n\
-                 ael.Component(\"beta\") { title = \"Fixture\", statement = \"B\", aliases = [\"alpha\"] }\n\
-                 ael.Component(\"alpha\") { title = \"Fixture\", statement = \"A\" }\n",
-            )],
-            Diag(ModelDuplicateId, "collides with existing entity"),
-        ),
-        (
-            "duplicate_alias_across_entities",
-            &[(
-                ".ael/system.k",
-                "import ael\n\
-                 ael.Component(\"beta\") { title = \"Fixture\", statement = \"B\", aliases = [\"legacy\"] }\n\
-                 ael.Component(\"gamma\") { title = \"Fixture\", statement = \"G\", aliases = [\"legacy\"] }\n",
-            )],
-            Diag(ModelDuplicateId, "duplicate alias"),
+            Diag(SpecDuplicateId, "duplicate entity id"),
         ),
         (
             "invalid_waiver_rules_rejected",
@@ -191,14 +161,14 @@ fn compiler_diagnostics_and_rejections() {
                          rationale = \"Test non-waivable and unknown rule validation.\"\n    \
                          waivers = [\n        \
                              change.Waiver { rule = \"arch/deprecated-caller\", scope = [ref.component(\"core\")], reason = \"Cannot waive deprecation\" }\n        \
-                             change.Waiver { rule = \"model/*\", scope = [ref.component(\"core\")], reason = \"Cannot waive model category\" }\n        \
+                             change.Waiver { rule = \"spec/*\", scope = [ref.component(\"core\")], reason = \"Cannot waive model category\" }\n        \
                              change.Waiver { rule = \"drift\", scope = [ref.component(\"core\")], reason = \"Cannot waive bare category\" }\n        \
                              change.Waiver { rule = \"bogus/not-a-rule\", scope = [ref.component(\"core\")], reason = \"Unknown slug\" }\n    \
                          ]\n\
                      }\n",
                 ),
             ],
-            DiagN(ModelInvalidWaiver, "", 4),
+            DiagN(SpecInvalidWaiver, "", 4),
         ),
         (
             "waiver_rule_ref_type_error",
@@ -216,7 +186,7 @@ fn compiler_diagnostics_and_rejections() {
                      }\n",
                 ),
             ],
-            Diag(ModelSchema, ""),
+            Diag(SpecSchema, ""),
         ),
         (
             "duplicate_change_id_across_files",
@@ -225,7 +195,7 @@ fn compiler_diagnostics_and_rejections() {
                 (".ael/changes/a.k", DUP_CHG),
                 (".ael/changes/b.k", DUP_CHG),
             ],
-            Diag(ModelDuplicateId, "duplicate active Change id"),
+            Diag(SpecDuplicateId, "duplicate active Change id"),
         ),
         (
             "unknown_pack_in_manifest",
@@ -302,7 +272,7 @@ fn compiler_diagnostics_and_rejections() {
         .map(|(_, source)| [(".ael/system.k", source.as_str())])
         .collect();
     for (row, (module, _)) in stdlib_files.iter().zip(&stdlib) {
-        cases.push((module, row, Diag(ModelImportIsolation, "")));
+        cases.push((module, row, Diag(SpecImportIsolation, "")));
     }
 
     for (name, files, expected) in &cases {
@@ -393,7 +363,7 @@ fn planted_files_in_gen_dir_are_pruned_and_never_compiled() {
         ),
         (".ael/.gen/extra_dir/junk.k", "# rogue file\n"),
         (
-            ".ael/.gen/packs/security/bind.k",
+            ".ael/.gen/packs/security/label.k",
             "# stale disabled pack file\n",
         ),
     ]);
@@ -623,12 +593,6 @@ fn ontology_kcl_checks_reject_invalid_declarations() {
             "Bound limit must be finite",
         ),
         (
-            "entity_empty_alias",
-            "import ael\n\
-             ael.Component(\"c\") { title = \"Fixture\", statement = \"C.\", aliases = [\"\"] }\n",
-            "Entity aliases must be non-empty",
-        ),
-        (
             "use_empty_context",
             "import ael\nimport ael.ref\n\
              ael.Component(\"rdb\") { title = \"Fixture\", statement = \"Snapshot writer.\" }\n\
@@ -695,17 +659,17 @@ fn ontology_kcl_checks_reject_invalid_declarations() {
     for (name, kcl_src, expected_msg) in cases {
         let repo = workspace(&[(".ael/system.k", kcl_src)]);
         let ws = load_workspace(repo.root()).unwrap_or_else(|e| {
-            panic!("case `{name}` expected ModelSchema diagnostic, got Err: {e:#}")
+            panic!("case `{name}` expected SpecSchema diagnostic, got Err: {e:#}")
         });
         let schema_diags: Vec<_> = ws
             .graph
             .diagnostics
             .iter()
-            .filter(|d| d.rule == Rule::ModelSchema && d.severity == Severity::Error)
+            .filter(|d| d.rule == Rule::SpecSchema && d.severity == Severity::Error)
             .collect();
         assert!(
             !schema_diags.is_empty(),
-            "case `{name}` expected ModelSchema diagnostic, got {:?}",
+            "case `{name}` expected SpecSchema diagnostic, got {:?}",
             ws.graph.diagnostics
         );
         let matching = schema_diags
@@ -713,7 +677,7 @@ fn ontology_kcl_checks_reject_invalid_declarations() {
             .find(|d| d.message.contains(expected_msg))
             .unwrap_or_else(|| {
                 panic!(
-                    "case `{name}` ModelSchema diagnostic did not contain `{expected_msg}`: {:?}",
+                    "case `{name}` SpecSchema diagnostic did not contain `{expected_msg}`: {:?}",
                     schema_diags
                 )
             });
@@ -795,17 +759,17 @@ fn kcl_schema_error_isolates_directory_preserves_spans_and_suppresses_cascade() 
             .contains_key(&EntityKey::new(EntityKind::Component, "healthy_sub"))
     );
 
-    // Both failing directories emit located ModelSchema diagnostics (a syntax error may produce
+    // Both failing directories emit located SpecSchema diagnostics (a syntax error may produce
     // multiple parser diagnostics for the same line).
     let schema_diags: Vec<_> = ws
         .graph
         .diagnostics
         .iter()
-        .filter(|d| d.rule == Rule::ModelSchema)
+        .filter(|d| d.rule == Rule::SpecSchema)
         .collect();
     assert!(
         schema_diags.len() >= 2,
-        "expected ModelSchema diagnostics from both failing directories, got {schema_diags:?}"
+        "expected SpecSchema diagnostics from both failing directories, got {schema_diags:?}"
     );
 
     let tradeoff_diag = schema_diags
@@ -814,7 +778,7 @@ fn kcl_schema_error_isolates_directory_preserves_spans_and_suppresses_cascade() 
             d.message
                 .contains("Tradeoff sides must reference distinct items")
         })
-        .expect("tradeoff distinct-item ModelSchema diagnostic");
+        .expect("tradeoff distinct-item SpecSchema diagnostic");
     let loc = tradeoff_diag.loc.as_ref().expect("tradeoff loc");
     assert!(loc.file.ends_with("broken_sub/sub.k"), "got {:?}", loc.file);
     assert_eq!(loc.line, 6, "expected exact Tradeoff line 6, got {:?}", loc);
@@ -830,7 +794,7 @@ fn kcl_schema_error_isolates_directory_preserves_spans_and_suppresses_cascade() 
                 .as_ref()
                 .is_some_and(|l| l.file.ends_with("syntax_err/bad.k"))
         })
-        .expect("syntax error ModelSchema diagnostic");
+        .expect("syntax error SpecSchema diagnostic");
     assert_eq!(syntax_diag.severity, Severity::Error);
 
     // Unresolved-ref cascade into `broken_sub` is suppressed, while genuinely missing refs still fire.
@@ -838,7 +802,7 @@ fn kcl_schema_error_isolates_directory_preserves_spans_and_suppresses_cascade() 
         .graph
         .diagnostics
         .iter()
-        .filter(|d| d.rule == Rule::ModelUnresolvedRef)
+        .filter(|d| d.rule == Rule::SpecUnresolvedRef)
         .collect();
     assert_eq!(
         unresolved.len(),
@@ -879,7 +843,6 @@ fn three_pass_compiler_isolates_changes_ext_dir_and_manifest_ignores() {
             ".ael/worker/worker.k",
             "import ael\nimport ael.impl\nimport ael.ref\nimport ext\n\n\
              ael.Component(\"worker\") {\n    \
-                 aliases = [\"old_worker\"]\n    \
                  title = \"Fixture\", statement = \"Background worker.\"\n    \
                  satisfies = [ref.requirement(\"fast\")]\n    \
                  preserves = [ref.invariant(\"safe\")]\n\
@@ -921,7 +884,7 @@ fn three_pass_compiler_isolates_changes_ext_dir_and_manifest_ignores() {
     assert_eq!(ws.graph.entities.len(), 4);
     assert!(
         ws.graph
-            .resolve_exact("component.old_worker")
+            .resolve_exact("component.worker")
             .is_some_and(|e| e.key == EntityKey::new(EntityKind::Component, "worker"))
     );
     assert_eq!(
@@ -988,7 +951,7 @@ fn change_rejects_the_old_base_rev_field() {
         .graph
         .diagnostics
         .iter()
-        .filter(|d| d.rule == Rule::ModelSchema)
+        .filter(|d| d.rule == Rule::SpecSchema)
         .collect();
     assert!(
         schema_errors.iter().any(|d| d.message.contains("base_rev")),
@@ -1137,14 +1100,14 @@ fn multilevel_extension_inheritance_and_root_import_isolation() {
             "import ael\nimport engine\nael.Component(\"root\") { title = \"Fixture\", statement = \"Root.\" }\n",
         ),
     ]);
-    let ws_bad = load_workspace(bad.root()).expect("returns ModelImportIsolation diagnostic");
+    let ws_bad = load_workspace(bad.root()).expect("returns SpecImportIsolation diagnostic");
     assert!(
         ws_bad
             .graph
             .diagnostics
             .iter()
-            .any(|d| d.rule == Rule::ModelImportIsolation),
-        "expected model/import-isolation, got {:?}",
+            .any(|d| d.rule == Rule::SpecImportIsolation),
+        "expected spec/import-isolation, got {:?}",
         ws_bad.graph.diagnostics
     );
 }
@@ -1235,7 +1198,7 @@ fn multi_bind_security_pack_effects_and_init_workspace_e2e() {
     // Refuses overwrite cleanly.
     assert!(init_workspace_with_ignores(repo.root(), None, &[], &[]).is_err());
 
-    // 2. Two files attaching `impl.Bind` and `security.Bind` to the same entities.
+    // 2. Two files attaching `impl.Bind` and `security.Label` to the same entities.
     repo.spec(
         "arch.k",
         "import ael\nimport ael.impl\nimport ael.ref\nimport packs.security as security\n\n\
@@ -1247,15 +1210,15 @@ fn multi_bind_security_pack_effects_and_init_workspace_e2e() {
          ael.Operation(ref.component(\"edge\"), \"sanitize\") {\n    title = \"Fixture\", statement = \"Validate and sanitize payload.\"\n    calls = [ref.component(\"core\").operation(\"exec\")]\n    effects = { forbids = [\"blocking\"] }\n}\n\
          ael.Operation(ref.component(\"core\"), \"exec\") {\n    title = \"Fixture\", statement = \"Execute privileged operation.\"\n}\n\n\
          impl.Bind(ref.component(\"edge\")) { owns = [impl.glob(\"src/edge/**\")] }\n\
-         security.Bind(ref.interface(\"http\")) { integrity = \"untrusted\", confidentiality = \"public\" }\n",
+         security.Label(ref.interface(\"http\")) { integrity = \"untrusted\", confidentiality = \"public\" }\n",
     )
     .spec(
         "bindings.k",
         "import ael.impl\nimport ael.ref\nimport packs.security as security\n\n\
          impl.Bind(ref.component(\"edge\")) {\n    owns = [impl.glob(\"src/http/**\")]\n    code = [impl.symbol(\"EdgeServer\")]\n}\n\
          impl.Bind(ref.invariant(\"valid_input\")) {\n    verified_by = [impl.symbol(\"test_valid\")]\n}\n\
-         security.Bind(ref.component(\"core\")) { privilege = \"privileged\" }\n\
-         security.Bind(ref.component(\"edge\").operation(\"sanitize\")) { sanitizes = [ref.invariant(\"valid_input\")] }\n",
+         security.Label(ref.component(\"core\")) { privilege = \"privileged\" }\n\
+         security.Label(ref.component(\"edge\").operation(\"sanitize\")) { sanitizes = [ref.invariant(\"valid_input\")] }\n",
     );
 
     let ws = load_workspace(repo.root()).expect("compile scaffolded workspace with security pack");
@@ -1321,7 +1284,7 @@ fn pack_materialization_never_writes_outside_gen_packs() {
             ".ael/system.k",
             "import ael\nimport ael.ref\nimport packs.security as security\n\n\
              ael.Component(\"api\") { title = \"Fixture\", statement = \"API.\" }\n\
-             security.Bind(ref.component(\"api\")) { privilege = \"untrusted\" }\n",
+             security.Label(ref.component(\"api\")) { privilege = \"untrusted\" }\n",
         ),
     ]);
 
@@ -1337,7 +1300,7 @@ fn pack_materialization_never_writes_outside_gen_packs() {
         "external packs directory contents must remain untouched"
     );
     assert!(
-        repo.path(".ael/.gen/packs/security/bind.k").is_file(),
+        repo.path(".ael/.gen/packs/security/label.k").is_file(),
         "built-in pack must materialize inside compiler-owned `.ael/.gen/packs`"
     );
 }
@@ -1439,7 +1402,7 @@ ael.Component("replication") {
     assert_eq!(repl.uses[1].via.len(), 1);
     assert_eq!(repl.uses[1].parts.len(), 1);
 
-    // Cross-entity `Use` violations emit `model/invalid-dependency`:
+    // Cross-entity `Use` violations emit `spec/invalid-dependency`:
     // duplicate target, `via` interface not implemented by target, and `parts` not owned by target.
     let bad = workspace(&[(
         ".ael/system.k",
@@ -1481,12 +1444,12 @@ ael.Component("replication") {
         .graph
         .diagnostics
         .iter()
-        .filter(|d| d.rule == Rule::ModelInvalidDependency && d.severity == Severity::Error)
+        .filter(|d| d.rule == Rule::SpecInvalidDependency && d.severity == Severity::Error)
         .collect();
     assert_eq!(
         invalid_dep_diags.len(),
         3,
-        "expected 3 model/invalid-dependency diagnostics (dup target, via, parts), got: {:#?}",
+        "expected 3 spec/invalid-dependency diagnostics (dup target, via, parts), got: {:#?}",
         ws_bad.graph.diagnostics
     );
 }
@@ -1570,7 +1533,7 @@ ael.Flow("request_pipeline") {
         ael_model::StepTarget::Prose("Emits structured audit log.".to_string())
     );
 
-    // Duplicate `forbids` target emits `model/invalid-dependency`.
+    // Duplicate `forbids` target emits `spec/invalid-dependency`.
     let bad = workspace(&[(
         ".ael/system.k",
         r#"import ael
@@ -1592,8 +1555,8 @@ ael.Component("core") {
             .graph
             .diagnostics
             .iter()
-            .any(|d| d.rule == Rule::ModelInvalidDependency && d.severity == Severity::Error),
-        "expected model/invalid-dependency for duplicate forbids, got: {:#?}",
+            .any(|d| d.rule == Rule::SpecInvalidDependency && d.severity == Severity::Error),
+        "expected spec/invalid-dependency for duplicate forbids, got: {:#?}",
         ws_bad.graph.diagnostics
     );
 }

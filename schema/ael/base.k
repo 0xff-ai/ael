@@ -123,12 +123,8 @@ schema Documented:
 schema Entity(Documented):
     """Base schema inherited by all 13 core AEL entity kinds (do not instantiate directly)."""
     id: str # Stable canonical `snake_case` identifier, unique within its `kind`.
-    aliases?: [str] # Prior canonical IDs kept after a rename, so `diff` and `history` still find the entity.
     kind: EntityKind # Fixed discriminator set automatically by each concrete entity schema.
     subtype?: str # Optional specialization tag set by repo-local `.ael/ext/*.k` subclasses.
 
     check:
         len(id) > 0, "Entity id must be non-empty"
-        all a in aliases {
-            len(a) > 0
-        } if aliases, "Entity aliases must be non-empty"

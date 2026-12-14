@@ -40,7 +40,7 @@ pub(crate) struct DaemonInfo {
 #[serde(rename_all = "snake_case")]
 pub(crate) enum ApiErrorCode {
     InvalidRepoRoot,
-    MissingCorpus,
+    MissingSpec,
     InvalidInput,
     FileNotFound,
     EntityNotFound,
@@ -60,7 +60,7 @@ impl From<ael_engine::ErrorCode> for ApiErrorCode {
     fn from(code: ael_engine::ErrorCode) -> Self {
         match code {
             ael_engine::ErrorCode::InvalidRepoRoot => Self::InvalidRepoRoot,
-            ael_engine::ErrorCode::MissingCorpus => Self::MissingCorpus,
+            ael_engine::ErrorCode::MissingSpec => Self::MissingSpec,
             ael_engine::ErrorCode::InvalidInput => Self::InvalidInput,
             ael_engine::ErrorCode::FileNotFound => Self::FileNotFound,
             ael_engine::ErrorCode::EntityNotFound => Self::EntityNotFound,

@@ -279,10 +279,10 @@ ael.Operation(ref.component("vault"), "unseal") {
     title = "Fixture", statement = "Validate caller token and unseal key."
 }
 
-security.Bind(ref.component("vault")) { privilege = "privileged" }
-security.Bind(ref.interface("vault_api")) { integrity = "untrusted", confidentiality = "internal" }
-security.Bind(ref.component("vault").state("keys")) { integrity = "trusted", confidentiality = "secret" }
-security.Bind(ref.component("vault").operation("unseal")) { sanitizes = [ref.invariant("no_raw_key_leak")] }
+security.Label(ref.component("vault")) { privilege = "privileged" }
+security.Label(ref.interface("vault_api")) { integrity = "untrusted", confidentiality = "internal" }
+security.Label(ref.component("vault").state("keys")) { integrity = "trusted", confidentiality = "secret" }
+security.Label(ref.component("vault").operation("unseal")) { sanitizes = [ref.invariant("no_raw_key_leak")] }
 "#),
         &[],
         &["security"],
@@ -600,23 +600,24 @@ impl.Bind(ref.invariant("wal_order")) {{
     assert!(render::context(&env).contains("aaa_peer_test_11"));
 }
 
-/// `ael history` resolves aliases to the renamed entity, surfaces governing decisions and
+/// `ael history` follows renames through Git, surfaces governing decisions and
 /// assumptions, and reads provenance from both ASCII and non-ASCII `.ael/` spec filenames.
 #[rstest]
 #[case::ascii_spec_file("system.k")]
 #[case::utf8_spec_file("café.k")]
-fn history_walks_aliases_decisions_assumptions_and_spec_filenames(#[case] spec_file: &str) {
+fn history_walks_renames_decisions_assumptions_and_spec_filenames(#[case] spec_file: &str) {
     let mut repo = TestRepo::new();
-    repo.with_kcl_mod("repo", &[])
-        .spec(spec_file, &component_spec("old_store", "Initial store."));
+    repo.with_kcl_mod("repo", &[]).spec(
+        spec_file,
+        &component_spec("old_store", "Keep durable records on disk across crashes."),
+    );
     repo.commit("introduce old_store");
     repo.spec(
         spec_file,
         &kcl_arch(
             r#"
 ael.Component("storage") {
-    aliases = ["old_store"]
-    title = "Fixture", statement = "Renamed durable storage."
+    title = "Fixture", statement = "Keep durable records on disk across restarts."
     rationale = "Clarity across subsystems."
 }
 
@@ -639,10 +640,13 @@ ael.Decision("use_wal") {
 
     let mut engine = Engine::new(EngineConfig::new(repo.root())).unwrap();
     let report = engine
-        .history("old_store", DEFAULT_HISTORY_COMMIT_LIMIT)
+        .history("storage", DEFAULT_HISTORY_COMMIT_LIMIT)
         .unwrap();
     assert_eq!(report.entity, key(EntityKind::Component, "storage"));
-    assert_eq!(report.headline.as_deref(), Some("Renamed durable storage."));
+    assert_eq!(
+        report.headline.as_deref(),
+        Some("Keep durable records on disk across restarts.")
+    );
     assert_eq!(
         report.rationale.as_deref(),
         Some("Clarity across subsystems.")
@@ -694,6 +698,75 @@ ael.Decision("use_wal") {
         ng_report.git,
         HistoryGitProvenance::Unavailable(_)
     ));
+}
+
+#[test]
+fn history_follows_verifier_bindings_through_multiple_renames() {
+    let mut repo = TestRepo::new();
+    repo.with_kcl_mod("repo", &[]);
+    for (name, statement) in [
+        ("first", "Initial store."),
+        ("middle", "Persist records."),
+        ("last", "Keep data on disk."),
+    ] {
+        repo.spec("system.k", &component_spec(name, statement));
+        repo.spec(
+            "bindings.k",
+            &format!(
+                r#"import ael.impl
+import ael.ref
+
+impl.Bind(ref.component("{name}")) {{
+    verified_by = [impl.file("tests/store.rs")]
+}}
+"#
+            ),
+        );
+        repo.commit(name);
+    }
+    let mut engine = Engine::new(EngineConfig::new(repo.root())).unwrap();
+    let report = engine
+        .history("component.last", DEFAULT_HISTORY_COMMIT_LIMIT)
+        .unwrap();
+    let events: Vec<_> = report
+        .git
+        .commits()
+        .iter()
+        .map(|c| (c.subject.as_str(), c.event))
+        .collect();
+    assert_eq!(
+        events,
+        [
+            ("last", ProvenanceEvent::Renamed),
+            ("middle", ProvenanceEvent::Renamed),
+            ("first", ProvenanceEvent::Introduced)
+        ]
+    );
+}
+
+#[test]
+fn history_leaves_ambiguous_replacements_unmatched() {
+    let mut repo = TestRepo::new();
+    repo.with_kcl_mod("repo", &[]).spec(
+        "system.k",
+        &kcl_core(
+            r#"
+ael.Component("one") { title = "One", statement = "Persist records." }
+ael.Component("two") { title = "Two", statement = "Persist records." }
+"#,
+        ),
+    );
+    repo.commit("two stores");
+    repo.spec("system.k", &component_spec("store", "Persist records."));
+    repo.commit("consolidate");
+    let mut engine = Engine::new(EngineConfig::new(repo.root())).unwrap();
+    let report = engine
+        .history("component.store", DEFAULT_HISTORY_COMMIT_LIMIT)
+        .unwrap();
+    let [commit] = report.git.commits() else {
+        panic!("{:?}", report.git)
+    };
+    assert_eq!(commit.event, ProvenanceEvent::Introduced);
 }
 
 #[test]

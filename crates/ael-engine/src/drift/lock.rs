@@ -148,7 +148,7 @@ struct LockVerifier<'a> {
     /// symbol entries are not reported because `bind/broken-anchor` already is.
     unresolved: BTreeSet<EntityKey>,
     /// Bound signatures missing from the lock, grouped by `(file, canonical_name)` so a symbol
-    /// bound by several entities yields one `drift/needs-lock` warning.
+    /// bound by several entities yields one `lock/needs-update` warning.
     unlocked_signatures: BTreeMap<(String, String), BTreeMap<EntityKey, (String, usize)>>,
 }
 
@@ -188,7 +188,7 @@ impl<'a> LockVerifier<'a> {
     }
 
     fn needs_lock(&mut self, entity: &EntityKey, message: String, loc: Option<SourceLoc>) {
-        self.mismatch(Rule::DriftNeedsLock, entity, message, loc);
+        self.mismatch(Rule::LockNeedsUpdate, entity, message, loc);
     }
 
     fn verify_all(mut self, lock: &Lockfile) -> LockVerifyOutcome {
@@ -261,7 +261,7 @@ impl<'a> LockVerifier<'a> {
             let primary = primary_symbol_owner(&owners);
             let (sym, line) = &bindings[primary];
             let mut diag = Diagnostic::new(
-                Rule::DriftNeedsLock,
+                Rule::LockNeedsUpdate,
                 format!(
                     "signature of `{sym}` on {primary} is not in `{LOCK_REL_PATH}`. Run `ael lock`."
                 ),
@@ -659,7 +659,7 @@ impl BoundWorkspace<'_> {
     /// - Label `scope_hashes` multiset mismatch → [`Rule::DriftLabelModified`] (error).
     /// - Bound signature, verifier, or label absent from the lock, a `code` symbol that moved
     ///   files with an unchanged signature, or a lock entry the spec no longer binds →
-    ///   [`Rule::DriftNeedsLock`] (warning; fails `--strict`).
+    ///   [`Rule::LockNeedsUpdate`] (warning; fails `--strict`).
     pub(crate) fn verify_lock(&self, lock: &Lockfile) -> LockVerifyOutcome {
         LockVerifier::new(self).verify_all(lock)
     }

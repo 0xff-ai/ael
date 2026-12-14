@@ -65,17 +65,17 @@
         "type": "object"
       },
       "Rule": {
-        "description": "Typed identifier for every AEL model, architecture, security, bind, drift, and lint rule.",
+        "description": "Typed identifier for every AEL diagnostic rule.",
         "enum": [
-          "model/import-isolation",
-          "model/unresolved-ref",
-          "model/duplicate-id",
-          "model/invalid-bind",
-          "model/invalid-waiver",
-          "model/config-gate",
-          "model/schema",
-          "model/invalid-dependency",
-          "model/readonly-spec",
+          "spec/import-isolation",
+          "spec/unresolved-ref",
+          "spec/duplicate-id",
+          "spec/invalid-bind",
+          "spec/invalid-waiver",
+          "spec/config-gate",
+          "spec/schema",
+          "spec/invalid-dependency",
+          "spec/readonly",
           "arch/visibility",
           "arch/forbidden-dep",
           "arch/undeclared-call",
@@ -90,13 +90,12 @@
           "drift/signature-changed",
           "drift/label-modified",
           "drift/verifier-modified",
-          "drift/needs-lock",
-          "drift/invariant-changed",
+          "lock/needs-update",
+          "verify/rerun-required",
           "lint/orphan-requirement",
           "lint/unverified-invariant",
           "lint/unverified-measure",
-          "lint/challenged-assumption",
-          "lint/external-aliases-without-packages"
+          "lint/challenged-assumption"
         ],
         "type": "string"
       },
@@ -499,17 +498,17 @@
         "type": "object"
       },
       "Rule": {
-        "description": "Typed identifier for every AEL model, architecture, security, bind, drift, and lint rule.",
+        "description": "Typed identifier for every AEL diagnostic rule.",
         "enum": [
-          "model/import-isolation",
-          "model/unresolved-ref",
-          "model/duplicate-id",
-          "model/invalid-bind",
-          "model/invalid-waiver",
-          "model/config-gate",
-          "model/schema",
-          "model/invalid-dependency",
-          "model/readonly-spec",
+          "spec/import-isolation",
+          "spec/unresolved-ref",
+          "spec/duplicate-id",
+          "spec/invalid-bind",
+          "spec/invalid-waiver",
+          "spec/config-gate",
+          "spec/schema",
+          "spec/invalid-dependency",
+          "spec/readonly",
           "arch/visibility",
           "arch/forbidden-dep",
           "arch/undeclared-call",
@@ -524,13 +523,12 @@
           "drift/signature-changed",
           "drift/label-modified",
           "drift/verifier-modified",
-          "drift/needs-lock",
-          "drift/invariant-changed",
+          "lock/needs-update",
+          "verify/rerun-required",
           "lint/orphan-requirement",
           "lint/unverified-invariant",
           "lint/unverified-measure",
-          "lint/challenged-assumption",
-          "lint/external-aliases-without-packages"
+          "lint/challenged-assumption"
         ],
         "type": "string"
       },
@@ -619,7 +617,7 @@
         "type": "object"
       },
       "WaiverRule": {
-        "description": "Target of a scoped rule waiver: must be a single explicit waivable [`Rule`] slug.\n\nUnrecognized strings (including category names like `\"drift\"` or wildcards like `\"*\"`) are\npreserved as [`WaiverRule::Unknown`] so validation emits a structured `model/invalid-waiver`\ndiagnostic instead of aborting deserialization.",
+        "description": "Target of a scoped rule waiver: must be a single explicit waivable [`Rule`] slug.\n\nUnrecognized strings (including category names like `\"drift\"` or wildcards like `\"*\"`) are\npreserved as [`WaiverRule::Unknown`] so validation emits a structured `spec/invalid-waiver`\ndiagnostic instead of aborting deserialization.",
         "type": "string"
       }
     },
@@ -1258,12 +1256,6 @@
         "additionalProperties": false,
         "description": "Materialized AEL entity preserving both strongly typed core fields and repo-local\n`.ael/ext/*.k` extension fields.\n\n`key.kind` is guaranteed to equal `body.kind()`.",
         "properties": {
-          "aliases": {
-            "items": {
-              "$ref": "#/$defs/EntityId"
-            },
-            "type": "array"
-          },
           "body": {
             "$ref": "#/$defs/EntityBody"
           },
@@ -1773,17 +1765,17 @@
         "description": "Deterministic merged security binding attached to an entity in [`crate::Graph`].",
         "properties": {
           "confidentiality": {
-            "description": "Data confidentiality classification for interfaces and state matching `schema/packs/security/bind.k`.",
+            "description": "Data confidentiality classification for interfaces and state matching `schema/packs/security/label.k`.",
             "enum": ["public", "internal", "secret"],
             "type": "string"
           },
           "integrity": {
-            "description": "Data integrity classification for interfaces and state matching `schema/packs/security/bind.k`.",
+            "description": "Data integrity classification for interfaces and state matching `schema/packs/security/label.k`.",
             "enum": ["trusted", "validated", "untrusted"],
             "type": "string"
           },
           "privilege": {
-            "description": "Component execution privilege level matching `schema/packs/security/bind.k`.",
+            "description": "Component execution privilege level matching `schema/packs/security/label.k`.",
             "enum": ["privileged", "internal", "untrusted"],
             "type": "string"
           },
@@ -2986,17 +2978,17 @@
         ]
       },
       "Rule": {
-        "description": "Typed identifier for every AEL model, architecture, security, bind, drift, and lint rule.",
+        "description": "Typed identifier for every AEL diagnostic rule.",
         "enum": [
-          "model/import-isolation",
-          "model/unresolved-ref",
-          "model/duplicate-id",
-          "model/invalid-bind",
-          "model/invalid-waiver",
-          "model/config-gate",
-          "model/schema",
-          "model/invalid-dependency",
-          "model/readonly-spec",
+          "spec/import-isolation",
+          "spec/unresolved-ref",
+          "spec/duplicate-id",
+          "spec/invalid-bind",
+          "spec/invalid-waiver",
+          "spec/config-gate",
+          "spec/schema",
+          "spec/invalid-dependency",
+          "spec/readonly",
           "arch/visibility",
           "arch/forbidden-dep",
           "arch/undeclared-call",
@@ -3011,13 +3003,12 @@
           "drift/signature-changed",
           "drift/label-modified",
           "drift/verifier-modified",
-          "drift/needs-lock",
-          "drift/invariant-changed",
+          "lock/needs-update",
+          "verify/rerun-required",
           "lint/orphan-requirement",
           "lint/unverified-invariant",
           "lint/unverified-measure",
-          "lint/challenged-assumption",
-          "lint/external-aliases-without-packages"
+          "lint/challenged-assumption"
         ],
         "type": "string"
       },
@@ -3106,7 +3097,7 @@
         "type": "object"
       },
       "WaiverRule": {
-        "description": "Target of a scoped rule waiver: must be a single explicit waivable [`Rule`] slug.\n\nUnrecognized strings (including category names like `\"drift\"` or wildcards like `\"*\"`) are\npreserved as [`WaiverRule::Unknown`] so validation emits a structured `model/invalid-waiver`\ndiagnostic instead of aborting deserialization.",
+        "description": "Target of a scoped rule waiver: must be a single explicit waivable [`Rule`] slug.\n\nUnrecognized strings (including category names like `\"drift\"` or wildcards like `\"*\"`) are\npreserved as [`WaiverRule::Unknown`] so validation emits a structured `spec/invalid-waiver`\ndiagnostic instead of aborting deserialization.",
         "type": "string"
       }
     },
@@ -3240,8 +3231,8 @@
         "description": "Top-level consolidation category for every AEL diagnostic rule.",
         "oneOf": [
           {
-            "const": "model",
-            "description": "Structural, referential, and read-only integrity of the `.ael/` model (non-waivable errors).",
+            "const": "spec",
+            "description": "Structural, referential, and read-only integrity of the `.ael/` spec (non-waivable errors).",
             "type": "string"
           },
           {
@@ -3261,7 +3252,17 @@
           },
           {
             "const": "drift",
-            "description": "Code changed since the lockfile or base revision. A mismatch against the lock is an error: signature-changed, label-modified, and verifier-modified. needs-lock and invariant-changed are warnings. verifier-modified, label-modified, and needs-lock cannot be waived.",
+            "description": "Blocking differences against the lock or base revision.",
+            "type": "string"
+          },
+          {
+            "const": "lock",
+            "description": "Non-waivable reminders to refresh the lock.",
+            "type": "string"
+          },
+          {
+            "const": "verify",
+            "description": "Reminders to rerun affected verifiers.",
             "type": "string"
           },
           {
@@ -4203,12 +4204,6 @@
             },
             "type": "array"
           },
-          "aliases": {
-            "items": {
-              "$ref": "#/$defs/EntityId"
-            },
-            "type": "array"
-          },
           "assumptions": {
             "items": {
               "$ref": "#/$defs/HistoryAssumption"
@@ -4959,12 +4954,6 @@
       "active_changes": {
         "items": {
           "$ref": "#/$defs/HistoryChange"
-        },
-        "type": "array"
-      },
-      "aliases": {
-        "items": {
-          "$ref": "#/$defs/EntityId"
         },
         "type": "array"
       },
@@ -6523,12 +6512,6 @@
         "additionalProperties": false,
         "description": "Materialized AEL entity preserving both strongly typed core fields and repo-local\n`.ael/ext/*.k` extension fields.\n\n`key.kind` is guaranteed to equal `body.kind()`.",
         "properties": {
-          "aliases": {
-            "items": {
-              "$ref": "#/$defs/EntityId"
-            },
-            "type": "array"
-          },
           "body": {
             "$ref": "#/$defs/EntityBody"
           },
@@ -7038,17 +7021,17 @@
         "description": "Deterministic merged security binding attached to an entity in [`crate::Graph`].",
         "properties": {
           "confidentiality": {
-            "description": "Data confidentiality classification for interfaces and state matching `schema/packs/security/bind.k`.",
+            "description": "Data confidentiality classification for interfaces and state matching `schema/packs/security/label.k`.",
             "enum": ["public", "internal", "secret"],
             "type": "string"
           },
           "integrity": {
-            "description": "Data integrity classification for interfaces and state matching `schema/packs/security/bind.k`.",
+            "description": "Data integrity classification for interfaces and state matching `schema/packs/security/label.k`.",
             "enum": ["trusted", "validated", "untrusted"],
             "type": "string"
           },
           "privilege": {
-            "description": "Component execution privilege level matching `schema/packs/security/bind.k`.",
+            "description": "Component execution privilege level matching `schema/packs/security/label.k`.",
             "enum": ["privileged", "internal", "untrusted"],
             "type": "string"
           },
@@ -8236,17 +8219,17 @@
         ]
       },
       "Rule": {
-        "description": "Typed identifier for every AEL model, architecture, security, bind, drift, and lint rule.",
+        "description": "Typed identifier for every AEL diagnostic rule.",
         "enum": [
-          "model/import-isolation",
-          "model/unresolved-ref",
-          "model/duplicate-id",
-          "model/invalid-bind",
-          "model/invalid-waiver",
-          "model/config-gate",
-          "model/schema",
-          "model/invalid-dependency",
-          "model/readonly-spec",
+          "spec/import-isolation",
+          "spec/unresolved-ref",
+          "spec/duplicate-id",
+          "spec/invalid-bind",
+          "spec/invalid-waiver",
+          "spec/config-gate",
+          "spec/schema",
+          "spec/invalid-dependency",
+          "spec/readonly",
           "arch/visibility",
           "arch/forbidden-dep",
           "arch/undeclared-call",
@@ -8261,13 +8244,12 @@
           "drift/signature-changed",
           "drift/label-modified",
           "drift/verifier-modified",
-          "drift/needs-lock",
-          "drift/invariant-changed",
+          "lock/needs-update",
+          "verify/rerun-required",
           "lint/orphan-requirement",
           "lint/unverified-invariant",
           "lint/unverified-measure",
-          "lint/challenged-assumption",
-          "lint/external-aliases-without-packages"
+          "lint/challenged-assumption"
         ],
         "type": "string"
       },
@@ -8356,7 +8338,7 @@
         "type": "object"
       },
       "WaiverRule": {
-        "description": "Target of a scoped rule waiver: must be a single explicit waivable [`Rule`] slug.\n\nUnrecognized strings (including category names like `\"drift\"` or wildcards like `\"*\"`) are\npreserved as [`WaiverRule::Unknown`] so validation emits a structured `model/invalid-waiver`\ndiagnostic instead of aborting deserialization.",
+        "description": "Target of a scoped rule waiver: must be a single explicit waivable [`Rule`] slug.\n\nUnrecognized strings (including category names like `\"drift\"` or wildcards like `\"*\"`) are\npreserved as [`WaiverRule::Unknown`] so validation emits a structured `spec/invalid-waiver`\ndiagnostic instead of aborting deserialization.",
         "type": "string"
       }
     },
@@ -9663,12 +9645,6 @@
         "additionalProperties": false,
         "description": "Materialized AEL entity preserving both strongly typed core fields and repo-local\n`.ael/ext/*.k` extension fields.\n\n`key.kind` is guaranteed to equal `body.kind()`.",
         "properties": {
-          "aliases": {
-            "items": {
-              "$ref": "#/$defs/EntityId"
-            },
-            "type": "array"
-          },
           "body": {
             "$ref": "#/$defs/EntityBody"
           },
@@ -10384,17 +10360,17 @@
             "description": "Deterministic merged security binding attached to an entity in [`crate::Graph`].",
             "properties": {
               "confidentiality": {
-                "description": "Data confidentiality classification for interfaces and state matching `schema/packs/security/bind.k`.",
+                "description": "Data confidentiality classification for interfaces and state matching `schema/packs/security/label.k`.",
                 "enum": ["public", "internal", "secret"],
                 "type": "string"
               },
               "integrity": {
-                "description": "Data integrity classification for interfaces and state matching `schema/packs/security/bind.k`.",
+                "description": "Data integrity classification for interfaces and state matching `schema/packs/security/label.k`.",
                 "enum": ["trusted", "validated", "untrusted"],
                 "type": "string"
               },
               "privilege": {
-                "description": "Component execution privilege level matching `schema/packs/security/bind.k`.",
+                "description": "Component execution privilege level matching `schema/packs/security/label.k`.",
                 "enum": ["privileged", "internal", "untrusted"],
                 "type": "string"
               },

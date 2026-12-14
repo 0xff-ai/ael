@@ -29,7 +29,7 @@ pub type EngineResult<T> = std::result::Result<T, EngineError>;
 #[strum(serialize_all = "snake_case")]
 pub enum ErrorCode {
     InvalidRepoRoot,
-    MissingCorpus,
+    MissingSpec,
     InvalidInput,
     FileNotFound,
     EntityNotFound,
@@ -69,11 +69,11 @@ pub enum EngineError {
         #[source]
         source: std::io::Error,
     },
-    /// Repository does not contain a `.ael/` specification corpus.
+    /// Repository does not contain a `.ael/` spec.
     #[error(
         "no `.ael/` here yet: run `ael doc onboarding` and `ael scan`, then initialize `.ael/` with `ael init`"
     )]
-    MissingCorpus,
+    MissingSpec,
     /// Caller supplied invalid input (e.g. invalid Git revision, unsafe `.ael/` path, or mutually
     /// exclusive query parameters).
     #[error("{0}")]
@@ -104,7 +104,7 @@ impl EngineError {
     pub const fn code(&self) -> ErrorCode {
         match self {
             Self::InvalidRepoRoot { .. } => ErrorCode::InvalidRepoRoot,
-            Self::MissingCorpus => ErrorCode::MissingCorpus,
+            Self::MissingSpec => ErrorCode::MissingSpec,
             Self::InvalidInput(_) | Self::UnknownTopic(_) => ErrorCode::InvalidInput,
             Self::FileNotFound(_) => ErrorCode::FileNotFound,
             Self::EntityResolution(ResolveEntityError::NotFound(_)) => ErrorCode::EntityNotFound,

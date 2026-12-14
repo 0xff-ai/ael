@@ -23,7 +23,7 @@ ael.Component("extra_comp") { title = "Fixture", statement = "Pure structural ad
 }
 
 #[test]
-fn diff_emits_drift_invariant_changed_with_source_loc_relocked_label_and_gate_banner() {
+fn diff_emits_verify_rerun_required_with_source_loc_relocked_label_and_gate_banner() {
     let mut repo = TestRepo::new();
     repo.with_kcl_mod("ledger_repo", &[])
         .spec(
@@ -92,7 +92,7 @@ impl Ledger {
     let v1 = repo.commit("v1 baseline with lock");
 
     // 1. Edit only `transfer_count` (without touching `@ael-label wal_barrier`):
-    //    emits `drift/invariant-changed` (warning-only, non-breaking).
+    //    emits `verify/rerun-required` (warning-only, non-breaking).
     repo.write(
         "src/ledger/mod.rs",
         r#"pub struct Ledger;
@@ -117,7 +117,7 @@ impl Ledger {
         .diff(&GitRev::parse(&v1).unwrap(), &DiffTarget::Worktree)
         .unwrap();
 
-    // Invariant drift uses `Rule::DriftInvariantChanged`, cites triggering file + symbol,
+    // Verification reminder uses `Rule::VerifyRerunRequired`, cites triggering file + symbol,
     // and attaches source `loc` in `src/ledger/mod.rs` (not `.ael/system.k`).
     assert!(
         !warning_diff
@@ -129,10 +129,10 @@ impl Ledger {
     let inv_diag = warning_diff
         .drift_findings
         .iter()
-        .find(|d| d.rule == Rule::DriftInvariantChanged)
+        .find(|d| d.rule == Rule::VerifyRerunRequired)
         .unwrap_or_else(|| {
             panic!(
-                "expected drift/invariant-changed, got: {:?}",
+                "expected verify/rerun-required, got: {:?}",
                 warning_diff.drift_findings
             )
         });
@@ -141,7 +141,7 @@ impl Ledger {
         inv_diag.message.contains("src/ledger/mod.rs")
             && inv_diag.message.contains("Ledger::transfer_count")
             && inv_diag.message.contains("verified by:"),
-        "unexpected invariant drift message: {}",
+        "unexpected verification reminder message: {}",
         inv_diag.message
     );
     let loc = inv_diag.loc.as_ref().expect("source provenance loc");
@@ -295,7 +295,7 @@ change.Change("bad_waiver") {
     assert!(
         chk.diagnostics()
             .iter()
-            .any(|d| d.rule == Rule::ModelInvalidWaiver
+            .any(|d| d.rule == Rule::SpecInvalidWaiver
                 && d.severity == Severity::Error
                 && d.message.contains("drift/verifier-modified")),
         "check rejects lock rule waiver"
@@ -307,7 +307,7 @@ change.Change("bad_waiver") {
     assert!(
         dff.drift_findings
             .iter()
-            .any(|d| d.rule == Rule::ModelInvalidWaiver
+            .any(|d| d.rule == Rule::SpecInvalidWaiver
                 && d.severity == Severity::Error
                 && d.message.contains("drift/verifier-modified")),
         "diff rejects lock rule waiver"

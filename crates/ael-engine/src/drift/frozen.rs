@@ -1,4 +1,4 @@
-//! Read-only `.ael/` directory verification (`model/readonly-spec`) on [`GitRepo`].
+//! Read-only `.ael/` directory verification (`spec/readonly`) on [`GitRepo`].
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
@@ -12,7 +12,7 @@ use walkdir::WalkDir;
 use crate::git::{GitRepo, GitRev, join_repo_prefix, lookup_subtree, resolve_commit_tree};
 
 impl GitRepo<'_> {
-    /// Return `true` iff the resolved Git `base` (default `HEAD`, matching `model/readonly-spec`)
+    /// Return `true` iff the resolved Git `base` (default `HEAD`, matching `spec/readonly`)
     /// contains at least one `.ael/**/*.k` file outside `.ael/.gen/`.
     ///
     /// When `base` is `None` and the directory is outside Git or has an unborn `HEAD`, returns
@@ -54,7 +54,7 @@ impl GitRepo<'_> {
     }
 
     /// Verify that `.ael/**` (excluding `.ael/.gen/**`) has no tracked diff vs `base` and no
-    /// untracked files, emitting [`Rule::ModelReadonlySpec`] on violations. `.ael/` is read-only
+    /// untracked files, emitting [`Rule::SpecReadonly`] on violations. `.ael/` is read-only
     /// only when `base` contains `.ael/`.
     ///
     /// # Errors
@@ -190,7 +190,7 @@ impl GitRepo<'_> {
             .into_iter()
             .map(|path| {
                 Diagnostic::new(
-                    Rule::ModelReadonlySpec,
+                    Rule::SpecReadonly,
                     format!(
                         "read-only `.ael/` specification violated by `{path}` (relative to `{display_rev}`)"
                     ),

@@ -36,7 +36,7 @@ impl Id {
         match self {
             Self::Kcl => "KCL toolchain",
             Self::Git => "Git",
-            Self::Corpus => "AEL corpus",
+            Self::Corpus => "AEL spec",
             Self::SpecChanges => "Git status",
             Self::Lock => "Lock",
             Self::ClaudeCode => "Claude Code",
@@ -303,7 +303,7 @@ fn lock_check(root: &Path, engine: Option<&mut Engine>) -> Check {
         Ok(Some(_)) => {}
     }
     let Some(engine) = engine else {
-        return Check::new(Id::Lock, Status::Warn, "waiting for a healthy corpus", None);
+        return Check::new(Id::Lock, Status::Warn, "waiting for a healthy spec", None);
     };
     match engine.lock_is_current() {
         Ok(true) => Check::ok(Id::Lock, "in sync"),

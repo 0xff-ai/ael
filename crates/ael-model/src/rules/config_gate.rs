@@ -1,4 +1,4 @@
-//! `model/config-gate`: validate `when` config gate `any_of` against declared `Config.values`.
+//! `spec/config-gate`: validate `when` config gate `any_of` against declared `Config.values`.
 
 use std::collections::BTreeSet;
 
@@ -32,7 +32,7 @@ impl RuleRunner<'_> {
                     .collect();
                 if !invalid.is_empty() {
                     self.emit(
-                        Rule::ModelConfigGate,
+                        Rule::SpecConfigGate,
                         format!(
                             "{key} config gate on {} references invalid value(s) [{}]",
                             gate.config,

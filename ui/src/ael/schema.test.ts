@@ -128,7 +128,7 @@ describe('strictness', () => {
     expect(Object.getPrototypeOf(parsed.extra)).toBe(Object.prototype);
   });
 
-  it('accepts AgentDiagnostic.doc, drift/invariant-changed, EvaluatedCheck check counts, and ResolvedAnchor.locked', () => {
+  it('accepts AgentDiagnostic.doc, verify/rerun-required, EvaluatedCheck check counts, and ResolvedAnchor.locked', () => {
     const check = fixture('self/check.json', CheckReport);
     expect(check.status).toBe('evaluated');
     if (check.status !== 'evaluated') return;
@@ -139,13 +139,13 @@ describe('strictness', () => {
       diagnostics: [
         {
           severity: 'warning' as const,
-          rule: 'drift/invariant-changed' as const,
+          rule: 'verify/rerun-required' as const,
           message: 'code anchored to invariant.wal_before_ack changed',
           entity: { kind: 'invariant' as const, id: 'wal_before_ack' },
           loc: { file: 'src/wal.rs', line: 12 },
           fix_in_code: 'Verify the changed code still upholds this invariant.',
           escalate_hint: 'Refresh .ael/ael.lock if intentional.',
-          doc: 'ael doc drift/invariant-changed',
+          doc: 'ael doc verify/rerun-required',
         },
       ],
     };

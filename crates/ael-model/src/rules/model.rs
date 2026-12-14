@@ -1,4 +1,4 @@
-//! `model/invalid-dependency`: validate `Component.uses` and `Component.forbids` integrity.
+//! `spec/invalid-dependency`: validate `Component.uses` and `Component.forbids` integrity.
 
 use std::collections::BTreeSet;
 
@@ -20,7 +20,7 @@ impl RuleRunner<'_> {
                 let target = entry.target.key();
                 if !seen_uses.insert(target.clone()) {
                     self.emit(
-                        Rule::ModelInvalidDependency,
+                        Rule::SpecInvalidDependency,
                         format!(
                             "{key} declares duplicate `uses` entries targeting {target}; merge annotations into a single `ael.Use` entry"
                         ),
@@ -50,7 +50,7 @@ impl RuleRunner<'_> {
                     });
                     if !implemented {
                         self.emit(
-                            Rule::ModelInvalidDependency,
+                            Rule::SpecInvalidDependency,
                             format!(
                                 "{key} uses {target} via {iface_key}, which is not implemented by {target} or its descendant subtree"
                             ),
@@ -70,7 +70,7 @@ impl RuleRunner<'_> {
                         .is_some_and(|owner| target_subtree.contains(&owner));
                     if !owned_by_target {
                         self.emit(
-                            Rule::ModelInvalidDependency,
+                            Rule::SpecInvalidDependency,
                             format!(
                                 "{key} uses {target} with part {part_key}, which is not owned by {target} or its descendant subtree"
                             ),
@@ -85,7 +85,7 @@ impl RuleRunner<'_> {
                 let target = entry.target.key();
                 if !seen_forbids.insert(target.clone()) {
                     self.emit(
-                        Rule::ModelInvalidDependency,
+                        Rule::SpecInvalidDependency,
                         format!(
                             "{key} declares duplicate `forbids` entries targeting {target}; merge annotations into a single `ael.Forbid` entry"
                         ),

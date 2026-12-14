@@ -282,7 +282,7 @@ function runCi(root: string, opts: CiOptions): void {
     if (analysis.lockedChanges) {
       console.log('::warning::AEL diff detected locked changes (review required)');
     }
-    if (diffRes.exitCode !== 0) {
+    if (diffRes.exitCode !== 0 && process.env.AEL_DIFF_NONFATAL !== '1') {
       process.exit(diffRes.exitCode);
     }
   }

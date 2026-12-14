@@ -64,7 +64,9 @@ fn kcl(body: &str) -> String {
 fn typescript_forbids_match_external_specifiers_at_package_boundaries() {
     let repo = TestRepo::new();
     repo.with_kcl_mod("repo", &[])
-        .spec("system.k", &kcl(r#"
+        .spec(
+            "system.k",
+            &kcl(r#"
 ael.Component("caller") {
     title = "Fixture", statement = "Caller."
     forbids = [
@@ -73,7 +75,7 @@ ael.Component("caller") {
         ref.component("secret"),
     ]
 }
-ael.Component("node_fs") { title = "Fixture", statement = "Files.", external = True, aliases = ["former_fs"] }
+ael.Component("node_fs") { title = "Fixture", statement = "Files.", external = True }
 impl.Bind(ref.component("node_fs")) { packages = ["node:fs", "fs"] }
 ael.Component("processes") { title = "Fixture", statement = "Processes.", external = True }
 impl.Bind(ref.component("processes")) { packages = ["node:child_process"] }
@@ -86,7 +88,8 @@ ael.Component("express") { title = "Fixture", statement = "HTTP.", external = Tr
 ael.Component("secret") { title = "Fixture", statement = "Internal secrets." }
 impl.Bind(ref.component("caller")) { owns = [impl.glob("app/**")] }
 impl.Bind(ref.component("secret")) { owns = [impl.glob("private/**")] }
-"#))
+"#),
+        )
         .write("app/fs.ts", "export const local = true;")
         .write("private/secret.ts", "export const secret = true;")
         .write(

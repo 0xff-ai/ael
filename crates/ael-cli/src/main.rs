@@ -64,7 +64,7 @@ const EXIT_CODES: &[(u8, &str)] = &[
     ),
     (
         SPEC_CHANGE_EXIT_CODE,
-        "`.ael/` differs from the base and the change was not accepted (`model/readonly-spec`)",
+        "`.ael/` differs from the base and the change was not accepted (`spec/readonly`)",
     ),
     (
         PARTIAL_BATCH_EXIT_CODE,
@@ -145,7 +145,7 @@ struct ContractArgs {
         .args(["targets", "kind", "all", "mermaid"])
 ))]
 struct InspectArgs {
-    /// Entity keys (`component.storage`), ids, aliases, or search text. `-` reads a list from
+    /// Entity keys (`component.storage`), ids, or search text. `-` reads a list from
     /// stdin. A JSON object names its entity in `entity`, or is an entity key itself.
     #[arg(value_name = "ID")]
     targets: Vec<String>,
@@ -175,7 +175,7 @@ struct InspectArgs {
 
 #[derive(Args)]
 struct HistoryArgs {
-    /// Entity keys, ids, or aliases. `-` reads a list from stdin. A JSON object names its entity
+    /// Entity keys or ids. `-` reads a list from stdin. A JSON object names its entity
     /// in `entity`, or is an entity key itself.
     #[arg(required = true, value_name = "ID")]
     targets: Vec<String>,
@@ -293,7 +293,7 @@ enum Commands {
     /// `ael inspect`. Files that do not exist yet get the contract of their future owner. Exit
     /// code 4 means some items in the batch failed; the others still print.
     Contract(ContractArgs),
-    /// Look up entities by id, alias or search text, or list them with `--kind` or `--all`.
+    /// Look up entities by id or search text, or list them with `--kind` or `--all`.
     ///
     /// For ids, prints each matched entity with its neighborhood: boundaries, invariants,
     /// verifiers, anchors and rationale. Exit code 2 means nothing
@@ -306,7 +306,7 @@ enum Commands {
     History(HistoryArgs),
     /// Check the code against `.ael/`: boundaries, anchors, verifiers, and lock.
     ///
-    /// When the base contains `.ael/`, a change under `.ael/` exits 3 (`model/readonly-spec`) until it is accepted with `--yes` or at the `[y/N]` prompt.
+    /// When the base contains `.ael/`, a change under `.ael/` exits 3 (`spec/readonly`) until it is accepted with `--yes` or at the `[y/N]` prompt.
     #[command(group(ArgGroup::new("check_format").args(["json", "sarif"])))]
     Check {
         /// Print the check report as JSON.
@@ -1237,9 +1237,7 @@ fn write_mermaid(
     if engine.cached_workspace().is_none() {
         engine.refresh_if_stale()?;
     }
-    let workspace = engine
-        .cached_workspace()
-        .ok_or(EngineError::MissingCorpus)?;
+    let workspace = engine.cached_workspace().ok_or(EngineError::MissingSpec)?;
     let focus = target
         .map(|target| {
             let entity = workspace.graph.resolve_unique(target)?;
@@ -1355,11 +1353,11 @@ impl HookRequest {
     }
 }
 
-/// A repository without a compiled corpus has nothing to check.
+/// A repository without a compiled spec has nothing to check.
 fn agent_hook_exit(result: Result<()>) -> Result<ExitCode> {
     match result {
         Ok(()) => Ok(ExitCode::SUCCESS),
-        Err(err) if command_error_code(&err) == Some(ApiErrorCode::MissingCorpus) => {
+        Err(err) if command_error_code(&err) == Some(ApiErrorCode::MissingSpec) => {
             Ok(ExitCode::SUCCESS)
         }
         Err(err) => Err(err),
@@ -1395,7 +1393,7 @@ fn run_agent_hook(
                         && !diags.is_empty()
                     {
                         let notice = format!(
-                            "AEL: `model/readonly-spec` — `.ael/` differs from `{rev}` ({} file(s)). Revert `.ael/` changes or restart the session with `AEL_ARCHITECT=1`.",
+                            "AEL: `spec/readonly` — `.ael/` differs from `{rev}` ({} file(s)). Revert `.ael/` changes or restart the session with `AEL_ARCHITECT=1`.",
                             diags.len()
                         );
                         return hook::write_output(
@@ -1481,7 +1479,7 @@ fn accept_spec_change(report: &ael_engine::CheckReport) -> Result<bool> {
     let mut stderr = io::stderr().lock();
     writeln!(stderr, "`.ael/` differs from the base:")?;
     for diag in report.diagnostics() {
-        if diag.rule == Rule::ModelReadonlySpec
+        if diag.rule == Rule::SpecReadonly
             && let Some(loc) = &diag.loc
         {
             writeln!(stderr, "  {}", loc.file.display())?;
@@ -1597,14 +1595,14 @@ fn command_error_exit(err: &anyhow::Error, policy: CommandFailurePolicy) -> Exit
         CommandFailurePolicy::Lock | CommandFailurePolicy::Reconcile
     );
     match command_error_code(err) {
-        Some(ApiErrorCode::MissingCorpus) if !inspecting => ExitCode::FAILURE,
+        Some(ApiErrorCode::MissingSpec) if !inspecting => ExitCode::FAILURE,
         Some(ApiErrorCode::CompileError) if locking => ExitCode::FAILURE,
         Some(
             ApiErrorCode::InvalidInput
             | ApiErrorCode::FileNotFound
             | ApiErrorCode::EntityNotFound
             | ApiErrorCode::EntityAmbiguous
-            | ApiErrorCode::MissingCorpus,
+            | ApiErrorCode::MissingSpec,
         ) => ExitCode::from(USAGE_OR_LOOKUP_EXIT_CODE),
         _ => ExitCode::from(INTERNAL_ERROR_EXIT_CODE),
     }

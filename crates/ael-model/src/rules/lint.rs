@@ -1,6 +1,5 @@
 //! Graph-level lint rules: `lint/orphan-requirement`, `lint/unverified-invariant`,
-//! `lint/unverified-measure`, `lint/challenged-assumption`, and
-//! `lint/external-aliases-without-packages`.
+//! `lint/unverified-measure` and `lint/challenged-assumption`.
 
 use crate::entity::{AssumptionStatus, EntityBody, InvariantCategory};
 use crate::graph::EdgeRel;
@@ -62,24 +61,6 @@ impl RuleRunner<'_> {
                     self.emit(
                         Rule::LintChallengedAssumption,
                         format!("{key} is marked challenged"),
-                        entity,
-                    );
-                }
-                EntityBody::Component(comp)
-                    if comp.is_external()
-                        && !entity.aliases.is_empty()
-                        && self
-                            .graph
-                            .impl_bindings
-                            .get(key)
-                            .is_none_or(|b| b.packages.is_empty()) =>
-                {
-                    let aliases: Vec<&str> = entity.aliases.iter().map(|a| a.as_str()).collect();
-                    self.emit(
-                        Rule::LintExternalAliasesWithoutPackages,
-                        format!(
-                            "{key} has aliases {aliases:?}, but `aliases` does not match external imports and `impl.Bind.packages` is empty"
-                        ),
                         entity,
                     );
                 }

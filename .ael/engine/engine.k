@@ -122,7 +122,6 @@ ael.Invariant("closed_derived_wire_schemas") {
 }
 
 ael.Invariant("context_projection_preserves_roots_and_invariants") {
-    aliases = ["budget_shedding_preserves_roots_and_invariants"]
     title = "Context projections preserve roots and governing invariants"
     statement = "Full and essential context include every requested root and its direct governing invariants and constraints."
     rationale = "Agents need the obligations governing a change even when requesting only essential context."
@@ -132,8 +131,7 @@ ael.Invariant("context_projection_preserves_roots_and_invariants") {
 
 ext.AelOp(ref.component("ael_engine"), "run_check") {
     title = "Run check"
-    aliases = ["check_drift"]
-    statement = "Executes the full verification pipeline: readonly-spec gate, KCL compile, static model rules, code/verifier anchor resolution, forbidden source imports, lockfile verification, live signature/label/verifier drift, and Change waiver application."
+    statement = "Executes the full verification pipeline: spec/readonly gate, KCL compile, static spec rules, code/verifier anchor resolution, forbidden source imports, lockfile verification, live signature/label/verifier drift, and Change waiver application."
     interface = ref.interface("engine_session_api")
     runtime_context = "git_io"
     determinism = "deterministic"
@@ -214,7 +212,7 @@ ext.AelOp(ref.component("ael_engine"), "reconcile_workspace") {
 
 ext.AelOp(ref.component("ael_engine"), "compute_diff") {
     title = "Compute revision diff"
-    statement = "Compiles base and target revisions from immutable Git trees, computes alias-aware GraphDiff, classifies locked signature/label/verifier changes, and flags breaking or contract-text changes."
+    statement = "Compiles base and target revisions from immutable Git trees, computes rename-aware GraphDiff, classifies locked signature/label/verifier changes, and flags breaking or contract-text changes."
     interface = ref.interface("engine_session_api")
     runtime_context = "git_io"
     determinism = "deterministic"
@@ -251,11 +249,11 @@ ael.Decision("dir_fd_spec_containment") {
 
 # Security & Code/Verifier Bindings
 
-security.Bind(ref.component("ael_engine").operation("write_lockfile")) {
+security.Label(ref.component("ael_engine").operation("write_lockfile")) {
     sanitizes = [ref.invariant("spec_fs_symlink_containment")]
 }
 
-security.Bind(ref.component("ael_engine").operation("run_check")) {
+security.Label(ref.component("ael_engine").operation("run_check")) {
     sanitizes = [ref.invariant("readonly_spec_fail_closed")]
 }
 
@@ -313,8 +311,8 @@ impl.Bind(ref.component("ael_engine").operation("reconcile_workspace")) {
 impl.Bind(ref.component("ael_engine").operation("compute_diff")) {
     code = [impl.symbol("Engine::diff", file = "crates/ael-engine/src/session/mod.rs")]
     verified_by = [
-        impl.symbol("diff_handles_aliases_layer3_extra_fields_granularity_and_git_revisions", file = "crates/ael-engine/tests/it/drift_change_diff.rs")
-        impl.symbol("diff_emits_drift_invariant_changed_with_source_loc_relocked_label_and_gate_banner", file = "crates/ael-cli/src/render/tests/diff.rs")
+        impl.symbol("diff_handles_renames_layer3_extra_fields_granularity_and_git_revisions", file = "crates/ael-engine/tests/it/drift_change_diff.rs")
+        impl.symbol("diff_emits_verify_rerun_required_with_source_loc_relocked_label_and_gate_banner", file = "crates/ael-cli/src/render/tests/diff.rs")
         impl.symbol("pr_comment_breaking_and_drift_details_escape_pr_content", file = "crates/ael-cli/src/render/tests/pr_comment.rs")
     ]
 }

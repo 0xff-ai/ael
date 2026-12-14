@@ -312,7 +312,7 @@ fn ael_architect_commit_accepts_a_valid_policy_edit() {
     let refused = commit(&repo, tmp.path());
     assert_eq!(refused.status.code(), Some(1), "{}", diagnostics(&refused));
     assert!(
-        diagnostics(&refused).contains("model/readonly-spec")
+        diagnostics(&refused).contains("spec/readonly")
             && diagnostics(&refused).contains("git -c ael.architect=true commit"),
         "{}",
         diagnostics(&refused)
@@ -376,7 +376,7 @@ fn accepted_spec_commits_run_a_strict_check_and_other_commits_do_not() {
     assert!(!strict.status.success(), "{}", diagnostics(&strict));
     assert!(
         diagnostics(&strict).contains("lint/orphan-requirement")
-            && !diagnostics(&strict).contains("model/readonly-spec"),
+            && !diagnostics(&strict).contains("spec/readonly"),
         "{}",
         diagnostics(&strict)
     );
@@ -404,7 +404,7 @@ fn git_hook_reads_the_base_from_ael_base() {
         .unwrap();
     assert!(
         !against_older_base.status.success()
-            && diagnostics(&against_older_base).contains("model/readonly-spec"),
+            && diagnostics(&against_older_base).contains("spec/readonly"),
         "{}",
         diagnostics(&against_older_base)
     );
@@ -499,7 +499,7 @@ fn accepting_a_spec_commit_still_blocks_other_errors() {
     );
     assert_forbidden(&out);
     assert!(
-        !diagnostics(&out).contains("model/readonly-spec"),
+        !diagnostics(&out).contains("spec/readonly"),
         "{}",
         diagnostics(&out)
     );

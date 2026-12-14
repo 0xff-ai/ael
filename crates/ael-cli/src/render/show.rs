@@ -36,15 +36,11 @@ pub fn show(report: &ShowReport) -> String {
                 if let Some(sub) = &entity.subtype {
                     let _ = writeln!(out, "subtype: {sub}");
                 }
-                if !entity.aliases.is_empty() {
-                    let aliases: Vec<&str> = entity.aliases.iter().map(|a| a.as_str()).collect();
-                    let _ = writeln!(out, "aliases: {}", aliases.join(", "));
-                }
                 if let Some(loc) = &entity.loc {
                     let _ = writeln!(out, "source:  {}:{}", loc.file.display(), loc.line);
                 }
                 for (k, v) in entity.to_raw_map() {
-                    if matches!(k.as_str(), "id" | "kind" | "subtype" | "aliases") {
+                    if matches!(k.as_str(), "id" | "kind" | "subtype") {
                         continue;
                     }
                     if let Ok(encoded) = serde_json::to_string(&v) {

@@ -166,7 +166,7 @@ impl Engine {
             .refresh_spec(&self.config.repo_root, &self.ael_dir)
         {
             Ok(reloaded) => reloaded,
-            Err(EngineError::MissingCorpus) => false,
+            Err(EngineError::MissingSpec) => false,
             Err(err) => return Err(err),
         };
         let ignore = effective_ignore_filter(
@@ -259,7 +259,7 @@ impl Engine {
                 Some(&mut change_bases),
             ) {
                 Ok(base_report) => base_report.into_diagnostics(),
-                Err(EngineError::MissingCorpus) => Vec::new(),
+                Err(EngineError::MissingSpec) => Vec::new(),
                 Err(err) => return Err(err),
             }
         } else {
@@ -453,7 +453,7 @@ impl Engine {
                         .map(|entity| {
                             if matches!(
                                 raw.rule,
-                                Rule::DriftNeedsLock | Rule::DriftSignatureChanged
+                                Rule::LockNeedsUpdate | Rule::DriftSignatureChanged
                             ) {
                                 bound.anchor_governing_decisions(entity)
                             } else {
@@ -651,7 +651,7 @@ impl Engine {
             .build(queries))
     }
 
-    /// Compute an alias-aware semantic diff and code-drift report between `base` and `head`.
+    /// Compute a rename-aware semantic diff and code-drift report between `base` and `head`.
     ///
     /// # Errors
     /// Returns an error if Git export, KCL compilation, or drift analysis fails.
@@ -849,12 +849,12 @@ impl Engine {
     /// partial ownership-only drafts. Never aborts on `bind/unowned-file` or `arch/forbidden-dep`.
     ///
     /// # Errors
-    /// Returns [`EngineError::MissingCorpus`] when `.ael/` is absent, [`EngineError::Compile`]
+    /// Returns [`EngineError::MissingSpec`] when `.ael/` is absent, [`EngineError::Compile`]
     /// when `.ael/` fails to compile, or [`EngineError::InvalidInput`] on unknown `--component`
     /// or `--section`.
     pub fn reconcile(&mut self, opts: &ReconcileOptions) -> EngineResult<ReconcileReport> {
         if !self.ael_dir.is_dir() {
-            return Err(EngineError::MissingCorpus);
+            return Err(EngineError::MissingSpec);
         }
         let has_k_files = ael_dir_has_k_files(&self.ael_dir);
         let custom_ignore =

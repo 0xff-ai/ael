@@ -296,11 +296,11 @@ fn signature_drift_severity_and_frozen_spec_files() {
     repo.spec("tamper.k", "# tamper\n");
     let frozen = git.check_readonly_spec(&frozen_head).unwrap();
     assert_eq!(frozen.len(), 1, "{frozen:?}");
-    assert_eq!(frozen[0].rule, Rule::ModelReadonlySpec);
+    assert_eq!(frozen[0].rule, Rule::SpecReadonly);
 }
 
 #[test]
-fn diff_handles_aliases_layer3_extra_fields_granularity_and_git_revisions() {
+fn diff_handles_renames_layer3_extra_fields_granularity_and_git_revisions() {
     let g_before = Graph::build(
         vec![entity(json!({
             "kind": "component",
@@ -315,7 +315,6 @@ fn diff_handles_aliases_layer3_extra_fields_granularity_and_git_revisions() {
             entity(json!({
                 "kind": "component",
                 "id": "new_engine",
-                "aliases": ["old_engine"],
                 "statement": "Old engine.",
                 "custom_tier": "gold"
             })),
@@ -341,7 +340,7 @@ fn diff_handles_aliases_layer3_extra_fields_granularity_and_git_revisions() {
         DiffTarget::Revision(GitRev::parse("head").unwrap())
     );
 
-    // Alias-matched rename captures extension `extra` field change (`custom_tier`).
+    // The rename captures extension `extra` field change (`custom_tier`).
     let (key, from_key, fields) = report
         .diff
         .changes
@@ -355,7 +354,7 @@ fn diff_handles_aliases_layer3_extra_fields_granularity_and_git_revisions() {
             } => Some((key, from_key, fields)),
             _ => None,
         })
-        .expect("expected alias-matched RenamedEntity change");
+        .expect("expected RenamedEntity change");
     assert_eq!(key.id.as_str(), "new_engine");
     assert_eq!(from_key.id.as_str(), "old_engine");
     assert!(
@@ -729,7 +728,7 @@ impl.Bind(ref.invariant("positive_output")) {
     }
 
     // 3. Refresh via engine.lock() -> an accepted strict check passes, while a plain check
-    //    blocks an uncommitted or tampered `.ael/ael.lock` via ModelReadonlySpec.
+    //    blocks an uncommitted or tampered `.ael/ael.lock` via SpecReadonly.
     write_src(&repo, "    x + 2", "process(x: i64) -> i64", "42");
     repo.commit("drifted state before relock");
     assert_eq!(locker.lock().unwrap().entities, 2);
@@ -740,7 +739,7 @@ impl.Bind(ref.invariant("positive_output")) {
     assert!(!uncommitted_lock.passed());
     assert_diag(
         uncommitted_lock.diagnostics(),
-        Rule::ModelReadonlySpec,
+        Rule::SpecReadonly,
         None,
         "",
         "uncommitted lockfile",
@@ -754,7 +753,7 @@ impl.Bind(ref.invariant("positive_output")) {
     assert!(!tampered_lock.passed());
     assert_diag(
         tampered_lock.diagnostics(),
-        Rule::ModelReadonlySpec,
+        Rule::SpecReadonly,
         None,
         "",
         "tampered lockfile",
@@ -876,11 +875,11 @@ fn lock_anchor_relocation_respelling_and_unrecorded_table() {
     assert!(respelled.passed(), "{respelled:?}");
     assert_eq!(respelled.warning_count(), 0);
 
-    // Adding an unrecorded anchor warns `drift/needs-lock` on the operation that binds it.
+    // Adding an unrecorded anchor warns `lock/needs-update` on the operation that binds it.
     let unrecorded_body = "[impl.symbol(\"a::do_work\"), impl.symbol(\"bar\")]";
     fixture.spec(&relocation_body(unrecorded_body));
     let unrecorded = fixture.check(&accepted_opts());
-    let hit = only(unrecorded.diagnostics(), Rule::DriftNeedsLock);
+    let hit = only(unrecorded.diagnostics(), Rule::LockNeedsUpdate);
     assert_eq!(hit.severity, Severity::Warning);
     assert_eq!(hit.entity, Some(op_key("core::work")));
     assert!(cites(hit.loc.as_ref(), "src/a.rs"), "{hit:?}");
@@ -890,7 +889,7 @@ fn lock_anchor_relocation_respelling_and_unrecorded_table() {
     fixture.write("src/a.rs", "pub fn placeholder_a() {}\n");
     fixture.write("src/b.rs", "pub fn do_work(x: i32) -> i32 { x + 1 }\n");
     let moved_report = fixture.check(&CheckOptions::default());
-    let moved = only(moved_report.diagnostics(), Rule::DriftNeedsLock);
+    let moved = only(moved_report.diagnostics(), Rule::LockNeedsUpdate);
     assert_eq!(moved.severity, Severity::Warning);
     assert!(cites(moved.loc.as_ref(), "src/b.rs"), "{moved:?}");
     assert!(moved.message.contains("moved from `src/a.rs`"));
@@ -1789,7 +1788,7 @@ fn lock_entries_the_spec_no_longer_binds_need_lock_until_relocked() {
     // The spec edit and the relock are `.ael/` changes, accepted as an architect would.
     let report = fixture.check(&accepted_opts());
     assert!(report.passed(), "{report:?}");
-    let leftovers = hits(report.diagnostics(), Rule::DriftNeedsLock);
+    let leftovers = hits(report.diagnostics(), Rule::LockNeedsUpdate);
     assert_eq!(leftovers.len(), 2, "{report:?}");
     assert!(leftovers.iter().all(|d| d.severity == Severity::Warning));
     let operation = |d: &&AgentDiagnostic| {

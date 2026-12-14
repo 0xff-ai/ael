@@ -509,7 +509,7 @@ mod tests {
 
     fn needs_lock(line: u64) -> AgentDiagnostic {
         diagnostic(
-            Rule::DriftNeedsLock,
+            Rule::LockNeedsUpdate,
             Severity::Warning,
             "signature of `Writer::write` on operation.write is not in `.ael/ael.lock`. Run `ael lock`.",
             line,
