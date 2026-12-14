@@ -5273,7 +5273,10 @@ fn incremental_check_through_the_daemon_passes_with_known_errors() {
     let direct = run_ael(root, &args);
     assert_eq!(direct.status.code(), Some(0), "{direct:?}");
     let printed = String::from_utf8_lossy(&direct.stdout);
-    assert!(printed.contains("0 errors"), "{printed}");
+    assert!(
+        printed.contains("0 new errors (1 pre-existing suppressed)"),
+        "{printed}"
+    );
     let daemon = run_ael_with_daemon(root, &args);
     assert_eq!(daemon.status.code(), direct.status.code(), "{daemon:?}");
     assert_eq!(daemon.stdout, direct.stdout);

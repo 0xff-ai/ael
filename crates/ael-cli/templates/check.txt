@@ -1,4 +1,4 @@
-ael check: {{ entities }} entities | {{ active_changes }} active changes | {{ error_count }} errors, {{ warning_count }} warnings
+ael check: {{ entities }} entities | {{ active_changes }} active changes | {% if let Some(known) = report.known %}{{ error_count }} new errors ({{ known.errors }} pre-existing suppressed), {{ warning_count }} new warnings ({{ known.warnings }} pre-existing suppressed){% else %}{{ error_count }} errors, {{ warning_count }} warnings{% endif %}
 {%- if !waived.is_empty() %}
 waived:    {{ waived.len() }} active waiver(s) applied
 {%- for w in waived %}
