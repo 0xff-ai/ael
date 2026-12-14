@@ -1,6 +1,12 @@
-import type { MapLockStatus, MapReport, MapRule } from '../ael/schema';
-import { Prose, Ref, Stamp } from '../atoms';
-import { ContractField, ContractRefs, ContractText } from './contractParts';
+import type { MapLockStatus, MapReport } from '../ael/schema';
+import { Stamp } from '../atoms';
+import {
+  ContractField,
+  ContractRefs,
+  ContractText,
+  ForbiddenEffects,
+  Rules,
+} from './contractParts';
 import { Section } from './parts';
 
 const LOCK_LABEL: Record<MapLockStatus, string> = {
@@ -32,53 +38,14 @@ export function MapView({ map }: { map: MapReport }) {
           </ContractField>
         )}
       </dl>
-      <MapRules label="Constraints" rules={map.constraints} />
-      <MapRules label="Invariants" rules={map.invariants} />
+      <Rules label="Constraints" rules={map.constraints} />
+      <Rules label="Invariants" rules={map.invariants} />
       {map.external_components && (
         <Section label="External components">
           <ContractRefs keys={map.external_components.map(componentKey)} />
         </Section>
       )}
-      {map.forbidden_effects && (
-        <Section label="Forbidden effects">
-          <ul className="flex flex-col gap-1.5">
-            {map.forbidden_effects.map(({ entity, effects }) => (
-              <li
-                key={entity}
-                className="flex flex-wrap items-baseline gap-x-3 gap-y-1.5 wrap-anywhere"
-              >
-                <Ref entityKey={entity} tone="forbid" />
-                {effects.map((effect) => (
-                  <Stamp key={effect} tone="direct">
-                    {effect}
-                  </Stamp>
-                ))}
-              </li>
-            ))}
-          </ul>
-        </Section>
-      )}
+      <ForbiddenEffects rules={map.forbidden_effects} />
     </section>
-  );
-}
-
-function MapRules({ label, rules }: { label: string; rules?: readonly MapRule[] }) {
-  if (rules === undefined || rules.length === 0) return null;
-  return (
-    <Section label={label}>
-      <ul className="flex flex-col gap-2">
-        {rules.map((rule) => (
-          <li key={rule.entity} className="flex min-w-0 flex-col gap-0.5 wrap-anywhere">
-            <ContractRefs keys={[rule.entity]} />
-            <Prose text={rule.statement} />
-            {rule.scope && (
-              <ContractRefs
-                keys={rule.scope.map((key) => (key.includes('.') ? key : componentKey(key)))}
-              />
-            )}
-          </li>
-        ))}
-      </ul>
-    </Section>
   );
 }

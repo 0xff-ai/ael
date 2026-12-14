@@ -37,14 +37,26 @@ Declared dependencies: {{ contract.uses|join(", ") }}
 ## Locked code in this file
 {%- for anchor in contract.anchors %}
 - `{{ anchor.symbol }}` (lines {{ anchor.lines[0] }}–{{ anchor.lines[1] }}) | {{ anchor.entities|join(", ") }} | {{ anchor.lock_state.label() }}
-  {%- if let Some(purpose) = anchor.purpose %}
-  - purpose: {{ purpose }}
-  {%- endif %}
+  {%- for (entity, purposes) in anchor.purposes %}
+  - `{{ entity }}` purpose: {{ purposes|join(" ") }}
+  {%- endfor %}
   {%- if let Some(signature) = anchor.signature %}
   - Signature: `{{ signature }}`
   {%- endif %}
-  {%- if let Some(operation) = anchor.operation %}
-  - {{ operation.statement }}
+{%- endfor %}
+{%- endif %}
+{%- if !contract.code_bindings.is_empty() %}
+
+## Code bindings
+{%- for binding in contract.code_bindings %}
+- `{{ binding.entity }}`{% if let Some(label) = binding.label %} at `@ael-label {{ label.tag }}` (line {{ label.line }}){% endif %}{% if let Some(purpose) = binding.purpose %}: {{ purpose }}{% endif %}
+{%- endfor %}
+{%- endif %}
+{%- if !contract.operations.is_empty() %}
+
+## Operations
+{%- for (id, operation) in contract.operations %}
+- `{{ id }}`: {{ operation.statement }}
     {%- for pre in operation.pre %}
   - pre: {{ pre }}
     {%- endfor %}
@@ -57,21 +69,27 @@ Declared dependencies: {{ contract.uses|join(", ") }}
     {%- for (name, value) in operation.extra %}
   - ext `{{ name }}` = `{{ value }}`
     {%- endfor %}
-  {%- endif %}
 {%- endfor %}
 {%- endif %}
 {%- if !contract.invariants.is_empty() %}
 
 ## Invariants
 {%- for rule in contract.invariants %}
-- `{{ rule.entity }}`{% if !has_operations || matches!(rule.scope, ScopeLevel::Symbol) %} ({{ rule.category }}): {{ rule.statement }}{% endif %}
+- `{{ rule.entity }}`{% if contract.operations.is_empty() || matches!(rule.scope, ScopeLevel::Symbol | ScopeLevel::Binding) %} ({{ rule.category }}): {{ rule.statement }}{% endif %}
 {%- endfor %}
 {%- endif %}
 {%- if !contract.constraints.is_empty() %}
 
 ## Constraints
 {%- for rule in contract.constraints %}
-- `{{ rule.entity }}`{% if !has_operations || matches!(rule.scope, ScopeLevel::Symbol) %} ({{ rule.category }}): {{ rule.statement }}{% endif %}
+- `{{ rule.entity }}`{% if contract.operations.is_empty() || matches!(rule.scope, ScopeLevel::Symbol | ScopeLevel::Binding) %} ({{ rule.category }}): {{ rule.statement }}{% endif %}
+{%- endfor %}
+{%- endif %}
+{%- if !contract.assumptions.is_empty() %}
+
+## Assumptions
+{%- for assumption in contract.assumptions %}
+- `{{ assumption.key }}`: {{ assumption.statement }} If broken: {{ assumption.if_broken }}
 {%- endfor %}
 {%- endif %}
 

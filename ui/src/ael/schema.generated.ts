@@ -139,16 +139,6 @@ export type AlsoInScopeDto = z.infer<typeof AlsoInScopeDto>;
 export const LockState = z.enum(['unavailable', 'match', 'unlocked', 'signature_changed']);
 export type LockState = z.infer<typeof LockState>;
 
-export const OperationContractDto = z.strictObject({
-  errors: safeRecord(z.string()),
-  extra: safeRecord(jsonValue).optional(),
-  post: z.array(z.string()),
-  pre: z.array(z.string()),
-  statement: z.string(),
-  title: z.string(),
-});
-export type OperationContractDto = z.infer<typeof OperationContractDto>;
-
 export const AnchoredSymbolDto = z.strictObject({
   entities: z.array(z.string()),
   lines: z
@@ -158,8 +148,7 @@ export const AnchoredSymbolDto = z.strictObject({
     .min(2)
     .max(2),
   lock_state: LockState,
-  operation: z.union([OperationContractDto, z.null()]),
-  purpose: z.string().nullable().optional(),
+  purposes: safeRecord(z.array(z.string())).optional(),
   signature: z.string().nullable(),
   symbol: z.string(),
 });
@@ -343,6 +332,19 @@ export const CheckReport = z.discriminatedUnion('status', [
   }),
 ]);
 export type CheckReport = z.infer<typeof CheckReport>;
+
+export const CodeLabelDto = z.strictObject({
+  line: z.number().min(0).max(18446744073709552000).refine(Number.isInteger, 'Expected an integer'),
+  tag: z.string(),
+});
+export type CodeLabelDto = z.infer<typeof CodeLabelDto>;
+
+export const CodeBindingDto = z.strictObject({
+  entity: z.string(),
+  label: z.union([CodeLabelDto, z.null()]).optional(),
+  purpose: z.string().nullable().optional(),
+});
+export type CodeBindingDto = z.infer<typeof CodeBindingDto>;
 
 export const CodeOwnerRule = z.strictObject({ owners: z.array(z.string()), pattern: z.string() });
 export type CodeOwnerRule = z.infer<typeof CodeOwnerRule>;
@@ -740,6 +742,7 @@ export const ParsedBound = z.strictObject({
   measure: MeasureRef,
   op: BoundOp,
   owner: EntityKey,
+  unit: z.string().nullable().optional(),
   workload: z.string().optional(),
 });
 export type ParsedBound = z.infer<typeof ParsedBound>;
@@ -856,6 +859,7 @@ export type ContextEnvelope = z.infer<typeof ContextEnvelope>;
 
 export const ContractNoteCode = z.enum([
   'unowned',
+  'source_unavailable',
   'tests_not_boundary_checked',
   'sibling_component_not_matched',
   'ignored_file',
@@ -905,6 +909,28 @@ export const DeclaredEdgeRow = z.strictObject({
     .refine(Number.isInteger, 'Expected an integer'),
 });
 export type DeclaredEdgeRow = z.infer<typeof DeclaredEdgeRow>;
+
+export const PartOrigin = z.strictObject({
+  declared: z.boolean(),
+  declared_callers: z.array(z.string()).refine(uniqueItems, 'Expected unique items').optional(),
+});
+export type PartOrigin = z.infer<typeof PartOrigin>;
+
+export const DependencyDto = z.strictObject({
+  from: z.string(),
+  observed_import_lines: z
+    .array(
+      z.number().min(0).max(18446744073709552000).refine(Number.isInteger, 'Expected an integer'),
+    )
+    .refine(uniqueItems, 'Expected unique items')
+    .nullable()
+    .optional(),
+  parts: safeRecord(PartOrigin).optional(),
+  purpose: z.string().nullable().optional(),
+  to: z.string(),
+  via: z.array(z.string()).optional(),
+});
+export type DependencyDto = z.infer<typeof DependencyDto>;
 
 export const DepthAdvisory = z.discriminatedUnion('kind', [
   z.strictObject({ entity: EntityKey, kind: z.literal('no_transitions') }),
@@ -1083,16 +1109,33 @@ export type Edge = z.infer<typeof Edge>;
 export const EdgePrecision = z.enum(['file-level', 'file-level (direct-include on C)']);
 export type EdgePrecision = z.infer<typeof EdgePrecision>;
 
-export const ScopeLevel = z.enum(['symbol', 'component', 'ancestor']);
+export const HistoryAssumption = z.strictObject({
+  if_broken: z.string(),
+  key: EntityKey,
+  statement: z.string(),
+  status: AssumptionStatus,
+  title: z.string(),
+});
+export type HistoryAssumption = z.infer<typeof HistoryAssumption>;
+
+export const ScopeLevel = z.xor([
+  z.enum(['symbol', 'component', 'ancestor']),
+  z.literal('binding'),
+]);
 export type ScopeLevel = z.infer<typeof ScopeLevel>;
 
 export const ScopedRuleDto = z.strictObject({
+  assumes: z.array(z.string()).optional(),
+  bounds: z.array(ParsedBound).optional(),
   category: z.string(),
+  description: z.string().nullable().optional(),
   entity: z.string(),
+  rationale: z.string().nullable().optional(),
   scope: ScopeLevel,
   statement: z.string(),
   title: z.string(),
   via: z.string(),
+  when: z.array(ConfigGate).optional(),
 });
 export type ScopedRuleDto = z.infer<typeof ScopedRuleDto>;
 
@@ -1114,6 +1157,22 @@ export type ForbidRuleDto = z.infer<typeof ForbidRuleDto>;
 export const FileKind = z.enum(['directory', 'source', 'test', 'other']);
 export type FileKind = z.infer<typeof FileKind>;
 
+export const OperationContractDto = z.strictObject({
+  description: z.string().nullable().optional(),
+  direct_effects: z.array(Effect).refine(uniqueItems, 'Expected unique items').optional(),
+  errors: safeRecord(z.string()),
+  extra: safeRecord(jsonValue).optional(),
+  post: z.array(z.string()),
+  pre: z.array(z.string()),
+  preserves: z.array(z.string()).optional(),
+  rationale: z.string().nullable().optional(),
+  satisfies: z.array(z.string()).optional(),
+  statement: z.string(),
+  title: z.string(),
+  when: z.array(ConfigGate).optional(),
+});
+export type OperationContractDto = z.infer<typeof OperationContractDto>;
+
 export const OwnerRef = z.strictObject({
   entity: z.string(),
   extra: safeRecord(jsonValue).optional(),
@@ -1127,16 +1186,20 @@ export type OwnerRef = z.infer<typeof OwnerRef>;
 export const EditContract = z.strictObject({
   also_in_scope: AlsoInScopeDto.optional(),
   anchors: z.array(AnchoredSymbolDto).optional(),
+  assumptions: z.array(HistoryAssumption).optional(),
   boundaries_enforced: z.boolean(),
+  code_bindings: z.array(CodeBindingDto).optional(),
   component_verifiers: z.array(BoundVerifierDto).optional(),
   constraints: z.array(ScopedRuleDto).optional(),
   decisions: z.array(DecisionRefDto).optional(),
+  dependencies: z.array(DependencyDto).optional(),
   exists: z.boolean(),
   forbidden_effects: z.array(EffectForbidDto).optional(),
   forbids: z.array(ForbidRuleDto).optional(),
   invariants: z.array(ScopedRuleDto).optional(),
   kind: FileKind,
   notes: z.array(ContractNoteDto).optional(),
+  operations: safeRecord(OperationContractDto).optional(),
   owners: z.array(OwnerRef),
   tests: z.array(z.string()).optional(),
   under_test: z.array(z.string()).optional(),
@@ -1293,15 +1356,6 @@ export const GroupScanRow = z.strictObject({
 });
 export type GroupScanRow = z.infer<typeof GroupScanRow>;
 
-export const HistoryAssumption = z.strictObject({
-  if_broken: z.string(),
-  key: EntityKey,
-  statement: z.string(),
-  status: AssumptionStatus,
-  title: z.string(),
-});
-export type HistoryAssumption = z.infer<typeof HistoryAssumption>;
-
 export const HistoryChange = z.strictObject({
   base: z.string(),
   id: z.string(),
@@ -1396,10 +1450,14 @@ export const MapLockStatus = z.enum(['present', 'missing', 'unreadable']);
 export type MapLockStatus = z.infer<typeof MapLockStatus>;
 
 export const MapRule = z.strictObject({
+  assumes: z.array(z.string()).optional(),
+  bounds: z.array(ParsedBound).optional(),
   category: z.string().optional(),
+  description: z.string().nullable().optional(),
   entity: z.string(),
   scope: z.array(z.string()).optional(),
   statement: z.string(),
+  when: z.array(ConfigGate).optional(),
 });
 export type MapRule = z.infer<typeof MapRule>;
 

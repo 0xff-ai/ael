@@ -39,7 +39,6 @@ const contractAnchor = (over: Partial<AnchoredSymbolDto>): AnchoredSymbolDto => 
   lock_state: 'match',
   entities: ['component.pager'],
   lines: [10, 20],
-  operation: null,
   signature: null,
   symbol: 'src::pager::Pager',
   ...over,
@@ -149,13 +148,33 @@ describe('sourceAnchors', () => {
     ]);
   });
 
+  it('keeps the purposes of shared code with the entity that declared them', () => {
+    const shared = contractAnchor({
+      entities: ['component.pager', 'interface.journal', 'operation.pager::write'],
+      purposes: {
+        'component.pager': ['Owns the journal.'],
+        'operation.pager::write': ['Appends pages.', 'Syncs the journal.'],
+      },
+    });
+    const indexed = resolved({
+      entity: { kind: 'operation', id: 'pager::write' },
+      purpose: 'Appends pages.',
+    });
+    const out = sourceAnchors('src/pager.c', [indexed], [shared], none);
+    expect(out.map((a) => [a.entity, a.purpose])).toEqual([
+      ['component.pager', 'Owns the journal.'],
+      ['interface.journal', undefined],
+      ['operation.pager::write', 'Appends pages. Syncs the journal.'],
+    ]);
+  });
+
   it('adds what the contract anchors and the resolved anchors leave out, once per entity', () => {
     const contract = [
       contractAnchor({ signature: 'struct Pager' }),
       contractAnchor({
         entities: ['interface.journal', 'component.pager'],
         lines: [5, 7],
-        purpose: 'Journal magic.',
+        purposes: { 'component.pager': ['Journal magic.'] },
         symbol: 'src::pager::aJournalMagic',
       }),
     ];

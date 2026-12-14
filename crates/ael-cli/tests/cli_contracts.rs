@@ -47,7 +47,7 @@ impl.Bind(ref.component("storage")) {
 }
 
 impl.Bind(ref.component("api").operation("handle")) {
-    code = [impl.symbol("handle", file = "src/api.rs")]
+    code = [impl.symbol("handle", file = "src/api.rs", purpose = "Request handler.")]
 }
 
 impl.Bind(ref.invariant("isolated_storage")) {
@@ -405,6 +405,12 @@ fn edit_contract_json_contract(
                     .any(|f| f.target == "component.storage")
             );
             if expect_first_exists {
+                let wire: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+                let item = &wire["items"][0]["contract"];
+                let id = "operation.api::handle";
+                assert_eq!(item["operations"][id]["title"], "Handle");
+                assert_eq!(item["anchors"][0]["purposes"][id][0], "Request handler.");
+                assert!(item["anchors"][0].get("operation").is_none());
                 assert!(
                     contract.anchors.iter().any(|a| {
                         a.symbol == "crate::api::handle"
