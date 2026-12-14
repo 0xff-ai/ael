@@ -7,6 +7,8 @@ on:
 
 permissions:
   contents: read
+  pull-requests: read
+  checks: write
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
@@ -28,20 +30,18 @@ jobs:
         shell: bash
         env:
           EVENT_NAME: ${{ github.event_name }}
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
           BASE_REF: ${{ github.base_ref }}
           PUSH_BEFORE: ${{ github.event.before }}
         run: |
           set -euo pipefail
           ZERO_SHA="0000000000000000000000000000000000000000"
           if [[ "$EVENT_NAME" == "pull_request" ]]; then
-            if [[ -z "$BASE_REF" ]]; then
-              echo "::error::pull_request event missing github.base_ref" >&2
-              exit 1
-            fi
-            TRUSTED_BASE="$(git merge-base "origin/${BASE_REF}" HEAD)" || {
-              echo "::error::failed to resolve merge-base with origin/${BASE_REF}" >&2
-              exit 1
-            }
+            # GitHub Stacks can report main instead of the parent branch in the event.
+            RESOLVED_BASE_REF="$(gh api "repos/${GITHUB_REPOSITORY}/pulls/${PR_NUMBER}" --jq '.base.ref')" || RESOLVED_BASE_REF=""
+            RESOLVED_BASE_REF="${RESOLVED_BASE_REF:-$BASE_REF}"
+            TRUSTED_BASE="$(git merge-base "origin/${RESOLVED_BASE_REF:?missing PR base branch}" HEAD)"
           elif [[ "$EVENT_NAME" == "push" ]]; then
             if [[ "$PUSH_BEFORE" == "$ZERO_SHA" ]]; then
               TRUSTED_BASE="$(git rev-parse HEAD)"
@@ -81,6 +81,7 @@ jobs:
 
       - name: Check Rust, scripts and the AEL spec
         env:
+          AEL_DIFF_NONFATAL: ${{ github.event_name == 'pull_request' && '1' || '0' }}
           AEL_DIFF_OUT: ${{ runner.temp }}/ael-pr-diff/ael-diff.txt
         run: mise run ci -- --no-ui
 
@@ -122,3 +123,35 @@ jobs:
 
       - name: Run browser tests
         run: bun run --cwd ui e2e
+
+      - name: Publish AEL Semantic Diff
+        if: always() && github.event_name == 'pull_request' && !github.event.pull_request.head.repo.fork
+        env:
+          GH_TOKEN: ${{ github.token }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          status="$RUNNER_TEMP/ael-pr-diff/ael-diff.txt.status"
+          if [[ ! -f "$status" ]]; then
+            echo "::notice::No AEL diff was recorded"
+            exit 0
+          fi
+          case "$(<"$status")" in
+            0)
+              conclusion=success
+              summary="No breaking changes detected"
+              ;;
+            70)
+              conclusion=neutral
+              summary="Base specification could not be compiled — comparison unavailable (e.g. schema migration)"
+              ;;
+            *)
+              conclusion=failure
+              summary="Breaking semantic or lock drift change detected"
+              ;;
+          esac
+          if ! gh api "repos/$GITHUB_REPOSITORY/check-runs" --silent \
+            -f name="AEL Semantic Diff" -f head_sha="$HEAD_SHA" \
+            -f status=completed -f conclusion="$conclusion" \
+            -f 'output[title]=AEL Semantic Diff' -f "output[summary]=$summary"; then
+            echo "::warning::Could not publish AEL Semantic Diff ($conclusion) — check checks:write permission"
+          fi
