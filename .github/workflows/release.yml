@@ -150,14 +150,12 @@ jobs:
       - name: Stage and publish platform packages before the CLI
         env:
           VERSION: ${{ needs.ui.outputs.version }}
-          # A granular automation token bootstraps the first publish of brand-new
-          # `@0xff-ai/ael*` packages; remove it once trusting-publisher OIDC suffices.
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
         run: |
           node npm/scripts/stage-packages.mjs --version "$VERSION" --binaries-dir binaries
           tag=latest
           if [[ "${VERSION%%+*}" == *-* ]]; then tag=next; fi
-          for package in dist/npm/ael-* dist/npm/ael; do
+          for package in dist/npm/ael-* dist/npm/ael dist/npm/pi-ael; do
             name=$(node -p "require('./$package/package.json').name")
             if npm view "${name}@${VERSION}" version >/dev/null 2>&1; then
               echo "Skipping ${name}@${VERSION} (already published)"

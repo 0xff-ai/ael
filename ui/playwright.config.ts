@@ -27,10 +27,11 @@ export default defineConfig({
   reporter: [['list'], ['html', { outputFolder: 'e2e/artifacts/report', open: 'never' }]],
   fullyParallel: true,
   forbidOnly: true,
+  workers: process.env.CI ? 4 : undefined,
   use: {
     baseURL: `http://127.0.0.1:${PORT}`,
-    trace: 'on',
-    screenshot: 'on',
+    trace: process.env.CI ? 'retain-on-failure' : 'on',
+    screenshot: process.env.CI ? 'only-on-failure' : 'on',
   },
   projects: [
     {
