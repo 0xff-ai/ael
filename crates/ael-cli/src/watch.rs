@@ -85,11 +85,16 @@ async fn stream(engine: &mut Engine, args: WatchArgs) -> Result<()> {
         let started = Instant::now();
         let evaluation = match engine.check(&options) {
             Ok(report) => Evaluation::Checked(report),
-            Err(err @ (EngineError::Compile(_) | EngineError::MissingSpec)) => {
+            Err(
+                err @ (EngineError::Compile(_) | EngineError::MissingSpec | EngineError::EmptySpec),
+            ) => {
                 let mut diagnostic =
                     Diagnostic::new(Rule::SpecSchema, format!("{err:#}")).enrich(Vec::new());
                 if matches!(err, EngineError::MissingSpec) {
                     diagnostic.fix_in_code = "Restore the workspace's `.ael/` directory.".into();
+                } else if matches!(err, EngineError::EmptySpec) {
+                    diagnostic.fix_in_code =
+                        "Follow `ael skill show init` to author `.ael/system.k`.".into();
                 }
                 Evaluation::SpecFailed(diagnostic)
             }

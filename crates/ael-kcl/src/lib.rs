@@ -15,8 +15,8 @@ use std::time::Duration;
 
 pub use codegen::{ONTOLOGY_FILES, PACK_FILES};
 pub use compiler::{
-    InitReport, init_workspace_with_ignores, load_ignore_patterns, load_workspace,
-    load_workspace_from_ael_dir, load_workspace_with_timeout, render_manifest,
+    InitReport, has_authored_files, init_workspace_with_ignores, load_ignore_patterns,
+    load_workspace, load_workspace_from_ael_dir, load_workspace_with_timeout, render_manifest,
 };
 pub use schema_doc::{
     CompactTemplateState, FieldDoc, FieldRequirement, FunctionDoc, InheritedFieldDoc, ModuleDoc,
@@ -30,6 +30,8 @@ pub enum KclError {
     CompileTimeout { timeout: Duration },
     /// Initialization would overwrite an existing workspace file.
     InitConflict(PathBuf),
+    /// `.ael/` holds no authored `.k` file, which is the state `ael init` leaves.
+    EmptyWorkspace { ael_dir: PathBuf },
 }
 
 impl fmt::Display for KclError {
@@ -40,6 +42,9 @@ impl fmt::Display for KclError {
             }
             Self::InitConflict(path) => {
                 write!(f, "refusing to overwrite existing {}", path.display())
+            }
+            Self::EmptyWorkspace { ael_dir } => {
+                write!(f, "no `.k` files found under {}", ael_dir.display())
             }
         }
     }

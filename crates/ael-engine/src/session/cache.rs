@@ -251,8 +251,18 @@ impl LiveCache {
             return Ok(false);
         }
 
-        let workspace =
-            ael_kcl::load_workspace_from_ael_dir(ael_dir).map_err(EngineError::Compile)?;
+        let workspace = match ael_kcl::load_workspace_from_ael_dir(ael_dir) {
+            Ok(workspace) => workspace,
+            Err(err) if crate::error::is_empty_workspace(&err) => {
+                self.invalidate_workspace();
+                return Err(if ael_dir.join("kcl.mod").is_file() {
+                    EngineError::EmptySpec
+                } else {
+                    EngineError::MissingSpec
+                });
+            }
+            Err(err) => return Err(EngineError::Compile(err)),
+        };
         let ignore = effective_ignore_filter(&workspace.ignore);
         self.workspace = Some(CompiledWorkspace {
             workspace,

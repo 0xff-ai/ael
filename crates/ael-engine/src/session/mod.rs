@@ -166,7 +166,7 @@ impl Engine {
             .refresh_spec(&self.config.repo_root, &self.ael_dir)
         {
             Ok(reloaded) => reloaded,
-            Err(EngineError::MissingSpec) => false,
+            Err(EngineError::MissingSpec | EngineError::EmptySpec) => false,
             Err(err) => return Err(err),
         };
         let ignore = effective_ignore_filter(
@@ -246,7 +246,7 @@ impl Engine {
             let mut baseline = Self::new(EngineConfig::new(baseline_root))?;
             match baseline.evaluate_check(opts, pinned, Some(pinned), Some(&mut change_bases)) {
                 Ok(base_report) => base_report.into_diagnostics(),
-                Err(EngineError::MissingSpec) => Vec::new(),
+                Err(EngineError::MissingSpec | EngineError::EmptySpec) => Vec::new(),
                 Err(err) => return Err(err),
             }
         } else {
@@ -633,16 +633,23 @@ impl Engine {
     /// # Errors
     /// Returns an error if Git export, KCL compilation, or drift analysis fails.
     pub fn diff(&mut self, base: &GitRev, head: &DiffTarget) -> EngineResult<DiffReport> {
-        let live_ignore = if matches!(head, DiffTarget::Worktree) {
-            let (_, _, ignore) = self
-                .live
-                .ensure_loaded(&self.config.repo_root, &self.ael_dir)?;
-            Some(ignore.clone())
-        } else {
-            None
-        };
-
         let git = GitRepo::new(&self.config.repo_root);
+        let mut missing = None;
+        if matches!(head, DiffTarget::Worktree) {
+            match self
+                .live
+                .refresh_spec(&self.config.repo_root, &self.ael_dir)
+            {
+                Ok(_) => {}
+                Err(err @ (EngineError::MissingSpec | EngineError::EmptySpec)) => {
+                    if base.as_str() == "HEAD" && !git.has_drift_head().map_err(EngineError::Git)? {
+                        return Err(err);
+                    }
+                    missing = Some(err);
+                }
+                Err(err) => return Err(err),
+            }
+        }
         let base_oid = git.resolve_rev(base).map_err(revision_lookup_error)?;
         let head_oid = match head {
             DiffTarget::Revision(rev) => Some(git.resolve_rev(rev).map_err(revision_lookup_error)?),
@@ -652,50 +659,47 @@ impl Engine {
         self.git_cache
             .ensure_workspace(&self.config.repo_root, &base_oid)
             .map_err(EngineError::Git)?;
-        if let Some(msg) = self
+        let base_workspace = self
             .git_cache
             .workspace(&base_oid)
-            .expect("base workspace loaded")
-            .compile_error_summary()
-        {
+            .expect("base workspace loaded");
+        if let Some(msg) = base_workspace.compile_error_summary() {
             return Err(EngineError::Compile(anyhow!(
                 "refusing to diff: base revision `{base}` has `.ael/` compile error(s):\n{msg}"
             )));
         }
-        let effective_ignore = match head_oid.as_deref() {
+        if let Some(err) = missing
+            && base_workspace.graph.entities.is_empty()
+        {
+            return Err(err);
+        }
+        // A deleted spec is an empty diff target only. Never cache it as a loaded workspace.
+        let empty = Workspace::default();
+        let target = match head_oid.as_deref() {
             Some(oid) => {
                 self.git_cache
                     .ensure_workspace(&self.config.repo_root, oid)
                     .map_err(EngineError::Git)?;
-                let ws_b = self
-                    .git_cache
-                    .workspace(oid)
-                    .expect("head workspace loaded");
-                if let Some(msg) = ws_b.compile_error_summary() {
-                    return Err(EngineError::Compile(anyhow!(
-                        "refusing to diff: head target `{head}` has `.ael/` compile error(s):\n{msg}"
-                    )));
-                }
-                let ignore = effective_ignore_filter(&ws_b.ignore);
                 self.git_cache
-                    .ensure_index(&self.config.repo_root, oid, &ignore)
-                    .map_err(EngineError::Git)?;
-                ignore
+                    .workspace(oid)
+                    .expect("head workspace loaded")
             }
-            None => {
-                if let Some(msg) = self
-                    .live
-                    .workspace()
-                    .expect("live workspace loaded")
-                    .compile_error_summary()
-                {
-                    return Err(EngineError::Compile(anyhow!(
-                        "refusing to diff: head target `{head}` has `.ael/` compile error(s):\n{msg}"
-                    )));
-                }
-                live_ignore.expect("worktree live ignore loaded")
-            }
+            None => self.live.workspace().unwrap_or(&empty),
         };
+        if let Some(msg) = target.compile_error_summary() {
+            return Err(EngineError::Compile(anyhow!(
+                "refusing to diff: head target `{head}` has `.ael/` compile error(s):\n{msg}"
+            )));
+        }
+        let effective_ignore = effective_ignore_filter(&target.ignore);
+        if let Some(oid) = head_oid.as_deref() {
+            self.git_cache
+                .ensure_index(&self.config.repo_root, oid, &effective_ignore)
+                .map_err(EngineError::Git)?;
+        } else {
+            self.live
+                .ensure_index(&self.config.repo_root, &effective_ignore);
+        }
 
         self.git_cache
             .ensure_index(&self.config.repo_root, &base_oid, &effective_ignore)
@@ -710,7 +714,7 @@ impl Engine {
                 .git_cache
                 .workspace(oid)
                 .expect("head workspace loaded"),
-            None => self.live.workspace().expect("live workspace loaded"),
+            None => self.live.workspace().unwrap_or(&empty),
         };
         let before_index = self
             .git_cache
@@ -829,7 +833,8 @@ impl Engine {
     /// Returns [`EngineError::Compile`] for invalid specs or [`EngineError::InvalidInput`]
     /// for unknown components or sections. A missing spec is treated as an empty draft.
     pub fn vet(&mut self, opts: &VetOptions) -> EngineResult<VetReport> {
-        let has_k_files = ael_dir_has_k_files(&self.ael_dir);
+        let has_k_files = self.ael_dir.is_dir()
+            && ael_kcl::has_authored_files(&self.ael_dir).map_err(EngineError::Compile)?;
         let custom_ignore =
             ael_kcl::load_ignore_patterns(&self.ael_dir).map_err(EngineError::Compile)?;
         let custom_ignore_filter = IgnoreFilter::new(custom_ignore.clone());
@@ -918,7 +923,7 @@ impl Engine {
         let git = self.cached_git_behavior(&all_files, git_window);
 
         if self.ael_dir.is_dir()
-            && ael_dir_has_k_files(&self.ael_dir)
+            && ael_kcl::has_authored_files(&self.ael_dir).unwrap_or(false)
             && let Ok((ws, index, _)) = self
                 .live
                 .ensure_loaded(&self.config.repo_root, &self.ael_dir)
@@ -1399,28 +1404,6 @@ fn scan_manifests(root: &Path, index: &SymbolIndex) -> ManifestFacts {
     let mut manifests = ManifestFacts::discover(root);
     manifests.add_nested_units(root, index);
     manifests
-}
-
-fn ael_dir_has_k_files(dir: &Path) -> bool {
-    let Ok(entries) = fs::read_dir(dir) else {
-        return false;
-    };
-    for entry in entries.flatten() {
-        let Ok(kind) = entry.file_type() else {
-            continue;
-        };
-        let path = entry.path();
-        if kind.is_file() && path.extension().is_some_and(|ext| ext == "k") {
-            return true;
-        }
-        if kind.is_dir()
-            && !matches!(entry.file_name().to_str(), Some(".gen" | ".git"))
-            && ael_dir_has_k_files(&path)
-        {
-            return true;
-        }
-    }
-    false
 }
 
 #[cfg(test)]
