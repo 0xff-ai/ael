@@ -307,6 +307,20 @@ impl<'a> GitRepo<'a> {
         Ok(peeled.id.to_hex().to_string())
     }
 
+    /// Compare workspace paths against one HEAD snapshot. A missing blob matches a
+    /// deletion, while a failed Git read must not be reported as a committed deletion.
+    pub(crate) fn head_matcher<'r>(
+        &self,
+        repo: &'r gix::Repository,
+    ) -> Result<impl Fn(&str, Option<&[u8]>) -> Result<bool> + 'r> {
+        let prefix = self.repo_prefix(repo);
+        let head = repo.head_commit()?.tree()?;
+        Ok(move |path: &str, current: Option<&[u8]>| {
+            let full = join_repo_prefix(prefix.as_deref(), path);
+            Ok(read_tree_blob_bytes(&head, &full)?.as_deref() == current)
+        })
+    }
+
     pub(crate) fn read_revision_file(&self, rev: &GitRev, path: &str) -> Option<Vec<u8>> {
         let repo = self.open_repo().ok()?;
         let prefix = self.repo_prefix(&repo);

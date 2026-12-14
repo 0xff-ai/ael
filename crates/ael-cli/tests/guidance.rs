@@ -1,3 +1,5 @@
+mod support;
+
 use ael_testkit::TestRepo;
 use std::path::Path;
 use std::process::{Command, Output};
@@ -87,6 +89,25 @@ fn go_module_version_is_not_a_package_name() {
                 .any(|line| line == format!("name = \"{expected}\"")),
             "{manifest}"
         );
+    }
+}
+
+#[test]
+fn readonly_review_distinguishes_committed_changes() {
+    let mut repo = portable_repo();
+    repo.spec("extra.k", "# review\n");
+    let check = |repo: &TestRepo, base: &str, state: &str| {
+        let output = run_ael(repo.root(), &["check", "--base", base]);
+        assert_eq!(output.status.code(), Some(3));
+        let text = String::from_utf8(output.stdout).unwrap();
+        assert!(text.contains(state), "{text}");
+        support::assert_human_review(&text);
+    };
+    check(&repo, "HEAD", "uncommitted edit");
+    repo.commit("extra");
+    check(&repo, "HEAD~1", "committed change");
+    for args in [&["check", "--help"][..], &["hook", "install", "--help"]] {
+        support::assert_no_acceptance_hints(&ael_stdout(repo.root(), args));
     }
 }
 

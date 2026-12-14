@@ -330,7 +330,7 @@ enum Commands {
     History(HistoryArgs),
     /// Check the code against `.ael/`: boundaries, anchors, verifiers, and lock.
     ///
-    /// When the base contains `.ael/`, a change under `.ael/` exits 3 (`spec/readonly`) until it is accepted with `--allow-spec-edit` or at the `[y/N]` prompt.
+    /// Changes to a protected spec exit 3 (`spec/readonly`) pending human review.
     #[command(group(ArgGroup::new("check_format").args(["json", "sarif"])))]
     Check {
         /// Print the check report as JSON.
@@ -346,7 +346,7 @@ enum Commands {
         #[arg(long, requires = "check_format")]
         pretty: bool,
         /// Accept a `.ael/` change against the base. Without it, a terminal asks [y/N]; without a terminal, the check exits 3.
-        #[arg(short = 'y', long)]
+        #[arg(short = 'y', long, hide = true)]
         allow_spec_edit: bool,
         /// Report and fail only on diagnostics absent from the base.
         #[arg(long)]
@@ -1390,7 +1390,7 @@ fn run_agent_hook(
                         && !diags.is_empty()
                     {
                         let notice = format!(
-                            "AEL: `spec/readonly` — `.ael/` differs from `{rev}` ({} file(s)). Revert `.ael/` changes or restart the session with `AEL_ALLOW_SPEC_EDIT=1`.",
+                            "AEL: `spec/readonly` — `.ael/` differs from `{rev}` ({} file(s)). Ask the user to review intentional changes.",
                             diags.len()
                         );
                         return hook::write_output(

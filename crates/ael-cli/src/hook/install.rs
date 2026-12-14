@@ -31,7 +31,7 @@ const GIT_SCRIPT: &str = "# ael-original-script: ";
 pub enum Manage {
     /// Install AEL hooks without replacing unrelated configuration.
     ///
-    /// The `git-pre-commit` hook runs `ael check` on the staged snapshot. A commit that changes `.ael/` against a base that has it asks `[y/N]` at a terminal, or needs `git -c ael.allowSpecEdit=true commit`; an accepted spec commit then runs `ael check --allow-spec-edit --strict`.
+    /// The `git-pre-commit` hook checks the staged snapshot. Protected spec changes need human review.
     Install {
         #[command(flatten)]
         selection: Selection,
@@ -832,7 +832,7 @@ fn git_hook_command(
                 *) exit 3 ;;
             esac
         else
-            echo 'ael: this commit changes .ael/. To accept it, commit with `git -c ael.allowSpecEdit=true commit`.' >&2
+            echo 'ael: spec/readonly. Ask the user to review intentional changes.' >&2
             exit 3
         fi
     fi

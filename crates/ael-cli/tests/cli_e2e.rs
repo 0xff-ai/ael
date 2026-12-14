@@ -1,3 +1,5 @@
+mod support;
+
 use std::fs;
 use std::io::Write as _;
 use std::path::Path;
@@ -1723,7 +1725,7 @@ fn claude_hook_enforces_readonly_spec_on_deleted_lock_deleted_k_and_supports_spe
     let start_out = claude_hook(&repo, state.path(), "session-start");
     assert!(start_out.status.success(), "{start_out:?}");
     let start_stdout = String::from_utf8(start_out.stdout).unwrap();
-    assert!(start_stdout.contains("spec/readonly"), "{start_stdout}");
+    support::assert_human_review(&start_stdout);
 
     // 3. Restoring `.ael/system.k`, editing it, and running with `AEL_ALLOW_SPEC_EDIT=1` accepts the change.
     repo.git(&["checkout", "HEAD", "--", ".ael"]);
@@ -2673,7 +2675,7 @@ fn check_spec_change_exit_codes_and_acceptance() {
     assert_eq!(run_ael(root, &["check"]).status.code(), Some(1));
     assert_eq!(run_ael(root, &["check", "--strict"]).status.code(), Some(1));
 
-    // An uncommitted `.ael/` edit exits 3 without a terminal and points at `--allow-spec-edit`.
+    // An uncommitted `.ael/` edit exits 3 without a terminal and requests human review.
     repo.write("src/lib.rs", "pub fn tick() {}\n").spec(
         "extra.k",
         "import ael\nael.Assumption(\"edit\") {\n    title = \"Fixture\", statement = \"s\"\n    if_broken = \"b\"\n}\n",
@@ -2681,10 +2683,7 @@ fn check_spec_change_exit_codes_and_acceptance() {
     let refused = run_ael(root, &["check", "--strict"]);
     assert_eq!(refused.status.code(), Some(3), "{refused:?}");
     assert!(refused.stderr.is_empty(), "{refused:?}");
-    assert!(
-        String::from_utf8_lossy(&refused.stdout).contains("`ael check --allow-spec-edit`"),
-        "{refused:?}"
-    );
+    support::assert_human_review(&String::from_utf8_lossy(&refused.stdout));
     assert_eq!(
         run_ael(root, &["check", "--base", "HEAD"]).status.code(),
         Some(3)
@@ -3060,18 +3059,13 @@ fn init_conflicts_are_usage_errors() {
 }
 
 #[test]
-fn readonly_spec_diagnostic_shows_how_to_accept_and_commit() {
+fn readonly_spec_diagnostic_requests_human_review() {
     let repo = portable_repo();
     repo.spec("extra.k", "");
     let output = run_ael(repo.root(), &["check"]);
     assert_eq!(output.status.code(), Some(3), "{output:?}");
     let stdout = String::from_utf8_lossy(&output.stdout);
-    assert!(stdout.contains("spec/readonly"), "{stdout}");
-    assert!(stdout.contains("ael check --allow-spec-edit"), "{stdout}");
-    assert!(
-        stdout.contains("git -c ael.allowSpecEdit=true commit"),
-        "{stdout}"
-    );
+    support::assert_human_review(&stdout);
 }
 
 #[test]

@@ -183,23 +183,32 @@ impl GitRepo<'_> {
             }
         }
 
-        Ok(offending
+        if offending.is_empty() {
+            return Ok(Vec::new());
+        }
+        let matches_head = self.head_matcher(&repo)?;
+        offending
             .into_iter()
             .map(|(path, current)| {
                 let prior = path.strip_prefix(".ael/").and_then(|rel| expected.get(rel));
-                let (line, summary) = change_summary(&path, prior.map(Vec::as_slice), current.as_deref());
-                Diagnostic::new(
+                let current = current.as_deref();
+                let state =
+                    if (prior.is_some() || current.is_some()) && matches_head(&path, current)? {
+                        "committed change"
+                    } else {
+                        "uncommitted edit"
+                    };
+                let (line, summary) = change_summary(&path, prior.map(Vec::as_slice), current);
+                Ok(Diagnostic::new(
                     Rule::SpecReadonly,
-                    format!(
-                        "read-only `.ael/` specification violated by `{path}` (relative to `{display_rev}`): {summary}"
-                    ),
+                    format!("{state} to `{path}` (relative to `{display_rev}`): {summary}"),
                 )
                 .with_loc(Some(SourceLoc {
-                    file: std::path::PathBuf::from(&path),
+                    file: path.into(),
                     line,
-                }))
+                })))
             })
-            .collect())
+            .collect()
     }
 }
 

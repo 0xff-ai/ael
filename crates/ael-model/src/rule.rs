@@ -202,9 +202,9 @@ define_rules! {
     SpecReadonly => {
         slug: "spec/readonly",
         category: Spec,
-        statement: "Fires when a file under `.ael/` (outside `.ael/.gen/`) differs from a base that contains `.ael/`, or is untracked there, and the change was not accepted with `ael check --allow-spec-edit`, the pre-commit prompt, or an authorized hook session.",
-        fix: "Revert edits or untracked files under `.ael/**` (outside `.ael/.gen/**`). `.ael/` is read-only when the base contains it.",
-        escalate: "Ask a maintainer to review intentional `.ael/` changes. They can accept them with `ael check --allow-spec-edit`, `git -c ael.allowSpecEdit=true commit`, or a human-launched Claude Code hook session with `AEL_ALLOW_SPEC_EDIT=1`.",
+        statement: "Fires when a file under `.ael/` outside `.ael/.gen/` differs from a protected base without human acceptance.",
+        fix: "Review the listed paths against the base. Undo only your own unintended changes. Leave other edits intact.",
+        escalate: "Ask the user to review intentional changes.",
     },
     ArchVisibility => {
         slug: "arch/visibility",
