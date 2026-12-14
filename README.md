@@ -208,16 +208,12 @@ $ ael contract src/ae.c
 # Edit contract: src/ae.c
 
 owner `component.event_loop` (`src/ae*`) | source | boundaries enforced
-
-## Must not import
-- `component.networking` — declared by `component.event_loop` (per decision.threaded_io_not_execution)
+- !IMPORT `component.networking` (by component.event_loop, per decision.threaded_io_not_execution)
 
 ## Verify after editing
 No verifier covers this file or its component.
 
 Decision: `decision.threaded_io_not_execution` (via `component.event_loop`)
-
-History: `ael history component.event_loop`
 ```
 
 </details>

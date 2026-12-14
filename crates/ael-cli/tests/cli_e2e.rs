@@ -481,7 +481,7 @@ fn map_keeps_child_forbids_and_constraints() {
     let root = repo.root();
     let markdown = ael_stdout(root, &["map"]);
     assert!(
-        markdown.contains("| caller | app | `src/caller/**` | legacy |"),
+        markdown.contains("caller (in app) [`src/caller/**`] !legacy — Independent caller."),
         "{markdown}"
     );
     assert!(markdown.contains("Use standalone services."), "{markdown}");
@@ -1308,10 +1308,14 @@ fn skill_reference_and_project_lifecycle() {
         for base in [".agents", ".claude"] {
             let path = format!("{base}/skills/{name}/SKILL.md");
             assert!(preview.contains(&path));
-            assert_eq!(
-                fs::read_to_string(repo.path(&path)).unwrap(),
-                managed_skill(&source)
-            );
+            let installed = fs::read_to_string(repo.path(&path)).unwrap();
+            assert_eq!(installed, managed_skill(&source));
+            let command = installed
+                .rsplit('`')
+                .find(|span| span.starts_with("ael skill show "))
+                .unwrap();
+            let args = command.split_whitespace().skip(1).collect::<Vec<_>>();
+            assert_eq!(run(&args), source);
         }
     }
     assert_eq!(run(&["skill", "install"]).matches("unchanged").count(), 6);

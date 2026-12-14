@@ -82,40 +82,28 @@ fn format_config_gates(gates: &[ConfigGateSpec]) -> String {
     gates.iter().map(format_config_gate).join(" && ")
 }
 
-fn format_workload_suffix(bound: &ParsedBound) -> String {
-    bound
-        .bound
-        .workload
-        .as_deref()
-        .map(|w| format!(" ({w})"))
-        .unwrap_or_default()
+fn threshold(bound: &ParsedBound) -> String {
+    let mut text = format!("{} {}", bound.bound.op, bound.bound.limit);
+    if let Some(unit) = &bound.unit {
+        let _ = write!(text, " {unit}");
+    }
+    if let Some(workload) = &bound.bound.workload {
+        let _ = write!(text, " ({workload})");
+    }
+    text
 }
 
-/// Format a [`ParsedBound`] as a compact inline expression.
-#[must_use]
 fn format_bound_inline(bound: &ParsedBound, show_owner: bool) -> String {
-    let wl = format_workload_suffix(bound);
+    let expression = format!("`{}` {}", bound.bound.measure, threshold(bound));
     if show_owner {
-        format!(
-            "`{}` bounds `{}` {} {}{wl}",
-            bound.owner, bound.bound.measure, bound.bound.op, bound.bound.limit
-        )
+        format!("`{}` bounds {expression}", bound.owner)
     } else {
-        format!(
-            "`{}` {} {}{wl}",
-            bound.bound.measure, bound.bound.op, bound.bound.limit
-        )
+        expression
     }
 }
 
-/// Format a [`ParsedBound`] under a `Measure` section (displaying the owning entity and threshold).
-#[must_use]
 fn format_measure_bound_inline(bound: &ParsedBound) -> String {
-    let wl = format_workload_suffix(bound);
-    format!(
-        "`{}` {} {}{wl}",
-        bound.owner, bound.bound.op, bound.bound.limit
-    )
+    format!("`{}` {}", bound.owner, threshold(bound))
 }
 
 /// Format a set of items distinguishing direct members from transitive members.

@@ -541,3 +541,46 @@ fn change_that_deprecates_needs_a_base_that_compiles() {
     let (checked, status) = printed(repo.root(), &check);
     assert_eq!(status, 0, "{checked}");
 }
+
+#[test]
+fn handbook_ledger_walkthrough() {
+    let repo = initialized_repo(&[
+        ("src/ledger/posting.rs", "pub struct Ledger;\n"),
+        ("src/accounts/balance.rs", "pub fn read_balance() {}\n"),
+        ("src/api/http.rs", "pub fn put_entry() {}\n"),
+        (
+            "tests/settlement.rs",
+            "#[test]\nfn rejects_unbalanced_entry() {}\n",
+        ),
+    ]);
+    let run = |command: &str| {
+        let (output, status) = printed(repo.root(), command);
+        assert_eq!(status, 0, "{command}\n{output}");
+        output
+    };
+    let mut scripts = Vec::new();
+    for topic in ["onboarding", "authoring"] {
+        let chapter = run(&format!("ael doc {topic}"));
+        for block in fenced_blocks(&chapter) {
+            match block.lang.as_str() {
+                "kcl" => {
+                    repo.write(block.file_path().expect("named KCL file"), &block.body);
+                }
+                "sh" => scripts.push(block.body),
+                lang => panic!("untested {lang} example"),
+            }
+        }
+    }
+    run("ael lock && ael check --strict");
+    let output: String = scripts.iter().map(|script| run(script)).collect();
+    for fact in [
+        "# AEL vet",
+        "# System map",
+        "# Edit contract",
+        "# Context",
+        "JournalIoError",
+        "assumption.fsync_persists_to_media",
+    ] {
+        assert!(output.contains(fact), "missing {fact} in {output}");
+    }
+}

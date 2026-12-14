@@ -1,15 +1,15 @@
 use super::join_items;
 use ael_engine::contract::{
-    EditContract, EditContractBatch, EditContractItem, FileKind, ScopeLevel,
+    BoundVerifierDto, EditContract, EditContractBatch, EditContractItem, FileKind, OwnerRef,
+    ScopedRuleDto,
 };
 use ael_engine::map::CorpusStatus;
 use askama::Template;
-use itertools::Itertools as _;
 
 #[must_use]
-pub fn contract(batch: &EditContractBatch) -> String {
+pub fn contract(batch: &EditContractBatch, full: bool) -> String {
     let body = join_items(batch.items.iter().map(|entry| match entry {
-        EditContractItem::Ok { file, contract } => item(contract, file),
+        EditContractItem::Ok { file, contract } => item(contract, file, full),
         EditContractItem::Error { file, error } => {
             format!("# Edit contract: {file}\n\n> {}", error.message)
         }
@@ -24,35 +24,17 @@ pub fn contract(batch: &EditContractBatch) -> String {
 }
 
 #[must_use]
-fn item(contract: &EditContract, file: &str) -> String {
-    let owners = contract
+fn item(contract: &EditContract, file: &str, full: bool) -> String {
+    let owners: Vec<_> = contract
         .owners
         .iter()
         .filter(|owner| owner.primary)
-        .map(|owner| {
-            let location = if owner.glob.is_empty() {
-                "anchor binding".to_owned()
-            } else {
-                format!("`{}`", owner.glob)
-            };
-            let mut description = format!("owner `{}` ({location})", owner.entity);
-            if let Some(parent) = &owner.parent {
-                description.push_str(&format!(", child of `{parent}`"));
-            }
-            description
-        })
-        .join(" | ");
+        .collect();
     let history = contract
         .operations
         .keys()
         .next()
-        .or_else(|| {
-            contract
-                .owners
-                .iter()
-                .find(|owner| owner.primary)
-                .map(|owner| &owner.entity)
-        })
+        .or_else(|| owners.first().map(|owner| &owner.entity))
         .or_else(|| {
             contract
                 .anchors
@@ -61,12 +43,18 @@ fn item(contract: &EditContract, file: &str) -> String {
         });
     ContractTemplate {
         file,
-        contract,
-        owners: if owners.is_empty() {
-            "unowned"
+        full,
+        verifiers: if contract.verifiers.is_empty() {
+            &contract.component_verifiers
         } else {
-            &owners
+            &contract.verifiers
         },
+        rules: [
+            ("Invariants", &contract.invariants),
+            ("Constraints", &contract.constraints),
+        ],
+        contract,
+        owners,
         history: history.map(String::as_str),
         also_in_scope: contract.also_in_scope.groups(),
     }
@@ -78,8 +66,11 @@ fn item(contract: &EditContract, file: &str) -> String {
 #[template(path = "contract.md", escape = "none")]
 struct ContractTemplate<'a> {
     file: &'a str,
+    full: bool,
+    verifiers: &'a [BoundVerifierDto],
+    rules: [(&'static str, &'a [ScopedRuleDto]); 2],
     contract: &'a EditContract,
-    owners: &'a str,
+    owners: Vec<&'a OwnerRef>,
     history: Option<&'a str>,
     also_in_scope: [(&'static str, &'a [String]); 4],
 }
