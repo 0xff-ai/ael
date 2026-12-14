@@ -98,10 +98,22 @@ fn code_remedies_leave_binding_changes_for_review() {
         (Rule::BindBrokenAnchor, "code ="),
         (Rule::BindMissingVerifier, "verified_by"),
         (Rule::ArchInvariantCoverage, "preserves"),
-        (Rule::DriftSignatureChanged, "ael lock"),
     ] {
         let (fix, review) = rule.guidance();
         assert!(!fix.contains(remedy) && review.contains(remedy), "{rule}");
+        assert!(
+            review.contains("first spec") && review.contains("protected spec"),
+            "{rule}"
+        );
+    }
+    let (fix, review) = Rule::DriftSignatureChanged.guidance();
+    assert!(!fix.contains("ael lock") && review.contains("ael lock"));
+    for rule in [Rule::DriftLabelModified, Rule::DriftVerifierModified] {
+        let (_, review) = rule.guidance();
+        assert!(
+            review.contains("ask the user") && !review.contains("ael lock"),
+            "{rule}"
+        );
     }
     assert!(!Rule::LockNeedsUpdate.guidance().1.contains("maintainer"));
 }
