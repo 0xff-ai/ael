@@ -203,6 +203,14 @@ fn infer_name_from_go_mod(repo_root: &Path) -> Option<String> {
             .unwrap_or(without_comment)
             .trim()
             .trim_end_matches('/');
+        let unquoted = unquoted
+            .rsplit_once('/')
+            .filter(|(_, suffix)| {
+                suffix.strip_prefix('v').is_some_and(|digits| {
+                    !digits.is_empty() && digits.bytes().all(|b| b.is_ascii_digit())
+                })
+            })
+            .map_or(unquoted, |(path, _)| path);
         if let Some(seg) = unquoted.rsplit('/').next().filter(|s| !s.is_empty()) {
             return Some(seg.to_owned());
         }

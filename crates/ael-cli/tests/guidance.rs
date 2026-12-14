@@ -73,3 +73,19 @@ fn typescript_verifier_requires_registration_in_test_files() {
         assert_eq!(report["resolved_verifiers"], resolved);
     }
 }
+
+#[test]
+fn go_module_version_is_not_a_package_name() {
+    for (module, expected) in [("chi/v5", "chi"), ("api/vault", "vault")] {
+        let repo = TestRepo::new();
+        repo.write("go.mod", &format!("module github.com/acme/{module}\n"));
+        ael_stdout(repo.root(), &["init"]);
+        let manifest = std::fs::read_to_string(repo.root().join(".ael/kcl.mod")).unwrap();
+        assert!(
+            manifest
+                .lines()
+                .any(|line| line == format!("name = \"{expected}\"")),
+            "{manifest}"
+        );
+    }
+}
