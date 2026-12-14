@@ -265,6 +265,7 @@ fn doctor_guides_each_stage_before_commit() {
 fn listed_skills_open_by_either_name() {
     let repo = TestRepo::new();
     let list = ael_stdout(repo.root(), &["skill", "list"]);
+    assert_eq!(list.lines().count(), 4);
     for line in list.lines() {
         let name = line.split_whitespace().next().unwrap();
         let short = name.strip_prefix("ael-").unwrap();

@@ -87,7 +87,7 @@ fn exit_codes_help() -> String {
 #[command(
     name = "ael",
     version,
-    about = "AEL (Agentic Engineering Language): keep code inside its declared architecture, checked deterministically with zero LLM calls.",
+    about = "AEL (Agentic Engineering Language): a typed description of a system's intent, architecture, behavior, and reasoning, bound to its code and checked deterministically with zero LLM calls.",
     after_help = exit_codes_help()
 )]
 struct Cli {
@@ -751,7 +751,7 @@ fn dispatch(
             Err(ref err @ EngineError::UnknownTopic(ref topic)) => {
                 eprintln!("error: {err}");
                 if topic.trim().eq_ignore_ascii_case("skill") {
-                    eprintln!("Use `ael skill list` or `ael skill show <init|edit|code>`.");
+                    eprintln!("Use `ael skill list` or `ael skill show <understand|init|edit|code>`.");
                 }
                 Ok(ExitCode::from(USAGE_OR_LOOKUP_EXIT_CODE))
             }

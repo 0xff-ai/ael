@@ -16,7 +16,7 @@ pub(crate) enum Command {
     List,
     /// Print the complete embedded SKILL.md.
     Show { kind: SkillKind },
-    /// Install or refresh all three skills in this project.
+    /// Install or refresh all skills in this project.
     Install {
         /// Include Claude Code even without project configuration.
         #[arg(long)]
@@ -36,6 +36,8 @@ pub(crate) enum Command {
 #[derive(Clone, Copy, clap::ValueEnum, VariantArray, IntoStaticStr)]
 #[strum(prefix = "ael-", serialize_all = "lowercase")]
 pub(crate) enum SkillKind {
+    #[value(alias = "ael-understand")]
+    Understand,
     #[value(alias = "ael-init")]
     Init,
     #[value(alias = "ael-edit")]
@@ -55,6 +57,7 @@ impl SkillKind {
 
     fn source(self) -> &'static str {
         match self {
+            Self::Understand => include_str!("../../../../skills/ael-understand/SKILL.md"),
             Self::Init => include_str!("../../../../skills/ael-init/SKILL.md"),
             Self::Edit => include_str!("../../../../skills/ael-edit/SKILL.md"),
             Self::Code => include_str!("../../../../skills/ael-code/SKILL.md"),

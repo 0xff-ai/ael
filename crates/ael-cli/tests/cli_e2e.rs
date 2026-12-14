@@ -1315,12 +1315,12 @@ fn skill_reference_and_project_lifecycle() {
     let repo = TestRepo::non_git();
     let run = |args: &[&str]| ael_stdout(repo.root(), args);
     let list = run(&["skill", "list"]);
-    assert_eq!(list.lines().count(), 3);
+    assert_eq!(list.lines().count(), 4);
     let preview = run(&["skill", "install", "--all", "--dry-run"]);
     assert!(!repo.path(".agents").exists());
     assert!(!repo.path(".claude").exists());
     run(&["skill", "install", "--all"]);
-    for kind in ["init", "edit", "code"] {
+    for kind in ["understand", "init", "edit", "code"] {
         let name = format!("ael-{kind}");
         assert!(list.contains(&name));
         let source = fs::read_to_string(
@@ -1342,14 +1342,14 @@ fn skill_reference_and_project_lifecycle() {
             assert_eq!(run(&args), source);
         }
     }
-    assert_eq!(run(&["skill", "install"]).matches("unchanged").count(), 6);
+    assert_eq!(run(&["skill", "install"]).matches("unchanged").count(), 8);
     assert_eq!(
         run(&["skill", "uninstall", "--dry-run"])
             .matches("would remove")
             .count(),
-        6
+        8
     );
-    assert_eq!(run(&["skill", "uninstall"]).matches("removed").count(), 6);
+    assert_eq!(run(&["skill", "uninstall"]).matches("removed").count(), 8);
     for base in [".agents", ".claude"] {
         assert_eq!(
             repo.path(&format!("{base}/skills"))
@@ -1363,13 +1363,13 @@ fn skill_reference_and_project_lifecycle() {
     assert_eq!(out.status.code(), Some(2));
     let err = String::from_utf8(out.stderr).unwrap();
     assert!(
-        err.contains("ael skill list") && err.contains("ael skill show <init|edit|code>"),
+        err.contains("ael skill list") && err.contains("ael skill show <understand|init|edit|code>"),
         "{err}"
     );
 }
 
 #[test]
-fn skill_migration_requires_three_safe_replacements() {
+fn skill_migration_requires_all_safe_replacements() {
     let old = managed_skill("---\nname: ael\n---\nOriginal\n");
     let edited = format!("{old}my edits");
     for conflict in [
