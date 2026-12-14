@@ -3,9 +3,10 @@
 // interior) laid out by ELK, its controls floating over it: the level, the overlays, the
 // interfaces, show all, the Agent Spotlight and the cross-cutting entities. Hover or selection
 // brings up the node's card, which reads it in the document, opens its page, or opens it up.
+
 import { Toggle } from '@base-ui/react/toggle';
 import { ToggleGroup } from '@base-ui/react/toggle-group';
-import { XIcon } from '@phosphor-icons/react';
+import { CaretDownIcon, XIcon } from '@phosphor-icons/react';
 import { useQuery } from '@tanstack/react-query';
 import { Link, useNavigate } from '@tanstack/react-router';
 import { type ReactNode, type RefObject, useEffect, useMemo, useRef, useState } from 'react';
@@ -21,6 +22,7 @@ import {
   OVERLAYS,
   type Overlay,
   overlaysOf,
+  packsOn,
   type ShellSearch,
   shellSearch,
   withOverlay,
@@ -55,6 +57,11 @@ import {
 } from '../../atlas/projection';
 import { HazardSwatch, KindIcon, kindLabel, layerText, Ref, RefHandlerProvider } from '../../atoms';
 import { SEGMENT, SEGMENTS, SWITCH, SWITCH_NAME } from '../../chrome/controls';
+import { packsFor } from '../../packs/model';
+import { blastRadius, membersOf, placeRows } from '../../packs/placement';
+import { Glyph } from '../../packs/ui/Glyph';
+import { LeaderLines, PackTray, type TrayGroup } from '../../packs/ui/PackTray';
+import { useInspect } from '../../packs/ui/RecordDetail';
 import { kindPlural } from '../../reading/order';
 import { useShellLayout } from '../document';
 import { oneColumn } from '../frame';
@@ -83,7 +90,20 @@ export function GraphView({ ws, search }: { ws: string; search: ShellSearch }) {
   );
   // biome-ignore lint/correctness/useExhaustiveDependencies: the level is its component
   const projection = useMemo(() => project(graph, level, view), [graph, component, view]);
-  const drawing = useAtlasDrawing(projection, graph);
+  // The shown packs' records: owned entities they name become member rows the layout sizes.
+  const allPacks = packsFor(graph);
+  // Keyed by the parameter alone: a new member map re-runs the layout.
+  const packsParam = search.packs;
+  const packsShown = useMemo(
+    () => [...packsOn({ packs: packsParam })].flatMap((id) => allPacks.get(id) ?? []),
+    [allPacks, packsParam],
+  );
+  const packRows = useMemo(() => packsShown.flatMap((p) => p.rows), [packsShown]);
+  const members = useMemo(
+    () => membersOf(placeRows(graph, packRows, projection.standsFor)),
+    [graph, packRows, projection],
+  );
+  const drawing = useAtlasDrawing(projection, graph, members);
   // What is on screen: the last drawing's projection until the next one is laid out.
   const shown = drawing?.projection ?? projection;
 
@@ -108,13 +128,35 @@ export function GraphView({ ws, search }: { ws: string; search: ShellSearch }) {
     return { glyphs, crossings: trustCrossings(graph, edges) };
   }, [trustable, overlays, shown, graph, edges]);
 
+  const placed = useMemo(
+    () => placeRows(graph, packRows, shown.standsFor),
+    [graph, packRows, shown],
+  );
+  const ordinal = useMemo(() => new Map(allPacks.list.map((p) => [p.id, p.ordinal])), [allPacks]);
+  const [picked, setPicked] = useState<TrayGroup>();
+  const [preview, setPreview] = useState<TrayGroup>();
+  const inspect = useInspect();
+  const inspected = search.rec;
+  const recordNodes = useMemo(
+    () => (inspected === undefined ? [] : [...blastRadius(placed, new Set([inspected]))]),
+    [placed, inspected],
+  );
+  const trayFocus = preview ?? picked;
+  const radius = useMemo(
+    () => (trayFocus === undefined ? undefined : blastRadius(placed, trayFocus.rows)),
+    [placed, trayFocus],
+  );
+  const main = useRef<HTMLElement>(null);
   const [hover, setHover] = useState<string>();
   const at = search.at !== undefined && graph.get(search.at) !== undefined ? search.at : undefined;
   const focus = hover ?? at;
-  const highlight = useMemo(
-    () => (focus === undefined ? NO_HIGHLIGHT : highlightOf(graph, shown, focus)),
-    [graph, shown, focus],
-  );
+  const highlight = useMemo(() => {
+    // A tray group lights its blast radius; an inspected record, the cards it lands on.
+    const lit =
+      radius ?? (recordNodes.length > 0 && hover === undefined ? new Set(recordNodes) : undefined);
+    if (lit !== undefined) return { keys: lit, edges: new Set<string>(), steps: new Map() };
+    return focus === undefined ? NO_HIGHLIGHT : highlightOf(graph, shown, focus);
+  }, [graph, shown, focus, radius, recordNodes, hover]);
   const markData = useMarks();
   const marks = useMemo(() => rollMarks(shown, markData), [shown, markData]);
   const hovered = useSettled(hover, CARD_DELAY);
@@ -158,14 +200,21 @@ export function GraphView({ ws, search }: { ws: string; search: ShellSearch }) {
   const sheetH = useHeight(sheet);
   // When the docked `.ael` pane is open on desktop (default), it hosts the unified `.ael | Summary`
   // panel so the System map never shows two competing right-hand sidebars.
-  const dockedSpec = !stacked && search.spec !== false;
+  // The right-hand pane is docked when the `.ael` pane is open or a record is inspected (the
+  // shell docks the record pane either way).
+  const dockedSpec =
+    !stacked &&
+    (search.spec !== false || (search.rec !== undefined && allPacks.row(search.rec) !== undefined));
   // The card stays for the selection; a hover only previews over it.
   const cardKey = dockedSpec ? undefined : (hovered ?? at);
   const side = !stacked && ((!dockedSpec && at !== undefined) || railOpen);
+  const trayBox = useRef<HTMLElement>(null);
+  const [trayOpen, setTrayOpen] = useState(true);
+  const trayH = useHeight(trayBox);
   const inset = {
     top: toolbarH + GUTTER + 8,
     right: side ? SIDE_W + GUTTER * 2 : 0,
-    bottom: stacked ? sheetH : 0,
+    bottom: stacked ? sheetH : trayH > 0 ? trayH + GUTTER * 2 : 0,
     left: 0,
   };
 
@@ -196,6 +245,7 @@ export function GraphView({ ws, search }: { ws: string; search: ShellSearch }) {
         label={label}
         inset={inset}
         controls={stacked ? 'bottom' : 'top'}
+        packs={packsShown.length > 0 ? { placed, ordinal } : undefined}
       />
     );
 
@@ -254,6 +304,35 @@ export function GraphView({ ws, search }: { ws: string; search: ShellSearch }) {
             ))}
           </ToggleGroup>
         </span>
+        {allPacks.list.length > 0 && (
+          <span className={group}>
+            <span className={SWITCH_NAME}>Packs</span>
+            <ToggleGroup
+              aria-label="Packs"
+              multiple
+              value={packsShown.map((p) => p.id)}
+              onValueChange={(value) => {
+                setPicked(undefined);
+                setPreview(undefined);
+                set((prev) => ({
+                  ...prev,
+                  packs: value.length === 0 ? undefined : [...value].sort().join(','),
+                }));
+              }}
+              className={`${SEGMENTS} ${stacked ? 'shrink-0 flex-nowrap' : 'flex-wrap'}`}
+            >
+              {allPacks.list.map((p) => {
+                const on = packsShown.includes(p);
+                return (
+                  <Toggle key={p.id} value={p.id} className={SEGMENT}>
+                    <Glyph ordinal={p.ordinal} size={8} ink={on ? 'currentColor' : undefined} />
+                    {p.id}
+                  </Toggle>
+                );
+              })}
+            </ToggleGroup>
+          </span>
+        )}
         <div className={switches}>
           {systemLevel && graph.byKind('interface').length > 0 && (
             <Toggle
@@ -324,6 +403,21 @@ export function GraphView({ ws, search }: { ws: string; search: ShellSearch }) {
     />
   );
 
+  const trayNode = selectedNode;
+  const tray =
+    packsShown.length === 0 ? null : (
+      <PackTray
+        shown={packsShown}
+        picked={picked}
+        onPick={setPicked}
+        onPreview={setPreview}
+        node={trayNode}
+        nodeTitle={trayNode === undefined ? undefined : nodeTitle(graph, trayNode).text}
+        records={trayNode === undefined ? [] : (placed.get(trayNode) ?? [])}
+        onInspect={inspect}
+      />
+    );
+
   const card =
     cardKey === undefined ? null : (
       <MapCard
@@ -341,11 +435,40 @@ export function GraphView({ ws, search }: { ws: string; search: ShellSearch }) {
 
   return (
     <main
+      ref={main}
       aria-label="System map"
       data-testid="graph"
       className="relative h-full min-h-[420px] overflow-hidden"
     >
       <div className="absolute inset-0">{canvas}</div>
+      {dockedSpec && recordNodes.length > 0 && <LeaderLines host={main} nodes={recordNodes} />}
+      {!stacked && tray !== null && (
+        <aside
+          ref={trayBox}
+          aria-label="Pack tray"
+          className="pointer-events-auto absolute flex max-h-[38%] flex-col border border-resting bg-ground/95"
+          style={{
+            left: GUTTER,
+            bottom: GUTTER,
+            width: trayOpen ? `min(520px, calc(100% - ${GUTTER * 2 + 180}px))` : undefined,
+          }}
+        >
+          <button
+            type="button"
+            aria-expanded={trayOpen}
+            onClick={() => setTrayOpen((o) => !o)}
+            className="t-caps flex h-7 shrink-0 items-center gap-1.5 px-2.5 text-secondary hover:text-ink focus-inset"
+          >
+            <CaretDownIcon
+              size={10}
+              aria-hidden
+              className={`transition-transform duration-150 ${trayOpen ? '' : '-rotate-90'}`}
+            />
+            Packs
+          </button>
+          {trayOpen && <div className="min-h-0 overflow-y-auto px-2.5 pb-2">{tray}</div>}
+        </aside>
+      )}
       <div
         className="pointer-events-none absolute flex flex-col gap-2"
         style={{
@@ -367,12 +490,13 @@ export function GraphView({ ws, search }: { ws: string; search: ShellSearch }) {
         </div>
       )}
       {stacked
-        ? (card !== null || rail !== false) && (
+        ? (card !== null || rail !== false || tray !== null) && (
             <div
               ref={sheet}
               className="absolute inset-x-0 bottom-0 flex max-h-[50%] flex-col gap-4 overflow-y-auto border-resting border-t bg-ground px-5 pt-4 pb-[calc(1rem+env(safe-area-inset-bottom,0px))]"
             >
               {card}
+              {tray}
               {rail}
             </div>
           )

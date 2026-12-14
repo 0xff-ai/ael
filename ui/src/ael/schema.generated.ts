@@ -383,6 +383,23 @@ export const CodeSnippet = z.strictObject({
 });
 export type CodeSnippet = z.infer<typeof CodeSnippet>;
 
+export const QueryRecord = z.strictObject({
+  base_schema: z.string(),
+  fields: safeRecord(jsonValue).optional(),
+  id: z.string().nullable().optional(),
+  loc: z.union([SourceLoc, z.null()]).optional(),
+  refs: safeRecord(z.array(EntityKey)).optional(),
+  schema: z.string(),
+});
+export type QueryRecord = z.infer<typeof QueryRecord>;
+
+export const CompiledView = z.strictObject({
+  description: z.string().nullable().optional(),
+  name: z.string(),
+  records: z.array(QueryRecord).optional(),
+});
+export type CompiledView = z.infer<typeof CompiledView>;
+
 export const ComponentCohesionRow = z.strictObject({
   cohesion: z.number().nullable().optional(),
   component: z.string(),
@@ -2196,8 +2213,16 @@ export const ShowReport = z.discriminatedUnion('view', [
   z.strictObject({
     compile_errors: z.array(z.string()).optional(),
     matches: z.array(ShowEntityDetail),
+    pack_records: z.array(PackRecord).optional(),
+    pack_schemas: safeRecord(jsonValue).optional(),
     query: z.string(),
+    reverse_pack_refs: safeRecord(
+      z.array(
+        z.number().min(0).max(18446744073709552000).refine(Number.isInteger, 'Expected an integer'),
+      ),
+    ).optional(),
     view: z.literal('query'),
+    views: z.array(CompiledView).optional(),
   }),
 ]);
 export type ShowReport = z.infer<typeof ShowReport>;

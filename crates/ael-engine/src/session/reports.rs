@@ -4,8 +4,8 @@ use std::collections::BTreeMap;
 use std::path::PathBuf;
 
 use ael_model::{
-    AgentDiagnostic, Change, ChangeReport, Entity, EntityKey, EntityKind, Rule, RuleCategory,
-    Severity,
+    AgentDiagnostic, Change, ChangeReport, CompiledView, Entity, EntityKey, EntityKind, PackRecord,
+    Rule, RuleCategory, Severity,
 };
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -312,6 +312,16 @@ pub enum ShowReport {
     Query {
         query: String,
         matches: Vec<ShowEntityDetail>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        pack_records: Vec<PackRecord>,
+        #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+        reverse_pack_refs: BTreeMap<String, Vec<usize>>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        views: Vec<CompiledView>,
+        /// Effective Draft 2020-12 JSON Schemas extracted from KCL for enabled packs and
+        /// repo-local `.ael/ext/*.k` subclasses (keyed by KCL-qualified schema name).
+        #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+        pack_schemas: BTreeMap<String, serde_json::Value>,
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         compile_errors: Vec<String>,
     },

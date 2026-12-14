@@ -22,5 +22,12 @@ thiserror.workspace = true
 hegeltest.workspace = true
 rstest.workspace = true
 
+[build-dependencies]
+prettyplease = "0.2"
+schemars08 = { package = "schemars", version = "0.8" }
+serde_json = "1"
+syn = { version = "2", features = ["full", "parsing", "printing"] }
+typify = "0.11.0"
+
 [lints]
 workspace = true

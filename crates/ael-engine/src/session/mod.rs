@@ -529,6 +529,15 @@ impl Engine {
                 Ok(ShowReport::Query {
                     query: String::new(),
                     matches,
+                    pack_records: ws.graph.pack_records.clone(),
+                    reverse_pack_refs: ws
+                        .graph
+                        .reverse_pack_refs
+                        .iter()
+                        .map(|(k, v)| (k.to_string(), v.clone()))
+                        .collect(),
+                    views: ws.graph.views.values().cloned().collect(),
+                    pack_schemas: ws.graph.pack_schemas.clone(),
                     compile_errors: ws.compile_error_messages(),
                 })
             }

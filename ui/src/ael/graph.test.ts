@@ -40,6 +40,26 @@ describe('buildGraph', () => {
     }
   });
 
+  it('exposes effective KCL pack schemas narrowed by `.ael/ext`', () => {
+    const schema = self.packSchema('ext.WorkItem', 'work.Item');
+    expect(schema).toBeDefined();
+    expect(schema?.['x-ael-base-schema']).toBe('work.Item');
+    const properties = schema?.properties as Record<string, Record<string, unknown>>;
+    expect(properties.status?.enum).toEqual([
+      'proposed',
+      'ready',
+      'in_progress',
+      'blocked',
+      'deferred',
+      'done',
+    ]);
+    expect(properties.priority?.enum).toEqual(['p0', 'p1', 'p2', 'p3']);
+    expect(properties.area?.enum).toHaveLength(8);
+    // The base pack schema remains addressable for columns the extension does not narrow.
+    expect(self.packSchema('work.Item')).toBeDefined();
+    expect(self.packSchema('nope.Item')).toBeUndefined();
+  });
+
   it('lists child components through `parent` edges', () => {
     const parents = redis
       .byKind('component')

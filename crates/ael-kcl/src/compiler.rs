@@ -405,6 +405,12 @@ impl WorkspaceLayout {
             diagnostics,
         );
         graph.views = finalize_compiled_views(&graph, raw_views, raw_builtin_views);
+        graph.pack_schemas = crate::json_schema::extract_workspace_pack_schemas(
+            &prepared.layout.ael_dir,
+            &prepared.gen_dir,
+            &prepared.enabled_packs,
+            &hierarchy,
+        )?;
         if !failed_dir_keys.is_empty() {
             suppress_cascading_unresolved_refs(&mut graph.diagnostics, &failed_dir_keys);
         }

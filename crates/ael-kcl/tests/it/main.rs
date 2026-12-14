@@ -7,4 +7,5 @@ mod compile_cache;
 mod compiler_pipeline;
 mod fixture_specs;
 mod ontology_parity;
+mod ontology_schema;
 mod schema_doc;

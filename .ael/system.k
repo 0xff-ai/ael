@@ -657,7 +657,10 @@ ael.Component("zod") {
 # ---------------------------------------------------------------------------
 
 impl.Bind(ref.component("ael_model")) {
-    owns = [impl.glob("crates/ael-model/src/**", purpose = "Domain IR, semantic graph, 33 rules, diff, waivers, and lockfile schema.")]
+    owns = [
+        impl.glob("crates/ael-model/src/**", purpose = "Domain IR, semantic graph, 33 rules, diff, waivers, and lockfile schema.")
+        impl.glob("crates/ael-model/build.rs", purpose = "typify code generation of closed ontology vocabularies from the generated Draft-07 JSON Schema locked to schema/**/*.k.")
+    ]
 }
 
 impl.Bind(ref.component("ael_ast")) {

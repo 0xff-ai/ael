@@ -1634,7 +1634,7 @@ fn clean_docstring(raw: &str) -> Option<String> {
     }
 }
 
-fn extract_item_comment(lines: &[&str], line_1based: u64) -> Option<String> {
+pub(crate) fn extract_item_comment(lines: &[&str], line_1based: u64) -> Option<String> {
     let leading = extract_leading_comment(lines, line_1based);
     let inline = extract_inline_comment(lines, line_1based);
     match (leading, inline) {
@@ -1645,7 +1645,7 @@ fn extract_item_comment(lines: &[&str], line_1based: u64) -> Option<String> {
     }
 }
 
-fn extract_leading_comment(lines: &[&str], line_1based: u64) -> Option<String> {
+pub(crate) fn extract_leading_comment(lines: &[&str], line_1based: u64) -> Option<String> {
     let idx = usize::try_from(line_1based).ok()?.checked_sub(1)?;
     let mut collected = Vec::new();
     let mut cursor = idx;

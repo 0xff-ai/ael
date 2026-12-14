@@ -21,6 +21,7 @@ import type { MarkData } from '../ael/marks';
 import type { ShowEntityDetail } from '../ael/schema';
 import { titleOf } from '../ael/title';
 import { KindIcon, kindLabel, layerText } from '../atoms';
+import { packVar } from '../packs/ui/Glyph';
 import {
   deviceRect,
   rowAt,
@@ -36,6 +37,8 @@ interface SidemapProps {
   /** Entities on screen: the viewport window. */
   here: ReadonlySet<string>;
   marks: MarkData;
+  /** Entities pack records name: the first pack's ordinal, a tick at the row's end. */
+  packed?: ReadonlyMap<string, number>;
   width: number;
   /** A click (`scrub` false) or a drag passing over a row (`scrub` true). */
   onSelect: (key: string, opts: { scrub: boolean }) => void;
@@ -44,7 +47,7 @@ interface SidemapProps {
 /** Pointer travel that turns a press into a scrub. */
 const DRAG = 3;
 
-export function Sidemap({ groups, here, marks, width, onSelect }: SidemapProps) {
+export function Sidemap({ groups, here, marks, packed, width, onSelect }: SidemapProps) {
   const box = useRef<HTMLDivElement>(null);
   const canvas = useRef<HTMLCanvasElement>(null);
   const height = useHeight(box);
@@ -61,9 +64,9 @@ export function Sidemap({ groups, here, marks, width, onSelect }: SidemapProps) 
 
   useEffect(() => {
     if (canvas.current !== null && theme !== undefined) {
-      draw(canvas.current, layout, dpr, here, marks, hover?.key);
+      draw(canvas.current, layout, dpr, here, marks, hover?.key, packed);
     }
-  }, [layout, dpr, here, marks, hover, theme]);
+  }, [layout, dpr, here, marks, hover, theme, packed]);
 
   const rowFor = (e: PointerEvent<HTMLCanvasElement>) => rowAt(layout, e.nativeEvent.offsetY);
 
@@ -160,6 +163,7 @@ function draw(
   here: ReadonlySet<string>,
   marks: MarkData,
   hovered: string | undefined,
+  packed?: ReadonlyMap<string, number>,
 ) {
   const ctx = el.getContext('2d');
   if (ctx === null) return;
@@ -188,6 +192,12 @@ function draw(
   for (const row of layout.rows) {
     ctx.fillStyle = color(LAYER_VAR[layerOf(row.kind)]);
     fill(SIDEMAP.inset, row.y, SIDEMAP.lead, rowH);
+    const pack = packed?.get(row.key);
+    if (pack !== undefined) {
+      // A pack record names it: a tick in the pack's ink at the lane's end.
+      ctx.fillStyle = color(packVar(pack));
+      fill(layout.width - SIDEMAP.right + 2, row.y, 2, rowH);
+    }
     if (marks.health?.has(row.key) && hazard !== null) {
       ctx.fillStyle = hazard;
       fill(barX, row.y, row.bar, rowH);

@@ -34,6 +34,7 @@ export const atMap = (search: ShellSearch, key: string | undefined): ShellSearch
         spot: search.spot,
         contextScope: search.contextScope,
         snippets: search.snippets,
+        packs: search.packs,
       }
     : {}),
   view: 'graph',

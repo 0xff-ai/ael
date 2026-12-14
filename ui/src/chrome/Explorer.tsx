@@ -6,6 +6,7 @@
 //
 // A row is an index entry into where the reader is looking: on the System Map it selects the
 // entity, anywhere else the document scrolls to its passage.
+
 import { Toggle } from '@base-ui/react/toggle';
 import { ToggleGroup } from '@base-ui/react/toggle-group';
 import { CaretRightIcon, LockSimpleIcon, XIcon } from '@phosphor-icons/react';
@@ -16,6 +17,7 @@ import { DIFF_LETTER, type MarkData, marksOn } from '../ael/marks';
 import { atDocument, atMap, atSpec, shellSearch } from '../ael/search';
 import { titleOf } from '../ael/title';
 import { Glide, HazardSwatch, KindIcon, useScope } from '../atoms';
+import { PackMarks } from '../packs/ui/PackMarks';
 import { ORDER_LABEL, ORDER_SHORT, ORDERS, type Order, orderDocument } from '../reading/order';
 import { TONE } from '../reading/tone';
 import { type ExplorerEntity, type ExplorerNode, explorerTree, openFor } from './explorerTree';
@@ -30,6 +32,7 @@ export type Subject =
   | { kind: 'system'; view: string }
   | { kind: 'entity'; key: string }
   | { kind: 'file'; path: string }
+  | { kind: 'pack'; pack: string }
   | { kind: 'change' }
   | { kind: 'check' };
 
@@ -326,6 +329,7 @@ function EntityRows({
           >
             {title.text}
           </span>
+          <PackMarks entity={key} current={isCurrent} />
           <Glyphs marks={ctx.marks} entityKey={key} current={isCurrent} />
         </Link>
         {folds && (

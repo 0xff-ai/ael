@@ -5,17 +5,25 @@
 import { useQuery } from '@tanstack/react-query';
 import { Link } from '@tanstack/react-router';
 import { historyQuery, useGraph } from '../../ael/api';
+import type { Graph } from '../../ael/graph';
 import { keyOf } from '../../ael/keys';
 import { bodyOf, type ShowEntityDetail } from '../../ael/schema';
 import { carried, type ShellSearch, shellSearch } from '../../ael/search';
 import { titleOf } from '../../ael/title';
-import { CapsLabel, HazardSwatch, Stamp } from '../../atoms';
+import { CapsLabel, HazardSwatch, Stamp, useScope } from '../../atoms';
 import { StubRow } from '../../chrome/StubRow';
 import { TradeoffBeam } from '../../diagrams';
 import { EntitySheet, GroundingStrip } from '../../document';
+import { linkedTo, packsFor } from '../../packs/model';
+import { EntityRecords } from '../../packs/ui/RecordNotes';
+
+const hasRecords = (graph: Graph, entity: string) =>
+  linkedTo(packsFor(graph), graph, entity).length > 0;
+
 import { entitiesOf, orderDocument } from '../../reading/order';
 import { HistoryPanel, historyParts } from '../../review';
-import { Document, DocumentRow } from '../document';
+import { Document, DocumentRow, useShellLayout } from '../document';
+import { oneColumn } from '../frame';
 import { useMarks } from '../marks';
 import { DocumentMessage } from '../states';
 import { ContextPanel } from './Context';
@@ -81,12 +89,26 @@ function EntityPage({
                 </>
               }
             />
-            <HistoryGroup ws={ws} detail={detail} />
           </div>
         }
       />
+      {/* The records band: notes at the reading measure, a dense entity's table past it. */}
+      <RecordsBand entity={key} />
+      <DocumentRow main={<HistoryGroup ws={ws} detail={detail} />} />
       <DocumentRow main={<ContinueReading ws={ws} entityKey={key} search={search} />} />
     </>
+  );
+}
+
+function RecordsBand({ entity }: { entity: string }) {
+  const fluid = oneColumn(useShellLayout());
+  if (!hasRecords(useScope().graph, entity)) return null;
+  return (
+    <div className={`min-w-0 ${fluid ? 'px-5' : 'pr-6 pl-10'}`}>
+      <div className="max-w-[1120px]">
+        <EntityRecords entity={entity} />
+      </div>
+    </div>
   );
 }
 

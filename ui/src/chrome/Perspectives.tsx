@@ -8,6 +8,8 @@ import { type ReactNode, useLayoutEffect, useRef } from 'react';
 import { staticDemo } from '../ael/api';
 import { carried, shellSearch } from '../ael/search';
 import { useScope } from '../atoms';
+import { packsFor } from '../packs/model';
+import { Glyph } from '../packs/ui/Glyph';
 import { atPerspective, useWorkbenchPerspectives } from '../Workbench';
 import type { Subject } from './Explorer';
 
@@ -36,7 +38,8 @@ export function Perspectives({
   /** Unwaived findings: Health check names them when there are any. */
   findings?: number;
 }) {
-  const { ws } = useScope();
+  const { ws, graph } = useScope();
+  const packs = packsFor(graph).list;
   const extraPerspectives = useWorkbenchPerspectives();
   const keep = (prev: unknown) => carried(shellSearch.parse(prev));
   const row = useRef<HTMLDivElement>(null);
@@ -125,6 +128,24 @@ export function Perspectives({
             </Link>
           ),
         )}
+        {/* One tab per pack the workspace's records use: its ledger. */}
+        {packs.map((p) => {
+          const current = subject.kind === 'pack' && subject.pack === p.id;
+          return item(`pack:${p.id}`, current, (className) => (
+            <Link
+              activeOptions={EXACT}
+              to="/w/$ws/pack/$pack"
+              params={{ ws, pack: p.id }}
+              search={keep}
+              aria-current={current ? 'page' : undefined}
+              className={className}
+            >
+              <Glyph ordinal={p.ordinal} size={9} ink={current ? 'currentColor' : undefined} />
+              {p.id[0]?.toUpperCase()}
+              {p.id.slice(1)}
+            </Link>
+          ));
+        })}
         {item('Health check', subject.kind === 'check', (className) => (
           <Link
             activeOptions={EXACT}

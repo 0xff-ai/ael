@@ -70,6 +70,31 @@
   /* Popups: an offset ink shadow in light; an outline instead in dark. */
   --ael-popup-shadow: 4px 4px 0 rgb(18 15 13 / 0.12);
   --ael-popup-outline: transparent;
+  /* Packs, by ordinal: muted earth hues, clear of the four layer hues, the forbid red and the yellow. */
+  --ael-pack-1: #2f5d62;
+  --ael-pack-2: #7a5326;
+  --ael-pack-3: #4b4f86;
+  --ael-pack-4: #56631f;
+  --ael-pack-5: #7c3d62;
+  /*
+   * Work (`packs.work`): hi-vis safety orange, the one pack with a colour of its own, read as a
+   * road-work sign: an orange diamond, or ink on an orange plate (`on-work`, 4.5:1). Every other
+   * warm hue in the palette is a muted earth tone (OKLCH chroma 0.16 at most), so this one stands
+   * apart by chroma as well as hue, from the reasoning amber, the forbid brick and the blocked
+   * phase alike. A mark or a plate, never text in light: 3.0:1 on panel, 3.4:1 on ground.
+   */
+  --ael-work: oklch(0.6 0.185 47);
+  --ael-on-work: #120f0d;
+  /* A record's lifecycle phase: the glyph's ink. Proposed, deferred and done read in the greys. */
+  --ael-phase-progress: #1f4fbf;
+  --ael-phase-open: #1f6b45;
+  --ael-phase-blocked: #9a4a10;
+  /* A small enum's values (a kind, a window), by ordinal: quiet marks, never a fill. */
+  --ael-cat-1: #866a2a;
+  --ael-cat-2: #3f6a86;
+  --ael-cat-3: #7a4f7a;
+  --ael-cat-4: #4d7550;
+  --ael-cat-5: #8a5a45;
 }
 
 [data-theme="dark"] {
@@ -119,6 +144,22 @@
   --ael-plate-reasoning: color-mix(in oklab, var(--ael-layer-reasoning) 4%, var(--ael-plate-base));
   --ael-popup-shadow: none;
   --ael-popup-outline: var(--ael-tertiary);
+  --ael-pack-1: #86bcc1;
+  --ael-pack-2: #d4ad7c;
+  --ael-pack-3: #aab0e6;
+  --ael-pack-4: #b8c47c;
+  --ael-pack-5: #dc9fc2;
+  /* Work: the same orange lifted for the dark ground (7.2:1), still the most saturated warm hue. */
+  --ael-work: oklch(0.74 0.175 50);
+  --ael-on-work: #120f0d;
+  --ael-phase-progress: #93b2ff;
+  --ael-phase-open: #82cfa2;
+  --ael-phase-blocked: #f0a86e;
+  --ael-cat-1: #d2b46e;
+  --ael-cat-2: #8fbbd6;
+  --ael-cat-3: #cfa2cf;
+  --ael-cat-4: #9ccb9f;
+  --ael-cat-5: #d9a48c;
 }
 
 @theme {
@@ -162,6 +203,16 @@
   --color-layer-architecture-inv: var(--ael-layer-architecture-inv);
   --color-layer-behavior-inv: var(--ael-layer-behavior-inv);
   --color-layer-reasoning-inv: var(--ael-layer-reasoning-inv);
+  --color-pack-1: var(--ael-pack-1);
+  --color-pack-2: var(--ael-pack-2);
+  --color-pack-3: var(--ael-pack-3);
+  --color-pack-4: var(--ael-pack-4);
+  --color-pack-5: var(--ael-pack-5);
+  --color-work: var(--ael-work);
+  --color-on-work: var(--ael-on-work);
+  --color-phase-progress: var(--ael-phase-progress);
+  --color-phase-open: var(--ael-phase-open);
+  --color-phase-blocked: var(--ael-phase-blocked);
   --color-transparent: transparent;
   --color-current: currentColor;
 
@@ -179,6 +230,20 @@
     135deg,
     var(--ael-ink) 0 4px,
     var(--ael-ground) 4px 8px
+  );
+}
+
+/*
+ * Work's texture: hi-vis reflective tape, an orange band with a pale retroreflective stripe through
+ * its middle. Horizontal, so it never reads as the diagonal error hazard. For an edge or a rule on
+ * a surface that holds work (a pack page's heading, a card's top), at 6px or more; never a glyph.
+ */
+@utility work-band {
+  background-image: linear-gradient(
+    to bottom,
+    var(--ael-work) 0 33%,
+    color-mix(in oklab, var(--ael-work) 22%, var(--ael-on-bar)) 33% 67%,
+    var(--ael-work) 67%
   );
 }
 

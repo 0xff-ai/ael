@@ -1,4 +1,4 @@
-"""Built-in Work Pack — Tracked milestones and work items bound to AEL entities.
+"""Built-in Work Pack — Milestones and work items (`Milestone`, `Item`) bound to AEL entities.
 
 Enable with `[ael] packs = ["work"]` in `.ael/kcl.mod` and `import packs.work as work`
 to track bugs, features, chores, and research items with typed `ael.Ref` links into the system graph.
@@ -39,7 +39,7 @@ milestone = lambda slug: str -> MilestoneRef { MilestoneRef { id = slug } }
 item = lambda slug: str -> ItemRef { ItemRef { id = slug } }
 
 schema Milestone[slug: str]:
-    """Named grouping for a release, horizon, or themed track of `work.Item`s.
+    """Named grouping for a release, horizon, or themed track of work items.
 
     Examples
     --------

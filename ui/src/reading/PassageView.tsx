@@ -7,6 +7,8 @@ import { keyOf } from '../ael/keys';
 import type { Diagnostic, ShowEntityDetail } from '../ael/schema';
 import { titleOf } from '../ael/title';
 import { RefHandlerProvider } from '../atoms';
+import { linkedTo, packsFor } from '../packs/model';
+import { RecordNotes } from '../packs/ui/RecordNotes';
 import { chipLine } from './chips';
 import { DocItem } from './DocItem';
 import { Facts, FieldView, isFact } from './FieldView';
@@ -77,8 +79,15 @@ export function Passage({
   // The verdict stays in sight; the relations read as quiet lines below.
   const state = chipLine(design.cnt, detail, graph, findings, new Set());
   const groups = folded.flatMap((f) => f.groups).filter((g) => incoming || g.dir === 'out');
+  const notes =
+    linkedTo(packsFor(graph), graph, key).length > 0 ? (
+      <RecordNotes entity={key} limit={3} />
+    ) : null;
   const digest =
-    state.runs.length === 0 && groups.length === 0 && expanding.opened === null ? undefined : (
+    state.runs.length === 0 &&
+    groups.length === 0 &&
+    expanding.opened === null &&
+    notes === null ? undefined : (
       <div className="flex flex-col gap-1.5">
         {state.runs.length > 0 && (
           <RelationChips
@@ -90,6 +99,7 @@ export function Passage({
           />
         )}
         <RelationLines groups={groups} />
+        {notes}
         {expanding.opened}
       </div>
     );

@@ -7,6 +7,7 @@
 // one there until unpinned (the same click again, the pin, or Esc). Narrower, a title opens that
 // grounding in a sheet. `at` is the reader's place: the document scrolls to it unless the reader
 // just put it there.
+
 import { Toggle } from '@base-ui/react/toggle';
 import { ToggleGroup } from '@base-ui/react/toggle-group';
 import { Link, useNavigate } from '@tanstack/react-router';
@@ -31,6 +32,8 @@ import { SEGMENT, SEGMENTS, SWITCH_NAME } from '../../chrome/controls';
 import { Sheet } from '../../chrome/Sheet';
 import { DENSITIES, type Density } from '../../document/fields';
 import { GroundingCard } from '../../document/Grounding';
+import { packsFor } from '../../packs/model';
+import { PackChapters } from '../../packs/ui/PackChapters';
 import { itemId } from '../../reading/DocItem';
 import { DESIGN_DEFAULTS, Design } from '../../reading/options';
 import { orderDocument } from '../../reading/order';
@@ -162,7 +165,11 @@ export function Monograph({ ws, search }: { ws: string; search: ShellSearch }) {
 
   const root = useRef<HTMLDivElement>(null);
   const width = useWidth(root);
-  const dockedSpec = !single && search.spec !== false;
+  // Docked: the `.ael` pane, or an inspected record's pane in its place.
+  const dockedSpec =
+    !single &&
+    (search.spec !== false ||
+      (search.rec !== undefined && packsFor(graph).row(search.rec) !== undefined));
   const margin = !single && !dockedSpec && width >= MARGIN_AT;
   const spread = spreadOf(width, margin);
   const column = useRef<HTMLDivElement>(null);
@@ -411,6 +418,7 @@ export function Monograph({ ws, search }: { ws: string; search: ShellSearch }) {
                 pinAt(key, document.getElementById(itemId(key)));
               }}
             />
+            <PackChapters scope={search.scope} selected={search.rec} />
           </div>
         </div>
         {margin && (

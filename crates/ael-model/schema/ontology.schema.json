@@ -1,0 +1,2325 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "definitions": {
+    "Assumption": {
+      "description": "Load-bearing unverified premise relied on by `Invariant`, `Decision`, or `Tradeoff` entities.",
+      "properties": {
+        "description": {
+          "description": "Ordering, enforcement points, partial failures or edge cases that `statement` leaves out; never restate `statement`. Explain a single file or symbol in its anchor `purpose` instead.",
+          "type": "string"
+        },
+        "id": {
+          "description": "Stable canonical `snake_case` identifier, unique within its `kind`.",
+          "type": "string"
+        },
+        "if_broken": {
+          "description": "What concretely fails or degrades if this premise is false, such as \"acknowledged writes vanish after power loss\".",
+          "type": "string"
+        },
+        "kind": {
+          "const": "assumption",
+          "default": "assumption",
+          "description": "Fixed discriminator set automatically by each concrete entity schema.",
+          "type": "string"
+        },
+        "rationale": {
+          "description": "Why this design exists (required on `Decision`, `Tradeoff`, and `Change`).",
+          "type": "string"
+        },
+        "statement": {
+          "description": "One present-tense, active-voice sentence of 10 to 25 words that names the mechanism and its consequence. Read the enforcing code before you write it.",
+          "type": "string"
+        },
+        "status": {
+          "$ref": "#/definitions/AssumptionStatus",
+          "description": "`\"active\"` (default) or `\"challenged\"` (triggers `lint/challenged-assumption`)."
+        },
+        "subtype": {
+          "description": "Optional specialization tag set by repo-local `.ael/ext/*.k` subclasses.",
+          "type": "string"
+        },
+        "title": {
+          "description": "Display name of two to six words in sentence case. Keep acronyms and proper nouns as spelled, such as WAL, SQLite or B-Tree.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "title",
+        "statement",
+        "id",
+        "kind",
+        "if_broken",
+        "status"
+      ],
+      "type": "object"
+    },
+    "AssumptionRef": {
+      "description": "Ref to `Assumption` (`ref.assumption`).",
+      "properties": {
+        "id": {
+          "description": "Canonical entity ID (`\"slug\"` or `\"<component>::<slug>\"`).",
+          "type": "string"
+        },
+        "kind": {
+          "const": "assumption",
+          "default": "assumption",
+          "description": "Canonical entity kind of the referenced target.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "kind",
+        "id"
+      ],
+      "type": "object"
+    },
+    "AssumptionStatus": {
+      "description": "Status of an `Assumption` (`active` or `challenged`).",
+      "enum": [
+        "active",
+        "challenged"
+      ],
+      "type": "string"
+    },
+    "Bind": {
+      "description": "Attaches file ownership, external packages, code anchors, or verifiers to an entity.",
+      "properties": {
+        "code": {
+          "description": "Live code anchors (valid on `Component`, `Interface`, `State`, `Operation`, `Flow`, `Config`). A symbol or label is looked up in the files owned by this entity's component, or by its nearest ancestor with `owns`. With none, as for an interface or a flow, every file that is not ignored is searched. A file anchor may name any file in the repository.",
+          "items": {
+            "oneOf": [
+              {
+                "$ref": "#/definitions/Symbol"
+              },
+              {
+                "$ref": "#/definitions/File"
+              },
+              {
+                "$ref": "#/definitions/ael_impl_bind_Label"
+              }
+            ]
+          },
+          "type": "array"
+        },
+        "owns": {
+          "description": "File globs claiming repo files (non-external `Component` targets only; unowned files fail `bind/unowned-file`).",
+          "items": {
+            "$ref": "#/definitions/Glob"
+          },
+          "type": "array"
+        },
+        "packages": {
+          "description": "Import specifiers for an external `Component`, in addition to its ID.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "target": {
+          "$ref": "#/definitions/Ref"
+        },
+        "unverified": {
+          "description": "May coexist with verifiers to describe partial coverage.",
+          "items": {
+            "$ref": "#/definitions/Gap"
+          },
+          "type": "array"
+        },
+        "verified_by": {
+          "description": "Verifiers: tests, property tests, benchmarks, or proofs that verify this entity. A symbol resolves in any indexed file, ignored test files included, and a file anchor may name any file in the repository. A label is looked up only in files that are not ignored, and only in those owned by the components tied to this entity when there are any.",
+          "items": {
+            "oneOf": [
+              {
+                "$ref": "#/definitions/Symbol"
+              },
+              {
+                "$ref": "#/definitions/File"
+              },
+              {
+                "$ref": "#/definitions/ael_impl_bind_Label"
+              }
+            ]
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "target"
+      ],
+      "type": "object"
+    },
+    "Bound": {
+      "description": "Quantitative threshold linking a `Requirement`, `Constraint`, or `Invariant` to a `Measure`.",
+      "properties": {
+        "limit": {
+          "description": "Finite numeric threshold in `Measure.unit`.",
+          "oneOf": [
+            {
+              "format": "double",
+              "type": "number"
+            },
+            {
+              "format": "int64",
+              "type": "integer"
+            }
+          ]
+        },
+        "measure": {
+          "$ref": "#/definitions/MeasureRef",
+          "description": "Target `Measure` defining the unit (`ref.measure(\"<slug>\")`)."
+        },
+        "op": {
+          "$ref": "#/definitions/BoundOp",
+          "description": "Comparison operator (`observed <op> limit`)."
+        },
+        "workload": {
+          "description": "Benchmark profile, dataset size, or traffic mix qualifying this limit.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "measure",
+        "op",
+        "limit"
+      ],
+      "type": "object"
+    },
+    "BoundOp": {
+      "description": "Relational comparison operator for `Bound` (`observed <op> limit`).",
+      "enum": [
+        "<=",
+        "<",
+        ">=",
+        ">",
+        "=="
+      ],
+      "type": "string"
+    },
+    "Change": {
+      "description": "Active multi-PR system change under `.ael/changes/*.k` coordinating `deprecates` ratchets and `waivers`.",
+      "properties": {
+        "base": {
+          "default": "main",
+          "description": "Git baseline revision for `deprecates` ratchets (`arch/deprecated-caller`).",
+          "type": "string"
+        },
+        "deprecates": {
+          "description": "Entities being phased out; new callers introduced after `base` fail `arch/deprecated-caller`.",
+          "items": {
+            "$ref": "#/definitions/Ref"
+          },
+          "type": "array"
+        },
+        "description": {
+          "description": "Ordering, enforcement points, partial failures or edge cases that `statement` leaves out; never restate `statement`. Explain a single file or symbol in its anchor `purpose` instead.",
+          "type": "string"
+        },
+        "id": {
+          "type": "string"
+        },
+        "motivated_by": {
+          "description": "Entities driving this system change (e.g. challenged `AssumptionRef`s, `Requirement`s, `Decision`s).",
+          "items": {
+            "$ref": "#/definitions/Ref"
+          },
+          "type": "array"
+        },
+        "rationale": {
+          "description": "Why this design exists (required on `Decision`, `Tradeoff`, and `Change`).",
+          "type": "string"
+        },
+        "statement": {
+          "description": "One present-tense, active-voice sentence of 10 to 25 words that names the mechanism and its consequence. Read the enforcing code before you write it.",
+          "type": "string"
+        },
+        "title": {
+          "description": "Display name of two to six words in sentence case. Keep acronyms and proper nouns as spelled, such as WAL, SQLite or B-Tree.",
+          "type": "string"
+        },
+        "waivers": {
+          "description": "Scoped rule exemptions active only while this `Change` file exists.",
+          "items": {
+            "$ref": "#/definitions/Waiver"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "title",
+        "statement",
+        "id",
+        "base",
+        "motivated_by"
+      ],
+      "type": "object"
+    },
+    "Component": {
+      "description": "Bounded subsystem, crate, package, service, or external dependency.",
+      "properties": {
+        "consumes": {
+          "description": "`Interface`s called or consumed by this component.",
+          "items": {
+            "$ref": "#/definitions/InterfaceRef"
+          },
+          "type": "array"
+        },
+        "description": {
+          "description": "Ordering, enforcement points, partial failures or edge cases that `statement` leaves out; never restate `statement`. Explain a single file or symbol in its anchor `purpose` instead.",
+          "type": "string"
+        },
+        "external": {
+          "default": false,
+          "description": "True for third-party deps/services outside this repo (must not have `impl.Bind.owns`).",
+          "type": "boolean"
+        },
+        "forbids": {
+          "description": "Prohibited dependencies enforced on spec edges and live source imports (`arch/forbidden-dep`).",
+          "items": {
+            "oneOf": [
+              {
+                "$ref": "#/definitions/ComponentRef"
+              },
+              {
+                "$ref": "#/definitions/Forbid"
+              }
+            ]
+          },
+          "type": "array"
+        },
+        "id": {
+          "description": "Stable canonical `snake_case` identifier, unique within its `kind`.",
+          "type": "string"
+        },
+        "implements": {
+          "description": "`Interface`s provided or served by this component.",
+          "items": {
+            "$ref": "#/definitions/InterfaceRef"
+          },
+          "type": "array"
+        },
+        "kind": {
+          "const": "component",
+          "default": "component",
+          "description": "Fixed discriminator set automatically by each concrete entity schema.",
+          "type": "string"
+        },
+        "parent": {
+          "$ref": "#/definitions/ComponentRef",
+          "description": "Enclosing parent `Component` (parent needs no `impl.Bind.owns`); children inherit `forbids` and `internal` visibility shields this subtree from outside `parent`."
+        },
+        "preserves": {
+          "description": "`Invariant`s actively upheld by this component.",
+          "items": {
+            "$ref": "#/definitions/InvariantRef"
+          },
+          "type": "array"
+        },
+        "rationale": {
+          "description": "Why this design exists (required on `Decision`, `Tradeoff`, and `Change`).",
+          "type": "string"
+        },
+        "runtime": {
+          "description": "Execution environment or integration form (e.g. `\"in_process_rust_crate\"`, `\"subprocess_cli\"`).",
+          "type": "string"
+        },
+        "satisfies": {
+          "description": "`Requirement`s fulfilled by this component.",
+          "items": {
+            "$ref": "#/definitions/RequirementRef"
+          },
+          "type": "array"
+        },
+        "statement": {
+          "description": "One present-tense, active-voice sentence of 10 to 25 words that names the mechanism and its consequence. Read the enforcing code before you write it.",
+          "type": "string"
+        },
+        "subtype": {
+          "description": "Optional specialization tag set by repo-local `.ael/ext/*.k` subclasses.",
+          "type": "string"
+        },
+        "title": {
+          "description": "Display name of two to six words in sentence case. Keep acronyms and proper nouns as spelled, such as WAL, SQLite or B-Tree.",
+          "type": "string"
+        },
+        "uses": {
+          "description": "Permitted direct dependencies (bare `ComponentRef` or `ael.Use(...)`).",
+          "items": {
+            "oneOf": [
+              {
+                "$ref": "#/definitions/ComponentRef"
+              },
+              {
+                "$ref": "#/definitions/Use"
+              }
+            ]
+          },
+          "type": "array"
+        },
+        "visibility": {
+          "$ref": "#/definitions/Visibility",
+          "description": "`\"public\"` or `\"internal\"` (private to `parent`'s subtree, enforced by `arch/visibility`)."
+        }
+      },
+      "required": [
+        "title",
+        "statement",
+        "id",
+        "kind",
+        "external",
+        "visibility"
+      ],
+      "type": "object"
+    },
+    "ComponentRef": {
+      "description": "Ref to `Component` (`ref.component`) with `.operation()`, `.state()`, and `.config()` builders.",
+      "properties": {
+        "id": {
+          "description": "Canonical entity ID (`\"slug\"` or `\"<component>::<slug>\"`).",
+          "type": "string"
+        },
+        "kind": {
+          "const": "component",
+          "default": "component",
+          "description": "Canonical entity kind of the referenced target.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "kind",
+        "id"
+      ],
+      "type": "object"
+    },
+    "ConcurrencyModel": {
+      "description": "Synchronization discipline protecting a `State`.",
+      "enum": [
+        "immutable",
+        "single_owner",
+        "append_only",
+        "mutex",
+        "rwlock",
+        "atomic",
+        "mvcc"
+      ],
+      "type": "string"
+    },
+    "Confidentiality": {
+      "description": "Interface or State data sensitivity (`public`, `internal`, or `secret`).",
+      "enum": [
+        "public",
+        "internal",
+        "secret"
+      ],
+      "type": "string"
+    },
+    "Config": {
+      "description": "Configuration knob that alters behavior, invariants, or tradeoffs.",
+      "properties": {
+        "component": {
+          "$ref": "#/definitions/ComponentRef"
+        },
+        "default": {
+          "description": "Default value when unset (must belong to `values` if declared; omit for open-ended or unset knobs).",
+          "type": "string"
+        },
+        "description": {
+          "description": "Ordering, enforcement points, partial failures or edge cases that `statement` leaves out; never restate `statement`. Explain a single file or symbol in its anchor `purpose` instead.",
+          "type": "string"
+        },
+        "id": {
+          "description": "Stable canonical `snake_case` identifier, unique within its `kind`.",
+          "type": "string"
+        },
+        "kind": {
+          "const": "config",
+          "default": "config",
+          "description": "Fixed discriminator set automatically by each concrete entity schema.",
+          "type": "string"
+        },
+        "rationale": {
+          "description": "Why this design exists (required on `Decision`, `Tradeoff`, and `Change`).",
+          "type": "string"
+        },
+        "set_at": {
+          "$ref": "#/definitions/ConfigTiming",
+          "description": "When bound: `\"compile\"`, `\"boot\"` (default), or `\"dynamic\"`."
+        },
+        "statement": {
+          "description": "One present-tense, active-voice sentence of 10 to 25 words that names the mechanism and its consequence. Read the enforcing code before you write it.",
+          "type": "string"
+        },
+        "subtype": {
+          "description": "Optional specialization tag set by repo-local `.ael/ext/*.k` subclasses.",
+          "type": "string"
+        },
+        "title": {
+          "description": "Display name of two to six words in sentence case. Keep acronyms and proper nouns as spelled, such as WAL, SQLite or B-Tree.",
+          "type": "string"
+        },
+        "values": {
+          "description": "Valid enumerated values (validated against `default` and `ConfigGate.any_of`; omit for open-ended strings).",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "title",
+        "statement",
+        "id",
+        "kind",
+        "component",
+        "set_at"
+      ],
+      "type": "object"
+    },
+    "ConfigGate": {
+      "description": "Conditional activation gate tying an entity to specific `Config` values.",
+      "properties": {
+        "any_of": {
+          "description": "Non-empty list of active values (validated against `Config.values` when declared).",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "config": {
+          "$ref": "#/definitions/ConfigRef",
+          "description": "Controlling `Config` entity (`ref.component(\"<comp>\").config(\"<slug>\")`)."
+        }
+      },
+      "required": [
+        "config",
+        "any_of"
+      ],
+      "type": "object"
+    },
+    "ConfigRef": {
+      "description": "Ref to `Config` (`ref.component(...).config(...)`).",
+      "properties": {
+        "id": {
+          "description": "Canonical entity ID (`\"slug\"` or `\"<component>::<slug>\"`).",
+          "type": "string"
+        },
+        "kind": {
+          "const": "config",
+          "default": "config",
+          "description": "Canonical entity kind of the referenced target.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "kind",
+        "id"
+      ],
+      "type": "object"
+    },
+    "ConfigTiming": {
+      "description": "Lifecycle phase when a `Config` knob is bound.",
+      "enum": [
+        "compile",
+        "boot",
+        "dynamic"
+      ],
+      "type": "string"
+    },
+    "Constraint": {
+      "description": "Hard external, platform, resource, compatibility, or policy boundary in force today.",
+      "properties": {
+        "bounds": {
+          "description": "Quantitative ceilings or floors enforced by this constraint.",
+          "items": {
+            "$ref": "#/definitions/Bound"
+          },
+          "type": "array"
+        },
+        "category": {
+          "$ref": "#/definitions/ConstraintCategory",
+          "description": "Limit class (`platform`, `resource`, `security`, `compatibility`, or `policy`)."
+        },
+        "description": {
+          "description": "Ordering, enforcement points, partial failures or edge cases that `statement` leaves out; never restate `statement`. Explain a single file or symbol in its anchor `purpose` instead.",
+          "type": "string"
+        },
+        "id": {
+          "description": "Stable canonical `snake_case` identifier, unique within its `kind`.",
+          "type": "string"
+        },
+        "kind": {
+          "const": "constraint",
+          "default": "constraint",
+          "description": "Fixed discriminator set automatically by each concrete entity schema.",
+          "type": "string"
+        },
+        "rationale": {
+          "description": "Why this design exists (required on `Decision`, `Tradeoff`, and `Change`).",
+          "type": "string"
+        },
+        "scope": {
+          "description": "Non-empty list of entities bound by this constraint.",
+          "items": {
+            "$ref": "#/definitions/Ref"
+          },
+          "type": "array"
+        },
+        "statement": {
+          "description": "One present-tense, active-voice sentence of 10 to 25 words that names the mechanism and its consequence. Read the enforcing code before you write it.",
+          "type": "string"
+        },
+        "subtype": {
+          "description": "Optional specialization tag set by repo-local `.ael/ext/*.k` subclasses.",
+          "type": "string"
+        },
+        "title": {
+          "description": "Display name of two to six words in sentence case. Keep acronyms and proper nouns as spelled, such as WAL, SQLite or B-Tree.",
+          "type": "string"
+        },
+        "when": {
+          "description": "Config gates limiting this constraint to specific `Config` modes.",
+          "items": {
+            "$ref": "#/definitions/ConfigGate"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "title",
+        "statement",
+        "id",
+        "kind",
+        "category",
+        "scope"
+      ],
+      "type": "object"
+    },
+    "ConstraintCategory": {
+      "description": "Classification of an external or policy `Constraint`.",
+      "enum": [
+        "platform",
+        "resource",
+        "security",
+        "compatibility",
+        "policy"
+      ],
+      "type": "string"
+    },
+    "ConstraintRef": {
+      "description": "Ref to `Constraint` (`ref.constraint`).",
+      "properties": {
+        "id": {
+          "description": "Canonical entity ID (`\"slug\"` or `\"<component>::<slug>\"`).",
+          "type": "string"
+        },
+        "kind": {
+          "const": "constraint",
+          "default": "constraint",
+          "description": "Canonical entity kind of the referenced target.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "kind",
+        "id"
+      ],
+      "type": "object"
+    },
+    "DataIntegrity": {
+      "description": "Interface or State data trustworthiness (`trusted`, `validated`, or `untrusted`).",
+      "enum": [
+        "trusted",
+        "validated",
+        "untrusted"
+      ],
+      "type": "string"
+    },
+    "Decision": {
+      "description": "Active architectural choice in force today. Surfaced automatically for every entity in `governs`.",
+      "properties": {
+        "assumes": {
+          "description": "Unverified `Assumption`s this decision depends on.",
+          "items": {
+            "$ref": "#/definitions/AssumptionRef"
+          },
+          "type": "array"
+        },
+        "description": {
+          "description": "Ordering, enforcement points, partial failures or edge cases that `statement` leaves out; never restate `statement`. Explain a single file or symbol in its anchor `purpose` instead.",
+          "type": "string"
+        },
+        "governs": {
+          "description": "Non-empty list of entities shaped or constrained by this decision.",
+          "items": {
+            "$ref": "#/definitions/Ref"
+          },
+          "type": "array"
+        },
+        "id": {
+          "description": "Stable canonical `snake_case` identifier, unique within its `kind`.",
+          "type": "string"
+        },
+        "kind": {
+          "const": "decision",
+          "default": "decision",
+          "description": "Fixed discriminator set automatically by each concrete entity schema.",
+          "type": "string"
+        },
+        "motivated_by": {
+          "description": "`Requirement`, `Constraint`, `Invariant`, or `Tradeoff` refs driving this choice.",
+          "items": {
+            "$ref": "#/definitions/Ref"
+          },
+          "type": "array"
+        },
+        "rationale": {
+          "description": "Why this design exists (required on `Decision`, `Tradeoff`, and `Change`).",
+          "type": "string"
+        },
+        "rejected_alternatives": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "description": "Options a future engineer might propose again, keyed by slug. Each value names the concrete cost or failure that ruled the option out.",
+          "type": "object"
+        },
+        "statement": {
+          "description": "One present-tense, active-voice sentence of 10 to 25 words that names the mechanism and its consequence. Read the enforcing code before you write it.",
+          "type": "string"
+        },
+        "subtype": {
+          "description": "Optional specialization tag set by repo-local `.ael/ext/*.k` subclasses.",
+          "type": "string"
+        },
+        "title": {
+          "description": "Display name of two to six words in sentence case. Keep acronyms and proper nouns as spelled, such as WAL, SQLite or B-Tree.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "title",
+        "statement",
+        "id",
+        "kind",
+        "governs"
+      ],
+      "type": "object"
+    },
+    "DecisionRef": {
+      "description": "Ref to `Decision` (`ref.decision`).",
+      "properties": {
+        "id": {
+          "description": "Canonical entity ID (`\"slug\"` or `\"<component>::<slug>\"`).",
+          "type": "string"
+        },
+        "kind": {
+          "const": "decision",
+          "default": "decision",
+          "description": "Canonical entity kind of the referenced target.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "kind",
+        "id"
+      ],
+      "type": "object"
+    },
+    "Documented": {
+      "description": "Shared present-tense prose contract inherited by every core `Entity` and active `Change`.",
+      "properties": {
+        "description": {
+          "description": "Ordering, enforcement points, partial failures or edge cases that `statement` leaves out; never restate `statement`. Explain a single file or symbol in its anchor `purpose` instead.",
+          "type": "string"
+        },
+        "rationale": {
+          "description": "Why this design exists (required on `Decision`, `Tradeoff`, and `Change`).",
+          "type": "string"
+        },
+        "statement": {
+          "description": "One present-tense, active-voice sentence of 10 to 25 words that names the mechanism and its consequence. Read the enforcing code before you write it.",
+          "type": "string"
+        },
+        "title": {
+          "description": "Display name of two to six words in sentence case. Keep acronyms and proper nouns as spelled, such as WAL, SQLite or B-Tree.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "title",
+        "statement"
+      ],
+      "type": "object"
+    },
+    "Effect": {
+      "description": "Transitive runtime hazard tracked by `arch/forbidden-effect`.",
+      "enum": [
+        "blocking",
+        "allocates",
+        "io",
+        "unsafe"
+      ],
+      "type": "string"
+    },
+    "EffectSpec": {
+      "description": "Runtime effect contract declaring direct `has` and forbidden `forbids` hazards.",
+      "properties": {
+        "forbids": {
+          "description": "Hazards prohibited anywhere in the transitive call graph (including `Step.on_error`).",
+          "items": {
+            "$ref": "#/definitions/Effect"
+          },
+          "type": "array"
+        },
+        "has": {
+          "description": "Runtime hazards directly performed here (propagates upward to callers).",
+          "items": {
+            "$ref": "#/definitions/Effect"
+          },
+          "type": "array"
+        }
+      },
+      "type": "object"
+    },
+    "Entity": {
+      "description": "Base schema inherited by all 13 core AEL entity kinds (do not instantiate directly).",
+      "properties": {
+        "description": {
+          "description": "Ordering, enforcement points, partial failures or edge cases that `statement` leaves out; never restate `statement`. Explain a single file or symbol in its anchor `purpose` instead.",
+          "type": "string"
+        },
+        "id": {
+          "description": "Stable canonical `snake_case` identifier, unique within its `kind`.",
+          "type": "string"
+        },
+        "kind": {
+          "$ref": "#/definitions/EntityKind",
+          "description": "Fixed discriminator set automatically by each concrete entity schema."
+        },
+        "rationale": {
+          "description": "Why this design exists (required on `Decision`, `Tradeoff`, and `Change`).",
+          "type": "string"
+        },
+        "statement": {
+          "description": "One present-tense, active-voice sentence of 10 to 25 words that names the mechanism and its consequence. Read the enforcing code before you write it.",
+          "type": "string"
+        },
+        "subtype": {
+          "description": "Optional specialization tag set by repo-local `.ael/ext/*.k` subclasses.",
+          "type": "string"
+        },
+        "title": {
+          "description": "Display name of two to six words in sentence case. Keep acronyms and proper nouns as spelled, such as WAL, SQLite or B-Tree.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "title",
+        "statement",
+        "id",
+        "kind"
+      ],
+      "type": "object"
+    },
+    "EntityKind": {
+      "description": "Canonical entity kind discriminator across the 13 core AEL kinds.",
+      "enum": [
+        "requirement",
+        "constraint",
+        "invariant",
+        "measure",
+        "component",
+        "interface",
+        "state",
+        "operation",
+        "flow",
+        "config",
+        "decision",
+        "tradeoff",
+        "assumption"
+      ],
+      "type": "string"
+    },
+    "File": {
+      "description": "Exact repo-relative file anchor (`impl.file(...)`) for non-AST assets or whole-file proofs.",
+      "properties": {
+        "kind": {
+          "const": "file",
+          "default": "file",
+          "type": "string"
+        },
+        "path": {
+          "description": "Repo-relative file path with forward slashes (e.g. `\"Cargo.toml\"`). It must be a regular file. A path or symlink that leaves the repository is rejected.",
+          "type": "string"
+        },
+        "purpose": {
+          "description": "What this file provides or verifies; for a test file, name the exact test or assertion. Write it here, not in the entity `description`, so the note stays tied to its anchor.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "kind",
+        "path"
+      ],
+      "type": "object"
+    },
+    "Flow": {
+      "description": "Multi-component pipeline, reconciliation loop, periodic loop, or crash-recovery path.",
+      "properties": {
+        "description": {
+          "description": "Ordering, enforcement points, partial failures or edge cases that `statement` leaves out; never restate `statement`. Explain a single file or symbol in its anchor `purpose` instead.",
+          "type": "string"
+        },
+        "effects": {
+          "description": "Hazards declared or transitively forbidden across all steps and `on_error` handlers. A `ComponentRef` step is not looked inside, so its operations' effects are not checked.",
+          "oneOf": [
+            {
+              "items": {
+                "$ref": "#/definitions/Effect"
+              },
+              "type": "array"
+            },
+            {
+              "$ref": "#/definitions/EffectSpec"
+            }
+          ]
+        },
+        "id": {
+          "description": "Stable canonical `snake_case` identifier, unique within its `kind`.",
+          "type": "string"
+        },
+        "kind": {
+          "const": "flow",
+          "default": "flow",
+          "description": "Fixed discriminator set automatically by each concrete entity schema.",
+          "type": "string"
+        },
+        "mode": {
+          "$ref": "#/definitions/FlowMode",
+          "description": "Topology (`pipeline`, `reconcile`, `loop`, or `recovery`, which requires `recovers`)."
+        },
+        "preserves": {
+          "description": "`Invariant`s upheld by this flow's ordering or recovery semantics.",
+          "items": {
+            "$ref": "#/definitions/InvariantRef"
+          },
+          "type": "array"
+        },
+        "rationale": {
+          "description": "Why this design exists (required on `Decision`, `Tradeoff`, and `Change`).",
+          "type": "string"
+        },
+        "recovers": {
+          "description": "Entities restored to a safe state (required when `mode == \"recovery\"`).",
+          "items": {
+            "$ref": "#/definitions/Ref"
+          },
+          "type": "array"
+        },
+        "satisfies": {
+          "description": "`Requirement`s fulfilled by this flow.",
+          "items": {
+            "$ref": "#/definitions/RequirementRef"
+          },
+          "type": "array"
+        },
+        "statement": {
+          "description": "One present-tense, active-voice sentence of 10 to 25 words that names the mechanism and its consequence. Read the enforcing code before you write it.",
+          "type": "string"
+        },
+        "steps": {
+          "description": "Non-empty ordered steps (bare refs, prose strings, or `ael.Step(...)`).",
+          "items": {
+            "oneOf": [
+              {
+                "$ref": "#/definitions/OperationRef"
+              },
+              {
+                "$ref": "#/definitions/FlowRef"
+              },
+              {
+                "$ref": "#/definitions/ComponentRef"
+              },
+              {
+                "type": "string"
+              },
+              {
+                "$ref": "#/definitions/Step"
+              }
+            ]
+          },
+          "type": "array"
+        },
+        "subtype": {
+          "description": "Optional specialization tag set by repo-local `.ael/ext/*.k` subclasses.",
+          "type": "string"
+        },
+        "title": {
+          "description": "Display name of two to six words in sentence case. Keep acronyms and proper nouns as spelled, such as WAL, SQLite or B-Tree.",
+          "type": "string"
+        },
+        "trigger": {
+          "description": "Entry `Operation` or external event initiating the flow.",
+          "oneOf": [
+            {
+              "$ref": "#/definitions/OperationRef"
+            },
+            {
+              "type": "string"
+            }
+          ]
+        },
+        "watches": {
+          "description": "`State` entities observed to trigger `reconcile` or `loop` iterations.",
+          "items": {
+            "$ref": "#/definitions/StateRef"
+          },
+          "type": "array"
+        },
+        "when": {
+          "description": "Config gates under which this flow runs.",
+          "items": {
+            "$ref": "#/definitions/ConfigGate"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "title",
+        "statement",
+        "id",
+        "kind",
+        "mode",
+        "steps"
+      ],
+      "type": "object"
+    },
+    "FlowMode": {
+      "description": "Execution topology of a `Flow` (`recovery` requires `recovers`).",
+      "enum": [
+        "pipeline",
+        "reconcile",
+        "loop",
+        "recovery"
+      ],
+      "type": "string"
+    },
+    "FlowRef": {
+      "description": "Ref to `Flow` (`ref.flow`).",
+      "properties": {
+        "id": {
+          "description": "Canonical entity ID (`\"slug\"` or `\"<component>::<slug>\"`).",
+          "type": "string"
+        },
+        "kind": {
+          "const": "flow",
+          "default": "flow",
+          "description": "Canonical entity kind of the referenced target.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "kind",
+        "id"
+      ],
+      "type": "object"
+    },
+    "Forbid": {
+      "description": "Contextual `Component.forbids` edge linking a forbidden dependency to governing `per` rules or a `reason`.",
+      "properties": {
+        "per": {
+          "description": "Governing `Constraint`, `Invariant`, or `Decision` establishing this boundary.",
+          "items": {
+            "oneOf": [
+              {
+                "$ref": "#/definitions/ConstraintRef"
+              },
+              {
+                "$ref": "#/definitions/InvariantRef"
+              },
+              {
+                "$ref": "#/definitions/DecisionRef"
+              }
+            ]
+          },
+          "type": "array"
+        },
+        "reason": {
+          "description": "Concise explanation surfaced in `arch/forbidden-dep` diagnostics.",
+          "type": "string"
+        },
+        "target": {
+          "$ref": "#/definitions/ComponentRef"
+        }
+      },
+      "required": [
+        "target"
+      ],
+      "type": "object"
+    },
+    "Gap": {
+      "description": "Describe what is untested and what regression could escape.",
+      "properties": {
+        "reason": {
+          "description": "What remains untested and what regression could escape.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "reason"
+      ],
+      "type": "object"
+    },
+    "Glob": {
+      "description": "Repo-relative path glob claiming source files for a `Component` (`impl.glob(...)`; longest literal prefix wins).",
+      "properties": {
+        "kind": {
+          "const": "glob",
+          "default": "glob",
+          "type": "string"
+        },
+        "pattern": {
+          "description": "Repo-relative glob with `/` separators (e.g. `\"crates/storage/src/**\"`; no `./` or `/`).",
+          "type": "string"
+        },
+        "purpose": {
+          "description": "What the files under this glob provide. Write it here, not in the entity `description`, so the note stays tied to its anchor.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "kind",
+        "pattern"
+      ],
+      "type": "object"
+    },
+    "Interface": {
+      "description": "Named boundary contract: API surface, wire protocol, durable format, plugin ABI, or stream.",
+      "properties": {
+        "compatibility": {
+          "description": "Versioning, evolution, or deprecation contract (e.g. `\"semver 1.x\"`).",
+          "type": "string"
+        },
+        "delivery": {
+          "description": "Transport or messaging guarantee (e.g. `\"at-least-once\"`, `\"ordered per partition\"`).",
+          "type": "string"
+        },
+        "description": {
+          "description": "Ordering, enforcement points, partial failures or edge cases that `statement` leaves out; never restate `statement`. Explain a single file or symbol in its anchor `purpose` instead.",
+          "type": "string"
+        },
+        "id": {
+          "description": "Stable canonical `snake_case` identifier, unique within its `kind`.",
+          "type": "string"
+        },
+        "kind": {
+          "const": "interface",
+          "default": "interface",
+          "description": "Fixed discriminator set automatically by each concrete entity schema.",
+          "type": "string"
+        },
+        "mechanism": {
+          "$ref": "#/definitions/Mechanism",
+          "description": "Boundary form (`api`, `wire`, `format`, `plugin`, or `stream`); changes are breaking in `ael diff`."
+        },
+        "preserves": {
+          "description": "`Invariant`s guaranteed across every call or message on this interface.",
+          "items": {
+            "$ref": "#/definitions/InvariantRef"
+          },
+          "type": "array"
+        },
+        "rationale": {
+          "description": "Why this design exists (required on `Decision`, `Tradeoff`, and `Change`).",
+          "type": "string"
+        },
+        "statement": {
+          "description": "One present-tense, active-voice sentence of 10 to 25 words that names the mechanism and its consequence. Read the enforcing code before you write it.",
+          "type": "string"
+        },
+        "subtype": {
+          "description": "Optional specialization tag set by repo-local `.ael/ext/*.k` subclasses.",
+          "type": "string"
+        },
+        "title": {
+          "description": "Display name of two to six words in sentence case. Keep acronyms and proper nouns as spelled, such as WAL, SQLite or B-Tree.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "title",
+        "statement",
+        "id",
+        "kind",
+        "mechanism"
+      ],
+      "type": "object"
+    },
+    "InterfaceRef": {
+      "description": "Ref to `Interface` (`ref.interface`).",
+      "properties": {
+        "id": {
+          "description": "Canonical entity ID (`\"slug\"` or `\"<component>::<slug>\"`).",
+          "type": "string"
+        },
+        "kind": {
+          "const": "interface",
+          "default": "interface",
+          "description": "Canonical entity kind of the referenced target.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "kind",
+        "id"
+      ],
+      "type": "object"
+    },
+    "Invariant": {
+      "description": "Property that must always hold. Must be preserved by an in-scope entity (`arch/invariant-coverage`).",
+      "properties": {
+        "assumes": {
+          "description": "Unverified `Assumption`s this guarantee depends on.",
+          "items": {
+            "$ref": "#/definitions/AssumptionRef"
+          },
+          "type": "array"
+        },
+        "bounds": {
+          "description": "Quantitative thresholds backing this invariant.",
+          "items": {
+            "$ref": "#/definitions/Bound"
+          },
+          "type": "array"
+        },
+        "category": {
+          "$ref": "#/definitions/InvariantCategory",
+          "description": "Guarantee class (`safety` and `security` trigger `lint/unverified-invariant` without `verified_by` or `unverified`)."
+        },
+        "description": {
+          "description": "Ordering, enforcement points, partial failures or edge cases that `statement` leaves out; never restate `statement`. Explain a single file or symbol in its anchor `purpose` instead.",
+          "type": "string"
+        },
+        "id": {
+          "description": "Stable canonical `snake_case` identifier, unique within its `kind`.",
+          "type": "string"
+        },
+        "kind": {
+          "const": "invariant",
+          "default": "invariant",
+          "description": "Fixed discriminator set automatically by each concrete entity schema.",
+          "type": "string"
+        },
+        "rationale": {
+          "description": "Why this design exists (required on `Decision`, `Tradeoff`, and `Change`).",
+          "type": "string"
+        },
+        "scope": {
+          "description": "Non-empty list of entities over which this invariant holds.",
+          "items": {
+            "$ref": "#/definitions/Ref"
+          },
+          "type": "array"
+        },
+        "statement": {
+          "description": "One present-tense, active-voice sentence of 10 to 25 words that names the mechanism and its consequence. Read the enforcing code before you write it.",
+          "type": "string"
+        },
+        "subtype": {
+          "description": "Optional specialization tag set by repo-local `.ael/ext/*.k` subclasses.",
+          "type": "string"
+        },
+        "title": {
+          "description": "Display name of two to six words in sentence case. Keep acronyms and proper nouns as spelled, such as WAL, SQLite or B-Tree.",
+          "type": "string"
+        },
+        "when": {
+          "description": "Config gates restricting when this invariant is enforced.",
+          "items": {
+            "$ref": "#/definitions/ConfigGate"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "title",
+        "statement",
+        "id",
+        "kind",
+        "category",
+        "scope"
+      ],
+      "type": "object"
+    },
+    "InvariantCategory": {
+      "description": "Classification of an `Invariant` (`safety` and `security` require `verified_by`).",
+      "enum": [
+        "safety",
+        "security",
+        "consistency",
+        "liveness",
+        "budget"
+      ],
+      "type": "string"
+    },
+    "InvariantRef": {
+      "description": "Ref to `Invariant` (`ref.invariant`).",
+      "properties": {
+        "id": {
+          "description": "Canonical entity ID (`\"slug\"` or `\"<component>::<slug>\"`).",
+          "type": "string"
+        },
+        "kind": {
+          "const": "invariant",
+          "default": "invariant",
+          "description": "Canonical entity kind of the referenced target.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "kind",
+        "id"
+      ],
+      "type": "object"
+    },
+    "Item": {
+      "description": "Tracked backlog item linked to AEL entities and validated by `work/*` rules.",
+      "properties": {
+        "acceptance": {
+          "description": "Concrete exit criteria verifying the item is done.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "blocked_reason": {
+          "description": "Why the item is blocked (required when `status == \"blocked\"`).",
+          "type": "string"
+        },
+        "depends_on": {
+          "description": "Other `work.Item`s that must land before this item.",
+          "items": {
+            "$ref": "#/definitions/ItemRef"
+          },
+          "type": "array"
+        },
+        "id": {
+          "description": "Stable canonical `snake_case` item identifier.",
+          "type": "string"
+        },
+        "kind": {
+          "description": "Item class (default vocabulary: `WorkItemKind`; narrow or replace in `.ael/ext/`).",
+          "type": "string"
+        },
+        "links": {
+          "description": "External spec paths, issue URLs, or PR links.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "milestone": {
+          "$ref": "#/definitions/MilestoneRef",
+          "description": "Optional `work.Milestone` grouping (`work.milestone(\"<slug>\")`)."
+        },
+        "motivated_by": {
+          "description": "`Requirement`, `Invariant`, `Decision`, or `Assumption` refs driving this item.",
+          "items": {
+            "$ref": "#/definitions/Ref"
+          },
+          "type": "array"
+        },
+        "observed": {
+          "description": "Concrete evidence, failure mode, or repro motivating the item.",
+          "type": "string"
+        },
+        "plan": {
+          "description": "Proposed implementation approach or notes.",
+          "type": "string"
+        },
+        "priority": {
+          "description": "Priority tier (default vocabulary: `WorkPriority`; narrow or replace in `.ael/ext/`).",
+          "type": "string"
+        },
+        "revisit_when": {
+          "description": "Explicit gate for `deferred` or `research` items (required when `status == \"deferred\"`).",
+          "type": "string"
+        },
+        "statement": {
+          "description": "One concrete sentence stating the desired outcome.",
+          "type": "string"
+        },
+        "status": {
+          "default": "proposed",
+          "description": "Current lifecycle state (default vocabulary: `WorkStatus`; narrow or replace in `.ael/ext/`).",
+          "type": "string"
+        },
+        "targets": {
+          "description": "Core AEL entities this item fixes, hardens, or extends.",
+          "items": {
+            "$ref": "#/definitions/Ref"
+          },
+          "type": "array"
+        },
+        "title": {
+          "description": "Display name in sentence case.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "title",
+        "statement",
+        "kind",
+        "priority",
+        "status"
+      ],
+      "type": "object"
+    },
+    "ItemRef": {
+      "description": "Typed reference to a `work.Item` (`work.item(\"slug\")`).",
+      "properties": {
+        "id": {
+          "description": "Canonical `snake_case` item slug.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id"
+      ],
+      "type": "object"
+    },
+    "Measure": {
+      "description": "Named comparable quantity referenced by `Bound` or `TradeoffSide.measures`. Never place in `TradeoffSide.item`.",
+      "properties": {
+        "description": {
+          "description": "Ordering, enforcement points, partial failures or edge cases that `statement` leaves out; never restate `statement`. Explain a single file or symbol in its anchor `purpose` instead.",
+          "type": "string"
+        },
+        "id": {
+          "description": "Stable canonical `snake_case` identifier, unique within its `kind`.",
+          "type": "string"
+        },
+        "kind": {
+          "const": "measure",
+          "default": "measure",
+          "description": "Fixed discriminator set automatically by each concrete entity schema.",
+          "type": "string"
+        },
+        "rationale": {
+          "description": "Why this design exists (required on `Decision`, `Tradeoff`, and `Change`).",
+          "type": "string"
+        },
+        "scope": {
+          "description": "Non-empty list of entities where this quantity is observed or benchmarked.",
+          "items": {
+            "$ref": "#/definitions/Ref"
+          },
+          "type": "array"
+        },
+        "statement": {
+          "description": "One present-tense, active-voice sentence of 10 to 25 words that names the mechanism and its consequence. Read the enforcing code before you write it.",
+          "type": "string"
+        },
+        "subtype": {
+          "description": "Optional specialization tag set by repo-local `.ael/ext/*.k` subclasses.",
+          "type": "string"
+        },
+        "title": {
+          "description": "Display name of two to six words in sentence case. Keep acronyms and proper nouns as spelled, such as WAL, SQLite or B-Tree.",
+          "type": "string"
+        },
+        "unit": {
+          "description": "Non-empty unit used by all `Bound.limit` values (e.g. `\"ms\"`, `\"bytes\"`, `\"ops/s\"`).",
+          "type": "string"
+        }
+      },
+      "required": [
+        "title",
+        "statement",
+        "id",
+        "kind",
+        "scope",
+        "unit"
+      ],
+      "type": "object"
+    },
+    "MeasureRef": {
+      "description": "Ref to `Measure` (`ref.measure`).",
+      "properties": {
+        "id": {
+          "description": "Canonical entity ID (`\"slug\"` or `\"<component>::<slug>\"`).",
+          "type": "string"
+        },
+        "kind": {
+          "const": "measure",
+          "default": "measure",
+          "description": "Canonical entity kind of the referenced target.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "kind",
+        "id"
+      ],
+      "type": "object"
+    },
+    "Mechanism": {
+      "description": "Interface boundary form (`api`, `wire`, `format`, `plugin`, or `stream`).",
+      "enum": [
+        "api",
+        "wire",
+        "format",
+        "plugin",
+        "stream"
+      ],
+      "type": "string"
+    },
+    "Milestone": {
+      "description": "Named grouping for a release, horizon, or themed track of work items.",
+      "properties": {
+        "description": {
+          "description": "Optional scope notes or exit criteria beyond `statement`.",
+          "type": "string"
+        },
+        "id": {
+          "description": "Stable canonical `snake_case` milestone identifier.",
+          "type": "string"
+        },
+        "statement": {
+          "description": "One sentence stating the concrete goal of this milestone.",
+          "type": "string"
+        },
+        "target_window": {
+          "description": "Optional horizon or release window label (e.g. `\"horizon_1\"`, `\"post_eval_a\"`).",
+          "type": "string"
+        },
+        "title": {
+          "description": "Display name of two to eight words in sentence case.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "title",
+        "statement"
+      ],
+      "type": "object"
+    },
+    "MilestoneRef": {
+      "description": "Typed reference to a `work.Milestone` (`work.milestone(\"slug\")`).",
+      "properties": {
+        "id": {
+          "description": "Canonical `snake_case` milestone slug.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id"
+      ],
+      "type": "object"
+    },
+    "Operation": {
+      "description": "Coarse boundary entry point or operation family owned by a `Component` (`<comp>::<slug>`).",
+      "properties": {
+        "calls": {
+          "description": "Downstream `Operation`s invoked here (checked for uses, forbids, visibility, effects, taint).",
+          "items": {
+            "$ref": "#/definitions/OperationRef"
+          },
+          "type": "array"
+        },
+        "component": {
+          "$ref": "#/definitions/ComponentRef"
+        },
+        "description": {
+          "description": "Ordering, enforcement points, partial failures or edge cases that `statement` leaves out; never restate `statement`. Explain a single file or symbol in its anchor `purpose` instead.",
+          "type": "string"
+        },
+        "effects": {
+          "description": "Direct hazards list or `EffectSpec` with transitive `forbids`.",
+          "oneOf": [
+            {
+              "items": {
+                "$ref": "#/definitions/Effect"
+              },
+              "type": "array"
+            },
+            {
+              "$ref": "#/definitions/EffectSpec"
+            }
+          ]
+        },
+        "errors": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "description": "Map of error names/codes to failure conditions and caller semantics.",
+          "type": "object"
+        },
+        "id": {
+          "description": "Stable canonical `snake_case` identifier, unique within its `kind`.",
+          "type": "string"
+        },
+        "interface": {
+          "$ref": "#/definitions/InterfaceRef",
+          "description": "`Interface` through which callers invoke this operation."
+        },
+        "kind": {
+          "const": "operation",
+          "default": "operation",
+          "description": "Fixed discriminator set automatically by each concrete entity schema.",
+          "type": "string"
+        },
+        "post": {
+          "description": "Guarantees established on successful return.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "pre": {
+          "description": "Caller-side preconditions required before invocation.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "preserves": {
+          "description": "`Invariant`s actively upheld by this operation.",
+          "items": {
+            "$ref": "#/definitions/InvariantRef"
+          },
+          "type": "array"
+        },
+        "rationale": {
+          "description": "Why this design exists (required on `Decision`, `Tradeoff`, and `Change`).",
+          "type": "string"
+        },
+        "reads": {
+          "description": "`State` entities read here (checked against `State.access` and `Confidentiality`).",
+          "items": {
+            "$ref": "#/definitions/StateRef"
+          },
+          "type": "array"
+        },
+        "satisfies": {
+          "description": "`Requirement`s fulfilled by this operation.",
+          "items": {
+            "$ref": "#/definitions/RequirementRef"
+          },
+          "type": "array"
+        },
+        "statement": {
+          "description": "One present-tense, active-voice sentence of 10 to 25 words that names the mechanism and its consequence. Read the enforcing code before you write it.",
+          "type": "string"
+        },
+        "subtype": {
+          "description": "Optional specialization tag set by repo-local `.ael/ext/*.k` subclasses.",
+          "type": "string"
+        },
+        "title": {
+          "description": "Display name of two to six words in sentence case. Keep acronyms and proper nouns as spelled, such as WAL, SQLite or B-Tree.",
+          "type": "string"
+        },
+        "when": {
+          "description": "Config gates under which this operation is enabled.",
+          "items": {
+            "$ref": "#/definitions/ConfigGate"
+          },
+          "type": "array"
+        },
+        "writes": {
+          "description": "`State` entities mutated here (checked against `State.access` and `DataIntegrity`).",
+          "items": {
+            "$ref": "#/definitions/StateRef"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "title",
+        "statement",
+        "id",
+        "kind",
+        "component"
+      ],
+      "type": "object"
+    },
+    "OperationRef": {
+      "description": "Ref to `Operation` (`ref.component(...).operation(...)`).",
+      "properties": {
+        "id": {
+          "description": "Canonical entity ID (`\"slug\"` or `\"<component>::<slug>\"`).",
+          "type": "string"
+        },
+        "kind": {
+          "const": "operation",
+          "default": "operation",
+          "description": "Canonical entity kind of the referenced target.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "kind",
+        "id"
+      ],
+      "type": "object"
+    },
+    "Persistence": {
+      "description": "Durability tier of a `State` (`memory`, `disk`, `replicated`, or `kernel`).",
+      "enum": [
+        "memory",
+        "disk",
+        "replicated",
+        "kernel"
+      ],
+      "type": "string"
+    },
+    "Privilege": {
+      "description": "Component execution privilege tier (`privileged`, `internal`, or `untrusted`).",
+      "enum": [
+        "privileged",
+        "internal",
+        "untrusted"
+      ],
+      "type": "string"
+    },
+    "Ref": {
+      "description": "Typed handle referencing an AEL entity by `(kind, id)`. Construct via `import ael.ref`.",
+      "properties": {
+        "id": {
+          "description": "Canonical entity ID (`\"slug\"` or `\"<component>::<slug>\"`).",
+          "type": "string"
+        },
+        "kind": {
+          "$ref": "#/definitions/EntityKind",
+          "description": "Canonical entity kind of the referenced target."
+        }
+      },
+      "required": [
+        "kind",
+        "id"
+      ],
+      "type": "object"
+    },
+    "Requirement": {
+      "description": "Capability or outcome the system delivers today. Link via `satisfies`.",
+      "properties": {
+        "bounds": {
+          "description": "Quantitative SLOs or target thresholds referencing a `Measure`.",
+          "items": {
+            "$ref": "#/definitions/Bound"
+          },
+          "type": "array"
+        },
+        "description": {
+          "description": "Ordering, enforcement points, partial failures or edge cases that `statement` leaves out; never restate `statement`. Explain a single file or symbol in its anchor `purpose` instead.",
+          "type": "string"
+        },
+        "id": {
+          "description": "Stable canonical `snake_case` identifier, unique within its `kind`.",
+          "type": "string"
+        },
+        "kind": {
+          "const": "requirement",
+          "default": "requirement",
+          "description": "Fixed discriminator set automatically by each concrete entity schema.",
+          "type": "string"
+        },
+        "rationale": {
+          "description": "Why this design exists (required on `Decision`, `Tradeoff`, and `Change`).",
+          "type": "string"
+        },
+        "statement": {
+          "description": "One present-tense, active-voice sentence of 10 to 25 words that names the mechanism and its consequence. Read the enforcing code before you write it.",
+          "type": "string"
+        },
+        "subtype": {
+          "description": "Optional specialization tag set by repo-local `.ael/ext/*.k` subclasses.",
+          "type": "string"
+        },
+        "title": {
+          "description": "Display name of two to six words in sentence case. Keep acronyms and proper nouns as spelled, such as WAL, SQLite or B-Tree.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "title",
+        "statement",
+        "id",
+        "kind"
+      ],
+      "type": "object"
+    },
+    "RequirementRef": {
+      "description": "Ref to `Requirement` (`ref.requirement`).",
+      "properties": {
+        "id": {
+          "description": "Canonical entity ID (`\"slug\"` or `\"<component>::<slug>\"`).",
+          "type": "string"
+        },
+        "kind": {
+          "const": "requirement",
+          "default": "requirement",
+          "description": "Canonical entity kind of the referenced target.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "kind",
+        "id"
+      ],
+      "type": "object"
+    },
+    "State": {
+      "description": "Component-owned durable store, WAL, cache, stream, in-memory model, IR, pool, or state machine.",
+      "properties": {
+        "access": {
+          "$ref": "#/definitions/StateAccess",
+          "description": "Cross-component access policy enforced by `arch/state-access`."
+        },
+        "component": {
+          "$ref": "#/definitions/ComponentRef"
+        },
+        "concurrency": {
+          "$ref": "#/definitions/ConcurrencyModel",
+          "description": "Synchronization discipline protecting concurrent access."
+        },
+        "consistency": {
+          "description": "Consistency model exposed to readers (e.g. `\"linearizable\"`, `\"snapshot\"`).",
+          "type": "string"
+        },
+        "derived_from": {
+          "$ref": "#/definitions/StateRef",
+          "description": "Authoritative upstream `State` this cache, index, or projection derives from."
+        },
+        "description": {
+          "description": "Ordering, enforcement points, partial failures or edge cases that `statement` leaves out; never restate `statement`. Explain a single file or symbol in its anchor `purpose` instead.",
+          "type": "string"
+        },
+        "form": {
+          "$ref": "#/definitions/StateForm",
+          "description": "Archetype (`store`, `log`, `stream`, `cache`, `model`, `ir`, `pool`); `\"cache\"` requires `invalidation`."
+        },
+        "id": {
+          "description": "Stable canonical `snake_case` identifier, unique within its `kind`.",
+          "type": "string"
+        },
+        "invalidation": {
+          "description": "Stale-entry invalidation/eviction policy (required when `form == \"cache\"`).",
+          "type": "string"
+        },
+        "kind": {
+          "const": "state",
+          "default": "state",
+          "description": "Fixed discriminator set automatically by each concrete entity schema.",
+          "type": "string"
+        },
+        "persistence": {
+          "$ref": "#/definitions/Persistence",
+          "description": "Durability tier (`memory`, `disk`, `replicated`, or `kernel`)."
+        },
+        "phases": {
+          "description": "Ordered state-machine phase names (required when `transitions` is declared).",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "preserves": {
+          "description": "`Invariant`s upheld by this state's durability or transition rules.",
+          "items": {
+            "$ref": "#/definitions/InvariantRef"
+          },
+          "type": "array"
+        },
+        "rationale": {
+          "description": "Why this design exists (required on `Decision`, `Tradeoff`, and `Change`).",
+          "type": "string"
+        },
+        "statement": {
+          "description": "One present-tense, active-voice sentence of 10 to 25 words that names the mechanism and its consequence. Read the enforcing code before you write it.",
+          "type": "string"
+        },
+        "subtype": {
+          "description": "Optional specialization tag set by repo-local `.ael/ext/*.k` subclasses.",
+          "type": "string"
+        },
+        "title": {
+          "description": "Display name of two to six words in sentence case. Keep acronyms and proper nouns as spelled, such as WAL, SQLite or B-Tree.",
+          "type": "string"
+        },
+        "transitions": {
+          "description": "Legal phase transitions whose endpoints belong to `phases`.",
+          "items": {
+            "$ref": "#/definitions/Transition"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "title",
+        "statement",
+        "id",
+        "kind",
+        "component",
+        "form",
+        "persistence",
+        "access"
+      ],
+      "type": "object"
+    },
+    "StateAccess": {
+      "description": "Cross-component `State` access policy (`arch/state-access`).",
+      "enum": [
+        "owner_only",
+        "shared_read",
+        "shared_write"
+      ],
+      "type": "string"
+    },
+    "StateForm": {
+      "description": "Structural archetype of a `State` (`cache` requires `invalidation`).",
+      "enum": [
+        "store",
+        "log",
+        "stream",
+        "cache",
+        "model",
+        "ir",
+        "pool"
+      ],
+      "type": "string"
+    },
+    "StateRef": {
+      "description": "Ref to `State` (`ref.component(...).state(...)`).",
+      "properties": {
+        "id": {
+          "description": "Canonical entity ID (`\"slug\"` or `\"<component>::<slug>\"`).",
+          "type": "string"
+        },
+        "kind": {
+          "const": "state",
+          "default": "state",
+          "description": "Canonical entity kind of the referenced target.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "kind",
+        "id"
+      ],
+      "type": "object"
+    },
+    "Step": {
+      "description": "Qualified `Flow.steps` entry attaching an `action` summary and/or `on_error` recovery target.",
+      "properties": {
+        "action": {
+          "description": "Concise present-tense description of what `target` does at this step.",
+          "type": "string"
+        },
+        "on_error": {
+          "description": "Fallback `Operation` or recovery `Flow` invoked on failure.",
+          "oneOf": [
+            {
+              "$ref": "#/definitions/OperationRef"
+            },
+            {
+              "$ref": "#/definitions/FlowRef"
+            }
+          ]
+        },
+        "target": {
+          "oneOf": [
+            {
+              "$ref": "#/definitions/OperationRef"
+            },
+            {
+              "$ref": "#/definitions/FlowRef"
+            },
+            {
+              "$ref": "#/definitions/ComponentRef"
+            }
+          ]
+        }
+      },
+      "required": [
+        "target"
+      ],
+      "type": "object"
+    },
+    "Symbol": {
+      "description": "Tree-sitter AST symbol anchor (`impl.symbol(...)`); prefer qualified names like `\"wal::append\"` or `\"pkg.Handler\"`.",
+      "properties": {
+        "file": {
+          "description": "Repo-relative file to search in. Use it to pick between duplicate names, or to anchor code in a file another component owns.",
+          "type": "string"
+        },
+        "kind": {
+          "const": "symbol",
+          "default": "symbol",
+          "type": "string"
+        },
+        "name": {
+          "description": "Symbol name or qualified suffix (`::` or `.` for Go/Python/TS), unique in scope. A method needs at least `Type::method`; a bare method name never matches.",
+          "type": "string"
+        },
+        "purpose": {
+          "description": "What this symbol does for the entity: guard, entrypoint, state holder or regression test. Write it here, not in the entity `description`, so the note stays tied to its anchor.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "kind",
+        "name"
+      ],
+      "type": "object"
+    },
+    "Tradeoff": {
+      "description": "Structural tension between competing commitments. Requires at least one `improves` and one `degrades` side.",
+      "properties": {
+        "assumes": {
+          "description": "Unverified `Assumption`s under which this tradeoff holds.",
+          "items": {
+            "$ref": "#/definitions/AssumptionRef"
+          },
+          "type": "array"
+        },
+        "description": {
+          "description": "Ordering, enforcement points, partial failures or edge cases that `statement` leaves out; never restate `statement`. Explain a single file or symbol in its anchor `purpose` instead.",
+          "type": "string"
+        },
+        "id": {
+          "description": "Stable canonical `snake_case` identifier, unique within its `kind`.",
+          "type": "string"
+        },
+        "kind": {
+          "const": "tradeoff",
+          "default": "tradeoff",
+          "description": "Fixed discriminator set automatically by each concrete entity schema.",
+          "type": "string"
+        },
+        "rationale": {
+          "description": "Why this design exists (required on `Decision`, `Tradeoff`, and `Change`).",
+          "type": "string"
+        },
+        "sides": {
+          "description": "At least two distinct commitments with at least one `improves` and one `degrades`.",
+          "items": {
+            "$ref": "#/definitions/TradeoffSide"
+          },
+          "type": "array"
+        },
+        "statement": {
+          "description": "One present-tense, active-voice sentence of 10 to 25 words that names the mechanism and its consequence. Read the enforcing code before you write it.",
+          "type": "string"
+        },
+        "subtype": {
+          "description": "Optional specialization tag set by repo-local `.ael/ext/*.k` subclasses.",
+          "type": "string"
+        },
+        "title": {
+          "description": "Display name of two to six words in sentence case. Keep acronyms and proper nouns as spelled, such as WAL, SQLite or B-Tree.",
+          "type": "string"
+        },
+        "via": {
+          "description": "Components, operations, states, or configs mediating this tension.",
+          "items": {
+            "$ref": "#/definitions/Ref"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "title",
+        "statement",
+        "id",
+        "kind",
+        "sides"
+      ],
+      "type": "object"
+    },
+    "TradeoffDirection": {
+      "description": "Whether a `TradeoffSide` improves or degrades a commitment.",
+      "enum": [
+        "improves",
+        "degrades"
+      ],
+      "type": "string"
+    },
+    "TradeoffRef": {
+      "description": "Ref to `Tradeoff` (`ref.tradeoff`).",
+      "properties": {
+        "id": {
+          "description": "Canonical entity ID (`\"slug\"` or `\"<component>::<slug>\"`).",
+          "type": "string"
+        },
+        "kind": {
+          "const": "tradeoff",
+          "default": "tradeoff",
+          "description": "Canonical entity kind of the referenced target.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "kind",
+        "id"
+      ],
+      "type": "object"
+    },
+    "TradeoffSide": {
+      "description": "One commitment improved or degraded along a `Tradeoff`. Put `MeasureRef`s in `measures`, never `item`.",
+      "properties": {
+        "direction": {
+          "$ref": "#/definitions/TradeoffDirection",
+          "description": "`\"improves\"` or `\"degrades\"`."
+        },
+        "explanation": {
+          "description": "Concrete explanation of how the design improves or degrades `item`.",
+          "type": "string"
+        },
+        "item": {
+          "description": "Distinct commitment (`Requirement`, `Constraint`, or `Invariant`) affected on this side.",
+          "oneOf": [
+            {
+              "$ref": "#/definitions/RequirementRef"
+            },
+            {
+              "$ref": "#/definitions/ConstraintRef"
+            },
+            {
+              "$ref": "#/definitions/InvariantRef"
+            }
+          ]
+        },
+        "measures": {
+          "description": "`Measure`s quantifying this side's magnitude.",
+          "items": {
+            "$ref": "#/definitions/MeasureRef"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "item",
+        "direction",
+        "explanation"
+      ],
+      "type": "object"
+    },
+    "Transition": {
+      "description": "Typed state-machine edge between two declared `State.phases`, triggered by authorized `Operation`s.",
+      "properties": {
+        "condition": {
+          "description": "Guard predicate or precondition required for the transition.",
+          "type": "string"
+        },
+        "from": {
+          "description": "Origin phase name (must appear in `State.phases`).",
+          "type": "string"
+        },
+        "to": {
+          "description": "Destination phase name (must appear in `State.phases`).",
+          "type": "string"
+        },
+        "via": {
+          "description": "Non-empty list of `Operation`s authorized to perform this transition.",
+          "items": {
+            "$ref": "#/definitions/OperationRef"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "from",
+        "to",
+        "via"
+      ],
+      "type": "object"
+    },
+    "Use": {
+      "description": "Contextual `Component.uses` edge naming `purpose`, crossed `via` interfaces, or target-owned `parts`.",
+      "properties": {
+        "parts": {
+          "description": "Target-owned `Operation`, `State`, or `Config` parts relied on.",
+          "items": {
+            "oneOf": [
+              {
+                "$ref": "#/definitions/OperationRef"
+              },
+              {
+                "$ref": "#/definitions/StateRef"
+              },
+              {
+                "$ref": "#/definitions/ConfigRef"
+              }
+            ]
+          },
+          "type": "array"
+        },
+        "purpose": {
+          "description": "Concise present-tense explanation of why the caller depends on `target`.",
+          "type": "string"
+        },
+        "target": {
+          "$ref": "#/definitions/ComponentRef"
+        },
+        "via": {
+          "description": "Interfaces implemented by `target` (or its subtree) crossed by this dependency.",
+          "items": {
+            "$ref": "#/definitions/InterfaceRef"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "target"
+      ],
+      "type": "object"
+    },
+    "View": {
+      "description": "Named compile-cached query view evaluated once during KCL compilation and queried via `ael query --view`.",
+      "properties": {
+        "description": {
+          "description": "Short one-line description of what this view selects.",
+          "type": "string"
+        },
+        "name": {
+          "description": "Unique view identifier (e.g. `\"work.ready\"` or `\"p0_queue\"`).",
+          "type": "string"
+        },
+        "records": {
+          "description": "List of entity, pack, or custom record dicts produced by a native KCL comprehension.",
+          "type": "array"
+        }
+      },
+      "required": [
+        "name",
+        "records"
+      ],
+      "type": "object"
+    },
+    "Visibility": {
+      "description": "Component encapsulation boundary (`public` or `internal` to `parent` subtree).",
+      "enum": [
+        "public",
+        "internal"
+      ],
+      "type": "string"
+    },
+    "Waiver": {
+      "description": "Scoped, self-expiring exemption for one explicit waivable rule slug inside an active `Change`.",
+      "properties": {
+        "reason": {
+          "description": "Non-empty explanation of why the temporary violation is acceptable and what removes it.",
+          "type": "string"
+        },
+        "rule": {
+          "description": "Single explicit waivable rule slug (e.g. `\"arch/forbidden-dep\"`; run `ael doc rules`).",
+          "type": "string"
+        },
+        "scope": {
+          "description": "Non-empty list of exempted entities (a `ComponentRef` covers its owned sub-entities).",
+          "items": {
+            "$ref": "#/definitions/Ref"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "rule",
+        "scope",
+        "reason"
+      ],
+      "type": "object"
+    },
+    "WorkItemKind": {
+      "description": "Default item classification vocabulary for `work.Item`.",
+      "enum": [
+        "bug",
+        "feature",
+        "chore",
+        "research"
+      ],
+      "type": "string"
+    },
+    "WorkPriority": {
+      "description": "Default priority tier vocabulary for `work.Item` (`p0` highest through `p3`).",
+      "enum": [
+        "p0",
+        "p1",
+        "p2",
+        "p3"
+      ],
+      "type": "string"
+    },
+    "WorkStatus": {
+      "description": "Default lifecycle state vocabulary for `work.Item`.",
+      "enum": [
+        "proposed",
+        "ready",
+        "in_progress",
+        "blocked",
+        "deferred",
+        "done"
+      ],
+      "type": "string"
+    },
+    "ael_impl_bind_Label": {
+      "description": "Inline `@ael-label <tag>` source marker anchor (`impl.label(...)`) hashed into `.ael/ael.lock`.",
+      "properties": {
+        "kind": {
+          "const": "label",
+          "default": "label",
+          "type": "string"
+        },
+        "purpose": {
+          "description": "What the labeled section enforces. Write it here, not in the entity `description`, so the note stays tied to its anchor.",
+          "type": "string"
+        },
+        "tag": {
+          "description": "Exact tag matching `// @ael-label <tag>` (or `# @ael-label <tag>` in Python).",
+          "type": "string"
+        }
+      },
+      "required": [
+        "kind",
+        "tag"
+      ],
+      "type": "object"
+    },
+    "security_security_label_Label": {
+      "description": "Attaches `privilege`, `integrity`, `confidentiality`, or `sanitizes` annotations to an entity (`security/taint`).",
+      "properties": {
+        "confidentiality": {
+          "$ref": "#/definitions/Confidentiality",
+          "description": "Data sensitivity (`Interface` or `State` targets only; `\"secret\"` blocks `\"untrusted\"` callers). Unset means `\"internal\"`."
+        },
+        "integrity": {
+          "$ref": "#/definitions/DataIntegrity",
+          "description": "Data trustworthiness (`Interface` or `State` targets only; `\"untrusted\"` marks a taint source). Unset means `\"trusted\"`. Only state bound here as `\"validated\"` or `\"trusted\"` is protected from untrusted writes."
+        },
+        "privilege": {
+          "$ref": "#/definitions/Privilege",
+          "description": "Execution privilege tier (`Component` targets only; defaults to `\"internal\"`)."
+        },
+        "sanitizes": {
+          "description": "In-scope `\"security\"`/`\"safety\"` `Invariant`s enforced by an `Operation` to discharge taint. Only `sanitizes` clears taint; `preserves` does not.",
+          "items": {
+            "$ref": "#/definitions/InvariantRef"
+          },
+          "type": "array"
+        },
+        "target": {
+          "$ref": "#/definitions/Ref"
+        }
+      },
+      "required": [
+        "target"
+      ],
+      "type": "object"
+    }
+  },
+  "description": "Lossless JSON Schema projection of AEL's KCL ontology. Generated by ael_kcl::extract_ontology_json_schema; never edit by hand.",
+  "title": "AEL ontology (generated from schema/**/*.k)"
+}

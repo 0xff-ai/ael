@@ -3,6 +3,7 @@
 // the dependencies it forbids, its extension fields, what references it and its trust. A
 // reference here moves the reader's place to that entity. It fetches the context envelope to
 // resolve the anchors.
+
 import { PushPinIcon, PushPinSlashIcon, XIcon } from '@phosphor-icons/react';
 import type { ReactNode } from 'react';
 import { keyOf } from '../ael/keys';
@@ -18,6 +19,8 @@ import {
   Mono,
   useScope,
 } from '../atoms';
+import { linkedTo, packsFor } from '../packs/model';
+import { RecordNotes } from '../packs/ui/RecordNotes';
 import { FieldValue } from './FieldValue';
 import { classifyFields, fieldLabel } from './fields';
 import { RefList } from './layout';
@@ -173,6 +176,8 @@ export function GroundingCard({
   const hasCode =
     binding !== undefined && (binding.code?.length ?? 0) + (binding.owns?.length ?? 0) > 0;
   const verifiers = binding?.verified_by ?? [];
+  const { graph } = useScope();
+  const packs = packsFor(graph);
   return (
     <article
       aria-label={`Grounding of ${title.text}`}
@@ -244,6 +249,11 @@ export function GroundingCard({
               </div>
             ))}
           </dl>
+        </Part>
+      )}
+      {linkedTo(packs, graph, key).length > 0 && (
+        <Part label="Records">
+          <RecordNotes entity={key} limit={6} label={false} />
         </Part>
       )}
       {incoming.length > 0 && (
