@@ -254,7 +254,7 @@ ael.Flow("check_pipeline") {
             action = "Run 3-pass KCL compiler with import isolation, timeout cap, and portable cache."
         }
         ael.Step(ref.component("ael_model").operation("build_and_check_graph")) {
-            action = "Build BTreeMap Graph and evaluate all static spec, arch, security, and lint rules."
+            action = "Build BTreeMap Graph and evaluate all static spec, arch, security, work, and lint rules."
         }
         ael.Step(ref.component("ael_ast").operation("extract_and_index")) {
             action = "Parse source and test files in parallel with Tree-sitter to build SymbolIndex and VerificationIndex."
@@ -367,7 +367,7 @@ ael.Component("workbench") {
 ael.Component("ael_model") {
     title = "AEL Model"
     parent = ref.component("core")
-    statement = "KCL-agnostic domain IR, semantic graph, 29 static rules, rename-aware diff, waiver engine, and lockfile schema."
+    statement = "KCL-agnostic domain IR, semantic graph, 33 static rules, rename-aware diff, waiver engine, and lockfile schema."
     forbids = [
         ael.Forbid(ref.component("ael_ast")) { per = [ref.decision("six_crate_workspace")] }
         ael.Forbid(ref.component("ael_kcl")) { per = [ref.decision("six_crate_workspace")] }
@@ -657,7 +657,7 @@ ael.Component("zod") {
 # ---------------------------------------------------------------------------
 
 impl.Bind(ref.component("ael_model")) {
-    owns = [impl.glob("crates/ael-model/src/**", purpose = "Domain IR, semantic graph, 29 rules, diff, waivers, and lockfile schema.")]
+    owns = [impl.glob("crates/ael-model/src/**", purpose = "Domain IR, semantic graph, 33 rules, diff, waivers, and lockfile schema.")]
 }
 
 impl.Bind(ref.component("ael_ast")) {

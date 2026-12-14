@@ -10,15 +10,15 @@
 //! - **Pass 3**: Separately evaluate `.ael/changes/*.k` (`change.Change.instances(True)`), then
 //!   build [`Graph::build_with_overlays`].
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
 use ael_model::{
-    Change, Diagnostic, Entity, EntityKey, Graph, ImplBinding, PackId, Rule, SecurityBinding,
-    Severity, SourceLoc, Workspace,
+    Change, CompiledView, Diagnostic, Entity, EntityKey, Graph, ImplBinding, PackId, PackRecord,
+    QueryRecord, Rule, SecurityBinding, Severity, SourceLoc, WorkItem, WorkMilestone, Workspace,
 };
 use anyhow::{Context, Result, anyhow, bail};
 use fs_err as fs;
@@ -30,8 +30,10 @@ use serde_json::Value;
 
 use crate::KclError;
 use crate::cache::Snapshot;
-use crate::codegen::{KCL_EDITION, materialize_ontology, materialize_packs, prune_gen_dir};
-use crate::discovery::{DiscoveredEntity, SchemaHierarchy};
+use crate::codegen::{
+    KCL_EDITION, PACK_SCHEMAS, materialize_ontology, materialize_packs, prune_gen_dir,
+};
+use crate::discovery::{DiscoveredEntity, DiscoveredPackRecord, SchemaHierarchy};
 use crate::isolation::KCL_STDLIB_PACKAGES;
 use crate::layout::{
     KclManifest, ParsedBatch, ParsedModule, PreparedWorkspace, WorkspaceLayout, ensure_gen_dir,
@@ -269,7 +271,9 @@ pub fn load_ignore_patterns(ael_dir: &Path) -> Result<Vec<String>> {
 struct LiveEvalBundle {
     entities: Vec<Value>,
     impl_binds: Vec<(Value, SourceLoc)>,
-    security_binds: Vec<(Value, SourceLoc)>,
+    pack_raw: Vec<(PackId, &'static str, Value, SourceLoc)>,
+    views: Vec<Value>,
+    builtin_views: Vec<Value>,
 }
 
 const LIVE_BUNDLE_SELECTOR: &str = "ael_live_bundle";
@@ -327,6 +331,7 @@ impl WorkspaceLayout {
 
         let hierarchy = SchemaHierarchy::from_modules(&live_and_ext.modules);
         let discovered = hierarchy.discover_entities(&live_and_ext.modules, &mut diagnostics);
+        let discovered_pack_records = hierarchy.discover_pack_records(&live_and_ext.modules);
         if diagnostics
             .iter()
             .any(|d| d.severity == Severity::Error && d.rule != Rule::SpecSchema)
@@ -372,7 +377,16 @@ impl WorkspaceLayout {
                 .collect()
         };
 
-        let (entities, impl_binds, security_binds) = decode_live_bundle(bundle, discovered)?;
+        let (
+            entities,
+            impl_binds,
+            security_binds,
+            work_milestones,
+            work_items,
+            pack_records,
+            raw_views,
+            raw_builtin_views,
+        ) = decode_live_bundle(bundle, discovered, discovered_pack_records)?;
 
         // Pass 3: Evaluate active change files with `.gen/ael` in scope.
         let active_changes =
@@ -380,13 +394,17 @@ impl WorkspaceLayout {
 
         dedup_schema_diagnostics(&mut diagnostics);
 
-        let mut graph = Graph::build_with_overlays(
+        let mut graph = Graph::build_with_pack_records(
             entities,
             impl_binds,
             security_binds,
+            work_milestones,
+            work_items,
+            pack_records,
             prepared.enabled_packs.clone(),
             diagnostics,
         );
+        graph.views = finalize_compiled_views(&graph, raw_views, raw_builtin_views);
         if !failed_dir_keys.is_empty() {
             suppress_cascading_unresolved_refs(&mut graph.diagnostics, &failed_dir_keys);
         }
@@ -497,14 +515,35 @@ enum KclExecOutput {
 
 impl PreparedWorkspace {
     fn materialize_live_collector(&self) -> Result<PathBuf> {
-        let has_security = self.enabled_packs.contains(&PackId::Security);
-        let source = if has_security {
-            "import ael\nimport ael.impl\nimport packs.security as security\n\nael_live_bundle = {\n    entities = ael.Entity.instances(True)\n    impl_binds = impl.Bind.instances(True)\n    security_binds = security.Label.instances(True)\n}\n"
-        } else {
-            "import ael\nimport ael.impl\n\nael_live_bundle = {\n    entities = ael.Entity.instances(True)\n    impl_binds = impl.Bind.instances(True)\n}\n"
-        };
+        let mut source = String::from("import ael\nimport ael.impl\n");
+        let mut imported = BTreeSet::new();
+        for spec in PACK_SCHEMAS {
+            if self.enabled_packs.contains(&spec.pack) && imported.insert(spec.kcl_import) {
+                let _ = writeln!(source, "import {} as {}", spec.kcl_import, spec.kcl_alias);
+            }
+        }
+        let has_work = self.enabled_packs.contains(&PackId::Work);
+        if has_work {
+            source.push_str(
+                "\n_work_items = work.Item.instances(True)\n_work_done_ids = [i.id for i in _work_items if i.status == \"done\"]\n",
+            );
+        }
+        source.push_str(
+            "\nael_live_bundle = {\n    entities = ael.Entity.instances(True)\n    impl_binds = impl.Bind.instances(True)\n    views = ael.View.instances(True)\n",
+        );
+        if has_work {
+            source.push_str(
+                "    builtin_views = [\n        {\n            name = \"work.ready\"\n            description = \"Open work items whose depends_on are all done.\"\n            records = [i for i in _work_items if i.status in [\"ready\", \"proposed\"] and len([d for d in (i.depends_on or []) if d.id not in _work_done_ids]) == 0]\n        }\n    ]\n",
+            );
+        }
+        for spec in PACK_SCHEMAS {
+            if self.enabled_packs.contains(&spec.pack) {
+                let _ = writeln!(source, "    {} = {}", spec.bundle_key, spec.kcl_expr);
+            }
+        }
+        source.push_str("}\n");
         let path = self.gen_dir.join("_collect.k");
-        write_if_changed(&path, source)?;
+        write_if_changed(&path, &source)?;
         Ok(path)
     }
 
@@ -665,10 +704,21 @@ impl PreparedWorkspace {
                     .impl_binds
                     .extend(arr.into_iter().map(|v| (v, dir_loc.clone())));
             }
-            if let Some(Value::Array(arr)) = obj.remove("security_binds") {
-                combined
-                    .security_binds
-                    .extend(arr.into_iter().map(|v| (v, dir_loc.clone())));
+            if let Some(Value::Array(arr)) = obj.remove("views") {
+                combined.views.extend(arr);
+            }
+            if let Some(Value::Array(arr)) = obj.remove("builtin_views") {
+                combined.builtin_views.extend(arr);
+            }
+            for spec in PACK_SCHEMAS {
+                if self.enabled_packs.contains(&spec.pack)
+                    && let Some(Value::Array(arr)) = obj.remove(spec.bundle_key)
+                {
+                    combined.pack_raw.extend(
+                        arr.into_iter()
+                            .map(|v| (spec.pack, spec.base_schema, v, dir_loc.clone())),
+                    );
+                }
             }
         }
 
@@ -740,14 +790,44 @@ impl PreparedWorkspace {
     }
 }
 
+type DecodedLiveBundle = (
+    Vec<Entity>,
+    Vec<ImplBinding>,
+    Vec<SecurityBinding>,
+    Vec<WorkMilestone>,
+    Vec<WorkItem>,
+    Vec<PackRecord>,
+    Vec<Value>,
+    Vec<Value>,
+);
+
 fn decode_live_bundle(
     bundle: LiveEvalBundle,
     discovered: Vec<DiscoveredEntity>,
-) -> Result<(Vec<Entity>, Vec<ImplBinding>, Vec<SecurityBinding>)> {
+    discovered_pack_records: Vec<DiscoveredPackRecord>,
+) -> Result<DecodedLiveBundle> {
     let mut loc_map: BTreeMap<EntityKey, SourceLoc> = discovered
         .into_iter()
         .map(|item| (item.key, item.loc))
         .collect();
+
+    let mut pack_by_id: BTreeMap<(&'static str, String), VecDeque<(String, SourceLoc)>> =
+        BTreeMap::new();
+    let mut pack_by_target: BTreeMap<(&'static str, String), VecDeque<(String, SourceLoc)>> =
+        BTreeMap::new();
+    for rec in discovered_pack_records {
+        if let Some(id) = rec.id {
+            pack_by_id
+                .entry((rec.base_schema, id))
+                .or_default()
+                .push_back((rec.schema, rec.loc));
+        } else if let Some(target_id) = rec.target_id {
+            pack_by_target
+                .entry((rec.base_schema, target_id))
+                .or_default()
+                .push_back((rec.schema, rec.loc));
+        }
+    }
 
     let mut entities = Vec::with_capacity(bundle.entities.len());
     for val in bundle.entities {
@@ -768,15 +848,154 @@ fn decode_live_bundle(
         impl_binds.push(bind);
     }
 
-    let mut security_binds = Vec::with_capacity(bundle.security_binds.len());
-    for (val, loc) in bundle.security_binds {
-        let mut bind: SecurityBinding = serde_json::from_value(val)
-            .map_err(|err| anyhow!("decoding security.Label from KCL output: {err}"))?;
-        bind.loc = Some(loc);
-        security_binds.push(bind);
+    let mut security_binds = Vec::new();
+    let mut work_milestones = Vec::new();
+    let mut work_items = Vec::new();
+    let mut pack_records = Vec::with_capacity(bundle.pack_raw.len());
+
+    for (pack, base_schema, val, fallback_loc) in bundle.pack_raw {
+        let matched = val
+            .get("id")
+            .and_then(Value::as_str)
+            .filter(|id| !id.is_empty())
+            .and_then(|id| pack_by_id.get_mut(&(base_schema, id.to_owned())))
+            .and_then(VecDeque::pop_front)
+            .or_else(|| {
+                let target = val
+                    .get("target")?
+                    .get("id")?
+                    .as_str()
+                    .filter(|id| !id.is_empty())?;
+                pack_by_target
+                    .get_mut(&(base_schema, target.to_owned()))?
+                    .pop_front()
+            });
+        let (schema, loc) = matched.unwrap_or_else(|| (base_schema.to_owned(), fallback_loc));
+
+        match base_schema {
+            "security.Label" => {
+                let mut bind: SecurityBinding = serde::Deserialize::deserialize(&val)
+                    .map_err(|err| anyhow!("decoding security.Label from KCL output: {err}"))?;
+                bind.loc = Some(loc.clone());
+                security_binds.push(bind);
+            }
+            "work.Milestone" => {
+                let mut ms: WorkMilestone = serde::Deserialize::deserialize(&val)
+                    .map_err(|err| anyhow!("decoding work.Milestone from KCL output: {err}"))?;
+                ms.loc = Some(loc.clone());
+                work_milestones.push(ms);
+            }
+            "work.Item" => {
+                let mut item: WorkItem = serde::Deserialize::deserialize(&val)
+                    .map_err(|err| anyhow!("decoding work.Item from KCL output: {err}"))?;
+                item.loc = Some(loc.clone());
+                work_items.push(item);
+            }
+            _ => {}
+        }
+
+        let raw_obj = match val {
+            Value::Object(raw) => raw,
+            _ => Default::default(),
+        };
+        pack_records.push(PackRecord::from_raw(
+            pack,
+            schema,
+            base_schema,
+            raw_obj,
+            Some(loc),
+        ));
     }
 
-    Ok((entities, impl_binds, security_binds))
+    Ok((
+        entities,
+        impl_binds,
+        security_binds,
+        work_milestones,
+        work_items,
+        pack_records,
+        bundle.views,
+        bundle.builtin_views,
+    ))
+}
+
+fn finalize_compiled_views(
+    graph: &Graph,
+    raw_user_views: Vec<Value>,
+    raw_builtin_views: Vec<Value>,
+) -> BTreeMap<String, CompiledView> {
+    let mut views = compile_views(graph, raw_builtin_views);
+    // Repo-defined `ael.View(...)` overrides any built-in view of the same name.
+    views.extend(compile_views(graph, raw_user_views));
+    views
+}
+
+fn compile_views(graph: &Graph, raw_views: Vec<Value>) -> BTreeMap<String, CompiledView> {
+    let mut out = BTreeMap::new();
+    for val in raw_views {
+        let Value::Object(mut obj) = val else {
+            continue;
+        };
+        let records = obj.remove("records");
+        let Some(name) = obj
+            .get("name")
+            .and_then(Value::as_str)
+            .filter(|s| !s.is_empty())
+        else {
+            continue;
+        };
+        let description = obj
+            .get("description")
+            .and_then(Value::as_str)
+            .filter(|s| !s.is_empty())
+            .map(ToOwned::to_owned);
+        let entry = out.entry(name.to_owned()).or_insert_with(|| CompiledView {
+            name: name.to_owned(),
+            description: None,
+            records: Vec::new(),
+        });
+        if entry.description.is_none() {
+            entry.description = description;
+        }
+        let Some(Value::Array(records)) = records else {
+            continue;
+        };
+        for item in records {
+            let Value::Object(item_obj) = item else {
+                continue;
+            };
+            let mut record = QueryRecord::from_view_value(name, item_obj);
+            // Enrich view rows that correspond to a known PackRecord or Entity with its
+            // discovered concrete schema name and source location.
+            if let Some(id) = record.id.as_deref() {
+                if let Some(pack_rec) = graph
+                    .pack_records
+                    .iter()
+                    .find(|p| p.id.as_deref() == Some(id))
+                {
+                    record.schema = pack_rec.schema.clone();
+                    record.base_schema = pack_rec.base_schema.clone();
+                    record.loc = pack_rec.loc.clone();
+                } else if let Some(entity) = graph.entities.values().find(|e| {
+                    e.key.id.as_str() == id && e.key.kind.kcl_schema() == record.base_schema
+                }) {
+                    record.loc = entity.loc.clone();
+                }
+            }
+            if !entry.records.contains(&record) {
+                entry.records.push(record);
+            }
+        }
+    }
+    for view in out.values_mut() {
+        view.records.sort_by(|a, b| {
+            a.base_schema
+                .cmp(&b.base_schema)
+                .then_with(|| a.id.cmp(&b.id))
+                .then_with(|| a.schema.cmp(&b.schema))
+        });
+    }
+    out
 }
 
 fn kcl_diagnostics_to_ael(
@@ -966,6 +1185,28 @@ fn relativize_workspace_locs(ws: &mut Workspace, ael_dir: &Path) {
     for entity in ws.graph.entities.values_mut() {
         if let Some(loc) = entity.loc.as_mut() {
             strip_repo_root_prefix(&mut loc.file, repo_root);
+        }
+    }
+    for ms in ws.graph.work_milestones.values_mut() {
+        if let Some(loc) = ms.loc.as_mut() {
+            strip_repo_root_prefix(&mut loc.file, repo_root);
+        }
+    }
+    for item in ws.graph.work_items.values_mut() {
+        if let Some(loc) = item.loc.as_mut() {
+            strip_repo_root_prefix(&mut loc.file, repo_root);
+        }
+    }
+    for record in &mut ws.graph.pack_records {
+        if let Some(loc) = record.loc.as_mut() {
+            strip_repo_root_prefix(&mut loc.file, repo_root);
+        }
+    }
+    for view in ws.graph.views.values_mut() {
+        for record in &mut view.records {
+            if let Some(loc) = record.loc.as_mut() {
+                strip_repo_root_prefix(&mut loc.file, repo_root);
+            }
         }
     }
     for diag in &mut ws.graph.diagnostics {

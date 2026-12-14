@@ -254,6 +254,14 @@ macro_rules! define_entities {
                 }
             }
 
+            /// Canonical KCL schema name (e.g. `"Requirement"`, `"Component"`).
+            #[must_use]
+            pub const fn kcl_schema(self) -> &'static str {
+                match self {
+                    $(Self::$variant => $schema,)+
+                }
+            }
+
             /// Resolve a core KCL schema name (e.g. `"Component"`) to an [`EntityKind`].
             #[must_use]
             pub fn from_schema_name(name: &str) -> Option<Self> {
@@ -1896,6 +1904,84 @@ pub struct MergedSecurityBinding {
     pub confidentiality: Option<Confidentiality>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub sanitizes: Vec<InvariantRef>,
+}
+
+/// Typed reference to a `work.Milestone` (`schema/packs/work/work.k`).
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+pub struct WorkMilestoneRef {
+    pub id: String,
+}
+
+/// Typed reference to a `work.Item` (`schema/packs/work/work.k`).
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+pub struct WorkItemRef {
+    pub id: String,
+}
+
+/// Tracked milestone collected from `packs.work` (`schema/packs/work/work.k`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+pub struct WorkMilestone {
+    pub id: String,
+    pub title: String,
+    pub statement: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub target_window: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub loc: Option<SourceLoc>,
+    #[serde(default, flatten, skip_serializing_if = "BTreeMap::is_empty")]
+    pub extra: BTreeMap<String, Value>,
+}
+
+fn default_work_status() -> String {
+    WorkStatus::Proposed.as_ref().to_owned()
+}
+
+/// Tracked backlog item collected from `packs.work` (`schema/packs/work/work.k`).
+#[serde_as]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+pub struct WorkItem {
+    pub id: String,
+    pub title: String,
+    pub statement: String,
+    pub kind: String,
+    pub priority: String,
+    #[serde(default = "default_work_status")]
+    pub status: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub milestone: Option<WorkMilestoneRef>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[serde_as(deserialize_as = "DefaultOnNull")]
+    pub targets: Vec<EntityKey>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[serde_as(deserialize_as = "DefaultOnNull")]
+    pub motivated_by: Vec<EntityKey>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[serde_as(deserialize_as = "DefaultOnNull")]
+    pub depends_on: Vec<WorkItemRef>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub observed: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub plan: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[serde_as(deserialize_as = "DefaultOnNull")]
+    pub acceptance: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub revisit_when: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub blocked_reason: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[serde_as(deserialize_as = "DefaultOnNull")]
+    pub links: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub loc: Option<SourceLoc>,
+    #[serde(default, flatten, skip_serializing_if = "BTreeMap::is_empty")]
+    pub extra: BTreeMap<String, Value>,
 }
 
 const BASE_ENTITY_FIELDS: &[&str] = &[

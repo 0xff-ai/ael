@@ -341,7 +341,7 @@ fn breaking_field_set(diff: &GraphDiff) -> BTreeSet<(String, String)> {
 
 #[test]
 fn rule_registry_parsing_waivability_severity_and_guidance() {
-    assert_eq!(Rule::ALL.len(), 29);
+    assert_eq!(Rule::ALL.len(), 33);
     let mut seen_slugs = BTreeSet::new();
     for rule in Rule::ALL {
         let slug = rule.as_str();

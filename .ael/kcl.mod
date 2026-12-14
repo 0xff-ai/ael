@@ -8,7 +8,7 @@ ael = { path = ".gen/ael" }
 packs = { path = ".gen/packs" }
 
 [ael]
-packs = ["security"]
+packs = ["security", "work"]
 ignore = [
     "crates/ael-testkit/**",
     "ui/playwright.config.ts",

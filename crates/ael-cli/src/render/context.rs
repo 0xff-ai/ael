@@ -574,6 +574,14 @@ pub fn context(env: &ContextEnvelope) -> String {
             )
         })
         .collect();
+    let mut linked_pack_map: BTreeMap<&str, Vec<String>> = BTreeMap::new();
+    for rec in &env.linked_pack_records {
+        linked_pack_map
+            .entry(rec.base_schema.as_str())
+            .or_default()
+            .push(super::query::format_pack_record_line(rec));
+    }
+    let linked_pack_groups: Vec<(&str, Vec<String>)> = linked_pack_map.into_iter().collect();
 
     let mut entity_sections = [
         ("Components", components),
@@ -607,6 +615,7 @@ pub fn context(env: &ContextEnvelope) -> String {
         rationale_items,
         tradeoff_blocks,
         remaining_gates,
+        linked_pack_groups,
     };
     super::render_with_newline(tpl)
 }
@@ -769,6 +778,7 @@ struct InspectTemplate<'a> {
     rationale_items: Vec<EntitySectionItem>,
     tradeoff_blocks: Vec<String>,
     remaining_gates: Vec<String>,
+    linked_pack_groups: Vec<(&'a str, Vec<String>)>,
 }
 
 struct VerifierView {

@@ -128,3 +128,12 @@ schema Entity(Documented):
 
     check:
         len(id) > 0, "Entity id must be non-empty"
+
+schema View[view_name: str]:
+    """Named compile-cached query view evaluated once during KCL compilation and queried via `ael query --view`."""
+    name: str = view_name # Unique view identifier (e.g. `"work.ready"` or `"p0_queue"`).
+    description?: str # Short one-line description of what this view selects.
+    records: [any] # List of entity, pack, or custom record dicts produced by a native KCL comprehension.
+
+    check:
+        len(name) > 0, "View name must be non-empty"

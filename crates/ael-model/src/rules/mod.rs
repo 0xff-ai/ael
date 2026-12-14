@@ -10,6 +10,7 @@ mod model;
 mod state_access;
 pub(crate) mod taint;
 mod visibility;
+mod work;
 
 use std::collections::BTreeSet;
 
@@ -41,6 +42,9 @@ impl<'a> RuleRunner<'a> {
         self.check_state_access();
         if self.graph.enabled_packs.contains(&PackId::Security) {
             self.check_taint();
+        }
+        if self.graph.enabled_packs.contains(&PackId::Work) {
+            self.check_work();
         }
         self.check_forbidden_effects();
         self.check_invariant_coverage();

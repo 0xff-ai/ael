@@ -6,6 +6,8 @@ pub mod diff;
 pub mod entity;
 pub mod graph;
 pub mod lock;
+pub mod pack;
+pub mod query;
 pub mod rule;
 mod rules;
 pub mod views;
@@ -25,13 +27,19 @@ pub use entity::{
     LabelRef, Mechanism, MergedImplBinding, MergedSecurityBinding, OperationRef, PackId,
     Persistence, Privilege, SecurityBinding, SourceAnchor, StateAccess, StateForm, Step,
     StepTarget, SymbolRef, TradeoffDirection, TradeoffSide, Transition, VerifierAnchor,
-    VerifierKind, VerifierRef, Visibility, entity_key_map,
+    VerifierKind, VerifierRef, Visibility, WorkItem, WorkItemKind, WorkItemRef, WorkMilestone,
+    WorkMilestoneRef, WorkPriority, WorkStatus, entity_key_map,
 };
 pub use graph::{
     ConfigGateSpec, Edge, EdgeRel, ForbiddenOrigin, Graph, OpTransitiveClosure, ParsedBound,
     ParsedTradeoff, ResolveEntityError,
 };
 pub use lock::{LockedEntity, LockedFile, LockedLabel, LockedSignature, LockedSymbol, Lockfile};
+pub use pack::{PackRecord, extract_entity_refs};
+pub use query::{
+    CompiledView, FilterOp, ParseWhereFilterError, QueryRecord, QueryReport, QuerySchemaSummary,
+    QuerySpec, QueryViewSummary, WhereFilter,
+};
 pub use rule::{Rule, RuleCategory};
 pub use strum::VariantArray;
 pub use views::{
@@ -41,9 +49,9 @@ pub use views::{
     EditContractBatch, EditContractItem, EffectForbidDto, EffectiveForbid, EntityConfigGate,
     FileKind, ForbidRuleDto, GitCommitSummary, GitHistoryStatus, GitRefSummary, GitRevisions,
     GitState, HistoryAssumption, HistoryBatch, HistoryBatchItem, HistoryChange,
-    HistoryGitProvenance, HistoryReport, ItemError, ItemErrorCode, LockState, MIN_SHALLOW_COMMITS,
-    MapComponent, MapEffectForbid, MapLockStatus, MapReport, MapRule, OperationContractDto,
-    OperationFootprint, OwnerRef, ProvenanceCommit, ProvenanceEvent, RenderedContext,
-    ResolvedAnchor, ScopeLevel, ScopedRuleDto, ShowEntityDetail, UnresolvedAnchor,
+    HistoryGitProvenance, HistoryReport, ItemError, ItemErrorCode, LinkedPackRecordDto, LockState,
+    MIN_SHALLOW_COMMITS, MapComponent, MapEffectForbid, MapLockStatus, MapReport, MapRule,
+    OperationContractDto, OperationFootprint, OwnerRef, ProvenanceCommit, ProvenanceEvent,
+    RenderedContext, ResolvedAnchor, ScopeLevel, ScopedRuleDto, ShowEntityDetail, UnresolvedAnchor,
 };
 pub use workspace::{Change, Waiver, WaiverRule, Workspace};

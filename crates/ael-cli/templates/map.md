@@ -41,5 +41,14 @@ External components: {{ map.external_components.join(", ") }}
 - `{{ entry.entity }}` forbids {{ entry.effects|join(", ") }}
 {%- endfor %}
 {%- endif %}
+{%- if has_pack_counts %}
+
+## Linked pack records
+{%- for component in map.components %}
+{%- if !component.pack_counts.is_empty() %}
+- `{{ component.id }}`: {{ self::pack_counts(component) }}
+{%- endif %}
+{%- endfor %}
+{%- endif %}
 
 Before you edit a file, run `ael contract <file>`. To expand an id, run `ael inspect <id>`. Before you finish, run `ael check`.

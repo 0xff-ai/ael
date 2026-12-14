@@ -519,6 +519,11 @@ impl Engine {
                         tradeoffs: ws.graph.tradeoffs_for(&entity.key),
                         outgoing: ws.graph.outgoing(&entity.key).to_vec(),
                         incoming: ws.graph.incoming(&entity.key).to_vec(),
+                        linked_pack_records: ws
+                            .graph
+                            .pack_records_for(&entity.key)
+                            .cloned()
+                            .collect(),
                     })
                     .collect();
                 Ok(ShowReport::Query {
@@ -778,6 +783,93 @@ impl Engine {
             .live
             .ensure_workspace(&self.config.repo_root, &self.ael_dir)?;
         HistoryReport::build(&self.config.repo_root, ws, target, commit_limit)
+    }
+
+    /// List every core entity kind, pack schema, and `.ael/ext/` concrete schema in the compiled
+    /// workspace alongside its record count.
+    ///
+    /// # Errors
+    /// Returns an error if `.ael/` is missing or fails to load.
+    pub fn query_schemas(&mut self) -> EngineResult<Vec<ael_model::QuerySchemaSummary>> {
+        let ws = self
+            .live
+            .ensure_workspace(&self.config.repo_root, &self.ael_dir)?;
+        Ok(ws.graph.available_query_schemas())
+    }
+
+    /// List every compile-cached named KCL view in the workspace alongside its record count.
+    ///
+    /// # Errors
+    /// Returns an error if `.ael/` is missing or fails to load.
+    pub fn query_views(&mut self) -> EngineResult<Vec<ael_model::QueryViewSummary>> {
+        let ws = self
+            .live
+            .ensure_workspace(&self.config.repo_root, &self.ael_dir)?;
+        Ok(ws.graph.available_query_views())
+    }
+
+    /// Query a compile-cached named KCL view (`ael query --view <name>`), optionally applying
+    /// `--where` and `--target` filters on top.
+    ///
+    /// # Errors
+    /// Returns an error if `.ael/` fails to load, the view name does not exist, or any `--target`
+    /// reference cannot be resolved.
+    pub fn query_view(
+        &mut self,
+        view_name: &str,
+        filters: &[ael_model::WhereFilter],
+        raw_targets: &[String],
+    ) -> EngineResult<ael_model::QueryReport> {
+        let ws = self
+            .live
+            .ensure_workspace(&self.config.repo_root, &self.ael_dir)?;
+        let mut targets = Vec::with_capacity(raw_targets.len());
+        for raw in raw_targets {
+            let entity = ws.graph.resolve_unique(raw)?;
+            targets.push(entity.key.clone());
+        }
+        ws.graph
+            .query_view(view_name, filters, &targets)
+            .ok_or_else(|| {
+                let available: Vec<String> = ws.graph.views.keys().cloned().collect();
+                if available.is_empty() {
+                    EngineError::InvalidInput(format!(
+                        "unknown view `{view_name}` (no cached views declared in workspace)"
+                    ))
+                } else {
+                    EngineError::InvalidInput(format!(
+                        "unknown view `{view_name}`; available views: {}",
+                        available.join(", ")
+                    ))
+                }
+            })
+    }
+
+    /// Execute an in-memory pack-agnostic query over compiled core entities or pack records.
+    ///
+    /// Resolves each `--target` string against the compiled graph by entity key or ID.
+    ///
+    /// # Errors
+    /// Returns an error if `.ael/` fails to load or any `--target` reference cannot be resolved.
+    pub fn query(
+        &mut self,
+        schema: &str,
+        filters: &[ael_model::WhereFilter],
+        raw_targets: &[String],
+    ) -> EngineResult<ael_model::QueryReport> {
+        let ws = self
+            .live
+            .ensure_workspace(&self.config.repo_root, &self.ael_dir)?;
+        let mut targets = Vec::with_capacity(raw_targets.len());
+        for raw in raw_targets {
+            let entity = ws.graph.resolve_unique(raw)?;
+            targets.push(entity.key.clone());
+        }
+        Ok(ws.graph.query(&ael_model::QuerySpec {
+            schema: schema.to_owned(),
+            filters: filters.to_vec(),
+            targets,
+        }))
     }
 
     /// Produce a read-only structural repository scan (works even before `.ael/` exists).

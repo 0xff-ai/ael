@@ -9,6 +9,7 @@ use crate::entity::{
     MergedSecurityBinding,
 };
 use crate::graph::{ConfigGateSpec, ParsedBound, ParsedTradeoff};
+use crate::pack::PackRecord;
 use crate::{EdgeRel, EntityKind, ForbiddenOrigin, Graph, OpTransitiveClosure};
 
 /// Which entities to return around the requested roots.
@@ -518,6 +519,8 @@ pub struct ContextEnvelope {
         schemars(with = "BTreeMap<String, MergedSecurityBinding>")
     )]
     pub security_bindings: BTreeMap<EntityKey, MergedSecurityBinding>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub linked_pack_records: Vec<PackRecord>,
     pub scope: ContextScope,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub compile_errors: Vec<String>,
@@ -607,6 +610,14 @@ impl ContextEnvelope {
         }
 
         Self {
+            linked_pack_records: roots
+                .iter()
+                .filter_map(|root| graph.reverse_pack_refs.get(root))
+                .flatten()
+                .collect::<BTreeSet<_>>()
+                .into_iter()
+                .map(|&idx| graph.pack_records[idx].clone())
+                .collect(),
             roots,
             entities,
             scope,

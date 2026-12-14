@@ -12,7 +12,7 @@ use ael_model::{
     AssumptionStatus, BoundOp, ConcurrencyModel, Confidentiality, ConfigTiming, ConstraintCategory,
     DataIntegrity, Effect, EntityKind, FlowMode, InvariantCategory, Mechanism, Persistence,
     Privilege, StateAccess, StateForm, TradeoffDirection, VariantArray as _, VerifierKind,
-    Visibility,
+    Visibility, WorkItemKind, WorkPriority, WorkStatus,
 };
 use walkdir::WalkDir;
 
@@ -209,6 +209,9 @@ fn all_ontology_string_unions_match_ael_model_enums() {
     check_named!("ConfigTiming", ConfigTiming::VARIANTS);
     check_named!("TradeoffDirection", TradeoffDirection::VARIANTS);
     check_named!("AssumptionStatus", AssumptionStatus::VARIANTS);
+    check_named!("WorkPriority", WorkPriority::VARIANTS);
+    check_named!("WorkStatus", WorkStatus::VARIANTS);
+    check_named!("WorkItemKind", WorkItemKind::VARIANTS);
 
     let actual_named: BTreeSet<&str> = named_unions.keys().copied().collect();
     assert_eq!(

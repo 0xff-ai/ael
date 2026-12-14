@@ -312,6 +312,9 @@ const fn category_summary(category: RuleCategory) -> &'static str {
         RuleCategory::Security => {
             "Opt-in Security Pack trust-boundary, taint, and secret-isolation rules."
         }
+        RuleCategory::Work => {
+            "Opt-in Work Pack backlog reference, dependency-cycle, and status rules."
+        }
         RuleCategory::Bind => {
             "Static code-to-spec binding rules (`owns`, `code`, `verified_by`; `bind/unowned-file` is non-waivable)."
         }

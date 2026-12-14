@@ -35,6 +35,8 @@ pub enum RuleCategory {
     Arch,
     /// Opt-in Security Pack trust-boundary, taint, and secret-isolation rules.
     Security,
+    /// Opt-in Work Pack backlog reference, dependency-cycle, and status rules.
+    Work,
     /// Static code-to-spec binding rules (`owns`, `code`, `verified_by`; errors, with `bind/unowned-file` non-waivable).
     Bind,
     /// Blocking differences against the lock or base revision.
@@ -54,9 +56,13 @@ impl RuleCategory {
     pub const fn is_waivable(self) -> bool {
         match self {
             Self::Spec | Self::Lock => false,
-            Self::Arch | Self::Security | Self::Bind | Self::Drift | Self::Verify | Self::Lint => {
-                true
-            }
+            Self::Arch
+            | Self::Security
+            | Self::Work
+            | Self::Bind
+            | Self::Drift
+            | Self::Verify
+            | Self::Lint => true,
         }
     }
 }
@@ -85,7 +91,7 @@ macro_rules! define_rules {
 
         impl Rule {
             /// All canonical AEL rules in category order.
-            pub const ALL: [Self; 29] = [$(Self::$variant),+];
+            pub const ALL: [Self; 33] = [$(Self::$variant),+];
 
             /// Canonical human-readable rule slug (e.g. `"arch/visibility"`).
             #[must_use]
@@ -346,6 +352,34 @@ define_rules! {
         fix: "Create or link an active `Change` motivated by the challenged `Assumption`, or resolve the assumption challenge.",
         escalate: "Ask the owner to decide whether to accept the broken assumption or migrate away from it.",
     },
+    WorkDuplicateId => {
+        slug: "work/duplicate-id",
+        category: Work,
+        statement: "Fires when two `work.Milestone`s or two `work.Item`s share an `id`.",
+        fix: "Rename the duplicate `work.Milestone` or `work.Item` slug so every identifier is unique within its kind.",
+        escalate: "Escalate if two backlog items represent the same piece of work and should be merged.",
+    },
+    WorkUnresolvedRef => {
+        slug: "work/unresolved-ref",
+        category: Work,
+        statement: "Fires when a `work.Item` references a missing `ael.Entity` in `targets`/`motivated_by`, a missing `work.Milestone` in `milestone`, or a missing `work.Item` in `depends_on`.",
+        fix: "Update the misspelled or stale reference so it points to an existing entity, milestone, or work item.",
+        escalate: "Escalate if the referenced architectural entity was removed and the work item is now obsolete.",
+    },
+    WorkDepCycle => {
+        slug: "work/dep-cycle",
+        category: Work,
+        statement: "Fires when `work.Item.depends_on` links form a dependency cycle.",
+        fix: "Break the cycle in `work.Item.depends_on` so work dependencies form a DAG.",
+        escalate: "Escalate to re-scope the mutually dependent work items.",
+    },
+    WorkStatusMismatch => {
+        slug: "work/status-mismatch",
+        category: Work,
+        statement: "Fires when a `done` `work.Item` still depends on a non-`done` item, or a `ready`/`in_progress` item depends on a `blocked` or `deferred` item.",
+        fix: "Update the work item or its dependency statuses so downstream status does not contradict upstream blockers.",
+        escalate: "Escalate if the dependency link is no longer required.",
+    },
 }
 
 impl Rule {
@@ -365,9 +399,11 @@ impl Rule {
     #[must_use]
     pub const fn default_severity(self) -> Severity {
         match self.category() {
+            RuleCategory::Work if matches!(self, Self::WorkStatusMismatch) => Severity::Warning,
             RuleCategory::Spec
             | RuleCategory::Arch
             | RuleCategory::Security
+            | RuleCategory::Work
             | RuleCategory::Bind
             | RuleCategory::Drift => Severity::Error,
             RuleCategory::Lock | RuleCategory::Verify | RuleCategory::Lint => Severity::Warning,

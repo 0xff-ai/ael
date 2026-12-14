@@ -145,6 +145,9 @@ pub struct EditContract {
     pub decisions: Vec<DecisionRefDto>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub notes: Vec<ContractNoteDto>,
+    /// High-signal active pack records targeting entities in this file's contract.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub linked_records: Vec<LinkedPackRecordDto>,
     /// Other entities in scope that the contract does not list, for `ael inspect`.
     #[serde(default, skip_serializing_if = "AlsoInScopeDto::is_empty")]
     pub also_in_scope: AlsoInScopeDto,
@@ -542,4 +545,91 @@ pub enum ContractNoteCode {
     TestsNotBoundaryChecked,
     SiblingComponentNotMatched,
     IgnoredFile,
+}
+
+/// Compact reverse-indexed pack record surfaced on a file's edit contract.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+pub struct LinkedPackRecordDto {
+    pub base_schema: String,
+    pub schema: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub priority: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub status: Option<String>,
+    pub via: String,
+}
+
+/// Active, high-priority records linked to file owners, local entities or scoped invariants.
+#[must_use]
+pub fn relevant_linked_pack_records<'a>(
+    graph: &Graph,
+    primary: &BTreeSet<&'a EntityKey>,
+    local_entities: &BTreeSet<&'a EntityKey>,
+    invariants: impl Iterator<Item = &'a EntityKey>,
+) -> Vec<LinkedPackRecordDto> {
+    let mut seen: BTreeMap<(String, Option<String>), LinkedPackRecordDto> = BTreeMap::new();
+    for entity in primary
+        .iter()
+        .copied()
+        .chain(local_entities.iter().copied())
+        .chain(invariants)
+    {
+        for rec in graph.pack_records_for(entity) {
+            if rec.base_schema == "security.Label" {
+                continue;
+            }
+            let status = rec.fields.get("status").and_then(serde_json::Value::as_str);
+            if let Some(s) = status
+                && matches!(s, "done" | "closed" | "completed" | "deferred" | "wontfix")
+            {
+                continue;
+            }
+            let priority = rec
+                .fields
+                .get("priority")
+                .and_then(serde_json::Value::as_str);
+            if let Some(p) = priority
+                && !matches!(p, "p0" | "p1" | "urgent" | "high" | "critical")
+            {
+                continue;
+            }
+            let dedup_key = (rec.base_schema.clone(), rec.id.clone());
+            seen.entry(dedup_key)
+                .or_insert_with(|| LinkedPackRecordDto {
+                    base_schema: rec.base_schema.clone(),
+                    schema: rec.schema.clone(),
+                    id: rec.id.clone(),
+                    title: rec
+                        .fields
+                        .get("title")
+                        .and_then(serde_json::Value::as_str)
+                        .map(ToOwned::to_owned),
+                    priority: priority.map(ToOwned::to_owned),
+                    status: status.map(ToOwned::to_owned),
+                    via: entity.to_string(),
+                });
+        }
+    }
+    let mut out: Vec<LinkedPackRecordDto> = seen.into_values().collect();
+    out.sort_by(|a, b| {
+        priority_rank(a.priority.as_deref())
+            .cmp(&priority_rank(b.priority.as_deref()))
+            .then_with(|| a.base_schema.cmp(&b.base_schema))
+            .then_with(|| a.id.cmp(&b.id))
+    });
+    out
+}
+
+fn priority_rank(priority: Option<&str>) -> u8 {
+    match priority {
+        Some("p0" | "urgent" | "critical") => 0,
+        Some("p1" | "high") => 1,
+        Some(_) => 2,
+        None => 3,
+    }
 }
