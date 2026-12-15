@@ -71,6 +71,8 @@ spec or pin updates awaiting human approval.
 - `ael vet` compares your spec with imports and files that often change
   together, and flags invariants without verifiers or bindings where a whole
   file is the only evidence ([#62](https://github.com/0xff-ai/ael/pull/62), [#66](https://github.com/0xff-ai/ael/pull/66)).
+- `ael vet` no longer flags whole-file tests in languages AEL cannot parse
+  when every binding explains its purpose. Review them with `ael vet --section evidence` ([#104](https://github.com/0xff-ai/ael/issues/104), [#111](https://github.com/0xff-ai/ael/pull/111)).
 - Record what is still untested and why with `impl.Gap`. Declared gaps appear
   alongside verifiers in `ael contract`, `ael vet`, and the Workbench ([#66](https://github.com/0xff-ai/ael/pull/66)).
 - `ael history` follows unambiguous renames through Git, so you no longer need
@@ -91,6 +93,8 @@ spec or pin updates awaiting human approval.
 
 - AEL ships four focused skills: `ael-understand`, `ael-init`, `ael-edit`, and
   `ael-code`. Manage them with `ael skill` ([#46](https://github.com/0xff-ai/ael/pull/46), [#56](https://github.com/0xff-ai/ael/pull/56), [#103](https://github.com/0xff-ai/ael/pull/103)).
+- `ael-init` now prompts agents to check whether low-level components should
+  forbid higher-level dependencies and whether hot paths should forbid blocking or I/O ([#105](https://github.com/0xff-ai/ael/issues/105), [#106](https://github.com/0xff-ai/ael/issues/106), [#111](https://github.com/0xff-ai/ael/pull/111)).
 - Pi coding agents can enforce AEL session maps and edit checks by installing
   `@0xff-ai/pi-ael` ([#33](https://github.com/0xff-ai/ael/pull/33)).
 - CLI commands run from any subdirectory inside a Git worktree automatically
@@ -106,7 +110,7 @@ spec or pin updates awaiting human approval.
 
 - Native CLIs and per-worktree daemons now build, package, and run on Windows
   (`@0xff-ai/ael-win32-x64` and `ael-x86_64-pc-windows-msvc.zip`), macOS, and
-  Linux ([#45](https://github.com/0xff-ai/ael/issues/45), [#50](https://github.com/0xff-ai/ael/pull/50), [#93](https://github.com/0xff-ai/ael/pull/93)).
+  Linux ([#45](https://github.com/0xff-ai/ael/issues/45), [#50](https://github.com/0xff-ai/ael/pull/50), [#93](https://github.com/0xff-ai/ael/pull/93), [#111](https://github.com/0xff-ai/ael/pull/111)).
 - Stable releases publish a Homebrew formula alongside prebuilt archives and
   npm packages ([#94](https://github.com/0xff-ai/ael/pull/94)).
 

@@ -33,7 +33,7 @@ jobs:
           fi
           VERSION=${GITHUB_REF_NAME#v}
           manifest_version=$(python3 -c 'import tomllib; print(tomllib.load(open("Cargo.toml", "rb"))["workspace"]["package"]["version"])')
-          if [[ "${VERSION%%-*}" != "$manifest_version" ]]; then
+          if [[ "$VERSION" != "$manifest_version" ]]; then
             echo "Release tag $GITHUB_REF_NAME does not match Cargo.toml workspace version $manifest_version." >&2
             exit 1
           fi
