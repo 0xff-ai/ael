@@ -245,11 +245,18 @@ fn default_ignores_coverage_symbols_and_granularity() {
     }
 
     // Constants must NOT inflate coverage symbol counts (uses `is_coverage_symbol()`).
-    let binds = vec![bind_owns("core", &["src/a.rs", "src/b.rs"])];
-    let graph = graph(vec![component("core")], binds);
+    // Glob ownership covers files without claiming every public symbol is explicitly anchored.
+    let binds = vec![
+        bind_owns("core", &["src/a.rs", "src/b.rs"]),
+        bind_operation("core::a", &["src/a.rs#a"]),
+    ];
+    let graph = graph(vec![component("core"), operation("core", "a")], binds);
     let coverage = BoundWorkspace::in_memory(&graph, &index).coverage();
+    assert_eq!(coverage.total_files, 4);
+    assert_eq!(coverage.owned_files, 2);
     assert_eq!(coverage.total_public_symbols, 4);
     assert_eq!(coverage.modeled_public_symbols, 2);
+    assert_eq!(coverage.anchored_public_symbols, 1);
 }
 
 const SEALED_CORE: &str =

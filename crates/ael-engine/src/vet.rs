@@ -289,11 +289,86 @@ pub enum DepthAdvisory {
     CatchallComponent { entity: EntityKey, glob: String },
 }
 
+const CATCHALL_CONTAINER_ROOTS: &[&str] = &[
+    "src/",
+    "lib/",
+    "pkg/",
+    "internal/",
+    "cmd/",
+    "crates/",
+    "packages/",
+    "app/",
+    "apps/",
+    "services/",
+    "modules/",
+];
+
+fn is_recursive_wildcard_tail(tail: &str) -> bool {
+    tail == "**" || tail.starts_with("**/")
+}
+
+/// Directory prefix claimed recursively by a `**` glob (`"foo/bar/**"` -> `Some("foo/bar/")`,
+/// `"**/*.go"` -> `Some("")`).
+fn recursive_glob_prefix(glob: &str) -> Option<&str> {
+    let glob = glob.trim_start_matches("./");
+    if is_recursive_wildcard_tail(glob) {
+        return Some("");
+    }
+    let idx = glob.find("/**")?;
+    let tail = &glob[idx + 1..];
+    is_recursive_wildcard_tail(tail).then_some(&glob[..=idx])
+}
+
+/// Directory prefix when `glob` is a catch-all over a top-level container root (`*`, `**`,
+/// `src/*`, `src/**/*.go`, `internal/**`, ...) or a nested monorepo container root
+/// (`control-plane/internal/**`, `services/api/src/**/*.ts`, ...).
 fn catchall_root_prefix(glob: &str) -> Option<&str> {
     let glob = glob.trim_start_matches("./");
-    ["", "src/", "lib/", "pkg/", "crates/", "packages/", "app/"]
-        .into_iter()
-        .find(|prefix| matches!(glob.strip_prefix(prefix), Some("*" | "**")))
+    if glob == "*" || is_recursive_wildcard_tail(glob) {
+        return Some("");
+    }
+    for root in CATCHALL_CONTAINER_ROOTS {
+        if let Some(tail) = glob.strip_prefix(root)
+            && (tail == "*" || is_recursive_wildcard_tail(tail))
+        {
+            return Some(root);
+        }
+    }
+    // Nested monorepo container roots require a recursive `**` tail so single-segment
+    // entrypoint globs like `ui/src/*.ts` stay allowed.
+    let prefix = recursive_glob_prefix(glob)?;
+    CATCHALL_CONTAINER_ROOTS
+        .iter()
+        .any(|root| {
+            prefix
+                .strip_suffix(root)
+                .is_some_and(|head| head.ends_with('/'))
+        })
+        .then_some(prefix)
+}
+
+fn is_component_descendant(graph: &Graph, candidate: &EntityKey, ancestor: &EntityKey) -> bool {
+    let mut current = graph
+        .entities
+        .get(candidate)
+        .and_then(|entity| entity.as_component())
+        .and_then(|comp| comp.parent.as_ref());
+    let mut visited = BTreeSet::new();
+    while let Some(parent) = current {
+        let parent_key = parent.key();
+        if parent_key == *ancestor {
+            return true;
+        }
+        if !visited.insert(parent_key.clone()) {
+            break;
+        }
+        current = graph
+            .entities
+            .get(&parent_key)
+            .and_then(|entity| entity.as_component())
+            .and_then(|comp| comp.parent.as_ref());
+    }
+    false
 }
 
 impl DepthAdvisory {
@@ -310,7 +385,7 @@ impl DepthAdvisory {
         ),
         (
             "depth/catchall-component",
-            "Reported when a top-level internal component owns a catch-all glob such as `*`, `**` or `src/**` while another component owns narrower paths beneath it.",
+            "Reported when an internal component owns a catch-all glob (such as `*`, `**`, `src/**`, `internal/**`, or `<service>/internal/**`) while another component owns narrower paths beneath it, or a recursive `**` glob spanning a non-descendant component's territory.",
         ),
     ];
 
@@ -327,24 +402,35 @@ impl DepthAdvisory {
     fn collect(graph: &Graph, subjects: &BTreeSet<&EntityKey>) -> Vec<Self> {
         let mut advisories = Vec::new();
         for entity in subjects.iter().filter_map(|key| graph.entities.get(*key)) {
-            if entity
-                .as_component()
-                .is_some_and(|comp| comp.parent.is_none() && !comp.external)
-            {
+            if let Some(comp) = entity.as_component().filter(|comp| !comp.external) {
                 for glob in graph.owned_globs(&entity.key) {
-                    let Some(root_prefix) = catchall_root_prefix(glob) else {
-                        continue;
-                    };
-                    let has_narrower_other = graph.entities.values().any(|other| {
-                        other.key != entity.key
-                            && other.as_component().is_some_and(|c| !c.external)
-                            && graph.owned_globs(&other.key).iter().any(|other_glob| {
-                                let trimmed = other_glob.trim_start_matches("./");
-                                trimmed.starts_with(root_prefix)
-                                    && catchall_root_prefix(trimmed) != Some(root_prefix)
+                    let is_root_catchall = comp.parent.is_none()
+                        && catchall_root_prefix(glob).is_some_and(|root_prefix| {
+                            graph.entities.values().any(|other| {
+                                other.key != entity.key
+                                    && other.as_component().is_some_and(|c| !c.external)
+                                    && graph.owned_globs(&other.key).iter().any(|other_glob| {
+                                        let trimmed = other_glob.trim_start_matches("./");
+                                        trimmed.starts_with(root_prefix)
+                                            && catchall_root_prefix(trimmed) != Some(root_prefix)
+                                    })
                             })
-                    });
-                    if has_narrower_other {
+                        });
+                    let is_sibling_recursive_catchall = !is_root_catchall
+                        && recursive_glob_prefix(glob).is_some_and(|prefix| {
+                            graph.entities.values().any(|other| {
+                                other.key != entity.key
+                                    && other.as_component().is_some_and(|c| !c.external)
+                                    && !is_component_descendant(graph, &other.key, &entity.key)
+                                    && graph.owned_globs(&other.key).iter().any(|other_glob| {
+                                        let trimmed = other_glob.trim_start_matches("./");
+                                        trimmed.starts_with(prefix)
+                                            && recursive_glob_prefix(trimmed) != Some(prefix)
+                                            && catchall_root_prefix(trimmed) != Some(prefix)
+                                    })
+                            })
+                        });
+                    if is_root_catchall || is_sibling_recursive_catchall {
                         advisories.push(Self::CatchallComponent {
                             entity: entity.key.clone(),
                             glob: glob.clone(),
@@ -1470,6 +1556,95 @@ impl.Bind(ref.component("comp_a")) { owns = [impl.glob("src/a.c")] }
         assert!(
             anchors.contains("tests/integration/a.tcl"),
             "non-indexed .tcl test must appear in --anchors: {anchors}"
+        );
+    }
+
+    #[test]
+    fn vet_catchall_detects_monorepo_container_roots_extension_globs_and_sibling_recursive_overlaps()
+     {
+        let repo = TestRepo::new();
+        repo.with_kcl_mod("monorepo_catchall", &[]);
+        repo.write("internal/root.go", "package internal\n");
+        repo.write("internal/auth/auth.go", "package auth\n");
+        repo.write("control-plane/internal/app.go", "package internal\n");
+        repo.write("control-plane/internal/store/db.go", "package store\n");
+        repo.write("src/root.go", "package src\n");
+        repo.write("src/api/handler.go", "package api\n");
+        repo.write("custom/deliverable/base.go", "package deliverable\n");
+        repo.write("custom/deliverable/eng/run.go", "package eng\n");
+        repo.write("ui/src/main.ts", "export const main = 1;\n");
+        repo.write("ui/src/ael/client.ts", "export const client = 1;\n");
+        repo.write("src/plugins/registry.ts", "export const reg = 1;\n");
+        repo.write("src/plugins/oauth/mod.ts", "export const oauth = 1;\n");
+        repo.spec(
+            "system.k",
+            &kcl(r#"
+ael.Component("go_internal") { title = "Internal", statement = "Top-level internal catchall." }
+ael.Component("go_auth") { title = "Auth", parent = ref.component("go_internal"), statement = "Auth pkg." }
+impl.Bind(ref.component("go_internal")) { owns = [impl.glob("internal/**")] }
+impl.Bind(ref.component("go_auth")) { owns = [impl.glob("internal/auth/*.go")] }
+
+ael.Component("cp_internal") { title = "Control Plane Internal", statement = "Nested container root catchall." }
+ael.Component("cp_store") { title = "Control Plane Store", parent = ref.component("cp_internal"), statement = "Store pkg." }
+impl.Bind(ref.component("cp_internal")) { owns = [impl.glob("control-plane/internal/**")] }
+impl.Bind(ref.component("cp_store")) { owns = [impl.glob("control-plane/internal/store/*.go")] }
+
+ael.Component("src_go") { title = "Src Go", statement = "Extension recursive catchall." }
+ael.Component("src_api") { title = "Src API", parent = ref.component("src_go"), statement = "API pkg." }
+impl.Bind(ref.component("src_go")) { owns = [impl.glob("src/**/*.go")] }
+impl.Bind(ref.component("src_api")) { owns = [impl.glob("src/api/*.go")] }
+
+ael.Component("deliverable_all") { title = "Deliverable", statement = "Sibling recursive catchall." }
+ael.Component("deliverable_eng") { title = "Engineering", statement = "Independent sibling component." }
+impl.Bind(ref.component("deliverable_all")) { owns = [impl.glob("custom/deliverable/**")] }
+impl.Bind(ref.component("deliverable_eng")) { owns = [impl.glob("custom/deliverable/eng/*.go")] }
+
+ael.Component("ui_shell") { title = "UI Shell", statement = "Single-segment root entrypoints." }
+ael.Component("ui_ael") { title = "UI AEL", statement = "UI AEL slice." }
+impl.Bind(ref.component("ui_shell")) { owns = [impl.glob("ui/src/*.ts")] }
+impl.Bind(ref.component("ui_ael")) { owns = [impl.glob("ui/src/ael/**")] }
+
+ael.Component("plugins") { title = "Plugins", statement = "Extensible plugin tree." }
+ael.Component("oauth_plugin") { title = "OAuth Plugin", parent = ref.component("plugins"), statement = "OAuth child plugin." }
+impl.Bind(ref.component("plugins")) { owns = [impl.glob("src/plugins/**")] }
+impl.Bind(ref.component("oauth_plugin")) { owns = [impl.glob("src/plugins/oauth/**")] }
+"#),
+        );
+
+        let mut engine = Engine::new(EngineConfig::new(repo.root())).unwrap();
+        let report = engine
+            .vet(&VetOptions {
+                git_window: 0,
+                ..Default::default()
+            })
+            .unwrap();
+
+        let flagged: std::collections::BTreeSet<(String, String)> = report
+            .advisories
+            .iter()
+            .filter_map(|advisory| match advisory {
+                super::DepthAdvisory::CatchallComponent { entity, glob } => {
+                    Some((entity.id.as_str().to_owned(), glob.clone()))
+                }
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            flagged,
+            std::collections::BTreeSet::from([
+                ("go_internal".to_owned(), "internal/**".to_owned()),
+                (
+                    "cp_internal".to_owned(),
+                    "control-plane/internal/**".to_owned()
+                ),
+                ("src_go".to_owned(), "src/**/*.go".to_owned()),
+                (
+                    "deliverable_all".to_owned(),
+                    "custom/deliverable/**".to_owned()
+                ),
+            ]),
+            "unexpected catchall advisories: {:?}",
+            report.advisories
         );
     }
 }

@@ -47,7 +47,10 @@ impl.Bind(ref.component("core").operation("run")) { code = [impl.symbol("run_wor
 impl.Bind(ref.invariant("safe")) { verified_by = [impl.symbol("test_present"), impl.symbol("test_missing")] }
 "#),
         )
-        .write("src/core/mod.rs", "pub fn run_work() -> i32 { 1 }\n")
+        .write(
+            "src/core/mod.rs",
+            "pub fn run_work() -> i32 { 1 }\npub fn unanchored_helper() -> i32 { 2 }\n",
+        )
         .write("src/lib.rs", "pub mod core;\n")
         .write("tests/core_tests.rs", "#[test]\nfn test_present() {}\n");
     repo.commit("baseline");
@@ -59,8 +62,25 @@ impl.Bind(ref.invariant("safe")) { verified_by = [impl.symbol("test_present"), i
     assert!(!report.is_readonly_spec_violation());
     let eval = report.evaluated().expect("evaluated check");
     assert_eq!((eval.resolved_verifiers, eval.total_verifiers), (1, 2));
+    assert_eq!(
+        (eval.coverage.owned_files, eval.coverage.total_files),
+        (1, 2)
+    );
+    assert_eq!(
+        (
+            eval.coverage.anchored_public_symbols,
+            eval.coverage.total_public_symbols
+        ),
+        (1, 2)
+    );
     let text = render::check(&report);
     assert!(text.starts_with("ael check: "), "{text}");
+    assert!(
+        text.contains(
+            "coverage:  1/2 production files owned | 1/2 public Rust symbols explicitly anchored"
+        ),
+        "missing honest file-vs-anchor coverage summary:\n{text}"
+    );
     let resolved = text.contains("verified by: 1/2 anchors resolved");
     assert!(resolved, "missing resolved verifiers summary:\n{text}");
     assert_eq!(

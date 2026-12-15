@@ -29,6 +29,8 @@ Set `scope = [ref.component("<id>")]` on subsystem-local invariants so `ael map`
 
 For a flat package, run `ael scan --group-by file` and partition ownership by responsibility. In a Go package at the repository root, consensus might own `[impl.glob("raft_*.go"), impl.glob("log.go")]` and transport might own `[impl.glob("rpc_*.go")]`. Give each new file a deliberate owner. Write globs relative to the repository root with `/` separators even on Windows, for example `src/raft_*.go`.
 
+Prefer single-segment globs (`internal/foo/*.go`, `src/api/*.ts`) over recursive `**` for fixed packages—especially in Go, where every subdirectory is a separate package. Reserve `**` for trees that intentionally grow by adding child modules under the same boundary; otherwise a brand-new subpackage is silently owned and passes `bind/unowned-file` without review.
+
 ## Build references
 
 Use `ref.<kind>("id")` for top-level entities. Chain operations, state and configuration from the owning component.
