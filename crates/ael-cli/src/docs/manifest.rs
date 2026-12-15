@@ -28,7 +28,7 @@ These globs are left out of production ownership but stay indexed repo-wide for 
 ## Globs & barrel files
 
 - `ignore` and `owns` globs use repo-relative paths with `/` separators, even on Windows. Omit leading `./` or `/`.
-- `*` matches within one path segment (`src/*.rs` is non-recursive); `**` matches any depth. An `owns` glob matching zero files fails `bind/broken-anchor`.
+- `*` matches within one path segment (`src/*.rs` is non-recursive); `**` matches any depth, so any new subdirectory under a `**` glob is silently claimed without triggering `bind/unowned-file`. Prefer single-segment globs on fixed packages when new subdirectories should require an explicit owner. An `owns` glob matching zero files fails `bind/broken-anchor`.
 - Put vendored, fixture, or generated directories in `[ael] ignore`. `ael init` adds each of these directories wherever it appears: {auto_ignores}. It also adds TypeScript `.d.ts` files and Vite, Vitest and ESLint config files. Keep pure re-export barrels (`src/lib.rs`, `mod.rs`, `index.ts`, `__init__.py`) and C umbrella headers owned when possible. Ignored pure barrels and headers still route imports for verification. See `ael doc languages` for language-specific routing.
 "#
     )

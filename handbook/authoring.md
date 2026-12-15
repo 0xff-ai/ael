@@ -23,7 +23,7 @@ Choose the depth of each component by the cost of a wrong edit. A small storage 
 
 ## Choose entities and fields
 
-Give a `Component` a distinct responsibility or dependency boundary. A logical parent can leave ownership to its children. They inherit its `forbids` and can use `visibility = "internal"` to stay private to that parent. A broad glob like `src/plugins/**` suits a subsystem that grows by adding siblings. A catch-all owner for leftover files hides missing boundaries.
+Give a `Component` a distinct responsibility or dependency boundary. A logical parent can leave ownership to its children. They inherit its `forbids` and can use `visibility = "internal"` to stay private to that parent. A recursive `**` glob like `src/plugins/**` suits a subsystem that intentionally grows by adding sibling modules under the same boundary, whereas a catch-all owner for leftover files hides missing boundaries. Be careful with `**` on fixed packages or service directories: because `**` matches arbitrarily deep subdirectories, a brand-new child package or subsystem is silently claimed and passes `bind/unowned-file` without review. Prefer single-segment globs (such as `internal/foo/*.go` or `src/api/*.ts`) when a new subdirectory should fail `bind/unowned-file` until assigned an explicit owner.
 
 Group operations that share preconditions, effects, failure behavior and ordering. Split them when a difference changes a caller's response or the test you would write. Describe `State` when its ownership, lifecycle, derivation or consistency affects a correct edit.
 
