@@ -29,6 +29,7 @@ enum Id {
     SpecChanges,
     Pin,
     ClaudeCode,
+    Pi,
     Skill,
     GitPreCommit,
     HookPath,
@@ -43,6 +44,7 @@ impl Id {
             Self::Corpus => "AEL spec",
             Self::SpecChanges => "Git status",
             Self::Pin => "Pin",
+            Self::Pi => "Pi",
             Self::ClaudeCode => "Claude Code",
             Self::Skill => "Agent skills",
             Self::GitPreCommit => "Git pre-commit",
@@ -407,15 +409,13 @@ fn integration_checks(root: &Path) -> Vec<Check> {
     // Share the hook status command's checks for AEL ownership and stale configuration.
     let local = hook::statuses(root, false);
     let ael_missing = !ael_on_path();
-    let global = (ael_missing || local.claude_code.state != HookState::Installed)
-        .then(|| hook::statuses(root, true));
+    let global = hook::statuses(root, true);
     let (claude, scope) = if local.claude_code.state != HookState::Installed
-        && let Some(global) = &global
         && (global.claude_code.state == HookState::Installed
             || (local.claude_code.state == HookState::Missing
                 && global.claude_code.state != HookState::Missing))
     {
-        (global, " (global)")
+        (&global, " (global)")
     } else {
         (&local, " (project)")
     };
@@ -445,10 +445,20 @@ fn integration_checks(root: &Path) -> Vec<Check> {
         skill,
         local.git_pre_commit.check(Id::GitPreCommit, "", git_fix),
     ];
+    for (pi, scope, fix) in [
+        (&local.pi, " (project)", "ael hook install pi"),
+        (&global.pi, " (global)", "ael hook install pi --global"),
+    ] {
+        if pi.state != HookState::Missing {
+            results.push(pi.check(Id::Pi, scope, fix));
+        }
+    }
     if ael_missing
         && (local.claude_code.claude_uses_bare_ael()
             || local.git_pre_commit.git_uses_bare_ael()
-            || global.is_some_and(|hooks| hooks.claude_code.claude_uses_bare_ael()))
+            || global.claude_code.claude_uses_bare_ael()
+            || local.pi.bare_pi
+            || global.pi.bare_pi)
     {
         results.push(Check::new(
             Id::HookPath,

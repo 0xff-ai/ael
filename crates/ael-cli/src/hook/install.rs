@@ -1,4 +1,4 @@
-//! Hook installation, uninstallation, preview, and status inspection for Claude Code and Git.
+//! Hook installation, uninstallation, preview, and status inspection for Claude Code, Pi and Git.
 
 use std::collections::BTreeMap;
 use std::env;
@@ -44,7 +44,7 @@ pub enum Manage {
     Install {
         #[command(flatten)]
         selection: Selection,
-        /// AEL executable path for Claude Code and Git hooks.
+        /// AEL executable path for installed hooks.
         #[arg(long, value_name = "PATH")]
         bin: Option<PathBuf>,
         /// Base revision for Claude Code checks.
@@ -55,7 +55,7 @@ pub enum Manage {
     Uninstall(Selection),
     /// Show which AEL hooks are installed.
     Status {
-        /// Check Claude Code settings under HOME.
+        /// Check global agent settings.
         #[arg(long)]
         global: bool,
         /// Print JSON.
@@ -68,7 +68,7 @@ pub enum Manage {
 pub struct Selection {
     #[arg(value_enum)]
     target: Target,
-    /// Use Claude Code settings under HOME.
+    /// Use global agent settings.
     #[arg(long)]
     global: bool,
     /// Print the plan without writing files.
@@ -83,6 +83,8 @@ pub struct Selection {
 enum Target {
     ClaudeCode,
     GitPreCommit,
+    Pi,
+    /// Claude Code and Git pre-commit only.
     All,
 }
 
@@ -120,7 +122,10 @@ impl Manage {
                         let path = std::path::absolute(path)?;
                         let path = path.to_str().context("--bin must be valid UTF-8")?;
                         ensure!(!path.contains('\n'), "--bin must fit on one line");
-                        shell_word(path)
+                        match selection.target {
+                            Target::Pi => path.to_owned(),
+                            _ => shell_word(path),
+                        }
                     }
                     None => "ael".to_owned(),
                 };
@@ -142,16 +147,19 @@ impl Manage {
 impl Selection {
     fn run(self, root: &Path, edit: &Edit, out: &mut impl Write) -> Result<()> {
         let mut changes = Vec::new();
-        if !matches!(self.target, Target::GitPreCommit) {
-            let path = claude_path(root, self.global)?;
-            let settings = if self.global {
-                ConfigFile::read(path)?
-            } else {
-                ConfigFile::read_project(root, path, true)?
-            };
-            changes.push(plan_claude(settings, edit)?);
+        if matches!(self.target, Target::Pi) {
+            ensure!(
+                !matches!(edit, Edit::Install { base: Some(_), .. }),
+                "--base is not supported for pi"
+            );
+            let path = pi_path(root, self.global)?;
+            changes.push(plan_pi(agent_file(root, path, self.global)?, edit)?);
         }
-        if !matches!(self.target, Target::ClaudeCode) {
+        if matches!(self.target, Target::ClaudeCode | Target::All) {
+            let path = claude_path(root, self.global)?;
+            changes.push(plan_claude(agent_file(root, path, self.global)?, edit)?);
+        }
+        if matches!(self.target, Target::GitPreCommit | Target::All) {
             match git_hook_path(root)? {
                 Some(path) => changes.push(plan_git(path, edit)?),
                 None => ensure!(
@@ -189,12 +197,104 @@ impl Selection {
     }
 }
 
+const PI_EXTENSION: &str = include_str!("../../../../npm/pi-ael/ael.ts");
+const PI_EXPORT: &str = "export default createAelExtension();";
+const PI_HEADER: &str = "// ael-managed-hook: ";
+
+fn pi_path(root: &Path, global: bool) -> Result<PathBuf> {
+    let dir = if !global {
+        root.join(".pi")
+    } else if let Some(dir) = env::var_os("PI_CODING_AGENT_DIR").filter(|dir| !dir.is_empty()) {
+        PathBuf::from(dir)
+    } else {
+        home()?.join(".pi/agent")
+    };
+    Ok(dir.join("extensions/ael.ts"))
+}
+
+fn agent_file(root: &Path, path: PathBuf, global: bool) -> Result<ConfigFile> {
+    if global {
+        ConfigFile::read(path)
+    } else {
+        ConfigFile::read_project(root, path, true)
+    }
+}
+
+fn pi_body(file: &ConfigFile) -> Result<Option<&str>> {
+    let Some(contents) = file.contents() else {
+        return Ok(None);
+    };
+    let body = std::str::from_utf8(&contents.bytes)
+        .ok()
+        .and_then(|text| text.strip_prefix(PI_HEADER))
+        .and_then(|text| text.split_once('\n'))
+        .filter(|(digest, body)| *digest == managed_digest("pi-extension", body))
+        .map(|(_, body)| body)
+        .with_context(|| {
+            format!(
+                "{} is unmanaged or modified. Move it aside before managing the Pi extension.",
+                file.path.display()
+            )
+        })?;
+    Ok(Some(body))
+}
+
+pub(crate) fn pi_status(root: &Path, global: bool) -> HookStatus {
+    HookStatus::read(pi_path(root, global).map(Some), |path, status| {
+        let file = agent_file(root, path, global)?;
+        let Some(body) = pi_body(&file)? else {
+            return Ok(State::Missing);
+        };
+        status.bare_pi = body.trim_end().ends_with(PI_EXPORT);
+        Ok(if body.starts_with(pi_source()) {
+            State::Installed
+        } else {
+            State::Stale
+        })
+    })
+}
+
+fn pi_source() -> &'static str {
+    PI_EXTENSION
+        .trim_end()
+        .strip_suffix(PI_EXPORT)
+        .expect("Pi extension ends with the default export")
+}
+
+fn plan_pi(file: ConfigFile, edit: &Edit) -> Result<Change> {
+    pi_body(&file)?;
+    let next = match edit {
+        Edit::Install { bin, .. } => {
+            let body = if bin == "ael" {
+                PI_EXTENSION.to_owned()
+            } else {
+                format!(
+                    "{}export default createAelExtension({{ bin: {} }});\n",
+                    pi_source(),
+                    json!(bin)
+                )
+            };
+            let digest = managed_digest("pi-extension", &body);
+            Some(ConfigEntry::Regular(FileContents {
+                bytes: format!("{PI_HEADER}{digest}\n{body}").into_bytes(),
+                mode: file.mode(0o644),
+            }))
+        }
+        Edit::Uninstall => None,
+    };
+    Ok(Change { file, next })
+}
+
+fn home() -> Result<PathBuf> {
+    env::var_os("HOME")
+        .filter(|value| !value.is_empty())
+        .map(PathBuf::from)
+        .context("HOME is unset")
+}
+
 fn claude_path(root: &Path, global: bool) -> Result<PathBuf> {
     if global {
-        let home = env::var_os("HOME")
-            .filter(|value| !value.is_empty())
-            .context("HOME is unset")?;
-        Ok(PathBuf::from(home).join(CLAUDE_SETTINGS))
+        Ok(home()?.join(CLAUDE_SETTINGS))
     } else {
         Ok(root.join(CLAUDE_SETTINGS))
     }
@@ -289,6 +389,8 @@ pub(crate) struct HookStatus {
     pub(crate) state: State,
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     events: EventStates,
+    #[serde(skip)]
+    pub(crate) bare_pi: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) error: Option<String>,
 }
@@ -302,6 +404,7 @@ impl HookStatus {
             path: None,
             state: State::Missing,
             events: BTreeMap::new(),
+            bare_pi: false,
             error: None,
         };
         match path.and_then(|path| {
@@ -345,6 +448,7 @@ impl HookStatus {
 pub(crate) struct HookStatuses {
     pub(crate) claude_code: HookStatus,
     pub(crate) git_pre_commit: HookStatus,
+    pub(crate) pi: HookStatus,
 }
 
 fn status(root: &Path, global: bool, json: bool, out: &mut impl Write) -> Result<()> {
@@ -353,6 +457,7 @@ fn status(root: &Path, global: bool, json: bool, out: &mut impl Write) -> Result
         write_output(out, Some(serde_json::to_value(&statuses)?))
     } else {
         statuses.claude_code.print(out, "Claude Code")?;
+        statuses.pi.print(out, "Pi")?;
         statuses.git_pre_commit.print(out, "Git pre-commit")
     }
 }
@@ -384,6 +489,7 @@ pub(crate) fn statuses(root: &Path, global: bool) -> HookStatuses {
     HookStatuses {
         claude_code,
         git_pre_commit,
+        pi: pi_status(root, global),
     }
 }
 

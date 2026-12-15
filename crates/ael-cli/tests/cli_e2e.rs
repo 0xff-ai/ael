@@ -5506,20 +5506,23 @@ fn hook_install_warns_when_bare_ael_is_not_on_path() {
         String::from_utf8(out.stderr).unwrap()
     };
 
-    let stderr = install(&["hook", "install", "git-pre-commit"]);
-    assert!(
-        stderr.contains("warning: AEL hooks invoke `ael` from PATH"),
-        "{stderr}"
-    );
-    assert!(
-        stderr.contains("npm install -g @0xff-ai/ael")
-            && stderr.contains("cargo install --path crates/ael-cli"),
-        "{stderr}"
-    );
+    for target in ["git-pre-commit", "pi"] {
+        let stderr = install(&["hook", "install", target]);
+        assert!(
+            stderr.contains("warning: AEL hooks invoke `ael` from PATH"),
+            "{stderr}"
+        );
+        assert!(
+            stderr.contains("brew install 0xff-ai/tap/ael")
+                && stderr.contains("https://ael.sh")
+                && stderr.contains("cargo install --path crates/ael-cli"),
+            "{stderr}"
+        );
 
-    // An explicit `--bin` pins an absolute path, so no PATH warning is warranted.
-    let stderr = install(&["hook", "install", "git-pre-commit", "--bin", ael_bin()]);
-    assert!(!stderr.contains("warning:"), "{stderr}");
+        // An explicit `--bin` pins an absolute path, so no PATH warning is warranted.
+        let stderr = install(&["hook", "install", target, "--bin", ael_bin()]);
+        assert!(!stderr.contains("warning:"), "{stderr}");
+    }
 }
 
 #[test]

@@ -1,7 +1,7 @@
 /**
  * AEL for pi: checks the agent's edits against the repository's committed `.ael/` spec.
  *
- * `pi install npm:@0xff-ai/pi-ael` loads it, and so does a copy at `.pi/extensions/ael.ts`.
+ * Install with `ael hook install pi` for this project or add `--global` for all sessions.
  * It runs `ael` (`$AEL_BIN` overrides it) in the session folder, so install the CLI globally.
  * In a repository whose base revision has no `.ael/`, every hook prints nothing.
  *

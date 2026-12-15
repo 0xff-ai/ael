@@ -3,7 +3,7 @@ mod install;
 use crate::install::resolve_state_path;
 use crate::render::error_reason;
 pub use install::Manage;
-pub(crate) use install::{HookStatus, State, statuses};
+pub(crate) use install::{HookStatus, State, pi_status, statuses};
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::env;

@@ -489,6 +489,16 @@ impl Report<'_> {
             .iter()
             .any(|agent| agent.kind == AgentKind::ClaudeCode)
             || hooks.claude_code.state != State::Missing;
+        let global_pi = crate::hook::pi_status(root, true);
+        let pi = if hooks.pi.state != State::Missing {
+            Some((&hooks.pi, "ael hook install pi"))
+        } else if global_pi.state != State::Missing {
+            Some((&global_pi, "ael hook install pi --global"))
+        } else {
+            root.join(".pi")
+                .is_dir()
+                .then_some((&hooks.pi, "ael hook install pi"))
+        };
         let git_repo = git.path.is_some() || git.error.is_some();
         let mut hook_states = Vec::new();
         if claude {
@@ -496,6 +506,9 @@ impl Report<'_> {
                 "Claude Code {}",
                 hooks.claude_code.state.setup_label()
             ));
+        }
+        if let Some((status, _)) = pi {
+            hook_states.push(format!("Pi {}", status.state.setup_label()));
         }
         if git.error.is_some() {
             hook_states.push("Git pre-commit unavailable (see below)".to_owned());
@@ -512,6 +525,11 @@ impl Report<'_> {
                 "ael hook install claude-code",
                 "Check edits during Claude Code sessions",
             ));
+        }
+        if let Some((status, command)) = pi
+            && status.state != State::Installed
+        {
+            commands.push((command, "Check edits during Pi sessions"));
         }
         if git_repo && git.error.is_none() && git.state != State::Installed {
             commands.push((

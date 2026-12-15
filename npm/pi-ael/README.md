@@ -4,14 +4,21 @@ The [AEL](https://ael.sh) extension for the [pi](https://pi.dev) coding agent. I
 agent's edits against the repository's committed `.ael/` spec and answers the agent with what its
 edits added or resolved.
 
+[Install AEL](https://github.com/0xff-ai/ael#install) from source or use v0.3.0-rc.2 or later once published. Choose one scope.
+
 ```sh
-npm install -g @0xff-ai/ael    # the binary the extension runs
-pi install npm:@0xff-ai/pi-ael
+ael hook install pi           # .pi/extensions/ael.ts in this project
+ael hook install pi --global  # all sessions
 ```
 
-The extension runs `ael hook pi <event> --session-id <id>` in the session folder, so
-`@0xff-ai/ael` (`>= 0.3.0`) must be on `PATH` (`0.2.0` does not include `ael hook pi` and fails
-open with one warning). Copying `ael.ts` to `.pi/extensions/ael.ts` loads it per project instead.
+Global installs use `$PI_CODING_AGENT_DIR/extensions/ael.ts` or, by default,
+`~/.pi/agent/extensions/ael.ts`. Check with `ael hook status` and remove with
+`ael hook uninstall pi`, adding `--global` for global installs. Reinstall to upgrade.
+Move manually edited copies aside first.
+
+The extension runs `ael hook pi <event> --session-id <id>` in the session folder.
+Keep `ael` on `PATH` or pass `--bin <path>` at installation to pin an executable.
+An explicit path takes precedence over `AEL_BIN`.
 
 | pi event              | Effect                                                       |
 | --------------------- | ------------------------------------------------------------ |
