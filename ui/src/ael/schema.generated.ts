@@ -282,7 +282,22 @@ export const KnownFindings = z.strictObject({
 export type KnownFindings = z.infer<typeof KnownFindings>;
 
 export const CoverageSummary = z.strictObject({
+  anchored_public_symbols: z
+    .number()
+    .min(0)
+    .max(18446744073709552000)
+    .refine(Number.isInteger, 'Expected an integer'),
   modeled_public_symbols: z
+    .number()
+    .min(0)
+    .max(18446744073709552000)
+    .refine(Number.isInteger, 'Expected an integer'),
+  owned_files: z
+    .number()
+    .min(0)
+    .max(18446744073709552000)
+    .refine(Number.isInteger, 'Expected an integer'),
+  total_files: z
     .number()
     .min(0)
     .max(18446744073709552000)

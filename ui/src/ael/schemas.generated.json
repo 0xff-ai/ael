@@ -319,22 +319,54 @@
       },
       "CoverageSummary": {
         "additionalProperties": false,
-        "description": "Coverage of public declarations in the indexed production source.",
+        "description": "Coverage of indexed production source files and public declarations.",
         "properties": {
+          "anchored_public_symbols": {
+            "default": 0,
+            "description": "Public declarations explicitly anchored via `impl.Bind.code` (`impl.symbol(...)`).",
+            "format": "uint",
+            "maximum": 18446744073709551615,
+            "minimum": 0,
+            "type": "integer"
+          },
           "modeled_public_symbols": {
+            "description": "Public declarations in owned files or explicitly anchored.",
+            "format": "uint",
+            "maximum": 18446744073709551615,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "owned_files": {
+            "default": 0,
+            "description": "Production source files assigned to at least one component via `owns` or concrete anchors.",
+            "format": "uint",
+            "maximum": 18446744073709551615,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "total_files": {
+            "default": 0,
+            "description": "Total indexed production source files in scope.",
             "format": "uint",
             "maximum": 18446744073709551615,
             "minimum": 0,
             "type": "integer"
           },
           "total_public_symbols": {
+            "description": "Total public declarations participating in coverage checks.",
             "format": "uint",
             "maximum": 18446744073709551615,
             "minimum": 0,
             "type": "integer"
           }
         },
-        "required": ["modeled_public_symbols", "total_public_symbols"],
+        "required": [
+          "owned_files",
+          "total_files",
+          "anchored_public_symbols",
+          "modeled_public_symbols",
+          "total_public_symbols"
+        ],
         "type": "object"
       },
       "Diagnostic": {
