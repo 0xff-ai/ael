@@ -85,7 +85,10 @@ async fn stream(engine: &mut Engine, args: WatchArgs) -> Result<()> {
         let evaluation = match engine.check(&options) {
             Ok(report) => Evaluation::Checked(report),
             Err(
-                err @ (EngineError::Compile(_) | EngineError::MissingSpec | EngineError::EmptySpec),
+                err @ (EngineError::Compile(_)
+                | EngineError::MissingSpec
+                | EngineError::EmptySpec
+                | EngineError::UninitializedSpecDir),
             ) => {
                 let mut diagnostic =
                     Diagnostic::new(Rule::SpecSchema, format!("{err:#}")).enrich(Vec::new());

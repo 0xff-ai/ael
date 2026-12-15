@@ -35,6 +35,7 @@ mod native {
     use crate::codegen::{
         ONTOLOGY_FILES, PACK_FILES, is_gen_subpath, prune_gen_dir, resolve_contained_dep_path,
     };
+    use crate::compiler::is_readonly_io;
     use crate::layout::{KclManifest, WorkspaceLayout, reject_symlinks_under};
 
     // Bump whenever evaluation semantics or the private wire representation change.
@@ -44,7 +45,19 @@ mod native {
         if let Some(workspace) = load_portable(ael_dir) {
             return Ok(workspace);
         }
-        WorkspaceLayout::discover(ael_dir)?.compile(None)
+        match WorkspaceLayout::discover(ael_dir)?.compile(None) {
+            Ok(workspace) => Ok(workspace),
+            Err(err) if is_readonly_io(&err) => compile_staged_readonly(ael_dir).or(Err(err)),
+            Err(err) => Err(err),
+        }
+    }
+
+    fn compile_staged_readonly(ael_dir: &Path) -> anyhow::Result<Workspace> {
+        let root = ael_dir.canonicalize()?;
+        let (inputs, _) = Inputs::read(&root)?;
+        let snapshot = tempfile::Builder::new().prefix("ael-ro-").tempdir()?;
+        let staged = inputs.stage(&snapshot)?;
+        WorkspaceLayout::discover(&staged)?.compile(None)
     }
 
     fn load_portable(ael_dir: &Path) -> Option<Workspace> {
@@ -114,12 +127,19 @@ mod native {
     fn sync_live_gen_dir(root: &Path, gen_dir: &Path, manifest: &KclManifest) -> Option<()> {
         let enabled_packs = manifest.enabled_packs().ok()?;
         if !enabled_packs.is_empty() && !gen_dir.join("packs/kcl.mod").is_file() {
-            WorkspaceLayout::discover(root).ok()?.prepare().ok()?;
-            return Some(());
+            match WorkspaceLayout::discover(root).ok()?.prepare() {
+                Ok(_) => return Some(()),
+                Err(err) if is_readonly_io(&err) => return Some(()),
+                Err(_) => return None,
+            }
         }
         if gen_dir.exists() {
             let (include_ael, include_packs) = manifest.materialized_gen_dirs(&enabled_packs);
-            prune_gen_dir(gen_dir, &enabled_packs, include_ael, include_packs).ok()?;
+            if let Err(err) = prune_gen_dir(gen_dir, &enabled_packs, include_ael, include_packs)
+                && !is_readonly_io(&err)
+            {
+                return None;
+            }
         }
         Some(())
     }

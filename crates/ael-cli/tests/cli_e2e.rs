@@ -183,7 +183,7 @@ fn diff_base_compile_error_leaves_no_clean_artifact() {
             "--fail-on-breaking",
         ],
     );
-    assert_eq!(out.status.code(), Some(70), "{out:?}");
+    assert_eq!(out.status.code(), Some(1), "{out:?}");
     assert!(!out.stderr.is_empty());
     assert!(!repo.path("review.md").exists());
 }
@@ -1351,20 +1351,14 @@ fn skill_reference_and_project_lifecycle() {
     );
     assert_eq!(run(&["skill", "uninstall"]).matches("removed").count(), 8);
     for base in [".agents", ".claude"] {
-        assert_eq!(
-            repo.path(&format!("{base}/skills"))
-                .read_dir()
-                .unwrap()
-                .count(),
-            0
-        );
+        assert!(!repo.path(&format!("{base}/skills")).exists(), "{base}");
     }
     let out = run_ael(repo.root(), &["doc", "skill"]);
     assert_eq!(out.status.code(), Some(2));
     let err = String::from_utf8(out.stderr).unwrap();
     assert!(
         err.contains("ael skill list")
-            && err.contains("ael skill show <understand|init|edit|code>"),
+            && err.contains("ael skill show <ael-understand|ael-init|ael-edit|ael-code>"),
         "{err}"
     );
 }
@@ -3088,7 +3082,7 @@ fn setup_requires_a_terminal_or_non_interactive() {
     assert!(!repo.path(".ael").exists());
 }
 
-fn setup_brownfield_repo() -> TestRepo {
+fn setup_repo_with_source() -> TestRepo {
     let repo = TestRepo::new();
     repo.write("src/lib.rs", "pub mod api;\npub mod core;\n")
         .write(
@@ -3101,7 +3095,7 @@ fn setup_brownfield_repo() -> TestRepo {
 
 #[test]
 fn setup_non_interactive_defaults_to_authoring_with_an_agent() {
-    let repo = setup_brownfield_repo();
+    let repo = setup_repo_with_source();
     for i in 0..7 {
         repo.write(&format!("extra{i}/mod.rs"), "pub fn prepare() {}\n");
     }
@@ -3126,23 +3120,25 @@ fn setup_non_interactive_defaults_to_authoring_with_an_agent() {
 }
 
 #[test]
-fn setup_non_interactive_builds_a_compiling_greenfield_starter() {
+fn setup_non_interactive_initializes_an_empty_repository_without_a_spec() {
     let repo = TestRepo::new();
     let output = ael_stdout(repo.root(), &["setup", "--non-interactive"]);
     assert!(output.contains("  0 files in 0 directories"), "{output}");
-    assert!(repo.path(".ael/system.k").is_file());
+    assert!(output.contains("ael skill show init"), "{output}");
+    assert!(repo.path(".ael/kcl.mod").is_file());
+    assert!(!repo.path(".ael/system.k").exists());
     assert!(repo.path(".agents/skills/ael-init/SKILL.md").is_file());
-    assert!(
-        ael_stdout(repo.root(), &["setup", "--non-interactive"]).contains("ael skill show init")
-    );
-    let check = ael_stdout(repo.root(), &["check"]);
-    assert!(check.contains("0 errors"), "{check}");
+    let manifest = fs::read(repo.path(".ael/kcl.mod")).unwrap();
+    let rerun = ael_stdout(repo.root(), &["setup", "--non-interactive"]);
+    assert!(rerun.contains(".ael/ already present"), "{rerun}");
+    assert!(rerun.contains("ael skill show init"), "{rerun}");
+    assert_eq!(fs::read(repo.path(".ael/kcl.mod")).unwrap(), manifest);
 }
 
 #[test]
 fn setup_preserves_an_edited_universal_skill() {
     let repo = TestRepo::non_git();
-    let args = ["setup", "--non-interactive", "--mode", "skip"];
+    let args = ["setup", "--non-interactive"];
     ael_stdout(repo.root(), &args);
     let path = ".agents/skills/ael-init/SKILL.md";
     repo.write(path, "My edited skill\n");
@@ -3152,7 +3148,6 @@ fn setup_preserves_an_edited_universal_skill() {
         fs::read_to_string(repo.path(path)).unwrap(),
         "My edited skill\n"
     );
-    assert!(!repo.path(".ael").exists());
 }
 
 #[test]
@@ -3168,16 +3163,10 @@ fn setup_rejects_integrations_outside_the_repository() {
         symlink(&target, link).unwrap();
         let out = run_ael(
             repo.root(),
-            &[
-                "setup",
-                "--non-interactive",
-                "--mode",
-                "skip",
-                "--skills",
-                "all",
-            ],
+            &["setup", "--non-interactive", "--skills", "all"],
         );
         assert!(!out.status.success(), "{path}: {out:?}");
+        assert!(!repo.path(".ael").exists(), "{path}: {out:?}");
         assert!(
             String::from_utf8_lossy(&out.stderr).contains("outside the repository"),
             "{path}: {out:?}"
@@ -3188,12 +3177,9 @@ fn setup_rejects_integrations_outside_the_repository() {
 }
 
 #[test]
-fn setup_agent_mode_keeps_first_commit_available() {
-    let repo = setup_brownfield_repo();
-    let shown = ael_stdout(
-        repo.root(),
-        &["setup", "--non-interactive", "--mode", "agent"],
-    );
+fn setup_keeps_first_commit_available() {
+    let repo = setup_repo_with_source();
+    let shown = ael_stdout(repo.root(), &["setup", "--non-interactive"]);
     // Setup installs skills only; hooks are a separate `ael hook install`.
     assert!(!repo.path(".git/hooks/pre-commit").exists());
     assert!(!repo.path(".claude/settings.json").exists());
@@ -3252,43 +3238,8 @@ fn setup_can_initialize_an_empty_ael_directory() {
         repo.root(),
         &["setup", "--non-interactive", "--skills", "none"],
     );
-    assert!(repo.path(".ael/system.k").is_file());
-    ael_stdout(repo.root(), &["check"]);
-}
-
-#[test]
-fn setup_rolls_back_a_failed_check_and_can_be_retried() {
-    let repo = portable_repo();
-    fs::remove_dir_all(repo.path(".ael")).unwrap();
-    let out = run_ael(
-        repo.root(),
-        &[
-            "setup",
-            "--non-interactive",
-            "--mode",
-            "greenfield",
-            "--skills",
-            "none",
-        ],
-    );
-    assert_eq!(out.status.code(), Some(1), "{out:?}");
-    assert!(
-        String::from_utf8_lossy(&out.stdout).contains("spec/readonly"),
-        "{out:?}"
-    );
-    assert!(!repo.path(".ael").exists());
-    ael_stdout(
-        repo.root(),
-        &[
-            "setup",
-            "--non-interactive",
-            "--mode",
-            "agent",
-            "--skills",
-            "none",
-        ],
-    );
     assert!(repo.path(".ael/kcl.mod").is_file());
+    assert!(!repo.path(".ael/system.k").exists());
 }
 
 #[test]
@@ -3306,7 +3257,8 @@ fn setup_rolls_back_init_writes_in_a_preexisting_directory() {
     );
     fs::remove_file(repo.path(".ael/.gen")).unwrap();
     ael_stdout(repo.root(), &args);
-    assert!(repo.path(".ael/system.k").is_file());
+    assert!(repo.path(".ael/kcl.mod").is_file());
+    assert!(repo.path(".ael/.gen").is_dir());
 }
 
 #[test]
@@ -3356,11 +3308,8 @@ fn setup_distinguishes_an_api_only_server_from_the_workbench() {
 
 #[test]
 fn setup_hook_checks_staged_architecture_and_allows_it_to_be_unstaged() {
-    let repo = setup_brownfield_repo();
-    ael_stdout(
-        repo.root(),
-        &["setup", "--non-interactive", "--mode", "agent"],
-    );
+    let repo = setup_repo_with_source();
+    ael_stdout(repo.root(), &["setup", "--non-interactive"]);
     ael_stdout(repo.root(), &["hook", "install", "git-pre-commit"]);
     let spec = r#"import ael
 import ael.impl
@@ -3426,16 +3375,9 @@ impl.Bind(ref.component("app")) { owns = [impl.glob("src/**")] }
 
 #[test]
 fn setup_non_interactive_uses_plain_output_through_a_pipe() {
-    let repo = setup_brownfield_repo();
+    let repo = setup_repo_with_source();
     let output = ael(repo.root())
-        .args([
-            "setup",
-            "--non-interactive",
-            "--mode",
-            "agent",
-            "--skills",
-            "none",
-        ])
+        .args(["setup", "--non-interactive", "--skills", "none"])
         .env("TERM", "xterm-256color")
         .env("FORCE_COLOR", "1")
         .env_remove("NO_COLOR")
@@ -3452,10 +3394,10 @@ fn setup_non_interactive_uses_plain_output_through_a_pipe() {
 
 #[test]
 fn setup_non_interactive_respects_no_color_at_a_terminal() {
-    let repo = setup_brownfield_repo();
+    let repo = setup_repo_with_source();
     let shown = setup_at_terminal(
         &repo,
-        &["--non-interactive", "--mode", "agent", "--skills", "none"],
+        &["--non-interactive", "--skills", "none"],
         &[],
         false,
     );
@@ -3465,8 +3407,8 @@ fn setup_non_interactive_respects_no_color_at_a_terminal() {
 
 #[test]
 fn setup_styles_a_color_terminal() {
-    let repo = setup_brownfield_repo();
-    let shown = setup_at_terminal(&repo, &["--no-serve"], &["\r", "\r"], true);
+    let repo = setup_repo_with_source();
+    let shown = setup_at_terminal(&repo, &["--no-serve"], &["\r"], true);
     assert!(shown.contains("\x1b[32mok"), "{shown:?}");
     assert!(shown.contains("Scanning repository AST..."), "{shown:?}");
     assert!(
@@ -3478,8 +3420,8 @@ fn setup_styles_a_color_terminal() {
 #[test]
 fn setup_cancels_before_writing() {
     for cancel in ["\x03", "\x1b"] {
-        let repo = setup_brownfield_repo();
-        let shown = setup_at_terminal(&repo, &["--no-serve"], &["\r", cancel], false);
+        let repo = setup_repo_with_source();
+        let shown = setup_at_terminal(&repo, &["--no-serve"], &[cancel], false);
         assert!(shown.contains("Setup stopped."), "{shown}");
         for path in [".ael", ".agents", ".git/hooks/pre-commit"] {
             assert!(
@@ -3492,9 +3434,9 @@ fn setup_cancels_before_writing() {
 
 #[test]
 fn setup_previews_integrations_and_declining_apply_writes_nothing() {
-    let repo = setup_brownfield_repo();
+    let repo = setup_repo_with_source();
     repo.write("CLAUDE.md", "Project instructions\n");
-    let shown = setup_at_terminal(&repo, &["--no-serve"], &["\r", "n\r"], false);
+    let shown = setup_at_terminal(&repo, &["--no-serve"], &["n\r"], false);
     for expected in [
         "Agentic Engineering Language (AEL)",
         "Intent",
@@ -3532,19 +3474,16 @@ fn setup_previews_integrations_and_declining_apply_writes_nothing() {
 }
 
 #[test]
-fn setup_defaults_to_agent_authoring_at_a_terminal() {
-    let repo = setup_brownfield_repo();
-    let shown = setup_at_terminal(&repo, &[], &["\r", "\r"], false);
+fn setup_initializes_and_hands_off_at_a_terminal() {
+    let repo = setup_repo_with_source();
+    let shown = setup_at_terminal(&repo, &[], &["\r"], false);
     assert!(shown.contains("X-ray"), "{shown}");
     assert!(shown.contains("Findings"), "{shown}");
     assert!(
         shown.contains("Start your coding agent at the repository root and paste this prompt:"),
         "{shown}"
     );
-    assert!(
-        shown.contains("> Author with your agent (recommended)"),
-        "{shown}"
-    );
+    assert!(!shown.contains("How should AEL start?"), "{shown}");
     assert!(shown.contains("ael skill show init"), "{shown}");
     assert!(!shown.contains("Open in Workbench"), "{shown}");
     assert!(repo.path(".ael/kcl.mod").is_file());
@@ -3552,7 +3491,7 @@ fn setup_defaults_to_agent_authoring_at_a_terminal() {
 }
 
 fn setup_at_terminal(repo: &TestRepo, args: &[&str], keys: &[&str], color: bool) -> String {
-    let steps: Vec<_> = ["How should AEL start?", "Apply these changes?"]
+    let steps: Vec<_> = ["Apply these changes?"]
         .into_iter()
         .zip(keys.iter().copied())
         .collect();
@@ -5764,4 +5703,140 @@ impl.Bind(ref.component("fixture").operation("tick")) { verified_by = [impl.file
         vet["gaps"]["next_command"],
         "ael vet --section gaps --offset 1 --limit 1 --component fixture"
     );
+}
+
+#[test]
+fn rc2_dogfood_regressions_pin_exit_codes_hints_gaps_and_setup() {
+    // F1 + F9: legacy .ael/ael.lock fails closed (exit 1, pin/invalid), refuses `ael pin`,
+    // and reports clearly in `ael doctor`.
+    let mut repo = portable_repo();
+    repo.write("tests/proof.rs", "#[test]\nfn ok() { assert_eq!(1, 1); }\n")
+        .spec(
+            "system.k",
+            &format!(
+                "{PORTABLE_SYSTEM_K}\nimpl.Bind(ref.component(\"fixture\").operation(\"tick\")) {{ verified_by = [impl.symbol(\"ok\", \"tests/proof.rs\")] }}\n"
+            ),
+        );
+    repo.commit("add verifier");
+    ael_stdout(repo.root(), &["pin"]);
+    repo.commit("add pins");
+
+    fs::rename(repo.path(".ael/ael.pins"), repo.path(".ael/ael.lock")).unwrap();
+    repo.commit("legacy lock");
+    repo.write(
+        "tests/proof.rs",
+        "#[test]\nfn ok() { debug_assert_eq!(1, 1); }\n",
+    );
+
+    let legacy_check = run_ael(repo.root(), &["check", "--json"]);
+    assert_eq!(legacy_check.status.code(), Some(1), "{legacy_check:?}");
+    let legacy_json: Value = serde_json::from_slice(&legacy_check.stdout).unwrap();
+    assert_eq!(legacy_json["diagnostics"][0]["rule"], "pin/invalid");
+    assert_eq!(
+        legacy_json["diagnostics"][0]["loc"]["file"],
+        ".ael/ael.lock"
+    );
+    assert!(
+        legacy_json["diagnostics"][0]["message"]
+            .as_str()
+            .unwrap()
+            .contains(".ael/ael.lock")
+    );
+    let legacy_pin = run_ael(repo.root(), &["pin"]);
+    assert_eq!(legacy_pin.status.code(), Some(2), "{legacy_pin:?}");
+    let legacy_doctor = run_ael(repo.root(), &["doctor"]);
+    assert_eq!(legacy_doctor.status.code(), Some(1), "{legacy_doctor:?}");
+    assert!(
+        String::from_utf8_lossy(&legacy_doctor.stdout)
+            .contains("git mv .ael/ael.lock .ael/ael.pins")
+    );
+
+    // F5: removed 0.2.0 commands/flags emit migration hints (without acceptance hints).
+    for (args, expected) in [
+        (&["lock"][..], "ael pin"),
+        (&["schema"][..], "ael dev json-schema"),
+        (&["reconcile"][..], "ael vet"),
+        (&["check", "--only-new"][..], "--incremental"),
+        (&["check", "--depth"][..], "ael vet"),
+        (
+            &["inspect", "component.fixture", "--max-tokens", "100"][..],
+            "--full",
+        ),
+        (&["setup", "--yes"][..], "--non-interactive"),
+    ] {
+        let out = run_ael(repo.root(), args);
+        assert_eq!(out.status.code(), Some(2), "{args:?}: {out:?}");
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert!(stderr.contains(expected), "{args:?}: {stderr}");
+    }
+
+    // F6 + F11: `ael inspect` renders declared `impl.Gap` and prints an explicit error on unknown ID.
+    let mut gap_repo = portable_repo();
+    gap_repo.spec(
+        "system.k",
+        &format!(
+            "{PORTABLE_SYSTEM_K}\nael.Invariant(\"safe\") {{ title = \"Safe\", statement = \"Safe.\", scope = [ref.component(\"fixture\")] }}\nimpl.Bind(ref.invariant(\"safe\")) {{ unverified = [impl.Gap {{ reason = \"Needs fault injection\" }}] }}\n"
+        ),
+    );
+    gap_repo.commit("add gap");
+    let inspect_gap = ael_stdout(gap_repo.root(), &["inspect", "invariant.safe"]);
+    assert!(
+        inspect_gap.contains("Needs fault injection"),
+        "{inspect_gap}"
+    );
+    let inspect_missing = run_ael(gap_repo.root(), &["inspect", "component.nope_xyz"]);
+    assert_eq!(inspect_missing.status.code(), Some(2));
+    assert!(
+        String::from_utf8_lossy(&inspect_missing.stderr)
+            .contains("no entity matched `component.nope_xyz`")
+    );
+
+    // F7: `ael setup --mode` was removed. Every 0.2.0 spelling exits 2 with a migration hint
+    // and writes nothing.
+    let mut non_empty = TestRepo::new();
+    non_empty.write("src/lib.rs", "pub fn hi() {}\n");
+    non_empty.commit("src");
+    for mode in [
+        &["--mode", "greenfield"][..],
+        &["--mode", "agent"][..],
+        &["--mode=skip"][..],
+    ] {
+        let args = [&["setup", "--non-interactive"][..], mode].concat();
+        let out = run_ael(non_empty.root(), &args);
+        assert_eq!(out.status.code(), Some(2), "{args:?}: {out:?}");
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert!(
+            stderr.contains("hint: `ael setup --mode` was removed"),
+            "{stderr}"
+        );
+        assert!(stderr.contains("ael skill install"), "{stderr}");
+        assert!(!non_empty.path(".ael").exists(), "{args:?}");
+        assert!(!non_empty.path(".agents").exists(), "{args:?}");
+    }
+
+    // F3: `diff` on broken spec exits 1 (not 70); non-git `diff` exits 2 (not 70).
+    let mut broken = TestRepo::new();
+    broken
+        .with_kcl_mod("broken", &[])
+        .spec("broken.k", "ael.Component(\"x\") { syntax error\n");
+    broken.commit("broken");
+    let broken_diff = run_ael(broken.root(), &["diff"]);
+    assert_eq!(broken_diff.status.code(), Some(1), "{broken_diff:?}");
+    let non_git = TestRepo::non_git();
+    non_git
+        .with_kcl_mod("ng", &[])
+        .spec("system.k", PORTABLE_SYSTEM_K);
+    let non_git_diff = run_ael(non_git.root(), &["diff"]);
+    assert_eq!(non_git_diff.status.code(), Some(2), "{non_git_diff:?}");
+
+    // F16: skill uninstall removes empty `.agents/skills` and `.agents` directories.
+    let skill_repo = TestRepo::non_git();
+    ael_stdout(skill_repo.root(), &["skill", "install"]);
+    assert!(
+        skill_repo
+            .path(".agents/skills/ael-init/SKILL.md")
+            .is_file()
+    );
+    ael_stdout(skill_repo.root(), &["skill", "uninstall"]);
+    assert!(!skill_repo.path(".agents").exists());
 }

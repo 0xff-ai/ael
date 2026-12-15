@@ -5,7 +5,7 @@ description: Design or create the first AEL spec for an existing repository or a
 
 # Write the first AEL spec
 
-For questions, audits, PR reviews and proposals, leave all files untouched across skill switches, even if `.ael/` is absent or contains only starter files.
+For questions, audits, PR reviews and proposals, leave all files untouched across skill switches, even if `.ael/` is absent or contains only scaffold files without `.k` specs.
 
 **The four facets set breadth. Risk sets depth.** Model intent, architecture, behavior and reasoning as typed KCL entities in `.ael/`. Add detail where a local edit could silently break a promise elsewhere.
 
@@ -30,7 +30,7 @@ For questions, audits, PR reviews and proposals, leave all files untouched acros
    On large repos, vet `.ael/system.k` ownership first, then coordinate authoring and IDs while available subagents conduct parallel read-only subsystem research.
 
 6. **Intent.** Use `Requirement` for external capabilities, `Constraint` for hard boundaries and `Invariant` for properties that must always hold. Give each invariant a `scope` and an entity in scope that `preserves` it.
-7. **Behavior.** Model boundary entry points as `Operation`s and paths where order or failure matters as `Flow`s. Who may write? When is success safe to report? What survives failure? Can callers retry? Use typed fields such as `reads`, `writes`, `calls`, `errors` and `when`, and declare `effects = { forbids = ["blocking", "io"] }` (or `["network"]`) on event-loop, async or latency-critical hot paths where those effects would regress callers.
+7. **Behavior.** Model boundary entry points as `Operation`s and paths where order or failure matters as `Flow`s. Who may write? When is success safe to report? What survives failure? Can callers retry? Use typed fields such as `reads`, `writes`, `calls`, `errors` and `when`, and declare `effects = { forbids = ["blocking", "io"] }` on event-loop, async or latency-critical hot paths where those effects would regress callers.
 8. **Reasoning.** Record each consequential `Decision` with `governs`, rationale and documented alternatives. State unverified premises as `Assumption`s. Leave unsourced reasons open.
 
 **Without source files**, run `ael check --strict </dev/null` without bindings or a pin file. Resolve graph errors and warnings, leaving `spec/readonly` for human acceptance. Report deferred bindings and unavailable tests, then skip to step 11.

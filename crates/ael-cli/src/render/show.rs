@@ -68,6 +68,11 @@ pub fn show(report: &ShowReport) -> String {
                     {
                         let _ = writeln!(out, "  impl.verified_by: {encoded}");
                     }
+                    if !bind.unverified.is_empty()
+                        && let Ok(encoded) = serde_json::to_string(&bind.unverified)
+                    {
+                        let _ = writeln!(out, "  impl.unverified: {encoded}");
+                    }
                 }
                 if let Some(sec) = &detail.security_binding {
                     if let Some(privilege) = sec.privilege {

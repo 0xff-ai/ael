@@ -258,7 +258,7 @@ impl LiveCache {
                 return Err(if ael_dir.join("kcl.mod").is_file() {
                     EngineError::EmptySpec
                 } else {
-                    EngineError::MissingSpec
+                    EngineError::UninitializedSpecDir
                 });
             }
             Err(err) => return Err(EngineError::Compile(err)),

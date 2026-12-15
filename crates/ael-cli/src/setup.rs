@@ -5,10 +5,7 @@ use std::path::Path;
 use std::process::ExitCode;
 use std::time::{Duration, Instant};
 
-use ael_engine::{
-    CheckOptions, KclError, ScanSummary, SpecDir, SpecPath, init_workspace_with_auto_ignores,
-    scan_summary,
-};
+use ael_engine::{KclError, ScanSummary, init_workspace_with_auto_ignores, scan_summary};
 use anyhow::{Context, Result, ensure};
 use clap::{Args, ValueEnum};
 use fs_err as fs;
@@ -26,9 +23,7 @@ use crate::daemon::{
 use crate::hook::{State, statuses};
 use crate::install::apply_changes;
 use crate::skill::{self, SkillPlan};
-use crate::{DEFAULT_SERVE_PORT, USAGE_OR_LOOKUP_EXIT_CODE, open_engine};
-
-const STARTER_SYSTEM_K: &str = "import ael\n\nael.Component(\"core\") {\n    title = \"Core\"\n    statement = \"Starter root component.\"\n}\n";
+use crate::{DEFAULT_SERVE_PORT, USAGE_OR_LOOKUP_EXIT_CODE};
 
 /// 54x6 flush solid vertical-bar rendition of the AEL wordmark (`web/src/wordmark.json`).
 const WORDMARK_ROWS: [&str; 6] = [
@@ -43,12 +38,9 @@ const SECTION_RULE: &str = "─────────────────�
 
 #[derive(Args)]
 pub(crate) struct SetupArgs {
-    /// Use the detected or explicitly requested defaults without prompting.
+    /// Apply the planned changes without prompting.
     #[arg(long)]
     non_interactive: bool,
-    /// Choose how to initialize the architecture.
-    #[arg(long, value_enum, default_value = "auto")]
-    mode: InitMode,
     /// Install the agent skills for detected harnesses, for all supported harnesses, or not at all.
     ///
     /// Hooks are separate: see `ael hook install`.
@@ -57,43 +49,6 @@ pub(crate) struct SetupArgs {
     /// Skip the Workbench prompt. Implied by --non-interactive.
     #[arg(long)]
     no_serve: bool,
-}
-
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, ValueEnum)]
-enum InitMode {
-    #[default]
-    Auto,
-    Agent,
-    Greenfield,
-    Skip,
-}
-
-impl InitMode {
-    fn choices(file_count: usize) -> &'static [Self] {
-        if file_count == 0 {
-            &[Self::Greenfield, Self::Skip]
-        } else {
-            &[Self::Agent, Self::Skip]
-        }
-    }
-
-    fn resolve(self, file_count: usize) -> Self {
-        match self {
-            Self::Auto => Self::choices(file_count)[0],
-            explicit => explicit,
-        }
-    }
-}
-
-impl fmt::Display for InitMode {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(match self {
-            Self::Auto => "Detect from source",
-            Self::Agent => "Author with your agent (recommended)",
-            Self::Greenfield => "New project (spec-first)",
-            Self::Skip => "Skip spec initialization",
-        })
-    }
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, ValueEnum)]
@@ -190,28 +145,22 @@ impl Workspace {
     }
 }
 
+/// What setup does with `.ael/`: initialize it when missing, otherwise leave it untouched.
 enum SetupPlan {
     Existing { has_spec: bool },
-    Agent,
-    Greenfield { starter: bool },
-    Skip,
+    Initialize,
 }
 
 impl SetupPlan {
     fn has_spec(&self) -> bool {
-        matches!(
-            self,
-            Self::Existing { has_spec: true } | Self::Greenfield { starter: true }
-        )
+        matches!(self, Self::Existing { has_spec: true })
     }
 
     /// What `.ael/` will hold once this plan has run.
     fn spec_status(&self, root: &Path) -> SpecStatus {
         match self {
             Self::Existing { .. } => SpecStatus::Existing(count_spec_files(&root.join(".ael"))),
-            Self::Agent | Self::Greenfield { starter: false } => SpecStatus::Initialized,
-            Self::Greenfield { starter: true } => SpecStatus::Starter,
-            Self::Skip => SpecStatus::Skipped,
+            Self::Initialize => SpecStatus::Initialized,
         }
     }
 
@@ -220,14 +169,8 @@ impl SetupPlan {
             Self::Existing { has_spec: true } => {
                 "Run ael skill show edit. Review the existing specification against the code and tests, then report gaps."
             }
-            Self::Existing { has_spec: false } | Self::Agent => {
+            Self::Existing { has_spec: false } | Self::Initialize => {
                 "Run ael skill show init. Establish the first meaningful specification for this repository."
-            }
-            Self::Greenfield { .. } => {
-                "Run ael skill show init. Design the first specification from the project goals before writing code."
-            }
-            Self::Skip => {
-                "Run ael skill show init. Propose the first specification for review without writing files."
             }
         }
     }
@@ -268,7 +211,13 @@ fn run_wizard(root: &Path, args: SetupArgs) -> Result<ExitCode> {
     let (workspace, summary) = Workspace::inspect(&root)?;
     print_xray(&summary, started.elapsed().as_millis());
     let agents = Agent::detect(&root);
-    let plan = choose_spec(workspace, &summary, &args, render)?;
+    let plan = match workspace {
+        Workspace::Existing { has_spec } => {
+            println!(".ael/ already present, leaving it untouched.");
+            SetupPlan::Existing { has_spec }
+        }
+        Workspace::Fresh => SetupPlan::Initialize,
+    };
     let has_spec = plan.has_spec();
     let skills = match args.skills {
         SkillMode::None => SkillPlan::default(),
@@ -283,9 +232,7 @@ fn run_wizard(root: &Path, args: SetupArgs) -> Result<ExitCode> {
     }
     let spec = plan.spec_status(&root);
     let prompt = plan.agent_prompt();
-    if !execute_setup(&root, plan)? {
-        return Ok(ExitCode::from(1));
-    }
+    execute_setup(&root, &plan)?;
 
     {
         let mut out = io::stdout().lock();
@@ -381,20 +328,16 @@ fn choose_serve(render: RenderConfig<'_>) -> Result<Serve> {
 
 enum SpecStatus {
     Initialized,
-    Starter,
     Existing(usize),
-    Skipped,
 }
 
 impl fmt::Display for SpecStatus {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Initialized => f.write_str(".ael/ initialized; your agent writes the first spec"),
-            Self::Starter => f.write_str("starter .ael/system.k, passing `ael check`"),
             Self::Existing(0) => f.write_str(".ael/ present, with no spec files yet"),
             Self::Existing(1) => f.write_str("1 spec file in .ael/"),
             Self::Existing(count) => write!(f, "{count} spec files in .ael/"),
-            Self::Skipped => f.write_str("not initialized; run `ael init` when ready"),
         }
     }
 }
@@ -460,7 +403,11 @@ impl Report<'_> {
         row(out, "Code", &code)?;
         row(out, "Spec", &self.spec.to_string())?;
         let agents = if self.agents.is_empty() {
-            "none detected".to_owned()
+            if self.skills.is_empty() {
+                "none detected".to_owned()
+            } else {
+                "none detected (installed shared .agents/skills)".to_owned()
+            }
         } else {
             self.agents
                 .iter()
@@ -881,16 +828,8 @@ fn confirm_planned_changes(
     render: RenderConfig<'_>,
 ) -> Result<bool> {
     let workspace: &[&str] = match plan {
-        SetupPlan::Agent | SetupPlan::Greenfield { starter: false } => {
-            &[".ael/kcl.mod", ".ael/.gitignore", ".ael/.gen/"]
-        }
-        SetupPlan::Greenfield { starter: true } => &[
-            ".ael/kcl.mod",
-            ".ael/.gitignore",
-            ".ael/.gen/",
-            ".ael/system.k",
-        ],
-        SetupPlan::Existing { .. } | SetupPlan::Skip => &[],
+        SetupPlan::Initialize => &[".ael/kcl.mod", ".ael/.gitignore", ".ael/.gen/"],
+        SetupPlan::Existing { .. } => &[],
     };
     let skills: Vec<_> = skill_plan
         .changes
@@ -922,9 +861,6 @@ fn confirm_planned_changes(
             )?;
             for path in workspace {
                 write_planned_change(&mut out, path, "create", width, planned_note(path))?;
-                if *path == ".ael/system.k" {
-                    write_preview_block(&mut out, STARTER_SYSTEM_K)?;
-                }
             }
         }
         if !skills.is_empty() {
@@ -961,7 +897,6 @@ fn planned_note(path: &str) -> &'static str {
         ".ael/kcl.mod" => "package manifest, with ignores detected in this repository",
         ".ael/.gitignore" => "keeps generated files out of Git",
         ".ael/.gen/" => "generated files that AEL rebuilds",
-        ".ael/system.k" => "starter spec with one component",
         path if path.starts_with(".claude/") => "the same skill, for Claude Code",
         _ => "read by Codex, Cursor, OpenCode, Pi, and other agents",
     }
@@ -991,15 +926,6 @@ fn write_planned_change(
     );
     let note = styled(note, Style::new().dimmed(), Stream::Stdout);
     writeln!(out, "    [{badge}] {subject}  {note}")
-}
-
-fn write_preview_block(out: &mut impl io::Write, body: &str) -> io::Result<()> {
-    let border = styled("│", Style::new().dimmed(), Stream::Stdout);
-    for line in body.lines() {
-        let text = styled(line, Style::new().dimmed(), Stream::Stdout);
-        writeln!(out, "             {border} {text}")?;
-    }
-    Ok(())
 }
 
 fn print_xray(summary: &ScanSummary, elapsed_ms: u128) {
@@ -1061,41 +987,6 @@ fn print_xray(summary: &ScanSummary, elapsed_ms: u128) {
     println!();
 }
 
-fn choose_spec(
-    workspace: Workspace,
-    summary: &ScanSummary,
-    args: &SetupArgs,
-    render: RenderConfig<'_>,
-) -> Result<SetupPlan> {
-    if let Workspace::Existing { has_spec } = workspace {
-        println!(".ael/ already present, skipping init.");
-        return Ok(SetupPlan::Existing { has_spec });
-    }
-    let mode = if args.non_interactive || args.mode != InitMode::Auto {
-        args.mode.resolve(summary.file_count)
-    } else {
-        Select::new(
-            "How should AEL start?",
-            InitMode::choices(summary.file_count).to_vec(),
-        )
-        .with_help_message("Arrow keys to choose, Enter to continue")
-        .with_render_config(render)
-        .prompt()?
-    };
-    Ok(match mode {
-        InitMode::Agent => SetupPlan::Agent,
-        InitMode::Greenfield => SetupPlan::Greenfield {
-            starter: args.non_interactive
-                || Confirm::new("Create a starter .ael/system.k?")
-                    .with_default(true)
-                    .with_render_config(render)
-                    .prompt()?,
-        },
-        InitMode::Skip => SetupPlan::Skip,
-        InitMode::Auto => unreachable!("setup mode has been resolved"),
-    })
-}
-
 fn metadata(path: &Path) -> io::Result<Option<std::fs::Metadata>> {
     match path.symlink_metadata() {
         Ok(entry) => Ok(Some(entry)),
@@ -1127,11 +1018,6 @@ fn contains_spec(dir: &Path) -> io::Result<bool> {
         let path = entry.path();
         let kind = entry.file_type()?;
         if kind.is_file() && path.extension().is_some_and(|ext| ext == "k") {
-            if entry.file_name() == "system.k"
-                && std::fs::read(&path)? == STARTER_SYSTEM_K.as_bytes()
-            {
-                continue;
-            }
             return Ok(true);
         }
         if kind.is_dir()
@@ -1144,17 +1030,18 @@ fn contains_spec(dir: &Path) -> io::Result<bool> {
     Ok(false)
 }
 
-fn execute_setup(root: &Path, plan: SetupPlan) -> Result<bool> {
-    if matches!(plan, SetupPlan::Existing { .. } | SetupPlan::Skip) {
-        return Ok(true);
+fn execute_setup(root: &Path, plan: &SetupPlan) -> Result<()> {
+    match plan {
+        SetupPlan::Existing { .. } => Ok(()),
+        SetupPlan::Initialize => with_setup_workspace(root, |out| initialize_setup(root, out)),
     }
-    with_setup_workspace(root, |out| initialize_setup(root, plan, out))
 }
 
+/// Run `initialize` against a fresh `.ael/`, removing only what it created if it fails.
 fn with_setup_workspace(
     root: &Path,
-    initialize: impl FnOnce(&mut Vec<u8>) -> Result<bool>,
-) -> Result<bool> {
+    initialize: impl FnOnce(&mut Vec<u8>) -> Result<()>,
+) -> Result<()> {
     // Serialize setup invocations even when the user has already created an empty .ael directory.
     #[cfg(unix)]
     let repo_dir = fs::File::open(root)?;
@@ -1168,7 +1055,7 @@ fn with_setup_workspace(
         ".ael/ appeared during setup; rerun the command"
     );
     let mut new_paths = Vec::new();
-    for name in ["kcl.mod", ".gitignore", ".gen", "system.k", "ael.pins"] {
+    for name in ["kcl.mod", ".gitignore", ".gen"] {
         let path = dir.join(name);
         match metadata(&path)? {
             None => new_paths.push(path),
@@ -1185,7 +1072,7 @@ fn with_setup_workspace(
     }
     let mut output = Vec::new();
     let result = initialize(&mut output);
-    if matches!(result, Ok(true)) {
+    if result.is_ok() {
         io::stdout().lock().write_all(&output)?;
         return result;
     }
@@ -1223,15 +1110,8 @@ fn with_setup_workspace(
     }
 }
 
-fn initialize_setup(root: &Path, plan: SetupPlan, out: &mut impl io::Write) -> Result<bool> {
-    let mut report = init_workspace_with_auto_ignores(root, None, &[], &[])?;
-    let greenfield_starter = matches!(plan, SetupPlan::Greenfield { starter: true });
-    if greenfield_starter {
-        let path = SpecPath::parse("system.k")?;
-        SpecDir::new(root).write_k(&path, STARTER_SYSTEM_K)?;
-        report.created_files.push(root.join(path.display_path()));
-    }
-
+fn initialize_setup(root: &Path, out: &mut impl io::Write) -> Result<()> {
+    let report = init_workspace_with_auto_ignores(root, None, &[], &[])?;
     for file in report.created_files {
         write_ok(
             out,
@@ -1239,23 +1119,7 @@ fn initialize_setup(root: &Path, plan: SetupPlan, out: &mut impl io::Write) -> R
             "created",
         )?;
     }
-    if !greenfield_starter {
-        return Ok(true);
-    }
-    let mut engine = open_engine(root)?;
-    let report = with_progress("Checking architecture...", || {
-        engine.check(&CheckOptions::default())
-    })?;
-    if !report.passed() {
-        print!("{}", crate::render::check(&report));
-        return Ok(false);
-    }
-    write_ok(
-        out,
-        "ael check",
-        format_args!("0 errors, {} warnings", report.warning_count()),
-    )?;
-    Ok(true)
+    Ok(())
 }
 
 #[cfg(test)]
@@ -1270,7 +1134,7 @@ mod tests {
         let err = with_setup_workspace(repo.root(), |_| {
             repo.write(".ael/kcl.mod", manifest);
             init_workspace_with_auto_ignores(repo.root(), None, &[], &[])?;
-            Ok(true)
+            Ok(())
         })
         .unwrap_err();
         assert!(matches!(
@@ -1284,13 +1148,19 @@ mod tests {
     }
 
     #[test]
-    fn auto_mode_uses_source_count() {
-        assert_eq!(InitMode::Auto.resolve(0), InitMode::Greenfield);
-        assert_eq!(InitMode::Auto.resolve(2), InitMode::Agent);
-        assert_eq!(InitMode::Skip.resolve(2), InitMode::Skip);
-        assert_eq!(InitMode::Greenfield.resolve(2), InitMode::Greenfield);
-        assert_eq!(InitMode::choices(0), [InitMode::Greenfield, InitMode::Skip]);
-        assert_eq!(InitMode::choices(2), [InitMode::Agent, InitMode::Skip]);
+    fn setup_removes_a_workspace_it_created_when_initialization_fails() {
+        let repo = TestRepo::non_git();
+        let err = with_setup_workspace(repo.root(), |out| {
+            initialize_setup(repo.root(), out)?;
+            anyhow::bail!("injected failure after initialization")
+        })
+        .unwrap_err();
+        assert!(err.to_string().contains("injected failure"), "{err:#}");
+        assert!(!repo.path(".ael").exists());
+
+        with_setup_workspace(repo.root(), |out| initialize_setup(repo.root(), out)).unwrap();
+        assert!(repo.path(".ael/kcl.mod").is_file());
+        assert!(repo.path(".ael/.gen").is_dir());
     }
 
     #[test]
@@ -1317,10 +1187,7 @@ mod tests {
         for plan in [
             SetupPlan::Existing { has_spec: true },
             SetupPlan::Existing { has_spec: false },
-            SetupPlan::Agent,
-            SetupPlan::Greenfield { starter: true },
-            SetupPlan::Greenfield { starter: false },
-            SetupPlan::Skip,
+            SetupPlan::Initialize,
         ] {
             let prompt = plan.agent_prompt();
             let expected = if matches!(plan, SetupPlan::Existing { has_spec: true }) {
@@ -1351,7 +1218,7 @@ mod tests {
     }
 
     #[test]
-    fn existing_ael_wins_over_explicit_modes() {
+    fn detects_an_existing_spec() {
         let repo = TestRepo::non_git();
         repo.write(".ael/system.k", "An existing spec\n");
         assert!(matches!(

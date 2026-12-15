@@ -300,12 +300,11 @@ impl Change {
         );
         let Some(next) = next else {
             unlinkat(&dir, name, AtFlags::empty()).context("removing file")?;
-            // Only the skill is ever removed; drop its directory once it is empty.
-            if let Some((grandparent, parent_name)) = parent.parent().zip(parent.file_name())
-                && let Ok(grandparent) = open_config_dir(grandparent, false)
-            {
-                let _ = unlinkat(grandparent, parent_name, AtFlags::REMOVEDIR);
-            }
+            drop(dir);
+            // Prune empty AEL-managed ancestor directories (e.g. `.agents/skills/<name>`,
+            // `.agents/skills`, `.agents`, `.pi/extensions`, `.pi`), stopping at the first
+            // non-empty or non-managed directory.
+            prune_empty_managed_ancestors(parent);
             return Ok(());
         };
         let mut pending = name.to_os_string();
@@ -340,6 +339,36 @@ impl Change {
         }
         result.context("publishing replacement")
     }
+}
+
+/// Remove `start` and its empty AEL-managed ancestors (such as `.agents/skills/<name>`,
+/// `.agents/skills`, `.agents`, `.pi/extensions` and `.pi`), stopping at the first directory
+/// that is non-empty or not managed by AEL.
+fn prune_empty_managed_ancestors(start: &Path) {
+    let mut dir = start;
+    for _ in 0..3 {
+        let (Some(name), Some(parent)) = (dir.file_name().and_then(|n| n.to_str()), dir.parent())
+        else {
+            break;
+        };
+        let top = matches!(name, ".agents" | ".claude" | ".pi");
+        let managed =
+            top || matches!(name, "skills" | "extensions" | "ael") || name.starts_with("ael-");
+        if !managed || !remove_empty_dir(parent, name) || top {
+            break;
+        }
+        dir = parent;
+    }
+}
+
+#[cfg(unix)]
+fn remove_empty_dir(parent: &Path, name: &str) -> bool {
+    open_config_dir(parent, false).is_ok_and(|fd| unlinkat(fd, name, AtFlags::REMOVEDIR).is_ok())
+}
+
+#[cfg(windows)]
+fn remove_empty_dir(parent: &Path, name: &str) -> bool {
+    fs::remove_dir(parent.join(name)).is_ok()
 }
 
 #[cfg(windows)]
@@ -396,7 +425,7 @@ impl Change {
             None => {
                 fs::remove_file(path)?;
                 drop(parents);
-                let _ = fs::remove_dir(parent);
+                prune_empty_managed_ancestors(parent);
             }
             Some(ConfigEntry::Regular(contents)) => {
                 let mut pending = tempfile::NamedTempFile::new_in(parent)?;

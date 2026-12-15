@@ -173,6 +173,7 @@ export function GroundingCard({
   const hasCode =
     binding !== undefined && (binding.code?.length ?? 0) + (binding.owns?.length ?? 0) > 0;
   const verifiers = binding?.verified_by ?? [];
+  const gaps = binding?.unverified ?? [];
   return (
     <article
       aria-label={`Grounding of ${title.text}`}
@@ -225,6 +226,17 @@ export function GroundingCard({
       {verifiers.length > 0 && (
         <Part label="Verified by">
           <Verifiers verifiers={verifiers} />
+        </Part>
+      )}
+      {gaps.length > 0 && (
+        <Part label={verifiers.length > 0 ? 'Unverified gaps (partial)' : 'Unverified gaps'}>
+          <ul className="flex flex-col gap-1.5">
+            {gaps.map((gap) => (
+              <li key={gap.reason} className="t-note break-words text-secondary">
+                {gap.reason}
+              </li>
+            ))}
+          </ul>
         </Part>
       )}
       {forbids.length > 0 && (

@@ -341,7 +341,7 @@ fn breaking_field_set(diff: &GraphDiff) -> BTreeSet<(String, String)> {
 
 #[test]
 fn rule_registry_parsing_waivability_severity_and_guidance() {
-    assert_eq!(Rule::ALL.len(), 29);
+    assert_eq!(Rule::ALL.len(), 30);
     let mut seen_slugs = BTreeSet::new();
     for rule in Rule::ALL {
         let slug = rule.as_str();
@@ -2713,6 +2713,7 @@ fn pin_drift_rules_are_non_waivable_and_guidance_never_suggests_waivers() {
     for rule in [
         Rule::DriftVerifierModified,
         Rule::DriftLabelModified,
+        Rule::PinInvalid,
         Rule::PinNeedsUpdate,
     ] {
         assert!(!rule.is_waivable(), "{rule} must be non-waivable");
@@ -2738,6 +2739,7 @@ fn pin_mismatch_rules_default_to_error_and_needs_pin_to_warning() {
         Rule::DriftSignatureChanged,
         Rule::DriftLabelModified,
         Rule::DriftVerifierModified,
+        Rule::PinInvalid,
     ] {
         assert_eq!(rule.default_severity(), Severity::Error, "{rule}");
     }

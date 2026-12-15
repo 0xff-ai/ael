@@ -165,7 +165,7 @@ struct InspectArgs {
     /// Select full context or just roots, direct invariants, constraints and root decisions.
     #[arg(long, value_name = "full|essential", conflicts_with_all = ["kind","all","mermaid"])]
     scope: Option<ContextScope>,
-    /// Expand the full semantic neighborhood instead of direct relations.
+    /// Shorthand for `--scope full`: expand the full semantic neighborhood instead of direct relations.
     #[arg(long, conflicts_with_all = ["scope","kind","all","mermaid"])]
     full: bool,
     #[command(flatten)]
@@ -293,10 +293,11 @@ enum DevCommand {
 enum Commands {
     /// Start here to initialize the spec and install agent skills.
     ///
-    /// With existing source, creates a clean `.ael/kcl.mod` with auto-detected ignores, installs
-    /// the AEL agent skills, and ends with a summary of the repository and a prompt for the agent
-    /// to author `.ael/` via the reflexion workflow. Setup installs no hooks: see `ael hook
-    /// install`. Use `--non-interactive` to accept defaults.
+    /// Creates `.ael/kcl.mod` with auto-detected ignores when `.ael/` is missing and leaves an
+    /// existing `.ael/` untouched. Installs the AEL agent skills, then ends with a summary of the
+    /// repository and a prompt for your agent to author the spec. Setup installs no hooks: see
+    /// `ael hook install`. To install only the skills, run `ael skill install`. Use
+    /// `--non-interactive` to apply the planned changes without prompting.
     Setup(setup::SetupArgs),
     /// Read agent workflows or manage project skills.
     #[command(subcommand)]
@@ -394,7 +395,7 @@ enum Commands {
     ///
     /// The output lists each signature, verifier, and label that changed since the last pin. Review each one before you commit.
     ///
-    /// `ael pin` refuses to write, and exits 1, while `.ael/` fails to compile or has `bind/broken-anchor` or `bind/missing-verifier` errors.
+    /// `ael pin` refuses to write, and exits 1, while `.ael/` fails to compile or has `bind/broken-anchor` or `bind/missing-verifier` errors; it exits 2 when an unmigrated `.ael/ael.lock` is present.
     ///
     /// The new pin file is a `.ael/` change, so `ael check` asks to accept it when the base contains `.ael/`.
     Pin {
@@ -617,7 +618,18 @@ fn workspace_root(cli: &mut Cli) -> Result<PathBuf> {
 }
 
 fn main() -> ExitCode {
-    let mut cli = Cli::parse();
+    let mut cli = match Cli::try_parse() {
+        Ok(cli) => cli,
+        Err(err) => {
+            let _ = err.print();
+            if err.exit_code() != 0
+                && let Some(hint) = legacy_cli_hint(std::env::args().skip(1))
+            {
+                eprintln!("hint: {hint}");
+            }
+            return ExitCode::from(err.exit_code() as u8);
+        }
+    };
     let root = match workspace_root(&mut cli) {
         Ok(root) => root,
         Err(err) => {
@@ -699,7 +711,7 @@ fn main() -> ExitCode {
         other => {
             let policy = match &other {
                 Commands::Hook { .. } => CommandFailurePolicy::Hook,
-                Commands::Pin { .. } | Commands::Vet { .. } => {
+                Commands::Pin { .. } | Commands::Vet { .. } | Commands::Diff { .. } => {
                     CommandFailurePolicy::RejectInvalidSpec
                 }
                 Commands::Map { .. }
@@ -834,7 +846,7 @@ fn dispatch(
                 eprintln!("error: {err}");
                 if topic.trim().eq_ignore_ascii_case("skill") {
                     eprintln!(
-                        "Use `ael skill list` or `ael skill show <understand|init|edit|code>`."
+                        "Use `ael skill list` or `ael skill show <ael-understand|ael-init|ael-edit|ael-code>`."
                     );
                 }
                 Ok(ExitCode::from(USAGE_OR_LOOKUP_EXIT_CODE))
@@ -1125,6 +1137,7 @@ fn inspect(
     }
     // Keep the existing machine-readable envelope unless a scope was requested.
     let compact = !full && scope.is_none() && !output.json;
+    let query_display = targets.join(", ");
     let request = CliContextRequest {
         targets,
         snippets,
@@ -1137,6 +1150,18 @@ fn inspect(
     };
     let RenderedContext { envelope, markdown } = call_or_local(root, use_daemon, &request)?;
     if envelope.roots.is_empty() {
+        eprintln!("error: no entity matched `{query_display}`");
+        if !envelope.compile_errors.is_empty() {
+            eprintln!(
+                "warning: spec failed to compile ({} compile {}); run `ael check` for details",
+                envelope.compile_errors.len(),
+                if envelope.compile_errors.len() == 1 {
+                    "error"
+                } else {
+                    "errors"
+                }
+            );
+        }
         eprintln!(
             "hint: run 'ael scan --symbols' to locate code symbols, or 'ael contract FILE' for a file's edit contract"
         );
@@ -1700,6 +1725,52 @@ fn exit_from_bool(ok: bool) -> ExitCode {
     } else {
         ExitCode::FAILURE
     }
+}
+
+/// Return a concise migration hint when CLI parsing fails on a removed 0.2.0 command or flag.
+/// Never suggests spec-edit acceptance flags.
+fn legacy_cli_hint(args: impl IntoIterator<Item = String>) -> Option<&'static str> {
+    let args: Vec<String> = args.into_iter().collect();
+    let subcommand = args
+        .iter()
+        .find(|arg| !arg.starts_with('-'))
+        .map(String::as_str);
+    match subcommand {
+        Some("lock") => return Some("`ael lock` was renamed to `ael pin` in AEL 0.3."),
+        Some("schema") => return Some("`ael schema` moved to `ael dev json-schema` in AEL 0.3."),
+        Some("reconcile") => return Some("`ael reconcile` was renamed to `ael vet` in AEL 0.3."),
+        _ => {}
+    }
+    if args.iter().any(|a| a == "--only-new") {
+        return Some("`--only-new` was renamed to `--incremental` in AEL 0.3.");
+    }
+    if args
+        .iter()
+        .any(|a| a == "--depth" || a.starts_with("--depth="))
+    {
+        return Some("`ael check --depth` moved to `ael vet` in AEL 0.3.");
+    }
+    if args
+        .iter()
+        .any(|a| a == "--max-tokens" || a.starts_with("--max-tokens="))
+    {
+        return Some(
+            "`--max-tokens` was replaced by `--full` or `--scope essential|full` in AEL 0.3.",
+        );
+    }
+    if subcommand == Some("setup") && args.iter().any(|a| a == "--yes" || a == "-y") {
+        return Some("`ael setup --yes` was renamed to `ael setup --non-interactive` in AEL 0.3.");
+    }
+    if subcommand == Some("setup")
+        && args
+            .iter()
+            .any(|a| a == "--mode" || a.starts_with("--mode="))
+    {
+        return Some(
+            "`ael setup --mode` was removed in AEL 0.3. `ael setup` initializes `.ael/` when missing and installs agent skills; your coding agent writes the first spec. To install only the skills, run `ael skill install`.",
+        );
+    }
+    None
 }
 
 #[cfg(test)]

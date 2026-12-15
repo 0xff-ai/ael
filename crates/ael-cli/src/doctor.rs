@@ -337,9 +337,17 @@ fn pin_check(root: &Path, engine: Option<&mut Engine>) -> Check {
         return Check::new(Id::Pin, Status::Warn, "waiting for a healthy spec", None);
     };
     let warn = |detail| Check::new(Id::Pin, Status::Warn, detail, Some("ael pin"));
-    match SpecDir::new(root).read_pins() {
+    let spec_dir = SpecDir::new(root);
+    match spec_dir.read_pins() {
         Ok(None) => return warn(".ael/ael.pins missing".to_owned()),
-        Err(err) => return warn(format!("{err:#}")),
+        Err(err) => {
+            let fix = if spec_dir.has_legacy_lock().unwrap_or(false) {
+                "git mv .ael/ael.lock .ael/ael.pins"
+            } else {
+                "ael pin"
+            };
+            return Check::new(Id::Pin, Status::Fail, format!("{err:#}"), Some(fix));
+        }
         Ok(Some(_)) => {}
     }
     match engine.pins_are_current() {
@@ -422,6 +430,13 @@ fn integration_checks(root: &Path) -> Vec<Check> {
     let issues = crate::skill::issues(root);
     let skill = if issues.is_empty() {
         Check::ok(Id::Skill, "all project skills current")
+    } else if issues.len() > 2 && issues.iter().all(|item| item.ends_with(" missing")) {
+        Check::new(
+            Id::Skill,
+            Status::Warn,
+            format!("{} project skills missing", issues.len()),
+            Some("ael skill install --all"),
+        )
     } else {
         Check::new(
             Id::Skill,

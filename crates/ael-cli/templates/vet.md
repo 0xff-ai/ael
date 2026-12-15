@@ -23,17 +23,17 @@ _Continue: `{{ cmd }}`_
 {%- if !clean.is_empty() %}
 
 Clean: {{ clean.join(", ") }}
-{% endif %}
-
+{%- endif %}
 {%- if self.show("questions") && report.questions.total > 0 %}
+
 ## Engineering questions (informational)
 {% for row in report.questions.items %}
 {{ self::question(row) }}
 {%- endfor %}
 {{ brief_continuation(report.questions) }}
 {%- endif %}
-
 {%- if self.show("gaps") && report.gaps.total > 0 %}
+
 ## Declared unverified gaps ({{ report.gaps.total }})
 {% for gap in report.gaps.items %}
 - `{{ gap.entity }}`{% if gap.partial %} (partial){% endif %}: {{ gap.reason }}
@@ -41,7 +41,8 @@ Clean: {{ clean.join(", ") }}
 {{ brief_continuation(report.gaps) }}
 {%- endif %}
 {%- if report.selected_section.as_deref() == Some("evidence") && report.evidence.total > 0 %}
-## Sole whole-file evidence ({{ report.evidence.total }} files)
+
+## Sole whole-file evidence ({{ report.evidence.total }} {% if report.evidence.total == 1 %}file{% else %}files{% endif %})
 {% for row in report.evidence.items %}
 ### `{{ row.file }}`
 {% for claim in row.claims %}
@@ -82,12 +83,14 @@ _Workspace has no declared components yet. Add components and `owns` globs in `.
 {% endif %}
 
 {%- if self.show_coverage() && (report.unowned_prefixes.total > 0 || report.multi_owned.total > 0) %}
+
 ## Coverage
 {%- if !report.unowned_prefixes.items.is_empty() %}
+
 ### Unowned files ({{ report.unowned_files }} total)
 
 {%- for row in report.unowned_prefixes.items %}
-- `{{ row.prefix }}` ({{ row.file_count }} files) — {{ row.samples.join(", ") }}
+- `{{ row.prefix }}` ({{ row.file_count }} {% if row.file_count == 1 %}file{% else %}files{% endif %}) — {{ row.samples.join(", ") }}
 {%- endfor %}
 {{- pages::continuation(report.unowned_prefixes) }}
 {% endif %}

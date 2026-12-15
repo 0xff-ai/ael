@@ -251,7 +251,17 @@ fn change_summary(path: &str, old: Option<&[u8]>, new: Option<&[u8]>) -> (u64, S
         {
             let delta = crate::session::PinDelta::between(Some(&prior), &current);
             if !delta.items.is_empty() {
-                return (line, delta.items.join(", "));
+                const MAX_PIN_ITEMS: usize = 6;
+                let summary = if delta.items.len() > MAX_PIN_ITEMS {
+                    format!(
+                        "{}, ... (+{} more)",
+                        delta.items[..MAX_PIN_ITEMS].join(", "),
+                        delta.items.len() - MAX_PIN_ITEMS
+                    )
+                } else {
+                    delta.items.join(", ")
+                };
+                return (line, summary);
             }
         }
     }

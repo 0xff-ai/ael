@@ -28,7 +28,7 @@
   {%- if let Some(parent) = owner.parent %}, child of `{{ parent }}`{% endif %}
 {%- else -%}
   {{ self.owner_label() }}
-{%- endfor %} | {{ contract.kind }} | boundaries {% if !contract.boundaries_enforced %}not {% endif %}enforced
+{%- endfor %}{% if contract.ownership != OwnershipOutcome::Ignored %} | {{ contract.kind }}{% endif %} | boundaries {% if !contract.boundaries_enforced %}not {% endif %}enforced
 {%- for owner in owners %}
   {%- if let Some(purpose) = owner.purpose %}
 - {% if multiple_owners %}`{{ owner.entity }}`: {% endif %}{{ purpose }}

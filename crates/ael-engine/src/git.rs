@@ -298,13 +298,13 @@ impl<'a> GitRepo<'a> {
         let repo = self.open_repo()?;
         let id = repo
             .rev_parse_single(rev.as_str())
-            .with_context(|| format!("invalid Git revision `{rev}`"))?;
+            .map_err(|err| InvalidGitRevision(format!("invalid Git revision `{rev}`: {err}")))?;
         let object = id
             .object()
-            .with_context(|| format!("reading Git object for `{rev}`"))?;
+            .map_err(|err| InvalidGitRevision(format!("reading Git object for `{rev}`: {err}")))?;
         let peeled = object
             .peel_tags_to_end()
-            .with_context(|| format!("invalid Git revision `{rev}`"))?;
+            .map_err(|err| InvalidGitRevision(format!("invalid Git revision `{rev}`: {err}")))?;
         Ok(peeled.id.to_hex().to_string())
     }
 
@@ -616,6 +616,12 @@ impl<'a> GitRepo<'a> {
         }
     }
 }
+
+/// Typed error for caller-supplied Git revisions that do not resolve in the repository
+/// (including shallow-clone parent lookups such as `HEAD~1`).
+#[derive(Debug, thiserror::Error)]
+#[error("{0}")]
+pub(crate) struct InvalidGitRevision(String);
 
 pub(crate) fn resolve_commit_tree<'r>(
     repo: &'r gix::Repository,
