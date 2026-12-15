@@ -1733,44 +1733,33 @@ fn legacy_cli_hint(args: impl IntoIterator<Item = String>) -> Option<&'static st
     let args: Vec<String> = args.into_iter().collect();
     let subcommand = args
         .iter()
-        .find(|arg| !arg.starts_with('-'))
+        .find(|a| !a.starts_with('-'))
         .map(String::as_str);
+    let has_flag = |flag: &str| {
+        args.iter().any(|a| {
+            a.strip_prefix(flag)
+                .is_some_and(|r| r.is_empty() || r.starts_with('='))
+        })
+    };
     match subcommand {
-        Some("lock") => return Some("`ael lock` was renamed to `ael pin` in AEL 0.3."),
-        Some("schema") => return Some("`ael schema` moved to `ael dev json-schema` in AEL 0.3."),
-        Some("reconcile") => return Some("`ael reconcile` was renamed to `ael vet` in AEL 0.3."),
-        _ => {}
-    }
-    if args.iter().any(|a| a == "--only-new") {
-        return Some("`--only-new` was renamed to `--incremental` in AEL 0.3.");
-    }
-    if args
-        .iter()
-        .any(|a| a == "--depth" || a.starts_with("--depth="))
-    {
-        return Some("`ael check --depth` moved to `ael vet` in AEL 0.3.");
-    }
-    if args
-        .iter()
-        .any(|a| a == "--max-tokens" || a.starts_with("--max-tokens="))
-    {
-        return Some(
-            "`--max-tokens` was replaced by `--full` or `--scope essential|full` in AEL 0.3.",
-        );
-    }
-    if subcommand == Some("setup") && args.iter().any(|a| a == "--yes" || a == "-y") {
-        return Some("`ael setup --yes` was renamed to `ael setup --non-interactive` in AEL 0.3.");
-    }
-    if subcommand == Some("setup")
-        && args
-            .iter()
-            .any(|a| a == "--mode" || a.starts_with("--mode="))
-    {
-        return Some(
+        Some("lock") => Some("`ael lock` was renamed to `ael pin` in AEL 0.3."),
+        Some("schema") => Some("`ael schema` moved to `ael dev json-schema` in AEL 0.3."),
+        Some("reconcile") => Some("`ael reconcile` was renamed to `ael vet` in AEL 0.3."),
+        _ if has_flag("--only-new") => {
+            Some("`--only-new` was renamed to `--incremental` in AEL 0.3.")
+        }
+        _ if has_flag("--depth") => Some("`ael check --depth` moved to `ael vet` in AEL 0.3."),
+        _ if has_flag("--max-tokens") => {
+            Some("`--max-tokens` was replaced by `--full` or `--scope essential|full` in AEL 0.3.")
+        }
+        Some("setup") if has_flag("--yes") || args.iter().any(|a| a == "-y") => {
+            Some("`ael setup --yes` was renamed to `ael setup --non-interactive` in AEL 0.3.")
+        }
+        Some("setup") if has_flag("--mode") => Some(
             "`ael setup --mode` was removed in AEL 0.3. `ael setup` initializes `.ael/` when missing and installs agent skills; your coding agent writes the first spec. To install only the skills, run `ael skill install`.",
-        );
+        ),
+        _ => None,
     }
-    None
 }
 
 #[cfg(test)]

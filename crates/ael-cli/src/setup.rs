@@ -143,24 +143,16 @@ impl Workspace {
         let summary = with_progress("Scanning repository AST...", || scan_summary(root));
         Ok((workspace, summary))
     }
-}
 
-/// What setup does with `.ael/`: initialize it when missing, otherwise leave it untouched.
-enum SetupPlan {
-    Existing { has_spec: bool },
-    Initialize,
-}
-
-impl SetupPlan {
     fn has_spec(&self) -> bool {
         matches!(self, Self::Existing { has_spec: true })
     }
 
-    /// What `.ael/` will hold once this plan has run.
+    /// What `.ael/` will hold once setup has run.
     fn spec_status(&self, root: &Path) -> SpecStatus {
         match self {
             Self::Existing { .. } => SpecStatus::Existing(count_spec_files(&root.join(".ael"))),
-            Self::Initialize => SpecStatus::Initialized,
+            Self::Fresh => SpecStatus::Initialized,
         }
     }
 
@@ -169,7 +161,7 @@ impl SetupPlan {
             Self::Existing { has_spec: true } => {
                 "Run ael skill show edit. Review the existing specification against the code and tests, then report gaps."
             }
-            Self::Existing { has_spec: false } | Self::Initialize => {
+            Self::Existing { has_spec: false } | Self::Fresh => {
                 "Run ael skill show init. Establish the first meaningful specification for this repository."
             }
         }
@@ -211,14 +203,10 @@ fn run_wizard(root: &Path, args: SetupArgs) -> Result<ExitCode> {
     let (workspace, summary) = Workspace::inspect(&root)?;
     print_xray(&summary, started.elapsed().as_millis());
     let agents = Agent::detect(&root);
-    let plan = match workspace {
-        Workspace::Existing { has_spec } => {
-            println!(".ael/ already present, leaving it untouched.");
-            SetupPlan::Existing { has_spec }
-        }
-        Workspace::Fresh => SetupPlan::Initialize,
-    };
-    let has_spec = plan.has_spec();
+    if matches!(workspace, Workspace::Existing { .. }) {
+        println!(".ael/ already present, leaving it untouched.");
+    }
+    let has_spec = workspace.has_spec();
     let skills = match args.skills {
         SkillMode::None => SkillPlan::default(),
         mode => SkillPlan::install(&root, mode == SkillMode::All)?,
@@ -226,13 +214,13 @@ fn run_wizard(root: &Path, args: SetupArgs) -> Result<ExitCode> {
     for note in &skills.notes {
         println!("{note}");
     }
-    if !args.non_interactive && !confirm_planned_changes(&root, &plan, &skills, render)? {
+    if !args.non_interactive && !confirm_planned_changes(&root, &workspace, &skills, render)? {
         eprintln!("\nSetup stopped. No files were written.");
         return Ok(ExitCode::SUCCESS);
     }
-    let spec = plan.spec_status(&root);
-    let prompt = plan.agent_prompt();
-    execute_setup(&root, &plan)?;
+    let spec = workspace.spec_status(&root);
+    let prompt = workspace.agent_prompt();
+    execute_setup(&root, &workspace)?;
 
     {
         let mut out = io::stdout().lock();
@@ -823,13 +811,13 @@ fn print_splash(interactive: bool) -> io::Result<()> {
 
 fn confirm_planned_changes(
     root: &Path,
-    plan: &SetupPlan,
+    workspace: &Workspace,
     skill_plan: &SkillPlan,
     render: RenderConfig<'_>,
 ) -> Result<bool> {
-    let workspace: &[&str] = match plan {
-        SetupPlan::Initialize => &[".ael/kcl.mod", ".ael/.gitignore", ".ael/.gen/"],
-        SetupPlan::Existing { .. } => &[],
+    let workspace: &[&str] = match workspace {
+        Workspace::Fresh => &[".ael/kcl.mod", ".ael/.gitignore", ".ael/.gen/"],
+        Workspace::Existing { .. } => &[],
     };
     let skills: Vec<_> = skill_plan
         .changes
@@ -1030,10 +1018,10 @@ fn contains_spec(dir: &Path) -> io::Result<bool> {
     Ok(false)
 }
 
-fn execute_setup(root: &Path, plan: &SetupPlan) -> Result<()> {
-    match plan {
-        SetupPlan::Existing { .. } => Ok(()),
-        SetupPlan::Initialize => with_setup_workspace(root, |out| initialize_setup(root, out)),
+fn execute_setup(root: &Path, workspace: &Workspace) -> Result<()> {
+    match workspace {
+        Workspace::Existing { .. } => Ok(()),
+        Workspace::Fresh => with_setup_workspace(root, |out| initialize_setup(root, out)),
     }
 }
 
@@ -1184,17 +1172,13 @@ mod tests {
 
     #[test]
     fn every_agent_prompt_starts_with_the_skill() {
-        for plan in [
-            SetupPlan::Existing { has_spec: true },
-            SetupPlan::Existing { has_spec: false },
-            SetupPlan::Initialize,
+        for workspace in [
+            Workspace::Existing { has_spec: true },
+            Workspace::Existing { has_spec: false },
+            Workspace::Fresh,
         ] {
-            let prompt = plan.agent_prompt();
-            let expected = if matches!(plan, SetupPlan::Existing { has_spec: true }) {
-                "edit"
-            } else {
-                "init"
-            };
+            let prompt = workspace.agent_prompt();
+            let expected = if workspace.has_spec() { "edit" } else { "init" };
             assert!(
                 prompt.starts_with(&format!("Run ael skill show {expected}.")),
                 "{prompt}"

@@ -210,15 +210,11 @@ impl<'a> SpecDir<'a> {
         platform::write_spec_file(self.repo_root, segments, rel_path, content)
     }
 
-    /// True when legacy `.ael/ael.lock` exists without `.ael/ael.pins`.
-    ///
-    /// # Errors
-    /// Returns an error if `.ael/` or either pinfile is a symlink or cannot be read.
-    pub fn has_legacy_lock(&self) -> Result<bool> {
-        if self.read_raw(PINS_FILENAME)?.is_some() {
-            return Ok(false);
-        }
-        Ok(self.read_raw(LEGACY_PINS_FILENAME)?.is_some())
+    /// True when `err` was returned by [`Self::read_pins`] because legacy `.ael/ael.lock`
+    /// exists without `.ael/ael.pins`.
+    #[must_use]
+    pub fn is_legacy_lock_error(err: &anyhow::Error) -> bool {
+        err.chain().any(|cause| cause.is::<UnmigratedLegacyLock>())
     }
 
     /// Read `.ael/ael.pins` if present, refusing symlinked `.ael/`, escaping pinfiles, or

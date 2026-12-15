@@ -337,11 +337,10 @@ fn pin_check(root: &Path, engine: Option<&mut Engine>) -> Check {
         return Check::new(Id::Pin, Status::Warn, "waiting for a healthy spec", None);
     };
     let warn = |detail| Check::new(Id::Pin, Status::Warn, detail, Some("ael pin"));
-    let spec_dir = SpecDir::new(root);
-    match spec_dir.read_pins() {
+    match SpecDir::new(root).read_pins() {
         Ok(None) => return warn(".ael/ael.pins missing".to_owned()),
         Err(err) => {
-            let fix = if spec_dir.has_legacy_lock().unwrap_or(false) {
+            let fix = if SpecDir::is_legacy_lock_error(&err) {
                 "git mv .ael/ael.lock .ael/ael.pins"
             } else {
                 "ael pin"

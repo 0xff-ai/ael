@@ -179,11 +179,7 @@ impl Engine {
             .refresh_spec(&self.config.repo_root, &self.ael_dir)
         {
             Ok(reloaded) => reloaded,
-            Err(
-                EngineError::MissingSpec
-                | EngineError::EmptySpec
-                | EngineError::UninitializedSpecDir,
-            ) => false,
+            Err(err) if err.code() == crate::error::ErrorCode::MissingSpec => false,
             Err(err) => return Err(err),
         };
         let ignore = effective_ignore_filter(
@@ -267,11 +263,7 @@ impl Engine {
             };
             match baseline.evaluate_check(opts, pinned, Some(pinned), Some(inputs)) {
                 Ok(base_report) => base_report.into_diagnostics(),
-                Err(
-                    EngineError::MissingSpec
-                    | EngineError::EmptySpec
-                    | EngineError::UninitializedSpecDir,
-                ) => Vec::new(),
+                Err(err) if err.code() == crate::error::ErrorCode::MissingSpec => Vec::new(),
                 Err(err) => return Err(err),
             }
         } else {
@@ -685,11 +677,7 @@ impl Engine {
                 .refresh_spec(&self.config.repo_root, &self.ael_dir)
             {
                 Ok(_) => {}
-                Err(
-                    err @ (EngineError::MissingSpec
-                    | EngineError::EmptySpec
-                    | EngineError::UninitializedSpecDir),
-                ) => {
+                Err(err) if err.code() == crate::error::ErrorCode::MissingSpec => {
                     if base.as_str() == "HEAD"
                         && !git.has_drift_head().map_err(revision_lookup_error)?
                     {
@@ -1148,16 +1136,13 @@ impl Engine {
             )));
         }
         let spec_dir = SpecDir::new(&self.config.repo_root);
-        if spec_dir.has_legacy_lock().unwrap_or(false) {
-            return Err(EngineError::InvalidInput(format!(
-                "refusing to write `{}` while legacy `{}` exists; run `git mv {} {}` first so modified verifiers are not silently re-baselined",
-                drift::PINS_REL_PATH,
-                crate::spec_fs::LEGACY_PINS_REL_PATH,
-                crate::spec_fs::LEGACY_PINS_REL_PATH,
-                drift::PINS_REL_PATH,
-            )));
-        }
-        let prior_pin = spec_dir.read_pins().ok().flatten();
+        let prior_pin = match spec_dir.read_pins() {
+            Ok(pin) => pin,
+            Err(err) if SpecDir::is_legacy_lock_error(&err) => {
+                return Err(EngineError::InvalidInput(format!("{err:#}")));
+            }
+            Err(_) => None,
+        };
         let pin = bound.compute_pins();
         let delta = PinDelta::between(prior_pin.as_ref(), &pin);
         spec_dir.write_pins(&pin).map_err(EngineError::Io)?;
@@ -1313,15 +1298,12 @@ impl Engine {
 }
 
 fn revision_lookup_error(err: anyhow::Error) -> EngineError {
-    let is_user_git_error = err.chain().any(|cause| {
+    let is_user = |cause: &(dyn std::error::Error + 'static)| {
         cause.is::<crate::git::InvalidGitRevision>()
             || cause.is::<gix::revision::spec::parse::Error>()
             || cause.is::<gix::discover::upwards::Error>()
-    }) || gix::error::classify(err.as_ref()).any(|cause| {
-        cause.error().is::<gix::revision::spec::parse::Error>()
-            || cause.error().is::<gix::discover::upwards::Error>()
-    });
-    if is_user_git_error {
+    };
+    if err.chain().any(is_user) || gix::error::classify(err.as_ref()).any(|c| is_user(c.error())) {
         EngineError::InvalidInput(format!("{err:#}"))
     } else {
         EngineError::Git(err)
