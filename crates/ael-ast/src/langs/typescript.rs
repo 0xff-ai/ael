@@ -149,6 +149,8 @@ impl LanguageSpec for TypeScriptLang {
                     } else {
                         ts_statement_is_type_only(node, src)
                     };
+                    let explicit_type_only =
+                        tag != "module_call" && ts_explicit_type_only(node, src);
                     let bindings = ts_bindings(node, src);
                     let named_imports = if tag == "import" {
                         ts_named_imports(node, src)
@@ -178,6 +180,7 @@ impl LanguageSpec for TypeScriptLang {
                             named_imports,
                             type_only_names,
                             type_only,
+                            explicit_type_only,
                         }
                     } else {
                         ImportRef::RelativePath {
@@ -468,8 +471,33 @@ fn ts_bindings(node: Node<'_>, src: &[u8]) -> Option<TypeScriptBindings> {
     }
 }
 
-fn ts_statement_is_type_only(node: Node<'_>, src: &[u8]) -> bool {
+fn ts_explicit_type_only(node: Node<'_>, src: &[u8]) -> bool {
     if has_ts_keyword_child(node, src, "type") {
+        return true;
+    }
+    // The pinned grammar recovers TS 5.x `export type * [as X]` as an ERROR
+    // containing only `type`. Do not treat arbitrary parse errors as a modifier.
+    if node.kind() != "export_statement" || !node.has_error() {
+        return false;
+    }
+    let mut cursor = node.walk();
+    let children: Vec<_> = node
+        .children(&mut cursor)
+        .filter(|child| !child.is_extra() || child.is_error())
+        .collect();
+    children
+        .first()
+        .is_some_and(|child| child.kind() == "export")
+        && children
+            .get(1)
+            .is_some_and(|child| child.kind() == "ERROR" && child.utf8_text(src) == Ok("type"))
+        && children
+            .get(2)
+            .is_some_and(|child| matches!(child.kind(), "*" | "namespace_export"))
+}
+
+fn ts_statement_is_type_only(node: Node<'_>, src: &[u8]) -> bool {
+    if ts_explicit_type_only(node, src) {
         return true;
     }
     let specifiers = match first_ts_child(node) {

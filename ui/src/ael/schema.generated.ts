@@ -454,6 +454,7 @@ export type ForbidRule = z.infer<typeof ForbidRule>;
 export const ComponentForbid = z.union([
   ComponentRef,
   z.strictObject({
+    allow_explicit_type_only_imports: z.boolean().optional(),
     per: z.array(ForbidRule).optional(),
     reason: z.string().optional(),
     target: ComponentRef,
@@ -559,6 +560,7 @@ export const EntityConfigGate = z.strictObject({
 export type EntityConfigGate = z.infer<typeof EntityConfigGate>;
 
 export const EffectiveForbid = z.strictObject({
+  allow_explicit_type_only_imports: z.boolean().optional(),
   declared_by: z.strictObject({ id: EntityId, kind: EntityKind }).optional(),
   reason: z.string().optional(),
   target: EntityKey,
@@ -1210,6 +1212,7 @@ export const EffectForbidDto = z.strictObject({
 export type EffectForbidDto = z.infer<typeof EffectForbidDto>;
 
 export const ForbidRuleDto = z.strictObject({
+  allow_explicit_type_only_imports: z.boolean().optional(),
   declared_by: z.string(),
   per: z.array(z.string()),
   reason: z.string().nullable(),
@@ -1537,6 +1540,7 @@ export type ManifestFacts = z.infer<typeof ManifestFacts>;
 
 export const MapComponent = z.strictObject({
   forbids: z.array(z.string()).optional(),
+  forbids_allowing_explicit_type_only_imports: z.array(z.string()).optional(),
   id: z.string(),
   owns: z.array(z.string()).optional(),
   parent: z.string().nullable().optional(),

@@ -838,6 +838,9 @@
           {
             "additionalProperties": false,
             "properties": {
+              "allow_explicit_type_only_imports": {
+                "type": "boolean"
+              },
               "per": {
                 "items": {
                   "$ref": "#/$defs/ForbidRule"
@@ -1203,6 +1206,9 @@
         "additionalProperties": false,
         "description": "Effective forbidden target for a component, including ancestor-inherited prohibitions.",
         "properties": {
+          "allow_explicit_type_only_imports": {
+            "type": "boolean"
+          },
           "declared_by": {
             "additionalProperties": false,
             "description": "Stable canonical identifier for an entity across renames and file moves.",
@@ -4055,6 +4061,9 @@
         "additionalProperties": false,
         "description": "Forbidden dependency rule projected onto a file's edit contract.",
         "properties": {
+          "allow_explicit_type_only_imports": {
+            "type": "boolean"
+          },
           "declared_by": {
             "type": "string"
           },
@@ -5706,6 +5715,13 @@
             },
             "type": "array"
           },
+          "forbids_allowing_explicit_type_only_imports": {
+            "description": "Direct forbid targets that permit explicit TypeScript type-only declarations.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
           "id": {
             "description": "Component ID, without `component.`.",
             "type": "string"
@@ -6117,6 +6133,9 @@
           {
             "additionalProperties": false,
             "properties": {
+              "allow_explicit_type_only_imports": {
+                "type": "boolean"
+              },
               "per": {
                 "items": {
                   "$ref": "#/$defs/ForbidRule"
@@ -6592,6 +6611,9 @@
         "additionalProperties": false,
         "description": "Effective forbidden target for a component, including ancestor-inherited prohibitions.",
         "properties": {
+          "allow_explicit_type_only_imports": {
+            "type": "boolean"
+          },
           "declared_by": {
             "additionalProperties": false,
             "description": "Stable canonical identifier for an entity across renames and file moves.",
@@ -9560,6 +9582,9 @@
           {
             "additionalProperties": false,
             "properties": {
+              "allow_explicit_type_only_imports": {
+                "type": "boolean"
+              },
               "per": {
                 "items": {
                   "$ref": "#/$defs/ForbidRule"

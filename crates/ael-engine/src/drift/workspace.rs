@@ -890,6 +890,9 @@ impl BoundWorkspace<'_> {
                     let Some((declared_by, entry)) = forbids.origin(target) else {
                         continue;
                     };
+                    if exempt_type_only_import(span, entry) {
+                        continue;
+                    }
                     let pair = (*source, declared_by, entry);
                     if is_rust_inline {
                         ForbiddenHit::record(inline_hits.entry(pair), span, target, hit.clone());
@@ -985,13 +988,31 @@ impl BoundWorkspace<'_> {
             components,
         } = cache;
         let forbids = graph.component_forbids(source);
-        let forbidden = |target: &&EntityKey| *target != source && forbids.origin(target).is_some();
+        let forbidden = |span: &SymbolSpan, target: &&EntityKey| {
+            *target != source
+                && forbids
+                    .origin(target)
+                    .is_some_and(|(_, entry)| !exempt_type_only_import(span, entry))
+        };
         let violating: Vec<_> = self
             .named_imports(file)
             .into_iter()
             .filter(|import| import.span.start_line() as u64 == loc.line)
-            .filter(|import| self.import_components(import.span).keys().any(forbidden))
+            .filter(|import| {
+                self.import_components(import.span)
+                    .keys()
+                    .any(|target| forbidden(import.span, target))
+            })
             .collect();
+        let needs_value = violating.iter().any(|import| {
+            !matches!(
+                import.span.import_ref(),
+                Some(ImportRef::TypeScriptPath {
+                    type_only: true,
+                    ..
+                })
+            )
+        });
         let matching_names: BTreeSet<_> = violating
             .iter()
             .map(|import| import.symbol.to_lowercase())
@@ -1050,10 +1071,23 @@ impl BoundWorkspace<'_> {
                 continue;
             }
             let import = &named[candidate][position];
+            if needs_value
+                && matches!(
+                    import.span.import_ref(),
+                    Some(ImportRef::TypeScriptPath {
+                        type_only: true,
+                        ..
+                    })
+                )
+            {
+                continue;
+            }
             let targets = components
                 .entry(std::ptr::from_ref(import.span))
                 .or_insert_with(|| self.import_components(import.span));
-            if targets.keys().any(forbidden) || !self.declares_all(import.span, &facade_names) {
+            if targets.keys().any(|target| forbidden(import.span, target))
+                || !self.declares_all(import.span, &facade_names)
+            {
                 continue;
             }
             if let Some((target, _)) = targets.iter().find(|(target, precedence)| {
@@ -1217,4 +1251,15 @@ impl BoundWorkspace<'_> {
         comparer.check_base_drift(&changed_files, pin, diagnostics);
         Ok(())
     }
+}
+
+fn exempt_type_only_import(span: &SymbolSpan, entry: &ael_model::ComponentForbid) -> bool {
+    entry.allow_explicit_type_only_imports
+        && matches!(
+            span.import_ref(),
+            Some(ImportRef::TypeScriptPath {
+                explicit_type_only: true,
+                ..
+            })
+        )
 }

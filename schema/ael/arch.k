@@ -47,6 +47,13 @@ schema Use[comp: ComponentRef]:
 schema Forbid[comp: ComponentRef]:
     """Contextual `Component.forbids` edge linking a forbidden dependency to governing `per` rules or a `reason`.
 
+    `allow_explicit_type_only_imports` applies only to whole TypeScript workspace
+    `import type` / `export type` declarations, including `export type *` and
+    `export type * as X`. Inline `{ type T }` specifiers and dynamic `import()`
+    remain strict. Nearest declarations override inherited boundary options.
+    External TypeScript package resolution already excludes type-only references,
+    including inline type specifiers, independently of this workspace-boundary flag.
+
     Examples
     --------
     ```kcl
@@ -59,6 +66,7 @@ schema Forbid[comp: ComponentRef]:
     target: ComponentRef = comp
     per?: [ConstraintRef | InvariantRef | DecisionRef] # Governing `Constraint`, `Invariant`, or `Decision` establishing this boundary.
     reason?: str # Concise explanation surfaced in `arch/forbidden-dep` diagnostics.
+    allow_explicit_type_only_imports: bool = False # Ignore explicit TypeScript `import type` / `export type` declarations at this boundary only.
 
     check:
         len(reason.strip()) > 0 if reason is not Undefined and reason is not None, "Forbid reason must be non-empty when set"
