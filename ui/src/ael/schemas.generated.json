@@ -2588,6 +2588,24 @@
           },
           {
             "additionalProperties": false,
+            "description": "An effective boundary now permits explicit types, possibly through inheritance\nor target reparenting rather than a directly amended local field.",
+            "properties": {
+              "key": {
+                "$ref": "#/$defs/EntityKey"
+              },
+              "kind": {
+                "const": "type_only_boundary_weakened",
+                "type": "string"
+              },
+              "target": {
+                "$ref": "#/$defs/EntityKey"
+              }
+            },
+            "required": ["kind", "key", "target"],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
             "properties": {
               "detail": {
                 "type": "string"
@@ -7893,6 +7911,24 @@
               }
             },
             "required": ["kind", "key", "field"],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "An effective boundary now permits explicit types, possibly through inheritance\nor target reparenting rather than a directly amended local field.",
+            "properties": {
+              "key": {
+                "$ref": "#/$defs/EntityKey"
+              },
+              "kind": {
+                "const": "type_only_boundary_weakened",
+                "type": "string"
+              },
+              "target": {
+                "$ref": "#/$defs/EntityKey"
+              }
+            },
+            "required": ["kind", "key", "target"],
             "type": "object"
           },
           {

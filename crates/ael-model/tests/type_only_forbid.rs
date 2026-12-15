@@ -28,26 +28,33 @@ fn annotated_forbid_type_only_mode_roundtrips_without_changing_defaults() {
 fn changing_type_only_mode_is_visible_and_breaking_in_semantic_diff() {
     use ael_model::{BreakingChange, Entity, Graph};
     let graph = |skip, target: &str| {
-        let value = json!({
-            "kind": "component", "id": "caller", "title": "Caller", "statement": "Caller.",
-            "forbids": [{"target": {"kind": "component", "id": target},
-                "reason": "Preserve rank", "allow_explicit_type_only_imports": skip}]
-        });
-        Graph::build(
-            vec![Entity::from_raw_map(value.as_object().unwrap().clone()).unwrap()],
-            vec![],
-        )
+        let entities = [
+            json!({
+                "kind": "component", "id": "caller", "title": "Caller", "statement": "Caller.",
+                "forbids": [{"target": {"kind": "component", "id": target},
+                    "reason": "Preserve rank", "allow_explicit_type_only_imports": skip}]
+            }),
+            json!({
+                "kind": "component", "id": target, "title": "Target", "statement": "Target."
+            }),
+        ]
+        .into_iter()
+        .map(|raw| Entity::from_raw_map(raw.as_object().unwrap().clone()).unwrap())
+        .collect();
+        Graph::build(entities, vec![])
     };
     for (before, after) in [(false, true), (true, false)] {
         for target in ["private", "internal]x", "internal].reason"] {
             let diff = graph(before, target).diff(&graph(after, target), &[]);
+            assert_eq!(diff.breaking_changes.len(), 1, "{diff:?}");
+            let expected = format!("forbids[component.{target}].allow_explicit_type_only_imports");
             assert!(
-            diff.breaking_changes.iter().any(|change| matches!(
-                change, BreakingChange::FieldChanged { field, .. }
-                    if field == &format!("forbids[component.{target}].allow_explicit_type_only_imports")
-            )),
-            "{diff:?}"
-        );
+                matches!(
+                    &diff.breaking_changes[0],
+                    BreakingChange::FieldChanged { field, .. } if field == &expected
+                ),
+                "{diff:?}"
+            );
         }
     }
 }
@@ -82,7 +89,14 @@ fn inherited_overrides_and_target_reparenting_cannot_hide_weakening() {
         let before = Graph::build(before, vec![]);
         let after = Graph::build(after, vec![]);
         let diff = before.diff(&after, &[]);
-        assert!(diff.breaking_changes.iter().any(|change| matches!(change, BreakingChange::FieldChanged {key,field} if key.id.as_str()=="child" && field.ends_with(".allow_explicit_type_only_imports"))), "{diff:?}");
+        assert!(
+            diff.breaking_changes.iter().any(|change| matches!(
+                change,
+                BreakingChange::TypeOnlyBoundaryWeakened { key, target }
+                    if key.id.as_str() == "child" && target.id.as_str() == "target"
+            )),
+            "{diff:?}"
+        );
     }
     // A target moving from the strict subtree to an exempt subtree also weakens the boundary.
     let base = vec![
