@@ -1391,7 +1391,7 @@ mod tests {
         assert_eq!(rendered["envelope"]["roots"][0]["id"], "fixture");
         let markdown = rendered["markdown"].as_str().unwrap();
         assert!(
-            markdown.starts_with("# Context: component.fixture"),
+            markdown.starts_with("# Component `component.fixture`"),
             "{markdown}"
         );
     }

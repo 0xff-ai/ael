@@ -8,7 +8,9 @@
 {%- endmacro -%}
 {% include "compile_warning.md" -%}
 # History: `{{ report.entity }}`
-{% if let Some(sub) = report.subtype %}
+
+- **Kind:** {{ kind }}
+{%- if let Some(sub) = report.subtype %}
 - **Subtype:** `{{ sub }}`
 {%- endif %}
 {%- if let Some(owner) = report.owning_component %}

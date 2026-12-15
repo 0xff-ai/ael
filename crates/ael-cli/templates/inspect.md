@@ -1,18 +1,41 @@
-{% macro rows(items) -%}
-{%- for item in items.iter() %}
-- {{ item.headline }}
-{%- for detail in item.details %}
-  - {{ detail }}
+{% macro detail_lines(details, indent) -%}
+{%- for detail in details.iter() %}
+{{ indent }}- {{ detail.text }}
+{%- for child in detail.children.iter() %}
+{%- if detail.ordered %}
+{{ indent }}  {{ loop.index }}. {{ child }}
+{%- else %}
+{{ indent }}  - {{ child }}
+{%- endif %}
 {%- endfor %}
 {%- endfor %}
 {%- endmacro -%}
+{% macro rows(items) -%}
+{%- for item in items.iter() %}
+- {{ item.headline }}
+{{- detail_lines(item.details, "  ") }}
+{%- endfor %}
+{%- endmacro -%}
 {% include "compile_warning.md" -%}
+{%- if let Some(root) = single_root -%}
+# {{ root.heading }}
+{%- if let Some(statement) = root.statement %}
+
+{{ statement }}
+{%- endif %}
+{%- if !root.details.is_empty() %}
+{{ detail_lines(root.details, "") }}
+{%- endif %}
+{%- else -%}
 # Context: {{ title }}
 {%- if empty_entities %}
 
 _No matching entities found._
 {%- else %}
 {{- rows(targets) }}
+{%- endif %}
+{%- endif %}
+{%- if !empty_entities %}
 {%- if !restrictions.is_empty() || !invariants.is_empty() %}
 
 ## Must not violate
@@ -59,17 +82,14 @@ _Legend: {{ legend }}._
 {%- for (heading, items) in entity_sections %}
 {%- if !items.is_empty() %}
 
-### {{ heading }}
+## {{ heading }}
 {{- rows(items) }}
 {%- endif %}
 {%- endfor %}
-{%- if !rationale_items.is_empty() || !tradeoff_blocks.is_empty() || !remaining_gates.is_empty() %}
+{%- if !rationale_items.is_empty() || !remaining_gates.is_empty() %}
 
 ## Rationale
 {{- rows(rationale_items) }}
-{%- for block in tradeoff_blocks %}
-{{ block }}
-{%- endfor %}
 {%- for gate in remaining_gates %}
 - {{ gate }}
 {%- endfor %}

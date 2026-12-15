@@ -28,7 +28,7 @@
 {% if report.groups.items.is_empty() %}
 None.
 {% else %}
-| Group | Files | LOC | Pub T/F | Ca | Ce | I | Cycle | Commits |
+| Group | Files | LOC | Pub types/fns | Fan-in | Fan-out | Instability | Cycle | Commits |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | --- | ---: |
 {%- for row in report.groups.items %}
 | `{{ row.group }}` | {{ row.files }} | {{ row.loc }} | {{ row.public_types }}/{{ row.public_fns }} | {{ row.fan_in }} | {{ row.fan_out }} | {{ row.instability }} | {{ super::cycle_marker(*row.in_cycle) }} | {{ row.commits }} |

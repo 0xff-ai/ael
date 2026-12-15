@@ -39,7 +39,7 @@ verified by: {{ run.resolved_verifiers }}/{{ run.total_verifiers }} anchors reso
   witness: {{ witness }}
 {%- endif %}
 {%- if let Some(hint) = d.hint %}
-  fix: {{ hint }}
+  hint: {{ hint }}
 {%- endif %}
 {%- if let Some(fix) = d.fix %}
   fix: {{ fix }}

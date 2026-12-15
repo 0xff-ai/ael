@@ -515,13 +515,13 @@ ael.Invariant("latency") {
             "config.api::mode",
             "sync",
             "assumption.local",
-            "measure.lag` <= 20 ms (single writer)",
+            "measure.lag` <= 20 ms (workload: single writer)",
         ] {
             assert!(view.contains(fact), "missing {fact} in {view}");
         }
     }
     assert!(
-        inspect.contains("`preserves`: `invariant.latency`"),
+        inspect.contains("preserves: `invariant.latency`"),
         "{inspect}"
     );
     assert!(

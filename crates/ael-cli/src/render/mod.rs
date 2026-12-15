@@ -31,9 +31,31 @@ use std::path::Path;
 
 use ael_engine::LanguageId;
 use ael_engine::render::{code_list, md_cell};
-use ael_model::{ComponentForbid, ComponentUse, ConfigGateSpec, ParsedBound, ParsedTradeoff};
+use ael_model::{
+    ComponentForbid, ComponentUse, ConfigGateSpec, EntityKind, ParsedBound, ParsedTradeoff,
+};
 use askama::Template;
 use itertools::Itertools as _;
+
+/// Capitalized singular schema name for an [`EntityKind`] (e.g. `"State"`, `"Component"`).
+#[must_use]
+pub(crate) const fn kind_label(kind: EntityKind) -> &'static str {
+    match kind {
+        EntityKind::Requirement => "Requirement",
+        EntityKind::Constraint => "Constraint",
+        EntityKind::Invariant => "Invariant",
+        EntityKind::Measure => "Measure",
+        EntityKind::Component => "Component",
+        EntityKind::Interface => "Interface",
+        EntityKind::State => "State",
+        EntityKind::Operation => "Operation",
+        EntityKind::Flow => "Flow",
+        EntityKind::Config => "Config",
+        EntityKind::Decision => "Decision",
+        EntityKind::Tradeoff => "Tradeoff",
+        EntityKind::Assumption => "Assumption",
+    }
+}
 
 fn render_with_newline(template: impl Template) -> String {
     let mut rendered = template.render().expect("template renders to a String");
@@ -71,9 +93,9 @@ fn format_config_gate(gate: &ConfigGateSpec) -> String {
     }
     let values = gate.gate.any_of.join(", ");
     if meta.is_empty() {
-        format!("{} in [{values}]", gate.gate.config)
+        format!("`{}` in [{values}]", gate.gate.config)
     } else {
-        format!("{} in [{values}] ({})", gate.gate.config, meta.join(", "))
+        format!("`{}` in [{values}] ({})", gate.gate.config, meta.join(", "))
     }
 }
 
@@ -89,7 +111,7 @@ fn threshold(bound: &ParsedBound) -> String {
         let _ = write!(text, " {unit}");
     }
     if let Some(workload) = &bound.bound.workload {
-        let _ = write!(text, " ({workload})");
+        let _ = write!(text, " (workload: {workload})");
     }
     text
 }
@@ -132,12 +154,13 @@ fn format_direct_and_transitive<T: Ord + fmt::Display>(
     formatted.join(", ")
 }
 
-/// Render a [`ParsedTradeoff`] section (`heading = true`) or nested bullet (`heading = false`).
-fn render_tradeoff_item(out: &mut String, trd: &ParsedTradeoff, heading: bool) {
+/// Render a [`ParsedTradeoff`] heading section (`heading = true`) or nested bullet list
+/// indented by `base_indent` (`heading = false`).
+fn render_tradeoff_item(out: &mut String, trd: &ParsedTradeoff, heading: bool, base_indent: &str) {
     let (indent, rationale_lbl, via_lbl, measures_lbl, assumes_lbl, citing_lbl) = if heading {
         let _ = writeln!(out, "### `{}` — {}\n", trd.key, trd.statement);
         (
-            "",
+            String::new(),
             "**Rationale:**",
             "**Via:**",
             "**Measures:**",
@@ -145,14 +168,14 @@ fn render_tradeoff_item(out: &mut String, trd: &ParsedTradeoff, heading: bool) {
             "**Citing Decisions:**",
         )
     } else {
-        let _ = writeln!(out, "- `{}` — {}", trd.key, trd.statement);
+        let _ = writeln!(out, "{base_indent}- `{}` — {}", trd.key, trd.statement);
         (
-            "  ",
-            "`rationale`:",
-            "`via`:",
-            "`measures`:",
-            "`assumes`:",
-            "`citing_decisions`:",
+            format!("{base_indent}  "),
+            "rationale:",
+            "via:",
+            "measures:",
+            "assumes:",
+            "citing_decisions:",
         )
     };
 
@@ -177,12 +200,16 @@ fn render_tradeoff_item(out: &mut String, trd: &ParsedTradeoff, heading: bool) {
         } else {
             let _ = writeln!(
                 out,
-                "  - `side` `{}` [{}]: {}",
+                "{indent}- side `{}` [{}]: {}",
                 side.item, side.direction, side.explanation
             );
         }
         if !side.measures.is_empty() {
-            let _ = writeln!(out, "    - {measures_lbl} {}", code_list(&side.measures));
+            let _ = writeln!(
+                out,
+                "{indent}  - {measures_lbl} {}",
+                code_list(&side.measures)
+            );
         }
     }
     if !trd.spec.assumes.is_empty() {

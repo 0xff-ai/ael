@@ -16,6 +16,10 @@ intent: {{ map.facets.intent }} | architecture: {{ map.facets.architecture }} | 
 > **Warning:** The spec compiled partially. This map shows the entities that compiled. Run `ael check` for details.
 {%- endif %}
 
+{%- if !map.components.is_empty() %}
+
+## Components
+
 ! marks forbidden imports across both subtrees.
 {%- for c in map.components %}
 - {{ c.id }}
@@ -24,6 +28,7 @@ intent: {{ map.facets.intent }} | architecture: {{ map.facets.architecture }} | 
   {%- if !c.forbids.is_empty() %} !{{ c.forbids|join(", ") }}{% endif %}
   {%- if !c.statement.is_empty() %} — {{ self::md_cell(c.statement) }}{% endif %}
 {%- endfor %}
+{%- endif %}
 {%- if !map.external_components.is_empty() %}
 
 External components: {{ map.external_components.join(", ") }}
