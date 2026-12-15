@@ -55,7 +55,7 @@ const EXIT_CODES: &[(u8, &str)] = &[
     (0, "pass"),
     (
         1,
-        "check or breaking-diff failure; `pin` refused (spec does not compile or anchors are unresolved); failed `doctor`; or `serve --status` when stopped",
+        "check, breaking-diff, or `vet --fail-on` failure; `pin` refused (spec does not compile or anchors are unresolved); failed `doctor`; or `serve --status` when stopped",
     ),
     (
         USAGE_OR_LOOKUP_EXIT_CODE,
@@ -137,6 +137,49 @@ struct ContractArgs {
     stdin: StdinArgs,
     #[command(flatten)]
     output: OutputArgs,
+}
+
+/// Report signals that cause `ael vet --fail-on` to exit 1.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
+enum VetFailOn {
+    /// Any live import between declared components not listed in `uses`.
+    Divergences,
+    /// Any import cycle (strongly connected component of 2+ declared components).
+    Cycles,
+    /// Any unowned production file.
+    Unowned,
+    /// Any production file matched by multiple components at equal specificity.
+    #[value(name = "multi-owned", alias = "multi_owned")]
+    MultiOwned,
+    /// Any live import violating a declared `forbids` edge.
+    #[value(name = "failing-forbids", alias = "failing_forbids", alias = "forbids")]
+    FailingForbids,
+    /// Workspace has no declared components.
+    #[value(name = "empty-spec", alias = "empty_spec")]
+    EmptySpec,
+    /// Any of the above signals.
+    All,
+}
+
+impl VetFailOn {
+    fn is_triggered(self, report: &ael_engine::VetReport) -> bool {
+        match self {
+            Self::Divergences => report.divergences.total > 0,
+            Self::Cycles => !report.cycles.is_empty(),
+            Self::Unowned => report.unowned_files > 0,
+            Self::MultiOwned => report.multi_owned_files > 0,
+            Self::FailingForbids => report.failing_forbids.total > 0,
+            Self::EmptySpec => report.empty_spec,
+            Self::All => {
+                report.divergences.total > 0
+                    || !report.cycles.is_empty()
+                    || report.unowned_files > 0
+                    || report.multi_owned_files > 0
+                    || report.failing_forbids.total > 0
+                    || report.empty_spec
+            }
+        }
+    }
 }
 
 #[derive(Args)]
@@ -457,6 +500,14 @@ enum Commands {
         /// Max recent first-parent commits for cross-boundary co-change (`0` disables Git signals).
         #[arg(long, default_value_t = DEFAULT_GIT_WINDOW, value_name = "N")]
         git_window: usize,
+        /// Exit 1 when any selected check triggers (repeatable or comma-separated: `divergences`, `cycles`, `unowned`, `multi-owned`, `failing-forbids`, `empty-spec`, `all`).
+        #[arg(
+            long = "fail-on",
+            value_enum,
+            value_delimiter = ',',
+            value_name = "CHECK"
+        )]
+        fail_on: Vec<VetFailOn>,
         #[command(flatten)]
         output: OutputArgs,
     },
@@ -996,6 +1047,7 @@ fn dispatch(
             offset,
             limit,
             git_window,
+            fail_on,
             output,
         } => {
             let request = VetOptions {
@@ -1009,7 +1061,11 @@ fn dispatch(
             write_report(out, output.json, output.pretty, &report, || {
                 render::vet(&report)
             })?;
-            Ok(ExitCode::SUCCESS)
+            if fail_on.iter().any(|check| check.is_triggered(&report)) {
+                Ok(ExitCode::FAILURE)
+            } else {
+                Ok(ExitCode::SUCCESS)
+            }
         }
         Commands::Scan {
             group_by,
