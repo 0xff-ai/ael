@@ -501,7 +501,7 @@ impl Report<'_> {
     }
 }
 
-/// The last thing setup prints: a celebratory hand-off with the prompt in color.
+/// The last thing setup prints: a celebratory hand-off with the prompt in bold.
 fn write_handoff(out: &mut impl io::Write, prompt: &str) -> io::Result<()> {
     writeln!(out)?;
     write_facet_bar(out, styled_terminal(Stream::Stdout))?;
@@ -523,12 +523,7 @@ fn write_handoff(out: &mut impl io::Write, prompt: &str) -> io::Result<()> {
     );
     writeln!(out, "{how}\n")?;
     // One line: the terminal soft-wraps it, so a copy pastes without stray line breaks.
-    let (_, (r, g, b)) = FACETS[0];
-    let prompt = styled(
-        prompt,
-        Style::new().truecolor(r, g, b).bold(),
-        Stream::Stdout,
-    );
+    let prompt = styled(prompt, Style::new().bold(), Stream::Stdout);
     writeln!(out, "{prompt}\n")
 }
 
