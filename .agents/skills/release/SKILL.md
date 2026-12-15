@@ -21,6 +21,8 @@ Cut a new version of AEL end-to-end with an interactive changelog review and str
    - For a stable release, propose a dated `## [X.Y.Z] - YYYY-MM-DD` section. Wait for approval of the version and prose before updating the heading and both compare links.
 3. **Bump and validate.** Run `mise run release:cut -- <VERSION>` with the full version, including any prerelease suffix, without a leading v. This updates Cargo.toml, Cargo.lock, npm/ael/package.json and npm/pi-ael/package.json, then checks version parity, the changelog, the workspace build, the npm wrapper, the spec and pins.
 4. **Confirm and ship.** Show the version, `git status -sb`, and `git diff --stat`. Expect only the four version files plus CHANGELOG.md for stable releases. After explicit confirmation, run `mise run release:cut -- <VERSION> --ship`.
-5. **Verify publication.** Check `gh run list --workflow release.yml --limit 3` and report the workflow and GitHub Release URLs. Verify npm distribution tags for the CLI and Pi extension.
-   - Candidates publish to npm `next` as GitHub prereleases. Verify `latest` stayed on stable. Skip Homebrew and website announcements.
-   - Stable releases publish to npm `latest` and include the Homebrew formula. Remind the user to update `ael-site`'s `web/content/releases.json`.
+5. **Verify publication.** Check `gh run list --workflow release.yml --limit 3` and report the workflow and GitHub Release URLs. Tag pushes skip npm publishing. Only a manual dispatch on a release tag with `publish_npm` enabled publishes npm packages.
+   - Download the release into an empty directory with `gh release download "$TAG" -R 0xff-ai/ael`. Check the five platform archives and WASM with `sha256sum -c SHA256SUMS`. Run `gh attestation verify "$file" -R 0xff-ai/ael` for each archive and the WASM.
+   - Use `docker buildx imagetools inspect` to confirm `ghcr.io/0xff-ai/ael:${TAG#v}` includes linux/amd64 and linux/arm64 and matches the channel digest. Verify with `gh attestation verify "oci://ghcr.io/0xff-ai/ael:${TAG#v}" -R 0xff-ai/ael`.
+   - Candidates are GitHub prereleases and use `next`. Verify `latest` remains unchanged. Skip Homebrew and website announcements.
+   - Stable releases use `latest` and include the Homebrew formula. Remind the user to update `ael-site`'s `web/content/releases.json`.

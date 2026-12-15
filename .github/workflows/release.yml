@@ -4,6 +4,11 @@ on:
   push:
     tags: ['v*']
   workflow_dispatch:
+    inputs:
+      publish_npm:
+        description: Opt in to publishing npm packages for this tag
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -130,8 +135,70 @@ jobs:
           path: ael-wasm.wasm
           if-no-files-found: error
 
-  publish-npm:
+  publish-oci:
     if: github.repository == '0xff-ai/ael'
+    needs: [ui, binaries]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+      attestations: write
+    env:
+      IMAGE: ghcr.io/0xff-ai/ael
+      VERSION: ${{ needs.ui.outputs.version }}
+      # Keep Docker build records out of the release archive job's artifact glob.
+      DOCKER_BUILD_RECORD_UPLOAD: 'false'
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: x86_64-unknown-linux-gnu
+          path: image/amd64
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: aarch64-unknown-linux-gnu
+          path: image/arm64
+      - name: Define the runtime image
+        run: |
+          cat > image/Dockerfile <<'EOF'
+          FROM debian:bookworm-slim
+          ENV AEL_NO_DAEMON=1
+          RUN apt-get update && apt-get install -y --no-install-recommends git ca-certificates && git config --system safe.directory '*' && rm -rf /var/lib/apt/lists/*
+          ARG TARGETARCH
+          COPY --chmod=755 $TARGETARCH/ael /usr/local/bin/ael
+          ENTRYPOINT ["ael"]
+          EOF
+      - uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+      - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        id: build
+        with:
+          context: image
+          platforms: linux/amd64,linux/arm64
+          push: true
+          tags: |
+            ${{ env.IMAGE }}:${{ env.VERSION }}
+            ${{ env.IMAGE }}:${{ contains(env.VERSION, '-') && 'next' || 'latest' }}
+          labels: |
+            org.opencontainers.image.source=https://github.com/0xff-ai/ael
+            org.opencontainers.image.licenses=Apache-2.0
+            org.opencontainers.image.version=${{ env.VERSION }}
+      - name: Smoke-test the published image
+        run: docker run --rm --platform linux/amd64 "$IMAGE@${{ steps.build.outputs.digest }}" --version
+      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-name: ${{ env.IMAGE }}
+          subject-digest: ${{ steps.build.outputs.digest }}
+          push-to-registry: true
+          create-storage-record: false
+
+  publish-npm:
+    if: github.repository == '0xff-ai/ael' && github.event_name == 'workflow_dispatch' && inputs.publish_npm == true
     needs: [ui, binaries]
     # npm provenance and trusted publishing require a GitHub-hosted runner.
     runs-on: ubuntu-latest
@@ -174,6 +241,8 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: write
+      id-token: write
+      attestations: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -186,11 +255,7 @@ jobs:
         with:
           name: wasm
           path: wasm/
-      - name: Publish binaries, checksums and Homebrew formula
-        env:
-          GH_TOKEN: ${{ github.token }}
-          GH_REPO: ${{ github.repository }}
-          VERSION: ${{ needs.ui.outputs.version }}
+      - name: Package release assets
         run: |
           mkdir release
           for target in binaries/*; do
@@ -203,6 +268,18 @@ jobs:
             fi
           done
           cp wasm/ael-wasm.wasm release/
+      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: |
+            release/*.tar.gz
+            release/*.zip
+            release/ael-wasm.wasm
+      - name: Publish binaries, checksums and Homebrew formula
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          VERSION: ${{ needs.ui.outputs.version }}
+        run: |
           cd release
           sha256sum ./*.tar.gz ./*.zip ael-wasm.wasm > SHA256SUMS
           flags=()

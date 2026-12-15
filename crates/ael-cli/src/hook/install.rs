@@ -95,7 +95,7 @@ fn warn_if_ael_missing() {
     if !crate::doctor::ael_on_path() {
         eprintln!(
             "warning: AEL hooks invoke `ael` from PATH, but no `ael` executable was \
-             found there. Install it globally (`npm install -g @0xff-ai/ael` or \
+             found there. Install it globally (`brew install 0xff-ai/tap/ael`, https://ael.sh, or \
              `cargo install --path crates/ael-cli`) or re-run with `--bin <path-to-ael>`."
         );
     }

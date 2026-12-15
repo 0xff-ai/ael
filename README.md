@@ -81,17 +81,11 @@ AEL is versioned alongside the code itself, living under `.ael/`. You can think 
 
 <a id="install"></a>
 
-1. **Install AEL** on macOS or Linux with [Homebrew](https://github.com/0xff-ai/homebrew-tap) or npm.
+1. **Install AEL** on macOS or Linux.
 
-   ```sh
-   brew install 0xff-ai/tap/ael
-   ```
-
-   Or with npm:
-
-   ```sh
-   npm install -g @0xff-ai/ael
-   ```
+   | [Homebrew](https://github.com/0xff-ai/homebrew-tap) | Shell installer |
+   | --- | --- |
+   | `brew install 0xff-ai/tap/ael` | `curl -fsSL https://ael.sh \| sh` |
 
    Then run this inside any Git repository:
 
@@ -109,9 +103,9 @@ AEL is versioned alongside the code itself, living under `.ael/`. You can think 
    ael serve
    ```
 
-> Hooks invoke `ael` from `PATH`, so install it globally rather than running through `npx`.
+> Hooks invoke `ael` from `PATH`. On **Windows**, download `ael-x86_64-pc-windows-msvc.zip` from [GitHub Releases](https://github.com/0xff-ai/ael/releases).
 >
-> **Windows:** Prebuilt x64 binaries install with `npm install -g @0xff-ai/ael` or from [GitHub Releases](https://github.com/0xff-ai/ael/releases) (`ael-x86_64-pc-windows-msvc.zip`).
+> [npm distribution is paused](https://github.com/0xff-ai/ael/discussions/113) pending appeal of GHSA-mjm7-prwf-rx4m. Get `v0.3.0-rc.1` from GitHub Releases or run `curl -fsSL https://ael.sh | AEL_VERSION=v0.3.0-rc.1 sh`. Use the same methods for `v0.3.0-rc.2` once published.
 
 ### Agent skills
 
@@ -124,13 +118,9 @@ On builds with skill management, run `ael skill list` anywhere. Use `ael skill s
 Review changes with `ael skill install --dry-run` or `ael skill uninstall --dry-run`. Installation retires an unchanged legacy `ael` skill only after all four replacements are in place. Uninstall removes only unchanged AEL-managed project copies. Edited and externally managed files stay in place. Run `ael doctor` to find conflicts or a legacy global Claude skill that needs manual review.
 
 <details>
-<summary>Other install methods (shell script, build from source, manual setup)</summary>
+<summary>Other install methods (container, build from source, manual setup)</summary>
 
-**Shell installer:**
-
-```sh
-curl -fsSL https://ael.sh | sh
-```
+**Container** (Linux amd64 and arm64, starting with the upcoming RC): `docker run --rm ghcr.io/0xff-ai/ael:next --version`. Stable releases use `latest`. Mount only trusted repositories. The image disables the daemon and accepts Git repositories owned by any user.
 
 **Externally managed agent skills:** `npx skills add 0xff-ai/ael`
 
