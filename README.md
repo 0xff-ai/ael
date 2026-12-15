@@ -189,7 +189,7 @@ int aeProcessEvents(void) {
 ```console
 $ ael check
 ael check: 3 entities | 0 active changes | 1 errors, 0 warnings
-coverage:  3/3 public C symbols covered by component ownership or explicit anchors
+coverage:  3/3 production files owned | 0/3 public C symbols explicitly anchored
 [ERROR] arch/forbidden-dep  src/ae.c:1: `src/ae.c` (component.event_loop) imports `connection.h` (component.networking), which is forbidden by `component.event_loop` [per: decision.threaded_io_not_execution]
   fix: Eliminate the direct `uses`, `calls`, `reads`, `writes`, or source import into the forbidden component, routing through an allowed intermediary if needed.
   ask: Escalate if the dependency is structurally required and a `forbids` edge or `Change` waiver must be revised.
