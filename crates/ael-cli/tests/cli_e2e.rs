@@ -5765,3 +5765,163 @@ impl.Bind(ref.component("fixture").operation("tick")) { verified_by = [impl.file
         "ael vet --section gaps --offset 1 --limit 1 --component fixture"
     );
 }
+
+#[test]
+fn vet_fail_on_gates_selected_signals_without_changing_default_exit() {
+    let repo = TestRepo::non_git();
+    repo.with_kcl_mod("vet_gate", &[]);
+    repo.write(
+        "src/api/index.ts",
+        "import { query } from '../db/index';\nexport const run = () => query();\n",
+    )
+    .write("src/db/index.ts", "export const query = () => 1;\n")
+    .write(
+        "src/cycle_a/a.ts",
+        "import { b } from '../cycle_b/b';\nexport const a = () => b();\n",
+    )
+    .write(
+        "src/cycle_b/b.ts",
+        "import { a } from '../cycle_a/a';\nexport const b = () => a();\n",
+    )
+    .write(
+        "src/forbid_src/index.ts",
+        "import { secret } from '../forbid_dst/index';\nexport const leak = () => secret();\n",
+    )
+    .write("src/forbid_dst/index.ts", "export const secret = () => 1;\n")
+    .write("src/shared/util.ts", "export const shared = 1;\n")
+    .write("src/orphan/unowned.ts", "export const orphan = 1;\n")
+    .spec(
+        "system.k",
+        r#"import ael
+import ael.impl
+import ael.ref
+
+ael.Component("api") { title = "API", statement = "API layer." }
+ael.Component("db") { title = "DB", statement = "DB layer." }
+ael.Component("cycle_a") { title = "Cycle A", statement = "Cycle A.", uses = [ref.component("cycle_b")] }
+ael.Component("cycle_b") { title = "Cycle B", statement = "Cycle B.", uses = [ref.component("cycle_a")] }
+ael.Component("forbid_src") {
+    title = "Forbid Src"
+    statement = "Must not import forbid_dst."
+    forbids = [ref.component("forbid_dst")]
+}
+ael.Component("forbid_dst") { title = "Forbid Dst", statement = "Forbidden target." }
+ael.Component("overlap_a") { title = "Overlap A", statement = "First owner." }
+ael.Component("overlap_b") { title = "Overlap B", statement = "Second owner." }
+
+impl.Bind(ref.component("api")) { owns = [impl.glob("src/api/*.ts")] }
+impl.Bind(ref.component("db")) { owns = [impl.glob("src/db/*.ts")] }
+impl.Bind(ref.component("cycle_a")) { owns = [impl.glob("src/cycle_a/*.ts")] }
+impl.Bind(ref.component("cycle_b")) { owns = [impl.glob("src/cycle_b/*.ts")] }
+impl.Bind(ref.component("forbid_src")) { owns = [impl.glob("src/forbid_src/*.ts")] }
+impl.Bind(ref.component("forbid_dst")) { owns = [impl.glob("src/forbid_dst/*.ts")] }
+impl.Bind(ref.component("overlap_a")) { owns = [impl.glob("src/shared/*.ts")] }
+impl.Bind(ref.component("overlap_b")) { owns = [impl.glob("src/shared/*.ts")] }
+"#,
+    );
+
+    // Default `ael vet` stays exit 0.
+    let default_out = run_ael(repo.root(), &["vet", "--git-window", "0"]);
+    assert_eq!(default_out.status.code(), Some(0));
+
+    // Each triggered signal exits 1 while still printing the report.
+    for check in [
+        "divergences",
+        "cycles",
+        "unowned",
+        "multi-owned",
+        "failing-forbids",
+        "all",
+    ] {
+        let out = run_ael(
+            repo.root(),
+            &[
+                "vet",
+                "--git-window",
+                "0",
+                "--limit",
+                "1",
+                "--fail-on",
+                check,
+                "--json",
+            ],
+        );
+        assert_eq!(
+            out.status.code(),
+            Some(1),
+            "--fail-on {check} should exit 1"
+        );
+        let parsed: Value = serde_json::from_slice(&out.stdout)
+            .unwrap_or_else(|e| panic!("--fail-on {check} must emit valid JSON: {e}"));
+        assert!(parsed["divergences"]["total"].as_u64().unwrap() >= 1);
+    }
+
+    // Non-triggered signal exits 0.
+    let not_empty = run_ael(
+        repo.root(),
+        &["vet", "--git-window", "0", "--fail-on", "empty-spec"],
+    );
+    assert_eq!(not_empty.status.code(), Some(0));
+
+    // Empty workspace triggers `--fail-on empty-spec` and `--fail-on all`, not `--fail-on cycles`.
+    let empty = TestRepo::non_git();
+    empty.write("src/lib.rs", "pub fn alone() {}\n");
+    assert_eq!(
+        run_ael(empty.root(), &["vet", "--fail-on", "empty-spec"])
+            .status
+            .code(),
+        Some(1)
+    );
+    assert_eq!(
+        run_ael(empty.root(), &["vet", "--fail-on", "cycles"])
+            .status
+            .code(),
+        Some(0)
+    );
+
+    // Clean spec with all declared `uses`, no cycles, no unowned/multi-owned/forbids passes `--fail-on all`.
+    let clean = TestRepo::non_git();
+    clean.with_kcl_mod("vet_clean", &[]);
+    clean
+        .write(
+            "src/api/index.ts",
+            "import { query } from '../db/index';\nexport const run = () => query();\n",
+        )
+        .write("src/db/index.ts", "export const query = () => 1;\n")
+        .spec(
+            "system.k",
+            r#"import ael
+import ael.impl
+import ael.ref
+
+ael.Component("api") { title = "API", statement = "API layer.", uses = [ref.component("db")] }
+ael.Component("db") { title = "DB", statement = "DB layer." }
+impl.Bind(ref.component("api")) { owns = [impl.glob("src/api/*.ts")] }
+impl.Bind(ref.component("db")) { owns = [impl.glob("src/db/*.ts")] }
+"#,
+        );
+    assert_eq!(
+        run_ael(
+            clean.root(),
+            &["vet", "--git-window", "0", "--fail-on", "all"]
+        )
+        .status
+        .code(),
+        Some(0)
+    );
+    assert_eq!(
+        run_ael(
+            clean.root(),
+            &[
+                "vet",
+                "--git-window",
+                "0",
+                "--fail-on",
+                "divergences,cycles,unowned"
+            ]
+        )
+        .status
+        .code(),
+        Some(0)
+    );
+}
