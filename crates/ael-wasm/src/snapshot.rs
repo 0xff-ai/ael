@@ -532,6 +532,9 @@ fn render_context_markdown(seed: &Entity, envelope: &ContextEnvelope) -> String 
         out.push_str("## Must not violate\n\n");
         for forbid in forbids {
             let _ = write!(out, "- Forbids `{}`", forbid.target);
+            if forbid.allow_explicit_type_only_imports {
+                out.push_str(" [allows explicit type-only imports/exports]");
+            }
             if let Some(reason) = &forbid.reason {
                 let _ = write!(out, " — {reason}");
             }

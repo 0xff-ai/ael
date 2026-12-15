@@ -175,13 +175,18 @@ fn render_context(env: &ContextEnvelope, neighborhood: Option<Neighborhood<'_>>)
         if let Some(eff_list) = env.effective_forbids.get(&cmp.key) {
             for eff in eff_list {
                 if let Some(ref parent) = eff.declared_by {
+                    let type_only = if eff.allow_explicit_type_only_imports {
+                        " [allows explicit type-only imports/exports]"
+                    } else {
+                        ""
+                    };
                     let reason_suffix = eff
                         .reason
                         .as_deref()
                         .map(|r| format!(": {r}"))
                         .unwrap_or_default();
                     restrictions.push(format!(
-                        "`{}` forbids `{}` (inherited from `{}`){reason_suffix}",
+                        "`{}` forbids `{}` (inherited from `{}`){type_only}{reason_suffix}",
                         cmp.key, eff.target, parent
                     ));
                 }

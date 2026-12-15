@@ -81,6 +81,9 @@ fn item(contract: &EditContract, file: &str, full: bool) -> String {
     let mut forbids = BTreeMap::new();
     for rule in &contract.forbids {
         let mut label = format!("`{}`", rule.target);
+        if rule.allow_explicit_type_only_imports {
+            label.push_str(" (allows explicit type-only imports/exports)");
+        }
         if full || owners.len() > 1 {
             label.push_str(&format!(" (by {})", rule.declared_by));
         }

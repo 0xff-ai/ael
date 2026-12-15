@@ -26,6 +26,7 @@ intent: {{ map.facets.intent }} | architecture: {{ map.facets.architecture }} | 
   {%- if let Some(parent) = c.parent %} (in {{ parent }}){% endif %}
   {%- if !c.owns.is_empty() %} [{{ self::ownership(c) }}]{% endif %}
   {%- if !c.forbids.is_empty() %} !{{ c.forbids|join(", ") }}{% endif %}
+  {%- if !c.forbids_allowing_explicit_type_only_imports.is_empty() %} (explicit type-only imports/exports allowed: {{ c.forbids_allowing_explicit_type_only_imports|join(", ") }}){% endif %}
   {%- if !c.statement.is_empty() %} — {{ self::md_cell(c.statement) }}{% endif %}
 {%- endfor %}
 {%- endif %}
