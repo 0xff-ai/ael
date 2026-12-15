@@ -132,3 +132,104 @@ fn vet_continuation_command_round_trips_through_a_shell() {
         ]
     );
 }
+
+#[test]
+fn vet_suppresses_sole_file_evidence_only_for_purposed_non_ast_verifiers() {
+    use ael_engine::vet::Question;
+
+    let repo = ael_testkit::TestRepo::non_git();
+    repo.write("src/server.c", "void serve(void) {}\n")
+        .write("tests/unit/expire.tcl", "test {active expiry} {}\n")
+        .write("tests/unit/raw.tcl", "test {unexplained} {}\n")
+        .write(
+            "tests/unit/ast_suite.c",
+            "void test_ast_suite(void) {}\n",
+        )
+        .with_kcl_mod("redis_like", &[])
+        .spec(
+            "system.k",
+            r#"import ael
+import ael.impl
+import ael.ref
+
+ael.Component("server") {
+    title = "Server"
+    statement = "Serves commands."
+}
+
+ael.Invariant("purposed_tcl") {
+    title = "Purposed Tcl"
+    statement = "Expired keys disappear before reads."
+    scope = [ref.component("server")]
+}
+
+ael.Invariant("unpurposed_tcl") {
+    title = "Unpurposed Tcl"
+    statement = "Replica DEL propagates on expiry."
+    scope = [ref.component("server")]
+}
+
+ael.Invariant("purposed_c") {
+    title = "Purposed C"
+    statement = "C unit suite checks timer wheel bounds."
+    scope = [ref.component("server")]
+}
+
+impl.Bind(ref.component("server")) {
+    owns = [impl.glob("src/**")]
+}
+
+impl.Bind(ref.invariant("purposed_tcl")) {
+    verified_by = [impl.file("tests/unit/expire.tcl", purpose = "Asserts GET returns nil after PEXPIRE elapses.")]
+}
+
+impl.Bind(ref.invariant("unpurposed_tcl")) {
+    verified_by = [impl.file("tests/unit/raw.tcl")]
+}
+
+impl.Bind(ref.invariant("purposed_c")) {
+    verified_by = [impl.file("tests/unit/ast_suite.c", purpose = "Runs all timer wheel assertions.")]
+}
+"#,
+        );
+
+    let mut engine = Engine::new(EngineConfig::new(repo.root())).expect("engine");
+    let report = engine
+        .vet(&VetOptions {
+            limit: 20,
+            ..Default::default()
+        })
+        .expect("vet");
+
+    let sole_files: Vec<&str> = report
+        .questions
+        .items
+        .iter()
+        .filter_map(|q| match q {
+            Question::SoleFileEvidence { file, .. } => Some(file.as_str()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        sole_files,
+        ["tests/unit/ast_suite.c", "tests/unit/raw.tcl"],
+        "purposed non-AST .tcl verifier should not trigger vet/sole-file-evidence, while AST files and unpurposed files still do: {:?}",
+        report.questions.items
+    );
+
+    let evidence_files: Vec<&str> = report
+        .evidence
+        .items
+        .iter()
+        .map(|row| row.file.as_str())
+        .collect();
+    assert_eq!(
+        evidence_files,
+        [
+            "tests/unit/ast_suite.c",
+            "tests/unit/expire.tcl",
+            "tests/unit/raw.tcl",
+        ],
+        "`ael vet --section evidence` retains all whole-file evidence claims for review"
+    );
+}

@@ -2,13 +2,15 @@ import { chmod, copyFile, mkdir, readFile, stat, writeFile } from 'node:fs/promi
 import { join } from 'node:path';
 import { parseArgs } from 'node:util';
 
-// Each target artifact is unpacked as <binaries-dir>/<rust-target>/ael.
+// Each target artifact is unpacked as <binaries-dir>/<rust-target>/ael (or ael.exe on Windows).
 const platforms = [
   ['darwin-arm64', 'aarch64-apple-darwin', 'darwin', 'arm64'],
   ['darwin-x64', 'x86_64-apple-darwin', 'darwin', 'x64'],
   ['linux-x64-gnu', 'x86_64-unknown-linux-gnu', 'linux', 'x64', 'glibc'],
   ['linux-arm64-gnu', 'aarch64-unknown-linux-gnu', 'linux', 'arm64', 'glibc'],
+  ['win32-x64', 'x86_64-pc-windows-msvc', 'win32', 'x64'],
 ];
+const binaryName = (os) => (os === 'win32' ? 'ael.exe' : 'ael');
 
 const { values: { version, 'binaries-dir': binariesDir } } = parseArgs({
   options: { version: { type: 'string' }, 'binaries-dir': { type: 'string' } },
@@ -34,7 +36,7 @@ const readme = (await readFile(new URL('README.md', repoRoot), 'utf8'))
   .replaceAll('(LICENSE)', `(https://github.com/0xff-ai/ael/blob/v${version}/LICENSE)`);
 const output = join('dist', 'npm');
 const optionalDependencies = {};
-const binaries = platforms.map(([, target]) => join(binariesDir, target, 'ael'));
+const binaries = platforms.map(([, target, os]) => join(binariesDir, target, binaryName(os)));
 for (const binary of binaries) {
   if (!(await stat(binary)).isFile()) throw new Error(`Expected a binary file at ${binary}`);
 }
@@ -64,7 +66,7 @@ for (const [platform, target, os, cpu, libc] of platforms) {
     cpu: [cpu],
     ...(libc && { libc: [libc] }),
     files: ['bin', ...sharedFiles],
-  }, 'ael', join(binariesDir, target, 'ael'));
+  }, binaryName(os), join(binariesDir, target, binaryName(os)));
 }
 await stage('ael', { ...wrapper, version, optionalDependencies }, 'ael.js',
   new URL(wrapper.bin.ael, wrapperDir));

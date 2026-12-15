@@ -389,8 +389,14 @@ test('a repository without a committed spec gets nothing and caches the miss per
 test('release staging ships the extension as its own package', () => {
   const work = join(scratch, 'staging');
   const binaries = join(work, 'binaries');
-  for (const target of ['aarch64-apple-darwin', 'x86_64-apple-darwin', 'x86_64-unknown-linux-gnu', 'aarch64-unknown-linux-gnu']) {
-    write(binaries, `${target}/ael`, '#!/bin/sh\n');
+  for (const [target, bin] of [
+    ['aarch64-apple-darwin', 'ael'],
+    ['x86_64-apple-darwin', 'ael'],
+    ['x86_64-unknown-linux-gnu', 'ael'],
+    ['aarch64-unknown-linux-gnu', 'ael'],
+    ['x86_64-pc-windows-msvc', 'ael.exe'],
+  ]) {
+    write(binaries, `${target}/${bin}`, '#!/bin/sh\n');
   }
   const stage = fileURLToPath(new URL('./stage-packages.mjs', import.meta.url));
   execFileSync(process.execPath, [stage, '--version', '1.2.3', '--binaries-dir', binaries], { cwd: work });

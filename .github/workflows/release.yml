@@ -65,7 +65,12 @@ jobs:
             runner: ubuntu-22.04
           - target: aarch64-unknown-linux-gnu
             runner: ubuntu-22.04-arm
+          - target: x86_64-pc-windows-msvc
+            runner: windows-2025
     runs-on: ${{ matrix.runner }}
+    defaults:
+      run:
+        shell: bash
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -94,7 +99,7 @@ jobs:
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: ${{ matrix.target }}
-          path: target/${{ matrix.target }}/release/ael
+          path: target/${{ matrix.target }}/release/ael${{ runner.os == 'Windows' && '.exe' || '' }}
           if-no-files-found: error
 
   # The browser engine the hosted Workbench runs (ael.sh serves it), built like ael.sh's deploy
@@ -189,12 +194,17 @@ jobs:
         run: |
           mkdir release
           for target in binaries/*; do
-            chmod +x "$target/ael"
-            tar -C "$target" -czf "release/ael-${target##*/}.tar.gz" ael
+            name=${target##*/}
+            if [[ -f "$target/ael.exe" ]]; then
+              zip -jq "release/ael-${name}.zip" "$target/ael.exe"
+            else
+              chmod +x "$target/ael"
+              tar -C "$target" -czf "release/ael-${name}.tar.gz" ael
+            fi
           done
           cp wasm/ael-wasm.wasm release/
           cd release
-          sha256sum ./*.tar.gz ael-wasm.wasm > SHA256SUMS
+          sha256sum ./*.tar.gz ./*.zip ael-wasm.wasm > SHA256SUMS
           flags=()
           if [[ "${VERSION%%+*}" == *-* ]]; then
             flags+=(--prerelease)

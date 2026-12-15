@@ -5667,7 +5667,7 @@ impl.Bind(ref.invariant("b")) { verified_by = [impl.file("proof.txt", purpose = 
         1
     );
     let other = report(&["vet", "--json", "--component", "other"]);
-    assert_eq!(other["questions"]["total"], 1);
+    assert_eq!(other["questions"]["total"], 0);
     assert_eq!(
         other["evidence"]["items"][0]["claims"][0]["purposes"],
         json!(["B"])

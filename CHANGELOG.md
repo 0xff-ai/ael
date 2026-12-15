@@ -104,8 +104,9 @@ spec or pin updates awaiting human approval.
 
 ### Platforms and installation
 
-- Native CLIs and per-worktree daemons now build and run on Windows, macOS,
-  and Linux ([#50](https://github.com/0xff-ai/ael/pull/50), [#93](https://github.com/0xff-ai/ael/pull/93)).
+- Native CLIs and per-worktree daemons now build, package, and run on Windows
+  (`@0xff-ai/ael-win32-x64` and `ael-x86_64-pc-windows-msvc.zip`), macOS, and
+  Linux ([#45](https://github.com/0xff-ai/ael/issues/45), [#50](https://github.com/0xff-ai/ael/pull/50), [#93](https://github.com/0xff-ai/ael/pull/93)).
 - Stable releases publish a Homebrew formula alongside prebuilt archives and
   npm packages ([#94](https://github.com/0xff-ai/ael/pull/94)).
 
@@ -132,6 +133,7 @@ spec or pin updates awaiting human approval.
 - [@artile](https://github.com/artile) added Effect support for TypeScript ([#38](https://github.com/0xff-ai/ael/pull/38)).
 - [@berkantay](https://github.com/berkantay) made agent skills readable from the CLI and verified the CLI test suite on macOS ([#46](https://github.com/0xff-ai/ael/pull/46), [#50](https://github.com/0xff-ai/ael/pull/50)).
 - [@caioniehues](https://github.com/caioniehues) fixed empty `.ael/` workspace handling ([#90](https://github.com/0xff-ai/ael/pull/90)).
+- [@justmatias](https://github.com/justmatias) requested native Windows npm distribution ([#45](https://github.com/0xff-ai/ael/issues/45)).
 - [@tjm8874](https://github.com/tjm8874) reported the ownership mismatch in a Go and Lean repository ([#28](https://github.com/0xff-ai/ael/issues/28)).
 
 ## [0.2.0] - 2026-12-11
