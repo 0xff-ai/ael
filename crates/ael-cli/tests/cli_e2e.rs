@@ -3113,7 +3113,7 @@ fn setup_non_interactive_defaults_to_authoring_with_an_agent() {
     assert!(output.contains("10 files"), "{output}");
     assert!(output.contains("1 cross-directory import"), "{output}");
     assert!(output.contains("and 5 more directories"), "{output}");
-    assert!(output.contains("ael skill show init"), "{output}");
+    assert!(output.contains("Use the ael-init skill to"), "{output}");
     assert!(repo.path(".agents/skills/ael-code/SKILL.md").exists());
     for path in [
         ".ael/kcl.mod",
@@ -3134,14 +3134,21 @@ fn setup_non_interactive_initializes_an_empty_repository_without_a_spec() {
     let repo = TestRepo::new();
     let output = ael_stdout(repo.root(), &["setup", "--non-interactive"]);
     assert!(output.contains("  0 files in 0 directories"), "{output}");
-    assert!(output.contains("ael skill show init"), "{output}");
+    assert!(output.contains("Use the ael-init skill to"), "{output}");
+    assert!(
+        output.contains("Use the ael-understand skill to"),
+        "{output}"
+    );
+    assert!(output.contains("Use the ael-code skill to"), "{output}");
+    assert!(output.contains("Use the ael-edit skill to"), "{output}");
+    assert!(!output.contains("✓ ael-init"), "{output}");
     assert!(repo.path(".ael/kcl.mod").is_file());
     assert!(!repo.path(".ael/system.k").exists());
     assert!(repo.path(".agents/skills/ael-init/SKILL.md").is_file());
     let manifest = fs::read(repo.path(".ael/kcl.mod")).unwrap();
     let rerun = ael_stdout(repo.root(), &["setup", "--non-interactive"]);
     assert!(rerun.contains(".ael/ already present"), "{rerun}");
-    assert!(rerun.contains("ael skill show init"), "{rerun}");
+    assert!(rerun.contains("Use the ael-init skill to"), "{rerun}");
     assert_eq!(fs::read(repo.path(".ael/kcl.mod")).unwrap(), manifest);
 }
 
@@ -3291,6 +3298,8 @@ fn setup_reuses_a_running_http_workbench() {
         false,
         None,
     );
+    assert!(shown.contains("✓ ael-init"), "{shown}");
+    assert!(shown.contains("Run ael skill show ael-init."), "{shown}");
     assert!(
         shown.contains(&format!("Workbench is already running at http://{addr}")),
         "{shown}"
@@ -3422,6 +3431,7 @@ fn setup_styles_a_color_terminal() {
     let repo = setup_repo_with_source();
     let shown = setup_at_terminal(&repo, &["--no-serve"], &["\r", "\r"], true);
     assert!(shown.contains("\x1b[32mok"), "{shown:?}");
+    assert!(shown.contains("\x1b[7m ael-init \x1b["), "{shown:?}");
     assert!(shown.contains("Scanning repository AST..."), "{shown:?}");
     assert!(
         shown.contains("Agentic Engineering Language (AEL)"),
@@ -3493,11 +3503,15 @@ fn setup_initializes_and_hands_off_at_a_terminal() {
     assert!(shown.contains("X-ray"), "{shown}");
     assert!(shown.contains("Findings"), "{shown}");
     assert!(
-        shown.contains("Start your coding agent at the repository root and paste this prompt:"),
+        shown.contains("Start your coding agent at the repository root and paste a prompt:"),
         "{shown}"
     );
     assert!(!shown.contains("How should AEL start?"), "{shown}");
-    assert!(shown.contains("ael skill show init"), "{shown}");
+    assert!(shown.contains("Use the ael-init skill to"), "{shown}");
+    assert!(shown.contains("Use the ael-understand skill to"), "{shown}");
+    assert!(shown.contains("Use the ael-code skill to"), "{shown}");
+    assert!(shown.contains("Use the ael-edit skill to"), "{shown}");
+    assert!(!shown.contains("✓ ael-init"), "{shown}");
     assert!(!shown.contains("Open in Workbench"), "{shown}");
     assert!(repo.path(".ael/kcl.mod").is_file());
     assert!(!repo.path(".ael/system.k").exists());

@@ -37,7 +37,7 @@ pub(crate) enum Command {
     },
 }
 
-#[derive(Clone, Copy, clap::ValueEnum, VariantArray, IntoStaticStr)]
+#[derive(Clone, Copy, PartialEq, Eq, clap::ValueEnum, VariantArray, IntoStaticStr)]
 #[strum(prefix = "ael-", serialize_all = "lowercase")]
 pub(crate) enum SkillKind {
     #[value(name = "ael-understand", alias = "understand")]
@@ -55,7 +55,7 @@ impl SkillKind {
         Self::VARIANTS.iter().copied().map(Some).chain([None])
     }
 
-    fn name(self) -> &'static str {
+    pub(crate) fn name(self) -> &'static str {
         self.into()
     }
 
@@ -118,7 +118,7 @@ pub(crate) fn has_claude_cue(root: &Path) -> bool {
         .any(|cue| root.join(cue).symlink_metadata().is_ok())
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy)]
 pub(crate) enum SkillDestination {
     Agents,
     ClaudeCode,
@@ -134,7 +134,7 @@ impl fmt::Display for SkillDestination {
 }
 
 impl SkillDestination {
-    fn selected(root: &Path, all: bool) -> &'static [Self] {
+    pub(crate) fn selected(root: &Path, all: bool) -> &'static [Self] {
         if all || has_claude_cue(root) {
             &[Self::Agents, Self::ClaudeCode]
         } else {

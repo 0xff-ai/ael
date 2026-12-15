@@ -237,7 +237,7 @@
         "crates::ael-cli::tests::cli_e2e::setup_non_interactive_defaults_to_authoring_with_an_agent": {
           "file": "crates/ael-cli/tests/cli_e2e.rs",
           "signature_hash": "31325b672eadbda64ab0e94d7cd98b0d095b79cafedf43878dbfe398029bc9b8",
-          "body_hash": "5428e6e48187116e7895b7e2dcad8638a8fb23e96ed63f1dd782bf9ef3da3d68"
+          "body_hash": "f71387d0c21afd4081079846048643cf8689d7bfefb3fc92f1ee973a10f67ce7"
         },
         "crates::ael-cli::tests::cli_e2e::setup_rolls_back_init_writes_in_a_preexisting_directory": {
           "file": "crates/ael-cli/tests/cli_e2e.rs",
