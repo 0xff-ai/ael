@@ -2,9 +2,10 @@
 
 use std::collections::BTreeSet;
 
+use ael_ast::CompiledGlobSet;
 use ael_model::{
-    Change, Diagnostic, EntityKey, Graph, Rule, SourceLoc, UnusedWaiver, WaivedDiagnostic, Waiver,
-    WaiverRule, Workspace,
+    Change, Diagnostic, EntityKey, Graph, PackId, Rule, SourceLoc, UnusedWaiver, WaivedDiagnostic,
+    Waiver, WaiverRule, Workspace,
 };
 use serde::{Deserialize, Serialize};
 
@@ -12,6 +13,7 @@ pub use ael_model::diff::{
     BreakingChange, ContractTextChange, EntityChange, FieldChange, GraphDiff,
 };
 
+use crate::bound::BoundWorkspace;
 use crate::drift::PinnedChange;
 use crate::git::{DiffTarget, GitRev};
 
@@ -183,11 +185,14 @@ impl DiffReport {
     /// applying active head waivers to `drift_findings` before classifying breaking changes, and
     /// attaching base-protected [`PinnedChange`] entries.
     #[must_use]
+    #[allow(clippy::too_many_arguments)]
     pub(crate) fn from_workspaces(
         base: GitRev,
         head: DiffTarget,
         ws_a: &Workspace,
         ws_b: &Workspace,
+        before_bound: &BoundWorkspace<'_>,
+        after_bound: &BoundWorkspace<'_>,
         mut drift_findings: Vec<Diagnostic>,
         pinned_changes: Vec<PinnedChange>,
         dedup: impl FnOnce(&mut Vec<Diagnostic>),
@@ -213,6 +218,7 @@ impl DiffReport {
         let waiver_report = ws_b.apply_waivers(&mut drift_findings);
         dedup(&mut drift_findings);
         let mut diff = ws_a.graph.diff(&ws_b.graph, &drift_findings);
+        refine_hardening_breaking_changes(&mut diff, ws_a, ws_b, before_bound, after_bound);
         let before_ignores: BTreeSet<&str> = ws_a.ignore.iter().map(String::as_str).collect();
         let after_ignores: BTreeSet<&str> = ws_b.ignore.iter().map(String::as_str).collect();
         for added in after_ignores.difference(&before_ignores) {
@@ -335,6 +341,125 @@ impl DiffReport {
     pub fn has_review_required(&self) -> bool {
         !self.diff.contract_text_changes.is_empty() || !self.pinned_changes.is_empty()
     }
+}
+
+/// Remove false-positive breaking classifications for two strictly-hardening workspace changes:
+/// 1. Initial adoption of `[ael] packs = ["security"]` when a previously unset `security.privilege`,
+///    `security.integrity`, or `security.confidentiality` label is attached for the first time.
+/// 2. Tightening a component's `impl.owns` globs (e.g. `pkg/**` -> `[pkg/*.go, pkg/sub/*.go]`)
+///    while every live file owned in `base` that still exists in `head` remains owned by that
+///    component.
+fn refine_hardening_breaking_changes(
+    diff: &mut GraphDiff,
+    ws_a: &Workspace,
+    ws_b: &Workspace,
+    before_bound: &BoundWorkspace<'_>,
+    after_bound: &BoundWorkspace<'_>,
+) {
+    let security_pack_enabled =
+        !ws_a.packs.contains(&PackId::Security) && ws_b.packs.contains(&PackId::Security);
+
+    diff.breaking_changes.retain(|bc| {
+        let BreakingChange::FieldChanged { key, field } = bc else {
+            return true;
+        };
+        if security_pack_enabled
+            && matches!(
+                field.as_str(),
+                "security.privilege" | "security.integrity" | "security.confidentiality"
+            )
+            && field_was_unset_before(&diff.changes, key, field)
+        {
+            return false;
+        }
+        if field == "impl.owns"
+            && owns_tightening_preserves_live_files(
+                &diff.changes,
+                ws_a,
+                ws_b,
+                before_bound,
+                after_bound,
+                key,
+            )
+        {
+            return false;
+        }
+        true
+    });
+}
+
+fn field_was_unset_before(changes: &[EntityChange], key: &EntityKey, field: &str) -> bool {
+    changes.iter().any(|change| match change {
+        EntityChange::Amended {
+            key: changed_key,
+            fields,
+            ..
+        }
+        | EntityChange::RenamedEntity {
+            key: changed_key,
+            fields,
+            ..
+        } if changed_key == key => fields
+            .iter()
+            .any(|fc| fc.field == field && fc.before.is_none()),
+        _ => false,
+    })
+}
+
+fn before_key_for<'a>(changes: &'a [EntityChange], key: &'a EntityKey) -> &'a EntityKey {
+    changes
+        .iter()
+        .find_map(|change| match change {
+            EntityChange::RenamedEntity {
+                from_key,
+                key: new_key,
+                ..
+            } if new_key == key => Some(from_key),
+            _ => None,
+        })
+        .unwrap_or(key)
+}
+
+fn owns_tightening_preserves_live_files(
+    changes: &[EntityChange],
+    ws_a: &Workspace,
+    ws_b: &Workspace,
+    before_bound: &BoundWorkspace<'_>,
+    after_bound: &BoundWorkspace<'_>,
+    key: &EntityKey,
+) -> bool {
+    let before_key = before_key_for(changes, key);
+    let before_patterns = ws_a.graph.owned_globs(before_key);
+    let after_patterns = ws_b.graph.owned_globs(key);
+    if before_patterns.is_empty() || after_patterns.is_empty() {
+        return false;
+    }
+    let before_globs = CompiledGlobSet::compile(before_patterns);
+    let after_globs = CompiledGlobSet::compile(after_patterns);
+
+    let before_parsed: Vec<&str> = before_bound
+        .index()
+        .parsed_files()
+        .filter(|path| before_globs.is_match(path))
+        .collect();
+    if !before_parsed.is_empty() {
+        return before_parsed
+            .into_iter()
+            .filter(|path| after_bound.index().contains_file(path))
+            .all(|path| after_globs.is_match(path));
+    }
+
+    // Asset-only components (no AST-parsed source files): compare against full repository files.
+    let before_assets: Vec<&str> = before_bound
+        .repo_files()
+        .paths()
+        .filter(|path| before_globs.is_match(path))
+        .collect();
+    !before_assets.is_empty()
+        && before_assets
+            .into_iter()
+            .filter(|path| after_bound.repo_files().contains(path))
+            .all(|path| after_globs.is_match(path))
 }
 #[cfg(test)]
 mod tests {
