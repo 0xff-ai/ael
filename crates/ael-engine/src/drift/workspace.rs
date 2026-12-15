@@ -6,7 +6,10 @@ use std::collections::btree_map::Entry;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
-use ael_ast::{IgnoreFilter, ImportRef, SymbolIndex, SymbolSpan, language_for_path, parse_tree};
+use ael_ast::{
+    CompiledGlobSet, IgnoreFilter, ImportRef, SymbolIndex, SymbolSpan, language_for_path,
+    parse_tree,
+};
 use ael_model::{
     Diagnostic, EdgeRel, EntityKey, EntityKind, ForbiddenOrigin, GoverningDecision, Graph, Pinfile,
     Rule, Severity, SourceLoc,
@@ -792,6 +795,37 @@ impl BoundWorkspace<'_> {
                 };
                 diagnostics.push(
                     Diagnostic::new(Rule::BindUnownedFile, message).with_loc(Some(SourceLoc {
+                        file: PathBuf::from(file),
+                        line: 1,
+                    })),
+                );
+            }
+        }
+    }
+
+    pub(crate) fn check_unowned_tracked_assets(
+        &self,
+        track_assets: &[String],
+        ignore: &IgnoreFilter,
+        diagnostics: &mut Vec<Diagnostic>,
+    ) {
+        let tracked = CompiledGlobSet::compile(track_assets);
+        for file in self.repo_files().paths() {
+            if self.index().contains_file(file)
+                || ignore.is_ignored(file)
+                || !tracked.is_match(file)
+            {
+                continue;
+            }
+            if self.file_components(file).is_empty() {
+                diagnostics.push(
+                    Diagnostic::new(
+                        Rule::BindUnownedFile,
+                        format!(
+                            "tracked asset file `{file}` has no component ownership glob (matched `[ael] track_assets` in `.ael/kcl.mod`)"
+                        ),
+                    )
+                    .with_loc(Some(SourceLoc {
                         file: PathBuf::from(file),
                         line: 1,
                     })),

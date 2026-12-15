@@ -128,7 +128,7 @@ pub struct Change {
     pub source_file: Option<PathBuf>,
 }
 
-/// Complete compiled AEL workspace (semantic graph, active changes, enabled packs, and optional ignore globs).
+/// Complete compiled AEL workspace (semantic graph, active changes, enabled packs, and optional ignore/asset globs).
 #[derive(Debug, Clone, Default)]
 pub struct Workspace {
     pub graph: Graph,
@@ -137,6 +137,8 @@ pub struct Workspace {
     pub packs: BTreeSet<PackId>,
     /// Optional repo-relative ignore globs from `[ael]` in `.ael/kcl.mod`.
     pub ignore: Vec<String>,
+    /// Optional repo-relative non-AST asset globs from `[ael]` in `.ael/kcl.mod` that must be owned by a component.
+    pub track_assets: Vec<String>,
 }
 
 impl Workspace {
@@ -148,6 +150,7 @@ impl Workspace {
             active_changes: Vec::new(),
             packs: BTreeSet::new(),
             ignore: Vec::new(),
+            track_assets: Vec::new(),
         }
     }
 

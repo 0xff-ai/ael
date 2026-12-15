@@ -18,6 +18,7 @@ pub(super) fn render() -> String {
 - `[dependencies]`: Generated ontology in `.ael/.gen/` (gitignored; materialized by `ael init` and `ael check`).
 - `[ael] packs`: Optional packs. `"security"` enables `import packs.security as security` and `security.Label(...)`. An unknown pack name fails compilation, and the error lists the packs that exist.
 - `[ael] ignore`: Repo-relative globs skip production ownership checks (`bind/unowned-file`) and drift indexing. Matching test files stay indexed for `impl.Bind.verified_by`. Excluded directories below are never indexed.
+- `[ael] track_assets`: Optional repo-relative globs for non-AST assets (such as `**/*.sql`, `**/*.svelte`, `**/Dockerfile*`, or `**/*.sh`) that must match a component's `owns` globs (`bind/unowned-file`) unless excluded by `[ael] ignore`.
 
 ## Ignored by default
 

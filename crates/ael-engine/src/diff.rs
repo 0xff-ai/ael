@@ -227,6 +227,14 @@ impl DiffReport {
                 detail: format!("removed pack `{removed}`"),
             });
         }
+        let before_tracked: BTreeSet<&str> = ws_a.track_assets.iter().map(String::as_str).collect();
+        let after_tracked: BTreeSet<&str> = ws_b.track_assets.iter().map(String::as_str).collect();
+        for removed in before_tracked.difference(&after_tracked) {
+            diff.breaking_changes.push(BreakingChange::ConfigChanged {
+                field: "kcl.mod [ael].track_assets".to_owned(),
+                detail: format!("removed tracked asset pattern `{removed}`"),
+            });
+        }
         Self {
             review_entities: Vec::new(),
             gap_changes: Vec::new(),

@@ -430,6 +430,13 @@ impl Engine {
             };
             phases.drift_and_pins = PhaseState::Ran;
             let mut code_diags = code_outcome.diagnostics;
+            if !ws.track_assets.is_empty() {
+                bound.check_unowned_tracked_assets(
+                    &ws.track_assets,
+                    effective_ignore,
+                    &mut code_diags,
+                );
+            }
             let code_waivers = ws.apply_waivers(&mut code_diags);
             change_report.waived.extend(code_waivers.waived);
             // A waiver is truly unused only if it matched neither static nor code diagnostics.

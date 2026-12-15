@@ -2093,3 +2093,121 @@ impl.Bind(ref.component("engine")) { owns = [impl.glob("packages/engine/src/**")
         widened.diff.breaking_changes
     );
 }
+
+#[test]
+fn track_assets_enforces_non_ast_ownership_in_check_vet_and_diff() {
+    let mut repo = TestRepo::new();
+    repo.with_kcl_mod("asset_repo", &[]);
+    let kcl_mod = fs::read_to_string(repo.root().join(".ael/kcl.mod")).unwrap();
+    fs::write(
+        repo.root().join(".ael/kcl.mod"),
+        format!(
+            "{kcl_mod}\n[ael]\ntrack_assets = [\"**/*.sql\", \"**/*.svelte\"]\nignore = [\"migrations/ignored.sql\"]\n"
+        ),
+    )
+    .unwrap();
+    repo.spec(
+        "system.k",
+        r#"import ael
+import ael.impl
+import ael.ref
+
+ael.Component("api") { title = "API", statement = "API service." }
+ael.Component("db") { title = "DB", statement = "Database migrations." }
+impl.Bind(ref.component("api")) { owns = [impl.glob("src/api/*.ts")] }
+impl.Bind(ref.component("db")) { owns = [impl.glob("migrations/*.sql")] }
+"#,
+    )
+    .write("src/api/server.ts", "export const start = () => 1;\n")
+    .write("migrations/001.sql", "CREATE TABLE items(id INT);\n")
+    .write("migrations/ignored.sql", "-- ignored\n")
+    .write("web/App.svelte", "<script>export let x = 1;</script>\n");
+    let base = GitRev::parse(repo.commit("base with unowned svelte")).unwrap();
+
+    // Unowned tracked asset (`web/App.svelte`) fails `ael check` (`bind/unowned-file`) and appears in `ael vet`.
+    let mut engine = Engine::new(EngineConfig::new(repo.root())).unwrap();
+    let check_unowned = engine.check(&CheckOptions::default()).unwrap();
+    assert!(
+        check_unowned
+            .diagnostics()
+            .iter()
+            .any(|d| { d.rule == Rule::BindUnownedFile && d.message.contains("web/App.svelte") }),
+        "expected bind/unowned-file for tracked asset web/App.svelte: {:?}",
+        check_unowned.diagnostics()
+    );
+    assert!(
+        !check_unowned.diagnostics().iter().any(|d| {
+            d.rule == Rule::BindUnownedFile && d.message.contains("migrations/ignored.sql")
+        }),
+        "ignored tracked asset must not fail bind/unowned-file: {:?}",
+        check_unowned.diagnostics()
+    );
+    let vet_unowned = engine
+        .vet(&ael_engine::VetOptions {
+            git_window: 0,
+            ..Default::default()
+        })
+        .unwrap();
+    assert_eq!(vet_unowned.unowned_files, 1);
+    assert_eq!(vet_unowned.owned_files, 2);
+
+    // Owning `web/*.svelte` clears both `ael check` and `ael vet`.
+    repo.spec(
+        "system.k",
+        r#"import ael
+import ael.impl
+import ael.ref
+
+ael.Component("api") { title = "API", statement = "API service." }
+ael.Component("db") { title = "DB", statement = "Database migrations." }
+ael.Component("web") { title = "Web", statement = "Svelte UI." }
+impl.Bind(ref.component("api")) { owns = [impl.glob("src/api/*.ts")] }
+impl.Bind(ref.component("db")) { owns = [impl.glob("migrations/*.sql")] }
+impl.Bind(ref.component("web")) { owns = [impl.glob("web/*.svelte")] }
+"#,
+    );
+    let owned_rev = GitRev::parse(repo.commit("own svelte")).unwrap();
+    let check_owned = engine
+        .check(&CheckOptions {
+            allow_spec_edit: true,
+            ..Default::default()
+        })
+        .unwrap();
+    assert!(
+        !check_owned
+            .diagnostics()
+            .iter()
+            .any(|d| d.rule == Rule::BindUnownedFile),
+        "all tracked assets are now owned: {:?}",
+        check_owned.diagnostics()
+    );
+    let vet_owned = engine
+        .vet(&ael_engine::VetOptions {
+            git_window: 0,
+            ..Default::default()
+        })
+        .unwrap();
+    assert_eq!(vet_owned.unowned_files, 0);
+    assert_eq!(vet_owned.owned_files, 3);
+
+    // Removing a pattern from `[ael] track_assets` is a breaking config change in `ael diff`.
+    fs::write(
+        repo.root().join(".ael/kcl.mod"),
+        format!("{kcl_mod}\n[ael]\ntrack_assets = [\"**/*.sql\"]\nignore = [\"migrations/ignored.sql\"]\n"),
+    )
+    .unwrap();
+    let weakened_rev = GitRev::parse(repo.commit("drop svelte track_assets")).unwrap();
+    let diff = engine
+        .diff(&owned_rev, &DiffTarget::Revision(weakened_rev))
+        .unwrap();
+    assert!(
+        diff.diff.breaking_changes.iter().any(|bc| matches!(
+            bc,
+            BreakingChange::ConfigChanged { field, detail }
+                if field == "kcl.mod [ael].track_assets" && detail.contains("**/*.svelte")
+        )),
+        "removing a pattern from [ael] track_assets must be breaking: {:?}",
+        diff.diff.breaking_changes
+    );
+    let _ = base;
+}
