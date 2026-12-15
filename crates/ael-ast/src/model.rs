@@ -33,6 +33,7 @@ use crate::paths::normalize_repo_path;
 pub enum LanguageId {
     Rust,
     C,
+    Cuda,
     TypeScript,
     Go,
     Python,
@@ -42,7 +43,7 @@ impl LanguageId {
     /// All supported built-in languages.
     pub const ALL: &'static [Self] = <Self as strum::VariantArray>::VARIANTS;
 
-    /// Canonical lowercase language identifier (`"rust"`, `"c"`, `"typescript"`, `"go"`, `"python"`).
+    /// Canonical lowercase language identifier (`"rust"`, `"c"`, `"cuda"`, `"typescript"`, `"go"`, `"python"`).
     #[must_use]
     pub fn as_str(self) -> &'static str {
         self.into()
@@ -54,6 +55,7 @@ impl LanguageId {
         match self {
             Self::Rust => "Rust",
             Self::C => "C",
+            Self::Cuda => "CUDA",
             Self::TypeScript => "TypeScript",
             Self::Go => "Go",
             Self::Python => "Python",
@@ -66,6 +68,7 @@ impl LanguageId {
         match self {
             Self::Rust => "rust",
             Self::C => "c",
+            Self::Cuda => "cuda",
             Self::TypeScript => "ts",
             Self::Go => "go",
             Self::Python => "python",
@@ -78,6 +81,7 @@ impl LanguageId {
         match self {
             Self::Rust => &["rs"],
             Self::C => &["c", "h"],
+            Self::Cuda => &["cu", "cuh"],
             Self::TypeScript => &["ts", "tsx", "mts", "cts", "js", "jsx", "mjs", "cjs"],
             Self::Go => &["go"],
             Self::Python => &["py"],
@@ -91,7 +95,7 @@ impl LanguageId {
             Self::Rust => &["/mod.rs"],
             Self::TypeScript => &["/index.ts", "/index.tsx"],
             Self::Python => &["/__init__.py"],
-            Self::C | Self::Go => &[],
+            Self::C | Self::Cuda | Self::Go => &[],
         }
     }
 
@@ -105,7 +109,7 @@ impl LanguageId {
     #[must_use]
     pub const fn label_comment_forms(self) -> &'static [&'static str] {
         match self {
-            Self::Rust | Self::C | Self::TypeScript | Self::Go => {
+            Self::Rust | Self::C | Self::Cuda | Self::TypeScript | Self::Go => {
                 &["// @ael-label <tag>", "/* @ael-label <tag> */"]
             }
             Self::Python => &["# @ael-label <tag>"],
@@ -127,6 +131,9 @@ impl LanguageId {
                 "Symbols have no namespace. Add `file = \"src/...\"` to an anchor to choose between duplicate names such as `main` or static helpers.",
                 "An anchor on a C name picks the definition over prototypes, `extern` declarations and forward declarations.",
                 "Do not list a component inside an umbrella header's include closure in `forbids`: every file that includes the header triggers `arch/forbidden-dep`. State those boundaries with a `Decision`, `effects.forbids` or `visibility = \"internal\"`, and keep `forbids` for isolated leaves, tools and external headers.",
+            ],
+            Self::Cuda => &[
+                "Experimental support covers explicit `__global__` and `__device__` functions and comment labels. AEL does not expand macros or resolve CUDA includes.",
             ],
             Self::TypeScript => &[
                 "Imports follow re-exports through barrels such as `index.ts`.",

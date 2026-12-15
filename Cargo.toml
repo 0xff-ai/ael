@@ -65,6 +65,7 @@ tokio = { version = "1", features = ["rt-multi-thread"] }
 toml = "1.2"
 tree-sitter = "0.27"
 tree-sitter-c = "0.24"
+tree-sitter-cuda = "0.21.2"
 tree-sitter-go = "0.25"
 tree-sitter-python = "0.25"
 tree-sitter-rust = "0.24"

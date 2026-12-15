@@ -133,7 +133,7 @@ fn contract_reports_the_lean_owner_that_check_now_accepts() {
 #[test]
 fn non_source_assets_are_not_reported_as_unowned_files() {
     let mut repo = repository(Layout::MixedGoLean, "spec/**");
-    repo.write("kernels/k.cu", "__global__ void k() {}\n")
+    repo.write("kernels/k.ptx", "// generated assembly\n")
         .write("ci/build.yml", "name: ci\n")
         .write("db/schema.sql", "create table t(x int);\n");
     repo.commit("assets");
@@ -147,4 +147,13 @@ fn non_source_assets_are_not_reported_as_unowned_files() {
         !rules(&check).contains(&UNOWNED_FILE),
         "assets without a language adapter are outside the unowned-file rule: {check}"
     );
+}
+
+#[test]
+fn cuda_is_a_source_file_for_ownership() {
+    let mut repo = repository(Layout::MixedGoLean, "spec/**");
+    repo.write("kernels/k.cu", "__global__ void k() {}\n");
+    repo.commit("CUDA source");
+    let (_, check) = run_json(repo.root(), &["check", "--strict", "--json"]);
+    assert!(rules(&check).contains(&UNOWNED_FILE), "{check}");
 }

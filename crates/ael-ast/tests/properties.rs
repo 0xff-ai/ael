@@ -7,6 +7,8 @@ use hegel::generators as gs;
 
 const SAMPLE_PATHS: &[(&str, LanguageId)] = &[
     ("src/lib.rs", LanguageId::Rust),
+    ("kernels/add.cu", LanguageId::Cuda),
+    ("kernels/add.cuh", LanguageId::Cuda),
     ("src/core.c", LanguageId::C),
     ("include/core.h", LanguageId::C),
     ("src/app.ts", LanguageId::TypeScript),
@@ -108,6 +110,9 @@ fn extract_symbols_preserves_utf8_boundaries_inside_valid_multilingual_syntax(tc
     let source = match lang {
         LanguageId::Rust => format!(
             "// {comment_line}\n// @ael-label {label_tag}\npub fn {ident}() -> &'static str {{\n    \"{escaped_literal}\"\n}}\n"
+        ),
+        LanguageId::Cuda => format!(
+            "// {comment_line}\n// @ael-label {label_tag}\n__global__ void {ident}() {{}}\n"
         ),
         LanguageId::C => format!(
             "// {comment_line}\n// @ael-label {label_tag}\nconst char *{ident}(void) {{\n    return \"{escaped_literal}\";\n}}\n"

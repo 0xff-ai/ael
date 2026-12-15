@@ -47,7 +47,7 @@ fn repo_files_lists_tracked_and_untracked_in_scope_files_including_assets() {
     );
     assert_eq!(
         repo_source_files(repo.root()),
-        ["src/lib.rs", "src/lib.test.ts"],
+        ["kernels/k.cu", "src/lib.rs", "src/lib.test.ts"],
         "the source listing is the language-bearing subset of the universe"
     );
 }
