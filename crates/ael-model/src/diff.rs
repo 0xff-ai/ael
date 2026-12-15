@@ -92,6 +92,12 @@ pub enum BreakingChange {
         key: EntityKey,
         field: String,
     },
+    /// An effective boundary now permits explicit types, possibly through inheritance
+    /// or target reparenting rather than a directly amended local field.
+    TypeOnlyBoundaryWeakened {
+        key: EntityKey,
+        target: EntityKey,
+    },
     ConfigChanged {
         field: String,
         detail: String,
@@ -114,6 +120,10 @@ impl fmt::Display for BreakingChange {
         match self {
             Self::EntityRemoved { key } => write!(f, "removed `{key}`"),
             Self::FieldChanged { key, field } => write!(f, "breaking change on `{key}.{field}`"),
+            Self::TypeOnlyBoundaryWeakened { key, target } => write!(
+                f,
+                "explicit type-only imports/exports of `{target}` now allowed by effective boundary on `{key}`"
+            ),
             Self::ConfigChanged { field, detail } => {
                 write!(f, "breaking config change on `{field}`: {detail}")
             }
@@ -911,13 +921,14 @@ impl<'a> GraphDiffer<'a> {
 
         let (mut breaking_changes, contract_text_changes) =
             self.classify_changes(&changes, drift_findings);
-        for (key, field) in self.type_only_boundary_weakenings(&changes) {
+        for (key, target) in self.type_only_boundary_weakenings(&changes) {
+            let field = format!("forbids[{target}].allow_explicit_type_only_imports");
             if ChangeRule::for_field(key.kind, &field, Some(&Value::Bool(false)), Some(&Value::Bool(true)))
                 .is_some_and(|rule| rule.tier.fails_gate())
                 && !breaking_changes.iter().any(|change| matches!(change,
                     BreakingChange::FieldChanged { key: existing, field: name } if existing == &key && name == &field))
             {
-                breaking_changes.push(BreakingChange::FieldChanged { key, field });
+                breaking_changes.push(BreakingChange::TypeOnlyBoundaryWeakened { key, target });
             }
         }
 
@@ -935,7 +946,7 @@ impl<'a> GraphDiffer<'a> {
     fn type_only_boundary_weakenings(
         &self,
         changes: &[EntityChange],
-    ) -> BTreeSet<(EntityKey, String)> {
+    ) -> BTreeSet<(EntityKey, EntityKey)> {
         let mut sources = BTreeSet::new();
         let mut targets = BTreeSet::new();
         for change in changes {
@@ -1038,10 +1049,7 @@ impl<'a> GraphDiffer<'a> {
                         .origin(&old_target)
                         .is_some_and(|(_, entry)| !entry.allow_explicit_type_only_imports)
                 {
-                    weakened.insert((
-                        declared_by.clone(),
-                        format!("forbids[{}].allow_explicit_type_only_imports", entry.key()),
-                    ));
+                    weakened.insert((declared_by.clone(), entry.key()));
                 }
             }
         }

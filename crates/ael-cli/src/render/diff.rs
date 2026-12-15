@@ -145,6 +145,11 @@ fn breaking_item(
                 .expect("breaking field belongs to an entity change");
             format!("{} — {}", name(key), field_delta(delta))
         }
+        BreakingChange::TypeOnlyBoundaryWeakened { key, target } => format!(
+            "{} — **Explicit type-only imports/exports now allowed** — effective boundary to {}",
+            name(key),
+            name(target)
+        ),
         BreakingChange::ConfigChanged { field, detail } => {
             format!("{} — {}", escape(field), escape(detail))
         }

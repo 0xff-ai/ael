@@ -206,6 +206,11 @@ export type VerifierKind = z.infer<typeof VerifierKind>;
 export const BreakingChange = z.discriminatedUnion('kind', [
   z.strictObject({ key: EntityKey, kind: z.literal('entity_removed') }),
   z.strictObject({ field: z.string(), key: EntityKey, kind: z.literal('field_changed') }),
+  z.strictObject({
+    key: EntityKey,
+    kind: z.literal('type_only_boundary_weakened'),
+    target: EntityKey,
+  }),
   z.strictObject({ detail: z.string(), field: z.string(), kind: z.literal('config_changed') }),
   z.strictObject({
     entity: z.union([EntityKey, z.null()]),
