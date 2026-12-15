@@ -362,6 +362,10 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - uses: jdx/mise-action@138657d3802327733c2c415677eb495ff96a46ca # v5.6.0
+        with:
+          version: 2026.12.6
+          install_args: bun
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           pattern: '*-*'
@@ -389,6 +393,15 @@ jobs:
             release/*.tar.gz
             release/*.zip
             release/ael-wasm.wasm
+      - name: Build release notes
+        env:
+          GITHUB_REPOSITORY: ${{ github.repository }}
+        run: |
+          mise run scripts-install
+          bun run scripts/ci/build-release-notes.ts \
+            --tag "$GITHUB_REF_NAME" \
+            --changelog CHANGELOG.md \
+            --output "$RUNNER_TEMP/release-notes.md"
       - name: Publish binaries, checksums and Homebrew formula
         env:
           GH_TOKEN: ${{ github.token }}
@@ -399,7 +412,7 @@ jobs:
           sha256sum ./*.tar.gz ./*.zip ael-wasm.wasm > SHA256SUMS
           flags=()
           if [[ "${VERSION%%+*}" == *-* ]]; then
-            flags+=(--prerelease)
+            flags+=(--prerelease --generate-notes)
           else
             # 0xff-ai/homebrew-tap syncs ael.rb from the latest stable release.
             ruby ../.github/homebrew.rb "$VERSION" < SHA256SUMS > ael.rb
@@ -407,5 +420,5 @@ jobs:
           if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
             gh release upload "$GITHUB_REF_NAME" --clobber ./*
           else
-            gh release create "$GITHUB_REF_NAME" --verify-tag --generate-notes "${flags[@]}" ./*
+            gh release create "$GITHUB_REF_NAME" --verify-tag --title "$GITHUB_REF_NAME" --notes-file "$RUNNER_TEMP/release-notes.md" "${flags[@]}" ./*
           fi

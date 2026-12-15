@@ -95,8 +95,10 @@ spec or pin updates awaiting human approval.
   `ael-code`. Manage them with `ael skill` ([#46](https://github.com/0xff-ai/ael/pull/46), [#56](https://github.com/0xff-ai/ael/pull/56), [#103](https://github.com/0xff-ai/ael/pull/103)).
 - `ael-init` now prompts agents to check whether low-level components should
   forbid higher-level dependencies and whether hot paths should forbid blocking or I/O ([#105](https://github.com/0xff-ai/ael/issues/105), [#106](https://github.com/0xff-ai/ael/issues/106), [#111](https://github.com/0xff-ai/ael/pull/111)).
-- Pi coding agents can enforce AEL session maps and edit checks by installing
-  `@0xff-ai/pi-ael` ([#33](https://github.com/0xff-ai/ael/pull/33)).
+- Pi coding agents can enforce AEL session maps and edit checks with
+  `ael hook install pi`, which installs the bundled Pi extension directly
+  without needing an npm package ([#33](https://github.com/0xff-ai/ael/pull/33),
+  [edbab1c](https://github.com/0xff-ai/ael/commit/edbab1c910c204a75d45ad3e5fcd7a4caad26206)).
 - CLI commands run from any subdirectory inside a Git worktree automatically
   locate the nearest `.ael/` workspace and resolve relative file arguments ([#103](https://github.com/0xff-ai/ael/pull/103)).
 - `ael inspect <id>` prints a compact direct-relations summary by default;
@@ -109,10 +111,20 @@ spec or pin updates awaiting human approval.
 ### Platforms and installation
 
 - Native CLIs and per-worktree daemons now build, package, and run on Windows
-  (`@0xff-ai/ael-win32-x64` and `ael-x86_64-pc-windows-msvc.zip`), macOS, and
-  Linux ([#45](https://github.com/0xff-ai/ael/issues/45), [#50](https://github.com/0xff-ai/ael/pull/50), [#93](https://github.com/0xff-ai/ael/pull/93), [#111](https://github.com/0xff-ai/ael/pull/111)).
-- Stable releases publish a Homebrew formula alongside prebuilt archives and
-  npm packages ([#94](https://github.com/0xff-ai/ael/pull/94)).
+  (`ael-x86_64-pc-windows-msvc.zip`), macOS, and Linux ([#45](https://github.com/0xff-ai/ael/issues/45),
+  [#50](https://github.com/0xff-ai/ael/pull/50), [#93](https://github.com/0xff-ai/ael/pull/93),
+  [#111](https://github.com/0xff-ai/ael/pull/111)).
+- macOS release binaries are signed with an Apple Developer ID, notarized by
+  Apple, and keep function symbols (`debuginfo` stripped)
+  ([#114](https://github.com/0xff-ai/ael/pull/114)).
+- Release archives, WebAssembly builds, and multi-arch container images
+  (`ghcr.io/0xff-ai/ael` for linux/amd64 and linux/arm64) ship with GitHub
+  build-provenance attestations verifiable with `gh attestation verify`
+  ([c94009d](https://github.com/0xff-ai/ael/commit/c94009d3ec21f5ee3ab5424584dc6e5ba2952f52)).
+- Stable releases publish a Homebrew formula alongside GitHub Release archives,
+  container images, and the shell installer; npm publishing is now opt-in
+  ([#94](https://github.com/0xff-ai/ael/pull/94),
+  [c94009d](https://github.com/0xff-ai/ael/commit/c94009d3ec21f5ee3ab5424584dc6e5ba2952f52)).
 
 ### Language support
 
@@ -175,6 +187,11 @@ spec or pin updates awaiting human approval.
   instead of dropping or clipping them
   ([#18](https://github.com/0xff-ai/ael/pull/18)).
 
+### Thanks
+
+- [@Nitewriter](https://github.com/Nitewriter) reported [#12](https://github.com/0xff-ai/ael/issues/12) and [#13](https://github.com/0xff-ai/ael/issues/13).
+- [@ikyyyhashmap](https://github.com/ikyyyhashmap) reported [#20](https://github.com/0xff-ai/ael/issues/20).
+
 ## [0.1.0] - 2026-12-10
 
 ### Added
@@ -182,15 +199,6 @@ spec or pin updates awaiting human approval.
 - First release of AEL: check that your code still matches your
   repository's intent, architecture, behaviour, and reasoning, and browse
   it all in the Workbench.
-
----
-
-*Thanks to [@Nitewriter](https://github.com/Nitewriter) for reporting
-[#12](https://github.com/0xff-ai/ael/issues/12) and
-[#13](https://github.com/0xff-ai/ael/issues/13), and to
-[@ikyyyhashmap](https://github.com/ikyyyhashmap) for reporting
-[#20](https://github.com/0xff-ai/ael/issues/20) — the issues behind this
-release's fixes.*
 
 [Unreleased]: https://github.com/0xff-ai/ael/compare/v0.2.0...HEAD
 [0.2.0]: https://github.com/0xff-ai/ael/compare/v0.1.0...v0.2.0
