@@ -64,8 +64,10 @@ jobs:
         include:
           - target: aarch64-apple-darwin
             runner: macos-15
+            raw_artifact: unsigned_darwin_arm64
           - target: x86_64-apple-darwin
             runner: macos-15
+            raw_artifact: unsigned_darwin_x64
           - target: x86_64-unknown-linux-gnu
             runner: ubuntu-22.04
           - target: aarch64-unknown-linux-gnu
@@ -97,14 +99,126 @@ jobs:
       - name: Build the release binary with the embedded Workbench
         env:
           TARGET: ${{ matrix.target }}
-          CARGO_PROFILE_RELEASE_STRIP: symbols
+          # Strip DWARF debug info while keeping function symbols visible to static analyzers.
+          CARGO_PROFILE_RELEASE_STRIP: debuginfo
         run: |
           test -s ui/dist/index.html
           cargo build --locked --release --target "$TARGET" --bin ael --features ael-cli/embed-ui
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: ${{ matrix.target }}
+          # On 0xff-ai/ael, macOS artifacts use an underscore-only name so downstream `pattern: '*-*'`
+          # downloads pick up only the signed/notarized binaries produced by `sign-macos`.
+          name: ${{ matrix.raw_artifact && github.repository == '0xff-ai/ael' && matrix.raw_artifact || matrix.target }}
           path: target/${{ matrix.target }}/release/ael${{ runner.os == 'Windows' && '.exe' || '' }}
+          if-no-files-found: error
+
+  # Isolated signing/notarization VM: no checkout, cargo, rust-cache, or untrusted build scripts
+  # ever execute in the job that handles Apple Developer ID signing credentials.
+  sign-macos:
+    if: github.repository == '0xff-ai/ael'
+    needs: binaries
+    environment: release
+    strategy:
+      matrix:
+        include:
+          - target: aarch64-apple-darwin
+            raw_artifact: unsigned_darwin_arm64
+          - target: x86_64-apple-darwin
+            raw_artifact: unsigned_darwin_x64
+    runs-on: macos-15
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ${{ matrix.raw_artifact }}
+          path: unsigned/
+      - name: Sign and notarize macOS binary
+        env:
+          APPLE_DEVELOPER_ID_CERT_P12: ${{ secrets.APPLE_DEVELOPER_ID_CERT_P12 }}
+          APPLE_DEVELOPER_ID_CERT_PASSWORD: ${{ secrets.APPLE_DEVELOPER_ID_CERT_PASSWORD }}
+          APPLE_NOTARY_KEY_P8: ${{ secrets.APPLE_NOTARY_KEY_P8 }}
+          APPLE_NOTARY_KEY_ID: ${{ secrets.APPLE_NOTARY_KEY_ID }}
+          APPLE_NOTARY_ISSUER_ID: ${{ secrets.APPLE_NOTARY_ISSUER_ID }}
+        run: |
+          set -euo pipefail
+          for var in APPLE_DEVELOPER_ID_CERT_P12 APPLE_DEVELOPER_ID_CERT_PASSWORD APPLE_NOTARY_KEY_P8 APPLE_NOTARY_KEY_ID APPLE_NOTARY_ISSUER_ID; do
+            if [[ -z "${!var}" ]]; then
+              echo "Missing required Apple signing/notarization secret: $var" >&2
+              exit 1
+            fi
+          done
+
+          BIN="unsigned/ael"
+          /bin/chmod 755 "$BIN"
+          KEYCHAIN="$RUNNER_TEMP/ael-signing.keychain-db"
+          KEYCHAIN_PASS=$(/usr/bin/openssl rand -hex 24)
+          P12="$RUNNER_TEMP/dev-id.p12"
+          P8="$RUNNER_TEMP/notary.p8"
+          ZIP="$RUNNER_TEMP/ael-notarize.zip"
+          RESULT="$RUNNER_TEMP/notary-result.json"
+
+          # Decode secrets with Apple's system Python using absolute paths to avoid PATH hijacking.
+          OUT="$P12" /usr/bin/python3 -c 'import base64, os, pathlib; pathlib.Path(os.environ["OUT"]).write_bytes(base64.b64decode(os.environ["APPLE_DEVELOPER_ID_CERT_P12"]))'
+          OUT="$P8" /usr/bin/python3 -c 'import base64, os, pathlib; pathlib.Path(os.environ["OUT"]).write_bytes(base64.b64decode(os.environ["APPLE_NOTARY_KEY_P8"]))'
+          /bin/chmod 600 "$P12" "$P8"
+
+          # Import Developer ID certificate into an ephemeral keychain for headless codesign.
+          /usr/bin/security create-keychain -p "$KEYCHAIN_PASS" "$KEYCHAIN"
+          /usr/bin/security set-keychain-settings -lut 21600 "$KEYCHAIN"
+          /usr/bin/security unlock-keychain -p "$KEYCHAIN_PASS" "$KEYCHAIN"
+          /usr/bin/security import "$P12" -k "$KEYCHAIN" -P "$APPLE_DEVELOPER_ID_CERT_PASSWORD" -f pkcs12 -T /usr/bin/codesign -T /usr/bin/security
+          /usr/bin/security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$KEYCHAIN_PASS" "$KEYCHAIN" >/dev/null
+          /usr/bin/security list-keychains -d user -s "$KEYCHAIN" login.keychain-db
+
+          # Sign with Hardened Runtime + Apple secure timestamp, selecting identity by SHA-1 hash.
+          IDENTITIES=$(/usr/bin/security find-identity -v -p codesigning "$KEYCHAIN")
+          IDENTITY=$(printf '%s\n' "$IDENTITIES" | /usr/bin/awk '/Developer ID Application:/ && !id { id = $2 } END { print id }')
+          if [[ -z "$IDENTITY" ]]; then
+            echo "No Developer ID Application signing identity found in imported certificate." >&2
+            exit 1
+          fi
+          /usr/bin/codesign --force --timestamp --options runtime --keychain "$KEYCHAIN" --sign "$IDENTITY" "$BIN"
+          /usr/bin/codesign --verify --strict --verbose=2 "$BIN"
+          SIGN_INFO=$(/usr/bin/codesign --display --verbose=2 "$BIN" 2>&1)
+          if [[ "$SIGN_INFO" != *"Authority=Developer ID Application:"* ]]; then
+            echo "Signed binary is missing Developer ID Application authority:" >&2
+            printf '%s\n' "$SIGN_INFO" >&2
+            exit 1
+          fi
+
+          # Notarize the signed Mach-O binary so Apple records its CDHash ticket online.
+          /usr/bin/ditto -c -k "$BIN" "$ZIP"
+          SUBMIT_RC=0
+          /usr/bin/xcrun notarytool submit "$ZIP" \
+            --key "$P8" \
+            --key-id "$APPLE_NOTARY_KEY_ID" \
+            --issuer "$APPLE_NOTARY_ISSUER_ID" \
+            --wait \
+            --output-format json > "$RESULT" || SUBMIT_RC=$?
+          /bin/cat "$RESULT"
+          STATUS=$(/usr/bin/python3 -c 'import json, pathlib, sys; p = pathlib.Path(sys.argv[1]); print(json.loads(p.read_text()).get("status", "") if p.stat().st_size else "")' "$RESULT")
+          SUBMISSION_ID=$(/usr/bin/python3 -c 'import json, pathlib, sys; p = pathlib.Path(sys.argv[1]); print(json.loads(p.read_text()).get("id", "") if p.stat().st_size else "")' "$RESULT")
+          if [[ "$SUBMIT_RC" -ne 0 || "$STATUS" != "Accepted" ]]; then
+            echo "Apple notarization failed (exit=$SUBMIT_RC, status=$STATUS)" >&2
+            if [[ -n "$SUBMISSION_ID" ]]; then
+              /usr/bin/xcrun notarytool log "$SUBMISSION_ID" \
+                --key "$P8" \
+                --key-id "$APPLE_NOTARY_KEY_ID" \
+                --issuer "$APPLE_NOTARY_ISSUER_ID" || true
+            fi
+            exit 1
+          fi
+      - name: Clean up macOS signing material
+        if: always()
+        run: |
+          /usr/bin/security delete-keychain "$RUNNER_TEMP/ael-signing.keychain-db" 2>/dev/null || true
+          /bin/rm -f "$RUNNER_TEMP/dev-id.p12" "$RUNNER_TEMP/notary.p8" "$RUNNER_TEMP/ael-notarize.zip" "$RUNNER_TEMP/notary-result.json"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ matrix.target }}
+          path: unsigned/ael
           if-no-files-found: error
 
   # The browser engine the hosted Workbench runs (ael.sh serves it), built like ael.sh's deploy
@@ -199,7 +313,7 @@ jobs:
 
   publish-npm:
     if: github.repository == '0xff-ai/ael' && github.event_name == 'workflow_dispatch' && inputs.publish_npm == true
-    needs: [ui, binaries]
+    needs: [ui, binaries, sign-macos]
     # npm provenance and trusted publishing require a GitHub-hosted runner.
     runs-on: ubuntu-latest
     permissions:
@@ -237,7 +351,8 @@ jobs:
           done
 
   github-release:
-    needs: [ui, binaries, wasm]
+    if: ${{ always() && needs.ui.result == 'success' && needs.binaries.result == 'success' && needs.wasm.result == 'success' && (needs.sign-macos.result == 'success' || needs.sign-macos.result == 'skipped') }}
+    needs: [ui, binaries, sign-macos, wasm]
     runs-on: ubuntu-latest
     permissions:
       contents: write
