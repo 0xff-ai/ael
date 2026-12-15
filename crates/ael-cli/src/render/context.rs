@@ -10,9 +10,9 @@ use itertools::Itertools as _;
 use serde_json::Value;
 
 use crate::render::{
-    code_fence_lang, code_list, format_bound_inline, format_component_forbid_inline,
+    DetailItem, code_fence_lang, code_list, format_bound_inline, format_component_forbid_inline,
     format_component_use_inline, format_config_gates, format_direct_and_transitive,
-    format_measure_bound_inline, kind_label,
+    format_measure_bound_inline, kind_label, tradeoff_details,
 };
 use ael_engine::context::{
     AnchorPinKind, CodeSnippet, ContextEnvelope, EntityConfigGate, OperationFootprint,
@@ -229,19 +229,15 @@ fn render_context(env: &ContextEnvelope, neighborhood: Option<Neighborhood<'_>>)
     };
     let row = |entity: &Entity, tag: &str, mut details: Vec<DetailItem>| {
         let is_root = root_set.contains(&entity.key);
-        let statement = entity.headline().unwrap_or(&entity.title);
+        let normalized_title = normalize_inline(&entity.title);
+        let statement = entity.headline().unwrap_or("");
         if is_root {
             if !is_single_root
-                && !entity.title.is_empty()
-                && entity.headline().is_some_and(|s| s != entity.title)
+                && !normalized_title.is_empty()
+                && !statement.is_empty()
+                && statement != normalized_title
             {
-                details.insert(
-                    0,
-                    DetailItem::line(format!(
-                        "title: {}",
-                        entity.title.split_whitespace().join(" ")
-                    )),
-                );
+                details.insert(0, DetailItem::line(format!("title: {normalized_title}")));
             }
             if let Some(binding) = env.impl_bindings.get(&entity.key) {
                 if !binding.packages.is_empty() {
@@ -295,25 +291,14 @@ fn render_context(env: &ContextEnvelope, neighborhood: Option<Neighborhood<'_>>)
                 );
             }
         }
-        let headline = if is_root {
-            format!(
-                "{} `{}`{tag} — {statement}",
-                kind_label(entity.key.kind),
-                entity.key
-            )
-        } else {
-            format!("`{}`{tag} — {statement}", entity.key)
-        };
-        EntitySectionItem {
+        EntitySectionItem::new(
             is_root,
-            kind: entity.key.kind,
-            key: entity.key.clone(),
-            tag: tag.to_string(),
-            title: entity.title.clone(),
-            statement: statement.to_string(),
-            headline,
+            entity.key.clone(),
+            tag.to_string(),
+            normalized_title,
+            statement.to_string(),
             details,
-        }
+        )
     };
 
     let mut inv_entities: Vec<&Entity> = env
@@ -823,70 +808,20 @@ fn render_context(env: &ContextEnvelope, neighborhood: Option<Neighborhood<'_>>)
         .tradeoffs
         .iter()
         .map(|trd| {
-            let mut details = Vec::new();
-            if let Some(rationale) = trd.rationale.as_deref()
-                && !rationale.is_empty()
-            {
-                details.push(DetailItem::line(format!("rationale: {rationale}")));
-            }
-            if !trd.spec.via.is_empty() {
-                details.push(DetailItem::line(format!(
-                    "via: {}",
-                    code_list(&trd.spec.via)
-                )));
-            }
-            for side in &trd.spec.sides {
-                let children = if side.measures.is_empty() {
-                    Vec::new()
-                } else {
-                    vec![format!("measures: {}", code_list(&side.measures))]
-                };
-                details.push(DetailItem::unordered(
-                    format!(
-                        "side `{}` [{}]: {}",
-                        side.item, side.direction, side.explanation
-                    ),
-                    children,
-                ));
-            }
-            if !trd.spec.assumes.is_empty() {
-                details.push(DetailItem::line(format!(
-                    "assumes: {}",
-                    code_list(&trd.spec.assumes)
-                )));
-            }
-            if !trd.citing_decisions.is_empty() {
-                details.push(DetailItem::line(format!(
-                    "citing_decisions: {}",
-                    code_list(&trd.citing_decisions)
-                )));
-            }
+            let mut details = tradeoff_details(trd);
             if let Some(entity) = entities_by_key.get(&trd.key) {
                 details.extend(gates.take(&entity.key));
                 append_extra_fields(&entity.extra, &[], &mut details);
                 row(entity, "", details)
             } else {
-                let is_root = root_set.contains(&trd.key);
-                let headline = if is_root {
-                    format!(
-                        "{} `{}` — {}",
-                        kind_label(trd.key.kind),
-                        trd.key,
-                        trd.statement
-                    )
-                } else {
-                    format!("`{}` — {}", trd.key, trd.statement)
-                };
-                EntitySectionItem {
-                    is_root,
-                    kind: trd.key.kind,
-                    key: trd.key.clone(),
-                    tag: String::new(),
-                    title: String::new(),
-                    statement: trd.statement.clone(),
-                    headline,
+                EntitySectionItem::new(
+                    root_set.contains(&trd.key),
+                    trd.key.clone(),
+                    String::new(),
+                    String::new(),
+                    trd.statement.clone(),
                     details,
-                }
+                )
             }
         })
         .collect();
@@ -910,35 +845,8 @@ fn render_context(env: &ContextEnvelope, neighborhood: Option<Neighborhood<'_>>)
         .collect();
     rationale_items.extend(tradeoffs);
 
-    let single_root = if is_single_root && targets.len() == 1 {
-        let target = targets.remove(0);
-        let normalized_title = target.title.split_whitespace().join(" ");
-        let statement = (!target.statement.is_empty()).then_some(target.statement);
-        let (heading, statement) = if normalized_title.is_empty() {
-            (
-                format!("{} `{}`{}", kind_label(target.kind), target.key, target.tag),
-                statement,
-            )
-        } else {
-            let statement = statement.filter(|s| s != &normalized_title);
-            (
-                format!(
-                    "{} `{}`{} — {normalized_title}",
-                    kind_label(target.kind),
-                    target.key,
-                    target.tag
-                ),
-                statement,
-            )
-        };
-        Some(SingleRootView {
-            heading,
-            statement,
-            details: target.details,
-        })
-    } else {
-        None
-    };
+    let single_root =
+        (is_single_root && targets.len() == 1).then(|| targets.remove(0).into_single_root());
 
     let tpl = InspectTemplate {
         neighborhood,
@@ -1139,38 +1047,6 @@ struct SingleRootView {
     details: Vec<DetailItem>,
 }
 
-struct DetailItem {
-    text: String,
-    children: Vec<String>,
-    ordered: bool,
-}
-
-impl DetailItem {
-    fn line(text: impl Into<String>) -> Self {
-        Self {
-            text: text.into(),
-            children: Vec::new(),
-            ordered: false,
-        }
-    }
-
-    fn unordered(text: impl Into<String>, children: Vec<String>) -> Self {
-        Self {
-            text: text.into(),
-            children,
-            ordered: false,
-        }
-    }
-
-    fn ordered(text: impl Into<String>, children: Vec<String>) -> Self {
-        Self {
-            text: text.into(),
-            children,
-            ordered: true,
-        }
-    }
-}
-
 struct VerifierView {
     target: String,
     loc: Option<String>,
@@ -1181,11 +1057,72 @@ struct VerifierView {
 
 struct EntitySectionItem {
     is_root: bool,
-    kind: EntityKind,
     key: EntityKey,
     tag: String,
     title: String,
     statement: String,
     headline: String,
     details: Vec<DetailItem>,
+}
+
+impl EntitySectionItem {
+    fn new(
+        is_root: bool,
+        key: EntityKey,
+        tag: String,
+        title: String,
+        statement: String,
+        details: Vec<DetailItem>,
+    ) -> Self {
+        let summary = if statement.is_empty() {
+            title.as_str()
+        } else {
+            statement.as_str()
+        };
+        let headline = if is_root {
+            format!("{} `{key}`{tag} — {summary}", kind_label(key.kind))
+        } else {
+            format!("`{key}`{tag} — {summary}")
+        };
+        Self {
+            is_root,
+            key,
+            tag,
+            title,
+            statement,
+            headline,
+            details,
+        }
+    }
+
+    fn into_single_root(self) -> SingleRootView {
+        let statement = (!self.statement.is_empty()).then_some(self.statement);
+        let (heading, statement) = if self.title.is_empty() {
+            (
+                format!("{} `{}`{}", kind_label(self.key.kind), self.key, self.tag),
+                statement,
+            )
+        } else {
+            let statement = statement.filter(|s| s != &self.title);
+            (
+                format!(
+                    "{} `{}`{} — {}",
+                    kind_label(self.key.kind),
+                    self.key,
+                    self.tag,
+                    self.title
+                ),
+                statement,
+            )
+        };
+        SingleRootView {
+            heading,
+            statement,
+            details: self.details,
+        }
+    }
+}
+
+fn normalize_inline(text: &str) -> String {
+    text.split_whitespace().join(" ")
 }

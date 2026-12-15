@@ -3,7 +3,7 @@ use ael_model::EntityKind;
 use askama::Template;
 use itertools::Itertools as _;
 
-use super::{format_bound_inline, join_items, kind_label, render_tradeoff_item};
+use super::{format_bound_inline, join_items, kind_label, render_tradeoff_heading};
 
 /// Render every item in request order. `full` adds whole commit messages.
 #[must_use]
@@ -30,7 +30,7 @@ pub(super) fn item(report: &HistoryReport, full: bool) -> String {
         .iter()
         .map(|trd| {
             let mut buf = String::new();
-            render_tradeoff_item(&mut buf, trd, true, "");
+            render_tradeoff_heading(&mut buf, trd);
             buf.trim_end_matches('\n').to_string()
         })
         .collect();

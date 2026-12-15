@@ -3,7 +3,7 @@ use std::fmt::Write as _;
 
 use crate::render::{
     format_component_forbid_context, format_component_use_context, kind_label,
-    render_tradeoff_item, write_compile_warning_banner,
+    write_compile_warning_banner, write_tradeoff_bullet,
 };
 use ael_engine::ShowReport;
 use ael_model::{ComponentForbid, ComponentUse, EdgeRel, EntityKey};
@@ -109,7 +109,7 @@ pub fn show(report: &ShowReport) -> String {
                 if !detail.tradeoffs.is_empty() {
                     let _ = writeln!(out, "tradeoffs:");
                     for trd in &detail.tradeoffs {
-                        render_tradeoff_item(&mut out, trd, false, "  ");
+                        write_tradeoff_bullet(&mut out, trd, "  ");
                     }
                 }
                 if !detail.outgoing.is_empty() {

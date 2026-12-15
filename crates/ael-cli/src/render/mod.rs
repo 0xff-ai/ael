@@ -154,81 +154,130 @@ fn format_direct_and_transitive<T: Ord + fmt::Display>(
     formatted.join(", ")
 }
 
-/// Render a [`ParsedTradeoff`] heading section (`heading = true`) or nested bullet list
-/// indented by `base_indent` (`heading = false`).
-fn render_tradeoff_item(out: &mut String, trd: &ParsedTradeoff, heading: bool, base_indent: &str) {
-    let (indent, rationale_lbl, via_lbl, measures_lbl, assumes_lbl, citing_lbl) = if heading {
-        let _ = writeln!(out, "### `{}` — {}\n", trd.key, trd.statement);
-        (
-            String::new(),
-            "**Rationale:**",
-            "**Via:**",
-            "**Measures:**",
-            "**Assumes:**",
-            "**Citing Decisions:**",
-        )
-    } else {
-        let _ = writeln!(out, "{base_indent}- `{}` — {}", trd.key, trd.statement);
-        (
-            format!("{base_indent}  "),
-            "rationale:",
-            "via:",
-            "measures:",
-            "assumes:",
-            "citing_decisions:",
-        )
-    };
+/// Structured bullet item with optional nested unordered or numbered sub-items.
+pub(super) struct DetailItem {
+    pub(super) text: String,
+    pub(super) children: Vec<String>,
+    pub(super) ordered: bool,
+}
 
+impl DetailItem {
+    pub(super) fn line(text: impl Into<String>) -> Self {
+        Self {
+            text: text.into(),
+            children: Vec::new(),
+            ordered: false,
+        }
+    }
+
+    pub(super) fn unordered(text: impl Into<String>, children: Vec<String>) -> Self {
+        Self {
+            text: text.into(),
+            children,
+            ordered: false,
+        }
+    }
+
+    pub(super) fn ordered(text: impl Into<String>, children: Vec<String>) -> Self {
+        Self {
+            text: text.into(),
+            children,
+            ordered: true,
+        }
+    }
+}
+
+/// Build plain-label detail items for a [`ParsedTradeoff`] shared by `inspect` and `show`.
+pub(super) fn tradeoff_details(trd: &ParsedTradeoff) -> Vec<DetailItem> {
+    let mut details = Vec::new();
     if let Some(rationale) = trd.rationale.as_deref()
         && !rationale.is_empty()
     {
-        let _ = writeln!(out, "{indent}- {rationale_lbl} {rationale}");
+        details.push(DetailItem::line(format!("rationale: {rationale}")));
     }
     if !trd.spec.via.is_empty() {
-        let _ = writeln!(out, "{indent}- {via_lbl} {}", code_list(&trd.spec.via));
-    }
-    if heading {
-        out.push_str("- **Sides:**\n");
+        details.push(DetailItem::line(format!(
+            "via: {}",
+            code_list(&trd.spec.via)
+        )));
     }
     for side in &trd.spec.sides {
-        if heading {
-            let _ = writeln!(
-                out,
-                "  - `{}` (**{}**): {}",
-                side.item, side.direction, side.explanation
-            );
+        let children = if side.measures.is_empty() {
+            Vec::new()
         } else {
-            let _ = writeln!(
-                out,
-                "{indent}- side `{}` [{}]: {}",
+            vec![format!("measures: {}", code_list(&side.measures))]
+        };
+        details.push(DetailItem::unordered(
+            format!(
+                "side `{}` [{}]: {}",
                 side.item, side.direction, side.explanation
-            );
+            ),
+            children,
+        ));
+    }
+    if !trd.spec.assumes.is_empty() {
+        details.push(DetailItem::line(format!(
+            "assumes: {}",
+            code_list(&trd.spec.assumes)
+        )));
+    }
+    if !trd.citing_decisions.is_empty() {
+        details.push(DetailItem::line(format!(
+            "citing_decisions: {}",
+            code_list(&trd.citing_decisions)
+        )));
+    }
+    details
+}
+
+/// Render a [`ParsedTradeoff`] as an indented bullet list using [`tradeoff_details`].
+pub(super) fn write_tradeoff_bullet(out: &mut String, trd: &ParsedTradeoff, base_indent: &str) {
+    let _ = writeln!(out, "{base_indent}- `{}` — {}", trd.key, trd.statement);
+    for detail in tradeoff_details(trd) {
+        let _ = writeln!(out, "{base_indent}  - {}", detail.text);
+        for (idx, child) in detail.children.iter().enumerate() {
+            if detail.ordered {
+                let _ = writeln!(out, "{base_indent}    {}. {child}", idx + 1);
+            } else {
+                let _ = writeln!(out, "{base_indent}    - {child}");
+            }
         }
+    }
+}
+
+/// Render a [`ParsedTradeoff`] heading section for narrative reports (`history`).
+pub(super) fn render_tradeoff_heading(out: &mut String, trd: &ParsedTradeoff) {
+    let _ = writeln!(out, "### `{}` — {}\n", trd.key, trd.statement);
+    if let Some(rationale) = trd.rationale.as_deref()
+        && !rationale.is_empty()
+    {
+        let _ = writeln!(out, "- **Rationale:** {rationale}");
+    }
+    if !trd.spec.via.is_empty() {
+        let _ = writeln!(out, "- **Via:** {}", code_list(&trd.spec.via));
+    }
+    out.push_str("- **Sides:**\n");
+    for side in &trd.spec.sides {
+        let _ = writeln!(
+            out,
+            "  - `{}` (**{}**): {}",
+            side.item, side.direction, side.explanation
+        );
         if !side.measures.is_empty() {
-            let _ = writeln!(
-                out,
-                "{indent}  - {measures_lbl} {}",
-                code_list(&side.measures)
-            );
+            let _ = writeln!(out, "    - **Measures:** {}", code_list(&side.measures));
         }
     }
     if !trd.spec.assumes.is_empty() {
-        let _ = writeln!(
-            out,
-            "{indent}- {assumes_lbl} {}",
-            code_list(&trd.spec.assumes)
-        );
+        let _ = writeln!(out, "- **Assumes:** {}", code_list(&trd.spec.assumes));
     }
     if !trd.citing_decisions.is_empty() {
         let _ = writeln!(
             out,
-            "{indent}- {citing_lbl} {}",
+            "- **Citing Decisions:** {}",
             code_list(&trd.citing_decisions)
         );
     }
-    if heading {
-        out.push('\n');
-    }
+    out.push('\n');
 }
 
 /// Format a [`ComponentUse`] dependency context suffix (`[via: ...; parts: ...] — purpose`).
