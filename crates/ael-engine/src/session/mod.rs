@@ -179,7 +179,7 @@ impl Engine {
             .refresh_spec(&self.config.repo_root, &self.ael_dir)
         {
             Ok(reloaded) => reloaded,
-            Err(EngineError::MissingSpec | EngineError::EmptySpec) => false,
+            Err(err) if err.code() == crate::error::ErrorCode::MissingSpec => false,
             Err(err) => return Err(err),
         };
         let ignore = effective_ignore_filter(
@@ -213,7 +213,7 @@ impl Engine {
         // Resolve the base to an immutable OID once so read-only enforcement, drift checks, and
         // baseline evaluation inspect the same commit. Only an implicit `HEAD` may be absent.
         let pinned_base =
-            if explicit_base.is_some() || git.has_drift_head().map_err(EngineError::Git)? {
+            if explicit_base.is_some() || git.has_drift_head().map_err(revision_lookup_error)? {
                 let oid = git.resolve_rev(&base).map_err(revision_lookup_error)?;
                 Some(GitRev::from_resolved_oid(oid))
             } else {
@@ -263,7 +263,7 @@ impl Engine {
             };
             match baseline.evaluate_check(opts, pinned, Some(pinned), Some(inputs)) {
                 Ok(base_report) => base_report.into_diagnostics(),
-                Err(EngineError::MissingSpec | EngineError::EmptySpec) => Vec::new(),
+                Err(err) if err.code() == crate::error::ErrorCode::MissingSpec => Vec::new(),
                 Err(err) => return Err(err),
             }
         } else {
@@ -677,8 +677,10 @@ impl Engine {
                 .refresh_spec(&self.config.repo_root, &self.ael_dir)
             {
                 Ok(_) => {}
-                Err(err @ (EngineError::MissingSpec | EngineError::EmptySpec)) => {
-                    if base.as_str() == "HEAD" && !git.has_drift_head().map_err(EngineError::Git)? {
+                Err(err) if err.code() == crate::error::ErrorCode::MissingSpec => {
+                    if base.as_str() == "HEAD"
+                        && !git.has_drift_head().map_err(revision_lookup_error)?
+                    {
                         return Err(err);
                     }
                     missing = Some(err);
@@ -1134,7 +1136,13 @@ impl Engine {
             )));
         }
         let spec_dir = SpecDir::new(&self.config.repo_root);
-        let prior_pin = spec_dir.read_pins().ok().flatten();
+        let prior_pin = match spec_dir.read_pins() {
+            Ok(pin) => pin,
+            Err(err) if SpecDir::is_legacy_lock_error(&err) => {
+                return Err(EngineError::InvalidInput(format!("{err:#}")));
+            }
+            Err(_) => None,
+        };
         let pin = bound.compute_pins();
         let delta = PinDelta::between(prior_pin.as_ref(), &pin);
         spec_dir.write_pins(&pin).map_err(EngineError::Io)?;
@@ -1290,9 +1298,12 @@ impl Engine {
 }
 
 fn revision_lookup_error(err: anyhow::Error) -> EngineError {
-    if gix::error::classify(err.as_ref())
-        .any(|cause| cause.error().is::<gix::revision::spec::parse::Error>())
-    {
+    let is_user = |cause: &(dyn std::error::Error + 'static)| {
+        cause.is::<crate::git::InvalidGitRevision>()
+            || cause.is::<gix::revision::spec::parse::Error>()
+            || cause.is::<gix::discover::upwards::Error>()
+    };
+    if err.chain().any(is_user) || gix::error::classify(err.as_ref()).any(|c| is_user(c.error())) {
         EngineError::InvalidInput(format!("{err:#}"))
     } else {
         EngineError::Git(err)

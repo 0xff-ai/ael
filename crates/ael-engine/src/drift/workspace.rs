@@ -619,16 +619,21 @@ impl BoundWorkspace<'_> {
             outcome.coverage
         } else {
             if let Err(err) = &pins {
-                diagnostics.push(
-                    Diagnostic::new(
-                        Rule::BindBrokenAnchor,
+                let is_legacy = crate::spec_fs::SpecDir::is_legacy_lock_error(err);
+                let (file, msg) = if is_legacy {
+                    (crate::spec_fs::LEGACY_PINS_REL_PATH, format!("{err:#}"))
+                } else {
+                    (
+                        PINS_REL_PATH,
                         format!("failed to load `{PINS_REL_PATH}`: {err:#}"),
                     )
-                    .with_loc(Some(SourceLoc {
-                        file: PathBuf::from(PINS_REL_PATH),
+                };
+                diagnostics.push(Diagnostic::new(Rule::PinInvalid, msg).with_loc(Some(
+                    SourceLoc {
+                        file: PathBuf::from(file),
                         line: 1,
-                    })),
-                );
+                    },
+                )));
             } else if self.spec_dir().is_some() {
                 diagnostics.extend(self.missing_pin_diagnostic());
             }

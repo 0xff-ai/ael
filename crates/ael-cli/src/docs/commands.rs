@@ -178,8 +178,8 @@ mod tests {
         assert!(!markdown.contains("--max-events"), "{markdown}");
         let (_, setup) = markdown.split_once("## `ael setup`\n").unwrap();
         let (setup, _) = setup.split_once("\n## ").unwrap();
-        assert!(setup.contains("| `--mode <MODE>` |"), "{setup}");
-        assert_eq!(markdown.matches("| `--mode <").count(), 1, "{markdown}");
+        assert!(setup.contains("| `--skills <SKILLS>` |"), "{setup}");
+        assert!(!markdown.contains("--mode"), "{markdown}");
     }
 
     #[test]

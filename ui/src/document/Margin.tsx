@@ -123,6 +123,7 @@ function Code({ entity, binding }: { entity: EntityKey; binding: MergedImplBindi
   const anchors = useCodeAnchors(entity, code);
   const owns = binding.owns ?? [];
   const verifiers = binding.verified_by ?? [];
+  const gaps = binding.unverified ?? [];
   return (
     <Runs>
       {anchors.length > 0 && (
@@ -157,6 +158,15 @@ function Code({ entity, binding }: { entity: EntityKey; binding: MergedImplBindi
         <Labelled label="verified by">
           {verifiers.map((c) => (
             <VerifierTarget key={`${c.kind}:${refText(c)}`} verifier={c} />
+          ))}
+        </Labelled>
+      )}
+      {gaps.length > 0 && (
+        <Labelled label={verifiers.length > 0 ? 'unverified gaps (partial)' : 'unverified gaps'}>
+          {gaps.map((gap) => (
+            <span key={gap.reason} className="t-note break-words text-secondary">
+              {gap.reason}
+            </span>
           ))}
         </Labelled>
       )}
@@ -239,7 +249,8 @@ function groundingOf(detail: ShowEntityDetail): Grounding[] {
       ? 0
       : (impl_binding.code?.length ?? 0) +
         (impl_binding.owns?.length ?? 0) +
-        (impl_binding.verified_by?.length ?? 0);
+        (impl_binding.verified_by?.length ?? 0) +
+        (impl_binding.unverified?.length ?? 0);
   if (impl_binding !== undefined && codeCount > 0) {
     out.push({
       id: 'code',

@@ -277,9 +277,10 @@ jobs:
           cat > image/Dockerfile <<'EOF'
           FROM debian:bookworm-slim
           ENV AEL_NO_DAEMON=1
-          RUN apt-get update && apt-get install -y --no-install-recommends git ca-certificates && git config --system safe.directory '*' && rm -rf /var/lib/apt/lists/*
+          RUN apt-get update && apt-get install -y --no-install-recommends git ca-certificates && git config --system safe.directory '*' && useradd --create-home --uid 1000 --user-group ael && rm -rf /var/lib/apt/lists/*
           ARG TARGETARCH
           COPY --chmod=755 $TARGETARCH/ael /usr/local/bin/ael
+          USER ael
           ENTRYPOINT ["ael"]
           EOF
       - uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
@@ -302,6 +303,7 @@ jobs:
             org.opencontainers.image.source=https://github.com/0xff-ai/ael
             org.opencontainers.image.licenses=Apache-2.0
             org.opencontainers.image.version=${{ env.VERSION }}
+            org.opencontainers.image.revision=${{ github.sha }}
       - name: Smoke-test the published image
         run: docker run --rm --platform linux/amd64 "$IMAGE@${{ steps.build.outputs.digest }}" --version
       - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
@@ -409,7 +411,7 @@ jobs:
           VERSION: ${{ needs.ui.outputs.version }}
         run: |
           cd release
-          sha256sum ./*.tar.gz ./*.zip ael-wasm.wasm > SHA256SUMS
+          sha256sum ael-*.tar.gz ael-*.zip ael-wasm.wasm > SHA256SUMS
           flags=()
           if [[ "${VERSION%%+*}" == *-* ]]; then
             flags+=(--prerelease --generate-notes)

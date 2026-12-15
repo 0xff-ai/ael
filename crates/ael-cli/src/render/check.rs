@@ -11,19 +11,16 @@ use askama::Template;
 /// Render a concise, human-readable text report for the CLI.
 #[must_use]
 pub fn check(report: &CheckReport) -> String {
+    let errors = report.error_count();
+    let warnings = report.warning_count();
+    let err_noun = if errors == 1 { "error" } else { "errors" };
+    let warn_noun = if warnings == 1 { "warning" } else { "warnings" };
     let counts = match report.known {
         Some(known) => format!(
-            "{} new errors ({} pre-existing suppressed), {} new warnings ({} pre-existing suppressed)",
-            report.error_count(),
-            known.errors,
-            report.warning_count(),
-            known.warnings
+            "{errors} new {err_noun} ({} pre-existing suppressed), {warnings} new {warn_noun} ({} pre-existing suppressed)",
+            known.errors, known.warnings
         ),
-        None => format!(
-            "{} errors, {} warnings",
-            report.error_count(),
-            report.warning_count()
-        ),
+        None => format!("{errors} {err_noun}, {warnings} {warn_noun}"),
     };
     let heading = match report.evaluated() {
         Some(eval) => format!(

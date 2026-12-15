@@ -5,7 +5,7 @@ description: Explain a system's purpose, architecture, behavior or rationale, as
 
 # Understand a system through its AEL spec
 
-For questions, audits, PR reviews and proposals, leave all files untouched across skill switches, even if `.ael/` is absent or contains only starter files.
+For questions, audits, PR reviews and proposals, leave all files untouched across skill switches, even if `.ael/` is absent or contains only scaffold files without `.k` specs.
 
 AEL connects intent, architecture, behavior and reasoning in a typed KCL graph in `.ael/`. Entities bind to source files, symbols and tests. `ael check` verifies relationships and bindings deterministically. It neither runs tests nor proves prose.
 
@@ -13,7 +13,7 @@ AEL connects intent, architecture, behavior and reasoning in a typed KCL graph i
 
 1. Run `ael map` from the repository root for ownership, forbidden dependencies, constraints and system invariants. It omits requirements, decisions and flows.
 
-   If there's no spec beyond starter files, report that. Stop there for a spec audit. For a first-spec proposal, follow `ael skill show init` read-only. Answer questions and review code using `ael scan` and primary sources (docs, code, tests, history) without initializing `.ael/`.
+   If there's no `.k` spec yet, report that. Stop there for a spec audit. For a first-spec proposal, follow `ael skill show init` read-only. Answer questions and review code using `ael scan` and primary sources (docs, code, tests, history) without initializing `.ael/`.
 
 2. Use `ael inspect --kind <kind>` to find starting IDs.
 

@@ -53,10 +53,10 @@ impl.Bind(ref.component("ael_cli").operation("dispatch_cli")) {
 
 ael.Operation(ref.component("ael_cli"), "setup_workspace") {
     title = "Initialize a workspace"
-    statement = "Serializes initialization and prepares the chosen authoring mode, skills and optional integrations for a repository."
+    statement = "Initializes a missing workspace scaffold under a lock, leaves an existing workspace untouched and installs agent skills for a repository."
     interface = ref.interface("command_line")
     effects = ["io"]
-    description = "Agent authoring can leave the scaffold without declarations or pins. A starter specification follows a validation path before setup completes."
+    description = "Setup writes no declarations or pins: the coding agent authors the first specification. Repositories that only want the skills use the skill installer instead."
     errors = {initialization = "Roll back files created by the failed initialization. Resolve the cause and retry. Previously existing files must survive."}
     satisfies = [ref.requirement("author_workspace")]
 }
@@ -65,8 +65,8 @@ impl.Bind(ref.component("ael_cli").operation("setup_workspace")) {
     code = [impl.symbol("with_setup_workspace"), impl.symbol("initialize_setup")]
     verified_by = [
         impl.symbol("setup_non_interactive_defaults_to_authoring_with_an_agent")
-        impl.symbol("setup_rolls_back_a_failed_check_and_can_be_retried")
         impl.symbol("setup_rolls_back_init_writes_in_a_preexisting_directory")
+        impl.symbol("setup_removes_a_workspace_it_created_when_initialization_fails")
     ]
     unverified = [impl.Gap {reason = "Initialization rollback does not establish atomicity for later skill and hook installation."}]
 }

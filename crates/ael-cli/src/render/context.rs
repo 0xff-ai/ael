@@ -246,6 +246,14 @@ fn render_context(env: &ContextEnvelope, neighborhood: Option<Neighborhood<'_>>)
                         details.push(format!("file: `{file}`{purpose}"));
                     }
                 }
+                for gap in &binding.unverified {
+                    let label = if binding.verified_by.is_empty() {
+                        "unverified gap"
+                    } else {
+                        "partial gap"
+                    };
+                    details.push(format!("`{label}`: {}", gap.reason));
+                }
             }
             if !matches!(
                 entity.key.kind,

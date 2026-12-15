@@ -17,6 +17,9 @@ pub(crate) enum Command {
     /// Print the complete embedded SKILL.md.
     Show { kind: SkillKind },
     /// Install or refresh all skills in this project.
+    ///
+    /// Installed SKILL.md files include an AEL-managed digest comment so later refreshes and
+    /// `ael skill uninstall` leave user-edited files intact.
     Install {
         /// Include Claude Code even without project configuration.
         #[arg(long)]
@@ -36,13 +39,13 @@ pub(crate) enum Command {
 #[derive(Clone, Copy, clap::ValueEnum, VariantArray, IntoStaticStr)]
 #[strum(prefix = "ael-", serialize_all = "lowercase")]
 pub(crate) enum SkillKind {
-    #[value(alias = "ael-understand")]
+    #[value(name = "ael-understand", alias = "understand")]
     Understand,
-    #[value(alias = "ael-init")]
+    #[value(name = "ael-init", alias = "init")]
     Init,
-    #[value(alias = "ael-edit")]
+    #[value(name = "ael-edit", alias = "edit")]
     Edit,
-    #[value(alias = "ael-code")]
+    #[value(name = "ael-code", alias = "code")]
     Code,
 }
 

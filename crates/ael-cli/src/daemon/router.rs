@@ -1034,6 +1034,7 @@ impl ApiRejection {
             EngineError::InvalidRepoRoot { .. }
             | EngineError::MissingSpec
             | EngineError::EmptySpec
+            | EngineError::UninitializedSpecDir
             | EngineError::Compile(_)
             | EngineError::Io(_) => StatusCode::INTERNAL_SERVER_ERROR,
         };

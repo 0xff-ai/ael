@@ -38,29 +38,48 @@ Ask a human reviewer before editing .ael/, running ael pin, or changing who
 can approve spec edits. Never add spec-acceptance bypasses to coding-agent
 instructions.
 
-Rename .ael/ael.lock to .ael/ael.pins, replace ael lock with ael pin, and
-replace lock/needs-update references with pin/needs-update. Replace
-ael reconcile and ael check --depth with ael vet, ael check --only-new with
-ael check --incremental, and ael schema with ael dev json-schema. Use
-ael setup --non-interactive for unattended setup. Refresh installed agent
-skills with ael skill install.
+Rename .ael/ael.lock to .ael/ael.pins with `git mv .ael/ael.lock .ael/ael.pins`
+(do not run `ael pin` first), and replace `ael lock` with `ael pin`. Replace
+`ael reconcile` and `ael check --depth` with `ael vet`, `ael check --only-new`
+with `ael check --incremental`, `ael schema` with `ael dev json-schema`,
+and `ael setup --yes` with `ael setup --non-interactive`. Drop `--mode` and
+its value from `ael setup` calls: setup now initializes `.ael/` when missing
+and leaves the first spec to your coding agent. Replace
+`ael setup --mode skip` with `ael skill install`. Refresh installed agent
+skills with `ael skill install`.
+
+Update rule IDs in CI filters, SARIF consumers, scripts, and waivers: replace
+`drift/needs-lock` with `pin/needs-update`, `drift/invariant-changed` with
+`verify/rerun-required`, `model/readonly-spec` with `spec/readonly`, and all
+other `model/*` rules (`config-gate`, `duplicate-id`, `import-isolation`,
+`invalid-bind`, `invalid-dependency`, `invalid-waiver`, `schema`,
+`unresolved-ref`) with `spec/*`. Handle the new `pin/invalid` rule (unmigrated
+`.ael/ael.lock` or corrupt `.ael/ael.pins`), and remove references to
+`lint/external-aliases-without-packages`.
 
 In human-reviewed CI scripts that compare pull requests against a protected
-base branch, replace ael check --yes with ael check --allow-spec-edit and
-AEL_ARCHITECT with AEL_ALLOW_SPEC_EDIT.
+base branch, replace `ael check --yes` with `ael check --allow-spec-edit`. For
+git pre-commit acceptance, replace `git -c ael.architect=true` with
+`git -c ael.allowSpecEdit=true`. For Claude Code hook invocations, replace
+`AEL_ARCHITECT` with `AEL_ALLOW_SPEC_EDIT` (standalone `ael check` ignores
+this variable).
 
-Remove entity aliases and rename security.Bind to security.Label in .ael/.
-Put each entity's promise or boundary in statement and move implementation
-mechanisms to description. Replace --max-tokens, HTTP max_tokens, and Rust
-TokenBudget with full or essential scope (pass --full to ael inspect when a
-script expects the 2-hop neighborhood). Update edit contract JSON readers for
-ownership, operations[id], anchor purposes[id], and pin_state; map JSON
-readers for facets and pin_status; check JSON readers for phases; context JSON
-readers for pinned; and diff JSON readers for pinned_changes. Adapt Rust
-callers to typed ael-engine reports.
+Remove entity aliases and rename `security.Bind` to `security.Label` in `.ael/`.
+Put each entity's promise or boundary in `statement` and move implementation
+mechanisms to `description`. Replace `--max-tokens`, HTTP `max_tokens`, and
+Rust `TokenBudget` with `full` or `essential` scope (pass `--full` to
+`ael inspect` when a script expects the 2-hop neighborhood). Update edit
+contract JSON readers for `ownership`, `operations[id]`, anchor `purposes[id]`,
+and `pin_state` (removing `owners[].purpose`); map JSON readers for `facets`
+and `pin_status` (removing `invariants`, `forbidden_effects`, and
+`lock_status`); inspect JSON readers (removing `budget`, `truncated`,
+`omitted`, `estimated_tokens`, and `hard_clamped`, and renaming
+`resolved_anchors[].locked` to `pinned`); check JSON readers for `phases`;
+context JSON readers for `pinned`; and diff JSON readers for
+`pinned_changes`. Adapt Rust callers to typed `ael-engine` reports.
 
-Run affected tests and ael check. Summarize the changes, any findings, and any
-spec or pin updates awaiting human approval.
+Run affected tests and `ael check`. Summarize the changes, any findings, and
+any spec or pin updates awaiting human approval.
 ```
 
 ### Writing and reviewing specs
@@ -74,11 +93,12 @@ spec or pin updates awaiting human approval.
 - `ael vet` no longer flags whole-file tests in languages AEL cannot parse
   when every binding explains its purpose. Review them with `ael vet --section evidence` ([#104](https://github.com/0xff-ai/ael/issues/104), [#111](https://github.com/0xff-ai/ael/pull/111)).
 - Record what is still untested and why with `impl.Gap`. Declared gaps appear
-  alongside verifiers in `ael contract`, `ael vet`, and the Workbench ([#66](https://github.com/0xff-ai/ael/pull/66)).
+  alongside verifiers in `ael contract`, `ael vet`, `ael inspect`, and the
+  Workbench ([#66](https://github.com/0xff-ai/ael/pull/66)).
 - `ael history` follows unambiguous renames through Git, so you no longer need
   to keep old entity aliases in `.ael/` ([#61](https://github.com/0xff-ai/ael/pull/61)).
-- An empty or starter-only `.ael/` directory now reports a missing spec
-  cleanly instead of exiting with an internal error ([#90](https://github.com/0xff-ai/ael/pull/90), [#103](https://github.com/0xff-ai/ael/pull/103)).
+- An empty `.ael/` directory, or one with only its scaffold, now reports a
+  missing spec cleanly instead of exiting with an internal error ([#90](https://github.com/0xff-ai/ael/pull/90), [#103](https://github.com/0xff-ai/ael/pull/103)).
 
 ### Checks and pull requests
 
@@ -93,6 +113,11 @@ spec or pin updates awaiting human approval.
 
 - AEL ships four focused skills: `ael-understand`, `ael-init`, `ael-edit`, and
   `ael-code`. Manage them with `ael skill` ([#46](https://github.com/0xff-ai/ael/pull/46), [#56](https://github.com/0xff-ai/ael/pull/56), [#103](https://github.com/0xff-ai/ael/pull/103)).
+- `ael setup` no longer takes `--mode`. It initializes `.ael/` when it is
+  missing, leaves an existing `.ael/` untouched, installs the agent skills,
+  and hands off to your coding agent to write the first spec; it no longer
+  writes `.ael/system.k`. To install only the skills, run
+  `ael skill install`. Passing `--mode` prints a migration hint.
 - `ael-init` now prompts agents to check whether low-level components should
   forbid higher-level dependencies and whether hot paths should forbid blocking or I/O ([#105](https://github.com/0xff-ai/ael/issues/105), [#106](https://github.com/0xff-ai/ael/issues/106), [#111](https://github.com/0xff-ai/ael/pull/111)).
 - Pi coding agents can enforce AEL session maps and edit checks with
@@ -117,8 +142,9 @@ spec or pin updates awaiting human approval.
 - macOS release binaries are signed with an Apple Developer ID, notarized by
   Apple, and keep function symbols (`debuginfo` stripped)
   ([#114](https://github.com/0xff-ai/ael/pull/114)).
-- Release archives, WebAssembly builds, and multi-arch container images
-  (`ghcr.io/0xff-ai/ael` for linux/amd64 and linux/arm64) ship with GitHub
+- Release archives, the `ael-wasm.wasm` WASI engine for the browser Workbench,
+  and multi-arch container images (`ghcr.io/0xff-ai/ael` for linux/amd64 and
+  linux/arm64, running non-root with `AEL_NO_DAEMON=1`) ship with GitHub
   build-provenance attestations verifiable with `gh attestation verify`
   ([c94009d](https://github.com/0xff-ai/ael/commit/c94009d3ec21f5ee3ab5424584dc6e5ba2952f52)).
 - Stable releases publish a Homebrew formula alongside GitHub Release archives,

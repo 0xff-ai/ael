@@ -79,6 +79,11 @@ pub enum EngineError {
         "`.ael/kcl.mod` is initialized with no `.k` files yet: follow `ael skill show init` to author `.ael/system.k` (do not re-run `ael init`)"
     )]
     EmptySpec,
+    /// `.ael/` directory exists but has neither `kcl.mod` nor any authored `.k` files.
+    #[error(
+        "`.ael/` exists but is not initialized yet: run `ael setup` (or `ael init`), then follow `ael skill show init`"
+    )]
+    UninitializedSpecDir,
     /// Caller supplied invalid input (e.g. invalid Git revision, unsafe `.ael/` path, or mutually
     /// exclusive query parameters).
     #[error("{0}")]
@@ -109,7 +114,9 @@ impl EngineError {
     pub const fn code(&self) -> ErrorCode {
         match self {
             Self::InvalidRepoRoot { .. } => ErrorCode::InvalidRepoRoot,
-            Self::MissingSpec | Self::EmptySpec => ErrorCode::MissingSpec,
+            Self::MissingSpec | Self::EmptySpec | Self::UninitializedSpecDir => {
+                ErrorCode::MissingSpec
+            }
             Self::InvalidInput(_) | Self::UnknownTopic(_) => ErrorCode::InvalidInput,
             Self::FileNotFound(_) => ErrorCode::FileNotFound,
             Self::EntityResolution(ResolveEntityError::NotFound(_)) => ErrorCode::EntityNotFound,

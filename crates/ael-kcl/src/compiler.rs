@@ -403,8 +403,13 @@ impl WorkspaceLayout {
             .collect();
 
         if let Some(snapshot) = &snapshot {
-            // Keep the live compiler's editor packages and validation on a miss.
-            snapshot.live.clone().prepare()?;
+            // Keep the live compiler's editor packages and validation on a miss; skip when
+            // `.ael/` is mounted read-only.
+            if let Err(err) = snapshot.live.clone().prepare()
+                && !is_readonly_io(&err)
+            {
+                return Err(err);
+            }
         }
         let mut prepared = self.prepare()?;
         prepared.portable = snapshot.is_some();
@@ -1071,6 +1076,20 @@ fn relativize_workspace_locs(ws: &mut Workspace, ael_dir: &Path) {
             strip_repo_root_prefix(file, repo_root);
         }
     }
+}
+
+/// True when `err` was caused by a permission-denied or read-only-filesystem write.
+pub(crate) fn is_readonly_io(err: &anyhow::Error) -> bool {
+    err.chain().any(|cause| {
+        cause
+            .downcast_ref::<std::io::Error>()
+            .is_some_and(|io_err| {
+                matches!(
+                    io_err.kind(),
+                    std::io::ErrorKind::PermissionDenied | std::io::ErrorKind::ReadOnlyFilesystem
+                )
+            })
+    })
 }
 
 #[cfg(test)]

@@ -85,7 +85,7 @@ macro_rules! define_rules {
 
         impl Rule {
             /// All canonical AEL rules in category order.
-            pub const ALL: [Self; 29] = [$(Self::$variant),+];
+            pub const ALL: [Self; 30] = [$(Self::$variant),+];
 
             /// Canonical human-readable rule slug (e.g. `"arch/visibility"`).
             #[must_use]
@@ -304,6 +304,13 @@ define_rules! {
         fix: "Restore the bound test or proof file. To test new behavior, add a new test instead.",
         escalate: "If the verifier must change, ask the user to review it and update the pins. This rule cannot be waived.",
     },
+    PinInvalid => {
+        slug: "pin/invalid",
+        category: Pin,
+        statement: "Fires when `.ael/ael.pins` cannot be read or parsed, or when a legacy `.ael/ael.lock` file exists without `.ael/ael.pins`; it is an error and cannot be waived.",
+        fix: "If `.ael/ael.lock` exists, rename it with `git mv .ael/ael.lock .ael/ael.pins` instead of running `ael pin`. Otherwise restore a valid `.ael/ael.pins`.",
+        escalate: "Ask the user to migrate `.ael/ael.lock` or review and restore `.ael/ael.pins`. This rule cannot be waived.",
+    },
     PinNeedsUpdate => {
         slug: "pin/needs-update",
         category: Pin,
@@ -364,6 +371,9 @@ impl Rule {
     /// Default diagnostic [`Severity`] for this rule.
     #[must_use]
     pub const fn default_severity(self) -> Severity {
+        if matches!(self, Self::PinInvalid) {
+            return Severity::Error;
+        }
         match self.category() {
             RuleCategory::Spec
             | RuleCategory::Arch

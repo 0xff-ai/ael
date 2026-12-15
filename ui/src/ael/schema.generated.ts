@@ -103,6 +103,7 @@ export const Rule = z.enum([
   'drift/signature-changed',
   'drift/label-modified',
   'drift/verifier-modified',
+  'pin/invalid',
   'pin/needs-update',
   'verify/rerun-required',
   'lint/orphan-requirement',

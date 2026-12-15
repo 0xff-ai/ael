@@ -5,11 +5,11 @@ description: Implement, fix, test or refactor code under AEL contracts while pre
 
 # Change code under AEL contracts
 
-For questions, audits, PR reviews and proposals, leave all files untouched across skill switches, even if `.ael/` is absent or contains only starter files.
+For questions, audits, PR reviews and proposals, leave all files untouched across skill switches, even if `.ael/` is absent or contains only scaffold files without `.k` specs.
 
 AEL binds intent, architecture, behavior and reasoning to code and tests through typed KCL entities in `.ael/`. For reviews, follow `ael skill show understand`.
 
-If `.ael/` is missing or starter-only, report the absence. Follow `ael skill show init` only if explicitly authorized to initialize. Otherwise skip steps 1 through 9. Reproduce the issue with a focused test, implement the authorized fix using source, tests and repository conventions, run project tests, report results and stop.
+If `.ael/` is missing or has no `.k` spec yet, report the absence. Follow `ael skill show init` only if explicitly authorized to initialize. Otherwise skip steps 1 through 9. Reproduce the issue with a focused test, implement the authorized fix using source, tests and repository conventions, run project tests, report results and stop.
 
 ## Before editing
 

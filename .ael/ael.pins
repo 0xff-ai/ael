@@ -221,28 +221,28 @@
       "signatures": {
         "crates::ael-cli::src::setup::initialize_setup": {
           "file": "crates/ael-cli/src/setup.rs",
-          "signature_hash": "e7be215e964d1b808df5823a8379647d0853a3c8b9a027f1e9c4503d9a84d3dd"
+          "signature_hash": "d6f7dcd29b77acef94c056d5f1f7c06396afc064e589e791754a7324f2b572ea"
         },
         "crates::ael-cli::src::setup::with_setup_workspace": {
           "file": "crates/ael-cli/src/setup.rs",
-          "signature_hash": "f7ca966e96435ca12ef99c8383fe1cc582435c5ccbd15b96cfa69f3a02f94660"
+          "signature_hash": "382c9d4cc2104adcc022daa3eb03dabd38b1073f9ea81522ae6936a2b3d1d764"
         }
       },
       "verifier_symbols": {
+        "crates::ael-cli::src::setup::tests::setup_removes_a_workspace_it_created_when_initialization_fails": {
+          "file": "crates/ael-cli/src/setup.rs",
+          "signature_hash": "c95af55f4baf8aac48e034e0cab73778cb6c58f44ce0c9d041a627ac25e332ab",
+          "body_hash": "8aef659dddf0c3754cf7d19bc98ffa940914255eab9ffd1e3b4004731d7d8783"
+        },
         "crates::ael-cli::tests::cli_e2e::setup_non_interactive_defaults_to_authoring_with_an_agent": {
           "file": "crates/ael-cli/tests/cli_e2e.rs",
           "signature_hash": "31325b672eadbda64ab0e94d7cd98b0d095b79cafedf43878dbfe398029bc9b8",
-          "body_hash": "f6d6ef3eb46f6cdc951682f9909812fcff7b56aded30c8aa600ef9854be814d9"
-        },
-        "crates::ael-cli::tests::cli_e2e::setup_rolls_back_a_failed_check_and_can_be_retried": {
-          "file": "crates/ael-cli/tests/cli_e2e.rs",
-          "signature_hash": "9be9b6ced38a7ccdca00875686fbeb27b765564c1178530fa78d6611c8850ded",
-          "body_hash": "1b43df3ee4d46477388a946aa0e3947003f426ce890a6e6a478180fd74d2b2ad"
+          "body_hash": "5428e6e48187116e7895b7e2dcad8638a8fb23e96ed63f1dd782bf9ef3da3d68"
         },
         "crates::ael-cli::tests::cli_e2e::setup_rolls_back_init_writes_in_a_preexisting_directory": {
           "file": "crates/ael-cli/tests/cli_e2e.rs",
           "signature_hash": "78c399d6836e3c6336dceee50c4f44a4c1a9d519fa32d45b5954b14f02a39da3",
-          "body_hash": "ed71ddaa413ed7367f513fa0afdd42afc468cc25d97a10b8124eeb1826f93f15"
+          "body_hash": "9386b8d6c06cfe22e40b2964587d123c234d8da65377f2f54a4b43958c1e65db"
         }
       }
     },

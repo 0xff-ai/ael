@@ -1749,28 +1749,47 @@ fn legacy_pins_are_only_used_for_revisions_without_a_pin_file() {
     let current = fixture.repo.path(PINS_REL_PATH);
     fs::rename(&current, &legacy).unwrap();
     let base = fixture.commit("legacy pins");
-    assert!(!fixture.engine.pins_are_current().unwrap());
+    assert!(fixture.engine.pins_are_current().is_err());
 
-    // Only the live tree lacks pins. Incremental check must report the new warning.
-    let report = fixture.check(&CheckOptions {
-        base: Some(base.clone()),
-        incremental: true,
-        ..strict_opts()
-    });
-    only(report.diagnostics(), Rule::PinNeedsUpdate);
-
+    // Live tree with legacy `.ael/ael.lock` fails closed with `pin/invalid` (even with a tampered verifier).
     fixture.write("proofs/safe.tla", "changed proof");
+    let live_check = fixture.check(&CheckOptions::default());
+    assert!(!live_check.passed());
+    let invalid = only(live_check.diagnostics(), Rule::PinInvalid);
+    assert!(
+        invalid.message.contains(".ael/ael.lock"),
+        "{}",
+        invalid.message
+    );
+    assert!(fixture.engine.pin().is_err());
+
+    // Historical `base` revision with `.ael/ael.lock` still detects drift in `ael diff`.
     let drift = fixture.diff(&base);
     only_owned(&drift.drift_findings, Rule::DriftVerifierModified);
+
+    // Renaming `.ael/ael.lock` -> `.ael/ael.pins` restores live tamper detection and lets `ael pin` proceed.
+    fs::rename(&legacy, &current).unwrap();
+    let after_rename = fixture.check(&CheckOptions::default());
+    assert!(
+        after_rename
+            .diagnostics()
+            .iter()
+            .any(|d| d.rule == Rule::DriftVerifierModified),
+        "{:?}",
+        after_rename.diagnostics()
+    );
 
     fixture.pin();
     let both = fixture.commit("repin proof");
     assert_eq!(fixture.diff(&base).pinned_changes.len(), 1);
     assert!(!fixture.diff(&both).has_review_required());
 
-    fs::write(current, "invalid").unwrap();
+    fs::write(&current, "invalid").unwrap();
     let invalid = fixture.commit("invalid pins");
     assert!(!fixture.diff(&invalid).has_breaking_changes());
+    let corrupt_check = fixture.check(&CheckOptions::default());
+    assert!(!corrupt_check.passed());
+    only(corrupt_check.diagnostics(), Rule::PinInvalid);
 }
 
 #[test]

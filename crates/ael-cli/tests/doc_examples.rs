@@ -321,7 +321,7 @@ fn run_quick_start(repo: &TestRepo) {
     }
     let (setup_out, setup_status) = printed(
         repo.root(),
-        "ael setup --non-interactive --mode agent --skills all && ael hook install all",
+        "ael setup --non-interactive --skills all && ael hook install all",
     );
     assert_eq!(setup_status, 0, "quick start setup failed:\n{setup_out}");
     repo.write(".ael/system.k", QUICK_START_SYSTEM_K);
@@ -503,7 +503,7 @@ fn diff_refuses_a_base_whose_spec_does_not_compile_and_check_still_runs() {
     let (repo, _) = repo_upgrading_past_a_renamed_field();
 
     let (refused, status) = printed(repo.root(), "ael diff --base HEAD");
-    assert_eq!(status, 70, "{refused}");
+    assert_eq!(status, 1, "{refused}");
     assert!(
         refused.contains("refusing to diff: base revision"),
         "{refused}"

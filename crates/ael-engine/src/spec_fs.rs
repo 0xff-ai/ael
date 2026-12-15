@@ -20,8 +20,21 @@ use crate::error::{EngineError, EngineResult};
 /// Repository-relative path to the structural pinfile.
 pub const PINS_REL_PATH: &str = ".ael/ael.pins";
 
+/// Repository-relative path to the legacy 0.2.0 lockfile.
+pub const LEGACY_PINS_REL_PATH: &str = ".ael/ael.lock";
+
 /// Pinfile filename inside `.ael/`.
 pub(crate) const PINS_FILENAME: &str = "ael.pins";
+
+/// Legacy 0.2.0 lockfile filename inside `.ael/`.
+pub(crate) const LEGACY_PINS_FILENAME: &str = "ael.lock";
+
+/// `.ael/ael.lock` exists without `.ael/ael.pins`: the 0.2.0 lockfile has not been migrated.
+#[derive(Debug, thiserror::Error)]
+#[error(
+    "legacy `{LEGACY_PINS_REL_PATH}` found without `{PINS_REL_PATH}`; run `git mv {LEGACY_PINS_REL_PATH} {PINS_REL_PATH}` (the format is compatible; do not run `ael pin` before renaming)"
+)]
+pub(crate) struct UnmigratedLegacyLock;
 
 /// Validated `.ael/`-relative `.k` specification path guaranteed free of traversal,
 /// absolute roots, and `.gen`/`.git` components.
@@ -197,13 +210,25 @@ impl<'a> SpecDir<'a> {
         platform::write_spec_file(self.repo_root, segments, rel_path, content)
     }
 
-    /// Read `.ael/ael.pins` if present, refusing symlinked `.ael/` or escaping pinfiles.
+    /// True when `err` was returned by [`Self::read_pins`] because legacy `.ael/ael.lock`
+    /// exists without `.ael/ael.pins`.
+    #[must_use]
+    pub fn is_legacy_lock_error(err: &anyhow::Error) -> bool {
+        err.chain().any(|cause| cause.is::<UnmigratedLegacyLock>())
+    }
+
+    /// Read `.ael/ael.pins` if present, refusing symlinked `.ael/`, escaping pinfiles, or
+    /// unmigrated legacy `.ael/ael.lock` files.
     ///
     /// # Errors
-    /// Returns an error if `.ael/` or `.ael/ael.pins` is a symlink or escapes `.ael/`, cannot be
-    /// read, or fails JSON deserialization.
+    /// Returns an error if `.ael/` or `.ael/ael.pins` is a symlink or escapes `.ael/`, if
+    /// `.ael/ael.lock` exists without `.ael/ael.pins`, if the pinfile cannot be read, or if it
+    /// fails JSON deserialization.
     pub fn read_pins(&self) -> Result<Option<Pinfile>> {
         let Some(raw) = self.read_raw(PINS_FILENAME)? else {
+            if self.read_raw(LEGACY_PINS_FILENAME)?.is_some() {
+                return Err(UnmigratedLegacyLock.into());
+            }
             return Ok(None);
         };
         let pin: Pinfile =
