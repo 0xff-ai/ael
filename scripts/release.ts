@@ -79,6 +79,13 @@ export function validateReleaseFiles(params: {
     }
   }
 
+  if (semver.prerelease(version)) {
+    if (!/^## \[Unreleased\]$/m.test(changelog)) {
+      errors.push('Missing [Unreleased] heading in CHANGELOG.md');
+    }
+    return errors;
+  }
+
   const escaped = version.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
   const headingRe = new RegExp(`^## \\[${escaped}\\] - \\d{4}-\\d{2}-\\d{2}$`, 'm');
   if (!headingRe.test(changelog)) {
@@ -131,7 +138,7 @@ function prepareRelease(root: string): void {
     .stdout.trim()
     .split('\n')
     .filter(Boolean);
-  const prevTag = tags[0] ?? '';
+  const prevTag = tags.find(tag => /^v\d+\.\d+\.\d+$/.test(tag)) ?? '';
 
   const cargoToml = fs.readFileSync(path.join(root, 'Cargo.toml'), 'utf8');
   const parsedCargo = Bun.TOML.parse(cargoToml) as { workspace?: { package?: { version?: string } } };
@@ -211,7 +218,7 @@ function cutRelease(root: string, version: string, opts: { ship: boolean; bumpOn
   runInherited(['cargo', 'metadata', '--format-version', '1'], root);
 
   if (opts.bumpOnly) {
-    console.log(`==> versions bumped to ${version} (update CHANGELOG.md, then re-run without --bump-only)`);
+    console.log(`==> versions bumped to ${version} (re-run without --bump-only)`);
     return;
   }
 
@@ -243,8 +250,9 @@ function cutRelease(root: string, version: string, opts: { ship: boolean; bumpOn
   }
 
   const tag = `v${version}`;
-  runInherited(['git', 'add', 'CHANGELOG.md', 'Cargo.toml', 'Cargo.lock', 'npm/ael/package.json', 'npm/pi-ael/package.json'], root);
-  runInherited(['git', 'commit', '-m', `chore(release): cut ${tag}`], root);
+  const files = ['Cargo.toml', 'Cargo.lock', 'npm/ael/package.json', 'npm/pi-ael/package.json'];
+  if (!semver.prerelease(version)) files.push('CHANGELOG.md');
+  runInherited(['git', 'commit', '-m', `chore(release): cut ${tag}`, '--', ...files], root);
   runInherited(['git', 'tag', '-a', tag, '-m', tag], root);
   runInherited(['git', 'push', 'origin', 'main', tag], root);
   console.log(`\nShipped ${tag}. Check workflow: gh run list --workflow release.yml --limit 3`);

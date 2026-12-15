@@ -16,8 +16,11 @@ Cut a new version of AEL end-to-end with an interactive changelog review and str
 ## Workflow
 
 1. **Pre-flight & gather changes:** Run `mise run release:prepare`. Stop if branch is not `main`, tree is dirty, `HEAD` is out of sync with `origin/main`, or latest CI is red (unless the user explicitly overrides).
-2. **Draft changelog interactively:** Read `CHANGELOG.md` (including its top HTML comment rules), propose the next semver version, and draft `## [X.Y.Z] - YYYY-MM-DD` (user-facing bullets only, valid Keep a Changelog headings, trailing PR/commit links, community credits if applicable, updated `[Unreleased]` and `[X.Y.Z]` compare links). Iterate until the user explicitly approves the version and prose.
-3. **Bump & update changelog:** Run `mise run release:cut -- <VERSION> --bump-only` to bump `Cargo.toml`, `Cargo.lock`, and `npm/ael/package.json`, then write the approved section and compare links into `CHANGELOG.md`.
-4. **Validate:** Run `mise run release:cut -- <VERSION>` (verifies version parity, `CHANGELOG.md` headings/links, `cargo check --locked --workspace`, npm wrapper test, and `mise run ci -- --spec-only`).
-5. **Confirm & ship:** Show `git status -sb` and `git diff --stat` (must touch only `CHANGELOG.md`, `Cargo.toml`, `Cargo.lock`, `npm/ael/package.json`). Ask for explicit confirmation, then run `mise run release:cut -- <VERSION> --ship`.
-6. **Post-push:** Check `gh run list --workflow release.yml --limit 3`, report the workflow and expected GitHub Release URLs, and remind the user to add the release metadata entry in `ael-site`'s `web/content/releases.json`.
+2. **Review notes and version.** Use the previous stable tag as the comparison base. Review user-facing changes, links, and credits under `[Unreleased]` with the user.
+   - For a release candidate such as `0.3.0-rc.1`, commit any notes updates separately. Leave the heading and compare links unchanged.
+   - For a stable release, propose a dated `## [X.Y.Z] - YYYY-MM-DD` section. Wait for approval of the version and prose before updating the heading and both compare links.
+3. **Bump and validate.** Run `mise run release:cut -- <VERSION>` with the full version, including any prerelease suffix, without a leading v. This updates Cargo.toml, Cargo.lock, npm/ael/package.json and npm/pi-ael/package.json, then checks version parity, the changelog, the workspace build, the npm wrapper, the spec and pins.
+4. **Confirm and ship.** Show the version, `git status -sb`, and `git diff --stat`. Expect only the four version files plus CHANGELOG.md for stable releases. After explicit confirmation, run `mise run release:cut -- <VERSION> --ship`.
+5. **Verify publication.** Check `gh run list --workflow release.yml --limit 3` and report the workflow and GitHub Release URLs. Verify npm distribution tags for the CLI and Pi extension.
+   - Candidates publish to npm `next` as GitHub prereleases. Verify `latest` stayed on stable. Skip Homebrew and website announcements.
+   - Stable releases publish to npm `latest` and include the Homebrew formula. Remind the user to update `ael-site`'s `web/content/releases.json`.

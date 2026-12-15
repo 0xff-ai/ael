@@ -74,6 +74,20 @@ describe('release helpers', () => {
     ).toEqual([]);
   });
 
+  it('keeps candidate notes under Unreleased while checking full package versions', () => {
+    const version = '0.4.0-rc.1';
+    const candidate = {
+      version,
+      cargoToml: bumpCargoToml(SAMPLE_CARGO, version),
+      npmPackageJson: bumpNpmPackageJson(SAMPLE_NPM, version),
+      piPackageJson: bumpNpmPackageJson(SAMPLE_PI_NPM, version),
+      changelog: SAMPLE_CHANGELOG.replace('## [Unreleased]', '## [Unreleased]\n\n- New feature.'),
+    };
+    expect(validateReleaseFiles(candidate)).toEqual([]);
+    expect(validateReleaseFiles({ ...candidate, piPackageJson: SAMPLE_PI_NPM })).toHaveLength(1);
+    expect(validateReleaseFiles({ ...candidate, changelog: '' })).not.toEqual([]);
+  });
+
   it('reports mismatches when changelog, pi-ael, or optionalDependencies are out of sync', () => {
     const errors = validateReleaseFiles({
       version: '0.3.0',
