@@ -11,7 +11,7 @@ use clap::{Args, ValueEnum};
 use fs_err as fs;
 use indicatif::{ProgressBar, ProgressDrawTarget, ProgressStyle};
 use inquire::ui::{Attributes, Color, RenderConfig, StyleSheet, Styled};
-use inquire::{Confirm, InquireError, Select};
+use inquire::{Confirm, InquireError, MultiSelect, Select};
 use itertools::Itertools as _;
 use owo_colors::{OwoColorize, Stream, Style};
 
@@ -22,7 +22,7 @@ use crate::daemon::{
 };
 use crate::hook::{State, statuses};
 use crate::install::apply_changes;
-use crate::skill::{self, SkillPlan};
+use crate::skill::{self, SkillDestination, SkillPlan};
 use crate::{DEFAULT_SERVE_PORT, USAGE_OR_LOOKUP_EXIT_CODE};
 
 /// 54x6 flush solid vertical-bar rendition of the AEL wordmark (`web/src/wordmark.json`).
@@ -43,9 +43,10 @@ pub(crate) struct SetupArgs {
     non_interactive: bool,
     /// Install the agent skills for detected harnesses, for all supported harnesses, or not at all.
     ///
+    /// Interactive setup prompts when omitted; `--non-interactive` defaults to `auto`.
     /// Hooks are separate: see `ael hook install`.
-    #[arg(long, value_enum, default_value = "auto")]
-    skills: SkillMode,
+    #[arg(long, value_enum)]
+    skills: Option<SkillMode>,
     /// Skip the Workbench prompt. Implied by --non-interactive.
     #[arg(long)]
     no_serve: bool,
@@ -208,8 +209,10 @@ fn run_wizard(root: &Path, args: SetupArgs) -> Result<ExitCode> {
     }
     let has_spec = workspace.has_spec();
     let skills = match args.skills {
-        SkillMode::None => SkillPlan::default(),
-        mode => SkillPlan::install(&root, mode == SkillMode::All)?,
+        Some(SkillMode::None) => SkillPlan::default(),
+        Some(mode) => SkillPlan::install(&root, mode == SkillMode::All)?,
+        None if args.non_interactive => SkillPlan::install(&root, false)?,
+        None => SkillPlan::install_to(&root, &choose_skills(&root, render)?)?,
     };
     for note in &skills.notes {
         println!("{note}");
@@ -276,6 +279,30 @@ fn run_wizard(root: &Path, args: SetupArgs) -> Result<ExitCode> {
         })?;
     }
     Ok(ExitCode::SUCCESS)
+}
+
+fn claude_on_machine() -> bool {
+    let home = std::env::var_os("HOME").filter(|value| !value.is_empty());
+    #[cfg(windows)]
+    let home = home.or_else(|| std::env::var_os("USERPROFILE").filter(|value| !value.is_empty()));
+    crate::doctor::on_path("claude")
+        || home.is_some_and(|dir| Path::new(&dir).join(".claude").symlink_metadata().is_ok())
+}
+
+fn choose_skills(root: &Path, render: RenderConfig<'_>) -> Result<Vec<SkillDestination>> {
+    let defaults: &[usize] = if skill::has_claude_cue(root) || claude_on_machine() {
+        &[0, 1]
+    } else {
+        &[0]
+    };
+    Ok(MultiSelect::new(
+        "Install agent skills for:",
+        vec![SkillDestination::Agents, SkillDestination::ClaudeCode],
+    )
+    .with_default(defaults)
+    .with_help_message("Space to toggle, Enter to continue")
+    .with_render_config(render)
+    .prompt()?)
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -391,11 +418,16 @@ impl Report<'_> {
         row(out, "Code", &code)?;
         row(out, "Spec", &self.spec.to_string())?;
         let agents = if self.agents.is_empty() {
-            if self.skills.is_empty() {
-                "none detected".to_owned()
-            } else {
-                "none detected (installed shared .agents/skills)".to_owned()
+            match (
+                self.skills.iter().any(|path| path.starts_with(".agents/")),
+                self.skills.iter().any(|path| path.starts_with(".claude/")),
+            ) {
+                (false, false) => "none detected",
+                (true, false) => "none detected (installed shared .agents/skills)",
+                (false, true) => "none detected (installed .claude/skills)",
+                (true, true) => "none detected (installed .agents/skills and .claude/skills)",
             }
+            .to_owned()
         } else {
             self.agents
                 .iter()
@@ -423,7 +455,8 @@ impl Report<'_> {
             .agents
             .iter()
             .any(|agent| agent.kind == AgentKind::ClaudeCode)
-            || hooks.claude_code.state != State::Missing;
+            || hooks.claude_code.state != State::Missing
+            || self.skills.iter().any(|path| path.starts_with(".claude/"));
         let global_pi = crate::hook::pi_status(root, true);
         let pi = if hooks.pi.state != State::Missing {
             Some((&hooks.pi, "ael hook install pi"))

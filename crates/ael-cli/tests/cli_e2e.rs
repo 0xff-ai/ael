@@ -1316,7 +1316,15 @@ fn skill_reference_and_project_lifecycle() {
     let run = |args: &[&str]| ael_stdout(repo.root(), args);
     let list = run(&["skill", "list"]);
     assert_eq!(list.lines().count(), 4);
+    let auto_preview = run(&["skill", "install", "--dry-run"]);
+    assert!(
+        auto_preview.contains("Skipped .claude/skills/") && auto_preview.contains("--all"),
+        "{auto_preview}"
+    );
+    assert!(auto_preview.contains(".agents/skills/ael-init/SKILL.md"));
+    assert!(!auto_preview.contains(".claude/skills/ael-init/SKILL.md"));
     let preview = run(&["skill", "install", "--all", "--dry-run"]);
+    assert!(!preview.contains("Skipped .claude/skills/"), "{preview}");
     assert!(!repo.path(".agents").exists());
     assert!(!repo.path(".claude").exists());
     run(&["skill", "install", "--all"]);
@@ -1342,7 +1350,9 @@ fn skill_reference_and_project_lifecycle() {
             assert_eq!(run(&args), source);
         }
     }
-    assert_eq!(run(&["skill", "install"]).matches("unchanged").count(), 8);
+    let refresh = run(&["skill", "install"]);
+    assert!(!refresh.contains("Skipped .claude/skills/"), "{refresh}");
+    assert_eq!(refresh.matches("unchanged").count(), 8);
     assert_eq!(
         run(&["skill", "uninstall", "--dry-run"])
             .matches("would remove")
@@ -3279,6 +3289,7 @@ fn setup_reuses_a_running_http_workbench() {
         &["--skills", "none"],
         &[("Open in Workbench", "localhost\r")],
         false,
+        None,
     );
     assert!(
         shown.contains(&format!("Workbench is already running at http://{addr}")),
@@ -3297,6 +3308,7 @@ fn setup_distinguishes_an_api_only_server_from_the_workbench() {
         &["--skills", "none"],
         &[("Open in Workbench", "localhost\r")],
         false,
+        None,
     );
     assert!(
         shown.contains("The Workbench page is unavailable"),
@@ -3408,7 +3420,7 @@ fn setup_non_interactive_respects_no_color_at_a_terminal() {
 #[test]
 fn setup_styles_a_color_terminal() {
     let repo = setup_repo_with_source();
-    let shown = setup_at_terminal(&repo, &["--no-serve"], &["\r"], true);
+    let shown = setup_at_terminal(&repo, &["--no-serve"], &["\r", "\r"], true);
     assert!(shown.contains("\x1b[32mok"), "{shown:?}");
     assert!(shown.contains("Scanning repository AST..."), "{shown:?}");
     assert!(
@@ -3423,7 +3435,7 @@ fn setup_cancels_before_writing() {
         let repo = setup_repo_with_source();
         let shown = setup_at_terminal(&repo, &["--no-serve"], &[cancel], false);
         assert!(shown.contains("Setup stopped."), "{shown}");
-        for path in [".ael", ".agents", ".git/hooks/pre-commit"] {
+        for path in [".ael", ".agents", ".claude", ".git/hooks/pre-commit"] {
             assert!(
                 !repo.path(path).exists(),
                 "setup wrote {path} before cancellation\n{shown}"
@@ -3436,7 +3448,7 @@ fn setup_cancels_before_writing() {
 fn setup_previews_integrations_and_declining_apply_writes_nothing() {
     let repo = setup_repo_with_source();
     repo.write("CLAUDE.md", "Project instructions\n");
-    let shown = setup_at_terminal(&repo, &["--no-serve"], &["n\r"], false);
+    let shown = setup_at_terminal(&repo, &["--no-serve"], &["\r", "n\r"], false);
     for expected in [
         "Agentic Engineering Language (AEL)",
         "Intent",
@@ -3445,6 +3457,7 @@ fn setup_previews_integrations_and_declining_apply_writes_nothing() {
         "Reasoning",
         "Coding agents write code faster than people can understand it.",
         "What setup will do",
+        "Install agent skills for:",
         "Step 2: Planned changes",
         ".agents/skills/ael-init/SKILL.md",
         ".claude/skills/ael-code/SKILL.md",
@@ -3476,7 +3489,7 @@ fn setup_previews_integrations_and_declining_apply_writes_nothing() {
 #[test]
 fn setup_initializes_and_hands_off_at_a_terminal() {
     let repo = setup_repo_with_source();
-    let shown = setup_at_terminal(&repo, &[], &["\r"], false);
+    let shown = setup_at_terminal(&repo, &[], &["\r", "\r"], false);
     assert!(shown.contains("X-ray"), "{shown}");
     assert!(shown.contains("Findings"), "{shown}");
     assert!(
@@ -3488,14 +3501,60 @@ fn setup_initializes_and_hands_off_at_a_terminal() {
     assert!(!shown.contains("Open in Workbench"), "{shown}");
     assert!(repo.path(".ael/kcl.mod").is_file());
     assert!(!repo.path(".ael/system.k").exists());
+    assert!(repo.path(".agents/skills/ael-init/SKILL.md").is_file());
+    assert!(!repo.path(".claude").exists());
+
+    // Toggling Claude Code on in a fresh repo installs both skill sets and offers its hook.
+    let toggled = setup_repo_with_source();
+    let shown = setup_at_terminal(&toggled, &["--no-serve"], &["\x1b[B \r", "\r"], false);
+    assert!(
+        shown.contains("none detected (installed .agents/skills and .claude/skills)"),
+        "{shown}"
+    );
+    assert!(shown.contains("ael hook install claude-code"), "{shown}");
+    assert!(toggled.path(".claude/skills/ael-code/SKILL.md").is_file());
+
+    // Machine-level ~/.claude pre-checks Claude Code automatically in a fresh repo.
+    let machine_claude = setup_repo_with_source();
+    let home = tempfile::tempdir().unwrap();
+    fs::create_dir(home.path().join(".claude")).unwrap();
+    let shown = drive_setup_terminal(
+        &machine_claude,
+        &["--no-serve"],
+        &[
+            ("Install agent skills for:", "\r"),
+            ("Apply these changes?", "\r"),
+        ],
+        false,
+        Some(home.path()),
+    );
+    assert!(
+        shown.contains(".claude/skills/ael-code/SKILL.md")
+            && machine_claude
+                .path(".claude/skills/ael-code/SKILL.md")
+                .is_file(),
+        "{shown}"
+    );
+
+    // Explicit --skills skips the interactive skill picker.
+    let explicit = setup_repo_with_source();
+    let shown = drive_setup_terminal(
+        &explicit,
+        &["--no-serve", "--skills", "auto"],
+        &[("Apply these changes?", "\r")],
+        false,
+        None,
+    );
+    assert!(!shown.contains("Install agent skills for:"), "{shown}");
+    assert!(!explicit.path(".claude").exists());
 }
 
 fn setup_at_terminal(repo: &TestRepo, args: &[&str], keys: &[&str], color: bool) -> String {
-    let steps: Vec<_> = ["Apply these changes?"]
+    let steps: Vec<_> = ["Install agent skills for:", "Apply these changes?"]
         .into_iter()
         .zip(keys.iter().copied())
         .collect();
-    drive_setup_terminal(repo, args, &steps, color)
+    drive_setup_terminal(repo, args, &steps, color, None)
 }
 
 fn drive_setup_terminal(
@@ -3503,6 +3562,7 @@ fn drive_setup_terminal(
     args: &[&str],
     steps: &[(&str, &str)],
     color: bool,
+    home: Option<&Path>,
 ) -> String {
     use rustix::pty::{OpenptFlags, grantpt, openpt, ptsname, unlockpt};
     use std::io::Read as _;
@@ -3515,6 +3575,25 @@ fn drive_setup_terminal(
             let _ = self.0.kill();
             let _ = self.0.wait();
         }
+    }
+
+    let isolated = tempfile::tempdir().unwrap();
+    let default_home = isolated.path().join("home");
+    let home = match home {
+        Some(dir) => dir,
+        None => {
+            fs::create_dir(&default_home).unwrap();
+            &default_home
+        }
+    };
+    let bin = isolated.path().join("bin");
+    fs::create_dir(&bin).unwrap();
+    if let Some(paths) = std::env::var_os("PATH")
+        && let Some(git) = std::env::split_paths(&paths)
+            .map(|dir| dir.join("git"))
+            .find(|path| path.is_file())
+    {
+        std::os::unix::fs::symlink(git, bin.join("git")).unwrap();
     }
 
     let flags = OpenptFlags::RDWR | OpenptFlags::NOCTTY;
@@ -3539,6 +3618,8 @@ fn drive_setup_terminal(
     command
         .arg("setup")
         .args(args)
+        .env("HOME", home)
+        .env("PATH", &bin)
         .env("TERM", "xterm-256color")
         .env("GIT_CONFIG_GLOBAL", "/dev/null")
         .env("GIT_CONFIG_NOSYSTEM", "1")
