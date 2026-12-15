@@ -600,13 +600,18 @@ impl<'a> BoundWorkspace<'a> {
             && self.file_anchors_resolve()
     }
 
-    /// Compute public symbol coverage using [`ael_ast::SymbolSpan::is_public_declaration`] and
-    /// this workspace's memoized ownership bindings.
+    /// Compute production file ownership and public symbol anchoring coverage using
+    /// [`ael_ast::SymbolSpan::is_public_declaration`] and this workspace's memoized bindings.
     #[must_use]
     pub fn coverage(&self) -> CoverageSummary {
         let mut coverage = CoverageSummary::default();
         for (file, scopes) in &self.ownership.scopes {
+            let file_owned = !self.file_components(file).is_empty();
             let module_owned = !scopes.is_empty();
+            coverage.total_files += 1;
+            if file_owned {
+                coverage.owned_files += 1;
+            }
             for span in self
                 .index
                 .file(file)
@@ -614,7 +619,11 @@ impl<'a> BoundWorkspace<'a> {
                 .filter(|span| span.is_public_declaration())
             {
                 coverage.total_public_symbols += 1;
-                if module_owned || self.has_concrete_owner(span) {
+                let anchored = self.has_concrete_owner(span);
+                if anchored {
+                    coverage.anchored_public_symbols += 1;
+                }
+                if module_owned || anchored {
                     coverage.modeled_public_symbols += 1;
                 }
             }
@@ -1140,12 +1149,9 @@ impl<'a> BoundWorkspace<'a> {
         if langs.len() == 1
             && let Some(lang) = langs.iter().next().copied()
         {
-            format!(
-                "public {} symbols covered by component ownership or explicit anchors",
-                lang.display_name()
-            )
+            format!("public {} symbols explicitly anchored", lang.display_name())
         } else {
-            "public source symbols covered by component ownership or explicit anchors".to_string()
+            "public source symbols explicitly anchored".to_string()
         }
     }
 }

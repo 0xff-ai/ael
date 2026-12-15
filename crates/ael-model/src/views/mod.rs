@@ -72,11 +72,25 @@ impl CheckPhases {
     }
 }
 
-/// Coverage of public declarations in the indexed production source.
+/// Coverage of indexed production source files and public declarations.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct CoverageSummary {
+    /// Production source files assigned to at least one component via `owns` or concrete anchors.
+    #[serde(default)]
+    #[cfg_attr(feature = "schema", schemars(required))]
+    pub owned_files: usize,
+    /// Total indexed production source files in scope.
+    #[serde(default)]
+    #[cfg_attr(feature = "schema", schemars(required))]
+    pub total_files: usize,
+    /// Public declarations explicitly anchored via `impl.Bind.code` (`impl.symbol(...)`).
+    #[serde(default)]
+    #[cfg_attr(feature = "schema", schemars(required))]
+    pub anchored_public_symbols: usize,
+    /// Public declarations in owned files or explicitly anchored.
     pub modeled_public_symbols: usize,
+    /// Total public declarations participating in coverage checks.
     pub total_public_symbols: usize,
 }
 
