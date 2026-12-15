@@ -29,7 +29,7 @@ impl RuleRunner<'_> {
                         let Some(cmp_owner) = self.graph.owning_component(&st_key) else {
                             continue;
                         };
-                        if cmp_op == cmp_owner {
+                        if self.graph.component_ancestors(&cmp_op).contains(&cmp_owner) {
                             continue;
                         }
                         let violates = if is_write {
@@ -64,7 +64,9 @@ impl RuleRunner<'_> {
                             let Some(cmp_owner) = self.graph.owning_component(&st_key) else {
                                 continue;
                             };
-                            if *key != cmp_owner && st.access == StateAccess::OwnerOnly {
+                            if !self.graph.component_ancestors(key).contains(&cmp_owner)
+                                && st.access == StateAccess::OwnerOnly
+                            {
                                 self.emit(
                                     Rule::ArchStateAccess,
                                     format!(

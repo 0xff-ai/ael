@@ -230,7 +230,7 @@ define_rules! {
     ArchStateAccess => {
         slug: "arch/state-access",
         category: Arch,
-        statement: "Fires when an operation of another component reads `owner_only` state or writes state that is not `shared_write`, or when a component lists another component's `owner_only` state in `uses` parts.",
+        statement: "Fires when an operation outside the owning component's subtree reads `owner_only` state or writes state that is not `shared_write`, or when a component outside the owner's subtree lists `owner_only` state in `uses` parts.",
         fix: "Replace direct foreign state access with an operation call exposed by the owning component.",
         escalate: "Escalate if `State.access` should legitimately be widened to `shared_read` or `shared_write`.",
     },

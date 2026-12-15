@@ -2835,3 +2835,101 @@ fn declared_gap_leaves_the_bounded_measure_and_verifier_count_independent() {
         ["measure.p99"]
     );
 }
+
+#[test]
+fn arch_state_access_allows_owner_subtree_descendants_and_blocks_siblings_and_parents() {
+    let g = Scn::new()
+        .cmp("control_plane")
+        .cmp_with(
+            "store",
+            json!({
+                "parent": rc("control_plane"),
+                "uses": [{ "target": rc("control_plane"), "parts": [rs("control_plane_db")] }]
+            }),
+        )
+        .cmp_with("store_sql", json!({ "parent": rc("store") }))
+        .cmp_with("http_api", json!({ "parent": rc("control_plane") }))
+        .cmp_with(
+            "external_svc",
+            json!({
+                "uses": [{ "target": rc("control_plane"), "parts": [rs("control_plane_db")] }]
+            }),
+        )
+        .entity(
+            K::State,
+            "control_plane_db",
+            json!({ "component": rc("control_plane"), "form": "store", "access": "owner_only" }),
+        )
+        .entity(
+            K::State,
+            "control_plane_cfg",
+            json!({ "component": rc("control_plane"), "form": "store", "access": "shared_read" }),
+        )
+        .entity(
+            K::State,
+            "store_cache",
+            json!({ "component": rc("store"), "form": "cache", "access": "owner_only" }),
+        )
+        // Allowed: child and grandchild reading/writing ancestor's owner_only and shared_read state.
+        .entity(
+            K::Operation,
+            "store_write_db",
+            json!({
+                "component": rc("store"),
+                "reads": [rs("control_plane_db")],
+                "writes": [rs("control_plane_db"), rs("control_plane_cfg")]
+            }),
+        )
+        .entity(
+            K::Operation,
+            "sql_migrate_db",
+            json!({
+                "component": rc("store_sql"),
+                "reads": [rs("control_plane_db")],
+                "writes": [rs("control_plane_db")]
+            }),
+        )
+        // Blocked: sibling reading/writing another sibling's owner_only state.
+        .entity(
+            K::Operation,
+            "http_reads_store_cache",
+            json!({
+                "component": rc("http_api"),
+                "reads": [rs("store_cache")]
+            }),
+        )
+        // Blocked: parent accessing a child's owner_only state (preserves child encapsulation).
+        .entity(
+            K::Operation,
+            "parent_reads_child_cache",
+            json!({
+                "component": rc("control_plane"),
+                "reads": [rs("store_cache")]
+            }),
+        )
+        // Blocked: unrelated external component reading owner_only or writing shared_read.
+        .entity(
+            K::Operation,
+            "ext_touches_db",
+            json!({
+                "component": rc("external_svc"),
+                "reads": [rs("control_plane_db")],
+                "writes": [rs("control_plane_cfg")]
+            }),
+        )
+        .build();
+
+    let offenders = g.entities_with(Rule::ArchStateAccess);
+    assert_eq!(
+        offenders,
+        vec![
+            "component.external_svc",
+            "operation.ext_touches_db",
+            "operation.ext_touches_db",
+            "operation.http_reads_store_cache",
+            "operation.parent_reads_child_cache",
+        ],
+        "unexpected arch/state-access diagnostics: {:?}",
+        g.diagnostics
+    );
+}
