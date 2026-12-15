@@ -23,6 +23,7 @@ Cut a new version of AEL end-to-end with an interactive changelog review and str
 4. **Confirm and ship.** Show the version, `git status -sb`, and `git diff --stat`. Expect only the four version files plus CHANGELOG.md for stable releases. After explicit confirmation, run `mise run release:cut -- <VERSION> --ship`.
 5. **Verify publication.** Check `gh run list --workflow release.yml --limit 3` and report the workflow and GitHub Release URLs. Tag pushes skip npm publishing. Only a manual dispatch on a release tag with `publish_npm` enabled publishes npm packages.
    - Download the release into an empty directory with `gh release download "$TAG" -R 0xff-ai/ael`. Check the five platform archives and WASM with `sha256sum -c SHA256SUMS`. Run `gh attestation verify "$file" -R 0xff-ai/ael` for each archive and the WASM.
-   - Use `docker buildx imagetools inspect` to confirm `ghcr.io/0xff-ai/ael:${TAG#v}` includes linux/amd64 and linux/arm64 and matches the channel digest. Verify with `gh attestation verify "oci://ghcr.io/0xff-ai/ael:${TAG#v}" -R 0xff-ai/ael`.
+   - Verify `sign-macos` succeeded in the `release` environment (Developer ID Application signature and Apple notarization `Accepted` for both macOS targets).
+   - Use `docker buildx imagetools inspect` to confirm `ghcr.io/0xff-ai/ael:${TAG#v}` includes linux/amd64 and linux/arm64 and matches the channel digest. Verify with `gh attestation verify "oci://ghcr.io/0xff-ai/ael:${TAG#v}" -R 0xff-ai/ael --bundle-from-oci`.
    - Candidates are GitHub prereleases and use `next`. Verify `latest` remains unchanged. Skip Homebrew and website announcements.
    - Stable releases use `latest` and include the Homebrew formula. Remind the user to update `ael-site`'s `web/content/releases.json`.
