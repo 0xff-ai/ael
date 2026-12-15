@@ -51,6 +51,10 @@ pub struct AelManifestConfig {
     /// Built-in opt-in packs enabled for this workspace (e.g. `["security"]`).
     #[serde(default)]
     pub packs: Vec<String>,
+    /// Repo-relative globs for non-AST assets (e.g. `["**/*.sql", "**/*.svelte"]`) that must
+    /// match at least one component `owns` glob (`bind/unowned-file`).
+    #[serde(default)]
+    pub track_assets: Vec<String>,
 }
 
 /// Typed representation of `<ael_dir>/kcl.mod` (`[dependencies]` and optional `[ael]`).

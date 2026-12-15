@@ -391,6 +391,11 @@ impl<'a> BoundWorkspace<'a> {
         self
     }
 
+    pub(crate) fn is_path_ignored(&self, path: &str) -> bool {
+        self.path_ignore
+            .is_some_and(|ignore| ignore.is_ignored(path))
+    }
+
     fn build_internal(
         repo_root: Option<&'a Path>,
         graph: &'a Graph,

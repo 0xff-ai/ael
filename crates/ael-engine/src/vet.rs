@@ -10,7 +10,7 @@ use std::path::Path;
 
 use ael_ast::model::ImportRoute;
 use ael_ast::paths::dir_of;
-use ael_ast::{IgnoreFilter, LanguageId, SymbolIndex, normalize_repo_path};
+use ael_ast::{CompiledGlobSet, IgnoreFilter, LanguageId, SymbolIndex, normalize_repo_path};
 use ael_model::{EntityKey, EntityKind, Graph, Workspace};
 use itertools::Itertools as _;
 use serde::{Deserialize, Serialize};
@@ -743,6 +743,45 @@ impl VetReport {
                     }
                 }
                 file_owners.insert(file.to_owned(), owners);
+            }
+        }
+        if !ws.track_assets.is_empty() {
+            let tracked = CompiledGlobSet::compile(&ws.track_assets);
+            for file in bound.repo_files().paths() {
+                if index.contains_file(file)
+                    || bound.is_path_ignored(file)
+                    || !tracked.is_match(file)
+                {
+                    continue;
+                }
+                let owners: Vec<String> = bound
+                    .primary_file_components(file)
+                    .into_iter()
+                    .map(|k| k.id.as_str().to_owned())
+                    .collect();
+                if owners.is_empty() {
+                    unowned_list.push(file.to_owned());
+                } else {
+                    owned_files += 1;
+                    for owner in &owners {
+                        *primary_owned_counts.entry(owner.clone()).or_insert(0) += 1;
+                    }
+                    let all_owners: Vec<EntityKey> =
+                        bound.file_components(file).into_iter().cloned().collect();
+                    if all_owners.len() > 1 && has_unrelated_owners(&all_owners) {
+                        let all_ids: Vec<String> = all_owners
+                            .iter()
+                            .map(|k| k.id.as_str().to_owned())
+                            .collect();
+                        if focus_set.is_empty() || all_ids.iter().any(|o| focus_set.contains(o)) {
+                            multi_owned_all.push(MultiOwnedFile {
+                                file: file.to_owned(),
+                                components: all_ids,
+                            });
+                        }
+                    }
+                    file_owners.insert(file.to_owned(), owners);
+                }
             }
         }
 

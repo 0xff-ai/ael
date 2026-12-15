@@ -450,6 +450,7 @@ impl WorkspaceLayout {
             active_changes,
             packs: prepared.enabled_packs,
             ignore: prepared.layout.manifest.ael.ignore,
+            track_assets: prepared.layout.manifest.ael.track_assets,
         };
         relativize_workspace_locs(&mut ws, &prepared.layout.ael_dir);
         Ok(ws)
