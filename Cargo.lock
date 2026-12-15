@@ -10,7 +10,7 @@ checksum = "320119579fcad9c21884f5c4861d16174d0e06250625266f50fe6898340abefa"
 
 [[package]]
 name = "ael-ast"
-version = "0.3.0-rc.1"
+version = "0.3.0-rc.2"
 dependencies = [
  "ael-testkit",
  "anyhow",
@@ -38,7 +38,7 @@ dependencies = [
 
 [[package]]
 name = "ael-cli"
-version = "0.3.0-rc.1"
+version = "0.3.0-rc.2"
 dependencies = [
  "ael-engine",
  "ael-model",
@@ -73,7 +73,7 @@ dependencies = [
 
 [[package]]
 name = "ael-engine"
-version = "0.3.0-rc.1"
+version = "0.3.0-rc.2"
 dependencies = [
  "ael-ast",
  "ael-kcl",
@@ -105,7 +105,7 @@ dependencies = [
 
 [[package]]
 name = "ael-kcl"
-version = "0.3.0-rc.1"
+version = "0.3.0-rc.2"
 dependencies = [
  "ael-model",
  "ael-testkit",
@@ -129,7 +129,7 @@ dependencies = [
 
 [[package]]
 name = "ael-model"
-version = "0.3.0-rc.1"
+version = "0.3.0-rc.2"
 dependencies = [
  "derive_more",
  "hegeltest",
@@ -145,7 +145,7 @@ dependencies = [
 
 [[package]]
 name = "ael-testkit"
-version = "0.3.0-rc.1"
+version = "0.3.0-rc.2"
 dependencies = [
  "gix",
  "tempfile",
@@ -153,7 +153,7 @@ dependencies = [
 
 [[package]]
 name = "ael-wasm"
-version = "0.3.0-rc.1"
+version = "0.3.0-rc.2"
 dependencies = [
  "ael-engine",
  "ael-kcl",
