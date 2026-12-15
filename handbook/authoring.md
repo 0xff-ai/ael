@@ -30,7 +30,8 @@ Group operations that share preconditions, effects, failure behavior and orderin
 Use optional fields where they change a check or explain a consequence. Omit parameter types the signature already gives you.
 
 - Name the interface a dependency crosses in `Use.via` and the target's operations, state or settings it relies on in `Use.parts`. An import alone establishes neither.
-- Link a prohibition to its governing constraint, invariant or decision with `Forbid.per`. Use `reason` for a local explanation.
+- Link a prohibition to its governing constraint, invariant or decision with `Forbid.per`. Use `reason` for a local explanation. Check whether pure foundation or primitive components intentionally forbid upward imports into application or runtime layers, especially where an umbrella header or flat package could otherwise pull higher layers in silently.
+- Declare `effects = { forbids = ["blocking", "io"] }` (or `["network"]`) alongside positive `effects` when an event-loop, async or real-time hot-path operation must stay free of synchronous I/O or blocking calls.
 - Trace a `Flow` when ordering across operations matters. Point `Step.on_error` to the operation or flow that handles failure.
 
 ## Conditions and failure

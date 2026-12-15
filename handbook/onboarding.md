@@ -25,7 +25,7 @@ Set `scope = [ref.component("<id>")]` on subsystem-local invariants so `ael map`
 3. Run `ael init` if needed. Draft components and `owns` globs in `.ael/system.k`. Use `[ael] ignore` to exempt generated, vendored and test files from production ownership. Ignored tests stay indexed for symbol verifiers.
 4. Run `ael vet` after each revision. Resolve unowned files and overlapping owners first. Trace a sample import to its use before declaring a dependency. A declared edge missing from the index could be stale, indirect or resolved at runtime.
 5. Check `ael vet --section cochange` and `ael vet --section cohesion` for files that move together or belong elsewhere. Recheck your sample after moving a boundary.
-6. Explain each intended prohibition with a `reason` or a governing rule in `Forbid.per`. A one-way dependency alone tells you little about the cost of the reverse edge. Run `ael check` to exercise the rule.
+6. Explain each intended prohibition with a `reason` or a governing rule in `Forbid.per`. A one-way dependency alone tells you little about the cost of the reverse edge, while leaf foundation components (allocators, containers, codecs) often warrant upward `forbids` so umbrella headers or flat packages never pull runtime state into reusable primitives. Run `ael check` to exercise the rule.
 
 For a flat package, run `ael scan --group-by file` and partition ownership by responsibility. In a Go package at the repository root, consensus might own `[impl.glob("raft_*.go"), impl.glob("log.go")]` and transport might own `[impl.glob("rpc_*.go")]`. Give each new file a deliberate owner. Write globs relative to the repository root with `/` separators even on Windows, for example `src/raft_*.go`.
 

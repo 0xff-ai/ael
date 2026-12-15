@@ -193,7 +193,7 @@ fn advisory(slug: &str) -> Option<&'static str> {
             "No `when` gate refers to this config. Check which guarantees depend on its value."
         }
         "vet/sole-file-evidence" => {
-            "One whole file supplies all evidence for a claim. Compare its assertions with `ael vet --section evidence`."
+            "One whole file supplies all evidence for a claim where symbol or label anchors exist, or without a stated purpose. Compare its assertions with `ael vet --section evidence`."
         }
         _ => {
             return DepthAdvisory::TABLE

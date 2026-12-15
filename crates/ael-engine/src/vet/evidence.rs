@@ -1,8 +1,9 @@
 //! Informational questions about declared obligations and their supporting evidence.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::path::Path;
 
-use ael_ast::normalize_repo_path;
+use ael_ast::{LanguageId, normalize_repo_path};
 use ael_model::views::contract::UnverifiedGap;
 use ael_model::{
     ConfigGateSpec, EdgeRel, EntityKey, EntityKind, Graph, ParsedBound, Rule, VerifierRef,
@@ -99,7 +100,7 @@ impl Review {
             .filter(|finding| finding.rule == Rule::BindMissingVerifier)
             .filter_map(|finding| finding.entity)
             .collect();
-        let mut files = BTreeMap::<String, Vec<FileClaim>>::new();
+        let mut files = BTreeMap::<String, (Vec<FileClaim>, bool)>::new();
         for &key in &subjects {
             match key.kind {
                 EntityKind::Invariant
@@ -121,17 +122,24 @@ impl Review {
                 }
                 _ => {}
             }
-            if let Some((file, claim)) = file_claim(graph, key, &mut questions) {
-                files.entry(file).or_default().push(claim);
+            if let Some((file, claim, all_purposed)) = file_claim(graph, key, &mut questions) {
+                let entry = files.entry(file).or_insert_with(|| (Vec::new(), true));
+                entry.0.push(claim);
+                entry.1 &= all_purposed;
             }
         }
         let evidence = files
             .into_iter()
-            .map(|(file, claims)| {
-                questions.push(Question::SoleFileEvidence {
-                    file: file.clone(),
-                    obligations: claims.len(),
-                });
+            .map(|(file, (claims, all_purposed))| {
+                // Non-AST test files (.tcl, .sh, .sql) expose neither symbol nor @ael-label
+                // anchors, so whole-file bindings with explicit purposes are already as
+                // narrow as AEL can anchor.
+                if LanguageId::from_path(Path::new(&file)).is_some() || !all_purposed {
+                    questions.push(Question::SoleFileEvidence {
+                        file: file.clone(),
+                        obligations: claims.len(),
+                    });
+                }
                 FileEvidence { file, claims }
             })
             .collect();
@@ -178,9 +186,10 @@ fn file_claim(
     graph: &Graph,
     key: &EntityKey,
     questions: &mut Vec<Question>,
-) -> Option<(String, FileClaim)> {
+) -> Option<(String, FileClaim, bool)> {
     let mut file = None;
     let mut purposes = BTreeSet::new();
+    let mut all_purposed = true;
     let mut eligible = EntityKind::OBLIGATIONS.contains(&key.kind);
     // Even mixed evidence needs a question for each file binding without a purpose.
     for verifier in graph.verifier_refs(key) {
@@ -190,10 +199,13 @@ fn file_claim(
         };
         let path = normalize_repo_path(&anchor.path);
         match anchor.purpose.as_deref().map(str::trim) {
-            None | Some("") => questions.push(Question::MissingFilePurpose {
-                entity: key.clone(),
-                file: path.to_string(),
-            }),
+            None | Some("") => {
+                all_purposed = false;
+                questions.push(Question::MissingFilePurpose {
+                    entity: key.clone(),
+                    file: path.to_string(),
+                });
+            }
             Some(purpose) => {
                 purposes.insert(purpose);
             }
@@ -236,5 +248,6 @@ fn file_claim(
             errors,
             purposes: purposes.into_iter().map(str::to_owned).collect(),
         },
+        all_purposed,
     ))
 }
