@@ -1,6 +1,7 @@
 use std::collections::BTreeSet;
 use std::str::FromStr;
 
+use rstest::rstest;
 use serde_json::{Map, Value, json};
 
 use crate::entity::{FiniteF64, UsePart};
@@ -2836,4 +2837,67 @@ fn declared_gap_leaves_the_bounded_measure_and_verifier_count_independent() {
         graph.entities_with(Rule::LintUnverifiedMeasure),
         ["measure.p99"]
     );
+}
+
+#[rstest]
+#[case::layered(vec![
+    ("caller_root", json!({ "forbids": [
+        { "target": rc("target_root"), "reason": "Parent broad" },
+        { "target": rc("target_leaf"), "reason": "Parent specific" }
+    ] })),
+    ("caller_child", json!({ "parent": rc("caller_root"), "forbids": [
+        { "target": rc("target_root"), "reason": "Child broad" }
+    ] })),
+    ("caller_grandchild", json!({ "parent": rc("caller_child") })),
+    ("caller_sibling", json!({ "parent": rc("caller_root") })),
+    ("caller_override", json!({ "parent": rc("caller_root"), "forbids": [
+        { "target": rc("target_mid"), "reason": "Child mid" },
+        { "target": rc("target_leaf"), "reason": "First exact" },
+        { "target": rc("target_leaf"), "reason": "Duplicate exact" }
+    ] })),
+    ("self_root", json!({ "forbids": [rc("self_root")] })),
+    ("self_child", json!({ "parent": rc("self_root") })),
+    ("target_root", json!({})),
+    ("target_mid", json!({ "parent": rc("target_root") })),
+    ("target_leaf", json!({ "parent": rc("target_mid") })),
+    ("unrelated", json!({})),
+])]
+#[case::cycles(vec![
+    ("first", json!({ "parent": rc("second"), "forbids": [rc("target")] })),
+    ("second", json!({ "parent": rc("first") })),
+    ("target", json!({ "parent": rc("leaf") })),
+    ("leaf", json!({ "parent": rc("target") })),
+])]
+#[case::unresolved(vec![
+    ("orphan", json!({ "parent": rc("missing"), "forbids": [rc("missing")] })),
+    ("target", json!({})),
+])]
+fn direct_forbidden_origin_matches_expansion(#[case] components: Vec<(&str, Value)>) {
+    let graph = Graph::build(
+        components
+            .into_iter()
+            .map(|(id, body)| make_entity(K::Component, id, body))
+            .collect(),
+        Vec::new(),
+    );
+    let expanded = graph.forbidden_component_origins();
+    let mut keys: Vec<_> = graph.entities.keys().cloned().collect();
+    keys.push(key(K::Component, "missing"));
+    keys.push(key(K::Operation, "not_a_component"));
+    for source in &keys {
+        assert_eq!(
+            graph.component_forbids(source).is_empty(),
+            expanded
+                .get(source)
+                .is_none_or(|targets| targets.is_empty()),
+            "{source}",
+        );
+        for target in &keys {
+            assert_eq!(
+                graph.forbidden_component_origin(source, target).as_ref(),
+                expanded.get(source).and_then(|targets| targets.get(target)),
+                "{source} -> {target}",
+            );
+        }
+    }
 }

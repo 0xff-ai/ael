@@ -6,7 +6,7 @@ use std::collections::btree_map::Entry;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
-use ael_ast::{IgnoreFilter, ImportRef, SymbolIndex, SymbolSpan, language_for_path, parse_tree};
+use ael_ast::{IgnoreFilter, ImportRef, SymbolIndex, SymbolSpan, language_for_path};
 use ael_model::{
     Diagnostic, EdgeRel, EntityKey, EntityKind, ForbiddenOrigin, GoverningDecision, Graph, Pinfile,
     Rule, Severity, SourceLoc,
@@ -412,7 +412,6 @@ struct NamedImport<'a> {
 /// holds for one workspace and one set of violating files.
 #[derive(Default)]
 pub(crate) struct PrecedentCache<'a> {
-    forbidden: Option<ForbiddenMap>,
     /// The named imports of each file that imports nothing forbidden.
     named: Option<BTreeMap<&'a str, Vec<NamedImport<'a>>>>,
     /// Each lowercased imported symbol's positions in `named`, in path order.
@@ -420,8 +419,6 @@ pub(crate) struct PrecedentCache<'a> {
     owners: BTreeMap<&'a str, BTreeSet<&'a EntityKey>>,
     components: BTreeMap<*const SymbolSpan, BTreeMap<&'a EntityKey, ImportPrecedence>>,
 }
-
-type ForbiddenMap = BTreeMap<EntityKey, BTreeMap<EntityKey, ForbiddenOrigin>>;
 
 /// Boundary metadata survives waiver evaluation without changing the diagnostic wire format.
 #[derive(Debug, Default)]
@@ -839,18 +836,19 @@ impl BoundWorkspace<'_> {
         diagnostics: &mut Vec<Diagnostic>,
         mut paths: Option<&mut BTreeMap<String, bool>>,
     ) {
-        let forbidden_map = self.graph().forbidden_component_origins();
-        if forbidden_map.is_empty() {
+        if !self.graph().entities.values().any(|entity| {
+            entity
+                .as_component()
+                .is_some_and(|component| !component.forbids.is_empty())
+        }) {
             return;
         }
-
         for file in self.index().parsed_files() {
             let owners = self.file_components(file);
             for (diagnostic, boundary) in self.file_forbidden_imports(
                 file,
                 self.index().file_imports(file),
                 &owners,
-                &forbidden_map,
                 paths.as_deref_mut(),
             ) {
                 imports.insert(&diagnostic, boundary);
@@ -864,12 +862,12 @@ impl BoundWorkspace<'_> {
         file: &str,
         import_spans: impl Iterator<Item = &'s SymbolSpan>,
         owners: &BTreeSet<&EntityKey>,
-        forbidden_map: &ForbiddenMap,
         mut paths: Option<&mut BTreeMap<String, bool>>,
     ) -> Vec<(Diagnostic, ForbiddenBoundary)> {
+        // Resolving an unindexed relative import may probe several paths on disk.
         let sources: Vec<_> = owners
             .iter()
-            .filter_map(|&owner| Some((owner, forbidden_map.get(owner)?)))
+            .map(|&owner| (owner, self.graph().component_forbids(owner)))
             .filter(|(_, forbids)| !forbids.is_empty())
             .collect();
         if sources.is_empty() {
@@ -885,15 +883,18 @@ impl BoundWorkspace<'_> {
             let is_rust_inline = span.import_binding().is_none()
                 && matches!(span.import_ref(), Some(ImportRef::RustPath(_)));
             for (target, hit) in self.import_components_with_paths(span, paths.as_deref_mut()) {
-                for &(source, forbids) in &sources {
-                    let Some(origin) = forbids.get(target).filter(|_| source != target) else {
+                for (source, forbids) in &sources {
+                    if *source == target {
+                        continue;
+                    }
+                    let Some((declared_by, entry)) = forbids.origin(target) else {
                         continue;
                     };
-                    let pair = (source, &origin.declared_by, origin.entry.key());
+                    let pair = (*source, declared_by, entry);
                     if is_rust_inline {
                         ForbiddenHit::record(inline_hits.entry(pair), span, target, hit.clone());
                     } else {
-                        explicit_pairs.insert(pair.clone());
+                        explicit_pairs.insert(pair);
                         ForbiddenHit::record(
                             explicit_hits.entry((pair, span.start_line())),
                             span,
@@ -912,9 +913,9 @@ impl BoundWorkspace<'_> {
             .into_iter()
             .filter(|(pair, _)| !explicit_pairs.contains(pair));
         let mut findings = Vec::new();
-        for ((source, _, _), hit) in explicit.chain(inline) {
+        for ((source, declared_by, entry), hit) in explicit.chain(inline) {
             let target = &hit.target;
-            let origin = &forbidden_map[source][target];
+            let origin = ForbiddenOrigin::from((declared_by, entry));
             let via_suffix = hit.import.route.map_or_else(String::new, |route| {
                 format!(
                     ", re-exported at `{}:{}` from `{}`",
@@ -940,9 +941,7 @@ impl BoundWorkspace<'_> {
                     file: PathBuf::from(file),
                     line: hit.first_line as u64,
                 }));
-            let boundary = ForbiddenBoundary {
-                origin: origin.clone(),
-            };
+            let boundary = ForbiddenBoundary { origin };
             findings.push((diagnostic, boundary));
         }
         findings
@@ -980,24 +979,18 @@ impl BoundWorkspace<'_> {
         let file = loc.file.to_str()?;
         let graph = self.graph();
         let PrecedentCache {
-            forbidden,
             named,
             by_symbol,
             owners,
             components,
         } = cache;
-        let forbids = forbidden
-            .get_or_insert_with(|| graph.forbidden_component_origins())
-            .get(source)?;
+        let forbids = graph.component_forbids(source);
+        let forbidden = |target: &&EntityKey| *target != source && forbids.origin(target).is_some();
         let violating: Vec<_> = self
             .named_imports(file)
             .into_iter()
             .filter(|import| import.span.start_line() as u64 == loc.line)
-            .filter(|import| {
-                self.import_components(import.span)
-                    .keys()
-                    .any(|target| *target != source && forbids.contains_key(*target))
-            })
+            .filter(|import| self.import_components(import.span).keys().any(forbidden))
             .collect();
         let matching_names: BTreeSet<_> = violating
             .iter()
@@ -1060,11 +1053,7 @@ impl BoundWorkspace<'_> {
             let targets = components
                 .entry(std::ptr::from_ref(import.span))
                 .or_insert_with(|| self.import_components(import.span));
-            if targets
-                .keys()
-                .any(|key| *key != source && forbids.contains_key(*key))
-                || !self.declares_all(import.span, &facade_names)
-            {
+            if targets.keys().any(forbidden) || !self.declares_all(import.span, &facade_names) {
                 continue;
             }
             if let Some((target, _)) = targets.iter().find(|(target, precedence)| {
@@ -1102,7 +1091,7 @@ impl BoundWorkspace<'_> {
         let spans = self.index().file_imports(file);
         let path = Path::new(file);
         let mut imports = match language_for_path(path).map(ael_ast::LanguageSpec::language_id) {
-            Some(ael_ast::LanguageId::TypeScript) => self.named_typescript_imports(path, spans),
+            Some(ael_ast::LanguageId::TypeScript) => Self::named_typescript_imports(spans),
             Some(ael_ast::LanguageId::Rust) => spans
                 .filter_map(|span| {
                     let ImportRef::RustPath(specifier) = span.import_ref()? else {
@@ -1148,77 +1137,24 @@ impl BoundWorkspace<'_> {
     }
 
     fn named_typescript_imports<'s>(
-        &self,
-        path: &Path,
         spans: impl Iterator<Item = &'s SymbolSpan>,
     ) -> Vec<NamedImport<'s>> {
-        // The index intentionally carries module paths for TypeScript, even for destructured
-        // imports. Read only indexed files and recover original names from their import syntax.
-        let spans: BTreeMap<_, _> = spans
+        spans
             .filter_map(|span| {
-                let raw = match span.import_ref()? {
-                    ImportRef::RelativePath { raw, .. } | ImportRef::TypeScriptPath { raw, .. } => {
-                        raw
-                    }
-                    _ => return None,
+                let ImportRef::TypeScriptPath {
+                    raw, named_imports, ..
+                } = span.import_ref()?
+                else {
+                    return None;
                 };
-                Some(((span.start_line(), raw.as_str()), span))
+                Some(named_imports.iter().map(move |symbol| NamedImport {
+                    span,
+                    specifier: raw.clone(),
+                    symbol: symbol.clone(),
+                }))
             })
-            .collect();
-        if spans.is_empty() {
-            return Vec::new();
-        }
-
-        let Some((source, tree)) = (|| {
-            let language = language_for_path(path)?.ts_language(path);
-            let path = self.spec_dir()?.resolve_local_file(path.to_str()?).ok()?;
-            let source = std::fs::read_to_string(path).ok()?;
-            let tree = parse_tree(&language, &source)?;
-            Some((source, tree))
-        })() else {
-            return Vec::new();
-        };
-
-        let mut imports = Vec::new();
-        let root = tree.root_node();
-        for stmt in root.named_children(&mut root.walk()) {
-            if stmt.kind() != "import_statement" {
-                continue;
-            }
-            let Some(specifier) = stmt
-                .child_by_field_name("source")
-                .and_then(|node| node.utf8_text(source.as_bytes()).ok())
-                .map(|literal| literal.trim_matches(['\'', '"']))
-            else {
-                continue;
-            };
-            let Some(&span) = spans.get(&(stmt.start_position().row + 1, specifier)) else {
-                continue;
-            };
-            for clause in stmt
-                .named_children(&mut stmt.walk())
-                .filter(|node| node.kind() == "import_clause")
-            {
-                for named in clause
-                    .named_children(&mut clause.walk())
-                    .filter(|node| node.kind() == "named_imports")
-                {
-                    for item in named.named_children(&mut named.walk()) {
-                        if let Some(symbol) = item
-                            .child_by_field_name("name")
-                            .and_then(|node| node.utf8_text(source.as_bytes()).ok())
-                        {
-                            imports.push(NamedImport {
-                                span,
-                                specifier: specifier.to_string(),
-                                symbol: symbol.trim_matches(['\'', '"']).to_string(),
-                            });
-                        }
-                    }
-                }
-            }
-        }
-        imports
+            .flatten()
+            .collect()
     }
 
     fn check_base_code_drift(

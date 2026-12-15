@@ -16,7 +16,7 @@ pub use ael_model::views::{
     DecisionRefDto, EffectForbidDto, FileKind, ForbidRuleDto, ItemError, ItemErrorCode,
     OperationContractDto, OwnerRef, PinState, ScopeLevel, ScopedRuleDto,
 };
-use ael_model::{EdgeRel, EntityKey, EntityKind, ForbiddenOrigin, Graph, Pinfile, VerifierRef};
+use ael_model::{EdgeRel, EntityKey, EntityKind, Graph, Pinfile, VerifierRef};
 use fs_err as fs;
 use serde::{Deserialize, Serialize};
 
@@ -85,7 +85,7 @@ impl EditContract {
         pin: Option<&Pinfile>,
         path: &str,
     ) -> Result<Self, ItemError> {
-        let workspace = ContractWorkspace::new(bound, pin)?;
+        let mut workspace = ContractWorkspace::new(bound, pin)?;
         let (file, state) = workspace.resolve_path(path)?;
         Ok(workspace.project(&file, state))
     }
@@ -106,7 +106,7 @@ impl EditContractBatch {
         paths: &[String],
         corpus_status: CorpusStatus,
     ) -> Self {
-        let workspace = ContractWorkspace::new(bound, pin);
+        let mut workspace = ContractWorkspace::new(bound, pin);
         let mut seen = BTreeSet::new();
         let items = paths
             .iter()
@@ -120,7 +120,7 @@ impl EditContractBatch {
                         if !seen.insert(file.clone()) {
                             return None;
                         }
-                        let workspace = workspace.as_ref().expect("path resolved in workspace");
+                        let workspace = workspace.as_mut().expect("path resolved in workspace");
                         Some(EditContractItem::Ok {
                             contract: Box::new(workspace.project(&file, state)),
                             file,
@@ -145,7 +145,8 @@ struct ContractWorkspace<'b, 'a> {
     pin: Option<&'b Pinfile>,
     root: Option<PathBuf>,
     ignore: IgnoreFilter,
-    forbidden: BTreeMap<EntityKey, BTreeMap<EntityKey, ForbiddenOrigin>>,
+    // Populated only for owners requested by this batch; discarded before the next refresh.
+    forbid_rules: BTreeMap<EntityKey, Vec<ForbidRuleDto>>,
 }
 
 struct FileAnchors<'a> {
@@ -223,7 +224,7 @@ impl<'b, 'a> ContractWorkspace<'b, 'a> {
             pin,
             root,
             ignore: effective_ignore_filter(&custom),
-            forbidden: bound.graph().forbidden_component_origins(),
+            forbid_rules: BTreeMap::new(),
         })
     }
 
@@ -292,7 +293,7 @@ impl<'b, 'a> ContractWorkspace<'b, 'a> {
         }
     }
 
-    fn project(&self, file: &str, state: PathState) -> EditContract {
+    fn project(&mut self, file: &str, state: PathState) -> EditContract {
         let bound = self.bound;
         let graph = bound.graph();
         let owner_globs = if state == PathState::Directory {
@@ -506,31 +507,45 @@ impl<'b, 'a> ContractWorkspace<'b, 'a> {
         owners
     }
 
-    fn forbids(&self, owners: &BTreeSet<&EntityKey>) -> Vec<ForbidRuleDto> {
+    fn forbids(&mut self, owners: &BTreeSet<&EntityKey>) -> Vec<ForbidRuleDto> {
         let mut rules = BTreeMap::new();
+        let graph = self.bound.graph();
         for owner in owners {
-            for (target, origin) in &self.forbidden[*owner] {
-                // Apply the self-edge exemption before grouping by the declaration.
-                if target != *owner {
-                    rules
-                        .entry((origin.entry.key(), &origin.declared_by))
-                        .or_insert(&origin.entry);
-                }
+            let cached = self
+                .forbid_rules
+                .entry((*owner).clone())
+                .or_insert_with(|| {
+                    let mut declarations = BTreeMap::new();
+                    for (target, (declared_by, entry)) in graph.component_forbids(owner).expanded()
+                    {
+                        // Apply the self-edge exemption before grouping by the declaration.
+                        if &target != *owner {
+                            declarations
+                                .entry((entry.key(), declared_by))
+                                .or_insert(entry);
+                        }
+                    }
+                    declarations
+                        .into_iter()
+                        .map(|((target, declared_by), entry)| ForbidRuleDto {
+                            target: target.to_string(),
+                            declared_by: declared_by.to_string(),
+                            reason: entry.reason.clone(),
+                            per: entry
+                                .per
+                                .iter()
+                                .map(|rule| rule.key().to_string())
+                                .collect(),
+                        })
+                        .collect()
+                });
+            for rule in cached {
+                rules
+                    .entry((rule.target.clone(), rule.declared_by.clone()))
+                    .or_insert_with(|| rule.clone());
             }
         }
-        rules
-            .into_iter()
-            .map(|((target, declared_by), entry)| ForbidRuleDto {
-                target: target.to_string(),
-                declared_by: declared_by.to_string(),
-                reason: entry.reason.clone(),
-                per: entry
-                    .per
-                    .iter()
-                    .map(|rule| rule.key().to_string())
-                    .collect(),
-            })
-            .collect()
+        rules.into_values().collect()
     }
 
     fn anchors(&self, file: &str) -> FileAnchors<'a> {

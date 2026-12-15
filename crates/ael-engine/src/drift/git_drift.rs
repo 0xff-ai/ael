@@ -7,8 +7,8 @@ use std::path::{Path, PathBuf};
 use ael_ast::git::strip_repo_prefix;
 use ael_ast::{IgnoreFilter, SymbolIndex, SymbolKind, SymbolSpan, symbols_touching_lines};
 use ael_model::{
-    Diagnostic, EdgeRel, EntityKey, ForbiddenOrigin, Graph, Pinfile, Rule, Severity, SourceLoc,
-    SymbolRef, VerifierRef,
+    Diagnostic, EdgeRel, EntityKey, Graph, Pinfile, Rule, Severity, SourceLoc, SymbolRef,
+    VerifierRef,
 };
 use anyhow::{Context, Result};
 use itertools::Itertools as _;
@@ -627,7 +627,6 @@ impl CodeDriftComparer<'_> {
                 &owned_before_bound
             }
         };
-        let forbidden_map = graph.forbidden_component_origins();
         let mut touched: BTreeMap<&EntityKey, InvariantProvenance> = BTreeMap::new();
         let changed_set: BTreeSet<&str> = paths.iter().map(String::as_str).collect();
 
@@ -676,7 +675,6 @@ impl CodeDriftComparer<'_> {
                 );
                 self.after.check_import_boundaries(
                     file,
-                    &forbidden_map,
                     &owners,
                     &new_lines,
                     &mut result.forbidden_imports,
@@ -713,7 +711,6 @@ impl CodeDriftComparer<'_> {
                             .iter()
                             .filter(|span| span.is_import()),
                         &before_owners,
-                        &forbidden_map,
                         None,
                     )
                     .into_iter()
@@ -727,7 +724,6 @@ impl CodeDriftComparer<'_> {
                         .iter()
                         .filter(|span| span.is_import()),
                     &owners,
-                    &forbidden_map,
                     None,
                 ) {
                     let key = (
@@ -890,7 +886,6 @@ impl<'a> BoundWorkspace<'a> {
     pub(crate) fn check_import_boundaries(
         &self,
         file: &str,
-        forbidden_map: &BTreeMap<EntityKey, BTreeMap<EntityKey, ForbiddenOrigin>>,
         owners: &BTreeSet<&EntityKey>,
         lines: &BTreeSet<usize>,
         imports: &mut ForbiddenImports,
@@ -901,7 +896,6 @@ impl<'a> BoundWorkspace<'a> {
             file,
             spans.iter().filter(|span| span.is_import()),
             owners,
-            forbidden_map,
             None,
         ) {
             imports.insert(&diagnostic, boundary);
@@ -910,7 +904,6 @@ impl<'a> BoundWorkspace<'a> {
 
         let graph = self.graph();
         for &source in owners {
-            let forbids = forbidden_map.get(source);
             let uses: BTreeSet<_> = graph
                 .outgoing(source)
                 .iter()
@@ -920,6 +913,7 @@ impl<'a> BoundWorkspace<'a> {
             if uses.is_empty() {
                 continue;
             }
+            let forbids = graph.component_forbids(source);
             let mut reported = BTreeSet::new();
             for span in spans
                 .iter()
@@ -927,7 +921,7 @@ impl<'a> BoundWorkspace<'a> {
             {
                 for (target, precedence) in self.import_components(span) {
                     if target == source
-                        || forbids.is_some_and(|map| map.contains_key(target))
+                        || forbids.origin(target).is_some()
                         || !precedence.is_primary()
                         || uses.contains(target)
                     {

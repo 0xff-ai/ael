@@ -875,3 +875,82 @@ fn scan_leaves_generated_go_symbols_out_of_counts_and_lists_but_indexes_them() {
         "generated declarations stay indexed for anchors"
     );
 }
+
+#[test]
+fn contract_batches_preserve_shared_owner_rules_and_refresh_between_requests() {
+    use ael_engine::contract::{EditContract, EditContractBatch, EditContractItem};
+
+    let repo = TestRepo::non_git();
+    let mut paths = Vec::new();
+    for directory in ["app", "other", "sparse", "self-only"] {
+        for number in 0..8 {
+            let file = format!("{directory}/file{number}.ts");
+            repo.write(&file, "export const value = 1;\n");
+            paths.push(file);
+        }
+    }
+    paths.extend([".".into(), paths[0].clone()]);
+    let index = SymbolIndex::build(repo.root(), &[]);
+    let make_graph = |reason: &str| {
+        build_graph(
+            vec![
+                entity(
+                    json!({"kind":"component","id":"policy","forbids":[{"target":{"kind":"component","id":"blocked"},"reason":reason}]}),
+                ),
+                entity(
+                    json!({"kind":"component","id":"caller","parent":{"kind":"component","id":"policy"}}),
+                ),
+                entity(
+                    json!({"kind":"component","id":"other","parent":{"kind":"component","id":"policy"},"forbids":[{"target":{"kind":"component","id":"blocked_child"},"reason":"Specific child rule"}]}),
+                ),
+                entity(json!({"kind":"component","id":"blocked"})),
+                entity(
+                    json!({"kind":"component","id":"blocked_child","parent":{"kind":"component","id":"blocked"}}),
+                ),
+                entity(json!({"kind":"component","id":"sparse"})),
+                entity(
+                    json!({"kind":"component","id":"self_only","forbids":[{"kind":"component","id":"self_only"}]}),
+                ),
+            ],
+            vec![
+                bind_owns("caller", &["app/**"]),
+                bind_owns("other", &["other/**"]),
+                bind_owns("sparse", &["sparse/**"]),
+                bind_owns("self_only", &["self-only/**"]),
+            ],
+        )
+    };
+
+    for reason in ["Original rule", "Updated rule"] {
+        let graph = make_graph(reason);
+        let bound = BoundWorkspace::new(repo.root(), &graph, &index);
+        let batch = EditContractBatch::for_paths(&bound, None, &paths);
+        assert_eq!(
+            batch.items.len(),
+            paths.len() - 1,
+            "duplicate paths are emitted once"
+        );
+        for item in &batch.items {
+            let EditContractItem::Ok { file, contract } = item else {
+                panic!("{item:?}")
+            };
+            let single = EditContract::for_path(&bound, None, file).unwrap();
+            assert_eq!(
+                serde_json::to_value(contract).unwrap(),
+                serde_json::to_value(single).unwrap()
+            );
+            if file.starts_with("app/") {
+                assert_eq!(contract.forbids.len(), 1);
+                assert_eq!(contract.forbids[0].reason.as_deref(), Some(reason));
+            } else if file.starts_with("sparse/") || file.starts_with("self-only/") {
+                assert!(contract.forbids.is_empty(), "{contract:?}");
+            } else if file == "." {
+                assert_eq!(
+                    contract.forbids.len(),
+                    2,
+                    "shared declarations are deduplicated across directory owners"
+                );
+            }
+        }
+    }
+}
