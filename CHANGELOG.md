@@ -31,6 +31,8 @@ and [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-16
+
 ```text
 Migrate this repository from AEL 0.2.0 to 0.3.0. Check scripts, CI, agent
 instructions, integrations, and the spec. Apply only changes that affect us.
@@ -87,6 +89,10 @@ any spec or pin updates awaiting human approval.
 - `ael pin` and `.ael/ael.pins` replace `ael lock` and `.ael/ael.lock` for
   recording anchored signatures, bound tests, and `@ael-label` sections,
   avoiding confusion with auto-regenerated package lockfiles ([#103](https://github.com/0xff-ai/ael/pull/103)).
+- `ael check` rejects unmigrated lockfiles and corrupt pins. `ael pin` refuses
+  to overwrite the baseline ([#127](https://github.com/0xff-ai/ael/pull/127)).
+- `ael inspect` labels entity kinds, relationship direction and state transitions.
+  `ael history` shows each tradeoff once, and `ael vet` separates tables from surrounding text ([#133](https://github.com/0xff-ai/ael/pull/133), [#134](https://github.com/0xff-ai/ael/pull/134)).
 - `ael vet` compares your spec with imports and files that often change
   together, and flags invariants without verifiers or bindings where a whole
   file is the only evidence ([#62](https://github.com/0xff-ai/ael/pull/62), [#66](https://github.com/0xff-ai/ael/pull/66)).
@@ -101,6 +107,9 @@ any spec or pin updates awaiting human approval.
   missing spec cleanly instead of exiting with an internal error ([#90](https://github.com/0xff-ai/ael/pull/90), [#103](https://github.com/0xff-ai/ael/pull/103)).
 
 ### Checks and pull requests
+
+- Architecture checks do less work when refreshing TypeScript imports and
+  component boundaries ([#98](https://github.com/0xff-ai/ael/issues/98), [#100](https://github.com/0xff-ai/ael/pull/100)).
 
 - `ael check --incremental --base main` reports only new findings while still
   failing closed when spec errors block code verification ([#62](https://github.com/0xff-ai/ael/pull/62), [#103](https://github.com/0xff-ai/ael/pull/103)).
@@ -117,7 +126,9 @@ any spec or pin updates awaiting human approval.
   missing, leaves an existing `.ael/` untouched, installs the agent skills,
   and hands off to your coding agent to write the first spec; it no longer
   writes `.ael/system.k`. To install only the skills, run
-  `ael skill install`. Passing `--mode` prints a migration hint.
+  `ael skill install`. Passing `--mode` prints a migration hint ([#127](https://github.com/0xff-ai/ael/pull/127)).
+- `ael setup` lets you choose where to install skills and prints a copyable
+  prompt for each skill ([#131](https://github.com/0xff-ai/ael/pull/131), [#132](https://github.com/0xff-ai/ael/pull/132)).
 - `ael-init` now prompts agents to check whether low-level components should
   forbid higher-level dependencies and whether hot paths should forbid blocking or I/O ([#105](https://github.com/0xff-ai/ael/issues/105), [#106](https://github.com/0xff-ai/ael/issues/106), [#111](https://github.com/0xff-ai/ael/pull/111)).
 - Pi coding agents can enforce AEL session maps and edit checks with
@@ -131,7 +142,7 @@ any spec or pin updates awaiting human approval.
 - `ael contract <file>` separates file-local obligations from component
   boundaries and distinguishes unowned production files from tests and ignored
   paths ([#65](https://github.com/0xff-ai/ael/pull/65), [#103](https://github.com/0xff-ai/ael/pull/103)).
-- All four [handbook guides](handbook/) are available offline through `ael doc` ([#55](https://github.com/0xff-ai/ael/pull/55)).
+- All four [handbook guides](https://github.com/0xff-ai/ael/tree/v0.3.0/handbook/) are available offline through `ael doc` ([#55](https://github.com/0xff-ai/ael/pull/55)).
 
 ### Platforms and installation
 
@@ -172,6 +183,7 @@ any spec or pin updates awaiting human approval.
 
 ### Thanks
 
+- [@SBoudrias](https://github.com/SBoudrias) reported slow architecture refreshes ([#98](https://github.com/0xff-ai/ael/issues/98)) and implemented the speedup ([#100](https://github.com/0xff-ai/ael/pull/100)).
 - [@artile](https://github.com/artile) added Effect support for TypeScript ([#38](https://github.com/0xff-ai/ael/pull/38)).
 - [@berkantay](https://github.com/berkantay) made agent skills readable from the CLI and verified the CLI test suite on macOS ([#46](https://github.com/0xff-ai/ael/pull/46), [#50](https://github.com/0xff-ai/ael/pull/50)).
 - [@caioniehues](https://github.com/caioniehues) fixed empty `.ael/` workspace handling ([#90](https://github.com/0xff-ai/ael/pull/90)).
@@ -226,6 +238,7 @@ any spec or pin updates awaiting human approval.
   repository's intent, architecture, behaviour, and reasoning, and browse
   it all in the Workbench.
 
-[Unreleased]: https://github.com/0xff-ai/ael/compare/v0.2.0...HEAD
+[Unreleased]: https://github.com/0xff-ai/ael/compare/v0.3.0...HEAD
+[0.3.0]: https://github.com/0xff-ai/ael/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/0xff-ai/ael/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/0xff-ai/ael/compare/v0.1.0-rc.1...v0.1.0

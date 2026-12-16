@@ -1,6 +1,6 @@
 {
   "name": "@0xff-ai/pi-ael",
-  "version": "0.3.0-rc.2",
+  "version": "0.3.0",
   "description": "AEL for pi: checks the agent's edits against the repository's committed .ael/ spec.",
   "license": "Apache-2.0",
   "repository": "git+https://github.com/0xff-ai/ael.git",
