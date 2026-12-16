@@ -925,25 +925,15 @@ impl VetReport {
         });
 
         // 6. Neutral one-way edges (internal components only — external deps are leaf packages).
-        let mut one_way_edges = Vec::new();
-        for ((from, to), acc) in &direct_edges {
-            if external_components.contains(from) || external_components.contains(to) {
-                continue;
-            }
-            if !touches_focus(from, to) {
-                continue;
-            }
-            if declared_uses.contains_key(&(from.clone(), to.clone())) {
-                continue;
-            }
-            if !direct_edges.contains_key(&(to.clone(), from.clone())) {
-                let transitive = transitive_only
-                    .get(&(from.clone(), to.clone()))
-                    .map_or(0, BTreeSet::len);
-                one_way_edges.push(acc.row(from, to, transitive));
-            }
-        }
-        one_way_edges.sort_by(compare_observed_edges);
+        let one_way_edges = divergences
+            .iter()
+            .filter(|edge| {
+                !external_components.contains(&edge.from)
+                    && !external_components.contains(&edge.to)
+                    && !direct_edges.contains_key(&(edge.to.clone(), edge.from.clone()))
+            })
+            .cloned()
+            .collect();
 
         // 7. Cross-boundary Git co-change (prod-to-prod + prod-to-test).
         let mut cross_boundary_cochange = Vec::new();
