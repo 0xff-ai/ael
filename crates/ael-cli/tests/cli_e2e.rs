@@ -2415,6 +2415,10 @@ fn check_collapses_umbrella_routes_in_text_only() {
         "{text}"
     );
     assert!(
+        text.contains("hint: Narrow the imports or re-exports in `src/caller/server.h`"),
+        "{text}"
+    );
+    assert!(
         text.contains("`src/caller/direct.c` (component.caller) imports"),
         "{text}"
     );

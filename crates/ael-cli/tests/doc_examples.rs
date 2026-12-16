@@ -573,7 +573,7 @@ fn handbook_ledger_walkthrough() {
         "# AEL vet",
         "# System map",
         "# Edit contract",
-        "# Context",
+        "# Operation `operation.ledger::post_entry` — Post entry",
         "JournalIoError",
         "assumption.fsync_persists_to_media",
     ] {

@@ -173,7 +173,7 @@ ael.Flow("charge_flow") {
     ]
 }
 "#),
-        &[],
+        &[("src/api.rs", "pub fn handle() -> usize { 1 }\n")],
     );
 
     // `Use.via`/`Use.parts` pull the referenced part and interface, never their own hops.
@@ -322,7 +322,14 @@ security.Label(ref.component("vault").operation("unseal")) { sanitizes = [ref.in
         .expect("state entity");
     assert_eq!(state.phases, ["active", "rotating", "revoked"]);
     let md = render::context(&env);
-    assert_md(&md, &["`phases`: [active, rotating, revoked]"], &[]);
+    assert_md(
+        &md,
+        &[
+            "form: store | persistence: memory | access: owner_only",
+            "phases: [active, rotating, revoked]",
+        ],
+        &[],
+    );
 }
 
 #[test]
@@ -426,7 +433,7 @@ impl.Bind(ref.invariant("wal_before_balance")) {
         .unwrap();
     assert_md(
         &render::context(&cmp_env),
-        &["`description`: Sync every commit to durable disk."],
+        &["description: Sync every commit to durable disk."],
         &["Second line omitted from 1-line summary."],
     );
 }
@@ -501,7 +508,7 @@ ael.Flow("hot_loop") {
             "## Must not violate",
             "## Anchors & behavior",
             "forbids effects: [blocking]",
-            "`sla_tier`: tier0",
+            "sla_tier: tier0",
         ],
         &[],
     );
@@ -1124,7 +1131,7 @@ ael.Invariant("durability") {
     scope = [ref.component("core").operation("leaf")]
 }
 "#),
-        &[],
+        &[("src/api.rs", "pub fn handle() -> usize { 1 }\n")],
     );
     let env = inspect(
         &mut engine,
@@ -1135,12 +1142,282 @@ ael.Invariant("durability") {
         &render::context(&env),
         &[
             "blocking (transitive)",
-            "config.core::sync_mode in [strict]",
+            "`config.core::sync_mode` in [strict]",
             "invariant.durability",
         ],
         &[
-            "- `operation.core::entry` `when`:",
-            "- `operation.core::leaf` `when`:",
+            "- `operation.core::entry` when:",
+            "- `operation.core::leaf` when:",
         ],
+    );
+}
+
+#[test]
+fn inspect_renders_explicit_kinds_plain_labels_flow_steps_and_hoists_tradeoffs() {
+    let (_repo, mut engine) = engine_with(
+        &kcl(r#"
+ael.Component("api") {
+    title = "API\nGateway"
+    statement = "Handles incoming requests."
+    uses = [ref.component("store")]
+}
+ael.Component("store") {
+    title = "Storage engine."
+    statement = "Storage engine."
+}
+ael.Interface("wire") {
+    title = "Wire protocol"
+    statement = "Binary request framing."
+    mechanism = "wire"
+    description = "Length-prefixed frames."
+}
+ael.State(ref.component("store"), "cache") {
+    title = "Entry cache"
+    statement = "Caches hot records in memory."
+    form = "cache"
+    invalidation = "Evicts entries on write."
+}
+ael.Operation(ref.component("api"), "fetch") {
+    title = "Fetch record"
+    statement = "Reads a record through the cache."
+    interface = ref.interface("wire")
+    reads = [ref.component("store").state("cache")]
+    description = "Falls back to disk on a miss."
+}
+ael.Flow("serve_request") {
+    title = "Serve request"
+    statement = "Routes a request through cache lookup."
+    mode = "pipeline"
+    trigger = "Client connects."
+    steps = [
+        "Decode request frame."
+        ael.Step(ref.component("api").operation("fetch")) { action = "Resolve record." }
+    ]
+}
+ael.Requirement("fast_reads") {
+    title = "Fast reads"
+    statement = "Reads finish quickly."
+}
+ael.Requirement("fresh_reads") {
+    title = "Fresh reads"
+    statement = "Reads reflect committed writes."
+}
+ael.Measure("read_latency") {
+    title = "Read latency"
+    statement = "Time spent serving a read."
+    scope = [ref.component("api")]
+    unit = "ms"
+}
+ael.Invariant("bounded_reads") {
+    title = "Bounded reads"
+    statement = "Reads stay within budget."
+    category = "budget"
+    scope = [ref.component("api")]
+    bounds = [ael.Bound { measure = ref.measure("read_latency"), op = "<=", limit = 50, workload = "cold_start" }]
+}
+ael.Tradeoff("cache_vs_freshness") {
+    title = "Cache versus freshness"
+    statement = "Cache records in memory at the cost of explicit invalidation."
+    rationale = "Hot keys dominate traffic."
+    via = [ref.component("store").state("cache")]
+    sides = [
+        ael.TradeoffSide {
+            item = ref.requirement("fast_reads")
+            direction = "improves"
+            explanation = "Avoids disk reads."
+            measures = [ref.measure("read_latency")]
+        }
+        ael.TradeoffSide {
+            item = ref.requirement("fresh_reads")
+            direction = "degrades"
+            explanation = "Requires invalidation on write."
+        }
+    ]
+}
+"#),
+        &[("src/api.rs", "pub fn handle() -> usize { 1 }\n")],
+    );
+
+    // Single-root State: heading carries kind + title, statement is standalone prose, State fields labeled.
+    let state_env = inspect(
+        &mut engine,
+        &["state.store::cache"],
+        ContextOptions::default(),
+    );
+    let state_compact = render::compact_context(&state_env);
+    assert!(
+        state_compact.starts_with(
+            "# State `state.store::cache` — Entry cache\n\nCaches hot records in memory.\n\n- form: cache | persistence: memory | access: owner_only\n- invalidation: Evicts entries on write.\n"
+        ),
+        "{state_compact}"
+    );
+    assert_md(
+        &state_compact,
+        &[],
+        &["`title`:", "`invalidation`:", "\n\n\n"],
+    );
+
+    // Full view promotes entity sections to `##` and backticks unannotated `uses:`.
+    let state_full = render::context(&state_env);
+    assert_md(
+        &state_full,
+        &[
+            "## Components",
+            "## Operations",
+            "## Flows",
+            "## Measures",
+            "[mode: pipeline]",
+            "[unit: ms]",
+            "description: Falls back to disk on a miss.",
+            "  - steps:\n    1. Decode request frame.\n    2. `operation.api::fetch` — Resolve record.",
+            "## Rationale\n- `tradeoff.cache_vs_freshness`",
+            "    - measures: `measure.read_latency`",
+        ],
+        &["### Components", "### Operations", "### Flows", "\n\n\n"],
+    );
+
+    // Single-root Flow: qualified mode tag and top-level numbered steps.
+    let flow_env = inspect(
+        &mut engine,
+        &["flow.serve_request"],
+        ContextOptions::default(),
+    );
+    let flow_compact = render::compact_context(&flow_env);
+    assert_md(
+        &flow_compact,
+        &[
+            "# Flow `flow.serve_request` [mode: pipeline] — Serve request\n\nRoutes a request through cache lookup.\n\n- trigger: Client connects.\n- steps:\n  1. Decode request frame.\n  2. `operation.api::fetch` — Resolve record.",
+        ],
+        &[],
+    );
+
+    // Single-root Interface & Invariant: qualified mechanism/category tags, labeled description and workload.
+    let iface_env = inspect(&mut engine, &["interface.wire"], ContextOptions::default());
+    assert_md(
+        &render::compact_context(&iface_env),
+        &[
+            "# Interface `interface.wire` [mechanism: wire] — Wire protocol",
+            "- description: Length-prefixed frames.",
+        ],
+        &[],
+    );
+    let inv_env = inspect(
+        &mut engine,
+        &["invariant.bounded_reads"],
+        ContextOptions::default(),
+    );
+    assert_md(
+        &render::compact_context(&inv_env),
+        &[
+            "# Invariant `invariant.bounded_reads` [category: budget] — Bounded reads",
+            "- bounds: `measure.read_latency` <= 50 ms (workload: cold_start)",
+        ],
+        &[],
+    );
+
+    // Single-root Component with newline in title normalizes heading and backticks `uses:`.
+    let api_env = inspect(&mut engine, &["component.api"], ContextOptions::default());
+    let api_compact = render::compact_context(&api_env);
+    assert!(
+        api_compact.starts_with(
+            "# Component `component.api` — API Gateway\n\nHandles incoming requests.\n"
+        ),
+        "{api_compact}"
+    );
+    assert_md(&api_compact, &["- uses: `component.store`"], &[]);
+    let store_env = inspect(&mut engine, &["component.store"], ContextOptions::default());
+    let store_compact = render::compact_context(&store_env);
+    assert!(
+        store_compact.starts_with(
+            "# Component `component.store` — Storage engine.\n\n- visibility: public\n"
+        ),
+        "{store_compact}"
+    );
+    assert_eq!(
+        store_compact.matches("Storage engine.").count(),
+        1,
+        "{store_compact}"
+    );
+
+    // Single-root Tradeoff is hoisted to top rather than left under `## Rationale`.
+    let trd_env = inspect(
+        &mut engine,
+        &["tradeoff.cache_vs_freshness"],
+        ContextOptions::default(),
+    );
+    let trd_compact = render::compact_context(&trd_env);
+    assert_md(
+        &trd_compact,
+        &[
+            "# Tradeoff `tradeoff.cache_vs_freshness` — Cache versus freshness\n\nCache records in memory at the cost of explicit invalidation.\n\n- rationale: Hot keys dominate traffic.\n- via: `state.store::cache`\n- side `requirement.fast_reads` [improves]: Avoids disk reads.\n  - measures: `measure.read_latency`",
+        ],
+        &["## Rationale", "`rationale`:", "`via`:", "`side`"],
+    );
+
+    // Multi-root inspect keeps `# Context: ...` heading and prefixes each root with its kind and `title:`.
+    let multi_env = inspect(
+        &mut engine,
+        &["component.api", "state.store::cache"],
+        ContextOptions::default(),
+    );
+    let multi_md = render::compact_context(&multi_env);
+    assert_md(
+        &multi_md,
+        &[
+            "# Context: component.api, state.store::cache\n- Component `component.api` — Handles incoming requests.\n  - title: API Gateway",
+            "- State `state.store::cache` — Caches hot records in memory.\n  - title: Entry cache\n  - form: cache | persistence: memory | access: owner_only",
+        ],
+        &[],
+    );
+
+    // Show (`--kind`, `--all`), history, map, and scan clarity checks.
+    let by_kind = render::show(
+        &engine
+            .show(&ael_engine::ShowQuery::ByKind(EntityKind::State))
+            .unwrap(),
+    );
+    assert!(
+        by_kind.starts_with("# State (1)\n\n- `state.store::cache`"),
+        "{by_kind}"
+    );
+
+    let all_md = render::show(&engine.show(&ael_engine::ShowQuery::All).unwrap());
+    assert_md(
+        &all_md,
+        &[
+            "## Requirement `requirement.fast_reads`\nsource: .ael/system.k:",
+            "\ntitle: \"Fast reads\"\n",
+            "tradeoffs:\n  - `tradeoff.cache_vs_freshness` — Cache records in memory at the cost of explicit invalidation.\n    - rationale: Hot keys dominate traffic.",
+            "\nincoming:\n  <--sides-- tradeoff.cache_vs_freshness",
+        ],
+        &["  title:", "  tradeoffs:", "`rationale`:"],
+    );
+
+    let history_md =
+        render::history::item(&engine.history("state.store::cache", 0).unwrap(), false);
+    assert_md(
+        &history_md,
+        &["# History: `state.store::cache`\n\n- **Kind:** State\n"],
+        &[],
+    );
+
+    let map_md = render::map(&engine.map().unwrap());
+    assert_md(
+        &map_md,
+        &["## Components\n\n! marks forbidden imports"],
+        &[],
+    );
+
+    let scan_md = render::scan(
+        &engine
+            .scan_report(&ael_engine::ScanOptions::default())
+            .unwrap(),
+    );
+    assert_md(
+        &scan_md,
+        &[
+            "| Group | Files | LOC | Pub types/fns | Fan-in | Fan-out | Instability | Cycle | Commits |",
+        ],
+        &["| Pub T/F | Ca | Ce | I |"],
     );
 }
