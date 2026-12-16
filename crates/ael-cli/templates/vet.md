@@ -1,8 +1,9 @@
 {% import "pagination.md" as pages -%}
-{% macro brief_continuation(page) %}
+{% macro brief_continuation(page) -%}
 {%- if let Some(cmd) = page.next_command %}
+
 _Continue: `{{ cmd }}`_
-{% endif %}
+{%- endif -%}
 {%- endmacro -%}
 {% macro edges(page, has_c, precision) -%}
 {%- for row in page.items %}
@@ -30,7 +31,7 @@ Clean: {{ clean.join(", ") }}
 {% for row in report.questions.items %}
 {{ self::question(row) }}
 {%- endfor %}
-{{ brief_continuation(report.questions) }}
+{{- brief_continuation(report.questions) }}
 {%- endif %}
 {%- if self.show("gaps") && report.gaps.total > 0 %}
 
@@ -38,7 +39,7 @@ Clean: {{ clean.join(", ") }}
 {% for gap in report.gaps.items %}
 - `{{ gap.entity }}`{% if gap.partial %} (partial){% endif %}: {{ gap.reason }}
 {%- endfor %}
-{{ brief_continuation(report.gaps) }}
+{{- brief_continuation(report.gaps) }}
 {%- endif %}
 {%- if report.selected_section.as_deref() == Some("evidence") && report.evidence.total > 0 %}
 
@@ -76,8 +77,8 @@ Clean: {{ clean.join(", ") }}
 {%- endfor %}
 {% endfor %}
 {%- endfor %}
-{{ brief_continuation(report.evidence) }}
-{% endif %}
+{{- brief_continuation(report.evidence) }}
+{%- endif %}
 {%- if report.empty_spec %}
 _Workspace has no declared components yet. Add components and `owns` globs in `.ael/system.k`, then re-run `ael vet`._
 {% endif %}
@@ -108,7 +109,7 @@ _Workspace has no declared components yet. Add components and `owns` globs in `.
 
 ## Agreements ({{ report.agreements.total }})
 {%- if report.selected_section.is_none() %}
-List matching imports with `ael vet --section agreements`.
+List matching imports with `{{ self.section_command("agreements") }}`.
 {%- else %}
 {{- edges(report.agreements, report.has_c_files, false) }}
 {%- endif %}
@@ -150,7 +151,7 @@ List matching imports with `ael vet --section agreements`.
 
 ## Cross-boundary Git co-change ({{ report.cross_boundary_cochange.total }})
 {%- if report.selected_section.is_none() %}
-List file pairs with `ael vet --section cochange`.
+List file pairs with `{{ self.section_command("cochange") }}`.
 {%- else %}
 
 | File A (`comp`) | File B (`comp`) | Shared | Jaccard | Direct import |
@@ -174,7 +175,7 @@ List file pairs with `ael vet --section cochange`.
 
 ## Component cohesion ({{ report.cohesion.total }})
 {%- if report.selected_section.is_none() %}
-List metrics with `ael vet --section cohesion`.
+List metrics with `{{ self.section_command("cohesion") }}`.
 {%- else if !report.cohesion.items.is_empty() %}
 
 | Component | Files | In | Out | Cohesion | Fan-in | Fan-out | Instability | Cycle |

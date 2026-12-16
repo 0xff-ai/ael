@@ -66,7 +66,7 @@ pub fn compact_context(env: &ContextEnvelope) -> String {
     for edge in &env.root_edges {
         if roots.contains(&edge.src) {
             groups
-                .entry((&edge.src, Cow::Owned(edge.rel.to_string())))
+                .entry((&edge.src, Cow::Borrowed(edge.rel.as_str())))
                 .or_default()
                 .insert(&edge.dst);
         }

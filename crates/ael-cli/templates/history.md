@@ -32,7 +32,7 @@
 {%- if let Some(body) = self_tradeoff_body %}
 {{ body }}
 {%- endif %}
-{%- if (report.entity.kind != EntityKind::Decision && report.entity.kind != EntityKind::Tradeoff) || !report.governing_decisions.is_empty() %}
+{%- if self.show_governing_decisions() %}
 
 ## Governing decisions
 {%- if report.governing_decisions.is_empty() %}

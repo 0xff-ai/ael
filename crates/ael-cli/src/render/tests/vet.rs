@@ -213,4 +213,19 @@ impl.Bind(ref.component("b")) { owns = [impl.glob("src/b/**")] }
         "{md}"
     );
     assert!(md.contains("\n\n_Showing 1–1 of 2."), "{md}");
+
+    let focused = engine
+        .vet(&VetOptions {
+            components: vec!["a".into()],
+            limit: 1,
+            git_window: 0,
+            ..Default::default()
+        })
+        .unwrap();
+    let focused_md = crate::render::vet(&focused);
+    assert!(
+        focused_md.contains("List metrics with `ael vet --section cohesion --component a`."),
+        "{focused_md}"
+    );
+    assert!(!focused_md.contains("\n\n\n"), "{focused_md}");
 }

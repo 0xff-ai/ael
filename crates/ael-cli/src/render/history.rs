@@ -128,6 +128,15 @@ struct HistoryTemplate<'a> {
     omitted_bodies: usize,
 }
 
+impl HistoryTemplate<'_> {
+    fn show_governing_decisions(&self) -> bool {
+        !matches!(
+            self.report.entity.kind,
+            EntityKind::Decision | EntityKind::Tradeoff
+        ) || !self.report.governing_decisions.is_empty()
+    }
+}
+
 struct HistoryChangeView<'a> {
     id: &'a str,
     relations: String,
