@@ -298,7 +298,7 @@ fn inspect_follows_reverse_edges_without_expanding_neighbors() {
     let repo = portable_repo();
     let compact = ael_stdout(repo.root(), &["inspect", "component.fixture"]);
     assert!(
-        compact.contains("operation.fixture::tick") && compact.contains("component_of"),
+        compact.contains("operation.fixture::tick") && compact.contains("- hosts: "),
         "{compact}"
     );
     assert!(compact.contains("Fixture"), "{compact}");

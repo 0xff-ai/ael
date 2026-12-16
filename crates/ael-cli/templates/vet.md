@@ -105,20 +105,23 @@ _Workspace has no declared components yet. Add components and `owns` globs in `.
 
 {%- if report.component_count > 0 %}
 {%- if self.show("agreements") && report.agreements.total > 0 %}
+
 ## Agreements ({{ report.agreements.total }})
 {%- if report.selected_section.is_none() %}
 List matching imports with `ael vet --section agreements`.
-{% else %}
+{%- else %}
 {{- edges(report.agreements, report.has_c_files, false) }}
-{% endif %}
+{%- endif %}
 {%- endif %}
 
 {%- if self.show("divergences") && report.divergences.total > 0 %}
+
 ## Divergences ({{ report.divergences.total }})
 {{- edges(report.divergences, report.has_c_files, true) }}
-{% endif %}
+{%- endif %}
 
 {%- if self.show("absences") && report.absences.total > 0 %}
+
 ## Absences ({{ report.absences.total }})
 {%- for row in report.absences.items %}
 - {{ row.from }} → {{ row.to }}{% if report.has_c_files %} — {{ self::absence_detail(*row.transitive) }}{% endif %}
@@ -128,6 +131,7 @@ List matching imports with `ael vet --section agreements`.
 {%- endif %}
 
 {%- if self.show("failing-forbids") && report.failing_forbids.total > 0 %}
+
 ## Failing `forbids` ({{ report.failing_forbids.total }})
 {%- for row in report.failing_forbids.items %}
 - {{ row.from }} → {{ row.to }} ({{ row.violation_count }} violations) — {{ row.samples.join(", ") }}
@@ -136,49 +140,56 @@ List matching imports with `ael vet --section agreements`.
 {%- endif %}
 
 {%- if self.show("one-way") && report.one_way_edges.total > 0 %}
+
 ## Neutral one-way edges ({{ report.one_way_edges.total }})
 {{- edges(report.one_way_edges, report.has_c_files, false) }}
-{% endif %}
+{%- endif %}
 
 {%- if self.show("cochange") && report.git.has_usable_history() %}
 {%- if report.cross_boundary_cochange.total > 0 %}
+
 ## Cross-boundary Git co-change ({{ report.cross_boundary_cochange.total }})
 {%- if report.selected_section.is_none() %}
 List file pairs with `ael vet --section cochange`.
-{% else %}
+{%- else %}
+
 | File A (`comp`) | File B (`comp`) | Shared | Jaccard | Direct import |
 | --- | --- | ---: | ---: | --- |
 {%- for row in report.cross_boundary_cochange.items %}
 | `{{ row.file_a }}` (`{{ row.component_a }}`) | `{{ row.file_b }}` (`{{ row.component_b }}`) | {{ row.shared_commits }} | {{ row.jaccard }} | {{ row.has_import }} |
 {%- endfor %}
-{{- pages::continuation(report.cross_boundary_cochange) }}
-{% endif %}
+{{- pages::continuation(report.cross_boundary_cochange, spaced = true) }}
+{%- endif %}
 {%- endif %}
 {%- if report.selected_section.is_some() && !report.prod_test_cochange.is_empty() %}
+
 ### Co-changed tests per component
 {%- for row in report.prod_test_cochange %}
 - `{{ row.component }}`: `{{ row.prod_file }}` ↔ `{{ row.test_file }}` ({{ row.shared_commits }} commits, Jaccard {{ row.jaccard }})
 {%- endfor %}
-{% endif %}
+{%- endif %}
 {%- endif %}
 
 {%- if self.show("cohesion") && report.cohesion.total > 0 %}
+
 ## Component cohesion ({{ report.cohesion.total }})
 {%- if report.selected_section.is_none() %}
 List metrics with `ael vet --section cohesion`.
-{% else if !report.cohesion.items.is_empty() %}
+{%- else if !report.cohesion.items.is_empty() %}
+
 | Component | Files | In | Out | Cohesion | Fan-in | Fan-out | Instability | Cycle |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | --- |
 {%- for row in report.cohesion.items %}
 | `{{ row.component }}` | {{ row.owned_files }} | {{ row.internal_edges }} | {{ row.external_edges }} | {% if let Some(c) = row.cohesion %}{{ c }}{% else %}—{% endif %} | {{ row.fan_in }} | {{ row.fan_out }} | {{ row.instability }} | {{ super::cycle_marker(*row.in_cycle) }} |
 {%- endfor %}
-{{- pages::continuation(report.cohesion) }}
-{% endif %}
+{{- pages::continuation(report.cohesion, spaced = true) }}
+{%- endif %}
 {%- if !report.cycles.is_empty() %}
+
 ### Declared-component import cycles
 {% for cycle in report.cycles %}
 - {{ cycle.components.join(" ↔ ") }} ({{ cycle.crossing_edges }} crossing edges)
 {%- endfor %}
-{% endif %}
+{%- endif %}
 {%- endif %}
 {%- endif %}

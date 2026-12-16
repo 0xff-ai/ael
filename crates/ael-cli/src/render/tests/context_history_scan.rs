@@ -1421,3 +1421,134 @@ ael.Tradeoff("cache_vs_freshness") {
         &["| Pub T/F | Ca | Ce | I |"],
     );
 }
+
+#[test]
+fn inspect_and_history_polish_inverse_relations_transitions_multi_heading_and_self_tradeoff() {
+    let (_repo, mut engine) = engine_with(
+        &kcl(r#"
+ael.Component("group") { title = "Group", statement = "Top-level subsystem." }
+ael.Component("a") { title = "A", statement = "Child A.", parent = ref.component("group") }
+ael.Component("b") { title = "B", statement = "Child B.", parent = ref.component("group") }
+ael.Component("c") { title = "C", statement = "Child C.", parent = ref.component("group") }
+ael.Component("d") { title = "D", statement = "Child D.", parent = ref.component("group") }
+ael.State(ref.component("a"), "session") {
+    title = "Session"
+    statement = "Tracks active session state."
+    form = "cache"
+    invalidation = "Expires on logout."
+    phases = ["cold", "warm"]
+    transitions = [
+        ael.Transition {
+            from = "cold"
+            to = "warm"
+            via = [ref.component("a").operation("warm_up")]
+            condition = "First request succeeds."
+        }
+    ]
+}
+ael.Operation(ref.component("a"), "warm_up") {
+    title = "Warm up"
+    statement = "Loads session state."
+    reads = [ref.component("a").state("session")]
+    writes = [ref.component("a").state("session")]
+}
+ael.Requirement("fast") { title = "Fast", statement = "Stay fast." }
+ael.Requirement("fresh") { title = "Fresh", statement = "Stay fresh." }
+ael.Decision("dec_one") {
+    title = "Decision one"
+    statement = "First decision."
+    rationale = "First reason."
+    governs = [ref.component("a")]
+}
+ael.Decision("dec_two") {
+    title = "Decision two"
+    statement = "Second decision."
+    rationale = "Second reason."
+    governs = [ref.component("a")]
+}
+ael.Tradeoff("speed_vs_freshness") {
+    title = "Speed versus freshness"
+    statement = "Cache warm sessions at the cost of explicit invalidation."
+    rationale = "Cold loads are expensive."
+    via = [ref.component("a").state("session")]
+    sides = [
+        ael.TradeoffSide { item = ref.requirement("fast"), direction = "improves", explanation = "Avoids cold loads." }
+        ael.TradeoffSide { item = ref.requirement("fresh"), direction = "degrades", explanation = "Needs invalidation." }
+    ]
+}
+"#),
+        &[],
+    );
+
+    // Parent component shows `parent of:` rather than `incoming parent:`.
+    let group_md = render::compact_context(&inspect(
+        &mut engine,
+        &["component.group"],
+        ContextOptions::default(),
+    ));
+    assert_md(
+        &group_md,
+        &["- parent of: `component.a`, `component.b`, `component.c`, `component.d`"],
+        &["incoming parent"],
+    );
+
+    // State shows grouped `transitions:` and proper inverse labels (`read by`, `written by`, `mediates`).
+    let state_md = render::compact_context(&inspect(
+        &mut engine,
+        &["state.a::session"],
+        ContextOptions::default(),
+    ));
+    assert_md(
+        &state_md,
+        &[
+            "- phases: [cold, warm]\n- transitions:\n  - `cold -> warm` via [`operation.a::warm_up`] [when: First request succeeds.]",
+            "- read by: `operation.a::warm_up`",
+            "- written by: `operation.a::warm_up`",
+            "- mediates: `tradeoff.speed_vs_freshness`",
+        ],
+        &["incoming reads", "incoming writes", "incoming via"],
+    );
+
+    // >3 matched roots collapse the `# Context:` heading instead of listing every key.
+    let many_md = render::compact_context(&inspect(
+        &mut engine,
+        &["component.a", "component.b", "component.c", "component.d"],
+        ContextOptions::default(),
+    ));
+    assert!(
+        many_md.starts_with("# Context: 4 entities\n- Component `component.a`"),
+        "{many_md}"
+    );
+
+    // History on a Tradeoff inlines Via/Sides without repeating Statement/Rationale or empty decisions.
+    let trd_history = render::history::item(
+        &engine.history("tradeoff.speed_vs_freshness", 0).unwrap(),
+        false,
+    );
+    assert_md(
+        &trd_history,
+        &[
+            "- **Kind:** Tradeoff",
+            "- **Via:** `state.a::session`",
+            "- **Sides:**",
+        ],
+        &[
+            "## Structural tradeoffs",
+            "## Governing decisions",
+            "\n\n\n",
+        ],
+    );
+    assert_eq!(
+        trd_history.matches("Cold loads are expensive.").count(),
+        1,
+        "{trd_history}"
+    );
+
+    // History with multiple governing decisions separates consecutive `###` sections with a blank line.
+    let a_history = render::history::item(&engine.history("component.a", 0).unwrap(), false);
+    assert_md(
+        &a_history,
+        &["- **Rationale:** First reason.\n\n### `decision.dec_two`"],
+        &["\n\n\n"],
+    );
+}

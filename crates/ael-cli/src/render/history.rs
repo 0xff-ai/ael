@@ -3,7 +3,9 @@ use ael_model::EntityKind;
 use askama::Template;
 use itertools::Itertools as _;
 
-use super::{format_bound_inline, join_items, kind_label, render_tradeoff_heading};
+use super::{
+    format_bound_inline, join_items, kind_label, render_tradeoff_body, render_tradeoff_heading,
+};
 
 /// Render every item in request order. `full` adds whole commit messages.
 #[must_use]
@@ -25,15 +27,18 @@ pub(super) fn item(report: &HistoryReport, full: bool) -> String {
         .iter()
         .map(|b| format_bound_inline(b, true))
         .collect();
-    let tradeoff_blocks: Vec<String> = report
-        .tradeoffs
-        .iter()
-        .map(|trd| {
-            let mut buf = String::new();
+    let mut self_tradeoff_body = None;
+    let mut tradeoff_blocks = Vec::new();
+    for trd in &report.tradeoffs {
+        let mut buf = String::new();
+        if trd.key == report.entity {
+            render_tradeoff_body(&mut buf, trd, false);
+            self_tradeoff_body = Some(buf.trim_end_matches('\n').to_string());
+        } else {
             render_tradeoff_heading(&mut buf, trd);
-            buf.trim_end_matches('\n').to_string()
-        })
-        .collect();
+            tradeoff_blocks.push(buf.trim_end_matches('\n').to_string());
+        }
+    }
     let active_changes: Vec<HistoryChangeView<'_>> = report
         .active_changes
         .iter()
@@ -98,6 +103,7 @@ pub(super) fn item(report: &HistoryReport, full: bool) -> String {
         kind: kind_label(report.entity.kind),
         report,
         bounds,
+        self_tradeoff_body,
         tradeoff_blocks,
         active_changes,
         git_note,
@@ -114,6 +120,7 @@ struct HistoryTemplate<'a> {
     kind: &'static str,
     report: &'a HistoryReport,
     bounds: Vec<String>,
+    self_tradeoff_body: Option<String>,
     tradeoff_blocks: Vec<String>,
     active_changes: Vec<HistoryChangeView<'a>>,
     git_note: Option<String>,

@@ -1,5 +1,6 @@
 //! Self-contained Askama Markdown renderer on [`ContextEnvelope`].
 
+use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 
 use ael_model::{
@@ -65,17 +66,16 @@ pub fn compact_context(env: &ContextEnvelope) -> String {
     for edge in &env.root_edges {
         if roots.contains(&edge.src) {
             groups
-                .entry((&edge.src, edge.rel.to_string()))
+                .entry((&edge.src, Cow::Owned(edge.rel.to_string())))
                 .or_default()
                 .insert(&edge.dst);
         }
         if roots.contains(&edge.dst) {
-            let inverse = match edge.rel {
-                ael_model::EdgeRel::Satisfies => "satisfied_by".to_string(),
-                ael_model::EdgeRel::Governs => "governed_by".to_string(),
-                ael_model::EdgeRel::Component => "component_of".to_string(),
-                _ => format!("incoming {}", edge.rel),
-            };
+            let inverse = edge
+                .rel
+                .inverse_label()
+                .map(Cow::Borrowed)
+                .unwrap_or_else(|| Cow::Owned(format!("incoming {}", edge.rel)));
             groups
                 .entry((&edge.dst, inverse))
                 .or_default()
@@ -137,10 +137,10 @@ fn render_context(env: &ContextEnvelope, neighborhood: Option<Neighborhood<'_>>)
     let root_set: BTreeSet<&EntityKey> = env.roots.iter().collect();
     let is_single_root = env.roots.len() == 1;
 
-    let title = if env.roots.is_empty() {
-        "no match".to_string()
-    } else {
-        env.roots.iter().join(", ")
+    let title = match env.roots.as_slice() {
+        [] => "no match".to_string(),
+        roots if roots.len() <= 3 => roots.iter().join(", "),
+        roots => format!("{} entities", roots.len()),
     };
 
     let mut gates = PendingGates::new(&env.config_gates);
@@ -542,18 +542,25 @@ fn render_context(env: &ContextEnvelope, neighborhood: Option<Neighborhood<'_>>)
                         spec.phases.join(", ")
                     )));
                 }
-                for t in &spec.transitions {
-                    let condition = t
-                        .condition
-                        .as_deref()
-                        .map(|c| format!(" [when: {c}]"))
-                        .unwrap_or_default();
-                    details.push(DetailItem::line(format!(
-                        "`{} -> {}` via [{}]{condition}",
-                        t.from,
-                        t.to,
-                        code_list(&t.via)
-                    )));
+                if !spec.transitions.is_empty() {
+                    let transitions = spec
+                        .transitions
+                        .iter()
+                        .map(|t| {
+                            let condition = t
+                                .condition
+                                .as_deref()
+                                .map(|c| format!(" [when: {c}]"))
+                                .unwrap_or_default();
+                            format!(
+                                "`{} -> {}` via [{}]{condition}",
+                                t.from,
+                                t.to,
+                                code_list(&t.via)
+                            )
+                        })
+                        .collect();
+                    details.push(DetailItem::unordered("transitions:", transitions));
                 }
             }
             append_security(&st.key, &mut details);

@@ -29,13 +29,18 @@
 - **Rationale:** {{ rat }}
 {%- endif %}
 {{- rejected(report.rejected_alternatives) }}
-{%- if report.entity.kind != EntityKind::Decision || !report.governing_decisions.is_empty() %}
+{%- if let Some(body) = self_tradeoff_body %}
+{{ body }}
+{%- endif %}
+{%- if (report.entity.kind != EntityKind::Decision && report.entity.kind != EntityKind::Tradeoff) || !report.governing_decisions.is_empty() %}
 
 ## Governing decisions
-{% if report.governing_decisions.is_empty() %}
+{%- if report.governing_decisions.is_empty() %}
+
 _No live governing `Decision` entities._
 {%- else %}
 {%- for dec in report.governing_decisions %}
+
 ### `{{ dec.key }}`
 
 - **Statement:** {{ dec.statement }}
