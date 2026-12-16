@@ -63,6 +63,15 @@ impl VetTemplate<'_> {
     fn show_coverage(&self) -> bool {
         self.show("coverage") || self.show("multi-owned")
     }
+
+    fn section_command(&self, section: &str) -> String {
+        let mut cmd = format!("ael vet --section {section}");
+        for component in &self.report.focus_components {
+            cmd.push_str(" --component ");
+            cmd.push_str(component);
+        }
+        cmd
+    }
 }
 
 fn question(row: &Question) -> String {

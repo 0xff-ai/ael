@@ -2901,3 +2901,21 @@ fn direct_forbidden_origin_matches_expansion(#[case] components: Vec<(&str, Valu
         }
     }
 }
+
+#[test]
+fn every_core_edge_rel_defines_an_inverse_label() {
+    for name in <EdgeRel as strum::VariantNames>::VARIANTS {
+        let rel: EdgeRel = name.parse().expect("variant parses");
+        if matches!(rel, EdgeRel::Extra(_)) {
+            continue;
+        }
+        let label = rel
+            .inverse_label()
+            .unwrap_or_else(|| panic!("missing inverse label for {name}"));
+        assert!(!label.is_empty(), "{name}");
+    }
+    assert_eq!(EdgeRel::Parent.inverse_label(), Some("parent of"));
+    assert_eq!(EdgeRel::Component.inverse_label(), Some("hosts"));
+    assert_eq!(EdgeRel::Reads.inverse_label(), Some("read by"));
+    assert_eq!(EdgeRel::Extra("custom_ref".into()).inverse_label(), None);
+}

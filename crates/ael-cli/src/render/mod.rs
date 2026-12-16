@@ -245,10 +245,14 @@ pub(super) fn write_tradeoff_bullet(out: &mut String, trd: &ParsedTradeoff, base
     }
 }
 
-/// Render a [`ParsedTradeoff`] heading section for narrative reports (`history`).
-pub(super) fn render_tradeoff_heading(out: &mut String, trd: &ParsedTradeoff) {
-    let _ = writeln!(out, "### `{}` — {}\n", trd.key, trd.statement);
-    if let Some(rationale) = trd.rationale.as_deref()
+/// Render the body bullets of a [`ParsedTradeoff`] in narrative style (`history`).
+pub(super) fn render_tradeoff_body(
+    out: &mut String,
+    trd: &ParsedTradeoff,
+    include_rationale: bool,
+) {
+    if include_rationale
+        && let Some(rationale) = trd.rationale.as_deref()
         && !rationale.is_empty()
     {
         let _ = writeln!(out, "- **Rationale:** {rationale}");
@@ -277,6 +281,12 @@ pub(super) fn render_tradeoff_heading(out: &mut String, trd: &ParsedTradeoff) {
             code_list(&trd.citing_decisions)
         );
     }
+}
+
+/// Render a [`ParsedTradeoff`] heading section for narrative reports (`history`).
+pub(super) fn render_tradeoff_heading(out: &mut String, trd: &ParsedTradeoff) {
+    let _ = writeln!(out, "### `{}` — {}\n", trd.key, trd.statement);
+    render_tradeoff_body(out, trd, true);
     out.push('\n');
 }
 

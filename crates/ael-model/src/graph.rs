@@ -77,6 +77,46 @@ impl EdgeRel {
     pub fn as_str(&self) -> &str {
         self.as_ref()
     }
+
+    /// Human-readable phrase for this relation read from the target's side (e.g. `"parent of"`, `"read by"`).
+    ///
+    /// Mirrors the Workbench reference headings in `ui/src/document/references.ts`. Returns `None`
+    /// for repo-local extension relations (`EdgeRel::Extra`).
+    #[must_use]
+    pub const fn inverse_label(&self) -> Option<&'static str> {
+        match self {
+            Self::Bounds => Some("bounded by"),
+            Self::Scope => Some("in scope of"),
+            Self::When => Some("gates"),
+            Self::Assumes => Some("assumed by"),
+            Self::Parent => Some("parent of"),
+            Self::Uses => Some("used by"),
+            Self::UsesPart => Some("part used by"),
+            Self::Forbids => Some("forbidden to"),
+            Self::ForbidsPer => Some("forbid basis for"),
+            Self::Implements => Some("implemented by"),
+            Self::Consumes => Some("consumed by"),
+            Self::Satisfies => Some("satisfied by"),
+            Self::Preserves => Some("preserved by"),
+            Self::DerivedFrom => Some("derived into"),
+            Self::Transitions => Some("drives"),
+            Self::Component => Some("hosts"),
+            Self::Interface => Some("served by"),
+            Self::Calls => Some("called by"),
+            Self::Reads => Some("read by"),
+            Self::Writes => Some("written by"),
+            Self::Sanitizes => Some("sanitized by"),
+            Self::Trigger => Some("triggers"),
+            Self::Watches => Some("watched by"),
+            Self::Recovers => Some("recovered by"),
+            Self::Steps => Some("step of"),
+            Self::MotivatedBy => Some("motivates"),
+            Self::Governs => Some("governed by"),
+            Self::Via => Some("mediates"),
+            Self::Sides => Some("traded off in"),
+            Self::Extra(_) => None,
+        }
+    }
 }
 
 /// One of the core relations, or any other string for an extension relation.

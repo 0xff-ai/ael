@@ -181,3 +181,51 @@ impl.Bind(ref.component("umbrella")) { owns = [impl.glob("src/server.h")] }
             .contains("0 direct, 1 transitive *(likely umbrella-header mediated)*")
     );
 }
+
+#[test]
+fn vet_cohesion_section_separates_heading_table_and_pagination() {
+    let repo = TestRepo::non_git();
+    repo.with_kcl_mod("demo", &[])
+        .write("src/a/mod.rs", "pub fn a() {}\n")
+        .write("src/b/mod.rs", "pub fn b() {}\n")
+        .spec(
+            "system.k",
+            &kcl(r#"
+ael.Component("a") { title = "A", statement = "Component A." }
+ael.Component("b") { title = "B", statement = "Component B." }
+impl.Bind(ref.component("a")) { owns = [impl.glob("src/a/**")] }
+impl.Bind(ref.component("b")) { owns = [impl.glob("src/b/**")] }
+"#),
+        );
+
+    let mut engine = Engine::new(EngineConfig::new(repo.root())).unwrap();
+    let report = engine
+        .vet(&VetOptions {
+            section: Some("cohesion".into()),
+            limit: 1,
+            git_window: 0,
+            ..Default::default()
+        })
+        .unwrap();
+    let md = crate::render::vet(&report);
+    assert!(
+        md.contains("\n\n## Component cohesion (2)\n\n| Component |"),
+        "{md}"
+    );
+    assert!(md.contains("\n\n_Showing 1–1 of 2."), "{md}");
+
+    let focused = engine
+        .vet(&VetOptions {
+            components: vec!["a".into()],
+            limit: 1,
+            git_window: 0,
+            ..Default::default()
+        })
+        .unwrap();
+    let focused_md = crate::render::vet(&focused);
+    assert!(
+        focused_md.contains("List metrics with `ael vet --section cohesion --component a`."),
+        "{focused_md}"
+    );
+    assert!(!focused_md.contains("\n\n\n"), "{focused_md}");
+}
