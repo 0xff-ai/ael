@@ -61,6 +61,88 @@ fn kcl(body: &str) -> String {
 }
 
 #[test]
+fn internal_forbid_can_skip_explicit_type_only_import_export_declarations() {
+    let repo = TestRepo::new();
+    repo.with_kcl_mod("repo", &[])
+        .spec(
+            "system.k",
+            &kcl(r#"
+ael.Component("caller") {
+    title = "Fixture", statement = "Caller."
+    forbids = [ael.Forbid(ref.component("private")) {
+        reason = "Keep implementation details private."
+        allow_explicit_type_only_imports = True
+    }]
+}
+ael.Component("private") { title = "Fixture", statement = "Private implementation." }
+impl.Bind(ref.component("caller")) { owns = [impl.glob("app/**")] }
+impl.Bind(ref.component("private")) { owns = [impl.glob("private/**")] }
+"#),
+        )
+        .write(
+            "private/private.ts",
+            "export type Secret = string; export const value = 'secret';",
+        )
+        .write(
+            "app/main.ts",
+            r#"import type { Secret } from '../private/private';
+import { type Secret } from '../private/private';
+export type { Secret } from '../private/private';
+import { value } from '../private/private';
+"#,
+        );
+    let mut engine = Engine::new(EngineConfig::new(repo.root())).unwrap();
+    assert_forbidden_imports(
+        &mut engine,
+        "app/main.ts",
+        &[(2, "private", ""), (4, "private", "")],
+    );
+}
+
+#[test]
+fn internal_forbid_counts_type_only_imports_by_default() {
+    let repo = TestRepo::new();
+    repo.with_kcl_mod("repo", &[])
+        .spec(
+            "system.k",
+            &kcl(r#"
+ael.Component("caller") {
+    title = "Fixture", statement = "Caller."
+    forbids = [ael.Forbid(ref.component("private")) {
+        reason = "Keep implementation details private."
+    }]
+}
+ael.Component("private") { title = "Fixture", statement = "Private implementation." }
+impl.Bind(ref.component("caller")) { owns = [impl.glob("app/**")] }
+impl.Bind(ref.component("private")) { owns = [impl.glob("private/**")] }
+"#),
+        )
+        .write(
+            "private/private.ts",
+            "export type Secret = string; export const value = 'secret';",
+        )
+        .write(
+            "app/main.ts",
+            r#"import type { Secret } from '../private/private';
+import { type Secret } from '../private/private';
+export type { Secret } from '../private/private';
+import { value } from '../private/private';
+"#,
+        );
+    let mut engine = Engine::new(EngineConfig::new(repo.root())).unwrap();
+    assert_forbidden_imports(
+        &mut engine,
+        "app/main.ts",
+        &[
+            (1, "private", ""),
+            (2, "private", ""),
+            (3, "private", ""),
+            (4, "private", ""),
+        ],
+    );
+}
+
+#[test]
 fn typescript_forbids_match_external_specifiers_at_package_boundaries() {
     let repo = TestRepo::new();
     repo.with_kcl_mod("repo", &[])
@@ -1034,4 +1116,106 @@ impl.Bind(ref.component("client")) { owns = [impl.glob("apps/game/src/**")] }
         external.contains(&"react"),
         "real external package should still appear in external imports: {external:?}"
     );
+}
+
+#[test]
+fn explicit_type_only_star_exports_and_mixed_barrel_chains_preserve_value_checks() {
+    let repo = TestRepo::new();
+    repo.with_kcl_mod("repo", &[]).spec("system.k", &kcl(r#"
+ael.Component("caller") {
+    title = "Caller", statement = "Caller."
+    forbids = [ael.Forbid(ref.component("private")) {reason = "Rank", allow_explicit_type_only_imports = True}]
+}
+ael.Component("strict") {title = "Strict", statement = "Strict.", forbids = [ref.component("private")]}
+ael.Component("private") {title = "Private", statement = "Private."}
+ael.Component("allowed") {title = "Allowed", statement = "Allowed."}
+impl.Bind(ref.component("caller")) {owns = [impl.glob("app/**")]}
+impl.Bind(ref.component("strict")) {owns = [impl.glob("strict/**")]}
+impl.Bind(ref.component("private")) {owns = [impl.glob("private/**")]}
+impl.Bind(ref.component("allowed")) {owns = [impl.glob("allowed/**")]}
+"#)).write("private/api.ts", "export type Secret = string; export const value = 1;")
+    .write("allowed/api.ts", "export const safe = 1;")
+    .write("app/mixed.ts", "export type * from '../private/api';\nexport {safe} from '../allowed/api';")
+    .write("app/namespace.ts", "export type * as Types from '../private/api';")
+    .write("app/value-barrel.ts", "export {value} from '../private/api';")
+    .write("app/main.ts", "export type * from '../private/api';\nexport type * as Types from '../private/api';\nexport {type Secret} from '../private/api';\nconst pending = import('../private/api');\nimport type {Secret} from './mixed';\nimport {safe} from './mixed';\nimport {value} from './value-barrel';\nimport type {Types} from './namespace';")
+    .write("strict/main.ts", "export type * from '../private/api';\nexport type * as Types from '../private/api';\nimport type {Secret} from '../app/mixed';\nimport {safe} from '../app/mixed';");
+    let mut engine = Engine::new(EngineConfig::new(repo.root())).unwrap();
+    let report = engine.check(&CheckOptions::default()).unwrap();
+    let mut actual: Vec<_> = report
+        .diagnostics()
+        .iter()
+        .map(|diagnostic| {
+            assert_eq!(diagnostic.rule, Rule::ArchForbiddenDep, "{report:?}");
+            let loc = diagnostic.loc.as_ref().unwrap();
+            (loc.file.to_string_lossy().replace('\\', "/"), loc.line)
+        })
+        .collect();
+    actual.sort();
+    let expected = [
+        ("app/main.ts", 3),
+        ("app/main.ts", 4),
+        ("app/main.ts", 7),
+        ("app/value-barrel.ts", 1),
+        ("strict/main.ts", 1),
+        ("strict/main.ts", 2),
+        ("strict/main.ts", 3),
+    ];
+    assert_eq!(
+        actual,
+        expected.map(|(file, line)| (file.to_string(), line)),
+        "{report:?}"
+    );
+}
+
+#[test]
+fn exempt_type_import_on_a_value_violation_line_is_not_a_precedent_request() {
+    use ael_ast::SymbolIndex;
+    use ael_engine::BoundWorkspace;
+    let repo = TestRepo::new();
+    repo.write(
+        "app/bad.ts",
+        "import type {TypeName} from '../private/api'; import {ValueName} from '../private/api';",
+    )
+    .write(
+        "app/good.ts",
+        "import type {TypeName, ValueName} from '../allowed/api';",
+    )
+    .write(
+        "private/api.ts",
+        "export type TypeName = string; export const ValueName = 1;",
+    )
+    .write(
+        "allowed/api.ts",
+        "export type TypeName = string; export type ValueName = string;",
+    );
+    let entity = |value: serde_json::Value| {
+        ael_model::Entity::from_raw_map(value.as_object().unwrap().clone()).unwrap()
+    };
+    let graph = super::graph(
+        vec![
+            entity(
+                serde_json::json!({"kind":"component","id":"caller","title":"Caller","statement":"Caller.","forbids":[{"target":{"kind":"component","id":"private"},"reason":"Rank","allow_explicit_type_only_imports":true}]}),
+            ),
+            super::entity(serde_json::json!({"kind":"component","id":"private"})),
+            super::entity(serde_json::json!({"kind":"component","id":"allowed"})),
+        ],
+        vec![
+            super::bind_owns("caller", &["app/**"]),
+            super::bind_owns("private", &["private/**"]),
+            super::bind_owns("allowed", &["allowed/**"]),
+        ],
+    );
+    let index = SymbolIndex::build(repo.root(), &[]);
+    let bound = BoundWorkspace::new(repo.root(), &graph, &index);
+    let diagnostic = ael_model::Diagnostic::new(Rule::ArchForbiddenDep, "fixture")
+        .with_entity(ael_model::EntityKey::new(
+            ael_model::EntityKind::Component,
+            "caller",
+        ))
+        .with_loc(Some(ael_model::SourceLoc {
+            file: "app/bad.ts".into(),
+            line: 1,
+        }));
+    assert!(bound.forbidden_dep_precedent(&diagnostic).is_none());
 }

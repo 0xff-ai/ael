@@ -340,6 +340,9 @@ fn format_ref_list<T: fmt::Display>(items: &[T], backtick: bool) -> String {
 #[must_use]
 fn format_component_forbid_context(entry: &ComponentForbid, backtick: bool) -> String {
     let mut out = String::new();
+    if entry.allow_explicit_type_only_imports {
+        out.push_str(" [allows explicit type-only imports/exports]");
+    }
     if !entry.per.is_empty() {
         let rules = format_ref_list(&entry.per, backtick);
         let _ = write!(out, " [per: {rules}]");

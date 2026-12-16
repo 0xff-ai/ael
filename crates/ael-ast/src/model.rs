@@ -470,6 +470,8 @@ pub enum ImportRef {
         type_only_names: Vec<String>,
         /// Whether the request references only types.
         type_only: bool,
+        /// Whether the declaration itself uses an explicit `import type` or `export type` modifier.
+        explicit_type_only: bool,
     },
     /// Go package import path (e.g. `github.com/org/repo/pkg/store`).
     GoPackage(String),

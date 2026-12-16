@@ -1686,20 +1686,20 @@ fn ts_external_imports_keep_specifiers_and_request_modes_without_local_targets()
     ]);
     let mut imports = index.file_imports("app.ts");
     let expected = [
-        ("node:fs", false),
-        ("node:fs/promises", false),
-        ("node:child_process", false),
-        ("node:fs", false),
-        ("node:crypto", false),
-        ("@scope/secret/sub", false),
-        ("fs", false),
-        ("node:fs", true),
-        ("fs", true),
-        ("node:crypto", true),
-        ("node:fs", true),
-        ("fs", false),
+        ("node:fs", false, false),
+        ("node:fs/promises", false, false),
+        ("node:child_process", false, false),
+        ("node:fs", false, false),
+        ("node:crypto", false, false),
+        ("@scope/secret/sub", false, false),
+        ("fs", false, false),
+        ("node:fs", true, true),
+        ("fs", true, false),
+        ("node:crypto", true, false),
+        ("node:fs", true, true),
+        ("fs", false, false),
     ];
-    for (spec, type_only) in expected {
+    for (spec, type_only, explicit_type_only) in expected {
         let span = imports.next().unwrap();
         let specifier = span.import_ref().and_then(ts_external_specifier);
         assert_eq!(specifier, Some(spec));
@@ -1708,6 +1708,14 @@ fn ts_external_imports_keep_specifiers_and_request_modes_without_local_targets()
             Some(ImportRef::TypeScriptPath { type_only: mode, .. }) if *mode == type_only
         );
         assert!(is_type, "{span:?}");
+        let has_explicit_type_modifier = matches!(
+            span.import_ref(),
+            Some(ImportRef::TypeScriptPath {
+                explicit_type_only: true,
+                ..
+            })
+        );
+        assert_eq!(has_explicit_type_modifier, explicit_type_only, "{span:?}");
         assert!(index.resolve_import_targets(span).is_empty(), "{span:?}");
     }
     // Only the trailing relative `./fs` reaches a local file; the `node:fs.ts` decoy stays inert.

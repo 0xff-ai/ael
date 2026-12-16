@@ -1427,6 +1427,9 @@ pub struct ComponentForbid {
     pub target: ComponentRef,
     pub per: Vec<ForbidRule>,
     pub reason: Option<String>,
+    /// Ignore explicit TypeScript `import type` / `export type` declarations at this boundary.
+    /// Value imports and inline type specifiers still count.
+    pub allow_explicit_type_only_imports: bool,
 }
 
 impl ComponentForbid {
@@ -1437,6 +1440,7 @@ impl ComponentForbid {
             target,
             per: Vec::new(),
             reason: None,
+            allow_explicit_type_only_imports: false,
         }
     }
 
@@ -1446,10 +1450,10 @@ impl ComponentForbid {
         self.target.key()
     }
 
-    /// True if this entry carries no `per` or `reason` context.
+    /// True if this entry carries no `per`, `reason`, or import-mode context.
     #[must_use]
     pub fn is_bare(&self) -> bool {
-        self.per.is_empty() && self.reason.is_none()
+        self.per.is_empty() && self.reason.is_none() && !self.allow_explicit_type_only_imports
     }
 
     /// True if this entry carries `per` or `reason` context.
@@ -1471,6 +1475,8 @@ enum ComponentForbidWire {
         #[serde(skip_serializing_if = "Option::is_none")]
         #[cfg_attr(feature = "schema", schemars(required, default))]
         reason: Option<String>,
+        #[serde(default, skip_serializing_if = "is_false")]
+        allow_explicit_type_only_imports: bool,
     },
 }
 
@@ -1483,6 +1489,7 @@ impl From<ComponentForbid> for ComponentForbidWire {
             target: entry.target,
             per: entry.per,
             reason: entry.reason,
+            allow_explicit_type_only_imports: entry.allow_explicit_type_only_imports,
         }
     }
 }
@@ -1498,6 +1505,8 @@ impl<'de> Deserialize<'de> for ComponentForbid {
             per: Vec<ForbidRule>,
             #[serde(default)]
             reason: Option<String>,
+            #[serde(default)]
+            allow_explicit_type_only_imports: bool,
         }
 
         let raw = Value::deserialize(deserializer)?;
@@ -1520,12 +1529,17 @@ impl<'de> Deserialize<'de> for ComponentForbid {
                 target: parsed.target,
                 per: parsed.per,
                 reason: parsed.reason,
+                allow_explicit_type_only_imports: parsed.allow_explicit_type_only_imports,
             })
         } else {
             let target: ComponentRef = serde_json::from_value(raw).map_err(de::Error::custom)?;
             Ok(Self::bare(target))
         }
     }
+}
+
+pub(crate) fn is_false(value: &bool) -> bool {
+    !value
 }
 
 /// Typed body of a `Component` entity (`schema/ael/arch.k`).
