@@ -848,6 +848,42 @@ fn history_batch_reports_partial_failure() {
     );
 }
 
+#[test]
+fn history_all_unknown_targets_exit_2_with_error_items_intact() {
+    let repo = portable_repo();
+    let out = run_ael(repo.root(), &["history", "component.unknown", "--json"]);
+    assert_eq!(out.status.code(), Some(2), "{out:?}");
+    let batch: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(batch["items"][0]["error"]["code"], "unknown_target");
+    assert_eq!(
+        String::from_utf8(out.stderr).unwrap(),
+        "ael history: 1 of 1 history lookups failed (component.unknown)\n"
+    );
+
+    let out = run_ael(
+        repo.root(),
+        &[
+            "history",
+            "component.unknown",
+            "component.missing",
+            "--json",
+        ],
+    );
+    assert_eq!(out.status.code(), Some(2), "{out:?}");
+    let batch: Value = serde_json::from_slice(&out.stdout).unwrap();
+    let items = batch["items"].as_array().unwrap();
+    assert_eq!(items.len(), 2);
+    assert!(
+        items
+            .iter()
+            .all(|item| item["error"]["code"] == "unknown_target")
+    );
+    assert_eq!(
+        String::from_utf8(out.stderr).unwrap(),
+        "ael history: 2 of 2 history lookups failed (component.unknown, component.missing)\n"
+    );
+}
+
 fn claude_hook(repo: &TestRepo, state: &Path, event: &str) -> Output {
     let input = json!({"session_id": "shared-session", "cwd": repo.root()});
     let out = ael_with_stdin(

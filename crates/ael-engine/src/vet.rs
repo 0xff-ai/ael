@@ -933,6 +933,9 @@ impl VetReport {
             if !touches_focus(from, to) {
                 continue;
             }
+            if declared_uses.contains_key(&(from.clone(), to.clone())) {
+                continue;
+            }
             if !direct_edges.contains_key(&(to.clone(), from.clone())) {
                 let transitive = transitive_only
                     .get(&(from.clone(), to.clone()))
@@ -1221,6 +1224,72 @@ impl.Bind(ref.component("base")) { owns = [impl.glob("src/base/**")] }
         );
         let second = engine.vet(&VetOptions::default()).unwrap();
         assert_eq!(second.agreements.items.len(), 2);
+    }
+
+    #[test]
+    fn vet_keeps_declared_one_way_uses_edges_out_of_neutral_one_way_edges() {
+        let repo = TestRepo::non_git();
+        repo.write(
+            "src/a/main.ts",
+            "import { b } from '../b/b';\nimport { c } from '../c/c';\nexport const a = b + c;\n",
+        )
+        .write("src/b/b.ts", "export const b = 1;\n")
+        .write("src/c/c.ts", "export const c = 2;\n");
+        init_workspace_with_auto_ignores(repo.root(), Some("oneway_demo"), &[], &[]).unwrap();
+        repo.spec(
+            "system.k",
+            &kcl(r#"
+ael.Component("a") {
+    title = "A"
+    statement = "Declares use of B only."
+    uses = [ref.component("b")]
+}
+ael.Component("b") { title = "B", statement = "B module." }
+ael.Component("c") { title = "C", statement = "C module." }
+
+impl.Bind(ref.component("a")) { owns = [impl.glob("src/a/**")] }
+impl.Bind(ref.component("b")) { owns = [impl.glob("src/b/**")] }
+impl.Bind(ref.component("c")) { owns = [impl.glob("src/c/**")] }
+"#),
+        );
+
+        let mut engine = Engine::new(EngineConfig::new(repo.root())).unwrap();
+        let report = engine
+            .vet(&VetOptions {
+                git_window: 0,
+                ..Default::default()
+            })
+            .unwrap();
+
+        // `a -> b` is declared and observed: an agreement, not a neutral one-way edge.
+        assert!(
+            report
+                .agreements
+                .items
+                .iter()
+                .any(|row| row.from == "a" && row.to == "b"),
+            "declared a -> b must be an agreement: {:?}",
+            report.agreements.items
+        );
+        assert!(
+            !report
+                .one_way_edges
+                .items
+                .iter()
+                .any(|row| row.from == "a" && row.to == "b"),
+            "declared a -> b must not be a neutral one-way edge: {:?}",
+            report.one_way_edges.items
+        );
+        // `a -> c` is observed but undeclared: still a neutral one-way edge.
+        assert!(
+            report
+                .one_way_edges
+                .items
+                .iter()
+                .any(|row| row.from == "a" && row.to == "c"),
+            "undeclared a -> c must stay a neutral one-way edge: {:?}",
+            report.one_way_edges.items
+        );
     }
 
     #[test]
