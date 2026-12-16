@@ -81,11 +81,11 @@ AEL is versioned alongside the code itself, living under `.ael/`. You can think 
 
 <a id="install"></a>
 
-1. **Install AEL** on macOS or Linux.
+1. **Install AEL** on macOS or Linux, or run it in Docker.
 
-   | [Homebrew](https://github.com/0xff-ai/homebrew-tap) | Shell installer |
-   | --- | --- |
-   | `brew install 0xff-ai/tap/ael` | `curl -fsSL https://ael.sh \| sh` |
+   | Shell installer | [Homebrew](https://github.com/0xff-ai/homebrew-tap) | Docker |
+   | --- | --- | --- |
+   | `curl -fsSL https://ael.sh \| sh` | `brew install 0xff-ai/tap/ael` | `docker run --rm ghcr.io/0xff-ai/ael --version` |
 
    Then run this inside any Git repository:
 
@@ -93,7 +93,7 @@ AEL is versioned alongside the code itself, living under `.ael/`. You can think 
    ael setup
    ```
 
-   `ael setup` scans your repository, initializes `.ael/kcl.mod`, installs the agent skills, summarizes what it found, and prints a ready-to-paste prompt for your coding agent. To run `ael check` automatically, install hooks separately with `ael hook install claude-code` or `ael hook install git-pre-commit`. For Pi, run `ael hook install pi` in the project or `ael hook install pi --global` for all sessions (available from source and in the upcoming rc.2). Pi is opt-in and excluded from `ael hook install all`.
+   `ael setup` scans your repository, initializes `.ael/kcl.mod`, installs the agent skills, summarizes what it found, and prints a ready-to-paste prompt for your coding agent. To run `ael check` automatically, install hooks separately with `ael hook install claude-code` or `ael hook install git-pre-commit`. For Pi, run `ael hook install pi` in the project or `ael hook install pi --global` for all sessions. Pi is opt-in and excluded from `ael hook install all`.
 
 2. **Hand the prompt to your coding agent.** Your agent drafts `.ael/` from the codebase, reconciles it against live imports and Git history (`ael vet`), and checks it (`ael check`).
 
@@ -104,8 +104,6 @@ AEL is versioned alongside the code itself, living under `.ael/`. You can think 
    ```
 
 > Hooks invoke `ael` from `PATH`. On **Windows**, download `ael-x86_64-pc-windows-msvc.zip` from [GitHub Releases](https://github.com/0xff-ai/ael/releases).
->
-> [npm distribution is paused](https://github.com/0xff-ai/ael/discussions/113) pending appeal of GHSA-mjm7-prwf-rx4m. Get `v0.3.0-rc.1` from GitHub Releases or run `curl -fsSL https://ael.sh | AEL_VERSION=v0.3.0-rc.1 sh`. Use the same methods for `v0.3.0-rc.2` once published.
 
 ### Agent skills
 
@@ -118,11 +116,9 @@ On builds with skill management, run `ael skill list` anywhere. Use `ael skill s
 Review changes with `ael skill install --dry-run` or `ael skill uninstall --dry-run`. Installation retires an unchanged legacy `ael` skill only after all four replacements are in place. Uninstall removes only unchanged AEL-managed project copies. Edited and externally managed files stay in place. Run `ael doctor` to find conflicts or a legacy global Claude skill that needs manual review.
 
 <details>
-<summary>Other install methods (container, build from source, manual setup)</summary>
+<summary>More install options (Docker notes, build from source, manual setup)</summary>
 
-**Container** (Linux amd64 and arm64, starting with the upcoming RC): `docker run --rm ghcr.io/0xff-ai/ael:next --version`. Stable releases use `latest`. Mount only trusted repositories. The image disables the daemon and accepts Git repositories owned by any user.
-
-**Externally managed agent skills:** `npx skills add 0xff-ai/ael`
+**Docker** (Linux amd64 and arm64): `ghcr.io/0xff-ai/ael` tracks the latest stable release; pre-releases use `ghcr.io/0xff-ai/ael:next`. Mount only trusted repositories. The image disables the daemon and accepts Git repositories owned by any user.
 
 **From source** (requires Rust 1.95+ and [Bun](https://bun.sh) for the embedded Workbench UI):
 
