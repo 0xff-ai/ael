@@ -11,7 +11,7 @@ use clap::{Args, ValueEnum};
 use fs_err as fs;
 use indicatif::{ProgressBar, ProgressDrawTarget, ProgressStyle};
 use inquire::ui::{Attributes, Color, RenderConfig, StyleSheet, Styled};
-use inquire::{Confirm, InquireError, Select};
+use inquire::{Confirm, InquireError, MultiSelect, Select};
 use itertools::Itertools as _;
 use owo_colors::{OwoColorize, Stream, Style};
 
@@ -22,7 +22,7 @@ use crate::daemon::{
 };
 use crate::hook::{State, statuses};
 use crate::install::apply_changes;
-use crate::skill::{self, SkillPlan};
+use crate::skill::{self, SkillDestination, SkillKind, SkillPlan};
 use crate::{DEFAULT_SERVE_PORT, USAGE_OR_LOOKUP_EXIT_CODE};
 
 /// 54x6 flush solid vertical-bar rendition of the AEL wordmark (`web/src/wordmark.json`).
@@ -43,9 +43,10 @@ pub(crate) struct SetupArgs {
     non_interactive: bool,
     /// Install the agent skills for detected harnesses, for all supported harnesses, or not at all.
     ///
+    /// Interactive setup prompts when omitted; `--non-interactive` defaults to `auto`.
     /// Hooks are separate: see `ael hook install`.
-    #[arg(long, value_enum, default_value = "auto")]
-    skills: SkillMode,
+    #[arg(long, value_enum)]
+    skills: Option<SkillMode>,
     /// Skip the Workbench prompt. Implied by --non-interactive.
     #[arg(long)]
     no_serve: bool,
@@ -155,16 +156,38 @@ impl Workspace {
             Self::Fresh => SpecStatus::Initialized,
         }
     }
+}
 
-    fn agent_prompt(&self) -> &'static str {
-        match self {
-            Self::Existing { has_spec: true } => {
-                "Run ael skill show edit. Review the existing specification against the code and tests, then report gaps."
-            }
-            Self::Existing { has_spec: false } | Self::Fresh => {
-                "Run ael skill show init. Establish the first meaningful specification for this repository."
-            }
-        }
+const SKILL_PROMPTS: [(SkillKind, &str); 4] = [
+    (
+        SkillKind::Init,
+        "establish the first meaningful specification for this repository",
+    ),
+    (
+        SkillKind::Understand,
+        "explain the architecture, invariants, and decisions here",
+    ),
+    (
+        SkillKind::Code,
+        "implement or fix code while preserving active contracts",
+    ),
+    (
+        SkillKind::Edit,
+        "audit the existing specification against the code and tests, then report gaps",
+    ),
+];
+
+fn skill_prompt(kind: SkillKind, task: &str, skills_available: bool) -> String {
+    let name = kind.name();
+    if skills_available {
+        format!("Use the {name} skill to {task}.")
+    } else {
+        let mut chars = task.chars();
+        let lead = chars
+            .next()
+            .expect("non-empty skill task")
+            .to_ascii_uppercase();
+        format!("Run ael skill show {name}. {lead}{}.", chars.as_str())
     }
 }
 
@@ -207,10 +230,13 @@ fn run_wizard(root: &Path, args: SetupArgs) -> Result<ExitCode> {
         println!(".ael/ already present, leaving it untouched.");
     }
     let has_spec = workspace.has_spec();
-    let skills = match args.skills {
-        SkillMode::None => SkillPlan::default(),
-        mode => SkillPlan::install(&root, mode == SkillMode::All)?,
+    let destinations = match args.skills {
+        Some(SkillMode::None) => Vec::new(),
+        Some(mode) => SkillDestination::selected(&root, mode == SkillMode::All).to_vec(),
+        None if args.non_interactive => SkillDestination::selected(&root, false).to_vec(),
+        None => choose_skills(&root, render)?,
     };
+    let skills = SkillPlan::install_to(&root, &destinations)?;
     for note in &skills.notes {
         println!("{note}");
     }
@@ -219,7 +245,6 @@ fn run_wizard(root: &Path, args: SetupArgs) -> Result<ExitCode> {
         return Ok(ExitCode::SUCCESS);
     }
     let spec = workspace.spec_status(&root);
-    let prompt = workspace.agent_prompt();
     execute_setup(&root, &workspace)?;
 
     {
@@ -238,7 +263,7 @@ fn run_wizard(root: &Path, args: SetupArgs) -> Result<ExitCode> {
             spec,
             agents: &agents,
             skills: &skill_paths,
-            prompt,
+            skills_available: !destinations.is_empty(),
         };
         report.write(&mut out, &root)?;
     }
@@ -276,6 +301,30 @@ fn run_wizard(root: &Path, args: SetupArgs) -> Result<ExitCode> {
         })?;
     }
     Ok(ExitCode::SUCCESS)
+}
+
+fn claude_on_machine() -> bool {
+    let home = std::env::var_os("HOME").filter(|value| !value.is_empty());
+    #[cfg(windows)]
+    let home = home.or_else(|| std::env::var_os("USERPROFILE").filter(|value| !value.is_empty()));
+    crate::doctor::on_path("claude")
+        || home.is_some_and(|dir| Path::new(&dir).join(".claude").symlink_metadata().is_ok())
+}
+
+fn choose_skills(root: &Path, render: RenderConfig<'_>) -> Result<Vec<SkillDestination>> {
+    let defaults: &[usize] = if skill::has_claude_cue(root) || claude_on_machine() {
+        &[0, 1]
+    } else {
+        &[0]
+    };
+    Ok(MultiSelect::new(
+        "Install agent skills for:",
+        vec![SkillDestination::Agents, SkillDestination::ClaudeCode],
+    )
+    .with_default(defaults)
+    .with_help_message("Space to toggle, Enter to continue")
+    .with_render_config(render)
+    .prompt()?)
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -360,7 +409,7 @@ struct Report<'a> {
     spec: SpecStatus,
     agents: &'a [Agent],
     skills: &'a [String],
-    prompt: &'static str,
+    skills_available: bool,
 }
 
 impl Report<'_> {
@@ -390,12 +439,18 @@ impl Report<'_> {
         }
         row(out, "Code", &code)?;
         row(out, "Spec", &self.spec.to_string())?;
+        let has_claude_skills = self.skills.iter().any(|path| path.starts_with(".claude/"));
         let agents = if self.agents.is_empty() {
-            if self.skills.is_empty() {
-                "none detected".to_owned()
-            } else {
-                "none detected (installed shared .agents/skills)".to_owned()
+            match (
+                self.skills.iter().any(|path| path.starts_with(".agents/")),
+                has_claude_skills,
+            ) {
+                (false, false) => "none detected",
+                (true, false) => "none detected (installed shared .agents/skills)",
+                (false, true) => "none detected (installed .claude/skills)",
+                (true, true) => "none detected (installed .agents/skills and .claude/skills)",
             }
+            .to_owned()
         } else {
             self.agents
                 .iter()
@@ -423,7 +478,8 @@ impl Report<'_> {
             .agents
             .iter()
             .any(|agent| agent.kind == AgentKind::ClaudeCode)
-            || hooks.claude_code.state != State::Missing;
+            || hooks.claude_code.state != State::Missing
+            || has_claude_skills;
         let global_pi = crate::hook::pi_status(root, true);
         let pi = if hooks.pi.state != State::Missing {
             Some((&hooks.pi, "ael hook install pi"))
@@ -497,12 +553,20 @@ impl Report<'_> {
                 }
             }
         }
-        write_handoff(out, self.prompt)
+        write_handoff(
+            out,
+            matches!(self.spec, SpecStatus::Existing(1..)),
+            self.skills_available,
+        )
     }
 }
 
-/// The last thing setup prints: a celebratory hand-off with the prompt in bold.
-fn write_handoff(out: &mut impl io::Write, prompt: &str) -> io::Result<()> {
+/// The last thing setup prints: a celebratory hand-off with a prompt card for every skill.
+fn write_handoff(
+    out: &mut impl io::Write,
+    has_spec: bool,
+    skills_available: bool,
+) -> io::Result<()> {
     writeln!(out)?;
     write_facet_bar(out, styled_terminal(Stream::Stdout))?;
     let done = styled(
@@ -517,14 +581,36 @@ fn write_handoff(out: &mut impl io::Write, prompt: &str) -> io::Result<()> {
     );
     writeln!(out, "\n{done} {next}\n")?;
     let how = styled(
-        "Start your coding agent at the repository root and paste this prompt:",
+        "Start your coding agent at the repository root and paste a prompt:",
         Style::new().dimmed(),
         Stream::Stdout,
     );
     writeln!(out, "{how}\n")?;
-    // One line: the terminal soft-wraps it, so a copy pastes without stray line breaks.
-    let prompt = styled(prompt, Style::new().bold(), Stream::Stdout);
-    writeln!(out, "{prompt}\n")
+    let color = styled_terminal(Stream::Stdout);
+    for &(kind, task) in &SKILL_PROMPTS {
+        let name = kind.name();
+        let prompt = skill_prompt(kind, task, skills_available);
+        if kind == SkillKind::Init && has_spec {
+            let check = styled("✓", Style::new().green().bold(), Stream::Stdout);
+            let label = styled(name, Style::new().dimmed(), Stream::Stdout);
+            let text = styled(&prompt, Style::new().dimmed(), Stream::Stdout);
+            writeln!(out, "  {check} {label}\n  {text}\n")?;
+        } else {
+            let label = if color {
+                styled(
+                    &format!(" {name} "),
+                    Style::new().reversed(),
+                    Stream::Stdout,
+                )
+            } else {
+                name.to_owned()
+            };
+            let text = styled(&prompt, Style::new().bold(), Stream::Stdout);
+            // One line: the terminal soft-wraps it, so a copy pastes without stray line breaks.
+            writeln!(out, "  {label}\n  {text}\n")?;
+        }
+    }
+    Ok(())
 }
 
 /// The four facets and their brand colors, as the splash and the hand-off draw them.
@@ -1167,18 +1253,32 @@ mod tests {
 
     #[test]
     fn every_agent_prompt_starts_with_the_skill() {
-        for workspace in [
-            Workspace::Existing { has_spec: true },
-            Workspace::Existing { has_spec: false },
-            Workspace::Fresh,
-        ] {
-            let prompt = workspace.agent_prompt();
-            let expected = if workspace.has_spec() { "edit" } else { "init" };
+        for &(kind, task) in &SKILL_PROMPTS {
+            let installed = skill_prompt(kind, task, true);
             assert!(
-                prompt.starts_with(&format!("Run ael skill show {expected}.")),
-                "{prompt}"
+                installed.starts_with(&format!("Use the {} skill", kind.name())),
+                "{installed}"
+            );
+            let fallback = skill_prompt(kind, task, false);
+            assert!(
+                fallback.starts_with(&format!("Run ael skill show {}.", kind.name())),
+                "{fallback}"
             );
         }
+
+        let mut fresh = Vec::new();
+        write_handoff(&mut fresh, false, true).unwrap();
+        let fresh = String::from_utf8(fresh).unwrap();
+        assert!(!fresh.contains("✓ ael-init"), "{fresh}");
+        for &(kind, task) in &SKILL_PROMPTS {
+            assert!(fresh.contains(&skill_prompt(kind, task, true)), "{fresh}");
+        }
+
+        let mut existing = Vec::new();
+        write_handoff(&mut existing, true, true).unwrap();
+        let existing = String::from_utf8(existing).unwrap();
+        assert!(existing.contains("✓ ael-init"), "{existing}");
+        assert!(!existing.contains("✓ ael-edit"), "{existing}");
     }
 
     #[test]

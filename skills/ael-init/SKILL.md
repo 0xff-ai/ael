@@ -42,6 +42,7 @@ For questions, audits, PR reviews and proposals, leave all files untouched acros
 10. **Check and pin.** Rerun `ael vet` and resolve divergences. Run `ael check --strict </dev/null`. Warnings fail, including a missing initial pin file when code or test bindings exist. Resolve other findings, run `ael pin`, review every delta and recheck strictly. Expect exit 0 for an uncommitted first spec. If the protected base contains `.ael/`, leave exit 3 (`spec/readonly`) for human acceptance. Run project tests separately. AEL checks bindings but neither runs tests nor proves prose.
 
 11. **Read as a newcomer.** Run `ael map`, `ael inspect --kind requirement` and `ael inspect --kind decision`. Check risky source paths with `ael contract <file>` where available. Could a newcomer explain the system and spot a costly mistake before editing? Report coverage by facet, gaps, deliberate omissions and at most eight open questions.
+12. **Offer to open the Workbench.** Finish by asking whether the user wants to view the spec in the Workbench: locally (`ael serve`), over Tailscale (`ael serve --tailscale`), or not now.
 
 ## Example ledger spec
 
