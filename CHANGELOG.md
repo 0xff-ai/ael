@@ -31,6 +31,15 @@ and [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Fixed
+
+- `ael history` exits 2 instead of 4 when every requested target is unknown;
+  a batch with any match or another kind of item error still exits 4
+  ([#110](https://github.com/0xff-ai/ael/issues/110)).
+- `ael vet` no longer lists a declared `uses` edge under "Neutral one-way
+  edges" when imports confirm it; the edge stays an agreement
+  ([#110](https://github.com/0xff-ai/ael/issues/110)).
+
 ## [0.3.0] - 2026-12-16
 
 ```text

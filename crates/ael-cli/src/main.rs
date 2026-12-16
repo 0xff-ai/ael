@@ -27,7 +27,7 @@ use ael_engine::{
     init_workspace_with_auto_ignores,
 };
 use ael_model::diff::render_change_rules_help;
-use ael_model::{EntityKey, EntityKind, PackId, Rule};
+use ael_model::{EntityKey, EntityKind, ItemErrorCode, PackId, Rule};
 use anyhow::{Context, Result};
 use clap::{ArgGroup, Args, Parser, Subcommand, ValueEnum};
 use serde::Deserialize;
@@ -330,7 +330,8 @@ enum Commands {
     /// Explain entities: their decisions, rejected alternatives, active changes, and the commits
     /// that touched their spec.
     ///
-    /// Exit code 4 means some items in the batch failed; the others still print.
+    /// Exit code 2 means no target matched; exit code 4 means some items in the batch failed and
+    /// the others still print.
     History(HistoryArgs),
     /// Check the code against `.ael/`: boundaries, anchors, verifiers, and pins.
     ///
@@ -1200,12 +1201,20 @@ fn history(
         HistoryBatchItem::Error { target, .. } => Some(target.as_str()),
         HistoryBatchItem::Ok { .. } => None,
     });
-    Ok(batch_exit_code(
-        "ael history",
-        errors,
-        batch.items.len(),
-        "history lookups",
-    ))
+    let all_unknown = !batch.items.is_empty()
+        && batch.items.iter().all(|item| {
+            matches!(
+                item,
+                HistoryBatchItem::Error { error, .. }
+                    if error.code == ItemErrorCode::UnknownTarget
+            )
+        });
+    let exit = batch_exit_code("ael history", errors, batch.items.len(), "history lookups");
+    Ok(if all_unknown {
+        ExitCode::from(USAGE_OR_LOOKUP_EXIT_CODE)
+    } else {
+        exit
+    })
 }
 
 /// Replace each `-` in `values` with the list read from stdin.
