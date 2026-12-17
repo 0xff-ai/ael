@@ -41,7 +41,7 @@ export function DiagnosticList({ check }: { check: CheckReport }) {
 
 function Rule({ group }: { group: RuleGroup }) {
   return (
-    <article className="flex max-w-[640px] flex-col gap-1.5">
+    <article className="flex flex-col gap-1.5">
       <RuleMark rule={group.rule} severity={group.severity} />
       {group.fix !== undefined && <FixInCode text={group.fix} />}
       {group.governing !== undefined && <GovernedBy decisions={group.governing} />}
