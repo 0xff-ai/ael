@@ -1,10 +1,11 @@
 [build-system]
-requires = ["hatchling>=1.27"]
+requires = ["hatchling==1.33.0"]
 build-backend = "hatchling.build"
 
 [project]
 name = "ael"
-dynamic = ["version", "readme"]
+dynamic = ["version"]
+readme = "README.md"
 description = "An open, machine-checked representation of a repository's intent, architecture, behavior, and reasoning, bound to source code."
 license = "Apache-2.0"
 license-files = ["LICENSE"]
@@ -17,14 +18,10 @@ Issues = "https://github.com/0xff-ai/ael/issues"
 
 [tool.hatch.version]
 source = "env"
-variable = "AEL_PEP440_VERSION"
-
-[tool.hatch.metadata.hooks.custom]
-path = "hatch_build.py"
+variable = "AEL_RELEASE_VERSION"
 
 [tool.hatch.build.targets.wheel]
-only-include = ["LICENSE"]
-exclude = ["LICENSE"]
+bypass-selection = true
 
 [tool.hatch.build.targets.wheel.hooks.custom]
 path = "hatch_build.py"
