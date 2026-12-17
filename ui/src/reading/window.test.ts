@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { titleOf } from '../ael/title';
-import { spreadOf } from '../app/subjects/Monograph';
+import { marginOf } from '../app/subjects/Monograph';
 import { fixtureGraph } from '../testing/live';
 import { relationGroups } from './relations';
 import { estimateHeight, searchText } from './window';
@@ -36,21 +36,11 @@ describe('estimateHeight', () => {
   });
 });
 
-describe('spreadOf', () => {
-  it('centres the spread, giving up the air, then the margin, then the measure', () => {
-    const wide = spreadOf(1584, true);
-    expect(wide).toMatchObject({ text: 640, margin: 360 });
-    // Even air either side of text, gutter and margin.
-    const right = 1584 - wide.left - (wide.text + 32 + wide.margin);
-    expect(Math.abs(wide.left - right)).toBeLessThanOrEqual(1);
-
-    const narrow = spreadOf(944, true);
-    expect(narrow.text).toBeLessThan(wide.text);
-    expect(narrow.margin).toBeLessThan(wide.margin);
-    expect(spreadOf(864, true).text).toBeLessThan(narrow.text);
-
-    const noMargin = spreadOf(764, false);
-    expect(noMargin.margin).toBe(0);
-    expect(noMargin.left).toBe(Math.floor((764 - noMargin.text) / 2));
+describe('marginOf', () => {
+  it('keeps the margin full width until the text would go under its least, then narrows it', () => {
+    expect(marginOf(1584)).toBe(360);
+    expect(marginOf(944)).toBe(348);
+    expect(marginOf(876)).toBe(280);
+    expect(marginOf(600)).toBe(280);
   });
 });

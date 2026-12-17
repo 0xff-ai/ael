@@ -38,8 +38,8 @@ export function ErrorMessage({ error }: { error: unknown }) {
 /** The document column's slot, for states rendered where a page would be. */
 export function DocumentMessage({ children }: { children: ReactNode }) {
   return (
-    <main data-testid="document" className="min-w-0 py-6 pl-10 max-lg:px-4">
-      <div className="max-w-[640px]">{children}</div>
+    <main data-testid="document" className="min-w-0 py-6 pr-6 pl-10 max-lg:px-4">
+      {children}
     </main>
   );
 }

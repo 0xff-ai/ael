@@ -1,6 +1,6 @@
 // `/w/$ws?view=read`: the Document. The whole spec as one continuous editorial document, in the
 // navigator's order, at a density (`passage` presets: headline, prose, full), optionally scoped
-// to one component and what it owns. Its prose sets in Inter Variable at a reading measure; a
+// to one component and what it owns. Its prose sets in Inter Variable across the page; a
 // reference opens its entity in place, below (`reading/Inline`). Beside it, on a wide page, the
 // Tufte margin: quiet at rest, it shows the grounding of whatever entity, reference or anchor is
 // under the pointer or the focus, level with it; a title click, cmd/ctrl-click or the pin keeps
@@ -43,35 +43,19 @@ const DENSITY_LABEL: Record<Density, string> = {
   full: 'Full',
 };
 
-/** The reading measure of 15px Inter Variable: a generous 640, never under 504 beside the margin. */
-const TEXT = { min: 504, max: 640 };
+/** The text fills the page; beside the margin it never goes under 504. */
+const TEXT_MIN = 504;
 const MARGIN_W = { min: 280, max: 360 };
 /** Between the text and the margin: the gutter the connector runs down. */
 const GAP = 32;
-/** The least air left of the text (its hanging icons and hover band) and right of the margin. */
-const AIR = { left: 36, right: 12 };
+/** The air left of the text (its hanging icons and hover band) and at the page's right edge. */
+const AIR = { left: 36, right: 24 };
 /** The margin shows once the page holds it beside the text: from a 1200 window, Explorer at rest. */
-const MARGIN_AT = AIR.left + TEXT.min + GAP + MARGIN_W.min + AIR.right;
+const MARGIN_AT = AIR.left + TEXT_MIN + GAP + MARGIN_W.min + AIR.right;
 
-/**
- * The spread for a page `width`: text and margin widths, and the air left of the text that sets
- * the whole spread (text, gutter, margin) centred. As the page narrows the air goes first, then
- * the margin, then the measure.
- */
-export function spreadOf(
-  width: number,
-  margin: boolean,
-): { text: number; margin: number; left: number } {
-  if (width <= 0) return { text: TEXT.max, margin: MARGIN_W.max, left: AIR.left };
-  const room = width - AIR.left - AIR.right;
-  const centre = (spread: number) => Math.max(AIR.left, Math.floor((width - spread) / 2));
-  if (!margin) {
-    const text = Math.max(0, Math.min(TEXT.max, room - 12));
-    return { text, margin: 0, left: centre(text) };
-  }
-  const side = Math.round(Math.min(MARGIN_W.max, Math.max(MARGIN_W.min, room - GAP - TEXT.max)));
-  const text = Math.round(Math.min(TEXT.max, Math.max(TEXT.min, room - GAP - side)));
-  return { text, margin: side, left: centre(text + GAP + side) };
+export function marginOf(width: number): number {
+  const room = width - AIR.left - AIR.right - GAP - TEXT_MIN;
+  return Math.round(Math.min(MARGIN_W.max, Math.max(MARGIN_W.min, room)));
 }
 /** A hover waits this long before the margin follows it, so a sweep does not flicker it. */
 const HOVER_DELAY = 90;
@@ -158,7 +142,6 @@ export function Monograph({ ws, search }: { ws: string; search: ShellSearch }) {
   const width = useWidth(root);
   const dockedSpec = !single && search.spec !== false;
   const margin = !single && !dockedSpec && width >= MARGIN_AT;
-  const spread = spreadOf(width, margin);
   const column = useRef<HTMLDivElement>(null);
   const pane = useRef<HTMLDivElement>(null);
   const wire = useRef<SVGPathElement>(null);
@@ -321,25 +304,17 @@ export function Monograph({ ws, search }: { ws: string; search: ShellSearch }) {
       <div
         ref={root}
         className="relative flex min-w-0"
-        style={single ? undefined : { paddingLeft: spread.left }}
+        style={single ? undefined : { paddingLeft: AIR.left, paddingRight: AIR.right }}
         onPointerOver={onPointerOver}
         onPointerLeave={leave}
         onFocus={onFocus}
         onClickCapture={onClickCapture}
       >
         <div
-          className={single ? 'min-w-0 flex-1 px-5' : 'min-w-0 max-w-full shrink-0'}
-          style={
-            single
-              ? undefined
-              : { width: spread.text + (margin ? GAP : 0), paddingRight: margin ? GAP : 0 }
-          }
+          className={`min-w-0 flex-1 ${single ? 'px-5' : ''}`}
+          style={margin ? { paddingRight: GAP } : undefined}
         >
-          <div
-            ref={column}
-            className="reading mx-auto flex flex-col gap-8"
-            style={{ maxWidth: single ? TEXT.max : spread.text }}
-          >
+          <div ref={column} className="reading flex flex-col gap-8">
             <SubjectHeader
               quiet
               title={
@@ -412,7 +387,7 @@ export function Monograph({ ws, search }: { ws: string; search: ShellSearch }) {
             aria-label="Margin"
             data-margin
             className="relative shrink-0 border-resting border-l"
-            style={{ width: spread.margin }}
+            style={{ width: marginOf(width) }}
           >
             {/* Top-anchored: the grounding reads from the top of the view, clear of the
                 column's fade, and the connector carries the eye from the passage to it. */}

@@ -22,7 +22,7 @@ interface HistoryPanelProps {
 export function HistoryPanel({ history, renderTradeoff, shown }: HistoryPanelProps) {
   const { decisions, tradeoffs, assumptions, changes } = historyParts(history, shown);
   return (
-    <div className="flex max-w-[640px] flex-col gap-7">
+    <div className="flex flex-col gap-7">
       {decisions.length > 0 && (
         <Section label="Decisions">
           <div className="flex flex-col gap-5">

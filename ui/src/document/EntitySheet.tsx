@@ -55,7 +55,7 @@ function FieldTable({ rows }: { rows: FieldRow[] }) {
 }
 
 /**
- * Fills at most 640; narrower hosts wrap it. `afterHeading` follows the statement (the shell
+ * Fills its host's width. `afterHeading` follows the statement (the shell
  * puts the marks and the grounding strip there).
  */
 export function EntitySheet({
@@ -69,7 +69,7 @@ export function EntitySheet({
   const section = useSections()[entity.key.kind];
   const fields = classifyFields(entity, section?.owns);
   return (
-    <article className="flex max-w-[640px] flex-col">
+    <article className="flex flex-col">
       <Heading entity={entity} />
       {afterHeading}
       {staticDemo && entity.loc !== undefined && entity.loc.line > 0 && (

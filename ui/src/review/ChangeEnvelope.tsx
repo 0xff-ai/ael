@@ -13,7 +13,7 @@ interface ChangeEnvelopeProps {
 /** An active change: a 1.5px ink outline around what it deprecates, why, and what it waives. */
 export function ChangeEnvelope({ change, unused = [] }: ChangeEnvelopeProps) {
   return (
-    <section className="flex max-w-[640px] flex-col gap-1.5 p-3 outline-[1.5px] -outline-offset-[1.5px] outline-solid outline-ink">
+    <section className="flex flex-col gap-1.5 p-3 outline-[1.5px] -outline-offset-[1.5px] outline-solid outline-ink">
       <h3 className="t-strong" title={change.id}>
         {change.title}
       </h3>
