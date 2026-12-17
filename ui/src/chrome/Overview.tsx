@@ -1,7 +1,6 @@
 // `/w/$ws` with no view: the system at a glance. The check and its coverage, root components with
 // the code they own, then the boundary matrix. The system map below it carries the rules.
 import { Link } from '@tanstack/react-router';
-import type { ReactNode } from 'react';
 import type { Graph } from '../ael/graph';
 import { keyOf, LAYER_ORDER, type Layer, layerOf } from '../ael/keys';
 import type { CheckReport, MapComponent, MapReport } from '../ael/schema';
@@ -59,7 +58,14 @@ export function Overview({
         </div>
       )}
       <FacetLegend graph={graph} />
-      {roots.length > 0 && <Group label="Root components">{stubs(roots)}</Group>}
+      {roots.length > 0 && (
+        <section>
+          <h2 className="mb-1.5">
+            <CapsLabel>Root components</CapsLabel>
+          </h2>
+          {stubs(roots)}
+        </section>
+      )}
       <BoundaryMatrix graph={graph} action={<GraphLink />} />
     </div>
   );
@@ -83,10 +89,7 @@ function FacetLegend({ graph }: { graph: Graph }) {
   })).filter((item) => item.count > 0);
   if (active.length === 0) return null;
   return (
-    <nav
-      aria-label="Spec facets"
-      className="flex flex-wrap items-center gap-x-5 gap-y-2 border-resting border-y py-2.5"
-    >
+    <nav aria-label="Spec facets" className="flex flex-wrap items-center gap-x-5 gap-y-2">
       {active.map(({ layer, count, first }) =>
         first !== undefined ? (
           <Link
@@ -118,16 +121,5 @@ function GraphLink() {
     >
       Graph
     </Link>
-  );
-}
-
-function Group({ label, children }: { label: string; children: ReactNode }) {
-  return (
-    <section className="flex flex-col gap-1.5">
-      <h2>
-        <CapsLabel>{label}</CapsLabel>
-      </h2>
-      <div className="flex flex-col divide-y divide-resting/40">{children}</div>
-    </section>
   );
 }
