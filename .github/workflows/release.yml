@@ -352,6 +352,45 @@ jobs:
             npm publish "./$package" --access public --provenance --tag "$tag"
           done
 
+  publish-pypi:
+    if: github.repository == '0xff-ai/ael'
+    needs: [ui, binaries, sign-macos]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+    environment:
+      name: pypi
+      url: https://pypi.org/project/ael/
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: '*-*'
+          path: binaries/
+      - uses: astral-sh/setup-uv@v7
+        with:
+          version: '0.12.3'
+          python-version: '3.12'
+      - name: Build platform wheels
+        env:
+          VERSION: ${{ needs.ui.outputs.version }}
+        run: python3 pypi/build_wheels.py --version "$VERSION" --binaries-dir binaries --output-dir dist/pypi
+      - name: Check wheel metadata
+        run: uvx twine check --strict dist/pypi/*.whl
+      - name: Smoke-test Linux wheel installation
+        run: |
+          uv venv "$RUNNER_TEMP/wheel-smoke"
+          uv pip install --python "$RUNNER_TEMP/wheel-smoke" --no-index --find-links dist/pypi ael
+          "$RUNNER_TEMP/wheel-smoke/bin/ael" --version
+      - name: Publish to PyPI
+        uses: pypa/gh-action-pypi-publish@release/v1
+        with:
+          packages-dir: dist/pypi
+          skip-existing: true
+
   github-release:
     if: ${{ always() && needs.ui.result == 'success' && needs.binaries.result == 'success' && needs.wasm.result == 'success' && (needs.sign-macos.result == 'success' || needs.sign-macos.result == 'skipped') }}
     needs: [ui, binaries, sign-macos, wasm]
