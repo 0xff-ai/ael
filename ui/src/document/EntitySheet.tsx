@@ -35,10 +35,20 @@ function Heading({ entity }: { entity: Entity }) {
         <span className="t-mono-s">{keyOf(entity.key)}</span>
         {entity.subtype !== undefined && <span className="t-mono-s">{entity.subtype}</span>}
       </p>
-      <p className="mt-3">
+      <p className="mt-3 max-w-[640px]">
         <Prose text={entity.statement} className="t-lead" />
       </p>
     </header>
+  );
+}
+
+function ProseGroup({ label, text }: { label: string; text: string }) {
+  return (
+    <Group label={label}>
+      <p className="max-w-[640px]">
+        <Prose text={text} />
+      </p>
+    </Group>
   );
 }
 
@@ -76,25 +86,13 @@ export function EntitySheet({
         <SpecSource loc={entity.loc} />
       )}
       {entity.description !== undefined && (
-        <Group label="description">
-          <p>
-            <Prose text={entity.description} />
-          </p>
-        </Group>
+        <ProseGroup label="description" text={entity.description} />
       )}
       {entity.rationale !== undefined && !section?.drawsRationale && (
-        <Group label="rationale">
-          <p>
-            <Prose text={entity.rationale} />
-          </p>
-        </Group>
+        <ProseGroup label="rationale" text={entity.rationale} />
       )}
       {fields.prose.map((p) => (
-        <Group key={p.field} label={fieldLabel(p.field)}>
-          <p>
-            <Prose text={p.text} />
-          </p>
-        </Group>
+        <ProseGroup key={p.field} label={fieldLabel(p.field)} text={p.text} />
       ))}
       {fields.table.length > 0 && (
         <div className="pt-6">
