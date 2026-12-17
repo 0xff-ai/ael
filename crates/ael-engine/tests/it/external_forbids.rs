@@ -1035,3 +1035,43 @@ impl.Bind(ref.component("client")) { owns = [impl.glob("apps/game/src/**")] }
         "real external package should still appear in external imports: {external:?}"
     );
 }
+
+#[test]
+fn nested_primary_owner_imports_are_not_parent_forbidden_deps() {
+    // Regression for #141: `modules` owns `src/modules/**` and forbids its child
+    // `vault`, which owns the more specific `src/modules/vault/**`. An import
+    // between two vault files is internal to the primary owner, while a sibling
+    // under `modules` importing vault is still a violation.
+    let repo = TestRepo::new();
+    repo.with_kcl_mod("repo", &[])
+        .spec(
+            "system.k",
+            &kcl(r#"
+ael.Component("modules") {
+    title = "Modules", statement = "Optional features."
+    forbids = [ael.Forbid(ref.component("vault")) { reason = "Only the server loads the vault." }]
+}
+ael.Component("vault") {
+    title = "Vault", statement = "Holds the credential."
+    parent = ref.component("modules")
+}
+impl.Bind(ref.component("modules")) { owns = [impl.glob("src/modules/**")] }
+impl.Bind(ref.component("vault")) { owns = [impl.glob("src/modules/vault/**")] }
+"#),
+        )
+        .write("src/modules/vault/config.ts", "export const key = \"k\";\n")
+        .write(
+            "src/modules/vault/index.ts",
+            "import { key } from \"./config\";\nexport const open = () => key;\n",
+        )
+        .write(
+            "src/modules/feed/index.ts",
+            "import { open } from \"../vault/index\";\nexport const feed = open;\n",
+        );
+    let mut engine = Engine::new(EngineConfig::new(repo.root())).unwrap();
+    assert_forbidden_imports(
+        &mut engine,
+        "src/modules/feed/index.ts",
+        &[(1, "vault", "")],
+    );
+}

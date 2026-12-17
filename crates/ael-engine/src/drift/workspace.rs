@@ -864,6 +864,21 @@ impl BoundWorkspace<'_> {
         owners: &BTreeSet<&EntityKey>,
         mut paths: Option<&mut BTreeMap<String, bool>>,
     ) -> Vec<(Diagnostic, ForbiddenBoundary)> {
+        // Only the most-specific owner(s) govern a file's imports: when a parent
+        // owns `src/modules/**` and a child owns `src/modules/vault/**`, a vault
+        // file is not also a `modules` file, so the parent's `forbids` on the
+        // child must not flag imports between the child's own files (#141).
+        // Inherited prohibitions still apply via `component_forbids`.
+        let primary = self.primary_file_components(file);
+        let owners: Vec<_> = if primary.is_empty() {
+            owners.iter().copied().collect()
+        } else {
+            owners
+                .iter()
+                .copied()
+                .filter(|owner| primary.contains(owner))
+                .collect()
+        };
         // Resolving an unindexed relative import may probe several paths on disk.
         let sources: Vec<_> = owners
             .iter()
