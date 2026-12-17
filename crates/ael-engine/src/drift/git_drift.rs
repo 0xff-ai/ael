@@ -697,35 +697,12 @@ impl CodeDriftComparer<'_> {
                 {
                     continue;
                 }
-                let owners = self.after.file_components(file);
-                if owners.is_empty() {
-                    continue;
-                }
-                let before_owners = before_bound.file_components(file);
                 let before_hits: BTreeSet<_> = before_bound
-                    .file_forbidden_imports(
-                        file,
-                        before_bound
-                            .index()
-                            .file(file)
-                            .iter()
-                            .filter(|span| span.is_import()),
-                        &before_owners,
-                        None,
-                    )
+                    .file_forbidden_imports(file, None)
                     .into_iter()
                     .map(|(diag, _)| (diag.entity, diag.loc, diag.message))
                     .collect();
-                for (diagnostic, boundary) in self.after.file_forbidden_imports(
-                    file,
-                    self.after
-                        .index()
-                        .file(file)
-                        .iter()
-                        .filter(|span| span.is_import()),
-                    &owners,
-                    None,
-                ) {
+                for (diagnostic, boundary) in self.after.file_forbidden_imports(file, None) {
                     let key = (
                         diagnostic.entity.clone(),
                         diagnostic.loc.clone(),
@@ -892,12 +869,7 @@ impl<'a> BoundWorkspace<'a> {
         findings: &mut Vec<Diagnostic>,
     ) {
         let spans = self.index().file(file);
-        for (diagnostic, boundary) in self.file_forbidden_imports(
-            file,
-            spans.iter().filter(|span| span.is_import()),
-            owners,
-            None,
-        ) {
+        for (diagnostic, boundary) in self.file_forbidden_imports(file, None) {
             imports.insert(&diagnostic, boundary);
             findings.push(diagnostic);
         }

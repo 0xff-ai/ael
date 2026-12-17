@@ -844,30 +844,23 @@ impl BoundWorkspace<'_> {
             return;
         }
         for file in self.index().parsed_files() {
-            let owners = self.file_components(file);
-            for (diagnostic, boundary) in self.file_forbidden_imports(
-                file,
-                self.index().file_imports(file),
-                &owners,
-                paths.as_deref_mut(),
-            ) {
+            for (diagnostic, boundary) in self.file_forbidden_imports(file, paths.as_deref_mut()) {
                 imports.insert(&diagnostic, boundary);
                 diagnostics.push(diagnostic);
             }
         }
     }
 
-    pub(super) fn file_forbidden_imports<'s>(
+    pub(super) fn file_forbidden_imports(
         &self,
         file: &str,
-        import_spans: impl Iterator<Item = &'s SymbolSpan>,
-        owners: &BTreeSet<&EntityKey>,
         mut paths: Option<&mut BTreeMap<String, bool>>,
     ) -> Vec<(Diagnostic, ForbiddenBoundary)> {
         // Resolving an unindexed relative import may probe several paths on disk.
-        let sources: Vec<_> = owners
-            .iter()
-            .map(|&owner| (owner, self.graph().component_forbids(owner)))
+        let sources: Vec<_> = self
+            .primary_file_components(file)
+            .into_iter()
+            .map(|owner| (owner, self.graph().component_forbids(owner)))
             .filter(|(_, forbids)| !forbids.is_empty())
             .collect();
         if sources.is_empty() {
@@ -879,7 +872,7 @@ impl BoundWorkspace<'_> {
         let mut explicit_pairs = BTreeSet::new();
         let mut explicit_hits = BTreeMap::new();
         let mut inline_hits = BTreeMap::new();
-        for span in import_spans {
+        for span in self.index().file_imports(file) {
             let is_rust_inline = span.import_binding().is_none()
                 && matches!(span.import_ref(), Some(ImportRef::RustPath(_)));
             for (target, hit) in self.import_components_with_paths(span, paths.as_deref_mut()) {
@@ -1045,7 +1038,7 @@ impl BoundWorkspace<'_> {
             }
             let owners = owners
                 .entry(candidate)
-                .or_insert_with(|| self.file_components(candidate));
+                .or_insert_with(|| self.primary_file_components(candidate));
             if !owners.iter().any(|key| family.contains(*key)) {
                 continue;
             }

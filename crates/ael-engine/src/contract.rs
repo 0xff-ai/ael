@@ -421,10 +421,12 @@ impl<'b, 'a> ContractWorkspace<'b, 'a> {
                 notes: contract_notes(graph, &owners, ownership),
                 owners: owners.into_values().collect(),
                 boundaries_enforced,
-                forbids: if boundaries_enforced {
+                forbids: if !boundaries_enforced {
+                    Vec::new()
+                } else if state == PathState::Directory {
                     self.forbids(&file_owners)
                 } else {
-                    Vec::new()
+                    self.forbids(&bound.primary_file_components(file))
                 },
                 forbidden_effects: EffectForbidDto::for_file(graph, &local_entities),
                 uses,
