@@ -413,25 +413,6 @@ impl<'b, 'a> ContractWorkspace<'b, 'a> {
             Vec::new()
         };
 
-        // Forbidden imports are governed by the most-specific owner(s), matching
-        // `ael check`: a child component's file must not list a parent's ban on
-        // the child itself as a self-prohibition (#141).
-        let forbid_owners: BTreeSet<_> = if state == PathState::Directory {
-            file_owners.clone()
-        } else {
-            let primary = bound.primary_file_components(file);
-            let filtered: BTreeSet<_> = file_owners
-                .iter()
-                .copied()
-                .filter(|owner| primary.contains(owner))
-                .collect();
-            if filtered.is_empty() {
-                file_owners.clone()
-            } else {
-                filtered
-            }
-        };
-
         let mut contract = EditContract {
             inner: ael_model::views::EditContract {
                 kind,
@@ -440,10 +421,12 @@ impl<'b, 'a> ContractWorkspace<'b, 'a> {
                 notes: contract_notes(graph, &owners, ownership),
                 owners: owners.into_values().collect(),
                 boundaries_enforced,
-                forbids: if boundaries_enforced {
-                    self.forbids(&forbid_owners)
-                } else {
+                forbids: if !boundaries_enforced {
                     Vec::new()
+                } else if state == PathState::Directory {
+                    self.forbids(&file_owners)
+                } else {
+                    self.forbids(&bound.primary_file_components(file))
                 },
                 forbidden_effects: EffectForbidDto::for_file(graph, &local_entities),
                 uses,

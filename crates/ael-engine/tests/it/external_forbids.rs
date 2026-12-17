@@ -1038,10 +1038,6 @@ impl.Bind(ref.component("client")) { owns = [impl.glob("apps/game/src/**")] }
 
 #[test]
 fn nested_primary_owner_imports_are_not_parent_forbidden_deps() {
-    // Regression for #141: `modules` owns `src/modules/**` and forbids its child
-    // `vault`, which owns the more specific `src/modules/vault/**`. An import
-    // between two vault files is internal to the primary owner, while a sibling
-    // under `modules` importing vault is still a violation.
     let repo = TestRepo::new();
     repo.with_kcl_mod("repo", &[])
         .spec(
@@ -1049,12 +1045,14 @@ fn nested_primary_owner_imports_are_not_parent_forbidden_deps() {
             &kcl(r#"
 ael.Component("modules") {
     title = "Modules", statement = "Optional features."
-    forbids = [ael.Forbid(ref.component("vault")) { reason = "Only the server loads the vault." }]
+    forbids = [ref.component("vault"), ref.component("external")]
 }
 ael.Component("vault") {
     title = "Vault", statement = "Holds the credential."
     parent = ref.component("modules")
 }
+ael.Component("external") { title = "External", statement = "External dependency.", external = True }
+impl.Bind(ref.component("external")) { packages = ["node:fs"] }
 impl.Bind(ref.component("modules")) { owns = [impl.glob("src/modules/**")] }
 impl.Bind(ref.component("vault")) { owns = [impl.glob("src/modules/vault/**")] }
 "#),
@@ -1073,5 +1071,16 @@ impl.Bind(ref.component("vault")) { owns = [impl.glob("src/modules/vault/**")] }
         &mut engine,
         "src/modules/feed/index.ts",
         &[(1, "vault", "")],
+    );
+
+    repo.write("src/modules/feed/index.ts", "export const feed = 1;\n")
+        .write(
+            "src/modules/vault/config.ts",
+            "import fs from 'node:fs';\nexport const key = fs;\n",
+        );
+    assert_forwarded_forbids(
+        &mut engine,
+        "src/modules/vault/config.ts",
+        &[(1, "external", "")],
     );
 }
