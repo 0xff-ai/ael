@@ -1,6 +1,7 @@
 //! Pluggable Tree-sitter language specifications and built-in registry.
 
 pub mod c;
+pub mod cuda;
 pub mod go;
 pub mod python;
 pub mod rust;
@@ -16,6 +17,7 @@ use crate::model::{ImportRef, LabelSpan, LanguageId, ResolvedImportTarget, Symbo
 use crate::query::{extract_comment_labels, extract_comment_labels_from_tree, parse_tree};
 
 pub use self::c::CLang;
+pub use self::cuda::CudaLang;
 pub use self::go::GoLang;
 pub use self::python::PythonLang;
 pub use self::rust::RustLang;
@@ -120,6 +122,7 @@ pub trait LanguageSpec: Send + Sync {
 
 static RUST_LANG: RustLang = RustLang;
 static C_LANG: CLang = CLang;
+static CUDA_LANG: CudaLang = CudaLang;
 static TS_LANG: TypeScriptLang = TypeScriptLang;
 static GO_LANG: GoLang = GoLang;
 static PYTHON_LANG: PythonLang = PythonLang;
@@ -130,6 +133,7 @@ pub fn language_for_id(id: LanguageId) -> &'static dyn LanguageSpec {
     match id {
         LanguageId::Rust => &RUST_LANG,
         LanguageId::C => &C_LANG,
+        LanguageId::Cuda => &CUDA_LANG,
         LanguageId::TypeScript => &TS_LANG,
         LanguageId::Go => &GO_LANG,
         LanguageId::Python => &PYTHON_LANG,

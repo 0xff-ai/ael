@@ -1,7 +1,7 @@
 //! Multilingual Tree-sitter symbol, label, and import indexing for AEL.
 //!
 //! This crate is 100% graph-agnostic and KCL-agnostic: it extracts normalized [`SymbolSpan`],
-//! [`ImportRef`], and [`LabelSpan`] records across Rust, C, TypeScript/TSX, Go, and Python using
+//! [`ImportRef`], and [`LabelSpan`] records across Rust, C, CUDA, TypeScript/TSX, Go, and Python using
 //! bundled `.scm` Tree-sitter queries in a single parse pass per file, and resolves
 //! language-specific imports to indexed repository-relative files.
 
@@ -18,8 +18,8 @@ pub use crate::index::{
     FileUpdate, FileUpdateMode, ImportResolveCtx, SymbolIndex, VerificationIndex,
 };
 pub use crate::langs::{
-    CLang, LanguageSpec, PythonLang, RustLang, TypeScriptLang, extract_labels, extract_symbols,
-    language_for_path,
+    CLang, CudaLang, LanguageSpec, PythonLang, RustLang, TypeScriptLang, extract_labels,
+    extract_symbols, language_for_path,
 };
 pub use crate::model::{
     AnchorTarget, CHeader, ImportRef, LabelSpan, LanguageId, PythonImport, RepoPath,
