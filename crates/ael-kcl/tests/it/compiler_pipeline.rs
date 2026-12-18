@@ -902,7 +902,7 @@ fn three_pass_compiler_isolates_changes_ext_dir_and_manifest_ignores() {
     assert!(dispatch.loc.is_some());
 
     // Manifest `[ael] ignore` loaded without KCL evaluation.
-    assert_eq!(ws.ignore, vec!["legacy/**", "generated/**"]);
+    assert_eq!(ws.settings.ignore, vec!["legacy/**", "generated/**"]);
     assert_eq!(
         load_ignore_patterns(&repo.path(".ael")).unwrap(),
         vec!["legacy/**", "generated/**"]
@@ -1582,8 +1582,13 @@ fn init_workspace_with_ignores_writes_single_ael_section_and_round_trips() {
         "vendor/**".to_owned(),
         "src/lib.rs".to_owned(),
     ];
-    let report =
-        init_workspace_with_ignores(&dotdot_root, None, &[PackId::Security], &ignores).unwrap();
+    let report = init_workspace_with_ignores(
+        &dotdot_root,
+        Some("billing-engine"),
+        &[PackId::Security],
+        &ignores,
+    )
+    .unwrap();
     assert_eq!(report.package_name, "billing_engine");
     assert_eq!(report.packs, vec![PackId::Security]);
 
@@ -1609,7 +1614,7 @@ fn init_workspace_with_ignores_writes_single_ael_section_and_round_trips() {
     .unwrap();
     let report_only = init_workspace_with_ignores(
         repo_ignores_only.root(),
-        None,
+        Some("edge-gateway"),
         &[],
         &["generated/**".to_owned(), "".to_owned()],
     )
@@ -1635,7 +1640,8 @@ fn init_workspace_with_ignores_writes_single_ael_section_and_round_trips() {
     )
     .unwrap();
     let report_plain =
-        init_workspace_with_ignores(repo_plain.root(), None, &[], &["".to_owned()]).unwrap();
+        init_workspace_with_ignores(repo_plain.root(), Some("kv-store"), &[], &["".to_owned()])
+            .unwrap();
     assert_eq!(report_plain.package_name, "kv_store");
     let manifest_plain = fs::read_to_string(repo_plain.path(".ael/kcl.mod")).unwrap();
     assert!(!manifest_plain.contains("[ael]"));
@@ -1701,6 +1707,47 @@ impl.Bind(ref.{target}("example")) {{ unverified = [impl.Gap {{ reason = "{reaso
                 .any(|d| d.rule == Rule::SpecSchema),
             "{target}: {:?}",
             ws.graph.diagnostics
+        );
+    }
+}
+
+#[test]
+fn pass_one_errors_preserve_manifest_settings() {
+    let manifest = format!(
+        r#"{PORTABLE_KCL_MOD}
+[ael]
+packs = ["security"]
+experimental = ["lang:rust"]
+ignore = ["vendor/**"]
+track_assets = ["assets/**"]
+[ael.source_roots]
+python = ["lib"]
+"#
+    );
+    for (source, rule) in [
+        (
+            "import ael\nimport changes.foo\n",
+            Rule::SpecImportIsolation,
+        ),
+        (
+            r#"import ael
+ael.Component("dup") { title = "One", statement = "First." }
+ael.Component("dup") { title = "Two", statement = "Second." }
+"#,
+            Rule::SpecDuplicateId,
+        ),
+    ] {
+        let repo = workspace(&[(".ael/kcl.mod", &manifest), (".ael/system.k", source)]);
+        let ws = load_workspace(repo.root()).unwrap();
+        assert!(ws.graph.diagnostics.iter().any(|d| d.rule == rule));
+        assert_eq!(ws.packs, BTreeSet::from([PackId::Security]));
+        let settings = ws.index_settings();
+        assert_eq!(settings.ignore, ["vendor/**"]);
+        assert_eq!(settings.track_assets, ["assets/**"]);
+        assert_eq!(settings.source_roots["python"], ["lib"]);
+        assert_eq!(
+            settings.experimental,
+            BTreeSet::from(["lang:rust".parse().unwrap()])
         );
     }
 }

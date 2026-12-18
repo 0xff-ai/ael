@@ -520,6 +520,30 @@ pub static CHANGE_RULES: &[ChangeRule] = &[
     },
     ChangeRule {
         tier: DiffTier::Breaking,
+        matches: ChangeMatch::WorkspaceConfig {
+            field: "kcl.mod [ael].experimental",
+            condition: "a gate is removed",
+        },
+        statement: "Removing an experimental gate from `.ael/kcl.mod` can disable a language or reduce coverage.",
+    },
+    ChangeRule {
+        tier: DiffTier::Breaking,
+        matches: ChangeMatch::WorkspaceConfig {
+            field: "kcl.mod [ael.source_roots]",
+            condition: "a root is added, removed or reordered",
+        },
+        statement: "Changing the search roots or their order can redirect imports to a different provider.",
+    },
+    ChangeRule {
+        tier: DiffTier::Breaking,
+        matches: ChangeMatch::WorkspaceConfig {
+            field: "kcl.mod [ael].track_assets",
+            condition: "a pattern is removed",
+        },
+        statement: "Removing a tracked asset pattern can exclude files from ownership checks.",
+    },
+    ChangeRule {
+        tier: DiffTier::Breaking,
         matches: ChangeMatch::Field {
             kinds: &[EntityKind::State],
             fields: &["component", "form", "persistence", "concurrency", "access"],

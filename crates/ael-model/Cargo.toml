@@ -11,6 +11,8 @@ schema = ["dep:schemars"]
 
 [dependencies]
 derive_more.workspace = true
+globset.workspace = true
+nutype.workspace = true
 schemars = { workspace = true, optional = true }
 serde.workspace = true
 serde_json.workspace = true
@@ -18,6 +20,7 @@ serde_with.workspace = true
 smol_str.workspace = true
 strum.workspace = true
 thiserror.workspace = true
+typed-path.workspace = true
 
 [dev-dependencies]
 hegeltest.workspace = true

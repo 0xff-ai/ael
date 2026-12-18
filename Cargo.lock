@@ -284,7 +284,9 @@ name = "ael-model"
 version = "0.3.0"
 dependencies = [
  "derive_more",
+ "globset",
  "hegeltest",
+ "nutype",
  "rstest",
  "schemars 1.2.3",
  "serde",
@@ -293,6 +295,7 @@ dependencies = [
  "smol_str",
  "strum",
  "thiserror 2.0.21",
+ "typed-path",
 ]
 
 [[package]]
@@ -325,7 +328,6 @@ dependencies = [
  "ael-model",
  "ael-testkit",
  "anyhow",
- "globset",
  "serde",
  "serde_json",
  "walkdir 3.1.0",

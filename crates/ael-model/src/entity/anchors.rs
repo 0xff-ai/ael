@@ -184,7 +184,7 @@ impl SourceAnchor {
         }
     }
 
-    /// Display target identifier without kind prefix.
+    /// Declared target without a kind prefix. Qualified symbols retain `file#name`.
     #[must_use]
     pub fn display_target(&self) -> String {
         match self {

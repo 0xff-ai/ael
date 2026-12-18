@@ -7,10 +7,47 @@ use serde_with::{DisplayFromStr, serde_as};
 
 use crate::entity::EntityKey;
 
+/// Fingerprint algorithms supported by this reader. The wire retains unknown versions
+/// so callers can diagnose unsupported pinfiles separately from malformed JSON.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[repr(u32)]
+pub enum PinScheme {
+    V1 = 1,
+    V2 = 2,
+}
+
+impl PinScheme {
+    #[must_use]
+    pub const fn as_u32(self) -> u32 {
+        self as u32
+    }
+}
+
+impl TryFrom<u32> for PinScheme {
+    type Error = u32;
+
+    fn try_from(value: u32) -> Result<Self, Self::Error> {
+        match value {
+            LEGACY_PIN_SCHEME => Ok(Self::V1),
+            CURRENT_PIN_SCHEME => Ok(Self::V2),
+            unknown => Err(unknown),
+        }
+    }
+}
+
+pub const LEGACY_PIN_SCHEME: u32 = PinScheme::V1.as_u32();
+pub const CURRENT_PIN_SCHEME: u32 = PinScheme::V2.as_u32();
+
+const fn default_pin_scheme() -> u32 {
+    LEGACY_PIN_SCHEME
+}
+
 /// Canonical `.ael/ael.pins` structural fingerprint snapshot (BLAKE3 digests).
 #[serde_as]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Pinfile {
+    #[serde(default = "default_pin_scheme")]
+    pub scheme: u32,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     #[serde_as(as = "BTreeMap<DisplayFromStr, _>")]
     pub entities: BTreeMap<EntityKey, PinnedEntity>,
@@ -26,7 +63,18 @@ impl Pinfile {
     /// Construct an empty pinfile.
     #[must_use]
     pub const fn new() -> Self {
+        Self::with_scheme(CURRENT_PIN_SCHEME)
+    }
+
+    #[must_use]
+    pub fn is_supported_scheme(scheme: u32) -> bool {
+        PinScheme::try_from(scheme).is_ok()
+    }
+
+    #[must_use]
+    pub const fn with_scheme(scheme: u32) -> Self {
         Self {
+            scheme,
             entities: BTreeMap::new(),
         }
     }
@@ -89,6 +137,9 @@ pub struct PinnedFile {
 /// canonical AST symbol name.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PinnedSignature {
+    /// Scheme-1 header of a contract, for distinguishing member-only drift.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub header_hash: Option<String>,
     pub file: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub signature_hash: Option<String>,

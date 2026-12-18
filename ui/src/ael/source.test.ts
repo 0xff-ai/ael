@@ -1,18 +1,23 @@
 import { describe, expect, it } from 'vitest';
-import { loadFullSource, SOURCE_CHUNK, sourceChunks } from './api';
 import type { SourceSlice } from './schema';
+import { loadFullSource, normalizeSourcePath, SOURCE_CHUNK, sourceChunks } from './source';
+import { readLiveQuery } from './transport';
 
-/** A fake `/source` endpoint over `total` numbered lines that hands out `cap` at a time. */
-function server(total: number, cap = SOURCE_CHUNK) {
+function server(total: number, cap = SOURCE_CHUNK, file = 'src/pager.c') {
   const asked: [number, number][] = [];
+  const load = { inFlight: 0, peak: 0 };
   const fetchSlice = async (start: number, end: number): Promise<SourceSlice> => {
     asked.push([start, end]);
+    load.inFlight += 1;
+    load.peak = Math.max(load.peak, load.inFlight);
+    await Promise.resolve();
+    load.inFlight -= 1;
     const last = Math.min(end, start + cap - 1, total);
     const lines =
       start > total ? [] : Array.from({ length: last - start + 1 }, (_, i) => `${start + i}`);
-    return { file: 'src/pager.c', start, end: start > total ? start - 1 : last, total, lines };
+    return { file, start, end: start > total ? start - 1 : last, total, lines };
   };
-  return { asked, fetchSlice };
+  return { asked, load, fetchSlice };
 }
 
 describe('sourceChunks', () => {
@@ -58,18 +63,74 @@ describe('loadFullSource', () => {
     expect(asked.at(-1)).toEqual([7601, 7945]);
   });
 
-  it('trusts each slice end, so a server answering short is asked again for the rest', async () => {
-    const { asked, fetchSlice } = server(1000, 250);
-    const source = await loadFullSource(fetchSlice);
-    expect(source.lines).toEqual(Array.from({ length: 1000 }, (_, i) => `${i + 1}`));
-    expect(asked[1]).toEqual([251, 500]);
+  it.each([undefined, 2])('bounds parallel reads at %s with short slices', async (limit) => {
+    const { asked, load, fetchSlice } = server(4000, 40);
+    const result = await loadFullSource(fetchSlice, undefined, limit);
+    expect(asked[1]).toEqual([41, 80]);
+    expect(asked).toHaveLength(100);
+    expect(load.peak).toBe(limit ?? 6);
+    expect(result.lines).toEqual(Array.from({ length: 4000 }, (_, i) => String(i + 1)));
+  });
+  it('accepts empty files', async () =>
+    expect((await loadFullSource(server(0).fetchSlice)).lines).toEqual([]));
+  it('fills only the missing suffix when a later slice is short', async () => {
+    const { fetchSlice, asked } = server(8, 3);
+    const source = await loadFullSource((start, end) => fetchSlice(start, start === 4 ? 4 : end));
+    expect(source.lines).toEqual(['1', '2', '3', '4', '5', '6', '7', '8']);
+    expect(asked.at(-1)).toEqual([5, 6]);
   });
 
-  it('stops when a slice makes no progress', async () => {
-    const fetchSlice = async (start: number, _end: number): Promise<SourceSlice> =>
-      start === 1
-        ? { file: 'a.c', start, end: 2, total: 5, lines: ['1', '2'] }
-        : { file: 'a.c', start, end: start - 1, total: 5, lines: [] };
-    expect((await loadFullSource(fetchSlice)).lines).toEqual(['1', '2']);
+  it.each<[number, Partial<SourceSlice>]>([
+    [1, { end: 0, lines: [] }],
+    [3, { file: 'other' }],
+    [3, { total: 5 }],
+    [3, { start: 2, lines: ['2', '3', '4'] }],
+    [3, { end: 2, lines: [] }],
+    [3, { end: 2 }],
+    [3, { lines: ['3'] }],
+    [3, { end: 5, lines: ['3', '4', '5'] }],
+  ])('stops scheduling on slice %i with %j', async (at, invalid) => {
+    const { fetchSlice, asked } = server(40, 2);
+    const read = loadFullSource(async (start, end) => {
+      const slice = await fetchSlice(start, end);
+      return start === at ? { ...slice, ...invalid } : slice;
+    });
+    await expect(read).rejects.toThrow();
+    expect(asked).toHaveLength(at === 1 ? 1 : 7);
   });
+  const path = 'src/q.rs';
+  const aliases = ['./src/q.rs', '././src/q.rs', './/src/q.rs', 'src\\q.rs', '.\\src\\q.rs'];
+  it.each(aliases)('reads %s', async (file) => {
+    const { fetchSlice, asked } = server(900, SOURCE_CHUNK, path);
+    const get = async (url: string) => {
+      const p = new URL(url, 'http://x').searchParams;
+      expect(p.get('file')).toBe(path);
+      return fetchSlice(Number(p.get('start')), Number(p.get('end')));
+    };
+    const source = await readLiveQuery(get, 'demo', { kind: 'fullSource', file });
+    expect(asked).toHaveLength(3);
+    expect(source.lines).toHaveLength(900);
+  });
+  it.each([
+    ['./src/q.rs', 'other.rs'],
+    ['./src/q.rs', 'q.rs'],
+    ['/src/q.rs', 'src/q.rs'],
+  ])('rejects %j answered as %j', async (file, answered) => {
+    const { fetchSlice } = server(10, SOURCE_CHUNK, answered);
+    const read = readLiveQuery(() => fetchSlice(1, 10), 'demo', { kind: 'fullSource', file });
+    await expect(read).rejects.toThrow(/Inconsistent/);
+  });
+});
+
+it.each([
+  ['src/q.rs', 'src/q.rs'],
+  ['./src/q.rs', 'src/q.rs'],
+  ['.//src/q.rs', 'src/q.rs'],
+  ['src\\nested\\q.rs', 'src/nested/q.rs'],
+  ['./.ael/system.k', '.ael/system.k'],
+  ['src/../q.rs', 'src/../q.rs'],
+  ['/etc/passwd', '/etc/passwd'],
+  ['\\etc\\passwd', '\\etc\\passwd'],
+])('names %j as %j', (raw, expected) => {
+  expect(normalizeSourcePath(raw)).toBe(expected);
 });

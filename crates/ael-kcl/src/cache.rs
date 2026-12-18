@@ -27,7 +27,7 @@ mod native {
     use std::os::unix::fs::{DirBuilderExt as _, MetadataExt as _};
     use std::path::{Component, Path, PathBuf};
 
-    use ael_model::{Change, Graph, PackId, Workspace};
+    use ael_model::{Change, Graph, IndexSettings, PackId, Workspace};
     use serde::{Deserialize, Serialize};
     use tempfile::TempDir;
     use walkdir::WalkDir;
@@ -39,7 +39,7 @@ mod native {
     use crate::layout::{KclManifest, WorkspaceLayout, reject_symlinks_under};
 
     // Bump whenever evaluation semantics or the private wire representation change.
-    const FORMAT: &[u8] = b"ael-kcl-workspace-v2";
+    const FORMAT: &[u8] = b"ael-kcl-workspace-v5";
 
     pub(crate) fn load(ael_dir: &Path) -> anyhow::Result<Workspace> {
         if let Some(workspace) = load_portable(ael_dir) {
@@ -333,7 +333,7 @@ mod native {
         graph: Cow<'a, Graph>,
         changes: Vec<CachedChange<'a>>,
         packs: Cow<'a, BTreeSet<PackId>>,
-        ignore: Cow<'a, [String]>,
+        settings: Cow<'a, IndexSettings>,
     }
 
     #[derive(Serialize, Deserialize)]
@@ -383,7 +383,7 @@ mod native {
                 })
                 .collect(),
             packs: wire.packs.into_owned(),
-            ignore: wire.ignore.into_owned(),
+            settings: wire.settings.into_owned(),
         })
     }
 
@@ -399,7 +399,7 @@ mod native {
                 })
                 .collect::<Vec<_>>(),
             packs: Cow::Borrowed(&workspace.packs),
-            ignore: Cow::Borrowed(&workspace.ignore),
+            settings: Cow::Borrowed(workspace.index_settings()),
         };
         let payload = serde_json::to_vec(&wire)?;
         let digest = entry_digest(key, &payload);
@@ -419,5 +419,41 @@ mod native {
         hasher.update(key.as_bytes());
         hasher.update(payload);
         hasher.finalize()
+    }
+
+    #[test]
+    fn manifest_gates_survive_cache() {
+        let dir = tempfile::tempdir().unwrap();
+        let cache = dir.path().join("cache");
+        DirBuilder::new().mode(0o700).create(&cache).unwrap();
+        let path = cache.join("entry");
+        let parse = |gate: &str| {
+            toml::from_str::<KclManifest>(&format!("[ael]\nexperimental = [\"{gate}\"]"))
+                .unwrap()
+                .experimental_gates()
+        };
+        let ws = Workspace {
+            settings: IndexSettings {
+                experimental: parse("lang:rust").unwrap(),
+                ignore: vec!["tests/**".into()],
+                source_roots: [("python".into(), vec!["src".into(), "lib".into()])].into(),
+                track_assets: vec!["assets/**".into()],
+            },
+            ..Workspace::default()
+        };
+        write_entry(&path, "demo", &ws).unwrap();
+        let cached = read_entry(&path, "demo").unwrap();
+        assert_eq!(
+            cached.settings.experimental,
+            BTreeSet::from([ael_model::FeatureGate::Lang("rust".into())])
+        );
+        assert_eq!(cached.index_settings(), ws.index_settings());
+        for gate in ["pack:bogus", "badgate", "lang:Rust", "lang:1x", "lang:"] {
+            let error = parse(gate).unwrap_err().to_string();
+            assert!(
+                error.contains(gate) && error.contains("[ael] experimental"),
+                "{error}"
+            );
+        }
     }
 }

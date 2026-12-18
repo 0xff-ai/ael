@@ -1,26 +1,17 @@
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { join, relative, resolve } from 'node:path';
-import { describe, expect, it } from 'vitest';
+import { assert, describe, expect, it } from 'vitest';
+import { wasmBundleChunks } from './chunks';
 import {
   formatGithubWorkspace,
   isGithubWorkspace,
   parseGithubWorkspace,
   workspaceLabel,
 } from './github';
-import {
-  CheckReport,
-  EditContractBatch,
-  GitRevisions,
-  GitState,
-  GraphReport,
-  HistoryReport,
-  MapReport,
-  RenderedContext,
-  RepoScan,
-  SourceSlice,
-} from './schema';
+import { keyOf } from './keys';
+import { type QueryKind, resolveFromChunks, type WorkbenchQuery } from './transport';
 import { runWasmCompiler } from './wasiRunner';
-import { resolveBundleEndpoint, WasmBundle } from './wasm';
+import { WasmBundle } from './wasm';
 
 const repoRoot = resolve(import.meta.dirname, '../../..');
 const wasmPath = join(repoRoot, 'target/wasm32-wasip1/wasm-release/ael-wasm.wasm');
@@ -85,59 +76,31 @@ describe('browser WASI compiler', () => {
       const sha = '0'.repeat(40);
 
       const raw = await runWasmCompiler(module, files, { branch: 'main', sha });
-      const bundle = WasmBundle.parse(raw);
+      const chunks = wasmBundleChunks(WasmBundle.parse(raw));
+      const read = <K extends QueryKind>(query: WorkbenchQuery<K>) =>
+        resolveFromChunks(chunks, query);
 
-      const graph = GraphReport.parse(
-        resolveBundleEndpoint(bundle, 'graph', undefined, new URLSearchParams()),
-      );
+      const graph = await read({ kind: 'graph' });
       expect(graph.matches.length).toBeGreaterThanOrEqual(40);
+      for (const kind of ['map', 'check', 'scan', 'revisions'] as const) await read({ kind });
+      expect(await read({ kind: 'git' })).toEqual({ branch: 'main', head: sha, dirty: false });
 
-      MapReport.parse(resolveBundleEndpoint(bundle, 'map', undefined, new URLSearchParams()));
-      CheckReport.parse(resolveBundleEndpoint(bundle, 'check', undefined, new URLSearchParams()));
-      RepoScan.parse(resolveBundleEndpoint(bundle, 'scan', undefined, new URLSearchParams()));
-      GitRevisions.parse(
-        resolveBundleEndpoint(bundle, 'revisions', undefined, new URLSearchParams()),
-      );
-      const git = GitState.parse(
-        resolveBundleEndpoint(bundle, 'git', undefined, new URLSearchParams()),
-      );
-      expect(git).toEqual({ branch: 'main', head: sha, dirty: false });
-
-      const firstKey = Object.keys(bundle.index.entities)[0];
-      expect(firstKey).toBeDefined();
-      if (firstKey !== undefined) {
-        const encoded = encodeURIComponent(firstKey);
-        RenderedContext.parse(
-          resolveBundleEndpoint(
-            bundle,
-            'context',
-            encoded,
-            new URLSearchParams({ format: 'markdown' }),
-          ),
-        );
-        HistoryReport.parse(
-          resolveBundleEndpoint(bundle, 'history', encoded, new URLSearchParams()),
-        );
-      }
+      const [key] = Object.keys((await chunks.readIndex()).entities);
+      assert.isDefined(key);
+      const rendered = await read({ kind: 'renderedContext', key, scope: 'full', snippets: true });
+      expect(rendered.markdown).not.toBe('');
+      expect(await read({ kind: 'carried', key, scope: 'full' })).toContain(key);
+      expect((await read({ kind: 'history', key })).entity).toBeDefined();
+      const anchors = await read({ kind: 'anchors', keys: [key] });
+      expect(anchors.unresolved).toEqual([]);
+      expect(anchors.resolved.every((a) => keyOf(a.entity) === key)).toBe(true);
 
       const specFile = '.ael/system.k';
-      const slice = SourceSlice.parse(
-        resolveBundleEndpoint(
-          bundle,
-          'source',
-          undefined,
-          new URLSearchParams({ file: specFile, start: '1', end: '20' }),
-        ),
-      );
+      const slice = await read({ kind: 'sourceSlice', file: specFile, start: 1, end: 20 });
       expect(slice.lines.length).toBeGreaterThan(0);
-      EditContractBatch.parse(
-        resolveBundleEndpoint(
-          bundle,
-          'contract',
-          undefined,
-          new URLSearchParams({ file: specFile }),
-        ),
-      );
+      const contract = await read({ kind: 'contract', file: specFile });
+      expect(contract.items.map((item) => item.file)).toContain(specFile);
+      expect(await read({ kind: 'snapshotFiles' })).toContain(specFile);
     },
   );
 });

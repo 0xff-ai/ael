@@ -342,7 +342,16 @@ fn breaking_field_set(diff: &GraphDiff) -> BTreeSet<(String, String)> {
 
 #[test]
 fn rule_registry_parsing_waivability_severity_and_guidance() {
-    assert_eq!(Rule::ALL.len(), 30);
+    assert_eq!(Rule::ALL.len(), 33);
+    for slug in [
+        "index/manifest-rejected",
+        "index/source-decoded",
+        "config/source-root-missing",
+    ] {
+        let rule = Rule::from_str(slug).unwrap();
+        assert!(rule.is_waivable());
+        assert_eq!(rule.default_severity(), Severity::Warning);
+    }
     let mut seen_slugs = BTreeSet::new();
     for rule in Rule::ALL {
         let slug = rule.as_str();
@@ -701,6 +710,7 @@ fn ael_pin_json_round_trip() {
     grounding.signatures.insert(
         "core::run".to_string(),
         PinnedSignature {
+            header_hash: None,
             file: "src/core.rs".to_string(),
             signature_hash: Some("0123456789abcdef".to_string()),
         },
@@ -2918,4 +2928,50 @@ fn every_core_edge_rel_defines_an_inverse_label() {
     assert_eq!(EdgeRel::Component.inverse_label(), Some("hosts"));
     assert_eq!(EdgeRel::Reads.inverse_label(), Some("read by"));
     assert_eq!(EdgeRel::Extra("custom_ref".into()).inverse_label(), None);
+}
+
+#[test]
+fn repository_paths_are_lossless_and_confined() {
+    use crate::paths::RepoRelPath;
+    for raw in [
+        "", "/", "/tmp", "C:x", "c:/x", r"a\b", "a\0b", "..", "a/../b", ".", "a/./b", "a//b", "a/",
+    ] {
+        assert!(RepoRelPath::try_new(raw).is_err(), "{raw:?}");
+        assert!(serde_json::from_value::<RepoRelPath>(serde_json::json!(raw)).is_err());
+    }
+    let base = RepoRelPath::parse_normalized(r"./src\lib").unwrap();
+    assert_eq!(base.as_ref(), "src/lib");
+    assert_eq!(
+        base.join_checked("mod.rs").unwrap().as_ref(),
+        "src/lib/mod.rs"
+    );
+    assert!(base.join_checked("../secret").is_err());
+    assert!(base.join_checked("/absolute").is_err());
+    assert!(RepoRelPath::parse_normalized(r".\..\secret").is_err());
+}
+
+#[test]
+fn pin_schemes_preserve_numeric_wire_and_reject_unknown_versions() {
+    use crate::{PinScheme, Pinfile};
+    for scheme in [PinScheme::V1, PinScheme::V2] {
+        let version = scheme.as_u32();
+        assert_eq!(PinScheme::try_from(version), Ok(scheme));
+        assert_eq!(
+            serde_json::to_value(Pinfile::with_scheme(version)).unwrap(),
+            serde_json::json!({"scheme":version})
+        );
+    }
+    assert!(PinScheme::try_from(3).is_err());
+}
+
+#[test]
+fn incomplete_contracts_skip_unknown_keys() {
+    use crate::views::contract::OwnerScope;
+    use crate::views::dependency::DependencyDto;
+    let graph = Graph::default();
+    let key = EntityKey::new(EntityKind::Component, "absent");
+    let scope = OwnerScope::for_file(&graph, &BTreeSet::from([&key]));
+    assert!(scope.owner(&graph, &key, None).is_none());
+    assert!(DependencyDto::for_component(&graph, &key, None).is_empty());
+    assert!(crate::OperationContractDto::for_entities(&graph, [&key]).is_empty());
 }

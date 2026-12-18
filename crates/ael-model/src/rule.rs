@@ -45,6 +45,10 @@ pub enum RuleCategory {
     Verify,
     /// Lint warnings (waivable warnings; fail `--strict`).
     Lint,
+    /// Source indexing and import resolution warnings.
+    Index,
+    /// Repository configuration warnings.
+    Config,
 }
 
 impl RuleCategory {
@@ -54,9 +58,14 @@ impl RuleCategory {
     pub const fn is_waivable(self) -> bool {
         match self {
             Self::Spec | Self::Pin => false,
-            Self::Arch | Self::Security | Self::Bind | Self::Drift | Self::Verify | Self::Lint => {
-                true
-            }
+            Self::Arch
+            | Self::Security
+            | Self::Bind
+            | Self::Drift
+            | Self::Verify
+            | Self::Lint
+            | Self::Index
+            | Self::Config => true,
         }
     }
 }
@@ -85,7 +94,7 @@ macro_rules! define_rules {
 
         impl Rule {
             /// All canonical AEL rules in category order.
-            pub const ALL: [Self; 30] = [$(Self::$variant),+];
+            pub const ALL: [Self; 33] = [$(Self::$variant),+];
 
             /// Canonical human-readable rule slug (e.g. `"arch/visibility"`).
             #[must_use]
@@ -353,6 +362,27 @@ define_rules! {
         fix: "Create or link an active `Change` motivated by the challenged `Assumption`, or resolve the assumption challenge.",
         escalate: "Ask the owner to decide whether to accept the broken assumption or migrate away from it.",
     },
+    IndexManifestRejected => {
+        slug: "index/manifest-rejected",
+        category: Index,
+        statement: "Fires when a project manifest cannot be used for import resolution.",
+        fix: "Check the reported manifest path, permissions and syntax.",
+        escalate: "Ask the project owner if the manifest uses an unsupported format.",
+    },
+    IndexSourceDecoded => {
+        slug: "index/source-decoded",
+        category: Index,
+        statement: "Fires when source analysis cannot decode or parse a file cleanly.",
+        fix: "Check the reported file for encoding and parsing errors.",
+        escalate: "Ask the source owner if a different encoding is required.",
+    },
+    ConfigSourceRootMissing => {
+        slug: "config/source-root-missing",
+        category: Config,
+        statement: "Fires when a configured source root does not exist as a directory in this revision.",
+        fix: "Correct the path in `[ael.source_roots]` or restore the directory.",
+        escalate: "Ask the build owner whether the directory must be generated.",
+    },
 }
 
 impl Rule {
@@ -380,7 +410,11 @@ impl Rule {
             | RuleCategory::Security
             | RuleCategory::Bind
             | RuleCategory::Drift => Severity::Error,
-            RuleCategory::Pin | RuleCategory::Verify | RuleCategory::Lint => Severity::Warning,
+            RuleCategory::Pin
+            | RuleCategory::Verify
+            | RuleCategory::Lint
+            | RuleCategory::Index
+            | RuleCategory::Config => Severity::Warning,
         }
     }
 }

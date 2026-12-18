@@ -50,10 +50,10 @@ impl<'a> OwnerScope<'a> {
 
     /// Describe a matching component, including anchor-only owners without a glob.
     #[must_use]
-    pub fn owner(&self, graph: &Graph, key: &EntityKey, glob: Option<&str>) -> OwnerRef {
-        let entity = &graph.entities[key];
-        let component = entity.as_component().expect("component owner");
-        OwnerRef {
+    pub fn owner(&self, graph: &Graph, key: &EntityKey, glob: Option<&str>) -> Option<OwnerRef> {
+        let entity = graph.entities.get(key)?;
+        let component = entity.as_component()?;
+        Some(OwnerRef {
             entity: key.to_string(),
             glob: glob.unwrap_or_default().to_owned(),
             purpose: glob
@@ -65,7 +65,7 @@ impl<'a> OwnerScope<'a> {
                 .as_ref()
                 .map(|parent| parent.key().to_string()),
             extra: entity.extra.clone(),
-        }
+        })
     }
 }
 

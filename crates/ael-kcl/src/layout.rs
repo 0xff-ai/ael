@@ -51,6 +51,15 @@ pub struct AelManifestConfig {
     /// Built-in opt-in packs enabled for this workspace (e.g. `["security"]`).
     #[serde(default)]
     pub packs: Vec<String>,
+    /// Raw experiment requests, validated before compilation.
+    #[serde(default)]
+    pub experimental: Vec<String>,
+    /// Search roots in manifest order for each resolver.
+    #[serde(default)]
+    pub source_roots: BTreeMap<String, Vec<String>>,
+    /// Repository-relative globs for additional tracked assets.
+    #[serde(default)]
+    pub track_assets: Vec<String>,
 }
 
 /// Typed representation of `<ael_dir>/kcl.mod` (`[dependencies]` and optional `[ael]`).
@@ -85,6 +94,37 @@ impl KclDepSpec {
 }
 
 impl KclManifest {
+    /// Parse manifest gates, leaving language resolution to the engine.
+    ///
+    /// # Errors
+    /// Rejects malformed gates and unknown experimental packs.
+    pub fn experimental_gates(&self) -> Result<BTreeSet<ael_model::FeatureGate>> {
+        self.ael
+            .experimental
+            .iter()
+            .map(|raw| {
+                raw.parse().map_err(|err: String| {
+                    anyhow::anyhow!(".ael/kcl.mod [ael] experimental: {err}")
+                })
+            })
+            .collect()
+    }
+
+    /// Move the indexing settings out of a manifest before package preparation.
+    ///
+    /// # Errors
+    /// Rejects malformed gates and unknown experimental packs.
+    pub fn take_index_settings(&mut self) -> Result<ael_model::IndexSettings> {
+        let experimental = self.experimental_gates()?;
+        self.ael.experimental.clear();
+        Ok(ael_model::IndexSettings {
+            experimental,
+            ignore: std::mem::take(&mut self.ael.ignore),
+            source_roots: std::mem::take(&mut self.ael.source_roots),
+            track_assets: std::mem::take(&mut self.ael.track_assets),
+        })
+    }
+
     /// Load and parse `<ael_dir>/kcl.mod`, returning [`KclManifest::default`] when absent.
     ///
     /// # Errors

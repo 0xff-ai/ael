@@ -1,7 +1,7 @@
 //! Active change, waiver, and compiled workspace types: [`WaiverRule`], [`Waiver`],
 //! [`Change`], and [`Workspace`].
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::convert::Infallible;
 use std::path::PathBuf;
 use std::str::FromStr;
@@ -128,26 +128,49 @@ pub struct Change {
     pub source_file: Option<PathBuf>,
 }
 
-/// Complete compiled AEL workspace (semantic graph, active changes, enabled packs, and optional ignore globs).
+/// Portable, unvalidated indexing settings parsed from `.ael/kcl.mod`.
+///
+/// `ael-engine` converts these per revision into a validated `ael_ast::IndexConfig`
+/// so the model and compiler stay independent of native language adapters.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct IndexSettings {
+    /// Additional repo-relative ignore globs from `[ael] ignore`.
+    #[serde(default)]
+    pub ignore: Vec<String>,
+    /// Requested experimental feature gates from `[ael] experimental`.
+    #[serde(default)]
+    pub experimental: BTreeSet<crate::FeatureGate>,
+    /// Ordered per-resolver source roots from `[ael.source_roots]`.
+    #[serde(default)]
+    pub source_roots: BTreeMap<String, Vec<String>>,
+    /// Additional tracked non-source asset globs from `[ael] track_assets`.
+    #[serde(default)]
+    pub track_assets: Vec<String>,
+}
+
+/// Compiled semantic graph, active changes, enabled packs and indexing settings.
 #[derive(Debug, Clone, Default)]
 pub struct Workspace {
     pub graph: Graph,
     pub active_changes: Vec<Change>,
     /// Enabled built-in opt-in packs from `[ael] packs = [...]` in `.ael/kcl.mod`.
     pub packs: BTreeSet<PackId>,
-    /// Optional repo-relative ignore globs from `[ael]` in `.ael/kcl.mod`.
-    pub ignore: Vec<String>,
+    pub settings: IndexSettings,
 }
 
 impl Workspace {
+    /// Manifest settings before resolving language adapters or paths.
+    #[must_use]
+    pub fn index_settings(&self) -> &IndexSettings {
+        &self.settings
+    }
+
     /// Construct an empty workspace carrying only pre-evaluation diagnostics.
     #[must_use]
     pub fn from_diagnostics(diagnostics: Vec<Diagnostic>) -> Self {
         Self {
             graph: Graph::build(Vec::new(), diagnostics),
-            active_changes: Vec::new(),
-            packs: BTreeSet::new(),
-            ignore: Vec::new(),
+            ..Self::default()
         }
     }
 

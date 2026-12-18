@@ -56,8 +56,8 @@ describe('provenanceRows', () => {
   });
 
   it('names nothing when the commit matched only the current id', () => {
-    const decision = report('self/history/decision.six_crate_workspace.json');
-    const rows = provenanceRows(history(decision), 'six_crate_workspace');
+    const tradeoff = report('self/history/tradeoff.in_memory_rebuild_vs_incremental_cache.json');
+    const rows = provenanceRows(history(tradeoff), 'in_memory_rebuild_vs_incremental_cache');
     expect(rows.length).toBeGreaterThan(0);
     expect(rows.every((r) => r.formerly === undefined)).toBe(true);
   });
