@@ -2254,7 +2254,7 @@ fn scan_cli_flags_smoke_test() {
     assert!(vet_md.contains("# AEL vet"), "{vet_md}");
     let onboarding = ael_stdout(root, &["doc", "onboarding"]);
     assert!(
-        onboarding.contains("# Brownfield onboarding"),
+        onboarding.contains("# Onboarding an existing codebase"),
         "{onboarding}"
     );
 }
