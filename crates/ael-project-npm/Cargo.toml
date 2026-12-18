@@ -1,0 +1,19 @@
+[package]
+name = "ael-project-npm"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "Shared npm, pnpm-workspace, and tsconfig ProjectModel for TypeScript and Solidity packs"
+
+[dependencies]
+ael-ast.workspace = true
+blake3.workspace = true
+globset.workspace = true
+json-strip-comments.workspace = true
+serde.workspace = true
+serde-saphyr.workspace = true
+serde_json.workspace = true
+
+[lints]
+workspace = true

@@ -6,12 +6,10 @@ use std::path::{Component, Path};
 use tree_sitter::{Language, Node, Parser, Query, Tree};
 
 use crate::model::{
-    DeclDetails, DeclKind, ImportBinding, ImportRef, LabelSpan, LineSpan, RepoPath, SymbolDetails,
-    SymbolSpan,
+    DeclDetails, DeclKind, ImportBinding, ImportRef, LabelSpan, LineSpan, RepoPath, Signature,
+    SymbolDetails, SymbolSpan,
 };
 
-/// Parse `source` using a Tree-sitter `language`.
-#[must_use]
 pub fn parse_tree(language: &Language, source: &str) -> Option<Tree> {
     let mut parser = Parser::new();
     parser
@@ -20,126 +18,77 @@ pub fn parse_tree(language: &Language, source: &str) -> Option<Tree> {
     parser.parse(source, None)
 }
 
-/// Compile a bundled `.scm` Tree-sitter query for `language`.
-///
 /// # Panics
 ///
 /// Panics if the bundled query string has a syntax or node-type error for `language`.
-#[must_use]
 pub fn compile_query(language: &Language, source: &str) -> Query {
     Query::new(language, source).expect("bundled Tree-sitter query must be valid")
 }
 
 /// Collapse all ASCII/Unicode whitespace runs to single spaces and trim ends.
-#[must_use]
 pub fn normalize_whitespace(text: &str) -> String {
     text.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
-/// Canonicalize a declaration signature so pure line-wrapping and trailing-comma formatting
-/// (`rustfmt`, Prettier, Biome, `gofmt`, `ruff`, `clang-format`) does not cause spurious
-/// `drift/signature-changed` findings while preserving semantically distinct signatures
-/// (including single-element tuples like `(T,)`).
-#[must_use]
+/// Ignore wrapping and cosmetic commas while preserving single-element tuples.
 fn normalize_signature(text: &str) -> String {
     let collapsed = normalize_whitespace(text);
-    let chars: Vec<char> = collapsed.chars().collect();
-    let mut out: Vec<char> = Vec::with_capacity(chars.len());
-    // Track open delimiter indices in `out` alongside whether the current group has a separator
-    // or typed/multi-token parameter (meaning a trailing comma before `)`/`]` is purely cosmetic).
-    let mut stack: Vec<(char, bool)> = Vec::new();
-    let mut quote: Option<char> = None;
-    let mut escaped = false;
-
-    for (idx, &ch) in chars.iter().enumerate() {
-        if let Some(q) = quote {
-            out.push(ch);
-            if escaped {
-                escaped = false;
-            } else if ch == '\\' {
-                escaped = true;
-            } else if ch == q {
-                quote = None;
-            }
-            continue;
-        }
-
-        if matches!(ch, '"' | '\'' | '`') {
-            quote = Some(ch);
-            out.push(ch);
-            continue;
-        }
-
-        if ch == ' ' {
-            let prev = out.last().copied();
-            let next = chars.get(idx + 1).copied();
-            if matches!(prev, Some('(' | '[')) || matches!(next, Some(')' | ']' | ',')) {
+    let mut chars = collapsed.chars().peekable();
+    let mut out = String::with_capacity(collapsed.len());
+    // Each group tracks its closing delimiter and whether a trailing comma is cosmetic.
+    let mut groups = Vec::new();
+    while let Some(ch) = chars.next() {
+        match ch {
+            '"' | '\'' | '`' => {
+                out.push(ch);
+                while let Some(token) = chars.next() {
+                    out.push(token);
+                    if token == ch {
+                        break;
+                    }
+                    if token == '\\'
+                        && let Some(escaped) = chars.next()
+                    {
+                        out.push(escaped);
+                    }
+                }
                 continue;
             }
-            if let Some((_, multi_or_typed)) = stack.last_mut() {
-                *multi_or_typed = true;
+            ' ' if out.ends_with(['(', '[']) || matches!(chars.peek(), Some(')' | ']' | ',')) => {
+                continue;
             }
-            out.push(ch);
-            continue;
-        }
-
-        if matches!(ch, '(' | '[') {
-            stack.push((ch, false));
-            out.push(ch);
-            continue;
-        }
-
-        if matches!(ch, ')' | ']') {
-            let expected_open = if ch == ')' { '(' } else { '[' };
-            let cosmetic_trailing_comma = stack
-                .last()
-                .is_some_and(|&(open, multi_or_typed)| open == expected_open && multi_or_typed);
-            if stack.last().is_some_and(|&(open, _)| open == expected_open) {
-                stack.pop();
-            }
-            if cosmetic_trailing_comma && out.last() == Some(&',') {
-                out.pop();
-            }
-            out.push(ch);
-            continue;
-        }
-
-        if let Some((_, multi_or_typed)) = stack.last_mut() {
-            if matches!(ch, ':' | '=') {
-                *multi_or_typed = true;
-            } else if ch == ',' {
-                // Another non-closing token after this comma means 2+ elements.
-                let next_non_ws = chars[idx + 1..].iter().find(|&&c| c != ' ').copied();
-                if !matches!(next_non_ws, Some(')' | ']') | None) {
-                    *multi_or_typed = true;
+            '(' => groups.push((')', false)),
+            '[' => groups.push((']', false)),
+            ')' | ']' => {
+                if let Some((_, true)) = groups.pop_if(|(close, _)| *close == ch)
+                    && out.ends_with(',')
+                {
+                    out.pop();
                 }
             }
+            ' ' | ':' | '=' | ',' => {
+                if let Some((_, cosmetic)) = groups.last_mut() {
+                    *cosmetic |= ch != ','
+                        || !matches!(chars.clone().find(|&c| c != ' '), Some(')' | ']') | None);
+                }
+            }
+            _ => {}
         }
-
         out.push(ch);
     }
-
-    out.into_iter().collect()
+    out
 }
 
-/// Strip matching surrounding quotes (`"`, `'`, or `` ` ``) from a literal token.
-#[must_use]
 pub fn strip_quotes(raw: &str) -> &str {
-    let trimmed = raw.trim();
-    if trimmed.len() >= 2
-        && ((trimmed.starts_with('"') && trimmed.ends_with('"'))
-            || (trimmed.starts_with('\'') && trimmed.ends_with('\''))
-            || (trimmed.starts_with('`') && trimmed.ends_with('`')))
-    {
-        &trimmed[1..trimmed.len() - 1]
-    } else {
-        trimmed
+    let text = raw.trim();
+    match text.as_bytes() {
+        [quote @ (b'"' | b'\'' | b'`'), .., end] if quote == end => &text[1..text.len() - 1],
+        _ => text,
     }
 }
 
 /// Extract normalized [`Component::Normal`] path segments with any matching extension stripped
 /// from the final segment (safely ignoring leading `./`).
-#[must_use]
 pub fn path_module_parts<'a>(path: &'a Path, extensions: &[&str]) -> Vec<&'a str> {
     let mut parts: Vec<&'a str> = path
         .components()
@@ -159,9 +108,6 @@ pub fn path_module_parts<'a>(path: &'a Path, extensions: &[&str]) -> Vec<&'a str
     parts
 }
 
-/// Extract a whitespace-normalized declaration header slice preceding `body` (if any),
-/// trimming trailing punctuation in `trim_chars`.
-#[must_use]
 pub fn node_header_before_trim(
     node: Node<'_>,
     src: &[u8],
@@ -174,35 +120,59 @@ pub fn node_header_before_trim(
     (!cleaned.is_empty()).then_some(cleaned)
 }
 
-/// Extract a whitespace-normalized declaration header slice preceding `body` (default `;`/`{`).
-#[must_use]
 pub fn node_header_before(node: Node<'_>, src: &[u8], body: Option<Node<'_>>) -> Option<String> {
     node_header_before_trim(node, src, body, &[';', '{', ' '])
 }
 
-/// Extract a whitespace-normalized signature header up to a `{`-delimited `body` or trailing `;`.
-#[must_use]
 pub fn brace_or_semi_signature(
     node: Node<'_>,
     src: &[u8],
     body: Option<Node<'_>>,
 ) -> Option<String> {
-    let end = body
-        .filter(|b| src.get(b.start_byte()) == Some(&b'{'))
+    let boundary = body
+        .filter(|body| src.get(body.start_byte()) == Some(&b'{'))
         .or_else(|| {
-            node.child_count()
-                .checked_sub(1)
-                .and_then(|idx| node.child(idx))
+            node.child(node.child_count().checked_sub(1)?)
                 .filter(|child| child.kind() == ";")
-        })
-        .map_or(node.end_byte(), |boundary| boundary.start_byte());
-    let header = std::str::from_utf8(&src[node.start_byte()..end]).ok()?;
-    let cleaned = normalize_whitespace(header);
-    (!cleaned.is_empty()).then_some(cleaned)
+        });
+    node_header_before_trim(node, src, boundary, &[])
 }
 
-/// Pre-order DFS for the first named descendant matching `target_kind`, returning its UTF-8 text.
-#[must_use]
+/// Combine a shared declaration prefix with just the selected declarator.
+pub fn declarator_signature(
+    source: &str,
+    declaration: Node<'_>,
+    first: Node<'_>,
+    selected: Node<'_>,
+) -> String {
+    let prefix = &source[declaration.start_byte()..first.start_byte()];
+    format!("{prefix}{}", &source[selected.byte_range()])
+}
+
+pub fn child_name_text<'a>(node: Node<'_>, source: &'a str) -> Option<&'a str> {
+    let name = node.child_by_field_name("name")?;
+    (!name.is_missing()).then(|| &source[name.byte_range()])
+}
+
+pub fn ancestors(node: Node<'_>) -> impl Iterator<Item = Node<'_>> {
+    std::iter::successors(node.parent(), Node::parent)
+}
+
+pub fn qualify(parent: &str, name: &str) -> String {
+    if parent.is_empty() {
+        name.to_owned()
+    } else {
+        format!("{parent}::{name}")
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Visibility {
+    Private,
+    Restricted,
+    Public,
+}
+
 pub fn find_first_descendant_text<'a>(
     root: Node<'_>,
     target_kind: &str,
@@ -215,26 +185,21 @@ pub fn find_first_descendant_text<'a>(
         }
         let mut cursor = node.walk();
         let children: Vec<_> = node.named_children(&mut cursor).collect();
-        for child in children.into_iter().rev() {
-            stack.push(child);
-        }
+        stack.extend(children.into_iter().rev());
     }
     None
 }
 
-/// True iff any direct child of `node` has `kind` and its trimmed UTF-8 text satisfies `pred`.
-#[must_use]
 pub fn has_child_text(node: Node<'_>, src: &[u8], kind: &str, pred: impl Fn(&str) -> bool) -> bool {
     let mut cursor = node.walk();
     node.children(&mut cursor)
         .any(|child| child.kind() == kind && child.utf8_text(src).is_ok_and(|t| pred(t.trim())))
 }
 
-/// Union of Tree-sitter comment node kinds across all built-in language grammars.
 const ALL_COMMENT_KINDS: &[&str] = &["comment", "line_comment", "block_comment"];
 
-/// Specification for a concrete declaration span passed to [`SpanBuilder::push_decl`].
 #[derive(Debug, Clone)]
+#[must_use]
 pub struct DeclSpec<'a> {
     pub node: Node<'a>,
     pub kind: DeclKind,
@@ -242,16 +207,23 @@ pub struct DeclSpec<'a> {
     pub qualified: String,
     pub module_path: Option<String>,
     pub is_public: bool,
+    pub restricted_visibility: bool,
     pub is_test: bool,
     pub is_definition: bool,
     pub signature: Option<String>,
 }
 
+macro_rules! declaration_flags {
+    ($($method:ident => $field:ident,)*) => {$(
+        pub const fn $method(mut self, value: bool) -> Self {
+            self.$field = value;
+            self
+        }
+    )*};
+}
+
 impl<'a> DeclSpec<'a> {
-    /// Construct a declaration specification defaulting `qualified` to `name`, `module_path` to
-    /// `None` (using [`SpanBuilder`]'s file module path), `is_public` and `is_test` to `false`,
-    /// `is_definition` to `true`, and `signature` to `None`.
-    #[must_use]
+    /// Defaults to a private definition in the file module.
     pub fn new(node: Node<'a>, kind: DeclKind, name: &'a str) -> Self {
         Self {
             node,
@@ -260,59 +232,41 @@ impl<'a> DeclSpec<'a> {
             qualified: name.to_string(),
             module_path: None,
             is_public: false,
+            restricted_visibility: false,
             is_test: false,
             is_definition: true,
             signature: None,
         }
     }
 
-    /// Override the qualified symbol name (defaults to `name`).
-    #[must_use]
     pub fn qualified(mut self, qualified: String) -> Self {
         self.qualified = qualified;
         self
     }
 
     /// Override the enclosing module path (defaults to [`SpanBuilder`]'s file module path).
-    #[must_use]
     pub fn module_path(mut self, module_path: String) -> Self {
         self.module_path = Some(module_path);
         self
     }
 
-    /// Set whether this declaration is publicly visible.
-    #[must_use]
-    pub const fn public(mut self, is_public: bool) -> Self {
-        self.is_public = is_public;
-        self
+    declaration_flags! {
+        public => is_public,
+        restricted => restricted_visibility,
+        test => is_test,
+        definition => is_definition,
     }
 
-    /// Set whether this declaration is a test or benchmark entry point.
-    #[must_use]
-    pub const fn test(mut self, is_test: bool) -> Self {
-        self.is_test = is_test;
-        self
-    }
-
-    /// Set whether this declaration is a concrete definition (`false` for prototypes, `extern`
-    /// declarations, or bodyless forward declarations).
-    #[must_use]
-    pub const fn definition(mut self, is_definition: bool) -> Self {
-        self.is_definition = is_definition;
-        self
-    }
-
-    /// Attach a formatter-normalized declaration signature.
-    #[must_use]
     pub fn signature(mut self, signature: Option<String>) -> Self {
         self.signature = signature.map(|sig| normalize_signature(&sig));
         self
     }
 }
 
-/// Builder reducing boilerplate when emitting [`SymbolSpan`] records inside language adapters.
 pub struct SpanBuilder<'a> {
     file: RepoPath,
+    syntax: &'static crate::core::SyntaxRules,
+    pub test_verifiers_only: bool,
     module_path: String,
     package_paths: Vec<String>,
     source: &'a [u8],
@@ -320,49 +274,53 @@ pub struct SpanBuilder<'a> {
 }
 
 impl<'a> SpanBuilder<'a> {
-    /// Start a builder seeded with the file-level [`SymbolDetails::Module`] span.
-    #[must_use]
-    pub fn new(path: &Path, module_path: String, source: &'a str) -> Self {
+    /// Start a builder seeded, for named modules, with the file-level [`SymbolDetails::Module`] span.
+    pub fn new(
+        syntax: &'static crate::core::SyntaxRules,
+        path: &Path,
+        module_path: String,
+        source: &'a str,
+    ) -> Self {
         let file = RepoPath::from_path(path);
-        let mod_span = SymbolSpan {
-            file: file.clone(),
-            module_path: module_path.clone(),
-            name: module_path
-                .rsplit("::")
-                .next()
-                .unwrap_or_default()
-                .to_string(),
-            qualified: module_path.clone(),
-            span: LineSpan::new(1, source.lines().count().max(1)),
-            details: SymbolDetails::Module { is_public: false },
-        };
+        let mut out = Vec::new();
+        if !module_path.is_empty() {
+            out.push(SymbolSpan {
+                file: file.clone(),
+                module_path: module_path.clone(),
+                name: module_path
+                    .rsplit("::")
+                    .next()
+                    .unwrap_or_default()
+                    .to_string(),
+                qualified: module_path.clone(),
+                span: LineSpan::new(1, source.lines().count().max(1)),
+                details: SymbolDetails::Module { is_public: false },
+                lang: None,
+            });
+        }
         Self {
             file,
+            syntax,
+            test_verifiers_only: false,
             module_path,
             package_paths: Vec::new(),
             source: source.as_bytes(),
-            out: vec![mod_span],
+            out,
         }
     }
 
-    /// Borrow the normalized file path.
-    #[must_use]
     pub fn file(&self) -> &RepoPath {
         &self.file
     }
 
-    /// Borrow the raw UTF-8 source bytes being indexed.
-    #[must_use]
     pub const fn source(&self) -> &'a [u8] {
         self.source
     }
 
-    /// Borrow accumulated spans mutably (for deduplication such as C `typedef struct`).
     pub fn spans_mut(&mut self) -> &mut Vec<SymbolSpan> {
         &mut self.out
     }
 
-    /// Push an inline module span (e.g. Rust `mod foo { ... }`).
     pub fn push_module(
         &mut self,
         node: Node<'_>,
@@ -378,6 +336,7 @@ impl<'a> SpanBuilder<'a> {
             qualified,
             span: LineSpan::from_node(node),
             details: SymbolDetails::Module { is_public },
+            lang: None,
         });
     }
 
@@ -386,35 +345,40 @@ impl<'a> SpanBuilder<'a> {
         self.package_paths = package_paths;
     }
 
-    /// Push a concrete declaration span described by `spec`.
     pub fn push_decl(&mut self, spec: DeclSpec<'_>) {
-        let DeclSpec {
-            node,
-            kind,
-            name,
-            qualified,
-            module_path,
-            is_public,
-            is_test,
-            is_definition,
-            signature,
-        } = spec;
-        let module_path = module_path.unwrap_or_else(|| self.module_path.clone());
+        let node = spec.node;
+        let kind = spec.kind;
+        let signature_mode = (self.syntax.signature_mode)(kind);
+        let module_path = spec.module_path.unwrap_or_else(|| self.module_path.clone());
+        let canonical = qualify(&module_path, &spec.qualified);
         self.out.push(SymbolSpan {
             file: self.file.clone(),
             module_path,
-            name: name.to_string(),
-            qualified,
+            name: spec.name.to_string(),
+            qualified: spec.qualified,
             span: LineSpan::from_node(node),
             details: SymbolDetails::Decl(DeclDetails {
+                canonical,
+                verifier_eligible: kind.as_symbol_kind().is_callable()
+                    && (spec.is_test || !self.test_verifiers_only),
+                parts: Vec::new(),
                 kind,
-                is_public,
-                is_test,
-                is_definition,
-                signature,
-                body_hash: Some(hash_ast_tokens(node, self.source, ALL_COMMENT_KINDS)),
+                is_public: spec.is_public,
+                restricted_visibility: spec.restricted_visibility,
+                is_test: spec.is_test,
+                is_definition: spec.is_definition,
+                signature: Signature::new(spec.signature, signature_mode, || {
+                    self.syntax.hash_contract.expect("contract hashing rule")(node, self.source)
+                }),
+                body_hash: Some(hash_ast_tokens(
+                    node,
+                    self.source,
+                    ALL_COMMENT_KINDS,
+                    self.syntax.hidden_literal_kinds,
+                )),
                 package_paths: self.package_paths.clone(),
             }),
+            lang: None,
         });
     }
 
@@ -444,213 +408,180 @@ impl<'a> SpanBuilder<'a> {
                 import_ref,
                 binding,
             },
+            lang: None,
         });
     }
 
-    /// Consume the builder and return all extracted spans.
-    #[must_use]
     pub fn finish(self) -> Vec<SymbolSpan> {
         self.out
     }
 }
 
-/// Whether `path` lies in a conventional test/bench directory or uses a test/bench filename stem.
-#[must_use]
 pub fn path_is_test_or_bench(path: &Path) -> bool {
-    let mut components = path
-        .components()
-        .filter_map(|component| match component {
-            Component::Normal(part) => part.to_str(),
-            _ => None,
-        })
-        .peekable();
-    while let Some(part) = components.next() {
-        let is_file = components.peek().is_none();
-        if is_file {
-            let stem = part.rsplit_once('.').map_or(part, |(stem, _)| stem);
-            if stem.starts_with("test_")
-                || stem.starts_with("bench_")
-                || stem.ends_with("_test")
-                || stem.ends_with("_bench")
-            {
-                return true;
-            }
-        } else if matches!(part, "test" | "tests" | "bench" | "benches") {
-            return true;
-        }
-    }
-    false
+    let mut parts = path.components().filter_map(|component| match component {
+        Component::Normal(part) => part.to_str(),
+        _ => None,
+    });
+    let Some(file) = parts.next_back() else {
+        return false;
+    };
+    let stem = file.rsplit_once('.').map_or(file, |(stem, _)| stem);
+    parts.any(|part| matches!(part, "test" | "tests" | "bench" | "benches"))
+        || ["test_", "bench_"]
+            .iter()
+            .any(|prefix| stem.starts_with(prefix))
+        || ["_test", "_bench"]
+            .iter()
+            .any(|suffix| stem.ends_with(suffix))
 }
 
 /// Extract `@ael-label <tag>` anchors from an already-parsed Tree-sitter root node.
-#[must_use]
 pub fn extract_comment_labels_from_tree(
     root: Node<'_>,
     path: &Path,
     source: &str,
-    comment_kinds: &[&str],
+    syntax: &crate::core::SyntaxRules,
 ) -> Vec<LabelSpan> {
-    CommentLabelExtractor::new(path, source, comment_kinds).extract(root)
-}
-
-/// Extract `@ael-label <tag>` anchors from Tree-sitter comment nodes (ignoring string literals).
-#[must_use]
-pub fn extract_comment_labels(
-    language: &Language,
-    path: &Path,
-    source: &str,
-    comment_kinds: &[&str],
-) -> Vec<LabelSpan> {
-    let Some(tree) = parse_tree(language, source) else {
-        return Vec::new();
-    };
-    extract_comment_labels_from_tree(tree.root_node(), path, source, comment_kinds)
-}
-
-struct CommentLabelExtractor<'a> {
-    src: &'a [u8],
-    file: RepoPath,
-    comment_kinds: &'a [&'a str],
-    out: Vec<LabelSpan>,
-}
-
-impl<'a> CommentLabelExtractor<'a> {
-    fn new(path: &Path, source: &'a str, comment_kinds: &'a [&'a str]) -> Self {
-        Self {
-            src: source.as_bytes(),
-            file: RepoPath::from_path(path),
-            comment_kinds,
-            out: Vec::new(),
+    let mut labels = Vec::new();
+    let file = RepoPath::from_path(path);
+    let src = source.as_bytes();
+    // Avoid recursion on deeply nested syntax.
+    let mut stack = vec![root];
+    while let Some(node) = stack.pop() {
+        if !syntax.comment_kinds.contains(&node.kind()) {
+            stack.extend(
+                (0..node.child_count())
+                    .rev()
+                    .filter_map(|index| node.child(index)),
+            );
+            continue;
         }
-    }
-
-    fn extract(mut self, root: Node<'_>) -> Vec<LabelSpan> {
-        self.walk(root);
-        self.out
-    }
-
-    /// Pre-order walk over the tree with an explicit stack: source files can nest arbitrarily deep
-    /// (`((((...))))`) and recursion would overflow the thread stack on hostile input.
-    fn walk(&mut self, root: Node<'_>) {
-        let mut stack = vec![root];
-        while let Some(node) = stack.pop() {
-            if self.comment_kinds.contains(&node.kind()) {
-                self.scan_comment(node);
-                continue;
-            }
-            let mut cursor = node.walk();
-            let children: Vec<_> = node.children(&mut cursor).collect();
-            for child in children.into_iter().rev() {
-                stack.push(child);
-            }
-        }
-    }
-
-    fn scan_comment(&mut self, node: Node<'_>) {
-        let Ok(text) = node.utf8_text(self.src) else {
-            return;
+        let Ok(text) = node.utf8_text(src) else {
+            continue;
         };
-        let base_line = node.start_position().row + 1;
-        let mut cached_scope_hash: Option<Option<String>> = None;
-        for (line_idx, line) in text.lines().enumerate() {
-            let mut rest = line;
-            while let Some(pos) = rest.find("@ael-label") {
-                let after = &rest[pos + "@ael-label".len()..];
-                let trimmed = after.trim_start_matches(char::is_whitespace);
-                if trimmed.len() == after.len() {
-                    rest = after;
+        let scope_hash = std::cell::LazyCell::new(|| {
+            scope_node(node, syntax).map(|scope| {
+                hash_ast_tokens(
+                    scope,
+                    src,
+                    syntax.comment_kinds,
+                    syntax.hidden_literal_kinds,
+                )
+            })
+        });
+        for (offset, line) in text.lines().enumerate() {
+            for rest in line.split("@ael-label").skip(1) {
+                let Some(rest) = rest.strip_prefix(char::is_whitespace) else {
                     continue;
-                }
-                let tag_len = trimmed
-                    .find(|c: char| {
-                        !(c.is_ascii_alphanumeric() || matches!(c, '_' | '.' | ':' | '-' | '#'))
+                };
+                let tag = rest
+                    .trim_start()
+                    .split(|ch: char| {
+                        !(ch.is_ascii_alphanumeric() || matches!(ch, '_' | '.' | ':' | '-' | '#'))
                     })
-                    .unwrap_or(trimmed.len());
-                if tag_len > 0 {
-                    let scope_hash = cached_scope_hash
-                        .get_or_insert_with(|| {
-                            self.scope_node(node)
-                                .map(|scope| hash_ast_tokens(scope, self.src, self.comment_kinds))
-                        })
-                        .clone();
-                    self.out.push(LabelSpan {
-                        file: self.file.clone(),
-                        tag: trimmed[..tag_len].to_string(),
-                        line: base_line + line_idx,
-                        scope_hash,
+                    .next()
+                    .unwrap();
+                if !tag.is_empty() {
+                    labels.push(LabelSpan {
+                        file: file.clone(),
+                        tag: tag.to_owned(),
+                        line: node.start_position().row + 1 + offset,
+                        scope_hash: (*scope_hash).clone(),
                     });
                 }
-                rest = &trimmed[tag_len..];
             }
         }
     }
+    labels
+}
 
-    fn scope_node<'tree>(&self, comment_node: Node<'tree>) -> Option<Node<'tree>> {
-        // 1. Prefer the nearest enclosing named function/method across supported languages so
-        //    wrapping guarded statements in an `if (!skip_wal)` branch still changes the scope hash.
-        let mut anonymous_callable: Option<Node<'tree>> = None;
-        let mut cur = comment_node.parent();
-        while let Some(parent) = cur {
-            match parent.kind() {
-                "function_item"
-                | "function_definition"
-                | "function_declaration"
-                | "generator_function_declaration"
-                | "method_definition"
-                | "method_declaration" => return Some(parent),
-                "arrow_function"
-                | "function_expression"
-                | "generator_function"
-                | "func_literal"
-                | "closure_expression"
-                    if anonymous_callable.is_none() =>
-                {
-                    anonymous_callable = Some(parent);
-                }
-                _ => {}
+// Prefer a named enclosing callable so guard changes affect the label hash.
+fn scope_node<'a>(comment: Node<'a>, syntax: &crate::core::SyntaxRules) -> Option<Node<'a>> {
+    let mut anonymous_callable = None;
+    for parent in ancestors(comment) {
+        match parent.kind() {
+            "function_item"
+            | "function_definition"
+            | "function_declaration"
+            | "generator_function_declaration"
+            | "method_definition"
+            | "constructor_declaration"
+            | "compact_constructor_declaration"
+            | "method_declaration" => return Some(parent),
+            kind if syntax.label_scope_kinds.contains(&kind) => return Some(parent),
+            "arrow_function"
+            | "function_expression"
+            | "generator_function"
+            | "func_literal"
+            | "closure_expression"
+                if anonymous_callable.is_none() =>
+            {
+                anonymous_callable = Some(parent);
             }
-            cur = parent.parent();
+            _ => {}
         }
-        if let Some(callable) = anonymous_callable {
-            return Some(callable);
-        }
+    }
+    let mut siblings =
+        std::iter::successors(comment.next_named_sibling(), Node::next_named_sibling);
+    anonymous_callable
+        .or_else(|| siblings.find(|node| !syntax.comment_kinds.contains(&node.kind())))
+        .or_else(|| comment.parent().filter(|parent| parent.parent().is_some()))
+}
 
-        // 2. When placed directly above a top-level or member declaration/statement, bind to the
-        //    immediately following non-comment named sibling.
-        let mut next = comment_node.next_named_sibling();
-        while let Some(sib) = next {
-            if !self.comment_kinds.contains(&sib.kind()) {
-                return Some(sib);
+/// Frame tokens by byte length so neither whitespace nor adjacent token boundaries
+/// are inferred from the contents of a literal.
+pub fn hash_token(hasher: &mut blake3::Hasher, token: &[u8]) {
+    hasher.update(&(token.len() as u64).to_le_bytes());
+    hasher.update(token);
+}
+
+// Some grammars expose only quotes or a unit suffix. Keep the hidden bytes
+// between matching quotes verbatim and ignore trivia outside quotes.
+fn hash_literal(hasher: &mut blake3::Hasher, node: Node<'_>, src: &[u8], comments: &[&str]) {
+    let mut start = node.start_byte();
+    let mut quoted = false;
+    for child in node.children(&mut node.walk()) {
+        let gap = &src[start..child.start_byte()];
+        let payload = if quoted { gap } else { gap.trim_ascii() };
+        if !payload.is_empty() {
+            hash_token(hasher, payload);
+        }
+        if !comments.contains(&child.kind()) {
+            hash_token(hasher, &src[child.byte_range()]);
+            if matches!(child.kind(), "'" | "\"") {
+                quoted = !quoted;
             }
-            next = sib.next_named_sibling();
         }
-
-        // 3. Fallback: enclosing non-root container node (e.g. trailing guard inside a class/impl).
-        comment_node.parent().filter(|p| p.parent().is_some())
+        start = child.end_byte();
     }
 }
 
-fn hash_ast_tokens(node: Node<'_>, src: &[u8], comment_kinds: &[&str]) -> String {
+fn hash_ast_tokens(
+    node: Node<'_>,
+    src: &[u8],
+    comment_kinds: &[&str],
+    hidden_literals: &[&str],
+) -> String {
     let mut hasher = blake3::Hasher::new();
     let mut stack = vec![node];
     while let Some(cur) = stack.pop() {
         if comment_kinds.contains(&cur.kind()) {
             continue;
         }
-        if cur.child_count() == 0 {
+        if cur.child_count() > 0 && hidden_literals.contains(&cur.kind()) {
+            hash_literal(&mut hasher, cur, src, comment_kinds);
+        } else if cur.child_count() == 0 {
             if let Ok(text) = cur.utf8_text(src) {
                 for word in text.split_whitespace() {
-                    // Length-prefix each token to prevent boundary ambiguity across adjacent tokens.
-                    hasher.update(&(word.len() as u64).to_le_bytes());
-                    hasher.update(word.as_bytes());
+                    hash_token(&mut hasher, word.as_bytes());
                 }
             }
         } else {
-            for idx in (0..cur.child_count()).rev() {
-                if let Some(child) = cur.child(idx) {
-                    stack.push(child);
-                }
-            }
+            stack.extend(
+                (0..cur.child_count())
+                    .rev()
+                    .filter_map(|index| cur.child(index)),
+            );
         }
     }
     hasher.finalize().to_hex().to_string()
@@ -658,41 +589,16 @@ fn hash_ast_tokens(node: Node<'_>, src: &[u8], comment_kinds: &[&str]) -> String
 
 #[cfg(test)]
 mod tests {
-    use super::normalize_signature;
+    use super::*;
 
     #[test]
-    fn normalize_signature_is_invariant_to_multiline_wrapping_and_trailing_commas() {
-        let single = "bearerAuth = <E extends Env = Env>(options: BearerAuthOptions<E>): MiddlewareHandler<E> =>";
-        let multiline = "bearerAuth = <E extends Env = Env>(\n  options: BearerAuthOptions<E>\n): MiddlewareHandler<E> =>";
-        let prettier_trailing = "bearerAuth = <E extends Env = Env>(\n  options: BearerAuthOptions<E>,\n): MiddlewareHandler<E> =>";
-
-        assert_eq!(normalize_signature(single), single);
-        assert_eq!(normalize_signature(multiline), single);
-        assert_eq!(normalize_signature(prettier_trailing), single);
-    }
-
-    #[test]
-    fn normalize_signature_preserves_one_tuples_strings_and_real_type_changes() {
-        let rust_multi = "pub fn commit(\n    &self,\n    mode: PersistMode,\n) -> (u64,)";
-        let rust_single = "pub fn commit(&self, mode: PersistMode) -> (u64,)";
-        assert_eq!(normalize_signature(rust_multi), rust_single);
-
-        // Single-element tuple remains distinct from parenthesized type.
-        assert_ne!(
-            normalize_signature("pub fn id() -> (u64,)"),
-            normalize_signature("pub fn id() -> (u64)")
-        );
-
-        // String literal interior spacing is preserved verbatim.
-        assert_eq!(
-            normalize_signature("fn tag(s: &'static str = \"( a , )\")"),
-            "fn tag(s: &'static str = \"( a , )\")"
-        );
-
-        // Real parameter type change stays distinct.
-        assert_ne!(
-            normalize_signature("fn add(a: i32, b: i32) -> i32"),
-            normalize_signature("fn add(a: i32, b: i64) -> i32")
-        );
+    fn signatures_preserve_tuples_types_and_literals() {
+        let wrapped = "f(\n x:T,\n) -> (T,)";
+        assert_eq!(normalize_signature(wrapped), "f(x:T) -> (T,)");
+        assert_eq!(normalize_signature("f(\n x:T\n)"), "f(x:T)");
+        let literal = r#"f("( a , )")"#;
+        assert_eq!(normalize_signature(literal), literal);
+        assert_ne!(normalize_signature("(T,)"), normalize_signature("(T)"));
+        assert_ne!(normalize_signature("f(x:T)"), normalize_signature("f(x:U)"));
     }
 }

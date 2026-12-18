@@ -1,0 +1,61 @@
+[package]
+name = "ael-langs"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "Built-in language pack registration"
+
+[features]
+default = [
+    "lang-c",
+    "lang-csharp",
+    "lang-cuda",
+    "lang-gdscript",
+    "lang-go",
+    "lang-java",
+    "lang-luau",
+    "lang-python",
+    "lang-rust",
+    "lang-solidity",
+    "lang-typescript",
+]
+lang-c = ["dep:ael-lang-c"]
+lang-csharp = ["dep:ael-lang-csharp"]
+lang-cuda = ["dep:ael-lang-cuda"]
+lang-gdscript = ["dep:ael-lang-gdscript"]
+lang-go = ["dep:ael-lang-go"]
+lang-java = ["dep:ael-lang-java"]
+lang-luau = ["dep:ael-lang-luau"]
+lang-python = ["dep:ael-lang-python"]
+lang-rust = ["dep:ael-lang-rust"]
+lang-solidity = ["dep:ael-lang-solidity"]
+lang-typescript = ["dep:ael-lang-typescript"]
+
+[dependencies]
+ael-ast.workspace = true
+ael-lang-c = { workspace = true, optional = true }
+ael-lang-csharp = { workspace = true, optional = true }
+ael-lang-cuda = { workspace = true, optional = true }
+ael-lang-gdscript = { workspace = true, optional = true }
+ael-lang-go = { workspace = true, optional = true }
+ael-lang-java = { workspace = true, optional = true }
+ael-lang-luau = { workspace = true, optional = true }
+ael-lang-python = { workspace = true, optional = true }
+ael-lang-rust = { workspace = true, optional = true }
+ael-lang-solidity = { workspace = true, optional = true }
+ael-lang-typescript = { workspace = true, optional = true }
+
+[dev-dependencies]
+anyhow.workspace = true
+blake3.workspace = true
+hegeltest.workspace = true
+itertools.workspace = true
+rstest.workspace = true
+tempfile.workspace = true
+toml.workspace = true
+tree-sitter.workspace = true
+tree-sitter-rust.workspace = true
+
+[lints]
+workspace = true
