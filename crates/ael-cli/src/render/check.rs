@@ -1,10 +1,7 @@
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 
-use ael_engine::{
-    CheckReport, EvaluatedCheck,
-    session::{binding_guidance, split_reexport_location},
-};
+use ael_engine::{CheckReport, EvaluatedCheck, binding_guidance, split_reexport_location};
 use ael_model::{AgentDiagnostic, EntityKey, GoverningDecision, PhaseState, Rule, Severity};
 use askama::Template;
 
@@ -87,7 +84,11 @@ impl<'a> DiagnosticTextView<'a> {
     fn from_diag(d: &'a AgentDiagnostic) -> Self {
         let (message, binding_guidance) = binding_guidance(d);
         // The enriched JSON hint also lists rejected alternatives from nearby decisions.
-        let ask = d.rule.guidance().1;
+        let ask = if d.governing_decisions.is_empty() {
+            d.escalate_hint.as_str()
+        } else {
+            d.rule.guidance().1
+        };
         let mut fix = d.fix_in_code.as_str();
         let mut precedent = None;
         if d.rule == Rule::ArchForbiddenDep

@@ -5,9 +5,8 @@ use std::path::Path;
 
 use ael_model::{AgentDiagnostic, EntityKey, GoverningDecision, Rule, Severity};
 use serde::Serialize;
-use serde_json::Value;
 
-use crate::{CheckReport, FindingId};
+use ael_engine::{CheckReport, FindingId};
 
 #[derive(Serialize)]
 struct SarifLog<'a> {
@@ -135,12 +134,13 @@ fn build_check_sarif(report: &CheckReport) -> SarifLog<'_> {
     }
 }
 
+#[cfg(test)]
 /// Render the check's emitted diagnostics and the live rule catalog as SARIF 2.1.0.
 ///
 /// Source URIs are relative to the checkout root. Locations outside that root cannot be
 /// resolved from a check report alone and are omitted.
 #[must_use]
-pub fn render_check_sarif(report: &CheckReport) -> Value {
+pub fn render_check_sarif(report: &CheckReport) -> serde_json::Value {
     serde_json::to_value(build_check_sarif(report)).expect("SARIF log is JSON-serializable")
 }
 

@@ -3,8 +3,8 @@
 
 use std::collections::BTreeSet;
 
-use ael_ast::{SymbolIndex, glob_matches};
-use ael_engine::{BoundWorkspace, CheckOptions, Engine, EngineConfig, contract::EditContract};
+use ael_ast::glob_matches;
+use ael_engine::{BoundWorkspace, CheckOptions, EditContract, Engine, EngineConfig};
 use ael_model::Rule;
 use ael_testkit::TestRepo;
 use hegel::{Database, TestCase, generators as gs};
@@ -111,7 +111,7 @@ fn ownership_check_and_contract_agree_on_every_repository_file(tc: TestCase) {
         .map(|(i, glob)| bind_owns(&format!("c{i}"), &[glob.as_str()]))
         .collect();
     let graph = graph(entities, binds);
-    let index = SymbolIndex::build(repo.root(), &[]);
+    let index = ael_langs::builtins().build_index(repo.root(), &[]);
     let bound = BoundWorkspace::new(repo.root(), &graph, &index);
 
     let diagnostics = bound.verify_anchors();

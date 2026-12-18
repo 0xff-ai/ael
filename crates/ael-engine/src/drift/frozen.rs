@@ -3,14 +3,13 @@
 use std::collections::BTreeMap;
 use std::fs;
 
-use ael_ast::normalize_repo_path;
 use ael_model::{Diagnostic, Rule, SourceLoc};
 use anyhow::{Context, Result, bail};
 use gix::bstr::ByteSlice as _;
 use similar::{ChangeTag, TextDiff};
 use walkdir::WalkDir;
 
-use crate::git::{GitRepo, GitRev};
+use crate::git::{GitRepo, GitRev, is_safe_relative_path};
 
 impl GitRepo<'_> {
     /// Return `true` iff the resolved Git `base` (default `HEAD`, matching `spec/readonly`)
@@ -43,8 +42,8 @@ impl GitRepo<'_> {
             .context("traversing base `.ael/` tree")?;
         for entry in entries {
             let rel_lossy = entry.filepath.to_str_lossy();
-            let rel = normalize_repo_path(&rel_lossy);
-            if entry.mode.is_blob() && !is_gen_rel(&rel) && rel.ends_with(".k") {
+            let rel = rel_lossy.as_ref();
+            if entry.mode.is_blob() && !is_gen_rel(rel) && rel.ends_with(".k") {
                 return Ok(true);
             }
         }
@@ -97,7 +96,11 @@ impl GitRepo<'_> {
             .context("traversing base `.ael/` tree")?;
         for entry in entries {
             let rel_lossy = entry.filepath.to_str_lossy();
-            let rel = normalize_repo_path(&rel_lossy).into_owned();
+            let rel = rel_lossy.into_owned();
+            if entry.filepath.to_str().is_err() || !is_safe_relative_path(rel.as_ref()) {
+                offending.insert(format!(".ael/{rel}"), None);
+                continue;
+            }
             if entry.mode.is_tree() || is_gen_rel(&rel) {
                 continue;
             }
@@ -111,7 +114,7 @@ impl GitRepo<'_> {
             expected.insert(rel, obj.detach().data);
         }
 
-        if !expected.keys().any(|rel| rel.ends_with(".k")) {
+        if offending.is_empty() && !expected.keys().any(|rel| rel.ends_with(".k")) {
             return Ok(Vec::new());
         }
 
@@ -131,13 +134,13 @@ impl GitRepo<'_> {
             }
         };
 
+        let dir = ael_ast::DirSource::new(repo_root);
         for (rel, expected_bytes) in &expected {
             if !ael_dir_ok {
                 offending.insert(format!(".ael/{rel}"), None);
                 continue;
             }
-            let disk_path = ael_dir.join(rel);
-            let current = crate::git::read_worktree_file_bytes(&disk_path);
+            let current = crate::git::read_worktree_file_bytes(&dir, &format!(".ael/{rel}"))?;
             if current.as_ref() != Some(expected_bytes) {
                 offending.insert(format!(".ael/{rel}"), current);
             }
@@ -145,15 +148,11 @@ impl GitRepo<'_> {
 
         if ael_dir_ok {
             for entry in WalkDir::new(&ael_dir)
+                .follow_root_links(false)
                 .follow_links(false)
                 .into_iter()
                 .filter_entry(|e| {
-                    if e.depth() == 0 {
-                        return true;
-                    }
-                    let name = e.file_name();
-                    e.file_type().is_symlink()
-                        || !((name == ".gen" && e.depth() == 1) || name == ".git")
+                    e.depth() != 1 || e.file_name() != ".gen" || e.file_type().is_symlink()
                 })
             {
                 let entry = entry.with_context(|| format!("walking `{}`", ael_dir.display()))?;
@@ -161,24 +160,23 @@ impl GitRepo<'_> {
                     continue;
                 }
                 let rel_path = entry.path().strip_prefix(&ael_dir).unwrap_or(entry.path());
-                let rel_lossy = rel_path.to_string_lossy();
-                let rel_norm = normalize_repo_path(&rel_lossy).into_owned();
-                if entry.file_type().is_symlink() {
-                    offending.insert(format!(".ael/{rel_norm}"), None);
+                let rel = rel_path.to_string_lossy();
+                #[cfg(windows)]
+                let rel = rel.replace('\\', "/");
+                if entry.file_type().is_symlink()
+                    || rel_path.to_str().is_none()
+                    || !is_safe_relative_path(std::path::Path::new(&*rel))
+                {
+                    offending.insert(format!(".ael/{rel}"), None);
                     continue;
                 }
                 if entry.file_type().is_dir() {
                     continue;
                 }
-                let is_expected_utf8 = rel_path
-                    .to_str()
-                    .map(normalize_repo_path)
-                    .is_some_and(|s| expected.contains_key(s.as_ref()));
-                if !is_expected_utf8 {
-                    offending.insert(
-                        format!(".ael/{rel_norm}"),
-                        crate::git::read_worktree_file_bytes(entry.path()),
-                    );
+                if !expected.contains_key(&*rel) {
+                    let file = format!(".ael/{rel}");
+                    let current = crate::git::read_worktree_file_bytes(&dir, &file)?;
+                    offending.insert(file, current);
                 }
             }
         }

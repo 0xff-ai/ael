@@ -1,11 +1,10 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::join_items;
-use ael_engine::contract::{
-    EditContract, EditContractBatch, EditContractItem, OwnerRef, OwnershipOutcome, ScopeLevel,
-    ScopedRuleDto,
-};
-use ael_engine::map::CorpusStatus;
+use ael_engine::{EditContract, EditContractBatch, EditContractItem};
+use ael_model::views::CorpusStatus;
+use ael_model::views::contract::OwnershipOutcome;
+use ael_model::views::{OwnerRef, ScopeLevel, ScopedRuleDto};
 use askama::Template;
 use itertools::Itertools as _;
 

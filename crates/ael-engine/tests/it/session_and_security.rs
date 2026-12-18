@@ -1,6 +1,6 @@
 use std::fs;
 
-use ael_ast::{SymbolIndex, SymbolKind};
+use ael_ast::SymbolKind;
 use ael_engine::{
     AnchorResolution, CheckOptions, CheckReport, ContextOptions, DEFAULT_HISTORY_COMMIT_LIMIT,
     DiffTarget, Engine, EngineConfig, EngineError, GitRepo, GitRev, KnownFindings, ShowQuery,
@@ -777,7 +777,7 @@ fn working_tree_dirty_lines_reports_modified_and_ignores_untracked_and_deleted()
 
 #[test]
 fn verification_symbol_ref_resolves_callable_methods() {
-    let mut index = SymbolIndex::default();
+    let mut index = ael_langs::builtins().new_index();
     index.insert_verification_only(
         "tests/test_core.py",
         "\nimport unittest\n\nclass CoreTestCase(unittest.TestCase):\n    def test_alpha(self):\n        pass\n",

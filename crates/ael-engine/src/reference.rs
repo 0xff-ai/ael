@@ -2,7 +2,9 @@
 
 use std::fmt::Write as _;
 
-use ael_ast::{EXCLUDED_DIRS, LanguageId};
+use ael_ast::EXCLUDED_DIRS;
+#[cfg(test)]
+use ael_ast::LanguageId;
 use ael_model::{PackId, Rule, RuleCategory, Severity, VariantArray as _};
 use itertools::Itertools as _;
 use schemars::JsonSchema;
@@ -92,26 +94,26 @@ pub fn manifest() -> ManifestReference {
     }
 }
 
-/// Render `ael doc languages` from [`LanguageId`]: extensions, `@ael-label` comment forms,
+/// Render `ael doc languages` from the built-in registry: extensions, `@ael-label` comment forms,
 /// symbol separators and per-language notes.
 #[must_use]
 pub fn render_languages() -> String {
     let mut out = String::from(
         "# Languages\n\nAEL parses these languages with Tree-sitter. A file's extension picks its language.\n",
     );
-    for &lang in LanguageId::ALL {
-        let extensions = code_list(lang.extensions().iter().map(|ext| format!(".{ext}")));
-        let label_forms = code_list(lang.label_comment_forms());
-        let separator = if lang.accepts_dot_anchor_separator() {
+    for meta in ael_langs::builtins().languages() {
+        let extensions = code_list(meta.extensions.iter().map(|ext| format!(".{ext}")));
+        let label_forms = code_list(meta.label_comment_forms);
+        let separator = if meta.accepts_dot_anchor_separator {
             "`::` or `.`"
         } else {
             "`::`"
         };
-        let _ = writeln!(out, "\n## {}\n", lang.display_name());
+        let _ = writeln!(out, "\n## {}\n", meta.display_name);
         let _ = writeln!(out, "- Extensions: {extensions}");
         let _ = writeln!(out, "- Label comments: {label_forms}");
         let _ = writeln!(out, "- Symbol separator: {separator}");
-        for note in lang.notes() {
+        for note in meta.notes {
             let _ = writeln!(out, "- {note}");
         }
     }
@@ -320,6 +322,8 @@ const fn category_summary(category: RuleCategory) -> &'static str {
         }
         RuleCategory::Pin => "Non-waivable warnings to review bindings and refresh the pins.",
         RuleCategory::Verify => "Warnings to rerun verifiers for affected invariants.",
+        RuleCategory::Index => "Warnings about incomplete source indexing and import resolution.",
+        RuleCategory::Config => "Warnings about repository configuration.",
         RuleCategory::Lint => "Quality warnings (waivable; fail `ael check --strict`).",
     }
 }
@@ -358,18 +362,19 @@ mod tests {
     #[test]
     fn languages_topic_lists_every_language_with_its_notes() {
         let md = render_languages();
-        for &lang in LanguageId::ALL {
+        for meta in ael_langs::builtins().languages() {
+            let lang = meta.id;
             assert!(
-                md.contains(&format!("\n## {}\n", lang.display_name())),
+                md.contains(&format!("\n## {}\n", meta.display_name)),
                 "missing {lang}:\n{md}"
             );
-            for ext in lang.extensions() {
+            for ext in meta.extensions {
                 assert!(md.contains(&format!("`.{ext}`")), "missing `.{ext}`");
             }
-            for form in lang.label_comment_forms() {
+            for form in meta.label_comment_forms {
                 assert!(md.contains(&format!("`{form}`")), "missing `{form}`");
             }
-            for note in lang.notes() {
+            for note in meta.notes {
                 assert!(md.contains(&format!("- {note}\n")), "missing note: {note}");
             }
         }
@@ -394,20 +399,23 @@ mod tests {
     /// The `ael doc languages` section for one language, up to the next heading.
     fn language_section(language: LanguageId) -> String {
         let md = render_languages();
-        let heading = format!("\n## {}\n", language.display_name());
+        let heading = format!(
+            "\n## {}\n",
+            ael_langs::builtins().meta_expect(language).display_name
+        );
         let rest = md.split(&heading).nth(1).expect("language section");
         rest.split("\n## ").next().unwrap_or(rest).to_owned()
     }
 
     #[test]
     fn languages_topic_says_c_anchors_pick_the_definition() {
-        let c = language_section(LanguageId::C);
+        let c = language_section(ael_langs::builtins().language_id("c").unwrap());
         assert!(c.contains("picks the definition over prototypes"), "{c}");
     }
 
     #[test]
     fn languages_topic_says_rust_test_imports_do_not_count() {
-        let rust = language_section(LanguageId::Rust);
+        let rust = language_section(ael_langs::builtins().language_id("rust").unwrap());
         assert!(
             rust.contains("Imports inside `#[cfg(test)]` code"),
             "{rust}"

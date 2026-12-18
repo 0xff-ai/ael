@@ -1,11 +1,11 @@
 //! Directory-fd contained `.ael/` specification, pinfile, and repo-local file operations.
 //!
-//! Callers construct a [`SpecDir`] rooted at the repository directory and a validated [`SpecPath`]
-//! before calling [`SpecDir::write_k`] or [`SpecDir::delete_k`]. On Unix, every path component
-//! under `.ael/` is traversed using `openat` + `O_NOFOLLOW` and `statat` + `SYMLINK_NOFOLLOW`,
-//! writing through an exclusive temp file and atomic `renameat` to prevent symlink escapes and
-//! TOCTOU races.
+//! Each component is opened relative to its parent without following links.
+//! Replacements are staged and renamed within the final directory.
 
+use cap_fs_ext::{DirExt, FollowSymlinks, OpenOptionsFollowExt};
+use cap_std::fs::{Dir, OpenOptions, Permissions};
+use std::io::{self, Read, Write};
 use std::path::{Component, Path, PathBuf};
 use std::str::FromStr;
 
@@ -36,6 +36,40 @@ pub(crate) const LEGACY_PINS_FILENAME: &str = "ael.lock";
 )]
 pub(crate) struct UnmigratedLegacyLock;
 
+#[derive(Debug, thiserror::Error)]
+#[error(
+    "unsupported pinfile scheme {scheme} in `{PINS_REL_PATH}` (this version of ael supports schemes 1..=2); upgrade ael or migrate the pinfile"
+)]
+pub(crate) struct UnsupportedPinScheme {
+    scheme: u32,
+}
+
+/// Only syntactically corrupt JSON is recoverable. A well-formed document
+/// with an invalid version envelope cannot be interpreted as known evidence.
+pub(crate) fn is_corrupt_json(err: &anyhow::Error) -> bool {
+    err.downcast_ref::<serde_json::Error>()
+        .is_some_and(|e| e.is_syntax() || e.is_eof())
+}
+
+/// A future scheme can change the shape of every field except the version envelope.
+pub(crate) fn parse_pinfile(raw: &str) -> Result<Pinfile> {
+    #[derive(serde::Deserialize)]
+    struct Envelope {
+        #[serde(default = "default_pin_scheme")]
+        scheme: u32,
+    }
+
+    fn default_pin_scheme() -> u32 {
+        ael_model::LEGACY_PIN_SCHEME
+    }
+
+    let Envelope { scheme } = serde_json::from_str(raw)?;
+    if !Pinfile::is_supported_scheme(scheme) {
+        return Err(UnsupportedPinScheme { scheme }.into());
+    }
+    Ok(serde_json::from_str(raw)?)
+}
+
 /// Validated `.ael/`-relative `.k` specification path guaranteed free of traversal,
 /// absolute roots, and `.gen`/`.git` components.
 #[derive(
@@ -58,10 +92,10 @@ impl SpecPath {
     /// extension.
     pub fn parse(rel_path: &str) -> EngineResult<Self> {
         let trimmed = rel_path.trim();
-        if trimmed.is_empty() {
-            return Err(EngineError::InvalidInput(
-                "rel_path must be non-empty".to_string(),
-            ));
+        if trimmed.is_empty() || trimmed.contains('\0') || (cfg!(unix) && trimmed.contains('\\')) {
+            return Err(EngineError::InvalidInput(format!(
+                "invalid relative spec path {rel_path:?}"
+            )));
         }
         if trimmed.ends_with('/') || trimmed.ends_with('\\') {
             return Err(EngineError::InvalidInput(format!(
@@ -84,7 +118,14 @@ impl SpecPath {
                             "invalid UTF-8 path component in `{rel_path}`"
                         )));
                     };
-                    if name == ".gen" || name == ".git" {
+                    if name == ".gen"
+                        || name == ".git"
+                        || (cfg!(windows)
+                            && (name.contains(':')
+                                || name.ends_with(['.', ' '])
+                                || name.eq_ignore_ascii_case(".gen")
+                                || name.eq_ignore_ascii_case(".git")))
+                    {
                         return Err(EngineError::InvalidInput(format!(
                             "cannot modify generated or metadata directory `{name}`"
                         )));
@@ -179,7 +220,12 @@ impl<'a> SpecDir<'a> {
     /// Returns an error if `.ael/` or any path component is a symlink, the target does not exist
     /// or is not a regular file, or filesystem operations fail.
     pub fn delete_k(&self, path: &SpecPath) -> Result<()> {
-        platform::delete_spec_file(self.repo_root, path.segments(), path.as_str())
+        let (parent, name) = self.parent(path.segments(), false)?;
+        ensure!(
+            regular_permissions(&parent, name)?.is_some(),
+            "spec file .ael/{path} does not exist"
+        );
+        Ok(parent.remove_file(name)?)
     }
 
     /// Read a controlled regular file directly under `.ael/` (e.g. `ael.pins`) using
@@ -196,7 +242,24 @@ impl<'a> SpecDir<'a> {
                 && filename != "..",
             "invalid `.ael/` filename `{filename}`"
         );
-        platform::read_spec_file(self.repo_root, filename)
+        let dir = match self.open() {
+            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
+            result => result.context("opening .ael without following symlinks")?,
+        };
+        if regular_permissions(&dir, filename)?.is_none() {
+            return Ok(None);
+        }
+        let mut file = dir.open_with(
+            filename,
+            OpenOptions::new().read(true).follow(FollowSymlinks::No),
+        )?;
+        ensure!(
+            file.metadata()?.is_file(),
+            "expected regular file .ael/{filename}"
+        );
+        let mut text = String::new();
+        file.read_to_string(&mut text)?;
+        Ok(Some(text))
     }
 
     /// Atomically write `content` to a controlled file path under `.ael/` (e.g. `ael.pins`)
@@ -207,7 +270,70 @@ impl<'a> SpecDir<'a> {
         rel_path: &str,
         content: &str,
     ) -> Result<()> {
-        platform::write_spec_file(self.repo_root, segments, rel_path, content)
+        use std::sync::atomic::{AtomicU64, Ordering};
+        static NEXT: AtomicU64 = AtomicU64::new(0);
+
+        let (dir, name) = self.parent(segments, true)?;
+        let permissions = regular_permissions(&dir, name)?;
+        let mut options = OpenOptions::new();
+        options.write(true).create_new(true);
+        #[cfg(unix)]
+        {
+            use cap_std::fs::OpenOptionsExt;
+            options.mode(0o600);
+        }
+        let (temp, mut file) = loop {
+            let id = NEXT.fetch_add(1, Ordering::Relaxed);
+            let temp = format!(".ael-tmp-{}-{id}", std::process::id());
+            match dir.open_with(&temp, &options) {
+                Err(e) if e.kind() == io::ErrorKind::AlreadyExists => continue,
+                result => break (temp, result?),
+            }
+        };
+        let publish = || -> io::Result<()> {
+            file.write_all(content.as_bytes())?;
+            if let Some(mode) = permissions {
+                file.set_permissions(mode)?;
+            } else {
+                #[cfg(unix)]
+                {
+                    use cap_std::fs::PermissionsExt;
+                    file.set_permissions(Permissions::from_mode(0o644))?;
+                }
+            }
+            file.sync_all()?;
+            drop(file);
+            dir.rename(&temp, &dir, name)
+        };
+        publish()
+            .inspect_err(|_| {
+                let _ = dir.remove_file(&temp);
+            })
+            .with_context(|| format!("writing .ael/{rel_path}"))
+    }
+
+    fn open(&self) -> io::Result<Dir> {
+        Dir::open_ambient_dir(self.repo_root, cap_std::ambient_authority())?
+            .open_dir_nofollow(".ael")
+    }
+
+    fn parent<'b>(&self, segments: &'b [String], create: bool) -> Result<(Dir, &'b str)> {
+        let (name, parents) = segments.split_last().unwrap();
+        let mut dir = self
+            .open()
+            .context("opening .ael without following symlinks")?;
+        for component in parents {
+            if create
+                && let Err(e) = dir.create_dir(component)
+                && e.kind() != io::ErrorKind::AlreadyExists
+            {
+                return Err(e.into());
+            }
+            dir = dir
+                .open_dir_nofollow(component)
+                .with_context(|| format!("opening {component} without following symlinks"))?;
+        }
+        Ok((dir, name))
     }
 
     /// True when `err` was returned by [`Self::read_pins`] because legacy `.ael/ael.lock`
@@ -231,9 +357,9 @@ impl<'a> SpecDir<'a> {
             }
             return Ok(None);
         };
-        let pin: Pinfile =
-            serde_json::from_str(&raw).with_context(|| format!("parsing `{PINS_REL_PATH}`"))?;
-        Ok(Some(pin))
+        parse_pinfile(&raw)
+            .map(Some)
+            .with_context(|| format!("parsing `{PINS_REL_PATH}`"))
     }
 
     /// Atomically write `.ael/ael.pins` inside `.ael/` using dirfd-contained symlink-safe I/O.
@@ -308,7 +434,7 @@ impl<'a> SpecDir<'a> {
 
     pub(crate) fn is_safe_relative_path(target: &str) -> bool {
         let trimmed = target.trim();
-        if trimmed.is_empty() {
+        if trimmed.is_empty() || trimmed.contains('\0') || (cfg!(unix) && trimmed.contains('\\')) {
             return false;
         }
         let path = Path::new(trimmed);
@@ -322,234 +448,16 @@ impl<'a> SpecDir<'a> {
 #[cfg(windows)]
 #[path = "windows.rs"]
 pub mod windows;
-#[cfg(windows)]
-use windows as platform;
 
-#[cfg(unix)]
-mod platform {
-    use std::fs;
-    use std::io::{Read as _, Write as _};
-    use std::os::fd::{AsFd, OwnedFd};
-    use std::path::Path;
-    use std::sync::atomic::{AtomicU64, Ordering};
-
-    use anyhow::{Context, Result, bail, ensure};
-    use rustix::fs::{
-        AtFlags, CWD, FileType, Mode, OFlags, fchmod, fstat, mkdirat, openat, renameat, statat,
-        unlinkat,
+fn regular_permissions(dir: &Dir, name: &str) -> Result<Option<Permissions>> {
+    let meta = match dir.symlink_metadata(name) {
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
+        result => result?,
     };
-    use rustix::io::Errno;
-
-    static TMP_COUNTER: AtomicU64 = AtomicU64::new(0);
-
-    fn open_repo_root_fd(repo_root: &Path) -> Result<OwnedFd> {
-        openat(
-            CWD,
-            repo_root,
-            OFlags::RDONLY | OFlags::DIRECTORY | OFlags::CLOEXEC,
-            Mode::empty(),
-        )
-        .with_context(|| format!("opening repository root {}", repo_root.display()))
-    }
-
-    fn open_dir_nofollow_opt(
-        parent: impl AsFd,
-        name: &str,
-        err_label: &str,
-        create_if_missing: bool,
-        missing_ok: bool,
-    ) -> Result<Option<OwnedFd>> {
-        match statat(&parent, name, AtFlags::SYMLINK_NOFOLLOW) {
-            Ok(st) => {
-                let ft = FileType::from_raw_mode(st.st_mode);
-                ensure!(
-                    ft != FileType::Symlink,
-                    "target escapes `.ael/` via symlink: `{err_label}`"
-                );
-                ensure!(
-                    ft == FileType::Directory,
-                    "expected directory for `{err_label}`"
-                );
-            }
-            Err(Errno::NOENT) if missing_ok => return Ok(None),
-            Err(Errno::NOENT) if create_if_missing => {
-                match mkdirat(&parent, name, Mode::from_raw_mode(0o755)) {
-                    Ok(()) | Err(Errno::EXIST) => {}
-                    Err(err) => {
-                        return Err(err).with_context(|| {
-                            format!("creating directory `{name}` for `{err_label}`")
-                        });
-                    }
-                }
-            }
-            Err(err) => {
-                return Err(err).with_context(|| format!("stat `{err_label}`"));
-            }
-        }
-
-        match openat(
-            parent,
-            name,
-            OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC,
-            Mode::empty(),
-        ) {
-            Ok(fd) => Ok(Some(fd)),
-            Err(Errno::NOENT) if missing_ok => Ok(None),
-            Err(Errno::LOOP) => {
-                bail!("target escapes `.ael/` via symlink: `{err_label}`");
-            }
-            Err(err) => {
-                Err(anyhow::Error::new(err).context(format!("opening directory `{err_label}`")))
-            }
-        }
-    }
-
-    fn open_dir_nofollow(
-        parent: impl AsFd,
-        name: &str,
-        err_label: &str,
-        create_if_missing: bool,
-    ) -> Result<OwnedFd> {
-        open_dir_nofollow_opt(parent, name, err_label, create_if_missing, false)?
-            .with_context(|| format!("opening directory `{err_label}`"))
-    }
-
-    fn open_ael_parent_fd(
-        repo_root: &Path,
-        dir_segments: &[String],
-        create_parents: bool,
-        rel_path: &str,
-    ) -> Result<OwnedFd> {
-        let repo_fd = open_repo_root_fd(repo_root)?;
-        let mut cur_fd = open_dir_nofollow(&repo_fd, ".ael", ".ael", false)?;
-        let err_label = format!(".ael/{rel_path}");
-
-        for seg in dir_segments {
-            cur_fd = open_dir_nofollow(&cur_fd, seg.as_str(), &err_label, create_parents)?;
-        }
-
-        Ok(cur_fd)
-    }
-
-    pub fn read_spec_file(repo_root: &Path, filename: &str) -> Result<Option<String>> {
-        let repo_fd = open_repo_root_fd(repo_root)?;
-        let Some(ael_fd) = open_dir_nofollow_opt(&repo_fd, ".ael", ".ael", false, true)? else {
-            return Ok(None);
-        };
-
-        let rel_path = format!(".ael/{filename}");
-        let file_fd = match openat(
-            &ael_fd,
-            filename,
-            OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::CLOEXEC | OFlags::NONBLOCK,
-            Mode::empty(),
-        ) {
-            Ok(fd) => fd,
-            Err(Errno::NOENT) => return Ok(None),
-            Err(Errno::LOOP) => {
-                bail!("target escapes `.ael/` via symlink: `{rel_path}`");
-            }
-            Err(err) => {
-                return Err(err).with_context(|| format!("opening `{rel_path}`"));
-            }
-        };
-
-        let st = fstat(&file_fd).with_context(|| format!("stat `{rel_path}`"))?;
-        let ft = FileType::from_raw_mode(st.st_mode);
-        ensure!(
-            ft == FileType::RegularFile,
-            "`{rel_path}` must be a regular file inside `.ael/`"
-        );
-
-        let mut file = fs::File::from(file_fd);
-        let mut content = String::new();
-        file.read_to_string(&mut content)
-            .with_context(|| format!("reading `{rel_path}`"))?;
-        Ok(Some(content))
-    }
-
-    fn existing_regular_mode(parent: &OwnedFd, name: &str, rel_path: &str) -> Result<Option<Mode>> {
-        match statat(parent, name, AtFlags::SYMLINK_NOFOLLOW) {
-            Ok(st) => {
-                let ft = FileType::from_raw_mode(st.st_mode);
-                ensure!(
-                    ft != FileType::Symlink,
-                    "target escapes `.ael/` via symlink: `{rel_path}`"
-                );
-                ensure!(
-                    ft == FileType::RegularFile,
-                    "target `.ael/{rel_path}` is not a regular file"
-                );
-                Ok(Some(Mode::from_raw_mode(st.st_mode & 0o7777)))
-            }
-            Err(Errno::NOENT) => Ok(None),
-            Err(err) => Err(err).with_context(|| format!("stat `.ael/{rel_path}`")),
-        }
-    }
-
-    pub fn write_spec_file(
-        repo_root: &Path,
-        segments: &[String],
-        rel_path: &str,
-        content: &str,
-    ) -> Result<()> {
-        let (file_name, dir_segments) = segments
-            .split_last()
-            .context("rel_path must point to a `.k` file")?;
-        let parent_fd = open_ael_parent_fd(repo_root, dir_segments, true, rel_path)?;
-
-        let mode = existing_regular_mode(&parent_fd, file_name, rel_path)?
-            .unwrap_or_else(|| Mode::from_raw_mode(0o644));
-
-        let seq = TMP_COUNTER.fetch_add(1, Ordering::Relaxed);
-        let tmp_name = format!(".{file_name}.{}.{seq}.tmp", std::process::id());
-        let tmp_fd = openat(
-            &parent_fd,
-            tmp_name.as_str(),
-            OFlags::WRONLY | OFlags::CREATE | OFlags::EXCL | OFlags::NOFOLLOW | OFlags::CLOEXEC,
-            Mode::from_raw_mode(0o600),
-        )
-        .with_context(|| format!("creating temp file for `.ael/{rel_path}`"))?;
-        let mut tmp_file = fs::File::from(tmp_fd);
-
-        let result = (|| -> Result<()> {
-            tmp_file
-                .write_all(content.as_bytes())
-                .with_context(|| format!("writing `.ael/{rel_path}`"))?;
-            tmp_file
-                .sync_all()
-                .with_context(|| format!("syncing `.ael/{rel_path}`"))?;
-            fchmod(&tmp_file, mode)
-                .with_context(|| format!("setting permissions on `.ael/{rel_path}`"))?;
-            drop(tmp_file);
-            renameat(
-                &parent_fd,
-                tmp_name.as_str(),
-                &parent_fd,
-                file_name.as_str(),
-            )
-            .with_context(|| format!("renaming temp file to `.ael/{rel_path}`"))?;
-            Ok(())
-        })();
-
-        if result.is_err() {
-            let _ = unlinkat(&parent_fd, tmp_name.as_str(), AtFlags::empty());
-        }
-        result
-    }
-
-    pub fn delete_spec_file(repo_root: &Path, segments: &[String], rel_path: &str) -> Result<()> {
-        let (file_name, dir_segments) = segments
-            .split_last()
-            .context("rel_path must point to a `.k` file")?;
-        let parent_fd = open_ael_parent_fd(repo_root, dir_segments, false, rel_path)?;
-
-        if existing_regular_mode(&parent_fd, file_name, rel_path)?.is_none() {
-            bail!("spec file `.ael/{rel_path}` does not exist");
-        }
-
-        unlinkat(&parent_fd, file_name.as_str(), AtFlags::empty())
-            .with_context(|| format!("removing `.ael/{rel_path}`"))?;
-        Ok(())
-    }
+    ensure!(
+        !meta.is_symlink(),
+        "target escapes .ael/ via symlink: {name}"
+    );
+    ensure!(meta.is_file(), "{name} must be a regular file inside .ael/");
+    Ok(Some(meta.permissions()))
 }

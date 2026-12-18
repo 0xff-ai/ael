@@ -141,7 +141,7 @@ enum Workspace {
 impl Workspace {
     fn inspect(root: &Path) -> Result<(Self, ScanSummary)> {
         let workspace = existing_workspace(&root.join(".ael"))?;
-        let summary = with_progress("Scanning repository AST...", || scan_summary(root));
+        let summary = with_progress("Scanning repository AST...", || scan_summary(root))?;
         Ok((workspace, summary))
     }
 

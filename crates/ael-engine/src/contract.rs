@@ -5,22 +5,24 @@ use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 
 use ael_ast::{
-    IgnoreFilter, RepoFileKind, SymbolSpan, classify_repo_path, dir_of, extract_symbols,
-    glob_matches, glob_specificity, normalize_rel_path, normalize_repo_path, supported_source,
+    IgnoreFilter, RepoFileKind, SymbolSpan, dir_of, glob_matches, glob_specificity,
+    normalize_rel_path, normalize_repo_path,
 };
-use ael_model::views::DependencyDto;
+use ael_model::views::context::ForbiddenOrigins;
 pub use ael_model::views::contract::OwnershipOutcome;
-use ael_model::views::contract::{CodeBindingDto, OwnerScope, ScopedRules};
+use ael_model::views::contract::{
+    ContractEvidence, ContractObligations, EditContractFrame, FileBindings, FileObligationInputs,
+};
 pub use ael_model::views::{
-    AlsoInScopeDto, AnchoredSymbolDto, BoundVerifierDto, ContractNoteCode, ContractNoteDto,
-    DecisionRefDto, EffectForbidDto, FileKind, ForbidRuleDto, ItemError, ItemErrorCode,
-    OperationContractDto, OwnerRef, PinState, ScopeLevel, ScopedRuleDto,
+    AnchoredSymbolDto, BoundVerifierDto, ContractNoteCode, ContractNoteDto, FileKind, ItemError,
+    ItemErrorCode, OwnerRef, PinState,
 };
 use ael_model::{EdgeRel, EntityKey, EntityKind, Graph, Pinfile, VerifierRef};
 use fs_err as fs;
 use serde::{Deserialize, Serialize};
 
 use crate::bound::{AnchorResolution, BoundWorkspace};
+#[cfg(test)]
 use crate::drift::effective_ignore_filter;
 use crate::git::GitRepo;
 use crate::map::CorpusStatus;
@@ -63,16 +65,6 @@ pub struct EditContract {
     #[deref]
     #[deref_mut]
     pub inner: ael_model::views::EditContract,
-}
-
-// Language extractors can tag test symbols in files that still enter the production index. Only
-// ignored test-shaped files are reported as tests; the path classification lives in `ael_ast`.
-fn file_kind_for_path(file: &str, excluded_from_production: bool) -> FileKind {
-    match classify_repo_path(file) {
-        RepoFileKind::Other => FileKind::Other,
-        RepoFileKind::Test(_) if excluded_from_production => FileKind::Test,
-        RepoFileKind::Source(_) | RepoFileKind::Test(_) => FileKind::Source,
-    }
 }
 
 impl EditContract {
@@ -145,15 +137,12 @@ struct ContractWorkspace<'b, 'a> {
     pin: Option<&'b Pinfile>,
     root: Option<PathBuf>,
     ignore: IgnoreFilter,
-    // Populated only for owners requested by this batch; discarded before the next refresh.
-    forbid_rules: BTreeMap<EntityKey, Vec<ForbidRuleDto>>,
+    forbidden_origins: ForbiddenOrigins,
 }
 
 struct FileAnchors<'a> {
     anchors: Vec<AnchoredSymbolDto>,
-    code_bindings: Vec<CodeBindingDto>,
-    operations: BTreeMap<String, OperationContractDto>,
-    local_entities: BTreeSet<&'a EntityKey>,
+    local: FileBindings<'a>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -223,8 +212,8 @@ impl<'b, 'a> ContractWorkspace<'b, 'a> {
             bound,
             pin,
             root,
-            ignore: effective_ignore_filter(&custom),
-            forbid_rules: BTreeMap::new(),
+            ignore: bound.index().conventions().effective_ignore_filter(&custom),
+            forbidden_origins: ForbiddenOrigins::new(),
         })
     }
 
@@ -293,6 +282,23 @@ impl<'b, 'a> ContractWorkspace<'b, 'a> {
         }
     }
 
+    // A test-shaped path has test semantics only when its adapter is enabled
+    // and the production index excludes it.
+    fn file_kind(&self, file: &str) -> FileKind {
+        let index = self.bound.index();
+        let kind = ael_langs::builtins().classify_repo_path(file);
+        if kind == RepoFileKind::Other {
+            FileKind::Other
+        } else if index.is_enabled_source(file)
+            && self.ignore.is_ignored(file)
+            && (matches!(kind, RepoFileKind::Test(_)) || index.conventions().is_test_path(file))
+        {
+            FileKind::Test
+        } else {
+            FileKind::Source
+        }
+    }
+
     fn project(&mut self, file: &str, state: PathState) -> EditContract {
         let bound = self.bound;
         let graph = bound.graph();
@@ -306,13 +312,11 @@ impl<'b, 'a> ContractWorkspace<'b, 'a> {
                 .collect()
         };
         let file_owners: BTreeSet<_> = owner_globs.keys().copied().collect();
-        let scope = OwnerScope::for_file(graph, &file_owners);
         let indexed = bound.index().contains_file(file);
-        let excluded_from_production = self.ignore.is_ignored(file);
         let kind = match state {
             PathState::Directory => FileKind::Directory,
             PathState::File if indexed => FileKind::Source,
-            _ => file_kind_for_path(file, excluded_from_production),
+            _ => self.file_kind(file),
         };
         let ownership = match kind {
             FileKind::Directory => OwnershipOutcome::Directory,
@@ -320,8 +324,8 @@ impl<'b, 'a> ContractWorkspace<'b, 'a> {
             FileKind::Other => OwnershipOutcome::NonSource,
             FileKind::Source
                 if !indexed
-                    && (excluded_from_production
-                        || !supported_source(file)
+                    && (self.ignore.is_ignored(file)
+                        || !bound.index().is_enabled_source(file)
                         || self.git_excludes(file).unwrap_or_default()) =>
             {
                 OwnershipOutcome::Ignored
@@ -334,27 +338,37 @@ impl<'b, 'a> ContractWorkspace<'b, 'a> {
             PathState::Directory => !file_owners.is_empty(),
             PathState::Prospective => ownership == OwnershipOutcome::Owned,
         };
-        let owners: BTreeMap<_, _> = owner_globs
+        let FileAnchors { anchors, local } = self.anchors(file);
+        let verified: Vec<_> = bound
+            .entities_for_verifier_path(file, bound.index())
             .into_iter()
-            .map(|(key, glob)| (key, scope.owner(graph, key, glob)))
+            .map(|entity| &entity.key)
             .collect();
-        let OwnerScope { primary, ancestors } = scope;
-        let FileAnchors {
-            anchors,
-            code_bindings,
-            operations,
-            local_entities,
-        } = self.anchors(file);
-        let (uses, mut dependencies) =
-            DependencyDto::for_file(graph, primary.iter().copied(), &local_entities);
-        if indexed && !dependencies.is_empty() {
+        let primary_owners = (boundaries_enforced && state != PathState::Directory)
+            .then(|| bound.primary_file_components(file));
+        let forbid_owners = if !boundaries_enforced {
+            None
+        } else if let Some(primary) = primary_owners.as_ref() {
+            Some(primary)
+        } else {
+            Some(&file_owners)
+        };
+        if let Some(forbid_owners) = forbid_owners {
+            for &owner in forbid_owners {
+                self.forbidden_origins
+                    .entry(owner.clone())
+                    .or_insert_with(|| {
+                        graph
+                            .component_forbids(owner)
+                            .expanded()
+                            .map(|(target, origin)| (target, origin.into()))
+                            .collect()
+                    });
+            }
+        }
+        let observed_imports = || {
             let mut imports = BTreeMap::<String, BTreeSet<usize>>::new();
-            for span in bound
-                .index()
-                .file(file)
-                .iter()
-                .filter(|span| span.is_import())
-            {
+            for span in bound.index().file_imports(file) {
                 for target in bound.import_components(span).keys() {
                     imports
                         .entry(target.to_string())
@@ -362,46 +376,33 @@ impl<'b, 'a> ContractWorkspace<'b, 'a> {
                         .insert(span.start_line());
                 }
             }
-            for dependency in &mut dependencies {
-                dependency.observed_import_lines =
-                    Some(imports.get(&dependency.to).cloned().unwrap_or_default());
-            }
-        }
-        let rules =
-            ScopedRules::for_file(graph, &local_entities, &code_bindings, &primary, &ancestors);
-        let mut verifiers = if kind == FileKind::Test {
-            Vec::new()
-        } else {
-            self.verifiers(rules.direct_verifier_owners(graph, &local_entities), None)
+            imports
         };
-        let verified = bound.entities_for_verifier_path(file, bound.index());
-        let unverified_gaps = rules.unverified_gaps(
+        let obligations = ContractObligations::derive(
             graph,
-            &local_entities,
-            &primary,
-            verified.iter().map(|entity| &entity.key),
+            FileObligationInputs {
+                owners: &file_owners,
+                local,
+                verified_entities: &verified,
+                forbid_owners,
+                forbidden_origins: Some(&self.forbidden_origins),
+                evidence: if indexed {
+                    ContractEvidence::Observed(&observed_imports)
+                } else {
+                    ContractEvidence::DeclaredOnly
+                },
+            },
         );
-        // A test file, or a non-code file such as a proof, can itself be a bound verifier.
-        if matches!(kind, FileKind::Test | FileKind::Other) {
-            for verifier in
-                self.verifiers(verified.into_iter().map(|entity| &entity.key), Some(file))
-            {
-                let seen = verifiers.iter().any(|known| {
-                    (&known.entity, &known.target, &known.file, known.line)
-                        == (
-                            &verifier.entity,
-                            &verifier.target,
-                            &verifier.file,
-                            verifier.line,
-                        )
-                });
-                if !seen {
-                    verifiers.push(verifier);
-                }
-            }
-        }
-        let component_verifiers =
-            self.verifiers(rules.component_verifier_owners(graph, &primary), None);
+        let owners: BTreeMap<_, _> = owner_globs
+            .into_iter()
+            .filter_map(|(key, glob)| Some((key, obligations.scope.owner(graph, key, glob)?)))
+            .collect();
+        let verifiers = BoundVerifierDto::for_file(
+            kind,
+            || self.verifiers(obligations.direct_verifier_owners(), None),
+            || self.verifiers(verified.iter().copied(), Some(file)),
+        );
+        let component_verifiers = self.verifiers(obligations.component_verifier_owners(), None);
         let tests = if state == PathState::Directory {
             Vec::new()
         } else {
@@ -413,42 +414,21 @@ impl<'b, 'a> ContractWorkspace<'b, 'a> {
             Vec::new()
         };
 
-        let mut contract = EditContract {
-            inner: ael_model::views::EditContract {
+        EditContract {
+            inner: obligations.into_edit_contract(EditContractFrame {
                 kind,
                 ownership,
                 exists: state != PathState::Prospective,
                 notes: contract_notes(graph, &owners, ownership),
                 owners: owners.into_values().collect(),
                 boundaries_enforced,
-                forbids: if !boundaries_enforced {
-                    Vec::new()
-                } else if state == PathState::Directory {
-                    self.forbids(&file_owners)
-                } else {
-                    self.forbids(&bound.primary_file_components(file))
-                },
-                forbidden_effects: EffectForbidDto::for_file(graph, &local_entities),
-                uses,
-                dependencies,
                 anchors,
-                code_bindings,
-                operations,
-                decisions: rules.decisions(graph, &primary),
-                invariants: rules.invariants.into_values().collect(),
-                constraints: rules.constraints.into_values().collect(),
-                assumptions: rules.assumptions,
                 verifiers,
                 component_verifiers,
-                unverified_gaps,
                 tests,
                 under_test,
-                also_in_scope: AlsoInScopeDto::default(),
-            },
-        };
-        contract.also_in_scope =
-            contract.related_entities(graph, &primary, &ancestors, &local_entities);
-        contract
+            }),
+        }
     }
 
     fn git_excludes(&self, file: &str) -> Option<bool> {
@@ -509,49 +489,8 @@ impl<'b, 'a> ContractWorkspace<'b, 'a> {
         owners
     }
 
-    fn forbids(&mut self, owners: &BTreeSet<&EntityKey>) -> Vec<ForbidRuleDto> {
-        let mut rules = BTreeMap::new();
-        let graph = self.bound.graph();
-        for owner in owners {
-            let cached = self
-                .forbid_rules
-                .entry((*owner).clone())
-                .or_insert_with(|| {
-                    let mut declarations = BTreeMap::new();
-                    for (target, (declared_by, entry)) in graph.component_forbids(owner).expanded()
-                    {
-                        // Apply the self-edge exemption before grouping by the declaration.
-                        if &target != *owner {
-                            declarations
-                                .entry((entry.key(), declared_by))
-                                .or_insert(entry);
-                        }
-                    }
-                    declarations
-                        .into_iter()
-                        .map(|((target, declared_by), entry)| ForbidRuleDto {
-                            target: target.to_string(),
-                            declared_by: declared_by.to_string(),
-                            reason: entry.reason.clone(),
-                            per: entry
-                                .per
-                                .iter()
-                                .map(|rule| rule.key().to_string())
-                                .collect(),
-                        })
-                        .collect()
-                });
-            for rule in cached {
-                rules
-                    .entry((rule.target.clone(), rule.declared_by.clone()))
-                    .or_insert_with(|| rule.clone());
-            }
-        }
-        rules.into_values().collect()
-    }
-
-    fn anchors(&self, file: &str) -> FileAnchors<'a> {
-        let mut local_entities = BTreeSet::new();
+    fn anchors(&self, file: &str) -> FileAnchors<'b> {
+        let mut local = FileBindings::default();
         let mut anchors: Vec<_> = self
             .bound
             .index()
@@ -560,7 +499,7 @@ impl<'b, 'a> ContractWorkspace<'b, 'a> {
             .filter(|span| !span.is_import())
             .filter_map(|span| {
                 let bindings = self.bound.concrete_bindings(span)?;
-                local_entities.extend(bindings.owners());
+                local.entities.extend(bindings.owners());
                 let symbol = span.canonical_name();
                 Some(AnchoredSymbolDto {
                     pin_state: pin_state(self.pin, bindings.owners(), &symbol, span),
@@ -571,21 +510,11 @@ impl<'b, 'a> ContractWorkspace<'b, 'a> {
             })
             .collect();
         anchors.sort_by(|a, b| a.lines.cmp(&b.lines).then_with(|| a.symbol.cmp(&b.symbol)));
-        let code_bindings = self
-            .bound
-            .file_bindings(file)
-            .map_or_else(Vec::new, |bindings| {
-                local_entities.extend(&bindings.entities);
-                bindings.sites.clone()
-            });
-        let operations =
-            OperationContractDto::for_entities(self.bound.graph(), local_entities.iter().copied());
-        FileAnchors {
-            anchors,
-            code_bindings,
-            operations,
-            local_entities,
+        if let Some(bindings) = self.bound.file_bindings(file) {
+            local.entities.extend(&bindings.entities);
+            local.sites.clone_from(&bindings.sites);
         }
+        FileAnchors { anchors, local }
     }
 
     fn colocated_tests(&self, file: &str) -> Vec<String> {
@@ -607,7 +536,7 @@ impl<'b, 'a> ContractWorkspace<'b, 'a> {
             .into_iter()
             .filter(|path| {
                 *path != file
-                    && file_kind_for_path(path, self.ignore.is_ignored(path)) == FileKind::Test
+                    && self.file_kind(path) == FileKind::Test
                     && self
                         .bound
                         .entities_for_verifier_path(path, index)
@@ -619,28 +548,19 @@ impl<'b, 'a> ContractWorkspace<'b, 'a> {
 
     fn under_test(&self, file: &str) -> Vec<String> {
         let index = self.bound.index();
-        let collect_imports = |spans: &[SymbolSpan]| {
-            spans
-                .iter()
-                .filter(|span| span.is_import())
-                .flat_map(|span| index.resolve_import_targets(span))
-                .filter(|path| {
-                    index.contains_file(path)
-                        && file_kind_for_path(path, self.ignore.is_ignored(path))
-                            == FileKind::Source
-                })
-                .collect::<BTreeSet<_>>()
-                .into_iter()
-                .collect()
+        let spans = if index.contains_file(file) {
+            index.file(file)
+        } else {
+            index.file_verification_imports(file)
         };
-        if index.contains_file(file) {
-            return collect_imports(index.file(file));
-        }
-        self.root
-            .as_ref()
-            .and_then(|root| fs::read_to_string(root.join(file)).ok())
-            .map(|source| collect_imports(&extract_symbols(Path::new(file), &source)))
-            .unwrap_or_default()
+        spans
+            .iter()
+            .filter(|span| span.is_import())
+            .flat_map(|span| index.resolve_import_targets(span))
+            .filter(|path| index.contains_file(path) && self.file_kind(path) == FileKind::Source)
+            .collect::<BTreeSet<_>>()
+            .into_iter()
+            .collect()
     }
 
     fn verifiers<'k>(
@@ -696,12 +616,9 @@ impl<'b, 'a> ContractWorkspace<'b, 'a> {
                             only_file.is_none_or(|path| file.as_deref() == Some(path))
                         })
                         .map(|(file, line)| BoundVerifierDto {
-                            entity: key.to_string(),
-                            kind: verifier.kind().to_string(),
-                            target: verifier.display_target(),
                             file,
                             line,
-                            purpose: verifier.purpose().map(str::to_owned),
+                            ..BoundVerifierDto::declared(key, verifier)
                         }),
                 );
             }
@@ -719,9 +636,7 @@ fn pin_state<'a>(
     let Some(pin) = pin else {
         return PinState::Unavailable;
     };
-    let signature = span
-        .signature()
-        .map(|sig| blake3::hash(sig.as_bytes()).to_hex());
+    let signature = span.signature_hash_for_scheme(pin.scheme);
     owners
         .map(|key| {
             let Some(entry) = pin
@@ -731,11 +646,7 @@ fn pin_state<'a>(
             else {
                 return PinState::Unpinned;
             };
-            if entry
-                .signature_hash
-                .as_deref()
-                .is_some_and(|hash| signature.as_ref().is_none_or(|live| live.as_str() != hash))
-            {
+            if entry.signature_hash != signature {
                 PinState::SignatureChanged
             } else if entry.file != span.file.as_str() {
                 PinState::Unpinned

@@ -10,6 +10,7 @@ description = "Shared hermetic Git/workspace test fixtures for AEL workspace tes
 [dependencies]
 gix.workspace = true
 tempfile.workspace = true
+serde_json.workspace = true
 
 [lints]
 workspace = true

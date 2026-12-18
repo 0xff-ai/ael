@@ -1,5 +1,5 @@
 use crate::render::{code_list, md_cell};
-use ael_engine::map::{CorpusStatus, MapComponent, MapReport, MapRule};
+use ael_model::views::{CorpusStatus, MapComponent, MapReport, MapRule};
 use askama::Template;
 
 /// Render the map as Markdown. Its last lines tell an agent what to run next.
@@ -27,8 +27,8 @@ struct MapTemplate<'a> {
 
 #[cfg(test)]
 mod tests {
-    use ael_engine::map::MapPinStatus;
     use ael_model::Workspace;
+    use ael_model::views::MapPinStatus;
     use ael_model::{Diagnostic, Entity, GlobRef, Graph, ImplBinding, Rule};
     use serde_json::{Value, json};
 

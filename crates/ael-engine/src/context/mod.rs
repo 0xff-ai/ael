@@ -6,8 +6,7 @@ mod expand;
 use std::collections::{BTreeMap, BTreeSet};
 
 pub use ael_model::views::{
-    AnchorPinKind, CodeSnippet, ComponentDeps, ContextScope, EffectiveForbid, EntityConfigGate,
-    OperationFootprint, ResolvedAnchor, UnresolvedAnchor,
+    AnchorPinKind, CodeSnippet, ContextScope, ResolvedAnchor, UnresolvedAnchor,
 };
 use ael_model::{Effect, EntityKey, Pinfile};
 use serde::{Deserialize, Serialize};

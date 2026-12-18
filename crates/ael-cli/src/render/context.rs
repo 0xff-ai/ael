@@ -15,10 +15,8 @@ use crate::render::{
     format_component_use_inline, format_config_gates, format_direct_and_transitive,
     format_measure_bound_inline, kind_label, tradeoff_details,
 };
-use ael_engine::context::{
-    AnchorPinKind, CodeSnippet, ContextEnvelope, EntityConfigGate, OperationFootprint,
-    ResolvedAnchor, UnresolvedAnchor,
-};
+use ael_engine::{AnchorPinKind, ContextEnvelope, UnresolvedAnchor};
+use ael_model::views::{CodeSnippet, EntityConfigGate, OperationFootprint, ResolvedAnchor};
 
 struct PendingGates<'a> {
     entries: &'a [EntityConfigGate],

@@ -4,9 +4,12 @@ mod check;
 mod context;
 mod contract;
 mod diff;
+mod features;
 mod history;
 mod map;
+mod mermaid;
 mod pin;
+mod sarif;
 mod scan;
 mod show;
 #[cfg(test)]
@@ -18,9 +21,14 @@ pub(crate) use check::error_reason;
 pub use context::{compact_context, context};
 pub use contract::contract;
 pub use diff::{diff, pr_comment};
+pub use features::features;
 pub use history::history;
 pub use map::map;
+pub use mermaid::{MermaidOptions, render_architecture_mermaid};
 pub use pin::pin;
+#[cfg(test)]
+pub use sarif::render_check_sarif;
+pub use sarif::render_check_sarif_string;
 pub use scan::scan;
 pub use show::show;
 pub use vet::vet;
@@ -29,13 +37,13 @@ use std::collections::BTreeSet;
 use std::fmt::{self, Write as _};
 use std::path::Path;
 
-use ael_engine::LanguageId;
-use ael_engine::render::{code_list, md_cell};
 use ael_model::{
     ComponentForbid, ComponentUse, ConfigGateSpec, EntityKind, ParsedBound, ParsedTradeoff,
 };
 use askama::Template;
 use itertools::Itertools as _;
+
+pub(crate) use ael_engine::render::{code_list, md_cell};
 
 /// Capitalized singular schema name for an [`EntityKind`] (e.g. `"State"`, `"Component"`).
 #[must_use]
@@ -366,8 +374,8 @@ fn format_component_forbid_inline(entry: &ComponentForbid) -> String {
 #[must_use]
 fn code_fence_lang(file: &str) -> &'static str {
     let path = Path::new(file);
-    if let Some(lang) = LanguageId::from_path(path) {
-        return lang.code_fence_tag();
+    if let Some(tag) = ael_engine::code_fence_tag(path) {
+        return tag;
     }
     match path.extension().and_then(|e| e.to_str()) {
         Some("k") => "kcl",
@@ -392,7 +400,7 @@ fn join_items(items: impl Iterator<Item = String>) -> String {
     body
 }
 
-fn git_status(git: &ael_engine::git::GitHistoryStatus) -> String {
+fn git_status(git: &ael_engine::GitHistoryStatus) -> String {
     if git.disabled {
         "disabled".into()
     } else if !git.git_available {

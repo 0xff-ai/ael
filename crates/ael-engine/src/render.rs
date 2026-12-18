@@ -1,4 +1,4 @@
-//! Markdown fragments shared by documentation, scan metadata and CLI reports.
+//! Markdown fragments shared by documentation and scan metadata.
 use itertools::Itertools as _;
 use std::fmt;
 
