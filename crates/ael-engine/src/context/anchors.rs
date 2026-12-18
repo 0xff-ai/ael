@@ -135,7 +135,7 @@ impl ContextBuilder<'_> {
         for (entity_key, anchor, span, pinned, purpose) in matched_spans {
             let dirty = dirty_by_file
                 .get(span.file.as_str())
-                .is_some_and(|lines| span.span.intersects(lines));
+                .is_some_and(|lines| span.intersects_lines(lines));
             resolved.insert(ResolvedAnchor {
                 entity: entity_key.clone(),
                 anchor,

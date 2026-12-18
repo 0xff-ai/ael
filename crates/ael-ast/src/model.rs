@@ -36,13 +36,14 @@ pub enum LanguageId {
     TypeScript,
     Go,
     Python,
+    Solidity,
 }
 
 impl LanguageId {
     /// All supported built-in languages.
     pub const ALL: &'static [Self] = <Self as strum::VariantArray>::VARIANTS;
 
-    /// Canonical lowercase language identifier (`"rust"`, `"c"`, `"typescript"`, `"go"`, `"python"`).
+    /// Canonical lowercase language identifier (`"rust"`, `"c"`, `"typescript"`, `"go"`, `"python"`, `"solidity"`).
     #[must_use]
     pub fn as_str(self) -> &'static str {
         self.into()
@@ -57,6 +58,7 @@ impl LanguageId {
             Self::TypeScript => "TypeScript",
             Self::Go => "Go",
             Self::Python => "Python",
+            Self::Solidity => "Solidity",
         }
     }
 
@@ -69,6 +71,7 @@ impl LanguageId {
             Self::TypeScript => "ts",
             Self::Go => "go",
             Self::Python => "python",
+            Self::Solidity => "solidity",
         }
     }
 
@@ -81,6 +84,7 @@ impl LanguageId {
             Self::TypeScript => &["ts", "tsx", "mts", "cts", "js", "jsx", "mjs", "cjs"],
             Self::Go => &["go"],
             Self::Python => &["py"],
+            Self::Solidity => &["sol"],
         }
     }
 
@@ -91,21 +95,24 @@ impl LanguageId {
             Self::Rust => &["/mod.rs"],
             Self::TypeScript => &["/index.ts", "/index.tsx"],
             Self::Python => &["/__init__.py"],
-            Self::C | Self::Go => &[],
+            Self::C | Self::Go | Self::Solidity => &[],
         }
     }
 
     /// Whether `.` is accepted as an anchor separator alias for `::` in symbol names.
     #[must_use]
     pub const fn accepts_dot_anchor_separator(self) -> bool {
-        matches!(self, Self::Go | Self::Python | Self::TypeScript)
+        matches!(
+            self,
+            Self::Go | Self::Python | Self::TypeScript | Self::Solidity
+        )
     }
 
     /// Comment forms that mark an `@ael-label <tag>` section, as they appear in source.
     #[must_use]
     pub const fn label_comment_forms(self) -> &'static [&'static str] {
         match self {
-            Self::Rust | Self::C | Self::TypeScript | Self::Go => {
+            Self::Rust | Self::C | Self::TypeScript | Self::Go | Self::Solidity => {
                 &["// @ael-label <tag>", "/* @ael-label <tag> */"]
             }
             Self::Python => &["# @ael-label <tag>"],
@@ -145,6 +152,11 @@ impl LanguageId {
                 "With several `pyproject.toml` projects, an absolute import resolves in the importer's own project first, then at the repository root, then in the one other project that provides the package.",
                 "Nested classes qualify through their enclosing classes: `Outer::Inner::method`. `@overload` stubs and their implementation, a property and its setter and deleter, and a name defined in each branch of an `if` or `try` are one symbol.",
                 "Functions named `test_*` are test symbols. So are `test_*` methods of a class named `Test*`, `*Test`, `*Tests`, `*TestCase` or `*TestSuite`, of a class derived from a `TestCase`, or of any class in a test file.",
+            ],
+            Self::Solidity => &[
+                "Contracts, interfaces, libraries, structs, enums, user-defined value types, functions, modifiers, constructors, fallback/receive, events, errors, and state variables are indexed (`events` and `errors` use the constant kind). Overloaded functions or events in the same scope merge into a single symbol spanning all overloads, with joined signatures and a combined body hash.",
+                "Imports use file-level precision and resolve relative paths, Foundry `remappings.txt` and `[profile.default]` in `foundry.toml` (context remappings match on path boundaries; `libs` auto-detection checks `<dep>/src/`, `<dep>/contracts/`, and `<dep>/`; dep-local `lib/<dep>/remappings.txt` is not auto-rewritten), project/repo-root paths, and Hardhat/npm workspace packages; unresolved or ignored dependency imports report as external Solidity imports (`lib/` remappings match external `packages` against both the import alias and the library directory name, e.g. `openzeppelin-contracts`).",
+                "Foundry test files (`*.t.sol`, `test/**`, `tests/**`) and public/external `test*`, `invariant*`, `statefulFuzz*`, and `table*` functions in test files or test contracts are indexed as test symbols for `verified_by`.",
             ],
         }
     }
@@ -477,6 +489,8 @@ pub enum ImportRef {
     PythonModule(PythonImport),
     /// C `#include` directive (`"local.h"` vs `<stdint.h>`).
     CHeader(CHeader),
+    /// Solidity `import` directive path (e.g. `./Token.sol`, `@openzeppelin/contracts/token/ERC20/ERC20.sol`).
+    SolidityImport(String),
 }
 
 impl ImportRef {
@@ -489,6 +503,7 @@ impl ImportRef {
             Self::GoPackage(_) => LanguageId::Go,
             Self::PythonModule(_) => LanguageId::Python,
             Self::CHeader(_) => LanguageId::C,
+            Self::SolidityImport(_) => LanguageId::Solidity,
         }
     }
 }
@@ -557,6 +572,9 @@ pub struct DeclDetails {
     /// [`SymbolSpan::module_path`]: a Go declaration is named through its package
     /// (`binding::Binding`, `gin::Context`) as well as its file (`binding::binding::Binding`).
     pub package_paths: Vec<String>,
+    /// Individual declaration spans when multiple overloads were merged into one symbol;
+    /// empty for single-declaration spans.
+    pub member_spans: Vec<LineSpan>,
 }
 
 /// Binding metadata carried by a Rust `use` statement for re-export and local-alias routing.
@@ -589,6 +607,12 @@ pub enum ExternalImport {
         member: Option<String>,
     },
     CHeader(String),
+    SolidityImport {
+        specifier: String,
+        /// Package path derived from a remapping target under `lib/`, `dependencies/`,
+        /// `vendor/`, or `node_modules/` when distinct from `specifier`.
+        resolved_package: Option<String>,
+    },
 }
 
 impl ExternalImport {
@@ -600,7 +624,10 @@ impl ExternalImport {
             | Self::GoPackage(path)
             | Self::TypeScriptPackage(path)
             | Self::PythonModule { path, .. }
-            | Self::CHeader(path) => path,
+            | Self::CHeader(path)
+            | Self::SolidityImport {
+                specifier: path, ..
+            } => path,
         }
     }
 }
@@ -863,6 +890,18 @@ impl SymbolSpan {
         self.span.end_line()
     }
 
+    /// True iff any line in `lines` lies within this symbol's span (or any constituent overload
+    /// span when declarations were merged).
+    #[must_use]
+    pub fn intersects_lines(&self, lines: &BTreeSet<usize>) -> bool {
+        if let Some(decl) = self.as_decl()
+            && !decl.member_spans.is_empty()
+        {
+            return decl.member_spans.iter().any(|span| span.intersects(lines));
+        }
+        self.span.intersects(lines)
+    }
+
     /// True iff this span is a public declaration participating in coverage checks.
     #[must_use]
     pub const fn is_public_declaration(&self) -> bool {
@@ -961,7 +1000,7 @@ impl SymbolSpan {
     /// at least as specific as [`Self::qualified`] (e.g. `graph::Graph::build`, `Graph::build`,
     /// `pager::flush`, or top-level `flush`, while rejecting bare method names like `build`).
     ///
-    /// For Go, Python, and TypeScript symbols, `.` is accepted as a separator alias for `::`.
+    /// For Go, Python, TypeScript, and Solidity symbols, `.` is accepted as a separator alias for `::`.
     #[must_use]
     fn matches_canonical_suffix(&self, candidate: &str) -> bool {
         matches_name_suffix(
@@ -975,7 +1014,7 @@ impl SymbolSpan {
     /// True iff this non-import symbol matches a symbol anchor name (exact, `::`-aligned suffix
     /// at least as specific as `qualified`, or `qualified`).
     ///
-    /// For Go, Python, and TypeScript symbols, `.` is accepted as a separator alias for `::`.
+    /// For Go, Python, TypeScript, and Solidity symbols, `.` is accepted as a separator alias for `::`.
     #[must_use]
     pub fn matches_anchor(&self, sym: &str) -> bool {
         match &self.details {

@@ -26,7 +26,8 @@ fn directory_ancestors(path: &str) -> impl Iterator<Item = &str> {
 }
 
 /// Suggest an `[ael] ignore` glob for a repository-relative source path when it lives under a
-/// fixture/generated/vendored directory or is a TypeScript declaration or tool config file.
+/// fixture/generated/vendored directory or is a TypeScript declaration or tool config file
+/// (Vite, Vitest, ESLint, Hardhat).
 #[must_use]
 pub(crate) fn suggested_ignore_for_path(file: &str) -> Option<String> {
     if let Some(directory) = directory_ancestors(file)
@@ -39,14 +40,91 @@ pub(crate) fn suggested_ignore_for_path(file: &str) -> Option<String> {
     let is_tool_config = filename.rsplit_once('.').is_some_and(|(stem, ext)| {
         matches!(
             stem,
-            "vite.config" | "vitest.config" | "eslint.config" | ".eslintrc"
+            "vite.config" | "vitest.config" | "eslint.config" | ".eslintrc" | "hardhat.config"
         ) && LanguageId::TypeScript.extensions().contains(&ext)
     });
     (filename.ends_with(".d.ts") || is_tool_config).then(|| escape_glob_path(file))
 }
 
+fn foundry_auto_ignore_dirs(repo_root: &Path, source_files: &[String]) -> Vec<String> {
+    let mut candidate_dirs = BTreeSet::new();
+    candidate_dirs.insert(String::new());
+    for file in source_files {
+        if LanguageId::from_path(Path::new(file)) == Some(LanguageId::Solidity) {
+            for dir in directory_ancestors(file) {
+                candidate_dirs.insert(dir.to_owned());
+            }
+        }
+    }
+
+    let mut ignored_prefixes: Vec<String> = Vec::new();
+    let mut dirs = Vec::new();
+    for proj_dir in candidate_dirs {
+        if !proj_dir.is_empty()
+            && ignored_prefixes
+                .iter()
+                .any(|prefix| proj_dir == *prefix || proj_dir.starts_with(&format!("{prefix}/")))
+        {
+            continue;
+        }
+        let foundry_toml = if proj_dir.is_empty() {
+            repo_root.join("foundry.toml")
+        } else {
+            repo_root.join(&proj_dir).join("foundry.toml")
+        };
+        if !foundry_toml.is_file() {
+            continue;
+        }
+        let libs: Vec<String> = std::fs::read_to_string(&foundry_toml)
+            .ok()
+            .and_then(|source| {
+                toml::from_str::<toml::Value>(source.trim_start_matches('\u{feff}')).ok()
+            })
+            .and_then(|value| {
+                value
+                    .get("profile")?
+                    .get("default")?
+                    .get("libs")?
+                    .as_array()
+                    .map(|arr| {
+                        arr.iter()
+                            .filter_map(toml::Value::as_str)
+                            .map(str::to_owned)
+                            .collect()
+                    })
+            })
+            .unwrap_or_else(|| vec!["lib".to_owned()]);
+
+        for raw in libs
+            .into_iter()
+            .chain(std::iter::once("dependencies".to_owned()))
+        {
+            let norm = normalize_repo_path(raw.trim());
+            let trimmed = norm.trim_end_matches('/');
+            if trimmed.is_empty()
+                || !Path::new(trimmed)
+                    .components()
+                    .all(|comp| matches!(comp, std::path::Component::Normal(_)))
+            {
+                continue;
+            }
+            let rel = if proj_dir.is_empty() {
+                trimmed.to_owned()
+            } else {
+                format!("{proj_dir}/{trimmed}")
+            };
+            if repo_root.join(&rel).is_dir() {
+                dirs.push(format!("{}/**", escape_glob_path(&rel)));
+                ignored_prefixes.push(rel);
+            }
+        }
+    }
+    dirs
+}
+
 /// Collect `extra_ignores` merged with auto-detected fixture/generated/vendored directories,
-/// TypeScript `.d.ts` files, and Vite/Vitest/ESLint config files found under `repo_root`.
+/// Foundry `libs`/`dependencies` directories, TypeScript `.d.ts` files, and
+/// Vite/Vitest/ESLint/Hardhat config files found under `repo_root`.
 #[must_use]
 pub fn collect_auto_ignores(repo_root: &Path, extra_ignores: &[String]) -> Vec<String> {
     let mut manifest_ignores: BTreeSet<String> = extra_ignores
@@ -60,10 +138,12 @@ pub fn collect_auto_ignores(repo_root: &Path, extra_ignores: &[String]) -> Vec<S
             manifest_ignores.insert(format!("{dir}/**"));
         }
     }
+    let source_files = repo_source_files(repo_root);
+    manifest_ignores.extend(foundry_auto_ignore_dirs(repo_root, &source_files));
     let initial_filter =
         effective_ignore_filter(&manifest_ignores.iter().cloned().collect::<Vec<_>>());
     manifest_ignores.extend(
-        repo_source_files(repo_root)
+        source_files
             .into_iter()
             .filter(|file| !initial_filter.is_ignored(file))
             .filter_map(|file| suggested_ignore_for_path(&file)),
@@ -116,8 +196,11 @@ pub(crate) fn is_test_path(path: &str) -> bool {
             if part.starts_with("test_") && part.contains('.') {
                 return true;
             }
-            if let Some((stem, _ext)) = part.rsplit_once('.')
-                && (stem.ends_with("_test") || stem.ends_with(".test") || stem.ends_with(".spec"))
+            if let Some((stem, ext)) = part.rsplit_once('.')
+                && (stem.ends_with("_test")
+                    || stem.ends_with(".test")
+                    || stem.ends_with(".spec")
+                    || (ext == "sol" && stem.ends_with(".t")))
             {
                 return true;
             }

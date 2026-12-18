@@ -783,11 +783,22 @@ pub(crate) struct ImportComponentHit {
 }
 
 fn external_import_matches(import: &ExternalImport, name: &str) -> bool {
+    let matches_path_prefix = |path: &str| {
+        path.strip_prefix(name)
+            .is_some_and(|suffix| suffix.is_empty() || suffix.starts_with('/'))
+    };
     match import {
         ExternalImport::RustCrate(root) => root.split(['-', '_']).eq(name.split(['-', '_'])),
-        ExternalImport::TypeScriptPackage(path) | ExternalImport::GoPackage(path) => path
-            .strip_prefix(name)
-            .is_some_and(|suffix| suffix.is_empty() || suffix.starts_with('/')),
+        ExternalImport::TypeScriptPackage(path) | ExternalImport::GoPackage(path) => {
+            matches_path_prefix(path)
+        }
+        ExternalImport::SolidityImport {
+            specifier,
+            resolved_package,
+        } => {
+            matches_path_prefix(specifier)
+                || resolved_package.as_deref().is_some_and(matches_path_prefix)
+        }
         ExternalImport::PythonModule { path, member } => {
             let mut module = path.split('/').chain(member.iter().map(String::as_str));
             name.split(['.', '/'])

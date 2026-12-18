@@ -212,9 +212,9 @@ pub(crate) fn render_scan(
             && !span.is_public_declaration()
             && span.as_decl().is_some_and(|d| {
                 !d.is_public
-                    && d.signature
-                        .as_deref()
-                        .is_some_and(|s| s.contains("pub(") || s.contains("internal "))
+                    && d.signature.as_deref().is_some_and(|s| {
+                        s.contains("pub(") || s.split_whitespace().any(|tok| tok == "internal")
+                    })
             })
         {
             continue;

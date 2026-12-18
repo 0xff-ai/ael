@@ -11,11 +11,11 @@ use rayon::prelude::*;
 
 use crate::git::{discover_repo_and_prefix, repo_source_files};
 use crate::langs::ts_resolver::{
-    TsPackageManifest, TsWorkspaceResolver, parse_pnpm_workspace_packages,
+    TsPackageManifest, TsWorkspaceResolver, compile_workspace_globs, parse_pnpm_workspace_packages,
 };
 use crate::langs::typescript::{TypeScriptLang, TypeScriptModule};
 use crate::langs::{
-    c, extract_file, extract_symbols, go, language_for_id, python, rust, typescript,
+    c, extract_file, extract_symbols, go, language_for_id, python, rust, solidity, typescript,
 };
 use crate::model::{
     AnchorTarget, DeclKind, ExternalImport, ImportDestination, ImportRef, ImportResolution,
@@ -364,6 +364,9 @@ pub struct SymbolIndex {
     /// The projects providing each top-level Python name, built on first use.
     python_providers: OnceLock<BTreeMap<String, BTreeSet<(String, String)>>>,
     pub(crate) c_includes: BTreeMap<String, Vec<c::Include>>,
+    foundry_manifests: BTreeMap<String, solidity::FoundryManifest>,
+    solidity_remappings: BTreeMap<String, Vec<solidity::SolidityRemapping>>,
+    solidity_workspace_members: OnceLock<BTreeMap<String, Option<String>>>,
     verification: VerificationIndex,
     labels: FileItems<LabelSpan>,
     labels_by_tag: ItemNames,
@@ -465,7 +468,7 @@ impl SymbolIndex {
                     for dir in path
                         .ancestors()
                         .skip(1)
-                        .take_while(|dir| visited.insert(("ts", *dir)))
+                        .take_while(|dir| visited.insert(("package.json", *dir)))
                     {
                         let pkg_manifest = dir.join("package.json");
                         if fs::symlink_metadata(repo_root.join(&pkg_manifest))
@@ -478,12 +481,18 @@ impl SymbolIndex {
                                     .expect("UTF-8 source path"),
                             );
                         }
-                        if dir.as_os_str().is_empty()
-                            && fs::symlink_metadata(repo_root.join("pnpm-workspace.yaml"))
-                                .is_ok_and(|meta| meta.is_file())
-                        {
-                            manifests.push("pnpm-workspace.yaml".to_owned());
-                        }
+                    }
+                    if visited.insert(("pnpm-workspace.yaml", Path::new("")))
+                        && fs::symlink_metadata(repo_root.join("pnpm-workspace.yaml"))
+                            .is_ok_and(|meta| meta.is_file())
+                    {
+                        manifests.push("pnpm-workspace.yaml".to_owned());
+                    }
+                    for dir in path
+                        .ancestors()
+                        .skip(1)
+                        .take_while(|dir| visited.insert(("ts", *dir)))
+                    {
                         if let Ok(entries) = fs::read_dir(repo_root.join(dir)) {
                             let mut tsconfigs: Vec<String> = entries
                                 .filter_map(Result::ok)
@@ -500,6 +509,33 @@ impl SymbolIndex {
                             tsconfigs.sort();
                             manifests.extend(tsconfigs);
                         }
+                    }
+                }
+                Some(LanguageId::Solidity) => {
+                    for name in ["foundry.toml", "remappings.txt", "package.json"] {
+                        for dir in path
+                            .ancestors()
+                            .skip(1)
+                            .take_while(|dir| visited.insert((name, *dir)))
+                        {
+                            let manifest = dir.join(name);
+                            if fs::symlink_metadata(repo_root.join(&manifest))
+                                .is_ok_and(|meta| meta.is_file())
+                            {
+                                manifests.push(
+                                    manifest
+                                        .into_os_string()
+                                        .into_string()
+                                        .expect("UTF-8 source path"),
+                                );
+                            }
+                        }
+                    }
+                    if visited.insert(("pnpm-workspace.yaml", Path::new("")))
+                        && fs::symlink_metadata(repo_root.join("pnpm-workspace.yaml"))
+                            .is_ok_and(|meta| meta.is_file())
+                    {
+                        manifests.push("pnpm-workspace.yaml".to_owned());
                     }
                 }
                 Some(LanguageId::Go) => {
@@ -565,6 +601,7 @@ impl SymbolIndex {
                 if !file.contains('/') {
                     self.pnpm_workspace_globs = Some(parse_pnpm_workspace_packages(source));
                     self.ts_resolver.take();
+                    self.solidity_workspace_members.take();
                 }
             }
             Some("go.mod") => {
@@ -578,6 +615,14 @@ impl SymbolIndex {
             Some("pyproject.toml") => {
                 self.python_projects.insert(dir.to_owned());
                 self.python_providers.take();
+            }
+            Some("foundry.toml") => {
+                self.foundry_manifests
+                    .insert(dir.to_owned(), solidity::FoundryManifest::parse(source));
+            }
+            Some("remappings.txt") => {
+                self.solidity_remappings
+                    .insert(dir.to_owned(), solidity::parse_remappings_txt(source));
             }
             Some(name) if is_ts_config_filename(name) => {
                 self.ts_configs.insert(file.to_owned(), source.to_owned());
@@ -614,6 +659,7 @@ impl SymbolIndex {
         self.ts_package_manifests
             .insert(dir.to_owned(), TsPackageManifest::parse(source));
         self.ts_resolver.take();
+        self.solidity_workspace_members.take();
     }
 
     /// True if both indexes observed identical TypeScript/JavaScript package and workspace manifests.
@@ -646,6 +692,123 @@ impl SymbolIndex {
     #[must_use]
     pub fn has_same_python_projects(&self, other: &Self) -> bool {
         self.python_projects == other.python_projects
+    }
+
+    /// True if both indexes observed identical Solidity (Foundry and Hardhat/npm) routing manifests.
+    #[must_use]
+    pub fn has_same_solidity_config(&self, other: &Self) -> bool {
+        self.foundry_manifests == other.foundry_manifests
+            && self.solidity_remappings == other.solidity_remappings
+            && self.solidity_workspace_signature() == other.solidity_workspace_signature()
+    }
+
+    fn npm_workspace_globs(&self) -> Vec<String> {
+        let mut globs = Vec::new();
+        if let Some(pnpm) = &self.pnpm_workspace_globs {
+            globs.extend(pnpm.iter().cloned());
+        }
+        if let Some(root_pkg) = self.ts_package_manifests.get("") {
+            globs.extend(root_pkg.workspaces.iter().cloned());
+        }
+        globs
+    }
+
+    fn npm_workspace_members(&self) -> BTreeMap<&str, &str> {
+        let globs = self.npm_workspace_globs();
+        let (Some(pos), neg) = compile_workspace_globs(&globs) else {
+            return BTreeMap::new();
+        };
+        self.ts_package_manifests
+            .iter()
+            .filter_map(|(dir, manifest)| {
+                if dir.is_empty() {
+                    return None;
+                }
+                if !pos.is_match(dir) || neg.as_ref().is_some_and(|n| n.is_match(dir)) {
+                    return None;
+                }
+                let name = manifest.name.as_deref()?;
+                Some((dir.as_str(), name))
+            })
+            .collect()
+    }
+
+    fn solidity_workspace_signature(&self) -> SolidityWorkspaceSignature<'_> {
+        let root_workspaces = self
+            .ts_package_manifests
+            .get("")
+            .map(|m| m.workspaces.as_slice());
+        let members = self.npm_workspace_members();
+        let mut sol_pkg_dirs = BTreeSet::new();
+        for file in self
+            .spans
+            .by_file
+            .keys()
+            .chain(self.verification.items.by_file.keys())
+        {
+            if LanguageId::from_path(Path::new(file)) == Some(LanguageId::Solidity) {
+                for dir in enclosing_dirs(file) {
+                    if let Some((key, _)) = self.ts_package_manifests.get_key_value(dir) {
+                        sol_pkg_dirs.insert(key.as_str());
+                    }
+                }
+            }
+        }
+        SolidityWorkspaceSignature {
+            pnpm_workspace_globs: self.pnpm_workspace_globs.as_deref(),
+            root_workspaces,
+            members,
+            sol_pkg_dirs,
+        }
+    }
+
+    pub(crate) fn foundry_manifest_at(&self, dir: &str) -> Option<&solidity::FoundryManifest> {
+        self.foundry_manifests.get(dir)
+    }
+
+    pub(crate) fn solidity_remappings_at(
+        &self,
+        dir: &str,
+    ) -> Option<&[solidity::SolidityRemapping]> {
+        self.solidity_remappings.get(dir).map(Vec::as_slice)
+    }
+
+    pub(crate) fn has_indexed_file(&self, file: &str) -> bool {
+        let norm = normalize_repo_path(file);
+        self.spans.by_file.contains_key(norm.as_ref())
+            || self.verification.items.by_file.contains_key(norm.as_ref())
+    }
+
+    pub(crate) fn has_indexed_prefix(&self, prefix: &str) -> bool {
+        let check = |map: &BTreeMap<String, Vec<SymbolSpan>>| {
+            map.range::<str, _>((
+                std::ops::Bound::Included(prefix),
+                std::ops::Bound::Unbounded,
+            ))
+            .next()
+            .is_some_and(|(file, _)| file.starts_with(prefix))
+        };
+        check(&self.spans.by_file) || check(&self.verification.items.by_file)
+    }
+
+    pub(crate) fn nearest_package_dir(&self, file: &str) -> Option<&str> {
+        nearest(&self.ts_package_manifests, file).map(|(dir, _)| dir)
+    }
+
+    pub(crate) fn npm_workspace_package_dir(&self, pkg_name: &str) -> Option<&str> {
+        self.solidity_workspace_members
+            .get_or_init(|| {
+                let mut by_name: BTreeMap<String, Option<String>> = BTreeMap::new();
+                for (dir, name) in self.npm_workspace_members() {
+                    by_name
+                        .entry(name.to_owned())
+                        .and_modify(|slot| *slot = None)
+                        .or_insert_with(|| Some(dir.to_owned()));
+                }
+                by_name
+            })
+            .get(pkg_name)
+            .and_then(Option::as_deref)
     }
 
     /// The Python project directory enclosing `file`, the nearest one holding a `pyproject.toml`.
@@ -857,11 +1020,13 @@ impl SymbolIndex {
                 "package.json" => {
                     self.ts_package_manifests.remove(dir);
                     self.ts_resolver.take();
+                    self.solidity_workspace_members.take();
                 }
                 "pnpm-workspace.yaml" => {
                     if !file.contains('/') {
                         self.pnpm_workspace_globs = None;
                         self.ts_resolver.take();
+                        self.solidity_workspace_members.take();
                     }
                 }
                 "go.mod" => {
@@ -873,6 +1038,12 @@ impl SymbolIndex {
                 "pyproject.toml" => {
                     self.python_projects.remove(dir);
                     self.python_providers.take();
+                }
+                "foundry.toml" => {
+                    self.foundry_manifests.remove(dir);
+                }
+                "remappings.txt" => {
+                    self.solidity_remappings.remove(dir);
                 }
                 n if is_ts_config_filename(n) => {
                     self.ts_configs.remove(file);
@@ -1337,6 +1508,7 @@ impl SymbolIndex {
                 return typescript::resolve_request(&ctx, import_ref);
             }
             ImportRef::CHeader(header) => return c::resolve_includes(&ctx, header),
+            ImportRef::SolidityImport(raw) => return solidity::resolve_request(&ctx, raw),
             ImportRef::RustPath(_) | ImportRef::GoPackage(_) => {}
         }
 
@@ -1512,6 +1684,14 @@ impl RustFileRouting {
     }
 }
 
+#[derive(PartialEq, Eq)]
+struct SolidityWorkspaceSignature<'a> {
+    pnpm_workspace_globs: Option<&'a [String]>,
+    root_workspaces: Option<&'a [String]>,
+    members: BTreeMap<&'a str, &'a str>,
+    sol_pkg_dirs: BTreeSet<&'a str>,
+}
+
 /// The directories enclosing `file`, nearest first, ending with the repository root, `""`.
 fn enclosing_dirs(file: &str) -> impl Iterator<Item = &str> {
     Path::new(file)
@@ -1538,7 +1718,13 @@ fn manifest_name(file: &str) -> Option<&str> {
     let name = file.rsplit('/').next()?;
     (matches!(
         name,
-        "package.json" | "go.mod" | "go.work" | "pyproject.toml" | "pnpm-workspace.yaml"
+        "package.json"
+            | "go.mod"
+            | "go.work"
+            | "pyproject.toml"
+            | "pnpm-workspace.yaml"
+            | "foundry.toml"
+            | "remappings.txt"
     ) || is_ts_config_filename(name))
     .then_some(name)
 }
@@ -1928,5 +2114,6 @@ mod tests {
         );
         assert!(parallel.has_same_ts_package_types(&sequential));
         assert!(parallel.has_same_go_modules(&sequential));
+        assert!(parallel.has_same_solidity_config(&sequential));
     }
 }

@@ -13,6 +13,7 @@ const SAMPLE_PATHS: &[(&str, LanguageId)] = &[
     ("src/view.tsx", LanguageId::TypeScript),
     ("pkg/service.go", LanguageId::Go),
     ("app/worker.py", LanguageId::Python),
+    ("src/Vault.sol", LanguageId::Solidity),
 ];
 
 /// Compute byte offsets for each 1-based line `(start_byte, end_byte)` in `source`.
@@ -120,6 +121,9 @@ fn extract_symbols_preserves_utf8_boundaries_inside_valid_multilingual_syntax(tc
         ),
         LanguageId::Python => format!(
             "# {comment_line}\n# @ael-label {label_tag}\ndef {ident}():\n    return \"{escaped_literal}\"\n"
+        ),
+        LanguageId::Solidity => format!(
+            "// SPDX-License-Identifier: MIT\npragma solidity ^0.8.24;\n// {comment_line}\ncontract Vault {{\n    // @ael-label {label_tag}\n    function {ident}() external pure returns (string memory) {{\n        return \"{escaped_literal}\";\n    }}\n}}\n"
         ),
     };
 

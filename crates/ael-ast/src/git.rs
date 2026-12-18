@@ -19,7 +19,7 @@ pub fn symbols_touching_lines<'a>(
 ) -> Vec<&'a SymbolSpan> {
     symbols
         .iter()
-        .filter(|sym| !sym.is_import() && sym.span.intersects(changed_lines))
+        .filter(|sym| !sym.is_import() && sym.intersects_lines(changed_lines))
         .collect()
 }
 

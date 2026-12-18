@@ -4,6 +4,7 @@ pub mod c;
 pub mod go;
 pub mod python;
 pub mod rust;
+pub mod solidity;
 pub(crate) mod ts_resolver;
 pub mod typescript;
 
@@ -19,6 +20,7 @@ pub use self::c::CLang;
 pub use self::go::GoLang;
 pub use self::python::PythonLang;
 pub use self::rust::RustLang;
+pub use self::solidity::SolidityLang;
 pub use self::typescript::TypeScriptLang;
 
 fn extract_indexed<M: Default>(
@@ -123,6 +125,7 @@ static C_LANG: CLang = CLang;
 static TS_LANG: TypeScriptLang = TypeScriptLang;
 static GO_LANG: GoLang = GoLang;
 static PYTHON_LANG: PythonLang = PythonLang;
+static SOLIDITY_LANG: SolidityLang = SolidityLang;
 
 /// Look up the built-in language specification for a [`LanguageId`].
 #[must_use]
@@ -133,6 +136,7 @@ pub fn language_for_id(id: LanguageId) -> &'static dyn LanguageSpec {
         LanguageId::TypeScript => &TS_LANG,
         LanguageId::Go => &GO_LANG,
         LanguageId::Python => &PYTHON_LANG,
+        LanguageId::Solidity => &SOLIDITY_LANG,
     }
 }
 
