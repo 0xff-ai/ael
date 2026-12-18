@@ -603,13 +603,14 @@ fn rust_imports_detailed<'a>(node: Node<'a>, src: &[u8], out: &mut Vec<Extracted
                     stack.push((list, prefix));
                 }
             }
-            "use_list" => stack.extend(
-                named_child_nodes(node)
-                    .into_iter()
-                    .rev()
+            "use_list" => {
+                let mut cursor = node.walk();
+                let items: Vec<_> = node
+                    .named_children(&mut cursor)
                     .filter(|n| !n.is_extra())
-                    .map(|n| (n, prefix.clone())),
-            ),
+                    .collect();
+                stack.extend(items.into_iter().rev().map(|n| (n, prefix.clone())));
+            }
             _ => {
                 let path = node
                     .child_by_field_name("path")
@@ -919,11 +920,6 @@ impl InlineImports<'_, '_> {
             }
         }
     }
-}
-
-fn named_child_nodes(node: Node<'_>) -> Vec<Node<'_>> {
-    let mut cursor = node.walk();
-    node.named_children(&mut cursor).collect()
 }
 
 fn all_child_nodes(node: Node<'_>) -> Vec<Node<'_>> {
@@ -1671,7 +1667,6 @@ trait RustCxExt {
     fn rust_effective_target_scope(&self, file: &str) -> RustTargetScope;
     fn resolve_rust_request(&self, span: &SymbolSpan, raw: &str) -> resolve::RustResolveOutcome;
     fn is_local_rust_name(&self, span: &SymbolSpan, path: &str) -> bool;
-    fn has_verification_module_member(&self, span: &SymbolSpan, root: &str, member: &str) -> bool;
 }
 
 impl RustCxExt for ResolveCx<'_, RustLang> {
@@ -1681,10 +1676,6 @@ impl RustCxExt for ResolveCx<'_, RustLang> {
 
     fn is_local_rust_name(&self, span: &SymbolSpan, path: &str) -> bool {
         resolve::is_local_name_in_cx(self, span, path)
-    }
-
-    fn has_verification_module_member(&self, span: &SymbolSpan, root: &str, member: &str) -> bool {
-        resolve::has_verification_module_member_in_cx(self, span, root, member)
     }
 
     fn routing(&self) -> &RustRouting {

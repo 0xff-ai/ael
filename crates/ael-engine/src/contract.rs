@@ -636,8 +636,7 @@ fn pin_state<'a>(
     let Some(pin) = pin else {
         return PinState::Unavailable;
     };
-    let signature = crate::drift::ast_pin_scheme(pin.scheme)
-        .and_then(|scheme| span.signature_hash_for_scheme(scheme));
+    let signature = crate::drift::signature_hash(span, pin.scheme);
     owners
         .map(|key| {
             let Some(entry) = pin

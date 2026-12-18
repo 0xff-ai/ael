@@ -9,7 +9,7 @@ mod workspace;
 
 pub use self::git_drift::{PinnedChange, PinnedChangeKind, PinnedChangeStatus};
 pub use self::pin::PINS_REL_PATH;
-pub(crate) use self::pin::{PINS_FILENAME, ast_pin_scheme};
+pub(crate) use self::pin::{PINS_FILENAME, signature_hash};
 pub(crate) use self::workspace::PrecedentCache;
 pub use self::workspace::{CodeDriftComparer, DriftBase};
 

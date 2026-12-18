@@ -12,6 +12,7 @@ use ael_model::{
 };
 
 use crate::bound::{AnchorResolution, BoundWorkspace};
+use crate::drift::PinnedChangeKind;
 use crate::drift::anchors::{diff_label_scope_hashes, governing_decision};
 use crate::drift::workspace::{append_other_bindings, primary_symbol_owner};
 pub(crate) use crate::spec_fs::PINS_FILENAME;
@@ -22,6 +23,10 @@ pub(crate) fn ast_pin_scheme(scheme: u32) -> Option<ael_ast::PinScheme> {
         ael_model::PinScheme::V1 => Some(ael_ast::PinScheme::Legacy),
         ael_model::PinScheme::V2 => Some(ael_ast::PinScheme::Contract),
     }
+}
+
+pub(crate) fn signature_hash(span: &SymbolSpan, scheme: u32) -> Option<String> {
+    ast_pin_scheme(scheme).and_then(|s| span.signature_hash_for_scheme(s))
 }
 
 /// Identity of a pinned `@ael-label` entry scoped to an entity.
@@ -38,35 +43,18 @@ impl LabelKey {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
-struct OwnedDiagnosticKey {
+struct DiagnosticKey {
     entity: Option<EntityKey>,
     loc: Option<SourceLoc>,
     message: String,
 }
 
-impl OwnedDiagnosticKey {
+impl DiagnosticKey {
     fn from_diagnostic(d: &Diagnostic) -> Self {
         Self {
             entity: d.entity.clone(),
             loc: d.loc.clone(),
             message: d.message.clone(),
-        }
-    }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
-struct DiagnosticKey<'a> {
-    entity: Option<&'a EntityKey>,
-    loc: Option<&'a SourceLoc>,
-    message: &'a str,
-}
-
-impl<'a> DiagnosticKey<'a> {
-    fn of(d: &'a Diagnostic) -> Self {
-        Self {
-            entity: d.entity.as_ref(),
-            loc: d.loc.as_ref(),
-            message: &d.message,
         }
     }
 }
@@ -90,7 +78,7 @@ pub(crate) struct PinVerifyOutcome {
 #[derive(Debug, Default)]
 pub(crate) struct SignatureGroups {
     containers: Vec<(Diagnostic, Diagnostic)>,
-    names: BTreeMap<OwnedDiagnosticKey, String>,
+    names: BTreeMap<DiagnosticKey, String>,
 }
 
 impl SignatureGroups {
@@ -121,7 +109,7 @@ impl SignatureGroups {
     ) {
         if self
             .names
-            .insert(OwnedDiagnosticKey::from_diagnostic(&diag), name)
+            .insert(DiagnosticKey::from_diagnostic(&diag), name)
             .is_none()
         {
             diagnostics.push(diag);
@@ -133,7 +121,7 @@ impl SignatureGroups {
         let mut signatures = BTreeMap::<_, (usize, Vec<&Diagnostic>)>::new();
         for (idx, diag) in diagnostics.iter().enumerate() {
             if diag.rule == Rule::DriftSignatureChanged {
-                let key = OwnedDiagnosticKey::from_diagnostic(diag);
+                let key = DiagnosticKey::from_diagnostic(diag);
                 let name = &self.names[&key];
                 signatures
                     .entry((&diag.loc, name))
@@ -173,14 +161,17 @@ impl SignatureGroups {
         if self.containers.is_empty() {
             return;
         }
-        let present: BTreeSet<_> = diagnostics.iter().map(DiagnosticKey::of).collect();
+        let present: BTreeSet<_> = diagnostics
+            .iter()
+            .map(DiagnosticKey::from_diagnostic)
+            .collect();
         let covered: BTreeSet<_> = self
             .containers
             .iter()
-            .filter(|(_, member)| present.contains(&DiagnosticKey::of(member)))
-            .map(|(container, _)| DiagnosticKey::of(container))
+            .filter(|(_, member)| present.contains(&DiagnosticKey::from_diagnostic(member)))
+            .map(|(container, _)| DiagnosticKey::from_diagnostic(container))
             .collect();
-        diagnostics.retain(|d| !covered.contains(&DiagnosticKey::of(d)));
+        diagnostics.retain(|d| !covered.contains(&DiagnosticKey::from_diagnostic(d)));
     }
 }
 
@@ -238,7 +229,7 @@ impl PinEntry {
 
     pub(crate) fn symbol_for_scheme(span: &SymbolSpan, scheme: u32) -> (String, PinnedSymbol) {
         let canonical = span.canonical_name().into_owned();
-        let signature_hash = ast_pin_scheme(scheme).and_then(|s| span.signature_hash_for_scheme(s));
+        let signature_hash = signature_hash(span, scheme);
         let body_hash = span.body_hash().map(str::to_owned);
         (
             canonical,
@@ -271,14 +262,11 @@ impl PinEntry {
             PinnedSignature {
                 header_hash,
                 file: span.file.as_str().to_string(),
-                signature_hash: ast_pin_scheme(scheme)
-                    .and_then(|s| span.signature_hash_for_scheme(s)),
+                signature_hash: signature_hash(span, scheme),
             },
         )
     }
 }
-
-use crate::drift::PinnedChangeKind;
 
 pub(super) fn pin_targets(
     pin: &Pinfile,
@@ -567,7 +555,7 @@ impl<'a> PinVerifier<'a> {
             pinned_key.clone(),
         ));
 
-        let live_sig = ast_pin_scheme(self.scheme).and_then(|s| span.signature_hash_for_scheme(s));
+        let live_sig = signature_hash(span, self.scheme);
         if live_sig != pinned.signature_hash {
             let unchanged_header = self.scheme == CURRENT_PIN_SCHEME
                 && span.signature_mode() == Some(SignatureMode::Contract)
@@ -622,7 +610,7 @@ impl<'a> PinVerifier<'a> {
             pinned_key.clone(),
         ));
 
-        let live_sig = ast_pin_scheme(self.scheme).and_then(|s| span.signature_hash_for_scheme(s));
+        let live_sig = signature_hash(span, self.scheme);
         let live_body = span.body_hash();
         let sig_changed = live_sig != pinned_sym.signature_hash;
         let file_moved = span.file.as_str() != pinned_sym.file;

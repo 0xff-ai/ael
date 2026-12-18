@@ -697,11 +697,11 @@ pub(super) fn is_local_name_in_cx(index: &Context<'_>, span: &SymbolSpan, path: 
             _ => {}
         }
     }
-    !member.is_empty() && index.has_verification_module_member(span, root, member)
+    !member.is_empty() && has_verification_module_member(index, span, root, member)
 }
 
 /// A module excluded from production indexing can still supply an indexed callable.
-pub(super) fn has_verification_module_member_in_cx(
+fn has_verification_module_member(
     index: &Context<'_>,
     span: &SymbolSpan,
     root: &str,

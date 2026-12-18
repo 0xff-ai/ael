@@ -1111,12 +1111,9 @@ fn resolve(
         mappings: BTreeSet::new(),
     };
     let mut resolution = ImportResolution::default();
-    for (destination, hop) in resolver
-        .follow(from, import, selection, &uses, true)
-        .into_iter()
-    {
+    for (destination, hop) in resolver.follow(from, import, selection, &uses, true) {
         if !matches!(&destination, ImportDestination::File(file) if file == from) {
-            resolution.add(destination, hop);
+            resolution.add(destination, hop.map(|h| (h.file, h.line)));
         }
     }
     // TYPE_CHECKING suppresses external dependencies only.
@@ -1151,10 +1148,6 @@ struct ReexportHop {
 struct PythonTargets(BTreeMap<ImportDestination, Option<ReexportHop>>);
 
 impl PythonTargets {
-    fn new() -> Self {
-        Self::default()
-    }
-
     fn single(dest: ImportDestination, hop: Option<ReexportHop>) -> Self {
         Self(BTreeMap::from([(dest, hop)]))
     }
@@ -1180,11 +1173,14 @@ impl PythonTargets {
         }
         self
     }
+}
 
-    fn into_iter(self) -> impl Iterator<Item = (ImportDestination, Option<(String, usize)>)> {
-        self.0
-            .into_iter()
-            .map(|(dest, hop)| (dest, hop.map(|h| (h.file, h.line))))
+impl IntoIterator for PythonTargets {
+    type Item = (ImportDestination, Option<ReexportHop>);
+    type IntoIter = std::collections::btree_map::IntoIter<ImportDestination, Option<ReexportHop>>;
+
+    fn into_iter(self) -> Self::IntoIter {
+        self.0.into_iter()
     }
 }
 
@@ -1246,14 +1242,14 @@ impl PythonResolver<'_> {
                 return self.follow_submodule(&file, uses);
             }
             let PythonImport { level: 0, path } = import else {
-                return PythonTargets::new();
+                return PythonTargets::default();
             };
             // A local parent module also shadows a fully qualified external import of its child.
             if path
                 .rmatch_indices('/')
                 .any(|(i, _)| self.index.find_absolute(from, &path[..i]).is_some())
             {
-                return PythonTargets::new();
+                return PythonTargets::default();
             }
             let member = match selection {
                 Selection::Named(name, Lookup::Import) => Some(name),
@@ -1278,10 +1274,10 @@ impl PythonResolver<'_> {
         let cuts = self.cycle_cuts;
         if !self.active.insert(key.clone()) {
             self.cycle_cuts += 1;
-            return PythonTargets::new();
+            return PythonTargets::default();
         }
         let module = self.index.file_data(file).unwrap();
-        let mut hits = PythonTargets::new();
+        let mut hits = PythonTargets::default();
         match &key.selection {
             Selection::Named(name, lookup) => {
                 hits = self.resolve_member(file, module, name, *lookup, uses);
@@ -1384,7 +1380,7 @@ impl PythonResolver<'_> {
         {
             return self.follow_submodule(&child, uses);
         }
-        PythonTargets::new()
+        PythonTargets::default()
     }
 
     fn follow_submodule(&mut self, file: &str, uses: &Uses) -> PythonTargets {

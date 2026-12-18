@@ -123,6 +123,19 @@ pub(crate) struct SymbolKey {
 type SignatureCounts<'a> = BTreeMap<&'a [u8; 32], usize>;
 type Signatures<'a> = BTreeMap<SymbolKey, SignatureCounts<'a>>;
 
+fn signature_key(span: &SymbolSpan) -> Option<(SymbolKey, &[u8; 32])> {
+    let scheme = ast_pin_scheme(CURRENT_PIN_SCHEME)?;
+    let sig = span
+        .signature_hashes()
+        .and_then(|h| h.for_scheme(scheme))
+        .map(blake3::Hash::as_bytes)?;
+    let key = SymbolKey {
+        kind: span.kind(),
+        canonical: span.canonical_name().into_owned(),
+    };
+    Some((key, sig))
+}
+
 /// Return spans in `new_spans` whose own signature count increased relative to `old_spans`
 /// for a `(SymbolKind, canonical_name)` key that also lost at least one prior signature.
 pub(crate) fn changed_signature_spans<'a>(
@@ -138,16 +151,8 @@ pub(crate) fn changed_signature_spans<'a>(
 
     let mut out = Vec::new();
     for span in new_spans {
-        let Some(sig) = span
-            .signature_hashes()
-            .and_then(|h| ast_pin_scheme(CURRENT_PIN_SCHEME).and_then(|s| h.for_scheme(s)))
-            .map(blake3::Hash::as_bytes)
-        else {
+        let Some((key, sig)) = signature_key(span) else {
             continue;
-        };
-        let key = SymbolKey {
-            kind: span.kind(),
-            canonical: span.canonical_name().into_owned(),
         };
         if let Some(before) = old.get(&key)
             && let Some(after) = new.get(&key)
@@ -163,16 +168,9 @@ pub(crate) fn changed_signature_spans<'a>(
 fn signatures(spans: &[SymbolSpan]) -> Signatures<'_> {
     let mut signatures = Signatures::new();
     for span in spans {
-        if let Some(signature) = span
-            .signature_hashes()
-            .and_then(|h| ast_pin_scheme(CURRENT_PIN_SCHEME).and_then(|s| h.for_scheme(s)))
-            .map(blake3::Hash::as_bytes)
-        {
+        if let Some((key, signature)) = signature_key(span) {
             *signatures
-                .entry(SymbolKey {
-                    kind: span.kind(),
-                    canonical: span.canonical_name().into_owned(),
-                })
+                .entry(key)
                 .or_default()
                 .entry(signature)
                 .or_default() += 1;
@@ -267,6 +265,354 @@ fn matched_symbol<'a>(spans: &[&'a SymbolSpan], name: &str, file: &str) -> Optio
         })
 }
 
+struct BaseEntityReview<'a> {
+    comparer: &'a CodeDriftComparer<'a>,
+    head: &'a DiffTarget,
+    git: GitRepo<'a>,
+    base_key: &'a EntityKey,
+    head_key: Option<&'a EntityKey>,
+    display_key: EntityKey,
+    base_entry: &'a ael_model::PinnedEntity,
+    head_pinned_entry: Option<&'a ael_model::PinnedEntity>,
+    base_scheme: u32,
+    head_pin: Option<&'a Pinfile>,
+    head_check_refs: &'a [VerifierRef],
+}
+
+impl<'a> BaseEntityReview<'a> {
+    fn removed_detail(&self, item: &str) -> String {
+        if self.head_key.is_none() {
+            format!("entity `{}` removed; {item} no longer bound", self.base_key)
+        } else {
+            format!("{item} removed or repointed on `{}`", self.display_key)
+        }
+    }
+
+    fn push_change(
+        &self,
+        out: &mut DiffDriftResult,
+        kind: PinnedChangeKind,
+        status: PinnedChangeStatus,
+        target: &str,
+        file: Option<String>,
+        detail: String,
+    ) {
+        out.pinned_changes.push(PinnedChange {
+            kind,
+            status,
+            entity: self.display_key.clone(),
+            target: target.to_owned(),
+            file,
+            detail,
+        });
+    }
+
+    fn push_error(
+        &self,
+        out: &mut DiffDriftResult,
+        rule: Rule,
+        message: String,
+        loc: Option<SourceLoc>,
+    ) {
+        out.findings.push(
+            Diagnostic::with_severity(Severity::Error, rule, message)
+                .with_entity(self.display_key.clone())
+                .with_loc(loc),
+        );
+    }
+
+    fn check_signatures(&self, out: &mut DiffDriftResult) {
+        let after_bound = self.comparer.after;
+        let after_graph = after_bound.graph();
+        let anchors: Vec<_> = after_graph
+            .symbol_refs(&self.display_key)
+            .into_iter()
+            .filter_map(
+                |sym| match after_bound.resolve_symbol_for(&self.display_key, sym).0 {
+                    AnchorResolution::Unique(span) => Some(span),
+                    _ => None,
+                },
+            )
+            .collect();
+        for (name, saved) in &self.base_entry.signatures {
+            let Some(span) = matched_symbol(&anchors, name, &saved.file) else {
+                if after_graph
+                    .symbol_refs(&self.display_key)
+                    .into_iter()
+                    .any(|sym| symbol_ref_matches_canonical(sym, name, &saved.file))
+                {
+                    out.groups.signatures.record(
+                        (
+                            Diagnostic::new(
+                                Rule::DriftSignatureChanged,
+                                format!("anchored symbol {name} is missing or unresolved"),
+                            )
+                            .with_entity(self.display_key.clone())
+                            .with_loc(Some(SourceLoc {
+                                file: saved.file.clone().into(),
+                                line: 1,
+                            })),
+                            name.clone(),
+                        ),
+                        &mut out.findings,
+                    );
+                } else {
+                    self.push_change(
+                        out,
+                        PinnedChangeKind::Signature,
+                        PinnedChangeStatus::RemovedOrRepointed,
+                        name,
+                        Some(saved.file.clone()),
+                        format!("signature of {name} removed or repointed"),
+                    );
+                }
+                continue;
+            };
+            if PinEntry::signature_for_scheme(span, self.base_scheme).1 != *saved {
+                let change =
+                    SemanticChange::Signature(SignatureChange::new(span, &self.display_key));
+                SemanticChanges::single(change).apply_diff_policy(
+                    self.comparer.base,
+                    after_graph,
+                    self.head_pin,
+                    out,
+                );
+            }
+        }
+    }
+
+    fn check_verifier_symbols(&self, out: &mut DiffDriftResult) {
+        let after_bound = self.comparer.after;
+        let resolved: Vec<_> = self
+            .head_check_refs
+            .iter()
+            .filter_map(|c| match c {
+                VerifierRef::Symbol(sym) => match after_bound.resolve_verification_symbol(sym).0 {
+                    AnchorResolution::Unique(span) => Some(span),
+                    _ => None,
+                },
+                _ => None,
+            })
+            .collect();
+        for (base_canonical, base_sym) in &self.base_entry.verifier_symbols {
+            if let Some(span) = matched_symbol(&resolved, base_canonical, &base_sym.file) {
+                let (live_canonical, live_pinned) =
+                    PinEntry::symbol_for_scheme(span, self.base_scheme);
+                if live_pinned == *base_sym {
+                    // Unchanged or clean restoration to the base pin fingerprint.
+                    continue;
+                }
+                let head_pinned_sym = self.head_pinned_entry.and_then(|e| {
+                    find_pinned_symbol(&e.verifier_symbols, &live_canonical, span)
+                        .map(|(_, sym)| sym)
+                        .or_else(|| e.verifier_symbols.get(base_canonical))
+                });
+                let verified_repin =
+                    self.head_pin
+                        .zip(head_pinned_sym)
+                        .is_some_and(|(pin, saved)| {
+                            if pin.scheme == CURRENT_PIN_SCHEME {
+                                *saved == PinEntry::symbol(span).1
+                            } else {
+                                pin.scheme == self.base_scheme && *saved == live_pinned
+                            }
+                        });
+                if verified_repin {
+                    self.push_change(
+                        out,
+                        PinnedChangeKind::VerifierSymbol,
+                        PinnedChangeStatus::Repinned,
+                        &live_canonical,
+                        Some(live_pinned.file.clone()),
+                        format!(
+                            "bound verifier `{live_canonical}` modified and repinned in `{PINS_REL_PATH}`"
+                        ),
+                    );
+                } else {
+                    self.push_error(
+                        out,
+                        Rule::DriftVerifierModified,
+                        format!(
+                            "verifier `{base_canonical}` for {} modified in `{}` without a matching repin in `{PINS_REL_PATH}`",
+                            self.display_key, span.file
+                        ),
+                        Some(SourceLoc {
+                            file: PathBuf::from(span.file.as_str()),
+                            line: span.start_line() as u64,
+                        }),
+                    );
+                }
+                continue;
+            }
+
+            let still_bound = self.head_check_refs.iter().any(|c| {
+                matches!(
+                    c,
+                    VerifierRef::Symbol(sym)
+                        if symbol_ref_matches_canonical(sym, base_canonical, &base_sym.file)
+                )
+            });
+            if still_bound {
+                self.push_error(
+                    out,
+                    Rule::DriftVerifierModified,
+                    format!(
+                        "verifier `{base_canonical}` for {} is missing or unresolved vs base `{PINS_REL_PATH}` (was in `{}`)",
+                        self.display_key, base_sym.file
+                    ),
+                    Some(SourceLoc {
+                        file: PathBuf::from(&base_sym.file),
+                        line: 1,
+                    }),
+                );
+            } else {
+                self.push_change(
+                    out,
+                    PinnedChangeKind::VerifierSymbol,
+                    PinnedChangeStatus::RemovedOrRepointed,
+                    base_canonical,
+                    Some(base_sym.file.clone()),
+                    self.removed_detail(&format!("base verifier `{base_canonical}`")),
+                );
+            }
+        }
+    }
+
+    fn check_verifier_files(&self, out: &mut DiffDriftResult) -> Result<()> {
+        for (rel_path, base_file) in &self.base_entry.verifier_files {
+            let still_bound = self
+                .head_check_refs
+                .iter()
+                .any(|c| matches!(c, VerifierRef::File(f) if f.path == *rel_path));
+            if !still_bound {
+                self.push_change(
+                    out,
+                    PinnedChangeKind::VerifierFile,
+                    PinnedChangeStatus::RemovedOrRepointed,
+                    rel_path,
+                    Some(rel_path.clone()),
+                    self.removed_detail(&format!("base verifier file `{rel_path}`")),
+                );
+                continue;
+            }
+
+            let live_hash = target_pin(self.comparer.after, self.git, self.head, rel_path)?
+                .map(|file| file.content_hash);
+            if live_hash.as_deref() == Some(base_file.content_hash.as_str()) {
+                continue;
+            }
+            let head_pinned_file = self
+                .head_pinned_entry
+                .and_then(|e| e.verifier_files.get(rel_path));
+            let verified_repin = live_hash.as_deref().is_some_and(|lh| {
+                head_pinned_file.is_some_and(|hf| hf != base_file && hf.content_hash.as_str() == lh)
+            });
+            if verified_repin {
+                self.push_change(
+                    out,
+                    PinnedChangeKind::VerifierFile,
+                    PinnedChangeStatus::Repinned,
+                    rel_path,
+                    Some(rel_path.clone()),
+                    format!(
+                        "bound verifier file `{rel_path}` modified and repinned in `{PINS_REL_PATH}`"
+                    ),
+                );
+            } else {
+                self.push_error(
+                    out,
+                    Rule::DriftVerifierModified,
+                    format!(
+                        "verifier file `{rel_path}` for {} modified without a matching repin in `{PINS_REL_PATH}`",
+                        self.display_key
+                    ),
+                    Some(SourceLoc {
+                        file: PathBuf::from(rel_path),
+                        line: 1,
+                    }),
+                );
+            }
+        }
+        Ok(())
+    }
+
+    fn check_labels(&self, out: &mut DiffDriftResult, covered: &mut BTreeSet<LabelKey>) {
+        let after_bound = self.comparer.after;
+        let after_graph = after_bound.graph();
+        for (tag, base_label) in &self.base_entry.labels {
+            let Some(hk) = self
+                .head_key
+                .filter(|hk| after_graph.label_refs(hk).iter().any(|lr| lr.tag == *tag))
+            else {
+                self.push_change(
+                    out,
+                    PinnedChangeKind::Label,
+                    PinnedChangeStatus::RemovedOrRepointed,
+                    tag,
+                    None,
+                    self.removed_detail(&format!("base label `@ael-label {tag}`")),
+                );
+                continue;
+            };
+
+            covered.insert(LabelKey::new(hk.clone(), tag.clone()));
+
+            let scoped = after_bound.verifier_scoped_files(hk);
+            let all_live = after_bound.index().resolve_label(&scoped, tag);
+            let matches_live = |label: &ael_model::PinnedLabel| {
+                if label.scope_hashes.is_empty() && all_live.iter().any(|l| l.scope_hash.is_some())
+                {
+                    return false;
+                }
+                let diff = diff_label_scope_hashes(
+                    label.scope_hashes.iter().map(String::as_str),
+                    &all_live,
+                );
+                diff.modified.is_empty() && !diff.has_missing_occurrences
+            };
+            if matches_live(base_label) {
+                continue;
+            }
+
+            let verified_repin = !all_live.is_empty()
+                && self
+                    .head_pinned_entry
+                    .and_then(|e| e.labels.get(tag))
+                    .is_some_and(matches_live);
+
+            if verified_repin {
+                self.push_change(
+                    out,
+                    PinnedChangeKind::Label,
+                    PinnedChangeStatus::Repinned,
+                    tag,
+                    all_live.first().map(|l| l.file.as_str().to_string()),
+                    format!("label `@ael-label {tag}` modified and repinned in `{PINS_REL_PATH}`"),
+                );
+            } else {
+                let loc = all_live
+                    .iter()
+                    .find(|l| l.scope_hash.is_none())
+                    .or_else(|| all_live.first())
+                    .map(|l| SourceLoc {
+                        file: PathBuf::from(l.file.as_str()),
+                        line: l.line as u64,
+                    })
+                    .or_else(|| after_graph.entities.get(hk).and_then(|e| e.loc.clone()));
+                self.push_error(
+                    out,
+                    Rule::DriftLabelModified,
+                    format!(
+                        "labeled critical section `@ael-label {tag}` for {} modified vs base `{PINS_REL_PATH}` without a matching repin",
+                        self.display_key
+                    ),
+                    loc,
+                );
+            }
+        }
+    }
+}
+
 impl CodeDriftComparer<'_> {
     fn evaluate_base_pinned_items(
         &self,
@@ -276,11 +622,10 @@ impl CodeDriftComparer<'_> {
         head_pin: Option<&Pinfile>,
         out: &mut DiffDriftResult,
     ) -> Result<BTreeSet<LabelKey>> {
-        let after_bound = self.after;
+        let after_graph = self.after.graph();
         let git = GitRepo::new(self.repo_root);
-        let after_graph = after_bound.graph();
         let base_to_head = resolve_base_to_head_entities(before_graph, after_graph);
-        let mut covered_head_labels: BTreeSet<LabelKey> = BTreeSet::new();
+        let mut covered_head_labels = BTreeSet::new();
 
         for (base_key, base_entry) in &base_pin.entities {
             let head_key = base_to_head.get(base_key).or_else(|| {
@@ -289,332 +634,24 @@ impl CodeDriftComparer<'_> {
                     .contains_key(base_key)
                     .then_some(base_key)
             });
-            let display_key = head_key.cloned().unwrap_or_else(|| base_key.clone());
-            let head_pinned_entry =
-                head_key.and_then(|hk| head_pin.and_then(|l| l.entities.get(hk)));
-
-            let head_check_refs: &[VerifierRef] =
-                head_key.map_or(&[], |hk| after_graph.verifier_refs(hk));
-            let head_resolved_check_syms: Vec<_> = head_check_refs
-                .iter()
-                .filter_map(|c| match c {
-                    VerifierRef::Symbol(sym) => {
-                        match after_bound.resolve_verification_symbol(sym).0 {
-                            AnchorResolution::Unique(span) => Some(span),
-                            _ => None,
-                        }
-                    }
-                    _ => None,
-                })
-                .collect();
-
-            let anchors: Vec<_> = after_graph
-                .symbol_refs(&display_key)
-                .into_iter()
-                .filter_map(
-                    |sym| match after_bound.resolve_symbol_for(&display_key, sym).0 {
-                        AnchorResolution::Unique(span) => Some(span),
-                        _ => None,
-                    },
-                )
-                .collect();
-            for (name, saved) in &base_entry.signatures {
-                let Some(span) = matched_symbol(&anchors, name, &saved.file) else {
-                    if after_graph
-                        .symbol_refs(&display_key)
-                        .into_iter()
-                        .any(|sym| symbol_ref_matches_canonical(sym, name, &saved.file))
-                    {
-                        out.groups.signatures.record(
-                            (
-                                Diagnostic::new(
-                                    Rule::DriftSignatureChanged,
-                                    format!("anchored symbol {name} is missing or unresolved"),
-                                )
-                                .with_entity(display_key.clone())
-                                .with_loc(Some(SourceLoc {
-                                    file: saved.file.clone().into(),
-                                    line: 1,
-                                })),
-                                name.clone(),
-                            ),
-                            &mut out.findings,
-                        );
-                    } else {
-                        out.pinned_changes.push(PinnedChange {
-                            kind: PinnedChangeKind::Signature,
-                            status: PinnedChangeStatus::RemovedOrRepointed,
-                            entity: display_key.clone(),
-                            target: name.clone(),
-                            file: Some(saved.file.clone()),
-                            detail: format!("signature of {name} removed or repointed"),
-                        });
-                    }
-                    continue;
-                };
-                if PinEntry::signature_for_scheme(span, base_pin.scheme).1 != *saved {
-                    let change =
-                        SemanticChange::Signature(SignatureChange::new(span, &display_key));
-                    SemanticChanges::single(change).apply_diff_policy(
-                        self.base,
-                        after_graph,
-                        head_pin,
-                        out,
-                    );
-                }
-            }
-
-            // Base-pinned verifier symbols.
-            for (base_canonical, base_sym) in &base_entry.verifier_symbols {
-                let matched_span =
-                    matched_symbol(&head_resolved_check_syms, base_canonical, &base_sym.file);
-
-                if let Some(span) = matched_span {
-                    let (live_canonical, live_pinned) =
-                        PinEntry::symbol_for_scheme(span, base_pin.scheme);
-                    if live_pinned == *base_sym {
-                        // Unchanged or clean restoration to the base pin fingerprint.
-                        continue;
-                    }
-                    let head_pinned_sym = head_pinned_entry.and_then(|e| {
-                        find_pinned_symbol(&e.verifier_symbols, &live_canonical, span)
-                            .map(|(_, sym)| sym)
-                            .or_else(|| e.verifier_symbols.get(base_canonical))
-                    });
-                    let verified_repin =
-                        head_pin.zip(head_pinned_sym).is_some_and(|(pin, saved)| {
-                            if pin.scheme == CURRENT_PIN_SCHEME {
-                                *saved == PinEntry::symbol(span).1
-                            } else {
-                                pin.scheme == base_pin.scheme && *saved == live_pinned
-                            }
-                        });
-                    if verified_repin {
-                        out.pinned_changes.push(PinnedChange {
-                        kind: PinnedChangeKind::VerifierSymbol,
-                        status: PinnedChangeStatus::Repinned,
-                        entity: display_key.clone(),
-                        target: live_canonical.clone(),
-                        file: Some(live_pinned.file.clone()),
-                        detail: format!(
-                            "bound verifier `{live_canonical}` modified and repinned in `{PINS_REL_PATH}`"
-                        ),
-                    });
-                    } else {
-                        out.findings.push(
-                        Diagnostic::with_severity(
-                            Severity::Error,
-                            Rule::DriftVerifierModified,
-                            format!(
-                                "verifier `{base_canonical}` for {display_key} modified in `{}` without a matching repin in `{PINS_REL_PATH}`",
-                                span.file
-                            ),
-                        )
-                        .with_entity(display_key.clone())
-                        .with_loc(Some(SourceLoc {
-                            file: PathBuf::from(span.file.as_str()),
-                            line: span.start_line() as u64,
-                        })),
-                    );
-                    }
-                    continue;
-                }
-
-                let still_bound_in_head = head_check_refs.iter().any(|c| {
-                    matches!(
-                        c,
-                        VerifierRef::Symbol(sym)
-                            if symbol_ref_matches_canonical(sym, base_canonical, &base_sym.file)
-                    )
-                });
-                if still_bound_in_head {
-                    out.findings.push(
-                    Diagnostic::with_severity(
-                        Severity::Error,
-                        Rule::DriftVerifierModified,
-                        format!(
-                            "verifier `{base_canonical}` for {display_key} is missing or unresolved vs base `{PINS_REL_PATH}` (was in `{}`)",
-                            base_sym.file
-                        ),
-                    )
-                    .with_entity(display_key.clone())
-                    .with_loc(Some(SourceLoc {
-                        file: PathBuf::from(&base_sym.file),
-                        line: 1,
-                    })),
-                );
-                } else {
-                    let reason = if head_key.is_none() {
-                        format!(
-                            "entity `{base_key}` removed; base verifier `{base_canonical}` no longer bound"
-                        )
-                    } else {
-                        format!(
-                            "base verifier `{base_canonical}` removed or repointed on `{display_key}`"
-                        )
-                    };
-                    out.pinned_changes.push(PinnedChange {
-                        kind: PinnedChangeKind::VerifierSymbol,
-                        status: PinnedChangeStatus::RemovedOrRepointed,
-                        entity: display_key.clone(),
-                        target: base_canonical.clone(),
-                        file: Some(base_sym.file.clone()),
-                        detail: reason,
-                    });
-                }
-            }
-
-            // 2. Base-pinned verifier files.
-            for (rel_path, base_file) in &base_entry.verifier_files {
-                let still_bound = head_check_refs
-                    .iter()
-                    .any(|c| matches!(c, VerifierRef::File(f) if f.path == *rel_path));
-                if !still_bound {
-                    let reason = if head_key.is_none() {
-                        format!(
-                            "entity `{base_key}` removed; base verifier file `{rel_path}` no longer bound"
-                        )
-                    } else {
-                        format!(
-                            "base verifier file `{rel_path}` removed or repointed on `{display_key}`"
-                        )
-                    };
-                    out.pinned_changes.push(PinnedChange {
-                        kind: PinnedChangeKind::VerifierFile,
-                        status: PinnedChangeStatus::RemovedOrRepointed,
-                        entity: display_key.clone(),
-                        target: rel_path.clone(),
-                        file: Some(rel_path.clone()),
-                        detail: reason,
-                    });
-                    continue;
-                }
-
-                let live_hash =
-                    target_pin(after_bound, git, head, rel_path)?.map(|file| file.content_hash);
-                if live_hash.as_deref() == Some(base_file.content_hash.as_str()) {
-                    continue;
-                }
-                let head_pinned_file =
-                    head_pinned_entry.and_then(|e| e.verifier_files.get(rel_path));
-                let verified_repin = live_hash.as_deref().is_some_and(|lh| {
-                    head_pinned_file
-                        .is_some_and(|hf| hf != base_file && hf.content_hash.as_str() == lh)
-                });
-                if verified_repin {
-                    out.pinned_changes.push(PinnedChange {
-                    kind: PinnedChangeKind::VerifierFile,
-                    status: PinnedChangeStatus::Repinned,
-                    entity: display_key.clone(),
-                    target: rel_path.clone(),
-                    file: Some(rel_path.clone()),
-                    detail: format!(
-                        "bound verifier file `{rel_path}` modified and repinned in `{PINS_REL_PATH}`"
-                    ),
-                });
-                } else {
-                    out.findings.push(
-                    Diagnostic::with_severity(
-                        Severity::Error,
-                        Rule::DriftVerifierModified,
-                        format!(
-                            "verifier file `{rel_path}` for {display_key} modified without a matching repin in `{PINS_REL_PATH}`"
-                        ),
-                    )
-                    .with_entity(display_key.clone())
-                    .with_loc(Some(SourceLoc {
-                        file: PathBuf::from(rel_path),
-                        line: 1,
-                    })),
-                );
-                }
-            }
-
-            // 3. Base-pinned `@ael-label` sections.
-            for (tag, base_label) in &base_entry.labels {
-                let head_has_label = head_key
-                    .is_some_and(|hk| after_graph.label_refs(hk).iter().any(|lr| lr.tag == *tag));
-                if !head_has_label {
-                    let reason = if head_key.is_none() {
-                        format!(
-                            "entity `{base_key}` removed; base label `@ael-label {tag}` no longer bound"
-                        )
-                    } else {
-                        format!(
-                            "base label `@ael-label {tag}` removed or repointed on `{display_key}`"
-                        )
-                    };
-                    out.pinned_changes.push(PinnedChange {
-                        kind: PinnedChangeKind::Label,
-                        status: PinnedChangeStatus::RemovedOrRepointed,
-                        entity: display_key.clone(),
-                        target: tag.clone(),
-                        file: None,
-                        detail: reason,
-                    });
-                    continue;
-                }
-
-                let hk = head_key.expect("head_has_label implies head_key is Some");
-                covered_head_labels.insert(LabelKey::new(hk.clone(), tag.clone()));
-
-                let scoped = after_bound.verifier_scoped_files(hk);
-                let all_live = after_bound.index().resolve_label(&scoped, tag);
-                let matches_live = |label: &ael_model::PinnedLabel| {
-                    if label.scope_hashes.is_empty()
-                        && all_live.iter().any(|l| l.scope_hash.is_some())
-                    {
-                        return false;
-                    }
-                    let diff = diff_label_scope_hashes(
-                        label.scope_hashes.iter().map(String::as_str),
-                        &all_live,
-                    );
-                    diff.modified.is_empty() && !diff.has_missing_occurrences
-                };
-                if matches_live(base_label) {
-                    continue;
-                }
-
-                let verified_repin = !all_live.is_empty()
-                    && head_pinned_entry
-                        .and_then(|e| e.labels.get(tag))
-                        .is_some_and(matches_live);
-
-                if verified_repin {
-                    out.pinned_changes.push(PinnedChange {
-                        kind: PinnedChangeKind::Label,
-                        status: PinnedChangeStatus::Repinned,
-                        entity: display_key.clone(),
-                        target: tag.clone(),
-                        file: all_live.first().map(|l| l.file.as_str().to_string()),
-                        detail: format!(
-                            "label `@ael-label {tag}` modified and repinned in `{PINS_REL_PATH}`"
-                        ),
-                    });
-                } else {
-                    let loc = all_live
-                        .iter()
-                        .find(|l| l.scope_hash.is_none())
-                        .or_else(|| all_live.first())
-                        .map(|l| SourceLoc {
-                            file: PathBuf::from(l.file.as_str()),
-                            line: l.line as u64,
-                        })
-                        .or_else(|| after_graph.entities.get(hk).and_then(|e| e.loc.clone()));
-                    out.findings.push(
-                    Diagnostic::with_severity(
-                        Severity::Error,
-                        Rule::DriftLabelModified,
-                        format!(
-                            "labeled critical section `@ael-label {tag}` for {display_key} modified vs base `{PINS_REL_PATH}` without a matching repin"
-                        ),
-                    )
-                    .with_entity(display_key.clone())
-                    .with_loc(loc),
-                );
-                }
-            }
+            let review = BaseEntityReview {
+                comparer: self,
+                head,
+                git,
+                base_key,
+                head_key,
+                display_key: head_key.cloned().unwrap_or_else(|| base_key.clone()),
+                base_entry,
+                head_pinned_entry: head_key
+                    .and_then(|hk| head_pin.and_then(|l| l.entities.get(hk))),
+                base_scheme: base_pin.scheme,
+                head_pin,
+                head_check_refs: head_key.map_or(&[], |hk| after_graph.verifier_refs(hk)),
+            };
+            review.check_signatures(out);
+            review.check_verifier_symbols(out);
+            review.check_verifier_files(out)?;
+            review.check_labels(out, &mut covered_head_labels);
         }
 
         Ok(covered_head_labels)
