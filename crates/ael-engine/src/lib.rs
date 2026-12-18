@@ -84,8 +84,8 @@ pub use crate::diff::{
     BreakingChange, ContractTextChange, DiffReport, EntityChange, FieldChange, GraphDiff,
 };
 pub use crate::drift::{
-    CodeDriftComparer, DriftBase, PINS_REL_PATH, PinnedChange, PinnedChangeKind,
-    PinnedChangeStatus, effective_ignore_filter,
+    CodeDriftComparer, DriftBase, PinnedChange, PinnedChangeKind, PinnedChangeStatus,
+    effective_ignore_filter,
 };
 pub use crate::error::{EngineError, EngineResult, ErrorCode};
 pub use crate::git::{
@@ -113,7 +113,7 @@ pub use crate::session::{
     KnownFindings, PinReport, ShowEntityDetail, ShowQuery, ShowReport, SourceSlice,
     binding_guidance, split_reexport_location,
 };
-pub use crate::spec_fs::{SpecDir, SpecPath};
+pub use crate::spec_fs::{PINS_REL_PATH, SpecDir, SpecPath};
 pub use crate::vet::{
     DEFAULT_VET_LIMIT, DepthAdvisory, EdgePrecision, PagedSection, Question, VetEdgeRow,
     VetOptions, VetReport,

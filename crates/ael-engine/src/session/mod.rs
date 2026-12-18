@@ -36,7 +36,7 @@ use crate::bound::BoundWorkspace;
 use crate::change;
 use crate::context::{ContextBuilder, ContextEnvelope, ContextOptions};
 use crate::diff::DiffReport;
-use crate::drift::{self, CodeDriftComparer, DriftBase, PrecedentCache, effective_ignore_filter};
+use crate::drift::{CodeDriftComparer, DriftBase, PrecedentCache, effective_ignore_filter};
 use crate::error::{EngineError, EngineResult};
 use crate::features::{build_base_index_config, build_head_index_config};
 use crate::git::{DiffTarget, GitBehaviorReport, GitRepo, GitRev, resolve_commit_tree};
@@ -1283,7 +1283,7 @@ impl Engine {
             spec_dir.write_pins(&pin).map_err(EngineError::Io)?;
         }
         Ok(PinReport {
-            path: drift::PINS_REL_PATH.to_string(),
+            path: crate::spec_fs::PINS_REL_PATH.to_string(),
             entities: pin.entities.len(),
             signatures: pin.total_signatures(),
             verifiers: pin.total_verifiers(),

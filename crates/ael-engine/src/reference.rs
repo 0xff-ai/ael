@@ -10,9 +10,7 @@ use itertools::Itertools as _;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-use crate::drift::DEFAULT_PRODUCTION_IGNORES;
 use crate::error::{EngineError, EngineResult};
-use crate::ignore::AUTO_IGNORE_DIRS;
 use crate::render::{code_list, md_cell};
 use crate::vet::DepthAdvisory;
 
@@ -89,8 +87,8 @@ pub fn manifest() -> ManifestReference {
             &["fixtures/**".to_owned(), "generated/**".to_owned()],
         ),
         excluded_dirs: &EXCLUDED_DIRS,
-        production_ignores: DEFAULT_PRODUCTION_IGNORES,
-        auto_ignore_dirs: AUTO_IGNORE_DIRS,
+        production_ignores: ael_ast::GLOBAL_PRODUCTION_IGNORES,
+        auto_ignore_dirs: ael_ast::GLOBAL_AUTO_IGNORE_DIRS,
     }
 }
 

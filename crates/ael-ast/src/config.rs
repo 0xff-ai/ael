@@ -140,7 +140,7 @@ impl IndexConfig {
     pub fn new(registry: &'static Registry) -> Self {
         Self {
             ignore: IgnoreFilter::default(),
-            languages: EnabledLanguages::from_registry(registry),
+            languages: registry.default_languages(),
             source_roots: ValidatedSourceRoots::default(),
             track_assets: Vec::new(),
         }
@@ -331,8 +331,9 @@ mod tests {
     #[test]
     fn fingerprint_tracks_scope_and_root_order() {
         let base = IndexConfig::new(&TEST_REG);
-        let rust =
-            EnabledLanguages::select_in(&TEST_REG, [LanguageId::new("rust")].into()).unwrap();
+        let rust = TEST_REG
+            .select_languages([LanguageId::new("rust")].into())
+            .unwrap();
         let limited = base.clone().with_languages(rust);
         let ignored = limited.with_ignore(IgnoreFilter::new(["src/**".into()]));
         let tracked = limited.clone().with_track_assets(vec!["src/**".into()]);

@@ -4,7 +4,7 @@ use std::{
     sync::LazyLock,
 };
 
-use ael_ast::{DeclKind, EnabledLanguages, IndexConfig, Registry, RegistryBuilder, SymbolIndex};
+use ael_ast::{DeclKind, IndexConfig, Registry, RegistryBuilder, SymbolIndex};
 
 static REGISTRY: LazyLock<Registry> = LazyLock::new(|| {
     let mut b = RegistryBuilder::new();
@@ -37,7 +37,7 @@ impl TestRepo {
 
 fn java_config(ignore: &[String]) -> IndexConfig {
     IndexConfig::from_ignore_patterns_in(&REGISTRY, ignore)
-        .with_languages(EnabledLanguages::bind_in(&REGISTRY, &["java".into()].into()).unwrap())
+        .with_languages(REGISTRY.bind_languages(&["java".into()].into()).unwrap())
 }
 
 fn targets(index: &SymbolIndex, file: &str) -> Vec<Vec<String>> {

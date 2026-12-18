@@ -42,7 +42,7 @@ pub const GLOBAL_AUTO_IGNORE_DIRS: &[&str] = &[
     "third_party",
 ];
 
-pub use crate::core::CoreLanguageConventions as LanguageConventions;
+use crate::core::CoreLanguageConventions;
 pub use crate::core::project_model::Conventions;
 
 #[derive(Debug, Clone)]
@@ -66,7 +66,7 @@ fn has_dot_test_stem(stem: &str) -> bool {
 
 impl EffectiveConventions {
     pub fn for_registry(registry: &'static Registry) -> Self {
-        Self::for_languages(&EnabledLanguages::from_registry(registry), [])
+        Self::for_languages(&registry.default_languages(), [])
     }
 
     pub fn for_languages(
@@ -146,12 +146,12 @@ impl EffectiveConventions {
         self.manifest_ignore_filter.is_ignored(path)
     }
 
-    fn language(&self, file: &str) -> LanguageConventions {
+    fn language(&self, file: &str) -> CoreLanguageConventions {
         self.languages
             .registry
             .language_for_path(Path::new(file))
             .filter(|meta| self.languages.contains(meta.id))
-            .map_or(LanguageConventions::EMPTY, |meta| meta.conventions)
+            .map_or(CoreLanguageConventions::EMPTY, |meta| meta.conventions)
     }
 
     pub fn is_auto_ignored_file(&self, path: &str) -> bool {

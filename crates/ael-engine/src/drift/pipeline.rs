@@ -16,9 +16,10 @@ use crate::drift::git_drift::{
     DiffDriftResult, InvariantProvenance, PinnedChange, PinnedChangeKind, PinnedChangeStatus,
     changed_signature_spans,
 };
-use crate::drift::pin::{LabelKey, PINS_REL_PATH, PinEntry, find_pinned_symbol};
+use crate::drift::pin::{LabelKey, PinEntry, find_pinned_symbol};
 use crate::drift::workspace::{ForbiddenBoundary, unavailable_probe};
 use crate::git::{ChangedLines, DiffTarget, GitRepo, GitRev};
+use crate::spec_fs::PINS_REL_PATH;
 
 pub(super) struct ChangedFiles {
     /// Unfiltered Git paths for revision asset checks. Workspace checks supply only scoped paths.

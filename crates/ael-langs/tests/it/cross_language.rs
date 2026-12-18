@@ -142,7 +142,7 @@ fn extension_owners() {
     let mut second = first;
     second.id = LanguageId::new("other");
     let error = validate_unique_extensions(&[&first, &second]).unwrap_err();
-    let LanguageBindError::DuplicateExtension { extension, .. } = error else {
+    let CatalogBindError::DuplicateExtension { extension, .. } = error else {
         panic!()
     };
     assert_eq!(extension, "h");

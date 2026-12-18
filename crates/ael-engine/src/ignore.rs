@@ -10,9 +10,6 @@ use ael_kcl::{InitReport, init_workspace};
 use ael_model::PackId;
 use anyhow::Result;
 
-/// Directories `ael init` adds to `[ael] ignore` when they exist in the repository.
-pub(crate) const AUTO_IGNORE_DIRS: &[&str] = ael_ast::GLOBAL_AUTO_IGNORE_DIRS;
-
 /// Suggest an `[ael] ignore` glob for a repository-relative source path when it lives under a
 /// fixture/generated/vendored directory or matches an adapter auto-ignore rule.
 #[must_use]

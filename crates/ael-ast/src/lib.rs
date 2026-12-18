@@ -21,17 +21,16 @@ pub use crate::config::{
 };
 pub use crate::conventions::{
     Conventions, EffectiveConventions, GLOBAL_AUTO_IGNORE_DIRS, GLOBAL_PRODUCTION_IGNORES,
-    LanguageConventions,
 };
 pub use crate::core::*;
 pub use crate::index::{FileUpdate, FileUpdateMode, SymbolIndex};
 pub use crate::model::{
     AnchorTarget, DeclDetails, DeclKind, EnabledLanguages, ImportBinding, ImportDestination,
     ImportMention, ImportRef, ImportResolution, ImportRoute, InvalidRepoPath, LabelSpan,
-    LanguageBindError, LanguageCapabilities, LanguageId, LanguageMaturity, LanguageMeta, LineSpan,
-    MappingProvenance, NamedImport, PinScheme, RepoPath, ResolvedExternalImport,
-    ResolvedImportTarget, SchemeHashes, SignatureMode, SourceRootHint, SymbolDetails, SymbolKind,
-    SymbolSpan, TypeOnlyOrigin, validate_unique_extensions,
+    LanguageCapabilities, LanguageId, LanguageMaturity, LanguageMeta, LineSpan, MappingProvenance,
+    NamedImport, PinScheme, RepoPath, ResolvedExternalImport, ResolvedImportTarget, SchemeHashes,
+    SignatureMode, SourceRootHint, SymbolDetails, SymbolKind, SymbolSpan, TypeOnlyOrigin,
+    validate_unique_extensions,
 };
 pub use crate::paths::{
     CompiledGlobSet, EXCLUDED_DIRS, IgnoreFilter, dir_of, escape_glob_path, glob_matches,

@@ -147,7 +147,7 @@ impl<T> ModelLoad<T> {
     where
         T: serde::Serialize,
     {
-        *blake3::hash(&serde_json::to_vec(&(&self.data, &self.statuses)).unwrap()).as_bytes()
+        crate::StableDigest::serde(&(&self.data, &self.statuses))
     }
 
     pub fn reject(&mut self, path: RepoPath, reason: String) {
@@ -198,7 +198,7 @@ impl ManifestFiles {
 
 /// Pure, bytes-only ecosystem manifest reader with zero knowledge of concrete languages in `core/`.
 pub trait ProjectModel: Send + Sync + 'static {
-    type Loaded: Send + Sync + 'static;
+    type Loaded: serde::Serialize + Send + Sync + 'static;
 
     fn id(&self) -> ProjectModelId;
 
@@ -227,7 +227,9 @@ pub trait ProjectModel: Send + Sync + 'static {
         })
     }
 
-    fn fingerprint(&self, loaded: &ModelLoad<Self::Loaded>) -> [u8; 32];
+    fn fingerprint(&self, loaded: &ModelLoad<Self::Loaded>) -> [u8; 32] {
+        loaded.fingerprint()
+    }
 
     fn build_units(&self, _loaded: &ModelLoad<Self::Loaded>) -> Vec<CoreBuildUnit> {
         Vec::new()

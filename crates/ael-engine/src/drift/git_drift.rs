@@ -20,12 +20,12 @@ use crate::bound::{AnchorResolution, BoundWorkspace};
 use crate::drift::anchors::diff_label_scope_hashes;
 use crate::drift::effective_ignore_filter;
 use crate::drift::pin::{
-    LabelKey, PINS_REL_PATH, PinEntry, ast_pin_scheme, blake3_hex, find_pinned_symbol, pin_targets,
+    LabelKey, PinEntry, ast_pin_scheme, blake3_hex, find_pinned_symbol, pin_targets,
 };
 use crate::drift::pipeline::{ChangeEvidence, SemanticChange, SemanticChanges, SignatureChange};
 use crate::drift::workspace::{CodeDriftComparer, DriftMode, ForbiddenImports};
 use crate::git::{DiffTarget, GitRepo, GitRev};
-use crate::spec_fs::SpecDir;
+use crate::spec_fs::{PINS_REL_PATH, SpecDir};
 
 /// Kind of pinned item (signature, verifier or label) tracked across revisions.
 #[derive(

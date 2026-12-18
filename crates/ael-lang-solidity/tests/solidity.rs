@@ -7,8 +7,8 @@ use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
 
 use ael_ast::{
-    DirSource, EnabledLanguages, IndexConfig, LabelSpan, PinScheme, Registry, RegistryBuilder,
-    RepoFileKind, SymbolIndex, SymbolKind, SymbolKind::*, SymbolSpan, resolve::ResolutionIssue,
+    DirSource, IndexConfig, LabelSpan, PinScheme, Registry, RegistryBuilder, RepoFileKind,
+    SymbolIndex, SymbolKind, SymbolKind::*, SymbolSpan, resolve::ResolutionIssue,
 };
 
 static REGISTRY: LazyLock<Registry> = LazyLock::new(|| {
@@ -54,8 +54,11 @@ fn classify_repo_path(file: &str) -> RepoFileKind {
 
 fn build(repo: &TestRepo) -> SymbolIndex {
     let source = DirSource::new(repo.root());
-    let config = IndexConfig::from_ignore_patterns_in(&REGISTRY, &[])
-        .with_languages(EnabledLanguages::bind_in(&REGISTRY, &["solidity".into()].into()).unwrap());
+    let config = IndexConfig::from_ignore_patterns_in(&REGISTRY, &[]).with_languages(
+        REGISTRY
+            .bind_languages(&["solidity".into()].into())
+            .unwrap(),
+    );
     SymbolIndex::build_from_source(&source, &config, &REGISTRY, None).unwrap()
 }
 

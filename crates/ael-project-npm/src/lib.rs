@@ -288,10 +288,6 @@ impl ProjectModel for NpmModel {
         loaded
     }
 
-    fn fingerprint(&self, loaded: &ModelLoad<NpmData>) -> [u8; 32] {
-        loaded.fingerprint()
-    }
-
     fn project_name(&self, loaded: &ModelLoad<NpmData>) -> Option<NameCandidate> {
         let name = loaded.data.ts_package_manifests.get("")?.name.as_deref()?;
         let name = name

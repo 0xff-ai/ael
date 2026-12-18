@@ -45,9 +45,6 @@ impl ProjectModel for CargoModel {
         out.finish();
         out
     }
-    fn fingerprint(&self, loaded: &ModelLoad<CargoData>) -> [u8; 32] {
-        ael_ast::StableDigest::serde(&(&loaded.data, &loaded.statuses))
-    }
     fn project_name(&self, loaded: &ModelLoad<CargoData>) -> Option<NameCandidate> {
         Some(NameCandidate {
             priority: 10,

@@ -1,4 +1,4 @@
-pub use crate::core::{Impact, LanguageDelta as IndexDelta};
+pub use crate::core::Impact;
 use crate::model::*;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Tier {

@@ -13,12 +13,12 @@ use anyhow::{Context, Result};
 use walkdir::WalkDir;
 
 use crate::bound::{CleanSources, ComponentOwnership};
-use crate::drift::PINS_FILENAME;
 use crate::error::{EngineError, EngineResult};
 use crate::features::build_head_index_config;
 use crate::git::{
     GitRepo, GitRev, SourceSnapshot, WorktreeChanged, WorktreeSource, retry_worktree,
 };
+use crate::spec_fs::PINS_FILENAME;
 
 const MAX_CACHED_GIT_ENTRIES: usize = 32;
 

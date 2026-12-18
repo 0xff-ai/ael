@@ -15,8 +15,7 @@ use crate::bound::{AnchorResolution, BoundWorkspace};
 use crate::drift::PinnedChangeKind;
 use crate::drift::anchors::{diff_label_scope_hashes, governing_decision};
 use crate::drift::workspace::{append_other_bindings, primary_symbol_owner};
-pub(crate) use crate::spec_fs::PINS_FILENAME;
-pub use crate::spec_fs::PINS_REL_PATH;
+use crate::spec_fs::PINS_REL_PATH;
 
 pub(crate) fn ast_pin_scheme(scheme: u32) -> Option<ael_ast::PinScheme> {
     match ael_model::PinScheme::try_from(scheme).ok()? {

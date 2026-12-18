@@ -17,9 +17,10 @@ use anyhow::Result;
 use crate::bound::{BoundWorkspace, CleanSources, ImportComponentHit, ImportPrecedence};
 use crate::drift::anchors::governing_decision;
 use crate::drift::git_drift::RevisionPins;
-use crate::drift::pin::{PINS_REL_PATH, PinnedCoverage, SignatureGroups};
+use crate::drift::pin::{PinnedCoverage, SignatureGroups};
 use crate::drift::pipeline::ChangeEvidence;
 use crate::git::{DiffTarget, GitRepo, GitRev};
+use crate::spec_fs::PINS_REL_PATH;
 
 /// Comparison base for live signature and `@ael-label` critical-section drift checks.
 #[derive(Debug, Clone, Copy)]

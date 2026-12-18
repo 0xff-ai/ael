@@ -35,17 +35,15 @@ pub enum LanguageMaturity {
     Deprecated,
 }
 
-pub use crate::core::{LanguageId, LanguageMeta};
-
-pub use crate::core::CatalogBindError as LanguageBindError;
+pub use crate::core::{CatalogBindError, LanguageId, LanguageMeta};
 
 /// Report the first extension collision in catalog order.
-pub fn validate_unique_extensions(metas: &[&LanguageMeta]) -> Result<(), LanguageBindError> {
+pub fn validate_unique_extensions(metas: &[&LanguageMeta]) -> Result<(), CatalogBindError> {
     let mut owners = BTreeMap::new();
     for meta in metas {
         for &extension in meta.extensions {
             if let Some(first) = owners.insert(extension, meta.id) {
-                return Err(LanguageBindError::DuplicateExtension {
+                return Err(CatalogBindError::DuplicateExtension {
                     extension,
                     first,
                     second: meta.id,
@@ -80,33 +78,6 @@ impl PartialEq for EnabledLanguages {
 impl Eq for EnabledLanguages {}
 
 impl EnabledLanguages {
-    pub fn from_registry(registry: &'static crate::core::Registry) -> Self {
-        Self {
-            registry,
-            catalog: registry
-                .bind(&BTreeSet::new())
-                .expect("valid stable catalog"),
-        }
-    }
-
-    pub fn bind_in(
-        registry: &'static crate::core::Registry,
-        requested: &BTreeSet<String>,
-    ) -> Result<Self, LanguageBindError> {
-        registry
-            .bind(requested)
-            .map(|catalog| Self { registry, catalog })
-    }
-
-    pub fn select_in(
-        registry: &'static crate::core::Registry,
-        selected: BTreeSet<LanguageId>,
-    ) -> Result<Self, LanguageBindError> {
-        registry
-            .select(selected)
-            .map(|catalog| Self { registry, catalog })
-    }
-
     pub const fn registry(&self) -> &'static crate::core::Registry {
         self.registry
     }
@@ -1031,7 +1002,7 @@ mod tests {
         let mut second = first;
         second.id = LanguageId::new("other");
         let error = validate_unique_extensions(&[&first, &second]).unwrap_err();
-        let LanguageBindError::DuplicateExtension { extension, .. } = error else {
+        let CatalogBindError::DuplicateExtension { extension, .. } = error else {
             panic!()
         };
         assert_eq!(extension, "h");

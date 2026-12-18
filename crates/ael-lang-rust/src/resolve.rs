@@ -625,7 +625,7 @@ impl RustScope<'_> {
     }
 }
 
-pub(super) fn resolve_in_cx(
+pub(super) fn resolve_request(
     index: &Context<'_>,
     span: &SymbolSpan,
     raw: &str,
@@ -666,7 +666,7 @@ pub(super) fn resolve_in_cx(
     }
 }
 
-pub(super) fn is_local_name_in_cx(index: &Context<'_>, span: &SymbolSpan, path: &str) -> bool {
+pub(super) fn is_local_name(index: &Context<'_>, span: &SymbolSpan, path: &str) -> bool {
     let (root, member) = path.split_once("::").unwrap_or((path, ""));
     if root.is_empty() {
         return false; // Leading :: selects the extern prelude.
@@ -684,8 +684,7 @@ pub(super) fn is_local_name_in_cx(index: &Context<'_>, span: &SymbolSpan, path: 
                 // Check a bare alias such as `use Mode as M` against each in-scope glob.
                 let base = other.name.trim_end_matches('*');
                 let qualified = format!("{base}{root}");
-                if !index
-                    .resolve_rust_request(span, &qualified)
+                if !resolve_request(index, span, &qualified)
                     .resolution
                     .files
                     .is_empty()

@@ -249,23 +249,33 @@ impl Registry {
     /// Default stable [`crate::EnabledLanguages`].
     #[must_use]
     pub fn default_languages(&'static self) -> crate::EnabledLanguages {
-        crate::EnabledLanguages::from_registry(self)
+        crate::EnabledLanguages {
+            registry: self,
+            catalog: self.bind(&BTreeSet::new()).expect("valid stable catalog"),
+        }
     }
 
     /// Bind stable languages plus `requested` experimental language IDs.
     pub fn bind_languages(
         &'static self,
         requested: &BTreeSet<String>,
-    ) -> Result<crate::EnabledLanguages, crate::LanguageBindError> {
-        crate::EnabledLanguages::bind_in(self, requested)
+    ) -> Result<crate::EnabledLanguages, CatalogBindError> {
+        self.bind(requested).map(|catalog| crate::EnabledLanguages {
+            registry: self,
+            catalog,
+        })
     }
 
     /// Select an explicit set of [`LanguageId`]s.
     pub fn select_languages(
         &'static self,
         selected: BTreeSet<LanguageId>,
-    ) -> Result<crate::EnabledLanguages, crate::LanguageBindError> {
-        crate::EnabledLanguages::select_in(self, selected)
+    ) -> Result<crate::EnabledLanguages, CatalogBindError> {
+        self.select(selected)
+            .map(|catalog| crate::EnabledLanguages {
+                registry: self,
+                catalog,
+            })
     }
 
     /// Derive conventions from the registered language packs.

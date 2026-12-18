@@ -1373,7 +1373,7 @@ impl core::Language for RustLang {
             }
             return incomplete_external(result);
         }
-        let outcome = cx.resolve_rust_request(span, import.specifier.as_str());
+        let outcome = resolve::resolve_request(cx, span, import.specifier.as_str());
         if outcome.incomplete
             || (!outcome.resolution.external.is_empty() && cx.cargo_package(&span.file).is_err())
         {
@@ -1387,7 +1387,7 @@ impl core::Language for RustLang {
         let resolution = &mut outcome.resolution;
         if !resolution.external.is_empty()
             && let Some(path) = import_path(span)
-            && cx.is_local_rust_name(span, path)
+            && resolve::is_local_name(cx, span, path)
         {
             resolution.external.clear();
         }
@@ -1665,19 +1665,9 @@ trait RustCxExt {
     fn rust_root_for_file<'a>(&'a self, file: &str, module: &'a str) -> &'a str;
     fn rust_import<'a>(&'a self, file: &str, ident: &'a str) -> RustImport<'a>;
     fn rust_effective_target_scope(&self, file: &str) -> RustTargetScope;
-    fn resolve_rust_request(&self, span: &SymbolSpan, raw: &str) -> resolve::RustResolveOutcome;
-    fn is_local_rust_name(&self, span: &SymbolSpan, path: &str) -> bool;
 }
 
 impl RustCxExt for ResolveCx<'_, RustLang> {
-    fn resolve_rust_request(&self, span: &SymbolSpan, raw: &str) -> resolve::RustResolveOutcome {
-        resolve::resolve_in_cx(self, span, raw)
-    }
-
-    fn is_local_rust_name(&self, span: &SymbolSpan, path: &str) -> bool {
-        resolve::is_local_name_in_cx(self, span, path)
-    }
-
     fn routing(&self) -> &RustRouting {
         self.routing
             .get_or_init(|| std::sync::Arc::new(RustRouting::build(self)))

@@ -46,10 +46,6 @@ impl ProjectModel for FoundryModel {
         })
     }
 
-    fn fingerprint(&self, loaded: &ModelLoad<FoundryData>) -> [u8; 32] {
-        loaded.fingerprint()
-    }
-
     fn build_units(&self, loaded: &ModelLoad<FoundryData>) -> Vec<CoreBuildUnit> {
         let roots: BTreeSet<_> = loaded
             .statuses

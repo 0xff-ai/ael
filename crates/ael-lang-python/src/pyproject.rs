@@ -119,10 +119,6 @@ impl ProjectModel for PyProjectModel {
         out
     }
 
-    fn fingerprint(&self, loaded: &ModelLoad<Self::Loaded>) -> [u8; 32] {
-        ael_ast::StableDigest::serde(&(&loaded.data, &loaded.statuses))
-    }
-
     fn build_units(&self, loaded: &ModelLoad<Self::Loaded>) -> Vec<CoreBuildUnit> {
         loaded
             .data

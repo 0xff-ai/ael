@@ -4,9 +4,7 @@ use std::{
     sync::LazyLock,
 };
 
-use ael_ast::{
-    EnabledLanguages, IndexConfig, Registry, RegistryBuilder, SymbolIndex, SymbolKind::*,
-};
+use ael_ast::{IndexConfig, Registry, RegistryBuilder, SymbolIndex, SymbolKind::*};
 use rstest::rstest;
 
 static REGISTRY: LazyLock<Registry> = LazyLock::new(|| {
@@ -152,8 +150,11 @@ fn provider_updates_match_cold_builds(#[case] ignored: bool) {
     let repo = TestRepo::non_git();
     repo.write(caller, imports);
     let patterns: Vec<_> = ignored.then(|| file.to_owned()).into_iter().collect();
-    let config = IndexConfig::from_ignore_patterns_in(&REGISTRY, &patterns)
-        .with_languages(EnabledLanguages::bind_in(&REGISTRY, &["gdscript".into()].into()).unwrap());
+    let config = IndexConfig::from_ignore_patterns_in(&REGISTRY, &patterns).with_languages(
+        REGISTRY
+            .bind_languages(&["gdscript".into()].into())
+            .unwrap(),
+    );
 
     let cold = || SymbolIndex::build_with_config(repo.root(), &config);
     let mut index = cold();

@@ -19,7 +19,7 @@ use crate::{CoreFileView, DirSource, LoweringCache, Registry, SourceEntry, Sourc
 use crate::{EffectiveConventions, EnabledLanguages, IndexConfig, RepoPath};
 use crate::{
     core::{
-        ErasedParse, ProjectModelId,
+        ErasedParse, LanguageDelta, ProjectModelId,
         registry::{ErasedLang, SlotView},
     },
     project_model::*,
@@ -816,7 +816,7 @@ impl SymbolIndex {
             return callers().collect();
         }
         let all_files = self.file_changes(before, &changed);
-        let mut delta = IndexDelta {
+        let mut delta = LanguageDelta {
             probes: self
                 .probes
                 .keys()
