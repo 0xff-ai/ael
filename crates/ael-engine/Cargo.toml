@@ -8,7 +8,7 @@ description = "Stateful in-process AEL query, verification, drift, diff, and spe
 
 [dependencies]
 ael-ast.workspace = true
-ael-kcl.workspace = true
+ael-kcl = { workspace = true, features = ["schema"] }
 ael-model = { workspace = true, features = ["schema"] }
 anyhow.workspace = true
 blake3.workspace = true

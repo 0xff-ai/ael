@@ -5,68 +5,115 @@ use ael_model::{RuleCategory, VariantArray as _};
 
 struct Chapter {
     slug: &'static str,
-    summary: &'static str,
+    aliases: &'static [&'static str],
     markdown: &'static str,
-}
-
-impl Chapter {
-    fn title(&self) -> &str {
-        self.markdown
-            .lines()
-            .find_map(|line| line.strip_prefix("# "))
-            .expect("every handbook chapter has a title")
-    }
 }
 
 const CHAPTERS: &[Chapter] = &[
     Chapter {
         slug: "overview",
-        summary: "Typed specs, bindings, and the limits of verification",
+        aliases: &[],
         markdown: include_str!("../../../../handbook/overview.md"),
     },
     Chapter {
         slug: "onboarding",
-        summary: "Map an existing codebase and check the design against the code",
+        aliases: &["existing-codebases"],
         markdown: include_str!("../../../../handbook/onboarding.md"),
     },
     Chapter {
+        slug: "spec-first",
+        aliases: &[],
+        markdown: include_str!("../../../../handbook/spec-first.md"),
+    },
+    Chapter {
+        slug: "facets",
+        aliases: &[],
+        markdown: include_str!("../../../../handbook/facets.md"),
+    },
+    Chapter {
+        slug: "kcl",
+        aliases: &[],
+        markdown: include_str!("../../../../handbook/kcl.md"),
+    },
+    Chapter {
+        slug: "bindings",
+        aliases: &[],
+        markdown: include_str!("../../../../handbook/bindings.md"),
+    },
+    Chapter {
         slug: "authoring",
-        summary: "Choose modeling depth, write a spec, and extend the schema",
+        aliases: &[],
         markdown: include_str!("../../../../handbook/authoring.md"),
     },
     Chapter {
+        slug: "extensions",
+        aliases: &[],
+        markdown: include_str!("../../../../handbook/extensions.md"),
+    },
+    Chapter {
+        slug: "changes",
+        aliases: &[],
+        markdown: include_str!("../../../../handbook/changes.md"),
+    },
+    Chapter {
+        slug: "pinning",
+        aliases: &[],
+        markdown: include_str!("../../../../handbook/pinning.md"),
+    },
+    Chapter {
+        slug: "trust",
+        aliases: &[],
+        markdown: include_str!("../../../../handbook/trust.md"),
+    },
+    Chapter {
         slug: "workflow",
-        summary: "Review changes, update the pins, set up CI, and plan migrations",
+        aliases: &[],
         markdown: include_str!("../../../../handbook/workflow.md"),
+    },
+    Chapter {
+        slug: "agents",
+        aliases: &[],
+        markdown: include_str!("../../../../handbook/agents.md"),
+    },
+    Chapter {
+        slug: "workbench",
+        aliases: &[],
+        markdown: include_str!("../../../../handbook/workbench.md"),
+    },
+    Chapter {
+        slug: "experiments",
+        aliases: &[],
+        markdown: include_str!("../../../../handbook/experiments.md"),
     },
 ];
 
 pub(super) fn chapter(slug: &str) -> Option<&'static str> {
-    CHAPTERS.iter().find(|c| c.slug == slug).map(|c| c.markdown)
+    CHAPTERS
+        .iter()
+        .find(|c| c.slug == slug || c.aliases.contains(&slug))
+        .map(|c| c.markdown)
 }
 
 pub(super) fn index() -> String {
-    let mut out = String::from("# AEL documentation (`ael doc`)\n\n## Handbook\n\n");
-    for chapter in CHAPTERS {
-        writeln!(
-            out,
-            "- `{}` — **{}**. {}",
-            chapter.slug,
-            chapter.title(),
-            chapter.summary
-        )
-        .unwrap();
-    }
     let categories = code_list(RuleCategory::VARIANTS.iter().map(AsRef::<str>::as_ref));
-    writeln!(out, "
-## Reference
-
-- `schema` — KCL schemas in `ael`, `ael.ref`, `ael.impl`, `ael.change`, and `packs.security` (`--full` for tables)
-- `rules` — severity and waivability by rule (`--full` for guidance). Categories include {categories}
-- `languages` — file extensions, label comments, and import routing
-- `commands` — usage and options for every command
-- `kcl.mod` — manifest dependencies, packs, ignore globs, and barrel files
-
-Run `ael skill list` to find agent workflows. Try `ael doc authoring`, `ael doc Component impl.Bind kcl.mod`, or `ael doc arch/forbidden-dep`.").unwrap();
+    let mut out = String::from(
+        "# AEL documentation (`ael doc`)\n\n## Handbook\n\n\
+- **Start here:** `overview`, `onboarding` (`existing-codebases`), `spec-first`\n\
+- **The language:** `facets`, `kcl`, `bindings`, `authoring`, `extensions`, `changes`\n\
+- **Packs & languages:** `packs` (`packs/<id>`), `languages` (`languages/<lang>`)\n\
+- **The engine:** `pinning`, `trust`, `workflow`, `agents`, `workbench`, `experiments`\n\n\
+## Reference\n\n",
+    );
+    writeln!(
+        out,
+        "- `schema`: KCL schemas in `ael`, `ael.ref`, `ael.impl`, `ael.change`, and `packs.security` (`--full` for tables)\n\
+- `rules`: severity and waivability by rule (`--full` for guidance). Categories include {categories}\n\
+- `languages`: file extensions, label comments, and import routing (`ael doc languages <lang>` for one language)\n\
+- `packs`: opt-in domain packs (`ael doc packs <id>` for one pack)\n\
+- `commands`: usage and options for every command\n\
+- `kcl.mod`: manifest dependencies, packs, ignore globs, and barrel files\n\n\
+Run `ael skill list` to find agent workflows. Try `ael doc authoring`, `ael doc Component impl.Bind kcl.mod`, or `ael doc arch/forbidden-dep`."
+    )
+    .unwrap();
     out
 }

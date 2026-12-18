@@ -522,12 +522,19 @@ impl.Bind(ref.component("store")) {
 
     #[test]
     fn doc_report_schema_accepts_sections_with_and_without_rules() {
+        let ontology = crate::reference::ontology();
         for (topic, kind) in [
             ("rules", "rules"),
             ("impl.Bind", "schema"),
+            ("languages", "languages"),
+            ("packs", "packs"),
             ("index", "index"),
         ] {
             let rules = (topic == "rules").then(|| crate::rules_reference(None).unwrap());
+            let schema = (kind == "schema").then(|| ontology.filter(topic).unwrap());
+            let languages =
+                (kind == "languages").then(|| crate::languages_reference(None).unwrap());
+            let packs = (kind == "packs").then(|| crate::packs_reference(None, &ontology).unwrap());
             assert_report_schema(
                 "DocReport",
                 crate::DocReport {
@@ -542,6 +549,9 @@ impl.Bind(ref.component("store")) {
                         kind: kind.into(),
                         markdown: String::new(),
                         rules,
+                        schema,
+                        languages,
+                        packs,
                     }],
                 },
             );

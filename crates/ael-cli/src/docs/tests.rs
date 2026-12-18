@@ -91,15 +91,7 @@ fn doc_report_rejects_command_names() {
 #[test]
 fn removed_doc_topic_aliases_are_unknown_topics() {
     for alias in [
-        "index",
-        "brownfield",
-        "create",
-        "review",
-        "kcl_mod",
-        "kclmod",
-        "manifest",
-        "schemas",
-        "ontology",
+        "index", "create", "review", "kcl_mod", "kclmod", "manifest", "schemas", "ontology",
     ] {
         let err = doc_report(&[alias.to_owned()], false).expect_err(alias);
         assert!(
@@ -477,4 +469,135 @@ fn kcl_mod_guide_renders_the_init_template_and_the_ignore_lists() {
             "missing `{dir}/**`:\n{md}"
         );
     }
+}
+
+#[test]
+fn doc_report_schema_sections_populate_structured_ontology() {
+    let full_schema = doc_report(&["schema".to_owned()], false).expect("schema report");
+    let section = &full_schema.sections[0];
+    assert_eq!(section.kind, "schema");
+    let ontology = section
+        .schema
+        .as_ref()
+        .expect("schema section includes structured ontology");
+    assert!(
+        ontology
+            .modules
+            .iter()
+            .any(|m| m.module == "ael.arch" && m.schemas.iter().any(|s| s.name == "Component")),
+        "structured ontology should contain ael.arch::Component"
+    );
+
+    let single = doc_report(&["Component".to_owned()], false).expect("single schema report");
+    let filtered = single.sections[0]
+        .schema
+        .as_ref()
+        .expect("filtered schema section includes structured ontology");
+    assert_eq!(filtered.modules.len(), 1);
+    assert_eq!(filtered.modules[0].schemas.len(), 1);
+    assert_eq!(filtered.modules[0].schemas[0].name, "Component");
+
+    let guide = doc_report(&["overview".to_owned()], false).expect("guide report");
+    assert!(guide.sections[0].schema.is_none());
+}
+
+#[test]
+fn doc_report_resolves_facets_and_agents_handbook_chapters() {
+    for (slug, needle) in [
+        ("facets", "# The four facets"),
+        ("agents", "# Skills and hooks"),
+        ("existing-codebases", "# Onboarding an existing codebase"),
+        ("onboarding", "# Onboarding an existing codebase"),
+        ("spec-first", "# Spec-first development"),
+        ("kcl", "# KCL and syntax"),
+        ("bindings", "# Bindings and verifiers"),
+        ("extensions", "# Repo-local extensions"),
+        ("changes", "# Changes and waivers"),
+        ("pinning", "# Pinning, coverage, and drift"),
+        ("trust", "# Trust model and CI"),
+        ("workbench", "# Workbench"),
+        ("experiments", "# Experiments and evolution"),
+    ] {
+        let report = doc_report(&[slug.to_owned()], false).expect(slug);
+        assert_eq!(report.sections.len(), 1);
+        assert_eq!(report.sections[0].kind, "guide");
+        assert!(
+            report.sections[0].markdown.starts_with(needle),
+            "{slug}: {}",
+            report.sections[0].markdown
+        );
+    }
+}
+
+#[test]
+fn doc_report_supports_structured_languages_and_packs_filters() {
+    let all_langs = doc_report(&["languages".to_owned()], false).expect("languages");
+    let langs = all_langs.sections[0]
+        .languages
+        .as_ref()
+        .expect("structured languages payload");
+    assert_eq!(langs.languages.len(), ael_engine::LanguageId::ALL.len());
+    assert!(
+        langs
+            .languages
+            .iter()
+            .any(|lang| lang.id == "go" && lang.experimental)
+    );
+    assert!(
+        langs
+            .languages
+            .iter()
+            .any(|lang| lang.id == "rust" && !lang.experimental)
+    );
+
+    let single_slash = doc_report(&["languages/rust".to_owned()], false).expect("languages/rust");
+    assert_eq!(single_slash.sections[0].topic, "languages/rust");
+    assert!(single_slash.sections[0].markdown.starts_with("# Rust\n"));
+    assert_eq!(
+        single_slash.sections[0]
+            .languages
+            .as_ref()
+            .unwrap()
+            .languages
+            .len(),
+        1
+    );
+
+    let single_two_arg =
+        doc_report(&["languages".to_owned(), "go".to_owned()], false).expect("languages go");
+    assert_eq!(single_two_arg.sections.len(), 1);
+    assert_eq!(single_two_arg.sections[0].topic, "languages/go");
+    assert!(
+        single_two_arg.sections[0]
+            .markdown
+            .contains("Status: Experimental (enabled by default)")
+    );
+
+    let mixed =
+        doc_report(&["languages".to_owned(), "rules".to_owned()], false).expect("languages rules");
+    assert_eq!(mixed.sections.len(), 2);
+
+    let all_packs = doc_report(&["packs".to_owned()], false).expect("packs");
+    let packs = all_packs.sections[0]
+        .packs
+        .as_ref()
+        .expect("structured packs payload");
+    assert!(packs.packs.iter().any(|pack| pack.id == "security"));
+
+    let security_pack = doc_report(&["packs/security".to_owned()], false).expect("packs/security");
+    assert_eq!(security_pack.sections[0].topic, "packs/security");
+    assert!(
+        security_pack.sections[0]
+            .markdown
+            .contains("packs = [\"security\"]")
+    );
+    assert!(
+        security_pack.sections[0]
+            .markdown
+            .contains("security/taint")
+    );
+
+    let security_two_arg =
+        doc_report(&["packs".to_owned(), "security".to_owned()], false).expect("packs security");
+    assert_eq!(security_two_arg.sections[0].topic, "packs/security");
 }

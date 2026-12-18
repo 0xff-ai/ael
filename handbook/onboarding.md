@@ -1,4 +1,4 @@
-# Brownfield onboarding
+# Onboarding an existing codebase
 
 Start with a change that would be expensive to get wrong. Could an HTTP refactor pull the server into an offline importer? Could a caller see success before the journal reaches disk? The first question points to an import boundary. The second needs an ordering guarantee, its conditions and a test.
 
