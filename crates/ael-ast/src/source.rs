@@ -206,17 +206,11 @@ impl DirSource {
                 {
                     return Ok(RegularFileProbe::Omitted);
                 }
-                Err(_) => {
-                    // Fall back to `O_PATH` inspection so unreadable regular files stay in the
-                    // inventory (letting `read()` emit the exact error) while sockets/devices are
-                    // omitted and unexpected parent-directory errors propagate unchanged.
-                    return Ok(if self.is_regular_file(path)? {
-                        RegularFileProbe::PresentUnloaded
-                    } else {
-                        RegularFileProbe::Omitted
-                    });
+                Err(_) | Ok(None) => {
+                    // Fall back to `O_PATH` / stat inspection so unreadable regular files stay in
+                    // the inventory (letting `read()` emit the exact error), sockets/devices are
+                    // omitted, and unexpected parent-directory errors propagate unchanged.
                 }
-                Ok(None) => {}
             }
         }
         Ok(if self.is_regular_file(path)? {
@@ -228,7 +222,7 @@ impl DirSource {
 
     /// Verify that `path` is still a confined regular file with exact bytes `expected`,
     /// reusing a thread-local buffer to avoid per-file heap allocations and extra EOF reads.
-    pub fn verify_unchanged(&self, path: &RepoPath, expected: &[u8]) -> Result<bool> {
+    pub fn verify_unchanged(&self, path: &RepoPath, expected: &[u8]) -> bool {
         use std::cell::RefCell;
         use std::io::Read;
 
@@ -236,20 +230,15 @@ impl DirSource {
             static VERIFY_BUF: RefCell<Vec<u8>> = const { RefCell::new(Vec::new()) };
         }
 
-        let mut file = match self.open_source(path) {
-            Ok(file) => file,
-            Err(_) => return Ok(false),
+        let Ok(mut file) = self.open_source(path) else {
+            return false;
         };
-        let metadata = match file.metadata() {
-            Ok(meta) => meta,
-            Err(_) => return Ok(false),
+        let Ok(metadata) = file.metadata() else {
+            return false;
         };
-        if !metadata.is_file() {
-            return Ok(false);
-        }
         let expected_len = expected.len();
-        if metadata.len() != expected_len as u64 {
-            return Ok(false);
+        if !metadata.is_file() || metadata.len() != expected_len as u64 {
+            return false;
         }
         VERIFY_BUF.with(|cell| {
             let mut buf = cell.borrow_mut();
@@ -279,7 +268,7 @@ impl DirSource {
                 buf.clear();
                 buf.shrink_to(256 * 1024);
             }
-            Ok(matched)
+            matched
         })
     }
 

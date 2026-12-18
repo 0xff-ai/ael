@@ -13,7 +13,6 @@ use ael_model::{
     Rule, Severity, SourceLoc,
 };
 use anyhow::Result;
-use rayon::prelude::*;
 
 use crate::bound::{BoundWorkspace, CleanSources, ImportComponentHit, ImportPrecedence};
 use crate::drift::anchors::governing_decision;
@@ -630,17 +629,12 @@ impl BoundWorkspace<'_> {
     ) {
         let files: Vec<&str> = self.index().parsed_files().collect();
         let want_audit = audit.is_some();
-        let check_file = |&file: &&str| {
+        let per_file = crate::maybe_par_map(&files, |&file| {
             let mut unavailable = want_audit.then(BTreeSet::new);
             let mut advice = want_audit.then(Vec::new);
             let findings = self.file_forbidden_imports(file, unavailable.as_mut(), advice.as_mut());
             (findings, unavailable, advice)
-        };
-        let per_file: Vec<_> = if files.len() < crate::PARALLEL_THRESHOLD {
-            files.iter().map(check_file).collect()
-        } else {
-            files.par_iter().map(check_file).collect()
-        };
+        });
         for (findings, unavailable, advice) in per_file {
             if let Some(audit) = audit.as_deref_mut() {
                 if let Some(u) = unavailable {

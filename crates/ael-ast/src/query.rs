@@ -173,6 +173,90 @@ pub fn child_name_text<'a>(node: Node<'_>, source: &'a str) -> Option<&'a str> {
     (!name.is_missing()).then(|| &source[name.byte_range()])
 }
 
+/// Define a `Copy` struct of pre-resolved named Tree-sitter `u16` kind IDs.
+///
+/// Each field defaults to looking up its own identifier name; use `field = "kind"` to override.
+#[macro_export]
+macro_rules! define_kind_ids {
+    ($vis:vis struct $name:ident { $($field:ident $(= $kind:literal)?),* $(,)? }) => {
+        #[derive(Clone, Copy)]
+        $vis struct $name {
+            $($field: u16,)*
+        }
+
+        impl $name {
+            fn new(lang: &::tree_sitter::Language) -> Self {
+                Self {
+                    $($field: $crate::define_kind_ids!(@id lang, $field $(, $kind)?),)*
+                }
+            }
+        }
+    };
+    (@id $lang:expr, $field:ident) => {
+        $lang.id_for_node_kind(stringify!($field), true)
+    };
+    (@id $lang:expr, $field:ident, $kind:literal) => {
+        $lang.id_for_node_kind($kind, true)
+    };
+}
+
+/// Iteratively walk `root` and its descendants in pre-order using a single [`tree_sitter::TreeCursor`].
+///
+/// `visit` returns `true` to descend into a node's children or `false` to skip its subtree.
+#[inline]
+pub fn walk_preorder<'tree>(root: Node<'tree>, mut visit: impl FnMut(Node<'tree>) -> bool) {
+    let mut cursor = root.walk();
+    loop {
+        let node = cursor.node();
+        if visit(node) && cursor.goto_first_child() {
+            continue;
+        }
+        if node == root {
+            return;
+        }
+        if cursor.goto_next_sibling() {
+            continue;
+        }
+        loop {
+            if !cursor.goto_parent() || cursor.node() == root {
+                return;
+            }
+            if cursor.goto_next_sibling() {
+                break;
+            }
+        }
+    }
+}
+
+/// Stateful single-level child iterator over a [`Node`] backed by one [`tree_sitter::TreeCursor`].
+pub struct ChildCursor<'tree> {
+    cursor: tree_sitter::TreeCursor<'tree>,
+    done: bool,
+}
+
+impl<'tree> ChildCursor<'tree> {
+    #[inline]
+    pub fn new(node: Node<'tree>) -> Self {
+        let mut cursor = node.walk();
+        let done = !cursor.goto_first_child();
+        Self { cursor, done }
+    }
+}
+
+impl<'tree> Iterator for ChildCursor<'tree> {
+    type Item = Node<'tree>;
+
+    #[inline]
+    fn next(&mut self) -> Option<Self::Item> {
+        if self.done {
+            return None;
+        }
+        let node = self.cursor.node();
+        self.done = !self.cursor.goto_next_sibling();
+        Some(node)
+    }
+}
+
 pub fn ancestors(node: Node<'_>) -> impl Iterator<Item = Node<'_>> {
     std::iter::successors(node.parent(), Node::parent)
 }
@@ -282,46 +366,52 @@ impl<'a> DeclSpec<'a> {
     }
 }
 
-#[derive(Default)]
-struct HashKindCache {
-    initialized: bool,
-    comment_ids: [u16; 4],
-    comment_len: usize,
-    hidden_ids: [u16; 8],
-    hidden_len: usize,
+#[derive(Clone, Copy)]
+struct KindIdSet<const N: usize> {
+    ids: [u16; N],
+    len: usize,
 }
 
-impl HashKindCache {
-    fn resolve(&mut self, language: &Language, comments: &[&str], hidden: &[&str]) {
-        if self.initialized {
-            return;
-        }
-        self.comment_len = collect_kind_ids(language, comments, &mut self.comment_ids);
-        self.hidden_len = collect_kind_ids(language, hidden, &mut self.hidden_ids);
-        self.initialized = true;
-    }
-
-    fn comments(&self) -> &[u16] {
-        &self.comment_ids[..self.comment_len]
-    }
-
-    fn hidden(&self) -> &[u16] {
-        &self.hidden_ids[..self.hidden_len]
-    }
-}
-
-fn collect_kind_ids(language: &Language, kinds: &[&str], out: &mut [u16]) -> usize {
-    let mut len = 0;
-    for &kind in kinds {
-        for named in [true, false] {
-            let id = language.id_for_node_kind(kind, named);
-            if id != 0 && !out[..len].contains(&id) && len < out.len() {
-                out[len] = id;
-                len += 1;
+impl<const N: usize> KindIdSet<N> {
+    fn from_names(language: &Language, kinds: &[&str]) -> Self {
+        let mut ids = [0u16; N];
+        let mut len = 0;
+        for &kind in kinds {
+            for named in [true, false] {
+                let id = language.id_for_node_kind(kind, named);
+                if id != 0 && !ids[..len].contains(&id) && len < N {
+                    ids[len] = id;
+                    len += 1;
+                }
             }
         }
+        Self { ids, len }
     }
-    len
+
+    #[inline]
+    fn contains(&self, id: u16) -> bool {
+        self.ids[..self.len].contains(&id)
+    }
+
+    #[inline]
+    const fn is_empty(&self) -> bool {
+        self.len == 0
+    }
+}
+
+#[derive(Clone, Copy)]
+struct HashKindIds {
+    comments: KindIdSet<8>,
+    hidden: KindIdSet<8>,
+}
+
+impl HashKindIds {
+    fn new(language: &Language, comments: &[&str], hidden: &[&str]) -> Self {
+        Self {
+            comments: KindIdSet::from_names(language, comments),
+            hidden: KindIdSet::from_names(language, hidden),
+        }
+    }
 }
 
 pub struct SpanBuilder<'a> {
@@ -331,7 +421,7 @@ pub struct SpanBuilder<'a> {
     module_path: String,
     package_paths: Vec<String>,
     source: &'a str,
-    hash_kinds: HashKindCache,
+    hash_kinds: Option<HashKindIds>,
     out: Vec<SymbolSpan>,
 }
 
@@ -367,7 +457,7 @@ impl<'a> SpanBuilder<'a> {
             module_path,
             package_paths: Vec::new(),
             source,
-            hash_kinds: HashKindCache::default(),
+            hash_kinds: None,
             out,
         }
     }
@@ -414,11 +504,13 @@ impl<'a> SpanBuilder<'a> {
         let signature_mode = (self.syntax.signature_mode)(kind);
         let module_path = spec.module_path.unwrap_or_else(|| self.module_path.clone());
         let canonical = qualify(&module_path, &spec.qualified);
-        self.hash_kinds.resolve(
-            &node.language(),
-            ALL_COMMENT_KINDS,
-            self.syntax.hidden_literal_kinds,
-        );
+        let hash_kinds = *self.hash_kinds.get_or_insert_with(|| {
+            HashKindIds::new(
+                &node.language(),
+                ALL_COMMENT_KINDS,
+                self.syntax.hidden_literal_kinds,
+            )
+        });
         let src_bytes = self.source.as_bytes();
         self.out.push(SymbolSpan {
             file: self.file.clone(),
@@ -439,13 +531,7 @@ impl<'a> SpanBuilder<'a> {
                 signature: Signature::new(spec.signature, signature_mode, || {
                     self.syntax.hash_contract.expect("contract hashing rule")(node, src_bytes)
                 }),
-                body_hash: Some(hash_ast_tokens_with_ids(
-                    node,
-                    self.source,
-                    self.hash_kinds.comments(),
-                    ALL_COMMENT_KINDS,
-                    self.hash_kinds.hidden(),
-                )),
+                body_hash: Some(hash_ast_tokens_with_ids(node, self.source, &hash_kinds)),
                 package_paths: self.package_paths.clone(),
             }),
             lang: None,
@@ -517,78 +603,49 @@ pub fn extract_comment_labels_from_tree(
     }
     let mut labels = Vec::new();
     let file = RepoPath::from_path(path);
-    let language = root.language();
-    let mut comment_ids = [0u16; 8];
-    let comment_len = collect_kind_ids(&language, syntax.comment_kinds, &mut comment_ids);
-    let comment_ids = &comment_ids[..comment_len];
-    let mut hidden_ids = [0u16; 8];
-    let hidden_len = collect_kind_ids(&language, syntax.hidden_literal_kinds, &mut hidden_ids);
-    let hidden_ids = &hidden_ids[..hidden_len];
+    let kinds = HashKindIds::new(
+        &root.language(),
+        syntax.comment_kinds,
+        syntax.hidden_literal_kinds,
+    );
 
-    let mut cursor = root.walk();
-    let mut reached_root = false;
-    while !reached_root {
-        let node = cursor.node();
-        let is_comment = comment_ids.contains(&node.kind_id());
-        if is_comment {
-            if let Some(text) = source.get(node.byte_range())
-                && memchr::memmem::find(text.as_bytes(), b"@ael-label").is_some()
-            {
-                let scope_hash = std::cell::LazyCell::new(|| {
-                    scope_node(node, syntax).map(|scope| {
-                        hash_ast_tokens_with_ids(
-                            scope,
-                            source,
-                            comment_ids,
-                            syntax.comment_kinds,
-                            hidden_ids,
-                        )
-                    })
-                });
-                for (offset, line) in text.lines().enumerate() {
-                    for rest in line.split("@ael-label").skip(1) {
-                        let Some(rest) = rest.strip_prefix(char::is_whitespace) else {
-                            continue;
-                        };
-                        let tag = rest
-                            .trim_start()
-                            .split(|ch: char| {
-                                !(ch.is_ascii_alphanumeric()
-                                    || matches!(ch, '_' | '.' | ':' | '-' | '#'))
-                            })
-                            .next()
-                            .unwrap();
-                        if !tag.is_empty() {
-                            labels.push(LabelSpan {
-                                file: file.clone(),
-                                tag: tag.to_owned(),
-                                line: node.start_position().row + 1 + offset,
-                                scope_hash: (*scope_hash).clone(),
-                            });
-                        }
+    walk_preorder(root, |node| {
+        if !kinds.comments.contains(node.kind_id()) {
+            return true;
+        }
+        if let Some(text) = source.get(node.byte_range())
+            && memchr::memmem::find(text.as_bytes(), b"@ael-label").is_some()
+        {
+            let scope_hash = std::cell::LazyCell::new(|| {
+                scope_node(node, syntax)
+                    .map(|scope| hash_ast_tokens_with_ids(scope, source, &kinds))
+            });
+            for (offset, line) in text.lines().enumerate() {
+                for rest in line.split("@ael-label").skip(1) {
+                    let Some(rest) = rest.strip_prefix(char::is_whitespace) else {
+                        continue;
+                    };
+                    let tag = rest
+                        .trim_start()
+                        .split(|ch: char| {
+                            !(ch.is_ascii_alphanumeric()
+                                || matches!(ch, '_' | '.' | ':' | '-' | '#'))
+                        })
+                        .next()
+                        .unwrap();
+                    if !tag.is_empty() {
+                        labels.push(LabelSpan {
+                            file: file.clone(),
+                            tag: tag.to_owned(),
+                            line: node.start_position().row + 1 + offset,
+                            scope_hash: (*scope_hash).clone(),
+                        });
                     }
                 }
             }
-        } else if cursor.goto_first_child() {
-            continue;
         }
-
-        if node == root {
-            break;
-        }
-        if cursor.goto_next_sibling() {
-            continue;
-        }
-        loop {
-            if !cursor.goto_parent() || cursor.node() == root {
-                reached_root = true;
-                break;
-            }
-            if cursor.goto_next_sibling() {
-                break;
-            }
-        }
-    }
+        false
+    });
     labels
 }
 
@@ -634,7 +691,7 @@ pub fn hash_token(hasher: &mut blake3::Hasher, token: &[u8]) {
 
 // Some grammars expose only quotes or a unit suffix. Keep the hidden bytes
 // between matching quotes verbatim and ignore trivia outside quotes.
-fn hash_literal(hasher: &mut blake3::Hasher, node: Node<'_>, src: &[u8], comments: &[&str]) {
+fn hash_literal(hasher: &mut blake3::Hasher, node: Node<'_>, src: &[u8], comments: &KindIdSet<8>) {
     let mut start = node.start_byte();
     let mut quoted = false;
     for child in node.children(&mut node.walk()) {
@@ -643,7 +700,7 @@ fn hash_literal(hasher: &mut blake3::Hasher, node: Node<'_>, src: &[u8], comment
         if !payload.is_empty() {
             hash_token(hasher, payload);
         }
-        if !comments.contains(&child.kind()) {
+        if !comments.contains(child.kind_id()) {
             hash_token(hasher, &src[child.byte_range()]);
             if matches!(child.kind(), "'" | "\"") {
                 quoted = !quoted;
@@ -653,26 +710,19 @@ fn hash_literal(hasher: &mut blake3::Hasher, node: Node<'_>, src: &[u8], comment
     }
 }
 
-fn hash_ast_tokens_with_ids(
-    node: Node<'_>,
-    source: &str,
-    comment_ids: &[u16],
-    comment_kinds: &[&str],
-    hidden_ids: &[u16],
-) -> String {
+fn hash_ast_tokens_with_ids(node: Node<'_>, source: &str, kinds: &HashKindIds) -> String {
     let src = source.as_bytes();
     let mut hasher = blake3::Hasher::new();
-    let mut cursor = node.walk();
-    let mut reached_root = false;
-    while !reached_root {
-        let cur = cursor.node();
+    walk_preorder(node, |cur| {
         let kind_id = cur.kind_id();
-        let descend = if comment_ids.contains(&kind_id) {
-            false
-        } else if !hidden_ids.is_empty() && cur.child_count() > 0 && hidden_ids.contains(&kind_id) {
-            hash_literal(&mut hasher, cur, src, comment_kinds);
-            false
-        } else if cur.child_count() == 0 {
+        if kinds.comments.contains(kind_id) {
+            return false;
+        }
+        if !kinds.hidden.is_empty() && cur.child_count() > 0 && kinds.hidden.contains(kind_id) {
+            hash_literal(&mut hasher, cur, src, &kinds.comments);
+            return false;
+        }
+        if cur.child_count() == 0 {
             let range = cur.byte_range();
             let bytes = &src[range.clone()];
             if !bytes.is_empty() && bytes.iter().all(|&b| b > b' ' && b < 0x7f) {
@@ -682,30 +732,10 @@ fn hash_ast_tokens_with_ids(
                     hash_token(&mut hasher, word.as_bytes());
                 }
             }
-            false
-        } else {
-            true
-        };
-
-        if descend && cursor.goto_first_child() {
-            continue;
+            return false;
         }
-        if cur == node {
-            break;
-        }
-        if cursor.goto_next_sibling() {
-            continue;
-        }
-        loop {
-            if !cursor.goto_parent() || cursor.node() == node {
-                reached_root = true;
-                break;
-            }
-            if cursor.goto_next_sibling() {
-                break;
-            }
-        }
-    }
+        true
+    });
     hasher.finalize().to_hex().to_string()
 }
 

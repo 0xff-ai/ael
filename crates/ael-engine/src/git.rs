@@ -17,7 +17,6 @@ use anyhow::{Context, Result, anyhow, bail};
 use gix::bstr::{BString, ByteSlice};
 use gix::object::tree::diff::ChangeDetached;
 use parking_lot::Mutex;
-use rayon::prelude::*;
 use rustc_hash::FxHashMap;
 use serde::{Deserialize, Serialize};
 use similar::{DiffOp, TextDiff};
@@ -237,14 +236,27 @@ fn open_fresh_index_or_empty(repo: &gix::Repository) -> Result<gix::index::File>
     }
 }
 
+fn is_indexed_input(file: &str, cfg: &IndexConfig) -> bool {
+    let builtins = ael_langs::builtins();
+    builtins
+        .language_for_path(Path::new(file))
+        .is_some_and(|meta| cfg.languages().contains(meta.id))
+        || builtins.matches_manifest_for(file, cfg.languages())
+}
+
+enum CandidateMode<'a> {
+    StatOnly,
+    Preload(&'a IndexConfig),
+    SkipVerified(&'a BTreeMap<String, Vec<u8>>),
+}
+
 /// Every in-scope regular file under `repo_root` via pure-Rust `gix` (tracked index entries plus
 /// untracked non-ignored files).
 fn gix_repo_scope_files(
     repo_root: &Path,
     repo: &gix::Repository,
     dir: &DirSource,
-    preload_config: Option<&IndexConfig>,
-    skip_verified: Option<&BTreeMap<String, Vec<u8>>>,
+    mode: CandidateMode<'_>,
 ) -> Result<(SourceSnapshot, FxHashMap<String, Vec<u8>>)> {
     let prefix = checked_prefix(repo_root, repo)?;
     let Some(prefix) = prefix else {
@@ -291,59 +303,41 @@ fn gix_repo_scope_files(
     )?;
 
     let builtins = ael_langs::builtins();
-    let inspect_candidate = |(i, bytes): (usize, Vec<u8>)| -> Result<_> {
-        let Some(file) = builtins.inventory_entry(&bytes)? else {
+    let inspected = crate::maybe_par_map_indexed(&candidates, |i, bytes| -> Result<_> {
+        let Some(file) = builtins.inventory_entry(bytes)? else {
             return Ok(None);
         };
         if !in_repo_scope(&file) {
             return Ok(None);
         }
         let is_untracked = i >= tracked_count;
-        if let Some(cfg) = preload_config
-            && (builtins
-                .language_for_path(Path::new(file.as_str()))
-                .is_some_and(|meta| cfg.languages().contains(meta.id))
-                || builtins.matches_manifest_for(&file, cfg.languages()))
-        {
-            return match dir.probe_and_read_regular_file(&file)? {
-                RegularFileProbe::Omitted => Ok(None),
-                RegularFileProbe::PresentUnloaded => {
-                    Ok(Some((file.to_string(), is_untracked, None)))
+        match mode {
+            CandidateMode::Preload(cfg) if is_indexed_input(file.as_str(), cfg) => {
+                match dir.probe_and_read_regular_file(&file)? {
+                    RegularFileProbe::Omitted => Ok(None),
+                    RegularFileProbe::PresentUnloaded => {
+                        Ok(Some((file.to_string(), is_untracked, None)))
+                    }
+                    RegularFileProbe::Present(data) => {
+                        Ok(Some((file.to_string(), is_untracked, Some(data))))
+                    }
                 }
-                RegularFileProbe::Present(data) => {
-                    Ok(Some((file.to_string(), is_untracked, Some(data))))
-                }
-            };
+            }
+            CandidateMode::SkipVerified(verified) if verified.contains_key(file.as_str()) => {
+                Ok(Some((file.to_string(), is_untracked, None)))
+            }
+            _ if dir.is_regular_file(&file)? => Ok(Some((file.to_string(), is_untracked, None))),
+            _ => Ok(None),
         }
-        if skip_verified.is_some_and(|verified| verified.contains_key(file.as_str())) {
-            return Ok(Some((file.to_string(), is_untracked, None)));
-        }
-        if dir.is_regular_file(&file)? {
-            return Ok(Some((file.to_string(), is_untracked, None)));
-        }
-        Ok(None)
-    };
-    let candidates = if candidates.len() < crate::PARALLEL_THRESHOLD {
-        candidates
-            .into_iter()
-            .enumerate()
-            .map(inspect_candidate)
-            .collect::<Vec<_>>()
-    } else {
-        candidates
-            .into_par_iter()
-            .enumerate()
-            .map(inspect_candidate)
-            .collect::<Vec<_>>()
-    };
+    });
 
-    let mut files = Vec::with_capacity(candidates.len());
+    let mut files = Vec::with_capacity(inspected.len());
     let mut untracked = BTreeSet::new();
     let mut preloaded = FxHashMap::default();
-    if preload_config.is_some() {
-        preloaded.reserve(candidates.len());
+    if matches!(mode, CandidateMode::Preload(_)) {
+        preloaded.reserve(inspected.len());
     }
-    for candidate in candidates {
+    for candidate in inspected {
         if let Some((file, is_untracked, data)) = candidate? {
             if is_untracked {
                 untracked.insert(file.clone());
@@ -464,7 +458,13 @@ impl WorktreeSource {
         let current_inventory = match self.repo {
             Some(repo) => {
                 let repo = repo.to_thread_local();
-                gix_repo_scope_files(&root, &repo, &verify_dir, None, Some(&bytes))?.0
+                gix_repo_scope_files(
+                    &root,
+                    &repo,
+                    &verify_dir,
+                    CandidateMode::SkipVerified(&bytes),
+                )?
+                .0
             }
             None => SourceSnapshot::from(verify_dir.repo_files()?),
         };
@@ -478,10 +478,7 @@ impl WorktreeSource {
                 .transpose()?;
             let relevant = |file: &str| {
                 config.is_none_or(|cfg| {
-                    ael_langs::builtins()
-                        .language_for_path(Path::new(file))
-                        .is_some_and(|meta| cfg.languages().contains(meta.id))
-                        || ael_langs::builtins().matches_manifest_for(file, cfg.languages())
+                    is_indexed_input(file, cfg)
                         || assets.as_ref().is_some_and(|set| set.is_match(file))
                 })
             };
@@ -498,23 +495,16 @@ impl WorktreeSource {
                     .any(|p| relevant(p));
             anyhow::ensure!(!changed, WorktreeChanged("inventory".into()));
         }
-        let check_bytes = |(path, captured): (&String, &Vec<u8>)| -> Result<()> {
-            let repo_path = RepoPath::new(path);
-            let unchanged = verify_dir
-                .verify_unchanged(&repo_path, captured)
-                .with_context(|| WorktreeChanged(path.clone()))?;
-            anyhow::ensure!(unchanged, WorktreeChanged(path.clone()));
+        crate::maybe_par_try_for_each(&bytes, bytes.len(), |(path, captured)| {
+            anyhow::ensure!(
+                verify_dir.verify_unchanged(&RepoPath::new(path), captured),
+                WorktreeChanged(path.clone())
+            );
             Ok(())
-        };
-        if bytes.len() < crate::PARALLEL_THRESHOLD {
-            for item in &bytes {
-                check_bytes(item)?;
-            }
-        } else {
-            bytes.par_iter().try_for_each(check_bytes)?;
-        }
+        })?;
         let probes = self.probes.into_inner();
-        let check_probe = |(path, status): (RepoPath, ProbeStatus)| -> Result<()> {
+        let probe_len = probes.len();
+        crate::maybe_par_try_for_each(probes, probe_len, |(path, status)| {
             let actual = if current_inventory.files.contains(&path) {
                 ProbeStatus::Enumerated
             } else {
@@ -525,14 +515,7 @@ impl WorktreeSource {
             };
             anyhow::ensure!(actual == status, WorktreeChanged(path.to_string()));
             Ok(())
-        };
-        if probes.len() >= crate::PARALLEL_THRESHOLD {
-            probes.into_par_iter().try_for_each(check_probe)?;
-        } else {
-            for item in probes {
-                check_probe(item)?;
-            }
-        }
+        })?;
         for (path, exists) in self.directories.into_inner() {
             anyhow::ensure!(
                 verify_dir.dir_exists(&path)? == exists,
@@ -618,14 +601,13 @@ pub(crate) struct RevisionTreeSource {
 
 impl RevisionTreeSource {
     fn with_repo<T>(&self, f: impl FnOnce(&gix::Repository) -> Result<T>) -> Result<T> {
-        let mut repo = self.handles.lock().pop().unwrap_or_else(|| {
+        let repo = self.handles.lock().pop().unwrap_or_else(|| {
             let mut local = self.repo.to_thread_local();
             local.object_cache_size_if_unset(4 * 1024 * 1024);
             local
         });
         let result = f(&repo);
         // Keep the repository handle (and its pack delta cache) for subsequent reads on this pool.
-        let _ = &mut repo;
         self.handles.lock().push(repo);
         result
     }
@@ -715,8 +697,8 @@ impl GitRepo<'_> {
                 None,
             ),
             Some(repo) => {
-                let (inventory, preloaded) =
-                    gix_repo_scope_files(self.root, &repo, &dir, preload_config, None)?;
+                let mode = preload_config.map_or(CandidateMode::StatOnly, CandidateMode::Preload);
+                let (inventory, preloaded) = gix_repo_scope_files(self.root, &repo, &dir, mode)?;
                 (inventory, preloaded, Some(repo.into_sync()))
             }
         };

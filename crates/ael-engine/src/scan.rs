@@ -7,7 +7,6 @@ use std::path::Path;
 use ael_ast::CoreFileView;
 use ael_ast::paths::dir_of;
 use ael_ast::{ImportMention, SymbolIndex, SymbolSpan, normalize_repo_path};
-use rayon::prelude::*;
 use serde::{Deserialize, Serialize};
 
 use crate::bound::BoundWorkspace;
@@ -638,19 +637,7 @@ impl RepoScan {
             }
             (src_grp.as_str(), externals, links, dst_groups)
         };
-        let per_file: Vec<_> = if scope.files.len() < crate::PARALLEL_THRESHOLD {
-            scope
-                .files
-                .iter()
-                .map(|&file| (file, resolve_file(file)))
-                .collect()
-        } else {
-            scope
-                .files
-                .par_iter()
-                .map(|&file| (file, resolve_file(file)))
-                .collect()
-        };
+        let per_file = crate::maybe_par_map(&scope.files, |&file| (file, resolve_file(file)));
 
         for (file, (src_grp, externals, links, dst_groups)) in per_file {
             if !externals.is_empty() {

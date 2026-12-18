@@ -226,6 +226,15 @@ impl std::fmt::Debug for SymbolIndex {
 
 const PARALLEL_THRESHOLD: usize = 16;
 
+#[inline]
+fn maybe_par_map<T: Sync, U: Send>(items: &[T], f: impl Fn(&T) -> U + Sync + Send) -> Vec<U> {
+    if items.len() < PARALLEL_THRESHOLD {
+        items.iter().map(f).collect()
+    } else {
+        items.par_iter().map(f).collect()
+    }
+}
+
 impl SymbolIndex {
     pub const fn registry(&self) -> &'static Registry {
         self.registry
@@ -459,21 +468,11 @@ impl SymbolIndex {
             };
             Ok(lowered.map(|value| PreparedInput::Source(value, mode)))
         };
-        let prepare_entry =
-            |entry: &SourceEntry| prepare(entry).with_context(|| format!("loading {}", entry.path));
-        let prepared = if entries.len() < PARALLEL_THRESHOLD {
-            entries
-                .iter()
-                .map(prepare_entry)
-                .collect::<Result<Vec<_>>>()?
-        } else {
-            entries
-                .par_iter()
-                .map(prepare_entry)
-                .collect::<Vec<_>>()
-                .into_iter()
-                .collect::<Result<Vec<_>>>()?
-        };
+        let prepared = maybe_par_map(&entries, |entry| {
+            prepare(entry).with_context(|| format!("loading {}", entry.path))
+        })
+        .into_iter()
+        .collect::<Result<Vec<_>>>()?;
         self.insert_batch(prepared.into_iter().flatten().collect());
         self.refresh_probes(source);
         Ok(())
@@ -493,35 +492,28 @@ impl SymbolIndex {
             .0
             .into_inner()
             .unwrap();
+        let file_candidates = |spans: &Arc<[SymbolSpan]>| {
+            let mut local = Vec::new();
+            for span in spans.iter().filter(|span| span.is_import()) {
+                if let Some(slot) = self.slot(span) {
+                    local.extend(slot.probe_candidates(self.view(slot.meta().id), span));
+                }
+            }
+            local
+        };
         if self.spans.by_file.len() >= PARALLEL_THRESHOLD {
-            let discovered: Vec<Vec<String>> = self
+            let discovered: Vec<_> = self
                 .spans
                 .by_file
                 .par_iter()
-                .map(|(_, spans)| {
-                    let mut local = Vec::new();
-                    for span in spans.iter().filter(|span| span.is_import()) {
-                        if let Some(slot) = self.slot(span) {
-                            local.extend(slot.probe_candidates(self.view(slot.meta().id), span));
-                        }
-                    }
-                    local
-                })
+                .map(|(_, spans)| file_candidates(spans))
                 .collect();
             for batch in discovered {
                 paths.extend(batch);
             }
         } else {
-            for span in self
-                .spans
-                .by_file
-                .values()
-                .flat_map(|spans| spans.iter())
-                .filter(|span| span.is_import())
-            {
-                if let Some(slot) = self.slot(span) {
-                    paths.extend(slot.probe_candidates(self.view(slot.meta().id), span));
-                }
+            for spans in self.spans.by_file.values() {
+                paths.extend(file_candidates(spans));
             }
         }
         let has_dynamic_probers = self
@@ -604,11 +596,10 @@ impl SymbolIndex {
             }
             self.prepare_update(&update.path, &update.bytes, update.mode, cache)
         };
-        let prepared: Vec<_> = if updates.len() < PARALLEL_THRESHOLD {
-            updates.iter().filter_map(prepare).collect()
-        } else {
-            updates.par_iter().filter_map(prepare).collect()
-        };
+        let prepared = maybe_par_map(updates, prepare)
+            .into_iter()
+            .flatten()
+            .collect();
         self.insert_batch(prepared);
     }
 

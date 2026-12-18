@@ -13,7 +13,6 @@ use ael_ast::paths::dir_of;
 use ael_ast::{IgnoreFilter, SymbolIndex, normalize_repo_path};
 use ael_model::{EntityKey, EntityKind, Graph, Workspace};
 use itertools::Itertools as _;
-use rayon::prelude::*;
 use serde::{Deserialize, Serialize};
 
 use crate::bound::BoundWorkspace;
@@ -864,17 +863,7 @@ impl VetReport {
             }
             (has_transitive_includes, src_owners, links, span_hits)
         };
-        let per_file: Vec<_> = if parsed_files.len() < crate::PARALLEL_THRESHOLD {
-            parsed_files
-                .iter()
-                .map(|&file| (file, resolve_file(file)))
-                .collect()
-        } else {
-            parsed_files
-                .par_iter()
-                .map(|&file| (file, resolve_file(file)))
-                .collect()
-        };
+        let per_file = crate::maybe_par_map(&parsed_files, |&file| (file, resolve_file(file)));
 
         for (file, (has_transitive_includes, src_owners, links, span_hits)) in per_file {
             direct_file_links.extend(links);

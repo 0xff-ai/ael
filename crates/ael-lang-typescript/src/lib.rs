@@ -8,7 +8,7 @@ use std::path::Path;
 use std::str::Chars;
 use std::sync::{Arc, LazyLock, OnceLock};
 
-use tree_sitter::{Language as TsLanguage, Node, Tree};
+use tree_sitter::{Node, Tree};
 use tree_sitter_typescript::{LANGUAGE_TSX, LANGUAGE_TYPESCRIPT};
 
 use ael_ast::core::{
@@ -22,7 +22,7 @@ use ael_ast::model::{
 use ael_ast::paths::{dir_of, normalize_rel_path, normalize_repo_path};
 use ael_ast::query::{
     DeclSpec, SpanBuilder, has_child_text, hash_token, node_header_before, path_module_parts,
-    strip_quotes,
+    strip_quotes, walk_preorder,
 };
 use ael_ast::resolve::{LookupMode, ResolutionIssue, ResolutionOutcome, Tier};
 use ael_project_npm::{self as shared_npm, NPM_MODEL_ID, NpmModel};
@@ -101,58 +101,47 @@ impl<'a> ImportResolveCtx<'a> {
     }
 }
 
-#[derive(Clone, Copy)]
-struct TsKindIds {
-    function_declaration: u16,
-    generator_function_declaration: u16,
-    lexical_declaration: u16,
-    variable_declaration: u16,
-    class_declaration: u16,
-    abstract_class_declaration: u16,
-    class_body: u16,
-    method_definition: u16,
-    abstract_method_signature: u16,
-    public_field_definition: u16,
-    interface_declaration: u16,
-    type_alias_declaration: u16,
-    enum_declaration: u16,
-    import_statement: u16,
-    export_statement: u16,
-    import_require_clause: u16,
-    call_expression: u16,
-    identifier: u16,
-    type_identifier: u16,
-    string: u16,
-    template_string: u16,
-    import_expr: u16,
+ael_ast::define_kind_ids! {
+    struct TsKindIds {
+        function_declaration,
+        generator_function_declaration,
+        lexical_declaration,
+        variable_declaration,
+        class_declaration,
+        abstract_class_declaration,
+        class_body,
+        method_definition,
+        abstract_method_signature,
+        public_field_definition,
+        interface_declaration,
+        type_alias_declaration,
+        enum_declaration,
+        import_statement,
+        export_statement,
+        import_require_clause,
+        call_expression,
+        identifier,
+        type_identifier,
+        string,
+        template_string,
+        import_expr = "import",
+    }
 }
 
 impl TsKindIds {
-    fn new(lang: &TsLanguage) -> Self {
-        let named = |k| lang.id_for_node_kind(k, true);
-        Self {
-            function_declaration: named("function_declaration"),
-            generator_function_declaration: named("generator_function_declaration"),
-            lexical_declaration: named("lexical_declaration"),
-            variable_declaration: named("variable_declaration"),
-            class_declaration: named("class_declaration"),
-            abstract_class_declaration: named("abstract_class_declaration"),
-            class_body: named("class_body"),
-            method_definition: named("method_definition"),
-            abstract_method_signature: named("abstract_method_signature"),
-            public_field_definition: named("public_field_definition"),
-            interface_declaration: named("interface_declaration"),
-            type_alias_declaration: named("type_alias_declaration"),
-            enum_declaration: named("enum_declaration"),
-            import_statement: named("import_statement"),
-            export_statement: named("export_statement"),
-            import_require_clause: named("import_require_clause"),
-            call_expression: named("call_expression"),
-            identifier: named("identifier"),
-            type_identifier: named("type_identifier"),
-            string: named("string"),
-            template_string: named("template_string"),
-            import_expr: named("import"),
+    fn top_decl_shape(&self, kind_id: u16) -> Option<(DeclKind, u16, &'static str)> {
+        if kind_id == self.function_declaration || kind_id == self.generator_function_declaration {
+            Some((DeclKind::Function, self.identifier, "body"))
+        } else if kind_id == self.class_declaration || kind_id == self.abstract_class_declaration {
+            Some((DeclKind::Class, self.type_identifier, "body"))
+        } else if kind_id == self.interface_declaration {
+            Some((DeclKind::Interface, self.type_identifier, "body"))
+        } else if kind_id == self.type_alias_declaration {
+            Some((DeclKind::TypeAlias, self.type_identifier, "value"))
+        } else if kind_id == self.enum_declaration {
+            Some((DeclKind::Enum, self.identifier, "body"))
+        } else {
+            None
         }
     }
 }
@@ -251,10 +240,7 @@ fn scan_ts_nested_calls(
     require_scopes: &mut RequireScopes,
     out: &mut SpanBuilder<'_>,
 ) {
-    let mut cursor = root.walk();
-    let mut reached_root = false;
-    while !reached_root {
-        let node = cursor.node();
+    walk_preorder(root, |node| {
         let kind_id = node.kind_id();
         if kind_id == ids.import_require_clause {
             if let Some(source_node) = node
@@ -281,26 +267,8 @@ fn scan_ts_nested_calls(
                 }
             }
         }
-
-        if cursor.goto_first_child() {
-            continue;
-        }
-        if node == root {
-            break;
-        }
-        if cursor.goto_next_sibling() {
-            continue;
-        }
-        loop {
-            if !cursor.goto_parent() || cursor.node() == root {
-                reached_root = true;
-                break;
-            }
-            if cursor.goto_next_sibling() {
-                break;
-            }
-        }
-    }
+        true
+    });
 }
 
 fn extract_ts_top_decl(
@@ -316,41 +284,9 @@ fn extract_ts_top_decl(
         extract_ts_var_decl(node, exported, functions, out);
         return;
     }
-    let (kind, expected_name_kind, body) =
-        if kind_id == ids.function_declaration || kind_id == ids.generator_function_declaration {
-            (
-                DeclKind::Function,
-                ids.identifier,
-                node.child_by_field_name("body"),
-            )
-        } else if kind_id == ids.class_declaration || kind_id == ids.abstract_class_declaration {
-            (
-                DeclKind::Class,
-                ids.type_identifier,
-                node.child_by_field_name("body"),
-            )
-        } else if kind_id == ids.interface_declaration {
-            (
-                DeclKind::Interface,
-                ids.type_identifier,
-                node.child_by_field_name("body"),
-            )
-        } else if kind_id == ids.type_alias_declaration {
-            (
-                DeclKind::TypeAlias,
-                ids.type_identifier,
-                node.child_by_field_name("value"),
-            )
-        } else if kind_id == ids.enum_declaration {
-            (
-                DeclKind::Enum,
-                ids.identifier,
-                node.child_by_field_name("body"),
-            )
-        } else {
-            return;
-        };
-
+    let Some((kind, expected_name_kind, body_field)) = ids.top_decl_shape(kind_id) else {
+        return;
+    };
     let Some(name_node) = node
         .child_by_field_name("name")
         .filter(|n| n.kind_id() == expected_name_kind)
@@ -363,6 +299,7 @@ fn extract_ts_top_decl(
     if kind == DeclKind::Function {
         functions.insert(name.to_owned());
     }
+    let body = node.child_by_field_name(body_field);
     let sig = node_header_before(node, src, body);
     out.push_decl(
         DeclSpec::new(node, kind, name)
@@ -379,7 +316,9 @@ fn extract_ts_top_decl(
             let is_method = mk == ids.method_definition || mk == ids.abstract_method_signature;
             if is_method || mk == ids.public_field_definition {
                 let member_name = member.child_by_field_name("name");
-                if let Some(decl) = class_member(member, member_name, src, is_method) {
+                if let Some(decl) =
+                    class_member(member, member_name, name, exported, src, is_method)
+                {
                     out.push_decl(decl);
                 }
             }
@@ -1159,17 +1098,14 @@ impl TypeScriptExports {
     }
 }
 
-fn resolve_module(
-    index: &Cx<'_>,
-    from_file: &str,
+fn visit_ts_candidates<T>(
     target: &str,
     type_only: bool,
-) -> Option<String> {
+    mut visit: impl FnMut(&str) -> std::ops::ControlFlow<T>,
+) -> Option<T> {
+    use std::ops::ControlFlow::Break;
+
     let raw = normalize_repo_path(target);
-    let matches = |candidate: &str| {
-        candidate != from_file
-            && (index.files.contains_production(candidate) || index.has_slot_file(candidate))
-    };
     let mut buf = String::with_capacity(raw.len() + 12);
     let extensions = TYPESCRIPT_META.extensions.iter().copied().chain(["d.ts"]);
     if raw.is_empty() {
@@ -1177,8 +1113,8 @@ fn resolve_module(
             buf.clear();
             buf.push_str("index.");
             buf.push_str(ext);
-            if matches(&buf) {
-                return Some(buf);
+            if let Break(hit) = visit(&buf) {
+                return Some(hit);
             }
         }
         return None;
@@ -1197,34 +1133,44 @@ fn resolve_module(
             buf.push_str(stem);
             buf.push('.');
             buf.push_str(cand_ext);
-            if matches(&buf) {
-                return Some(buf);
+            if let Break(hit) = visit(&buf) {
+                return Some(hit);
             }
         }
         return None;
     }
-    if matches(&raw) {
-        return Some(raw.into_owned());
+    if let Break(hit) = visit(&raw) {
+        return Some(hit);
     }
-    for ext in extensions.clone() {
-        buf.clear();
-        buf.push_str(&raw);
-        buf.push('.');
-        buf.push_str(ext);
-        if matches(&buf) {
-            return Some(buf);
-        }
-    }
-    for ext in extensions {
-        buf.clear();
-        buf.push_str(&raw);
-        buf.push_str("/index.");
-        buf.push_str(ext);
-        if matches(&buf) {
-            return Some(buf);
+    for sep in [".", "/index."] {
+        for ext in extensions.clone() {
+            buf.clear();
+            buf.push_str(&raw);
+            buf.push_str(sep);
+            buf.push_str(ext);
+            if let Break(hit) = visit(&buf) {
+                return Some(hit);
+            }
         }
     }
     None
+}
+
+fn resolve_module(
+    index: &Cx<'_>,
+    from_file: &str,
+    target: &str,
+    type_only: bool,
+) -> Option<String> {
+    visit_ts_candidates(target, type_only, |candidate| {
+        if candidate != from_file
+            && (index.files.contains_production(candidate) || index.has_slot_file(candidate))
+        {
+            std::ops::ControlFlow::Break(candidate.to_owned())
+        } else {
+            std::ops::ControlFlow::Continue(())
+        }
+    })
 }
 
 fn ts_extension_map(
@@ -1484,40 +1430,12 @@ pub(crate) fn ts_import_candidates(ts_path: &str) -> Vec<String> {
 }
 
 fn ts_request_candidates(ts_path: &str, type_only: bool) -> Vec<String> {
-    let raw = normalize_repo_path(ts_path);
-    let extensions = TYPESCRIPT_META.extensions.iter().copied().chain(["d.ts"]);
-    if raw.is_empty() {
-        return extensions.map(|ext| format!("index.{ext}")).collect();
-    }
-    if let Some(candidates) = raw.rsplit_once('.').and_then(|(stem, ext)| {
-        let (sources, declaration, scripts): (&[_], _, &[_]) = match ext {
-            "js" => (&["ts", "tsx"], "d.ts", &["js", "jsx"]),
-            "jsx" => (&["tsx", "ts"], "d.ts", &["jsx", "js"]),
-            "mjs" => (&["mts"], "d.mts", &["mjs"]),
-            "cjs" => (&["cts"], "d.cts", &["cjs"]),
-            "ts" => (&["ts"], "d.ts", &[]),
-            "tsx" => (&["tsx"], "d.ts", &[]),
-            "mts" => (&["mts"], "d.mts", &[]),
-            "cts" => (&["cts"], "d.cts", &[]),
-            _ => return None,
-        };
-        Some(
-            sources
-                .iter()
-                .copied()
-                .chain(type_only.then_some(declaration))
-                .chain(scripts.iter().copied())
-                .chain((!type_only).then_some(declaration))
-                .map(|ext| format!("{stem}.{ext}"))
-                .collect(),
-        )
-    }) {
-        return candidates;
-    }
-    std::iter::once(raw.to_string())
-        .chain(extensions.clone().map(|ext| format!("{raw}.{ext}")))
-        .chain(extensions.map(|ext| format!("{raw}/index.{ext}")))
-        .collect()
+    let mut out = Vec::new();
+    let _: Option<()> = visit_ts_candidates(ts_path, type_only, |candidate| {
+        out.push(candidate.to_owned());
+        std::ops::ControlFlow::Continue(())
+    });
+    out
 }
 
 fn is_tsx(path: &Path) -> bool {
@@ -1542,18 +1460,6 @@ fn ts_module(path: &Path) -> String {
         parts.push(stem);
     }
     parts.join("::")
-}
-
-fn ts_top_level_exported(node: Node<'_>) -> Option<bool> {
-    let parent = node.parent()?;
-    match parent.kind() {
-        "program" => Some(false),
-        "export_statement" => parent
-            .parent()
-            .filter(|gp| gp.kind() == "program")
-            .map(|_| true),
-        _ => None,
-    }
 }
 
 fn extract_ts_var_decl(
@@ -1603,15 +1509,11 @@ fn extract_ts_var_decl(
 fn class_member<'a>(
     member: Node<'a>,
     name_node: Option<Node<'a>>,
+    class_name: &str,
+    exported: bool,
     src: &'a [u8],
     method: bool,
 ) -> Option<DeclSpec<'a>> {
-    let body = member.parent().filter(|p| p.kind() == "class_body")?;
-    let class = body
-        .parent()
-        .filter(|p| matches!(p.kind(), "class_declaration" | "abstract_class_declaration"))?;
-    let exported = ts_top_level_exported(class)?;
-    let class_name = class.child_by_field_name("name")?.utf8_text(src).ok()?;
     let name = name_node?.utf8_text(src).ok()?;
     let private = name.starts_with('#')
         || has_child_text(member, src, "accessibility_modifier", |t| {
