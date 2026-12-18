@@ -88,12 +88,6 @@ struct PnpmWorkspace {
     packages: Vec<String>,
 }
 
-fn parse_pnpm_workspace_packages(yaml: &str) -> Result<Vec<String>, String> {
-    serde_saphyr::from_str::<PnpmWorkspace>(yaml)
-        .map(|w| w.packages)
-        .map_err(|e| e.to_string())
-}
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct NpmPackageRef<'a> {
     pub name: &'a str,
@@ -274,7 +268,9 @@ impl ProjectModel for NpmModel {
                     }
                 }
                 "pnpm-workspace.yaml" => {
-                    data.pnpm_workspace_globs = Some(parse_pnpm_workspace_packages(source?)?)
+                    let parsed = serde_saphyr::from_str::<PnpmWorkspace>(source?)
+                        .map_err(|e| e.to_string())?;
+                    data.pnpm_workspace_globs = Some(parsed.packages);
                 }
                 _ => {
                     data.ts_configs.insert(path.to_string(), source?.into());

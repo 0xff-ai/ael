@@ -37,23 +37,6 @@ pub enum LanguageMaturity {
 
 pub use crate::core::{CatalogBindError, LanguageId, LanguageMeta};
 
-/// Report the first extension collision in catalog order.
-pub fn validate_unique_extensions(metas: &[&LanguageMeta]) -> Result<(), CatalogBindError> {
-    let mut owners = BTreeMap::new();
-    for meta in metas {
-        for &extension in meta.extensions {
-            if let Some(first) = owners.insert(extension, meta.id) {
-                return Err(CatalogBindError::DuplicateExtension {
-                    extension,
-                    first,
-                    second: meta.id,
-                });
-            }
-        }
-    }
-    Ok(())
-}
-
 /// Adapters selected for a workspace from a specific [`crate::core::Registry`].
 #[derive(Clone)]
 pub struct EnabledLanguages {
@@ -970,41 +953,4 @@ pub struct LabelSpan {
     /// (enclosing callable, or the immediately following declaration/statement when placed
     /// above a top-level item). Used to detect modifications to labeled critical sections.
     pub scope_hash: Option<String>,
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn extension_owners() {
-        let first = LanguageMeta {
-            id: LanguageId::new("first"),
-            display_name: "First",
-            code_fence_tag: "first",
-            extensions: &["h", "lua"],
-            exact_filenames: &[],
-            dir_entry_suffixes: &[],
-            accepts_dot_anchor_separator: false,
-            accepts_source_roots: false,
-            collapse_build_variants: false,
-            label_comment_forms: &[],
-            notes: &[],
-            capabilities: LanguageCapabilities {
-                symbol_level_imports: false,
-                has_transitive_includes: false,
-                flat_namespace: false,
-                precedent_requires_all_names: false,
-            },
-            conventions: crate::core::CoreLanguageConventions::EMPTY,
-            maturity: LanguageMaturity::Stable,
-        };
-        let mut second = first;
-        second.id = LanguageId::new("other");
-        let error = validate_unique_extensions(&[&first, &second]).unwrap_err();
-        let CatalogBindError::DuplicateExtension { extension, .. } = error else {
-            panic!()
-        };
-        assert_eq!(extension, "h");
-    }
 }

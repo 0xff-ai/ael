@@ -137,15 +137,33 @@ fn language_capabilities() {
 
 #[test]
 fn extension_owners() {
+    struct Stub(&'static LanguageMeta);
+    impl Language for Stub {
+        type FileData = ();
+        type State = ();
+        fn meta(&self) -> &'static LanguageMeta {
+            self.0
+        }
+        fn parse(&self, _: &RepoPath, _: &[u8]) -> ParsedFile<()> {
+            unreachable!("extension collision test never parses files")
+        }
+    }
+
     let mut first = *ael_langs::builtins().languages().next().unwrap();
     first.extensions = &["h", "lua"];
     let mut second = first;
     second.id = LanguageId::new("other");
-    let error = validate_unique_extensions(&[&first, &second]).unwrap_err();
+    second.extensions = &["H"];
+    let mut builder = RegistryBuilder::new();
+    builder.language(Stub(Box::leak(Box::new(first))));
+    builder.language(Stub(Box::leak(Box::new(second))));
+    let registry = builder.build();
+    let ids = BTreeSet::from([first.id, second.id]);
+    let error = registry.select(ids).unwrap_err();
     let CatalogBindError::DuplicateExtension { extension, .. } = error else {
         panic!()
     };
-    assert_eq!(extension, "h");
+    assert_eq!(extension, "H");
 }
 
 #[test]

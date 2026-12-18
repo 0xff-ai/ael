@@ -218,53 +218,36 @@ pub(crate) fn find_pinned_symbol<'a, V: PinnedInFile>(
     }
 }
 
-/// Pin entry builder for a resolved [`SymbolSpan`] under a specific pin scheme.
-pub(crate) struct PinEntry;
+pub(crate) fn pin_symbol(span: &SymbolSpan, scheme: u32) -> (String, PinnedSymbol) {
+    let canonical = span.canonical_name().into_owned();
+    let signature_hash = signature_hash(span, scheme);
+    let body_hash = span.body_hash().map(str::to_owned);
+    (
+        canonical,
+        PinnedSymbol {
+            file: span.file.as_str().to_string(),
+            signature_hash,
+            body_hash,
+        },
+    )
+}
 
-impl PinEntry {
-    pub(crate) fn symbol(span: &SymbolSpan) -> (String, PinnedSymbol) {
-        Self::symbol_for_scheme(span, CURRENT_PIN_SCHEME)
-    }
-
-    pub(crate) fn symbol_for_scheme(span: &SymbolSpan, scheme: u32) -> (String, PinnedSymbol) {
-        let canonical = span.canonical_name().into_owned();
-        let signature_hash = signature_hash(span, scheme);
-        let body_hash = span.body_hash().map(str::to_owned);
-        (
-            canonical,
-            PinnedSymbol {
-                file: span.file.as_str().to_string(),
-                signature_hash,
-                body_hash,
-            },
-        )
-    }
-
-    pub(crate) fn signature(span: &SymbolSpan) -> (String, PinnedSignature) {
-        Self::signature_for_scheme(span, CURRENT_PIN_SCHEME)
-    }
-
-    pub(crate) fn signature_for_scheme(
-        span: &SymbolSpan,
-        scheme: u32,
-    ) -> (String, PinnedSignature) {
-        let canonical = span.canonical_name().into_owned();
-        let header_hash = if scheme == CURRENT_PIN_SCHEME
-            && span.signature_mode() == Some(SignatureMode::Contract)
-        {
+pub(crate) fn pin_signature(span: &SymbolSpan, scheme: u32) -> (String, PinnedSignature) {
+    let canonical = span.canonical_name().into_owned();
+    let header_hash =
+        if scheme == CURRENT_PIN_SCHEME && span.signature_mode() == Some(SignatureMode::Contract) {
             span.signature_hash_for_scheme(ael_ast::PinScheme::Legacy)
         } else {
             None
         };
-        (
-            canonical,
-            PinnedSignature {
-                header_hash,
-                file: span.file.as_str().to_string(),
-                signature_hash: signature_hash(span, scheme),
-            },
-        )
-    }
+    (
+        canonical,
+        PinnedSignature {
+            header_hash,
+            file: span.file.as_str().to_string(),
+            signature_hash: signature_hash(span, scheme),
+        },
+    )
 }
 
 pub(super) fn pin_targets(
@@ -838,7 +821,7 @@ impl BoundWorkspace<'_> {
                         projection.insert(
                             &entity.key,
                             &mut entry.signatures,
-                            PinEntry::signature_for_scheme(span, scheme),
+                            pin_signature(span, scheme),
                         );
                     } else {
                         projection
@@ -870,7 +853,7 @@ impl BoundWorkspace<'_> {
                                 projection.insert(
                                     &entity.key,
                                     &mut entry.verifier_symbols,
-                                    PinEntry::symbol_for_scheme(span, scheme),
+                                    pin_symbol(span, scheme),
                                 );
                             } else {
                                 projection

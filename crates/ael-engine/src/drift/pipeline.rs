@@ -16,7 +16,7 @@ use crate::drift::git_drift::{
     DiffDriftResult, InvariantProvenance, PinnedChange, PinnedChangeKind, PinnedChangeStatus,
     changed_signature_spans,
 };
-use crate::drift::pin::{LabelKey, PinEntry, find_pinned_symbol};
+use crate::drift::pin::{LabelKey, find_pinned_symbol, pin_signature};
 use crate::drift::workspace::{ForbiddenBoundary, unavailable_probe};
 use crate::git::{ChangedLines, DiffTarget, GitRepo, GitRev};
 use crate::spec_fs::PINS_REL_PATH;
@@ -444,13 +444,10 @@ impl<'a> SignatureChange<'a> {
             return false;
         };
         let span = self.span;
-        if pin.scheme == CURRENT_PIN_SCHEME {
-            *saved == PinEntry::signature(span).1
-        } else {
-            // A legacy header cannot attest to a changed contract.
-            span.signature_mode() == Some(ael_ast::SignatureMode::Header)
-                && *saved == PinEntry::signature_for_scheme(span, pin.scheme).1
-        }
+        // A legacy header cannot attest to a changed contract.
+        (pin.scheme == CURRENT_PIN_SCHEME
+            || span.signature_mode() == Some(ael_ast::SignatureMode::Header))
+            && *saved == pin_signature(span, pin.scheme).1
     }
 
     fn diagnostic(&self, base: &GitRev) -> Diagnostic {

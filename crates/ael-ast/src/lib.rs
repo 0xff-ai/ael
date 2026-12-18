@@ -30,7 +30,6 @@ pub use crate::model::{
     LanguageCapabilities, LanguageId, LanguageMaturity, LanguageMeta, LineSpan, MappingProvenance,
     NamedImport, PinScheme, RepoPath, ResolvedExternalImport, ResolvedImportTarget, SchemeHashes,
     SignatureMode, SourceRootHint, SymbolDetails, SymbolKind, SymbolSpan, TypeOnlyOrigin,
-    validate_unique_extensions,
 };
 pub use crate::paths::{
     CompiledGlobSet, EXCLUDED_DIRS, IgnoreFilter, dir_of, escape_glob_path, glob_matches,

@@ -20,7 +20,8 @@ use crate::bound::{AnchorResolution, BoundWorkspace};
 use crate::drift::anchors::diff_label_scope_hashes;
 use crate::drift::effective_ignore_filter;
 use crate::drift::pin::{
-    LabelKey, PinEntry, ast_pin_scheme, blake3_hex, find_pinned_symbol, pin_targets,
+    LabelKey, ast_pin_scheme, blake3_hex, find_pinned_symbol, pin_signature, pin_symbol,
+    pin_targets,
 };
 use crate::drift::pipeline::{ChangeEvidence, SemanticChange, SemanticChanges, SignatureChange};
 use crate::drift::workspace::{CodeDriftComparer, DriftMode, ForbiddenImports};
@@ -368,7 +369,7 @@ impl<'a> BaseEntityReview<'a> {
                 }
                 continue;
             };
-            if PinEntry::signature_for_scheme(span, self.base_scheme).1 != *saved {
+            if pin_signature(span, self.base_scheme).1 != *saved {
                 let change =
                     SemanticChange::Signature(SignatureChange::new(span, &self.display_key));
                 SemanticChanges::single(change).apply_diff_policy(
@@ -396,8 +397,7 @@ impl<'a> BaseEntityReview<'a> {
             .collect();
         for (base_canonical, base_sym) in &self.base_entry.verifier_symbols {
             if let Some(span) = matched_symbol(&resolved, base_canonical, &base_sym.file) {
-                let (live_canonical, live_pinned) =
-                    PinEntry::symbol_for_scheme(span, self.base_scheme);
+                let (live_canonical, live_pinned) = pin_symbol(span, self.base_scheme);
                 if live_pinned == *base_sym {
                     // Unchanged or clean restoration to the base pin fingerprint.
                     continue;
@@ -412,7 +412,7 @@ impl<'a> BaseEntityReview<'a> {
                         .zip(head_pinned_sym)
                         .is_some_and(|(pin, saved)| {
                             if pin.scheme == CURRENT_PIN_SCHEME {
-                                *saved == PinEntry::symbol(span).1
+                                *saved == pin_symbol(span, CURRENT_PIN_SCHEME).1
                             } else {
                                 pin.scheme == self.base_scheme && *saved == live_pinned
                             }
