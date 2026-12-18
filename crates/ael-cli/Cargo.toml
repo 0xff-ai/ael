@@ -35,6 +35,7 @@ indicatif.workspace = true
 inquire.workspace = true
 itertools.workspace = true
 owo-colors.workspace = true
+rayon.workspace = true
 reqwest.workspace = true
 serde.workspace = true
 serde_json.workspace = true
@@ -44,10 +45,12 @@ tempfile.workspace = true
 tokio = { workspace = true, features = ["rt-multi-thread", "net", "process", "sync", "time", "signal", "macros", "io-util"] }
 
 [target.'cfg(unix)'.dependencies]
+mimalloc = { workspace = true, features = ["override", "v2"] }
 rustix.workspace = true
 
 [target.'cfg(windows)'.dependencies]
 getrandom = "0.4"
+mimalloc = { workspace = true, features = ["v2"] }
 windows-sys = { workspace = true, features = ["Win32_System_Threading"] }
 
 [dev-dependencies]

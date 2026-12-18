@@ -10,6 +10,7 @@ description = "TypeScript and JavaScript language pack and virtual OXC resolver 
 ael-ast.workspace = true
 ael-project-npm.workspace = true
 blake3.workspace = true
+memchr.workspace = true
 oxc_resolver.workspace = true
 tree-sitter.workspace = true
 tree-sitter-typescript.workspace = true

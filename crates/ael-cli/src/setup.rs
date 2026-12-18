@@ -141,6 +141,7 @@ enum Workspace {
 impl Workspace {
     fn inspect(root: &Path) -> Result<(Self, ScanSummary)> {
         let workspace = existing_workspace(&root.join(".ael"))?;
+        crate::configure_rayon(crate::RayonMode::Cli);
         let summary = with_progress("Scanning repository AST...", || scan_summary(root))?;
         Ok((workspace, summary))
     }

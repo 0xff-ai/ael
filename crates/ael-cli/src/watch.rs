@@ -37,6 +37,7 @@ pub(crate) struct WatchArgs {
 }
 
 pub(crate) fn run(root: &Path, args: WatchArgs) -> Result<ExitCode> {
+    crate::configure_rayon(crate::RayonMode::Cli);
     let mut engine = super::open_engine(root)?;
     let result = super::block_on(stream(&mut engine, args));
     match result {

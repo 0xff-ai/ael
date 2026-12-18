@@ -13,6 +13,7 @@ use ael_model::{
     Rule, Severity, SourceLoc,
 };
 use anyhow::Result;
+use rayon::prelude::*;
 
 use crate::bound::{BoundWorkspace, CleanSources, ImportComponentHit, ImportPrecedence};
 use crate::drift::anchors::governing_decision;
@@ -627,11 +628,29 @@ impl BoundWorkspace<'_> {
         diagnostics: &mut Vec<Diagnostic>,
         mut audit: Option<&mut ImportAudit>,
     ) {
-        for file in self.index().parsed_files() {
-            let (unavailable, advice) = audit.as_deref_mut().map_or((None, None), |a| {
-                (Some(&mut a.unavailable), Some(&mut a.source_root_warnings))
-            });
-            for (diagnostic, boundary) in self.file_forbidden_imports(file, unavailable, advice) {
+        let files: Vec<&str> = self.index().parsed_files().collect();
+        let want_audit = audit.is_some();
+        let check_file = |&file: &&str| {
+            let mut unavailable = want_audit.then(BTreeSet::new);
+            let mut advice = want_audit.then(Vec::new);
+            let findings = self.file_forbidden_imports(file, unavailable.as_mut(), advice.as_mut());
+            (findings, unavailable, advice)
+        };
+        let per_file: Vec<_> = if files.len() < crate::PARALLEL_THRESHOLD {
+            files.iter().map(check_file).collect()
+        } else {
+            files.par_iter().map(check_file).collect()
+        };
+        for (findings, unavailable, advice) in per_file {
+            if let Some(audit) = audit.as_deref_mut() {
+                if let Some(u) = unavailable {
+                    audit.unavailable.extend(u);
+                }
+                if let Some(a) = advice {
+                    audit.source_root_warnings.extend(a);
+                }
+            }
+            for (diagnostic, boundary) in findings {
                 imports.insert(&diagnostic, boundary);
                 diagnostics.push(diagnostic);
             }

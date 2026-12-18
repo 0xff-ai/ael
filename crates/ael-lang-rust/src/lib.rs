@@ -6,15 +6,15 @@ use std::path::Path;
 use std::rc::Rc;
 use std::sync::{LazyLock, OnceLock};
 
-use tree_sitter::{Node, Query, QueryCursor, StreamingIterator, Tree};
+use tree_sitter::{Language as TsLanguage, Node, Tree};
 
 use ael_ast::model::{
     DeclKind, ExternalImport, ImportBinding, ImportDestination, ImportRef, ImportResolution,
     SymbolSpan,
 };
 use ael_ast::query::{
-    DeclSpec, SpanBuilder, brace_or_semi_signature, compile_query, has_child_text, hash_token,
-    normalize_whitespace, path_module_parts,
+    DeclSpec, SpanBuilder, brace_or_semi_signature, hash_token, normalize_whitespace,
+    path_module_parts,
 };
 
 mod cargo;
@@ -76,9 +76,86 @@ fn rust_crate_matches(import: &core::ExternalImport, declared: &str) -> bool {
 
 const MAX_REEXPORT_HOPS: usize = 12;
 
-const SYMBOLS_SCM: &str = include_str!("symbols.scm");
-static QUERY: LazyLock<Query> =
-    LazyLock::new(|| compile_query(&tree_sitter_rust::LANGUAGE.into(), SYMBOLS_SCM));
+#[derive(Clone, Copy)]
+struct RustKindIds {
+    source_file: u16,
+    declaration_list: u16,
+    attribute_item: u16,
+    inner_attribute_item: u16,
+    visibility_modifier: u16,
+    macro_definition: u16,
+    line_comment: u16,
+    block_comment: u16,
+    mod_item: u16,
+    impl_item: u16,
+    trait_item: u16,
+    struct_item: u16,
+    enum_item: u16,
+    type_item: u16,
+    const_item: u16,
+    static_item: u16,
+    function_item: u16,
+    function_signature_item: u16,
+    use_declaration: u16,
+    extern_crate_declaration: u16,
+    macro_invocation: u16,
+    expression_statement: u16,
+    block: u16,
+    let_declaration: u16,
+    scoped_identifier: u16,
+    scoped_type_identifier: u16,
+    generic_type: u16,
+    generic_function: u16,
+    type_arguments: u16,
+    bracketed_type: u16,
+    token_tree: u16,
+    identifier: u16,
+    type_identifier: u16,
+}
+
+impl RustKindIds {
+    fn new(lang: &TsLanguage) -> Self {
+        let named = |k| lang.id_for_node_kind(k, true);
+        Self {
+            source_file: named("source_file"),
+            declaration_list: named("declaration_list"),
+            attribute_item: named("attribute_item"),
+            inner_attribute_item: named("inner_attribute_item"),
+            visibility_modifier: named("visibility_modifier"),
+            macro_definition: named("macro_definition"),
+            line_comment: named("line_comment"),
+            block_comment: named("block_comment"),
+            mod_item: named("mod_item"),
+            impl_item: named("impl_item"),
+            trait_item: named("trait_item"),
+            struct_item: named("struct_item"),
+            enum_item: named("enum_item"),
+            type_item: named("type_item"),
+            const_item: named("const_item"),
+            static_item: named("static_item"),
+            function_item: named("function_item"),
+            function_signature_item: named("function_signature_item"),
+            use_declaration: named("use_declaration"),
+            extern_crate_declaration: named("extern_crate_declaration"),
+            macro_invocation: named("macro_invocation"),
+            expression_statement: named("expression_statement"),
+            block: named("block"),
+            let_declaration: named("let_declaration"),
+            scoped_identifier: named("scoped_identifier"),
+            scoped_type_identifier: named("scoped_type_identifier"),
+            generic_type: named("generic_type"),
+            generic_function: named("generic_function"),
+            type_arguments: named("type_arguments"),
+            bracketed_type: named("bracketed_type"),
+            token_tree: named("token_tree"),
+            identifier: named("identifier"),
+            type_identifier: named("type_identifier"),
+        }
+    }
+}
+
+static RUST_KINDS: LazyLock<RustKindIds> =
+    LazyLock::new(|| RustKindIds::new(&tree_sitter_rust::LANGUAGE.into()));
 
 /// Tree-sitter language adapter for Rust (`*.rs`).
 #[derive(Debug, Default, Clone, Copy)]
@@ -102,7 +179,96 @@ fn core_import(path: &str, inline: bool) -> ImportRef {
     import.with_data(RustImportData::Path(leaf))
 }
 
+#[derive(Default)]
+struct PendingAttrs {
+    cfg_test: bool,
+    is_test: bool,
+    mod_path: Option<String>,
+}
+
+impl PendingAttrs {
+    fn record_attribute_item(&mut self, attr_item: Node<'_>, src: &[u8]) {
+        let Some(attr) = attr_item.named_child(0) else {
+            return;
+        };
+        let Some(head) = attr.named_child(0) else {
+            return;
+        };
+        let head_bytes = &src[head.byte_range()];
+        if head_bytes == b"cfg" {
+            if attr
+                .child_by_field_name("arguments")
+                .is_some_and(|tree| cfg_test_only(tree, src))
+            {
+                self.cfg_test = true;
+            }
+            return;
+        }
+        if head_bytes == b"path" {
+            if let Some(val) = attr
+                .child_by_field_name("value")
+                .and_then(|v| rust_string(v, src))
+            {
+                self.mod_path = Some(val);
+            }
+            return;
+        }
+        if is_test_attr_node(head, src) {
+            self.is_test = true;
+        }
+    }
+
+    fn take(&mut self) -> Self {
+        std::mem::take(self)
+    }
+}
+
+fn is_test_attr_node(path: Node<'_>, src: &[u8]) -> bool {
+    // Fast path for plain `#[test]` / `#[rstest]` / `#[wasm_bindgen_test]` identifiers.
+    if path.child_count() == 0 {
+        return matches!(
+            &src[path.byte_range()],
+            b"test" | b"rstest" | b"wasm_bindgen_test"
+        );
+    }
+    let text = use_path(path, src);
+    let trimmed = text.trim_start_matches("::");
+    matches!(
+        trimmed,
+        "test"
+            | "tokio::test"
+            | "async_std::test"
+            | "rstest"
+            | "rstest::rstest"
+            | "actix_rt::test"
+            | "actix_web::test"
+            | "wasm_bindgen_test"
+    ) || (trimmed.starts_with("core::prelude::") && trimmed.ends_with("::test"))
+}
+
+/// Inspect a declaration's `visibility_modifier` child once, returning `(is_any_pub, is_plain_pub, is_restricted)`.
+fn rust_visibility(node: Node<'_>, src: &[u8], vis_kind: u16) -> (bool, bool, bool) {
+    let mut cursor = node.walk();
+    if cursor.goto_first_child() {
+        loop {
+            let child = cursor.node();
+            if child.kind_id() == vis_kind {
+                let text = child.utf8_text(src).unwrap_or_default().trim();
+                let is_any_pub = text.starts_with("pub");
+                let is_plain_pub = text == "pub";
+                let is_restricted = is_any_pub && text.contains('(');
+                return (is_any_pub, is_plain_pub, is_restricted);
+            }
+            if !cursor.goto_next_sibling() {
+                break;
+            }
+        }
+    }
+    (false, false, false)
+}
+
 fn extract(path: &Path, source: &str, tree: &Tree) -> Vec<SymbolSpan> {
+    let ids = &*RUST_KINDS;
     let base_module = rust_module(path);
     let mut out = SpanBuilder::new(
         ael_ast::core::Language::syntax(&RustLang),
@@ -110,34 +276,74 @@ fn extract(path: &Path, source: &str, tree: &Tree) -> Vec<SymbolSpan> {
         base_module.clone(),
         source,
     );
-
-    let query = &*QUERY;
     let src = source.as_bytes();
-    let mut cursor = QueryCursor::new();
-    let mut matches = cursor.matches(query, tree.root_node(), src);
 
-    while let Some(m) = matches.next() {
-        // Each pattern captures the item first, then at most one detail.
-        let item = m.captures()[0];
-        let node = item.node;
-        let tag = query.capture_names()[item.index as usize];
-        let detail = m.captures().get(1).map(|capture| capture.node);
-        let Some((module_path, enclosing_type, in_cfg_test)) =
-            rust_context(node, src, &base_module)
-        else {
+    struct ContainerFrame<'tree> {
+        cursor: tree_sitter::TreeCursor<'tree>,
+        done: bool,
+        module_path: Rc<str>,
+        enclosing_type: Option<Rc<str>>,
+        in_cfg_test: bool,
+        attrs: PendingAttrs,
+    }
+
+    fn make_frame<'tree>(
+        container: Node<'tree>,
+        module_path: Rc<str>,
+        enclosing_type: Option<Rc<str>>,
+        in_cfg_test: bool,
+    ) -> ContainerFrame<'tree> {
+        let mut cursor = container.walk();
+        let done = !cursor.goto_first_child();
+        ContainerFrame {
+            cursor,
+            done,
+            module_path,
+            enclosing_type,
+            in_cfg_test,
+            attrs: PendingAttrs::default(),
+        }
+    }
+
+    let base_rc: Rc<str> = Rc::from(base_module.as_str());
+    let mut stack = vec![make_frame(
+        tree.root_node(),
+        Rc::clone(&base_rc),
+        None,
+        false,
+    )];
+
+    while let Some(frame) = stack.last_mut() {
+        if frame.done {
+            stack.pop();
             continue;
-        };
+        }
+        let node = frame.cursor.node();
+        frame.done = !frame.cursor.goto_next_sibling();
 
-        if tag == "import" {
-            if !in_cfg_test && let Some(arg) = detail {
-                let is_reexport =
-                    has_child_text(node, src, "visibility_modifier", |t| t.starts_with("pub"));
+        if !node.is_named() || node.is_extra() {
+            continue;
+        }
+        let kind_id = node.kind_id();
+        if kind_id == ids.attribute_item {
+            frame.attrs.record_attribute_item(node, src);
+            continue;
+        }
+        if kind_id == ids.line_comment || kind_id == ids.block_comment {
+            continue;
+        }
+        let attrs = frame.attrs.take();
+        let item_cfg_test = frame.in_cfg_test || attrs.cfg_test;
+
+        if kind_id == ids.use_declaration {
+            if !item_cfg_test && let Some(arg) = node.child_by_field_name("argument") {
+                let (is_reexport, _, _) = rust_visibility(node, src, ids.visibility_modifier);
                 let mut imports = Vec::new();
                 rust_imports_detailed(arg, src, &mut imports);
                 for imp in imports {
                     out.push_import_in(
                         imp.node,
-                        module_path.clone(),
+                        frame.module_path.to_string(),
                         imp.raw_path.clone(),
                         core_import(&imp.raw_path, false),
                         Some(ImportBinding {
@@ -150,50 +356,122 @@ fn extract(path: &Path, source: &str, tree: &Tree) -> Vec<SymbolSpan> {
             continue;
         }
 
-        let Some(name) = detail.and_then(|n| n.utf8_text(src).ok()) else {
-            continue;
-        };
-
-        if tag == "module" {
-            let nested = format!("{module_path}::{name}");
-            let is_public =
-                !in_cfg_test && has_child_text(node, src, "visibility_modifier", |t| t == "pub");
-            out.push_module(node, nested.clone(), name, nested, is_public);
+        if kind_id == ids.mod_item {
+            if let Some(body) = node
+                .child_by_field_name("body")
+                .filter(|b| b.kind_id() == ids.declaration_list)
+                && let Some(name_node) = node
+                    .child_by_field_name("name")
+                    .filter(|n| n.kind_id() == ids.identifier)
+                && let Ok(name) = name_node.utf8_text(src)
+            {
+                let nested = format!("{}::{name}", frame.module_path);
+                let (_, is_plain_pub, _) = rust_visibility(node, src, ids.visibility_modifier);
+                let is_public = !item_cfg_test && is_plain_pub;
+                out.push_module(node, nested.clone(), name, nested.clone(), is_public);
+                let next_enclosing = frame.enclosing_type.clone();
+                stack.push(make_frame(
+                    body,
+                    Rc::from(nested),
+                    next_enclosing,
+                    item_cfg_test,
+                ));
+            }
             continue;
         }
 
-        let kind = match tag {
-            "struct" => DeclKind::Struct,
-            "enum" => DeclKind::Enum,
-            "trait" => DeclKind::Trait,
-            "type_alias" => DeclKind::TypeAlias,
-            "const" => DeclKind::Const,
-            "static" => DeclKind::Static,
-            "function" | "function_sig" if enclosing_type.is_some() => DeclKind::Method,
-            "function" | "function_sig" => DeclKind::Function,
-            _ => continue,
+        if kind_id == ids.impl_item {
+            if let Some(body) = node
+                .child_by_field_name("body")
+                .filter(|b| b.kind_id() == ids.declaration_list)
+            {
+                let enclosing = frame.enclosing_type.clone().or_else(|| {
+                    node.child_by_field_name("type")
+                        .and_then(|ty| extract_rust_type_ident(ty, src))
+                        .map(Rc::<str>::from)
+                });
+                let module_path = Rc::clone(&frame.module_path);
+                stack.push(make_frame(body, module_path, enclosing, item_cfg_test));
+            }
+            continue;
+        }
+
+        if kind_id == ids.trait_item {
+            if let Some(name_node) = node
+                .child_by_field_name("name")
+                .filter(|n| n.kind_id() == ids.type_identifier)
+                && let Ok(name) = name_node.utf8_text(src)
+            {
+                let (_, is_plain_pub, is_restricted) =
+                    rust_visibility(node, src, ids.visibility_modifier);
+                out.push_decl(
+                    DeclSpec::new(node, DeclKind::Trait, name)
+                        .qualified(name.to_owned())
+                        .module_path(frame.module_path.to_string())
+                        .public(!item_cfg_test && is_plain_pub)
+                        .restricted(is_restricted)
+                        .signature(rust_signature(node, src)),
+                );
+                if let Some(body) = node
+                    .child_by_field_name("body")
+                    .filter(|b| b.kind_id() == ids.declaration_list)
+                {
+                    let enclosing = frame
+                        .enclosing_type
+                        .clone()
+                        .or_else(|| Some(Rc::<str>::from(name)));
+                    let module_path = Rc::clone(&frame.module_path);
+                    stack.push(make_frame(body, module_path, enclosing, item_cfg_test));
+                }
+            }
+            continue;
+        }
+
+        let (kind, expected_name_kind) = if kind_id == ids.struct_item {
+            (DeclKind::Struct, ids.type_identifier)
+        } else if kind_id == ids.enum_item {
+            (DeclKind::Enum, ids.type_identifier)
+        } else if kind_id == ids.type_item {
+            (DeclKind::TypeAlias, ids.type_identifier)
+        } else if kind_id == ids.const_item {
+            (DeclKind::Const, ids.identifier)
+        } else if kind_id == ids.static_item {
+            (DeclKind::Static, ids.identifier)
+        } else if kind_id == ids.function_item || kind_id == ids.function_signature_item {
+            let k = if frame.enclosing_type.is_some() {
+                DeclKind::Method
+            } else {
+                DeclKind::Function
+            };
+            (k, ids.identifier)
+        } else {
+            continue;
+        };
+
+        let Some(name_node) = node
+            .child_by_field_name("name")
+            .filter(|n| n.kind_id() == expected_name_kind)
+        else {
+            continue;
+        };
+        let Ok(name) = name_node.utf8_text(src) else {
+            continue;
         };
         let qualified = match kind {
             DeclKind::Method | DeclKind::TypeAlias | DeclKind::Const => {
-                qualify_in_type(enclosing_type.as_deref(), name)
+                qualify_in_type(frame.enclosing_type.as_deref(), name)
             }
             _ => name.to_owned(),
         };
-        let is_test = kind == DeclKind::Function
-            && node.kind() == "function_item"
-            && has_test_attribute(node, src);
+        let is_test = kind == DeclKind::Function && kind_id == ids.function_item && attrs.is_test;
+        let (_, is_plain_pub, is_restricted) = rust_visibility(node, src, ids.visibility_modifier);
 
         out.push_decl(
             DeclSpec::new(node, kind, name)
                 .qualified(qualified)
-                .module_path(module_path)
-                .public(
-                    !in_cfg_test
-                        && has_child_text(node, src, "visibility_modifier", |t| t == "pub"),
-                )
-                .restricted(has_child_text(node, src, "visibility_modifier", |v| {
-                    v.starts_with("pub") && v.contains('(')
-                }))
+                .module_path(frame.module_path.to_string())
+                .public(!item_cfg_test && is_plain_pub)
+                .restricted(is_restricted)
                 .test(is_test)
                 .signature(rust_signature(node, src)),
         );
@@ -202,6 +480,7 @@ fn extract(path: &Path, source: &str, tree: &Tree) -> Vec<SymbolSpan> {
     InlineImports {
         out: &mut out,
         seen: BTreeSet::new(),
+        ids,
     }
     .walk(tree.root_node(), &base_module);
 
@@ -319,50 +598,6 @@ fn qualify_in_type(enclosing_type: Option<&str>, name: &str) -> String {
     enclosing_type.map_or_else(|| name.to_string(), |ty| format!("{ty}::{name}"))
 }
 
-/// Walk ancestor nodes to verify `node` is a module/impl/trait-level item (not inside a function
-/// body) and compute its enclosing inline module path, impl/trait type name, and whether it sits
-/// under a `#[cfg(test)]` attribute or module.
-fn rust_context(
-    node: Node<'_>,
-    src: &[u8],
-    base_module: &str,
-) -> Option<(String, Option<String>, bool)> {
-    let mut mods = Vec::new();
-    let mut enclosing_type = None;
-    let mut in_cfg_test = has_cfg_test_attribute(node, src);
-    let mut parent = node.parent();
-    while let Some(container) = parent {
-        match container.kind() {
-            "source_file" => break,
-            "declaration_list" => {}
-            _ => return None,
-        }
-        let owner = container.parent()?;
-        match owner.kind() {
-            "mod_item" => mods.push(owner.child_by_field_name("name")?.utf8_text(src).ok()?),
-            "impl_item" => {
-                enclosing_type = enclosing_type
-                    .or_else(|| extract_rust_type_ident(owner.child_by_field_name("type")?, src))
-            }
-            "trait_item" => {
-                enclosing_type = enclosing_type.or_else(|| {
-                    owner
-                        .child_by_field_name("name")?
-                        .utf8_text(src)
-                        .ok()
-                        .map(str::to_owned)
-                });
-            }
-            _ => return None,
-        }
-        in_cfg_test |= has_cfg_test_attribute(owner, src);
-        parent = owner.parent();
-    }
-    mods.push(base_module);
-    mods.reverse();
-    Some((mods.join("::"), enclosing_type, in_cfg_test))
-}
-
 struct ExtractedRustImport<'a> {
     node: Node<'a>,
     raw_path: String,
@@ -455,6 +690,7 @@ fn attributes(node: Node<'_>) -> impl Iterator<Item = Node<'_>> {
 struct InlineImports<'a, 'src> {
     out: &'a mut SpanBuilder<'src>,
     seen: BTreeSet<(String, String, usize)>,
+    ids: &'static RustKindIds,
 }
 
 impl InlineImports<'_, '_> {
@@ -471,124 +707,201 @@ impl InlineImports<'_, '_> {
         }
     }
 
-    fn walk(&mut self, node: Node<'_>, module_path: &str) {
+    fn walk(&mut self, root: Node<'_>, module_path: &str) {
         let src = self.out.source();
-        // Explicit work list: hostile sources nest arbitrarily deep (`((((...))))`), so this walk must
-        // not recurse or it overflows the thread stack. Children are pushed in reverse to preserve
-        // source order, and `Rc<str>` keeps the per-node module path a refcount bump.
-        let mut stack = vec![(node, Rc::<str>::from(module_path))];
-        while let Some((node, module)) = stack.pop() {
-            let module_path = module.as_ref();
-            if skip_item(node, src) {
+        let ids = self.ids;
+
+        struct WalkFrame<'tree> {
+            cursor: tree_sitter::TreeCursor<'tree>,
+            done: bool,
+            module: Rc<str>,
+            parent_is_decl_container: bool,
+            attrs: PendingAttrs,
+        }
+
+        fn make_frame<'tree>(
+            node: Node<'tree>,
+            module: Rc<str>,
+            parent_is_decl_container: bool,
+        ) -> WalkFrame<'tree> {
+            let mut cursor = node.walk();
+            let done = !cursor.goto_first_child();
+            WalkFrame {
+                cursor,
+                done,
+                module,
+                parent_is_decl_container,
+                attrs: PendingAttrs::default(),
+            }
+        }
+
+        let mut stack = vec![make_frame(
+            root,
+            Rc::from(module_path),
+            root.kind_id() == ids.source_file || root.kind_id() == ids.declaration_list,
+        )];
+
+        while let Some(frame) = stack.last_mut() {
+            if frame.done {
+                stack.pop();
                 continue;
             }
-            match node.kind() {
-                "mod_item" => {
-                    if let Some(path) = attributes(node).find_map(|attr| {
-                        (attr.named_child(0)?.utf8_text(src).ok()? == "path")
-                            .then(|| rust_string(attr.child_by_field_name("value")?, src))?
-                    }) {
-                        self.file_import(node, path);
-                    }
-                    if let Some(body) = node.child_by_field_name("body") {
-                        let next_mod: Rc<str> = Rc::from(
-                            node.child_by_field_name("name")
-                                .and_then(|n| n.utf8_text(src).ok())
-                                .map_or_else(
-                                    || module_path.to_string(),
-                                    |name| format!("{module_path}::{name}"),
-                                ),
-                        );
-                        for child in named_child_nodes(body).into_iter().rev() {
-                            stack.push((child, Rc::clone(&next_mod)));
-                        }
-                    }
+            let node = frame.cursor.node();
+            frame.done = !frame.cursor.goto_next_sibling();
+
+            if !node.is_named() {
+                continue;
+            }
+            let kind_id = node.kind_id();
+            if kind_id == ids.attribute_item {
+                frame.attrs.record_attribute_item(node, src);
+                continue;
+            }
+            if kind_id == ids.line_comment || kind_id == ids.block_comment || node.is_extra() {
+                continue;
+            }
+            let attrs = frame.attrs.take();
+            if kind_id == ids.inner_attribute_item
+                || kind_id == ids.visibility_modifier
+                || kind_id == ids.macro_definition
+            {
+                continue;
+            }
+
+            if kind_id == ids.function_item {
+                if attrs.cfg_test || attrs.is_test {
                     continue;
                 }
-                "extern_crate_declaration" => {
-                    if !has_cfg_test_attribute(node, src)
-                        && let Some(name) = node.child_by_field_name("name")
-                    {
-                        self.emit(node, module_path, use_path(name, src));
-                    }
+            } else if kind_id == ids.mod_item {
+                if attrs.cfg_test {
                     continue;
                 }
-                "expression_statement" | "block" | "let_declaration"
-                    if has_cfg_test_attribute(node, src) =>
+                if let Some(path) = attrs.mod_path {
+                    self.file_import(node, path);
+                }
+                if let Some(body) = node.child_by_field_name("body") {
+                    let next_mod: Rc<str> = Rc::from(
+                        node.child_by_field_name("name")
+                            .and_then(|n| n.utf8_text(src).ok())
+                            .map_or_else(
+                                || frame.module.to_string(),
+                                |name| format!("{}::{name}", frame.module),
+                            ),
+                    );
+                    let is_decl = body.kind_id() == ids.declaration_list;
+                    stack.push(make_frame(body, next_mod, is_decl));
+                }
+                continue;
+            } else if kind_id == ids.impl_item
+                || kind_id == ids.struct_item
+                || kind_id == ids.enum_item
+                || kind_id == ids.trait_item
+                || kind_id == ids.type_item
+                || kind_id == ids.const_item
+                || kind_id == ids.static_item
+                || kind_id == ids.expression_statement
+                || kind_id == ids.block
+                || kind_id == ids.let_declaration
+            {
+                if attrs.cfg_test {
+                    continue;
+                }
+            } else if kind_id == ids.extern_crate_declaration {
+                if !attrs.cfg_test
+                    && let Some(name) = node.child_by_field_name("name")
                 {
+                    let module = Rc::clone(&frame.module);
+                    self.emit(node, &module, use_path(name, src));
+                }
+                continue;
+            } else if kind_id == ids.macro_invocation {
+                if attrs.cfg_test {
                     continue;
                 }
-                "macro_invocation" => {
-                    if node
-                        .child_by_field_name("macro")
-                        .is_some_and(|n| n.utf8_text(src) == Ok("include"))
-                        && let Some(path) = named_child_nodes(node)
-                            .into_iter()
-                            .find(|n| n.kind() == "token_tree")
-                            .and_then(|n| {
-                                n.named_children(&mut n.walk())
-                                    .find(|child| !child.is_extra())
-                            })
-                            .and_then(|n| rust_string(n, src))
+                if node
+                    .child_by_field_name("macro")
+                    .is_some_and(|n| &src[n.byte_range()] == b"include")
+                {
+                    let mut mcur = node.walk();
+                    if let Some(path) = node
+                        .named_children(&mut mcur)
+                        .find(|n| n.kind_id() == ids.token_tree)
+                        .and_then(|n| {
+                            let mut tcur = n.walk();
+                            n.named_children(&mut tcur).find(|child| !child.is_extra())
+                        })
+                        .and_then(|n| rust_string(n, src))
                     {
                         self.file_import(node, path);
                     }
-                    if is_non_code_rust_macro(node, src) {
-                        continue;
-                    }
                 }
-                "use_declaration" => {
-                    if node
-                        .parent()
-                        .is_some_and(|p| matches!(p.kind(), "source_file" | "declaration_list"))
-                        || has_cfg_test_attribute(node, src)
-                    {
-                        continue;
-                    }
-                    if let Some(arg) = node.child_by_field_name("argument") {
-                        let mut imports = Vec::new();
-                        rust_imports_detailed(arg, src, &mut imports);
-                        for imp in imports {
-                            self.emit(node, module_path, imp.raw_path);
-                        }
-                    }
+                if is_non_code_rust_macro(node, src) {
                     continue;
                 }
-                "scoped_identifier" | "scoped_type_identifier" => {
-                    if let Some(path) = extract_scoped_rust_path(node, src)
-                        && should_emit_inline_rust_path(&path)
-                    {
-                        self.emit(node, module_path, path);
+            } else if kind_id == ids.use_declaration {
+                if frame.parent_is_decl_container || attrs.cfg_test {
+                    continue;
+                }
+                if let Some(arg) = node.child_by_field_name("argument") {
+                    let module = Rc::clone(&frame.module);
+                    let mut imports = Vec::new();
+                    rust_imports_detailed(arg, src, &mut imports);
+                    for imp in imports {
+                        self.emit(node, &module, imp.raw_path);
                     }
-                    // Still descend into generic type arguments and `<T as Trait>` bracketed types so
-                    // `Allowed::<crate::tx::Secret>::new()` and `<T as crate::tx::Trait>::f` are caught
-                    // without re-emitting inner prefixes of this same scoped path.
-                    let mut nested = vec![node];
-                    while let Some(parent) = nested.pop() {
-                        for child in named_child_nodes(parent).into_iter().rev() {
-                            match child.kind() {
-                                "type_arguments" | "bracketed_type" => {
-                                    stack.push((child, module.clone()))
+                }
+                continue;
+            } else if kind_id == ids.scoped_identifier || kind_id == ids.scoped_type_identifier {
+                let module = Rc::clone(&frame.module);
+                if let Some(path) = extract_scoped_rust_path(node, src)
+                    && should_emit_inline_rust_path(&path)
+                {
+                    self.emit(node, &module, path);
+                }
+                // Still descend into generic type arguments and `<T as Trait>` bracketed types so
+                // `Allowed::<crate::tx::Secret>::new()` and `<T as crate::tx::Trait>::f` are caught
+                // without re-emitting inner prefixes of this same scoped path.
+                let mut nested = vec![node];
+                let mut to_push = Vec::new();
+                while let Some(parent) = nested.pop() {
+                    let mut ncur = parent.walk();
+                    if ncur.goto_first_child() {
+                        loop {
+                            let child = ncur.node();
+                            if child.is_named() {
+                                let ck = child.kind_id();
+                                if ck == ids.type_arguments || ck == ids.bracketed_type {
+                                    to_push.push(child);
+                                } else if ck == ids.scoped_identifier
+                                    || ck == ids.scoped_type_identifier
+                                    || ck == ids.generic_type
+                                    || ck == ids.generic_function
+                                {
+                                    nested.push(child);
                                 }
-                                "scoped_identifier"
-                                | "scoped_type_identifier"
-                                | "generic_type"
-                                | "generic_function" => nested.push(child),
-                                _ => {}
+                            }
+                            if !ncur.goto_next_sibling() {
+                                break;
                             }
                         }
                     }
-                    continue;
                 }
-                "token_tree" => {
-                    self.token_tree(node, module_path);
-                    continue;
+                for child in to_push.into_iter().rev() {
+                    stack.push(make_frame(child, Rc::clone(&module), false));
                 }
-                _ => {}
+                continue;
+            } else if kind_id == ids.token_tree {
+                if memchr::memmem::find(&src[node.byte_range()], b"::").is_some() {
+                    let module = Rc::clone(&frame.module);
+                    self.token_tree(node, &module);
+                }
+                continue;
             }
 
-            for child in named_child_nodes(node).into_iter().rev() {
-                stack.push((child, Rc::clone(&module)));
+            if node.named_child_count() > 0 {
+                let module = Rc::clone(&frame.module);
+                let is_decl = kind_id == ids.declaration_list;
+                stack.push(make_frame(node, module, is_decl));
             }
         }
     }

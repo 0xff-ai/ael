@@ -17,6 +17,8 @@ use serde::{Deserialize, Serialize};
 /// daemon is available. Both run [`CliRpc::evaluate`].
 pub(crate) trait CliRpc: Serialize + DeserializeOwned + Send + 'static {
     const PATH: &'static str;
+    /// Whether in-process evaluation indexes repository code (and therefore benefits from Rayon).
+    const INDEXES_CODE: bool = true;
     type Response: Serialize + DeserializeOwned + Send + 'static;
 
     fn evaluate(&self, engine: &mut Engine) -> EngineResult<Self::Response>;
@@ -130,6 +132,7 @@ pub(crate) struct CliMapRequest {}
 
 impl CliRpc for CliMapRequest {
     const PATH: &'static str = "/_cli/map";
+    const INDEXES_CODE: bool = false;
     type Response = MapReport;
 
     fn evaluate(&self, engine: &mut Engine) -> EngineResult<MapReport> {
@@ -166,6 +169,7 @@ pub(crate) struct CliShowRequest {
 
 impl CliRpc for CliShowRequest {
     const PATH: &'static str = "/_cli/show";
+    const INDEXES_CODE: bool = false;
     type Response = ShowReport;
 
     fn evaluate(&self, engine: &mut Engine) -> EngineResult<ShowReport> {
@@ -201,6 +205,7 @@ pub(crate) struct CliHistoryRequest {
 
 impl CliRpc for CliHistoryRequest {
     const PATH: &'static str = "/_cli/history";
+    const INDEXES_CODE: bool = false;
     type Response = HistoryBatch;
 
     fn evaluate(&self, engine: &mut Engine) -> EngineResult<HistoryBatch> {

@@ -3,6 +3,9 @@
 //! Combines [`ael_model`], [`ael_ast`], and [`ael_kcl`] behind a single [`Engine`] session API
 //! with split spec/source/git cache invalidation, shared by the CLI and worktree daemon.
 
+/// Minimum batch size before fanning out onto Rayon, keeping tiny repos serial.
+pub(crate) const PARALLEL_THRESHOLD: usize = 16;
+
 mod anchor_recipe;
 pub(crate) mod bound;
 pub(crate) mod change;

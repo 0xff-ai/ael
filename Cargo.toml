@@ -76,13 +76,17 @@ kcl-ast = { git = "https://github.com/kcl-lang/kcl.git", tag = "v0.13.4" }
 kcl-error = { git = "https://github.com/kcl-lang/kcl.git", tag = "v0.13.4" }
 kcl-parser = { git = "https://github.com/kcl-lang/kcl.git", tag = "v0.13.4" }
 kcl-runner = { git = "https://github.com/kcl-lang/kcl.git", tag = "v0.13.4" }
+memchr = "2"
+mimalloc = "0.1"
 nutype = { version = "0.8", features = ["serde"] }
 owo-colors = { version = "4.4.2", features = ["supports-colors"] }
 oxc_resolver = "11.25"
+parking_lot = "0.12"
 petgraph = { version = "0.8", default-features = false, features = ["std", "graphmap"] }
 rayon = "1"
 reqwest = { version = "0.13", default-features = false, features = ["rustls"] }
 rstest = "0.29"
+rustc-hash = "2"
 rustix = { version = "1.1", features = ["fs", "process"] }
 schemars = "1"
 serde = { version = "1", features = ["derive"] }

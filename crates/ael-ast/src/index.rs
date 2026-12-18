@@ -8,6 +8,7 @@ use std::sync::{Arc, Mutex, OnceLock};
 use anyhow::{Context, Result};
 use itertools::Itertools;
 use rayon::prelude::*;
+use rustc_hash::FxHashMap;
 
 use crate::model::{
     AnchorTarget, ExternalImport, ImportResolution, LabelSpan, LanguageId, NamedImport,
@@ -42,8 +43,12 @@ pub struct FileUpdate {
     pub mode: FileUpdateMode,
 }
 
-/// Positions are local to a file, so edits never shift other files' postings.
-type Postings = BTreeMap<String, BTreeMap<String, Vec<usize>>>;
+/// Compact lazy inverted index from lookup key to `(file_index, item_position)` in
+/// deterministic `BTreeMap` file-path order, then item order.
+struct PostingsIndex<T> {
+    files: Vec<Arc<[T]>>,
+    by_key: FxHashMap<String, Vec<(u32, u32)>>,
+}
 
 trait IndexedItem: Clone {
     fn keys(&self) -> impl Iterator<Item = String>;
@@ -68,19 +73,28 @@ impl IndexedItem for LabelSpan {
     }
 }
 
-/// Keep file slices stable and materialize the whole-index view on demand.
-#[derive(Clone)]
+/// Keep file slices stable and materialize whole-index and inverted views on demand.
 struct FileItems<T> {
     by_file: BTreeMap<String, Arc<[T]>>,
-    names: Postings,
+    names: OnceLock<PostingsIndex<T>>,
     all: OnceLock<Vec<T>>,
+}
+
+impl<T> Clone for FileItems<T> {
+    fn clone(&self) -> Self {
+        Self {
+            by_file: self.by_file.clone(),
+            names: OnceLock::new(),
+            all: OnceLock::new(),
+        }
+    }
 }
 
 impl<T> Default for FileItems<T> {
     fn default() -> Self {
         Self {
             by_file: BTreeMap::new(),
-            names: BTreeMap::new(),
+            names: OnceLock::new(),
             all: OnceLock::new(),
         }
     }
@@ -89,26 +103,14 @@ impl<T> Default for FileItems<T> {
 impl<T: IndexedItem> FileItems<T> {
     fn insert(&mut self, file: &str, items: Arc<[T]>) {
         self.all.take();
-        for (position, item) in items.iter().enumerate() {
-            for key in item.keys() {
-                let files = self.names.entry(key).or_default();
-                files.entry(file.to_owned()).or_default().push(position);
-            }
-        }
+        self.names.take();
         self.by_file.insert(file.to_owned(), items);
     }
 
     fn remove(&mut self, file: &str) -> Option<Arc<[T]>> {
         let items = self.by_file.remove(file)?;
         self.all.take();
-        for key in items.iter().flat_map(IndexedItem::keys) {
-            if let std::collections::btree_map::Entry::Occupied(mut entry) = self.names.entry(key) {
-                entry.get_mut().remove(file);
-                if entry.get().is_empty() {
-                    entry.remove();
-                }
-            }
-        }
+        self.names.take();
         Some(items)
     }
 
@@ -128,15 +130,32 @@ impl<T: IndexedItem> FileItems<T> {
         })
     }
 
+    fn postings(&self) -> &PostingsIndex<T> {
+        self.names.get_or_init(|| {
+            let mut files = Vec::with_capacity(self.by_file.len());
+            let mut by_key: FxHashMap<String, Vec<(u32, u32)>> = FxHashMap::default();
+            for (file_idx, items) in self.by_file.values().enumerate() {
+                files.push(Arc::clone(items));
+                let file_idx = u32::try_from(file_idx).expect("file index fits in u32");
+                for (position, item) in items.iter().enumerate() {
+                    let position = u32::try_from(position).expect("item position fits in u32");
+                    for key in item.keys() {
+                        by_key.entry(key).or_default().push((file_idx, position));
+                    }
+                }
+            }
+            PostingsIndex { files, by_key }
+        })
+    }
+
     fn named(&self, key: &str) -> impl Iterator<Item = &T> + use<'_, T> {
-        self.names
+        let postings = self.postings();
+        postings
+            .by_key
             .get(key)
-            .into_iter()
-            .flatten()
-            .flat_map(|(file, positions)| {
-                let items = &self.by_file[file];
-                positions.iter().map(move |&position| &items[position])
-            })
+            .map_or(&[][..], Vec::as_slice)
+            .iter()
+            .map(move |&(file_idx, position)| &postings.files[file_idx as usize][position as usize])
     }
 }
 
@@ -204,6 +223,8 @@ impl std::fmt::Debug for SymbolIndex {
             .finish_non_exhaustive()
     }
 }
+
+const PARALLEL_THRESHOLD: usize = 16;
 
 impl SymbolIndex {
     pub const fn registry(&self) -> &'static Registry {
@@ -438,12 +459,21 @@ impl SymbolIndex {
             };
             Ok(lowered.map(|value| PreparedInput::Source(value, mode)))
         };
-        let prepared = entries
-            .par_iter()
-            .map(|entry| prepare(entry).with_context(|| format!("loading {}", entry.path)))
-            .collect::<Vec<_>>()
-            .into_iter()
-            .collect::<Result<Vec<_>>>()?;
+        let prepare_entry =
+            |entry: &SourceEntry| prepare(entry).with_context(|| format!("loading {}", entry.path));
+        let prepared = if entries.len() < PARALLEL_THRESHOLD {
+            entries
+                .iter()
+                .map(prepare_entry)
+                .collect::<Result<Vec<_>>>()?
+        } else {
+            entries
+                .par_iter()
+                .map(prepare_entry)
+                .collect::<Vec<_>>()
+                .into_iter()
+                .collect::<Result<Vec<_>>>()?
+        };
         self.insert_batch(prepared.into_iter().flatten().collect());
         self.refresh_probes(source);
         Ok(())
@@ -463,15 +493,35 @@ impl SymbolIndex {
             .0
             .into_inner()
             .unwrap();
-        for span in self
-            .spans
-            .by_file
-            .values()
-            .flat_map(|spans| spans.iter())
-            .filter(|span| span.is_import())
-        {
-            if let Some(slot) = self.slot(span) {
-                paths.extend(slot.probe_candidates(self.view(slot.meta().id), span));
+        if self.spans.by_file.len() >= PARALLEL_THRESHOLD {
+            let discovered: Vec<Vec<String>> = self
+                .spans
+                .by_file
+                .par_iter()
+                .map(|(_, spans)| {
+                    let mut local = Vec::new();
+                    for span in spans.iter().filter(|span| span.is_import()) {
+                        if let Some(slot) = self.slot(span) {
+                            local.extend(slot.probe_candidates(self.view(slot.meta().id), span));
+                        }
+                    }
+                    local
+                })
+                .collect();
+            for batch in discovered {
+                paths.extend(batch);
+            }
+        } else {
+            for span in self
+                .spans
+                .by_file
+                .values()
+                .flat_map(|spans| spans.iter())
+                .filter(|span| span.is_import())
+            {
+                if let Some(slot) = self.slot(span) {
+                    paths.extend(slot.probe_candidates(self.view(slot.meta().id), span));
+                }
             }
         }
         let has_dynamic_probers = self
@@ -486,7 +536,7 @@ impl SymbolIndex {
                 let status = source.probe(&RepoPath::new(&path));
                 (path, status)
             };
-            if paths.len() > 1 {
+            if paths.len() >= PARALLEL_THRESHOLD {
                 self.probes.par_extend(paths.into_par_iter().map(probe));
             } else {
                 self.probes.extend(paths.into_iter().map(probe));
@@ -554,7 +604,7 @@ impl SymbolIndex {
             }
             self.prepare_update(&update.path, &update.bytes, update.mode, cache)
         };
-        let prepared: Vec<_> = if updates.len() <= 1 {
+        let prepared: Vec<_> = if updates.len() < PARALLEL_THRESHOLD {
             updates.iter().filter_map(prepare).collect()
         } else {
             updates.par_iter().filter_map(prepare).collect()

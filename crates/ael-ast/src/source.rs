@@ -13,12 +13,10 @@ use rustix::{
 use std::io::ErrorKind::{NotADirectory, NotFound};
 
 use std::{
+    hash::{Hash, Hasher},
     num::NonZeroUsize,
     path::{Path, PathBuf},
-    sync::{
-        Mutex,
-        atomic::{AtomicUsize, Ordering},
-    },
+    sync::atomic::{AtomicUsize, Ordering},
 };
 
 /// The high bit distinguishes opaque Git identities from verifiable byte digests.
@@ -100,7 +98,57 @@ enum Kind {
     Other,
 }
 
+/// Result of probing and optionally preloading an external-inventory candidate in a single open.
+pub enum RegularFileProbe {
+    /// Absent, symlink, directory, or non-regular file (omitted from inventory).
+    Omitted,
+    /// Regular file present on disk, but bytes were not preloaded (e.g. exceeds size limit,
+    /// permission denied, or non-Linux platform); retain in inventory so normal reads surface
+    /// the exact error or content.
+    PresentUnloaded,
+    /// Regular file present on disk with its exact contents.
+    Present(Vec<u8>),
+}
+
 const MAX_SOURCE_FILE_BYTES: u64 = 64 * 1024 * 1024;
+
+fn read_regular_file_bytes(
+    file: &mut std::fs::File,
+    path: &RepoPath,
+    size: u64,
+) -> Result<Vec<u8>> {
+    use std::io::Read;
+    let limit = MAX_SOURCE_FILE_BYTES;
+    ensure!(size <= limit, "source too large: {path}");
+    let expected = usize::try_from(size).unwrap_or(0);
+    // Ask for `expected + 1` bytes so an unchanged regular file completes in a single `read()`
+    // syscall without a second EOF probe.
+    let mut bytes = vec![0u8; expected.saturating_add(1)];
+    let mut total = 0usize;
+    loop {
+        match file.read(&mut bytes[total..]) {
+            Ok(0) => {
+                bytes.truncate(total);
+                return Ok(bytes);
+            }
+            Ok(n) => {
+                total += n;
+                if total == expected && expected > 0 {
+                    bytes.truncate(total);
+                    return Ok(bytes);
+                }
+                if total == bytes.len() {
+                    let remaining_limit = (limit + 1).saturating_sub(total as u64);
+                    file.take(remaining_limit).read_to_end(&mut bytes)?;
+                    ensure!(bytes.len() as u64 <= limit, "source too large: {path}");
+                    return Ok(bytes);
+                }
+            }
+            Err(err) if err.kind() == std::io::ErrorKind::Interrupted => continue,
+            Err(err) => return Err(err.into()),
+        }
+    }
+}
 
 #[cfg(windows)]
 fn is_reparse_point(metadata: &cap_std::fs::Metadata) -> bool {
@@ -130,6 +178,109 @@ impl DirSource {
     /// Metadata errors must not be interpreted as deletions.
     pub fn is_regular_file(&self, path: &RepoPath) -> Result<bool> {
         Ok(self.kind(path)? == Some(Kind::File))
+    }
+
+    /// Test a candidate and preload its bytes in one confined open when possible.
+    /// Preserves exact omission and error semantics of `is_regular_file` + `read`.
+    pub fn probe_and_read_regular_file(&self, path: &RepoPath) -> Result<RegularFileProbe> {
+        RepoPath::parse(path)?;
+        #[cfg(target_os = "linux")]
+        {
+            let name = Path::new(path.as_str());
+            match self.open_beneath(name, OFlags::RDONLY | OFlags::NONBLOCK) {
+                Ok(Some(mut file)) => {
+                    let metadata = file.metadata()?;
+                    if !metadata.is_file() {
+                        return Ok(RegularFileProbe::Omitted);
+                    }
+                    let size = metadata.len();
+                    if size > MAX_SOURCE_FILE_BYTES {
+                        return Ok(RegularFileProbe::PresentUnloaded);
+                    }
+                    let bytes = read_regular_file_bytes(&mut file, path, size)?;
+                    return Ok(RegularFileProbe::Present(bytes));
+                }
+                Err(err)
+                    if matches!(err.kind(), NotFound | NotADirectory)
+                        || err.raw_os_error() == Some(Errno::LOOP.raw_os_error()) =>
+                {
+                    return Ok(RegularFileProbe::Omitted);
+                }
+                Err(_) => {
+                    // Fall back to `O_PATH` inspection so unreadable regular files stay in the
+                    // inventory (letting `read()` emit the exact error) while sockets/devices are
+                    // omitted and unexpected parent-directory errors propagate unchanged.
+                    return Ok(if self.is_regular_file(path)? {
+                        RegularFileProbe::PresentUnloaded
+                    } else {
+                        RegularFileProbe::Omitted
+                    });
+                }
+                Ok(None) => {}
+            }
+        }
+        Ok(if self.is_regular_file(path)? {
+            RegularFileProbe::PresentUnloaded
+        } else {
+            RegularFileProbe::Omitted
+        })
+    }
+
+    /// Verify that `path` is still a confined regular file with exact bytes `expected`,
+    /// reusing a thread-local buffer to avoid per-file heap allocations and extra EOF reads.
+    pub fn verify_unchanged(&self, path: &RepoPath, expected: &[u8]) -> Result<bool> {
+        use std::cell::RefCell;
+        use std::io::Read;
+
+        thread_local! {
+            static VERIFY_BUF: RefCell<Vec<u8>> = const { RefCell::new(Vec::new()) };
+        }
+
+        let mut file = match self.open_source(path) {
+            Ok(file) => file,
+            Err(_) => return Ok(false),
+        };
+        let metadata = match file.metadata() {
+            Ok(meta) => meta,
+            Err(_) => return Ok(false),
+        };
+        if !metadata.is_file() {
+            return Ok(false);
+        }
+        let expected_len = expected.len();
+        if metadata.len() != expected_len as u64 {
+            return Ok(false);
+        }
+        VERIFY_BUF.with(|cell| {
+            let mut buf = cell.borrow_mut();
+            let need = expected_len.saturating_add(1);
+            if buf.len() < need {
+                buf.resize(need, 0);
+            }
+            let slice = &mut buf[..need];
+            let mut total = 0usize;
+            let matched = loop {
+                match file.read(&mut slice[total..]) {
+                    Ok(0) => break total == expected_len && &slice[..total] == expected,
+                    Ok(n) => {
+                        total += n;
+                        if total > expected_len {
+                            break false;
+                        }
+                        if total == expected_len && expected_len > 0 {
+                            break &slice[..expected_len] == expected;
+                        }
+                    }
+                    Err(err) if err.kind() == std::io::ErrorKind::Interrupted => continue,
+                    Err(_) => break false,
+                }
+            };
+            if buf.capacity() > 1024 * 1024 {
+                buf.clear();
+                buf.shrink_to(256 * 1024);
+            }
+            Ok(matched)
+        })
     }
 
     fn kind(&self, path: &RepoPath) -> Result<Option<Kind>> {
@@ -278,21 +429,11 @@ impl SourceSet for DirSource {
     }
 
     fn read(&self, entry: &SourceEntry) -> Result<Vec<u8>> {
-        use std::io::Read;
         let path = &entry.path;
-        let file = self.open_source(path)?;
+        let mut file = self.open_source(path)?;
         let metadata = file.metadata()?;
         ensure!(metadata.is_file(), "not a regular file: {path}");
-        let limit = MAX_SOURCE_FILE_BYTES;
-        ensure!(metadata.len() <= limit, "source too large: {path}");
-        let mut bytes = Vec::with_capacity(
-            usize::try_from(metadata.len())
-                .unwrap_or(0)
-                .saturating_add(1),
-        );
-        file.take(limit + 1).read_to_end(&mut bytes)?;
-        ensure!(bytes.len() as u64 <= limit, "source too large: {path}");
-        Ok(bytes)
+        read_regular_file_bytes(&mut file, path, metadata.len())
     }
 
     fn probe(&self, path: &RepoPath) -> ProbeStatus {
@@ -318,6 +459,8 @@ impl SourceSet for DirSource {
     }
 }
 
+const LOWERING_CACHE_SHARDS: usize = 64;
+
 #[derive(PartialEq, Eq, Hash)]
 struct LoweringCacheKey {
     registry: usize,
@@ -327,7 +470,7 @@ struct LoweringCacheKey {
 }
 
 pub struct LoweringCache {
-    values: Mutex<clru::CLruCache<LoweringCacheKey, ErasedParse>>,
+    shards: Box<[parking_lot::Mutex<clru::CLruCache<LoweringCacheKey, ErasedParse>>]>,
     lowerings: AtomicUsize,
 }
 
@@ -348,14 +491,41 @@ impl Default for LoweringCache {
 impl LoweringCache {
     /// Capacity counts keys, including both byte digests and Git aliases.
     pub fn with_capacity(capacity: NonZeroUsize) -> Self {
+        let shard_count = if capacity.get() >= LOWERING_CACHE_SHARDS * 4 {
+            LOWERING_CACHE_SHARDS
+        } else {
+            1
+        };
+        let per_shard = NonZeroUsize::new(capacity.get().div_ceil(shard_count)).unwrap();
+        let shards = (0..shard_count)
+            .map(|_| parking_lot::Mutex::new(clru::CLruCache::new(per_shard)))
+            .collect();
         Self {
-            values: Mutex::new(clru::CLruCache::new(capacity)),
+            shards,
             lowerings: AtomicUsize::default(),
         }
     }
 
     pub fn lowering_count(&self) -> usize {
         self.lowerings.load(Ordering::Relaxed)
+    }
+
+    fn shard_for(
+        &self,
+        key: &LoweringCacheKey,
+    ) -> &parking_lot::Mutex<clru::CLruCache<LoweringCacheKey, ErasedParse>> {
+        let mut hasher = rustc_hash::FxHasher::default();
+        key.hash(&mut hasher);
+        &self.shards[(hasher.finish() as usize) % self.shards.len()]
+    }
+
+    fn get(&self, key: &LoweringCacheKey) -> Option<ErasedParse> {
+        self.shard_for(key).lock().get(key).cloned()
+    }
+
+    fn put(&self, key: LoweringCacheKey, value: ErasedParse) {
+        let mut guard = self.shard_for(&key).lock();
+        guard.put(key, value);
     }
 
     pub(crate) fn lower<B: AsRef<[u8]>>(
@@ -369,31 +539,33 @@ impl LoweringCache {
             return Ok(None);
         };
         let language = meta.id;
-        let key = |content| LoweringCacheKey {
+        let make_key = |content| LoweringCacheKey {
             registry: std::ptr::from_ref(registry) as usize,
             language,
             path: path.clone(),
             content,
         };
         // Each cached value retains its registry identity, preventing address reuse.
-        let lookup = |content| self.values.lock().unwrap().get(&key(content)).cloned();
-        if let Some(hit) = id.and_then(lookup) {
+        if let Some(id) = id
+            && let Some(hit) = self.get(&make_key(id))
+        {
             return Ok(Some(hit));
         }
         let bytes = read()?;
         let bytes = bytes.as_ref();
         let hash = blake3::hash(bytes);
         let digest = ContentId::from_hash(hash);
-        let lowered = if let Some(hit) = lookup(digest) {
+        let digest_key = make_key(digest);
+        let lowered = if let Some(hit) = self.get(&digest_key) {
             hit
         } else {
             let value = registry.parse(language, path, bytes);
             self.lowerings.fetch_add(1, Ordering::Relaxed);
-            self.values.lock().unwrap().put(key(digest), value.clone());
+            self.put(digest_key, value.clone());
             value
         };
         if let Some(id) = id.filter(|id| *id != digest) {
-            self.values.lock().unwrap().put(key(id), lowered.clone());
+            self.put(make_key(id), lowered.clone());
         }
         Ok(Some(lowered))
     }

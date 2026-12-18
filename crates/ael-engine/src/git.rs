@@ -4,19 +4,21 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Component, Path, PathBuf};
 use std::str::FromStr;
+use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
-use std::sync::{Arc, Mutex};
 
 use ael_ast::{
-    ContentId, DirSource, EXCLUDED_DIRS, IndexConfig, LoweringCache, ProbeStatus, RepoFiles,
-    RepoPath, SourceEntry, SourceSet, SymbolIndex, normalize_repo_path, paths::in_repo_scope,
-    strip_repo_prefix, workdir_prefix,
+    ContentId, DirSource, EXCLUDED_DIRS, IndexConfig, LoweringCache, ProbeStatus, RegularFileProbe,
+    RepoFiles, RepoPath, SourceEntry, SourceSet, SymbolIndex, normalize_repo_path,
+    paths::in_repo_scope, strip_repo_prefix, workdir_prefix,
 };
 use ael_model::{Graph, Pinfile, VerifierRef, Workspace};
 use anyhow::{Context, Result, anyhow, bail};
 use gix::bstr::{BString, ByteSlice};
 use gix::object::tree::diff::ChangeDetached;
+use parking_lot::Mutex;
 use rayon::prelude::*;
+use rustc_hash::FxHashMap;
 use serde::{Deserialize, Serialize};
 use similar::{DiffOp, TextDiff};
 use tempfile::TempDir;
@@ -224,18 +226,34 @@ impl gix::dir::walk::Delegate for UntrackedFileCollector<'_> {
     }
 }
 
+fn open_fresh_index_or_empty(repo: &gix::Repository) -> Result<gix::index::File> {
+    match repo.open_index() {
+        Ok(index) => Ok(index),
+        Err(_) if !repo.index_path().exists() => Ok(gix::index::File::from_state(
+            gix::index::State::new(repo.object_hash()),
+            repo.index_path(),
+        )),
+        Err(err) => Err(err.into()),
+    }
+}
+
 /// Every in-scope regular file under `repo_root` via pure-Rust `gix` (tracked index entries plus
 /// untracked non-ignored files).
 fn gix_repo_scope_files(
     repo_root: &Path,
-    repo: gix::Repository,
+    repo: &gix::Repository,
     dir: &DirSource,
-) -> Result<SourceSnapshot> {
-    let prefix = checked_prefix(repo_root, &repo)?;
+    preload_config: Option<&IndexConfig>,
+    skip_verified: Option<&BTreeMap<String, Vec<u8>>>,
+) -> Result<(SourceSnapshot, FxHashMap<String, Vec<u8>>)> {
+    let prefix = checked_prefix(repo_root, repo)?;
     let Some(prefix) = prefix else {
-        return Ok(SourceSnapshot::from(dir.repo_files()?));
+        return Ok((
+            SourceSnapshot::from(dir.repo_files()?),
+            FxHashMap::default(),
+        ));
     };
-    let index = repo.index_or_empty()?;
+    let index = open_fresh_index_or_empty(repo)?;
 
     let mut candidates = Vec::new();
     for entry in index.entries() {
@@ -272,35 +290,78 @@ fn gix_repo_scope_files(
         &mut collector,
     )?;
 
-    let candidates = candidates
-        .into_par_iter()
-        .enumerate()
-        .map(|(i, bytes)| -> Result<_> {
-            if let Some(file) = ael_langs::builtins().inventory_entry(&bytes)?
-                && in_repo_scope(&file)
-                && dir.is_regular_file(&file)?
-            {
-                return Ok(Some((file.to_string(), i >= tracked_count)));
-            }
-            Ok(None)
-        })
-        .collect::<Vec<_>>();
+    let builtins = ael_langs::builtins();
+    let inspect_candidate = |(i, bytes): (usize, Vec<u8>)| -> Result<_> {
+        let Some(file) = builtins.inventory_entry(&bytes)? else {
+            return Ok(None);
+        };
+        if !in_repo_scope(&file) {
+            return Ok(None);
+        }
+        let is_untracked = i >= tracked_count;
+        if let Some(cfg) = preload_config
+            && (builtins
+                .language_for_path(Path::new(file.as_str()))
+                .is_some_and(|meta| cfg.languages().contains(meta.id))
+                || builtins.matches_manifest_for(&file, cfg.languages()))
+        {
+            return match dir.probe_and_read_regular_file(&file)? {
+                RegularFileProbe::Omitted => Ok(None),
+                RegularFileProbe::PresentUnloaded => {
+                    Ok(Some((file.to_string(), is_untracked, None)))
+                }
+                RegularFileProbe::Present(data) => {
+                    Ok(Some((file.to_string(), is_untracked, Some(data))))
+                }
+            };
+        }
+        if skip_verified.is_some_and(|verified| verified.contains_key(file.as_str())) {
+            return Ok(Some((file.to_string(), is_untracked, None)));
+        }
+        if dir.is_regular_file(&file)? {
+            return Ok(Some((file.to_string(), is_untracked, None)));
+        }
+        Ok(None)
+    };
+    let candidates = if candidates.len() < crate::PARALLEL_THRESHOLD {
+        candidates
+            .into_iter()
+            .enumerate()
+            .map(inspect_candidate)
+            .collect::<Vec<_>>()
+    } else {
+        candidates
+            .into_par_iter()
+            .enumerate()
+            .map(inspect_candidate)
+            .collect::<Vec<_>>()
+    };
 
-    let mut files = Vec::new();
+    let mut files = Vec::with_capacity(candidates.len());
     let mut untracked = BTreeSet::new();
+    let mut preloaded = FxHashMap::default();
+    if preload_config.is_some() {
+        preloaded.reserve(candidates.len());
+    }
     for candidate in candidates {
-        if let Some((file, is_untracked)) = candidate? {
+        if let Some((file, is_untracked, data)) = candidate? {
             if is_untracked {
                 untracked.insert(file.clone());
+            }
+            if let Some(data) = data {
+                preloaded.insert(file.clone(), data);
             }
             files.push(file);
         }
     }
-    Ok(SourceSnapshot {
-        files: RepoFiles::from_paths(files),
-        untracked,
-        ..Default::default()
-    })
+    Ok((
+        SourceSnapshot {
+            files: RepoFiles::from_paths(files),
+            untracked,
+            ..Default::default()
+        },
+        preloaded,
+    ))
 }
 
 #[derive(Debug, Default)]
@@ -345,10 +406,12 @@ fn workspace_root(default: PathBuf) -> PathBuf {
 }
 
 pub(crate) struct WorktreeSource {
+    preloaded: FxHashMap<String, Vec<u8>>,
     bytes: Mutex<BTreeMap<String, Vec<u8>>>,
     probes: Mutex<BTreeMap<RepoPath, ProbeStatus>>,
     directories: Mutex<BTreeMap<RepoPath, bool>>,
     dir: DirSource,
+    repo: Option<gix::ThreadSafeRepository>,
     inventory: SourceSnapshot,
 }
 
@@ -392,10 +455,21 @@ impl WorktreeSource {
         if let Some(graph) = graph {
             self.capture_verifiers(graph)?;
         }
+        let mut bytes = self.bytes.into_inner();
+        for (path, data) in self.preloaded {
+            bytes.entry(path).or_insert(data);
+        }
         let root = self.dir.workspace_root().expect("directory root");
-        let current = GitRepo::new(&root).worktree_source()?;
-        if current.inventory.files != self.inventory.files
-            || current.inventory.untracked != self.inventory.untracked
+        let verify_dir = DirSource::new(&root);
+        let current_inventory = match self.repo {
+            Some(repo) => {
+                let repo = repo.to_thread_local();
+                gix_repo_scope_files(&root, &repo, &verify_dir, None, Some(&bytes))?.0
+            }
+            None => SourceSnapshot::from(verify_dir.repo_files()?),
+        };
+        if current_inventory.files != self.inventory.files
+            || current_inventory.untracked != self.inventory.untracked
         {
             // Validate the inputs consumed by lowering and asset discovery. Other
             // files stay at their captured generation unless a resolver probed them.
@@ -416,38 +490,52 @@ impl WorktreeSource {
                 .files
                 .paths()
                 .filter(|p| relevant(p))
-                .ne(current.inventory.files.paths().filter(|p| relevant(p)))
+                .ne(current_inventory.files.paths().filter(|p| relevant(p)))
                 || self
                     .inventory
                     .untracked
-                    .symmetric_difference(&current.inventory.untracked)
+                    .symmetric_difference(&current_inventory.untracked)
                     .any(|p| relevant(p));
             anyhow::ensure!(!changed, WorktreeChanged("inventory".into()));
         }
-        let bytes = self.bytes.into_inner().unwrap();
-        bytes
-            .par_iter()
-            .try_for_each(|(path, captured)| -> Result<()> {
-                let entry = SourceEntry {
-                    path: RepoPath::new(path),
-                    content: None,
-                };
-                let actual = current
-                    .dir
-                    .read(&entry)
-                    .with_context(|| WorktreeChanged(path.clone()))?;
-                anyhow::ensure!(actual == *captured, WorktreeChanged(path.clone()));
-                Ok(())
-            })?;
-        for (path, status) in self.probes.into_inner().unwrap() {
-            anyhow::ensure!(
-                current.probe(&path) == status,
-                WorktreeChanged(path.to_string())
-            );
+        let check_bytes = |(path, captured): (&String, &Vec<u8>)| -> Result<()> {
+            let repo_path = RepoPath::new(path);
+            let unchanged = verify_dir
+                .verify_unchanged(&repo_path, captured)
+                .with_context(|| WorktreeChanged(path.clone()))?;
+            anyhow::ensure!(unchanged, WorktreeChanged(path.clone()));
+            Ok(())
+        };
+        if bytes.len() < crate::PARALLEL_THRESHOLD {
+            for item in &bytes {
+                check_bytes(item)?;
+            }
+        } else {
+            bytes.par_iter().try_for_each(check_bytes)?;
         }
-        for (path, exists) in self.directories.into_inner().unwrap() {
+        let probes = self.probes.into_inner();
+        let check_probe = |(path, status): (RepoPath, ProbeStatus)| -> Result<()> {
+            let actual = if current_inventory.files.contains(&path) {
+                ProbeStatus::Enumerated
+            } else {
+                match verify_dir.probe(&path) {
+                    ProbeStatus::Enumerated => ProbeStatus::ProbeOnly,
+                    other => other,
+                }
+            };
+            anyhow::ensure!(actual == status, WorktreeChanged(path.to_string()));
+            Ok(())
+        };
+        if probes.len() >= crate::PARALLEL_THRESHOLD {
+            probes.into_par_iter().try_for_each(check_probe)?;
+        } else {
+            for item in probes {
+                check_probe(item)?;
+            }
+        }
+        for (path, exists) in self.directories.into_inner() {
             anyhow::ensure!(
-                current.dir.dir_exists(&path)? == exists,
+                verify_dir.dir_exists(&path)? == exists,
                 WorktreeChanged(path.to_string())
             );
         }
@@ -471,14 +559,17 @@ impl SourceSet for WorktreeSource {
     }
 
     fn read(&self, entry: &SourceEntry) -> Result<Vec<u8>> {
-        if let Some(bytes) = self.bytes.lock().unwrap().get(entry.path.as_str()) {
+        if let Some(bytes) = self.preloaded.get(entry.path.as_str()) {
+            return Ok(bytes.clone());
+        }
+        if let Some(bytes) = self.bytes.lock().get(entry.path.as_str()) {
             return Ok(bytes.clone());
         }
         let bytes = self
             .dir
             .read(entry)
             .with_context(|| format!("reading {}", entry.path))?;
-        let mut captured = self.bytes.lock().unwrap();
+        let mut captured = self.bytes.lock();
         Ok(captured
             .entry(entry.path.to_string())
             .or_insert(bytes)
@@ -489,23 +580,24 @@ impl SourceSet for WorktreeSource {
         if self.inventory.files.contains(path) {
             return ProbeStatus::Enumerated;
         }
-        *self
-            .probes
-            .lock()
-            .unwrap()
-            .entry(path.clone())
-            .or_insert_with(|| match self.dir.probe(path) {
-                ProbeStatus::Enumerated => ProbeStatus::ProbeOnly,
-                status => status,
-            })
+        if let Some(&status) = self.probes.lock().get(path) {
+            return status;
+        }
+        let status = match self.dir.probe(path) {
+            ProbeStatus::Enumerated => ProbeStatus::ProbeOnly,
+            status => status,
+        };
+        *self.probes.lock().entry(path.clone()).or_insert(status)
     }
 
     fn dir_exists(&self, path: &RepoPath) -> Result<bool> {
+        if let Some(&exists) = self.directories.lock().get(path) {
+            return Ok(exists);
+        }
         let exists = self.dir.dir_exists(path)?;
         Ok(*self
             .directories
             .lock()
-            .unwrap()
             .entry(path.clone())
             .or_insert(exists))
     }
@@ -517,10 +609,26 @@ impl SourceSet for WorktreeSource {
 
 pub(crate) struct RevisionTreeSource {
     repo: gix::ThreadSafeRepository,
+    handles: Mutex<Vec<gix::Repository>>,
     root: PathBuf,
     tree: Option<gix::ObjectId>,
     blobs: BTreeMap<RepoPath, gix::ObjectId>,
     links: BTreeSet<RepoPath>,
+}
+
+impl RevisionTreeSource {
+    fn with_repo<T>(&self, f: impl FnOnce(&gix::Repository) -> Result<T>) -> Result<T> {
+        let mut repo = self.handles.lock().pop().unwrap_or_else(|| {
+            let mut local = self.repo.to_thread_local();
+            local.object_cache_size_if_unset(4 * 1024 * 1024);
+            local
+        });
+        let result = f(&repo);
+        // Keep the repository handle (and its pack delta cache) for subsequent reads on this pool.
+        let _ = &mut repo;
+        self.handles.lock().push(repo);
+        result
+    }
 }
 
 impl SourceSet for RevisionTreeSource {
@@ -538,17 +646,18 @@ impl SourceSet for RevisionTreeSource {
 
     fn read(&self, entry: &SourceEntry) -> Result<Vec<u8>> {
         let oid = self.blobs.get(&entry.path).context("missing tree entry")?;
-        let repo = self.repo.to_thread_local();
-        let blob = repo
-            .find_blob(*oid)
-            .with_context(|| format!("reading {} blob at {oid}", entry.path))?;
-        let actual = gix::objs::compute_hash(oid.kind(), gix::object::Kind::Blob, &blob.data)?;
-        anyhow::ensure!(
-            actual == *oid,
-            "content mismatch for {} at {oid}",
-            entry.path
-        );
-        Ok(blob.detach().data)
+        self.with_repo(|repo| {
+            let blob = repo
+                .find_blob(*oid)
+                .with_context(|| format!("reading {} blob at {oid}", entry.path))?;
+            let actual = gix::objs::compute_hash(oid.kind(), gix::object::Kind::Blob, &blob.data)?;
+            anyhow::ensure!(
+                actual == *oid,
+                "content mismatch for {} at {oid}",
+                entry.path
+            );
+            Ok(blob.detach().data)
+        })
     }
 
     fn probe(&self, path: &RepoPath) -> ProbeStatus {
@@ -576,11 +685,12 @@ impl SourceSet for RevisionTreeSource {
         let Some(tree) = self.tree else {
             return Ok(false);
         };
-        let repo = self.repo.to_thread_local();
-        Ok(repo
-            .find_tree(tree)?
-            .lookup_entry_by_path(path.as_str())?
-            .is_some_and(|entry| entry.mode().is_tree()))
+        self.with_repo(|repo| {
+            Ok(repo
+                .find_tree(tree)?
+                .lookup_entry_by_path(path.as_str())?
+                .is_some_and(|entry| entry.mode().is_tree()))
+        })
     }
 
     fn workspace_root(&self) -> Option<PathBuf> {
@@ -590,14 +700,31 @@ impl SourceSet for RevisionTreeSource {
 
 impl GitRepo<'_> {
     pub(crate) fn worktree_source(&self) -> Result<WorktreeSource> {
+        self.worktree_source_for_config(None)
+    }
+
+    pub(crate) fn worktree_source_for_config(
+        &self,
+        preload_config: Option<&IndexConfig>,
+    ) -> Result<WorktreeSource> {
         let dir = DirSource::new(self.root);
-        let inventory = match self.discover_optional()? {
-            None => dir.repo_files().map(SourceSnapshot::from),
-            Some(repo) => gix_repo_scope_files(self.root, repo, &dir),
-        }?;
+        let (inventory, preloaded, repo) = match self.discover_optional()? {
+            None => (
+                dir.repo_files().map(SourceSnapshot::from)?,
+                FxHashMap::default(),
+                None,
+            ),
+            Some(repo) => {
+                let (inventory, preloaded) =
+                    gix_repo_scope_files(self.root, &repo, &dir, preload_config, None)?;
+                (inventory, preloaded, Some(repo.into_sync()))
+            }
+        };
         Ok(WorktreeSource {
             dir,
+            repo,
             inventory,
+            preloaded,
             bytes: Default::default(),
             probes: Default::default(),
             directories: Default::default(),
@@ -643,6 +770,7 @@ impl GitRepo<'_> {
         };
         Ok(RevisionTreeSource {
             repo: repo.into_sync(),
+            handles: Mutex::new(Vec::new()),
             root: workspace_root(std::path::absolute(self.root)?),
             tree,
             blobs,
@@ -657,7 +785,7 @@ impl GitRepo<'_> {
     /// Build a Git-aware live index, falling back to directory discovery outside Git.
     pub fn index_worktree(&self, config: &IndexConfig) -> Result<SymbolIndex> {
         retry_worktree(|| {
-            let source = self.worktree_source()?;
+            let source = self.worktree_source_for_config(Some(config))?;
             let index =
                 SymbolIndex::build_from_source(&source, config, ael_langs::builtins(), None)?;
             source.finish(None, Some(config))?;
@@ -690,7 +818,7 @@ impl GitRepo<'_> {
         cache: &LoweringCache,
         graph: Option<&Graph>,
     ) -> Result<(SymbolIndex, Arc<SourceSnapshot>)> {
-        let source = self.worktree_source()?;
+        let source = self.worktree_source_for_config(Some(config))?;
         let index =
             SymbolIndex::build_from_source(&source, config, ael_langs::builtins(), Some(cache))?;
         Ok((index, source.finish(graph, Some(config))?))
@@ -747,7 +875,7 @@ impl<'a> GitRepo<'a> {
         Ok(!repo.head().context("reading Git HEAD")?.is_unborn())
     }
 
-    fn discover_optional(&self) -> Result<Option<gix::Repository>> {
+    pub(crate) fn discover_optional(&self) -> Result<Option<gix::Repository>> {
         match gix::discover(self.root) {
             Ok(repo) => Ok(Some(repo)),
             Err(err)
@@ -899,6 +1027,10 @@ impl<'a> GitRepo<'a> {
     /// Returns an error if the repository cannot be opened or `rev` does not resolve to a valid object.
     pub fn resolve_rev(&self, rev: &GitRev) -> Result<String> {
         let repo = self.open_repo()?;
+        Self::resolve_rev_in(&repo, rev)
+    }
+
+    pub(crate) fn resolve_rev_in(repo: &gix::Repository, rev: &GitRev) -> Result<String> {
         let id = repo
             .rev_parse_single(rev.as_str())
             .map_err(|err| InvalidGitRevision(format!("invalid Git revision `{rev}`: {err}")))?;

@@ -13,6 +13,7 @@ use ael_ast::paths::dir_of;
 use ael_ast::{IgnoreFilter, SymbolIndex, normalize_repo_path};
 use ael_model::{EntityKey, EntityKind, Graph, Workspace};
 use itertools::Itertools as _;
+use rayon::prelude::*;
 use serde::{Deserialize, Serialize};
 
 use crate::bound::BoundWorkspace;
@@ -809,19 +810,26 @@ impl VetReport {
         let mut internal_edges_by_comp: BTreeMap<String, usize> = BTreeMap::new();
         let mut external_edges_by_comp: BTreeMap<String, usize> = BTreeMap::new();
 
-        for file in index.parsed_files() {
+        let parsed_files: Vec<&str> = index.parsed_files().collect();
+        let resolve_file = |file: &str| {
             let has_transitive_includes = ael_langs::builtins()
                 .language_for_path(Path::new(file))
                 .is_some_and(|meta| meta.capabilities.has_transitive_includes);
-            let src_owners = bound.primary_file_components(file);
+            let src_owners: Vec<&str> = bound
+                .primary_file_components(file)
+                .into_iter()
+                .map(|k| k.id.as_str())
+                .collect();
+            let mut links = Vec::new();
+            let mut span_hits = Vec::new();
             for span in index.file_imports(file) {
                 let resolution = index.resolve_import(span);
-                let mut direct_target_comps: BTreeSet<String> = bound
+                let mut direct_target_comps: BTreeSet<&str> = bound
                     .project_external_imports(resolution.direct_external(span))
                     .into_keys()
-                    .map(|key| key.id.as_str().to_owned())
+                    .map(|key| key.id.as_str())
                     .collect();
-                let mut transitive_target_comps: BTreeSet<String> = BTreeSet::new();
+                let mut transitive_target_comps: BTreeSet<&str> = BTreeSet::new();
 
                 for (target, route) in resolution.reachable_files(span) {
                     let target_file = normalize_repo_path(&target.file);
@@ -830,8 +838,7 @@ impl VetReport {
                     }
                     let is_transitive_c = route == ImportRoute::TransitiveInclude;
                     if !is_transitive_c {
-                        let pair = file_pair(file, &target_file);
-                        direct_file_links.insert(pair);
+                        links.push(file_pair(file, &target_file));
                     }
                     let dst_owners = bound.primary_file_components(&target_file);
                     if dst_owners.is_empty() {
@@ -839,16 +846,41 @@ impl VetReport {
                     }
                     for dst in dst_owners {
                         if is_transitive_c {
-                            transitive_target_comps.insert(dst.id.as_str().to_owned());
+                            transitive_target_comps.insert(dst.id.as_str());
                         } else {
-                            direct_target_comps.insert(dst.id.as_str().to_owned());
+                            direct_target_comps.insert(dst.id.as_str());
                         }
                     }
                 }
+                if !src_owners.is_empty()
+                    && (!direct_target_comps.is_empty() || !transitive_target_comps.is_empty())
+                {
+                    span_hits.push((
+                        span.start_line(),
+                        direct_target_comps,
+                        transitive_target_comps,
+                    ));
+                }
+            }
+            (has_transitive_includes, src_owners, links, span_hits)
+        };
+        let per_file: Vec<_> = if parsed_files.len() < crate::PARALLEL_THRESHOLD {
+            parsed_files
+                .iter()
+                .map(|&file| (file, resolve_file(file)))
+                .collect()
+        } else {
+            parsed_files
+                .par_iter()
+                .map(|&file| (file, resolve_file(file)))
+                .collect()
+        };
 
-                for src in &src_owners {
-                    let src_id = src.id.as_str();
-                    for dst_id in &direct_target_comps {
+        for (file, (has_transitive_includes, src_owners, links, span_hits)) in per_file {
+            direct_file_links.extend(links);
+            for (line, direct_target_comps, transitive_target_comps) in span_hits {
+                for &src_id in &src_owners {
+                    for &dst_id in &direct_target_comps {
                         if dst_id == src_id {
                             *internal_edges_by_comp.entry(src_id.to_owned()).or_insert(0) += 1;
                             continue;
@@ -856,19 +888,19 @@ impl VetReport {
                         // Skip ancestor/descendant self-containment if src and dst share the same file.
                         *external_edges_by_comp.entry(src_id.to_owned()).or_insert(0) += 1;
                         let entry = direct_edges
-                            .entry((src_id.to_owned(), dst_id.clone()))
+                            .entry((src_id.to_owned(), dst_id.to_owned()))
                             .or_default();
                         entry.files.insert(file.to_owned());
                         entry.has_transitive_includes |= has_transitive_includes;
-                        let sample = format!("{file}:{}", span.start_line());
+                        let sample = format!("{file}:{line}");
                         if entry.samples.len() < 3 && !entry.samples.contains(&sample) {
                             entry.samples.push(sample);
                         }
                     }
-                    for dst_id in &transitive_target_comps {
+                    for &dst_id in &transitive_target_comps {
                         if dst_id != src_id && !direct_target_comps.contains(dst_id) {
                             transitive_only
-                                .entry((src_id.to_owned(), dst_id.clone()))
+                                .entry((src_id.to_owned(), dst_id.to_owned()))
                                 .or_default()
                                 .insert(file.to_owned());
                         }

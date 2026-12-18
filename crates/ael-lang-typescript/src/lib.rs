@@ -8,7 +8,7 @@ use std::path::Path;
 use std::str::Chars;
 use std::sync::{Arc, LazyLock, OnceLock};
 
-use tree_sitter::{Node, Query, QueryCursor, StreamingIterator, Tree};
+use tree_sitter::{Language as TsLanguage, Node, Tree};
 use tree_sitter_typescript::{LANGUAGE_TSX, LANGUAGE_TYPESCRIPT};
 
 use ael_ast::core::{
@@ -21,8 +21,8 @@ use ael_ast::model::{
 };
 use ael_ast::paths::{dir_of, normalize_rel_path, normalize_repo_path};
 use ael_ast::query::{
-    DeclSpec, SpanBuilder, compile_query, has_child_text, hash_token, node_header_before,
-    path_module_parts, strip_quotes,
+    DeclSpec, SpanBuilder, has_child_text, hash_token, node_header_before, path_module_parts,
+    strip_quotes,
 };
 use ael_ast::resolve::{LookupMode, ResolutionIssue, ResolutionOutcome, Tier};
 use ael_project_npm::{self as shared_npm, NPM_MODEL_ID, NpmModel};
@@ -101,17 +101,293 @@ impl<'a> ImportResolveCtx<'a> {
     }
 }
 
-const SYMBOLS_SCM: &str = include_str!("symbols.scm");
-static TS_QUERY: LazyLock<Query> =
-    LazyLock::new(|| compile_query(&LANGUAGE_TYPESCRIPT.into(), SYMBOLS_SCM));
-static TSX_QUERY: LazyLock<Query> =
-    LazyLock::new(|| compile_query(&LANGUAGE_TSX.into(), SYMBOLS_SCM));
+#[derive(Clone, Copy)]
+struct TsKindIds {
+    function_declaration: u16,
+    generator_function_declaration: u16,
+    lexical_declaration: u16,
+    variable_declaration: u16,
+    class_declaration: u16,
+    abstract_class_declaration: u16,
+    class_body: u16,
+    method_definition: u16,
+    abstract_method_signature: u16,
+    public_field_definition: u16,
+    interface_declaration: u16,
+    type_alias_declaration: u16,
+    enum_declaration: u16,
+    import_statement: u16,
+    export_statement: u16,
+    import_require_clause: u16,
+    call_expression: u16,
+    identifier: u16,
+    type_identifier: u16,
+    string: u16,
+    template_string: u16,
+    import_expr: u16,
+}
+
+impl TsKindIds {
+    fn new(lang: &TsLanguage) -> Self {
+        let named = |k| lang.id_for_node_kind(k, true);
+        Self {
+            function_declaration: named("function_declaration"),
+            generator_function_declaration: named("generator_function_declaration"),
+            lexical_declaration: named("lexical_declaration"),
+            variable_declaration: named("variable_declaration"),
+            class_declaration: named("class_declaration"),
+            abstract_class_declaration: named("abstract_class_declaration"),
+            class_body: named("class_body"),
+            method_definition: named("method_definition"),
+            abstract_method_signature: named("abstract_method_signature"),
+            public_field_definition: named("public_field_definition"),
+            interface_declaration: named("interface_declaration"),
+            type_alias_declaration: named("type_alias_declaration"),
+            enum_declaration: named("enum_declaration"),
+            import_statement: named("import_statement"),
+            export_statement: named("export_statement"),
+            import_require_clause: named("import_require_clause"),
+            call_expression: named("call_expression"),
+            identifier: named("identifier"),
+            type_identifier: named("type_identifier"),
+            string: named("string"),
+            template_string: named("template_string"),
+            import_expr: named("import"),
+        }
+    }
+}
+
+static TS_KINDS: LazyLock<TsKindIds> =
+    LazyLock::new(|| TsKindIds::new(&LANGUAGE_TYPESCRIPT.into()));
+static TSX_KINDS: LazyLock<TsKindIds> = LazyLock::new(|| TsKindIds::new(&LANGUAGE_TSX.into()));
 
 /// Tree-sitter language adapter for TypeScript and JavaScript.
 #[derive(Debug, Default, Clone, Copy)]
 pub struct TypeScriptLang;
 
-fn extract_symbols(path: &Path, source: &str, tree: &Tree, query: &Query) -> Vec<SymbolSpan> {
+fn emit_ts_import(
+    node: Node<'_>,
+    source_node: Node<'_>,
+    is_module_call: bool,
+    is_require: bool,
+    src: &[u8],
+    require_scopes: &mut RequireScopes,
+    out: &mut SpanBuilder<'_>,
+) {
+    if is_module_call && source_node.parent().and_then(first_ts_child) != Some(source_node) {
+        return;
+    }
+    let Some(spec) = ts_module_specifier(source_node, src) else {
+        return;
+    };
+    if spec.is_empty() || spec.starts_with('/') || (is_require && require_scopes.shadows(node, src))
+    {
+        return;
+    }
+    let normalized =
+        ts_relative_target(dir_of(out.file().as_str()), &spec).map(|s| RepoPath::new(&s));
+    let display = normalized
+        .as_ref()
+        .map_or_else(|| spec.clone(), |p| p.to_string());
+    let type_only = if is_module_call {
+        !is_require && is_ts_import_type(node)
+    } else {
+        ts_statement_is_type_only(node, src)
+    };
+    let mut named_imports = Vec::new();
+    let imports = ts_imports(node, src, Some(&mut named_imports));
+    let mut type_only_names = Vec::new();
+    let bindings = if node.kind() == "export_statement" {
+        Some(TypeScriptBindings::Reexport(
+            ts_exports(node, src).unwrap_or(TypeScriptExports::Star),
+        ))
+    } else if !imports.is_empty() && imports.iter().all(|i| i.source.is_some()) {
+        if !type_only {
+            type_only_names = imports
+                .iter()
+                .filter(|i| {
+                    i.type_only && !imports.iter().any(|v| !v.type_only && v.source == i.source)
+                })
+                .filter_map(|i| i.source.clone())
+                .collect();
+        }
+        Some(TypeScriptBindings::Import(
+            imports.into_iter().filter_map(|i| i.source).collect(),
+        ))
+    } else {
+        None
+    };
+    let mut flags = ImportFlags::EMPTY;
+    if !is_module_call && has_ts_keyword_child(node, src, "type") {
+        flags = flags.union(ImportFlags::EXPLICIT_TYPE_DECL);
+    }
+    if is_relative_ts_spec(&spec) {
+        flags = flags.union(ImportFlags::RELATIVE);
+    }
+    let mode = if type_only {
+        LookupMode::Type
+    } else {
+        LookupMode::Value
+    };
+    let import = ImportRef::simple(TYPESCRIPT_META.id, spec)
+        .with_mode(mode)
+        .with_flags(flags)
+        .with_named_symbols(named_imports)
+        .with_data(TsImportData {
+            key: format!("{normalized:?}{bindings:?}{type_only_names:?}"),
+            normalized,
+            bindings,
+            type_only_names,
+        });
+    out.push_import(node, display, import);
+}
+
+fn scan_ts_nested_calls(
+    root: Node<'_>,
+    ids: &TsKindIds,
+    src: &[u8],
+    path_is_test: bool,
+    scan_calls: bool,
+    require_scopes: &mut RequireScopes,
+    out: &mut SpanBuilder<'_>,
+) {
+    let mut cursor = root.walk();
+    let mut reached_root = false;
+    while !reached_root {
+        let node = cursor.node();
+        let kind_id = node.kind_id();
+        if kind_id == ids.import_require_clause {
+            if let Some(source_node) = node
+                .child_by_field_name("source")
+                .filter(|s| s.kind_id() == ids.string)
+            {
+                emit_ts_import(node, source_node, false, false, src, require_scopes, out);
+            }
+        } else if kind_id == ids.call_expression
+            && let Some(func) = node.child_by_field_name("function")
+            && let Some(args) = node.child_by_field_name("arguments")
+            && let Some(first_arg) = first_ts_child(args)
+        {
+            let first_kind = first_arg.kind_id();
+            if path_is_test && first_kind == ids.string {
+                extract_ts_test_call(node, func, first_arg, out);
+            }
+            if scan_calls && (first_kind == ids.string || first_kind == ids.template_string) {
+                let func_kind = func.kind_id();
+                if func_kind == ids.import_expr {
+                    emit_ts_import(node, first_arg, true, false, src, require_scopes, out);
+                } else if func_kind == ids.identifier && &src[func.byte_range()] == b"require" {
+                    emit_ts_import(node, first_arg, true, true, src, require_scopes, out);
+                }
+            }
+        }
+
+        if cursor.goto_first_child() {
+            continue;
+        }
+        if node == root {
+            break;
+        }
+        if cursor.goto_next_sibling() {
+            continue;
+        }
+        loop {
+            if !cursor.goto_parent() || cursor.node() == root {
+                reached_root = true;
+                break;
+            }
+            if cursor.goto_next_sibling() {
+                break;
+            }
+        }
+    }
+}
+
+fn extract_ts_top_decl(
+    node: Node<'_>,
+    exported: bool,
+    ids: &TsKindIds,
+    src: &[u8],
+    functions: &mut BTreeSet<String>,
+    out: &mut SpanBuilder<'_>,
+) {
+    let kind_id = node.kind_id();
+    if kind_id == ids.lexical_declaration || kind_id == ids.variable_declaration {
+        extract_ts_var_decl(node, exported, functions, out);
+        return;
+    }
+    let (kind, expected_name_kind, body) =
+        if kind_id == ids.function_declaration || kind_id == ids.generator_function_declaration {
+            (
+                DeclKind::Function,
+                ids.identifier,
+                node.child_by_field_name("body"),
+            )
+        } else if kind_id == ids.class_declaration || kind_id == ids.abstract_class_declaration {
+            (
+                DeclKind::Class,
+                ids.type_identifier,
+                node.child_by_field_name("body"),
+            )
+        } else if kind_id == ids.interface_declaration {
+            (
+                DeclKind::Interface,
+                ids.type_identifier,
+                node.child_by_field_name("body"),
+            )
+        } else if kind_id == ids.type_alias_declaration {
+            (
+                DeclKind::TypeAlias,
+                ids.type_identifier,
+                node.child_by_field_name("value"),
+            )
+        } else if kind_id == ids.enum_declaration {
+            (
+                DeclKind::Enum,
+                ids.identifier,
+                node.child_by_field_name("body"),
+            )
+        } else {
+            return;
+        };
+
+    let Some(name_node) = node
+        .child_by_field_name("name")
+        .filter(|n| n.kind_id() == expected_name_kind)
+    else {
+        return;
+    };
+    let Ok(name) = name_node.utf8_text(src) else {
+        return;
+    };
+    if kind == DeclKind::Function {
+        functions.insert(name.to_owned());
+    }
+    let sig = node_header_before(node, src, body);
+    out.push_decl(
+        DeclSpec::new(node, kind, name)
+            .public(exported)
+            .signature(sig),
+    );
+
+    if kind == DeclKind::Class
+        && let Some(class_body) = body.filter(|b| b.kind_id() == ids.class_body)
+    {
+        let mut member_cursor = class_body.walk();
+        for member in class_body.named_children(&mut member_cursor) {
+            let mk = member.kind_id();
+            let is_method = mk == ids.method_definition || mk == ids.abstract_method_signature;
+            if is_method || mk == ids.public_field_definition {
+                let member_name = member.child_by_field_name("name");
+                if let Some(decl) = class_member(member, member_name, src, is_method) {
+                    out.push_decl(decl);
+                }
+            }
+        }
+    }
+}
+
+fn extract_symbols(path: &Path, source: &str, tree: &Tree, ids: &TsKindIds) -> Vec<SymbolSpan> {
     let mut out = SpanBuilder::new(
         ael_ast::core::Language::syntax(&TypeScriptLang),
         path,
@@ -123,136 +399,71 @@ fn extract_symbols(path: &Path, source: &str, tree: &Tree, query: &Query) -> Vec
     let path_is_test = TYPESCRIPT_META.is_test_path(path);
     out.test_verifiers_only = path_is_test;
     let src = source.as_bytes();
-    let mut cursor = QueryCursor::new();
-    let mut matches = cursor.matches(query, tree.root_node(), src);
     let mut require_scopes = RequireScopes::default();
+    let root = tree.root_node();
+    let mut root_cursor = root.walk();
 
-    while let Some(m) = matches.next() {
-        let captures = m.captures();
-        let node = captures[0].node;
-        let tag = query.capture_names()[captures[0].index as usize];
-        let name_node = captures.get(1).map(|c| c.node);
-        if matches!(tag, "method" | "field") {
-            if let Some(decl) = class_member(node, name_node, src, tag == "method") {
-                out.push_decl(decl);
-            }
-            continue;
-        }
-        if tag == "test_call" {
-            if path_is_test {
-                extract_ts_test_call(node, captures[1].node, captures[2].node, &mut out);
-            }
-            continue;
-        }
-
-        if matches!(tag, "import" | "module_call") {
-            let is_require = query.capture_names()[captures[1].index as usize] == "_require";
-            let source_node = captures.last().unwrap().node;
-            if tag == "module_call"
-                && source_node.parent().and_then(first_ts_child) != Some(source_node)
+    for stmt in root.named_children(&mut root_cursor) {
+        let kind_id = stmt.kind_id();
+        if kind_id == ids.import_statement {
+            if let Some(source_node) = stmt
+                .child_by_field_name("source")
+                .filter(|s| s.kind_id() == ids.string)
             {
+                emit_ts_import(
+                    stmt,
+                    source_node,
+                    false,
+                    false,
+                    src,
+                    &mut require_scopes,
+                    &mut out,
+                );
+            } else if memchr::memmem::find(&src[stmt.byte_range()], b"require").is_some() {
+                scan_ts_nested_calls(stmt, ids, src, false, false, &mut require_scopes, &mut out);
+            }
+            continue;
+        }
+
+        if kind_id == ids.export_statement {
+            if let Some(source_node) = stmt
+                .child_by_field_name("source")
+                .filter(|s| s.kind_id() == ids.string)
+            {
+                emit_ts_import(
+                    stmt,
+                    source_node,
+                    false,
+                    false,
+                    src,
+                    &mut require_scopes,
+                    &mut out,
+                );
                 continue;
             }
-            if (tag == "module_call"
-                || node.kind() == "import_require_clause"
-                || node.parent().is_some_and(|p| p.kind() == "program"))
-                && let Some(spec) = ts_module_specifier(source_node, src)
-                && !spec.is_empty()
-                && !spec.starts_with('/')
-                && (!is_require || !require_scopes.shadows(node, src))
-            {
-                let normalized = ts_relative_target(dir_of(out.file().as_str()), &spec)
-                    .map(|s| RepoPath::new(&s));
-                let display = normalized
-                    .as_ref()
-                    .map_or_else(|| spec.clone(), |p| p.to_string());
-                let type_only = if tag == "module_call" {
-                    !is_require && is_ts_import_type(node)
-                } else {
-                    ts_statement_is_type_only(node, src)
-                };
-                let mut named_imports = Vec::new();
-                let imports = ts_imports(node, src, Some(&mut named_imports));
-                let mut type_only_names = Vec::new();
-                let bindings = if node.kind() == "export_statement" {
-                    Some(TypeScriptBindings::Reexport(
-                        ts_exports(node, src).unwrap_or(TypeScriptExports::Star),
-                    ))
-                } else if !imports.is_empty() && imports.iter().all(|i| i.source.is_some()) {
-                    if !type_only {
-                        type_only_names = imports
-                            .iter()
-                            .filter(|i| {
-                                i.type_only
-                                    && !imports.iter().any(|v| !v.type_only && v.source == i.source)
-                            })
-                            .filter_map(|i| i.source.clone())
-                            .collect();
-                    }
-                    Some(TypeScriptBindings::Import(
-                        imports.into_iter().filter_map(|i| i.source).collect(),
-                    ))
-                } else {
-                    None
-                };
-                let mut flags = ImportFlags::EMPTY;
-                if tag != "module_call" && has_ts_keyword_child(node, src, "type") {
-                    flags = flags.union(ImportFlags::EXPLICIT_TYPE_DECL);
-                }
-                if is_relative_ts_spec(&spec) {
-                    flags = flags.union(ImportFlags::RELATIVE);
-                }
-                let mode = if type_only {
-                    LookupMode::Type
-                } else {
-                    LookupMode::Value
-                };
-                let import = ImportRef::simple(TYPESCRIPT_META.id, spec)
-                    .with_mode(mode)
-                    .with_flags(flags)
-                    .with_named_symbols(named_imports)
-                    .with_data(TsImportData {
-                        key: format!("{normalized:?}{bindings:?}{type_only_names:?}"),
-                        normalized,
-                        bindings,
-                        type_only_names,
-                    });
-                out.push_import(node, display, import);
+            let mut exp_cursor = stmt.walk();
+            for child in stmt.named_children(&mut exp_cursor) {
+                extract_ts_top_decl(child, true, ids, src, &mut functions, &mut out);
             }
-            continue;
+        } else {
+            extract_ts_top_decl(stmt, false, ids, src, &mut functions, &mut out);
         }
 
-        let Some(exported) = ts_top_level_exported(node) else {
-            continue;
-        };
-
-        if tag == "var_decl" {
-            extract_ts_var_decl(node, exported, &mut functions, &mut out);
-            continue;
+        let slice = &src[stmt.byte_range()];
+        let has_require = memchr::memmem::find(slice, b"require").is_some();
+        let has_import = memchr::memmem::find(slice, b"import").is_some();
+        let scan_calls = has_require || has_import;
+        if path_is_test || scan_calls {
+            scan_ts_nested_calls(
+                stmt,
+                ids,
+                src,
+                path_is_test,
+                scan_calls,
+                &mut require_scopes,
+                &mut out,
+            );
         }
-
-        let Some(name) = name_node.and_then(|n| n.utf8_text(src).ok()) else {
-            continue;
-        };
-
-        let (kind, body) = match tag {
-            "function" => (DeclKind::Function, node.child_by_field_name("body")),
-            "class" => (DeclKind::Class, node.child_by_field_name("body")),
-            "interface" => (DeclKind::Interface, node.child_by_field_name("body")),
-            "type_alias" => (DeclKind::TypeAlias, node.child_by_field_name("value")),
-            "enum" => (DeclKind::Enum, node.child_by_field_name("body")),
-            _ => continue,
-        };
-
-        if kind == DeclKind::Function {
-            functions.insert(name.to_owned());
-        }
-        let sig = node_header_before(node, src, body);
-        out.push_decl(
-            DeclSpec::new(node, kind, name)
-                .public(exported)
-                .signature(sig),
-        );
     }
 
     out.finish()
@@ -954,12 +1165,86 @@ fn resolve_module(
     target: &str,
     type_only: bool,
 ) -> Option<String> {
-    ts_request_candidates(target, type_only)
-        .into_iter()
-        .find(|candidate| {
-            candidate != from_file
-                && (index.files.contains_production(candidate) || index.has_slot_file(candidate))
-        })
+    let raw = normalize_repo_path(target);
+    let matches = |candidate: &str| {
+        candidate != from_file
+            && (index.files.contains_production(candidate) || index.has_slot_file(candidate))
+    };
+    let mut buf = String::with_capacity(raw.len() + 12);
+    let extensions = TYPESCRIPT_META.extensions.iter().copied().chain(["d.ts"]);
+    if raw.is_empty() {
+        for ext in extensions {
+            buf.clear();
+            buf.push_str("index.");
+            buf.push_str(ext);
+            if matches(&buf) {
+                return Some(buf);
+            }
+        }
+        return None;
+    }
+    if let Some((stem, ext)) = raw.rsplit_once('.')
+        && let Some((sources, declaration, scripts)) = ts_extension_map(ext)
+    {
+        let iter = sources
+            .iter()
+            .copied()
+            .chain(type_only.then_some(declaration))
+            .chain(scripts.iter().copied())
+            .chain((!type_only).then_some(declaration));
+        for cand_ext in iter {
+            buf.clear();
+            buf.push_str(stem);
+            buf.push('.');
+            buf.push_str(cand_ext);
+            if matches(&buf) {
+                return Some(buf);
+            }
+        }
+        return None;
+    }
+    if matches(&raw) {
+        return Some(raw.into_owned());
+    }
+    for ext in extensions.clone() {
+        buf.clear();
+        buf.push_str(&raw);
+        buf.push('.');
+        buf.push_str(ext);
+        if matches(&buf) {
+            return Some(buf);
+        }
+    }
+    for ext in extensions {
+        buf.clear();
+        buf.push_str(&raw);
+        buf.push_str("/index.");
+        buf.push_str(ext);
+        if matches(&buf) {
+            return Some(buf);
+        }
+    }
+    None
+}
+
+fn ts_extension_map(
+    ext: &str,
+) -> Option<(
+    &'static [&'static str],
+    &'static str,
+    &'static [&'static str],
+)> {
+    Some(match ext {
+        "js" => (&["ts", "tsx"], "d.ts", &["js", "jsx"]),
+        "jsx" => (&["tsx", "ts"], "d.ts", &["jsx", "js"]),
+        "mjs" => (&["mts"], "d.mts", &["mjs"]),
+        "cjs" => (&["cts"], "d.cts", &["cjs"]),
+        "ts" => (&["ts"], "d.ts", &[]),
+        "tsx" => (&["tsx"], "d.ts", &[]),
+        "mts" => (&["mts"], "d.mts", &[]),
+        "cts" => (&["cts"], "d.cts", &[]),
+        _ => return None,
+    })
 }
 
 fn type_target(index: &Cx<'_>, (destination, binding): &ExportOrigin) -> bool {
@@ -1743,10 +2028,10 @@ impl core::Language for TypeScriptLang {
     }
 
     fn parse(&self, file: &RepoPath, bytes: &[u8]) -> core::ParsedFile<Self::FileData> {
-        let (lang, query) = if is_tsx(Path::new(file.as_str())) {
-            (LANGUAGE_TSX, &TSX_QUERY)
+        let (lang, kinds) = if is_tsx(Path::new(file.as_str())) {
+            (LANGUAGE_TSX, &*TSX_KINDS)
         } else {
-            (LANGUAGE_TYPESCRIPT, &TS_QUERY)
+            (LANGUAGE_TYPESCRIPT, &*TS_KINDS)
         };
         core::lower_tree(
             file,
@@ -1762,7 +2047,7 @@ impl core::Language for TypeScriptLang {
                 {
                     flags.insert(ael_ast::resolve::FileFlags::DECLARATION);
                 }
-                let spans = extract_symbols(path, source, tree, query);
+                let spans = extract_symbols(path, source, tree, kinds);
                 (
                     spans,
                     TypeScriptModule::extract(tree.root_node(), file, source.as_bytes()),
@@ -1780,13 +2065,16 @@ impl core::Language for TypeScriptLang {
     }
 
     fn probe_candidates(&self, cx: &core::ResolveCx<'_, Self>, span: &SymbolSpan) -> Vec<String> {
-        let candidates = span.unindexed_import_candidates();
-        if candidates.is_empty() {
-            return candidates;
-        }
+        let Some(normalized) = span
+            .import_ref()
+            .and_then(|r| r.data::<TsImportData>())
+            .and_then(|d| d.normalized.as_ref())
+        else {
+            return Vec::new();
+        };
         let resolution = self.resolve(cx, span).resolution;
         if resolution.files.is_empty() && resolution.external.is_empty() {
-            candidates
+            ts_import_candidates(normalized)
         } else {
             Vec::new()
         }

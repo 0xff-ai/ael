@@ -21,17 +21,19 @@ impl GitRepo<'_> {
     /// # Errors
     /// Returns an error if an explicit `base` cannot be resolved or Git inspection fails.
     pub fn base_has_spec_k_files(&self, base: Option<&GitRev>) -> Result<bool> {
-        let rev = match base {
-            Some(rev) => rev.clone(),
+        let (repo, rev) = match base {
+            Some(rev) => (self.open_repo()?, rev.clone()),
             None => {
-                if !self.has_drift_head()? {
+                let Some(repo) = self.discover_optional()? else {
+                    return Ok(false);
+                };
+                if repo.head().context("reading Git HEAD")?.is_unborn() {
                     return Ok(false);
                 }
-                GitRev::head()
+                (repo, GitRev::head())
             }
         };
-        let oid = self.resolve_rev(&rev)?;
-        let repo = self.open_repo()?;
+        let oid = Self::resolve_rev_in(&repo, &rev)?;
         let Some(base_ael_tree) = self.ael_tree(&repo, &oid)? else {
             return Ok(false);
         };
@@ -57,9 +59,10 @@ impl GitRepo<'_> {
     /// # Errors
     /// Returns an error if `base` is invalid or Git repository inspection fails.
     pub fn check_readonly_spec(&self, base: &GitRev) -> Result<Vec<Diagnostic>> {
-        let oid = self.resolve_rev(base)?;
+        let repo = self.open_repo()?;
+        let oid = Self::resolve_rev_in(&repo, base)?;
         let pinned = GitRev::from_resolved_oid(oid);
-        self.check_readonly_spec_at(&pinned, base)
+        self.check_readonly_spec_with_repo(&repo, &pinned, base)
     }
 
     /// Like [`Self::check_readonly_spec`], comparing against an already-resolved `pinned_rev` OID
@@ -73,8 +76,17 @@ impl GitRepo<'_> {
         pinned_rev: &GitRev,
         display_rev: &GitRev,
     ) -> Result<Vec<Diagnostic>> {
-        let repo_root = self.root();
         let repo = self.open_repo()?;
+        self.check_readonly_spec_with_repo(&repo, pinned_rev, display_rev)
+    }
+
+    fn check_readonly_spec_with_repo(
+        &self,
+        repo: &gix::Repository,
+        pinned_rev: &GitRev,
+        display_rev: &GitRev,
+    ) -> Result<Vec<Diagnostic>> {
+        let repo_root = self.root();
         if repo.workdir().is_none() {
             bail!(
                 "repository at `{}` has no working tree",
@@ -82,7 +94,7 @@ impl GitRepo<'_> {
             );
         }
 
-        let Some(base_ael_tree) = self.ael_tree(&repo, pinned_rev.as_str())? else {
+        let Some(base_ael_tree) = self.ael_tree(repo, pinned_rev.as_str())? else {
             return Ok(Vec::new());
         };
 
@@ -184,7 +196,7 @@ impl GitRepo<'_> {
         if offending.is_empty() {
             return Ok(Vec::new());
         }
-        let matches_head = self.head_matcher(&repo)?;
+        let matches_head = self.head_matcher(repo)?;
         offending
             .into_iter()
             .map(|(path, current)| {

@@ -42,7 +42,9 @@ pub use crate::paths::{
 pub use crate::query::parse_tree;
 pub use crate::repo_files::{RepoFileKind, RepoFiles, classify_repo_path_in, repo_files_in};
 pub use crate::resolve::ProbeStatus;
-pub use crate::source::{ContentId, DirSource, LoweringCache, SourceEntry, SourceSet};
+pub use crate::source::{
+    ContentId, DirSource, LoweringCache, RegularFileProbe, SourceEntry, SourceSet,
+};
 
 /// Return all non-import symbols whose line span intersects any line in `changed_lines`.
 #[must_use]

@@ -7,6 +7,7 @@ use std::path::Path;
 use ael_ast::CoreFileView;
 use ael_ast::paths::dir_of;
 use ael_ast::{ImportMention, SymbolIndex, SymbolSpan, normalize_repo_path};
+use rayon::prelude::*;
 use serde::{Deserialize, Serialize};
 
 use crate::bound::BoundWorkspace;
@@ -612,35 +613,60 @@ impl RepoScan {
         let mut direct_file_links: BTreeSet<(String, String)> = BTreeSet::new();
         let mut group_externals: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
 
-        for &file in &scope.files {
+        let resolve_file = |file: &str| {
             let src_grp = &file_to_group[file];
+            let mut externals = Vec::new();
+            let mut links = Vec::new();
+            let mut dst_groups = Vec::new();
             for span in index.file_imports(file) {
                 let res = index.resolve_import_for_scan(span);
                 for ext in res.direct_external(span) {
-                    group_externals
-                        .entry(src_grp.clone())
-                        .or_default()
-                        .insert(ext.import.specifier().to_owned());
+                    externals.push(ext.import.specifier().to_owned());
                 }
                 for target in res.direct_files(span) {
                     let target_file = normalize_repo_path(&target.file);
                     if target_file == file {
                         continue;
                     }
-                    let pair = file_pair(file, &target_file);
-                    direct_file_links.insert(pair);
-
+                    links.push(file_pair(file, &target_file));
                     if let Some(dst_grp) = file_to_group.get(target_file.as_ref())
                         && dst_grp != src_grp
                     {
-                        let entry = group_edges
-                            .entry((src_grp.clone(), dst_grp.clone()))
-                            .or_default();
-                        entry.0.insert(file.to_owned());
-                        if entry.1.len() < 3 && !entry.1.contains(&file.to_owned()) {
-                            entry.1.push(file.to_owned());
-                        }
+                        dst_groups.push(dst_grp.as_str());
                     }
+                }
+            }
+            (src_grp.as_str(), externals, links, dst_groups)
+        };
+        let per_file: Vec<_> = if scope.files.len() < crate::PARALLEL_THRESHOLD {
+            scope
+                .files
+                .iter()
+                .map(|&file| (file, resolve_file(file)))
+                .collect()
+        } else {
+            scope
+                .files
+                .par_iter()
+                .map(|&file| (file, resolve_file(file)))
+                .collect()
+        };
+
+        for (file, (src_grp, externals, links, dst_groups)) in per_file {
+            if !externals.is_empty() {
+                group_externals
+                    .entry(src_grp.to_owned())
+                    .or_default()
+                    .extend(externals);
+            }
+            direct_file_links.extend(links);
+            for dst_grp in dst_groups {
+                let entry = group_edges
+                    .entry((src_grp.to_owned(), dst_grp.to_owned()))
+                    .or_default();
+                entry.0.insert(file.to_owned());
+                if entry.1.len() < 3 && !entry.1.iter().any(|s| s == file) {
+                    entry.1.push(file.to_owned());
                 }
             }
         }

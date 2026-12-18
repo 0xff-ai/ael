@@ -1,6 +1,7 @@
 //! Shared Tree-sitter parsing, query compilation, header normalization, span construction,
 //! AST traversal helpers, and `@ael-label` comment scanning.
 
+use std::cell::RefCell;
 use std::path::{Component, Path};
 
 use tree_sitter::{Language, Node, Parser, Query, Tree};
@@ -10,12 +11,30 @@ use crate::model::{
     SymbolDetails, SymbolSpan,
 };
 
+struct CachedParser {
+    parser: Parser,
+    language: Option<Language>,
+}
+
+thread_local! {
+    static PARSER_CACHE: RefCell<CachedParser> = RefCell::new(CachedParser {
+        parser: Parser::new(),
+        language: None,
+    });
+}
+
 pub fn parse_tree(language: &Language, source: &str) -> Option<Tree> {
-    let mut parser = Parser::new();
-    parser
-        .set_language(language)
-        .expect("compiled Tree-sitter grammar");
-    parser.parse(source, None)
+    PARSER_CACHE.with(|cell| {
+        let mut cached = cell.borrow_mut();
+        if cached.language.as_ref() != Some(language) {
+            cached
+                .parser
+                .set_language(language)
+                .expect("compiled Tree-sitter grammar");
+            cached.language = Some(language.clone());
+        }
+        cached.parser.parse(source, None)
+    })
 }
 
 /// # Panics
@@ -263,13 +282,56 @@ impl<'a> DeclSpec<'a> {
     }
 }
 
+#[derive(Default)]
+struct HashKindCache {
+    initialized: bool,
+    comment_ids: [u16; 4],
+    comment_len: usize,
+    hidden_ids: [u16; 8],
+    hidden_len: usize,
+}
+
+impl HashKindCache {
+    fn resolve(&mut self, language: &Language, comments: &[&str], hidden: &[&str]) {
+        if self.initialized {
+            return;
+        }
+        self.comment_len = collect_kind_ids(language, comments, &mut self.comment_ids);
+        self.hidden_len = collect_kind_ids(language, hidden, &mut self.hidden_ids);
+        self.initialized = true;
+    }
+
+    fn comments(&self) -> &[u16] {
+        &self.comment_ids[..self.comment_len]
+    }
+
+    fn hidden(&self) -> &[u16] {
+        &self.hidden_ids[..self.hidden_len]
+    }
+}
+
+fn collect_kind_ids(language: &Language, kinds: &[&str], out: &mut [u16]) -> usize {
+    let mut len = 0;
+    for &kind in kinds {
+        for named in [true, false] {
+            let id = language.id_for_node_kind(kind, named);
+            if id != 0 && !out[..len].contains(&id) && len < out.len() {
+                out[len] = id;
+                len += 1;
+            }
+        }
+    }
+    len
+}
+
 pub struct SpanBuilder<'a> {
     file: RepoPath,
     syntax: &'static crate::core::SyntaxRules,
     pub test_verifiers_only: bool,
     module_path: String,
     package_paths: Vec<String>,
-    source: &'a [u8],
+    source: &'a str,
+    hash_kinds: HashKindCache,
     out: Vec<SymbolSpan>,
 }
 
@@ -304,7 +366,8 @@ impl<'a> SpanBuilder<'a> {
             test_verifiers_only: false,
             module_path,
             package_paths: Vec::new(),
-            source: source.as_bytes(),
+            source,
+            hash_kinds: HashKindCache::default(),
             out,
         }
     }
@@ -314,7 +377,7 @@ impl<'a> SpanBuilder<'a> {
     }
 
     pub const fn source(&self) -> &'a [u8] {
-        self.source
+        self.source.as_bytes()
     }
 
     pub fn spans_mut(&mut self) -> &mut Vec<SymbolSpan> {
@@ -351,6 +414,12 @@ impl<'a> SpanBuilder<'a> {
         let signature_mode = (self.syntax.signature_mode)(kind);
         let module_path = spec.module_path.unwrap_or_else(|| self.module_path.clone());
         let canonical = qualify(&module_path, &spec.qualified);
+        self.hash_kinds.resolve(
+            &node.language(),
+            ALL_COMMENT_KINDS,
+            self.syntax.hidden_literal_kinds,
+        );
+        let src_bytes = self.source.as_bytes();
         self.out.push(SymbolSpan {
             file: self.file.clone(),
             module_path,
@@ -368,13 +437,14 @@ impl<'a> SpanBuilder<'a> {
                 is_test: spec.is_test,
                 is_definition: spec.is_definition,
                 signature: Signature::new(spec.signature, signature_mode, || {
-                    self.syntax.hash_contract.expect("contract hashing rule")(node, self.source)
+                    self.syntax.hash_contract.expect("contract hashing rule")(node, src_bytes)
                 }),
-                body_hash: Some(hash_ast_tokens(
+                body_hash: Some(hash_ast_tokens_with_ids(
                     node,
                     self.source,
+                    self.hash_kinds.comments(),
                     ALL_COMMENT_KINDS,
-                    self.syntax.hidden_literal_kinds,
+                    self.hash_kinds.hidden(),
                 )),
                 package_paths: self.package_paths.clone(),
             }),
@@ -442,53 +512,80 @@ pub fn extract_comment_labels_from_tree(
     source: &str,
     syntax: &crate::core::SyntaxRules,
 ) -> Vec<LabelSpan> {
+    if memchr::memmem::find(source.as_bytes(), b"@ael-label").is_none() {
+        return Vec::new();
+    }
     let mut labels = Vec::new();
     let file = RepoPath::from_path(path);
-    let src = source.as_bytes();
-    // Avoid recursion on deeply nested syntax.
-    let mut stack = vec![root];
-    while let Some(node) = stack.pop() {
-        if !syntax.comment_kinds.contains(&node.kind()) {
-            stack.extend(
-                (0..node.child_count())
-                    .rev()
-                    .filter_map(|index| node.child(index)),
-            );
+    let language = root.language();
+    let mut comment_ids = [0u16; 8];
+    let comment_len = collect_kind_ids(&language, syntax.comment_kinds, &mut comment_ids);
+    let comment_ids = &comment_ids[..comment_len];
+    let mut hidden_ids = [0u16; 8];
+    let hidden_len = collect_kind_ids(&language, syntax.hidden_literal_kinds, &mut hidden_ids);
+    let hidden_ids = &hidden_ids[..hidden_len];
+
+    let mut cursor = root.walk();
+    let mut reached_root = false;
+    while !reached_root {
+        let node = cursor.node();
+        let is_comment = comment_ids.contains(&node.kind_id());
+        if is_comment {
+            if let Some(text) = source.get(node.byte_range())
+                && memchr::memmem::find(text.as_bytes(), b"@ael-label").is_some()
+            {
+                let scope_hash = std::cell::LazyCell::new(|| {
+                    scope_node(node, syntax).map(|scope| {
+                        hash_ast_tokens_with_ids(
+                            scope,
+                            source,
+                            comment_ids,
+                            syntax.comment_kinds,
+                            hidden_ids,
+                        )
+                    })
+                });
+                for (offset, line) in text.lines().enumerate() {
+                    for rest in line.split("@ael-label").skip(1) {
+                        let Some(rest) = rest.strip_prefix(char::is_whitespace) else {
+                            continue;
+                        };
+                        let tag = rest
+                            .trim_start()
+                            .split(|ch: char| {
+                                !(ch.is_ascii_alphanumeric()
+                                    || matches!(ch, '_' | '.' | ':' | '-' | '#'))
+                            })
+                            .next()
+                            .unwrap();
+                        if !tag.is_empty() {
+                            labels.push(LabelSpan {
+                                file: file.clone(),
+                                tag: tag.to_owned(),
+                                line: node.start_position().row + 1 + offset,
+                                scope_hash: (*scope_hash).clone(),
+                            });
+                        }
+                    }
+                }
+            }
+        } else if cursor.goto_first_child() {
             continue;
         }
-        let Ok(text) = node.utf8_text(src) else {
+
+        if node == root {
+            break;
+        }
+        if cursor.goto_next_sibling() {
             continue;
-        };
-        let scope_hash = std::cell::LazyCell::new(|| {
-            scope_node(node, syntax).map(|scope| {
-                hash_ast_tokens(
-                    scope,
-                    src,
-                    syntax.comment_kinds,
-                    syntax.hidden_literal_kinds,
-                )
-            })
-        });
-        for (offset, line) in text.lines().enumerate() {
-            for rest in line.split("@ael-label").skip(1) {
-                let Some(rest) = rest.strip_prefix(char::is_whitespace) else {
-                    continue;
-                };
-                let tag = rest
-                    .trim_start()
-                    .split(|ch: char| {
-                        !(ch.is_ascii_alphanumeric() || matches!(ch, '_' | '.' | ':' | '-' | '#'))
-                    })
-                    .next()
-                    .unwrap();
-                if !tag.is_empty() {
-                    labels.push(LabelSpan {
-                        file: file.clone(),
-                        tag: tag.to_owned(),
-                        line: node.start_position().row + 1 + offset,
-                        scope_hash: (*scope_hash).clone(),
-                    });
-                }
+        }
+        loop {
+            if !cursor.goto_parent() || cursor.node() == root {
+                reached_root = true;
+                break;
+            }
+            if cursor.goto_next_sibling() {
+                break;
             }
         }
     }
@@ -556,32 +653,57 @@ fn hash_literal(hasher: &mut blake3::Hasher, node: Node<'_>, src: &[u8], comment
     }
 }
 
-fn hash_ast_tokens(
+fn hash_ast_tokens_with_ids(
     node: Node<'_>,
-    src: &[u8],
+    source: &str,
+    comment_ids: &[u16],
     comment_kinds: &[&str],
-    hidden_literals: &[&str],
+    hidden_ids: &[u16],
 ) -> String {
+    let src = source.as_bytes();
     let mut hasher = blake3::Hasher::new();
-    let mut stack = vec![node];
-    while let Some(cur) = stack.pop() {
-        if comment_kinds.contains(&cur.kind()) {
-            continue;
-        }
-        if cur.child_count() > 0 && hidden_literals.contains(&cur.kind()) {
+    let mut cursor = node.walk();
+    let mut reached_root = false;
+    while !reached_root {
+        let cur = cursor.node();
+        let kind_id = cur.kind_id();
+        let descend = if comment_ids.contains(&kind_id) {
+            false
+        } else if !hidden_ids.is_empty() && cur.child_count() > 0 && hidden_ids.contains(&kind_id) {
             hash_literal(&mut hasher, cur, src, comment_kinds);
+            false
         } else if cur.child_count() == 0 {
-            if let Ok(text) = cur.utf8_text(src) {
+            let range = cur.byte_range();
+            let bytes = &src[range.clone()];
+            if !bytes.is_empty() && bytes.iter().all(|&b| b > b' ' && b < 0x7f) {
+                hash_token(&mut hasher, bytes);
+            } else if let Some(text) = source.get(range) {
                 for word in text.split_whitespace() {
                     hash_token(&mut hasher, word.as_bytes());
                 }
             }
+            false
         } else {
-            stack.extend(
-                (0..cur.child_count())
-                    .rev()
-                    .filter_map(|index| cur.child(index)),
-            );
+            true
+        };
+
+        if descend && cursor.goto_first_child() {
+            continue;
+        }
+        if cur == node {
+            break;
+        }
+        if cursor.goto_next_sibling() {
+            continue;
+        }
+        loop {
+            if !cursor.goto_parent() || cursor.node() == node {
+                reached_root = true;
+                break;
+            }
+            if cursor.goto_next_sibling() {
+                break;
+            }
         }
     }
     hasher.finalize().to_hex().to_string()
