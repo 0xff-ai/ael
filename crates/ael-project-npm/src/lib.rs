@@ -12,9 +12,9 @@ use ael_ast::core::{
     UnitInclusion,
 };
 use ael_ast::project_model::{
-    LoadInput, ManifestIssue,
+    LoadInput,
     ManifestPattern::{self, Exact, PrefixSuffix, RootExact},
-    ManifestStatus,
+    manifest_parts,
 };
 
 pub const VALUE_FIELDS: &[&str] = &["source", "module", "main", "types"];
@@ -94,12 +94,31 @@ fn parse_pnpm_workspace_packages(yaml: &str) -> Result<Vec<String>, String> {
         .map_err(|e| e.to_string())
 }
 
-pub fn split_npm_package(pkg_rest: &str) -> (&str, Option<&str>) {
-    let scope = usize::from(pkg_rest.starts_with('@'));
-    match pkg_rest.match_indices('/').nth(scope) {
-        Some((i, _)) => (&pkg_rest[..i], Some(&pkg_rest[i + 1..])),
-        None => (pkg_rest, None),
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct NpmPackageRef<'a> {
+    pub name: &'a str,
+    pub subpath: Option<&'a str>,
+}
+
+impl<'a> NpmPackageRef<'a> {
+    pub fn parse(pkg_rest: &'a str) -> Self {
+        let scope = usize::from(pkg_rest.starts_with('@'));
+        match pkg_rest.match_indices('/').nth(scope) {
+            Some((i, _)) => Self {
+                name: &pkg_rest[..i],
+                subpath: Some(&pkg_rest[i + 1..]),
+            },
+            None => Self {
+                name: pkg_rest,
+                subpath: None,
+            },
+        }
     }
+}
+
+struct MemberSelectionError {
+    path: RepoPath,
+    reason: String,
 }
 
 #[derive(Default, Debug, PartialEq, Eq, serde::Serialize)]
@@ -133,7 +152,7 @@ impl NpmData {
         self.members.iter().map(String::as_str)
     }
 
-    fn select_members(&mut self) -> Result<(), (RepoPath, String)> {
+    fn select_members(&mut self) -> Result<(), MemberSelectionError> {
         let mut positive = Vec::new();
         let mut negative = Vec::new();
         for (file, patterns) in [
@@ -145,7 +164,10 @@ impl NpmData {
         ] {
             let Some(patterns) = patterns else { continue };
             let patterns = patterns.iter().map(|s| s.trim());
-            let error = |message| (RepoPath::new(file), message);
+            let error = |reason| MemberSelectionError {
+                path: RepoPath::new(file),
+                reason,
+            };
             positive.push(
                 workspace_globs(patterns.clone().filter(|s| !s.starts_with('!'))).map_err(error)?,
             );
@@ -169,65 +191,6 @@ impl NpmData {
         }
         Ok(())
     }
-}
-
-pub fn manifest_parts(path: &str) -> (&str, &str) {
-    path.rsplit_once('/').unwrap_or(("", path))
-}
-
-pub fn manifest_path(dir: &str, name: &str) -> String {
-    if dir.is_empty() {
-        name.into()
-    } else {
-        format!("{dir}/{name}")
-    }
-}
-
-pub fn rejected(statuses: &BTreeMap<RepoPath, ManifestStatus>, dir: &str, name: &str) -> bool {
-    let path = manifest_path(dir, name);
-    matches!(
-        statuses.get(path.as_str()),
-        Some(ManifestStatus::Rejected { .. })
-    )
-}
-
-fn reject<T>(loaded: &mut ModelLoad<T>, path: RepoPath, reason: String) {
-    loaded.issues.push(ManifestIssue {
-        path: path.clone(),
-        operation: "parse",
-        message: reason.clone(),
-    });
-    loaded
-        .statuses
-        .insert(path, ManifestStatus::Rejected { reason });
-}
-
-pub fn load_manifests<T: Default>(
-    input: &LoadInput,
-    read: impl Fn(&mut T, &RepoPath, Result<&str, String>) -> Result<(), String>,
-) -> ModelLoad<T> {
-    let mut loaded = ModelLoad::default();
-    for (path, bytes) in input.manifests {
-        let result = RepoPath::parse(path)
-            .map_err(|e| e.to_string())
-            .and_then(|_| {
-                let source =
-                    std::str::from_utf8(bytes.strip_prefix(b"\xef\xbb\xbf").unwrap_or(bytes))
-                        .map_err(|e| e.to_string());
-                read(&mut loaded.data, path, source)
-            });
-        match result {
-            Ok(()) => {
-                loaded.statuses.insert(path.clone(), ManifestStatus::Parsed);
-            }
-            Err(e) => reject(&mut loaded, path.clone(), e),
-        }
-    }
-    loaded
-}
-
-pub fn fingerprint<T: serde::Serialize>(loaded: &ModelLoad<T>) -> [u8; 32] {
-    *blake3::hash(&serde_json::to_vec(&(&loaded.data, &loaded.statuses)).unwrap()).as_bytes()
 }
 
 impl ProjectModel for NpmModel {
@@ -285,7 +248,7 @@ impl ProjectModel for NpmModel {
     }
 
     fn load(&self, input: &LoadInput) -> ModelLoad<NpmData> {
-        let mut loaded = load_manifests(input, |data: &mut NpmData, path, source| {
+        let mut loaded = ModelLoad::load(input, |data: &mut NpmData, path, source| {
             let (dir, name) = manifest_parts(path);
             match name {
                 "package.json" => {
@@ -319,14 +282,14 @@ impl ProjectModel for NpmModel {
             }
             Ok(())
         });
-        if let Err((path, reason)) = loaded.data.select_members() {
-            reject(&mut loaded, path, reason)
+        if let Err(err) = loaded.data.select_members() {
+            loaded.reject(err.path, err.reason);
         }
         loaded
     }
 
     fn fingerprint(&self, loaded: &ModelLoad<NpmData>) -> [u8; 32] {
-        fingerprint(loaded)
+        loaded.fingerprint()
     }
 
     fn project_name(&self, loaded: &ModelLoad<NpmData>) -> Option<NameCandidate> {
@@ -349,8 +312,7 @@ impl ProjectModel for NpmModel {
             .filter_map(|(dir, pkg)| {
                 let mut name = pkg.name.clone();
                 if !dir.is_empty() {
-                    if !loaded.data.members.contains(dir)
-                        || rejected(&loaded.statuses, dir, "package.json")
+                    if !loaded.data.members.contains(dir) || loaded.is_rejected(dir, "package.json")
                     {
                         return None;
                     }
@@ -361,9 +323,10 @@ impl ProjectModel for NpmModel {
                     kind: self.build_unit_kind(),
                     name,
                     exports: pkg.export_keys(),
-                    complete: !loaded.issues.iter().any(|i| {
-                        ael_ast::model::valid_file_path(&i.path) && manifest_parts(&i.path).0 == dir
-                    }),
+                    complete: !loaded
+                        .issues
+                        .iter()
+                        .any(|i| RepoPath::is_valid(&i.path) && manifest_parts(&i.path).0 == dir),
                     inclusion: UnitInclusion::Always,
                 })
             })
@@ -378,13 +341,25 @@ mod tests {
     #[test]
     fn splits_scoped_and_unscoped_npm_specifiers() {
         assert_eq!(
-            split_npm_package("react/jsx-runtime"),
-            ("react", Some("jsx-runtime"))
+            NpmPackageRef::parse("react/jsx-runtime"),
+            NpmPackageRef {
+                name: "react",
+                subpath: Some("jsx-runtime"),
+            }
         );
         assert_eq!(
-            split_npm_package("@org/pkg/sub/a"),
-            ("@org/pkg", Some("sub/a"))
+            NpmPackageRef::parse("@org/pkg/sub/a"),
+            NpmPackageRef {
+                name: "@org/pkg",
+                subpath: Some("sub/a"),
+            }
         );
-        assert_eq!(split_npm_package("@org/pkg"), ("@org/pkg", None));
+        assert_eq!(
+            NpmPackageRef::parse("@org/pkg"),
+            NpmPackageRef {
+                name: "@org/pkg",
+                subpath: None,
+            }
+        );
     }
 }

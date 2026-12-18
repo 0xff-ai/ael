@@ -21,7 +21,7 @@ pub use crate::config::{
 };
 pub use crate::conventions::{
     Conventions, EffectiveConventions, GLOBAL_AUTO_IGNORE_DIRS, GLOBAL_PRODUCTION_IGNORES,
-    LanguageConventions, auto_ignored_in,
+    LanguageConventions,
 };
 pub use crate::core::*;
 pub use crate::index::{FileUpdate, FileUpdateMode, SymbolIndex};
@@ -31,16 +31,15 @@ pub use crate::model::{
     LanguageBindError, LanguageCapabilities, LanguageId, LanguageMaturity, LanguageMeta, LineSpan,
     MappingProvenance, NamedImport, PinScheme, RepoPath, ResolvedExternalImport,
     ResolvedImportTarget, SchemeHashes, SignatureMode, SourceRootHint, SymbolDetails, SymbolKind,
-    SymbolSpan, TypeOnlyOrigin, collapse_build_variant, valid_file_path,
-    validate_unique_extensions,
+    SymbolSpan, TypeOnlyOrigin, validate_unique_extensions,
 };
 pub use crate::paths::{
     CompiledGlobSet, EXCLUDED_DIRS, IgnoreFilter, dir_of, escape_glob_path, glob_matches,
     glob_specificity, in_repo_scope, normalize_rel_path, normalize_repo_path, strip_repo_prefix,
-    supported_source_in, workdir_prefix,
+    workdir_prefix,
 };
 pub use crate::query::parse_tree;
-pub use crate::repo_files::{RepoFileKind, RepoFiles, classify_repo_path_in, repo_files_in};
+pub use crate::repo_files::{RepoFileKind, RepoFiles};
 pub use crate::resolve::ProbeStatus;
 pub use crate::source::{
     ContentId, DirSource, LoweringCache, RegularFileProbe, SourceEntry, SourceSet,

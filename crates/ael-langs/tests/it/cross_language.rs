@@ -70,7 +70,8 @@ fn contract_hashes_preserve_literals_and_elide_bodies() {
         let hash = |text: &str| {
             let symbols = ael_langs::builtins().extract_symbols(Path::new(file), text);
             let api = symbols.iter().find(|s| s.name == "Api").unwrap();
-            api.signature_hash_for_scheme(2).unwrap()
+            api.signature_hash_for_scheme(ael_ast::PinScheme::Contract)
+                .unwrap()
         };
         assert_eq!(hash(source), hash(equivalent));
         for old in changes.iter().copied().chain(["a  b"]) {
@@ -155,8 +156,11 @@ fn build_variants_require_distinct_files_in_one_package() {
     }
     let matches: Vec<_> = index.resolve("Bind").collect();
     assert_eq!(matches.len(), 3);
-    assert!(collapse_build_variant(&matches).is_none());
+    assert!(SymbolSpan::collapse_build_variant(&matches).is_none());
     let local = &matches[..2];
-    assert_eq!(collapse_build_variant(local).unwrap().file, "a/bind.go");
-    assert!(collapse_build_variant(&[local[0], local[0]]).is_none());
+    assert_eq!(
+        SymbolSpan::collapse_build_variant(local).unwrap().file,
+        "a/bind.go"
+    );
+    assert!(SymbolSpan::collapse_build_variant(&[local[0], local[0]]).is_none());
 }

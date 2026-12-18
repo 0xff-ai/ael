@@ -108,12 +108,12 @@ fn extract(path: &Path, source: &str, tree: &Tree) -> (Vec<SymbolSpan>, Vec<Stri
                         || ty
                             .parent()
                             .is_some_and(|p| p.kind() == "type_argument_list"))
-                        && let Some((path, is_global)) = canonical(ty, source)
+                        && let Some(target) = canonical_path(ty, source)
                     {
-                        let import = ImportRef::simple(ID, path.as_str()).with_data(Using {
-                            enclosing: (!is_global).then(|| scope.namespace.clone()),
+                        let import = ImportRef::simple(ID, target.path.as_str()).with_data(Using {
+                            enclosing: (!target.is_global).then(|| scope.namespace.clone()),
                         });
-                        out.push_import(node, path, import);
+                        out.push_import(node, target.path, import);
                     }
                     pending.extend(ty.named_children(&mut ty.walk()));
                 }
@@ -121,12 +121,12 @@ fn extract(path: &Path, source: &str, tree: &Tree) -> (Vec<SymbolSpan>, Vec<Stri
             continue;
         }
         if tag == "namespace" {
-            if let Some((local, _)) = namespace_name(node, source) {
-                let full = qualify(&scope.namespace, &local);
+            if let Some(local) = namespace_name(node, source) {
+                let full = qualify(&scope.namespace, &local.path);
                 if node.kind() == "file_scoped_namespace_declaration" {
                     file_namespace.clone_from(&full);
                 }
-                let leaf = local.rsplit("::").next().unwrap();
+                let leaf = local.path.rsplit("::").next().unwrap();
                 out.push_module(node, scope.namespace, leaf, full.clone(), true);
                 providers.push(full);
             }
@@ -188,13 +188,18 @@ fn extract(path: &Path, source: &str, tree: &Tree) -> (Vec<SymbolSpan>, Vec<Stri
     (out.finish(), providers)
 }
 
-fn namespace_name(node: Node<'_>, source: &str) -> Option<(String, bool)> {
-    canonical(node.child_by_field_name("name")?, source)
+struct QualifiedPath {
+    path: String,
+    is_global: bool,
 }
 
-fn canonical(mut node: Node<'_>, source: &str) -> Option<(String, bool)> {
+fn namespace_name(node: Node<'_>, source: &str) -> Option<QualifiedPath> {
+    canonical_path(node.child_by_field_name("name")?, source)
+}
+
+fn canonical_path(mut node: Node<'_>, source: &str) -> Option<QualifiedPath> {
     let mut parts = Vec::new();
-    let mut global = false;
+    let mut is_global = false;
     loop {
         let leaf = match node.kind() {
             "qualified_name" | "alias_qualified_name" => node.child_by_field_name("name")?,
@@ -218,14 +223,17 @@ fn canonical(mut node: Node<'_>, source: &str) -> Option<(String, bool)> {
                 if &source[alias.byte_range()] != "global" {
                     return None;
                 }
-                global = true;
+                is_global = true;
                 break;
             }
             _ => break,
         }
     }
     parts.reverse();
-    Some((parts.join("::"), global))
+    Some(QualifiedPath {
+        path: parts.join("::"),
+        is_global,
+    })
 }
 
 struct Scope {
@@ -242,7 +250,7 @@ impl Scope {
         for owner in ancestors(node) {
             match owner.kind() {
                 "namespace_declaration" => {
-                    namespaces.extend(namespace_name(owner, source).map(|(name, _)| name))
+                    namespaces.extend(namespace_name(owner, source).map(|ns| ns.path))
                 }
                 "class_declaration"
                 | "struct_declaration"

@@ -5,7 +5,7 @@ use std::path::Path;
 use itertools::Itertools;
 
 use crate::core::Registry;
-use crate::{EnabledLanguages, IgnoreFilter, LanguageId};
+use crate::{EnabledLanguages, IgnoreFilter};
 
 const TESTS_DIR: &str = "**/tests/**";
 const TEST_DIR: &str = "**/test/**";
@@ -44,43 +44,6 @@ pub const GLOBAL_AUTO_IGNORE_DIRS: &[&str] = &[
 
 pub use crate::core::CoreLanguageConventions as LanguageConventions;
 pub use crate::core::project_model::Conventions;
-
-/// A rule belongs to the enabled adapter declaring it, even for cross-language configs.
-pub fn auto_ignored_in(
-    registry: &Registry,
-    path: &str,
-    enabled: impl Fn(LanguageId) -> bool,
-) -> bool {
-    let Some(host) = registry.language_for_path(Path::new(path)) else {
-        return false;
-    };
-    auto_ignored_with(host, registry.languages(), path, enabled)
-}
-
-fn auto_ignored_with<'a>(
-    host: &'static crate::LanguageMeta,
-    all_languages: impl IntoIterator<Item = &'a crate::LanguageMeta>,
-    path: &str,
-    enabled: impl Fn(LanguageId) -> bool,
-) -> bool {
-    if !enabled(host.id) {
-        return false;
-    }
-    let name = path.rsplit('/').next().unwrap();
-    let Some((stem, _)) = name.rsplit_once('.') else {
-        return false;
-    };
-    host.conventions
-        .auto_ignore_file_suffixes
-        .iter()
-        .any(|suffix| name.ends_with(suffix))
-        || all_languages.into_iter().any(|meta| {
-            meta.conventions
-                .auto_ignore_tool_configs
-                .contains(&(host.id.as_str(), stem))
-                && enabled(meta.id)
-        })
-}
 
 #[derive(Debug, Clone)]
 pub struct EffectiveConventions {
@@ -192,9 +155,9 @@ impl EffectiveConventions {
     }
 
     pub fn is_auto_ignored_file(&self, path: &str) -> bool {
-        auto_ignored_in(self.languages.registry, path, |id| {
-            self.languages.contains(id)
-        })
+        self.languages
+            .registry
+            .auto_ignored(path, |id| self.languages.contains(id))
     }
 
     pub fn is_auto_ignore_dir(&self, dir: &str) -> bool {

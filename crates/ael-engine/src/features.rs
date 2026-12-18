@@ -36,14 +36,28 @@ fn asset_glob(pattern: &str) -> EngineResult<globset::Glob> {
         })
 }
 
-pub(crate) fn asset_matcher(patterns: &[String]) -> EngineResult<globset::GlobSet> {
-    let mut builder = globset::GlobSetBuilder::new();
-    for pattern in patterns {
-        builder.add(asset_glob(pattern)?);
+/// Validated glob matcher for `[ael] track_assets` entries.
+pub(crate) struct AssetMatcher(globset::GlobSet);
+
+impl AssetMatcher {
+    pub(crate) fn compile(patterns: &[String]) -> EngineResult<Self> {
+        let mut builder = globset::GlobSetBuilder::new();
+        for pattern in patterns {
+            builder.add(asset_glob(pattern)?);
+        }
+        builder
+            .build()
+            .map(Self)
+            .map_err(|e| EngineError::InvalidInput(format!("invalid track_assets: {e}")))
     }
-    builder
-        .build()
-        .map_err(|e| EngineError::InvalidInput(format!("invalid track_assets: {e}")))
+
+    pub(crate) fn is_match(&self, file: &str) -> bool {
+        self.0.is_match(file)
+    }
+}
+
+pub(crate) fn asset_matcher(patterns: &[String]) -> EngineResult<AssetMatcher> {
+    AssetMatcher::compile(patterns)
 }
 
 fn index_config(

@@ -9,6 +9,12 @@ export const SOURCE_CHUNK = 400;
 /** Slice requests one full-source read keeps in flight at most. */
 const SOURCE_CONCURRENCY = 6;
 
+/** A 1-based inclusive line range. */
+export interface LineRange {
+  start: number;
+  end: number;
+}
+
 /** A whole file's lines. */
 export interface FullSource {
   file: string;
@@ -32,15 +38,11 @@ export function normalizeSourcePath(file: string): string {
  * The 1-based inclusive ranges still to fetch once lines `1..after` are in, `size` lines each,
  * up to `total`.
  */
-export function sourceChunks(
-  after: number,
-  total: number,
-  size = SOURCE_CHUNK,
-): [number, number][] {
+export function sourceChunks(after: number, total: number, size = SOURCE_CHUNK): LineRange[] {
   const step = Math.max(1, size);
-  const out: [number, number][] = [];
+  const out: LineRange[] = [];
   for (let start = after + 1; start <= total; start += step) {
-    out.push([start, Math.min(total, start + step - 1)]);
+    out.push({ start, end: Math.min(total, start + step - 1) });
   }
   return out;
 }
@@ -103,7 +105,7 @@ export async function loadFullSource(
     }
   }
 
-  async function readRange([start, end]: [number, number]) {
+  async function readRange({ start, end }: LineRange) {
     const lines: string[] = [];
     while (start <= end) {
       const slice = await fetchSlice(start, end);

@@ -58,7 +58,13 @@ pub use self::reports::{
 
 pub(crate) const MAX_SOURCE_BYTES: u64 = 2 * 1024 * 1024;
 const MAX_CHECK_BASELINES: usize = 8;
-type ChangeBaseResolutions = BTreeMap<GitRev, Result<String, String>>;
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum BaseResolution {
+    Resolved(String),
+    Failed(String),
+}
+
+type ChangeBaseResolutions = BTreeMap<GitRev, BaseResolution>;
 
 /// Inputs specific to evaluating the exported Git tree for an incremental check.
 struct BaselineInputs<'a> {
@@ -86,7 +92,11 @@ impl CheckBaseline {
             let git = GitRepo::new(metadata.path());
             self.change_bases
                 .iter()
-                .all(|(rev, oid)| git.resolve_rev(rev).ok().as_ref() == oid.as_ref().ok())
+                .all(|(rev, res)| match (git.resolve_rev(rev).ok(), res) {
+                    (Some(live), BaseResolution::Resolved(cached)) => &live == cached,
+                    (None, BaseResolution::Failed(_)) => true,
+                    _ => false,
+                })
         })
     }
 }
@@ -384,16 +394,21 @@ impl Engine {
             let workspace = if let Some(inputs) = baseline.as_mut()
                 && gix::ObjectId::from_hex(rev.as_str().as_bytes()).is_err()
             {
-                let oid = inputs
-                    .change_bases
-                    .entry(rev.clone())
-                    .or_insert_with(|| git.resolve_rev(rev).map_err(|err| format!("{err:#}")));
-                oid.as_ref().map_err(Clone::clone).and_then(|oid| {
-                    git_cache
-                        .ensure_workspace(repo_root, oid)
-                        .map_err(|err| format!("{err:#}"))?;
-                    Ok(git_cache.workspace(oid).expect("workspace just populated"))
-                })
+                let res = inputs.change_bases.entry(rev.clone()).or_insert_with(|| {
+                    match git.resolve_rev(rev) {
+                        Ok(oid) => BaseResolution::Resolved(oid),
+                        Err(err) => BaseResolution::Failed(format!("{err:#}")),
+                    }
+                });
+                match res {
+                    BaseResolution::Resolved(oid) => {
+                        git_cache
+                            .ensure_workspace(repo_root, oid)
+                            .map_err(|err| format!("{err:#}"))?;
+                        Ok(git_cache.workspace(oid).expect("workspace just populated"))
+                    }
+                    BaseResolution::Failed(err) => Err(err.clone()),
+                }
             } else {
                 git_cache
                     .get_or_load_workspace(repo_root, rev)
@@ -450,7 +465,7 @@ impl Engine {
             };
             phases.drift_and_pins = PhaseState::Ran;
             root_warnings.extend(code_outcome.source_root_warnings);
-            code_diags.extend(index_issue_diagnostics(&bound));
+            code_diags.extend(bound.index_issue_diagnostics());
             let code_waivers = ws.apply_waivers(&mut code_diags);
             change_report.waived.extend(code_waivers.waived);
             // A waiver is truly unused only if it matched neither static nor code diagnostics.
@@ -857,7 +872,7 @@ impl Engine {
         drift_res.findings.extend(base_config_diags);
         drift_res
             .findings
-            .extend(index_issue_diagnostics(&after_bound));
+            .extend(after_bound.index_issue_diagnostics());
 
         Ok(DiffReport::from_workspaces(
             base.clone(),
@@ -1226,7 +1241,7 @@ impl Engine {
         // without an indexed language. Never erase the last evidence that way.
         if !bound.index().has_source()
             && prior.is_some_and(|pin| {
-                drift::pins_require_source(pin)
+                pin.requires_source()
                     || (!pin.entities.is_empty() && projection.pin.entities.is_empty())
             })
         {
@@ -1428,70 +1443,72 @@ fn manifest_index_config(ael_dir: &Path) -> EngineResult<(IndexConfig, IgnoreFil
     Ok((config, IgnoreFilter::new(ws.settings.ignore)))
 }
 
-fn index_issue_diagnostics(bound: &BoundWorkspace<'_>) -> Vec<Diagnostic> {
-    let index = bound.index();
-    let mut diagnostics = Vec::new();
-    let mut warn = |rule, path: &str, message: String| {
-        let diagnostic = Diagnostic::new(rule, message).with_loc(Some(ael_model::SourceLoc {
-            file: if rule == Rule::ConfigSourceRootMissing {
-                ".ael/kcl.mod"
+impl BoundWorkspace<'_> {
+    pub(crate) fn index_issue_diagnostics(&self) -> Vec<Diagnostic> {
+        let index = self.index();
+        let mut diagnostics = Vec::new();
+        let mut warn = |rule, path: &str, message: String| {
+            let diagnostic = Diagnostic::new(rule, message).with_loc(Some(ael_model::SourceLoc {
+                file: if rule == Rule::ConfigSourceRootMissing {
+                    ".ael/kcl.mod"
+                } else {
+                    path
+                }
+                .into(),
+                line: 1,
+            }));
+            let owners = self.primary_file_components(path);
+            if owners.is_empty() {
+                diagnostics.push(diagnostic);
             } else {
-                path
+                // Each owner has an independent waiver scope.
+                diagnostics.extend(
+                    owners
+                        .into_iter()
+                        .map(|owner| diagnostic.clone().with_entity(owner.clone())),
+                );
             }
-            .into(),
-            line: 1,
-        }));
-        let owners = bound.primary_file_components(path);
-        if owners.is_empty() {
-            diagnostics.push(diagnostic);
-        } else {
-            // Each owner has an independent waiver scope.
-            diagnostics.extend(
-                owners
-                    .into_iter()
-                    .map(|owner| diagnostic.clone().with_entity(owner.clone())),
-            );
+        };
+        for (resolver, roots) in index.missing_source_roots() {
+            for root in roots {
+                warn(
+                    Rule::ConfigSourceRootMissing,
+                    root,
+                    format!(
+                        "Configured [ael.source_roots].{resolver} entry `{root}` does not exist as a directory in the repository"
+                    ),
+                );
+            }
         }
-    };
-    for (resolver, roots) in index.missing_source_roots() {
-        for root in roots {
+        let mut issues = BTreeMap::new();
+        for issue in index.manifest_issues() {
+            issues
+                .entry((issue.path.as_str(), issue.operation))
+                .or_insert_with(Vec::new)
+                .push(issue.message.as_str());
+        }
+        for ((file, operation), messages) in issues {
             warn(
-                Rule::ConfigSourceRootMissing,
-                root,
+                Rule::IndexManifestRejected,
+                file,
                 format!(
-                    "Configured [ael.source_roots].{resolver} entry `{root}` does not exist as a directory in the repository"
+                    "Cannot {operation} `{file}`: {}. Import resolution may be incomplete.",
+                    messages.join("; ")
                 ),
             );
         }
+        for issue in index
+            .lower_issues()
+            .filter(|issue| index.contains_file(&issue.file))
+        {
+            warn(
+                Rule::IndexSourceDecoded,
+                &issue.file,
+                format!("{} in `{}`.", issue.message, issue.file),
+            );
+        }
+        diagnostics
     }
-    let mut issues = BTreeMap::new();
-    for issue in index.manifest_issues() {
-        issues
-            .entry((issue.path.as_str(), issue.operation))
-            .or_insert_with(Vec::new)
-            .push(issue.message.as_str());
-    }
-    for ((file, operation), messages) in issues {
-        warn(
-            Rule::IndexManifestRejected,
-            file,
-            format!(
-                "Cannot {operation} `{file}`: {}. Import resolution may be incomplete.",
-                messages.join("; ")
-            ),
-        );
-    }
-    for issue in index
-        .lower_issues()
-        .filter(|issue| index.contains_file(&issue.file))
-    {
-        warn(
-            Rule::IndexSourceDecoded,
-            &issue.file,
-            format!("{} in `{}`.", issue.message, issue.file),
-        );
-    }
-    diagnostics
 }
 
 fn revision_lookup_error(err: anyhow::Error) -> EngineError {

@@ -18,7 +18,7 @@ use crate::bound::{BoundWorkspace, CleanSources, ImportComponentHit, ImportPrece
 use crate::drift::anchors::governing_decision;
 use crate::drift::git_drift::RevisionPins;
 use crate::drift::pin::{PINS_REL_PATH, PinnedCoverage, SignatureGroups};
-use crate::drift::pipeline::{ChangeEvidence, apply_check_policy, evaluate_semantic_changes};
+use crate::drift::pipeline::ChangeEvidence;
 use crate::git::{DiffTarget, GitRepo, GitRev};
 
 /// Comparison base for live signature and `@ael-label` critical-section drift checks.
@@ -155,8 +155,9 @@ impl<'a> CodeDriftComparer<'a> {
             unreachable!("workspace drift requires pin coverage")
         };
         let evidence = ChangeEvidence::for_workspace(self.base, before, self.after, changed_files);
-        let changes = evaluate_semantic_changes(&evidence, &pinned_coverage.labels);
-        apply_check_policy(&changes, evidence.base, pin, diagnostics, groups);
+        evidence
+            .semantic_changes(&pinned_coverage.labels)
+            .apply_check_policy(evidence.base, pin, diagnostics, groups);
     }
 
     fn has_potential_base_drift(&self, ignore: &IgnoreFilter, pin: Option<&Pinfile>) -> bool {
@@ -467,7 +468,7 @@ impl BoundWorkspace<'_> {
         mut clean: Option<&mut CleanSources>,
     ) -> CodeVerifyOutcome {
         let loaded_pin = pins.as_ref().ok().and_then(Option::as_ref);
-        let pin_has_source = loaded_pin.is_some_and(super::pin::pins_require_source);
+        let pin_has_source = loaded_pin.is_some_and(Pinfile::requires_source);
         let expect_source = self.index().has_source()
             || base.cached_index.is_some_and(SymbolIndex::has_source)
             || pin_has_source;

@@ -20,7 +20,6 @@ dependencies = [
  "globset",
  "itertools 0.15.0",
  "memchr",
- "nutype",
  "parking_lot 0.12.5",
  "rayon",
  "rustc-hash 2.1.4",

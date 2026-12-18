@@ -6,7 +6,7 @@
 //! entirely in memory against [`ael_ast::SymbolIndex`]—so live checkouts and historical
 //! revisions behave identically without requiring `node_modules`.
 
-use ael_project_npm::{NpmData, TYPE_FIELDS, VALUE_FIELDS, split_npm_package};
+use ael_project_npm::{NpmData, NpmPackageRef, TYPE_FIELDS, VALUE_FIELDS};
 use std::collections::{BTreeMap, BTreeSet};
 use std::io;
 use std::path::{Path, PathBuf};
@@ -39,7 +39,7 @@ impl AelVirtualFs {
             fs.insert_file(file, None);
         }
         for (dir, manifest) in &npm.ts_package_manifests {
-            let path = ael_project_npm::manifest_path(dir, "package.json");
+            let path = ael_ast::project_model::manifest_path(dir, "package.json");
             fs.insert_file(&path, Some(Arc::from(manifest.raw_json.as_str())));
         }
         for (path, content) in &npm.ts_configs {
@@ -76,7 +76,10 @@ impl AelVirtualFs {
         let Some(pkg_rest) = rel.strip_prefix("node_modules/") else {
             return rel.to_owned();
         };
-        let (pkg, tail) = split_npm_package(pkg_rest);
+        let NpmPackageRef {
+            name: pkg,
+            subpath: tail,
+        } = NpmPackageRef::parse(pkg_rest);
         let link_key = format!("node_modules/{pkg}");
         let Some(target) = self.workspace_links.get(&link_key) else {
             return rel.to_owned();

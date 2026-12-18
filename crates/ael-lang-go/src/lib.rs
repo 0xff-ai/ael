@@ -88,24 +88,17 @@ impl core::Language for GoLang {
         let model = cx.models.get::<GoModModel>();
         let module = core::nearest_in_dir(&model.data.go_modules, &span.file);
         let path = &span.import_ref().unwrap().specifier;
-        let files = lookup(cx, &model.data, &span.file, path);
-        let rejected = |dir: &str, name: &str| {
-            let path = normalize_rel_path(dir, name).unwrap();
-            matches!(
-                model.statuses.get(path.as_str()),
-                Some(ael_ast::project_model::ManifestStatus::Rejected { .. })
-            )
-        };
+        let files = model.data.lookup_package(cx, &span.file, path);
         if module.is_some_and(|(_, m)| m.module.is_none())
             || (files.is_empty()
                 && !model.issues.is_empty()
                 && core::nearest_in_dir(&model.data.go_workspaces, &span.file).is_some_and(
                     |(dir, work)| {
-                        rejected(dir, "go.work")
+                        model.is_rejected(dir, "go.work")
                             || module.is_some_and(|(root, _)| {
                                 work.members_for(dir, root)
                                     .iter()
-                                    .any(|m| rejected(m, "go.mod"))
+                                    .any(|m| model.is_rejected(m, "go.mod"))
                             })
                     },
                 ))
@@ -138,7 +131,11 @@ impl core::Language for GoLang {
         span: &SymbolSpan,
     ) -> Option<BTreeSet<String>> {
         let path = &span.import_ref().unwrap().specifier;
-        let files = lookup(cx, &cx.models.get::<GoModModel>().data, &span.file, path);
+        let files = cx
+            .models
+            .get::<GoModModel>()
+            .data
+            .lookup_package(cx, &span.file, path);
         names(cx, span, &files)
     }
 }
@@ -385,69 +382,72 @@ fn extract(path: &Path, source: &str, tree: &Tree, package: Option<&str>) -> Vec
     out.finish()
 }
 
-fn lookup(cx: &ResolveCx<'_, GoLang>, data: &GoData, from: &str, path: &str) -> Vec<String> {
-    let module_for = |file: &str| core::nearest_in_dir(&data.go_modules, file);
-    let Some((root, manifest)) = module_for(from) else {
-        return vec![];
-    };
-    let files = |root: &str, package: &str| {
-        let dir = normalize_rel_path(root, package).expect("validated Go package path");
-        cx.files
-            .dir_files(&dir)
-            .filter(|&file| {
-                file != from
-                    && file.ends_with(".go")
-                    && !file.ends_with("_test.go")
-                    && module_for(file).is_none_or(|(module, _)| {
-                        module == root || !Path::new(module).starts_with(root)
-                    })
-            })
-            .map(str::to_owned)
-            .collect::<Vec<_>>()
-    };
-    if let Some(package) = manifest
-        .module
-        .as_deref()
-        .and_then(|m| package_suffix(path, m))
-    {
-        let local = files(root, package);
-        if !local.is_empty() {
-            return local;
-        }
-    }
-    if let Some((dir, work)) = core::nearest_in_dir(&data.go_workspaces, from) {
-        let members = work.members_for(dir, root);
-        if !members.is_empty()
-            && let Some((replacement, package)) = manifest.replacement_for(path, &work.replacements)
+impl GoData {
+    fn lookup_package(&self, cx: &ResolveCx<'_, GoLang>, from: &str, path: &str) -> Vec<String> {
+        let module_for = |file: &str| core::nearest_in_dir(&self.go_modules, file);
+        let Some((root, manifest)) = module_for(from) else {
+            return vec![];
+        };
+        let files = |root: &str, package: &str| {
+            let dir = normalize_rel_path(root, package).expect("validated Go package path");
+            cx.files
+                .dir_files(&dir)
+                .filter(|&file| {
+                    file != from
+                        && file.ends_with(".go")
+                        && !file.ends_with("_test.go")
+                        && module_for(file).is_none_or(|(module, _)| {
+                            module == root || !Path::new(module).starts_with(root)
+                        })
+                })
+                .map(str::to_owned)
+                .collect::<Vec<_>>()
+        };
+        if let Some(package) = manifest
+            .module
+            .as_deref()
+            .and_then(|m| package_suffix(path, m))
         {
-            return replacement
-                .local_root(dir, cx.checkout_root)
-                .map(|p| files(&p, package))
-                .unwrap_or_default();
-        }
-        // The longest module path that prefixes the import wins.
-        if let Some((_, dir, package)) = members
-            .iter()
-            .filter_map(|dir| {
-                let module = data.go_modules.get(dir)?.module.as_deref()?;
-                Some((module.len(), dir, package_suffix(path, module)?))
-            })
-            .max_by_key(|(len, ..)| *len)
-        {
-            let local = files(dir, package);
+            let local = files(root, package);
             if !local.is_empty() {
                 return local;
             }
         }
+        if let Some((dir, work)) = core::nearest_in_dir(&self.go_workspaces, from) {
+            let members = work.members_for(dir, root);
+            if !members.is_empty()
+                && let Some((replacement, package)) =
+                    manifest.replacement_for(path, &work.replacements)
+            {
+                return replacement
+                    .local_root(dir, cx.checkout_root)
+                    .map(|p| files(&p, package))
+                    .unwrap_or_default();
+            }
+            // The longest module path that prefixes the import wins.
+            if let Some((_, dir, package)) = members
+                .iter()
+                .filter_map(|dir| {
+                    let module = self.go_modules.get(dir)?.module.as_deref()?;
+                    Some((module.len(), dir, package_suffix(path, module)?))
+                })
+                .max_by_key(|(len, ..)| *len)
+            {
+                let local = files(dir, package);
+                if !local.is_empty() {
+                    return local;
+                }
+            }
+        }
+        manifest
+            .replacement_for(path, &manifest.replacements)
+            .and_then(|(replacement, package)| {
+                replacement
+                    .local_root(root, cx.checkout_root)
+                    .map(|p| files(&p, package))
+            })
+            .unwrap_or_default()
     }
-    manifest
-        .replacement_for(path, &manifest.replacements)
-        .and_then(|(replacement, package)| {
-            replacement
-                .local_root(root, cx.checkout_root)
-                .map(|p| files(&p, package))
-        })
-        .unwrap_or_default()
 }
 
 fn valid_go_path(path: &str) -> bool {

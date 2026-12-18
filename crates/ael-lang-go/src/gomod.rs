@@ -114,8 +114,7 @@ impl ProjectModel for GoModModel {
                 name: item.module.clone(),
                 exports: vec![],
                 complete: !loaded.issues.iter().any(|issue| {
-                    ael_ast::model::valid_file_path(&issue.path)
-                        && ael_ast::paths::dir_of(&issue.path) == dir
+                    RepoPath::is_valid(&issue.path) && ael_ast::paths::dir_of(&issue.path) == dir
                 }),
                 inclusion: if dir.is_empty() {
                     UnitInclusion::Always

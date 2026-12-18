@@ -152,7 +152,7 @@ impl GitRepo<'_> {
                 offending.insert(format!(".ael/{rel}"), None);
                 continue;
             }
-            let current = crate::git::read_worktree_file_bytes(&dir, &format!(".ael/{rel}"))?;
+            let current = dir.read_regular_file(&format!(".ael/{rel}"))?;
             if current.as_ref() != Some(expected_bytes) {
                 offending.insert(format!(".ael/{rel}"), current);
             }
@@ -187,7 +187,7 @@ impl GitRepo<'_> {
                 }
                 if !expected.contains_key(&*rel) {
                     let file = format!(".ael/{rel}");
-                    let current = crate::git::read_worktree_file_bytes(&dir, &file)?;
+                    let current = dir.read_regular_file(&file)?;
                     offending.insert(file, current);
                 }
             }

@@ -22,7 +22,7 @@ fn digest(file: &str, source: &str, name: &str) -> String {
         .into_iter()
         .find(|span| span.name == name && span.as_decl().is_some())
         .unwrap()
-        .signature_hash_for_scheme(2)
+        .signature_hash_for_scheme(ael_ast::PinScheme::Contract)
         .unwrap()
         .to_owned()
 }
@@ -97,7 +97,7 @@ fn single_luau_binding_retains_its_header() {
     let count = spans.iter().find(|s| s.name == "count").unwrap();
     assert_eq!(count.signature(), Some(source));
     let expected = blake3::hash(source.as_bytes()).to_hex();
-    for scheme in [1, 2] {
+    for scheme in [ael_ast::PinScheme::Legacy, ael_ast::PinScheme::Contract] {
         assert_eq!(
             count.signature_hash_for_scheme(scheme).as_deref(),
             Some(expected.as_str())

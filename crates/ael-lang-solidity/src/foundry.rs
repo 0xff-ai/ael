@@ -5,8 +5,8 @@ use ael_ast::core::{CoreBuildUnit, ModelLoad, ProjectModel, ProjectModelId, Unit
 use ael_ast::project_model::{
     Conventions, LoadInput,
     ManifestPattern::{self, Exact},
+    manifest_parts,
 };
-use ael_project_npm::{fingerprint, load_manifests, manifest_parts, rejected};
 
 use super::join;
 
@@ -29,7 +29,7 @@ impl ProjectModel for FoundryModel {
     }
 
     fn load(&self, input: &LoadInput) -> ModelLoad<FoundryData> {
-        load_manifests(input, |data: &mut FoundryData, path, source| {
+        ModelLoad::load(input, |data: &mut FoundryData, path, source| {
             let (dir, name) = manifest_parts(path);
             match name {
                 "foundry.toml" => {
@@ -47,14 +47,14 @@ impl ProjectModel for FoundryModel {
     }
 
     fn fingerprint(&self, loaded: &ModelLoad<FoundryData>) -> [u8; 32] {
-        fingerprint(loaded)
+        loaded.fingerprint()
     }
 
     fn build_units(&self, loaded: &ModelLoad<FoundryData>) -> Vec<CoreBuildUnit> {
         let roots: BTreeSet<_> = loaded
             .statuses
             .keys()
-            .filter(|path| ael_ast::model::valid_file_path(path))
+            .filter(|path| RepoPath::is_valid(path))
             .map(|path| manifest_parts(path).0)
             .collect();
         roots
@@ -69,8 +69,8 @@ impl ProjectModel for FoundryModel {
                 },
                 name: None,
                 exports: Vec::new(),
-                complete: !rejected(&loaded.statuses, dir, "foundry.toml")
-                    && !rejected(&loaded.statuses, dir, "remappings.txt"),
+                complete: !loaded.is_rejected(dir, "foundry.toml")
+                    && !loaded.is_rejected(dir, "remappings.txt"),
             })
             .collect()
     }
@@ -80,7 +80,7 @@ impl ProjectModel for FoundryModel {
         // supply source paths for routing, but cannot propose ignore rules.
         let mut dirs = BTreeSet::<String>::new();
         for (root, project) in &loaded.data.projects {
-            if rejected(&loaded.statuses, root, "foundry.toml")
+            if loaded.is_rejected(root, "foundry.toml")
                 || dirs.contains(root)
                 || root
                     .match_indices('/')

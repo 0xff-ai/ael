@@ -14,13 +14,27 @@ use crate::model::{LanguageCapabilities, LanguageMaturity};
 use crate::resolve::{FileFlags, LowerIssue};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ToolConfigIgnore {
+    pub host_language: &'static str,
+    pub file_stem: &'static str,
+}
+
+impl ToolConfigIgnore {
+    pub const fn new(host_language: &'static str, file_stem: &'static str) -> Self {
+        Self {
+            host_language,
+            file_stem,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct CoreLanguageConventions {
     pub sibling_test_suffixes: &'static [&'static str],
     pub test_globs: &'static [&'static str],
     pub auto_ignore_dirs: &'static [&'static str],
     pub auto_ignore_file_suffixes: &'static [&'static str],
-    /// `(host_language_id_str, file_stem)` pairs ignored when both languages are active.
-    pub auto_ignore_tool_configs: &'static [(&'static str, &'static str)],
+    pub auto_ignore_tool_configs: &'static [ToolConfigIgnore],
 }
 
 impl CoreLanguageConventions {
@@ -283,19 +297,59 @@ impl Registry {
     /// Classify a repository-relative path without touching the filesystem.
     #[must_use]
     pub fn classify_repo_path(&'static self, file: &str) -> crate::RepoFileKind {
-        crate::classify_repo_path_in(self, file)
+        let path = Path::new(file);
+        let Some(meta) = self.language_for_path(path) else {
+            return crate::RepoFileKind::Other;
+        };
+        if meta.is_test_path(path) {
+            crate::RepoFileKind::Test(meta.id)
+        } else {
+            crate::RepoFileKind::Source(meta.id)
+        }
     }
 
     /// Enumerate all in-scope repository files under `repo_root`.
     #[must_use]
     pub fn repo_files(&'static self, repo_root: &Path) -> crate::RepoFiles {
-        crate::repo_files_in(repo_root, self)
+        use crate::SourceSet as _;
+        crate::DirSource::with_registry(repo_root, self)
+            .repo_files()
+            .unwrap_or_default()
     }
 
     /// Return whether `file` is an in-scope source file.
     #[must_use]
     pub fn supported_source(&self, file: &str) -> bool {
-        crate::supported_source_in(self, file)
+        crate::in_repo_scope(file)
+            && self
+                .language_for_path(Path::new(file))
+                .is_some_and(LanguageMeta::is_default_enabled)
+    }
+
+    /// Whether `path` matches an auto-ignore rule owned by an enabled adapter.
+    #[must_use]
+    pub fn auto_ignored(&self, path: &str, enabled: impl Fn(LanguageId) -> bool) -> bool {
+        let Some(host) = self.language_for_path(Path::new(path)) else {
+            return false;
+        };
+        if !enabled(host.id) {
+            return false;
+        }
+        let name = path.rsplit('/').next().unwrap();
+        let Some((stem, _)) = name.rsplit_once('.') else {
+            return false;
+        };
+        host.conventions
+            .auto_ignore_file_suffixes
+            .iter()
+            .any(|suffix| name.ends_with(suffix))
+            || self.languages().any(|meta| {
+                meta.conventions
+                    .auto_ignore_tool_configs
+                    .iter()
+                    .any(|rule| rule.host_language == host.id.as_str() && rule.file_stem == stem)
+                    && enabled(meta.id)
+            })
     }
 
     /// Look up [`LanguageMeta`] for a [`LanguageId`].

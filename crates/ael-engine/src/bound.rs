@@ -10,7 +10,7 @@ use std::sync::Arc;
 use ael_ast::model::{ExternalImport, ImportResolution, ResolvedExternalImport};
 use ael_ast::{
     CompiledGlobSet, IgnoreFilter, RepoFiles, ResolvedImportTarget, SymbolIndex, SymbolSpan,
-    collapse_build_variant, glob_specificity, normalize_repo_path,
+    glob_specificity, normalize_repo_path,
 };
 use ael_model::views::contract::{CodeLabelDto, FileBindings, SymbolBindings};
 use ael_model::{EdgeRel, Entity, EntityKey, EntityKind, Graph, SymbolRef, VerifierRef};
@@ -40,7 +40,8 @@ impl<'a> AnchorResolution<'a> {
                     .collect();
                 match defs.as_slice() {
                     [single_def] => Self::Unique(single_def),
-                    _ => collapse_build_variant(&defs).map_or(Self::Ambiguous, Self::Unique),
+                    _ => SymbolSpan::collapse_build_variant(&defs)
+                        .map_or(Self::Ambiguous, Self::Unique),
                 }
             }
         }

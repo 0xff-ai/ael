@@ -26,8 +26,7 @@ use ael_ast::query::{
 use ael_ast::resolve::{ResolutionIssue, ResolutionOutcome};
 use ael_project_npm::{self as shared_npm, NPM_MODEL_ID, NpmModel};
 
-use foundry::{FOUNDRY_MODEL_ID, FoundryManifest, FoundryModel};
-use shared_npm::rejected;
+use foundry::{FOUNDRY_MODEL_ID, FoundryData, FoundryManifest, FoundryModel};
 
 const SYMBOLS_SCM: &str = include_str!("symbols.scm");
 static QUERY: LazyLock<Query> =
@@ -349,13 +348,18 @@ fn external(spec: &str, package: Option<String>) -> ImportDestination {
 }
 fn resolve_import(cx: &Cx<'_>, file: &str, raw: &str) -> ResolutionOutcome {
     let foundry = cx.models.get::<FoundryModel>();
-    let root = find_active_foundry_project(&foundry.data, file);
+    let root = foundry.data.active_project(file);
     let defaults = FoundryManifest::default();
     let manifest = root
         .and_then(|dir| foundry.data.projects.get(dir))
         .unwrap_or(&defaults);
-    let prefixes = collect_enclosing_lib_prefixes(&foundry.data, file, root);
-    let rejected_profile = root.is_some_and(|dir| rejected(&foundry.statuses, dir, "foundry.toml"));
+    let prefixes = foundry.data.enclosing_lib_prefixes(file, root);
+    let rejected_profile = root.is_some_and(|dir| foundry.is_rejected(dir, "foundry.toml"));
+    let resolver = SolidityResolver {
+        cx,
+        manifest,
+        prefixes: &prefixes,
+    };
     let spec = raw.trim();
     if spec.is_empty() || absolute(spec) {
         return ResolutionOutcome::default();
@@ -372,21 +376,16 @@ fn resolve_import(cx: &Cx<'_>, file: &str, raw: &str) -> ResolutionOutcome {
             }
             return destination(external(&pkg, None));
         }
-        return indexed(cx, path).map(destination).unwrap_or_default();
+        return resolver.indexed(path).map(destination).unwrap_or_default();
     }
-    if rejected_profile
-        || root.is_some_and(|dir| rejected(&foundry.statuses, dir, "remappings.txt"))
-    {
+    if rejected_profile || root.is_some_and(|dir| foundry.is_rejected(dir, "remappings.txt")) {
         return incomplete_manifest();
     }
     if let Some(dir) = root
-        && let ControlFlow::Break(result) = remap(
-            cx,
+        && let ControlFlow::Break(result) = resolver.remap(
             dir,
             ael_ast::paths::strip_repo_prefix(file, dir).unwrap(),
             spec,
-            manifest,
-            &prefixes,
         )
     {
         return result;
@@ -396,7 +395,7 @@ fn resolve_import(cx: &Cx<'_>, file: &str, raw: &str) -> ResolutionOutcome {
     };
     if let Some(dir) = root
         && manifest.auto_detect_remappings
-        && let ControlFlow::Break(result) = library(cx, dir, manifest, &spec)
+        && let ControlFlow::Break(result) = resolver.library(dir, &spec)
     {
         return result;
     }
@@ -420,10 +419,10 @@ fn resolve_import(cx: &Cx<'_>, file: &str, raw: &str) -> ResolutionOutcome {
         if let Some(path) = join(&dir, &spec)
             && cx.files.has_indexed(&path)
         {
-            return destination(local(cx, path, &spec, &prefixes));
+            return destination(resolver.local(path, &spec));
         }
     }
-    if let ControlFlow::Break(result) = workspace(cx, package, &spec) {
+    if let ControlFlow::Break(result) = resolver.workspace(package, &spec) {
         return result;
     }
     let Some((first, _)) = spec.split_once('/') else {
@@ -437,8 +436,8 @@ fn resolve_import(cx: &Cx<'_>, file: &str, raw: &str) -> ResolutionOutcome {
             .min_by_key(|rest| rest.len())
             .map(str::to_owned)
     });
-    if is_conventional_local_dir(first, manifest)
-        || (resolved.is_none() && has_prefix(cx, &join(base, first).unwrap()))
+    if manifest.is_conventional_local_dir(first)
+        || (resolved.is_none() && resolver.has_prefix(&join(base, first).unwrap()))
     {
         return ResolutionOutcome::default();
     }
@@ -456,200 +455,203 @@ pub(crate) fn join(dir: &str, path: &str) -> Option<String> {
     normalize_rel_path(dir, path).filter(|s| !s.is_empty())
 }
 
-fn indexed(cx: &Cx<'_>, path: String) -> Option<ImportDestination> {
-    cx.files
-        .has_indexed(&path)
-        .then_some(ImportDestination::File(path))
+struct SolidityResolver<'a> {
+    cx: &'a Cx<'a>,
+    manifest: &'a FoundryManifest,
+    prefixes: &'a [String],
 }
 
-fn has_prefix(cx: &Cx<'_>, dir: &str) -> bool {
-    let prefix = format!("{dir}/");
-    cx.slot_files()
-        .any(|(path, _, _)| path.starts_with(&prefix))
-}
-
-fn local(cx: &Cx<'_>, path: String, spec: &str, prefixes: &[String]) -> ImportDestination {
-    if !cx.files.contains_production(&path)
-        && let Some(pkg) = dependency_path(&path, prefixes)
-    {
-        return external(spec, Some(pkg));
+impl SolidityResolver<'_> {
+    fn indexed(&self, path: String) -> Option<ImportDestination> {
+        self.cx
+            .files
+            .has_indexed(&path)
+            .then_some(ImportDestination::File(path))
     }
-    ImportDestination::File(path)
-}
 
-fn remap(
-    cx: &Cx<'_>,
-    dir: &str,
-    importer: &str,
-    spec: &str,
-    manifest: &FoundryManifest,
-    prefixes: &[String],
-) -> ControlFlow<ResolutionOutcome> {
-    let txt = cx.models.get::<FoundryModel>().data.remappings.get(dir);
-    let best = manifest
-        .remappings
-        .iter()
-        .map(|r| (r, false))
-        .chain(txt.into_iter().flatten().map(|r| (r, true)))
-        .filter_map(|(rule, text)| {
-            let rest = spec.strip_prefix(&rule.prefix)?;
-            let context = remapping_context_matches(rule.context.as_deref(), importer)?;
-            Some(((context, rule.prefix.len(), text), rule, rest))
-        })
-        .min_by_key(|(rank, _, _)| std::cmp::Reverse(*rank));
-    let Some((_, rule, rest)) = best else {
-        return ControlFlow::Continue(());
-    };
-    let Some(path) = join(dir, &format!("{}{rest}", rule.target)) else {
-        return claimed(None);
-    };
-    let normalized = normalize_rel_path(".", spec);
-    if cx.files.has_indexed(&path) {
-        return claimed(Some(local(
-            cx,
-            path,
-            normalized.as_deref().unwrap_or(spec),
-            prefixes,
-        )));
+    fn has_prefix(&self, dir: &str) -> bool {
+        let prefix = format!("{dir}/");
+        self.cx
+            .slot_files()
+            .any(|(path, _, _)| path.starts_with(&prefix))
     }
-    // Uninstalled dependency checkouts retain their package identity. A local
-    // mapping owns the request even when its destination does not exist.
-    let package = dependency_path(&path, prefixes).or_else(|| {
-        let modules = join(dir, "modules")?;
-        if has_prefix(cx, &modules) {
-            return None;
+
+    fn local(&self, path: String, spec: &str) -> ImportDestination {
+        if !self.cx.files.contains_production(&path)
+            && let Some(pkg) = dependency_path(&path, self.prefixes)
+        {
+            return external(spec, Some(pkg));
         }
-        path.strip_prefix(&format!("{modules}/")).map(str::to_owned)
-    });
-    claimed(package.map(|pkg| match normalized {
-        Some(spec) => external(&spec, Some(pkg)),
-        None => external(&pkg, None),
-    }))
-}
+        ImportDestination::File(path)
+    }
 
-fn library(
-    cx: &Cx<'_>,
-    root: &str,
-    manifest: &FoundryManifest,
-    spec: &str,
-) -> ControlFlow<ResolutionOutcome> {
-    let foundry = cx.models.get::<FoundryModel>();
-    let Some((dep, rest)) = spec.split_once('/') else {
-        return ControlFlow::Continue(());
-    };
-    for lib in &manifest.libs {
-        let Some(dir) = join(root, lib).and_then(|lib| join(&lib, dep)) else {
-            continue;
+    fn remap(&self, dir: &str, importer: &str, spec: &str) -> ControlFlow<ResolutionOutcome> {
+        let txt = self
+            .cx
+            .models
+            .get::<FoundryModel>()
+            .data
+            .remappings
+            .get(dir);
+        let best = self
+            .manifest
+            .remappings
+            .iter()
+            .map(|r| (r, false))
+            .chain(txt.into_iter().flatten().map(|r| (r, true)))
+            .filter_map(|(rule, text)| {
+                let rest = spec.strip_prefix(&rule.prefix)?;
+                let context = remapping_context_matches(rule.context.as_deref(), importer)?;
+                Some(((context, rule.prefix.len(), text), rule, rest))
+            })
+            .min_by_key(|(rank, _, _)| std::cmp::Reverse(*rank));
+        let Some((_, rule, rest)) = best else {
+            return ControlFlow::Continue(());
         };
-        if rejected(&foundry.statuses, &dir, "foundry.toml") {
-            return ControlFlow::Break(incomplete_manifest());
+        let Some(path) = join(dir, &format!("{}{rest}", rule.target)) else {
+            return claimed(None);
+        };
+        let normalized = normalize_rel_path(".", spec);
+        if self.cx.files.has_indexed(&path) {
+            return claimed(Some(
+                self.local(path, normalized.as_deref().unwrap_or(spec)),
+            ));
         }
-        let src = foundry.data.projects.get(&dir).map(|p| p.src.as_str());
-        for sub in src.into_iter().chain(["src", "contracts", "."]) {
-            if let Some(path) = join(&dir, &format!("{sub}/{rest}"))
-                && cx.files.contains_production(&path)
-            {
-                return claimed(Some(ImportDestination::File(path)));
+        // Uninstalled dependency checkouts retain their package identity. A local
+        // mapping owns the request even when its destination does not exist.
+        let package = dependency_path(&path, self.prefixes).or_else(|| {
+            let modules = join(dir, "modules")?;
+            if self.has_prefix(&modules) {
+                return None;
+            }
+            path.strip_prefix(&format!("{modules}/")).map(str::to_owned)
+        });
+        claimed(package.map(|pkg| match normalized {
+            Some(spec) => external(&spec, Some(pkg)),
+            None => external(&pkg, None),
+        }))
+    }
+
+    fn library(&self, root: &str, spec: &str) -> ControlFlow<ResolutionOutcome> {
+        let foundry = self.cx.models.get::<FoundryModel>();
+        let Some((dep, rest)) = spec.split_once('/') else {
+            return ControlFlow::Continue(());
+        };
+        for lib in &self.manifest.libs {
+            let Some(dir) = join(root, lib).and_then(|lib| join(&lib, dep)) else {
+                continue;
+            };
+            if foundry.is_rejected(&dir, "foundry.toml") {
+                return ControlFlow::Break(incomplete_manifest());
+            }
+            let src = foundry.data.projects.get(&dir).map(|p| p.src.as_str());
+            for sub in src.into_iter().chain(["src", "contracts", "."]) {
+                if let Some(path) = join(&dir, &format!("{sub}/{rest}"))
+                    && self.cx.files.contains_production(&path)
+                {
+                    return claimed(Some(ImportDestination::File(path)));
+                }
             }
         }
+        ControlFlow::Continue(())
     }
-    ControlFlow::Continue(())
-}
 
-// Workspace glob compilation and membership depend only on the npm snapshot.
-fn workspace(cx: &Cx<'_>, package: Option<&str>, spec: &str) -> ControlFlow<ResolutionOutcome> {
-    let npm = cx.models.get::<NpmModel>();
-    if rejected(&npm.statuses, "", "package.json")
-        || rejected(&npm.statuses, "", "pnpm-workspace.yaml")
-    {
-        return ControlFlow::Break(incomplete_manifest());
-    }
-    if let (name, Some(rest)) = shared_npm::split_npm_package(spec)
-        && let Some(dirs) = npm.data.packages.get(name)
-    {
-        let [dir] = dirs.as_slice() else {
-            return ControlFlow::Break(ResolutionOutcome {
-                issues: vec![ResolutionIssue::Ambiguous {
-                    candidates: dirs.clone(),
-                }],
-                ..Default::default()
-            });
-        };
-        return claimed(join(dir, rest).and_then(|path| indexed(cx, path)));
-    }
-    if npm
-        .data
-        .workspace_dirs()
-        .any(|d| rejected(&npm.statuses, d, "package.json"))
-        || package.is_some_and(|dir| rejected(&npm.statuses, dir, "package.json"))
-    {
-        return ControlFlow::Break(incomplete_manifest());
-    }
-    ControlFlow::Continue(())
-}
-
-fn is_conventional_local_dir(first_seg: &str, manifest: &FoundryManifest) -> bool {
-    matches!(
-        first_seg,
-        "src" | "test" | "tests" | "script" | "scripts" | "contracts"
-    ) || manifest.src == first_seg
-}
-
-fn find_active_foundry_project<'a>(data: &foundry::FoundryData, file: &'a str) -> Option<&'a str> {
-    // A vendored project cannot shadow its enclosing project’s remappings.
-    let default_libs = [String::from("lib")];
-    let mut active: Option<&'a str> = None;
-    for dir in enclosing_dirs(file).rev() {
-        let manifest = data.projects.get(dir);
-        let remappings = data.remappings.get(dir);
-        if manifest.is_none() && remappings.is_none() {
-            continue;
+    // Workspace glob compilation and membership depend only on the npm snapshot.
+    fn workspace(&self, package: Option<&str>, spec: &str) -> ControlFlow<ResolutionOutcome> {
+        let npm = self.cx.models.get::<NpmModel>();
+        if npm.is_rejected("", "package.json") || npm.is_rejected("", "pnpm-workspace.yaml") {
+            return ControlFlow::Break(incomplete_manifest());
         }
-        active = Some(dir);
-        let libs = manifest.map_or(&default_libs[..], |m| m.libs.as_slice());
-        if file_is_under_any_lib(file, dir, libs)
-            || (manifest.is_some()
-                && ael_ast::paths::strip_repo_prefix(file, dir)
-                    .unwrap()
-                    .starts_with("dependencies/"))
+        if let shared_npm::NpmPackageRef {
+            name,
+            subpath: Some(rest),
+        } = shared_npm::NpmPackageRef::parse(spec)
+            && let Some(dirs) = npm.data.packages.get(name)
         {
-            return Some(dir);
+            let [dir] = dirs.as_slice() else {
+                return ControlFlow::Break(ResolutionOutcome {
+                    issues: vec![ResolutionIssue::Ambiguous {
+                        candidates: dirs.clone(),
+                    }],
+                    ..Default::default()
+                });
+            };
+            return claimed(join(dir, rest).and_then(|path| self.indexed(path)));
         }
+        if npm
+            .data
+            .workspace_dirs()
+            .any(|d| npm.is_rejected(d, "package.json"))
+            || package.is_some_and(|dir| npm.is_rejected(dir, "package.json"))
+        {
+            return ControlFlow::Break(incomplete_manifest());
+        }
+        ControlFlow::Continue(())
     }
-    active
 }
 
-fn collect_enclosing_lib_prefixes(
-    data: &foundry::FoundryData,
-    file: &str,
-    active_project_dir: Option<&str>,
-) -> Vec<String> {
-    let mut prefixes = BTreeSet::from([
-        "lib/".to_owned(),
-        "dependencies/".to_owned(),
-        "vendor/".to_owned(),
-    ]);
-    for dir in enclosing_dirs(file).rev() {
-        if let Some(manifest) = data.projects.get(dir) {
-            prefixes.extend(
-                manifest
-                    .libs
-                    .iter()
-                    .filter_map(|lib| join(dir, lib))
-                    .map(|path| format!("{path}/")),
-            );
-        } else if data.remappings.contains_key(dir) {
-            prefixes.insert(format!("{}/", join(dir, "lib").unwrap()));
+impl FoundryManifest {
+    fn is_conventional_local_dir(&self, first_seg: &str) -> bool {
+        matches!(
+            first_seg,
+            "src" | "test" | "tests" | "script" | "scripts" | "contracts"
+        ) || self.src == first_seg
+    }
+}
+
+impl FoundryData {
+    fn active_project<'a>(&self, file: &'a str) -> Option<&'a str> {
+        // A vendored project cannot shadow its enclosing project’s remappings.
+        let default_libs = [String::from("lib")];
+        let mut active: Option<&'a str> = None;
+        for dir in enclosing_dirs(file).rev() {
+            let manifest = self.projects.get(dir);
+            let remappings = self.remappings.get(dir);
+            if manifest.is_none() && remappings.is_none() {
+                continue;
+            }
+            active = Some(dir);
+            let libs = manifest.map_or(&default_libs[..], |m| m.libs.as_slice());
+            if file_is_under_any_lib(file, dir, libs)
+                || (manifest.is_some()
+                    && ael_ast::paths::strip_repo_prefix(file, dir)
+                        .unwrap()
+                        .starts_with("dependencies/"))
+            {
+                return Some(dir);
+            }
         }
+        active
     }
-    if let Some(dir) = active_project_dir.filter(|dir| !dir.is_empty()) {
-        prefixes.insert(format!("{dir}/dependencies/"));
-        prefixes.insert(format!("{dir}/vendor/"));
+
+    fn enclosing_lib_prefixes(&self, file: &str, active_project_dir: Option<&str>) -> Vec<String> {
+        let mut prefixes = BTreeSet::from([
+            "lib/".to_owned(),
+            "dependencies/".to_owned(),
+            "vendor/".to_owned(),
+        ]);
+        for dir in enclosing_dirs(file).rev() {
+            if let Some(manifest) = self.projects.get(dir) {
+                prefixes.extend(
+                    manifest
+                        .libs
+                        .iter()
+                        .filter_map(|lib| join(dir, lib))
+                        .map(|path| format!("{path}/")),
+                );
+            } else if self.remappings.contains_key(dir) {
+                prefixes.insert(format!("{}/", join(dir, "lib").unwrap()));
+            }
+        }
+        if let Some(dir) = active_project_dir.filter(|dir| !dir.is_empty()) {
+            prefixes.insert(format!("{dir}/dependencies/"));
+            prefixes.insert(format!("{dir}/vendor/"));
+        }
+        // Prefer longest prefix first when matching nested project dep directories.
+        let mut ordered: Vec<String> = prefixes.into_iter().collect();
+        ordered.sort_by(|a, b| b.len().cmp(&a.len()).then_with(|| a.cmp(b)));
+        ordered
     }
-    // Prefer longest prefix first when matching nested project dep directories.
-    let mut ordered: Vec<String> = prefixes.into_iter().collect();
-    ordered.sort_by(|a, b| b.len().cmp(&a.len()).then_with(|| a.cmp(b)));
-    ordered
 }
 
 fn file_is_under_any_lib(file: &str, proj_dir: &str, libs: &[String]) -> bool {
@@ -712,7 +714,7 @@ static SOLIDITY_META: LanguageMeta = LanguageMeta {
     conventions: CoreLanguageConventions {
         test_globs: &["**/*.t.sol"],
         sibling_test_suffixes: &[".t"],
-        auto_ignore_tool_configs: &[("typescript", "hardhat.config")],
+        auto_ignore_tool_configs: &[core::ToolConfigIgnore::new("typescript", "hardhat.config")],
         ..CoreLanguageConventions::EMPTY
     },
     id: core::LanguageId::new("solidity"),

@@ -113,7 +113,12 @@ pub enum DiffTarget {
     Revision(GitRev),
 }
 
-pub(crate) type ChangedLinePair = (BTreeSet<usize>, BTreeSet<usize>);
+/// 1-based line numbers touched on each side of a text diff.
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+pub(crate) struct ChangedLines {
+    pub(crate) old: BTreeSet<usize>,
+    pub(crate) new: BTreeSet<usize>,
+}
 
 /// Compact Git worktree status summary for UI top-bar and tooling surfaces.
 pub use ael_model::views::{
@@ -1231,7 +1236,7 @@ impl<'a> GitRepo<'a> {
                     // Verify whether the live worktree actually differs from `base` (ignoring
                     // CRLF-only text differences and staged-then-reverted no-op edits).
                     let base_bytes = read_tree_blob_bytes(&base_root_tree, repo_path)?;
-                    let disk_bytes = read_worktree_file_bytes(&dir, rel)?;
+                    let disk_bytes = dir.read_regular_file(rel)?;
                     if normalized_text_bytes_equal(base_bytes.as_deref(), disk_bytes.as_deref()) {
                         changed.remove(rel);
                         continue;
@@ -1252,7 +1257,7 @@ impl<'a> GitRepo<'a> {
         target: &DiffTarget,
         files: &[String],
         snapshot: &SourceSnapshot,
-    ) -> Result<BTreeMap<String, ChangedLinePair>> {
+    ) -> Result<BTreeMap<String, ChangedLines>> {
         let mut out = BTreeMap::new();
         if files.is_empty() {
             return Ok(out);
@@ -1317,7 +1322,7 @@ impl<'a> GitRepo<'a> {
             let repo_path = join_repo_prefix(prefix.as_deref(), norm.as_ref());
 
             // Deleted working-tree files have no live `After` lines (matching `+++ /dev/null`).
-            let Ok(Some(new_bytes)) = read_worktree_file_bytes(&dir, &norm) else {
+            let Ok(Some(new_bytes)) = dir.read_regular_file(&norm) else {
                 continue;
             };
             let Ok(old_bytes) = read_tree_blob_bytes(&head_tree, &repo_path) else {
@@ -1335,7 +1340,7 @@ impl<'a> GitRepo<'a> {
 
             let old_norm = old_bytes.map(normalize_text_crlf);
             let new_norm = normalize_text_crlf(new_bytes);
-            let (_, after_lines) = diff_optional_bytes(old_norm.as_deref(), Some(&new_norm));
+            let after_lines = diff_optional_bytes(old_norm.as_deref(), Some(&new_norm)).new;
             if !after_lines.is_empty() {
                 out.insert(file.to_owned(), after_lines);
             }
@@ -1420,18 +1425,6 @@ fn read_tree_blob_bytes(tree: &gix::Tree<'_>, rel_path: &str) -> Result<Option<V
     Ok(Some(obj.data.clone()))
 }
 
-pub(crate) fn read_worktree_file_bytes(dir: &DirSource, file: &str) -> Result<Option<Vec<u8>>> {
-    let path = RepoPath::parse(file)?;
-    if !dir.is_regular_file(&path)? {
-        return Ok(None);
-    }
-    dir.read(&SourceEntry {
-        path,
-        content: None,
-    })
-    .map(Some)
-}
-
 pub(crate) fn join_repo_prefix(prefix: Option<&str>, rel_path: &str) -> String {
     let rel = rel_path.trim_start_matches('/');
     match prefix {
@@ -1441,9 +1434,9 @@ pub(crate) fn join_repo_prefix(prefix: Option<&str>, rel_path: &str) -> String {
     }
 }
 
-pub(crate) fn diff_text_lines(old: &[u8], new: &[u8]) -> (BTreeSet<usize>, BTreeSet<usize>) {
+pub(crate) fn diff_text_lines(old: &[u8], new: &[u8]) -> ChangedLines {
     if old == new {
-        return (BTreeSet::new(), BTreeSet::new());
+        return ChangedLines::default();
     }
     let diff = TextDiff::from_lines(old, new);
     let mut old_lines = BTreeSet::new();
@@ -1492,7 +1485,10 @@ pub(crate) fn diff_text_lines(old: &[u8], new: &[u8]) -> (BTreeSet<usize>, BTree
         }
     }
 
-    (old_lines, new_lines)
+    ChangedLines {
+        old: old_lines,
+        new: new_lines,
+    }
 }
 
 fn normalize_text_crlf(bytes: Vec<u8>) -> Vec<u8> {
@@ -1529,10 +1525,7 @@ fn normalized_text_bytes_equal(a: Option<&[u8]>, b: Option<&[u8]>) -> bool {
     }
 }
 
-fn diff_optional_bytes(
-    old_bytes: Option<&[u8]>,
-    new_bytes: Option<&[u8]>,
-) -> (BTreeSet<usize>, BTreeSet<usize>) {
+fn diff_optional_bytes(old_bytes: Option<&[u8]>, new_bytes: Option<&[u8]>) -> ChangedLines {
     diff_text_lines(old_bytes.unwrap_or_default(), new_bytes.unwrap_or_default())
 }
 
@@ -1867,7 +1860,8 @@ mod tests {
                 [].as_slice(),
             ),
         ] {
-            let (old, new) = diff_text_lines(old_text.as_bytes(), new_text.as_bytes());
+            let ChangedLines { old, new } =
+                diff_text_lines(old_text.as_bytes(), new_text.as_bytes());
             assert_eq!(
                 old,
                 old_lines.iter().copied().collect(),
@@ -1942,7 +1936,7 @@ mod tests {
 
     #[test]
     fn byte_lines_distinguish_invalid_utf8() {
-        let (old, new) = diff_optional_bytes(Some(b"\xfe"), Some(b"\xff"));
+        let ChangedLines { old, new } = diff_optional_bytes(Some(b"\xfe"), Some(b"\xff"));
         assert_eq!((old, new), (BTreeSet::from([1]), BTreeSet::from([1])));
     }
 
@@ -1950,7 +1944,10 @@ mod tests {
     fn diff_optional_bytes_handles_latin1_non_utf8_files() {
         let old = b"line 1\ncaf\xe9 = 1\nline 3\n";
         let new = b"line 1\ncaf\xe9 = 2\nline 3\n";
-        let (before, after) = diff_optional_bytes(Some(old), Some(new));
+        let ChangedLines {
+            old: before,
+            new: after,
+        } = diff_optional_bytes(Some(old), Some(new));
         assert_eq!(before, BTreeSet::from([2]));
         assert_eq!(after, BTreeSet::from([2]));
     }
@@ -2008,7 +2005,10 @@ mod tests {
             .unwrap();
         assert_eq!(
             lines.get("src/lib.rs"),
-            Some(&(BTreeSet::new(), BTreeSet::new()))
+            Some(&ChangedLines {
+                old: BTreeSet::new(),
+                new: BTreeSet::new(),
+            })
         );
 
         // A line edit that keeps CRLF endings reports only that line.
@@ -2036,7 +2036,10 @@ mod tests {
             .unwrap();
         assert_eq!(
             edited_lines.get("src/lib.rs"),
-            Some(&(BTreeSet::from([2]), BTreeSet::from([2])))
+            Some(&ChangedLines {
+                old: BTreeSet::from([2]),
+                new: BTreeSet::from([2]),
+            })
         );
 
         // Binary files containing NUL bytes are never CRLF-normalized.

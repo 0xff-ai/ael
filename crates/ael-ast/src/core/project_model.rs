@@ -95,7 +95,61 @@ pub struct ModelLoad<T> {
     pub issues: Vec<ManifestIssue>,
 }
 
+pub fn manifest_parts(path: &str) -> (&str, &str) {
+    path.rsplit_once('/').unwrap_or(("", path))
+}
+
+pub fn manifest_path(dir: &str, name: &str) -> String {
+    if dir.is_empty() {
+        name.into()
+    } else {
+        format!("{dir}/{name}")
+    }
+}
+
 impl<T> ModelLoad<T> {
+    pub fn load(
+        input: &LoadInput<'_>,
+        read: impl Fn(&mut T, &RepoPath, Result<&str, String>) -> Result<(), String>,
+    ) -> Self
+    where
+        T: Default,
+    {
+        let mut loaded = Self::default();
+        for (path, bytes) in input.manifests {
+            let result = RepoPath::parse(path)
+                .map_err(|e| e.to_string())
+                .and_then(|_| {
+                    let source =
+                        std::str::from_utf8(bytes.strip_prefix(b"\xef\xbb\xbf").unwrap_or(bytes))
+                            .map_err(|e| e.to_string());
+                    read(&mut loaded.data, path, source)
+                });
+            match result {
+                Ok(()) => {
+                    loaded.statuses.insert(path.clone(), ManifestStatus::Parsed);
+                }
+                Err(e) => loaded.reject(path.clone(), e),
+            }
+        }
+        loaded
+    }
+
+    pub fn is_rejected(&self, dir: &str, name: &str) -> bool {
+        let path = manifest_path(dir, name);
+        matches!(
+            self.statuses.get(path.as_str()),
+            Some(ManifestStatus::Rejected { .. })
+        )
+    }
+
+    pub fn fingerprint(&self) -> [u8; 32]
+    where
+        T: serde::Serialize,
+    {
+        *blake3::hash(&serde_json::to_vec(&(&self.data, &self.statuses)).unwrap()).as_bytes()
+    }
+
     pub fn reject(&mut self, path: RepoPath, reason: String) {
         self.issues.push(ManifestIssue {
             path: path.clone(),

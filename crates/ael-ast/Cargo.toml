@@ -15,7 +15,6 @@ derive_more.workspace = true
 globset.workspace = true
 itertools.workspace = true
 memchr.workspace = true
-nutype.workspace = true
 parking_lot.workspace = true
 rayon.workspace = true
 rustc-hash.workspace = true

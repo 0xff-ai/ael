@@ -60,7 +60,7 @@ impl ProjectModel for CargoModel {
         loaded
             .statuses
             .keys()
-            .filter(|p| ael_ast::model::valid_file_path(p))
+            .filter(|p| RepoPath::is_valid(p))
             .filter_map(|path| {
                 let dir = manifest_dir(path);
                 (dir.is_empty()

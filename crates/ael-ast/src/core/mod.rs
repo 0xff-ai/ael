@@ -24,5 +24,5 @@ pub use self::providers::{
 };
 pub use self::registry::{
     CatalogBindError, CoreLanguageConventions, EnabledCatalog, ErasedParse, LanguageMeta, Registry,
-    RegistryBuilder,
+    RegistryBuilder, ToolConfigIgnore,
 };

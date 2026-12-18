@@ -180,6 +180,18 @@ impl DirSource {
         Ok(self.kind(path)? == Some(Kind::File))
     }
 
+    pub fn read_regular_file(&self, file: &str) -> Result<Option<Vec<u8>>> {
+        let path = RepoPath::parse(file)?;
+        if !self.is_regular_file(&path)? {
+            return Ok(None);
+        }
+        self.read(&SourceEntry {
+            path,
+            content: None,
+        })
+        .map(Some)
+    }
+
     /// Test a candidate and preload its bytes in one confined open when possible.
     /// Preserves exact omission and error semantics of `is_regular_file` + `read`.
     pub fn probe_and_read_regular_file(&self, path: &RepoPath) -> Result<RegularFileProbe> {

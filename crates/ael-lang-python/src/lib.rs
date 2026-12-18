@@ -138,7 +138,7 @@ impl core::Language for PythonLang {
     ) -> Option<ael_ast::model::SourceRootHint> {
         use ael_ast::model::SourceRootHint;
         let path = ext.specifier();
-        let candidates = cx.python_candidates.get_or_init(|| candidates(cx));
+        let candidates = cx.candidates();
         let find_hint = |target: &str| {
             let name = target.rsplit('/').next()?;
             let module = format!("/{target}.py");
@@ -178,16 +178,18 @@ impl core::ImportData for PythonImport {
     }
 }
 
-fn lower_import(module: PythonImport) -> core::ImportRef {
-    let mut flags = ImportFlags::DYNAMIC_NAMES;
-    if module.level > 0 {
-        flags = flags.union(ImportFlags::RELATIVE);
+impl PythonImport {
+    fn lower(self) -> core::ImportRef {
+        let mut flags = ImportFlags::DYNAMIC_NAMES;
+        if self.level > 0 {
+            flags = flags.union(ImportFlags::RELATIVE);
+        }
+        let dotted = ".".repeat(self.level) + &self.path.replace('/', ".");
+        core::ImportRef::simple(ID, self.path.as_str())
+            .with_display_module(dotted)
+            .with_flags(flags)
+            .with_data(self)
     }
-    let dotted = ".".repeat(module.level) + &module.path.replace('/', ".");
-    core::ImportRef::simple(ID, module.path.as_str())
-        .with_display_module(dotted)
-        .with_flags(flags)
-        .with_data(module)
 }
 
 pub fn register(b: &mut ael_ast::core::RegistryBuilder) {
@@ -865,7 +867,7 @@ impl PythonModule {
                 };
                 self.bind(child, local, Some((source, Selection::Module)));
             }
-            out.push_import(node, path, lower_import(target));
+            out.push_import(node, path, target.lower());
         }
     }
 
@@ -894,7 +896,7 @@ impl PythonModule {
         };
         let display = ".".repeat(level) + &path;
         let target = PythonImport { level, path };
-        let import = lower_import(target.clone());
+        let import = target.clone().lower();
         let mut cursor = node.walk();
         for child in node
             .named_children(&mut cursor)
@@ -1109,7 +1111,10 @@ fn resolve(
         mappings: BTreeSet::new(),
     };
     let mut resolution = ImportResolution::default();
-    for (destination, hop) in resolver.follow(from, import, selection, &uses, true) {
+    for (destination, hop) in resolver
+        .follow(from, import, selection, &uses, true)
+        .into_iter()
+    {
         if !matches!(&destination, ImportDestination::File(file) if file == from) {
             resolution.add(destination, hop);
         }
@@ -1129,14 +1134,65 @@ fn resolve(
     resolution
 }
 
-type Targets = BTreeMap<ImportDestination, Option<(String, usize)>>;
-type Request = (String, Selection, Uses);
+#[derive(Clone, PartialEq, Eq, PartialOrd, Ord)]
+struct PythonImportRequest {
+    file: String,
+    selection: Selection,
+    uses: Uses,
+}
+
+#[derive(Clone, PartialEq, Eq, PartialOrd, Ord)]
+struct ReexportHop {
+    file: String,
+    line: usize,
+}
+
+#[derive(Clone, Default)]
+struct PythonTargets(BTreeMap<ImportDestination, Option<ReexportHop>>);
+
+impl PythonTargets {
+    fn new() -> Self {
+        Self::default()
+    }
+
+    fn single(dest: ImportDestination, hop: Option<ReexportHop>) -> Self {
+        Self(BTreeMap::from([(dest, hop)]))
+    }
+
+    fn insert(&mut self, dest: ImportDestination, hop: Option<ReexportHop>) {
+        self.0.insert(dest, hop);
+    }
+
+    fn extend(&mut self, other: Self) {
+        self.0.extend(other.0);
+    }
+
+    fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+
+    fn forward(mut self, file: &str, line: usize) -> Self {
+        for hop in self.0.values_mut() {
+            *hop = Some(ReexportHop {
+                file: file.to_owned(),
+                line,
+            });
+        }
+        self
+    }
+
+    fn into_iter(self) -> impl Iterator<Item = (ImportDestination, Option<(String, usize)>)> {
+        self.0
+            .into_iter()
+            .map(|(dest, hop)| (dest, hop.map(|h| (h.file, h.line))))
+    }
+}
 
 struct PythonResolver<'a> {
     index: &'a ResolveCx<'a, PythonLang>,
     mappings: BTreeSet<MappingProvenance>,
-    active: BTreeSet<Request>,
-    cache: BTreeMap<Request, Targets>,
+    active: BTreeSet<PythonImportRequest>,
+    cache: BTreeMap<PythonImportRequest, PythonTargets>,
     cycle_cuts: usize,
     /// The names read from each file reached: the definitions found there and the attributes
     /// read from it as a module.
@@ -1152,7 +1208,7 @@ impl PythonResolver<'_> {
         import: &PythonImport,
         member: Option<&str>,
     ) -> Option<String> {
-        let (file, root) = find_module(self.index, from, import, member)?;
+        let (file, root) = self.index.find_module(from, import, member)?;
         if let (Some(root), PythonImport { level: 0, path }) = (root, import) {
             self.mappings.insert(MappingProvenance {
                 root: root.clone(),
@@ -1171,7 +1227,7 @@ impl PythonResolver<'_> {
         selection: Selection,
         uses: &Uses,
         direct: bool,
-    ) -> Targets {
+    ) -> PythonTargets {
         if let Some(file) = self.lookup(from, import, None) {
             let retain = (direct || selection == Selection::Module)
                 && self.index.files.contains_production(&file);
@@ -1190,39 +1246,43 @@ impl PythonResolver<'_> {
                 return self.follow_submodule(&file, uses);
             }
             let PythonImport { level: 0, path } = import else {
-                return Targets::new();
+                return PythonTargets::new();
             };
             // A local parent module also shadows a fully qualified external import of its child.
             if path
                 .rmatch_indices('/')
-                .any(|(i, _)| find_absolute(self.index, from, &path[..i]).is_some())
+                .any(|(i, _)| self.index.find_absolute(from, &path[..i]).is_some())
             {
-                return Targets::new();
+                return PythonTargets::new();
             }
             let member = match selection {
                 Selection::Named(name, Lookup::Import) => Some(name),
                 _ => None,
             };
-            Targets::from([(
+            PythonTargets::single(
                 ImportDestination::External(external(path.clone(), member)),
                 None,
-            )])
+            )
         }
     }
 
-    fn resolve(&mut self, file: &str, selection: Selection, uses: &Uses) -> Targets {
-        let key = (file.to_owned(), selection, uses.clone());
+    fn resolve(&mut self, file: &str, selection: Selection, uses: &Uses) -> PythonTargets {
+        let key = PythonImportRequest {
+            file: file.to_owned(),
+            selection,
+            uses: uses.clone(),
+        };
         if let Some(cached) = self.cache.get(&key) {
             return cached.clone();
         }
         let cuts = self.cycle_cuts;
         if !self.active.insert(key.clone()) {
             self.cycle_cuts += 1;
-            return Targets::new();
+            return PythonTargets::new();
         }
         let module = self.index.file_data(file).unwrap();
-        let mut hits = Targets::new();
-        match &key.1 {
+        let mut hits = PythonTargets::new();
+        match &key.selection {
             Selection::Named(name, lookup) => {
                 hits = self.resolve_member(file, module, name, *lookup, uses);
             }
@@ -1265,7 +1325,7 @@ impl PythonResolver<'_> {
         name: &str,
         lookup: Lookup,
         uses: &Uses,
-    ) -> Targets {
+    ) -> PythonTargets {
         for binding in module.bindings.iter().rev() {
             if binding.name == name {
                 let hits = match &binding.source {
@@ -1274,14 +1334,19 @@ impl PythonResolver<'_> {
                             .entry(file.to_owned())
                             .or_default()
                             .insert(name.to_owned());
-                        return Targets::from([(ImportDestination::File(file.to_owned()), None)]);
+                        return PythonTargets::single(
+                            ImportDestination::File(file.to_owned()),
+                            None,
+                        );
                     }
                     Some((import, Selection::Named(member, Lookup::Import)))
                         if member == name
-                            && find_module(self.index, file, import, None)
+                            && self
+                                .index
+                                .find_module(file, import, None)
                                 .is_some_and(|(path, _)| path == file) =>
                     {
-                        let Some((child, _)) = find_module(self.index, file, import, Some(member))
+                        let Some((child, _)) = self.index.find_module(file, import, Some(member))
                         else {
                             continue;
                         };
@@ -1291,11 +1356,11 @@ impl PythonResolver<'_> {
                         self.follow(file, import, selection.clone(), uses, false)
                     }
                 };
-                return forward(hits, file, binding.line);
+                return hits.forward(file, binding.line);
             }
             if binding.name == "*"
                 && let Some((import, _)) = &binding.source
-                && let Some((source, _)) = find_module(self.index, file, import, None)
+                && let Some((source, _)) = self.index.find_module(file, import, None)
             {
                 let source_module = self.index.file_data(&source).unwrap();
                 if !source_module.exports(name) {
@@ -1309,20 +1374,20 @@ impl PythonResolver<'_> {
                 };
                 let hits = self.resolve(&source, Selection::Named(name.to_owned(), lookup), uses);
                 if !hits.is_empty() {
-                    return forward(hits, file, binding.line);
+                    return hits.forward(file, binding.line);
                 }
             }
         }
         if lookup == Lookup::Import
             && let Some(package) = file.strip_suffix("/__init__.py")
-            && let ModuleLookup::Found(child) = find_in_roots(self.index, name, [package])
+            && let ModuleLookup::Found(child) = self.index.find_in_roots(name, [package])
         {
             return self.follow_submodule(&child, uses);
         }
-        Targets::new()
+        PythonTargets::new()
     }
 
-    fn follow_submodule(&mut self, file: &str, uses: &Uses) -> Targets {
+    fn follow_submodule(&mut self, file: &str, uses: &Uses) -> PythonTargets {
         let mut hits = self.resolve(file, Selection::Module, uses);
         if self.index.files.contains_production(file) {
             self.read_module(file, &Selection::Module, uses);
@@ -1351,7 +1416,7 @@ impl PythonResolver<'_> {
             for binding in &self.index.file_data(&file).unwrap().bindings {
                 if binding.name == "*" {
                     if let Some((import, _)) = &binding.source
-                        && let Some((source, _)) = find_module(self.index, &file, import, None)
+                        && let Some((source, _)) = self.index.find_module(&file, import, None)
                     {
                         if let Some(all) = &self.index.file_data(&source).unwrap().all {
                             names.extend(
@@ -1372,133 +1437,192 @@ impl PythonResolver<'_> {
     }
 }
 
-fn forward(mut hits: Targets, file: &str, line: usize) -> Targets {
-    for hop in hits.values_mut() {
-        *hop = Some((file.to_owned(), line));
-    }
-    hits
+trait PythonCxExt {
+    fn find_module(
+        &self,
+        from: &str,
+        import: &PythonImport,
+        member: Option<&str>,
+    ) -> Option<(String, Option<&RepoPath>)>;
+    fn find_absolute(&self, from: &str, path: &str) -> Option<(String, Option<&RepoPath>)>;
+    fn candidates(&self) -> &BTreeMap<String, Vec<String>>;
+    fn providers(&self) -> &BTreeMap<String, BTreeSet<(String, String)>>;
+    fn find_in_roots<'a>(
+        &self,
+        path: &str,
+        roots: impl IntoIterator<Item = &'a str>,
+    ) -> ModuleLookup;
 }
 
-fn find_module<'a>(
-    index: &'a ResolveCx<'a, PythonLang>,
-    from: &str,
-    import: &PythonImport,
-    member: Option<&str>,
-) -> Option<(String, Option<&'a RepoPath>)> {
-    let append = |path: &str| match member {
-        Some(name) if path.is_empty() => name.to_owned(),
-        Some(name) => format!("{path}/{name}"),
-        None => path.to_owned(),
-    };
-    if import.level == 0 {
-        return find_absolute(index, from, &append(&import.path));
-    }
-    // Each dot after the first climbs one package.
-    let dir = dir_of(from);
-    let mut parts: Vec<_> = dir
-        .split('/')
-        .filter(|p| !p.is_empty() && dir != ".")
-        .collect();
-    parts.truncate(parts.len().checked_sub(import.level - 1)?);
-    parts.extend(import.path.split('/').filter(|p| !p.is_empty()));
-    find_in_roots(index, &append(&parts.join("/")), [""])
-        .file()
-        .map(|file| (file, None))
-}
-
-/// A different project can supply a missing package only when it is the sole provider.
-fn find_absolute<'a>(
-    index: &'a ResolveCx<'a, PythonLang>,
-    from: &str,
-    path: &str,
-) -> Option<(String, Option<&'a RepoPath>)> {
-    let projects = &index.models.get::<PyProjectModel>().data.0;
-    let own = core::nearest_in_dir(projects, from).map(|(dir, _)| dir);
-    let project = own.filter(|dir| !dir.is_empty());
-    let src = project.map(|dir| format!("{dir}/src"));
-    let defaults = project
-        .into_iter()
-        .chain(src.as_deref())
-        .chain([".", "src"]);
-    // Probe each explicit root for the whole request. A default package must not
-    // displace an earlier configured namespace. Defaults retain Python's joint search.
-    let mut implicit = Vec::new();
-    for (dir, configured) in index.search_roots(None, defaults) {
-        let dir = if dir == "." { "" } else { dir };
-        if let Some(root) = configured {
-            match find_in_roots(index, path, [dir]) {
-                ModuleLookup::Found(file) => return Some((file, Some(root))),
-                ModuleLookup::Shadowed => return None,
-                ModuleLookup::Missing => {}
-            }
-        } else {
-            implicit.push(dir);
+impl PythonCxExt for ResolveCx<'_, PythonLang> {
+    fn find_module(
+        &self,
+        from: &str,
+        import: &PythonImport,
+        member: Option<&str>,
+    ) -> Option<(String, Option<&RepoPath>)> {
+        let append = |path: &str| match member {
+            Some(name) if path.is_empty() => name.to_owned(),
+            Some(name) => format!("{path}/{name}"),
+            None => path.to_owned(),
+        };
+        if import.level == 0 {
+            return self.find_absolute(from, &append(&import.path));
         }
+        // Each dot after the first climbs one package.
+        let dir = dir_of(from);
+        let mut parts: Vec<_> = dir
+            .split('/')
+            .filter(|p| !p.is_empty() && dir != ".")
+            .collect();
+        parts.truncate(parts.len().checked_sub(import.level - 1)?);
+        parts.extend(import.path.split('/').filter(|p| !p.is_empty()));
+        self.find_in_roots(&append(&parts.join("/")), [""])
+            .file()
+            .map(|file| (file, None))
     }
-    match find_in_roots(index, path, implicit) {
-        ModuleLookup::Found(file) => return Some((file, None)),
-        ModuleLookup::Shadowed => return None,
-        ModuleLookup::Missing => {}
-    }
-    let head = path.split('/').next()?;
-    let mut providers = index
-        .python_providers
-        .get_or_init(|| providers(index))
-        .get(head)
-        .into_iter()
-        .flatten()
-        .filter(|(project, _)| Some(project.as_str()) != own);
-    let (_, root) = providers.next()?;
-    if providers.next().is_some() {
-        return None;
-    }
-    find_in_roots(index, path, [root.as_str()])
-        .file()
-        .map(|file| (file, None))
-}
 
-/// Group by final module name so advisory suffix lookups do not scan every file per import.
-fn candidates(cx: &ResolveCx<'_, PythonLang>) -> BTreeMap<String, Vec<String>> {
-    let mut candidates = BTreeMap::new();
-    for (file, _, _) in cx.slot_files() {
-        let module = file
-            .strip_suffix("/__init__.py")
-            .or_else(|| file.strip_suffix(".py"))
-            .unwrap_or(file);
-        let name = module.rsplit('/').next().unwrap();
-        candidates
-            .entry(name.to_owned())
-            .or_insert_with(Vec::new)
-            .push(file.to_owned());
-    }
-    candidates
-}
-
-/// The `(project, root)` pairs, `root` being `project` or `project/src`, that hold a module,
-/// package or namespace directory with each top-level name. The repository root is not a project
-/// here: `find_absolute` searches it first.
-fn providers(cx: &ResolveCx<'_, PythonLang>) -> BTreeMap<String, BTreeSet<(String, String)>> {
-    let projects = &cx.models.get::<PyProjectModel>().data.0;
-    let mut providers = BTreeMap::new();
-    for (file, _, _) in cx.slot_files() {
-        for root in core::enclosing_dirs(file).filter(|dir| !dir.is_empty()) {
-            let rest = &file[root.len() + 1..];
-            let head = rest
-                .split_once('/')
-                .map_or_else(|| rest.strip_suffix(".py").unwrap_or(rest), |(dir, _)| dir);
-            for project in [Some(root), root.strip_suffix("/src")]
-                .into_iter()
-                .flatten()
-                .filter(|p| projects.contains_key(*p))
-            {
-                providers
-                    .entry(head.to_owned())
-                    .or_insert_with(BTreeSet::new)
-                    .insert((project.to_owned(), root.to_owned()));
+    /// A different project can supply a missing package only when it is the sole provider.
+    fn find_absolute(&self, from: &str, path: &str) -> Option<(String, Option<&RepoPath>)> {
+        let projects = &self.models.get::<PyProjectModel>().data.0;
+        let own = core::nearest_in_dir(projects, from).map(|(dir, _)| dir);
+        let project = own.filter(|dir| !dir.is_empty());
+        let src = project.map(|dir| format!("{dir}/src"));
+        let defaults = project
+            .into_iter()
+            .chain(src.as_deref())
+            .chain([".", "src"]);
+        // Probe each explicit root for the whole request. A default package must not
+        // displace an earlier configured namespace. Defaults retain Python's joint search.
+        let mut implicit = Vec::new();
+        for (dir, configured) in self.search_roots(None, defaults) {
+            let dir = if dir == "." { "" } else { dir };
+            if let Some(root) = configured {
+                match self.find_in_roots(path, [dir]) {
+                    ModuleLookup::Found(file) => return Some((file, Some(root))),
+                    ModuleLookup::Shadowed => return None,
+                    ModuleLookup::Missing => {}
+                }
+            } else {
+                implicit.push(dir);
             }
         }
+        match self.find_in_roots(path, implicit) {
+            ModuleLookup::Found(file) => return Some((file, None)),
+            ModuleLookup::Shadowed => return None,
+            ModuleLookup::Missing => {}
+        }
+        let head = path.split('/').next()?;
+        let mut providers = self
+            .providers()
+            .get(head)
+            .into_iter()
+            .flatten()
+            .filter(|(project, _)| Some(project.as_str()) != own);
+        let (_, root) = providers.next()?;
+        if providers.next().is_some() {
+            return None;
+        }
+        self.find_in_roots(path, [root.as_str()])
+            .file()
+            .map(|file| (file, None))
     }
-    providers
+
+    /// Group by final module name so advisory suffix lookups do not scan every file per import.
+    fn candidates(&self) -> &BTreeMap<String, Vec<String>> {
+        self.python_candidates.get_or_init(|| {
+            let mut candidates = BTreeMap::new();
+            for (file, _, _) in self.slot_files() {
+                let module = file
+                    .strip_suffix("/__init__.py")
+                    .or_else(|| file.strip_suffix(".py"))
+                    .unwrap_or(file);
+                let name = module.rsplit('/').next().unwrap();
+                candidates
+                    .entry(name.to_owned())
+                    .or_insert_with(Vec::new)
+                    .push(file.to_owned());
+            }
+            candidates
+        })
+    }
+
+    /// The `(project, root)` pairs, `root` being `project` or `project/src`, that hold a module,
+    /// package or namespace directory with each top-level name. The repository root is not a project
+    /// here: `find_absolute` searches it first.
+    fn providers(&self) -> &BTreeMap<String, BTreeSet<(String, String)>> {
+        self.python_providers.get_or_init(|| {
+            let projects = &self.models.get::<PyProjectModel>().data.0;
+            let mut providers = BTreeMap::new();
+            for (file, _, _) in self.slot_files() {
+                for root in core::enclosing_dirs(file).filter(|dir| !dir.is_empty()) {
+                    let rest = &file[root.len() + 1..];
+                    let head = rest
+                        .split_once('/')
+                        .map_or_else(|| rest.strip_suffix(".py").unwrap_or(rest), |(dir, _)| dir);
+                    for project in [Some(root), root.strip_suffix("/src")]
+                        .into_iter()
+                        .flatten()
+                        .filter(|p| projects.contains_key(*p))
+                    {
+                        providers
+                            .entry(head.to_owned())
+                            .or_insert_with(BTreeSet::new)
+                            .insert((project.to_owned(), root.to_owned()));
+                    }
+                }
+            }
+            providers
+        })
+    }
+
+    fn find_in_roots<'a>(
+        &self,
+        path: &str,
+        roots: impl IntoIterator<Item = &'a str>,
+    ) -> ModuleLookup {
+        use ModuleLookup::{Found, Missing, Shadowed};
+        let mut miss = Missing;
+        if path.is_empty() {
+            return if self.has_slot_file("__init__.py") {
+                Found("__init__.py".to_owned())
+            } else {
+                Missing
+            };
+        }
+        let mut roots: Vec<String> = roots.into_iter().map(str::to_owned).collect();
+        let mut parts = path.split('/').peekable();
+        while let Some(part) = parts.next() {
+            let mut namespaces = Vec::new();
+            for root in roots {
+                let dir = if root.is_empty() {
+                    part.to_owned()
+                } else {
+                    format!("{root}/{part}")
+                };
+                let package = format!("{dir}/__init__.py");
+                if self.has_slot_file(&package) {
+                    if parts.peek().is_none() {
+                        return Found(package);
+                    }
+                    miss = Shadowed;
+                    namespaces = vec![dir];
+                    break;
+                }
+                let module = format!("{dir}.py");
+                if self.has_slot_file(&module) {
+                    return if parts.peek().is_none() {
+                        Found(module)
+                    } else {
+                        Shadowed
+                    };
+                }
+                namespaces.push(dir);
+            }
+            roots = namespaces;
+        }
+        miss
+    }
 }
 
 enum ModuleLookup {
@@ -1515,54 +1639,6 @@ impl ModuleLookup {
             Self::Shadowed | Self::Missing => None,
         }
     }
-}
-
-fn find_in_roots<'a>(
-    index: &ResolveCx<'_, PythonLang>,
-    path: &str,
-    roots: impl IntoIterator<Item = &'a str>,
-) -> ModuleLookup {
-    use ModuleLookup::{Found, Missing, Shadowed};
-    let mut miss = Missing;
-    if path.is_empty() {
-        return if index.has_slot_file("__init__.py") {
-            Found("__init__.py".to_owned())
-        } else {
-            Missing
-        };
-    }
-    let mut roots: Vec<String> = roots.into_iter().map(str::to_owned).collect();
-    let mut parts = path.split('/').peekable();
-    while let Some(part) = parts.next() {
-        let mut namespaces = Vec::new();
-        for root in roots {
-            let dir = if root.is_empty() {
-                part.to_owned()
-            } else {
-                format!("{root}/{part}")
-            };
-            let package = format!("{dir}/__init__.py");
-            if index.has_slot_file(&package) {
-                if parts.peek().is_none() {
-                    return Found(package);
-                }
-                miss = Shadowed;
-                namespaces = vec![dir];
-                break;
-            }
-            let module = format!("{dir}.py");
-            if index.has_slot_file(&module) {
-                return if parts.peek().is_none() {
-                    Found(module)
-                } else {
-                    Shadowed
-                };
-            }
-            namespaces.push(dir);
-        }
-        roots = namespaces;
-    }
-    miss
 }
 
 fn external(path: String, member: Option<String>) -> ExternalImport {

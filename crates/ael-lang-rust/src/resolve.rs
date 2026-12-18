@@ -1,103 +1,29 @@
 use super::*;
 /// A Rust path can start with a local name (`env::args` after `use std::env`).
 /// Only the original import identifies the package behind such a binding.
-pub(super) fn is_local_name(index: &Context<'_>, span: &SymbolSpan, path: &str) -> bool {
-    let (root, member) = path.split_once("::").unwrap_or((path, ""));
-    if root.is_empty() {
-        return false; // Leading :: selects the extern prelude.
-    }
-
-    for other in index
-        .files
-        .file_spans(span.file.as_str())
-        .iter()
-        .filter(|s| s.is_import())
-        .filter(|s| s.module_path == span.module_path.as_str())
-    {
-        match other.import_binding().and_then(|b| b.local_name.as_deref()) {
-            Some("*") if member.is_empty() => {
-                // Check a bare alias such as `use Mode as M` against each in-scope glob.
-                let base = other.name.trim_end_matches('*');
-                let qualified = format!("{base}{root}");
-                if !resolve_request(index, span, &qualified).0.files.is_empty() {
-                    return true;
-                }
-            }
-            Some(name) if name == root && other.name != path => return true,
-            _ => {}
-        }
-    }
-    !member.is_empty() && verification_module(index, span, root, member)
-}
-
-/// A module excluded from production indexing can still supply an indexed callable.
-fn verification_module(index: &Context<'_>, span: &SymbolSpan, root: &str, member: &str) -> bool {
-    let file = Path::new(span.file.as_str());
-    let dir = match file.file_stem().and_then(|s| s.to_str()) {
-        Some("main" | "lib" | "mod") => file.parent().unwrap().to_path_buf(),
-        _ => file.with_extension(""),
-    };
-    let module = dir.join(root);
-    [module.with_extension("rs"), module.join("mod.rs")]
-        .iter()
-        .any(|path| {
-            index
-                .files
-                .file_verification_spans(&path.to_string_lossy())
-                .iter()
-                .any(|s| s.name == member)
-        })
-}
-
 enum RustTargetMatch {
     External(Vec<String>),
     SelfOnly,
     None,
 }
 
+#[derive(Clone)]
+pub(super) struct LocalBase {
+    canonical: String,
+    root: String,
+    cross_crate: bool,
+}
+
 #[derive(Default)]
 struct RustBases {
-    local: Vec<(String, String, bool)>,
+    local: Vec<LocalBase>,
     external: Vec<String>,
     incomplete: bool,
 }
 
-pub(super) fn resolve_request(
-    index: &Context<'_>,
-    span: &SymbolSpan,
-    raw: &str,
-) -> (ImportResolution, bool) {
-    let trimmed = raw.trim();
-    let is_trailing_glob = trimmed.ends_with("::*");
-    let base_raw = trimmed.strip_suffix("::*").unwrap_or(trimmed);
-
-    let caller = RustScope::caller(index, span);
-    let mut resolver = RustResolver {
-        index,
-        span,
-        visited: BTreeSet::new(),
-        results: BTreeMap::new(),
-    };
-    let bases = caller.resolve_bases(base_raw, span.module_path.as_str());
-    for (canonical, root, cross) in bases.local {
-        resolver.resolve(
-            &canonical,
-            caller.follow(&root, caller.target, cross),
-            is_trailing_glob,
-            0,
-            None,
-            &[],
-        );
-    }
-
-    let mut resolution = ImportResolution::default();
-    for (file, hop) in resolver.results {
-        resolution.add(ImportDestination::File(file), hop);
-    }
-    for package in bases.external {
-        resolution.add(ImportDestination::External(external_crate(package)), None);
-    }
-    (resolution, bases.incomplete)
+pub(super) struct RustResolveOutcome {
+    pub(super) resolution: ImportResolution,
+    pub(super) incomplete: bool,
 }
 
 impl RustBindingEntry {
@@ -116,7 +42,7 @@ impl RustBindingEntry {
         )
     }
 
-    fn resolve_bases(&self, index: &Context<'_>) -> Vec<(String, String, bool)> {
+    fn resolve_bases(&self, index: &Context<'_>) -> Vec<LocalBase> {
         self.scope(index)
             .resolve_bases(self.base_target(), &self.source_module)
             .local
@@ -200,17 +126,14 @@ impl<'a> RustScope<'a> {
         entry.is_reexport && self.allows(entry.target_scope)
     }
 
-    fn glob_targets(
-        self,
-        module: &str,
-    ) -> impl Iterator<Item = (String, String, RustTargetScope, bool)> + 'a {
+    fn glob_targets(self, module: &str) -> impl Iterator<Item = (LocalBase, RustTargetScope)> + 'a {
         self.bindings(module, "*")
             .iter()
             .filter(move |e| self.exported(e))
             .flat_map(move |e| {
                 e.resolve_bases(self.index)
                     .into_iter()
-                    .map(|(path, root, cross)| (path, root, e.target_scope, cross))
+                    .map(|base| (base, e.target_scope))
             })
     }
 
@@ -233,8 +156,11 @@ impl<'a> RustScope<'a> {
         let routes = self.index.rust_import(self.from_file, first);
         out.incomplete |= routes.incomplete;
         for root in routes.local {
-            let canonical = append_path(root, rest);
-            out.local.push((canonical, root.to_owned(), true));
+            out.local.push(LocalBase {
+                canonical: append_path(root, rest),
+                root: root.to_owned(),
+                cross_crate: true,
+            });
         }
         // Only a direct extern-prelude lookup is evidence of an external dependency.
         if depth == 0
@@ -279,7 +205,11 @@ impl<'a> RustScope<'a> {
         let logical_mod = self.logical_module(source_module);
         if matches!(first, "crate" | "self" | "super") {
             if let Some(canonical) = resolve_rust_path(raw, crate_root, logical_mod) {
-                out.local.push((canonical, crate_root.to_string(), false));
+                out.local.push(LocalBase {
+                    canonical,
+                    root: crate_root.to_string(),
+                    cross_crate: false,
+                });
             }
             return;
         }
@@ -289,11 +219,11 @@ impl<'a> RustScope<'a> {
         // 1. Bare relative child module or local symbol inside `source_module` (e.g. `pub use
         //    batch::WriteBatch;` in `src/lib.rs` or `use writer::PersistMode;` in `src/journal/mod.rs`).
         if self.has_local(logical_key, first) {
-            out.local.push((
-                format!("{logical_key}::{raw}"),
-                crate_root.to_string(),
-                false,
-            ));
+            out.local.push(LocalBase {
+                canonical: format!("{logical_key}::{raw}"),
+                root: crate_root.to_string(),
+                cross_crate: false,
+            });
             return;
         }
 
@@ -366,10 +296,10 @@ impl<'a> RustScope<'a> {
                 }
             }
         }
-        for (path, root, target, cross) in self.glob_targets(logical_mod) {
-            if !self.cross_crate || root == self.crate_root {
-                self.follow(&root, target, cross)
-                    .collect_exports(&path, depth + 1, visited, out);
+        for (base, target) in self.glob_targets(logical_mod) {
+            if !self.cross_crate || base.root == self.crate_root {
+                self.follow(&base.root, target, base.cross_crate)
+                    .collect_exports(&base.canonical, depth + 1, visited, out);
             }
         }
     }
@@ -439,16 +369,10 @@ impl<'a> RustScope<'a> {
                     .bindings(logical_mod, name)
                     .iter()
                     .any(|e| self.exported(e)))
-            || self
-                .glob_targets(logical_mod)
-                .any(|(path, root, target, cross)| {
-                    self.follow(&root, target, cross).exports_or_declares(
-                        &path,
-                        name,
-                        depth + 1,
-                        visited,
-                    )
-                })
+            || self.glob_targets(logical_mod).any(|(base, target)| {
+                self.follow(&base.root, target, base.cross_crate)
+                    .exports_or_declares(&base.canonical, name, depth + 1, visited)
+            })
     }
 }
 
@@ -514,7 +438,12 @@ impl RustResolver<'_> {
                 if cross_crate && !glob && targets.is_empty() {
                     self.emit_lib_fallback(crate_root, &None);
                 }
-                for (mut path, root, cross) in targets {
+                for base in targets {
+                    let LocalBase {
+                        canonical: mut path,
+                        root,
+                        cross_crate: cross,
+                    } = base;
                     if cross_crate && root != crate_root {
                         self.emit_lib_fallback(crate_root, &None);
                         matched = true;
@@ -577,7 +506,7 @@ impl RustResolver<'_> {
         }
 
         // No further re-export rewrite matched: resolve directly to defining module or symbol file.
-        let final_match = resolve_final_rust_target(span, norm_canonical.as_ref(), scope);
+        let final_match = scope.resolve_final_target(span, norm_canonical.as_ref());
         match final_match {
             RustTargetMatch::External(files) => {
                 for file in files {
@@ -622,78 +551,175 @@ impl RustResolver<'_> {
     }
 }
 
-fn resolve_final_rust_target(
-    origin: &SymbolSpan,
-    resolved: &str,
-    scope: RustScope<'_>,
-) -> RustTargetMatch {
-    let crate_root = scope.crate_root;
-    // A bare cross-crate import uses the same library fallback as an opaque item.
-    if resolved == crate_root {
-        return RustTargetMatch::None;
+impl RustScope<'_> {
+    fn resolve_final_target(self, origin: &SymbolSpan, resolved: &str) -> RustTargetMatch {
+        let crate_root = self.crate_root;
+        // A bare cross-crate import uses the same library fallback as an opaque item.
+        if resolved == crate_root {
+            return RustTargetMatch::None;
+        }
+
+        // A module containing another file wins over self. Symbol lookup instead
+        // stops at the first self hit, even when another file declares the same name.
+        fn prefixes<'a>(path: &'a str, stop: &'a str) -> impl Iterator<Item = &'a str> {
+            std::iter::successors(Some(path), |p| {
+                p.rsplit_once("::").map(|(parent, _)| parent)
+            })
+            .take_while(move |p| *p != stop && p.contains("::"))
+        }
+        for name in prefixes(resolved, crate_root) {
+            let physical = self.physical_module(name);
+            let Some(files) = self.index.routing().files_by_module.get(physical.as_ref()) else {
+                continue;
+            };
+            let mut hits: Vec<_> = files
+                .iter()
+                .filter(|f| self.matches_file(f))
+                .cloned()
+                .collect();
+            let own = hits.iter().any(|f| f == origin.file.as_str());
+            hits.retain(|f| f != origin.file.as_str());
+            if !hits.is_empty() {
+                return RustTargetMatch::External(hits);
+            }
+            if own || physical == origin.module_path.as_str() {
+                return RustTargetMatch::SelfOnly;
+            }
+        }
+        let symbols = |path: &str, root: &str| {
+            for name in prefixes(path, root) {
+                let mut hits = BTreeSet::new();
+                for span in self
+                    .index
+                    .files
+                    .resolve(name)
+                    .filter(|s| s.canonical_name_eq(name) && self.matches_file(&s.file))
+                {
+                    if span.file == origin.file {
+                        return Some(RustTargetMatch::SelfOnly);
+                    }
+                    hits.insert(span.file.to_string());
+                }
+                if !hits.is_empty() {
+                    return Some(RustTargetMatch::External(hits.into_iter().collect()));
+                }
+            }
+            None
+        };
+        if let Some(hit) = symbols(resolved, crate_root) {
+            return hit;
+        }
+        if crate_root != "crate"
+            && let Some(rel) = resolved
+                .strip_prefix(crate_root)
+                .and_then(|s| s.strip_prefix("::"))
+        {
+            for file in self.root_files() {
+                let root = format!("{crate_root}::{file}");
+                if let Some(hit) = symbols(&format!("{root}::{rel}"), &root) {
+                    return hit;
+                }
+            }
+        }
+        RustTargetMatch::None
+    }
+}
+
+pub(super) fn resolve_in_cx(
+    index: &Context<'_>,
+    span: &SymbolSpan,
+    raw: &str,
+) -> RustResolveOutcome {
+    let trimmed = raw.trim();
+    let is_trailing_glob = trimmed.ends_with("::*");
+    let base_raw = trimmed.strip_suffix("::*").unwrap_or(trimmed);
+
+    let caller = RustScope::caller(index, span);
+    let mut resolver = RustResolver {
+        index,
+        span,
+        visited: BTreeSet::new(),
+        results: BTreeMap::new(),
+    };
+    let bases = caller.resolve_bases(base_raw, span.module_path.as_str());
+    for base in bases.local {
+        resolver.resolve(
+            &base.canonical,
+            caller.follow(&base.root, caller.target, base.cross_crate),
+            is_trailing_glob,
+            0,
+            None,
+            &[],
+        );
     }
 
-    // A module containing another file wins over self. Symbol lookup instead
-    // stops at the first self hit, even when another file declares the same name.
-    fn prefixes<'a>(path: &'a str, stop: &'a str) -> impl Iterator<Item = &'a str> {
-        std::iter::successors(Some(path), |p| {
-            p.rsplit_once("::").map(|(parent, _)| parent)
-        })
-        .take_while(move |p| *p != stop && p.contains("::"))
+    let mut resolution = ImportResolution::default();
+    for (file, hop) in resolver.results {
+        resolution.add(ImportDestination::File(file), hop);
     }
-    for name in prefixes(resolved, crate_root) {
-        let physical = scope.physical_module(name);
-        let Some(files) = scope.index.routing().files_by_module.get(physical.as_ref()) else {
-            continue;
-        };
-        let mut hits: Vec<_> = files
-            .iter()
-            .filter(|f| scope.matches_file(f))
-            .cloned()
-            .collect();
-        let own = hits.iter().any(|f| f == origin.file.as_str());
-        hits.retain(|f| f != origin.file.as_str());
-        if !hits.is_empty() {
-            return RustTargetMatch::External(hits);
-        }
-        if own || physical == origin.module_path.as_str() {
-            return RustTargetMatch::SelfOnly;
-        }
+    for package in bases.external {
+        resolution.add(ImportDestination::External(external_crate(package)), None);
     }
-    let symbols = |path: &str, root: &str| {
-        for name in prefixes(path, root) {
-            let mut hits = BTreeSet::new();
-            for span in scope
-                .index
-                .files
-                .resolve(name)
-                .filter(|s| s.canonical_name_eq(name) && scope.matches_file(&s.file))
-            {
-                if span.file == origin.file {
-                    return Some(RustTargetMatch::SelfOnly);
-                }
-                hits.insert(span.file.to_string());
-            }
-            if !hits.is_empty() {
-                return Some(RustTargetMatch::External(hits.into_iter().collect()));
-            }
-        }
-        None
-    };
-    if let Some(hit) = symbols(resolved, crate_root) {
-        return hit;
+    RustResolveOutcome {
+        resolution,
+        incomplete: bases.incomplete,
     }
-    if crate_root != "crate"
-        && let Some(rel) = resolved
-            .strip_prefix(crate_root)
-            .and_then(|s| s.strip_prefix("::"))
+}
+
+pub(super) fn is_local_name_in_cx(index: &Context<'_>, span: &SymbolSpan, path: &str) -> bool {
+    let (root, member) = path.split_once("::").unwrap_or((path, ""));
+    if root.is_empty() {
+        return false; // Leading :: selects the extern prelude.
+    }
+
+    for other in index
+        .files
+        .file_spans(span.file.as_str())
+        .iter()
+        .filter(|s| s.is_import())
+        .filter(|s| s.module_path == span.module_path.as_str())
     {
-        for file in scope.root_files() {
-            let root = format!("{crate_root}::{file}");
-            if let Some(hit) = symbols(&format!("{root}::{rel}"), &root) {
-                return hit;
+        match other.import_binding().and_then(|b| b.local_name.as_deref()) {
+            Some("*") if member.is_empty() => {
+                // Check a bare alias such as `use Mode as M` against each in-scope glob.
+                let base = other.name.trim_end_matches('*');
+                let qualified = format!("{base}{root}");
+                if !index
+                    .resolve_rust_request(span, &qualified)
+                    .resolution
+                    .files
+                    .is_empty()
+                {
+                    return true;
+                }
             }
+            Some(name) if name == root && other.name != path => return true,
+            _ => {}
         }
     }
-    RustTargetMatch::None
+    !member.is_empty() && index.has_verification_module_member(span, root, member)
+}
+
+/// A module excluded from production indexing can still supply an indexed callable.
+pub(super) fn has_verification_module_member_in_cx(
+    index: &Context<'_>,
+    span: &SymbolSpan,
+    root: &str,
+    member: &str,
+) -> bool {
+    let file = Path::new(span.file.as_str());
+    let dir = match file.file_stem().and_then(|s| s.to_str()) {
+        Some("main" | "lib" | "mod") => file.parent().unwrap().to_path_buf(),
+        _ => file.with_extension(""),
+    };
+    let module = dir.join(root);
+    [module.with_extension("rs"), module.join("mod.rs")]
+        .iter()
+        .any(|path| {
+            index
+                .files
+                .file_verification_spans(&path.to_string_lossy())
+                .iter()
+                .any(|s| s.name == member)
+        })
 }

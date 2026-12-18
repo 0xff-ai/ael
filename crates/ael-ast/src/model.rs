@@ -141,15 +141,6 @@ impl EnabledLanguages {
 #[serde(try_from = "String")]
 pub struct RepoPath(String);
 
-#[nutype::nutype(validate(predicate = valid_file_path), derive(Debug))]
-struct FilePath(String);
-
-pub fn valid_file_path(path: &str) -> bool {
-    !path.contains(['\0', '\\'])
-        && !path.split('/').any(|p| matches!(p, "" | "." | ".."))
-        && !matches!(path.as_bytes(), [b'a'..=b'z' | b'A'..=b'Z', b':', ..])
-}
-
 #[derive(Debug, thiserror::Error)]
 #[error("invalid repository path {0:?}")]
 pub struct InvalidRepoPath(String);
@@ -162,6 +153,13 @@ impl TryFrom<String> for RepoPath {
 }
 
 impl RepoPath {
+    /// Whether `path` is a lossless, normalized repository-relative file path.
+    pub fn is_valid(path: &str) -> bool {
+        !path.contains(['\0', '\\'])
+            && !path.split('/').any(|p| matches!(p, "" | "." | ".."))
+            && !matches!(path.as_bytes(), [b'a'..=b'z' | b'A'..=b'Z', b':', ..])
+    }
+
     /// Preserve invalid spellings for manifest diagnostics, without aliasing a valid file.
     pub(crate) fn manifest_key(raw: &str) -> Self {
         Self(raw.to_owned())
@@ -169,9 +167,11 @@ impl RepoPath {
 
     /// Parse an inventory key without changing its spelling.
     pub fn parse(raw: &str) -> Result<Self, InvalidRepoPath> {
-        FilePath::try_new(raw)
-            .map(|path| Self(path.into_inner()))
-            .map_err(|_| InvalidRepoPath(raw.into()))
+        if Self::is_valid(raw) {
+            Ok(Self(raw.to_owned()))
+        } else {
+            Err(InvalidRepoPath(raw.into()))
+        }
     }
 
     /// Unrepresentable assets are omitted. Source and manifest names must be
@@ -431,8 +431,8 @@ impl PartialOrd for SchemeHashes {
 }
 
 impl SchemeHashes {
-    pub fn for_scheme(&self, scheme: u32) -> Option<&blake3::Hash> {
-        match PinScheme::try_from(scheme).ok()? {
+    pub fn for_scheme(&self, scheme: PinScheme) -> Option<&blake3::Hash> {
+        match scheme {
             PinScheme::Legacy => self.v1.as_ref(),
             PinScheme::Contract => self.v2_override.as_ref().or(self.v1.as_ref()),
         }
@@ -684,32 +684,50 @@ pub struct SymbolSpan {
     pub(crate) lang: Option<SpanLanguage>,
 }
 
-/// Choose the shortest path, breaking ties lexically, for build variants of one declaration.
-/// Go permits a package to declare a name once per build, so matching declarations in
-/// distinct files of one package can represent alternative builds.
-pub fn collapse_build_variant<'a>(matches: &[&'a SymbolSpan]) -> Option<&'a SymbolSpan> {
-    let first = matches.first()?;
-    let decl = first.as_decl()?;
-    let same_package = |span: &&SymbolSpan| {
-        span.lang.is_some_and(|l| l.collapse_variants)
-            && span.qualified == first.qualified
-            && span.kind() == first.kind()
-            && dir_of(span.file.as_str()) == dir_of(first.file.as_str())
-            && span
-                .as_decl()
-                .is_some_and(|other| other.package_paths == decl.package_paths)
-    };
-    let files: BTreeSet<&str> = matches.iter().map(|span| span.file.as_str()).collect();
-    if files.len() != matches.len() || !matches.iter().all(same_package) {
-        return None;
-    }
-    matches
-        .iter()
-        .copied()
-        .min_by_key(|span| (span.file.as_str().len(), span.file.as_str()))
-}
-
 impl SymbolSpan {
+    /// Choose the shortest path, breaking ties lexically, for build variants of one declaration.
+    /// Go permits a package to declare a name once per build, so matching declarations in
+    /// distinct files of one package can represent alternative builds.
+    pub fn collapse_build_variant<'a>(matches: &[&'a Self]) -> Option<&'a Self> {
+        let first = matches.first()?;
+        let decl = first.as_decl()?;
+        let same_package = |span: &&Self| {
+            span.lang.is_some_and(|l| l.collapse_variants)
+                && span.qualified == first.qualified
+                && span.kind() == first.kind()
+                && dir_of(span.file.as_str()) == dir_of(first.file.as_str())
+                && span
+                    .as_decl()
+                    .is_some_and(|other| other.package_paths == decl.package_paths)
+        };
+        let files: BTreeSet<&str> = matches.iter().map(|span| span.file.as_str()).collect();
+        if files.len() != matches.len() || !matches.iter().all(same_package) {
+            return None;
+        }
+        matches
+            .iter()
+            .copied()
+            .min_by_key(|span| (span.file.as_str().len(), span.file.as_str()))
+    }
+
+    /// True when `inner` lies strictly inside `self`'s lines in the same file with a distinct name.
+    pub fn contains_member(&self, inner: &Self) -> bool {
+        self.file == inner.file
+            && self.start_line() < inner.start_line()
+            && inner.end_line() < self.end_line()
+            && self.canonical_name() != inner.canonical_name()
+    }
+
+    /// Whether `self` is the symbol pinned as `pinned_canonical` in `pinned_file`, moved to
+    /// another file: its qualified name equals the pinned name or is a `::`-aligned suffix of it.
+    pub fn is_relocated_from(&self, pinned_canonical: &str, pinned_file: &str) -> bool {
+        pinned_file != self.file.as_str()
+            && (pinned_canonical == self.qualified
+                || pinned_canonical
+                    .strip_suffix(self.qualified.as_str())
+                    .is_some_and(|prefix| prefix.ends_with("::")))
+    }
+
     pub const fn kind(&self) -> SymbolKind {
         match &self.details {
             SymbolDetails::Module { .. } => SymbolKind::Module,
@@ -781,7 +799,7 @@ impl SymbolSpan {
         self.as_decl().map(|d| &d.signature.hashes)
     }
 
-    pub fn signature_hash_for_scheme(&self, scheme: u32) -> Option<String> {
+    pub fn signature_hash_for_scheme(&self, scheme: PinScheme) -> Option<String> {
         let hash = self.signature_hashes()?.for_scheme(scheme)?;
         Some(hash.to_hex().to_string())
     }

@@ -7,9 +7,8 @@ use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
 
 use ael_ast::{
-    DirSource, EnabledLanguages, IndexConfig, LabelSpan, Registry, RegistryBuilder, RepoFileKind,
-    SymbolIndex, SymbolKind, SymbolKind::*, SymbolSpan, classify_repo_path_in,
-    resolve::ResolutionIssue,
+    DirSource, EnabledLanguages, IndexConfig, LabelSpan, PinScheme, Registry, RegistryBuilder,
+    RepoFileKind, SymbolIndex, SymbolKind, SymbolKind::*, SymbolSpan, resolve::ResolutionIssue,
 };
 
 static REGISTRY: LazyLock<Registry> = LazyLock::new(|| {
@@ -50,7 +49,7 @@ fn extract_labels(path: &Path, source: &str) -> Vec<LabelSpan> {
 }
 
 fn classify_repo_path(file: &str) -> RepoFileKind {
-    classify_repo_path_in(&REGISTRY, file)
+    REGISTRY.classify_repo_path(file)
 }
 
 fn build(repo: &TestRepo) -> SymbolIndex {
@@ -768,7 +767,7 @@ fn labels_cover_the_whole_solidity_callable() {
 #[test]
 fn both_pin_schemes_cover_each_overload_header_only() {
     let source = "contract C { function f(uint x) external {} function f(bool x) external {} }";
-    for scheme in [1, 2] {
+    for scheme in [PinScheme::Legacy, PinScheme::Contract] {
         let hash = |text: &str| {
             extract_symbols(Path::new("C.sol"), text)
                 .into_iter()

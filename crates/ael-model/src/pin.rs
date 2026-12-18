@@ -79,6 +79,21 @@ impl Pinfile {
         }
     }
 
+    /// Decode the wire version into a validated [`PinScheme`].
+    pub fn pin_scheme(&self) -> Result<PinScheme, u32> {
+        PinScheme::try_from(self.scheme)
+    }
+
+    /// True when any pinned entry requires parsing source ASTs (signatures, verifier symbols, or labels).
+    #[must_use]
+    pub fn requires_source(&self) -> bool {
+        self.entities.values().any(|entry| {
+            !entry.signatures.is_empty()
+                || !entry.verifier_symbols.is_empty()
+                || !entry.labels.is_empty()
+        })
+    }
+
     /// Total number of pinned `code` symbol signatures across all entities.
     #[must_use]
     pub fn total_signatures(&self) -> usize {

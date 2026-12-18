@@ -165,14 +165,6 @@ pub fn in_repo_scope(file: &str) -> bool {
     !file.split('/').any(|part| EXCLUDED_DIRS.contains(&part))
 }
 
-/// Whether `file` has a default-enabled language extension in `registry` and is not under an excluded directory.
-pub fn supported_source_in(registry: &crate::Registry, file: &str) -> bool {
-    in_repo_scope(file)
-        && registry
-            .language_for_path(Path::new(file))
-            .is_some_and(crate::LanguageMeta::is_default_enabled)
-}
-
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct IgnoreFilter {
     patterns: Vec<String>,

@@ -77,9 +77,14 @@ fn function_name(mut decl: Node<'_>) -> Option<Node<'_>> {
     .filter(|n| !n.is_missing() && !n.has_error())
 }
 
+struct EnclosingScope {
+    prefix: String,
+    public: bool,
+}
+
 // CUDA shares C++ namespace and type scopes. A block-level prototype does
 // not introduce a file-level anchor. Anonymous namespaces have local linkage.
-fn enclosing_scope(node: Node<'_>, src: &[u8]) -> Option<(String, bool)> {
+fn enclosing_scope(node: Node<'_>, src: &[u8]) -> Option<EnclosingScope> {
     let mut scopes = Vec::new();
     let mut public = true;
     let mut member = false;
@@ -112,7 +117,10 @@ fn enclosing_scope(node: Node<'_>, src: &[u8]) -> Option<(String, bool)> {
         public = false;
     }
     scopes.reverse();
-    Some((scopes.join("::"), public))
+    Some(EnclosingScope {
+        prefix: scopes.join("::"),
+        public,
+    })
 }
 
 impl CudaLang {
@@ -138,7 +146,7 @@ impl CudaLang {
             }) {
                 continue;
             }
-            let Some((prefix, public)) = enclosing_scope(node, bytes) else {
+            let Some(scope) = enclosing_scope(node, bytes) else {
                 continue;
             };
             for d in node.children_by_field_name("declarator", &mut walk) {
@@ -157,8 +165,8 @@ impl CudaLang {
                 };
                 out.push_decl(
                     DeclSpec::new(node, DeclKind::Function, name)
-                        .qualified(qualify(&prefix, name))
-                        .public(public)
+                        .qualified(qualify(&scope.prefix, name))
+                        .public(scope.public)
                         .test(is_test)
                         .definition(node.kind() == "function_definition")
                         .signature(signature),

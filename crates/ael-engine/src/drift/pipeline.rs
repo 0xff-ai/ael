@@ -16,11 +16,9 @@ use crate::drift::git_drift::{
     DiffDriftResult, InvariantProvenance, PinnedChange, PinnedChangeKind, PinnedChangeStatus,
     changed_signature_spans,
 };
-use crate::drift::pin::{
-    PINS_REL_PATH, find_pinned_symbol, pin_signature_entry, pin_signature_entry_for_scheme,
-};
+use crate::drift::pin::{LabelKey, PINS_REL_PATH, PinEntry, find_pinned_symbol};
 use crate::drift::workspace::{ForbiddenBoundary, unavailable_probe};
-use crate::git::{ChangedLinePair, DiffTarget, GitRepo, GitRev};
+use crate::git::{ChangedLines, DiffTarget, GitRepo, GitRev};
 
 pub(super) struct ChangedFiles {
     /// Unfiltered Git paths for revision asset checks. Workspace checks supply only scoped paths.
@@ -34,7 +32,7 @@ pub(crate) struct ChangeEvidence<'a> {
     before_bound: Option<&'a BoundWorkspace<'a>>,
     after: &'a BoundWorkspace<'a>,
     pub(super) changed_files: ChangedFiles,
-    changed_lines: BTreeMap<String, ChangedLinePair>,
+    changed_lines: BTreeMap<String, ChangedLines>,
     routing_affected: BTreeSet<&'a str>,
 }
 
@@ -185,201 +183,200 @@ pub(crate) struct InvariantTouchedChange<'a> {
     provenance: InvariantProvenance,
 }
 
-/// Both callers have already reviewed the covered labels against their respective pins.
-pub(crate) fn evaluate_semantic_changes<'a>(
-    evidence: &ChangeEvidence<'a>,
-    covered_labels: &BTreeSet<(EntityKey, String)>,
-) -> Vec<SemanticChange<'a>> {
-    let mut changes = Vec::new();
-    if evidence.changed_files.scoped.is_empty() && evidence.routing_affected.is_empty() {
-        return changes;
-    }
-    let mut touched = BTreeMap::new();
-    let mut unavailable = BTreeSet::new();
-    let after = evidence.after;
-    let before = evidence.before_bound;
-    for file in &evidence.changed_files.scoped {
-        let imports = before.map(|before| {
-            let owners = after.file_components(file);
-            let (old, new) = &evidence.changed_lines[file];
-            if owners.is_empty() && before.file_components(file).is_empty() {
-                let is_barrel = after.index().contains_file(file)
-                    && !after
-                        .index()
-                        .file(file)
-                        .iter()
-                        .any(|span| span.as_decl().is_some());
-                changes.push(SemanticChange::UnownedFile(UnownedFileChange {
-                    file: file.clone(),
-                    is_barrel,
-                }));
-            }
+impl<'a> ChangeEvidence<'a> {
+    /// Both callers have already reviewed the covered labels against their respective pins.
+    pub(crate) fn semantic_changes(
+        &self,
+        covered_labels: &BTreeSet<LabelKey>,
+    ) -> SemanticChanges<'a> {
+        let mut changes = Vec::new();
+        if self.changed_files.scoped.is_empty() && self.routing_affected.is_empty() {
+            return SemanticChanges(changes);
+        }
+        let mut touched = BTreeMap::new();
+        let mut unavailable = BTreeSet::new();
+        let after = self.after;
+        let before = self.before_bound;
+        for file in &self.changed_files.scoped {
+            let imports = before.map(|before| {
+                let owners = after.file_components(file);
+                let ChangedLines { old, new } = &self.changed_lines[file];
+                if owners.is_empty() && before.file_components(file).is_empty() {
+                    let is_barrel = after.index().contains_file(file)
+                        && !after
+                            .index()
+                            .file(file)
+                            .iter()
+                            .any(|span| span.as_decl().is_some());
+                    changes.push(SemanticChange::UnownedFile(UnownedFileChange {
+                        file: file.clone(),
+                        is_barrel,
+                    }));
+                }
 
-            before.touched_invariants_for_lines(file, old, &mut touched);
-            after.touched_invariants_for_lines(file, new, &mut touched);
-            (owners, new)
-        });
-        if after.index().file(file).is_empty() {
-            continue;
+                before.touched_invariants_for_lines(file, old, &mut touched);
+                after.touched_invariants_for_lines(file, new, &mut touched);
+                (owners, new)
+            });
+            if after.index().file(file).is_empty() {
+                continue;
+            }
+            self.changed_signature_owners(file, &mut changes);
+            if let Some((owners, new)) = imports {
+                after.dependencies(file, None, &mut unavailable, &mut changes);
+                after.undeclared_calls(file, &owners, new, &mut changes);
+            }
         }
-        changed_signature_owners(evidence, file, &mut changes);
-        if let Some((owners, new)) = imports {
-            dependencies(after, file, None, &mut unavailable, &mut changes);
-            after.undeclared_calls(file, &owners, new, &mut changes);
+        if let Some(before) = before {
+            for file in &self.routing_affected {
+                after.dependencies(file, Some(before), &mut unavailable, &mut changes);
+            }
         }
+        changes.extend(
+            unavailable
+                .into_iter()
+                .map(SemanticChange::UnavailableProbe),
+        );
+        changes.extend(touched.into_iter().map(|(key, provenance)| {
+            SemanticChange::InvariantTouched(InvariantTouchedChange { key, provenance })
+        }));
+        self.label_changes(covered_labels, &mut changes);
+        SemanticChanges(changes)
     }
-    if let Some(before) = before {
-        for file in &evidence.routing_affected {
-            dependencies(after, file, Some(before), &mut unavailable, &mut changes);
-        }
-    }
-    changes.extend(
-        unavailable
-            .into_iter()
-            .map(SemanticChange::UnavailableProbe),
-    );
-    changes.extend(touched.into_iter().map(|(key, provenance)| {
-        SemanticChange::InvariantTouched(InvariantTouchedChange { key, provenance })
-    }));
-    label_changes(evidence, covered_labels, &mut changes);
-    changes
-}
 
-fn changed_signature_owners<'a>(
-    evidence: &ChangeEvidence<'a>,
-    file: &str,
-    changes: &mut Vec<SemanticChange<'a>>,
-) {
-    let mut reported = BTreeSet::new();
-    for (span, key) in changed_signature_spans(
-        evidence.before_index.file(file),
-        evidence.after.index().file(file),
-    ) {
-        if !evidence.after.has_concrete_owner(span) || !reported.insert(key.clone()) {
-            continue;
-        }
-        for owner in evidence.after.concrete_owners(span) {
-            changes.push(SemanticChange::Signature(SignatureChange::new(span, owner)));
-        }
-    }
-}
-
-fn label_changes(
-    evidence: &ChangeEvidence<'_>,
-    covered_labels: &BTreeSet<(EntityKey, String)>,
-    changes: &mut Vec<SemanticChange<'_>>,
-) {
-    let changed_files: BTreeSet<_> = evidence
-        .changed_files
-        .scoped
-        .iter()
-        .map(String::as_str)
-        .collect();
-    let graph = evidence.after.graph();
-    let mut lazy_before = None;
-    let mut reported = BTreeSet::new();
-    for entity in graph.entities.values() {
-        let labels = graph.label_refs(&entity.key);
-        if labels.is_empty() {
-            continue;
-        }
-        let before = evidence.before_bound.unwrap_or_else(|| {
-            lazy_before
-                .get_or_insert_with(|| BoundWorkspace::in_memory(graph, evidence.before_index))
-        });
-        let before_scoped = before.verifier_scoped_files(&entity.key);
-        let after_scoped = evidence.after.verifier_scoped_files(&entity.key);
-        let mut record = |label: &LabelSpan, kind| {
-            let file = label.file.as_str().to_owned();
-            if reported.insert((
-                entity.key.clone(),
-                file.clone(),
-                label.tag.clone(),
-                label.line,
-            )) {
-                changes.push(SemanticChange::Label(LabelChange {
-                    entity: entity.key.clone(),
-                    tag: label.tag.clone(),
-                    file,
-                    line: label.line,
-                    kind,
-                }));
-            }
-        };
-        for label in labels {
-            let query = label.as_str();
-            if covered_labels.contains(&(entity.key.clone(), query.to_owned())) {
-                continue;
-            }
-            let before_labels = evidence.before_index.resolve_label(&before_scoped, query);
-            if before_labels.is_empty() {
-                continue;
-            }
-            let after_labels = evidence.after.index().resolve_label(&after_scoped, query);
-            if !after_labels
-                .iter()
-                .chain(&before_labels)
-                .any(|l| changed_files.contains(l.file.as_str()))
-            {
-                continue;
-            }
-            if after_labels.is_empty() {
-                record(before_labels[0], LabelChangeKind::Removed);
-                continue;
-            }
-            let hashes: Vec<_> = before_labels
-                .iter()
-                .filter_map(|l| l.scope_hash.as_deref())
-                .collect();
-            if hashes.is_empty() {
-                continue;
-            }
-            let diff = diff_label_scope_hashes(hashes, &after_labels);
-            if diff.modified.is_empty() && diff.has_missing_occurrences {
-                record(after_labels[0], LabelChangeKind::FewerOccurrences);
-            }
-            for live in diff.modified {
-                record(live, LabelChangeKind::Modified);
-            }
-        }
-    }
-}
-
-fn dependencies(
-    after: &BoundWorkspace<'_>,
-    file: &str,
-    before: Option<&BoundWorkspace<'_>>,
-    unavailable: &mut BTreeSet<String>,
-    changes: &mut Vec<SemanticChange<'_>>,
-) {
-    let current = after.file_forbidden_imports(file, Some(unavailable), None);
-    if current.is_empty() {
-        return;
-    }
-    // Only newly introduced violations count for a caller whose source did not change.
-    let previous = before
-        .map(|bound| bound.file_forbidden_imports(file, None, None))
-        .unwrap_or_default();
-    let known: BTreeSet<_> = previous.iter().map(|(d, b)| b.violation_key(d)).collect();
-    for (diagnostic, boundary) in current {
-        let change = DependencyChange {
-            diagnostic,
-            boundary,
-            origin: if before.is_some() {
-                DependencyOrigin::RoutingAffected
-            } else {
-                DependencyOrigin::ChangedFile
-            },
-        };
-        if change.origin == DependencyOrigin::ChangedFile
-            || !known.contains(&change.boundary.violation_key(&change.diagnostic))
+    fn changed_signature_owners(&self, file: &str, changes: &mut Vec<SemanticChange<'a>>) {
+        let mut reported = BTreeSet::new();
+        for (span, key) in
+            changed_signature_spans(self.before_index.file(file), self.after.index().file(file))
         {
-            changes.push(SemanticChange::Dependency(Box::new(change)));
+            if !self.after.has_concrete_owner(span) || !reported.insert(key.clone()) {
+                continue;
+            }
+            for owner in self.after.concrete_owners(span) {
+                changes.push(SemanticChange::Signature(SignatureChange::new(span, owner)));
+            }
+        }
+    }
+
+    fn label_changes(
+        &self,
+        covered_labels: &BTreeSet<LabelKey>,
+        changes: &mut Vec<SemanticChange<'_>>,
+    ) {
+        let changed_files: BTreeSet<_> = self
+            .changed_files
+            .scoped
+            .iter()
+            .map(String::as_str)
+            .collect();
+        let graph = self.after.graph();
+        let mut lazy_before = None;
+        let mut reported = BTreeSet::new();
+        for entity in graph.entities.values() {
+            let labels = graph.label_refs(&entity.key);
+            if labels.is_empty() {
+                continue;
+            }
+            let before = self.before_bound.unwrap_or_else(|| {
+                lazy_before
+                    .get_or_insert_with(|| BoundWorkspace::in_memory(graph, self.before_index))
+            });
+            let before_scoped = before.verifier_scoped_files(&entity.key);
+            let after_scoped = self.after.verifier_scoped_files(&entity.key);
+            let mut record = |label: &LabelSpan, kind| {
+                let file = label.file.as_str().to_owned();
+                if reported.insert((
+                    entity.key.clone(),
+                    file.clone(),
+                    label.tag.clone(),
+                    label.line,
+                )) {
+                    changes.push(SemanticChange::Label(LabelChange {
+                        entity: entity.key.clone(),
+                        tag: label.tag.clone(),
+                        file,
+                        line: label.line,
+                        kind,
+                    }));
+                }
+            };
+            for label in labels {
+                let query = label.as_str();
+                if covered_labels.contains(&LabelKey::new(entity.key.clone(), query.to_owned())) {
+                    continue;
+                }
+                let before_labels = self.before_index.resolve_label(&before_scoped, query);
+                if before_labels.is_empty() {
+                    continue;
+                }
+                let after_labels = self.after.index().resolve_label(&after_scoped, query);
+                if !after_labels
+                    .iter()
+                    .chain(&before_labels)
+                    .any(|l| changed_files.contains(l.file.as_str()))
+                {
+                    continue;
+                }
+                if after_labels.is_empty() {
+                    record(before_labels[0], LabelChangeKind::Removed);
+                    continue;
+                }
+                let hashes: Vec<_> = before_labels
+                    .iter()
+                    .filter_map(|l| l.scope_hash.as_deref())
+                    .collect();
+                if hashes.is_empty() {
+                    continue;
+                }
+                let diff = diff_label_scope_hashes(hashes, &after_labels);
+                if diff.modified.is_empty() && diff.has_missing_occurrences {
+                    record(after_labels[0], LabelChangeKind::FewerOccurrences);
+                }
+                for live in diff.modified {
+                    record(live, LabelChangeKind::Modified);
+                }
+            }
         }
     }
 }
+
+pub(crate) struct SemanticChanges<'a>(Vec<SemanticChange<'a>>);
 
 impl<'a> BoundWorkspace<'a> {
+    fn dependencies(
+        &self,
+        file: &str,
+        before: Option<&BoundWorkspace<'_>>,
+        unavailable: &mut BTreeSet<String>,
+        changes: &mut Vec<SemanticChange<'_>>,
+    ) {
+        let current = self.file_forbidden_imports(file, Some(unavailable), None);
+        if current.is_empty() {
+            return;
+        }
+        // Only newly introduced violations count for a caller whose source did not change.
+        let previous = before
+            .map(|bound| bound.file_forbidden_imports(file, None, None))
+            .unwrap_or_default();
+        let known: BTreeSet<_> = previous.iter().map(|(d, b)| b.violation_key(d)).collect();
+        for (diagnostic, boundary) in current {
+            let change = DependencyChange {
+                diagnostic,
+                boundary,
+                origin: if before.is_some() {
+                    DependencyOrigin::RoutingAffected
+                } else {
+                    DependencyOrigin::ChangedFile
+                },
+            };
+            if change.origin == DependencyOrigin::ChangedFile
+                || !known.contains(&change.boundary.violation_key(&change.diagnostic))
+            {
+                changes.push(SemanticChange::Dependency(Box::new(change)));
+            }
+        }
+    }
+
     fn undeclared_calls(
         &self,
         file: &str,
@@ -447,11 +444,11 @@ impl<'a> SignatureChange<'a> {
         };
         let span = self.span;
         if pin.scheme == CURRENT_PIN_SCHEME {
-            *saved == pin_signature_entry(span).1
+            *saved == PinEntry::signature(span).1
         } else {
             // A legacy header cannot attest to a changed contract.
             span.signature_mode() == Some(ael_ast::SignatureMode::Header)
-                && *saved == pin_signature_entry_for_scheme(span, pin.scheme).1
+                && *saved == PinEntry::signature_for_scheme(span, pin.scheme).1
         }
     }
 
@@ -503,105 +500,113 @@ impl LabelChange {
     }
 }
 
-pub(crate) fn apply_check_policy(
-    changes: &[SemanticChange<'_>],
-    base: &GitRev,
-    pin: Option<&Pinfile>,
-    diagnostics: &mut Vec<Diagnostic>,
-    groups: &mut super::pin::SignatureGroups,
-) {
-    for change in changes {
-        match change {
-            SemanticChange::Signature(s) if pin.and_then(|pin| s.saved(pin)).is_none() => {
-                groups.record((s.diagnostic(base), s.canonical.clone()), diagnostics)
+impl<'a> SemanticChanges<'a> {
+    pub(crate) fn single(change: SemanticChange<'a>) -> Self {
+        Self(vec![change])
+    }
+
+    pub(crate) fn apply_check_policy(
+        &self,
+        base: &GitRev,
+        pin: Option<&Pinfile>,
+        diagnostics: &mut Vec<Diagnostic>,
+        groups: &mut super::pin::SignatureGroups,
+    ) {
+        for change in &self.0 {
+            match change {
+                SemanticChange::Signature(s) if pin.and_then(|pin| s.saved(pin)).is_none() => {
+                    groups.record((s.diagnostic(base), s.canonical.clone()), diagnostics)
+                }
+                // Missing anchors are reported by binding verification during check.
+                SemanticChange::Label(l) if !matches!(l.kind, LabelChangeKind::Removed) => {
+                    diagnostics.push(l.diagnostic(base))
+                }
+                _ => {}
             }
-            // Missing anchors are reported by binding verification during check.
-            SemanticChange::Label(l) if !matches!(l.kind, LabelChangeKind::Removed) => {
-                diagnostics.push(l.diagnostic(base))
-            }
-            _ => {}
         }
     }
-}
 
-pub(crate) fn apply_diff_policy(
-    changes: &[SemanticChange<'_>],
-    base: &GitRev,
-    graph: &Graph,
-    head_pin: Option<&Pinfile>,
-    result: &mut DiffDriftResult,
-) {
-    let findings = &mut result.findings;
-    for change in changes {
-        match change {
-            SemanticChange::Signature(s) if head_pin.is_some_and(|pin| s.repinned(pin)) => {
-                let SignatureChange {
-                    owner,
-                    file,
-                    ref canonical,
-                    ..
-                } = *s;
-                result.pinned_changes.push(PinnedChange {
-                    kind: PinnedChangeKind::Signature,
-                    status: PinnedChangeStatus::Repinned,
-                    entity: owner.clone(),
-                    target: canonical.clone(),
-                    file: Some(file.to_string()),
-                    detail: format!(
-                        "signature of `{canonical}` changed and is repinned in `{PINS_REL_PATH}`"
-                    ),
-                });
-            }
-            SemanticChange::Signature(s) => result
-                .groups
-                .signatures
-                .record((s.diagnostic(base), s.canonical.clone()), findings),
-            SemanticChange::Label(l) => findings.push(l.diagnostic(base)),
-            SemanticChange::UnavailableProbe(path) => findings.push(unavailable_probe(path)),
-            SemanticChange::Dependency(dep) => {
-                result
+    pub(crate) fn apply_diff_policy(
+        &self,
+        base: &GitRev,
+        graph: &Graph,
+        head_pin: Option<&Pinfile>,
+        result: &mut DiffDriftResult,
+    ) {
+        let findings = &mut result.findings;
+        for change in &self.0 {
+            match change {
+                SemanticChange::Signature(s) if head_pin.is_some_and(|pin| s.repinned(pin)) => {
+                    let SignatureChange {
+                        owner,
+                        file,
+                        ref canonical,
+                        ..
+                    } = *s;
+                    result.pinned_changes.push(PinnedChange {
+                        kind: PinnedChangeKind::Signature,
+                        status: PinnedChangeStatus::Repinned,
+                        entity: owner.clone(),
+                        target: canonical.clone(),
+                        file: Some(file.to_string()),
+                        detail: format!(
+                            "signature of `{canonical}` changed and is repinned in `{PINS_REL_PATH}`"
+                        ),
+                    });
+                }
+                SemanticChange::Signature(s) => result
                     .groups
-                    .imports
-                    .insert(&dep.diagnostic, dep.boundary.clone());
-                findings.push(dep.diagnostic.clone());
-            }
-            SemanticChange::UndeclaredCall {
-                span,
-                source,
-                target,
-            } => {
-                let file = span.file.as_str();
-                let diagnostic = Diagnostic::with_severity(
-                    Severity::Warning,
-                    Rule::ArchUndeclaredCall,
-                    format!(
-                        "`{file}` ({source}) imports `{}` ({target}), which is missing from `{source}.uses`",
-                        span.imported_module()
-                    ),
-                )
-                .with_entity((*source).clone())
-                .with_loc(Some(SourceLoc {
-                    file: PathBuf::from(file),
-                    line: span.start_line() as u64,
-                }));
-                findings.push(diagnostic);
-            }
-            SemanticChange::UnownedFile(UnownedFileChange { file, is_barrel }) => {
-                let msg = if *is_barrel {
-                    format!(
-                        "changed source file `{file}` has no component ownership glob (pure re-export/barrel file with no concrete declarations; exclude via `[ael] ignore` in `.ael/kcl.mod` if intentional)"
+                    .signatures
+                    .record((s.diagnostic(base), s.canonical.clone()), findings),
+                SemanticChange::Label(l) => findings.push(l.diagnostic(base)),
+                SemanticChange::UnavailableProbe(path) => findings.push(unavailable_probe(path)),
+                SemanticChange::Dependency(dep) => {
+                    result
+                        .groups
+                        .imports
+                        .insert(&dep.diagnostic, dep.boundary.clone());
+                    findings.push(dep.diagnostic.clone());
+                }
+                SemanticChange::UndeclaredCall {
+                    span,
+                    source,
+                    target,
+                } => {
+                    let file = span.file.as_str();
+                    let diagnostic = Diagnostic::with_severity(
+                        Severity::Warning,
+                        Rule::ArchUndeclaredCall,
+                        format!(
+                            "`{file}` ({source}) imports `{}` ({target}), which is missing from `{source}.uses`",
+                            span.imported_module()
+                        ),
                     )
-                } else {
-                    format!("changed source file `{file}` has no component ownership glob")
-                };
-                findings.push(Diagnostic::new(Rule::BindUnownedFile, msg).with_loc(Some(
-                    SourceLoc {
+                    .with_entity((*source).clone())
+                    .with_loc(Some(SourceLoc {
                         file: PathBuf::from(file),
-                        line: 1,
-                    },
-                )));
+                        line: span.start_line() as u64,
+                    }));
+                    findings.push(diagnostic);
+                }
+                SemanticChange::UnownedFile(UnownedFileChange { file, is_barrel }) => {
+                    let msg = if *is_barrel {
+                        format!(
+                            "changed source file `{file}` has no component ownership glob (pure re-export/barrel file with no concrete declarations; exclude via `[ael] ignore` in `.ael/kcl.mod` if intentional)"
+                        )
+                    } else {
+                        format!("changed source file `{file}` has no component ownership glob")
+                    };
+                    findings.push(Diagnostic::new(Rule::BindUnownedFile, msg).with_loc(Some(
+                        SourceLoc {
+                            file: PathBuf::from(file),
+                            line: 1,
+                        },
+                    )));
+                }
+                SemanticChange::InvariantTouched(change) => {
+                    findings.extend(change.diagnostic(graph))
+                }
             }
-            SemanticChange::InvariantTouched(change) => findings.extend(change.diagnostic(graph)),
         }
     }
 }
@@ -629,7 +634,7 @@ impl InvariantTouchedChange<'_> {
         let loc = provenance
             .loc
             .as_ref()
-            .map(|(_, loc)| loc.clone())
+            .map(|trigger| trigger.loc.clone())
             .or_else(|| invariant.loc.clone());
         Some(
             Diagnostic::new(Rule::VerifyRerunRequired, message)

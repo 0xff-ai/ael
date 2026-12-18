@@ -1,6 +1,12 @@
 import { describe, expect, it } from 'vitest';
 import type { SourceSlice } from './schema';
-import { loadFullSource, normalizeSourcePath, SOURCE_CHUNK, sourceChunks } from './source';
+import {
+  type LineRange,
+  loadFullSource,
+  normalizeSourcePath,
+  SOURCE_CHUNK,
+  sourceChunks,
+} from './source';
 import { readLiveQuery } from './transport';
 
 function server(total: number, cap = SOURCE_CHUNK, file = 'src/pager.c') {
@@ -21,15 +27,15 @@ function server(total: number, cap = SOURCE_CHUNK, file = 'src/pager.c') {
 }
 
 describe('sourceChunks', () => {
-  it.each<[string, number, number, number | undefined, [number, number][]]>([
+  it.each<[string, number, number, number | undefined, LineRange[]]>([
     [
       'plans the remaining 400-line slices up to the total',
       400,
       1000,
       undefined,
       [
-        [401, 800],
-        [801, 1000],
+        { start: 401, end: 800 },
+        { start: 801, end: 1000 },
       ],
     ],
     ['plans nothing when the first slice held the whole file', 120, 120, undefined, []],
@@ -39,9 +45,9 @@ describe('sourceChunks', () => {
       7,
       2,
       [
-        [3, 4],
-        [5, 6],
-        [7, 7],
+        { start: 3, end: 4 },
+        { start: 5, end: 6 },
+        { start: 7, end: 7 },
       ],
     ],
   ])('%s', (_label, after, total, size, expected) => {

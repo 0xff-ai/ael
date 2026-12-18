@@ -75,7 +75,9 @@ impl<'a> ImportResolveCtx<'a> {
         {
             return None;
         }
-        if let Some(dirs) = npm.packages.get(shared_npm::split_npm_package(spec).0)
+        if let Some(dirs) = npm
+            .packages
+            .get(shared_npm::NpmPackageRef::parse(spec).name)
             && dirs.len() > 1
         {
             self.issue.set(Some(ResolutionIssue::Ambiguous {
@@ -154,172 +156,173 @@ static TSX_KINDS: LazyLock<TsKindIds> = LazyLock::new(|| TsKindIds::new(&LANGUAG
 #[derive(Debug, Default, Clone, Copy)]
 pub struct TypeScriptLang;
 
-fn emit_ts_import(
-    node: Node<'_>,
-    source_node: Node<'_>,
-    is_module_call: bool,
-    is_require: bool,
-    src: &[u8],
-    require_scopes: &mut RequireScopes,
-    out: &mut SpanBuilder<'_>,
-) {
-    if is_module_call && source_node.parent().and_then(first_ts_child) != Some(source_node) {
-        return;
-    }
-    let Some(spec) = ts_module_specifier(source_node, src) else {
-        return;
-    };
-    if spec.is_empty() || spec.starts_with('/') || (is_require && require_scopes.shadows(node, src))
-    {
-        return;
-    }
-    let normalized =
-        ts_relative_target(dir_of(out.file().as_str()), &spec).map(|s| RepoPath::new(&s));
-    let display = normalized
-        .as_ref()
-        .map_or_else(|| spec.clone(), |p| p.to_string());
-    let type_only = if is_module_call {
-        !is_require && is_ts_import_type(node)
-    } else {
-        ts_statement_is_type_only(node, src)
-    };
-    let mut named_imports = Vec::new();
-    let imports = ts_imports(node, src, Some(&mut named_imports));
-    let mut type_only_names = Vec::new();
-    let bindings = if node.kind() == "export_statement" {
-        Some(TypeScriptBindings::Reexport(
-            ts_exports(node, src).unwrap_or(TypeScriptExports::Star),
-        ))
-    } else if !imports.is_empty() && imports.iter().all(|i| i.source.is_some()) {
-        if !type_only {
-            type_only_names = imports
-                .iter()
-                .filter(|i| {
-                    i.type_only && !imports.iter().any(|v| !v.type_only && v.source == i.source)
-                })
-                .filter_map(|i| i.source.clone())
-                .collect();
-        }
-        Some(TypeScriptBindings::Import(
-            imports.into_iter().filter_map(|i| i.source).collect(),
-        ))
-    } else {
-        None
-    };
-    let mut flags = ImportFlags::EMPTY;
-    if !is_module_call && has_ts_keyword_child(node, src, "type") {
-        flags = flags.union(ImportFlags::EXPLICIT_TYPE_DECL);
-    }
-    if is_relative_ts_spec(&spec) {
-        flags = flags.union(ImportFlags::RELATIVE);
-    }
-    let mode = if type_only {
-        LookupMode::Type
-    } else {
-        LookupMode::Value
-    };
-    let import = ImportRef::simple(TYPESCRIPT_META.id, spec)
-        .with_mode(mode)
-        .with_flags(flags)
-        .with_named_symbols(named_imports)
-        .with_data(TsImportData {
-            key: format!("{normalized:?}{bindings:?}{type_only_names:?}"),
-            normalized,
-            bindings,
-            type_only_names,
-        });
-    out.push_import(node, display, import);
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ImportForm {
+    Statement,
+    DynamicImport,
+    RequireCall,
 }
 
-fn scan_ts_nested_calls(
-    root: Node<'_>,
-    ids: &TsKindIds,
-    src: &[u8],
-    path_is_test: bool,
-    scan_calls: bool,
-    require_scopes: &mut RequireScopes,
-    out: &mut SpanBuilder<'_>,
-) {
-    walk_preorder(root, |node| {
-        let kind_id = node.kind_id();
-        if kind_id == ids.import_require_clause {
-            if let Some(source_node) = node
-                .child_by_field_name("source")
-                .filter(|s| s.kind_id() == ids.string)
-            {
-                emit_ts_import(node, source_node, false, false, src, require_scopes, out);
-            }
-        } else if kind_id == ids.call_expression
-            && let Some(func) = node.child_by_field_name("function")
-            && let Some(args) = node.child_by_field_name("arguments")
-            && let Some(first_arg) = first_ts_child(args)
+struct TsExtractor<'a> {
+    ids: &'a TsKindIds,
+    src: &'a [u8],
+    require_scopes: RequireScopes,
+    functions: BTreeSet<String>,
+    out: SpanBuilder<'a>,
+}
+
+impl<'a> TsExtractor<'a> {
+    fn emit_import(&mut self, node: Node<'_>, source_node: Node<'_>, form: ImportForm) {
+        let is_module_call = form != ImportForm::Statement;
+        let is_require = form == ImportForm::RequireCall;
+        if is_module_call && source_node.parent().and_then(first_ts_child) != Some(source_node) {
+            return;
+        }
+        let Some(spec) = ts_module_specifier(source_node, self.src) else {
+            return;
+        };
+        if spec.is_empty()
+            || spec.starts_with('/')
+            || (is_require && self.require_scopes.shadows(node, self.src))
         {
-            let first_kind = first_arg.kind_id();
-            if path_is_test && first_kind == ids.string {
-                extract_ts_test_call(node, func, first_arg, out);
+            return;
+        }
+        let normalized =
+            ts_relative_target(dir_of(self.out.file().as_str()), &spec).map(|s| RepoPath::new(&s));
+        let display = normalized
+            .as_ref()
+            .map_or_else(|| spec.clone(), |p| p.to_string());
+        let type_only = if is_module_call {
+            !is_require && is_ts_import_type(node)
+        } else {
+            ts_statement_is_type_only(node, self.src)
+        };
+        let mut named_imports = Vec::new();
+        let imports = ts_imports(node, self.src, Some(&mut named_imports));
+        let mut type_only_names = Vec::new();
+        let bindings = if node.kind() == "export_statement" {
+            Some(TypeScriptBindings::Reexport(
+                ts_exports(node, self.src).unwrap_or(TypeScriptExports::Star),
+            ))
+        } else if !imports.is_empty() && imports.iter().all(|i| i.source.is_some()) {
+            if !type_only {
+                type_only_names = imports
+                    .iter()
+                    .filter(|i| {
+                        i.type_only && !imports.iter().any(|v| !v.type_only && v.source == i.source)
+                    })
+                    .filter_map(|i| i.source.clone())
+                    .collect();
             }
-            if scan_calls && (first_kind == ids.string || first_kind == ids.template_string) {
-                let func_kind = func.kind_id();
-                if func_kind == ids.import_expr {
-                    emit_ts_import(node, first_arg, true, false, src, require_scopes, out);
-                } else if func_kind == ids.identifier && &src[func.byte_range()] == b"require" {
-                    emit_ts_import(node, first_arg, true, true, src, require_scopes, out);
+            Some(TypeScriptBindings::Import(
+                imports.into_iter().filter_map(|i| i.source).collect(),
+            ))
+        } else {
+            None
+        };
+        let mut flags = ImportFlags::EMPTY;
+        if !is_module_call && has_ts_keyword_child(node, self.src, "type") {
+            flags = flags.union(ImportFlags::EXPLICIT_TYPE_DECL);
+        }
+        if is_relative_ts_spec(&spec) {
+            flags = flags.union(ImportFlags::RELATIVE);
+        }
+        let mode = if type_only {
+            LookupMode::Type
+        } else {
+            LookupMode::Value
+        };
+        let import = ImportRef::simple(TYPESCRIPT_META.id, spec)
+            .with_mode(mode)
+            .with_flags(flags)
+            .with_named_symbols(named_imports)
+            .with_data(TsImportData {
+                key: format!("{normalized:?}{bindings:?}{type_only_names:?}"),
+                normalized,
+                bindings,
+                type_only_names,
+            });
+        self.out.push_import(node, display, import);
+    }
+
+    fn scan_nested_calls(&mut self, root: Node<'_>, path_is_test: bool, scan_calls: bool) {
+        let ids = self.ids;
+        let src = self.src;
+        walk_preorder(root, |node| {
+            let kind_id = node.kind_id();
+            if kind_id == ids.import_require_clause {
+                if let Some(source_node) = node
+                    .child_by_field_name("source")
+                    .filter(|s| s.kind_id() == ids.string)
+                {
+                    self.emit_import(node, source_node, ImportForm::Statement);
+                }
+            } else if kind_id == ids.call_expression
+                && let Some(func) = node.child_by_field_name("function")
+                && let Some(args) = node.child_by_field_name("arguments")
+                && let Some(first_arg) = first_ts_child(args)
+            {
+                let first_kind = first_arg.kind_id();
+                if path_is_test && first_kind == ids.string {
+                    extract_ts_test_call(node, func, first_arg, &mut self.out);
+                }
+                if scan_calls && (first_kind == ids.string || first_kind == ids.template_string) {
+                    let func_kind = func.kind_id();
+                    if func_kind == ids.import_expr {
+                        self.emit_import(node, first_arg, ImportForm::DynamicImport);
+                    } else if func_kind == ids.identifier && &src[func.byte_range()] == b"require" {
+                        self.emit_import(node, first_arg, ImportForm::RequireCall);
+                    }
                 }
             }
+            true
+        });
+    }
+
+    fn extract_top_decl(&mut self, node: Node<'_>, exported: bool) {
+        let kind_id = node.kind_id();
+        if kind_id == self.ids.lexical_declaration || kind_id == self.ids.variable_declaration {
+            extract_ts_var_decl(node, exported, &mut self.functions, &mut self.out);
+            return;
         }
-        true
-    });
-}
+        let Some((kind, expected_name_kind, body_field)) = self.ids.top_decl_shape(kind_id) else {
+            return;
+        };
+        let Some(name_node) = node
+            .child_by_field_name("name")
+            .filter(|n| n.kind_id() == expected_name_kind)
+        else {
+            return;
+        };
+        let Ok(name) = name_node.utf8_text(self.src) else {
+            return;
+        };
+        if kind == DeclKind::Function {
+            self.functions.insert(name.to_owned());
+        }
+        let body = node.child_by_field_name(body_field);
+        let sig = node_header_before(node, self.src, body);
+        self.out.push_decl(
+            DeclSpec::new(node, kind, name)
+                .public(exported)
+                .signature(sig),
+        );
 
-fn extract_ts_top_decl(
-    node: Node<'_>,
-    exported: bool,
-    ids: &TsKindIds,
-    src: &[u8],
-    functions: &mut BTreeSet<String>,
-    out: &mut SpanBuilder<'_>,
-) {
-    let kind_id = node.kind_id();
-    if kind_id == ids.lexical_declaration || kind_id == ids.variable_declaration {
-        extract_ts_var_decl(node, exported, functions, out);
-        return;
-    }
-    let Some((kind, expected_name_kind, body_field)) = ids.top_decl_shape(kind_id) else {
-        return;
-    };
-    let Some(name_node) = node
-        .child_by_field_name("name")
-        .filter(|n| n.kind_id() == expected_name_kind)
-    else {
-        return;
-    };
-    let Ok(name) = name_node.utf8_text(src) else {
-        return;
-    };
-    if kind == DeclKind::Function {
-        functions.insert(name.to_owned());
-    }
-    let body = node.child_by_field_name(body_field);
-    let sig = node_header_before(node, src, body);
-    out.push_decl(
-        DeclSpec::new(node, kind, name)
-            .public(exported)
-            .signature(sig),
-    );
-
-    if kind == DeclKind::Class
-        && let Some(class_body) = body.filter(|b| b.kind_id() == ids.class_body)
-    {
-        let mut member_cursor = class_body.walk();
-        for member in class_body.named_children(&mut member_cursor) {
-            let mk = member.kind_id();
-            let is_method = mk == ids.method_definition || mk == ids.abstract_method_signature;
-            if is_method || mk == ids.public_field_definition {
-                let member_name = member.child_by_field_name("name");
-                if let Some(decl) =
-                    class_member(member, member_name, name, exported, src, is_method)
-                {
-                    out.push_decl(decl);
+        if kind == DeclKind::Class
+            && let Some(class_body) = body.filter(|b| b.kind_id() == self.ids.class_body)
+        {
+            let mut member_cursor = class_body.walk();
+            for member in class_body.named_children(&mut member_cursor) {
+                let mk = member.kind_id();
+                let is_method =
+                    mk == self.ids.method_definition || mk == self.ids.abstract_method_signature;
+                if is_method || mk == self.ids.public_field_definition {
+                    let member_name = member.child_by_field_name("name");
+                    if let Some(decl) =
+                        class_member(member, member_name, name, exported, self.src, is_method)
+                    {
+                        self.out.push_decl(decl);
+                    }
                 }
             }
         }
@@ -333,12 +336,16 @@ fn extract_symbols(path: &Path, source: &str, tree: &Tree, ids: &TsKindIds) -> V
         ts_module(path),
         source,
     );
-
-    let mut functions = BTreeSet::new();
     let path_is_test = TYPESCRIPT_META.is_test_path(path);
     out.test_verifiers_only = path_is_test;
     let src = source.as_bytes();
-    let mut require_scopes = RequireScopes::default();
+    let mut extractor = TsExtractor {
+        ids,
+        src,
+        require_scopes: RequireScopes::default(),
+        functions: BTreeSet::new(),
+        out,
+    };
     let root = tree.root_node();
     let mut root_cursor = root.walk();
 
@@ -349,17 +356,9 @@ fn extract_symbols(path: &Path, source: &str, tree: &Tree, ids: &TsKindIds) -> V
                 .child_by_field_name("source")
                 .filter(|s| s.kind_id() == ids.string)
             {
-                emit_ts_import(
-                    stmt,
-                    source_node,
-                    false,
-                    false,
-                    src,
-                    &mut require_scopes,
-                    &mut out,
-                );
+                extractor.emit_import(stmt, source_node, ImportForm::Statement);
             } else if memchr::memmem::find(&src[stmt.byte_range()], b"require").is_some() {
-                scan_ts_nested_calls(stmt, ids, src, false, false, &mut require_scopes, &mut out);
+                extractor.scan_nested_calls(stmt, false, false);
             }
             continue;
         }
@@ -369,23 +368,15 @@ fn extract_symbols(path: &Path, source: &str, tree: &Tree, ids: &TsKindIds) -> V
                 .child_by_field_name("source")
                 .filter(|s| s.kind_id() == ids.string)
             {
-                emit_ts_import(
-                    stmt,
-                    source_node,
-                    false,
-                    false,
-                    src,
-                    &mut require_scopes,
-                    &mut out,
-                );
+                extractor.emit_import(stmt, source_node, ImportForm::Statement);
                 continue;
             }
             let mut exp_cursor = stmt.walk();
             for child in stmt.named_children(&mut exp_cursor) {
-                extract_ts_top_decl(child, true, ids, src, &mut functions, &mut out);
+                extractor.extract_top_decl(child, true);
             }
         } else {
-            extract_ts_top_decl(stmt, false, ids, src, &mut functions, &mut out);
+            extractor.extract_top_decl(stmt, false);
         }
 
         let slice = &src[stmt.byte_range()];
@@ -393,90 +384,150 @@ fn extract_symbols(path: &Path, source: &str, tree: &Tree, ids: &TsKindIds) -> V
         let has_import = memchr::memmem::find(slice, b"import").is_some();
         let scan_calls = has_require || has_import;
         if path_is_test || scan_calls {
-            scan_ts_nested_calls(
-                stmt,
-                ids,
-                src,
-                path_is_test,
-                scan_calls,
-                &mut require_scopes,
-                &mut out,
-            );
+            extractor.scan_nested_calls(stmt, path_is_test, scan_calls);
         }
     }
 
-    out.finish()
+    extractor.out.finish()
 }
 
-fn resolve_request(ctx: &ImportResolveCtx<'_>, import: &ImportRef) -> (ImportResolution, bool) {
-    let type_only = import.mode == LookupMode::Type;
-    let data = import.data::<TsImportData>().unwrap();
-    let raw = import.specifier.as_str();
-    let bindings = data.bindings.as_ref();
-    let mut resolution = ImportResolution::default();
-    let target = ts_relative_target(dir_of(ctx.from_file), raw);
-    let file = if is_bare_ts_spec(raw) {
-        let Some(file) = ctx.workspace(ctx.from_file, raw, type_only) else {
-            // Outside the workspace the explicit source edge is the only evidence.
-            if !type_only {
-                resolution.add(
-                    ImportDestination::External(ctx.index.external(raw.to_owned())),
-                    None,
-                );
+struct TsResolveOutcome {
+    resolution: ImportResolution,
+    type_only_proven: bool,
+}
+
+impl<'a> ImportResolveCtx<'a> {
+    fn resolve_request(&self, import: &ImportRef) -> TsResolveOutcome {
+        let type_only = import.mode == LookupMode::Type;
+        let data = import.data::<TsImportData>().unwrap();
+        let raw = import.specifier.as_str();
+        let bindings = data.bindings.as_ref();
+        let mut resolution = ImportResolution::default();
+        let target = ts_relative_target(dir_of(self.from_file), raw);
+        let file = if is_bare_ts_spec(raw) {
+            let Some(file) = self.workspace(self.from_file, raw, type_only) else {
+                // Outside the workspace the explicit source edge is the only evidence.
+                if !type_only {
+                    resolution.add(
+                        ImportDestination::External(self.index.external(raw.to_owned())),
+                        None,
+                    );
+                }
+                return TsResolveOutcome {
+                    resolution,
+                    type_only_proven: type_only,
+                };
+            };
+            file
+        } else {
+            let Some(file) = target
+                .as_deref()
+                .and_then(|t| self.index.resolve_module(self.from_file, t, type_only))
+            else {
+                return TsResolveOutcome {
+                    resolution,
+                    type_only_proven: false,
+                };
+            };
+            file
+        };
+        // A direct import establishes a dependency even when no export binding is known.
+        let direct = self
+            .index
+            .file_data(&file)
+            .is_none_or(|module| module.reexports.is_empty());
+
+        if direct && !type_only {
+            resolution.add(ImportDestination::File(file), None);
+            return TsResolveOutcome {
+                resolution,
+                type_only_proven: false,
+            };
+        }
+
+        let selections = match bindings {
+            Some(TypeScriptBindings::Import(names)) => names
+                .iter()
+                .map(|name| {
+                    (
+                        ExportSelection::Named(name),
+                        data.type_only_names.contains(name),
+                    )
+                })
+                .collect(),
+            Some(TypeScriptBindings::Reexport(exports)) => {
+                exports.sources_for(ExportSelection::All)
             }
-            return (resolution, type_only);
+            None => vec![(ExportSelection::All, false)],
         };
-        file
-    } else {
-        let Some(file) = target
-            .as_deref()
-            .and_then(|t| resolve_module(ctx.index, ctx.from_file, t, type_only))
-        else {
-            return (resolution, false);
-        };
-        file
-    };
-    // A direct import establishes a dependency even when no export binding is known.
-    let direct = ctx
-        .index
-        .file_data(&file)
-        .is_none_or(|module| module.reexports.is_empty());
-
-    if direct && !type_only {
-        resolution.add(ImportDestination::File(file), None);
-        return (resolution, false);
+        // Named imports through a directory entry point are attributed to their bindings.
+        // Other imports and re-exports also depend on the targeted file itself.
+        let retain_file = direct
+            || self.index.files.contains_production(&file)
+                && (!matches!(bindings, Some(TypeScriptBindings::Import(_)))
+                    || target
+                        .as_deref()
+                        .is_some_and(|t| Path::new(&file).parent() != Some(Path::new(t))));
+        let mut outcome = self.resolve_barrel(file.clone(), selections, retain_file, type_only);
+        if target.is_none()
+            && outcome.resolution.files.is_empty()
+            && outcome.resolution.external.is_empty()
+            && self.index.files.contains_production(&file)
+        {
+            outcome.resolution.add(ImportDestination::File(file), None);
+        }
+        outcome
     }
 
-    let selections = match bindings {
-        Some(TypeScriptBindings::Import(names)) => names
-            .iter()
-            .map(|name| {
-                (
-                    ExportSelection::Named(name),
-                    data.type_only_names.contains(name),
-                )
-            })
-            .collect(),
-        Some(TypeScriptBindings::Reexport(exports)) => exports.sources_for(ExportSelection::All),
-        None => vec![(ExportSelection::All, false)],
-    };
-    // Named imports through a directory entry point are attributed to their bindings.
-    // Other imports and re-exports also depend on the targeted file itself.
-    let retain_file = direct
-        || ctx.index.files.contains_production(&file)
-            && (!matches!(bindings, Some(TypeScriptBindings::Import(_)))
-                || target
-                    .as_deref()
-                    .is_some_and(|t| Path::new(&file).parent() != Some(Path::new(t))));
-    let (mut res, proven) = resolve_barrel(ctx, file.clone(), selections, retain_file, type_only);
-    if target.is_none()
-        && res.files.is_empty()
-        && res.external.is_empty()
-        && ctx.index.files.contains_production(&file)
-    {
-        res.add(ImportDestination::File(file), None);
+    fn resolve_barrel(
+        &self,
+        file: String,
+        selections: Vec<(ExportSelection<'_>, bool)>,
+        retain_file: bool,
+        type_only: bool,
+    ) -> TsResolveOutcome {
+        let mut resolver = BarrelResolver {
+            ctx: self,
+            type_request: type_only,
+            active: BTreeSet::new(),
+            cache: BTreeMap::new(),
+            cycle_cuts: 0,
+        };
+        let mut type_only_proven = type_only && !selections.is_empty();
+        let mut resolved = ExportTargets::default();
+        for (selection, binding_type_only) in selections {
+            // Forwarding can change lookup mode, never the original request's runtime status.
+            resolver.type_request = type_only || binding_type_only;
+            if let Some(targets) = resolver.resolve(file.clone(), selection, resolver.type_request)
+            {
+                type_only_proven = type_only_proven
+                    && !targets.is_empty()
+                    && targets
+                        .keys()
+                        .all(|origin| self.index.is_type_target(origin));
+                resolved.merge(targets, false);
+            } else {
+                type_only_proven = false;
+            }
+        }
+        if retain_file {
+            resolved.retain(
+                |origin, _| !matches!(&origin.dest, ImportDestination::File(path) if path == &file),
+            );
+            resolved.insert(
+                ExportOrigin::new(ImportDestination::File(file), None),
+                ExportEdge::direct(),
+            );
+        }
+        let mut resolution = ImportResolution::default();
+        for (origin, edge) in resolved.into_inner() {
+            resolution.add(origin.dest, edge.hop);
+        }
+        TsResolveOutcome {
+            resolution,
+            type_only_proven,
+        }
     }
-    (res, proven)
 }
 
 fn named_binding(node: Node<'_>, src: &[u8]) -> Option<Binding> {
@@ -611,7 +662,11 @@ struct TypeScriptReexport {
     type_only: bool,
 }
 
-type ImportBinding = (String, Option<String>, bool);
+struct TsImportBinding {
+    specifier: String,
+    source: Option<String>,
+    type_only: bool,
+}
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct TypeScriptModule {
@@ -659,7 +714,11 @@ impl TypeScriptModule {
                                 });
                             imports.insert(
                                 binding.name.clone(),
-                                (spec.clone(), binding.source.clone(), type_only),
+                                TsImportBinding {
+                                    specifier: spec.clone(),
+                                    source: binding.source.clone(),
+                                    type_only,
+                                },
                             );
                         }
                     }
@@ -731,18 +790,16 @@ impl TypeScriptModule {
         &mut self,
         mut export: Binding,
         line: usize,
-        imports: &BTreeMap<String, ImportBinding>,
+        imports: &BTreeMap<String, TsImportBinding>,
     ) {
-        if let Some((specifier, source, type_only)) =
-            export.source.as_deref().and_then(|name| imports.get(name))
-        {
-            export.source.clone_from(source);
-            export.type_only |= *type_only;
+        if let Some(binding) = export.source.as_deref().and_then(|name| imports.get(name)) {
+            export.source.clone_from(&binding.source);
+            export.type_only |= binding.type_only;
             self.reexports.push(TypeScriptReexport {
-                specifier: specifier.clone(),
+                specifier: binding.specifier.clone(),
                 line,
                 exports: TypeScriptExports::Named(vec![export]),
-                type_only: *type_only,
+                type_only: binding.type_only,
             });
         } else {
             let binding = export.source.unwrap_or_else(|| export.name.clone());
@@ -1048,7 +1105,7 @@ fn ts_scope_declares_require(scope: Node<'_>, src: &[u8]) -> bool {
     })
 }
 
-#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 enum ExportSelection<'a> {
     All,
     NonDefault,
@@ -1120,14 +1177,15 @@ fn visit_ts_candidates<T>(
         return None;
     }
     if let Some((stem, ext)) = raw.rsplit_once('.')
-        && let Some((sources, declaration, scripts)) = ts_extension_map(ext)
+        && let Some(map) = ts_extension_map(ext)
     {
-        let iter = sources
+        let iter = map
+            .ts_exts
             .iter()
             .copied()
-            .chain(type_only.then_some(declaration))
-            .chain(scripts.iter().copied())
-            .chain((!type_only).then_some(declaration));
+            .chain(type_only.then_some(map.dts_ext))
+            .chain(map.fallback_exts.iter().copied())
+            .chain((!type_only).then_some(map.dts_ext));
         for cand_ext in iter {
             buf.clear();
             buf.push_str(stem);
@@ -1156,31 +1214,18 @@ fn visit_ts_candidates<T>(
     None
 }
 
-fn resolve_module(
-    index: &Cx<'_>,
-    from_file: &str,
-    target: &str,
-    type_only: bool,
-) -> Option<String> {
-    visit_ts_candidates(target, type_only, |candidate| {
-        if candidate != from_file
-            && (index.files.contains_production(candidate) || index.has_slot_file(candidate))
-        {
-            std::ops::ControlFlow::Break(candidate.to_owned())
-        } else {
-            std::ops::ControlFlow::Continue(())
-        }
-    })
+struct TsExtensionMap {
+    ts_exts: &'static [&'static str],
+    dts_ext: &'static str,
+    fallback_exts: &'static [&'static str],
 }
 
-fn ts_extension_map(
-    ext: &str,
-) -> Option<(
-    &'static [&'static str],
-    &'static str,
-    &'static [&'static str],
-)> {
-    Some(match ext {
+fn ts_extension_map(ext: &str) -> Option<TsExtensionMap> {
+    let (ts_exts, dts_ext, fallback_exts): (
+        &'static [&'static str],
+        &'static str,
+        &'static [&'static str],
+    ) = match ext {
         "js" => (&["ts", "tsx"], "d.ts", &["js", "jsx"]),
         "jsx" => (&["tsx", "ts"], "d.ts", &["jsx", "js"]),
         "mjs" => (&["mts"], "d.mts", &["mjs"]),
@@ -1190,84 +1235,113 @@ fn ts_extension_map(
         "mts" => (&["mts"], "d.mts", &[]),
         "cts" => (&["cts"], "d.cts", &[]),
         _ => return None,
+    };
+    Some(TsExtensionMap {
+        ts_exts,
+        dts_ext,
+        fallback_exts,
     })
-}
-
-fn type_target(index: &Cx<'_>, (destination, binding): &ExportOrigin) -> bool {
-    let ImportDestination::File(file) = destination else {
-        return false;
-    };
-    let Some(module) = index.file_data(file).filter(|m| m.parsed) else {
-        return false;
-    };
-    if TS_DECLARATION_SUFFIXES
-        .iter()
-        .any(|suffix| file.ends_with(suffix))
-    {
-        return true;
-    }
-    match binding {
-        Some(name) => module.type_declarations.contains(name),
-        None => {
-            !module.local_exports.is_empty()
-                && module
-                    .local_exports
-                    .values()
-                    .all(|name| module.type_declarations.contains(name))
-        }
-    }
-}
-
-fn resolve_barrel(
-    ctx: &ImportResolveCtx<'_>,
-    file: String,
-    selections: Vec<(ExportSelection<'_>, bool)>,
-    retain_file: bool,
-    type_only: bool,
-) -> (ImportResolution, bool) {
-    let mut resolver = BarrelResolver {
-        ctx,
-        type_request: type_only,
-        active: BTreeSet::new(),
-        cache: BTreeMap::new(),
-        cycle_cuts: 0,
-    };
-    let mut proven = type_only && !selections.is_empty();
-    let mut resolved = BTreeMap::new();
-    for (selection, binding_type_only) in selections {
-        // Forwarding can change lookup mode, never the original request's runtime status.
-        resolver.type_request = type_only || binding_type_only;
-        if let Some(targets) = resolver.resolve(file.clone(), selection, resolver.type_request) {
-            proven = proven
-                && !targets.is_empty()
-                && targets.keys().all(|origin| type_target(ctx.index, origin));
-            merge_export_targets(&mut resolved, targets, false);
-        } else {
-            proven = false;
-        }
-    }
-    if retain_file {
-        resolved.retain(|(destination, _), _| !matches!(destination, ImportDestination::File(path) if path == &file));
-        resolved.insert((ImportDestination::File(file), None), (0, None));
-    }
-    let mut resolution = ImportResolution::default();
-    for ((destination, _), (_, hop)) in resolved {
-        resolution.add(destination, hop);
-    }
-    (resolution, proven)
 }
 
 // Keep the shortest path to each origin, with ties in source order.
 // Named exports carry a local binding so star branches can distinguish aliases within a file.
-type ExportOrigin = (ImportDestination, Option<String>);
-type ExportTargets = BTreeMap<ExportOrigin, (usize, Option<(String, usize)>)>;
-type ExportKey<'a> = (String, ExportSelection<'a>, bool, bool);
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+struct ExportOrigin {
+    dest: ImportDestination,
+    binding: Option<String>,
+}
+
+impl ExportOrigin {
+    fn new(dest: ImportDestination, binding: Option<String>) -> Self {
+        Self { dest, binding }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct ExportEdge {
+    depth: usize,
+    hop: Option<(String, usize)>,
+}
+
+impl ExportEdge {
+    fn direct() -> Self {
+        Self {
+            depth: 0,
+            hop: None,
+        }
+    }
+}
+
+#[derive(Debug, Default, Clone)]
+struct ExportTargets(BTreeMap<ExportOrigin, ExportEdge>);
+
+impl ExportTargets {
+    fn singleton(origin: ExportOrigin, edge: ExportEdge) -> Self {
+        Self(BTreeMap::from([(origin, edge)]))
+    }
+
+    fn into_inner(self) -> BTreeMap<ExportOrigin, ExportEdge> {
+        self.0
+    }
+
+    fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+
+    fn keys(&self) -> impl Iterator<Item = &ExportOrigin> {
+        self.0.keys()
+    }
+
+    fn values_mut(&mut self) -> impl Iterator<Item = &mut ExportEdge> {
+        self.0.values_mut()
+    }
+
+    fn insert(&mut self, origin: ExportOrigin, edge: ExportEdge) {
+        self.0.insert(origin, edge);
+    }
+
+    fn retain(&mut self, f: impl FnMut(&ExportOrigin, &mut ExportEdge) -> bool) {
+        self.0.retain(f);
+    }
+
+    fn conflicts_with(&self, other: &Self) -> bool {
+        // External star exports are candidates because their exported names aren't indexed.
+        let workspace = |origin: &&ExportOrigin| matches!(origin.dest, ImportDestination::File(_));
+        let mut left = self.keys().filter(workspace).peekable();
+        let mut right = other.keys().filter(workspace).peekable();
+        left.peek().is_some() && right.peek().is_some() && left.ne(right)
+    }
+
+    fn merge(&mut self, targets: Self, keep_bindings: bool) {
+        for (mut origin, target) in targets.0 {
+            if !keep_bindings {
+                origin.binding = None;
+            }
+            self.0
+                .entry(origin)
+                .and_modify(|entry| {
+                    if target.depth < entry.depth {
+                        *entry = target.clone();
+                    }
+                })
+                .or_insert(target);
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+struct ExportCacheKey<'a> {
+    file: String,
+    selection: ExportSelection<'a>,
+    route_type_only: bool,
+    type_request: bool,
+}
 
 struct BarrelResolver<'a> {
     ctx: &'a ImportResolveCtx<'a>,
     type_request: bool,
-    active: BTreeSet<ExportKey<'a>>,
-    cache: BTreeMap<ExportKey<'a>, Option<ExportTargets>>,
+    active: BTreeSet<ExportCacheKey<'a>>,
+    cache: BTreeMap<ExportCacheKey<'a>, Option<ExportTargets>>,
     cycle_cuts: usize,
 }
 
@@ -1281,27 +1355,32 @@ impl<'a> BarrelResolver<'a> {
     ) -> Option<ExportTargets> {
         let ctx = self.ctx;
         if file == ctx.from_file {
-            return Some(BTreeMap::new());
+            return Some(ExportTargets::default());
         }
         let Some(module) = ctx.index.file_data(&file) else {
-            return Some(BTreeMap::from([(
-                (
+            return Some(ExportTargets::singleton(
+                ExportOrigin::new(
                     ImportDestination::File(file),
                     selection.binding_name().map(str::to_owned),
                 ),
-                (0, None),
-            )]));
+                ExportEdge::direct(),
+            ));
         };
-        let key = (file, selection, type_only, self.type_request);
+        let key = ExportCacheKey {
+            file,
+            selection,
+            route_type_only: type_only,
+            type_request: self.type_request,
+        };
         if let Some(cached) = self.cache.get(&key) {
             return cached.clone();
         }
         if !self.active.insert(key.clone()) {
             self.cycle_cuts += 1;
-            return Some(BTreeMap::new());
+            return Some(ExportTargets::default());
         }
         let cycle_cuts = self.cycle_cuts;
-        let result = self.resolve_routes(&key.0, module, selection, type_only);
+        let result = self.resolve_routes(&key.file, module, selection, type_only);
         self.active.remove(&key);
         // A path pruned by an ancestor may be usable from a different branch.
         if self.cycle_cuts == cycle_cuts && matches!(selection, ExportSelection::Named(_)) {
@@ -1329,7 +1408,7 @@ impl<'a> BarrelResolver<'a> {
         let named = matches!(selection, ExportSelection::Named(_));
         let explicit = matches!(selection, ExportSelection::Named(name)
             if local || routes.iter().any(|route| route.exports.explicitly_exports(name)));
-        let mut resolved = BTreeMap::new();
+        let mut resolved = ExportTargets::default();
         for route in routes {
             let star = route.exports == TypeScriptExports::Star;
             if explicit && star {
@@ -1343,7 +1422,9 @@ impl<'a> BarrelResolver<'a> {
                     self.ctx.workspace(barrel, specifier, route_type_only)
                 } else {
                     ts_relative_target(dir_of(barrel), specifier).and_then(|spec| {
-                        resolve_module(self.ctx.index, barrel, &spec, route_type_only)
+                        self.ctx
+                            .index
+                            .resolve_module(barrel, &spec, route_type_only)
                     })
                 };
                 let mut targets = match target {
@@ -1355,21 +1436,21 @@ impl<'a> BarrelResolver<'a> {
                     None if bare && !self.type_request => {
                         let dest =
                             ImportDestination::External(self.ctx.index.external(specifier.clone()));
-                        BTreeMap::from([(
-                            (dest, source.binding_name().map(str::to_owned)),
-                            (0, None),
-                        )])
+                        ExportTargets::singleton(
+                            ExportOrigin::new(dest, source.binding_name().map(str::to_owned)),
+                            ExportEdge::direct(),
+                        )
                     }
                     None => continue,
                 };
-                if named && star && conflicting_workspace_exports(&resolved, &targets) {
+                if named && star && resolved.conflicts_with(&targets) {
                     return None;
                 }
-                for (depth, hop) in targets.values_mut() {
-                    *depth += 1;
-                    *hop = Some((barrel.to_owned(), route.line));
+                for edge in targets.values_mut() {
+                    edge.depth += 1;
+                    edge.hop = Some((barrel.to_owned(), route.line));
                 }
-                merge_export_targets(&mut resolved, targets, named);
+                resolved.merge(targets, named);
             }
         }
         let exports_known = module.exports_known
@@ -1386,36 +1467,14 @@ impl<'a> BarrelResolver<'a> {
                 .binding_name()
                 .map(|name| module.local_exports.get(name).map_or(name, String::as_str));
             resolved.insert(
-                (
+                ExportOrigin::new(
                     ImportDestination::File(barrel.to_owned()),
                     binding.map(str::to_owned),
                 ),
-                (0, None),
+                ExportEdge::direct(),
             );
         }
         Some(resolved)
-    }
-}
-
-fn conflicting_workspace_exports(left: &ExportTargets, right: &ExportTargets) -> bool {
-    // External star exports are candidates because their exported names aren't indexed.
-    let workspace = |(target, _): &&ExportOrigin| matches!(target, ImportDestination::File(_));
-    let mut left = left.keys().filter(workspace).peekable();
-    let mut right = right.keys().filter(workspace).peekable();
-    left.peek().is_some() && right.peek().is_some() && left.ne(right)
-}
-
-fn merge_export_targets(resolved: &mut ExportTargets, targets: ExportTargets, keep_bindings: bool) {
-    for ((file, binding), target) in targets {
-        let origin = (file, if keep_bindings { binding } else { None });
-        resolved
-            .entry(origin)
-            .and_modify(|entry| {
-                if target.0 < entry.0 {
-                    *entry = target.clone();
-                }
-            })
-            .or_insert(target);
     }
 }
 
@@ -1792,6 +1851,8 @@ pub struct NodeState {
 trait TsCxExt {
     fn external(&self, spec: String) -> ExternalImport;
     fn file_is_esm_package(&self, file: &str) -> bool;
+    fn resolve_module(&self, from_file: &str, target: &str, type_only: bool) -> Option<String>;
+    fn is_type_target(&self, origin: &ExportOrigin) -> bool;
 }
 
 impl TsCxExt for Cx<'_> {
@@ -1807,6 +1868,43 @@ impl TsCxExt for Cx<'_> {
             file,
         )
         .is_some_and(|(_, manifest)| manifest.is_esm)
+    }
+
+    fn resolve_module(&self, from_file: &str, target: &str, type_only: bool) -> Option<String> {
+        visit_ts_candidates(target, type_only, |candidate| {
+            if candidate != from_file
+                && (self.files.contains_production(candidate) || self.has_slot_file(candidate))
+            {
+                std::ops::ControlFlow::Break(candidate.to_owned())
+            } else {
+                std::ops::ControlFlow::Continue(())
+            }
+        })
+    }
+
+    fn is_type_target(&self, origin: &ExportOrigin) -> bool {
+        let ImportDestination::File(file) = &origin.dest else {
+            return false;
+        };
+        let Some(module) = self.file_data(file).filter(|m| m.parsed) else {
+            return false;
+        };
+        if TS_DECLARATION_SUFFIXES
+            .iter()
+            .any(|suffix| file.ends_with(suffix))
+        {
+            return true;
+        }
+        match &origin.binding {
+            Some(name) => module.type_declarations.contains(name),
+            None => {
+                !module.local_exports.is_empty()
+                    && module
+                        .local_exports
+                        .values()
+                        .all(|name| module.type_declarations.contains(name))
+            }
+        }
     }
 }
 
@@ -1871,10 +1969,10 @@ static TYPESCRIPT_META: LanguageMeta = LanguageMeta {
         ],
         auto_ignore_file_suffixes: TS_DECLARATION_SUFFIXES,
         auto_ignore_tool_configs: &[
-            ("typescript", "vite.config"),
-            ("typescript", "vitest.config"),
-            ("typescript", "eslint.config"),
-            ("typescript", ".eslintrc"),
+            core::ToolConfigIgnore::new("typescript", "vite.config"),
+            core::ToolConfigIgnore::new("typescript", "vitest.config"),
+            core::ToolConfigIgnore::new("typescript", "eslint.config"),
+            core::ToolConfigIgnore::new("typescript", ".eslintrc"),
         ],
         ..CoreLanguageConventions::EMPTY
     },
@@ -1992,12 +2090,14 @@ impl core::Language for TypeScriptLang {
 
     fn resolve(&self, cx: &core::ResolveCx<'_, Self>, span: &SymbolSpan) -> ResolutionOutcome {
         let request = ImportResolveCtx::new(cx, span);
-        let (mut result, _) = resolve_request(&request, span.import_ref().unwrap());
+        let mut result = request
+            .resolve_request(span.import_ref().unwrap())
+            .resolution;
         let mut issue = request.issue.take();
         if !result.external.is_empty() {
             let npm = cx.models.get::<NpmModel>();
             if npm.issues.iter().any(|issue| {
-                let (dir, name) = shared_npm::manifest_parts(&issue.path);
+                let (dir, name) = ael_ast::project_model::manifest_parts(&issue.path);
                 dir.is_empty()
                     || enclosing_dirs(&span.file).any(|parent| parent == dir)
                     || (name == "package.json"
@@ -2022,7 +2122,9 @@ impl core::Language for TypeScriptLang {
     ) -> TypeOnlyOrigin {
         let import = span.import_ref().unwrap();
         if import.flags.contains(ImportFlags::EXPLICIT_TYPE_DECL)
-            && resolve_request(&ImportResolveCtx::new(cx, span), import).1
+            && ImportResolveCtx::new(cx, span)
+                .resolve_request(import)
+                .type_only_proven
         {
             TypeOnlyOrigin::ExplicitTypeDeclaration
         } else {
