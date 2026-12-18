@@ -147,7 +147,7 @@ impl<'a> Topic<'a> {
                 } else {
                     ontology.render_compact_index()
                 };
-                section("schema", "schema", markdown)
+                schema_section("schema", (*ontology).clone(), markdown)
             }
             Self::SchemaItem { name, data } => {
                 let markdown = if full {
@@ -155,7 +155,7 @@ impl<'a> Topic<'a> {
                 } else {
                     data.render_compact_templates(ontology, state)
                 };
-                section(name, "schema", markdown)
+                schema_section(name, data, markdown)
             }
             Self::Rules(data) => rules_section("rules", data, !full),
             Self::RuleSelection { name, data } => rules_section(&name, data, false),
@@ -209,6 +209,14 @@ fn section(topic: &str, kind: &str, markdown: String) -> DocSection {
         kind: kind.into(),
         markdown,
         rules: None,
+        schema: None,
+    }
+}
+
+fn schema_section(topic: &str, schema: OntologyReference, markdown: String) -> DocSection {
+    DocSection {
+        schema: Some(schema),
+        ..section(topic, "schema", markdown)
     }
 }
 

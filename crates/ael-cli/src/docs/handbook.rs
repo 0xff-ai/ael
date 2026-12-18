@@ -25,6 +25,11 @@ const CHAPTERS: &[Chapter] = &[
         markdown: include_str!("../../../../handbook/overview.md"),
     },
     Chapter {
+        slug: "facets",
+        summary: "Intent, architecture, behavior, and reasoning, and the 13 core kinds",
+        markdown: include_str!("../../../../handbook/facets.md"),
+    },
+    Chapter {
         slug: "onboarding",
         summary: "Map an existing codebase and check the design against the code",
         markdown: include_str!("../../../../handbook/onboarding.md"),
@@ -38,6 +43,11 @@ const CHAPTERS: &[Chapter] = &[
         slug: "workflow",
         summary: "Review changes, update the pins, set up CI, and plan migrations",
         markdown: include_str!("../../../../handbook/workflow.md"),
+    },
+    Chapter {
+        slug: "agents",
+        summary: "Agent skills, lifecycle hooks, and read-only spec enforcement",
+        markdown: include_str!("../../../../handbook/agents.md"),
     },
 ];
 

@@ -478,3 +478,46 @@ fn kcl_mod_guide_renders_the_init_template_and_the_ignore_lists() {
         );
     }
 }
+
+#[test]
+fn doc_report_schema_sections_populate_structured_ontology() {
+    let full_schema = doc_report(&["schema".to_owned()], false).expect("schema report");
+    let section = &full_schema.sections[0];
+    assert_eq!(section.kind, "schema");
+    let ontology = section
+        .schema
+        .as_ref()
+        .expect("schema section includes structured ontology");
+    assert!(
+        ontology
+            .modules
+            .iter()
+            .any(|m| m.module == "ael.arch" && m.schemas.iter().any(|s| s.name == "Component")),
+        "structured ontology should contain ael.arch::Component"
+    );
+
+    let single = doc_report(&["Component".to_owned()], false).expect("single schema report");
+    let filtered = single.sections[0]
+        .schema
+        .as_ref()
+        .expect("filtered schema section includes structured ontology");
+    assert_eq!(filtered.modules.len(), 1);
+    assert_eq!(filtered.modules[0].schemas.len(), 1);
+    assert_eq!(filtered.modules[0].schemas[0].name, "Component");
+
+    let guide = doc_report(&["overview".to_owned()], false).expect("guide report");
+    assert!(guide.sections[0].schema.is_none());
+}
+
+#[test]
+fn doc_report_resolves_facets_and_agents_handbook_chapters() {
+    for (slug, needle) in [
+        ("facets", "# The four facets"),
+        ("agents", "# Skills and hooks"),
+    ] {
+        let report = doc_report(&[slug.to_owned()], false).expect(slug);
+        assert_eq!(report.sections.len(), 1);
+        assert_eq!(report.sections[0].kind, "guide");
+        assert!(report.sections[0].markdown.starts_with(needle));
+    }
+}

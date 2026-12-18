@@ -528,6 +528,8 @@ impl.Bind(ref.component("store")) {
             ("index", "index"),
         ] {
             let rules = (topic == "rules").then(|| crate::rules_reference(None).unwrap());
+            let schema =
+                (kind == "schema").then(|| crate::reference::ontology().filter(topic).unwrap());
             assert_report_schema(
                 "DocReport",
                 crate::DocReport {
@@ -542,6 +544,7 @@ impl.Bind(ref.component("store")) {
                         kind: kind.into(),
                         markdown: String::new(),
                         rules,
+                        schema,
                     }],
                 },
             );

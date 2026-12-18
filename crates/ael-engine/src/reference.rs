@@ -29,6 +29,9 @@ pub struct DocSection {
     /// The rules behind a `rules` section, as data. Absent for every other kind.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub rules: Option<RulesReference>,
+    /// The KCL ontology and pack schemas behind a `schema` section, as data. Absent for every other kind.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub schema: Option<OntologyReference>,
 }
 
 /// The `ael doc --json` report: the topics asked for, whether `--full` was set, and one section
