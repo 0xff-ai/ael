@@ -2181,3 +2181,191 @@ impl.Bind(ref.component("engine")) { owns = [impl.glob("packages/engine/src/**")
         widened.diff.breaking_changes
     );
 }
+
+#[test]
+fn diff_allows_live_file_preserving_owns_tightening_and_blocks_dropped_files() {
+    let mut repo = TestRepo::new();
+    repo.with_kcl_mod("repo", &[])
+        .spec(
+            "system.k",
+            r#"import ael
+import ael.impl
+import ael.ref
+
+ael.Component("workclass") { title = "Workclass", statement = "Workclass package." }
+impl.Bind(ref.component("workclass")) { owns = [impl.glob("pkg/workclass/**")] }
+
+ael.Component("migrations") { title = "Migrations", statement = "SQL migrations." }
+impl.Bind(ref.component("migrations")) { owns = [impl.glob("migrations/**")] }
+"#,
+        )
+        .write(
+            "pkg/workclass/types.go",
+            "package workclass\nfunc Run() {}\n",
+        )
+        .write("pkg/workclass/README.md", "# docs\n")
+        .write(
+            "pkg/workclass/sub/helper.go",
+            "package sub\nfunc Help() {}\n",
+        )
+        .write("migrations/001.sql", "CREATE TABLE t(id INT);\n")
+        .write("migrations/002.sql", "CREATE TABLE u(id INT);\n");
+    let base = GitRev::parse(repo.commit("base")).unwrap();
+
+    // Tightening `**` -> explicit single-segment globs that preserve all live files is non-breaking
+    // (even when non-source docs like `README.md` sit alongside Go files).
+    repo.spec(
+        "system.k",
+        r#"import ael
+import ael.impl
+import ael.ref
+
+ael.Component("workclass") { title = "Workclass", statement = "Workclass package." }
+impl.Bind(ref.component("workclass")) {
+    owns = [impl.glob("pkg/workclass/*.go"), impl.glob("pkg/workclass/sub/*.go")]
+}
+
+ael.Component("migrations") { title = "Migrations", statement = "SQL migrations." }
+impl.Bind(ref.component("migrations")) { owns = [impl.glob("migrations/*.sql")] }
+"#,
+    );
+    let tightened_rev = GitRev::parse(repo.commit("tighten owns")).unwrap();
+    let mut engine = Engine::new(EngineConfig::new(repo.root())).unwrap();
+    let tightened = engine
+        .diff(&base, &DiffTarget::Revision(tightened_rev.clone()))
+        .unwrap();
+    assert!(
+        !tightened.has_breaking_changes(),
+        "live-file-preserving tightening should not be breaking: {:?}",
+        tightened.diff.breaking_changes
+    );
+
+    // Dropping a still-live asset file (`migrations/002.sql`) remains breaking.
+    repo.spec(
+        "system.k",
+        r#"import ael
+import ael.impl
+import ael.ref
+
+ael.Component("workclass") { title = "Workclass", statement = "Workclass package." }
+impl.Bind(ref.component("workclass")) {
+    owns = [impl.glob("pkg/workclass/*.go"), impl.glob("pkg/workclass/sub/*.go")]
+}
+
+ael.Component("migrations") { title = "Migrations", statement = "SQL migrations." }
+impl.Bind(ref.component("migrations")) { owns = [impl.glob("migrations/001.sql")] }
+"#,
+    );
+    let dropped_asset_rev = GitRev::parse(repo.commit("drop asset")).unwrap();
+    let dropped_asset = engine
+        .diff(&tightened_rev, &DiffTarget::Revision(dropped_asset_rev))
+        .unwrap();
+    assert!(
+        dropped_asset
+            .diff
+            .breaking_changes
+            .iter()
+            .any(|bc| matches!(
+                bc,
+                BreakingChange::FieldChanged { key, field }
+                    if key.to_string() == "component.migrations" && field == "impl.owns"
+            )),
+        "dropping a live asset file must stay breaking: {:?}",
+        dropped_asset.diff.breaking_changes
+    );
+}
+
+#[test]
+fn diff_allows_initial_security_pack_onboarding_and_keeps_post_onboarding_mutations_breaking() {
+    let mut repo = TestRepo::new();
+    repo.with_kcl_mod("repo", &[])
+        .spec(
+            "system.k",
+            r#"import ael
+import ael.impl
+import ael.ref
+
+ael.Component("gateway") { title = "Gateway", statement = "HTTP ingress." }
+ael.State(ref.component("gateway"), "tokens") {
+    title = "Tokens"
+    statement = "Session tokens."
+    form = "store"
+}
+impl.Bind(ref.component("gateway")) { owns = [impl.glob("src/*.ts")] }
+"#,
+        )
+        .write("src/index.ts", "export const handle = () => 1;\n");
+    let base = GitRev::parse(repo.commit("base without security pack")).unwrap();
+
+    // Enable `packs = ["security"]` and attach initial security labels: hardening, non-breaking.
+    repo.with_kcl_mod("repo", &["security"]).spec(
+        "system.k",
+        r#"import ael
+import ael.impl
+import ael.ref
+import packs.security
+
+ael.Component("gateway") { title = "Gateway", statement = "HTTP ingress." }
+ael.State(ref.component("gateway"), "tokens") {
+    title = "Tokens"
+    statement = "Session tokens."
+    form = "store"
+}
+impl.Bind(ref.component("gateway")) { owns = [impl.glob("src/*.ts")] }
+security.Label(ref.component("gateway")) { privilege = "untrusted" }
+security.Label(ref.component("gateway").state("tokens")) { confidentiality = "secret" }
+"#,
+    );
+    let onboard_rev = GitRev::parse(repo.commit("enable security pack")).unwrap();
+    let mut engine = Engine::new(EngineConfig::new(repo.root())).unwrap();
+    let onboard = engine
+        .diff(&base, &DiffTarget::Revision(onboard_rev.clone()))
+        .unwrap();
+    assert!(
+        !onboard.has_breaking_changes(),
+        "initial security pack onboarding should not be breaking: {:?}",
+        onboard.diff.breaking_changes
+    );
+
+    // Once security pack is already active, mutating privilege or confidentiality stays breaking.
+    repo.spec(
+        "system.k",
+        r#"import ael
+import ael.impl
+import ael.ref
+import packs.security
+
+ael.Component("gateway") { title = "Gateway", statement = "HTTP ingress." }
+ael.State(ref.component("gateway"), "tokens") {
+    title = "Tokens"
+    statement = "Session tokens."
+    form = "store"
+}
+impl.Bind(ref.component("gateway")) { owns = [impl.glob("src/*.ts")] }
+security.Label(ref.component("gateway")) { privilege = "privileged" }
+security.Label(ref.component("gateway").state("tokens")) { confidentiality = "public" }
+"#,
+    );
+    let mutated_rev = GitRev::parse(repo.commit("mutate security labels")).unwrap();
+    let mutated = engine
+        .diff(&onboard_rev, &DiffTarget::Revision(mutated_rev))
+        .unwrap();
+    assert!(
+        mutated.diff.breaking_changes.iter().any(|bc| matches!(
+            bc,
+            BreakingChange::FieldChanged { key, field }
+                if key.to_string() == "component.gateway" && field == "security.privilege"
+        )),
+        "post-onboarding privilege change must stay breaking: {:?}",
+        mutated.diff.breaking_changes
+    );
+    assert!(
+        mutated.diff.breaking_changes.iter().any(|bc| matches!(
+            bc,
+            BreakingChange::FieldChanged { key, field }
+                if key.to_string() == "state.gateway::tokens" && field == "security.confidentiality"
+        )),
+        "post-onboarding confidentiality change must stay breaking: {:?}",
+        mutated.diff.breaking_changes
+    );
+}

@@ -792,6 +792,8 @@ impl Engine {
             head.clone(),
             ws_a,
             ws_b,
+            &before_bound,
+            &after_bound,
             drift_res.findings,
             drift_res.pinned_changes,
             |findings| {
