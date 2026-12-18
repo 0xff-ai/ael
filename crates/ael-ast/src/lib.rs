@@ -28,8 +28,9 @@ pub use crate::model::{
     AnchorTarget, DeclDetails, DeclKind, EnabledLanguages, ImportBinding, ImportDestination,
     ImportMention, ImportRef, ImportResolution, ImportRoute, InvalidRepoPath, LabelSpan,
     LanguageCapabilities, LanguageId, LanguageMaturity, LanguageMeta, LineSpan, MappingProvenance,
-    NamedImport, PinScheme, RepoPath, ResolvedExternalImport, ResolvedImportTarget, SchemeHashes,
-    SignatureMode, SourceRootHint, SymbolDetails, SymbolKind, SymbolSpan, TypeOnlyOrigin,
+    NamedImport, PinScheme, ReexportHop, RepoPath, ResolvedExternalImport, ResolvedImportTarget,
+    SchemeHashes, SignatureMode, SourceRootHint, SymbolDetails, SymbolKind, SymbolSpan,
+    TypeOnlyOrigin,
 };
 pub use crate::paths::{
     CompiledGlobSet, EXCLUDED_DIRS, IgnoreFilter, dir_of, escape_glob_path, glob_matches,

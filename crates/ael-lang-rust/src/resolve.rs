@@ -380,7 +380,7 @@ struct RustResolver<'a> {
     index: &'a Context<'a>,
     span: &'a SymbolSpan,
     visited: BTreeSet<(String, RustTargetScope, bool)>,
-    results: BTreeMap<String, Option<(String, usize)>>,
+    results: BTreeMap<String, Option<ael_ast::ReexportHop>>,
 }
 
 impl RustResolver<'_> {
@@ -390,7 +390,7 @@ impl RustResolver<'_> {
         scope: RustScope<'_>,
         is_trailing_glob: bool,
         depth: usize,
-        first_hop: Option<(String, usize)>,
+        first_hop: Option<ael_ast::ReexportHop>,
         barrels: &[String],
     ) {
         let index = self.index;
@@ -436,7 +436,7 @@ impl RustResolver<'_> {
                 let targets = entry.resolve_bases(index);
                 // A cross-crate facade owns the dependency even if it forwards a third crate.
                 if cross_crate && !glob && targets.is_empty() {
-                    self.emit_lib_fallback(crate_root, &None);
+                    self.emit_lib_fallback(crate_root, None);
                 }
                 for base in targets {
                     let LocalBase {
@@ -445,7 +445,7 @@ impl RustResolver<'_> {
                         cross_crate: cross,
                     } = base;
                     if cross_crate && root != crate_root {
-                        self.emit_lib_fallback(crate_root, &None);
+                        self.emit_lib_fallback(crate_root, None);
                         matched = true;
                         continue;
                     }
@@ -467,7 +467,7 @@ impl RustResolver<'_> {
                     let file = &entry.from_file;
                     let hop = first_hop
                         .clone()
-                        .or_else(|| Some((file.clone(), entry.line)));
+                        .or_else(|| Some(ael_ast::ReexportHop::new(file.clone(), entry.line)));
                     let mut via = barrels.to_vec();
                     if (owner != crate_root || cross_crate)
                         && file != span.file.as_str()
@@ -517,7 +517,7 @@ impl RustResolver<'_> {
             RustTargetMatch::SelfOnly => {}
             RustTargetMatch::None => {
                 if cross_crate {
-                    self.emit_lib_fallback(crate_root, &first_hop);
+                    self.emit_lib_fallback(crate_root, first_hop.as_ref());
                 } else if is_trailing_glob && norm_canonical.as_ref() != crate_root {
                     // Bare `use crate::sub::*;` where `sub` itself is an ignored barrel: keep barrels.
                     self.emit_barrels(barrels);
@@ -527,7 +527,7 @@ impl RustResolver<'_> {
     }
 
     // Prefer a diagnostic hop over a direct hit, breaking ties in file and line order.
-    fn emit(&mut self, file: String, hop: Option<(String, usize)>) {
+    fn emit(&mut self, file: String, hop: Option<ael_ast::ReexportHop>) {
         let current = self.results.entry(file).or_default();
         if current.is_none() || (hop.is_some() && hop < *current) {
             *current = hop;
@@ -542,11 +542,11 @@ impl RustResolver<'_> {
         }
     }
 
-    fn emit_lib_fallback(&mut self, crate_root: &str, via_reexport: &Option<(String, usize)>) {
+    fn emit_lib_fallback(&mut self, crate_root: &str, via_reexport: Option<&ael_ast::ReexportHop>) {
         if let Some(file) = self.index.rust_crates().lib_files.get(crate_root)
             && file != self.span.file.as_str()
         {
-            self.emit(file.clone(), via_reexport.clone());
+            self.emit(file.clone(), via_reexport.cloned());
         }
     }
 }

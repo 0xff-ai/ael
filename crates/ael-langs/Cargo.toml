@@ -47,6 +47,7 @@ ael-lang-solidity = { workspace = true, optional = true }
 ael-lang-typescript = { workspace = true, optional = true }
 
 [dev-dependencies]
+ael-testkit.workspace = true
 anyhow.workspace = true
 blake3.workspace = true
 hegeltest.workspace = true

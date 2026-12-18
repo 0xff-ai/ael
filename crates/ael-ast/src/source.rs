@@ -485,7 +485,7 @@ impl std::fmt::Debug for LoweringCache {
 
 impl Default for LoweringCache {
     fn default() -> Self {
-        Self::with_capacity(NonZeroUsize::new(8192).unwrap())
+        Self::with_capacity(const { NonZeroUsize::new(8192).unwrap() })
     }
 }
 

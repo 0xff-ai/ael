@@ -23,7 +23,7 @@ fn cargo_names(#[values(true, false)] manifest_first: bool) {
         let imports = i
             .file_imports(caller)
             .filter(|s| i.resolve_import_targets(s) == [lib]);
-        assert!(imports.map(|s| s.start_line()).eq([line]));
+        assert!(imports.map(ael_ast::SymbolSpan::start_line).eq([line]));
         let mut errors = i.manifest_issues().filter(|e| e.operation == "parse");
         if invalid {
             let e = errors.next().unwrap();

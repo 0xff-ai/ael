@@ -8,7 +8,7 @@ use derive_more::Deref;
 
 use crate::RepoPath;
 use crate::core::id::{LanguageId, ProjectModelId};
-use crate::core::import::ExternalImport;
+use crate::core::import::{ExternalImport, ImportRef};
 use crate::core::project_model::ScopedModels;
 use crate::core::registry::LanguageMeta;
 use crate::model::{
@@ -183,12 +183,22 @@ pub trait Language: Send + Sync + 'static {
         true
     }
 
-    fn resolve(&self, _cx: &ResolveCx<'_, Self>, _span: &SymbolSpan) -> ResolutionOutcome {
+    fn resolve(
+        &self,
+        _cx: &ResolveCx<'_, Self>,
+        _span: &SymbolSpan,
+        _import: &ImportRef,
+    ) -> ResolutionOutcome {
         ResolutionOutcome::default()
     }
 
-    fn resolve_for_scan(&self, cx: &ResolveCx<'_, Self>, span: &SymbolSpan) -> ResolutionOutcome {
-        self.resolve(cx, span)
+    fn resolve_for_scan(
+        &self,
+        cx: &ResolveCx<'_, Self>,
+        span: &SymbolSpan,
+        import: &ImportRef,
+    ) -> ResolutionOutcome {
+        self.resolve(cx, span, import)
     }
 
     /// Whether `resolve` or companion hooks dynamically query `CoreFileView::probe`.
@@ -277,7 +287,10 @@ fn import_routes_changed<L: Language + ?Sized>(
         if delta.is_empty() && !relative {
             continue;
         }
-        let current = lang.resolve(after, span);
+        let (Some(import), Some(old_import)) = (span.import_ref(), old_span.import_ref()) else {
+            return true;
+        };
+        let current = lang.resolve(after, span, import);
         let resolved = &current.resolution;
         if lang.recheck_direct_callers_on_provider_edit()
             && resolved
@@ -291,7 +304,7 @@ fn import_routes_changed<L: Language + ?Sized>(
             return true;
         }
         if !delta.is_empty()
-            && (current != lang.resolve(before, old_span)
+            && (current != lang.resolve(before, old_span, old_import)
                 || lang.import_type_only_origin(after, span)
                     != lang.import_type_only_origin(before, old_span))
         {

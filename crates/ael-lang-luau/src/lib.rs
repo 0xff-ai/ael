@@ -277,7 +277,7 @@ fn byte_string_path(token: &str) -> Option<String> {
                     char::from_u32(value)?
                 }
                 'z' => {
-                    while chars.next_if(|c| c.is_ascii_whitespace()).is_some() {}
+                    while chars.next_if(char::is_ascii_whitespace).is_some() {}
                     continue;
                 }
                 c @ '0'..='9' => {
@@ -326,8 +326,12 @@ impl core::Language for LuauLang {
         )
     }
 
-    fn resolve(&self, cx: &core::ResolveCx<'_, Self>, span: &SymbolSpan) -> ResolutionOutcome {
-        let import = span.import_ref().unwrap();
+    fn resolve(
+        &self,
+        cx: &core::ResolveCx<'_, Self>,
+        span: &SymbolSpan,
+        import: &core::ImportRef,
+    ) -> ResolutionOutcome {
         let mut result = ImportResolution::default();
         if let Some(file) = module_file(cx, &span.file, import) {
             result.add(ImportDestination::File(file), None);

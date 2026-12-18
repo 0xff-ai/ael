@@ -58,11 +58,7 @@ impl ProjectModel for FoundryModel {
             .map(|dir| CoreBuildUnit {
                 root: RepoPath::new(dir),
                 kind: self.build_unit_kind(),
-                inclusion: if dir.is_empty() {
-                    UnitInclusion::Always
-                } else {
-                    UnitInclusion::NeedsProductionSources
-                },
+                inclusion: UnitInclusion::for_root(dir),
                 name: None,
                 exports: Vec::new(),
                 complete: !loaded.is_rejected(dir, "foundry.toml")

@@ -2899,7 +2899,7 @@ fn direct_forbidden_origin_matches_expansion(#[case] components: Vec<(&str, Valu
             graph.component_forbids(source).is_empty(),
             expanded
                 .get(source)
-                .is_none_or(|targets| targets.is_empty()),
+                .is_none_or(std::collections::BTreeMap::is_empty),
             "{source}",
         );
         for target in &keys {

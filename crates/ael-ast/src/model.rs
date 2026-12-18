@@ -108,6 +108,7 @@ impl TryFrom<String> for RepoPath {
 
 impl RepoPath {
     /// Whether `path` is a lossless, normalized repository-relative file path.
+    #[must_use]
     pub fn is_valid(path: &str) -> bool {
         !path.contains(['\0', '\\'])
             && !path.split('/').any(|p| matches!(p, "" | "." | ".."))
@@ -182,12 +183,21 @@ impl Borrow<str> for RepoPath {
     }
 }
 
-impl<T: ?Sized> PartialEq<T> for RepoPath
-where
-    String: PartialEq<T>,
-{
-    fn eq(&self, other: &T) -> bool {
-        self.0.eq(other)
+impl PartialEq<str> for RepoPath {
+    fn eq(&self, other: &str) -> bool {
+        self.0 == other
+    }
+}
+
+impl PartialEq<&str> for RepoPath {
+    fn eq(&self, other: &&str) -> bool {
+        self.0 == *other
+    }
+}
+
+impl PartialEq<String> for RepoPath {
+    fn eq(&self, other: &String) -> bool {
+        self.0 == *other
     }
 }
 
@@ -367,15 +377,15 @@ impl TryFrom<u32> for PinScheme {
 /// Digests carried together so cached declarations can serve either pin scheme.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct SchemeHashes {
-    v1: Option<blake3::Hash>,
-    v2_override: Option<blake3::Hash>,
+    legacy: Option<blake3::Hash>,
+    contract_override: Option<blake3::Hash>,
 }
 
 impl Ord for SchemeHashes {
     fn cmp(&self, other: &Self) -> std::cmp::Ordering {
-        [self.v1, self.v2_override]
+        [self.legacy, self.contract_override]
             .map(|h| h.map(|h| *h.as_bytes()))
-            .cmp(&[other.v1, other.v2_override].map(|h| h.map(|h| *h.as_bytes())))
+            .cmp(&[other.legacy, other.contract_override].map(|h| h.map(|h| *h.as_bytes())))
     }
 }
 impl PartialOrd for SchemeHashes {
@@ -387,8 +397,8 @@ impl PartialOrd for SchemeHashes {
 impl SchemeHashes {
     pub fn for_scheme(&self, scheme: PinScheme) -> Option<&blake3::Hash> {
         match scheme {
-            PinScheme::Legacy => self.v1.as_ref(),
-            PinScheme::Contract => self.v2_override.as_ref().or(self.v1.as_ref()),
+            PinScheme::Legacy => self.legacy.as_ref(),
+            PinScheme::Contract => self.contract_override.as_ref().or(self.legacy.as_ref()),
         }
     }
 }
@@ -406,21 +416,24 @@ impl Signature {
         mode: SignatureMode,
         contract: impl FnOnce() -> String,
     ) -> Self {
-        let v2_override =
+        let contract_override =
             (mode != SignatureMode::Header).then(|| blake3::Hash::from_hex(contract()).unwrap());
-        Self::from_hash(text, mode, v2_override)
+        Self::from_hash(text, mode, contract_override)
     }
 
     fn from_hash(
         text: Option<String>,
         mode: SignatureMode,
-        v2_override: Option<blake3::Hash>,
+        contract_override: Option<blake3::Hash>,
     ) -> Self {
-        let v1 = text.as_ref().map(|text| blake3::hash(text.as_bytes()));
+        let legacy = text.as_ref().map(|text| blake3::hash(text.as_bytes()));
         Self {
             text,
             mode,
-            hashes: SchemeHashes { v1, v2_override },
+            hashes: SchemeHashes {
+                legacy,
+                contract_override,
+            },
         }
     }
 }
@@ -463,12 +476,29 @@ pub struct ImportBinding {
     pub is_reexport: bool,
 }
 
-/// Resolved import destination file plus optional first re-export hop (`(file, line)`) for
-/// diagnostic explanation when an import traversed a re-export.
+/// First re-export hop traversed when resolving an import, for diagnostic explanation.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct ReexportHop {
+    pub file: String,
+    pub line: usize,
+}
+
+impl ReexportHop {
+    #[must_use]
+    pub fn new(file: impl Into<String>, line: usize) -> Self {
+        Self {
+            file: file.into(),
+            line,
+        }
+    }
+}
+
+/// Resolved import destination file plus optional first re-export hop for diagnostic explanation
+/// when an import traversed a re-export.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub struct ResolvedImportTarget {
     pub file: String,
-    pub via_reexport: Option<(String, usize)>,
+    pub via_reexport: Option<ReexportHop>,
 }
 
 /// Origin-level type-only evidence for an import (never conflated with forwarding hops).
@@ -501,7 +531,7 @@ pub struct NamedImport<'a> {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ResolvedExternalImport {
     pub import: ExternalImport,
-    pub via_reexport: Option<(String, usize)>,
+    pub via_reexport: Option<ReexportHop>,
 }
 
 /// A configured directory satisfied a request that could also name an external component.
@@ -593,7 +623,7 @@ impl ImportResolution {
         })
     }
 
-    pub fn add(&mut self, destination: ImportDestination, via_reexport: Option<(String, usize)>) {
+    pub fn add(&mut self, destination: ImportDestination, via_reexport: Option<ReexportHop>) {
         match destination {
             ImportDestination::File(file) => {
                 self.files.push(ResolvedImportTarget { file, via_reexport });

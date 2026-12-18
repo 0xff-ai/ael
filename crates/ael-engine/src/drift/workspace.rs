@@ -526,7 +526,7 @@ impl BoundWorkspace<'_> {
             if self.repo_root().is_some()
                 && !pins
                     .as_ref()
-                    .is_err_and(|e| e.is::<crate::spec_fs::UnsupportedPinScheme>())
+                    .is_err_and(anyhow::Error::is::<crate::spec_fs::UnsupportedPinScheme>)
                 && let Err(err) = self.check_base_code_drift(
                     base,
                     ignore,

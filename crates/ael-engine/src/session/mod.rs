@@ -1480,11 +1480,11 @@ impl BoundWorkspace<'_> {
                 );
             }
         }
-        let mut issues = BTreeMap::new();
+        let mut issues: BTreeMap<(&str, &str), Vec<&str>> = BTreeMap::new();
         for issue in index.manifest_issues() {
             issues
                 .entry((issue.path.as_str(), issue.operation))
-                .or_insert_with(Vec::new)
+                .or_default()
                 .push(issue.message.as_str());
         }
         for ((file, operation), messages) in issues {
@@ -1680,12 +1680,12 @@ impl PinDelta {
         new: Option<&BTreeMap<String, V>>,
         changed: impl Fn(&V, &V) -> bool,
     ) {
-        let mut keys: BTreeSet<&String> = BTreeSet::new();
+        let mut keys: BTreeSet<&str> = BTreeSet::new();
         if let Some(m) = old {
-            keys.extend(m.keys());
+            keys.extend(m.keys().map(String::as_str));
         }
         if let Some(m) = new {
-            keys.extend(m.keys());
+            keys.extend(m.keys().map(String::as_str));
         }
         for k in keys {
             let change = match (old.and_then(|m| m.get(k)), new.and_then(|m| m.get(k))) {

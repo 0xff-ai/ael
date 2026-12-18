@@ -149,8 +149,8 @@ name = "ael-lang-csharp"
 version = "0.3.0"
 dependencies = [
  "ael-ast",
+ "ael-testkit",
  "rstest",
- "tempfile",
  "tree-sitter",
  "tree-sitter-c-sharp",
 ]
@@ -169,8 +169,8 @@ name = "ael-lang-gdscript"
 version = "0.3.0"
 dependencies = [
  "ael-ast",
+ "ael-testkit",
  "rstest",
- "tempfile",
  "tree-sitter",
  "tree-sitter-gdscript",
 ]
@@ -192,7 +192,7 @@ name = "ael-lang-java"
 version = "0.3.0"
 dependencies = [
  "ael-ast",
- "tempfile",
+ "ael-testkit",
  "tree-sitter",
  "tree-sitter-java",
 ]
@@ -202,8 +202,8 @@ name = "ael-lang-luau"
 version = "0.3.0"
 dependencies = [
  "ael-ast",
+ "ael-testkit",
  "rstest",
- "tempfile",
  "tree-sitter",
  "tree-sitter-luau",
 ]
@@ -245,10 +245,10 @@ version = "0.3.0"
 dependencies = [
  "ael-ast",
  "ael-project-npm",
+ "ael-testkit",
  "blake3",
  "rstest",
  "serde",
- "tempfile",
  "toml 1.2.3+spec-1.1.0",
  "tree-sitter",
  "tree-sitter-solidity",
@@ -283,6 +283,7 @@ dependencies = [
  "ael-lang-rust",
  "ael-lang-solidity",
  "ael-lang-typescript",
+ "ael-testkit",
  "anyhow",
  "blake3",
  "hegeltest",

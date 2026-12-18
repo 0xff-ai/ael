@@ -8,6 +8,7 @@ use std::sync::Arc;
 
 use crate::RepoPath;
 use crate::core::id::{LanguageId, ProjectModelId};
+use crate::core::import::ImportRef;
 use crate::core::language::Language;
 use crate::core::project_model::{ProjectModel, ProjectModels};
 use crate::model::{LanguageCapabilities, LanguageMaturity};
@@ -633,8 +634,13 @@ pub(crate) trait ErasedLang: Any + Send + Sync {
         after: SlotView,
         delta: &LanguageDelta,
     ) -> Impact;
-    fn resolve(&self, v: SlotView, item: &SymbolSpan) -> ResolutionOutcome;
-    fn resolve_for_scan(&self, v: SlotView, item: &SymbolSpan) -> ResolutionOutcome;
+    fn resolve(&self, v: SlotView, item: &SymbolSpan, import: &ImportRef) -> ResolutionOutcome;
+    fn resolve_for_scan(
+        &self,
+        v: SlotView,
+        item: &SymbolSpan,
+        import: &ImportRef,
+    ) -> ResolutionOutcome;
     fn probes_during_resolve(&self) -> bool;
     fn probe_candidates(&self, v: SlotView, item: &SymbolSpan) -> Vec<String>;
     fn import_names(&self, v: SlotView, item: &SymbolSpan) -> Option<BTreeSet<String>>;
@@ -730,11 +736,16 @@ impl<L: Language> ErasedLang for LangSlot<L> {
         self.lang
             .impact_since(&old.cx(before), &self.cx(after), delta)
     }
-    fn resolve(&self, v: SlotView, item: &SymbolSpan) -> ResolutionOutcome {
-        self.lang.resolve(&self.cx(v), item)
+    fn resolve(&self, v: SlotView, item: &SymbolSpan, import: &ImportRef) -> ResolutionOutcome {
+        self.lang.resolve(&self.cx(v), item, import)
     }
-    fn resolve_for_scan(&self, v: SlotView, item: &SymbolSpan) -> ResolutionOutcome {
-        self.lang.resolve_for_scan(&self.cx(v), item)
+    fn resolve_for_scan(
+        &self,
+        v: SlotView,
+        item: &SymbolSpan,
+        import: &ImportRef,
+    ) -> ResolutionOutcome {
+        self.lang.resolve_for_scan(&self.cx(v), item, import)
     }
     fn probes_during_resolve(&self) -> bool {
         self.lang.probes_during_resolve()

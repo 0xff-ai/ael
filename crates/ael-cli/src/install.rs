@@ -166,7 +166,7 @@ fn open_config_dir(path: &Path, create: bool) -> rustix::io::Result<OwnedFd> {
     debug_assert_eq!(root, Component::RootDir);
     let mut dir = open(root.as_os_str(), flags, Mode::empty())?;
     // Walk the resolved destination by descriptor so a swapped parent cannot redirect the write.
-    for name in components.map(|component| component.as_os_str()) {
+    for name in components.map(Component::as_os_str) {
         dir = match openat(&dir, name, flags, Mode::empty()) {
             Err(Errno::NOENT) if create => {
                 match mkdirat(&dir, name, Mode::from_raw_mode(0o777)) {

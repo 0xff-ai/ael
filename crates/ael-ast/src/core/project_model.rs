@@ -68,6 +68,17 @@ pub enum UnitInclusion {
     NeedsProductionSources,
 }
 
+impl UnitInclusion {
+    #[must_use]
+    pub const fn for_root(dir: &str) -> Self {
+        if dir.is_empty() {
+            Self::Always
+        } else {
+            Self::NeedsProductionSources
+        }
+    }
+}
+
 /// Neutral build unit emitted by a [`ProjectModel`] carrying its open wire `kind`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct CoreBuildUnit {
@@ -135,12 +146,20 @@ impl<T> ModelLoad<T> {
         loaded
     }
 
+    #[must_use]
     pub fn is_rejected(&self, dir: &str, name: &str) -> bool {
         let path = manifest_path(dir, name);
         matches!(
             self.statuses.get(path.as_str()),
             Some(ManifestStatus::Rejected { .. })
         )
+    }
+
+    #[must_use]
+    pub fn has_issue_in_dir(&self, dir: &str) -> bool {
+        self.issues.iter().any(|issue| {
+            RepoPath::is_valid(&issue.path) && crate::paths::dir_of(&issue.path) == dir
+        })
     }
 
     pub fn fingerprint(&self) -> [u8; 32]

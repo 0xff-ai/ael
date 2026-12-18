@@ -152,9 +152,8 @@ pub struct DiffReport {
     pub unmatched_waivers: Vec<UnusedWaiver>,
 }
 
-fn normalize_source_root_list(roots: Option<&Vec<String>>) -> Vec<String> {
+fn normalize_source_root_list(roots: Option<&[String]>) -> Vec<String> {
     roots
-        .map(Vec::as_slice)
         .unwrap_or_default()
         .iter()
         .map(|raw| {
@@ -172,8 +171,8 @@ fn source_root_changes(base: &IndexSettings, head: &IndexSettings) -> Vec<Breaki
         .collect();
     let mut changes = Vec::new();
     for resolver in resolvers {
-        let before = normalize_source_root_list(base.source_roots.get(resolver));
-        let after = normalize_source_root_list(head.source_roots.get(resolver));
+        let before = normalize_source_root_list(base.source_roots.get(resolver).map(Vec::as_slice));
+        let after = normalize_source_root_list(head.source_roots.get(resolver).map(Vec::as_slice));
         if before == after {
             continue;
         }

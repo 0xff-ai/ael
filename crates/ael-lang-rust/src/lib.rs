@@ -1359,8 +1359,12 @@ impl core::Language for RustLang {
     fn remove(&self, state: &mut RustState, _: &RepoPath, _: Tier, _: &RustFileRouting) {
         *state = RustState::default();
     }
-    fn resolve(&self, cx: &Context<'_>, span: &SymbolSpan) -> ResolutionOutcome {
-        let import = span.import_ref().unwrap();
+    fn resolve(
+        &self,
+        cx: &Context<'_>,
+        span: &SymbolSpan,
+        import: &ImportRef,
+    ) -> ResolutionOutcome {
         if import.data::<RustImportData>() == Some(&RustImportData::File) {
             let raw = &import.specifier;
             let mut result = ImportResolution::default();
@@ -1382,8 +1386,13 @@ impl core::Language for RustLang {
         outcome.resolution.into()
     }
 
-    fn resolve_for_scan(&self, cx: &Context<'_>, span: &SymbolSpan) -> ResolutionOutcome {
-        let mut outcome = self.resolve(cx, span);
+    fn resolve_for_scan(
+        &self,
+        cx: &Context<'_>,
+        span: &SymbolSpan,
+        import: &ImportRef,
+    ) -> ResolutionOutcome {
+        let mut outcome = self.resolve(cx, span, import);
         let resolution = &mut outcome.resolution;
         if !resolution.external.is_empty()
             && let Some(path) = import_path(span)

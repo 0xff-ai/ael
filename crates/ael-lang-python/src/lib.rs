@@ -99,8 +99,13 @@ impl core::Language for PythonLang {
         state.python_providers.take();
     }
 
-    fn resolve(&self, cx: &ResolveCx<'_, Self>, span: &SymbolSpan) -> ResolutionOutcome {
-        let target = span.import_ref().unwrap().data::<PythonImport>().unwrap();
+    fn resolve(
+        &self,
+        cx: &ResolveCx<'_, Self>,
+        span: &SymbolSpan,
+        import: &core::ImportRef,
+    ) -> ResolutionOutcome {
+        let target = import.data::<PythonImport>().unwrap();
         resolve(cx, &span.file, target, span).into()
     }
 
@@ -1113,7 +1118,7 @@ fn resolve(
     let mut resolution = ImportResolution::default();
     for (destination, hop) in resolver.follow(from, import, selection, &uses, true) {
         if !matches!(&destination, ImportDestination::File(file) if file == from) {
-            resolution.add(destination, hop.map(|h| (h.file, h.line)));
+            resolution.add(destination, hop);
         }
     }
     // TYPE_CHECKING suppresses external dependencies only.
@@ -1138,11 +1143,7 @@ struct PythonImportRequest {
     uses: Uses,
 }
 
-#[derive(Clone, PartialEq, Eq, PartialOrd, Ord)]
-struct ReexportHop {
-    file: String,
-    line: usize,
-}
+use ael_ast::model::ReexportHop;
 
 #[derive(Clone, Default)]
 struct PythonTargets(BTreeMap<ImportDestination, Option<ReexportHop>>);
@@ -1527,7 +1528,7 @@ impl PythonCxExt for ResolveCx<'_, PythonLang> {
     /// Group by final module name so advisory suffix lookups do not scan every file per import.
     fn candidates(&self) -> &BTreeMap<String, Vec<String>> {
         self.python_candidates.get_or_init(|| {
-            let mut candidates = BTreeMap::new();
+            let mut candidates: BTreeMap<String, Vec<String>> = BTreeMap::new();
             for (file, _, _) in self.slot_files() {
                 let module = file
                     .strip_suffix("/__init__.py")
@@ -1536,7 +1537,7 @@ impl PythonCxExt for ResolveCx<'_, PythonLang> {
                 let name = module.rsplit('/').next().unwrap();
                 candidates
                     .entry(name.to_owned())
-                    .or_insert_with(Vec::new)
+                    .or_default()
                     .push(file.to_owned());
             }
             candidates
@@ -1549,7 +1550,7 @@ impl PythonCxExt for ResolveCx<'_, PythonLang> {
     fn providers(&self) -> &BTreeMap<String, BTreeSet<(String, String)>> {
         self.python_providers.get_or_init(|| {
             let projects = &self.models.get::<PyProjectModel>().data.0;
-            let mut providers = BTreeMap::new();
+            let mut providers: BTreeMap<String, BTreeSet<(String, String)>> = BTreeMap::new();
             for (file, _, _) in self.slot_files() {
                 for root in core::enclosing_dirs(file).filter(|dir| !dir.is_empty()) {
                     let rest = &file[root.len() + 1..];
@@ -1563,7 +1564,7 @@ impl PythonCxExt for ResolveCx<'_, PythonLang> {
                     {
                         providers
                             .entry(head.to_owned())
-                            .or_insert_with(BTreeSet::new)
+                            .or_default()
                             .insert((project.to_owned(), root.to_owned()));
                     }
                 }

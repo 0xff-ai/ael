@@ -346,8 +346,12 @@ impl core::Language for CSharpLang {
         )
     }
 
-    fn resolve(&self, cx: &core::ResolveCx<'_, Self>, span: &SymbolSpan) -> ResolutionOutcome {
-        let import = span.import_ref().unwrap();
+    fn resolve(
+        &self,
+        cx: &core::ResolveCx<'_, Self>,
+        _span: &SymbolSpan,
+        import: &ImportRef,
+    ) -> ResolutionOutcome {
         let files = namespace_files(cx, import);
         let mut result = ImportResolution::default();
         if files.is_empty() {

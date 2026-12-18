@@ -124,7 +124,7 @@ fn enclosing_scope(node: Node<'_>, src: &[u8]) -> Option<EnclosingScope> {
 }
 
 impl CudaLang {
-    fn extract_symbols_from_tree(&self, path: &Path, source: &str, tree: &Tree) -> Vec<SymbolSpan> {
+    fn extract_symbols_from_tree(self, path: &Path, source: &str, tree: &Tree) -> Vec<SymbolSpan> {
         let is_test = path_is_test_or_bench(path);
         let bytes = source.as_bytes();
         let mut out = SpanBuilder::new(

@@ -84,10 +84,15 @@ impl core::Language for GoLang {
         )
     }
 
-    fn resolve(&self, cx: &ResolveCx<'_, Self>, span: &SymbolSpan) -> ResolutionOutcome {
+    fn resolve(
+        &self,
+        cx: &ResolveCx<'_, Self>,
+        span: &SymbolSpan,
+        import: &core::ImportRef,
+    ) -> ResolutionOutcome {
         let model = cx.models.get::<GoModModel>();
         let module = core::nearest_in_dir(&model.data.go_modules, &span.file);
-        let path = &span.import_ref().unwrap().specifier;
+        let path = &import.specifier;
         let files = model.data.lookup_package(cx, &span.file, path);
         if module.is_some_and(|(_, m)| m.module.is_none())
             || (files.is_empty()

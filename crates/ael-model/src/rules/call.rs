@@ -21,7 +21,12 @@ impl RuleRunner<'_> {
                 .entities
                 .get(&cmp_src)
                 .and_then(Entity::as_component)
-                .map(|c| c.uses.iter().map(|u| u.key()).collect())
+                .map(|c| {
+                    c.uses
+                        .iter()
+                        .map(super::super::entity::ComponentUse::key)
+                        .collect()
+                })
                 .unwrap_or_default();
 
             for callee_ref in &op.calls {

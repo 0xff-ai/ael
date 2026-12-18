@@ -91,7 +91,7 @@ fn extract_symbols(path: &Path, source: &str, tree: &Tree) -> Vec<SymbolSpan> {
         source,
     );
 
-    let path_is_test = SOLIDITY_META.is_test_path(path);
+    let path_is_test = META.is_test_path(path);
     let query = &*QUERY;
     let src = source.as_bytes();
     let mut cursor = QueryCursor::new();
@@ -337,7 +337,7 @@ fn claimed(target: Option<ImportDestination>) -> ControlFlow<ResolutionOutcome> 
 }
 
 fn external(spec: &str, package: Option<String>) -> ImportDestination {
-    let ext = core::ExternalImport::new(SOLIDITY_META.id, spec, |ext, name| {
+    let ext = core::ExternalImport::new(ID, spec, |ext, name| {
         slash_prefix_matches(ext.specifier(), name)
             || ext
                 .resolved_package()
@@ -696,7 +696,7 @@ fn remapping_context_matches(context: Option<&str>, rel_importer: &str) -> Optio
 
 fn core_import(raw: String) -> ImportRef {
     let relative = raw.starts_with("./") || raw.starts_with("../");
-    let import = core::ImportRef::simple(SOLIDITY_META.id, raw);
+    let import = core::ImportRef::simple(ID, raw);
     if relative {
         import.with_flags(core::ImportFlags::RELATIVE)
     } else {
@@ -710,14 +710,15 @@ pub fn register(b: &mut RegistryBuilder) {
     b.language(SolidityLang);
 }
 
-static SOLIDITY_META: LanguageMeta = LanguageMeta {
+pub const ID: core::LanguageId = core::LanguageId::new("solidity");
+pub static META: LanguageMeta = LanguageMeta {
     conventions: CoreLanguageConventions {
         test_globs: &["**/*.t.sol"],
         sibling_test_suffixes: &[".t"],
         auto_ignore_tool_configs: &[core::ToolConfigIgnore::new("typescript", "hardhat.config")],
         ..CoreLanguageConventions::EMPTY
     },
-    id: core::LanguageId::new("solidity"),
+    id: ID,
     exact_filenames: &[],
     collapse_build_variants: false,
     display_name: "Solidity",
@@ -742,7 +743,7 @@ static SOLIDITY_META: LanguageMeta = LanguageMeta {
 
 impl core::Language for SolidityLang {
     fn meta(&self) -> &'static LanguageMeta {
-        &SOLIDITY_META
+        &META
     }
 
     fn watches_provider(&self, _: Option<core::LanguageId>) -> bool {
@@ -776,7 +777,7 @@ impl core::Language for SolidityLang {
         core::lower_tree(
             file,
             bytes,
-            &SOLIDITY_META,
+            &META,
             &tree_sitter_solidity::LANGUAGE.into(),
             self.syntax(),
             Default::default,
@@ -784,7 +785,12 @@ impl core::Language for SolidityLang {
         )
     }
 
-    fn resolve(&self, cx: &Cx<'_>, span: &SymbolSpan) -> ResolutionOutcome {
-        resolve_import(cx, &span.file, &span.import_ref().unwrap().specifier)
+    fn resolve(
+        &self,
+        cx: &Cx<'_>,
+        span: &SymbolSpan,
+        import: &core::ImportRef,
+    ) -> ResolutionOutcome {
+        resolve_import(cx, &span.file, &import.specifier)
     }
 }

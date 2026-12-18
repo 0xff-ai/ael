@@ -243,8 +243,12 @@ impl core::Language for JavaLang {
         )
     }
 
-    fn resolve(&self, cx: &core::ResolveCx<'_, Self>, span: &SymbolSpan) -> ResolutionOutcome {
-        let import = span.import_ref().unwrap();
+    fn resolve(
+        &self,
+        cx: &core::ResolveCx<'_, Self>,
+        span: &SymbolSpan,
+        import: &core::ImportRef,
+    ) -> ResolutionOutcome {
         let request = import.data::<JavaImport>().unwrap();
         let path = import.specifier.as_str();
         let targets = match (request.is_static, path.rsplit_once('.')) {

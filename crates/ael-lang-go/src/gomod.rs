@@ -109,14 +109,8 @@ impl ProjectModel for GoModModel {
                 root: RepoPath::new(dir),
                 name: item.module.clone(),
                 exports: vec![],
-                complete: !loaded.issues.iter().any(|issue| {
-                    RepoPath::is_valid(&issue.path) && ael_ast::paths::dir_of(&issue.path) == dir
-                }),
-                inclusion: if dir.is_empty() {
-                    UnitInclusion::Always
-                } else {
-                    UnitInclusion::NeedsProductionSources
-                },
+                complete: !loaded.has_issue_in_dir(dir),
+                inclusion: UnitInclusion::for_root(dir),
             })
             .collect()
     }

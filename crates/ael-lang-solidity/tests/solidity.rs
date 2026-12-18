@@ -2,8 +2,7 @@
 //! label scoping, test classification, and import resolution.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::sync::LazyLock;
 
 use ael_ast::{
@@ -17,28 +16,7 @@ static REGISTRY: LazyLock<Registry> = LazyLock::new(|| {
     b.build()
 });
 
-struct TestRepo(tempfile::TempDir);
-
-impl TestRepo {
-    fn non_git() -> Self {
-        Self(tempfile::tempdir().unwrap())
-    }
-    fn root(&self) -> &Path {
-        self.0.path()
-    }
-    fn path(&self, file: &str) -> PathBuf {
-        self.root().join(file)
-    }
-    fn write(&self, file: &str, body: &str) -> &Self {
-        let path = self.path(file);
-        fs::create_dir_all(path.parent().unwrap()).unwrap();
-        fs::write(path, body).unwrap();
-        self
-    }
-    fn remove(&self, file: &str) {
-        fs::remove_file(self.path(file)).unwrap();
-    }
-}
+use ael_testkit::TestRepo;
 
 fn extract_symbols(path: &Path, source: &str) -> Vec<SymbolSpan> {
     REGISTRY.extract_symbols(path, source)

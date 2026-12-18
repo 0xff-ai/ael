@@ -68,8 +68,13 @@ impl core::Language for CLang {
         )
     }
 
-    fn resolve(&self, cx: &ResolveCx<'_, Self>, span: &SymbolSpan) -> ResolutionOutcome {
-        let target = span.import_ref().unwrap().data::<Include>().unwrap();
+    fn resolve(
+        &self,
+        cx: &ResolveCx<'_, Self>,
+        span: &SymbolSpan,
+        import: &core::ImportRef,
+    ) -> ResolutionOutcome {
+        let target = import.data::<Include>().unwrap();
         walk(cx, &span.file, target).into()
     }
 
@@ -262,11 +267,14 @@ fn walk(index: &ResolveCx<'_, CLang>, from: &str, header: &Include) -> ImportRes
     // Breadth-first traversal retains the first source-order hop among equally short routes.
     let mut visited = BTreeSet::from([from.to_owned(), first.clone()]);
     let mut external = BTreeSet::new();
-    let mut pending = VecDeque::from([(first, None)]);
+    let mut pending = VecDeque::from([(first, None::<ael_ast::ReexportHop>)]);
     while let Some((file, hop)) = pending.pop_front() {
         let mut forwards = false;
         for include in index.file_data(&file).unwrap() {
-            let first_hop = || hop.clone().unwrap_or_else(|| (file.clone(), include.line));
+            let first_hop = || {
+                hop.clone()
+                    .unwrap_or_else(|| ael_ast::ReexportHop::new(file.clone(), include.line))
+            };
             match resolve_header(index, &file, include, &mut resolution.mappings) {
                 Some(ImportDestination::File(next)) => {
                     forwards = true;

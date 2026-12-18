@@ -4,7 +4,7 @@ use ael_ast::{
         CoreBuildUnit, ManifestFiles, ModelLoad, NameCandidate, ProjectModel, ProjectModelId,
         UnitInclusion,
     },
-    project_model::{LoadInput, ManifestIssue, ManifestPattern, ManifestStatus},
+    project_model::{LoadInput, ManifestIssue, ManifestPattern, ManifestStatus, manifest_parts},
 };
 use cargo_toml::{Dependency, Value};
 use globset::{GlobBuilder, GlobSet, GlobSetBuilder};
@@ -16,10 +16,6 @@ use std::{
 
 pub const CARGO_MODEL_ID: ProjectModelId = ProjectModelId::new("cargo");
 pub struct CargoModel;
-
-fn manifest_dir(path: &str) -> &str {
-    path.rsplit_once('/').map_or("", |(dir, _)| dir)
-}
 
 impl ProjectModel for CargoModel {
     type Loaded = CargoData;
@@ -59,7 +55,7 @@ impl ProjectModel for CargoModel {
             .keys()
             .filter(|p| RepoPath::is_valid(p))
             .filter_map(|path| {
-                let dir = manifest_dir(path);
+                let dir = manifest_parts(path).0;
                 (dir.is_empty()
                     || data.members.contains(dir)
                         && data.workspace_roots.get(dir).is_some_and(String::is_empty))
@@ -95,7 +91,7 @@ impl Parsed {
             .flatten();
         let manifest = RepoPath::parse(path)
             .map_err(|e| e.to_string())
-            .and_then(|_| parse_cargo_manifest(manifest_dir(path), bytes));
+            .and_then(|_| parse_cargo_manifest(manifest_parts(path).0, bytes));
         Self { manifest, name }
     }
 }
@@ -134,7 +130,7 @@ impl CargoLoadExt for ModelLoad<CargoData> {
         if path.as_str() == "Cargo.toml" {
             self.data.root_name.clone_from(&parsed.name);
         }
-        let dir = manifest_dir(path).to_owned();
+        let dir = manifest_parts(path).0.to_owned();
         match &parsed.manifest {
             Ok(m) => {
                 self.data.cargo_manifests.insert(dir, m.clone());
@@ -194,7 +190,7 @@ impl CargoLoadExt for ModelLoad<CargoData> {
             if !matches!(status, ManifestStatus::Parsed) {
                 continue;
             }
-            let dir = manifest_dir(path);
+            let dir = manifest_parts(path).0;
             if let Err(message) = self.data.validate_package(dir) {
                 self.issues.push(ManifestIssue {
                     path: path.clone(),

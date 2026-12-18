@@ -1054,7 +1054,7 @@ impl<'a> GitRepo<'a> {
         let Some(tree) = self.ael_tree(&repo, rev.as_str())? else {
             return Ok(None);
         };
-        for name in [PINS_FILENAME, "ael.lock"] {
+        for name in [PINS_FILENAME, crate::spec_fs::LEGACY_PINS_FILENAME] {
             let Some(entry) = tree.lookup_entry_by_path(name)? else {
                 continue;
             };
@@ -1690,7 +1690,7 @@ impl GitRepo<'_> {
             let Ok(commit) = repo.find_commit(oid) else {
                 break;
             };
-            let next_parent = commit.parent_ids().next().map(|id| id.detach());
+            let next_parent = commit.parent_ids().next().map(gix::Id::detach);
             let Ok(commit_root_tree) = commit.tree() else {
                 cursor = next_parent;
                 continue;

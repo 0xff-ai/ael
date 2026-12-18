@@ -54,15 +54,15 @@ fn review_names(report: &DiffReport) -> BTreeMap<&EntityKey, String> {
 }
 
 fn field_delta(field: &FieldChange) -> String {
-    fn values(value: &Option<Value>) -> &[Value] {
+    fn values(value: Option<&Value>) -> &[Value] {
         match value {
             Some(Value::Array(items)) => items,
             Some(item) => std::slice::from_ref(item),
             None => &[],
         }
     }
-    let before = values(&field.before);
-    let after = values(&field.after);
+    let before = values(field.before.as_ref());
+    let after = values(field.after.as_ref());
     let difference = |a: &[Value], b: &[Value]| {
         a.iter()
             .filter(|v| !b.contains(v))

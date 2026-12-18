@@ -182,8 +182,12 @@ impl core::Language for GdScriptLang {
         )
     }
 
-    fn resolve(&self, cx: &core::ResolveCx<'_, Self>, span: &SymbolSpan) -> ResolutionOutcome {
-        let import = span.import_ref().unwrap();
+    fn resolve(
+        &self,
+        cx: &core::ResolveCx<'_, Self>,
+        span: &SymbolSpan,
+        import: &core::ImportRef,
+    ) -> ResolutionOutcome {
         let files = if import.flags.contains(core::ImportFlags::RELATIVE) {
             resource_files(cx, &span.file, &import.specifier)
         } else {

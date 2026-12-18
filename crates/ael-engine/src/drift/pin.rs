@@ -10,6 +10,7 @@ use ael_model::{
     Pinfile, PinnedEntity, PinnedFile, PinnedLabel, PinnedSignature, PinnedSymbol, Rule, SourceLoc,
     SymbolRef, VerifierRef,
 };
+use itertools::Itertools;
 
 use crate::bound::{AnchorResolution, BoundWorkspace};
 use crate::drift::PinnedChangeKind;
@@ -206,16 +207,13 @@ pub(crate) fn find_pinned_symbol<'a, V: PinnedInFile>(
     if let Some(exact) = pinned_map.get_key_value(canonical) {
         return Some(exact);
     }
-    let matches: Vec<(&String, &V)> = pinned_map
+    pinned_map
         .iter()
         .filter(|(pinned_canonical, pinned_sym)| {
             span.is_relocated_from(pinned_canonical, pinned_sym.pinned_file())
         })
-        .collect();
-    match matches.as_slice() {
-        [single] => Some(*single),
-        _ => None,
-    }
+        .exactly_one()
+        .ok()
 }
 
 pub(crate) fn pin_symbol(span: &SymbolSpan, scheme: u32) -> (String, PinnedSymbol) {

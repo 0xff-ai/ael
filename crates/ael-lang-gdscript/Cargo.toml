@@ -12,8 +12,8 @@ tree-sitter.workspace = true
 tree-sitter-gdscript.workspace = true
 
 [dev-dependencies]
+ael-testkit.workspace = true
 rstest.workspace = true
-tempfile.workspace = true
 
 [lints]
 workspace = true

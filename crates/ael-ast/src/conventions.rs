@@ -78,7 +78,7 @@ impl EffectiveConventions {
             tests.extend_from_slice(meta.conventions.test_globs);
         }
         let models: Vec<_> = model_conventions.into_iter().collect();
-        let patterns = |select: fn(&Conventions) -> &Vec<String>| {
+        let patterns = |select: fn(&Conventions) -> &[String]| {
             models.iter().flat_map(select).map(String::as_str)
         };
         Self {

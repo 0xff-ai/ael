@@ -127,7 +127,9 @@ fn parse_target_spec(spec: &str) -> Vec<Vec<DetailedTarget>> {
 fn detailed_targets(index: &SymbolIndex, file: &str) -> Vec<Vec<DetailedTarget>> {
     let targets = |span| {
         let hits = index.resolve_import(span).files;
-        hits.into_iter().map(|t| (t.file, t.via_reexport)).collect()
+        hits.into_iter()
+            .map(|t| (t.file, t.via_reexport.map(|h| (h.file, h.line))))
+            .collect()
     };
     index.file_imports(file).map(targets).collect()
 }
@@ -1925,14 +1927,19 @@ fn python_module_imports_reach_only_the_attributes_read_from_indexed_modules() {
             route
                 .files
                 .into_iter()
-                .map(|t| (t.file, t.via_reexport))
+                .map(|t| (t.file, t.via_reexport.map(|h| (h.file, h.line))))
                 .collect::<Vec<_>>(),
         );
         external.push(
             route
                 .external
                 .into_iter()
-                .map(|t| (t.import.specifier().to_owned(), t.via_reexport))
+                .map(|t| {
+                    (
+                        t.import.specifier().to_owned(),
+                        t.via_reexport.map(|h| (h.file, h.line)),
+                    )
+                })
                 .collect::<Vec<_>>(),
         );
     }

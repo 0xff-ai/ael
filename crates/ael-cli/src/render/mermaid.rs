@@ -51,7 +51,12 @@ pub fn render_architecture_mermaid(graph: &Graph, opts: &MermaidOptions) -> Stri
 
     let first_forbid = edge_count;
     for node in components.values() {
-        let targets: BTreeSet<_> = node.spec.forbids.iter().map(|entry| entry.key()).collect();
+        let targets: BTreeSet<_> = node
+            .spec
+            .forbids
+            .iter()
+            .map(ael_model::ComponentForbid::key)
+            .collect();
         for target in targets {
             if let Some(target) = components.get(&target) {
                 let src = &node.id;

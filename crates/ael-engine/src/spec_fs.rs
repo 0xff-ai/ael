@@ -340,7 +340,8 @@ impl<'a> SpecDir<'a> {
     /// exists without `.ael/ael.pins`.
     #[must_use]
     pub fn is_legacy_lock_error(err: &anyhow::Error) -> bool {
-        err.chain().any(|cause| cause.is::<UnmigratedLegacyLock>())
+        err.chain()
+            .any(<dyn std::error::Error + 'static>::is::<UnmigratedLegacyLock>)
     }
 
     /// Read `.ael/ael.pins` if present, refusing symlinked `.ael/`, escaping pinfiles, or

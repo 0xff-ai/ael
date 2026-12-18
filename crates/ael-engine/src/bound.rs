@@ -828,13 +828,11 @@ impl<'a> BoundWorkspace<'a> {
         let mut components = self.project_external_imports(&resolution.external);
         for target in resolution.files {
             let norm = normalize_repo_path(&target.file);
-            let route = target
-                .via_reexport
-                .map(|(reexport_file, reexport_line)| ReexportRoute {
-                    reexport_file,
-                    reexport_line,
-                    origin_file: norm.as_ref().to_string(),
-                });
+            let route = target.via_reexport.map(|hop| ReexportRoute {
+                reexport_file: hop.file,
+                reexport_line: hop.line,
+                origin_file: norm.as_ref().to_string(),
+            });
             let scopes = self.scopes_for_path(norm.as_ref());
             let nearest = scopes
                 .values()
@@ -899,14 +897,11 @@ impl<'a> BoundWorkspace<'a> {
     ) -> BTreeMap<&'a EntityKey, ImportComponentHit> {
         let mut components = BTreeMap::new();
         for target in targets {
-            let route = target
-                .via_reexport
-                .as_ref()
-                .map(|(reexport_file, reexport_line)| ReexportRoute {
-                    reexport_file: reexport_file.clone(),
-                    reexport_line: *reexport_line,
-                    origin_file: target.import.specifier().to_owned(),
-                });
+            let route = target.via_reexport.as_ref().map(|hop| ReexportRoute {
+                reexport_file: hop.file.clone(),
+                reexport_line: hop.line,
+                origin_file: target.import.specifier().to_owned(),
+            });
             for component in self.external_components(&target.import) {
                 components
                     .entry(component)

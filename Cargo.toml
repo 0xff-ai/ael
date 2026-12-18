@@ -119,6 +119,11 @@ windows-sys = "0.61"
 
 [workspace.lints.clippy]
 all = { level = "warn", priority = -1 }
+inefficient_to_string = "warn"
+manual_let_else = "warn"
+redundant_closure_for_method_calls = "warn"
+ref_option = "warn"
+trivially_copy_pass_by_ref = "warn"
 
 [profile.release]
 lto = "thin"

@@ -1,39 +1,13 @@
-use std::{
-    fs,
-    path::{Path, PathBuf},
-    sync::LazyLock,
-};
+use std::{path::Path, sync::LazyLock};
 
 use ael_ast::{DeclKind, IndexConfig, Registry, RegistryBuilder, SymbolIndex};
+use ael_testkit::TestRepo;
 
 static REGISTRY: LazyLock<Registry> = LazyLock::new(|| {
     let mut b = RegistryBuilder::new();
     ael_lang_java::register(&mut b);
     b.build()
 });
-
-struct TestRepo(tempfile::TempDir);
-
-impl TestRepo {
-    fn non_git() -> Self {
-        Self(tempfile::tempdir().unwrap())
-    }
-    fn root(&self) -> &Path {
-        self.0.path()
-    }
-    fn path(&self, file: &str) -> PathBuf {
-        self.root().join(file)
-    }
-    fn write(&self, file: &str, body: &str) -> &Self {
-        let path = self.path(file);
-        fs::create_dir_all(path.parent().unwrap()).unwrap();
-        fs::write(path, body).unwrap();
-        self
-    }
-    fn remove(&self, file: &str) {
-        fs::remove_file(self.path(file)).unwrap();
-    }
-}
 
 fn java_config(ignore: &[String]) -> IndexConfig {
     IndexConfig::from_ignore_patterns_in(&REGISTRY, ignore)

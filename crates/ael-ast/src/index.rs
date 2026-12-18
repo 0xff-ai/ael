@@ -1325,15 +1325,24 @@ impl SymbolIndex {
     }
 
     pub fn resolve_import_outcome(&self, span: &SymbolSpan) -> ResolutionOutcome {
+        let Some(import) = span.import_ref() else {
+            return ResolutionOutcome::default();
+        };
         self.slot(span)
-            .map(|s| s.resolve(self.view(s.meta().id), span))
+            .map(|s| s.resolve(self.view(s.meta().id), span, import))
             .unwrap_or_default()
     }
 
     /// Resolve a scan edge without counting uses of local bindings as external dependencies.
     pub fn resolve_import_for_scan(&self, span: &SymbolSpan) -> ImportResolution {
+        let Some(import) = span.import_ref() else {
+            return ImportResolution::default();
+        };
         self.slot(span)
-            .map(|s| s.resolve_for_scan(self.view(s.meta().id), span).resolution)
+            .map(|s| {
+                s.resolve_for_scan(self.view(s.meta().id), span, import)
+                    .resolution
+            })
             .unwrap_or_default()
     }
 

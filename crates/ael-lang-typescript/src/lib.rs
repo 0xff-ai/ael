@@ -17,7 +17,8 @@ use ael_ast::core::{
 };
 use ael_ast::model::{
     DeclKind, ExternalImport, ImportDestination, ImportMention, ImportRef, ImportResolution,
-    LanguageCapabilities, LanguageMaturity, RepoPath, SignatureMode, SymbolSpan, TypeOnlyOrigin,
+    LanguageCapabilities, LanguageMaturity, ReexportHop, RepoPath, SignatureMode, SymbolSpan,
+    TypeOnlyOrigin,
 };
 use ael_ast::paths::{dir_of, normalize_rel_path, normalize_repo_path};
 use ael_ast::query::{
@@ -54,7 +55,6 @@ struct Binding {
 struct ImportResolveCtx<'a> {
     from_file: &'a str,
     index: &'a Cx<'a>,
-    issue: std::cell::Cell<Option<ResolutionIssue>>,
 }
 
 impl<'a> ImportResolveCtx<'a> {
@@ -62,28 +62,31 @@ impl<'a> ImportResolveCtx<'a> {
         Self {
             from_file: &span.file,
             index,
-            issue: Default::default(),
         }
     }
 
-    fn workspace(&self, file: &str, spec: &str, type_only: bool) -> Option<String> {
+    fn workspace(
+        &self,
+        file: &str,
+        spec: &str,
+        type_only: bool,
+    ) -> Result<Option<String>, ResolutionIssue> {
         let cx = self.index;
         let npm = &cx.models.get::<NpmModel>().data;
         if npm.ts_package_manifests.is_empty()
             && npm.ts_configs.is_empty()
             && npm.pnpm_workspace_globs.is_none()
         {
-            return None;
+            return Ok(None);
         }
         if let Some(dirs) = npm
             .packages
             .get(shared_npm::NpmPackageRef::parse(spec).name)
             && dirs.len() > 1
         {
-            self.issue.set(Some(ResolutionIssue::Ambiguous {
+            return Err(ResolutionIssue::Ambiguous {
                 candidates: dirs.clone(),
-            }));
-            return None;
+            });
         }
         let resolver = cx.state.ts_resolver.get_or_init(|| {
             let files = cx
@@ -93,12 +96,8 @@ impl<'a> ImportResolveCtx<'a> {
             Arc::new(TsWorkspaceResolver::from_parts(files, npm))
         });
         match resolver.resolve(file, spec, type_only) {
-            Ok(path) => path.filter(|p| cx.files.contains_production(p) || cx.has_slot_file(p)),
-            Err(()) => {
-                self.issue
-                    .set(Some(ResolutionIssue::Unresolved { hint: None }));
-                None
-            }
+            Ok(path) => Ok(path.filter(|p| cx.files.contains_production(p) || cx.has_slot_file(p))),
+            Err(()) => Err(ResolutionIssue::Unresolved { hint: None }),
         }
     }
 }
@@ -191,7 +190,7 @@ impl<'a> TsExtractor<'a> {
             ts_relative_target(dir_of(self.out.file().as_str()), &spec).map(|s| RepoPath::new(&s));
         let display = normalized
             .as_ref()
-            .map_or_else(|| spec.clone(), |p| p.to_string());
+            .map_or_else(|| spec.clone(), ToString::to_string);
         let type_only = if is_module_call {
             !is_require && is_ts_import_type(node)
         } else {
@@ -232,7 +231,7 @@ impl<'a> TsExtractor<'a> {
         } else {
             LookupMode::Value
         };
-        let import = ImportRef::simple(TYPESCRIPT_META.id, spec)
+        let import = ImportRef::simple(ID, spec)
             .with_mode(mode)
             .with_flags(flags)
             .with_named_symbols(named_imports)
@@ -336,7 +335,7 @@ fn extract_symbols(path: &Path, source: &str, tree: &Tree, ids: &TsKindIds) -> V
         ts_module(path),
         source,
     );
-    let path_is_test = TYPESCRIPT_META.is_test_path(path);
+    let path_is_test = META.is_test_path(path);
     out.test_verifiers_only = path_is_test;
     let src = source.as_bytes();
     let mut extractor = TsExtractor {
@@ -394,6 +393,7 @@ fn extract_symbols(path: &Path, source: &str, tree: &Tree, ids: &TsKindIds) -> V
 struct TsResolveOutcome {
     resolution: ImportResolution,
     type_only_proven: bool,
+    issue: Option<ResolutionIssue>,
 }
 
 impl<'a> ImportResolveCtx<'a> {
@@ -405,20 +405,36 @@ impl<'a> ImportResolveCtx<'a> {
         let mut resolution = ImportResolution::default();
         let target = ts_relative_target(dir_of(self.from_file), raw);
         let file = if is_bare_ts_spec(raw) {
-            let Some(file) = self.workspace(self.from_file, raw, type_only) else {
-                // Outside the workspace the explicit source edge is the only evidence.
-                if !type_only {
-                    resolution.add(
-                        ImportDestination::External(self.index.external(raw.to_owned())),
-                        None,
-                    );
+            match self.workspace(self.from_file, raw, type_only) {
+                Ok(Some(file)) => file,
+                Ok(None) => {
+                    // Outside the workspace the explicit source edge is the only evidence.
+                    if !type_only {
+                        resolution.add(
+                            ImportDestination::External(self.index.external(raw.to_owned())),
+                            None,
+                        );
+                    }
+                    return TsResolveOutcome {
+                        resolution,
+                        type_only_proven: type_only,
+                        issue: None,
+                    };
                 }
-                return TsResolveOutcome {
-                    resolution,
-                    type_only_proven: type_only,
-                };
-            };
-            file
+                Err(issue) => {
+                    if !type_only {
+                        resolution.add(
+                            ImportDestination::External(self.index.external(raw.to_owned())),
+                            None,
+                        );
+                    }
+                    return TsResolveOutcome {
+                        resolution,
+                        type_only_proven: type_only,
+                        issue: Some(issue),
+                    };
+                }
+            }
         } else {
             let Some(file) = target
                 .as_deref()
@@ -427,6 +443,7 @@ impl<'a> ImportResolveCtx<'a> {
                 return TsResolveOutcome {
                     resolution,
                     type_only_proven: false,
+                    issue: None,
                 };
             };
             file
@@ -442,6 +459,7 @@ impl<'a> ImportResolveCtx<'a> {
             return TsResolveOutcome {
                 resolution,
                 type_only_proven: false,
+                issue: None,
             };
         }
 
@@ -492,6 +510,7 @@ impl<'a> ImportResolveCtx<'a> {
             active: BTreeSet::new(),
             cache: BTreeMap::new(),
             cycle_cuts: 0,
+            issue: None,
         };
         let mut type_only_proven = type_only && !selections.is_empty();
         let mut resolved = ExportTargets::default();
@@ -526,6 +545,7 @@ impl<'a> ImportResolveCtx<'a> {
         TsResolveOutcome {
             resolution,
             type_only_proven,
+            issue: resolver.issue,
         }
     }
 }
@@ -1164,7 +1184,7 @@ fn visit_ts_candidates<T>(
 
     let raw = normalize_repo_path(target);
     let mut buf = String::with_capacity(raw.len() + 12);
-    let extensions = TYPESCRIPT_META.extensions.iter().copied().chain(["d.ts"]);
+    let extensions = META.extensions.iter().copied().chain(["d.ts"]);
     if raw.is_empty() {
         for ext in extensions {
             buf.clear();
@@ -1260,7 +1280,7 @@ impl ExportOrigin {
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct ExportEdge {
     depth: usize,
-    hop: Option<(String, usize)>,
+    hop: Option<ReexportHop>,
 }
 
 impl ExportEdge {
@@ -1343,6 +1363,7 @@ struct BarrelResolver<'a> {
     active: BTreeSet<ExportCacheKey<'a>>,
     cache: BTreeMap<ExportCacheKey<'a>, Option<ExportTargets>>,
     cycle_cuts: usize,
+    issue: Option<ResolutionIssue>,
 }
 
 impl<'a> BarrelResolver<'a> {
@@ -1419,7 +1440,13 @@ impl<'a> BarrelResolver<'a> {
                 let specifier = &route.specifier;
                 let bare = is_bare_ts_spec(specifier);
                 let target = if bare {
-                    self.ctx.workspace(barrel, specifier, route_type_only)
+                    match self.ctx.workspace(barrel, specifier, route_type_only) {
+                        Ok(target) => target,
+                        Err(issue) => {
+                            self.issue = Some(issue);
+                            None
+                        }
+                    }
                 } else {
                     ts_relative_target(dir_of(barrel), specifier).and_then(|spec| {
                         self.ctx
@@ -1448,7 +1475,7 @@ impl<'a> BarrelResolver<'a> {
                 }
                 for edge in targets.values_mut() {
                     edge.depth += 1;
-                    edge.hop = Some((barrel.to_owned(), route.line));
+                    edge.hop = Some(ReexportHop::new(barrel, route.line));
                 }
                 resolved.merge(targets, named);
             }
@@ -1513,7 +1540,7 @@ fn is_bare_ts_spec(spec: &str) -> bool {
 }
 
 fn ts_module(path: &Path) -> String {
-    let mut parts = path_module_parts(path, TYPESCRIPT_META.extensions);
+    let mut parts = path_module_parts(path, META.extensions);
     let stem = parts.pop().unwrap_or_default();
     if parts.is_empty() || stem != "index" {
         parts.push(stem);
@@ -1844,7 +1871,7 @@ impl ImportData for TsImportData {
 
 type Cx<'a> = core::ResolveCx<'a, TypeScriptLang>;
 #[derive(Clone, Default)]
-pub struct NodeState {
+pub struct TypeScriptState {
     ts_resolver: OnceLock<Arc<TsWorkspaceResolver>>,
 }
 
@@ -1857,7 +1884,7 @@ trait TsCxExt {
 
 impl TsCxExt for Cx<'_> {
     fn external(&self, spec: String) -> ExternalImport {
-        core::ExternalImport::new(TYPESCRIPT_META.id, spec, |ext, name| {
+        core::ExternalImport::new(ID, spec, |ext, name| {
             slash_prefix_matches(ext.specifier(), name)
         })
     }
@@ -1960,7 +1987,8 @@ pub fn register(b: &mut RegistryBuilder) {
     b.language(TypeScriptLang);
 }
 
-static TYPESCRIPT_META: LanguageMeta = LanguageMeta {
+pub const ID: core::LanguageId = core::LanguageId::new("typescript");
+pub static META: LanguageMeta = LanguageMeta {
     conventions: CoreLanguageConventions {
         test_globs: &[
             "**/*.test.{ts,tsx,mts,cts,js,jsx,mjs,cjs}",
@@ -1976,7 +2004,7 @@ static TYPESCRIPT_META: LanguageMeta = LanguageMeta {
         ],
         ..CoreLanguageConventions::EMPTY
     },
-    id: core::LanguageId::new("typescript"),
+    id: ID,
     exact_filenames: &[],
     collapse_build_variants: false,
     display_name: "TypeScript",
@@ -2002,7 +2030,7 @@ static TYPESCRIPT_META: LanguageMeta = LanguageMeta {
 
 impl core::Language for TypeScriptLang {
     fn meta(&self) -> &'static LanguageMeta {
-        &TYPESCRIPT_META
+        &META
     }
 
     fn watches_provider(&self, _: Option<core::LanguageId>) -> bool {
@@ -2013,7 +2041,7 @@ impl core::Language for TypeScriptLang {
         &[NPM_MODEL_ID]
     }
 
-    type State = NodeState;
+    type State = TypeScriptState;
     type FileData = TypeScriptModule;
     fn syntax(&self) -> &'static SyntaxRules {
         &SyntaxRules {
@@ -2036,7 +2064,7 @@ impl core::Language for TypeScriptLang {
         core::lower_tree(
             file,
             bytes,
-            &TYPESCRIPT_META,
+            &META,
             &lang.into(),
             self.syntax(),
             Default::default,
@@ -2056,23 +2084,25 @@ impl core::Language for TypeScriptLang {
         )
     }
 
-    fn insert(&self, state: &mut NodeState, _: &RepoPath, _: Tier, _: &TypeScriptModule) {
+    fn insert(&self, state: &mut TypeScriptState, _: &RepoPath, _: Tier, _: &TypeScriptModule) {
         state.ts_resolver.take();
     }
 
-    fn remove(&self, state: &mut NodeState, _: &RepoPath, _: Tier, _: &TypeScriptModule) {
+    fn remove(&self, state: &mut TypeScriptState, _: &RepoPath, _: Tier, _: &TypeScriptModule) {
         state.ts_resolver.take();
     }
 
     fn probe_candidates(&self, cx: &core::ResolveCx<'_, Self>, span: &SymbolSpan) -> Vec<String> {
-        let Some(normalized) = span
-            .import_ref()
-            .and_then(|r| r.data::<TsImportData>())
+        let Some(import) = span.import_ref() else {
+            return Vec::new();
+        };
+        let Some(normalized) = import
+            .data::<TsImportData>()
             .and_then(|d| d.normalized.as_ref())
         else {
             return Vec::new();
         };
-        let resolution = self.resolve(cx, span).resolution;
+        let resolution = self.resolve(cx, span, import).resolution;
         if resolution.files.is_empty() && resolution.external.is_empty() {
             ts_import_candidates(normalized)
         } else {
@@ -2080,20 +2110,25 @@ impl core::Language for TypeScriptLang {
         }
     }
 
-    fn production_files_changed(&self, state: &mut NodeState) {
+    fn production_files_changed(&self, state: &mut TypeScriptState) {
         state.ts_resolver.take();
     }
 
-    fn invalidate_models(&self, state: &mut NodeState) {
+    fn invalidate_models(&self, state: &mut TypeScriptState) {
         state.ts_resolver.take();
     }
 
-    fn resolve(&self, cx: &core::ResolveCx<'_, Self>, span: &SymbolSpan) -> ResolutionOutcome {
-        let request = ImportResolveCtx::new(cx, span);
-        let mut result = request
-            .resolve_request(span.import_ref().unwrap())
-            .resolution;
-        let mut issue = request.issue.take();
+    fn resolve(
+        &self,
+        cx: &core::ResolveCx<'_, Self>,
+        span: &SymbolSpan,
+        import: &ImportRef,
+    ) -> ResolutionOutcome {
+        let TsResolveOutcome {
+            resolution: mut result,
+            mut issue,
+            ..
+        } = ImportResolveCtx::new(cx, span).resolve_request(import);
         if !result.external.is_empty() {
             let npm = cx.models.get::<NpmModel>();
             if npm.issues.iter().any(|issue| {

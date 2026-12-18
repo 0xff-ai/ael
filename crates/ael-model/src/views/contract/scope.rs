@@ -110,7 +110,7 @@ impl<'a> ScopedRules<'a> {
                     _ => continue,
                 };
                 rules.entry(&entity.key).or_insert_with(|| {
-                    assumptions.extend(premises.iter().map(|item| item.key()));
+                    assumptions.extend(premises.iter().map(crate::entity::TypedRef::key));
                     let via = via.to_string();
                     let scope = if scope == ScopeLevel::Symbol
                         && code_bindings.iter().any(|site| site.entity == via)

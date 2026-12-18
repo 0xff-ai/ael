@@ -1091,9 +1091,9 @@ impl<'a> GraphDiffer<'a> {
     }
 
     fn diff_raw_maps(raw_a: &Map<String, Value>, raw_b: &Map<String, Value>) -> Vec<FieldChange> {
-        let mut keys: BTreeSet<&String> = BTreeSet::new();
-        keys.extend(raw_a.keys());
-        keys.extend(raw_b.keys());
+        let mut keys: BTreeSet<&str> = BTreeSet::new();
+        keys.extend(raw_a.keys().map(String::as_str));
+        keys.extend(raw_b.keys().map(String::as_str));
 
         let mut out = Vec::new();
         for field in keys {
@@ -1101,7 +1101,7 @@ impl<'a> GraphDiffer<'a> {
             let vb = raw_b.get(field);
             if va != vb {
                 out.push(FieldChange {
-                    field: field.clone(),
+                    field: field.to_owned(),
                     before: va.cloned(),
                     after: vb.cloned(),
                 });
