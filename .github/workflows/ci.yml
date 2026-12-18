@@ -237,10 +237,10 @@ jobs:
         with:
           key: ${{ matrix.target }}
           save-if: ${{ github.ref == 'refs/heads/main' }}
-      - name: Build native CLI with the Workbench
+      - name: Build native CLI and test the embedded Workbench
         run: |
           test -s ui/dist/index.html
-          cargo build --locked --target "$TARGET" --bin ael
+          cargo test --locked --target "$TARGET" -p ael-cli --test embedded_ui
       - name: Check a workspace through the local daemon
         run: |
           exe="$PWD/target/$TARGET/debug/ael${{ runner.os == 'Windows' && '.exe' || '' }}"
