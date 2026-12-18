@@ -1,4 +1,4 @@
-//! Top-down build manifest (`Cargo.toml`, `package.json`, `go.mod`, `pyproject.toml`) and
+//! Top-down build manifest (`Cargo.toml`, `package.json`, `go.mod`, `pyproject.toml`, `mix.exs`) and
 //! `CODEOWNERS` discovery for `ael scan`.
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -30,6 +30,7 @@ pub enum BuildUnitKind {
     Npm,
     Go,
     Python,
+    Mix,
 }
 
 /// A build/package unit discovered from repository manifests.
@@ -69,6 +70,7 @@ impl ManifestFacts {
         discovery.discover_package_json();
         discovery.discover_go_mod();
         discovery.discover_pyproject();
+        discovery.discover_mix();
         let units = discovery.finish();
         let (codeowners_file, codeowners) = discover_codeowners(repo_root);
         Self {
@@ -78,9 +80,10 @@ impl ManifestFacts {
         }
     }
 
-    /// Add the Go modules and Python projects below the root that hold indexed source files.
+    /// Add the Go modules, Python projects, and Mix apps below the root that hold indexed source
+    /// files.
     ///
-    /// The index finds every `go.mod` and `pyproject.toml` that encloses a source file, so a
+    /// The index finds every `go.mod`, `pyproject.toml`, and `mix.exs` that encloses a source file, so a
     /// repository with several modules or projects gets one unit for each. A manifest under an
     /// ignored directory, such as a module under `examples/`, encloses no indexed file and adds
     /// no unit.
@@ -246,6 +249,16 @@ impl<'a> UnitDiscovery<'a> {
         }
     }
 
+    fn discover_mix(&mut self) {
+        let mix = self.root.join("mix.exs");
+        let Ok(raw) = fs::read_to_string(&mix) else {
+            return;
+        };
+        if let Some(name) = ael_ast::langs::elixir::mix_app_name(&raw) {
+            self.push(name, BuildUnitKind::Mix, ".".to_owned(), Vec::new());
+        }
+    }
+
     fn discover_nested(&mut self, index: &SymbolIndex) {
         let holds_files = |root: &str| {
             index.parsed_files().any(|file| {
@@ -270,6 +283,16 @@ impl<'a> UnitDiscovery<'a> {
                 continue;
             };
             self.push(name, BuildUnitKind::Python, root.to_owned(), Vec::new());
+        }
+        for (root, name) in index.mix_projects() {
+            if !root.is_empty() && holds_files(root) {
+                self.push(
+                    name.to_owned(),
+                    BuildUnitKind::Mix,
+                    root.to_owned(),
+                    Vec::new(),
+                );
+            }
         }
     }
 }

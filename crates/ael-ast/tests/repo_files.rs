@@ -17,6 +17,8 @@ fn repo_files_lists_tracked_and_untracked_in_scope_files_including_assets() {
         .write("ci/build.yml", "name: ci\n")
         .write("ignored/secret.rs", "pub fn secret() {}\n")
         .write("vendor/dep.rs", "pub fn dep() {}\n")
+        .write("mix.exs", "defmodule Demo.MixProject do\nend\n")
+        .write("_build/lib/demo.ex", "defmodule Demo do\nend\n")
         .write(".ael/kcl.mod", "[package]\n");
 
     let files = repo_files(repo.root());
@@ -27,13 +29,19 @@ fn repo_files_lists_tracked_and_untracked_in_scope_files_including_assets() {
         "spec/Foo.lean",
         "kernels/k.cu",
         "ci/build.yml",
+        "mix.exs",
     ] {
         assert!(
             files.contains(included),
             "{included} is in scope and listed"
         );
     }
-    for excluded in ["ignored/secret.rs", "vendor/dep.rs", ".ael/kcl.mod"] {
+    for excluded in [
+        "ignored/secret.rs",
+        "vendor/dep.rs",
+        "_build/lib/demo.ex",
+        ".ael/kcl.mod",
+    ] {
         assert!(
             !files.contains(excluded),
             "{excluded} is ignored or excluded and is not a repository file"
@@ -48,7 +56,7 @@ fn repo_files_lists_tracked_and_untracked_in_scope_files_including_assets() {
     assert_eq!(
         repo_source_files(repo.root()),
         ["src/lib.rs", "src/lib.test.ts"],
-        "the source listing is the language-bearing subset of the universe"
+        "the source listing excludes mix.exs and is the language-bearing subset"
     );
 }
 
@@ -82,4 +90,13 @@ fn classification_is_a_pure_function_of_the_path() {
         RepoFileKind::Source(LanguageId::Go)
     );
     assert_eq!(classify_repo_path("ci/build.yml"), RepoFileKind::Other);
+    assert_eq!(classify_repo_path("mix.exs"), RepoFileKind::Other);
+    assert_eq!(
+        classify_repo_path("lib/my_app/billing.ex"),
+        RepoFileKind::Source(LanguageId::Elixir)
+    );
+    assert_eq!(
+        classify_repo_path("test/my_app/billing_test.exs"),
+        RepoFileKind::Test(LanguageId::Elixir)
+    );
 }

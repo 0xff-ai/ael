@@ -785,6 +785,12 @@ pub(crate) struct ImportComponentHit {
 fn external_import_matches(import: &ExternalImport, name: &str) -> bool {
     match import {
         ExternalImport::RustCrate(root) => root.split(['-', '_']).eq(name.split(['-', '_'])),
+        ExternalImport::ElixirModule(path) => {
+            let path = path.strip_prefix("Elixir.").unwrap_or(path);
+            let name = name.strip_prefix("Elixir.").unwrap_or(name);
+            path.strip_prefix(name)
+                .is_some_and(|suffix| suffix.is_empty() || suffix.starts_with('.'))
+        }
         ExternalImport::TypeScriptPackage(path) | ExternalImport::GoPackage(path) => path
             .strip_prefix(name)
             .is_some_and(|suffix| suffix.is_empty() || suffix.starts_with('/')),

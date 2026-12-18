@@ -1,6 +1,7 @@
 //! Pluggable Tree-sitter language specifications and built-in registry.
 
 pub mod c;
+pub mod elixir;
 pub mod go;
 pub mod python;
 pub mod rust;
@@ -16,6 +17,7 @@ use crate::model::{ImportRef, LabelSpan, LanguageId, ResolvedImportTarget, Symbo
 use crate::query::{extract_comment_labels, extract_comment_labels_from_tree, parse_tree};
 
 pub use self::c::CLang;
+pub use self::elixir::ElixirLang;
 pub use self::go::GoLang;
 pub use self::python::PythonLang;
 pub use self::rust::RustLang;
@@ -122,6 +124,7 @@ static RUST_LANG: RustLang = RustLang;
 static C_LANG: CLang = CLang;
 static TS_LANG: TypeScriptLang = TypeScriptLang;
 static GO_LANG: GoLang = GoLang;
+static ELIXIR_LANG: ElixirLang = ElixirLang;
 static PYTHON_LANG: PythonLang = PythonLang;
 
 /// Look up the built-in language specification for a [`LanguageId`].
@@ -132,6 +135,7 @@ pub fn language_for_id(id: LanguageId) -> &'static dyn LanguageSpec {
         LanguageId::C => &C_LANG,
         LanguageId::TypeScript => &TS_LANG,
         LanguageId::Go => &GO_LANG,
+        LanguageId::Elixir => &ELIXIR_LANG,
         LanguageId::Python => &PYTHON_LANG,
     }
 }

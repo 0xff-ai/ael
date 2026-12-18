@@ -35,6 +35,7 @@ pub enum LanguageId {
     C,
     TypeScript,
     Go,
+    Elixir,
     Python,
 }
 
@@ -42,7 +43,7 @@ impl LanguageId {
     /// All supported built-in languages.
     pub const ALL: &'static [Self] = <Self as strum::VariantArray>::VARIANTS;
 
-    /// Canonical lowercase language identifier (`"rust"`, `"c"`, `"typescript"`, `"go"`, `"python"`).
+    /// Canonical lowercase language identifier (`"rust"`, `"c"`, `"typescript"`, `"go"`, `"elixir"`, `"python"`).
     #[must_use]
     pub fn as_str(self) -> &'static str {
         self.into()
@@ -56,6 +57,7 @@ impl LanguageId {
             Self::C => "C",
             Self::TypeScript => "TypeScript",
             Self::Go => "Go",
+            Self::Elixir => "Elixir",
             Self::Python => "Python",
         }
     }
@@ -68,6 +70,7 @@ impl LanguageId {
             Self::C => "c",
             Self::TypeScript => "ts",
             Self::Go => "go",
+            Self::Elixir => "elixir",
             Self::Python => "python",
         }
     }
@@ -80,6 +83,7 @@ impl LanguageId {
             Self::C => &["c", "h"],
             Self::TypeScript => &["ts", "tsx", "mts", "cts", "js", "jsx", "mjs", "cjs"],
             Self::Go => &["go"],
+            Self::Elixir => &["ex", "exs"],
             Self::Python => &["py"],
         }
     }
@@ -91,14 +95,17 @@ impl LanguageId {
             Self::Rust => &["/mod.rs"],
             Self::TypeScript => &["/index.ts", "/index.tsx"],
             Self::Python => &["/__init__.py"],
-            Self::C | Self::Go => &[],
+            Self::C | Self::Go | Self::Elixir => &[],
         }
     }
 
     /// Whether `.` is accepted as an anchor separator alias for `::` in symbol names.
     #[must_use]
     pub const fn accepts_dot_anchor_separator(self) -> bool {
-        matches!(self, Self::Go | Self::Python | Self::TypeScript)
+        matches!(
+            self,
+            Self::Go | Self::Elixir | Self::Python | Self::TypeScript
+        )
     }
 
     /// Comment forms that mark an `@ael-label <tag>` section, as they appear in source.
@@ -108,7 +115,7 @@ impl LanguageId {
             Self::Rust | Self::C | Self::TypeScript | Self::Go => {
                 &["// @ael-label <tag>", "/* @ael-label <tag> */"]
             }
-            Self::Python => &["# @ael-label <tag>"],
+            Self::Python | Self::Elixir => &["# @ael-label <tag>"],
         }
     }
 
@@ -145,6 +152,12 @@ impl LanguageId {
                 "With several `pyproject.toml` projects, an absolute import resolves in the importer's own project first, then at the repository root, then in the one other project that provides the package.",
                 "Nested classes qualify through their enclosing classes: `Outer::Inner::method`. `@overload` stubs and their implementation, a property and its setter and deleter, and a name defined in each branch of an `if` or `try` are one symbol.",
                 "Functions named `test_*` are test symbols. So are `test_*` methods of a class named `Test*`, `*Test`, `*Tests`, `*TestCase` or `*TestSuite`, of a class derived from a `TestCase`, or of any class in a test file.",
+            ],
+            Self::Elixir => &[
+                "Modules are namespaced by `defmodule` and anchorable with dots, e.g. `MyApp.Billing.charge` or `MyApp::Billing::charge`. Adjacent clauses of the same function name, arity and visibility in a module are one symbol.",
+                "`alias`, `import`, `require`, `use`, and remote module references resolve to files that declare the full module with `defmodule`. Aliases are lexical and ordered, `require` only binds `as:`, and the `Elixir.` prefix is normalized; undeclared modules are external imports.",
+                "ExUnit `test \"...\"` blocks in test files are test symbols. The name is the test title in lowercase with `_` between words, after enclosing `describe` titles: `MyApp.BillingTest::when_invalid::returns_an_error`. Dynamic call names, interpolated titles and dynamically resolved `defdelegate` targets are not inferred.",
+                "`mix.exs` is treated as a build manifest rather than a source module, and `@type`/`@typep`/`@opaque` definitions are type aliases. Erlang/OTP atom modules such as `:crypto` and `:ets` are not tracked.",
             ],
         }
     }
@@ -471,6 +484,8 @@ pub enum ImportRef {
         /// Whether the request references only types.
         type_only: bool,
     },
+    /// Elixir module name (e.g. `MyApp.Billing`).
+    ElixirModule { path: String },
     /// Go package import path (e.g. `github.com/org/repo/pkg/store`).
     GoPackage(String),
     /// Python `import` / `from ... import ...` module reference.
@@ -487,6 +502,7 @@ impl ImportRef {
             Self::RustPath(_) => LanguageId::Rust,
             Self::RelativePath { .. } | Self::TypeScriptPath { .. } => LanguageId::TypeScript,
             Self::GoPackage(_) => LanguageId::Go,
+            Self::ElixirModule { .. } => LanguageId::Elixir,
             Self::PythonModule(_) => LanguageId::Python,
             Self::CHeader(_) => LanguageId::C,
         }
@@ -582,6 +598,7 @@ pub struct ResolvedImportTarget {
 pub enum ExternalImport {
     RustCrate(String),
     GoPackage(String),
+    ElixirModule(String),
     TypeScriptPackage(String),
     PythonModule {
         path: String,
@@ -598,6 +615,7 @@ impl ExternalImport {
         match self {
             Self::RustCrate(path)
             | Self::GoPackage(path)
+            | Self::ElixirModule(path)
             | Self::TypeScriptPackage(path)
             | Self::PythonModule { path, .. }
             | Self::CHeader(path) => path,
@@ -961,7 +979,7 @@ impl SymbolSpan {
     /// at least as specific as [`Self::qualified`] (e.g. `graph::Graph::build`, `Graph::build`,
     /// `pager::flush`, or top-level `flush`, while rejecting bare method names like `build`).
     ///
-    /// For Go, Python, and TypeScript symbols, `.` is accepted as a separator alias for `::`.
+    /// For Go, Elixir, Python, and TypeScript symbols, `.` is accepted as a separator alias for `::`.
     #[must_use]
     fn matches_canonical_suffix(&self, candidate: &str) -> bool {
         matches_name_suffix(
@@ -975,7 +993,7 @@ impl SymbolSpan {
     /// True iff this non-import symbol matches a symbol anchor name (exact, `::`-aligned suffix
     /// at least as specific as `qualified`, or `qualified`).
     ///
-    /// For Go, Python, and TypeScript symbols, `.` is accepted as a separator alias for `::`.
+    /// For Go, Elixir, Python, and TypeScript symbols, `.` is accepted as a separator alias for `::`.
     #[must_use]
     pub fn matches_anchor(&self, sym: &str) -> bool {
         match &self.details {

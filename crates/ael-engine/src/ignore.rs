@@ -89,6 +89,7 @@ pub fn init_workspace_with_auto_ignores(
 const SKIP_WALK_DIRS: &[&str] = &[
     ".git",
     ".ael",
+    "_build",
     "target",
     "node_modules",
     "dist",

@@ -3616,3 +3616,692 @@ fn typescript_import_metadata_preserves_named_specifiers(
     };
     assert_eq!(actual, expected);
 }
+
+#[test]
+fn elixir_modules_functions_types_and_exunit_tests() {
+    let production = r#"defmodule MyApp.Billing do
+  @moduledoc "Billing"
+  alias MyApp.Accounts
+  alias MyApp.Accounts.{User, Payment}
+  alias MyApp.Billing.Helper, as: H
+  import MyApp.Utils, only: [format: 1]
+  require Logger
+  use GenServer
+  @type charge_result :: :ok | {:error, term()}
+  @typep internal :: map()
+  @opaque hidden :: term()
+  defstruct [:id]
+
+  def charge(billing, amount) when is_integer(amount) do
+    Accounts.debit(billing, amount)
+    H.help()
+    MyApp.Other.run()
+    Logger.error("x")
+  end
+
+  defp helper(x), do: x
+  def zero do
+    :ok
+  end
+  def parse("a"), do: 1
+  def parse("b"), do: 2
+  defdelegate fetch(id), to: Repo, as: :get
+  defguard is_positive(x) when is_integer(x) and x > 0
+  def nested?(), do: true
+  def fake_container do
+    def fake, do: 1
+  end
+
+  defmodule Nested do
+    def go, do: :ok
+  end
+
+  defimpl String.Chars, for: __MODULE__ do
+    def to_string(x), do: x
+  end
+
+  defmodule String do
+    def inside_string do
+      def fake_too, do: 1
+    end
+  end
+
+  test "not a test outside a test file" do
+    assert true
+  end
+end
+"#;
+    let mut index = SymbolIndex::default();
+    index.insert("lib/my_app/billing.ex", production);
+    let syms = index.file("lib/my_app/billing.ex");
+    assert_decls(
+        syms,
+        "
+        +Module:MyApp::Billing
+        +Module:MyApp::Billing::Nested
+        +Module:MyApp::Billing::String
+        +Module:String::Chars::MyApp::Billing
+        +TypeAlias:charge_result
+        -TypeAlias:internal
+        +TypeAlias:hidden
+        +Function:charge
+        -Function:helper
+        +Function:zero
+        +Function:parse
+        +Function:fetch
+        +Function:is_positive
+        +Function:nested?
+        +Function:fake_container
+        +Function:go
+        +Function:inside_string
+        +Function:to_string
+        !fake !fake_too !not",
+    );
+    assert_eq!(
+        index.resolve("MyApp.Billing.charge").count(),
+        1,
+        "dot-separated module and function anchor must resolve"
+    );
+    assert_eq!(index.resolve("MyApp::Billing::charge").count(), 1);
+    assert_eq!(index.resolve("MyApp.Billing.Nested.go").count(), 1);
+    assert_eq!(index.resolve("MyApp.Billing.parse").count(), 1);
+    let parse = index.resolve("MyApp.Billing.parse").next().unwrap();
+    let signature = parse.signature().unwrap();
+    assert!(signature.contains("def parse(\"a\")"), "{signature}");
+    assert!(signature.contains("def parse(\"b\")"), "{signature}");
+    assert_eq!(parse.start_line(), 25);
+    assert_eq!(parse.end_line(), 26);
+    assert_eq!(index.resolve("MyApp.Billing.hidden").count(), 1);
+
+    // Multiple clauses merge into one symbol; the label scope hashes the enclosing definition.
+    let path = Path::new("lib/my_app/sample.ex");
+    let labelled = "defmodule Sample do\n  def charge(x) do\n    # @ael-label billing-charge\n    x + 1\n  end\nend\n";
+    let labels = extract_labels(path, labelled);
+    assert_eq!(labels.len(), 1);
+    assert_eq!(labels[0].tag, "billing-charge");
+    let changed = labelled.replace("x + 1", "x + 2");
+    assert_ne!(
+        labels[0].scope_hash,
+        extract_labels(path, &changed)[0].scope_hash
+    );
+    let above = "# @ael-label sample-module\ndefmodule Sample do\n  def charge(x), do: x\nend\n";
+    let above_labels = extract_labels(path, above);
+    assert_eq!(above_labels.len(), 1);
+    assert_eq!(above_labels[0].tag, "sample-module");
+}
+
+#[test]
+fn elixir_exunit_test_blocks_are_verification_targets() {
+    let repo = TestRepo::non_git();
+    let source = r#"defmodule MyApp.BillingTest do
+  use ExUnit.Case, async: true
+
+  describe "when invalid" do
+    test "returns an error" do
+      assert true
+    end
+  end
+
+  test "charges a card" do
+    assert true
+  end
+end
+"#;
+    repo.write(
+        "lib/my_app/billing.ex",
+        "defmodule MyApp.Billing do\n  def charge(x), do: x\nend\n",
+    )
+    .write("test/my_app/billing_test.exs", source);
+    let index = SymbolIndex::build(repo.root(), &["test/**".to_owned()]);
+    assert_eq!(
+        index
+            .resolve_verification_target_in(None, "MyApp.BillingTest.charges_a_card")
+            .len(),
+        1
+    );
+    assert_eq!(
+        index
+            .resolve_verification_target_in(None, "when_invalid::returns_an_error")
+            .len(),
+        1
+    );
+    assert_eq!(
+        index
+            .resolve_verification_target_in(None, "charges_a_card")
+            .len(),
+        1
+    );
+    let import = index
+        .file_verification_imports("test/my_app/billing_test.exs")
+        .first()
+        .expect("use ExUnit.Case import");
+    let external: Vec<_> = index
+        .resolve_import(import)
+        .external
+        .into_iter()
+        .map(|hit| hit.import.specifier().to_owned())
+        .collect();
+    assert_eq!(external, ["ExUnit.Case"]);
+
+    let spans = extract_symbols(Path::new("test/my_app/billing_test.exs"), source);
+    assert_decls(
+        &spans,
+        "Module:MyApp::BillingTest Function:charges_a_card Function:when_invalid::returns_an_error",
+    );
+}
+
+#[test]
+fn elixir_imports_resolve_declared_modules_and_aliases() {
+    let caller = "lib/my_app/billing.ex";
+    let source = r#"defmodule MyApp.Billing do
+  alias MyApp.Accounts
+  alias MyApp.Accounts.{User, Payment}
+  alias MyApp.Billing.Helper, as: H
+  import MyApp.Utils
+  require MyApp.Macros, as: Macros
+  use MyApp.Schema
+
+  def run() do
+    Accounts.debit()
+    H.help()
+    MyApp.Other.run()
+    Macros.call()
+    External.Thing.go()
+  end
+end
+"#;
+    let repo = TestRepo::new();
+    repo.write(caller, source)
+        .write(
+            "lib/my_app/accounts.ex",
+            "defmodule MyApp.Accounts do\n  def debit, do: :ok\nend\n",
+        )
+        .write(
+            "lib/my_app/accounts/user.ex",
+            "defmodule MyApp.Accounts.User do\n  defstruct [:id]\nend\n",
+        )
+        .write(
+            "lib/my_app/accounts/payment.ex",
+            "defmodule MyApp.Accounts.Payment do\n  defstruct [:id]\nend\n",
+        )
+        .write(
+            "lib/my_app/helper.ex",
+            "defmodule MyApp.Billing.Helper do\n  def help, do: :ok\nend\n",
+        )
+        .write(
+            "lib/my_app/utils.ex",
+            "defmodule MyApp.Utils do\n  def format(x), do: x\nend\n",
+        )
+        .write(
+            "lib/my_app/macros.ex",
+            "defmodule MyApp.Macros do\n  def call, do: :ok\nend\n",
+        )
+        .write(
+            "lib/my_app/schema.ex",
+            "defmodule MyApp.Schema do\n  defmacro __using__(_), do: :ok\nend\n",
+        )
+        .write(
+            "lib/my_app/other.ex",
+            "defmodule MyApp.Other do\n  def run, do: :ok\nend\n",
+        );
+    let mut index = SymbolIndex::build(repo.root(), &[]);
+    assert_imports(
+        &index,
+        caller,
+        "lib/my_app/accounts.ex | lib/my_app/accounts/user.ex | lib/my_app/accounts/payment.ex | lib/my_app/helper.ex | lib/my_app/utils.ex | lib/my_app/macros.ex | lib/my_app/schema.ex | lib/my_app/other.ex |",
+    );
+    let imports: Vec<_> = index.file_imports(caller).collect();
+    assert_eq!(imports.len(), 9);
+    let last = index.resolve_import(imports[8]);
+    assert!(last.files.is_empty());
+    assert_eq!(last.external.len(), 1);
+    assert_eq!(last.external[0].import.specifier(), "External.Thing");
+    assert!(matches!(
+        last.external[0].import,
+        ael_ast::model::ExternalImport::ElixirModule(_)
+    ));
+
+    let snapshot = |idx: &SymbolIndex| {
+        idx.file_imports(caller)
+            .map(|span| {
+                let resolution = idx.resolve_import(span);
+                (
+                    resolution
+                        .files
+                        .into_iter()
+                        .map(|target| target.file)
+                        .collect::<Vec<_>>(),
+                    resolution
+                        .external
+                        .into_iter()
+                        .map(|hit| hit.import.specifier().to_owned())
+                        .collect::<Vec<_>>(),
+                )
+            })
+            .collect::<Vec<_>>()
+    };
+    let fresh = || SymbolIndex::build(repo.root(), &[]);
+    for (file, content) in [
+        (
+            "lib/my_app/other.ex",
+            Some("defmodule Moved.Other do\n  def run, do: :ok\nend\n"),
+        ),
+        ("lib/my_app/helper.ex", None),
+        (
+            "lib/my_app/helper.ex",
+            Some("defmodule MyApp.Billing.Helper do\n  def help, do: :ok\nend\n"),
+        ),
+    ] {
+        match content {
+            Some(body) => {
+                repo.write(file, body);
+                index.replace_file(file, body);
+            }
+            None => {
+                repo.remove(file);
+                index.remove_file(file);
+            }
+        }
+        assert_eq!(snapshot(&index), snapshot(&fresh()), "{file}");
+    }
+}
+
+#[test]
+fn mix_exs_is_a_manifest_not_a_source_module() {
+    let repo = TestRepo::new();
+    repo.write(
+        "mix.exs",
+        r#"# app: :old
+defmodule Memory.MixProject do
+  use Mix.Project
+  @app :memory
+  @moduledoc "app: :fake"
+  def project do
+    [app: @app, version: "0.1.0"]
+  end
+end
+"#,
+    )
+    .write(
+        "lib/memory.ex",
+        "defmodule Memory do\n  def run, do: :ok\nend\n",
+    )
+    .write(
+        "apps/web/mix.exs",
+        "defmodule Web.MixProject do\n  def project, do: [app: :web]\nend\n",
+    )
+    .write("apps/web/lib/web.ex", "defmodule Web do\nend\n");
+    let index = SymbolIndex::build(repo.root(), &[]);
+    assert!(!index.parsed_files().any(|file| file == "mix.exs"));
+    assert_eq!(index.resolve("Memory.run").count(), 1);
+    assert_eq!(
+        index.mix_projects().collect::<Vec<_>>(),
+        [("", "memory"), ("apps/web", "web")]
+    );
+}
+
+#[test]
+fn elixir_aliases_require_and_scopes_are_lexical() {
+    let repo = TestRepo::non_git();
+    let caller = "lib/my_app/caller.ex";
+    repo.write(
+        caller,
+        r#"defmodule MyApp.One do
+  def run do
+    Accounts.debit()
+  end
+end
+
+defmodule MyApp.Two do
+  alias MyApp.Accounts
+  def run do
+    Accounts.debit()
+  end
+end
+
+defmodule MyApp.Three do
+  require MyApp.Custom.Logger
+  alias Other.Logger
+  def run do
+    Logger.info("x")
+    MyApp.Custom.Logger.warn("x")
+  end
+end
+
+defmodule MyApp.ThreeB do
+  require MyApp.Custom.Logger
+  def run, do: Logger.info("x")
+end
+
+defmodule MyApp.Four do
+  require MyApp.Custom.Logger, as: L
+  def run do
+    L.info("x")
+  end
+end
+
+defmodule MyApp.Five do
+  def one do
+    alias Local.Helper
+    Helper.go()
+  end
+
+  def two do
+    Helper.go()
+  end
+end
+"#,
+    )
+    .write(
+        "lib/my_app/accounts.ex",
+        "defmodule MyApp.Accounts do\n  def debit, do: :ok\nend\n",
+    )
+    .write(
+        "lib/my_app/custom_logger.ex",
+        "defmodule MyApp.Custom.Logger do\n  def warn(x), do: x\nend\n",
+    )
+    .write(
+        "lib/other/logger.ex",
+        "defmodule Other.Logger do\n  def info(x), do: x\nend\n",
+    )
+    .write(
+        "lib/local/helper.ex",
+        "defmodule Local.Helper do\n  def go, do: :ok\nend\n",
+    );
+    let index = SymbolIndex::build(repo.root(), &[]);
+    let resolved: Vec<Vec<String>> = index
+        .file_imports(caller)
+        .map(|span| index.resolve_import_targets(span))
+        .collect();
+    let external: Vec<String> = index
+        .file_imports(caller)
+        .filter_map(|span| {
+            let resolution = index.resolve_import(span);
+            resolution
+                .external
+                .first()
+                .map(|hit| hit.import.specifier().to_owned())
+        })
+        .collect();
+    assert_eq!(
+        resolved,
+        [
+            Vec::<String>::new(),
+            vec!["lib/my_app/accounts.ex".to_owned()],
+            vec!["lib/my_app/custom_logger.ex".to_owned()],
+            vec!["lib/other/logger.ex".to_owned()],
+            vec!["lib/my_app/custom_logger.ex".to_owned()],
+            Vec::<String>::new(),
+            vec!["lib/my_app/custom_logger.ex".to_owned()],
+            vec!["lib/local/helper.ex".to_owned()],
+            Vec::<String>::new(),
+        ]
+    );
+    assert_eq!(
+        external,
+        [
+            "Accounts".to_owned(),
+            "Logger".to_owned(),
+            "Helper".to_owned()
+        ]
+    );
+}
+
+#[test]
+fn elixir_multi_targets_options_inline_modules_and_module_prefix() {
+    let repo = TestRepo::non_git();
+    let caller = "lib/my_app/consumer.ex";
+    repo.write(
+        caller,
+        r#"defmodule MyApp.Consumer do
+  alias Foo
+  import MyApp.{Helpers, Validators}
+  require MyApp.{Helpers, Validators}
+  alias MyApp.{Accounts.{User, Payment}, Billing}
+  use Phoenix.VerifiedRoutes, endpoint: MyAppWeb.Endpoint, router: MyAppWeb.Router
+  def inline, do: __MODULE__.Child.run()
+  defmodule Child do
+    def run, do: MyApp.Store.open()
+  end
+end
+
+defmodule MyApp.Nested do
+  defmodule Elixir.TopLevel do
+  end
+
+  defmodule MyApp.Deep do
+  end
+end
+"#,
+    )
+    .write("Foo.ex", "defmodule Foo do\n  def ok, do: :ok\nend\n")
+    .write("lib/my_app/helpers.ex", "defmodule MyApp.Helpers do\nend\n")
+    .write(
+        "lib/my_app/validators.ex",
+        "defmodule MyApp.Validators do\nend\n",
+    )
+    .write(
+        "lib/my_app/accounts/user.ex",
+        "defmodule MyApp.Accounts.User do\nend\n",
+    )
+    .write(
+        "lib/my_app/accounts/payment.ex",
+        "defmodule MyApp.Accounts.Payment do\nend\n",
+    )
+    .write("lib/my_app/billing.ex", "defmodule MyApp.Billing do\nend\n")
+    .write(
+        "lib/my_app/endpoint.ex",
+        "defmodule MyAppWeb.Endpoint do\nend\n",
+    )
+    .write(
+        "lib/my_app/router.ex",
+        "defmodule MyAppWeb.Router do\nend\n",
+    )
+    .write("lib/my_app/store.ex", "defmodule MyApp.Store do\nend\n")
+    .write(
+        "lib/my_app/inline.ex",
+        "defmodule MyApp.Inline, do: MyApp.Store.open()\n",
+    );
+    let index = SymbolIndex::build(repo.root(), &[]);
+    let imports: Vec<_> = index.file_imports(caller).collect();
+    let targets: Vec<Vec<String>> = imports
+        .iter()
+        .map(|span| index.resolve_import_targets(span))
+        .collect();
+    let external_specs: Vec<(Vec<String>, Vec<String>)> = imports
+        .iter()
+        .map(|span| {
+            let resolution = index.resolve_import(span);
+            (
+                resolution
+                    .external
+                    .into_iter()
+                    .map(|hit| hit.import.specifier().to_owned())
+                    .collect(),
+                resolution.files.into_iter().map(|hit| hit.file).collect(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        external_specs,
+        [
+            (Vec::<String>::new(), vec!["Foo.ex".to_owned()]),
+            (
+                Vec::<String>::new(),
+                vec!["lib/my_app/helpers.ex".to_owned()]
+            ),
+            (
+                Vec::<String>::new(),
+                vec!["lib/my_app/validators.ex".to_owned()]
+            ),
+            (
+                Vec::<String>::new(),
+                vec!["lib/my_app/helpers.ex".to_owned()]
+            ),
+            (
+                Vec::<String>::new(),
+                vec!["lib/my_app/validators.ex".to_owned()]
+            ),
+            (
+                Vec::<String>::new(),
+                vec!["lib/my_app/accounts/user.ex".to_owned()]
+            ),
+            (
+                Vec::<String>::new(),
+                vec!["lib/my_app/accounts/payment.ex".to_owned()]
+            ),
+            (
+                Vec::<String>::new(),
+                vec!["lib/my_app/billing.ex".to_owned()]
+            ),
+            (vec!["Phoenix.VerifiedRoutes".to_owned()], vec![]),
+            (
+                Vec::<String>::new(),
+                vec!["lib/my_app/endpoint.ex".to_owned()]
+            ),
+            (
+                Vec::<String>::new(),
+                vec!["lib/my_app/router.ex".to_owned()]
+            ),
+            (
+                Vec::<String>::new(),
+                vec!["lib/my_app/consumer.ex".to_owned()]
+            ),
+            (Vec::<String>::new(), vec!["lib/my_app/store.ex".to_owned()]),
+        ]
+    );
+    assert!(targets.iter().any(|targets| targets == &["Foo.ex"]));
+    let file_symbols = index.file("lib/my_app/inline.ex");
+    assert!(file_symbols.iter().any(|span| span.is_import()));
+    assert_eq!(
+        index
+            .file_imports("lib/my_app/inline.ex")
+            .map(|span| index.resolve_import_targets(span))
+            .collect::<Vec<_>>(),
+        [vec!["lib/my_app/store.ex".to_owned()]]
+    );
+    let nested = index.file("lib/my_app/consumer.ex");
+    assert!(nested.iter().any(|span| {
+        span.is_module() && span.qualified == "TopLevel" && span.module_path != span.qualified
+    }));
+    assert!(
+        nested
+            .iter()
+            .any(|span| span.is_module() && span.qualified == "MyApp::Nested::MyApp::Deep")
+    );
+
+    let prefix_repo = TestRepo::non_git();
+    prefix_repo
+        .write(
+            "lib/prefix.ex",
+            "defmodule Prefix do\n  alias Elixir.Ecto.Repo\n  def run do\n    Elixir.Ecto.Repo.all()\n    Repo.get()\n  end\nend\n",
+        );
+    let prefix_index = SymbolIndex::build(prefix_repo.root(), &[]);
+    let prefix_imports: Vec<_> = prefix_index.file_imports("lib/prefix.ex").collect();
+    assert_eq!(prefix_imports.len(), 1);
+    let resolution = prefix_index.resolve_import(prefix_imports[0]);
+    assert_eq!(resolution.external.len(), 1);
+    assert_eq!(resolution.external[0].import.specifier(), "Ecto.Repo");
+    assert!(matches!(
+        prefix_imports[0].import_ref(),
+        Some(ImportRef::ElixirModule { path }) if path == "Ecto.Repo"
+    ));
+}
+
+#[test]
+fn elixir_function_arity_visibility_and_defimpl() {
+    let mut index = SymbolIndex::default();
+    let source = r#"defmodule MyApp.Billing do
+  def charge(x), do: x
+  def other(x), do: x
+  defp charge(x, opts), do: {x, opts}
+  def parse("a"), do: 1
+  def parse("b"), do: 2
+  defimpl String.Chars do
+    def to_string(x), do: x
+  end
+  defimpl Enumerable, for: [MyApp.A, MyApp.B] do
+    def count(_), do: 0
+  end
+  defimpl Inspect, for: MyApp.Target do
+    def inspect(x, _), do: x
+  end
+end
+"#;
+    index.insert("lib/my_app/billing.ex", source);
+    let spans = index.file("lib/my_app/billing.ex");
+    let charge: Vec<_> = spans
+        .iter()
+        .filter(|span| span.as_decl().is_some() && span.name == "charge")
+        .collect();
+    assert_eq!(charge.len(), 2);
+    let public: Vec<_> = charge
+        .iter()
+        .copied()
+        .filter(|span| span.is_public())
+        .collect();
+    let private: Vec<_> = charge
+        .iter()
+        .copied()
+        .filter(|span| !span.is_public())
+        .collect();
+    assert_eq!(public.len(), 1);
+    assert_eq!(private.len(), 1);
+    assert_eq!(public[0].start_line(), 2);
+    assert_eq!(public[0].end_line(), 2);
+    assert_eq!(private[0].start_line(), 4);
+    assert_eq!(private[0].end_line(), 4);
+    assert_eq!(index.resolve("MyApp.Billing.parse").count(), 1);
+    let parse = index.resolve("MyApp.Billing.parse").next().unwrap();
+    assert_eq!(parse.start_line(), 5);
+    assert_eq!(parse.end_line(), 6);
+    let module_paths: Vec<&str> = spans
+        .iter()
+        .filter(|span| span.as_decl().is_some() && span.name == "count")
+        .map(|span| span.module_path.as_str())
+        .collect();
+    assert_eq!(
+        module_paths,
+        ["Enumerable::MyApp::A", "Enumerable::MyApp::B"]
+    );
+    assert!(spans.iter().any(|span| {
+        span.as_decl().is_some()
+            && span.name == "to_string"
+            && span.module_path == "String::Chars::MyApp::Billing"
+    }));
+    assert!(spans.iter().any(|span| {
+        span.as_decl().is_some()
+            && span.name == "inspect"
+            && span.module_path == "Inspect::MyApp::Target"
+    }));
+}
+
+#[test]
+fn elixir_test_blocks_skip_interpolation_and_function_bodies() {
+    let source = r#"defmodule MyApp.Test do
+  use ExUnit.Case
+
+  test "handles #{kind}" do
+    assert true
+  end
+
+  def helper do
+    test "not a test" do
+      assert true
+    end
+  end
+
+  test "real test" do
+    assert true
+  end
+end
+"#;
+    let spans = extract_symbols(Path::new("test/my_app_test.exs"), source);
+    assert!(
+        spans
+            .iter()
+            .any(|span| span.name == "real_test" && span.is_test())
+    );
+    assert!(!spans.iter().any(|span| span.name == "handles_kind"));
+    assert!(!spans.iter().any(|span| span.name == "not_a_test"));
+}

@@ -15,7 +15,7 @@ use crate::langs::ts_resolver::{
 };
 use crate::langs::typescript::{TypeScriptLang, TypeScriptModule};
 use crate::langs::{
-    c, extract_file, extract_symbols, go, language_for_id, python, rust, typescript,
+    c, elixir, extract_file, extract_symbols, go, language_for_id, python, rust, typescript,
 };
 use crate::model::{
     AnchorTarget, DeclKind, ExternalImport, ImportDestination, ImportRef, ImportResolution,
@@ -364,6 +364,9 @@ pub struct SymbolIndex {
     /// The projects providing each top-level Python name, built on first use.
     python_providers: OnceLock<BTreeMap<String, BTreeSet<(String, String)>>>,
     pub(crate) c_includes: BTreeMap<String, Vec<c::Include>>,
+    pub(crate) elixir_modules: elixir::ModuleIndex,
+    /// `mix.exs` files by directory, parsed for build-unit discovery.
+    mix_projects: BTreeMap<String, elixir::MixManifest>,
     verification: VerificationIndex,
     labels: FileItems<LabelSpan>,
     labels_by_tag: ItemNames,
@@ -542,6 +545,25 @@ impl SymbolIndex {
                         }
                     }
                 }
+                Some(LanguageId::Elixir) => {
+                    for dir in path
+                        .ancestors()
+                        .skip(1)
+                        .take_while(|dir| visited.insert(("mix.exs", *dir)))
+                    {
+                        let manifest = dir.join("mix.exs");
+                        if fs::symlink_metadata(repo_root.join(&manifest))
+                            .is_ok_and(|meta| meta.is_file())
+                        {
+                            manifests.push(
+                                manifest
+                                    .into_os_string()
+                                    .into_string()
+                                    .expect("UTF-8 source path"),
+                            );
+                        }
+                    }
+                }
                 _ => continue,
             }
         }
@@ -578,6 +600,10 @@ impl SymbolIndex {
             Some("pyproject.toml") => {
                 self.python_projects.insert(dir.to_owned());
                 self.python_providers.take();
+            }
+            Some("mix.exs") => {
+                self.mix_projects
+                    .insert(dir.to_owned(), elixir::MixManifest::parse(source));
             }
             Some(name) if is_ts_config_filename(name) => {
                 self.ts_configs.insert(file.to_owned(), source.to_owned());
@@ -648,6 +674,12 @@ impl SymbolIndex {
         self.python_projects == other.python_projects
     }
 
+    /// True if both indexes observed the same declared Elixir module providers.
+    #[must_use]
+    pub fn has_same_elixir_modules(&self, other: &Self) -> bool {
+        self.elixir_modules == other.elixir_modules
+    }
+
     /// The Python project directory enclosing `file`, the nearest one holding a `pyproject.toml`.
     pub(crate) fn python_project_for(&self, file: &str) -> Option<&str> {
         enclosing_dirs(file).find_map(|dir| self.python_projects.get(dir).map(String::as_str))
@@ -667,6 +699,14 @@ impl SymbolIndex {
     /// Every directory holding an indexed `pyproject.toml`, in path order; `""` is the root.
     pub fn python_projects(&self) -> impl Iterator<Item = &str> {
         self.python_projects.iter().map(String::as_str)
+    }
+
+    /// Every directory holding an indexed `mix.exs` with its application name, in path order;
+    /// `""` is the root.
+    pub fn mix_projects(&self) -> impl Iterator<Item = (&str, &str)> {
+        self.mix_projects
+            .iter()
+            .filter_map(|(dir, manifest)| Some((dir.as_str(), manifest.app_name()?)))
     }
 
     /// Whether `file` declares itself generated, as Go's `// Code generated ... DO NOT EDIT.`
@@ -874,6 +914,9 @@ impl SymbolIndex {
                     self.python_projects.remove(dir);
                     self.python_providers.take();
                 }
+                "mix.exs" => {
+                    self.mix_projects.remove(dir);
+                }
                 n if is_ts_config_filename(n) => {
                     self.ts_configs.remove(file);
                     self.ts_resolver.take();
@@ -882,8 +925,12 @@ impl SymbolIndex {
             }
             return;
         }
+        let language = LanguageId::from_path(Path::new(file));
         if let Some(spans) = self.spans.remove(file) {
             self.by_name.remove_spans(file, &spans);
+            if language == Some(LanguageId::Elixir) {
+                self.elixir_modules.remove(file, &spans);
+            }
         }
         if let Some(labels) = self.labels.remove(file) {
             for label in labels {
@@ -894,7 +941,7 @@ impl SymbolIndex {
             return;
         }
         self.verification.remove(file);
-        if let Some(language) = LanguageId::from_path(Path::new(file)) {
+        if let Some(language) = language {
             let count = self
                 .language_counts
                 .get_mut(&language)
@@ -982,6 +1029,9 @@ impl SymbolIndex {
         self.verification.insert_spans(&file, &spans, !production);
         if production {
             self.by_name.insert_spans(&file, &spans);
+            if language == Some(LanguageId::Elixir) {
+                self.elixir_modules.insert(&file, &spans);
+            }
             for (position, label) in labels.iter().enumerate() {
                 self.labels_by_tag
                     .insert(label.tag.clone(), &file, position);
@@ -1337,7 +1387,7 @@ impl SymbolIndex {
                 return typescript::resolve_request(&ctx, import_ref);
             }
             ImportRef::CHeader(header) => return c::resolve_includes(&ctx, header),
-            ImportRef::RustPath(_) | ImportRef::GoPackage(_) => {}
+            ImportRef::RustPath(_) | ImportRef::GoPackage(_) | ImportRef::ElixirModule { .. } => {}
         }
 
         let lang = language_for_id(import_ref.language_id());
@@ -1356,6 +1406,9 @@ impl SymbolIndex {
             let external = match import_ref {
                 ImportRef::RustPath(raw) => self.external_rust_crate(span, raw),
                 ImportRef::GoPackage(path) => Some(ExternalImport::GoPackage(path.clone())),
+                ImportRef::ElixirModule { path } => {
+                    Some(ExternalImport::ElixirModule(path.clone()))
+                }
                 _ => unreachable!("resolved by the owning language"),
             };
             if let Some(import) = external {
@@ -1538,7 +1591,12 @@ fn manifest_name(file: &str) -> Option<&str> {
     let name = file.rsplit('/').next()?;
     (matches!(
         name,
-        "package.json" | "go.mod" | "go.work" | "pyproject.toml" | "pnpm-workspace.yaml"
+        "package.json"
+            | "go.mod"
+            | "go.work"
+            | "pyproject.toml"
+            | "pnpm-workspace.yaml"
+            | "mix.exs"
     ) || is_ts_config_filename(name))
     .then_some(name)
 }
