@@ -82,26 +82,26 @@ impl LanguageSpec for ElixirLang {
 
 #[derive(Debug, Default)]
 struct AliasScopes {
-    aliases: BTreeMap<Vec<usize>, BTreeMap<String, String>>,
-    directives: BTreeMap<Vec<usize>, BTreeSet<String>>,
+    aliases: BTreeMap<Option<usize>, BTreeMap<String, String>>,
+    directives: BTreeMap<Option<usize>, BTreeSet<String>>,
     module_scopes: BTreeMap<usize, Vec<String>>,
     synthetic_seen: BTreeSet<String>,
 }
 
 impl AliasScopes {
     fn lookup_alias(&self, chain: &[usize], name: &str) -> Option<String> {
-        chain.iter().rev().find_map(|scope| {
-            self.aliases
-                .get(std::slice::from_ref(scope))?
-                .get(name)
-                .cloned()
-        })
+        chain
+            .iter()
+            .rev()
+            .map(|&scope| Some(scope))
+            .chain(std::iter::once(None))
+            .find_map(|scope| self.aliases.get(&scope)?.get(name).cloned())
     }
 
     fn insert_alias(&mut self, chain: &[usize], name: String, module: String) {
         if !name.is_empty() && !module.is_empty() {
             self.aliases
-                .entry(chain.to_vec())
+                .entry(chain.last().copied())
                 .or_default()
                 .insert(name, module);
         }
@@ -110,18 +110,23 @@ impl AliasScopes {
     fn insert_directive(&mut self, chain: &[usize], module: String) {
         if !module.is_empty() {
             self.directives
-                .entry(chain.to_vec())
+                .entry(chain.last().copied())
                 .or_default()
                 .insert(module);
         }
     }
 
     fn has_directive(&self, chain: &[usize], module: &str) -> bool {
-        chain.iter().rev().any(|scope| {
-            self.directives
-                .get(std::slice::from_ref(scope))
-                .is_some_and(|modules| modules.contains(module))
-        })
+        chain
+            .iter()
+            .rev()
+            .map(|&scope| Some(scope))
+            .chain(std::iter::once(None))
+            .any(|scope| {
+                self.directives
+                    .get(&scope)
+                    .is_some_and(|modules| modules.contains(module))
+            })
     }
 
     fn current_modules(&self, node: Node<'_>, src: &[u8]) -> Vec<String> {

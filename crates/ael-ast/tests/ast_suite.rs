@@ -4305,3 +4305,84 @@ end
     assert!(!spans.iter().any(|span| span.name == "handles_kind"));
     assert!(!spans.iter().any(|span| span.name == "not_a_test"));
 }
+
+#[test]
+fn elixir_alias_and_import_work_in_nested_scopes_and_file_top_level() {
+    let repo = TestRepo::non_git();
+    repo.write(
+        "lib/my_app/accounts.ex",
+        "defmodule MyApp.Accounts do\n  def debit, do: :ok\nend\n",
+    )
+    .write(
+        "lib/my_app/helpers.ex",
+        "defmodule MyApp.Helpers do\n  def help, do: :ok\nend\n",
+    )
+    .write(
+        "lib/function_scope.ex",
+        r#"defmodule MyApp.FunctionScope do
+  def run do
+    alias MyApp.Accounts
+    import MyApp.Helpers
+    Accounts.debit()
+    help()
+  end
+end
+"#,
+    )
+    .write(
+        "lib/outer.ex",
+        r#"defmodule MyApp.Outer do
+  alias MyApp.Helpers
+
+  defmodule Inner do
+    alias MyApp.Accounts
+    def run do
+      Accounts.debit()
+      Helpers.help()
+    end
+  end
+end
+"#,
+    )
+    .write(
+        "scripts/top_level.exs",
+        "alias MyApp.Accounts\nAccounts.debit()\n",
+    );
+    let index = SymbolIndex::build(repo.root(), &[]);
+    let accounts = (
+        vec!["lib/my_app/accounts.ex".to_owned()],
+        Vec::<String>::new(),
+    );
+    let helpers = (
+        vec!["lib/my_app/helpers.ex".to_owned()],
+        Vec::<String>::new(),
+    );
+    for (file, expected) in [
+        (
+            "lib/function_scope.ex",
+            vec![accounts.clone(), helpers.clone()],
+        ),
+        ("lib/outer.ex", vec![helpers, accounts.clone()]),
+        ("scripts/top_level.exs", vec![accounts]),
+    ] {
+        let imports: Vec<_> = index
+            .file_imports(file)
+            .map(|span| {
+                let resolution = index.resolve_import(span);
+                (
+                    resolution
+                        .files
+                        .into_iter()
+                        .map(|target| target.file)
+                        .collect::<Vec<_>>(),
+                    resolution
+                        .external
+                        .into_iter()
+                        .map(|hit| hit.import.specifier().to_owned())
+                        .collect::<Vec<_>>(),
+                )
+            })
+            .collect();
+        assert_eq!(imports, expected, "{file}");
+    }
+}
