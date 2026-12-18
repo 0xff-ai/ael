@@ -619,6 +619,21 @@
           "body_hash": "8b40b0e66fba476c7dce19ebe40941d2e91df12aa76048a8851d739e82500c37"
         }
       }
+    },
+    "config.ael_cli::worker_threads": {
+      "signatures": {
+        "crates::ael-cli::src::runtime::configure_rayon": {
+          "file": "crates/ael-cli/src/runtime.rs",
+          "signature_hash": "7bf03858769978ef8fd3b437a9885ad687b39d8ee51a33e5cbedbba6bfa23b23"
+        }
+      },
+      "verifier_symbols": {
+        "crates::ael-cli::src::runtime::tests::default_rayon_threads_caps_cli_and_daemon_parallelism": {
+          "file": "crates/ael-cli/src/runtime.rs",
+          "signature_hash": "26976deff70b8297058e0c0f4ba37032feef24ede392b8de20203e4eb8e20543",
+          "body_hash": "000dc026b4a305bd9190ab51925c8135c36bd6179529bc01efa95a6bc7dbd8c0"
+        }
+      }
     }
   }
 }

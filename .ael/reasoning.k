@@ -95,3 +95,12 @@ ael.Decision("separate_transports") {
     governs = [ref.component("ael_cli"), ref.interface("local_control"), ref.interface("workbench_reports")]
     motivated_by = [ref.requirement("explore_workspace")]
 }
+
+ael.Decision("bounded_parallelism") {
+    title = "Bound default worker threads"
+    statement = "Initialize Rayon lazily only for indexing workloads, capping CLI runs at 8 threads and background daemons at half of available parallelism up to 4 unless RAYON_NUM_THREADS is set."
+    rationale = "Short CLI runs and background refreshes share developer machines with editors, compilers and concurrent agents; capping default threads keeps peak RSS and futex contention low while preserving most of the parallel speedup."
+    rejected_alternatives = {unbounded_rayon = "Letting Rayon saturate every hardware thread spikes peak RSS and lock contention for a small marginal speedup while disrupting sibling workloads."}
+    governs = [ref.component("ael_cli"), ref.component("ael_cli").config("worker_threads")]
+    motivated_by = [ref.requirement("interactive_queries"), ref.requirement("agent_feedback")]
+}
