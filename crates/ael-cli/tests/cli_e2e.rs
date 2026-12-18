@@ -1,3 +1,5 @@
+#[path = "support/http.rs"]
+mod http;
 mod support;
 
 use std::fs;
@@ -7,6 +9,10 @@ use std::process::{Command, Output, Stdio};
 
 use ael_testkit::TestRepo;
 use serde_json::{Value, json};
+
+use http::{
+    http_raw_request, http_raw_request_with_host, spawn_http_server, spawn_http_server_with,
+};
 
 const PORTABLE_SYSTEM_K: &str = r#"import ael
 import ael.impl
@@ -4156,60 +4162,6 @@ fn uds_accepts_json_bodies_above_the_default_axum_limit() {
     assert!(response.contains("\"file\":\"src/lib.rs\""), "{response}");
 }
 
-struct ServeChildGuard {
-    child: std::process::Child,
-    stop: Command,
-}
-
-impl Drop for ServeChildGuard {
-    fn drop(&mut self) {
-        let _ = self.child.kill();
-        let _ = self.child.wait();
-        let _ = self.stop.args(["serve", "--stop"]).output();
-    }
-}
-
-fn http_raw_request(addr: &str, method: &str, path: &str) -> (u16, String, String) {
-    http_raw_request_with_host(addr, method, path, addr)
-}
-
-fn http_raw_request_with_host(
-    addr: &str,
-    method: &str,
-    path: &str,
-    host: &str,
-) -> (u16, String, String) {
-    use std::io::Read as _;
-    use std::net::TcpStream;
-    use std::time::Duration;
-
-    let mut stream = TcpStream::connect(addr).expect("connect to ael serve HTTP listener");
-    stream
-        .set_read_timeout(Some(Duration::from_secs(5)))
-        .expect("set read timeout");
-    stream
-        .set_write_timeout(Some(Duration::from_secs(5)))
-        .expect("set write timeout");
-    let req = format!("{method} {path} HTTP/1.1\r\nHost: {host}\r\nConnection: close\r\n\r\n");
-    stream
-        .write_all(req.as_bytes())
-        .expect("write HTTP request");
-    stream.flush().expect("flush HTTP request");
-
-    let mut raw = String::new();
-    stream.read_to_string(&mut raw).expect("read HTTP response");
-    let (head, body) = raw
-        .split_once("\r\n\r\n")
-        .unwrap_or_else(|| panic!("malformed HTTP response for {method} {path}: {raw}"));
-    let status_line = head.lines().next().expect("HTTP status line");
-    let status: u16 = status_line
-        .split_whitespace()
-        .nth(1)
-        .and_then(|code| code.parse().ok())
-        .unwrap_or_else(|| panic!("invalid status line `{status_line}`"));
-    (status, head.to_string(), body.to_string())
-}
-
 fn http_request(addr: &str, method: &str, path: &str) -> (u16, String, Value) {
     let (status, _head, body) = http_raw_request(addr, method, path);
     let json: Value = serde_json::from_str(&body)
@@ -4389,58 +4341,6 @@ fn serve_self_exits_when_worktree_is_deleted() {
     }
 }
 
-fn spawn_http_server(root: &Path, extra_args: &[&std::ffi::OsStr]) -> (ServeChildGuard, String) {
-    spawn_http_server_with(
-        || {
-            let mut command = Command::new(ael_bin());
-            command.arg("--root").arg(root).env("AEL_NO_DAEMON", "1");
-            command
-        },
-        extra_args,
-    )
-}
-
-fn spawn_http_server_with(
-    command: impl Fn() -> Command,
-    extra_args: &[&std::ffi::OsStr],
-) -> (ServeChildGuard, String) {
-    use std::time::{Duration, Instant};
-
-    let mut cmd = command();
-    cmd.args(["serve", "--host", "127.0.0.1", "--port", "0"])
-        .args(extra_args)
-        .env("AEL_NO_DAEMON", "1")
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null());
-    let mut guard = ServeChildGuard {
-        child: cmd.spawn().expect("spawn ael serve"),
-        stop: command(),
-    };
-    let deadline = Instant::now() + Duration::from_secs(5);
-    let addr = loop {
-        if let Some(status) = guard.child.try_wait().expect("poll ael serve child") {
-            panic!("ael serve exited prematurely with {status}");
-        }
-        let status_res = command()
-            .args(["serve", "--status", "--json"])
-            .output()
-            .unwrap();
-        if status_res.status.success()
-            && let Ok(info) = serde_json::from_slice::<Value>(&status_res.stdout)
-            && let Some(url) = info["http_url"].as_str()
-        {
-            break url
-                .strip_prefix("http://")
-                .unwrap_or_else(|| panic!("unexpected http_url: {url}"))
-                .to_string();
-        }
-        assert!(Instant::now() < deadline, "timed out waiting for http_url");
-        std::thread::sleep(Duration::from_millis(25));
-    };
-    (guard, addr)
-}
-
 #[test]
 fn http_serve_rejects_untrusted_hosts() {
     let repo = portable_repo();
@@ -4613,37 +4513,6 @@ fn ael_ui_http_api_serves_reports_relativizes_paths_and_enforces_boundaries() {
     let (status, _, body) = http_request(&addr, "POST", "/api/w/self/graph");
     assert_eq!(status, 405);
     assert_eq!(body["error"]["code"], "method_not_allowed");
-}
-
-#[test]
-#[cfg(ael_embedded_ui)]
-fn serve_uses_embedded_workbench_outside_the_checkout() {
-    let repo = portable_repo();
-    assert!(!repo.root().join("ui/dist").exists());
-    let (_guard, addr) = spawn_http_server(repo.root(), &[]);
-
-    let (status, head, index) = http_raw_request(&addr, "GET", "/");
-    assert_eq!(status, 200);
-    assert!(head.contains("text/html"), "{head}");
-    let (status, head, deep_link) = http_raw_request(&addr, "GET", "/w/self");
-    assert_eq!(status, 200);
-    assert!(head.contains("text/html"), "{head}");
-    assert_eq!(index, deep_link);
-
-    for (extension, mime) in [(".js", "application/javascript"), (".css", "text/css")] {
-        let asset = index
-            .split('"')
-            .find(|part| part.starts_with("/assets/") && part.ends_with(extension))
-            .unwrap();
-        let (status, head, body) = http_raw_request(&addr, "GET", asset);
-        assert_eq!(status, 200, "{asset}");
-        assert!(head.contains(mime), "{head}");
-        assert!(
-            head.contains("cache-control: public, max-age=31536000, immutable"),
-            "{head}"
-        );
-        assert!(!body.is_empty());
-    }
 }
 
 #[test]

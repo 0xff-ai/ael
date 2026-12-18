@@ -260,24 +260,7 @@ jobs:
           "$exe" serve --status
       - name: Fetch embedded Workbench bundles on Windows
         if: runner.os == 'Windows'
-        timeout-minutes: 1
-        shell: python {0}
-        run: |
-          import os, re, subprocess, urllib.request
-
-          exe = os.path.abspath(f"target/{os.environ['TARGET']}/debug/ael.exe")
-          root = os.path.join(os.environ["RUNNER_TEMP"], "native-test")
-          with subprocess.Popen([exe, "serve", "--port", "0"], cwd=root, stderr=subprocess.PIPE, text=True) as server:
-              try:
-                  url = next(line.split()[-1] for line in server.stderr if line.startswith("ael serve listening on "))
-                  with urllib.request.urlopen(url) as page:
-                      html = page.read().decode()
-                  for ext, mime in [("js", "application/javascript"), ("css", "text/css")]:
-                      path = re.search(rf'"(/assets/[^"]+\.{ext})"', html).group(1)
-                      with urllib.request.urlopen(url + path) as asset:
-                          assert asset.headers.get_content_type() == mime and asset.read(), path
-              finally:
-                  server.terminate()
+        run: cargo test --locked --target "$TARGET" -p ael-cli --test embedded_ui
       - name: Reject redirected generated files on Windows
         if: runner.os == 'Windows'
         shell: pwsh
