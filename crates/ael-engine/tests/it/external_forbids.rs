@@ -1084,3 +1084,66 @@ impl.Bind(ref.component("vault")) { owns = [impl.glob("src/modules/vault/**")] }
         &[(1, "external", "")],
     );
 }
+
+#[test]
+fn elixir_external_forbids_match_with_elixir_prefix() {
+    let repo = TestRepo::new();
+    repo.with_kcl_mod("repo", &[])
+        .spec(
+            "system.k",
+            &kcl(r#"
+ael.Component("caller") {
+    title = "Fixture", statement = "Caller."
+    forbids = [ref.component("ecto")]
+}
+ael.Component("ecto") { title = "Fixture", statement = "Ecto.", external = True }
+impl.Bind(ref.component("ecto")) { packages = ["Ecto"] }
+impl.Bind(ref.component("caller")) { owns = [impl.glob("lib/**")] }
+"#),
+        )
+        .write(
+            "lib/app.ex",
+            "defmodule MyApp.App do\n  def run do\n    Elixir.Ecto.Repo.all()\n  end\nend\n",
+        );
+    let mut engine = Engine::new(EngineConfig::new(repo.root())).unwrap();
+    assert_forbidden_imports(&mut engine, "lib/app.ex", &[(3, "ecto", "")]);
+}
+
+#[test]
+fn elixir_module_move_gates_unmodified_importers_in_diff() {
+    use ael_engine::{DiffTarget, GitRev};
+
+    let mut repo = TestRepo::new();
+    repo.with_kcl_mod("repo", &[])
+        .spec(
+            "system.k",
+            &kcl(r#"
+ael.Component("caller") {
+    title = "Fixture", statement = "Caller."
+    forbids = [ref.component("secret")]
+}
+ael.Component("secret") { title = "Fixture", statement = "Secret." }
+impl.Bind(ref.component("caller")) { owns = [impl.glob("lib/caller/**")] }
+impl.Bind(ref.component("secret")) { owns = [impl.glob("lib/secret/**")] }
+"#),
+        )
+        .write("lib/caller/target.ex", "defmodule MyApp.Target do\nend\n")
+        .write(
+            "lib/caller/app.ex",
+            "defmodule MyApp.App do\n  def run do\n    MyApp.Target.call()\n  end\nend\n",
+        );
+    let base = GitRev::parse(repo.commit("Target lives in caller")).unwrap();
+    repo.remove("lib/caller/target.ex")
+        .write("lib/secret/target.ex", "defmodule MyApp.Target do\nend\n");
+    let mut engine = Engine::new(EngineConfig::new(repo.root())).unwrap();
+    let report = engine.diff(&base, &DiffTarget::Worktree).unwrap();
+    assert!(report.has_breaking_changes(), "{report:?}");
+    let [finding] = report.drift_findings.as_slice() else {
+        panic!("{report:?}")
+    };
+    assert_eq!(finding.rule, Rule::ArchForbiddenDep);
+    assert!(finding.message.contains("component.secret"), "{finding:?}");
+    let loc = finding.loc.as_ref().unwrap();
+    assert_eq!(loc.file, std::path::Path::new("lib/caller/app.ex"));
+    assert_eq!(loc.line, 3);
+}

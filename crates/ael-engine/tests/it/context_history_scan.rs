@@ -764,6 +764,43 @@ fn scan_makes_each_nested_go_module_and_named_python_project_a_build_unit() {
 }
 
 #[test]
+fn scan_makes_mix_projects_build_units_and_excludes_mix_exs_from_sources() {
+    let repo = TestRepo::new();
+    repo.write(
+        "mix.exs",
+        "defmodule Memory.MixProject do\n  def project, do: [app: :memory]\nend\n",
+    )
+    .write("lib/memory.ex", "defmodule Memory do\nend\n")
+    .write(
+        "apps/web/mix.exs",
+        "defmodule Web.MixProject do\n  def project, do: [app: :web]\nend\n",
+    )
+    .write("apps/web/lib/web.ex", "defmodule Web do\nend\n");
+    let mut engine = ael_engine::Engine::new(ael_engine::EngineConfig::new(repo.root())).unwrap();
+    let scan = engine
+        .scan_report(&ael_engine::ScanOptions::default())
+        .unwrap();
+    let units: Vec<(ael_engine::BuildUnitKind, &str, &str)> = scan
+        .build_units
+        .items
+        .iter()
+        .map(|unit| (unit.kind, unit.root.as_str(), unit.name.as_str()))
+        .collect();
+    assert_eq!(
+        units,
+        [
+            (ael_engine::BuildUnitKind::Mix, ".", "memory"),
+            (ael_engine::BuildUnitKind::Mix, "apps/web", "web"),
+        ]
+    );
+    assert_eq!(
+        scan.file_count, 2,
+        "mix.exs is a manifest, not a production source file"
+    );
+    assert!(scan.languages.iter().any(|lang| lang == "Elixir"));
+}
+
+#[test]
 fn scan_counts_go_and_python_importers_per_package_level_name() {
     let repo = TestRepo::new();
     repo.write("go.mod", "module example.com/app\n")

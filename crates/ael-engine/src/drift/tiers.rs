@@ -23,6 +23,8 @@ pub const DEFAULT_PRODUCTION_IGNORES: &[&str] = &[
     "**/test_*.*",
     "**/*.test.*",
     "**/*.spec.*",
+    "mix.exs",
+    "**/mix.exs",
 ];
 
 /// Combine [`DEFAULT_PRODUCTION_IGNORES`] with optional repo-specific `[ael] ignore` patterns from

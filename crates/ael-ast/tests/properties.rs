@@ -12,6 +12,8 @@ const SAMPLE_PATHS: &[(&str, LanguageId)] = &[
     ("src/app.ts", LanguageId::TypeScript),
     ("src/view.tsx", LanguageId::TypeScript),
     ("pkg/service.go", LanguageId::Go),
+    ("lib/my_app/service.ex", LanguageId::Elixir),
+    ("test/my_app/service_test.exs", LanguageId::Elixir),
     ("app/worker.py", LanguageId::Python),
 ];
 
@@ -117,6 +119,9 @@ fn extract_symbols_preserves_utf8_boundaries_inside_valid_multilingual_syntax(tc
         ),
         LanguageId::Go => format!(
             "package sample\n// {comment_line}\n// @ael-label {label_tag}\nfunc {ident}() string {{\n    return \"{escaped_literal}\"\n}}\n"
+        ),
+        LanguageId::Elixir => format!(
+            "defmodule Sample do\n  # {comment_line}\n  # @ael-label {label_tag}\n  def {ident}() do\n    \"{escaped_literal}\"\n  end\nend\n"
         ),
         LanguageId::Python => format!(
             "# {comment_line}\n# @ael-label {label_tag}\ndef {ident}():\n    return \"{escaped_literal}\"\n"

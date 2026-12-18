@@ -10,7 +10,15 @@ use crate::model::LanguageId;
 /// Directory names always excluded from repository walking and indexing.
 ///
 /// `.pi` holds pi agent configuration, such as the AEL pi extension from `@0xff-ai/pi-ael`.
-pub const EXCLUDED_DIRS: [&str; 6] = [".ael", ".git", ".pi", "target", "node_modules", "vendor"];
+pub const EXCLUDED_DIRS: [&str; 7] = [
+    ".ael",
+    ".git",
+    ".pi",
+    "_build",
+    "node_modules",
+    "target",
+    "vendor",
+];
 
 /// Normalize a repo-relative path to forward slashes without leading `./` or `/`.
 #[must_use]
@@ -172,10 +180,18 @@ pub fn in_repo_scope(file: &str) -> bool {
     !file.split('/').any(|part| EXCLUDED_DIRS.contains(&part))
 }
 
+/// Whether `file` is an Elixir `mix.exs` build manifest rather than an authored source module.
+#[must_use]
+pub fn is_mix_manifest(file: &str) -> bool {
+    file.rsplit('/').next() == Some("mix.exs")
+}
+
 /// Whether `file` has a supported language extension and is not under an excluded directory.
 #[must_use]
 pub fn supported_source(file: &str) -> bool {
-    LanguageId::from_path(Path::new(file)).is_some() && in_repo_scope(file)
+    LanguageId::from_path(Path::new(file)).is_some()
+        && !is_mix_manifest(file)
+        && in_repo_scope(file)
 }
 
 /// Pre-compiled ignore glob filter pairing raw patterns with a [`CompiledGlobSet`] for

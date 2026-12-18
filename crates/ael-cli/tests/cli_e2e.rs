@@ -5844,3 +5844,73 @@ fn rc2_dogfood_regressions_pin_exit_codes_hints_gaps_and_setup() {
     ael_stdout(skill_repo.root(), &["skill", "uninstall"]);
     assert!(!skill_repo.path(".agents").exists());
 }
+
+#[test]
+fn elixir_check_pins_functions_and_enforces_module_boundaries() {
+    let mut repo = TestRepo::new();
+    let file = "lib/billing.ex";
+    let source = "defmodule MyApp.Billing do\n  def calculate(x), do: x + 1\nend\n";
+    repo.write(file, source)
+        .write(
+            "lib/store.ex",
+            "defmodule MyApp.Store do\n  def open, do: :ok\nend\n",
+        )
+        .with_kcl_mod("elixir_fixture", &[])
+        .spec(
+            "system.k",
+            r#"import ael
+import ael.ref
+import ael.impl
+
+ael.Component("billing") {
+    title = "Billing", statement = "Calculate invoices."
+    forbids = [ref.component("store")]
+}
+ael.Component("store") { title = "Store", statement = "Store invoices." }
+ael.Operation(ref.component("billing"), "calculate") {
+    title = "Calculate", statement = "Calculate total."
+}
+impl.Bind(ref.component("billing")) { owns = [impl.glob("lib/billing.ex")] }
+impl.Bind(ref.component("store")) { owns = [impl.glob("lib/store.ex")] }
+impl.Bind(ref.component("billing").operation("calculate")) {
+    code = [impl.symbol("MyApp.Billing.calculate")]
+}
+"#,
+        );
+    let pin = run_ael(repo.root(), &["pin"]);
+    assert!(pin.status.success(), "{pin:?}");
+    repo.commit("pin Elixir service");
+    repo.write(file, &source.replace("x + 1", "x + 2"));
+    let clean = run_ael(repo.root(), &["check", "--json"]);
+    assert!(clean.status.success(), "{clean:?}");
+    for (edited, rule) in [
+        (
+            source.replace("def calculate(x)", "def calculate(x, y)"),
+            "drift/signature-changed",
+        ),
+        (
+            source.replace(
+                "def calculate(x), do: x + 1",
+                "alias MyApp.Store\n  def calculate(x), do: MyApp.Store.open()",
+            ),
+            "arch/forbidden-dep",
+        ),
+        (
+            source.replace("def calculate(x)", "def compute(x)"),
+            "bind/broken-anchor",
+        ),
+    ] {
+        repo.write(file, &edited);
+        let check = run_ael(repo.root(), &["check", "--json"]);
+        assert_eq!(check.status.code(), Some(1), "{check:?}");
+        let report: Value = serde_json::from_slice(&check.stdout).unwrap();
+        assert!(
+            report["diagnostics"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|diagnostic| diagnostic["rule"] == rule),
+            "{report}"
+        );
+    }
+}

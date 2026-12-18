@@ -598,6 +598,9 @@ impl<'a> CommentLabelExtractor<'a> {
                 | "generator_function_declaration"
                 | "method_definition"
                 | "method_declaration" => return Some(parent),
+                "call" if is_elixir_callable_call(parent, self.src) => {
+                    return Some(parent);
+                }
                 "arrow_function"
                 | "function_expression"
                 | "generator_function"
@@ -628,6 +631,28 @@ impl<'a> CommentLabelExtractor<'a> {
         // 3. Fallback: enclosing non-root container node (e.g. trailing guard inside a class/impl).
         comment_node.parent().filter(|p| p.parent().is_some())
     }
+}
+
+fn is_elixir_callable_call(node: Node<'_>, src: &[u8]) -> bool {
+    let Some(target) = node.child_by_field_name("target") else {
+        return false;
+    };
+    target.kind() == "identifier"
+        && target.utf8_text(src).is_ok_and(|name| {
+            matches!(
+                name,
+                "def"
+                    | "defp"
+                    | "defmacro"
+                    | "defmacrop"
+                    | "defdelegate"
+                    | "defguard"
+                    | "defguardp"
+                    | "defn"
+                    | "defnp"
+                    | "test"
+            )
+        })
 }
 
 fn hash_ast_tokens(node: Node<'_>, src: &[u8], comment_kinds: &[&str]) -> String {

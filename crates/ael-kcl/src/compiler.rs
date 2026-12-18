@@ -170,6 +170,7 @@ fn infer_package_name(repo_root: &Path) -> String {
         .or_else(|| infer_name_from_package_json(repo_root))
         .or_else(|| infer_name_from_go_mod(repo_root))
         .or_else(|| infer_name_from_toml(repo_root, "pyproject.toml", "project"))
+        .or_else(|| infer_name_from_mix(repo_root))
     {
         return name;
     }
@@ -204,6 +205,153 @@ fn infer_name_from_package_json(repo_root: &Path) -> Option<String> {
         raw
     };
     (!stripped.is_empty()).then(|| stripped.to_owned())
+}
+
+/// Read the `app: :name` atom from a `mix.exs` project function, ignoring comments and strings.
+fn infer_name_from_mix(repo_root: &Path) -> Option<String> {
+    let text = fs::read_to_string(repo_root.join("mix.exs")).ok()?;
+    let stripped = strip_elixir_comments_and_strings(&text);
+    let attributes = mix_attributes(&stripped);
+    let bytes = stripped.as_bytes();
+    let mut rest = stripped.as_str();
+    let mut offset = 0usize;
+    while let Some(pos) = rest.find("app:") {
+        let absolute = offset + pos;
+        let boundary_ok = absolute == 0
+            || bytes[absolute - 1].is_ascii_alphanumeric()
+                && !matches!(bytes[absolute - 1], b'_' | b'?' | b'!')
+            || !(bytes[absolute - 1].is_ascii_alphanumeric()
+                || matches!(bytes[absolute - 1], b'_' | b'?' | b'!'));
+        if boundary_ok {
+            let tail = stripped[absolute + "app:".len()..].trim_start();
+            if let Some(name) = mix_value_name(tail, &attributes) {
+                return Some(name);
+            }
+        }
+        rest = &rest[pos + "app:".len()..];
+        offset = absolute + "app:".len();
+    }
+    None
+}
+
+fn mix_value_name(value: &str, attributes: &BTreeMap<String, String>) -> Option<String> {
+    if let Some(atom) = value.strip_prefix(':') {
+        return parse_elixir_atom(atom);
+    }
+    if let Some(attr) = value.strip_prefix('@') {
+        let end = attr
+            .find(|ch: char| !(ch.is_ascii_alphanumeric() || matches!(ch, '_' | '?' | '!')))
+            .unwrap_or(attr.len());
+        if end > 0 {
+            return attributes.get(&attr[..end]).cloned();
+        }
+    }
+    None
+}
+
+fn mix_attributes(source: &str) -> BTreeMap<String, String> {
+    let mut attributes = BTreeMap::new();
+    let bytes = source.as_bytes();
+    let mut index = 0usize;
+    while index < bytes.len() {
+        if bytes[index] != b'@' {
+            index += 1;
+            continue;
+        }
+        let start = index + 1;
+        let Some(name) = parse_elixir_ident(&source[start..]) else {
+            index += 1;
+            continue;
+        };
+        let after_name = start + name.len();
+        let tail = source[after_name..].trim_start();
+        if let Some(atom) = tail.strip_prefix(':')
+            && let Some(value) = parse_elixir_atom(atom)
+        {
+            attributes.insert(name, value);
+        }
+        index = after_name;
+    }
+    attributes
+}
+
+fn parse_elixir_atom(raw: &str) -> Option<String> {
+    let end = raw
+        .find(|ch: char| !(ch.is_ascii_alphanumeric() || matches!(ch, '_' | '?' | '!')))
+        .unwrap_or(raw.len());
+    let name = &raw[..end];
+    name.chars()
+        .next()
+        .is_some_and(|ch| ch.is_ascii_alphabetic() || ch == '_')
+        .then(|| name.to_owned())
+}
+
+fn parse_elixir_ident(raw: &str) -> Option<String> {
+    let end = raw
+        .find(|ch: char| !(ch.is_ascii_alphanumeric() || matches!(ch, '_' | '?' | '!')))
+        .unwrap_or(raw.len());
+    let name = &raw[..end];
+    name.chars()
+        .next()
+        .is_some_and(|ch| ch.is_ascii_alphabetic() || ch == '_')
+        .then(|| name.to_owned())
+}
+
+fn strip_elixir_comments_and_strings(source: &str) -> String {
+    let chars: Vec<char> = source.chars().collect();
+    let mut out = String::with_capacity(source.len());
+    let mut index = 0usize;
+    while index < chars.len() {
+        match chars[index] {
+            '#' => {
+                while index < chars.len() && chars[index] != '\n' {
+                    index += 1;
+                }
+            }
+            '"' | '\'' => {
+                let quote = chars[index];
+                let triple = index + 2 < chars.len()
+                    && chars[index + 1] == quote
+                    && chars[index + 2] == quote;
+                if triple {
+                    index += 3;
+                    while index + 2 < chars.len()
+                        && !(chars[index] == quote
+                            && chars[index + 1] == quote
+                            && chars[index + 2] == quote)
+                    {
+                        if chars[index] == '\n' {
+                            out.push('\n');
+                        }
+                        index += 1;
+                    }
+                    index = (index + 3).min(chars.len());
+                } else {
+                    index += 1;
+                    while index < chars.len() {
+                        let current = chars[index];
+                        if current == '\\' {
+                            index = (index + 2).min(chars.len());
+                            continue;
+                        }
+                        if current == quote {
+                            index += 1;
+                            break;
+                        }
+                        if current == '\n' {
+                            out.push('\n');
+                        }
+                        index += 1;
+                    }
+                }
+            }
+            ch => {
+                out.push(ch);
+                index += 1;
+            }
+        }
+    }
+    out
 }
 
 fn infer_name_from_go_mod(repo_root: &Path) -> Option<String> {
@@ -1182,6 +1330,16 @@ impl.Bind(ref.component("core")) { owns = [impl.glob("src/**")] }
                 "pyproject.toml",
                 "[build-system]\nrequires = []\n\n[project]\nname = \"feature-store\"\n",
                 "feature-store",
+            ),
+            (
+                "mix.exs",
+                "defmodule FeatureStore.MixProject do\n  def project, do: [app: :feature_store]\nend\n",
+                "feature_store",
+            ),
+            (
+                "mix.exs",
+                "# app: :old\ndefmodule Real.MixProject do\n  @app :real_app\n  @moduledoc \"app: :fake\"\n  def project, do: [app: @app]\nend\n",
+                "real_app",
             ),
         ] {
             let tmp = TempDir::new().unwrap();

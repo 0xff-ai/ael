@@ -8,7 +8,7 @@ use std::path::Path;
 
 use crate::git::repo_scope_files;
 use crate::model::LanguageId;
-use crate::paths::{CompiledGlobSet, normalize_repo_path};
+use crate::paths::{CompiledGlobSet, is_mix_manifest, normalize_repo_path};
 use crate::query::path_is_test_or_bench;
 
 /// How a repository file is classified from its path alone.
@@ -22,6 +22,9 @@ pub enum RepoFileKind {
 /// Classify a repository-relative path without touching the filesystem.
 #[must_use]
 pub fn classify_repo_path(path: &str) -> RepoFileKind {
+    if is_mix_manifest(path) {
+        return RepoFileKind::Other;
+    }
     let path = Path::new(path);
     let Some(language) = LanguageId::from_path(path) else {
         return RepoFileKind::Other;
@@ -82,10 +85,9 @@ impl RepoFiles {
 
     /// Repository files that have a built-in language adapter (`Source` or `Test`).
     pub fn language_paths(&self) -> impl Iterator<Item = &str> + '_ {
-        self.files
-            .iter()
-            .map(String::as_str)
-            .filter(|path| LanguageId::from_path(Path::new(path)).is_some())
+        self.files.iter().map(String::as_str).filter(|path| {
+            LanguageId::from_path(Path::new(path)).is_some() && !is_mix_manifest(path)
+        })
     }
 }
 
