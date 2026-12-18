@@ -53,7 +53,8 @@ fn asset_match_arms() -> Result<String, Box<dyn std::error::Error>> {
             let name = path
                 .strip_prefix(&dist)?
                 .to_str()
-                .ok_or("non-UTF-8 asset path")?;
+                .ok_or("non-UTF-8 asset path")?
+                .replace(std::path::MAIN_SEPARATOR, "/");
             let source = path.to_str().ok_or("non-UTF-8 UI source path")?;
             writeln!(arms, "{name:?} => Some(include_bytes!({source:?})),")?;
         }
