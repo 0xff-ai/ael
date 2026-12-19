@@ -278,14 +278,13 @@ fn extract(path: &Path, source: &str, tree: &Tree) -> (Vec<SymbolSpan>, PythonMo
                     if !alias && name == "__all__" {
                         module.all = python_export_list(node, source);
                     }
+                    let trimmed = name.trim_matches('_');
+                    let is_const = !trimmed.is_empty()
+                        && trimmed.chars().any(|c| c.is_ascii_uppercase())
+                        && !trimmed.chars().any(|c| c.is_ascii_lowercase());
                     let kind = if alias {
                         DeclKind::TypeAlias
-                    } else if {
-                        let trimmed = name.trim_matches('_');
-                        !trimmed.is_empty()
-                            && trimmed.chars().any(|c| c.is_ascii_uppercase())
-                            && !trimmed.chars().any(|c| c.is_ascii_lowercase())
-                    } {
+                    } else if is_const {
                         DeclKind::Const
                     } else {
                         DeclKind::Static
