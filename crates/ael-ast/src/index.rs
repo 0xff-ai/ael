@@ -662,7 +662,7 @@ impl SymbolIndex {
     }
 
     pub fn manifest_issues(&self) -> impl Iterator<Item = &ManifestIssue> {
-        self.models.issues(self.enabled_models()).into_iter()
+        self.models.issues(self.enabled_models())
     }
 
     pub fn same_model_state(&self, other: &Self) -> bool {

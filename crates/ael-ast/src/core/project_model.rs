@@ -227,7 +227,7 @@ impl<T> ManifestFiles<T> {
     }
 }
 
-/// Pure, bytes-only ecosystem manifest reader with zero type erasure.
+/// Pure, bytes-only ecosystem manifest reader.
 pub trait ProjectModel: Default + Clone + Send + Sync + 'static {
     type Loaded: serde::Serialize + Send + Sync + 'static;
     type FileCache: Send + Sync + 'static;
@@ -276,7 +276,7 @@ pub trait ProjectModel: Default + Clone + Send + Sync + 'static {
     }
 }
 
-/// Strongly typed, zero-erasure state slot for a single [`ProjectModel`].
+/// Strongly typed state slot for a single [`ProjectModel`].
 pub struct ModelSlot<M: ProjectModel> {
     model: M,
     files: ManifestFiles<M::FileCache>,
@@ -311,7 +311,7 @@ impl<M: ProjectModel> ModelSlot<M> {
         }
     }
 
-    pub fn primary(&self, path: &str) -> bool {
+    fn primary(&self, path: &str) -> bool {
         self.model.manifests().iter().any(|pat| pat.matches(path))
     }
 
@@ -426,25 +426,11 @@ impl<M: ProjectModel> ModelSlot<M> {
 
 /// Heterogeneous container of registered [`ProjectModel`] slots, keyed by open ID and
 /// looked up with compile-time type safety via [`Self::get`].
-#[derive(Default)]
+#[derive(Default, Clone)]
 pub struct ModelStore {
     sources: ManifestSet,
     slots: BTreeMap<ProjectModelId, Box<dyn ModelOps>>,
     types: BTreeMap<TypeId, ProjectModelId>,
-}
-
-impl Clone for ModelStore {
-    fn clone(&self) -> Self {
-        Self {
-            sources: self.sources.clone(),
-            slots: self
-                .slots
-                .iter()
-                .map(|(&id, slot)| (id, slot.clone_box()))
-                .collect(),
-            types: self.types.clone(),
-        }
-    }
 }
 
 impl ModelStore {
@@ -452,6 +438,10 @@ impl ModelStore {
         let id = model.id();
         self.types.insert(TypeId::of::<M>(), id);
         self.slots.insert(id, Box::new(ModelSlot::new(model)));
+    }
+
+    pub(crate) fn contains(&self, id: ProjectModelId) -> bool {
+        self.slots.contains_key(&id)
     }
 
     pub fn get<M: ProjectModel>(&self) -> &ModelLoad<M::Loaded> {
@@ -543,12 +533,14 @@ impl ModelStore {
             .collect()
     }
 
-    pub fn issues<'a>(&'a self, enabled: &'a BTreeSet<ProjectModelId>) -> Vec<&'a ManifestIssue> {
+    pub fn issues<'a>(
+        &'a self,
+        enabled: &'a BTreeSet<ProjectModelId>,
+    ) -> impl Iterator<Item = &'a ManifestIssue> {
         enabled
             .iter()
             .filter_map(|id| self.slots.get(id))
             .flat_map(|slot| slot.issues())
-            .collect()
     }
 }
 
@@ -564,6 +556,12 @@ trait ModelOps: Send + Sync {
     fn build_units(&self) -> Vec<CoreBuildUnit>;
     fn conventions(&self) -> Conventions;
     fn issues(&self) -> &[ManifestIssue];
+}
+
+impl Clone for Box<dyn ModelOps> {
+    fn clone(&self) -> Self {
+        self.clone_box()
+    }
 }
 
 impl<M: ProjectModel> ModelOps for ModelSlot<M> {

@@ -75,16 +75,6 @@ impl LanguageMeta {
         matches!(self.maturity, LanguageMaturity::Stable)
     }
 
-    pub fn matches_path(&self, path: &Path) -> bool {
-        if let Some(name) = path.file_name().and_then(|n| n.to_str())
-            && self.exact_filenames.contains(&name)
-        {
-            return true;
-        }
-        extension(path)
-            .is_some_and(|ext| self.extensions.iter().any(|x| x.eq_ignore_ascii_case(&ext)))
-    }
-
     /// Intrinsic single-file test classification using universal path rules and this language's `test_globs`.
     pub fn is_test_path(&'static self, path: &Path) -> bool {
         use std::sync::{LazyLock, RwLock};
@@ -440,15 +430,12 @@ fn lower_file<L: Language + ?Sized>(lang: &L, file: &RepoPath, bytes: &[u8]) -> 
     }
 }
 
-type ModelInit = Box<dyn Fn(&mut ModelStore) + Send + Sync>;
-
 /// Builder for constructing a [`Registry`] from independent language and project-model packs.
 #[derive(Default)]
 pub struct RegistryBuilder {
     languages: BTreeMap<LanguageId, Box<dyn LangEntry>>,
-    models: Vec<ModelInit>,
+    models: ModelStore,
     manifests: Vec<ManifestPattern>,
-    seen_models: BTreeSet<ProjectModelId>,
 }
 
 impl RegistryBuilder {
@@ -465,12 +452,9 @@ impl RegistryBuilder {
     }
 
     pub fn model<M: ProjectModel>(&mut self, model: M) -> &mut Self {
-        let id = model.id();
-        if self.seen_models.insert(id) {
+        if !self.models.contains(model.id()) {
             self.manifests.extend_from_slice(model.manifests());
-            self.models.push(Box::new(move |store| {
-                store.register(model.clone());
-            }));
+            self.models.register(model);
         }
         self
     }
@@ -496,16 +480,16 @@ impl RegistryBuilder {
         };
         Registry {
             entries: self.languages,
-            model_inits: self.models,
+            models: self.models,
             schema,
         }
     }
 }
 
-/// Immutable registry of language packs and project-model factories.
+/// Immutable registry of language packs and empty project-model slot templates.
 pub struct Registry {
     entries: BTreeMap<LanguageId, Box<dyn LangEntry>>,
-    model_inits: Vec<ModelInit>,
+    models: ModelStore,
     schema: CatalogSchema,
 }
 
@@ -522,11 +506,7 @@ impl Registry {
     }
 
     pub(crate) fn new_models(&self) -> ModelStore {
-        let mut store = ModelStore::default();
-        for init in &self.model_inits {
-            init(&mut store);
-        }
-        store
+        self.models.clone()
     }
 
     pub(crate) fn watches_provider(&self, lang: LanguageId, provider: Option<LanguageId>) -> bool {
@@ -669,12 +649,11 @@ impl Registry {
     }
 
     pub fn matches_manifest_for(&self, path: &str, enabled: &crate::EnabledLanguages) -> bool {
-        let models = self.new_models();
         enabled
             .catalog
             .enabled_models()
             .iter()
-            .any(|id| models.matches(*id, path))
+            .any(|id| self.models.matches(*id, path))
     }
 
     pub fn recognizes_path(&self, path: &Path) -> bool {
