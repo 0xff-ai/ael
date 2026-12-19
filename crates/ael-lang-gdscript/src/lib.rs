@@ -6,16 +6,15 @@ use ael_ast::resolve::{ResolutionOutcome, Tier};
 use std::path::Path;
 use std::sync::LazyLock;
 
-use tree_sitter::{Query, QueryCursor, StreamingIterator, Tree};
+use tree_sitter::{Query, Tree};
 
 use ael_ast::model::{
-    DeclKind, ImportDestination, ImportRef, ImportResolution, LanguageCapabilities,
-    LanguageMaturity, SymbolSpan,
+    DeclKind, ImportRef, ImportResolution, LanguageCapabilities, LanguageMaturity, SymbolSpan,
 };
 use ael_ast::paths::{dir_of, normalize_rel_path};
 use ael_ast::query::{
-    DeclSpec, SpanBuilder, ancestors, child_name_text, compile_query, node_header_before_trim,
-    path_is_test_or_bench, path_module_parts, strip_quotes,
+    DeclSpec, NodeExt, SpanBuilder, compile_query, path_is_test_or_bench, path_module_parts,
+    strip_quotes,
 };
 
 pub const ID: core::LanguageId = core::LanguageId::new("gdscript");
@@ -80,28 +79,29 @@ fn resource_files(
         .collect()
 }
 
-fn extract(path: &Path, source: &str, tree: &Tree) -> (Vec<SymbolSpan>, Vec<String>) {
+fn extract(
+    path: &Path,
+    source: &str,
+    tree: &Tree,
+    syntax: &'static core::SyntaxRules,
+) -> (Vec<SymbolSpan>, Vec<String>) {
     let root = tree.root_node();
     let script = root
-        .named_children(&mut root.walk())
+        .named_child_iter()
         .find(|n| n.kind() == "class_name_statement")
-        .and_then(|n| child_name_text(n, source));
+        .and_then(|n| n.field_str("name", source));
     let mut out = SpanBuilder::new(
-        &core::SyntaxRules::DEFAULT,
+        syntax,
         path,
         path_module_parts(path, META.extensions).join("::"),
         source,
     );
     let test_file = path_is_test_or_bench(path);
-    let mut cursor = QueryCursor::new();
-    let mut matches = cursor.matches(&QUERY, root, source.as_bytes());
-    'items: while let Some(m) = matches.next() {
-        let captures = m.captures();
+    root.for_each_match(&QUERY, source.as_bytes(), |tag, captures| {
         let node = captures[0].node;
-        let tag = QUERY.capture_names()[captures[0].index as usize];
         if matches!(tag, "extends" | "load") {
             let target = captures.last().unwrap();
-            let raw = &source[target.node.byte_range()];
+            let raw = target.node.text(source);
             let raw = if raw.starts_with("r\"") || raw.starts_with("r'") {
                 &raw[1..]
             } else {
@@ -115,16 +115,16 @@ fn extract(path: &Path, source: &str, tree: &Tree) -> (Vec<SymbolSpan>, Vec<Stri
                 }
                 out.push_import(node, resource.to_owned(), import);
             }
-            continue;
+            return;
         }
-        let Some(name) = child_name_text(node, source) else {
-            continue;
+        let Some(name) = node.field_str("name", source) else {
+            return;
         };
         let mut names = Vec::new();
-        for owner in ancestors(node) {
+        for owner in node.ancestors() {
             match owner.kind() {
-                "function_definition" | "lambda" => continue 'items,
-                "class_definition" => names.extend(child_name_text(owner, source)),
+                "function_definition" | "lambda" => return,
+                "class_definition" => names.extend(owner.field_str("name", source)),
                 _ => {}
             }
         }
@@ -142,12 +142,7 @@ fn extract(path: &Path, source: &str, tree: &Tree) -> (Vec<SymbolSpan>, Vec<Stri
         };
         names.reverse();
         names.push(name);
-        let signature = node_header_before_trim(
-            node,
-            source.as_bytes(),
-            node.child_by_field_name("body"),
-            &[':'],
-        );
+        let signature = node.header_before_trim(source.as_bytes(), node.body(), &[':']);
         out.push_decl(
             DeclSpec::new(node, kind, name)
                 .qualified(names.join("::"))
@@ -155,7 +150,7 @@ fn extract(path: &Path, source: &str, tree: &Tree) -> (Vec<SymbolSpan>, Vec<Stri
                 .test(tag == "function" && (test_file || name.starts_with("test_")))
                 .signature(signature),
         );
-    }
+    });
     (
         out.finish(),
         script.into_iter().map(str::to_owned).collect(),
@@ -178,7 +173,7 @@ impl core::Language for GdScriptLang {
             &tree_sitter_gdscript::LANGUAGE.into(),
             self.syntax(),
             Default::default,
-            |path, source, tree, _| extract(path, source, tree),
+            |path, source, tree, syntax, _| extract(path, source, tree, syntax),
         )
     }
 
@@ -194,22 +189,13 @@ impl core::Language for GdScriptLang {
             cx.state.resolve(&import.specifier.to_string()).to_vec()
         };
         if files.len() > 1 && import.specifier.starts_with("res://") {
-            return ResolutionOutcome {
-                issues: vec![ael_ast::resolve::ResolutionIssue::Ambiguous { candidates: files }],
-                ..Default::default()
-            };
+            return ResolutionOutcome::ambiguous(files);
         }
-        let mut result = ImportResolution::default();
-        if files.is_empty() {
-            let external = core::ExternalImport::new(ID, import.specifier.clone(), |ext, name| {
-                core::slash_prefix_matches(&ext.specifier, name)
-            });
-            result.add(ImportDestination::External(external), None);
-        }
-        for file in files {
-            result.add(ImportDestination::File(file), None);
-        }
-        result.into()
+        ImportResolution::files_or_external(
+            files,
+            core::ExternalImport::slash(ID, import.specifier.clone()),
+        )
+        .into()
     }
 
     fn recheck_direct_callers_on_provider_edit(&self) -> bool {

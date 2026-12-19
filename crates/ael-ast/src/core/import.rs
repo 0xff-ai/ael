@@ -200,6 +200,18 @@ impl ExternalImport {
         }
     }
 
+    pub fn slash(language: LanguageId, specifier: impl Into<SmolStr>) -> Self {
+        Self::new(language, specifier, |ext, name| {
+            crate::core::slash_prefix_matches(ext.specifier(), name)
+        })
+    }
+
+    pub fn dot(language: LanguageId, specifier: impl Into<SmolStr>) -> Self {
+        Self::new(language, specifier, |ext, name| {
+            crate::core::dot_prefix_matches(ext.specifier(), name)
+        })
+    }
+
     pub fn with_resolved_package(mut self, pkg: Option<SmolStr>) -> Self {
         self.resolved_package = pkg;
         self

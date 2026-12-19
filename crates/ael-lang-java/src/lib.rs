@@ -6,15 +6,12 @@ use ael_ast::resolve::{ResolutionOutcome, Tier};
 use std::path::Path;
 use std::sync::LazyLock;
 
-use tree_sitter::{Node, Query, QueryCursor, StreamingIterator, Tree};
+use tree_sitter::{Node, Query, Tree};
 
 use ael_ast::model::{
-    DeclKind, ImportDestination, ImportRef, ImportResolution, LanguageCapabilities,
-    LanguageMaturity, SymbolSpan,
+    DeclKind, ImportRef, ImportResolution, LanguageCapabilities, LanguageMaturity, SymbolSpan,
 };
-use ael_ast::query::{
-    DeclSpec, SpanBuilder, Visibility, child_name_text, compile_query, node_header_before, qualify,
-};
+use ael_ast::query::{DeclSpec, NodeExt, SpanBuilder, Visibility, compile_query, qualify};
 use std::collections::BTreeSet;
 
 pub const ID: core::LanguageId = core::LanguageId::new("java");
@@ -60,28 +57,25 @@ static QUERY: LazyLock<Query> =
 #[derive(Debug, Default, Clone, Copy)]
 pub struct JavaLang;
 
-fn extract(path: &Path, source: &str, tree: &Tree) -> Vec<SymbolSpan> {
+fn extract(
+    path: &Path,
+    source: &str,
+    tree: &Tree,
+    syntax: &'static core::SyntaxRules,
+) -> Vec<SymbolSpan> {
     let root = tree.root_node();
     let package = root
-        .named_children(&mut root.walk())
+        .named_child_iter()
         .find(|n| n.kind() == "package_declaration")
         .and_then(|n| dotted_name(n, source))
         .unwrap_or_default();
-    let mut out = SpanBuilder::new(
-        ael_ast::core::Language::syntax(&JavaLang),
-        path,
-        canonical(&package),
-        source,
-    );
-    let mut cursor = QueryCursor::new();
-    let mut matches = cursor.matches(&QUERY, root, source.as_bytes());
-    while let Some(m) = matches.next() {
-        let capture = m.captures()[0];
-        let node = capture.node;
-        let kind = match QUERY.capture_names()[capture.index as usize] {
+    let mut out = SpanBuilder::new(syntax, path, canonical(&package), source);
+    root.for_each_match(&QUERY, source.as_bytes(), |tag, captures| {
+        let node = captures[0].node;
+        let kind = match tag {
             "import" => {
                 if let Some(mut path) = dotted_name(node, source) {
-                    if has_child(node, "asterisk") {
+                    if node.has_child_kind("asterisk") {
                         path.push_str(".*");
                     }
                     let mut import = ImportRef::simple(ID, path.as_str());
@@ -97,11 +91,11 @@ fn extract(path: &Path, source: &str, tree: &Tree) -> Vec<SymbolSpan> {
                         node,
                         path,
                         import.with_data(JavaImport {
-                            is_static: has_child(node, "static"),
+                            is_static: node.has_child_kind("static"),
                         }),
                     );
                 }
-                continue;
+                return;
             }
             "class" => DeclKind::Class,
             "interface" => DeclKind::Interface,
@@ -113,11 +107,11 @@ fn extract(path: &Path, source: &str, tree: &Tree) -> Vec<SymbolSpan> {
             {
                 DeclKind::Const
             }
-            "field" => continue,
+            "field" => return,
             _ => unreachable!("bundled Java query"),
         };
         let Some((prefix, visibility)) = enclosing_types(node, source) else {
-            continue;
+            return;
         };
         let mut declare = |item, name: &str, signature| {
             out.push_decl(
@@ -128,20 +122,19 @@ fn extract(path: &Path, source: &str, tree: &Tree) -> Vec<SymbolSpan> {
                     .signature(signature),
             );
         };
-        let header =
-            |field| node_header_before(node, source.as_bytes(), node.child_by_field_name(field));
+        let header = |field| node.header_before(source.as_bytes(), node.child_by_field_name(field));
         if kind == DeclKind::Const {
             let header = header("declarator");
-            for field in node.children_by_field_name("declarator", &mut node.walk()) {
-                if let Some(name) = child_name_text(field, source) {
+            for field in node.field_children("declarator") {
+                if let Some(name) = field.field_str("name", source) {
                     let signature = header.as_ref().map(|h| format!("{h} {name}"));
                     declare(field, name, signature);
                 }
             }
-        } else if let Some(name) = child_name_text(node, source) {
+        } else if let Some(name) = node.field_str("name", source) {
             declare(node, name, header("body"));
         }
-    }
+    });
     out.finish()
 }
 
@@ -149,27 +142,22 @@ fn canonical(name: &str) -> String {
     name.replace('.', "::")
 }
 
-fn has_child(node: Node<'_>, kind: &str) -> bool {
-    node.children(&mut node.walk())
-        .any(|child| child.kind() == kind)
-}
-
 fn modifier(node: Node<'_>, kind: &str) -> bool {
     node.named_child(0)
-        .is_some_and(|n| n.kind() == "modifiers" && has_child(n, kind))
+        .is_some_and(|n| n.kind() == "modifiers" && n.has_child_kind(kind))
 }
 
 // Only the direct name belongs to the package/import, excluding package annotations.
 fn dotted_name(node: Node<'_>, source: &str) -> Option<String> {
     let mut name = node
-        .named_children(&mut node.walk())
+        .named_child_iter()
         .find(|n| matches!(n.kind(), "identifier" | "scoped_identifier"))?;
     let mut parts = Vec::new();
     while name.kind() == "scoped_identifier" {
-        parts.push(child_name_text(name, source)?);
+        parts.push(name.field_str("name", source)?);
         name = name.child_by_field_name("scope")?;
     }
-    parts.push(&source[name.byte_range()]);
+    parts.push(name.text(source));
     parts.reverse();
     Some(parts.join("."))
 }
@@ -199,7 +187,7 @@ fn enclosing_types(mut node: Node<'_>, source: &str) -> Option<(String, Visibili
                 if node.kind() == "enum_constant" {
                     return None;
                 }
-                names.push(child_name_text(node, source)?);
+                names.push(node.field_str("name", source)?);
             }
             _ => return None,
         }
@@ -235,8 +223,8 @@ impl core::Language for JavaLang {
             &tree_sitter_java::LANGUAGE.into(),
             self.syntax(),
             Default::default,
-            |path, source, tree, _| {
-                let spans = extract(path, source, tree);
+            |path, source, tree, syntax, _| {
+                let spans = extract(path, source, tree, syntax);
                 let keys = targets(&spans);
                 (spans, keys)
             },
@@ -268,16 +256,10 @@ impl core::Language for JavaLang {
             .filter(|file| include_tests || !test(file))
             .cloned()
             .collect::<BTreeSet<_>>();
-        let mut result = ImportResolution::default();
-        if files.is_empty() {
-            let external = core::ExternalImport::new(ID, import.specifier.clone(), |ext, name| {
-                core::dot_prefix_matches(&ext.specifier, name)
-            });
-            result.add(ImportDestination::External(external), None);
-        }
-        for file in files {
-            result.add(ImportDestination::File(file), None);
-        }
+        let mut result = ImportResolution::files_or_external(
+            files,
+            core::ExternalImport::dot(ID, import.specifier.clone()),
+        );
         select_names(cx, path, &mut result);
         result.into()
     }

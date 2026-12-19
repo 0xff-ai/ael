@@ -6,16 +6,15 @@ use ael_ast::resolve::ResolutionOutcome;
 use std::path::Path;
 use std::sync::LazyLock;
 
-use tree_sitter::{Node, Query, QueryCursor, StreamingIterator, Tree};
+use tree_sitter::{Node, Query, Tree};
 
 use ael_ast::model::{
-    DeclKind, ImportDestination, ImportRef, ImportResolution, LanguageCapabilities,
-    LanguageMaturity, SymbolSpan,
+    DeclKind, ImportRef, ImportResolution, LanguageCapabilities, LanguageMaturity, SymbolSpan,
 };
 use ael_ast::paths::{dir_of, normalize_rel_path};
 use ael_ast::query::{
-    DeclSpec, SpanBuilder, ancestors, compile_query, find_first_descendant_text,
-    node_header_before, path_is_test_or_bench, path_module_parts, strip_quotes,
+    DeclSpec, NodeExt, SpanBuilder, compile_query, path_is_test_or_bench, path_module_parts,
+    strip_quotes,
 };
 
 pub const ID: core::LanguageId = core::LanguageId::new("luau");
@@ -56,80 +55,84 @@ static QUERY: LazyLock<Query> =
 #[derive(Debug, Default, Clone, Copy)]
 pub struct LuauLang;
 
-fn extract(path: &Path, source: &str, tree: &Tree) -> Vec<SymbolSpan> {
+fn extract(
+    path: &Path,
+    source: &str,
+    tree: &Tree,
+    syntax: &'static core::SyntaxRules,
+) -> Vec<SymbolSpan> {
     let mut out = SpanBuilder::new(
-        &core::SyntaxRules::DEFAULT,
+        syntax,
         path,
         path_module_parts(path, META.extensions).join("::"),
         source,
     );
     let test_file = path_is_test_or_bench(path);
-    let mut cursor = QueryCursor::new();
     let src = source.as_bytes();
-    let mut matches = cursor.matches(&QUERY, tree.root_node(), src);
-    while let Some(m) = matches.next() {
-        let captures = m.captures();
-        let node = captures[0].node;
-        match QUERY.capture_names()[captures[0].index as usize] {
-            "require" => {
-                let literal = captures[2].node;
-                let raw = &source[literal.byte_range()];
-                if literal
-                    .named_children(&mut literal.walk())
-                    .any(|n| n.kind() == "interpolation")
-                {
-                    continue;
-                }
-                let Some(module) = byte_string_path(raw) else {
-                    continue;
-                };
-                if !module.is_empty() {
-                    let mut import = ImportRef::simple(ID, module.as_str());
-                    if module.starts_with("./")
-                        || module.starts_with("../")
-                        || module.starts_with("@self/")
+    tree.root_node()
+        .for_each_match(&QUERY, src, |tag, captures| {
+            let node = captures[0].node;
+            match tag {
+                "require" => {
+                    let literal = captures[2].node;
+                    let raw = literal.text(source);
+                    if literal
+                        .named_child_iter()
+                        .any(|n| n.kind() == "interpolation")
                     {
-                        import = import.with_flags(core::ImportFlags::RELATIVE);
+                        return;
                     }
-                    out.push_import(node, module, import);
+                    let Some(module) = byte_string_path(raw) else {
+                        return;
+                    };
+                    if !module.is_empty() {
+                        let mut import = ImportRef::simple(ID, module.as_str());
+                        if module.starts_with("./")
+                            || module.starts_with("../")
+                            || module.starts_with("@self/")
+                        {
+                            import = import.with_flags(core::ImportFlags::RELATIVE);
+                        }
+                        out.push_import(node, module, import);
+                    }
                 }
-            }
-            "local" => {
-                let ident = captures[1].node;
-                let name = &source[ident.byte_range()];
-                let kind = if ident.next_named_sibling().is_some_and(|attr| {
-                    attr.kind() == "attribute" && &source[attr.byte_range()] == "<const>"
-                }) {
-                    DeclKind::Const
-                } else {
-                    DeclKind::Static
-                };
-                out.push_decl(
-                    DeclSpec::new(node, kind, name).signature(local_signature(node, ident, source)),
-                );
-            }
-            "type_alias" => {
-                let Some(name) = node
-                    .child_by_field_name("name")
-                    .and_then(|n| find_first_descendant_text(n, "identifier", src))
-                else {
-                    continue;
-                };
-                let equals = node.children(&mut node.walk()).find(|n| n.kind() == "=");
-                out.push_decl(
-                    DeclSpec::new(node, DeclKind::TypeAlias, name)
-                        .public(starts_with(node, "export") && !name.starts_with('_'))
-                        .signature(node_header_before(node, src, equals)),
-                );
-            }
-            "function" => {
-                if let Some(decl) = function(node, source, test_file) {
-                    out.push_decl(decl);
+                "local" => {
+                    let ident = captures[1].node;
+                    let name = ident.text(source);
+                    let kind = if ident.next_named_sibling().is_some_and(|attr| {
+                        attr.kind() == "attribute" && attr.text(source) == "<const>"
+                    }) {
+                        DeclKind::Const
+                    } else {
+                        DeclKind::Static
+                    };
+                    out.push_decl(
+                        DeclSpec::new(node, kind, name)
+                            .signature(local_signature(node, ident, source)),
+                    );
                 }
+                "type_alias" => {
+                    let Some(name) = node
+                        .child_by_field_name("name")
+                        .and_then(|n| n.first_descendant_text("identifier", src))
+                    else {
+                        return;
+                    };
+                    let equals = node.child_iter().find(|n| n.kind() == "=");
+                    out.push_decl(
+                        DeclSpec::new(node, DeclKind::TypeAlias, name)
+                            .public(starts_with(node, "export") && !name.starts_with('_'))
+                            .signature(node.header_before(src, equals)),
+                    );
+                }
+                "function" => {
+                    if let Some(decl) = function(node, source, test_file) {
+                        out.push_decl(decl);
+                    }
+                }
+                _ => unreachable!("bundled Luau query"),
             }
-            _ => unreachable!("bundled Luau query"),
-        }
-    }
+        });
     out.finish()
 }
 
@@ -170,7 +173,7 @@ fn local_signature(node: Node<'_>, ident: Node<'_>, source: &str) -> Option<Stri
     // Attributes and type annotations belong to the name up to the next comma.
     let mut position = 0;
     let mut end = list.end_byte();
-    for comma in list.children(&mut list.walk()).filter(|n| n.kind() == ",") {
+    for comma in list.child_iter().filter(|n| n.kind() == ",") {
         if comma.start_byte() > ident.start_byte() {
             end = comma.start_byte();
             break;
@@ -178,19 +181,19 @@ fn local_signature(node: Node<'_>, ident: Node<'_>, source: &str) -> Option<Stri
         position += 1;
     }
     if position == 0 && end == list.end_byte() {
-        return node_header_before(node, source.as_bytes(), None);
+        return node.header_before(source.as_bytes(), None);
     }
     let binding = source[ident.start_byte()..end].trim_end();
     let value = std::iter::successors(list.next_named_sibling(), Node::next_named_sibling)
         .find(|n| n.kind() == "expression_list")
         .and_then(|values| {
             values
-                .named_children(&mut values.walk())
+                .named_child_iter()
                 .filter(|n| !n.is_extra())
                 .nth(position)
         });
     Some(match value {
-        Some(value) => format!("local {binding} = {}", &source[value.byte_range()]),
+        Some(value) => format!("local {binding} = {}", value.text(source)),
         None => format!("local {binding}"),
     })
 }
@@ -200,7 +203,7 @@ fn starts_with(node: Node<'_>, keyword: &str) -> bool {
 }
 
 fn function<'a>(node: Node<'a>, source: &'a str, test_file: bool) -> Option<DeclSpec<'a>> {
-    if ancestors(node).any(|owner| {
+    if node.ancestors().any(|owner| {
         matches!(
             owner.kind(),
             "function_declaration" | "function_definition" | "function_expression"
@@ -219,21 +222,21 @@ fn function<'a>(node: Node<'a>, source: &'a str, test_file: bool) -> Option<Decl
         let field = target
             .child_by_field_name("field")
             .or_else(|| target.child_by_field_name("method"))?;
-        parts.push(&source[field.byte_range()]);
+        parts.push(field.text(source));
         target = table;
     }
-    parts.push(&source[target.byte_range()]);
+    parts.push(target.text(source));
     let name = parts[0];
     parts.reverse();
     let body = node
-        .child_by_field_name("body")
-        .or_else(|| node.children(&mut node.walk()).find(|n| n.kind() == "end"));
+        .body()
+        .or_else(|| node.child_iter().find(|n| n.kind() == "end"));
     Some(
         DeclSpec::new(node, kind, name)
             .qualified(parts.join("::"))
             .public(!starts_with(node, "local") && !name.starts_with('_'))
             .test(test_file || name.starts_with("test_"))
-            .signature(node_header_before(node, source.as_bytes(), body)),
+            .signature(node.header_before(source.as_bytes(), body)),
     )
 }
 
@@ -322,7 +325,7 @@ impl core::Language for LuauLang {
             &tree_sitter_luau::LANGUAGE.into(),
             self.syntax(),
             Default::default,
-            |path, source, tree, _| (extract(path, source, tree), ()),
+            |path, source, tree, syntax, _| (extract(path, source, tree, syntax), ()),
         )
     }
 
@@ -332,16 +335,11 @@ impl core::Language for LuauLang {
         span: &SymbolSpan,
         import: &core::ImportRef,
     ) -> ResolutionOutcome {
-        let mut result = ImportResolution::default();
-        if let Some(file) = module_file(cx, &span.file, import) {
-            result.add(ImportDestination::File(file), None);
-        } else {
-            let external = core::ExternalImport::new(ID, import.specifier.clone(), |ext, name| {
-                core::slash_prefix_matches(&ext.specifier, name)
-            });
-            result.add(ImportDestination::External(external), None);
-        }
-        result.into()
+        ImportResolution::files_or_external(
+            module_file(cx, &span.file, import),
+            core::ExternalImport::slash(ID, import.specifier.clone()),
+        )
+        .into()
     }
 
     fn recheck_direct_callers_on_provider_edit(&self) -> bool {

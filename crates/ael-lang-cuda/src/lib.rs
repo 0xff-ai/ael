@@ -9,12 +9,12 @@ use ael_ast::{
 use std::path::Path;
 use std::sync::LazyLock;
 
-use tree_sitter::{Node, Query, QueryCursor, StreamingIterator, Tree};
+use tree_sitter::{Node, Query, Tree};
 
 use ael_ast::model::{DeclKind, SymbolSpan};
 use ael_ast::query::{
-    DeclSpec, SpanBuilder, brace_or_semi_signature, compile_query, declarator_signature,
-    has_child_text, path_is_test_or_bench, path_module_parts, qualify,
+    DeclSpec, NodeExt, SpanBuilder, compile_query, declarator_signature, path_is_test_or_bench,
+    path_module_parts, qualify,
 };
 
 pub const ID: core::LanguageId = core::LanguageId::new("cuda");
@@ -113,7 +113,7 @@ fn enclosing_scope(node: Node<'_>, src: &[u8]) -> Option<EnclosingScope> {
         }
         child = parent;
     }
-    if !member && has_child_text(node, src, "storage_class_specifier", |s| s == "static") {
+    if !member && node.has_child_eq(src, "storage_class_specifier", "static") {
         public = false;
     }
     scopes.reverse();
@@ -124,55 +124,59 @@ fn enclosing_scope(node: Node<'_>, src: &[u8]) -> Option<EnclosingScope> {
 }
 
 impl CudaLang {
-    fn extract_symbols_from_tree(self, path: &Path, source: &str, tree: &Tree) -> Vec<SymbolSpan> {
+    fn extract_symbols_from_tree(
+        self,
+        path: &Path,
+        source: &str,
+        tree: &Tree,
+        syntax: &'static core::SyntaxRules,
+    ) -> Vec<SymbolSpan> {
         let is_test = path_is_test_or_bench(path);
         let bytes = source.as_bytes();
         let mut out = SpanBuilder::new(
-            &core::SyntaxRules::DEFAULT,
+            syntax,
             path,
             path_module_parts(path, META.extensions).join("::"),
             source,
         );
-        let mut cursor = QueryCursor::new();
-        let mut matches = cursor.matches(&QUERY, tree.root_node(), bytes);
-        while let Some(m) = matches.next() {
-            let node = m.captures()[0].node;
-            let mut walk = node.walk();
-            // The grammar exposes these as anonymous modifiers or type qualifiers.
-            if !node.children(&mut walk).any(|c| {
-                matches!(c.kind(), "__device__" | "__global__")
-                    || (c.kind() == "type_qualifier"
-                        && matches!(c.utf8_text(bytes), Ok("__device__" | "__global__")))
-            }) {
-                continue;
-            }
-            let Some(scope) = enclosing_scope(node, bytes) else {
-                continue;
-            };
-            for d in node.children_by_field_name("declarator", &mut walk) {
-                let Some(name) = function_name(d).and_then(|n| n.utf8_text(bytes).ok()) else {
-                    continue;
+        tree.root_node()
+            .for_each_match(&QUERY, bytes, |_, captures| {
+                let node = captures[0].node;
+                // The grammar exposes these as anonymous modifiers or type qualifiers.
+                if !node.child_iter().any(|c| {
+                    matches!(c.kind(), "__device__" | "__global__")
+                        || (c.kind() == "type_qualifier"
+                            && matches!(c.utf8_text(bytes), Ok("__device__" | "__global__")))
+                }) {
+                    return;
+                }
+                let Some(scope) = enclosing_scope(node, bytes) else {
+                    return;
                 };
-                let header = node
-                    .parent()
-                    .filter(|n| n.kind() == "template_declaration")
-                    .unwrap_or(node);
-                let signature = if node.kind() == "function_definition" {
-                    brace_or_semi_signature(header, bytes, node.child_by_field_name("body"))
-                } else {
-                    let first = node.child_by_field_name("declarator").unwrap();
-                    Some(declarator_signature(source, header, first, d))
-                };
-                out.push_decl(
-                    DeclSpec::new(node, DeclKind::Function, name)
-                        .qualified(qualify(&scope.prefix, name))
-                        .public(scope.public)
-                        .test(is_test)
-                        .definition(node.kind() == "function_definition")
-                        .signature(signature),
-                );
-            }
-        }
+                for d in node.field_children("declarator") {
+                    let Some(name) = function_name(d).map(|n| n.text(source)) else {
+                        continue;
+                    };
+                    let header = node
+                        .parent()
+                        .filter(|n| n.kind() == "template_declaration")
+                        .unwrap_or(node);
+                    let signature = if node.kind() == "function_definition" {
+                        header.brace_or_semi_signature(bytes, node.body())
+                    } else {
+                        let first = node.child_by_field_name("declarator").unwrap();
+                        Some(declarator_signature(source, header, first, d))
+                    };
+                    out.push_decl(
+                        DeclSpec::new(node, DeclKind::Function, name)
+                            .qualified(qualify(&scope.prefix, name))
+                            .public(scope.public)
+                            .test(is_test)
+                            .definition(node.kind() == "function_definition")
+                            .signature(signature),
+                    );
+                }
+            });
         out.finish()
     }
 }
@@ -193,7 +197,12 @@ impl core::Language for CudaLang {
             &tree_sitter_cuda::LANGUAGE.into(),
             self.syntax(),
             Default::default,
-            |path, source, tree, _| (self.extract_symbols_from_tree(path, source, tree), ()),
+            |path, source, tree, syntax, _| {
+                (
+                    self.extract_symbols_from_tree(path, source, tree, syntax),
+                    (),
+                )
+            },
         )
     }
 }

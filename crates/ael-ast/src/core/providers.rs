@@ -108,9 +108,15 @@ pub fn lower_tree<F>(
     bytes: &[u8],
     meta: &'static LanguageMeta,
     ts_language: &tree_sitter::Language,
-    syntax: &SyntaxRules,
+    syntax: &'static SyntaxRules,
     empty_data: impl FnOnce() -> F,
-    extract: impl FnOnce(&Path, &str, &tree_sitter::Tree, &mut FileFlags) -> (Vec<SymbolSpan>, F),
+    extract: impl FnOnce(
+        &Path,
+        &str,
+        &tree_sitter::Tree,
+        &'static SyntaxRules,
+        &mut FileFlags,
+    ) -> (Vec<SymbolSpan>, F),
 ) -> ParsedFile<F> {
     let source = String::from_utf8_lossy(bytes);
     let path = Path::new(file.as_str());
@@ -127,7 +133,7 @@ pub fn lower_tree<F>(
         });
     }
     let (mut spans, labels, data) = if let Some(tree) = parse_tree(ts_language, &source) {
-        let (spans, data) = extract(path, &source, &tree, &mut flags);
+        let (spans, data) = extract(path, &source, &tree, syntax, &mut flags);
         let labels = extract_comment_labels_from_tree(tree.root_node(), path, &source, syntax);
         (spans, labels, data)
     } else {

@@ -6,16 +6,14 @@ use ael_ast::resolve::{ResolutionOutcome, Tier};
 use std::path::Path;
 use std::sync::LazyLock;
 
-use tree_sitter::{Node, Query, QueryCursor, StreamingIterator, Tree};
+use tree_sitter::{Node, Query, Tree};
 
 use ael_ast::model::{
-    DeclKind, ImportDestination, ImportRef, ImportResolution, LanguageCapabilities,
-    LanguageMaturity, SymbolSpan,
+    DeclKind, ImportRef, ImportResolution, LanguageCapabilities, LanguageMaturity, SymbolSpan,
 };
 use ael_ast::query::{
-    DeclSpec, SpanBuilder, Visibility, ancestors, child_name_text, compile_query,
-    declarator_signature, has_child_text, node_header_before, path_is_test_or_bench,
-    path_module_parts, qualify,
+    DeclSpec, NodeExt, SpanBuilder, Visibility, compile_query, declarator_signature,
+    path_is_test_or_bench, path_module_parts, qualify,
 };
 
 pub const ID: core::LanguageId = core::LanguageId::new("csharp");
@@ -77,10 +75,15 @@ fn namespace_files<'a>(
     cx.state.resolve(&path.to_owned())
 }
 
-fn extract(path: &Path, source: &str, tree: &Tree) -> (Vec<SymbolSpan>, Vec<String>) {
+fn extract(
+    path: &Path,
+    source: &str,
+    tree: &Tree,
+    syntax: &'static core::SyntaxRules,
+) -> (Vec<SymbolSpan>, Vec<String>) {
     let src = source.as_bytes();
     let mut out = SpanBuilder::new(
-        &core::SyntaxRules::DEFAULT,
+        syntax,
         path,
         path_module_parts(path, META.extensions).join("::"),
         source,
@@ -88,103 +91,94 @@ fn extract(path: &Path, source: &str, tree: &Tree) -> (Vec<SymbolSpan>, Vec<Stri
     let mut providers = Vec::new();
     let mut file_namespace = String::new();
     let test_file = path_is_test_or_bench(path);
-    let mut cursor = QueryCursor::new();
-    let mut matches = cursor.matches(&QUERY, tree.root_node(), src);
-    while let Some(m) = matches.next() {
-        let item = m.captures()[0];
-        let node = item.node;
-        let tag = QUERY.capture_names()[item.index as usize];
-        let scope = Scope::of(node, source, &file_namespace);
-        if tag == "using" {
-            // The optional name field is the alias. Only the right-hand type or namespace routes.
-            if let Some(target) = node
-                .named_children(&mut node.walk())
-                .filter(|n| !n.is_extra())
-                .last()
-            {
-                let mut pending = vec![target];
-                while let Some(ty) = pending.pop() {
-                    if (ty == target
-                        || ty
-                            .parent()
-                            .is_some_and(|p| p.kind() == "type_argument_list"))
-                        && let Some(target) = canonical_path(ty, source)
-                    {
-                        let import = ImportRef::simple(ID, target.path.as_str()).with_data(Using {
-                            enclosing: (!target.is_global).then(|| scope.namespace.clone()),
-                        });
-                        out.push_import(node, target.path, import);
+    tree.root_node()
+        .for_each_match(&QUERY, src, |tag, captures| {
+            let node = captures[0].node;
+            let scope = Scope::of(node, source, &file_namespace);
+            if tag == "using" {
+                // The optional name field is the alias. Only the right-hand type or namespace routes.
+                if let Some(target) = node.named_child_iter().filter(|n| !n.is_extra()).last() {
+                    let mut pending = vec![target];
+                    while let Some(ty) = pending.pop() {
+                        if (ty == target
+                            || ty
+                                .parent()
+                                .is_some_and(|p| p.kind() == "type_argument_list"))
+                            && let Some(target) = canonical_path(ty, source)
+                        {
+                            let import =
+                                ImportRef::simple(ID, target.path.as_str()).with_data(Using {
+                                    enclosing: (!target.is_global).then(|| scope.namespace.clone()),
+                                });
+                            out.push_import(node, target.path, import);
+                        }
+                        pending.extend(ty.named_child_iter());
                     }
-                    pending.extend(ty.named_children(&mut ty.walk()));
                 }
+                return;
             }
-            continue;
-        }
-        if tag == "namespace" {
-            if let Some(local) = namespace_name(node, source) {
-                let full = qualify(&scope.namespace, &local.path);
-                if node.kind() == "file_scoped_namespace_declaration" {
-                    file_namespace.clone_from(&full);
+            if tag == "namespace" {
+                if let Some(local) = namespace_name(node, source) {
+                    let full = qualify(&scope.namespace, &local.path);
+                    if node.kind() == "file_scoped_namespace_declaration" {
+                        file_namespace.clone_from(&full);
+                    }
+                    let leaf = local.path.rsplit("::").next().unwrap();
+                    out.push_module(node, scope.namespace, leaf, full.clone(), true);
+                    providers.push(full);
                 }
-                let leaf = local.path.rsplit("::").next().unwrap();
-                out.push_module(node, scope.namespace, leaf, full.clone(), true);
-                providers.push(full);
+                return;
             }
-            continue;
-        }
-        let kind = match tag {
-            "class" => DeclKind::Class,
-            "struct" => DeclKind::Struct,
-            "interface" => DeclKind::Interface,
-            "enum" => DeclKind::Enum,
-            "record" if has_child_text(node, src, "struct", |_| true) => DeclKind::Struct,
-            "record" => DeclKind::Class,
-            "delegate" => DeclKind::TypeAlias,
-            "method" => DeclKind::Method,
-            "field" if has_child_text(node, src, "modifier", |m| m == "const") => DeclKind::Const,
-            "field" if has_child_text(node, src, "modifier", |m| m == "static") => DeclKind::Static,
-            "field" => continue,
-            _ => unreachable!("bundled C# query"),
-        };
-        let (name, signature) = if tag == "field" {
-            let ident = m.captures()[1].node;
-            let declarator = ident.parent().unwrap();
-            let variables = declarator.parent().unwrap();
-            let first = variables
-                .named_children(&mut variables.walk())
-                .find(|n| n.kind() == "variable_declarator")
-                .unwrap();
-            (
-                &source[ident.byte_range()],
-                Some(declarator_signature(source, node, first, declarator)),
-            )
-        } else {
-            let Some(name) = child_name_text(node, source) else {
-                continue;
+            let kind = match tag {
+                "class" => DeclKind::Class,
+                "struct" => DeclKind::Struct,
+                "interface" => DeclKind::Interface,
+                "enum" => DeclKind::Enum,
+                "record" if node.has_child_kind("struct") => DeclKind::Struct,
+                "record" => DeclKind::Class,
+                "delegate" => DeclKind::TypeAlias,
+                "method" => DeclKind::Method,
+                "field" if node.has_child_eq(src, "modifier", "const") => DeclKind::Const,
+                "field" if node.has_child_eq(src, "modifier", "static") => DeclKind::Static,
+                "field" => return,
+                _ => unreachable!("bundled C# query"),
             };
-            (
-                name,
-                node_header_before(node, src, node.child_by_field_name("body")),
-            )
-        };
-        let name = name.trim_start_matches('@');
-        let qualified = qualify(&scope.types, name);
-        if kind.is_type() {
-            providers.push(qualify(&scope.namespace, &qualified));
-        }
-        let test = kind == DeclKind::Method
-            && ((test_file && name.starts_with("Test")) || has_test_attribute(node, source));
-        let mut decl = DeclSpec::new(node, kind, name)
-            .qualified(qualified)
-            .public(scope.visibility == Visibility::Public)
-            .restricted(scope.visibility == Visibility::Restricted)
-            .test(test)
-            .signature(signature);
-        if !scope.namespace.is_empty() {
-            decl = decl.module_path(scope.namespace);
-        }
-        out.push_decl(decl);
-    }
+            let (name, signature) = if tag == "field" {
+                let ident = captures[1].node;
+                let declarator = ident.parent().unwrap();
+                let variables = declarator.parent().unwrap();
+                let first = variables
+                    .named_child_iter()
+                    .find(|n| n.kind() == "variable_declarator")
+                    .unwrap();
+                (
+                    ident.text(source),
+                    Some(declarator_signature(source, node, first, declarator)),
+                )
+            } else {
+                let Some(name) = node.field_str("name", source) else {
+                    return;
+                };
+                (name, node.header_before(src, node.body()))
+            };
+            let name = name.trim_start_matches('@');
+            let qualified = qualify(&scope.types, name);
+            if kind.is_type() {
+                providers.push(qualify(&scope.namespace, &qualified));
+            }
+            let test = kind == DeclKind::Method
+                && ((test_file && name.starts_with("Test")) || has_test_attribute(node, source));
+            let mut decl = DeclSpec::new(node, kind, name)
+                .qualified(qualified)
+                .public(scope.visibility == Visibility::Public)
+                .restricted(scope.visibility == Visibility::Restricted)
+                .test(test)
+                .signature(signature);
+            if !scope.namespace.is_empty() {
+                decl = decl.module_path(scope.namespace);
+            }
+            out.push_decl(decl);
+        });
     (out.finish(), providers)
 }
 
@@ -206,21 +200,19 @@ fn canonical_path(mut node: Node<'_>, source: &str) -> Option<QualifiedPath> {
             _ => node,
         };
         let ident = match leaf.kind() {
-            "generic_name" => leaf
-                .named_children(&mut leaf.walk())
-                .find(|n| n.kind() == "identifier")?,
+            "generic_name" => leaf.named_child_iter().find(|n| n.kind() == "identifier")?,
             "identifier" => leaf,
             _ => return None,
         };
         if ident.is_missing() {
             return None;
         }
-        parts.push(source[ident.byte_range()].trim_start_matches('@'));
+        parts.push(ident.text(source).trim_start_matches('@'));
         match node.kind() {
             "qualified_name" => node = node.child_by_field_name("qualifier")?,
             "alias_qualified_name" => {
                 let alias = node.child_by_field_name("alias")?;
-                if &source[alias.byte_range()] != "global" {
+                if alias.text(source) != "global" {
                     return None;
                 }
                 is_global = true;
@@ -247,7 +239,7 @@ impl Scope {
         let mut namespaces = Vec::new();
         let mut types = Vec::new();
         let mut visibility = access(node, source);
-        for owner in ancestors(node) {
+        for owner in node.ancestors() {
             match owner.kind() {
                 "namespace_declaration" => {
                     namespaces.extend(namespace_name(owner, source).map(|ns| ns.path))
@@ -257,7 +249,7 @@ impl Scope {
                 | "record_declaration"
                 | "enum_declaration"
                 | "interface_declaration" => {
-                    types.extend(child_name_text(owner, source));
+                    types.extend(owner.field_str("name", source));
                     visibility = visibility.min(access(owner, source));
                 }
                 _ => {}
@@ -285,11 +277,8 @@ fn access(node: Node<'_>, source: &str) -> Visibility {
         }
         _ => Visibility::Restricted,
     };
-    for modifier in node
-        .named_children(&mut node.walk())
-        .filter(|n| n.kind() == "modifier")
-    {
-        match &source[modifier.byte_range()] {
+    for modifier in node.named_child_iter().filter(|n| n.kind() == "modifier") {
+        match modifier.text(source) {
             "public" => return Visibility::Public,
             "private" | "file" => return Visibility::Private,
             "internal" | "protected" => visibility = Visibility::Restricted,
@@ -300,13 +289,13 @@ fn access(node: Node<'_>, source: &str) -> Visibility {
 }
 
 fn has_test_attribute(node: Node<'_>, source: &str) -> bool {
-    node.named_children(&mut node.walk())
+    node.named_child_iter()
         .filter(|n| n.kind() == "attribute_list")
         .any(|list| {
-            list.named_children(&mut list.walk())
+            list.named_child_iter()
                 .filter_map(|attr| attr.child_by_field_name("name"))
                 .any(|name| {
-                    let leaf = source[name.byte_range()].rsplit('.').next().unwrap();
+                    let leaf = name.text(source).rsplit('.').next().unwrap();
                     matches!(
                         leaf.strip_suffix("Attribute").unwrap_or(leaf),
                         "Fact" | "Theory" | "Test" | "TestMethod" | "TestCase"
@@ -342,7 +331,7 @@ impl core::Language for CSharpLang {
             &tree_sitter_c_sharp::LANGUAGE.into(),
             self.syntax(),
             Default::default,
-            |path, source, tree, _| extract(path, source, tree),
+            |path, source, tree, syntax, _| extract(path, source, tree, syntax),
         )
     }
 
@@ -353,20 +342,13 @@ impl core::Language for CSharpLang {
         import: &ImportRef,
     ) -> ResolutionOutcome {
         let files = namespace_files(cx, import);
-        let mut result = ImportResolution::default();
-        if files.is_empty() {
-            let external = core::ExternalImport::new(ID, import.specifier.clone(), |ext, name| {
-                let mut parts = ext.specifier.split("::");
-                name.split("::")
-                    .flat_map(|part| part.split('.'))
-                    .all(|part| parts.next() == Some(part))
-            });
-            result.add(ImportDestination::External(external), None);
-        }
-        for file in files {
-            result.add(ImportDestination::File(file.clone()), None);
-        }
-        result.into()
+        let external = core::ExternalImport::new(ID, import.specifier.clone(), |ext, name| {
+            let mut parts = ext.specifier.split("::");
+            name.split("::")
+                .flat_map(|part| part.split('.'))
+                .all(|part| parts.next() == Some(part))
+        });
+        ImportResolution::files_or_external(files.iter().cloned(), external).into()
     }
 
     fn recheck_direct_callers_on_provider_edit(&self) -> bool {

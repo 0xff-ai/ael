@@ -4,7 +4,7 @@ use std::collections::{BTreeSet, VecDeque};
 use std::path::Path;
 use std::sync::LazyLock;
 
-use tree_sitter::{Node, Query, QueryCursor, StreamingIterator, Tree};
+use tree_sitter::{Node, Query, Tree};
 
 use ael_ast::core::{
     self, CoreLanguageConventions, ImportFlags, LanguageMeta, ParsedFile, ResolveCx,
@@ -15,8 +15,8 @@ use ael_ast::model::{
 };
 use ael_ast::paths::{dir_of, normalize_rel_path};
 use ael_ast::query::{
-    DeclSpec, SpanBuilder, brace_or_semi_signature, compile_query, has_child_text,
-    normalize_whitespace, path_is_test_or_bench, path_module_parts,
+    DeclSpec, NodeExt, SpanBuilder, compile_query, normalize_whitespace, path_is_test_or_bench,
+    path_module_parts,
 };
 use ael_ast::resolve::ResolutionOutcome;
 
@@ -64,7 +64,7 @@ impl core::Language for CLang {
             &tree_sitter_c::LANGUAGE.into(),
             self.syntax(),
             Default::default,
-            |path, source, tree, _| extract(path, source, tree),
+            |path, source, tree, syntax, _| extract(path, source, tree, syntax),
         )
     }
 
@@ -120,135 +120,127 @@ static QUERY: LazyLock<Query> =
 #[derive(Debug, Default, Clone, Copy)]
 pub struct CLang;
 
-fn extract(path: &Path, source: &str, tree: &Tree) -> (Vec<SymbolSpan>, Vec<Include>) {
+fn extract(
+    path: &Path,
+    source: &str,
+    tree: &Tree,
+    syntax: &'static core::SyntaxRules,
+) -> (Vec<SymbolSpan>, Vec<Include>) {
     let mut includes = Vec::new();
-    let module = path_module_parts(path, &["c", "h"]).join("::");
-    let mut out = SpanBuilder::new(
-        ael_ast::core::Language::syntax(&CLang),
-        path,
-        module,
-        source,
-    );
+    let module = path_module_parts(path, META.extensions).join("::");
+    let mut out = SpanBuilder::new(syntax, path, module, source);
 
     let is_header = path.extension().and_then(|e| e.to_str()) == Some("h");
     let path_is_test = path_is_test_or_bench(path);
-    let query = &*QUERY;
     let src = source.as_bytes();
-    let mut cursor = QueryCursor::new();
-    let mut matches = cursor.matches(query, tree.root_node(), src);
 
-    while let Some(m) = matches.next() {
-        // Each pattern captures the item first, then at most one detail.
-        let item = m.captures()[0];
-        let node = item.node;
-        let tag = query.capture_names()[item.index as usize];
-        let detail = m.captures().get(1).map(|capture| capture.node);
-        if tag != "include" && !is_c_top_level(node) {
-            continue;
-        }
-
-        match tag {
-            "function_def" => {
-                if let Some(decl) = detail
-                    && let Some(fn_decl) = declarator(decl, "function_declarator")
-                    && let Some(name) = extract_c_ident(fn_decl, src, "identifier")
-                {
-                    let sig = brace_or_semi_signature(node, src, node.child_by_field_name("body"));
-                    push_c_function(&mut out, node, name, path_is_test, sig, true);
-                }
+    tree.root_node()
+        .for_each_match(&QUERY, src, |tag, captures| {
+            // Each pattern captures the item first, then at most one detail.
+            let node = captures[0].node;
+            let detail = captures.get(1).map(|capture| capture.node);
+            if tag != "include" && !is_c_top_level(node) {
+                return;
             }
-            "declaration" => {
-                let sig = brace_or_semi_signature(node, src, None);
-                let is_const = has_child_text(node, src, "type_qualifier", |t| t == "const");
-                let is_extern =
-                    has_child_text(node, src, "storage_class_specifier", |t| t == "extern");
-                let mut dcur = node.walk();
-                for decl in node.children_by_field_name("declarator", &mut dcur) {
-                    if let Some(fn_decl) = declarator(decl, "function_declarator")
-                        && let Some(name) = extract_c_ident(fn_decl, src, "identifier")
+
+            match tag {
+                "function_def" => {
+                    if let Some(decl) = detail
+                        && let Some(fn_decl) = declarator(decl, "function_declarator")
+                        && let Some(name) = extract_c_ident(fn_decl, source, "identifier")
                     {
-                        push_c_function(&mut out, node, name, path_is_test, sig.clone(), false);
-                    } else if let Some(name) = extract_c_ident(decl, src, "identifier") {
-                        let kind = if is_const {
-                            DeclKind::Const
-                        } else {
-                            DeclKind::Static
-                        };
-                        out.push_decl(
-                            DeclSpec::new(node, kind, name)
-                                .public(!has_static_storage_class(node, src))
-                                .definition(!is_extern)
-                                .signature(sig.clone()),
-                        );
+                        let sig = node.brace_or_semi_signature(src, node.body());
+                        push_c_function(&mut out, node, name, path_is_test, sig, true);
                     }
                 }
-            }
-            "struct" | "union" | "enum" => {
-                if let Some(name) = detail.and_then(|n| n.utf8_text(src).ok()) {
-                    let sig = brace_or_semi_signature(node, src, node.child_by_field_name("body"));
-                    let kind = if tag == "enum" {
-                        DeclKind::Enum
-                    } else {
-                        DeclKind::Struct
-                    };
-                    push_c_type(
-                        &mut out,
-                        DeclSpec::new(node, kind, name)
-                            .public(is_header)
-                            .signature(sig),
-                    );
+                "declaration" => {
+                    let sig = node.brace_or_semi_signature(src, None);
+                    let is_const = node.has_child_eq(src, "type_qualifier", "const");
+                    let is_extern = node.has_child_eq(src, "storage_class_specifier", "extern");
+                    for decl in node.field_children("declarator") {
+                        if let Some(fn_decl) = declarator(decl, "function_declarator")
+                            && let Some(name) = extract_c_ident(fn_decl, source, "identifier")
+                        {
+                            push_c_function(&mut out, node, name, path_is_test, sig.clone(), false);
+                        } else if let Some(name) = extract_c_ident(decl, source, "identifier") {
+                            let kind = if is_const {
+                                DeclKind::Const
+                            } else {
+                                DeclKind::Static
+                            };
+                            out.push_decl(
+                                DeclSpec::new(node, kind, name)
+                                    .public(!has_static_storage_class(node, src))
+                                    .definition(!is_extern)
+                                    .signature(sig.clone()),
+                            );
+                        }
+                    }
                 }
-            }
-            "typedef" => {
-                let sig = c_typedef_signature(node, src);
-                let is_forward_typedef = node.child_by_field_name("type").is_some_and(|t| {
-                    matches!(
-                        t.kind(),
-                        "struct_specifier" | "union_specifier" | "enum_specifier"
-                    ) && t.child_by_field_name("body").is_none()
-                });
-                let mut dcur = node.walk();
-                for decl in node.children_by_field_name("declarator", &mut dcur) {
-                    if let Some(name) = extract_c_ident(decl, src, "type_identifier") {
+                "struct" | "union" | "enum" => {
+                    if let Some(name) = detail.map(|n| n.text(source)) {
+                        let sig = node.brace_or_semi_signature(src, node.body());
+                        let kind = if tag == "enum" {
+                            DeclKind::Enum
+                        } else {
+                            DeclKind::Struct
+                        };
                         push_c_type(
                             &mut out,
-                            DeclSpec::new(node, DeclKind::TypeAlias, name)
+                            DeclSpec::new(node, kind, name)
                                 .public(is_header)
-                                .definition(!is_forward_typedef)
-                                .signature(sig.clone()),
+                                .signature(sig),
                         );
                     }
                 }
-            }
-            "macro_const" => {
-                if let Some(name) = detail.and_then(|n| n.utf8_text(src).ok()) {
-                    let sig = node.utf8_text(src).ok().map(normalize_whitespace);
-                    out.push_decl(
-                        DeclSpec::new(node, DeclKind::Const, name)
-                            .public(is_header)
-                            .signature(sig),
-                    );
-                }
-            }
-            "include" => {
-                if let Some(path) = detail
-                    && let Some((display, header)) =
-                        include(path, src, node.start_position().row + 1)
-                {
-                    let mut flags = ImportFlags::TRANSITIVE_INCLUDE;
-                    if header.local {
-                        flags = flags.union(ImportFlags::RELATIVE);
+                "typedef" => {
+                    let sig = c_typedef_signature(node, source);
+                    let is_forward_typedef = node.child_by_field_name("type").is_some_and(|t| {
+                        matches!(
+                            t.kind(),
+                            "struct_specifier" | "union_specifier" | "enum_specifier"
+                        ) && t.body().is_none()
+                    });
+                    for decl in node.field_children("declarator") {
+                        if let Some(name) = extract_c_ident(decl, source, "type_identifier") {
+                            push_c_type(
+                                &mut out,
+                                DeclSpec::new(node, DeclKind::TypeAlias, name)
+                                    .public(is_header)
+                                    .definition(!is_forward_typedef)
+                                    .signature(sig.clone()),
+                            );
+                        }
                     }
-                    let import = ImportRef::simple(ID, header.path.as_str())
-                        .with_flags(flags)
-                        .with_data(header.clone());
-                    includes.push(header);
-                    out.push_import(node, display, import);
                 }
+                "macro_const" => {
+                    if let Some(name) = detail.map(|n| n.text(source)) {
+                        let sig = Some(normalize_whitespace(node.text(source)));
+                        out.push_decl(
+                            DeclSpec::new(node, DeclKind::Const, name)
+                                .public(is_header)
+                                .signature(sig),
+                        );
+                    }
+                }
+                "include" => {
+                    if let Some(path) = detail
+                        && let Some((display, header)) = include(path, source, node.start_line())
+                    {
+                        let mut flags = ImportFlags::TRANSITIVE_INCLUDE;
+                        if header.local {
+                            flags = flags.union(ImportFlags::RELATIVE);
+                        }
+                        let import = ImportRef::simple(ID, header.path.as_str())
+                            .with_flags(flags)
+                            .with_data(header.clone());
+                        includes.push(header);
+                        out.push_import(node, display, import);
+                    }
+                }
+                _ => {}
             }
-            _ => {}
-        }
-    }
+        });
 
     (out.finish(), includes)
 }
@@ -332,7 +324,7 @@ fn resolve_header(
 }
 
 fn is_c_top_level(node: Node<'_>) -> bool {
-    !ael_ast::query::ancestors(node).any(|p| {
+    !node.ancestors().any(|p| {
         matches!(
             p.kind(),
             "compound_statement"
@@ -404,7 +396,7 @@ fn declarator<'a>(node: Node<'a>, kind: &str) -> Option<Node<'a>> {
                     stack.push(inner);
                 } else {
                     let start = stack.len();
-                    stack.extend(node.named_children(&mut node.walk()).filter(|child| {
+                    stack.extend(node.named_child_iter().filter(|child| {
                         !matches!(
                             child.kind(),
                             "attribute_declaration"
@@ -422,36 +414,33 @@ fn declarator<'a>(node: Node<'a>, kind: &str) -> Option<Node<'a>> {
     None
 }
 
-fn extract_c_ident<'a>(node: Node<'_>, src: &'a [u8], kind: &str) -> Option<&'a str> {
-    declarator(node, kind)?.utf8_text(src).ok()
+fn extract_c_ident<'a>(node: Node<'_>, source: &'a str, kind: &str) -> Option<&'a str> {
+    declarator(node, kind).map(|n| n.text(source))
 }
 
 fn has_static_storage_class(node: Node<'_>, src: &[u8]) -> bool {
-    has_child_text(node, src, "storage_class_specifier", |t| t == "static")
+    node.has_child_eq(src, "storage_class_specifier", "static")
 }
 
-fn c_typedef_signature(node: Node<'_>, src: &[u8]) -> Option<String> {
+fn c_typedef_signature(node: Node<'_>, source: &str) -> Option<String> {
     let end = node
-        .child_count()
-        .checked_sub(1)
-        .and_then(|idx| node.child(idx))
+        .last_child()
         .filter(|child| child.kind() == ";")
         .map_or(node.end_byte(), |semi| semi.start_byte());
     if let Some(body) = node
         .child_by_field_name("type")
-        .and_then(|ty| ty.child_by_field_name("body"))
+        .and_then(NodeExt::body)
         .filter(|body| body.start_byte() >= node.start_byte() && body.end_byte() <= end)
     {
-        let prefix = std::str::from_utf8(&src[node.start_byte()..body.start_byte()]).ok()?;
-        let suffix = std::str::from_utf8(&src[body.end_byte()..end]).ok()?;
+        let prefix = &source[node.start_byte()..body.start_byte()];
+        let suffix = &source[body.end_byte()..end];
         return Some(normalize_whitespace(&format!("{prefix} {suffix}")));
     }
-    let header = std::str::from_utf8(&src[node.start_byte()..end]).ok()?;
-    Some(normalize_whitespace(header))
+    Some(normalize_whitespace(&source[node.start_byte()..end]))
 }
 
-fn include(node: Node<'_>, src: &[u8], line: usize) -> Option<(String, Include)> {
-    let text = node.utf8_text(src).ok()?.trim();
+fn include(node: Node<'_>, source: &str, line: usize) -> Option<(String, Include)> {
+    let text = node.text(source).trim();
     let (open, close) = match node.kind() {
         "string_literal" => ('"', '"'),
         "system_lib_string" => ('<', '>'),

@@ -60,6 +60,22 @@ pub struct ResolutionOutcome {
     pub issues: Vec<ResolutionIssue>,
 }
 
+impl ResolutionOutcome {
+    pub fn unresolved() -> Self {
+        Self {
+            resolution: ImportResolution::default(),
+            issues: vec![ResolutionIssue::Unresolved { hint: None }],
+        }
+    }
+
+    pub fn ambiguous(candidates: Vec<String>) -> Self {
+        Self {
+            resolution: ImportResolution::default(),
+            issues: vec![ResolutionIssue::Ambiguous { candidates }],
+        }
+    }
+}
+
 impl From<ImportResolution> for ResolutionOutcome {
     fn from(resolution: ImportResolution) -> Self {
         Self {

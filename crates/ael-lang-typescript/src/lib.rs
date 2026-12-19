@@ -13,7 +13,7 @@ use tree_sitter_typescript::{LANGUAGE_TSX, LANGUAGE_TYPESCRIPT};
 
 use ael_ast::core::{
     self, CoreLanguageConventions, ImportData, ImportFlags, LanguageMeta, ProjectModelId,
-    RegistryBuilder, SyntaxRules, enclosing_dirs, slash_prefix_matches,
+    RegistryBuilder, SyntaxRules, enclosing_dirs,
 };
 use ael_ast::model::{
     DeclKind, ExternalImport, ImportDestination, ImportMention, ImportRef, ImportResolution,
@@ -21,10 +21,7 @@ use ael_ast::model::{
     TypeOnlyOrigin,
 };
 use ael_ast::paths::{dir_of, normalize_rel_path, normalize_repo_path};
-use ael_ast::query::{
-    DeclSpec, SpanBuilder, has_child_text, hash_token, node_header_before, path_module_parts,
-    strip_quotes, walk_preorder,
-};
+use ael_ast::query::{DeclSpec, NodeExt, SpanBuilder, hash_token, path_module_parts, strip_quotes};
 use ael_ast::resolve::{LookupMode, ResolutionIssue, ResolutionOutcome, Tier};
 use ael_project_npm::{self as shared_npm, NPM_MODEL_ID, NpmModel};
 
@@ -174,7 +171,9 @@ impl<'a> TsExtractor<'a> {
     fn emit_import(&mut self, node: Node<'_>, source_node: Node<'_>, form: ImportForm) {
         let is_module_call = form != ImportForm::Statement;
         let is_require = form == ImportForm::RequireCall;
-        if is_module_call && source_node.parent().and_then(first_ts_child) != Some(source_node) {
+        if is_module_call
+            && source_node.parent().and_then(NodeExt::first_named) != Some(source_node)
+        {
             return;
         }
         let Some(spec) = ts_module_specifier(source_node, self.src) else {
@@ -220,7 +219,7 @@ impl<'a> TsExtractor<'a> {
             None
         };
         let mut flags = ImportFlags::EMPTY;
-        if !is_module_call && has_ts_keyword_child(node, self.src, "type") {
+        if !is_module_call && node.has_keyword(self.src, "type") {
             flags = flags.union(ImportFlags::EXPLICIT_TYPE_DECL);
         }
         if is_relative_ts_spec(&spec) {
@@ -247,19 +246,16 @@ impl<'a> TsExtractor<'a> {
     fn scan_nested_calls(&mut self, root: Node<'_>, path_is_test: bool, scan_calls: bool) {
         let ids = self.ids;
         let src = self.src;
-        walk_preorder(root, |node| {
+        root.walk_preorder(|node| {
             let kind_id = node.kind_id();
             if kind_id == ids.import_require_clause {
-                if let Some(source_node) = node
-                    .child_by_field_name("source")
-                    .filter(|s| s.kind_id() == ids.string)
-                {
+                if let Some(source_node) = node.field_kind("source", ids.string) {
                     self.emit_import(node, source_node, ImportForm::Statement);
                 }
             } else if kind_id == ids.call_expression
                 && let Some(func) = node.child_by_field_name("function")
                 && let Some(args) = node.child_by_field_name("arguments")
-                && let Some(first_arg) = first_ts_child(args)
+                && let Some(first_arg) = args.first_named()
             {
                 let first_kind = first_arg.kind_id();
                 if path_is_test && first_kind == ids.string {
@@ -287,10 +283,7 @@ impl<'a> TsExtractor<'a> {
         let Some((kind, expected_name_kind, body_field)) = self.ids.top_decl_shape(kind_id) else {
             return;
         };
-        let Some(name_node) = node
-            .child_by_field_name("name")
-            .filter(|n| n.kind_id() == expected_name_kind)
-        else {
+        let Some(name_node) = node.field_kind("name", expected_name_kind) else {
             return;
         };
         let Ok(name) = name_node.utf8_text(self.src) else {
@@ -300,7 +293,7 @@ impl<'a> TsExtractor<'a> {
             self.functions.insert(name.to_owned());
         }
         let body = node.child_by_field_name(body_field);
-        let sig = node_header_before(node, self.src, body);
+        let sig = node.header_before(self.src, body);
         self.out.push_decl(
             DeclSpec::new(node, kind, name)
                 .public(exported)
@@ -310,8 +303,7 @@ impl<'a> TsExtractor<'a> {
         if kind == DeclKind::Class
             && let Some(class_body) = body.filter(|b| b.kind_id() == self.ids.class_body)
         {
-            let mut member_cursor = class_body.walk();
-            for member in class_body.named_children(&mut member_cursor) {
+            for member in class_body.named_child_iter() {
                 let mk = member.kind_id();
                 let is_method =
                     mk == self.ids.method_definition || mk == self.ids.abstract_method_signature;
@@ -328,13 +320,14 @@ impl<'a> TsExtractor<'a> {
     }
 }
 
-fn extract_symbols(path: &Path, source: &str, tree: &Tree, ids: &TsKindIds) -> Vec<SymbolSpan> {
-    let mut out = SpanBuilder::new(
-        ael_ast::core::Language::syntax(&TypeScriptLang),
-        path,
-        ts_module(path),
-        source,
-    );
+fn extract_symbols(
+    path: &Path,
+    source: &str,
+    tree: &Tree,
+    syntax: &'static SyntaxRules,
+    ids: &TsKindIds,
+) -> Vec<SymbolSpan> {
+    let mut out = SpanBuilder::new(syntax, path, ts_module(path), source);
     let path_is_test = META.is_test_path(path);
     out.test_verifiers_only = path_is_test;
     let src = source.as_bytes();
@@ -346,15 +339,11 @@ fn extract_symbols(path: &Path, source: &str, tree: &Tree, ids: &TsKindIds) -> V
         out,
     };
     let root = tree.root_node();
-    let mut root_cursor = root.walk();
 
-    for stmt in root.named_children(&mut root_cursor) {
+    for stmt in root.named_child_iter() {
         let kind_id = stmt.kind_id();
         if kind_id == ids.import_statement {
-            if let Some(source_node) = stmt
-                .child_by_field_name("source")
-                .filter(|s| s.kind_id() == ids.string)
-            {
+            if let Some(source_node) = stmt.field_kind("source", ids.string) {
                 extractor.emit_import(stmt, source_node, ImportForm::Statement);
             } else if memchr::memmem::find(&src[stmt.byte_range()], b"require").is_some() {
                 extractor.scan_nested_calls(stmt, false, false);
@@ -363,15 +352,11 @@ fn extract_symbols(path: &Path, source: &str, tree: &Tree, ids: &TsKindIds) -> V
         }
 
         if kind_id == ids.export_statement {
-            if let Some(source_node) = stmt
-                .child_by_field_name("source")
-                .filter(|s| s.kind_id() == ids.string)
-            {
+            if let Some(source_node) = stmt.field_kind("source", ids.string) {
                 extractor.emit_import(stmt, source_node, ImportForm::Statement);
                 continue;
             }
-            let mut exp_cursor = stmt.walk();
-            for child in stmt.named_children(&mut exp_cursor) {
+            for child in stmt.named_child_iter() {
                 extractor.extract_top_decl(child, true);
             }
         } else {
@@ -556,19 +541,19 @@ fn named_binding(node: Node<'_>, src: &[u8]) -> Option<Binding> {
     Some(Binding {
         name: ts_export_name(alias, src)?,
         source: Some(ts_export_name(name, src)?),
-        type_only: has_ts_keyword_child(node, src, "type"),
+        type_only: node.has_keyword(src, "type"),
     })
 }
 
 fn ts_exports(node: Node<'_>, src: &[u8]) -> Option<TypeScriptExports> {
-    for child in node.named_children(&mut node.walk()) {
+    for child in node.named_child_iter() {
         let names = match child.kind() {
             "export_clause" => child
-                .named_children(&mut child.walk())
+                .named_child_iter()
                 .filter_map(|n| named_binding(n, src))
                 .collect(),
             "namespace_export" => vec![Binding {
-                name: ts_export_name(first_ts_child(child)?, src)?,
+                name: ts_export_name(child.first_named()?, src)?,
                 source: None,
                 type_only: false,
             }],
@@ -582,18 +567,18 @@ fn ts_exports(node: Node<'_>, src: &[u8]) -> Option<TypeScriptExports> {
 fn ts_imports(node: Node<'_>, src: &[u8], mut named: Option<&mut Vec<String>>) -> Vec<Binding> {
     let mut imports = Vec::new();
     let Some(clause) = node
-        .named_children(&mut node.walk())
+        .named_child_iter()
         .find(|n| n.kind() == "import_clause")
     else {
         return imports;
     };
-    let type_only = has_ts_keyword_child(node, src, "type");
-    for child in clause.named_children(&mut clause.walk()) {
+    let type_only = node.has_keyword(src, "type");
+    for child in clause.named_child_iter() {
         let (local, source) = match child.kind() {
             "identifier" => (Some(child), Some("default".into())),
-            "namespace_import" => (first_ts_child(child), None),
+            "namespace_import" => (child.first_named(), None),
             "named_imports" => {
-                for spec in child.named_children(&mut child.walk()) {
+                for spec in child.named_child_iter() {
                     if let Some(mut binding) = named_binding(spec, src) {
                         binding.type_only |= type_only;
                         if let Some(names) = &mut named {
@@ -618,15 +603,12 @@ fn ts_imports(node: Node<'_>, src: &[u8], mut named: Option<&mut Vec<String>>) -
 }
 
 fn ts_statement_is_type_only(node: Node<'_>, src: &[u8]) -> bool {
-    if has_ts_keyword_child(node, src, "type") {
+    if node.has_keyword(src, "type") {
         return true;
     }
-    let specifiers = match first_ts_child(node) {
+    let specifiers = match node.first_named() {
         Some(clause) if clause.kind() == "import_clause" => {
-            let mut cursor = clause.walk();
-            let mut bindings = clause
-                .named_children(&mut cursor)
-                .filter(|child| !child.is_extra());
+            let mut bindings = clause.named_child_iter().filter(|child| !child.is_extra());
             let Some(named) = bindings.next().filter(|n| n.kind() == "named_imports") else {
                 return false;
             };
@@ -638,12 +620,11 @@ fn ts_statement_is_type_only(node: Node<'_>, src: &[u8]) -> bool {
         Some(clause) if clause.kind() == "export_clause" => clause,
         _ => return false,
     };
-    let mut cursor = specifiers.walk();
     let mut bindings = specifiers
-        .named_children(&mut cursor)
+        .named_child_iter()
         .filter(|child| !child.is_extra())
         .peekable();
-    bindings.peek().is_some() && bindings.all(|node| has_ts_keyword_child(node, src, "type"))
+    bindings.peek().is_some() && bindings.all(|node| node.has_keyword(src, "type"))
 }
 
 fn is_ts_import_type(mut node: Node<'_>) -> bool {
@@ -667,11 +648,6 @@ fn ts_export_name(node: Node<'_>, src: &[u8]) -> Option<String> {
     } else {
         Some(node.utf8_text(src).ok()?.to_owned())
     }
-}
-
-fn first_ts_child(node: Node<'_>) -> Option<Node<'_>> {
-    node.named_children(&mut node.walk())
-        .find(|child| !child.is_extra())
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -703,11 +679,10 @@ impl TypeScriptModule {
             Path::new(file).extension().and_then(|ext| ext.to_str()),
             Some("mjs" | "mts")
         );
-        let mut cursor = root.walk();
         let mut imports = BTreeMap::new();
         let mut es_module = explicit_esm;
         let mut declarations = BTreeMap::new();
-        for node in root.named_children(&mut cursor) {
+        for node in root.named_child_iter() {
             let declaration = node.child_by_field_name("declaration").unwrap_or(node);
             let is_type = matches!(
                 declaration.kind(),
@@ -761,10 +736,10 @@ impl TypeScriptModule {
             ..Self::default()
         };
         for node in root
-            .named_children(&mut cursor)
+            .named_child_iter()
             .filter(|n| n.kind() == "export_statement")
         {
-            let line = node.start_position().row + 1;
+            let line = node.start_line();
             if let Some(spec) = ts_module_source(node, src) {
                 module.reexports.push(TypeScriptReexport {
                     specifier: spec,
@@ -777,7 +752,7 @@ impl TypeScriptModule {
                     export.type_only |= ts_statement_is_type_only(node, src);
                     module.export_binding(export, line, &imports);
                 }
-            } else if has_ts_keyword_child(node, src, "default") {
+            } else if node.has_keyword(src, "default") {
                 let source = node
                     .child_by_field_name("value")
                     .map(unwrap_transparent_ts_expr)
@@ -799,7 +774,7 @@ impl TypeScriptModule {
                 module.local_exports.extend(
                     ts_decl_names(decl, src).map(|name| (name.to_owned(), name.to_owned())),
                 );
-            } else if !explicit_esm && has_ts_keyword_child(node, src, "=") {
+            } else if !explicit_esm && node.has_keyword(src, "=") {
                 module.exports_known = false;
             }
         }
@@ -834,12 +809,10 @@ fn unwrap_transparent_ts_expr(mut node: Node<'_>) -> Node<'_> {
             "parenthesized_expression"
             | "as_expression"
             | "satisfies_expression"
-            | "non_null_expression" => first_ts_child(node),
-            "type_assertion" => {
-                let mut cursor = node.walk();
-                node.named_children(&mut cursor)
-                    .find(|child| !child.is_extra() && child.kind() != "type_arguments")
-            }
+            | "non_null_expression" => node.first_named(),
+            "type_assertion" => node
+                .named_child_iter()
+                .find(|child| !child.is_extra() && child.kind() != "type_arguments"),
             _ => return node,
         };
         let Some(inner) = inner else {
@@ -857,14 +830,12 @@ fn ts_module_specifier(node: Node<'_>, src: &[u8]) -> Option<String> {
     if node.has_error() {
         return None;
     }
-    if node.kind() == "template_string" {
-        let mut cursor = node.walk();
-        if node
-            .named_children(&mut cursor)
+    if node.kind() == "template_string"
+        && node
+            .named_child_iter()
             .any(|child| child.kind() == "template_substitution")
-        {
-            return None;
-        }
+    {
+        return None;
     }
     let text = node.utf8_text(src).ok()?;
     let raw = text.get(1..text.len().checked_sub(1)?)?;
@@ -953,11 +924,7 @@ fn ts_decl_names<'src, 'tree>(
                 | "array_pattern"
                 | "object_pattern"
                 | "rest_pattern" => {
-                    let mut cursor = node.walk();
-                    pending.extend(
-                        node.named_children(&mut cursor)
-                            .filter(|child| !child.is_extra()),
-                    );
+                    pending.extend(node.named_child_iter().filter(|child| !child.is_extra()));
                     continue;
                 }
                 "identifier" | "type_identifier" | "shorthand_property_identifier_pattern" => {
@@ -971,7 +938,7 @@ fn ts_decl_names<'src, 'tree>(
                     .child_by_field_name("pattern")
                     .or_else(|| node.child_by_field_name("name")),
                 "nested_identifier" | "member_expression" => node.child_by_field_name("object"),
-                "import_alias" | "import_require_clause" => first_ts_child(node),
+                "import_alias" | "import_require_clause" => node.first_named(),
                 _ => node.child_by_field_name("name"),
             };
             pending.extend(binding);
@@ -1047,11 +1014,7 @@ impl RequireScopes {
                     }
                     _ => {}
                 }
-                let mut cursor = node.walk();
-                pending.extend(
-                    node.named_children(&mut cursor)
-                        .filter(|child| !child.is_extra()),
-                );
+                pending.extend(node.named_child_iter().filter(|child| !child.is_extra()));
             }
             false
         })
@@ -1071,7 +1034,7 @@ fn ts_function_scope(node: Node<'_>) -> bool {
 }
 
 fn shadows_require(node: Node<'_>, src: &[u8]) -> bool {
-    node.named_children(&mut node.walk()).any(|decl| {
+    node.named_child_iter().any(|decl| {
         if !ts_binds_require(decl.child_by_field_name("name"), src) {
             return false;
         }
@@ -1096,7 +1059,7 @@ fn ts_for_in_binds_require(node: Node<'_>, src: &[u8], declaration_kinds: &[&str
 }
 
 fn ts_scope_declares_require(scope: Node<'_>, src: &[u8]) -> bool {
-    scope.named_children(&mut scope.walk()).any(|stmt| {
+    scope.named_child_iter().any(|stmt| {
         let declaration = match stmt.kind() {
             "export_statement" => stmt.child_by_field_name("declaration").unwrap_or(stmt),
             _ => stmt,
@@ -1114,7 +1077,8 @@ fn ts_scope_declares_require(scope: Node<'_>, src: &[u8]) -> bool {
                     .iter()
                     .any(|binding| !binding.type_only && binding.name == "require")
                     || ts_binds_require(
-                        first_ts_child(declaration)
+                        declaration
+                            .first_named()
                             .filter(|child| child.kind() == "import_require_clause"),
                         src,
                     )
@@ -1561,7 +1525,7 @@ fn extract_ts_var_decl(
             .and_then(|kw| kw.utf8_text(src).ok())
             .is_some_and(|kw| kw == "const");
 
-    for child in node.named_children(&mut node.walk()) {
+    for child in node.named_child_iter() {
         if child.kind() != "variable_declarator" {
             continue;
         }
@@ -1587,7 +1551,7 @@ fn extract_ts_var_decl(
         out.push_decl(
             DeclSpec::new(child, kind, name)
                 .public(exported)
-                .signature(node_header_before(child, src, body)),
+                .signature(child.header_before(src, body)),
         );
     }
 }
@@ -1602,23 +1566,23 @@ fn class_member<'a>(
 ) -> Option<DeclSpec<'a>> {
     let name = name_node?.utf8_text(src).ok()?;
     let private = name.starts_with('#')
-        || has_child_text(member, src, "accessibility_modifier", |t| {
+        || member.has_child_text(src, "accessibility_modifier", |t| {
             matches!(t, "private" | "protected")
         });
     let (kind, body) = if method {
         if name == "constructor" {
             return None;
         }
-        (DeclKind::Method, member.child_by_field_name("body"))
+        (DeclKind::Method, member.body())
     } else if let Some(value) = member
         .child_by_field_name("value")
         .and_then(|v| ts_effect_or_function(v, src))
     {
-        (DeclKind::Method, value.child_by_field_name("body"))
+        (DeclKind::Method, value.body())
     } else {
         (DeclKind::Static, None)
     };
-    let prefix = if method && has_ts_keyword_child(member, src, "set") {
+    let prefix = if method && member.has_keyword(src, "set") {
         "set_"
     } else {
         ""
@@ -1627,13 +1591,8 @@ fn class_member<'a>(
         DeclSpec::new(member, kind, name)
             .qualified(format!("{class_name}::{prefix}{name}"))
             .public(exported && !private)
-            .signature(node_header_before(member, src, body)),
+            .signature(member.header_before(src, body)),
     )
-}
-
-fn has_ts_keyword_child(node: Node<'_>, src: &[u8], kw: &str) -> bool {
-    node.children(&mut node.walk())
-        .any(|c| !c.is_named() && c.utf8_text(src) == Ok(kw))
 }
 
 fn is_ts_fn_expr(node: Node<'_>) -> bool {
@@ -1661,7 +1620,7 @@ fn ts_callable_initializer<'tree>(
         if args.named_child_count() != 1 {
             return None;
         }
-        node = unwrap_transparent_ts_expr(first_ts_child(args)?);
+        node = unwrap_transparent_ts_expr(args.first_named()?);
     }
     (is_ts_fn_expr(node)
         || (node.kind() == "identifier" && functions.contains(node.utf8_text(src).ok()?)))
@@ -1696,14 +1655,13 @@ fn ts_effect_or_function<'a>(node: Node<'a>, src: &[u8]) -> Option<Node<'a>> {
     }
     // An inner call with a body already defines a function. The outer call invokes it.
     if curried {
-        let config = first_ts_child(callee.child_by_field_name("arguments")?)?;
+        let config = callee.child_by_field_name("arguments")?.first_named()?;
         if is_ts_fn_expr(unwrap_transparent_ts_expr(config)) {
             return None;
         }
     }
     let args = node.child_by_field_name("arguments")?;
-    let mut cursor = args.walk();
-    let mut args = args.named_children(&mut cursor).filter(|n| !n.is_extra());
+    let mut args = args.named_child_iter().filter(|n| !n.is_extra());
     let first = unwrap_transparent_ts_expr(args.next()?);
     // The { self } overload puts the body second. Later callbacks are pipeline steps.
     let body = if curried && first.kind() == "object" {
@@ -1796,13 +1754,14 @@ fn extract_ts_test_call(
     // Collect enclosing `describe("...")` and `@effect/vitest` `layer(...)("...")` blocks
     // so nested suites get unique qualified test slugs.
     let mut suites = Vec::new();
-    for anc in ael_ast::query::ancestors(call) {
+    for anc in call.ancestors() {
         if anc.kind() == "call_expression"
             && anc
                 .child_by_field_name("function")
                 .is_some_and(|func| is_ts_suite_callee(func, src))
             && let Some(args) = anc.child_by_field_name("arguments")
-            && let Some(first_str) = first_ts_child(args)
+            && let Some(first_str) = args
+                .first_named()
                 .filter(|n| n.kind() == "string")
                 .and_then(|n| n.utf8_text(src).ok())
         {
@@ -1884,9 +1843,7 @@ trait TsCxExt {
 
 impl TsCxExt for Cx<'_> {
     fn external(&self, spec: String) -> ExternalImport {
-        core::ExternalImport::new(ID, spec, |ext, name| {
-            slash_prefix_matches(ext.specifier(), name)
-        })
+        core::ExternalImport::slash(ID, spec)
     }
 
     fn file_is_esm_package(&self, file: &str) -> bool {
@@ -1943,7 +1900,7 @@ fn hash_contract_tokens(root: Node<'_>, src: &[u8]) -> String {
     ) && let Some(export) = root.parent().filter(|n| n.kind() == "export_statement")
     {
         for token in export
-            .children(&mut export.walk())
+            .child_iter()
             .filter(|n| matches!(n.kind(), "export" | "default"))
         {
             hash_token(&mut hasher, token.kind().as_bytes());
@@ -1955,9 +1912,8 @@ fn hash_contract_tokens(root: Node<'_>, src: &[u8]) -> String {
         if node.child_count() == 0 || kind == "string" {
             hash_token(&mut hasher, &src[node.byte_range()]);
         } else {
-            let mut cursor = node.walk();
             let children: Vec<_> = node
-                .children(&mut cursor)
+                .child_iter()
                 .filter(|child| child.kind() != "comment")
                 .collect();
             for (i, child) in children.iter().enumerate().rev() {
@@ -2068,14 +2024,14 @@ impl core::Language for TypeScriptLang {
             &lang.into(),
             self.syntax(),
             Default::default,
-            |path, source, tree, flags| {
+            |path, source, tree, syntax, flags| {
                 if TS_DECLARATION_SUFFIXES
                     .iter()
                     .any(|suffix| file.as_str().ends_with(suffix))
                 {
                     flags.insert(ael_ast::resolve::FileFlags::DECLARATION);
                 }
-                let spans = extract_symbols(path, source, tree, kinds);
+                let spans = extract_symbols(path, source, tree, syntax, kinds);
                 (
                     spans,
                     TypeScriptModule::extract(tree.root_node(), file, source.as_bytes()),

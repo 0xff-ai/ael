@@ -625,6 +625,20 @@ impl ImportResolution {
         })
     }
 
+    pub fn files_or_external(
+        files: impl IntoIterator<Item = String>,
+        external: ExternalImport,
+    ) -> Self {
+        let mut resolution = Self::default();
+        for file in files {
+            resolution.add(ImportDestination::File(file), None);
+        }
+        if resolution.files.is_empty() {
+            resolution.add(ImportDestination::External(external), None);
+        }
+        resolution
+    }
+
     pub fn add(&mut self, destination: ImportDestination, via_reexport: Option<ReexportHop>) {
         match destination {
             ImportDestination::File(file) => {

@@ -5,19 +5,18 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Component, Path, PathBuf};
 use std::sync::LazyLock;
 
-use tree_sitter::{Node, Query, QueryCursor, StreamingIterator, Tree};
+use tree_sitter::{Node, Query, Tree};
 
 use ael_ast::core::{
     self, CoreLanguageConventions, ImportFlags, LanguageMeta, ParsedFile, ResolveCx,
 };
 use ael_ast::model::{
-    DeclKind, ImportDestination, ImportResolution, LanguageCapabilities, LanguageMaturity,
-    RepoPath, SymbolSpan,
+    DeclKind, ImportResolution, LanguageCapabilities, LanguageMaturity, RepoPath, SymbolSpan,
 };
 use ael_ast::paths::normalize_rel_path;
 use ael_ast::query::{
-    DeclSpec, SpanBuilder, compile_query, find_first_descendant_text, node_header_before,
-    normalize_whitespace, path_is_test_or_bench, path_module_parts,
+    DeclSpec, NodeExt, SpanBuilder, compile_query, normalize_whitespace, path_is_test_or_bench,
+    path_module_parts,
 };
 use ael_ast::resolve::ResolutionOutcome;
 
@@ -73,12 +72,12 @@ impl core::Language for GoLang {
             &tree_sitter_go::LANGUAGE.into(),
             self.syntax(),
             Default::default,
-            |path, source, tree, flags| {
+            |path, source, tree, syntax, flags| {
                 let data = GoFile::collect(tree.root_node(), source.as_bytes());
                 if data.generated {
                     flags.insert(ael_ast::resolve::FileFlags::GENERATED);
                 }
-                let spans = extract(path, source, tree, data.package.as_deref());
+                let spans = extract(path, source, tree, syntax, data.package.as_deref());
                 (spans, data)
             },
         )
@@ -108,24 +107,17 @@ impl core::Language for GoLang {
                     },
                 ))
         {
-            return ResolutionOutcome {
-                issues: vec![ael_ast::resolve::ResolutionIssue::Unresolved { hint: None }],
-                ..Default::default()
-            };
-        }
-        let mut result = ImportResolution::default();
-        if files.is_empty() {
-            let external = core::ExternalImport::new(ID, path.as_str(), |ext, name| {
-                core::slash_prefix_matches(ext.specifier(), name)
-            });
-            result.add(ImportDestination::External(external), None);
+            return ResolutionOutcome::unresolved();
         }
         let names = names(cx, span, &files);
-        for file in files {
-            if let Some(names) = &names {
-                result.names.insert(file.clone(), names.clone());
+        let mut result = ImportResolution::files_or_external(
+            files,
+            core::ExternalImport::slash(ID, path.as_str()),
+        );
+        if let Some(names) = names {
+            for target in &result.files {
+                result.names.insert(target.file.clone(), names.clone());
             }
-            result.add(ImportDestination::File(file), None);
         }
         result.into()
     }
@@ -173,12 +165,12 @@ pub struct GoFile {
 impl GoFile {
     fn collect(root: Node<'_>, src: &[u8]) -> Self {
         let clause = root
-            .named_children(&mut root.walk())
+            .named_child_iter()
             .find(|n| n.kind() == "package_clause");
         let header_end = clause.map_or(src.len(), |clause| clause.start_byte());
         let mut file = Self {
             package: clause
-                .and_then(|clause| find_first_descendant_text(clause, "package_identifier", src))
+                .and_then(|clause| clause.first_descendant_text("package_identifier", src))
                 .map(str::to_owned),
             generated: is_generated_header(&src[..header_end]),
             ..Self::default()
@@ -186,7 +178,7 @@ impl GoFile {
         let text = |node: Option<Node<'_>>| node.and_then(|node| node.utf8_text(src).ok());
         let mut pending = vec![root];
         while let Some(node) = pending.pop() {
-            pending.extend(node.named_children(&mut node.walk()));
+            pending.extend(node.named_child_iter());
             let read = match node.kind() {
                 "import_spec" => {
                     if let Some(path) =
@@ -271,15 +263,16 @@ fn names(
     Some(names)
 }
 
-fn extract(path: &Path, source: &str, tree: &Tree, package: Option<&str>) -> Vec<SymbolSpan> {
-    let mut parts = path_module_parts(path, &["go"]);
+fn extract(
+    path: &Path,
+    source: &str,
+    tree: &Tree,
+    syntax: &'static core::SyntaxRules,
+    package: Option<&str>,
+) -> Vec<SymbolSpan> {
+    let mut parts = path_module_parts(path, META.extensions);
     let module = parts.join("::");
-    let mut out = SpanBuilder::new(
-        ael_ast::core::Language::syntax(&GoLang),
-        path,
-        module,
-        source,
-    );
+    let mut out = SpanBuilder::new(syntax, path, module, source);
     // A Go package is every file in its directory, so a declaration is also named through
     // the directory (`binding::Binding`) and the package clause (`gin::Context`).
     parts.pop();
@@ -295,94 +288,85 @@ fn extract(path: &Path, source: &str, tree: &Tree, package: Option<&str>) -> Vec
     out.set_package_paths(package_paths);
 
     let is_test_file = path_is_test_or_bench(path);
-    let query = &*QUERY;
     let src = source.as_bytes();
-    let mut cursor = QueryCursor::new();
-    let mut matches = cursor.matches(query, tree.root_node(), src);
 
-    while let Some(m) = matches.next() {
-        // Each pattern captures the item first, then at most one detail.
-        let item = m.captures()[0];
-        let node = item.node;
-        let tag = query.capture_names()[item.index as usize];
-        let detail = m.captures().get(1).map(|capture| capture.node);
-        if !is_go_top_level(node) {
-            continue;
-        }
-
-        match tag {
-            "function" | "method" | "type_alias" | "type_spec" => {
-                let Some(name) = detail.and_then(|n| n.utf8_text(src).ok()) else {
-                    continue;
-                };
-                let body = node.child_by_field_name("body");
-                let kind = match tag {
-                    "method" => DeclKind::Method,
-                    "function" => DeclKind::Function,
-                    "type_spec" => go_type_spec_kind(node),
-                    _ => DeclKind::TypeAlias,
-                };
-                let test = tag == "function"
-                    && is_test_file
-                    && ["Test", "Benchmark", "Fuzz"]
-                        .iter()
-                        .any(|prefix| name.starts_with(prefix));
-                let sig = if matches!(tag, "method" | "function") {
-                    node_header_before(node, src, body)
-                } else {
-                    go_type_spec_signature(node, src)
-                };
-                let mut spec = DeclSpec::new(node, kind, name)
-                    .public(go_is_exported(name) && !is_test_file)
-                    .test(test)
-                    .signature(sig);
-                if let Some(receiver) = node
-                    .child_by_field_name("receiver")
-                    .and_then(|r| find_first_descendant_text(r, "type_identifier", src))
-                {
-                    spec = spec.qualified(format!("{receiver}::{name}"));
-                }
-                out.push_decl(spec);
-                if test && let Some(body) = body {
-                    push_go_subtests(body, name, &mut out);
-                }
+    tree.root_node()
+        .for_each_match(&QUERY, src, |tag, captures| {
+            // Each pattern captures the item first, then at most one detail.
+            let node = captures[0].node;
+            let detail = captures.get(1).map(|capture| capture.node);
+            if !is_go_top_level(node) {
+                return;
             }
-            "const_spec" | "var_spec" => {
-                let (kind, keyword) = if tag == "const_spec" {
-                    (DeclKind::Const, "const")
-                } else {
-                    (DeclKind::Static, "var")
-                };
-                let sig = node
-                    .utf8_text(src)
-                    .ok()
-                    .map(|t| format!("{keyword} {}", normalize_whitespace(t)));
-                let mut ncur = node.walk();
-                for ident in node.children_by_field_name("name", &mut ncur) {
-                    if let Ok(name) = ident.utf8_text(src)
-                        && name != "_"
+
+            match tag {
+                "function" | "method" | "type_alias" | "type_spec" => {
+                    let Some(name) = detail.map(|n| n.text(source)) else {
+                        return;
+                    };
+                    let body = node.body();
+                    let kind = match tag {
+                        "method" => DeclKind::Method,
+                        "function" => DeclKind::Function,
+                        "type_spec" => go_type_spec_kind(node),
+                        _ => DeclKind::TypeAlias,
+                    };
+                    let test = tag == "function"
+                        && is_test_file
+                        && ["Test", "Benchmark", "Fuzz"]
+                            .iter()
+                            .any(|prefix| name.starts_with(prefix));
+                    let sig = if matches!(tag, "method" | "function") {
+                        node.header_before(src, body)
+                    } else {
+                        go_type_spec_signature(node, src)
+                    };
+                    let mut spec = DeclSpec::new(node, kind, name)
+                        .public(go_is_exported(name) && !is_test_file)
+                        .test(test)
+                        .signature(sig);
+                    if let Some(receiver) = node
+                        .child_by_field_name("receiver")
+                        .and_then(|r| r.first_descendant_text("type_identifier", src))
                     {
-                        out.push_decl(
-                            DeclSpec::new(node, kind, name)
-                                .public(go_is_exported(name) && !is_test_file)
-                                .signature(sig.clone()),
-                        );
+                        spec = spec.qualified(format!("{receiver}::{name}"));
+                    }
+                    out.push_decl(spec);
+                    if test && let Some(body) = body {
+                        push_go_subtests(body, name, &mut out);
                     }
                 }
-            }
-            "import" => {
-                if let Some(pkg) = detail
-                    .and_then(|path| path.utf8_text(src).ok())
-                    .and_then(unquote_go_path)
-                {
-                    let import = core::ImportRef::simple(ID, pkg.as_ref())
-                        .with_flags(ImportFlags::DYNAMIC_NAMES);
-                    out.push_import(node, pkg.into_owned(), import);
+                "const_spec" | "var_spec" => {
+                    let (kind, keyword) = if tag == "const_spec" {
+                        (DeclKind::Const, "const")
+                    } else {
+                        (DeclKind::Static, "var")
+                    };
+                    let sig = Some(format!(
+                        "{keyword} {}",
+                        normalize_whitespace(node.text(source))
+                    ));
+                    for ident in node.field_children("name") {
+                        let name = ident.text(source);
+                        if name != "_" {
+                            out.push_decl(
+                                DeclSpec::new(node, kind, name)
+                                    .public(go_is_exported(name) && !is_test_file)
+                                    .signature(sig.clone()),
+                            );
+                        }
+                    }
                 }
+                "import" => {
+                    if let Some(pkg) = detail.and_then(|path| unquote_go_path(path.text(source))) {
+                        let import = core::ImportRef::simple(ID, pkg.as_ref())
+                            .with_flags(ImportFlags::DYNAMIC_NAMES);
+                        out.push_import(node, pkg.into_owned(), import);
+                    }
+                }
+                _ => {}
             }
-            _ => {}
-        }
-    }
+        });
 
     out.finish()
 }
@@ -538,9 +522,9 @@ fn push_go_subtests(body: Node<'_>, parent: &str, out: &mut SpanBuilder<'_>) {
             }
             continue;
         }
-        let mut cursor = node.walk();
-        let children: Vec<Node<'_>> = node.named_children(&mut cursor).collect();
-        stack.extend(children.into_iter().rev().map(|n| (n, parent.clone())));
+        let start = stack.len();
+        stack.extend(node.named_child_iter().map(|n| (n, parent.clone())));
+        stack[start..].reverse();
     }
 }
 
@@ -595,8 +579,7 @@ fn go_type_spec_signature(spec: Node<'_>, src: &[u8]) -> Option<String> {
     let end = spec
         .child_by_field_name("type")
         .and_then(|t| {
-            let mut cursor = t.walk();
-            t.children(&mut cursor)
+            t.child_iter()
                 .find(|c| c.kind() == "field_declaration_list" || c.kind() == "{")
                 .map(|c| c.start_byte())
         })

@@ -4,7 +4,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 use std::sync::{LazyLock, OnceLock};
 
-use tree_sitter::{Node, Query, QueryCursor, StreamingIterator, Tree};
+use tree_sitter::{Node, Query, Tree};
 
 use ael_ast::core::{
     self, CoreLanguageConventions, ImportFlags, LanguageMeta, ParsedFile, ResolveCx,
@@ -15,8 +15,7 @@ use ael_ast::model::{
 };
 use ael_ast::paths::dir_of;
 use ael_ast::query::{
-    DeclSpec, SpanBuilder, compile_query, find_first_descendant_text, node_header_before_trim,
-    normalize_whitespace, path_module_parts,
+    DeclSpec, NodeExt, SpanBuilder, compile_query, normalize_whitespace, path_module_parts,
 };
 
 use ael_ast::resolve::{ResolutionOutcome, Tier};
@@ -82,7 +81,7 @@ impl core::Language for PythonLang {
             &tree_sitter_python::LANGUAGE.into(),
             self.syntax(),
             Default::default,
-            |path, source, tree, _| extract(path, source, tree),
+            |path, source, tree, syntax, _| extract(path, source, tree, syntax),
         )
     }
 
@@ -210,109 +209,107 @@ static QUERY: LazyLock<Query> =
 #[derive(Debug, Default, Clone, Copy)]
 pub struct PythonLang;
 
-fn extract(path: &Path, source: &str, tree: &Tree) -> (Vec<SymbolSpan>, PythonModule) {
+fn extract(
+    path: &Path,
+    source: &str,
+    tree: &Tree,
+    syntax: &'static core::SyntaxRules,
+) -> (Vec<SymbolSpan>, PythonModule) {
     let mut module = PythonModule::default();
-    let mut out = SpanBuilder::new(
-        ael_ast::core::Language::syntax(&PythonLang),
-        path,
-        python_module(path),
-        source,
-    );
+    let mut out = SpanBuilder::new(syntax, path, python_module(path), source);
 
     let path_is_test = META.is_test_path(path);
-    let query = &*QUERY;
     let src = source.as_bytes();
-    let mut cursor = QueryCursor::new();
-    let mut matches = cursor.matches(query, tree.root_node(), src);
     let mut variants = Vec::new();
     let mut guards = BTreeMap::new();
 
-    while let Some(m) = matches.next() {
-        // Each pattern captures the item first, then at most one detail.
-        let item = m.captures()[0];
-        let node = item.node;
-        let tag = query.capture_names()[item.index as usize];
-        let detail = m.captures().get(1).map(|capture| capture.node);
+    tree.root_node()
+        .for_each_match(&QUERY, src, |tag, captures| {
+            // Each pattern captures the item first, then at most one detail.
+            let node = captures[0].node;
+            let detail = captures.get(1).map(|capture| capture.node);
 
-        match tag {
-            "function" | "class" => {
-                let Some(name) = detail.and_then(|n| n.utf8_text(src).ok()) else {
-                    continue;
-                };
-                let container = unwrap_decorated(node);
-                let Some((scope, branch)) = binding_scope(container) else {
-                    continue;
-                };
-                let sig =
-                    node_header_before_trim(node, src, node.child_by_field_name("body"), &[':']);
-                let Some((qualified, scope_public)) = scoped_name(scope, name, src) else {
-                    continue;
-                };
-                if matches!(scope, Scope::Module) {
+            match tag {
+                "function" | "class" => {
+                    let Some(name) = detail.map(|n| n.text(source)) else {
+                        return;
+                    };
+                    let container = unwrap_decorated(node);
+                    let Some((scope, branch)) = binding_scope(container) else {
+                        return;
+                    };
+                    let sig = node.header_before_trim(src, node.body(), &[':']);
+                    let Some((qualified, scope_public)) = scoped_name(scope, name, src) else {
+                        return;
+                    };
+                    if matches!(scope, Scope::Module) {
+                        module.bind(node, name, None);
+                    }
+                    let (kind, test) = match scope {
+                        _ if tag == "class" => (class_kind(node, src), false),
+                        Scope::Module => (DeclKind::Function, name.starts_with("test_")),
+                        Scope::Class(class) => (
+                            DeclKind::Method,
+                            name.starts_with("test_")
+                                && (path_is_test || is_test_class(class, src)),
+                        ),
+                    };
+                    out.push_decl(
+                        DeclSpec::new(node, kind, name)
+                            .qualified(qualified.clone())
+                            .public(scope_public && !path_is_test && !name.starts_with('_'))
+                            .test(test)
+                            .signature(sig),
+                    );
+                    variants.push(Variant::new(node, container, name, qualified, branch, src));
+                }
+                "type_alias" | "assignment"
+                    if node.parent().is_some_and(|p| p.kind() == "module") =>
+                {
+                    let alias = tag == "type_alias";
+                    let name = if alias {
+                        node.child_by_field_name("left")
+                            .and_then(|n| n.first_descendant_text("identifier", src))
+                    } else {
+                        detail.map(|n| n.text(source))
+                    };
+                    let Some(name) = name else { return };
                     module.bind(node, name, None);
+                    if !alias && name == "__all__" {
+                        module.all = python_export_list(node, src);
+                    }
+                    let kind = if alias {
+                        DeclKind::TypeAlias
+                    } else if is_python_const_name(name) {
+                        DeclKind::Const
+                    } else {
+                        DeclKind::Static
+                    };
+                    let text = node.text(source);
+                    let sig = if alias {
+                        Some(text)
+                    } else {
+                        text.lines().next()
+                    };
+                    out.push_decl(
+                        DeclSpec::new(node, kind, name)
+                            .public(!name.starts_with('_') && !path_is_test)
+                            .signature(sig.map(normalize_whitespace)),
+                    );
                 }
-                let (kind, test) = match scope {
-                    _ if tag == "class" => (class_kind(node, src), false),
-                    Scope::Module => (DeclKind::Function, name.starts_with("test_")),
-                    Scope::Class(class) => (
-                        DeclKind::Method,
-                        name.starts_with("test_") && (path_is_test || is_test_class(class, src)),
-                    ),
-                };
-                out.push_decl(
-                    DeclSpec::new(node, kind, name)
-                        .qualified(qualified.clone())
-                        .public(scope_public && !path_is_test && !name.starts_with('_'))
-                        .test(test)
-                        .signature(sig),
-                );
-                variants.push(Variant::new(node, container, name, qualified, branch, src));
+                "import" | "import_from" => {
+                    if is_type_checking_only(node, src, &mut guards) {
+                        module.type_only.insert(node.start_line());
+                    }
+                    if tag == "import" {
+                        module.extract_import(node, &mut out);
+                    } else {
+                        module.extract_from(node, &mut out);
+                    }
+                }
+                _ => {}
             }
-            "type_alias" | "assignment" if node.parent().is_some_and(|p| p.kind() == "module") => {
-                let alias = tag == "type_alias";
-                let name = if alias {
-                    node.child_by_field_name("left")
-                        .and_then(|n| find_first_descendant_text(n, "identifier", src))
-                } else {
-                    detail.and_then(|n| n.utf8_text(src).ok())
-                };
-                let Some(name) = name else { continue };
-                module.bind(node, name, None);
-                if !alias && name == "__all__" {
-                    module.all = python_export_list(node, src);
-                }
-                let kind = if alias {
-                    DeclKind::TypeAlias
-                } else if is_python_const_name(name) {
-                    DeclKind::Const
-                } else {
-                    DeclKind::Static
-                };
-                let text = node.utf8_text(src).ok();
-                let sig = if alias {
-                    text
-                } else {
-                    text.and_then(|t| t.lines().next())
-                };
-                out.push_decl(
-                    DeclSpec::new(node, kind, name)
-                        .public(!name.starts_with('_') && !path_is_test)
-                        .signature(sig.map(normalize_whitespace)),
-                );
-            }
-            "import" | "import_from" => {
-                if is_type_checking_only(node, src, &mut guards) {
-                    module.type_only.insert(node.start_position().row + 1);
-                }
-                if tag == "import" {
-                    module.extract_import(node, &mut out);
-                } else {
-                    module.extract_from(node, &mut out);
-                }
-            }
-            _ => {}
-        }
-    }
+        });
 
     module.bindings.sort_by_key(|binding| binding.position);
     module.collect_attributes(tree.root_node(), src);
@@ -398,9 +395,8 @@ fn class_kind(class: Node<'_>, src: &[u8]) -> DeclKind {
     let Some(bases) = class.child_by_field_name("superclasses") else {
         return DeclKind::Class;
     };
-    let mut cursor = bases.walk();
     let names: Vec<&str> = bases
-        .named_children(&mut cursor)
+        .named_child_iter()
         .filter(|base| base.kind() != "keyword_argument")
         .filter_map(|base| base.utf8_text(src).ok())
         .map(|base| {
@@ -440,9 +436,8 @@ fn is_test_class(class: Node<'_>, src: &[u8]) -> bool {
         || class
             .child_by_field_name("superclasses")
             .is_some_and(|bases| {
-                let mut cursor = bases.walk();
                 bases
-                    .named_children(&mut cursor)
+                    .named_child_iter()
                     .filter_map(|base| base.utf8_text(src).ok())
                     .any(|base| base.ends_with("TestCase"))
             })
@@ -489,10 +484,9 @@ impl Variant {
     ) -> Self {
         let mut decorators = Vec::new();
         if container != node {
-            let mut cursor = container.walk();
             decorators.extend(
                 container
-                    .named_children(&mut cursor)
+                    .named_child_iter()
                     .filter(|child| child.kind() == "decorator")
                     .filter_map(|child| child.named_child(0)?.utf8_text(src).ok()),
             );
@@ -505,7 +499,7 @@ impl Variant {
         };
         Self {
             qualified,
-            start: node.start_position().row + 1,
+            start: node.start_line(),
             overload: named("overload"),
             property: named("property"),
             accessor: decorators.iter().any(|decorator| {
@@ -641,7 +635,7 @@ fn proven_guard(condition: Node<'_>, src: &[u8]) -> bool {
     let name = text(receiver);
     let mut nested = false;
     let mut deferred = false;
-    for scope in ael_ast::query::ancestors(condition) {
+    for scope in condition.ancestors() {
         let function = scope.kind() == "function_definition";
         if scope.kind() == "class_definition" && nested {
             // Class namespaces do not enclose methods or nested classes.
@@ -675,7 +669,8 @@ fn guard_binding(
 ) -> Option<bool> {
     let text = |node: Node<'_>| node.utf8_text(src).unwrap_or_default();
     // A later write in any enclosing loop can reach the next evaluation.
-    let cutoff = ael_ast::query::ancestors(condition)
+    let cutoff = condition
+        .ancestors()
         .take_while(|node| *node != scope)
         .filter(|node| matches!(node.kind(), "for_statement" | "while_statement"))
         .map(|node| node.end_byte())
@@ -710,7 +705,7 @@ fn guard_binding(
                     {
                         return Some(false);
                     }
-                    nested.extend(child.named_children(&mut child.walk()));
+                    nested.extend(child.named_child_iter());
                 }
                 if field("name").map(text) == Some(name) {
                     binding = Some(false);
@@ -719,8 +714,7 @@ fn guard_binding(
             }
             "import_statement" | "import_from_statement" => {
                 let module = field("module_name").map(text);
-                let mut cursor = node.walk();
-                for item in node.children_by_field_name("name", &mut cursor) {
+                for item in node.field_children("name") {
                     let source = text(import_name(item));
                     let local = item
                         .child_by_field_name("alias")
@@ -766,9 +760,8 @@ fn guard_binding(
         if target.is_some_and(|target| binds_name(target, name, src)) {
             binding = Some(false);
         }
-        let mut cursor = node.walk();
         let start = pending.len();
-        pending.extend(node.named_children(&mut cursor));
+        pending.extend(node.named_child_iter());
         pending[start..].reverse();
     }
     binding
@@ -790,7 +783,7 @@ fn binds_name(node: Node<'_>, name: &str, src: &[u8]) -> bool {
                 }
             }
             "subscript" | "type" => {}
-            _ => stack.extend(n.named_children(&mut n.walk())),
+            _ => stack.extend(n.named_child_iter()),
         }
     }
     false
@@ -835,8 +828,7 @@ impl PythonModule {
 
     fn extract_import(&mut self, node: Node<'_>, out: &mut SpanBuilder<'_>) {
         let src = out.source();
-        let mut cursor = node.walk();
-        for child in node.children_by_field_name("name", &mut cursor) {
+        for child in node.field_children("name") {
             let path = dotted_path(import_name(child), src);
             if path.is_empty() {
                 continue;
@@ -861,7 +853,7 @@ impl PythonModule {
                 through,
             };
             self.locals
-                .entry(node.start_position().row + 1)
+                .entry(node.start_line())
                 .or_default()
                 .insert(path.clone(), binding);
             if matches!(binding_scope(node), Some((Scope::Module, _))) {
@@ -902,11 +894,7 @@ impl PythonModule {
         let display = ".".repeat(level) + &path;
         let target = PythonImport { level, path };
         let import = target.clone().lower();
-        let mut cursor = node.walk();
-        for child in node
-            .named_children(&mut cursor)
-            .filter(|child| *child != source)
-        {
+        for child in node.named_child_iter().filter(|child| *child != source) {
             if !matches!(
                 child.kind(),
                 "wildcard_import" | "dotted_name" | "aliased_import"
@@ -922,7 +910,7 @@ impl PythonModule {
                 Selection::Named(member.to_owned(), Lookup::Import)
             };
             let name = format!("{display} import {member}");
-            let line = node.start_position().row + 1;
+            let line = node.start_line();
             self.members
                 .entry(line)
                 .or_default()
@@ -951,7 +939,7 @@ impl PythonModule {
         self.bindings.push(PythonBinding {
             name: name.to_owned(),
             position: node.start_byte(),
-            line: node.start_position().row + 1,
+            line: node.start_line(),
             source,
         });
     }
@@ -991,7 +979,7 @@ impl PythonModule {
         let mut attributes: BTreeMap<String, Uses> = BTreeMap::new();
         let mut pending = vec![root];
         while let Some(node) = pending.pop() {
-            pending.extend(node.named_children(&mut node.walk()));
+            pending.extend(node.named_child_iter());
             if node.kind() != "identifier" {
                 continue;
             }
@@ -1043,8 +1031,7 @@ fn python_export_list(node: Node<'_>, src: &[u8]) -> Option<BTreeSet<String>> {
     if !matches!(list.kind(), "list" | "tuple") {
         return None;
     }
-    let mut cursor = list.walk();
-    list.named_children(&mut cursor)
+    list.named_child_iter()
         .filter(|child| child.kind() != "comment")
         .map(|child| {
             let content = child.named_child(1)?;
@@ -1057,8 +1044,7 @@ fn python_export_list(node: Node<'_>, src: &[u8]) -> Option<BTreeSet<String>> {
 }
 
 fn dotted_path(node: Node<'_>, src: &[u8]) -> String {
-    let mut cursor = node.walk();
-    node.named_children(&mut cursor)
+    node.named_child_iter()
         .filter(|child| child.kind() == "identifier")
         .filter_map(|child| child.utf8_text(src).ok())
         .collect::<Vec<_>>()

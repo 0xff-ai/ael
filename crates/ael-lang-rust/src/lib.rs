@@ -13,7 +13,7 @@ use ael_ast::model::{
     SymbolSpan,
 };
 use ael_ast::query::{
-    ChildCursor, DeclSpec, SpanBuilder, brace_or_semi_signature, hash_token, normalize_whitespace,
+    ChildCursor, DeclSpec, NodeExt, SpanBuilder, hash_token, normalize_whitespace,
     path_module_parts,
 };
 
@@ -252,11 +252,7 @@ struct RustVisibility {
 }
 
 fn rust_visibility(node: Node<'_>, src: &[u8], vis_kind: u16) -> RustVisibility {
-    let mut cursor = node.walk();
-    let Some(vis) = node
-        .children(&mut cursor)
-        .find(|child| child.kind_id() == vis_kind)
-    else {
+    let Some(vis) = node.child_iter().find(|child| child.kind_id() == vis_kind) else {
         return RustVisibility::default();
     };
     let text = vis.utf8_text(src).unwrap_or_default().trim();
@@ -268,29 +264,15 @@ fn rust_visibility(node: Node<'_>, src: &[u8], vis_kind: u16) -> RustVisibility 
     }
 }
 
-fn field_kind<'tree>(node: Node<'tree>, field: &str, kind_id: u16) -> Option<Node<'tree>> {
-    node.child_by_field_name(field)
-        .filter(|child| child.kind_id() == kind_id)
-}
-
-fn field_text<'src>(
-    node: Node<'_>,
-    field: &str,
-    kind_id: u16,
-    src: &'src [u8],
-) -> Option<&'src str> {
-    field_kind(node, field, kind_id)?.utf8_text(src).ok()
-}
-
-fn extract(path: &Path, source: &str, tree: &Tree) -> Vec<SymbolSpan> {
+fn extract(
+    path: &Path,
+    source: &str,
+    tree: &Tree,
+    syntax: &'static core::SyntaxRules,
+) -> Vec<SymbolSpan> {
     let ids = &*RUST_KINDS;
     let base_module = rust_module(path);
-    let mut out = SpanBuilder::new(
-        ael_ast::core::Language::syntax(&RustLang),
-        path,
-        base_module.clone(),
-        source,
-    );
+    let mut out = SpanBuilder::new(syntax, path, base_module.clone(), source);
     let src = source.as_bytes();
 
     struct ContainerFrame<'tree> {
@@ -366,8 +348,8 @@ fn extract(path: &Path, source: &str, tree: &Tree) -> Vec<SymbolSpan> {
         }
 
         if kind_id == ids.mod_item {
-            if let Some(body) = field_kind(node, "body", ids.declaration_list)
-                && let Some(name) = field_text(node, "name", ids.identifier, src)
+            if let Some(body) = node.field_kind("body", ids.declaration_list)
+                && let Some(name) = node.field_text("name", ids.identifier, src)
             {
                 let nested = format!("{}::{name}", frame.module_path);
                 let vis = rust_visibility(node, src, ids.visibility_modifier);
@@ -390,7 +372,7 @@ fn extract(path: &Path, source: &str, tree: &Tree) -> Vec<SymbolSpan> {
         }
 
         if kind_id == ids.impl_item {
-            if let Some(body) = field_kind(node, "body", ids.declaration_list) {
+            if let Some(body) = node.field_kind("body", ids.declaration_list) {
                 let enclosing = frame.enclosing_type.clone().or_else(|| {
                     node.child_by_field_name("type")
                         .and_then(|ty| extract_rust_type_ident(ty, src))
@@ -408,7 +390,7 @@ fn extract(path: &Path, source: &str, tree: &Tree) -> Vec<SymbolSpan> {
         }
 
         if kind_id == ids.trait_item {
-            if let Some(name) = field_text(node, "name", ids.type_identifier, src) {
+            if let Some(name) = node.field_text("name", ids.type_identifier, src) {
                 let vis = rust_visibility(node, src, ids.visibility_modifier);
                 out.push_decl(
                     DeclSpec::new(node, DeclKind::Trait, name)
@@ -418,7 +400,7 @@ fn extract(path: &Path, source: &str, tree: &Tree) -> Vec<SymbolSpan> {
                         .restricted(vis.is_restricted)
                         .signature(rust_signature(node, src)),
                 );
-                if let Some(body) = field_kind(node, "body", ids.declaration_list) {
+                if let Some(body) = node.field_kind("body", ids.declaration_list) {
                     let enclosing = frame
                         .enclosing_type
                         .clone()
@@ -440,7 +422,7 @@ fn extract(path: &Path, source: &str, tree: &Tree) -> Vec<SymbolSpan> {
         else {
             continue;
         };
-        let Some(name) = field_text(node, "name", expected_name_kind, src) else {
+        let Some(name) = node.field_text("name", expected_name_kind, src) else {
             continue;
         };
         let qualified = match kind {
@@ -604,11 +586,7 @@ fn rust_imports_detailed<'a>(node: Node<'a>, src: &[u8], out: &mut Vec<Extracted
                 }
             }
             "use_list" => {
-                let mut cursor = node.walk();
-                let items: Vec<_> = node
-                    .named_children(&mut cursor)
-                    .filter(|n| !n.is_extra())
-                    .collect();
+                let items: Vec<_> = node.named_child_iter().filter(|n| !n.is_extra()).collect();
                 stack.extend(items.into_iter().rev().map(|n| (n, prefix.clone())));
             }
             _ => {
@@ -682,7 +660,7 @@ struct InlineImports<'a, 'src> {
 
 impl InlineImports<'_, '_> {
     fn emit(&mut self, node: Node<'_>, module: &str, path: String) {
-        let line = node.start_position().row + 1;
+        let line = node.start_line();
         if self.seen.insert((module.to_string(), path.clone(), line)) {
             self.out.push_import_in(
                 node,
@@ -789,19 +767,13 @@ impl InlineImports<'_, '_> {
                 if node
                     .child_by_field_name("macro")
                     .is_some_and(|n| &src[n.byte_range()] == b"include")
-                {
-                    let mut mcur = node.walk();
-                    if let Some(path) = node
-                        .named_children(&mut mcur)
+                    && let Some(path) = node
+                        .named_child_iter()
                         .find(|n| n.kind_id() == ids.token_tree)
-                        .and_then(|n| {
-                            let mut tcur = n.walk();
-                            n.named_children(&mut tcur).find(|child| !child.is_extra())
-                        })
+                        .and_then(NodeExt::first_named)
                         .and_then(|n| rust_string(n, src))
-                    {
-                        self.file_import(node, path);
-                    }
+                {
+                    self.file_import(node, path);
                 }
                 if is_non_code_rust_macro(node, src) {
                     continue;
@@ -832,8 +804,7 @@ impl InlineImports<'_, '_> {
                 let mut nested = vec![node];
                 let mut to_push = Vec::new();
                 while let Some(parent) = nested.pop() {
-                    let mut ncur = parent.walk();
-                    for child in parent.named_children(&mut ncur) {
+                    for child in parent.named_child_iter() {
                         let ck = child.kind_id();
                         if ck == ids.type_arguments || ck == ids.bracketed_type {
                             to_push.push(child);
@@ -923,10 +894,7 @@ impl InlineImports<'_, '_> {
 }
 
 fn all_child_nodes(node: Node<'_>) -> Vec<Node<'_>> {
-    let mut cursor = node.walk();
-    node.children(&mut cursor)
-        .filter(|n| !n.is_extra())
-        .collect()
+    node.child_iter().filter(|n| !n.is_extra()).collect()
 }
 
 fn extract_scoped_rust_path(mut node: Node<'_>, src: &[u8]) -> Option<String> {
@@ -949,7 +917,7 @@ fn extract_scoped_rust_path(mut node: Node<'_>, src: &[u8]) -> Option<String> {
             break;
         }
         let Some(path) = node.child_by_field_name("path") else {
-            if !parts.is_empty() && node.children(&mut node.walk()).any(|n| n.kind() == "::") {
+            if !parts.is_empty() && node.has_child_kind("::") {
                 parts.push("");
             }
             break;
@@ -986,17 +954,12 @@ fn rust_signature(node: Node<'_>, src: &[u8]) -> Option<String> {
         collect_by_value_mut_bindings(params, &mut omit_ranges);
     }
     if omit_ranges.is_empty() {
-        return brace_or_semi_signature(node, src, node.child_by_field_name("body"));
+        return node.brace_or_semi_signature(src, node.body());
     }
     let header_end = node
-        .child_by_field_name("body")
+        .body()
         .filter(|b| src.get(b.start_byte()) == Some(&b'{'))
-        .or_else(|| {
-            node.child_count()
-                .checked_sub(1)
-                .and_then(|idx| node.child(idx))
-                .filter(|child| child.kind() == ";")
-        })
+        .or_else(|| node.last_child().filter(|child| child.kind() == ";"))
         .map_or(node.end_byte(), |boundary| boundary.start_byte());
     let base = node.start_byte();
     let header = std::str::from_utf8(&src[base..header_end]).ok()?;
@@ -1021,18 +984,16 @@ fn rust_signature(node: Node<'_>, src: &[u8]) -> Option<String> {
 /// Preserves reference/pointer mutability (`&mut self`, `&'a mut self`, `x: &mut T`, `x: *mut T`).
 fn collect_by_value_mut_bindings(params: Node<'_>, out: &mut Vec<(usize, usize)>) {
     let mut collect = |node: Node<'_>| {
-        for token in node.children(&mut node.walk()) {
+        for token in node.child_iter() {
             if matches!(token.kind(), "mutable_specifier" | "mut") {
                 out.push((token.start_byte(), token.end_byte()));
             }
         }
     };
     let mut patterns = Vec::new();
-    for param in params.named_children(&mut params.walk()) {
+    for param in params.named_child_iter() {
         match param.kind() {
-            "self_parameter" if !param.children(&mut param.walk()).any(|n| n.kind() == "&") => {
-                collect(param)
-            }
+            "self_parameter" if !param.has_child_kind("&") => collect(param),
             "parameter" => {
                 collect(param);
                 patterns.extend(param.child_by_field_name("pattern"));
@@ -1044,7 +1005,7 @@ fn collect_by_value_mut_bindings(params: Node<'_>, out: &mut Vec<(usize, usize)>
         if matches!(node.kind(), "mut_pattern" | "ref_pattern") {
             collect(node);
         }
-        patterns.extend(node.named_children(&mut node.walk()));
+        patterns.extend(node.named_child_iter());
     }
 }
 
@@ -1077,8 +1038,7 @@ fn is_non_code_macro_name(name: &str) -> bool {
 /// root (`lib.rs` or `main.rs`) for Cargo target membership tracking.
 fn extract_rust_external_mod_decls(root: Node<'_>, src: &[u8]) -> BTreeSet<String> {
     let mut mods = BTreeSet::new();
-    let mut cursor = root.walk();
-    for child in root.named_children(&mut cursor) {
+    for child in root.named_child_iter() {
         if child.kind() == "mod_item"
             && child.child_by_field_name("body").is_none()
             && !has_cfg_test_attribute(child, src)
@@ -1119,7 +1079,7 @@ fn extract_rust_used_idents(root: Node<'_>, src: &[u8]) -> BTreeSet<String> {
                     out.insert(text.trim().to_owned());
                 }
             }
-            _ => stack.extend(node.named_children(&mut node.walk())),
+            _ => stack.extend(node.named_child_iter()),
         }
     }
     out
@@ -1256,9 +1216,8 @@ fn hash_contract_tokens(root: Node<'_>, src: &[u8]) -> String {
         {
             hash_token(&mut hasher, &src[node.byte_range()]);
         } else {
-            let mut cursor = node.walk();
             let children: Vec<_> = node
-                .children(&mut cursor)
+                .child_iter()
                 .filter(|child| !["line_comment", "block_comment"].contains(&child.kind()))
                 .collect();
             for (i, child) in children.iter().enumerate().rev() {
@@ -1342,8 +1301,8 @@ impl core::Language for RustLang {
             &tree_sitter_rust::LANGUAGE.into(),
             self.syntax(),
             RustFileRouting::default,
-            |p, s, tree, _| {
-                let spans = extract(p, s, tree);
+            |p, s, tree, syntax, _| {
+                let spans = extract(p, s, tree, syntax);
                 let facts = RustFileRouting::extract(path, tree.root_node(), s.as_bytes(), &spans);
                 (spans, facts)
             },

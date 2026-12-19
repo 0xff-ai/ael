@@ -4,7 +4,9 @@
 use std::cell::RefCell;
 use std::path::{Component, Path};
 
-use tree_sitter::{Language, Node, Parser, Query, Tree};
+use tree_sitter::{
+    Language, Node, Parser, Query, QueryCapture, QueryCursor, StreamingIterator, Tree,
+};
 
 use crate::model::{
     DeclDetails, DeclKind, ImportBinding, ImportRef, LabelSpan, LineSpan, RepoPath, Signature,
@@ -127,36 +129,6 @@ pub fn path_module_parts<'a>(path: &'a Path, extensions: &[&str]) -> Vec<&'a str
     parts
 }
 
-pub fn node_header_before_trim(
-    node: Node<'_>,
-    src: &[u8],
-    body: Option<Node<'_>>,
-    trim_chars: &[char],
-) -> Option<String> {
-    let end = body.map_or(node.end_byte(), |b| b.start_byte());
-    let slice = std::str::from_utf8(&src[node.start_byte()..end]).ok()?;
-    let cleaned = normalize_whitespace(slice.trim().trim_end_matches(trim_chars).trim());
-    (!cleaned.is_empty()).then_some(cleaned)
-}
-
-pub fn node_header_before(node: Node<'_>, src: &[u8], body: Option<Node<'_>>) -> Option<String> {
-    node_header_before_trim(node, src, body, &[';', '{', ' '])
-}
-
-pub fn brace_or_semi_signature(
-    node: Node<'_>,
-    src: &[u8],
-    body: Option<Node<'_>>,
-) -> Option<String> {
-    let boundary = body
-        .filter(|body| src.get(body.start_byte()) == Some(&b'{'))
-        .or_else(|| {
-            node.child(node.child_count().checked_sub(1)?)
-                .filter(|child| child.kind() == ";")
-        });
-    node_header_before_trim(node, src, boundary, &[])
-}
-
 /// Combine a shared declaration prefix with just the selected declarator.
 pub fn declarator_signature(
     source: &str,
@@ -166,11 +138,6 @@ pub fn declarator_signature(
 ) -> String {
     let prefix = &source[declaration.start_byte()..first.start_byte()];
     format!("{prefix}{}", &source[selected.byte_range()])
-}
-
-pub fn child_name_text<'a>(node: Node<'_>, source: &'a str) -> Option<&'a str> {
-    let name = node.child_by_field_name("name")?;
-    (!name.is_missing()).then(|| &source[name.byte_range()])
 }
 
 /// Define a `Copy` struct of pre-resolved named Tree-sitter `u16` kind IDs.
@@ -198,34 +165,6 @@ macro_rules! define_kind_ids {
     (@id $lang:expr, $field:ident, $kind:literal) => {
         $lang.id_for_node_kind($kind, true)
     };
-}
-
-/// Iteratively walk `root` and its descendants in pre-order using a single [`tree_sitter::TreeCursor`].
-///
-/// `visit` returns `true` to descend into a node's children or `false` to skip its subtree.
-#[inline]
-pub fn walk_preorder<'tree>(root: Node<'tree>, mut visit: impl FnMut(Node<'tree>) -> bool) {
-    let mut cursor = root.walk();
-    loop {
-        let node = cursor.node();
-        if visit(node) && cursor.goto_first_child() {
-            continue;
-        }
-        if node == root {
-            return;
-        }
-        if cursor.goto_next_sibling() {
-            continue;
-        }
-        loop {
-            if !cursor.goto_parent() || cursor.node() == root {
-                return;
-            }
-            if cursor.goto_next_sibling() {
-                break;
-            }
-        }
-    }
 }
 
 /// Stateful single-level child iterator over a [`Node`] backed by one [`tree_sitter::TreeCursor`].
@@ -257,8 +196,291 @@ impl<'tree> Iterator for ChildCursor<'tree> {
     }
 }
 
-pub fn ancestors(node: Node<'_>) -> impl Iterator<Item = Node<'_>> {
-    std::iter::successors(node.parent(), Node::parent)
+/// Zero-allocation direct-child iterator filtered to a Tree-sitter field name.
+pub struct FieldChildCursor<'tree> {
+    cursor: tree_sitter::TreeCursor<'tree>,
+    field_id: Option<std::num::NonZeroU16>,
+    done: bool,
+}
+
+impl<'tree> FieldChildCursor<'tree> {
+    #[inline]
+    pub fn new(node: Node<'tree>, field: &str) -> Self {
+        let field_id = node.language().field_id_for_name(field);
+        let mut cursor = node.walk();
+        let done = field_id.is_none() || !cursor.goto_first_child();
+        Self {
+            cursor,
+            field_id,
+            done,
+        }
+    }
+}
+
+impl<'tree> Iterator for FieldChildCursor<'tree> {
+    type Item = Node<'tree>;
+
+    #[inline]
+    fn next(&mut self) -> Option<Self::Item> {
+        let target = self.field_id?;
+        while !self.done {
+            let matched = self.cursor.field_id() == Some(target);
+            let node = self.cursor.node();
+            self.done = !self.cursor.goto_next_sibling();
+            if matched {
+                return Some(node);
+            }
+        }
+        None
+    }
+}
+
+/// Stateless traversal, field, text, header, and query helpers over [`tree_sitter::Node`].
+pub trait NodeExt<'tree>: Sized {
+    /// Zero-allocation iterator over all direct children (named and anonymous).
+    fn child_iter(self) -> ChildCursor<'tree>;
+
+    /// Zero-allocation iterator over all direct named children.
+    fn named_child_iter(self) -> impl Iterator<Item = Node<'tree>>;
+
+    /// Zero-allocation iterator over direct children matching `field`.
+    fn field_children(self, field: &str) -> FieldChildCursor<'tree>;
+
+    /// First direct non-extra named child, if any.
+    fn first_named(self) -> Option<Node<'tree>>;
+
+    /// Last direct child (named or anonymous), if any.
+    fn last_child(self) -> Option<Node<'tree>>;
+
+    /// Direct `"body"` field child, if any.
+    fn body(self) -> Option<Node<'tree>>;
+
+    /// 1-indexed starting line number.
+    fn start_line(self) -> usize;
+
+    /// Iterator over ancestor nodes from parent to root.
+    fn ancestors(self) -> impl Iterator<Item = Node<'tree>>;
+
+    /// Iteratively walk `self` and its descendants in pre-order using one [`tree_sitter::TreeCursor`].
+    ///
+    /// `visit` returns `true` to descend into a node's children or `false` to skip its subtree.
+    fn walk_preorder(self, visit: impl FnMut(Node<'tree>) -> bool);
+
+    /// Execute `query` over `self`, calling `visit(first_capture_name, captures)` for each match.
+    fn for_each_match(
+        self,
+        query: &Query,
+        src: &[u8],
+        visit: impl FnMut(&str, &[QueryCapture<'tree>]),
+    );
+
+    /// Slice `source` by this node's byte range (callers already decoded UTF-8 via `parse_tree`).
+    fn text(self, source: &str) -> &str;
+
+    /// Return the direct field child's text slice when present and not missing.
+    fn field_str<'s>(self, field: &str, source: &'s str) -> Option<&'s str>;
+
+    /// Return the direct field child only when its `kind_id` matches.
+    fn field_kind(self, field: &str, kind_id: u16) -> Option<Node<'tree>>;
+
+    /// Return the UTF-8 text of the direct field child when its `kind_id` matches.
+    fn field_text<'s>(self, field: &str, kind_id: u16, src: &'s [u8]) -> Option<&'s str>;
+
+    /// True if any direct child (named or anonymous) has `kind`.
+    fn has_child_kind(self, kind: &str) -> bool;
+
+    /// True if any direct child has `kind` and its trimmed UTF-8 text satisfies `pred`.
+    fn has_child_text(self, src: &[u8], kind: &str, pred: impl Fn(&str) -> bool) -> bool;
+
+    /// True if any direct child has `kind` and its trimmed UTF-8 text equals `expected`.
+    fn has_child_eq(self, src: &[u8], kind: &str, expected: &str) -> bool;
+
+    /// True if any direct anonymous child token has exact bytes matching `keyword`.
+    fn has_keyword(self, src: &[u8], keyword: &str) -> bool;
+
+    /// Depth-first text of the first descendant whose kind equals `target_kind`.
+    fn first_descendant_text<'s>(self, target_kind: &str, src: &'s [u8]) -> Option<&'s str>;
+
+    /// Normalized source slice from this node's start up to `body` (or node end), trimming trailing chars.
+    fn header_before_trim(
+        self,
+        src: &[u8],
+        body: Option<Node<'_>>,
+        trim_chars: &[char],
+    ) -> Option<String>;
+
+    /// Normalized source slice from this node's start up to `body` (or node end), trimming `;`, `{`, and spaces.
+    fn header_before(self, src: &[u8], body: Option<Node<'_>>) -> Option<String>;
+
+    /// Normalized signature up to an opening `{` body or trailing `;`.
+    fn brace_or_semi_signature(self, src: &[u8], body: Option<Node<'_>>) -> Option<String>;
+}
+
+impl<'tree> NodeExt<'tree> for Node<'tree> {
+    #[inline]
+    fn child_iter(self) -> ChildCursor<'tree> {
+        ChildCursor::new(self)
+    }
+
+    #[inline]
+    fn named_child_iter(self) -> impl Iterator<Item = Node<'tree>> {
+        self.child_iter().filter(Node::is_named)
+    }
+
+    #[inline]
+    fn field_children(self, field: &str) -> FieldChildCursor<'tree> {
+        FieldChildCursor::new(self, field)
+    }
+
+    #[inline]
+    fn first_named(self) -> Option<Node<'tree>> {
+        self.named_child_iter().find(|child| !child.is_extra())
+    }
+
+    #[inline]
+    fn last_child(self) -> Option<Node<'tree>> {
+        self.child_count()
+            .checked_sub(1)
+            .and_then(|idx| self.child(idx))
+    }
+
+    #[inline]
+    fn body(self) -> Option<Node<'tree>> {
+        self.child_by_field_name("body")
+    }
+
+    #[inline]
+    fn start_line(self) -> usize {
+        self.start_position().row + 1
+    }
+
+    #[inline]
+    fn ancestors(self) -> impl Iterator<Item = Node<'tree>> {
+        std::iter::successors(self.parent(), Node::parent)
+    }
+
+    #[inline]
+    fn walk_preorder(self, mut visit: impl FnMut(Node<'tree>) -> bool) {
+        let mut cursor = self.walk();
+        loop {
+            let node = cursor.node();
+            if visit(node) && cursor.goto_first_child() {
+                continue;
+            }
+            if node == self {
+                return;
+            }
+            if cursor.goto_next_sibling() {
+                continue;
+            }
+            loop {
+                if !cursor.goto_parent() || cursor.node() == self {
+                    return;
+                }
+                if cursor.goto_next_sibling() {
+                    break;
+                }
+            }
+        }
+    }
+
+    fn for_each_match(
+        self,
+        query: &Query,
+        src: &[u8],
+        mut visit: impl FnMut(&str, &[QueryCapture<'tree>]),
+    ) {
+        let mut cursor = QueryCursor::new();
+        let names = query.capture_names();
+        let mut matches = cursor.matches(query, self, src);
+        while let Some(m) = matches.next() {
+            let captures = m.captures();
+            let tag = names[captures[0].index as usize];
+            visit(tag, captures);
+        }
+    }
+
+    #[inline]
+    fn text(self, source: &str) -> &str {
+        &source[self.byte_range()]
+    }
+
+    #[inline]
+    fn field_str<'s>(self, field: &str, source: &'s str) -> Option<&'s str> {
+        let child = self.child_by_field_name(field)?;
+        (!child.is_missing()).then(|| child.text(source))
+    }
+
+    #[inline]
+    fn field_kind(self, field: &str, kind_id: u16) -> Option<Node<'tree>> {
+        self.child_by_field_name(field)
+            .filter(|child| child.kind_id() == kind_id)
+    }
+
+    #[inline]
+    fn field_text<'s>(self, field: &str, kind_id: u16, src: &'s [u8]) -> Option<&'s str> {
+        self.field_kind(field, kind_id)?.utf8_text(src).ok()
+    }
+
+    #[inline]
+    fn has_child_kind(self, kind: &str) -> bool {
+        self.child_iter().any(|child| child.kind() == kind)
+    }
+
+    #[inline]
+    fn has_child_text(self, src: &[u8], kind: &str, pred: impl Fn(&str) -> bool) -> bool {
+        self.child_iter()
+            .any(|child| child.kind() == kind && child.utf8_text(src).is_ok_and(|t| pred(t.trim())))
+    }
+
+    #[inline]
+    fn has_child_eq(self, src: &[u8], kind: &str, expected: &str) -> bool {
+        self.has_child_text(src, kind, |t| t == expected)
+    }
+
+    #[inline]
+    fn has_keyword(self, src: &[u8], keyword: &str) -> bool {
+        let kw = keyword.as_bytes();
+        self.child_iter()
+            .any(|child| !child.is_named() && &src[child.byte_range()] == kw)
+    }
+
+    fn first_descendant_text<'s>(self, target_kind: &str, src: &'s [u8]) -> Option<&'s str> {
+        let mut stack = vec![self];
+        while let Some(node) = stack.pop() {
+            if node.kind() == target_kind {
+                return node.utf8_text(src).ok();
+            }
+            let start = stack.len();
+            stack.extend(node.named_child_iter());
+            stack[start..].reverse();
+        }
+        None
+    }
+
+    fn header_before_trim(
+        self,
+        src: &[u8],
+        body: Option<Node<'_>>,
+        trim_chars: &[char],
+    ) -> Option<String> {
+        let end = body.map_or(self.end_byte(), |b| b.start_byte());
+        let slice = std::str::from_utf8(&src[self.start_byte()..end]).ok()?;
+        let cleaned = normalize_whitespace(slice.trim().trim_end_matches(trim_chars).trim());
+        (!cleaned.is_empty()).then_some(cleaned)
+    }
+
+    #[inline]
+    fn header_before(self, src: &[u8], body: Option<Node<'_>>) -> Option<String> {
+        self.header_before_trim(src, body, &[';', '{', ' '])
+    }
+
+    fn brace_or_semi_signature(self, src: &[u8], body: Option<Node<'_>>) -> Option<String> {
+        let boundary = body
+            .filter(|body| src.get(body.start_byte()) == Some(&b'{'))
+            .or_else(|| self.last_child().filter(|child| child.kind() == ";"));
+        self.header_before_trim(src, boundary, &[])
+    }
 }
 
 pub fn qualify(parent: &str, name: &str) -> String {
@@ -274,29 +496,6 @@ pub enum Visibility {
     Private,
     Restricted,
     Public,
-}
-
-pub fn find_first_descendant_text<'a>(
-    root: Node<'_>,
-    target_kind: &str,
-    src: &'a [u8],
-) -> Option<&'a str> {
-    let mut stack = vec![root];
-    while let Some(node) = stack.pop() {
-        if node.kind() == target_kind {
-            return node.utf8_text(src).ok();
-        }
-        let mut cursor = node.walk();
-        let children: Vec<_> = node.named_children(&mut cursor).collect();
-        stack.extend(children.into_iter().rev());
-    }
-    None
-}
-
-pub fn has_child_text(node: Node<'_>, src: &[u8], kind: &str, pred: impl Fn(&str) -> bool) -> bool {
-    let mut cursor = node.walk();
-    node.children(&mut cursor)
-        .any(|child| child.kind() == kind && child.utf8_text(src).is_ok_and(|t| pred(t.trim())))
 }
 
 const ALL_COMMENT_KINDS: &[&str] = &["comment", "line_comment", "block_comment"];
@@ -470,6 +669,10 @@ impl<'a> SpanBuilder<'a> {
         self.source.as_bytes()
     }
 
+    pub const fn source_str(&self) -> &'a str {
+        self.source
+    }
+
     pub fn spans_mut(&mut self) -> &mut Vec<SymbolSpan> {
         &mut self.out
     }
@@ -609,7 +812,7 @@ pub fn extract_comment_labels_from_tree(
         syntax.hidden_literal_kinds,
     );
 
-    walk_preorder(root, |node| {
+    root.walk_preorder(|node| {
         if !kinds.comments.contains(node.kind_id()) {
             return true;
         }
@@ -652,7 +855,7 @@ pub fn extract_comment_labels_from_tree(
 // Prefer a named enclosing callable so guard changes affect the label hash.
 fn scope_node<'a>(comment: Node<'a>, syntax: &crate::core::SyntaxRules) -> Option<Node<'a>> {
     let mut anonymous_callable = None;
-    for parent in ancestors(comment) {
+    for parent in comment.ancestors() {
         match parent.kind() {
             "function_item"
             | "function_definition"
@@ -713,7 +916,7 @@ fn hash_literal(hasher: &mut blake3::Hasher, node: Node<'_>, src: &[u8], comment
 fn hash_ast_tokens_with_ids(node: Node<'_>, source: &str, kinds: &HashKindIds) -> String {
     let src = source.as_bytes();
     let mut hasher = blake3::Hasher::new();
-    walk_preorder(node, |cur| {
+    node.walk_preorder(|cur| {
         let kind_id = cur.kind_id();
         if kinds.comments.contains(kind_id) {
             return false;

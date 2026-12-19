@@ -7,7 +7,7 @@ use std::ops::ControlFlow;
 use std::path::Path;
 use std::sync::LazyLock;
 
-use tree_sitter::{Node, Query, QueryCursor, StreamingIterator, Tree};
+use tree_sitter::{Node, Query, Tree};
 
 use ael_ast::RepoPath;
 use ael_ast::core::{
@@ -19,10 +19,7 @@ use ael_ast::model::{
     LanguageMaturity, LineSpan, SymbolDetails, SymbolSpan,
 };
 use ael_ast::paths::{dir_of, normalize_rel_path};
-use ael_ast::query::{
-    DeclSpec, SpanBuilder, brace_or_semi_signature, compile_query, has_child_text,
-    path_module_parts,
-};
+use ael_ast::query::{DeclSpec, NodeExt, SpanBuilder, compile_query, path_module_parts};
 use ael_ast::resolve::{ResolutionIssue, ResolutionOutcome};
 use ael_project_npm::{self as shared_npm, NPM_MODEL_ID, NpmModel};
 
@@ -82,111 +79,105 @@ fn byte_string_path(token: &str) -> Option<String> {
     String::from_utf8(bytes).ok()
 }
 
-fn extract_symbols(path: &Path, source: &str, tree: &Tree) -> Vec<SymbolSpan> {
-    let module = path_module_parts(path, &["sol"]).join("::");
-    let mut out = SpanBuilder::new(
-        ael_ast::core::Language::syntax(&SolidityLang),
-        path,
-        module,
-        source,
-    );
+fn extract_symbols(
+    path: &Path,
+    source: &str,
+    tree: &Tree,
+    syntax: &'static SyntaxRules,
+) -> Vec<SymbolSpan> {
+    let module = path_module_parts(path, META.extensions).join("::");
+    let mut out = SpanBuilder::new(syntax, path, module, source);
 
     let path_is_test = META.is_test_path(path);
-    let query = &*QUERY;
     let src = source.as_bytes();
-    let mut cursor = QueryCursor::new();
-    let mut matches = cursor.matches(query, tree.root_node(), src);
 
-    while let Some(m) = matches.next() {
-        let captures = m.captures();
-        let node = captures[0].node;
-        let tag = query.capture_names()[captures[0].index as usize];
-        let operand = captures.get(1).map(|cap| cap.node);
-        if tag == "import" {
-            if node.parent().is_some_and(|p| p.kind() == "source_file")
-                && let Some(raw) = operand.and_then(|n| byte_string_path(n.utf8_text(src).ok()?))
-            {
-                let specifier = raw.replace('\\', "/");
-                if !specifier.is_empty() {
-                    out.push_import(node, specifier.clone(), core_import(specifier));
+    tree.root_node()
+        .for_each_match(&QUERY, src, |tag, captures| {
+            let node = captures[0].node;
+            let operand = captures.get(1).map(|cap| cap.node);
+            if tag == "import" {
+                if node.parent().is_some_and(|p| p.kind() == "source_file")
+                    && let Some(raw) = operand.and_then(|n| byte_string_path(n.text(source)))
+                {
+                    let specifier = raw.replace('\\', "/");
+                    if !specifier.is_empty() {
+                        out.push_import(node, specifier.clone(), core_import(specifier));
+                    }
                 }
+                return;
             }
-            continue;
-        }
 
-        let Some(scope) = solidity_scope(node) else {
-            continue;
-        };
-
-        use DeclKind::*;
-        use SolidityScope::{Container, File};
-        let keyword = |word| has_child_text(node, src, word, |t| t == word);
-        let name = match tag {
-            "constructor" => "constructor",
-            "fallback_receive" if keyword("receive") => "receive",
-            "fallback_receive" => "fallback",
-            _ => {
-                let Some(name) = operand.and_then(|n| n.utf8_text(src).ok()) else {
-                    continue;
-                };
-                name
-            }
-        };
-        let kind = match (scope, tag) {
-            (File, "contract" | "library") => Class,
-            (File, "interface") => Interface,
-            (_, "struct") => Struct,
-            (_, "enum") => Enum,
-            (_, "type_alias") => TypeAlias,
-            (File, "function") => Function,
-            (Container(_), "function" | "constructor" | "fallback_receive" | "modifier") => Method,
-            (_, "event" | "error") | (File, "constant_var") => Const,
-            (Container(_), "state_var") if keyword("constant") => Const,
-            (Container(_), "state_var") => Static,
-            _ => continue,
-        };
-        let mut decl = DeclSpec::new(node, kind, name).public(!path_is_test);
-        if let Container(owner) = scope {
-            if let Some(parent) = owner
-                .child_by_field_name("name")
-                .and_then(|n| n.utf8_text(src).ok())
-            {
-                decl = decl.qualified(format!("{parent}::{name}"));
-            }
-            let visibility = |word| has_child_text(node, src, "visibility", |v| v == word);
-            decl = match tag {
-                "function" => {
-                    let api = owner.kind() == "interface_declaration"
-                        || visibility("public")
-                        || visibility("external");
-                    let test = api
-                        && owner.kind() == "contract_declaration"
-                        && is_foundry_test_name(name)
-                        && (path_is_test || is_foundry_test_contract(owner, src));
-                    decl.public(api && !path_is_test)
-                        .restricted(visibility("internal"))
-                        .test(test)
-                }
-                "constructor" => {
-                    let internal = keyword("internal");
-                    let abstract_owner =
-                        has_child_text(owner, src, "abstract", |t| t == "abstract");
-                    decl.public(!path_is_test && !internal && !abstract_owner)
-                        .restricted(internal)
-                }
-                "modifier" => decl.public(false),
-                "state_var" => decl
-                    .public(!path_is_test && visibility("public"))
-                    .restricted(visibility("internal")),
-                _ => decl,
+            let Some(scope) = solidity_scope(node) else {
+                return;
             };
-        }
-        let body = match kind {
-            Const | Static | TypeAlias => None,
-            _ => node.child_by_field_name("body"),
-        };
-        out.push_decl(decl.signature(brace_or_semi_signature(node, src, body)));
-    }
+
+            use DeclKind::*;
+            use SolidityScope::{Container, File};
+            let keyword = |word| node.has_child_eq(src, word, word);
+            let name = match tag {
+                "constructor" => "constructor",
+                "fallback_receive" if keyword("receive") => "receive",
+                "fallback_receive" => "fallback",
+                _ => {
+                    let Some(name) = operand.map(|n| n.text(source)) else {
+                        return;
+                    };
+                    name
+                }
+            };
+            let kind = match (scope, tag) {
+                (File, "contract" | "library") => Class,
+                (File, "interface") => Interface,
+                (_, "struct") => Struct,
+                (_, "enum") => Enum,
+                (_, "type_alias") => TypeAlias,
+                (File, "function") => Function,
+                (Container(_), "function" | "constructor" | "fallback_receive" | "modifier") => {
+                    Method
+                }
+                (_, "event" | "error") | (File, "constant_var") => Const,
+                (Container(_), "state_var") if keyword("constant") => Const,
+                (Container(_), "state_var") => Static,
+                _ => return,
+            };
+            let mut decl = DeclSpec::new(node, kind, name).public(!path_is_test);
+            if let Container(owner) = scope {
+                if let Some(parent) = owner.field_str("name", source) {
+                    decl = decl.qualified(format!("{parent}::{name}"));
+                }
+                let visibility = |word| node.has_child_eq(src, "visibility", word);
+                decl = match tag {
+                    "function" => {
+                        let api = owner.kind() == "interface_declaration"
+                            || visibility("public")
+                            || visibility("external");
+                        let test = api
+                            && owner.kind() == "contract_declaration"
+                            && is_foundry_test_name(name)
+                            && (path_is_test || is_foundry_test_contract(owner, source));
+                        decl.public(api && !path_is_test)
+                            .restricted(visibility("internal"))
+                            .test(test)
+                    }
+                    "constructor" => {
+                        let internal = keyword("internal");
+                        let abstract_owner = owner.has_child_eq(src, "abstract", "abstract");
+                        decl.public(!path_is_test && !internal && !abstract_owner)
+                            .restricted(internal)
+                    }
+                    "modifier" => decl.public(false),
+                    "state_var" => decl
+                        .public(!path_is_test && visibility("public"))
+                        .restricted(visibility("internal")),
+                    _ => decl,
+                };
+            }
+            let body = match kind {
+                Const | Static | TypeAlias => None,
+                _ => node.body(),
+            };
+            out.push_decl(decl.signature(node.brace_or_semi_signature(src, body)));
+        });
 
     let mut spans = out.finish();
     merge_overloads(&mut spans);
@@ -273,22 +264,17 @@ fn solidity_scope(node: Node<'_>) -> Option<SolidityScope<'_>> {
     }
 }
 
-fn is_foundry_test_contract(contract: Node<'_>, src: &[u8]) -> bool {
+fn is_foundry_test_contract(contract: Node<'_>, source: &str) -> bool {
     let named_like_test = contract
-        .child_by_field_name("name")
-        .and_then(|n| n.utf8_text(src).ok())
+        .field_str("name", source)
         .is_some_and(|name| name.ends_with("Test") || name.ends_with("Tests"));
     if named_like_test {
         return true;
     }
-    let mut cursor = contract.walk();
     contract
-        .named_children(&mut cursor)
+        .named_child_iter()
         .filter(|child| child.kind() == "inheritance_specifier")
-        .filter_map(|spec| {
-            spec.child_by_field_name("ancestor")
-                .and_then(|anc| anc.utf8_text(src).ok())
-        })
+        .filter_map(|spec| spec.field_str("ancestor", source))
         .any(|ancestor| {
             let trimmed = ancestor.trim();
             let base = trimmed.rsplit('.').next().unwrap_or(trimmed);
@@ -314,10 +300,7 @@ fn is_foundry_test_name(name: &str) -> bool {
 type Cx<'a> = core::ResolveCx<'a, SolidityLang>;
 
 fn incomplete_manifest() -> ResolutionOutcome {
-    ResolutionOutcome {
-        issues: vec![ResolutionIssue::Unresolved { hint: None }],
-        ..Default::default()
-    }
+    ResolutionOutcome::unresolved()
 }
 
 fn destination(dest: ImportDestination) -> ResolutionOutcome {
@@ -569,12 +552,7 @@ impl SolidityResolver<'_> {
             && let Some(dirs) = npm.data.packages.get(name)
         {
             let [dir] = dirs.as_slice() else {
-                return ControlFlow::Break(ResolutionOutcome {
-                    issues: vec![ResolutionIssue::Ambiguous {
-                        candidates: dirs.clone(),
-                    }],
-                    ..Default::default()
-                });
+                return ControlFlow::Break(ResolutionOutcome::ambiguous(dirs.clone()));
             };
             return claimed(join(dir, rest).and_then(|path| self.indexed(path)));
         }
@@ -781,7 +759,7 @@ impl core::Language for SolidityLang {
             &tree_sitter_solidity::LANGUAGE.into(),
             self.syntax(),
             Default::default,
-            |path, source, tree, _| (extract_symbols(path, source, tree), ()),
+            |path, source, tree, syntax, _| (extract_symbols(path, source, tree, syntax), ()),
         )
     }
 
