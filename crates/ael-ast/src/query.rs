@@ -160,11 +160,17 @@ macro_rules! define_kind_ids {
         }
     };
     (@id $lang:expr, $field:ident) => {
-        $lang.id_for_node_kind(stringify!($field), true)
+        $crate::define_kind_ids!(@lookup $lang, stringify!($field))
     };
     (@id $lang:expr, $field:ident, $kind:literal) => {
-        $lang.id_for_node_kind($kind, true)
+        $crate::define_kind_ids!(@lookup $lang, $kind)
     };
+    (@lookup $lang:expr, $kind:expr) => {{
+        let kind = $kind;
+        let id = $lang.id_for_node_kind(kind, true);
+        assert_ne!(id, 0, "unknown Tree-sitter node kind `{kind}`");
+        id
+    }};
 }
 
 /// Stateful single-level child iterator over a [`Node`] backed by one [`tree_sitter::TreeCursor`].
