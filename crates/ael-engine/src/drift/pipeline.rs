@@ -3,8 +3,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 
-use ael_ast::{IgnoreFilter, LabelSpan, SymbolSpan};
-use ael_langs::SymbolIndex;
+use ael_ast::{IgnoreFilter, LabelSpan, SymbolIndex, SymbolSpan};
 use ael_model::{
     CURRENT_PIN_SCHEME, Diagnostic, EdgeRel, EntityKey, Graph, Pinfile, PinnedSignature, Rule,
     Severity, SourceLoc,

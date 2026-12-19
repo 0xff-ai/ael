@@ -13,7 +13,7 @@ use tree_sitter_typescript::{LANGUAGE_TSX, LANGUAGE_TYPESCRIPT};
 
 use ael_ast::core::{
     self, CoreLanguageConventions, ImportData, ImportFlags, LanguageMeta, ProjectModelId,
-    SyntaxRules,
+    RegistryBuilder, SyntaxRules,
 };
 use ael_ast::model::{
     DeclKind, ExternalImport, ImportDestination, ImportMention, ImportRef, ImportResolution,
@@ -71,7 +71,7 @@ impl<'a> ImportResolveCtx<'a> {
         type_only: bool,
     ) -> Result<Option<String>, ResolutionIssue> {
         let cx = self.index;
-        let npm = &cx.models.data;
+        let npm = &cx.models.get::<NpmModel>().data;
         if npm.ts_package_manifests.is_empty()
             && npm.ts_configs.is_empty()
             && npm.pnpm_workspace_globs.is_none()
@@ -1815,8 +1815,7 @@ impl ImportData for TsImportData {
     }
 }
 
-type Cx<'a> =
-    core::ResolveCx<'a, TypeScriptLang, &'a ael_ast::core::ModelLoad<shared_npm::NpmData>>;
+type Cx<'a> = core::ResolveCx<'a, TypeScriptLang>;
 #[derive(Clone, Default)]
 pub struct TypeScriptState {
     ts_resolver: OnceLock<Arc<TsWorkspaceResolver>>,
@@ -1835,8 +1834,11 @@ impl TsCxExt for Cx<'_> {
     }
 
     fn file_is_esm_package(&self, file: &str) -> bool {
-        nearest_ancestor(&self.models.data.ts_package_manifests, file)
-            .is_some_and(|(_, manifest)| manifest.is_esm)
+        nearest_ancestor(
+            &self.models.get::<NpmModel>().data.ts_package_manifests,
+            file,
+        )
+        .is_some_and(|(_, manifest)| manifest.is_esm)
     }
 
     fn resolve_module(&self, from_file: &str, target: &str, type_only: bool) -> Option<String> {
@@ -1923,17 +1925,9 @@ fn hash_contract_tokens(root: Node<'_>, src: &[u8]) -> String {
     hasher.finalize().to_hex().to_string()
 }
 
-pub fn registry()
--> &'static ael_ast::Registry<ael_ast::SinglePackWithModel<TypeScriptLang, NpmModel>> {
-    static REGISTRY: LazyLock<
-        ael_ast::Registry<ael_ast::SinglePackWithModel<TypeScriptLang, NpmModel>>,
-    > = LazyLock::new(|| {
-        ael_ast::Registry::new(ael_ast::SinglePackWithModel {
-            lang: TypeScriptLang,
-            model: NpmModel,
-        })
-    });
-    &REGISTRY
+pub fn register(b: &mut RegistryBuilder) {
+    shared_npm::register(b);
+    b.language(TypeScriptLang);
 }
 
 pub const ID: core::LanguageId = core::LanguageId::new("typescript");
@@ -1993,7 +1987,6 @@ impl core::Language for TypeScriptLang {
 
     type State = TypeScriptState;
     type FileData = TypeScriptModule;
-    type Models<'a> = &'a ael_ast::core::ModelLoad<shared_npm::NpmData>;
     fn syntax(&self) -> &'static SyntaxRules {
         &SyntaxRules {
             signature_mode: |kind| match kind {
@@ -2048,7 +2041,7 @@ impl core::Language for TypeScriptLang {
         state.ts_resolver.take();
     }
 
-    fn probe_candidates(&self, cx: &Cx<'_>, span: &SymbolSpan) -> Vec<String> {
+    fn probe_candidates(&self, cx: &core::ResolveCx<'_, Self>, span: &SymbolSpan) -> Vec<String> {
         let Some(import) = span.import_ref() else {
             return Vec::new();
         };
@@ -2070,14 +2063,19 @@ impl core::Language for TypeScriptLang {
         state.ts_resolver.take();
     }
 
-    fn resolve(&self, cx: &Cx<'_>, span: &SymbolSpan, import: &ImportRef) -> ResolutionOutcome {
+    fn resolve(
+        &self,
+        cx: &core::ResolveCx<'_, Self>,
+        span: &SymbolSpan,
+        import: &ImportRef,
+    ) -> ResolutionOutcome {
         let TsResolveOutcome {
             resolution: mut result,
             mut issue,
             ..
         } = ImportResolveCtx::new(cx, span).resolve_request(import);
         if !result.external.is_empty() {
-            let npm = cx.models;
+            let npm = cx.models.get::<NpmModel>();
             if npm.issues.iter().any(|issue| {
                 let (dir, name) = ael_ast::project_model::manifest_parts(&issue.path);
                 dir.is_empty()
@@ -2097,7 +2095,11 @@ impl core::Language for TypeScriptLang {
         }
     }
 
-    fn import_type_only_origin(&self, cx: &Cx<'_>, span: &SymbolSpan) -> TypeOnlyOrigin {
+    fn import_type_only_origin(
+        &self,
+        cx: &core::ResolveCx<'_, Self>,
+        span: &SymbolSpan,
+    ) -> TypeOnlyOrigin {
         let import = span.import_ref().unwrap();
         if import.flags.contains(ImportFlags::EXPLICIT_TYPE_DECL)
             && ImportResolveCtx::new(cx, span)

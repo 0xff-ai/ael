@@ -1,4 +1,4 @@
-use ael_langs::SymbolIndex;
+use ael_ast::SymbolIndex;
 use hegel::{Database, TestCase, generators as gs};
 use std::path::Path;
 

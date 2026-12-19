@@ -1,5 +1,5 @@
 //! Language-agnostic [`BoundWorkspace`] joining [`ael_model::Graph`] entities with
-//! [`ael_langs::SymbolIndex`] spans and memoized ownership bindings.
+//! [`ael_ast::SymbolIndex`] spans and memoized ownership bindings.
 
 use crate::error::{EngineError, EngineResult};
 use std::borrow::Cow;
@@ -9,10 +9,9 @@ use std::sync::Arc;
 
 use ael_ast::model::{ExternalImport, ImportResolution, ResolvedExternalImport};
 use ael_ast::{
-    CompiledGlobSet, IgnoreFilter, RepoFiles, ResolvedImportTarget, SymbolSpan, glob_specificity,
-    normalize_repo_path,
+    CompiledGlobSet, IgnoreFilter, RepoFiles, ResolvedImportTarget, SymbolIndex, SymbolSpan,
+    glob_specificity, normalize_repo_path,
 };
-use ael_langs::SymbolIndex;
 use ael_model::views::contract::{CodeLabelDto, FileBindings, SymbolBindings};
 use ael_model::{EdgeRel, Entity, EntityKey, EntityKind, Graph, SymbolRef, VerifierRef};
 

@@ -122,21 +122,32 @@ fn checkout_failures_and_ignored_reexports() {
 
 #[test]
 fn extension_owners() {
-    use std::collections::BTreeMap;
+    struct Stub(&'static LanguageMeta);
+    impl Language for Stub {
+        type FileData = ();
+        type State = ();
+        fn meta(&self) -> &'static LanguageMeta {
+            self.0
+        }
+        fn grammar(&self, _: &Path) -> tree_sitter::Language {
+            unreachable!("extension collision test never parses files")
+        }
+        fn extract(&self, _: &RepoPath, _: &str, _: &tree_sitter::Tree) -> Extracted<()> {
+            unreachable!("extension collision test never parses files")
+        }
+    }
 
     let mut first = *ael_langs::builtins().languages().next().unwrap();
     first.extensions = &["h", "lua"];
     let mut second = first;
     second.id = LanguageId::new("other");
     second.extensions = &["H"];
-    let schema = CatalogSchema {
-        languages: vec![Box::leak(Box::new(first)), Box::leak(Box::new(second))],
-        language_models: BTreeMap::new(),
-        manifests: Vec::new(),
-        fingerprint: [0; 32],
-    };
+    let mut builder = RegistryBuilder::new();
+    builder.language(Stub(Box::leak(Box::new(first))));
+    builder.language(Stub(Box::leak(Box::new(second))));
+    let registry = builder.build();
     let ids = BTreeSet::from([first.id, second.id]);
-    let error = select_enabled(&schema, ids).unwrap_err();
+    let error = registry.select(ids).unwrap_err();
     let CatalogBindError::DuplicateExtension { extension, .. } = error else {
         panic!()
     };

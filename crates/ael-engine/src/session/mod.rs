@@ -21,8 +21,9 @@ use std::os::windows::fs::symlink_file as symlink;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use ael_ast::{DirSource, IgnoreFilter, IndexConfig, RepoPath, SourceEntry, SourceSet};
-use ael_langs::SymbolIndex;
+use ael_ast::{
+    DirSource, IgnoreFilter, IndexConfig, RepoPath, SourceEntry, SourceSet, SymbolIndex,
+};
 use ael_model::{
     AgentDiagnostic, CheckPhases, Diagnostic, EntityKey, PhaseState, Pinfile, Rule, Severity,
     Workspace,

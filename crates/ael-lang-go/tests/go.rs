@@ -1,8 +1,16 @@
-use ael_ast::{SymbolIndex, SymbolKind};
+use std::sync::LazyLock;
+
+use ael_ast::{Registry, RegistryBuilder, SymbolIndex, SymbolKind};
+
+static REGISTRY: LazyLock<Registry> = LazyLock::new(|| {
+    let mut b = RegistryBuilder::new();
+    ael_lang_go::register(&mut b);
+    b.build()
+});
 
 #[test]
 fn go_workspace_imports_methods_and_tests() {
-    let mut index = SymbolIndex::new(ael_lang_go::registry());
+    let mut index = SymbolIndex::new(&REGISTRY);
     index.insert(
         "go.work",
         "go 1.22\nuse (\n\t./cmd/api\n\t./pkg/ledger\n)\n",

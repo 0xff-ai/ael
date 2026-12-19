@@ -29,12 +29,11 @@ lang-java = ["dep:ael-lang-java"]
 lang-luau = ["dep:ael-lang-luau"]
 lang-python = ["dep:ael-lang-python"]
 lang-rust = ["dep:ael-lang-rust"]
-lang-solidity = ["dep:ael-lang-solidity", "dep:ael-project-npm"]
-lang-typescript = ["dep:ael-lang-typescript", "dep:ael-project-npm"]
+lang-solidity = ["dep:ael-lang-solidity"]
+lang-typescript = ["dep:ael-lang-typescript"]
 
 [dependencies]
 ael-ast.workspace = true
-ael-project-npm = { workspace = true, optional = true }
 ael-lang-c = { workspace = true, optional = true }
 ael-lang-csharp = { workspace = true, optional = true }
 ael-lang-cuda = { workspace = true, optional = true }

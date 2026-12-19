@@ -94,7 +94,7 @@ ael.Invariant("language_pack_isolation") {
 
 impl.Bind(ref.invariant("language_pack_isolation")) {
     verified_by = [impl.symbol("language_boundaries_and_pack_crate_isolation")]
-    unverified = [impl.Gap {reason = "The source and Cargo manifest guard checks crate dependencies and production AST tokens, not ImportRef::data opaque payload downcasts."}]
+    unverified = [impl.Gap {reason = "The source and Cargo manifest guard checks crate dependencies and production AST tokens, not runtime Any downcasts for per-file FileData, ProjectModel slots, or ImportRef::data."}]
 }
 
 ael.Operation(ref.component("ael_ast"), "extract_and_index") {

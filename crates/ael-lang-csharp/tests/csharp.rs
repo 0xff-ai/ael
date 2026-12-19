@@ -1,14 +1,22 @@
-use ael_ast::{SymbolIndex, SymbolKind::*};
+use std::sync::LazyLock;
+
+use ael_ast::{Registry, RegistryBuilder, SymbolIndex, SymbolKind::*};
+
+static REGISTRY: LazyLock<Registry> = LazyLock::new(|| {
+    let mut b = RegistryBuilder::new();
+    ael_lang_csharp::register(&mut b);
+    b.build()
+});
 
 macro_rules! index_with {
     ($($file:expr => $body:expr),+ $(,)?) => {{
-        let mut index = SymbolIndex::new(ael_lang_csharp::registry());
+        let mut index = SymbolIndex::new(&REGISTRY);
         $(index.insert($file, $body);)+
         index
     }};
 }
 
-fn targets<C: ael_ast::core::Catalog>(index: &SymbolIndex<C>, file: &str) -> Vec<Vec<String>> {
+fn targets(index: &SymbolIndex, file: &str) -> Vec<Vec<String>> {
     index
         .file_imports(file)
         .map(|s| index.resolve_import_targets(s))
@@ -97,8 +105,8 @@ fn local_imports_with_comments_and_generics() {
 
 #[test]
 fn namespace_search() {
-    let meta = ael_lang_csharp::registry()
-        .meta(ael_lang_csharp::registry().language_id("csharp").unwrap())
+    let meta = REGISTRY
+        .meta(REGISTRY.language_id("csharp").unwrap())
         .unwrap();
     assert!(!meta.capabilities.symbol_level_imports);
     let mut i = index_with![

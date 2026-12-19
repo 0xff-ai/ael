@@ -46,10 +46,8 @@ pub static META: LanguageMeta = LanguageMeta {
     maturity: LanguageMaturity::Experimental,
 };
 
-pub fn registry() -> &'static ael_ast::Registry<ael_ast::SinglePack<JavaLang>> {
-    static REGISTRY: LazyLock<ael_ast::Registry<ael_ast::SinglePack<JavaLang>>> =
-        LazyLock::new(|| ael_ast::Registry::new(ael_ast::SinglePack(JavaLang)));
-    &REGISTRY
+pub fn register(b: &mut ael_ast::core::RegistryBuilder) {
+    b.language(JavaLang);
 }
 
 const SYMBOLS: &str = include_str!("symbols.scm");
@@ -213,7 +211,6 @@ impl core::ImportData for JavaImport {
 impl core::Language for JavaLang {
     type FileData = Vec<Target>;
     type State = core::ImportProviders<Target>;
-    type Models<'a> = ();
 
     fn meta(&self) -> &'static LanguageMeta {
         &META

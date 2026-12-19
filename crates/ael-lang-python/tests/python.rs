@@ -1,11 +1,14 @@
 use std::path::Path;
+use std::sync::LazyLock;
 
-use ael_ast::SymbolKind;
+use ael_ast::{IndexConfig, Registry, RegistryBuilder, SymbolIndex, SymbolKind};
 use rstest::rstest;
 
-type SymbolIndex = ael_ast::SymbolIndex<
-    ael_ast::SinglePackWithModel<ael_lang_python::PythonLang, ael_lang_python::PyProjectModel>,
->;
+static REGISTRY: LazyLock<Registry> = LazyLock::new(|| {
+    let mut b = RegistryBuilder::new();
+    ael_lang_python::register(&mut b);
+    b.build()
+});
 
 fn targets(index: &SymbolIndex, file: &str) -> Vec<Vec<String>> {
     index
@@ -18,9 +21,8 @@ fn targets(index: &SymbolIndex, file: &str) -> Vec<Vec<String>> {
 #[case("a/pkg/__init__.py")]
 #[case("a/pkg.py")]
 fn concrete_python_prefix_blocks_later_children(#[case] parent: &str) {
-    let mut index = SymbolIndex::new(ael_lang_python::registry());
-    let config = ael_lang_python::registry()
-        .config_from_ignore_patterns(&[])
+    let mut index = SymbolIndex::new(&REGISTRY);
+    let config = IndexConfig::from_ignore_patterns_in(REGISTRY.schema(), &[])
         .try_with_source_roots(&[("python".into(), vec!["a".into(), "b".into()])].into())
         .unwrap();
     index.set_source_roots(config.source_roots());
@@ -36,7 +38,7 @@ fn concrete_python_prefix_blocks_later_children(#[case] parent: &str) {
 
 #[test]
 fn python_declarations_labels_and_pyproject_roots() {
-    let mut index = SymbolIndex::new(ael_lang_python::registry());
+    let mut index = SymbolIndex::new(&REGISTRY);
     index.insert(
         "pyproject.toml",
         r#"[project]
@@ -64,7 +66,7 @@ where = ["src"]
     let post = index.resolve("Ledger.post").next().unwrap();
     assert_eq!(post.kind(), SymbolKind::Method);
     assert!(post.is_public());
-    let labels = ael_lang_python::registry().extract_labels(
+    let labels = REGISTRY.extract_labels(
         Path::new("src/billing/ledger.py"),
         "def post(x):\n    # @ael-label audit\n    return x\n",
     );

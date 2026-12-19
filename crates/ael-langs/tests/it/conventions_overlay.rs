@@ -1,5 +1,4 @@
 use ael_ast::{
-    core::registry::SinglePackWithModel,
     project_model::{LoadInput, ManifestPattern},
     resolve::Tier,
     *,
@@ -42,7 +41,6 @@ struct CountingRust(&'static LanguageMeta);
 impl Language for CountingRust {
     type FileData = ();
     type State = ();
-    type Models<'a> = &'a ModelLoad<Vec<String>>;
     fn meta(&self) -> &'static LanguageMeta {
         self.0
     }
@@ -63,11 +61,10 @@ fn layout_replays_cached_tiers_without_parsing() {
         .languages()
         .find(|m| m.id.as_str() == "rust")
         .unwrap();
-    let registry = Box::leak(Box::new(Registry::new(SinglePackWithModel {
-        lang: CountingRust(rust),
-        model: Layout,
-    })));
-    let mut index = SymbolIndex::new(registry);
+    let mut b = RegistryBuilder::new();
+    b.model(Layout);
+    b.language(CountingRust(rust));
+    let mut index = SymbolIndex::new(Box::leak(Box::new(b.build())));
     let file = "qa/example.rs";
     index.insert(file, "");
     index.insert_verification_only("qa/fixed.rs", "");

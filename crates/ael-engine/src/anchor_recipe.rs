@@ -1,8 +1,7 @@
 use std::collections::BTreeSet;
 use std::path::Path;
 
-use ael_ast::SymbolSpan;
-use ael_langs::SymbolIndex;
+use ael_ast::{SymbolIndex, SymbolSpan};
 use ael_model::SymbolRef;
 use serde_json::Value;
 

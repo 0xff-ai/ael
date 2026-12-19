@@ -19,7 +19,7 @@ use crate::{CoreFileView, DirSource, LoweringCache, Registry, SourceEntry, Sourc
 use crate::{EffectiveConventions, EnabledLanguages, IndexConfig, RepoPath};
 use crate::{
     core::{
-        Catalog, CatalogCx, LanguageDelta, ParsedFile, ProjectModelId, UnitInclusion,
+        LanguageDelta, ModelStore, ParsedFile, ProjectModelId, SlotCx, UnitInclusion,
         discover_model_closure, root_filenames_of,
     },
     project_model::*,
@@ -169,8 +169,8 @@ impl FileItems<SymbolSpan> {
 }
 
 #[derive(Clone)]
-struct IndexedSource<F> {
-    lowered: ParsedFile<F>,
+struct IndexedSource {
+    lowered: ParsedFile,
     // Preserve the requested scope even when a manifest temporarily hides this file.
     base_tier: Tier,
 }
@@ -188,7 +188,7 @@ impl Clone for PendingProbes {
 
 /// Production symbols and labels plus verification callables across both tiers.
 #[derive(Clone)]
-pub struct SymbolIndex<C: Catalog> {
+pub struct SymbolIndex {
     effective_conventions: OnceLock<EffectiveConventions>,
     enabled_languages: EnabledLanguages,
     raw: bool,
@@ -198,10 +198,10 @@ pub struct SymbolIndex<C: Catalog> {
     indexed_languages: BTreeSet<LanguageId>,
     language_counts: BTreeMap<LanguageId, usize>,
     spans: FileItems<SymbolSpan>,
-    registry: &'static Registry<C>,
-    pub(crate) models: C::Models,
-    slots: C::Slots,
-    sources: BTreeMap<String, IndexedSource<C::FileData>>,
+    registry: &'static Registry,
+    pub(crate) models: ModelStore,
+    slots: BTreeMap<LanguageId, Box<dyn crate::core::registry::LangSlot>>,
+    sources: BTreeMap<String, IndexedSource>,
     ignore: IgnoreFilter,
     probes: BTreeMap<String, ProbeStatus>,
     pending_probes: Option<PendingProbes>,
@@ -215,7 +215,7 @@ pub struct SymbolIndex<C: Catalog> {
     labels: FileItems<LabelSpan>,
 }
 
-impl<C: Catalog> std::fmt::Debug for SymbolIndex<C> {
+impl std::fmt::Debug for SymbolIndex {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("SymbolIndex")
             .field("indexed_languages", &self.indexed_languages)
@@ -235,8 +235,8 @@ fn maybe_par_map<T: Sync, U: Send>(items: &[T], f: impl Fn(&T) -> U + Sync + Sen
     }
 }
 
-impl<C: Catalog> SymbolIndex<C> {
-    pub const fn registry(&self) -> &'static Registry<C> {
+impl SymbolIndex {
+    pub const fn registry(&self) -> &'static Registry {
         self.registry
     }
 
@@ -255,7 +255,7 @@ impl<C: Catalog> SymbolIndex<C> {
         self.probes.get(path).copied().unwrap_or(fallback)
     }
 
-    pub fn new(registry: &'static Registry<C>) -> Self {
+    pub fn new(registry: &'static Registry) -> Self {
         let ids = registry.languages().map(|meta| meta.id).collect();
         Self::empty(
             registry,
@@ -265,12 +265,12 @@ impl<C: Catalog> SymbolIndex<C> {
         )
     }
 
-    fn empty(registry: &'static Registry<C>, enabled_languages: EnabledLanguages) -> Self {
+    fn empty(registry: &'static Registry, enabled_languages: EnabledLanguages) -> Self {
         Self {
             registry,
-            models: C::Models::default(),
+            models: registry.new_models(),
             effective_conventions: OnceLock::new(),
-            slots: C::Slots::default(),
+            slots: registry.new_slots(),
             enabled_languages,
             raw: true,
             source_roots: Default::default(),
@@ -299,18 +299,13 @@ impl<C: Catalog> SymbolIndex<C> {
         self.effective_conventions.get_or_init(|| {
             EffectiveConventions::for_languages(
                 &self.enabled_languages,
-                self.registry
-                    .catalog()
-                    .model_conventions(&self.models, self.enabled_models()),
+                self.models.conventions(self.enabled_models()),
             )
         })
     }
 
     /// Load policy inputs for initialization without lowering any source files.
-    pub fn manifests_only_in(
-        root: &Path,
-        registry: &'static Registry<C>,
-    ) -> (Self, crate::RepoFiles) {
+    pub fn manifests_only_in(root: &Path, registry: &'static Registry) -> (Self, crate::RepoFiles) {
         let config = &registry.default_config();
         Self::manifests_from_source(
             &DirSource::with_schema(root, registry.schema().clone()),
@@ -328,7 +323,7 @@ impl<C: Catalog> SymbolIndex<C> {
     pub fn manifests_from_source(
         source: &dyn SourceSet,
         config: &IndexConfig,
-        registry: &'static Registry<C>,
+        registry: &'static Registry,
     ) -> Result<(Self, crate::RepoFiles)> {
         let mut index = Self::checkout(source.workspace_root(), config, registry);
         let entries = index.load_manifests(source)?;
@@ -338,16 +333,11 @@ impl<C: Catalog> SymbolIndex<C> {
     }
 
     pub fn project_name(&self) -> Option<String> {
-        self.registry
-            .catalog()
-            .model_project_name(&self.models, self.enabled_models())
+        self.models.project_name(self.enabled_models())
     }
 
     /// Probe only root manifests when the worktree inventory excludes ignored files.
-    pub fn root_project_name_in(
-        source: &DirSource,
-        registry: &'static Registry<C>,
-    ) -> Option<String> {
+    pub fn root_project_name_in(source: &DirSource, registry: &'static Registry) -> Option<String> {
         let mut index = Self::new(registry);
         for name in root_filenames_of(&registry.schema().manifests) {
             let entry = SourceEntry {
@@ -355,8 +345,7 @@ impl<C: Catalog> SymbolIndex<C> {
                 content: None,
             };
             if let Ok(bytes) = source.read(&entry) {
-                registry.catalog().model_insert_manifest(
-                    &mut index.models,
+                index.models.insert_manifest(
                     index.enabled_languages.catalog.enabled_models(),
                     entry.path,
                     bytes.into(),
@@ -419,7 +408,7 @@ impl<C: Catalog> SymbolIndex<C> {
     pub fn build_with_registry(
         repo_root: &Path,
         config: &IndexConfig,
-        registry: &'static Registry<C>,
+        registry: &'static Registry,
     ) -> Self {
         let source = DirSource::with_schema(repo_root, registry.schema().clone());
         let mut index = Self::checkout(source.workspace_root(), config, registry);
@@ -451,8 +440,8 @@ impl<C: Catalog> SymbolIndex<C> {
     pub fn build_from_source(
         source: &dyn SourceSet,
         config: &IndexConfig,
-        registry: &'static Registry<C>,
-        cache: Option<&LoweringCache<C>>,
+        registry: &'static Registry,
+        cache: Option<&LoweringCache>,
     ) -> Result<Self> {
         let mut index = Self::checkout(source.workspace_root(), config, registry);
         index.missing_source_roots =
@@ -461,14 +450,10 @@ impl<C: Catalog> SymbolIndex<C> {
         Ok(index)
     }
 
-    fn load_inputs(
-        &mut self,
-        source: &dyn SourceSet,
-        cache: Option<&LoweringCache<C>>,
-    ) -> Result<()> {
+    fn load_inputs(&mut self, source: &dyn SourceSet, cache: Option<&LoweringCache>) -> Result<()> {
         let registry = self.registry;
         let entries = self.load_manifests(source)?;
-        let prepare = |entry: &SourceEntry| -> Result<Option<PreparedInput<C::FileData>>> {
+        let prepare = |entry: &SourceEntry| -> Result<Option<PreparedInput>> {
             let mode = FileUpdateMode::InsertProduction;
             if !self.is_enabled_source(&entry.path)
                 || self.input_digests.contains_key(entry.path.as_str())
@@ -510,12 +495,10 @@ impl<C: Catalog> SymbolIndex<C> {
         let file_candidates = |spans: &Arc<[SymbolSpan]>| {
             let mut local = Vec::new();
             for span in spans.iter().filter(|span| span.is_import()) {
-                if let Some(import) = span.import_ref() {
-                    local.extend(
-                        self.registry
-                            .catalog()
-                            .probe_candidates(self.view(import.language), span),
-                    );
+                if let Some(import) = span.import_ref()
+                    && let Some(slot) = self.slots.get(&import.language)
+                {
+                    local.extend(slot.probe_candidates(self.view(import.language), span));
                 }
             }
             local
@@ -558,18 +541,17 @@ impl<C: Catalog> SymbolIndex<C> {
     pub fn apply_batch_with_cache(
         &mut self,
         updates: &[FileUpdate],
-        cache: Option<&LoweringCache<C>>,
+        cache: Option<&LoweringCache>,
     ) {
         let inputs: BTreeMap<_, _> = updates
             .iter()
             .map(|u| (RepoPath::manifest_key(&u.path), &u.bytes))
             .collect();
-        let catalog = self.registry.catalog();
         let bases = discover_model_closure(
             self.enabled_models(),
             inputs.keys(),
-            |id, path| catalog.model_matches(&self.models, id, path),
-            |id, path, bytes| catalog.model_references(id, path, bytes),
+            |id, path| self.models.matches(id, path),
+            |id, path, bytes| self.models.references(id, path, bytes),
             |p| Ok::<_, std::convert::Infallible>(inputs[p].clone()),
         )
         .unwrap();
@@ -591,7 +573,7 @@ impl<C: Catalog> SymbolIndex<C> {
 
     // Stable ordering preserves repeated updates to one path while publishing each
     // source against the complete manifest snapshot, regardless of discovery order.
-    fn insert_batch(&mut self, mut prepared: Vec<PreparedInput<C::FileData>>) {
+    fn insert_batch(&mut self, mut prepared: Vec<PreparedInput>) {
         prepared.sort_by_key(|item| !matches!(item, PreparedInput::Manifest { .. }));
         self.publish(prepared);
     }
@@ -599,7 +581,7 @@ impl<C: Catalog> SymbolIndex<C> {
     pub fn for_checkout(
         repo_root: &Path,
         config: &IndexConfig,
-        registry: &'static Registry<C>,
+        registry: &'static Registry,
     ) -> Self {
         Self::checkout(std::path::absolute(repo_root).ok(), config, registry)
     }
@@ -607,7 +589,7 @@ impl<C: Catalog> SymbolIndex<C> {
     fn checkout(
         workspace_root: Option<PathBuf>,
         config: &IndexConfig,
-        registry: &'static Registry<C>,
+        registry: &'static Registry,
     ) -> Self {
         Self {
             ignore: config.ignore.clone(),
@@ -650,12 +632,11 @@ impl<C: Catalog> SymbolIndex<C> {
     ) -> Result<ManifestSet> {
         let candidates: BTreeMap<_, _> = entries.iter().map(|e| (&e.path, e)).collect();
         let mut files = ManifestSet::new();
-        let catalog = self.registry.catalog();
         discover_model_closure(
             self.enabled_models(),
             candidates.keys().copied(),
-            |id, path| catalog.model_matches(&self.models, id, path),
-            |id, path, bytes| catalog.model_references(id, path, bytes),
+            |id, path| self.models.matches(id, path),
+            |id, path, bytes| self.models.references(id, path, bytes),
             |path| {
                 let bytes = candidates[path].read_verified(source)?;
                 files.insert(path.clone(), Arc::from(bytes.as_slice()));
@@ -668,7 +649,7 @@ impl<C: Catalog> SymbolIndex<C> {
     pub fn source_inputs_from_source(
         source: &dyn SourceSet,
         config: &IndexConfig,
-        registry: &'static Registry<C>,
+        registry: &'static Registry,
     ) -> Result<Vec<String>> {
         let index = Self::checkout(source.workspace_root(), config, registry);
         let entries = source.entries()?;
@@ -681,26 +662,21 @@ impl<C: Catalog> SymbolIndex<C> {
     }
 
     pub fn manifest_issues(&self) -> impl Iterator<Item = &ManifestIssue> {
-        self.registry
-            .catalog()
-            .model_issues(&self.models, self.enabled_models())
-            .into_iter()
+        self.models.issues(self.enabled_models()).into_iter()
     }
 
     pub fn same_model_state(&self, other: &Self) -> bool {
-        let catalog = self.registry.catalog();
         self.workspace_root == other.workspace_root
             && self.enabled_models() == other.enabled_models()
-            && self.enabled_models().iter().all(|&id| {
-                catalog.model_fingerprint(&self.models, id)
-                    == catalog.model_fingerprint(&other.models, id)
-            })
+            && self
+                .enabled_models()
+                .iter()
+                .all(|&id| self.models.fingerprint(id) == other.models.fingerprint(id))
     }
 
     pub fn build_units(&self) -> Vec<CoreBuildUnit> {
-        self.registry
-            .catalog()
-            .model_build_units(&self.models, self.enabled_models())
+        self.models
+            .build_units(self.enabled_models())
             .into_iter()
             .filter(|u| u.inclusion == UnitInclusion::Always || self.has_production_under(&u.root))
             .collect()
@@ -751,18 +727,20 @@ impl<C: Catalog> SymbolIndex<C> {
                 && self.workspace_root == before.workspace_root
                 && self.spans.by_file == before.spans.by_file
                 && self.verification.by_file == before.verification.by_file
-                && self
-                    .registry
-                    .catalog()
-                    .same_slots(&self.slots, &before.slots))
+                && self.slots.len() == before.slots.len()
+                && self.slots.iter().all(|(id, slot)| {
+                    before
+                        .slots
+                        .get(id)
+                        .is_some_and(|other| slot.same(other.as_ref()))
+                }))
     }
 
     fn resolver_for(&self, file: &str) -> Option<LanguageId> {
         self.enabled_languages.catalog.for_path(Path::new(file))
     }
-    fn view(&self, id: LanguageId) -> CatalogCx<'_, C> {
-        CatalogCx {
-            slots: &self.slots,
+    fn view(&self, id: LanguageId) -> SlotCx<'_> {
+        SlotCx {
             models: &self.models,
             files: self,
             roots: self.source_roots.get(&id).map_or(&[], Vec::as_slice),
@@ -830,7 +808,6 @@ impl<C: Catalog> SymbolIndex<C> {
         };
         let mut files = BTreeSet::new();
         let mut families = BTreeSet::new();
-        let catalog = self.registry.catalog();
         for &id in active {
             let lang_models = self
                 .registry
@@ -843,8 +820,7 @@ impl<C: Catalog> SymbolIndex<C> {
             // callers owned by each language that consumes that manifest.
             if lang_models.iter().any(|&model| {
                 changed.iter().any(|path| {
-                    catalog.model_matches(&self.models, model, path)
-                        || catalog.model_matches(&before.models, model, path)
+                    self.models.matches(model, path) || before.models.matches(model, path)
                 })
             }) {
                 families.insert(id);
@@ -855,17 +831,20 @@ impl<C: Catalog> SymbolIndex<C> {
             delta.models = lang_models
                 .iter()
                 .copied()
-                .filter(|&m| {
-                    catalog.model_fingerprint(&self.models, m)
-                        != catalog.model_fingerprint(&before.models, m)
-                })
+                .filter(|&m| self.models.fingerprint(m) != before.models.fingerprint(m))
                 .collect();
             delta.files = all_files
                 .iter()
-                .filter(|(path, _)| catalog.watches_provider(id, self.resolver_for(path)))
+                .filter(|(path, _)| self.registry.watches_provider(id, self.resolver_for(path)))
                 .map(|(p, c)| (p.clone(), *c))
                 .collect();
-            match catalog.impact_since(id, before.view(id), self.view(id), &delta) {
+            let impact = match (before.slots.get(&id), self.slots.get(&id)) {
+                (Some(prev), Some(curr)) => {
+                    curr.impact_since(prev.as_ref(), before.view(id), self.view(id), &delta)
+                }
+                _ => Impact::Language(id),
+            };
+            match impact {
                 Impact::None => {}
                 Impact::Files(paths) => files.extend(paths),
                 Impact::Language(family) if active.contains(&family) => {
@@ -912,8 +891,8 @@ impl<C: Catalog> SymbolIndex<C> {
         file: &str,
         bytes: &[u8],
         mode: FileUpdateMode,
-        cache: Option<&LoweringCache<C>>,
-    ) -> Option<PreparedInput<C::FileData>> {
+        cache: Option<&LoweringCache>,
+    ) -> Option<PreparedInput> {
         let path = normalize_repo_path(file);
         let production = mode != FileUpdateMode::InsertVerificationOnly;
         if self.manifest_enabled(&path) {
@@ -945,18 +924,26 @@ impl<C: Catalog> SymbolIndex<C> {
     }
 
     fn manifest_enabled(&self, path: &str) -> bool {
-        let catalog = self.registry.catalog();
         self.enabled_models()
             .iter()
-            .any(|id| catalog.model_matches(&self.models, *id, path))
+            .any(|id| self.models.matches(*id, path))
     }
 
     fn invalidate_models(&mut self, changed: BTreeSet<ProjectModelId>) {
         self.effective_conventions.take();
         if !changed.is_empty() {
-            self.registry
-                .catalog()
-                .invalidate_models(&mut self.slots, &changed);
+            for (&lang_id, slot) in &mut self.slots {
+                let deps = self
+                    .registry
+                    .schema()
+                    .language_models
+                    .get(&lang_id)
+                    .copied()
+                    .unwrap_or(&[]);
+                if deps.iter().any(|id| changed.contains(id)) {
+                    slot.invalidate();
+                }
+            }
         }
     }
 
@@ -965,19 +952,18 @@ impl<C: Catalog> SymbolIndex<C> {
             self.production_dirty = true;
             return;
         }
-
-        self.registry.catalog().invalidate_all(&mut self.slots);
+        for slot in self.slots.values_mut() {
+            slot.invalidate();
+        }
     }
 
     pub fn remove_file(&mut self, file: &str) {
         let normalized = normalize_repo_path(file);
         if self.manifest_enabled(&normalized) {
             self.input_digests.remove(file);
-            let changed = self.registry.catalog().model_remove_manifest(
-                &mut self.models,
-                self.enabled_languages.catalog.enabled_models(),
-                file,
-            );
+            let changed = self
+                .models
+                .remove_manifest(self.enabled_languages.catalog.enabled_models(), file);
             self.invalidate_models(changed);
             self.refresh_tiers();
             return;
@@ -993,9 +979,9 @@ impl<C: Catalog> SymbolIndex<C> {
         self.verification_imports.remove(file);
         self.by_basename.take();
         if let Some(language) = self.resolver_for(file) {
-            self.registry
-                .catalog()
-                .remove(&mut self.slots, language, &RepoPath::new(file));
+            if let Some(slot) = self.slots.get_mut(&language) {
+                slot.remove(&RepoPath::new(file));
+            }
             let count = self.language_counts.get_mut(&language).unwrap();
             *count -= 1;
             if *count == 0 {
@@ -1007,7 +993,7 @@ impl<C: Catalog> SymbolIndex<C> {
         self.sources.remove(file);
     }
 
-    fn publish(&mut self, inputs: impl IntoIterator<Item = PreparedInput<C::FileData>>) {
+    fn publish(&mut self, inputs: impl IntoIterator<Item = PreparedInput>) {
         let mut refresh = false;
         self.batching = true;
         for input in inputs {
@@ -1025,8 +1011,7 @@ impl<C: Catalog> SymbolIndex<C> {
 
                     self.input_digests
                         .insert(file.to_string(), blake3::hash(&bytes));
-                    let changed = self.registry.catalog().model_insert_manifest(
-                        &mut self.models,
+                    let changed = self.models.insert_manifest(
                         self.enabled_languages.catalog.enabled_models(),
                         file,
                         bytes,
@@ -1056,7 +1041,7 @@ impl<C: Catalog> SymbolIndex<C> {
         }
     }
 
-    pub fn insert_lowered(&mut self, lowered: ParsedFile<C::FileData>, tier: Tier) {
+    pub fn insert_lowered(&mut self, lowered: ParsedFile, tier: Tier) {
         if !self.raw && !self.is_enabled_source(&lowered.file) {
             return;
         }
@@ -1102,20 +1087,16 @@ impl<C: Catalog> SymbolIndex<C> {
         }
     }
 
-    fn install(&mut self, source: IndexedSource<C::FileData>, tier: Tier) {
+    fn install(&mut self, source: IndexedSource, tier: Tier) {
         let lowered = &source.lowered;
         let file = lowered.file.to_string();
         let language = lowered.language;
         let spans = &lowered.spans;
         let labels = &lowered.labels;
         self.remove_file(&file);
-        self.registry.catalog().insert(
-            &mut self.slots,
-            language,
-            &lowered.file,
-            tier,
-            &lowered.data,
-        );
+        if let Some(slot) = self.slots.get_mut(&language) {
+            slot.insert(&lowered.file, tier, &lowered.data);
+        }
         self.input_digests.insert(file.clone(), lowered.digest);
         self.indexed_languages.insert(language);
         *self.language_counts.entry(language).or_default() += 1;
@@ -1232,10 +1213,7 @@ impl<C: Catalog> SymbolIndex<C> {
             .collect()
     }
 
-    pub fn resolve<'a>(
-        &'a self,
-        anchor: &str,
-    ) -> impl Iterator<Item = &'a SymbolSpan> + use<'a, C> {
+    pub fn resolve<'a>(&'a self, anchor: &str) -> impl Iterator<Item = &'a SymbolSpan> + use<'a> {
         self.spans.resolve(anchor).into_iter()
     }
 
@@ -1278,9 +1256,11 @@ impl<C: Catalog> SymbolIndex<C> {
         let Some(import) = span.import_ref() else {
             return TypeOnlyOrigin::Ordinary;
         };
-        self.registry
-            .catalog()
-            .import_type_only_origin(self.view(import.language), span)
+        self.slots
+            .get(&import.language)
+            .map_or(TypeOnlyOrigin::Ordinary, |slot| {
+                slot.import_type_only_origin(self.view(import.language), span)
+            })
     }
 
     /// Named imports in line, module specifier and symbol order. For package and module
@@ -1319,16 +1299,16 @@ impl<C: Catalog> SymbolIndex<C> {
     /// None means unrestricted access or a language that does not track names.
     pub fn import_names(&self, span: &SymbolSpan) -> Option<BTreeSet<String>> {
         let import = span.import_ref()?;
-        self.registry
-            .catalog()
+        self.slots
+            .get(&import.language)?
             .import_names(self.view(import.language), span)
     }
 
     /// Suggest a search directory for an unresolved external request. The caller must
     /// check declared external bindings before presenting this advice.
     pub fn unresolved_source_root_hint(&self, import: &ExternalImport) -> Option<SourceRootHint> {
-        self.registry
-            .catalog()
+        self.slots
+            .get(&import.language)?
             .unresolved_source_root_hint(self.view(import.language), import)
     }
 
@@ -1340,9 +1320,11 @@ impl<C: Catalog> SymbolIndex<C> {
         let Some(import) = span.import_ref() else {
             return ResolutionOutcome::default();
         };
-        self.registry
-            .catalog()
-            .resolve(self.view(import.language), span, import)
+        self.slots
+            .get(&import.language)
+            .map_or_else(ResolutionOutcome::default, |slot| {
+                slot.resolve(self.view(import.language), span, import)
+            })
     }
 
     /// Resolve a scan edge without counting uses of local bindings as external dependencies.
@@ -1350,10 +1332,12 @@ impl<C: Catalog> SymbolIndex<C> {
         let Some(import) = span.import_ref() else {
             return ImportResolution::default();
         };
-        self.registry
-            .catalog()
-            .resolve_for_scan(self.view(import.language), span, import)
-            .resolution
+        self.slots
+            .get(&import.language)
+            .map_or_else(ImportResolution::default, |slot| {
+                slot.resolve_for_scan(self.view(import.language), span, import)
+                    .resolution
+            })
     }
 
     pub fn resolve_import_targets(&self, span: &SymbolSpan) -> Vec<String> {
@@ -1366,7 +1350,7 @@ impl<C: Catalog> SymbolIndex<C> {
     }
 }
 
-impl<C: Catalog> CoreFileView for SymbolIndex<C> {
+impl CoreFileView for SymbolIndex {
     fn tier(&self, path: &str) -> Option<Tier> {
         if self.contains_file(path) {
             Some(Tier::Production)
@@ -1471,8 +1455,8 @@ fn canonicalize_dot_lookup_key(key: Cow<'_, str>) -> Cow<'_, str> {
     }
 }
 
-enum PreparedInput<F> {
+enum PreparedInput {
     Unclassified(RepoPath, blake3::Hash),
     Manifest { file: RepoPath, bytes: Arc<[u8]> },
-    Source(ParsedFile<F>, FileUpdateMode),
+    Source(ParsedFile, FileUpdateMode),
 }

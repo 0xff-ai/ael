@@ -1,4 +1,4 @@
-//! Zero-erasure AST core traits, open identifiers, import evidence, and closed catalog contract.
+//! AST core traits, open identifiers, import evidence, and opaque language registry.
 
 pub mod id;
 pub mod import;
@@ -15,12 +15,12 @@ pub use self::language::{
     CoreFileView, Extracted, Impact, Language, LanguageDelta, ResolveCx, SyntaxRules,
 };
 pub use self::project_model::{
-    CoreBuildUnit, ManifestFiles, ModelLoad, ModelSlot, NameCandidate, ProjectModel, UnitInclusion,
-    discover_model_closure,
+    CoreBuildUnit, ManifestFiles, ModelLoad, ModelSlot, ModelStore, NameCandidate, ProjectModel,
+    UnitInclusion, discover_model_closure,
 };
 pub use self::providers::ImportProviders;
 pub use self::registry::{
-    Catalog, CatalogBindError, CatalogCx, CatalogSchema, CoreLanguageConventions, EnabledCatalog,
-    LanguageMeta, OneModelStore, ParsedFile, Registry, SinglePack, SinglePackWithModel, Slot,
-    ToolConfigIgnore, hash_schema, lower_file, root_filenames_of, select_enabled,
+    CatalogBindError, CatalogSchema, CoreLanguageConventions, EnabledCatalog, LanguageMeta,
+    ParsedFile, Registry, RegistryBuilder, SlotCx, ToolConfigIgnore, hash_schema,
+    root_filenames_of, select_enabled,
 };

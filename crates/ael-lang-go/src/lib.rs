@@ -19,9 +19,8 @@ use ael_ast::query::{
 use ael_ast::resolve::ResolutionOutcome;
 
 mod gomod;
-pub use gomod::{GOMOD_MODEL_ID, GoData, GoModModel};
-type GoCx<'a> = ResolveCx<'a, GoLang, &'a ael_ast::core::ModelLoad<GoData>>;
-use gomod::package_suffix;
+pub(crate) use gomod::{GOMOD_MODEL_ID, GoModModel};
+use gomod::{GoData, package_suffix};
 
 pub const ID: core::LanguageId = core::LanguageId::new("go");
 
@@ -56,7 +55,6 @@ pub static META: LanguageMeta = LanguageMeta {
 impl core::Language for GoLang {
     type FileData = GoFile;
     type State = ();
-    type Models<'a> = &'a ael_ast::core::ModelLoad<GoData>;
     fn meta(&self) -> &'static LanguageMeta {
         &META
     }
@@ -93,11 +91,11 @@ impl core::Language for GoLang {
 
     fn resolve(
         &self,
-        cx: &GoCx<'_>,
+        cx: &ResolveCx<'_, Self>,
         span: &SymbolSpan,
         import: &core::ImportRef,
     ) -> ResolutionOutcome {
-        let model = cx.models;
+        let model = cx.models.get::<GoModModel>();
         let module = nearest_ancestor(&model.data.go_modules, &span.file);
         let path = &import.specifier;
         let files = model.data.lookup_package(cx, &span.file, path);
@@ -130,22 +128,24 @@ impl core::Language for GoLang {
         result.into()
     }
 
-    fn import_names(&self, cx: &GoCx<'_>, span: &SymbolSpan) -> Option<BTreeSet<String>> {
+    fn import_names(
+        &self,
+        cx: &ResolveCx<'_, Self>,
+        span: &SymbolSpan,
+    ) -> Option<BTreeSet<String>> {
         let path = &span.import_ref().unwrap().specifier;
-        let files = cx.models.data.lookup_package(cx, &span.file, path);
+        let files = cx
+            .models
+            .get::<GoModModel>()
+            .data
+            .lookup_package(cx, &span.file, path);
         cx.selected_names(span, &files)
     }
 }
 
-pub fn registry() -> &'static ael_ast::Registry<ael_ast::SinglePackWithModel<GoLang, GoModModel>> {
-    static REGISTRY: LazyLock<ael_ast::Registry<ael_ast::SinglePackWithModel<GoLang, GoModModel>>> =
-        LazyLock::new(|| {
-            ael_ast::Registry::new(ael_ast::SinglePackWithModel {
-                lang: GoLang,
-                model: GoModModel,
-            })
-        });
-    &REGISTRY
+pub fn register(b: &mut ael_ast::core::RegistryBuilder) {
+    b.model(GoModModel);
+    b.language(GoLang);
 }
 
 const SYMBOLS_SCM: &str = include_str!("symbols.scm");
@@ -236,7 +236,7 @@ trait GoCxExt {
     fn selected_names(&self, span: &SymbolSpan, targets: &[String]) -> Option<BTreeSet<String>>;
 }
 
-impl GoCxExt for GoCx<'_> {
+impl GoCxExt for ResolveCx<'_, GoLang> {
     fn selected_names(&self, span: &SymbolSpan, targets: &[String]) -> Option<BTreeSet<String>> {
         let file = self.file_data(&span.file)?;
         let path = span.import_ref().unwrap().specifier.as_str();
@@ -370,7 +370,7 @@ fn extract(path: &Path, source: &str, tree: &Tree, package: Option<&str>) -> Vec
 }
 
 impl GoData {
-    fn lookup_package(&self, cx: &GoCx<'_>, from: &str, path: &str) -> Vec<String> {
+    fn lookup_package(&self, cx: &ResolveCx<'_, GoLang>, from: &str, path: &str) -> Vec<String> {
         let module_for = |file: &str| nearest_ancestor(&self.go_modules, file);
         let Some((root, manifest)) = module_for(from) else {
             return vec![];

@@ -9,6 +9,7 @@ use derive_more::Deref;
 use crate::RepoPath;
 use crate::core::id::{LanguageId, ProjectModelId};
 use crate::core::import::{ExternalImport, ImportRef};
+use crate::core::project_model::ModelStore;
 use crate::core::registry::LanguageMeta;
 use crate::model::{DeclKind, SignatureMode, SourceRootHint, SymbolSpan, TypeOnlyOrigin};
 use crate::resolve::{FileChange, FileFlags, ProbeStatus, ResolutionOutcome, Tier};
@@ -92,19 +93,19 @@ pub trait CoreFileView {
 }
 
 /// Typed resolution context giving a [`Language`] access to its cross-file `State`,
-/// per-file `FileData`, compile-time typed `models`, and configured `source_roots`.
+/// per-file `FileData`, registered project models, and configured `source_roots`.
 #[derive(Deref)]
-pub struct ResolveCx<'a, L: Language + ?Sized, M = ()> {
+pub struct ResolveCx<'a, L: Language + ?Sized> {
     #[deref]
     pub state: &'a L::State,
     pub file_data: &'a BTreeMap<RepoPath, (Tier, Arc<L::FileData>)>,
     pub files: &'a dyn CoreFileView,
-    pub models: M,
+    pub models: &'a ModelStore,
     pub roots: &'a [RepoPath],
     pub checkout_root: Option<&'a Path>,
 }
 
-impl<'a, L: Language + ?Sized, M> ResolveCx<'a, L, M> {
+impl<'a, L: Language + ?Sized> ResolveCx<'a, L> {
     /// Borrow the cached typed `FileData` for an indexed `file` in this language's slot.
     pub fn file_data(&self, file: &str) -> Option<&'a L::FileData> {
         self.file_data.get(file).map(|(_, data)| data.as_ref())
@@ -161,10 +162,6 @@ pub trait Language: Send + Sync + 'static {
     /// Per-repository lookup state maintained incrementally via [`Self::insert`] and
     /// [`Self::remove`], with optional cache invalidation hooks. Use `()` when stateless.
     type State: Default + Clone + Send + Sync + 'static;
-
-    /// Compile-time typed view of the project models this language reads during resolution.
-    /// Use `()` for languages that do not read project manifests.
-    type Models<'a>;
 
     /// Static descriptor declaring the language ID, file extensions, conventions, capabilities,
     /// and maturity.
@@ -241,7 +238,7 @@ pub trait Language: Send + Sync + 'static {
     /// Resolve an import span against repository files, models, and configured `source_roots`.
     fn resolve(
         &self,
-        _cx: &ResolveCx<'_, Self, Self::Models<'_>>,
+        _cx: &ResolveCx<'_, Self>,
         _span: &SymbolSpan,
         _import: &ImportRef,
     ) -> ResolutionOutcome {
@@ -253,7 +250,7 @@ pub trait Language: Send + Sync + 'static {
     /// Defaults to [`Self::resolve`].
     fn resolve_for_scan(
         &self,
-        cx: &ResolveCx<'_, Self, Self::Models<'_>>,
+        cx: &ResolveCx<'_, Self>,
         span: &SymbolSpan,
         import: &ImportRef,
     ) -> ResolutionOutcome {
@@ -261,11 +258,7 @@ pub trait Language: Send + Sync + 'static {
     }
 
     /// Extra repository-relative paths to probe on disk for `span` during probe discovery.
-    fn probe_candidates(
-        &self,
-        _cx: &ResolveCx<'_, Self, Self::Models<'_>>,
-        _span: &SymbolSpan,
-    ) -> Vec<String> {
+    fn probe_candidates(&self, _cx: &ResolveCx<'_, Self>, _span: &SymbolSpan) -> Vec<String> {
         Vec::new()
     }
 
@@ -273,7 +266,7 @@ pub trait Language: Send + Sync + 'static {
     /// imports.
     fn import_names(
         &self,
-        _cx: &ResolveCx<'_, Self, Self::Models<'_>>,
+        _cx: &ResolveCx<'_, Self>,
         _span: &SymbolSpan,
     ) -> Option<BTreeSet<String>> {
         None
@@ -284,7 +277,7 @@ pub trait Language: Send + Sync + 'static {
     /// Also compared by the default [`Self::impact_since`] implementation to detect routing drift.
     fn import_type_only_origin(
         &self,
-        _cx: &ResolveCx<'_, Self, Self::Models<'_>>,
+        _cx: &ResolveCx<'_, Self>,
         _span: &SymbolSpan,
     ) -> TypeOnlyOrigin {
         TypeOnlyOrigin::Ordinary
@@ -293,7 +286,7 @@ pub trait Language: Send + Sync + 'static {
     /// Suggest a missing `[ael.source_roots]` entry for an unresolved external import.
     fn unresolved_source_root_hint(
         &self,
-        _cx: &ResolveCx<'_, Self, Self::Models<'_>>,
+        _cx: &ResolveCx<'_, Self>,
         _ext: &ExternalImport,
     ) -> Option<SourceRootHint> {
         None
@@ -302,8 +295,8 @@ pub trait Language: Send + Sync + 'static {
 
 pub fn impact_since<L: Language + ?Sized>(
     lang: &L,
-    before: &ResolveCx<'_, L, L::Models<'_>>,
-    after: &ResolveCx<'_, L, L::Models<'_>>,
+    before: &ResolveCx<'_, L>,
+    after: &ResolveCx<'_, L>,
     delta: &LanguageDelta,
 ) -> Impact {
     let id = lang.meta().id;
@@ -321,8 +314,8 @@ pub fn impact_since<L: Language + ?Sized>(
 
 fn import_routes_changed<L: Language + ?Sized>(
     lang: &L,
-    before: &ResolveCx<'_, L, L::Models<'_>>,
-    after: &ResolveCx<'_, L, L::Models<'_>>,
+    before: &ResolveCx<'_, L>,
+    after: &ResolveCx<'_, L>,
     delta: &LanguageDelta,
     file: &str,
 ) -> bool {

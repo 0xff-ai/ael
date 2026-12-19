@@ -7,8 +7,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 use ael_ast::model::ImportResolution;
-use ael_ast::{IgnoreFilter, NamedImport, SymbolSpan};
-use ael_langs::SymbolIndex;
+use ael_ast::{IgnoreFilter, NamedImport, SymbolIndex, SymbolSpan};
 use ael_model::{
     Diagnostic, EdgeRel, EntityKey, EntityKind, ForbiddenOrigin, GoverningDecision, Graph, Pinfile,
     Rule, Severity, SourceLoc,

@@ -1,7 +1,7 @@
 //! Snapshot inputs and reusable, configuration-independent language lowerings.
 use crate::{
     LanguageId, ProbeStatus, RepoFiles, RepoPath,
-    core::{Catalog, CatalogSchema, ParsedFile, Registry},
+    core::{CatalogSchema, ParsedFile, Registry},
     paths::in_repo_scope,
 };
 use anyhow::{Result, ensure};
@@ -470,14 +470,14 @@ struct LoweringCacheKey {
     content: ContentId,
 }
 
-type LoweringShard<F> = parking_lot::Mutex<clru::CLruCache<LoweringCacheKey, ParsedFile<F>>>;
+type LoweringShard = parking_lot::Mutex<clru::CLruCache<LoweringCacheKey, ParsedFile>>;
 
-pub struct LoweringCache<C: Catalog> {
-    shards: Box<[LoweringShard<C::FileData>]>,
+pub struct LoweringCache {
+    shards: Box<[LoweringShard]>,
     lowerings: AtomicUsize,
 }
 
-impl<C: Catalog> std::fmt::Debug for LoweringCache<C> {
+impl std::fmt::Debug for LoweringCache {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("LoweringCache")
             .field("lowerings", &self.lowering_count())
@@ -485,13 +485,13 @@ impl<C: Catalog> std::fmt::Debug for LoweringCache<C> {
     }
 }
 
-impl<C: Catalog> Default for LoweringCache<C> {
+impl Default for LoweringCache {
     fn default() -> Self {
         Self::with_capacity(const { NonZeroUsize::new(8192).unwrap() })
     }
 }
 
-impl<C: Catalog> LoweringCache<C> {
+impl LoweringCache {
     /// Capacity counts keys, including both byte digests and Git aliases.
     pub fn with_capacity(capacity: NonZeroUsize) -> Self {
         let shard_count = if capacity.get() >= LOWERING_CACHE_SHARDS * 4 {
@@ -513,31 +513,28 @@ impl<C: Catalog> LoweringCache<C> {
         self.lowerings.load(Ordering::Relaxed)
     }
 
-    fn shard_for(
-        &self,
-        key: &LoweringCacheKey,
-    ) -> &parking_lot::Mutex<clru::CLruCache<LoweringCacheKey, ParsedFile<C::FileData>>> {
+    fn shard_for(&self, key: &LoweringCacheKey) -> &LoweringShard {
         let mut hasher = rustc_hash::FxHasher::default();
         key.hash(&mut hasher);
         &self.shards[(hasher.finish() as usize) % self.shards.len()]
     }
 
-    fn get(&self, key: &LoweringCacheKey) -> Option<ParsedFile<C::FileData>> {
+    fn get(&self, key: &LoweringCacheKey) -> Option<ParsedFile> {
         self.shard_for(key).lock().get(key).cloned()
     }
 
-    fn put(&self, key: LoweringCacheKey, value: ParsedFile<C::FileData>) {
+    fn put(&self, key: LoweringCacheKey, value: ParsedFile) {
         let mut guard = self.shard_for(&key).lock();
         guard.put(key, value);
     }
 
     pub(crate) fn lower<B: AsRef<[u8]>>(
         &self,
-        registry: &'static Registry<C>,
+        registry: &'static Registry,
         path: &RepoPath,
         id: Option<ContentId>,
         read: impl FnOnce() -> Result<B>,
-    ) -> Result<Option<ParsedFile<C::FileData>>> {
+    ) -> Result<Option<ParsedFile>> {
         let Some(meta) = registry.language_for_path(path.as_ref()) else {
             return Ok(None);
         };

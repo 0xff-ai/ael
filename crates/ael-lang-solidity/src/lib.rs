@@ -11,7 +11,7 @@ use tree_sitter::{Node, Query, Tree};
 
 use ael_ast::RepoPath;
 use ael_ast::core::{
-    self, CoreLanguageConventions, LanguageMeta, ProjectModel, ProjectModelId, SyntaxRules,
+    self, CoreLanguageConventions, LanguageMeta, ProjectModelId, RegistryBuilder, SyntaxRules,
 };
 use ael_ast::model::{
     DeclKind, ImportDestination, ImportRef, ImportResolution, LanguageCapabilities,
@@ -24,13 +24,7 @@ use ael_ast::query::{DeclSpec, NodeExt, SpanBuilder, compile_query, path_module_
 use ael_ast::resolve::{ResolutionIssue, ResolutionOutcome};
 use ael_project_npm::{self as shared_npm, NPM_MODEL_ID, NpmModel};
 
-use foundry::FoundryManifest;
-pub use foundry::{FOUNDRY_MODEL_ID, FoundryData, FoundryModel};
-
-pub struct SolidityModels<'a> {
-    pub foundry: &'a ael_ast::core::ModelLoad<FoundryData>,
-    pub npm: &'a ael_ast::core::ModelLoad<shared_npm::NpmData>,
-}
+use foundry::{FOUNDRY_MODEL_ID, FoundryData, FoundryManifest, FoundryModel};
 
 const SYMBOLS_SCM: &str = include_str!("symbols.scm");
 static QUERY: LazyLock<Query> =
@@ -303,7 +297,7 @@ fn is_foundry_test_name(name: &str) -> bool {
         })
 }
 
-type Cx<'a> = core::ResolveCx<'a, SolidityLang, SolidityModels<'a>>;
+type Cx<'a> = core::ResolveCx<'a, SolidityLang>;
 
 fn incomplete_manifest() -> ResolutionOutcome {
     ResolutionOutcome::unresolved()
@@ -354,7 +348,7 @@ struct SolidityResolver<'a> {
 
 impl SolidityResolver<'_> {
     fn resolve(cx: &Cx<'_>, file: &str, raw: &str) -> ResolutionOutcome {
-        let foundry = cx.models.foundry;
+        let foundry = cx.models.get::<FoundryModel>();
         let root = foundry.data.active_project(file);
         let defaults = FoundryManifest::default();
         let manifest = root
@@ -407,7 +401,7 @@ impl SolidityResolver<'_> {
         {
             return result;
         }
-        let npm = &cx.models.npm.data;
+        let npm = &cx.models.get::<NpmModel>().data;
         let package = nearest_ancestor(&npm.ts_package_manifests, file).map(|(dir, _)| dir);
         let includes = root.into_iter().flat_map(|dir| {
             manifest
@@ -476,7 +470,13 @@ impl SolidityResolver<'_> {
     }
 
     fn remap(&self, dir: &str, importer: &str, spec: &str) -> ControlFlow<ResolutionOutcome> {
-        let txt = self.cx.models.foundry.data.remappings.get(dir);
+        let txt = self
+            .cx
+            .models
+            .get::<FoundryModel>()
+            .data
+            .remappings
+            .get(dir);
         let best = self
             .manifest
             .remappings
@@ -517,7 +517,7 @@ impl SolidityResolver<'_> {
     }
 
     fn library(&self, root: &str, spec: &str) -> ControlFlow<ResolutionOutcome> {
-        let foundry = self.cx.models.foundry;
+        let foundry = self.cx.models.get::<FoundryModel>();
         let Some((dep, rest)) = spec.split_once('/') else {
             return ControlFlow::Continue(());
         };
@@ -542,7 +542,7 @@ impl SolidityResolver<'_> {
 
     // Workspace glob compilation and membership depend only on the npm snapshot.
     fn workspace(&self, package: Option<&str>, spec: &str) -> ControlFlow<ResolutionOutcome> {
-        let npm = self.cx.models.npm;
+        let npm = self.cx.models.get::<NpmModel>();
         if npm.is_rejected("", "package.json") || npm.is_rejected("", "pnpm-workspace.yaml") {
             return ControlFlow::Break(incomplete_manifest());
         }
@@ -680,224 +680,10 @@ fn core_import(raw: String) -> ImportRef {
     }
 }
 
-#[derive(Clone, Default)]
-pub struct SolidityCatalog;
-
-#[derive(Default, Clone)]
-pub struct SolidityModelStore {
-    foundry: ael_ast::core::ModelSlot<FoundryModel>,
-    npm: ael_ast::core::ModelSlot<NpmModel>,
-    sources: ael_ast::project_model::ManifestSet,
-}
-
-impl SolidityCatalog {
-    fn cx<'a>(
-        cx: ael_ast::core::CatalogCx<'a, Self>,
-    ) -> core::ResolveCx<'a, SolidityLang, SolidityModels<'a>> {
-        cx.slots.cx_from(
-            cx,
-            SolidityModels {
-                foundry: cx.models.foundry.loaded(),
-                npm: cx.models.npm.loaded(),
-            },
-        )
-    }
-}
-
-impl ael_ast::core::Catalog for SolidityCatalog {
-    type FileData = ();
-    type Slots = ael_ast::core::Slot<(), ()>;
-    type Models = SolidityModelStore;
-
-    fn schema(&self) -> ael_ast::core::CatalogSchema {
-        let languages = vec![&META];
-        let mut language_models = std::collections::BTreeMap::new();
-        language_models.insert(ID, &[FOUNDRY_MODEL_ID, NPM_MODEL_ID][..]);
-        let mut manifests = FoundryModel.manifests().to_vec();
-        manifests.extend_from_slice(NpmModel.manifests());
-        let fingerprint = ael_ast::core::hash_schema(&languages, &language_models, &manifests);
-        ael_ast::core::CatalogSchema {
-            languages,
-            language_models,
-            manifests,
-            fingerprint,
-        }
-    }
-
-    fn parse(
-        &self,
-        _: core::LanguageId,
-        file: &RepoPath,
-        bytes: &[u8],
-    ) -> ael_ast::core::ParsedFile<()> {
-        ael_ast::core::lower_file(&SolidityLang, file, bytes)
-    }
-
-    fn insert(
-        &self,
-        slots: &mut Self::Slots,
-        _: core::LanguageId,
-        file: &RepoPath,
-        tier: ael_ast::resolve::Tier,
-        data: &std::sync::Arc<()>,
-    ) {
-        slots.insert_with(&SolidityLang, file, tier, data.clone());
-    }
-
-    fn remove(&self, slots: &mut Self::Slots, _: core::LanguageId, file: &RepoPath) {
-        slots.remove_with(&SolidityLang, file);
-    }
-
-    fn same_slots(&self, a: &Self::Slots, b: &Self::Slots) -> bool {
-        a.same(b)
-    }
-
-    fn watches_provider(&self, _: core::LanguageId, _: Option<core::LanguageId>) -> bool {
-        true
-    }
-
-    fn impact_since(
-        &self,
-        _: core::LanguageId,
-        before: ael_ast::core::CatalogCx<'_, Self>,
-        after: ael_ast::core::CatalogCx<'_, Self>,
-        delta: &core::LanguageDelta,
-    ) -> core::Impact {
-        core::language::impact_since(&SolidityLang, &Self::cx(before), &Self::cx(after), delta)
-    }
-
-    fn resolve(
-        &self,
-        cx: ael_ast::core::CatalogCx<'_, Self>,
-        span: &SymbolSpan,
-        import: &core::ImportRef,
-    ) -> ResolutionOutcome {
-        <SolidityLang as core::Language>::resolve(&SolidityLang, &Self::cx(cx), span, import)
-    }
-
-    fn model_matches(&self, models: &Self::Models, id: ProjectModelId, path: &str) -> bool {
-        (id == FOUNDRY_MODEL_ID && models.foundry.matches(path))
-            || (id == NPM_MODEL_ID && models.npm.matches(path))
-    }
-
-    fn model_references(&self, id: ProjectModelId, path: &RepoPath, bytes: &[u8]) -> Vec<RepoPath> {
-        if id == NPM_MODEL_ID {
-            NpmModel
-                .referenced_manifests(path, bytes)
-                .into_iter()
-                .filter(|p| ael_ast::in_repo_scope(p))
-                .collect()
-        } else {
-            Vec::new()
-        }
-    }
-
-    fn model_insert_manifest(
-        &self,
-        models: &mut Self::Models,
-        owners: &std::collections::BTreeSet<ProjectModelId>,
-        path: RepoPath,
-        bytes: std::sync::Arc<[u8]>,
-    ) -> std::collections::BTreeSet<ProjectModelId> {
-        models.sources.insert(path.clone(), bytes);
-        let mut changed = std::collections::BTreeSet::new();
-        if owners.contains(&FOUNDRY_MODEL_ID)
-            && models.foundry.insert_manifest(&models.sources, &path)
-        {
-            changed.insert(FOUNDRY_MODEL_ID);
-        }
-        if owners.contains(&NPM_MODEL_ID) && models.npm.insert_manifest(&models.sources, &path) {
-            changed.insert(NPM_MODEL_ID);
-        }
-        changed
-    }
-
-    fn model_remove_manifest(
-        &self,
-        models: &mut Self::Models,
-        owners: &std::collections::BTreeSet<ProjectModelId>,
-        path: &str,
-    ) -> std::collections::BTreeSet<ProjectModelId> {
-        models.sources.remove(path);
-        let mut changed = std::collections::BTreeSet::new();
-        if owners.contains(&FOUNDRY_MODEL_ID) && models.foundry.remove_manifest(path) {
-            changed.insert(FOUNDRY_MODEL_ID);
-        }
-        if owners.contains(&NPM_MODEL_ID) && models.npm.remove_manifest(path) {
-            changed.insert(NPM_MODEL_ID);
-        }
-        changed
-    }
-
-    fn model_fingerprint(&self, models: &Self::Models, id: ProjectModelId) -> [u8; 32] {
-        if id == FOUNDRY_MODEL_ID {
-            models.foundry.fingerprint()
-        } else {
-            models.npm.fingerprint()
-        }
-    }
-
-    fn model_project_name(
-        &self,
-        models: &Self::Models,
-        enabled: &std::collections::BTreeSet<ProjectModelId>,
-    ) -> Option<String> {
-        enabled
-            .contains(&NPM_MODEL_ID)
-            .then(|| models.npm.project_name().map(|c| c.name))
-            .flatten()
-    }
-
-    fn model_build_units(
-        &self,
-        models: &Self::Models,
-        enabled: &std::collections::BTreeSet<ProjectModelId>,
-    ) -> Vec<ael_ast::core::CoreBuildUnit> {
-        let mut out = Vec::new();
-        if enabled.contains(&FOUNDRY_MODEL_ID) {
-            out.extend(models.foundry.build_units());
-        }
-        if enabled.contains(&NPM_MODEL_ID) {
-            out.extend(models.npm.build_units());
-        }
-        out
-    }
-
-    fn model_conventions(
-        &self,
-        models: &Self::Models,
-        enabled: &std::collections::BTreeSet<ProjectModelId>,
-    ) -> Vec<ael_ast::project_model::Conventions> {
-        let mut out = Vec::new();
-        if enabled.contains(&FOUNDRY_MODEL_ID) {
-            out.push(models.foundry.conventions());
-        }
-        if enabled.contains(&NPM_MODEL_ID) {
-            out.push(models.npm.conventions());
-        }
-        out
-    }
-
-    fn model_issues<'a>(
-        &self,
-        models: &'a Self::Models,
-        enabled: &'a std::collections::BTreeSet<ProjectModelId>,
-    ) -> Vec<&'a ael_ast::project_model::ManifestIssue> {
-        let mut out = Vec::new();
-        if enabled.contains(&FOUNDRY_MODEL_ID) {
-            out.extend(models.foundry.issues());
-        }
-        if enabled.contains(&NPM_MODEL_ID) {
-            out.extend(models.npm.issues());
-        }
-        out
-    }
-}
-
-pub fn registry() -> &'static ael_ast::Registry<SolidityCatalog> {
-    static REGISTRY: LazyLock<ael_ast::Registry<SolidityCatalog>> =
-        LazyLock::new(|| ael_ast::Registry::new(SolidityCatalog));
-    &REGISTRY
+pub fn register(b: &mut RegistryBuilder) {
+    shared_npm::register(b);
+    b.model(FoundryModel);
+    b.language(SolidityLang);
 }
 
 pub const ID: core::LanguageId = core::LanguageId::new("solidity");
@@ -947,7 +733,6 @@ impl core::Language for SolidityLang {
 
     type State = ();
     type FileData = ();
-    type Models<'a> = SolidityModels<'a>;
     fn syntax(&self) -> &'static SyntaxRules {
         &SyntaxRules {
             hidden_literal_kinds: &[

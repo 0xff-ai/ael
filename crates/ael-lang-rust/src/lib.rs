@@ -26,7 +26,7 @@ use ael_ast::{
     paths::enclosing_dirs,
     resolve::{ResolutionIssue, ResolutionOutcome, Tier},
 };
-pub use cargo::{CARGO_MODEL_ID, CargoData, CargoModel};
+pub use cargo::{CARGO_MODEL_ID, CargoModel};
 pub(crate) use cargo::{CargoDepKind, CargoDepTarget, CargoPackageDecl};
 
 pub const ID: core::LanguageId = core::LanguageId::new("rust");
@@ -58,20 +58,12 @@ pub static META: LanguageMeta = LanguageMeta {
     maturity: LanguageMaturity::Stable,
 };
 
-pub fn registry() -> &'static ael_ast::Registry<ael_ast::SinglePackWithModel<RustLang, CargoModel>>
-{
-    static REGISTRY: LazyLock<
-        ael_ast::Registry<ael_ast::SinglePackWithModel<RustLang, CargoModel>>,
-    > = LazyLock::new(|| {
-        ael_ast::Registry::new(ael_ast::SinglePackWithModel {
-            lang: RustLang,
-            model: CargoModel,
-        })
-    });
-    &REGISTRY
+pub fn register(b: &mut ael_ast::core::RegistryBuilder) {
+    b.model(CargoModel);
+    b.language(RustLang);
 }
 
-type Context<'a> = ResolveCx<'a, RustLang, &'a ael_ast::core::ModelLoad<CargoData>>;
+type Context<'a> = ResolveCx<'a, RustLang>;
 fn external_crate(package: String) -> ExternalImport {
     core::ExternalImport::new(ID, package, rust_crate_matches)
 }
@@ -1264,7 +1256,6 @@ fn import_path(span: &SymbolSpan) -> Option<&str> {
 impl core::Language for RustLang {
     type State = RustState;
     type FileData = RustFileRouting;
-    type Models<'a> = &'a ael_ast::core::ModelLoad<CargoData>;
     fn meta(&self) -> &'static LanguageMeta {
         &META
     }
@@ -1485,9 +1476,9 @@ struct RustCrates {
 }
 
 impl RustCrates {
-    fn build(index: &Context<'_>) -> Self {
+    fn build(index: &ResolveCx<'_, RustLang>) -> Self {
         let mut crates = Self::default();
-        for (dir, manifest) in &index.models.data.cargo_manifests {
+        for (dir, manifest) in &index.models.get::<CargoModel>().data.cargo_manifests {
             let Some(pkg) = &manifest.package else {
                 continue;
             };
@@ -1514,6 +1505,7 @@ impl RustCrates {
             let dir = root.strip_suffix("::src").unwrap().replace("::", "/");
             if index
                 .models
+                .get::<CargoModel>()
                 .data
                 .cargo_manifests
                 .get(&dir)
@@ -1525,7 +1517,14 @@ impl RustCrates {
         crates
     }
 
-    fn register(&mut self, index: &Context<'_>, dir: &str, ident: &str, root: &str, file: &str) {
+    fn register(
+        &mut self,
+        index: &ResolveCx<'_, RustLang>,
+        dir: &str,
+        ident: &str,
+        root: &str,
+        file: &str,
+    ) {
         self.by_ident
             .entry(ident.to_owned())
             .or_default()
@@ -1618,14 +1617,14 @@ trait RustCxExt {
     fn rust_effective_target_scope(&self, file: &str) -> RustTargetScope;
 }
 
-impl RustCxExt for Context<'_> {
+impl RustCxExt for ResolveCx<'_, RustLang> {
     fn routing(&self) -> &RustRouting {
         self.routing
             .get_or_init(|| std::sync::Arc::new(RustRouting::build(self)))
     }
 
     fn cargo_package(&self, file: &str) -> Result<Option<(&str, &CargoPackageDecl)>, &str> {
-        let cargo = &self.models.data;
+        let cargo = &self.models.get::<CargoModel>().data;
         for dir in enclosing_dirs(file) {
             if let Some(reason) = cargo.cargo_manifest_errors.get(dir) {
                 return Err(reason);
@@ -1675,7 +1674,7 @@ impl RustCxExt for Context<'_> {
             let build = Path::new(file)
                 .strip_prefix(dir)
                 .is_ok_and(|path| path == Path::new("build.rs"));
-            let cargo = &self.models.data;
+            let cargo = &self.models.get::<CargoModel>().data;
             let workspace = cargo.workspace(dir);
             let mut declared = false;
             for dep in &pkg.dependencies {

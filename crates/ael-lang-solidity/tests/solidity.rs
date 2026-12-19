@@ -1,39 +1,43 @@
 //! Comprehensive integration tests for Solidity (Foundry & Hardhat) AST extraction,
 //! label scoping, test classification, and import resolution.
 
-use ael_ast::{
-    DirSource, LabelSpan, PinScheme, RepoFileKind, SymbolKind, SymbolKind::*, SymbolSpan,
-    resolve::ResolutionIssue,
-};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
+use std::sync::LazyLock;
 
-type SymbolIndex = ael_ast::SymbolIndex<ael_lang_solidity::SolidityCatalog>;
+use ael_ast::{
+    DirSource, IndexConfig, LabelSpan, PinScheme, Registry, RegistryBuilder, RepoFileKind,
+    SymbolIndex, SymbolKind, SymbolKind::*, SymbolSpan, resolve::ResolutionIssue,
+};
+
+static REGISTRY: LazyLock<Registry> = LazyLock::new(|| {
+    let mut b = RegistryBuilder::new();
+    ael_lang_solidity::register(&mut b);
+    b.build()
+});
 
 use ael_testkit::TestRepo;
 
 fn extract_symbols(path: &Path, source: &str) -> Vec<SymbolSpan> {
-    ael_lang_solidity::registry().extract_symbols(path, source)
+    REGISTRY.extract_symbols(path, source)
 }
 
 fn extract_labels(path: &Path, source: &str) -> Vec<LabelSpan> {
-    ael_lang_solidity::registry().extract_labels(path, source)
+    REGISTRY.extract_labels(path, source)
 }
 
 fn classify_repo_path(file: &str) -> RepoFileKind {
-    ael_lang_solidity::registry().classify_repo_path(file)
+    REGISTRY.classify_repo_path(file)
 }
 
 fn build(repo: &TestRepo) -> SymbolIndex {
     let source = DirSource::new(repo.root());
-    let config = ael_lang_solidity::registry()
-        .config_from_ignore_patterns(&[])
-        .with_languages(
-            ael_lang_solidity::registry()
-                .bind_languages(&["solidity".into()].into())
-                .unwrap(),
-        );
-    SymbolIndex::build_from_source(&source, &config, ael_lang_solidity::registry(), None).unwrap()
+    let config = IndexConfig::from_ignore_patterns_in(REGISTRY.schema(), &[]).with_languages(
+        REGISTRY
+            .bind_languages(&["solidity".into()].into())
+            .unwrap(),
+    );
+    SymbolIndex::build_from_source(&source, &config, &REGISTRY, None).unwrap()
 }
 
 fn core_workspace() -> TestRepo {
@@ -56,8 +60,8 @@ fn claimed_misses_stop_before_workspace_or_external_fallback() {
     assert!(
         !SymbolIndex::build_with_registry(
             repo.root(),
-            &ael_lang_solidity::registry().default_config(),
-            ael_lang_solidity::registry(),
+            &IndexConfig::new(REGISTRY.schema()),
+            &REGISTRY,
         )
         .contains_file("src/A.sol")
     );
@@ -140,10 +144,7 @@ fn declarations(
     let spans = extract_symbols(Path::new(&path), src);
     let mut decls = BTreeMap::new();
     for span in spans.iter().filter(|s| !s.is_module() && !s.is_import()) {
-        assert_eq!(
-            span.language(),
-            ael_lang_solidity::registry().language_id("solidity")
-        );
+        assert_eq!(span.language(), REGISTRY.language_id("solidity"));
         assert!(span.is_definition());
         let value = (span.kind(), span.is_public());
         assert!(decls.insert(span.qualified.as_str(), value).is_none());
@@ -297,9 +298,7 @@ import {Delta as Epsilon} from './H.sol';
 
     let spans = extract_symbols(Path::new("src/Importer.sol"), source);
     let mut imports = spans.iter().filter(|s| s.is_import());
-    let language = ael_lang_solidity::registry()
-        .language_id("solidity")
-        .unwrap();
+    let language = REGISTRY.language_id("solidity").unwrap();
     for letter in 'A'..='H' {
         let span = imports.next().unwrap();
         assert_eq!(span.qualified, format!("./{letter}.sol"));
@@ -604,9 +603,7 @@ fn manifest_snapshots() {
 #[case("src/Checks.sol", "VaultTest is Test", false)]
 #[case("src/Vault.sol", "Vault", false)]
 fn test_methods(#[case] file: &str, #[case] contract: &str, #[case] test: bool) {
-    let id = ael_lang_solidity::registry()
-        .language_id("solidity")
-        .unwrap();
+    let id = REGISTRY.language_id("solidity").unwrap();
     assert_eq!(
         classify_repo_path(file),
         if test {

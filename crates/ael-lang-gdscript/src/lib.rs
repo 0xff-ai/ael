@@ -44,10 +44,8 @@ pub static META: LanguageMeta = LanguageMeta {
     maturity: LanguageMaturity::Experimental,
 };
 
-pub fn registry() -> &'static ael_ast::Registry<ael_ast::SinglePack<GdScriptLang>> {
-    static REGISTRY: LazyLock<ael_ast::Registry<ael_ast::SinglePack<GdScriptLang>>> =
-        LazyLock::new(|| ael_ast::Registry::new(ael_ast::SinglePack(GdScriptLang)));
-    &REGISTRY
+pub fn register(b: &mut ael_ast::core::RegistryBuilder) {
+    b.language(GdScriptLang);
 }
 
 const SYMBOLS: &str = include_str!("symbols.scm");
@@ -160,7 +158,6 @@ fn extract(path: &Path, source: &str, tree: &Tree) -> (Vec<SymbolSpan>, Vec<Stri
 impl core::Language for GdScriptLang {
     type FileData = Vec<String>;
     type State = core::ImportProviders<String>;
-    type Models<'a> = ();
 
     fn meta(&self) -> &'static LanguageMeta {
         &META

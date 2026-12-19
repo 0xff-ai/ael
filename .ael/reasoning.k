@@ -15,7 +15,7 @@ ael.Decision("layered_workspace") {
 
 ael.Decision("isolated_language_packs") {
     title = "Isolated language packs"
-    statement = "The AST core defines grammar-free Language, ProjectModel, and Catalog traits plus generic SymbolIndex<C>, while ael-langs composes enabled language packs via a closed-dispatch Builtins catalog without sibling pack dependencies or runtime type erasure."
+    statement = "The AST core defines grammar-free Language and ProjectModel traits, RegistryBuilder, and non-generic SymbolIndex, while each language pack lives in its own internal crate under ael-langs and registers itself via a single register(b) call without importing sibling language packs."
     rationale = "Crate-level isolation lets contributors edit one language grammar or ecosystem manifest parser with compiler-enforced boundaries and standalone tests."
     governs = [
         ref.component("ael_ast"), ref.component("ael_langs"), ref.component("ael_project_npm")

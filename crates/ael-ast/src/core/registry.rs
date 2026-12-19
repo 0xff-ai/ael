@@ -1,5 +1,6 @@
-//! Zero-erasure language catalog contract, static metadata schema, and [`Registry`] wrapper.
+//! Language registry, static metadata schema, and opaque per-language slots.
 
+use std::any::Any;
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
@@ -9,10 +10,7 @@ use crate::RepoPath;
 use crate::core::id::{LanguageId, ProjectModelId};
 use crate::core::import::{ExternalImport, ImportRef};
 use crate::core::language::{CoreFileView, Impact, Language, LanguageDelta, ResolveCx};
-use crate::core::project_model::{
-    Conventions, CoreBuildUnit, ManifestIssue, ManifestPattern, ManifestSet, ModelSlot,
-    ProjectModel,
-};
+use crate::core::project_model::{ManifestPattern, ModelStore, ProjectModel};
 use crate::model::{
     LabelSpan, LanguageCapabilities, LanguageMaturity, SourceRootHint, SymbolSpan, TypeOnlyOrigin,
 };
@@ -149,8 +147,12 @@ pub enum CatalogBindError {
     },
 }
 
-/// Content-hashable, strongly typed single-file parse output cached across revisions.
-pub struct ParsedFile<F> {
+/// Content-hashable single-file parse output cached across revisions.
+///
+/// `data` holds the owning language's opaque [`Language::FileData`] token; only that language's
+/// slot ever downcasts it.
+#[derive(Clone)]
+pub struct ParsedFile {
     pub file: RepoPath,
     pub language: LanguageId,
     pub flags: FileFlags,
@@ -158,88 +160,157 @@ pub struct ParsedFile<F> {
     pub spans: Arc<[SymbolSpan]>,
     pub labels: Arc<[LabelSpan]>,
     pub issues: Vec<LowerIssue>,
-    pub data: Arc<F>,
+    pub data: Arc<dyn Any + Send + Sync>,
 }
 
-impl<F> Clone for ParsedFile<F> {
-    fn clone(&self) -> Self {
-        Self {
-            file: self.file.clone(),
-            language: self.language,
-            flags: self.flags,
-            digest: self.digest,
-            spans: self.spans.clone(),
-            labels: self.labels.clone(),
-            issues: self.issues.clone(),
-            data: self.data.clone(),
-        }
+/// Pure metadata describing a registry's languages and manifest patterns.
+#[derive(Debug, Clone)]
+pub struct CatalogSchema {
+    pub languages: Vec<&'static LanguageMeta>,
+    pub language_models: BTreeMap<LanguageId, &'static [ProjectModelId]>,
+    pub manifests: Vec<ManifestPattern>,
+    pub fingerprint: [u8; 32],
+}
+
+impl CatalogSchema {
+    pub fn language_for_path(&self, path: &Path) -> Option<&'static LanguageMeta> {
+        language_for_path_in(&self.languages, path)
+    }
+
+    pub fn recognizes_path(&self, path: &Path) -> bool {
+        self.language_for_path(path).is_some()
+    }
+
+    pub fn matches_manifest(&self, path: &str) -> bool {
+        self.manifests.iter().any(|p| p.matches(path))
+    }
+
+    pub fn meta(&self, id: LanguageId) -> Option<&'static LanguageMeta> {
+        self.languages.iter().copied().find(|m| m.id == id)
+    }
+
+    pub fn language_id(&self, raw: &str) -> Option<LanguageId> {
+        self.languages
+            .iter()
+            .map(|m| m.id)
+            .find(|id| id.as_str() == raw)
     }
 }
 
-/// Strongly typed per-language state and per-file routing data slot.
-pub struct Slot<S, F> {
-    pub state: S,
-    pub data: BTreeMap<RepoPath, (Tier, Arc<F>)>,
+/// Read-only view passed to slot resolution hooks.
+#[derive(Clone, Copy)]
+pub struct SlotCx<'a> {
+    pub models: &'a ModelStore,
+    pub files: &'a dyn CoreFileView,
+    pub roots: &'a [RepoPath],
+    pub checkout_root: Option<&'a Path>,
 }
 
-impl<S: Clone, F> Clone for Slot<S, F> {
+pub(crate) trait LangSlot: Send + Sync {
+    fn clone_box(&self) -> Box<dyn LangSlot>;
+    fn insert(&mut self, file: &RepoPath, tier: Tier, data: &Arc<dyn Any + Send + Sync>);
+    fn remove(&mut self, file: &RepoPath);
+    fn invalidate(&mut self);
+    fn as_any(&self) -> &dyn Any;
+    fn same(&self, other: &dyn LangSlot) -> bool;
+    fn impact_since(
+        &self,
+        before: &dyn LangSlot,
+        bcx: SlotCx<'_>,
+        acx: SlotCx<'_>,
+        delta: &LanguageDelta,
+    ) -> Impact;
+    fn resolve(&self, cx: SlotCx<'_>, span: &SymbolSpan, import: &ImportRef) -> ResolutionOutcome;
+    fn resolve_for_scan(
+        &self,
+        cx: SlotCx<'_>,
+        span: &SymbolSpan,
+        import: &ImportRef,
+    ) -> ResolutionOutcome;
+    fn probe_candidates(&self, cx: SlotCx<'_>, span: &SymbolSpan) -> Vec<String>;
+    fn import_names(&self, cx: SlotCx<'_>, span: &SymbolSpan) -> Option<BTreeSet<String>>;
+    fn import_type_only_origin(&self, cx: SlotCx<'_>, span: &SymbolSpan) -> TypeOnlyOrigin;
+    fn unresolved_source_root_hint(
+        &self,
+        cx: SlotCx<'_>,
+        ext: &ExternalImport,
+    ) -> Option<SourceRootHint>;
+}
+
+impl Clone for Box<dyn LangSlot> {
     fn clone(&self) -> Self {
-        Self {
-            state: self.state.clone(),
-            data: self.data.clone(),
-        }
+        self.clone_box()
     }
 }
 
-impl<S: Default, F> Default for Slot<S, F> {
-    fn default() -> Self {
+struct TypedSlot<L: Language> {
+    lang: Arc<L>,
+    state: L::State,
+    data: BTreeMap<RepoPath, (Tier, Arc<L::FileData>)>,
+}
+
+impl<L: Language> TypedSlot<L> {
+    fn new(lang: Arc<L>) -> Self {
         Self {
-            state: S::default(),
+            lang,
+            state: L::State::default(),
             data: BTreeMap::new(),
         }
     }
-}
 
-impl<S, F> Slot<S, F> {
-    pub fn cx_from<'a, C: Catalog, L, M>(
-        &'a self,
-        cx: CatalogCx<'a, C>,
-        models: M,
-    ) -> ResolveCx<'a, L, M>
-    where
-        L: Language<State = S, FileData = F> + ?Sized,
-    {
+    fn cx<'a>(&'a self, cx: SlotCx<'a>) -> ResolveCx<'a, L> {
         ResolveCx {
             state: &self.state,
             file_data: &self.data,
             files: cx.files,
-            models,
+            models: cx.models,
             roots: cx.roots,
             checkout_root: cx.checkout_root,
         }
     }
 }
 
-impl<S, F: PartialEq> Slot<S, F> {
-    pub fn insert_with<L>(&mut self, lang: &L, file: &RepoPath, tier: Tier, data: Arc<F>)
-    where
-        L: Language<State = S, FileData = F>,
-    {
-        self.remove_with(lang, file);
-        lang.insert(&mut self.state, file, tier, &data);
-        self.data.insert(file.clone(), (tier, data));
+impl<L: Language> LangSlot for TypedSlot<L> {
+    fn clone_box(&self) -> Box<dyn LangSlot> {
+        Box::new(Self {
+            lang: self.lang.clone(),
+            state: self.state.clone(),
+            data: self.data.clone(),
+        })
     }
 
-    pub fn remove_with<L>(&mut self, lang: &L, file: &RepoPath)
-    where
-        L: Language<State = S, FileData = F>,
-    {
+    fn insert(&mut self, file: &RepoPath, tier: Tier, data: &Arc<dyn Any + Send + Sync>) {
+        self.remove(file);
+        let typed = Arc::clone(data)
+            .downcast::<L::FileData>()
+            .unwrap_or_else(|_| {
+                panic!(
+                    "ParsedFile data type mismatch for `{}`",
+                    self.lang.meta().id
+                )
+            });
+        self.lang.insert(&mut self.state, file, tier, &typed);
+        self.data.insert(file.clone(), (tier, typed));
+    }
+
+    fn remove(&mut self, file: &RepoPath) {
         if let Some((tier, data)) = self.data.remove(file) {
-            lang.remove(&mut self.state, file, tier, &data);
+            self.lang.remove(&mut self.state, file, tier, &data);
         }
     }
 
-    pub fn same(&self, other: &Self) -> bool {
+    fn invalidate(&mut self) {
+        self.lang.invalidate(&mut self.state);
+    }
+
+    fn as_any(&self) -> &dyn Any {
+        self
+    }
+
+    fn same(&self, other: &dyn LangSlot) -> bool {
+        let Some(other) = other.as_any().downcast_ref::<Self>() else {
+            return false;
+        };
         self.data.len() == other.data.len()
             && self
                 .data
@@ -249,10 +320,83 @@ impl<S, F: PartialEq> Slot<S, F> {
                     pa == pb && ta == tb && (Arc::ptr_eq(da, db) || da == db)
                 })
     }
+
+    fn impact_since(
+        &self,
+        before: &dyn LangSlot,
+        bcx: SlotCx<'_>,
+        acx: SlotCx<'_>,
+        delta: &LanguageDelta,
+    ) -> Impact {
+        let Some(before) = before.as_any().downcast_ref::<Self>() else {
+            return Impact::Language(self.lang.meta().id);
+        };
+        super::language::impact_since(&*self.lang, &before.cx(bcx), &self.cx(acx), delta)
+    }
+
+    fn resolve(&self, cx: SlotCx<'_>, span: &SymbolSpan, import: &ImportRef) -> ResolutionOutcome {
+        self.lang.resolve(&self.cx(cx), span, import)
+    }
+
+    fn resolve_for_scan(
+        &self,
+        cx: SlotCx<'_>,
+        span: &SymbolSpan,
+        import: &ImportRef,
+    ) -> ResolutionOutcome {
+        self.lang.resolve_for_scan(&self.cx(cx), span, import)
+    }
+
+    fn probe_candidates(&self, cx: SlotCx<'_>, span: &SymbolSpan) -> Vec<String> {
+        self.lang.probe_candidates(&self.cx(cx), span)
+    }
+
+    fn import_names(&self, cx: SlotCx<'_>, span: &SymbolSpan) -> Option<BTreeSet<String>> {
+        self.lang.import_names(&self.cx(cx), span)
+    }
+
+    fn import_type_only_origin(&self, cx: SlotCx<'_>, span: &SymbolSpan) -> TypeOnlyOrigin {
+        self.lang.import_type_only_origin(&self.cx(cx), span)
+    }
+
+    fn unresolved_source_root_hint(
+        &self,
+        cx: SlotCx<'_>,
+        ext: &ExternalImport,
+    ) -> Option<SourceRootHint> {
+        self.lang.unresolved_source_root_hint(&self.cx(cx), ext)
+    }
 }
 
-/// Single-pass Tree-sitter lowering helper used by [`Catalog::parse`] implementations.
-pub fn lower_file<L: Language>(lang: &L, file: &RepoPath, bytes: &[u8]) -> ParsedFile<L::FileData> {
+trait LangEntry: Send + Sync {
+    fn meta(&self) -> &'static LanguageMeta;
+    fn models(&self) -> &'static [ProjectModelId];
+    fn watches_provider(&self, provider: Option<LanguageId>) -> bool;
+    fn parse(&self, file: &RepoPath, bytes: &[u8]) -> ParsedFile;
+    fn new_slot(&self) -> Box<dyn LangSlot>;
+}
+
+struct TypedEntry<L: Language>(Arc<L>);
+
+impl<L: Language> LangEntry for TypedEntry<L> {
+    fn meta(&self) -> &'static LanguageMeta {
+        self.0.meta()
+    }
+    fn models(&self) -> &'static [ProjectModelId] {
+        self.0.models()
+    }
+    fn watches_provider(&self, provider: Option<LanguageId>) -> bool {
+        self.0.watches_provider(provider)
+    }
+    fn parse(&self, file: &RepoPath, bytes: &[u8]) -> ParsedFile {
+        lower_file(&*self.0, file, bytes)
+    }
+    fn new_slot(&self) -> Box<dyn LangSlot> {
+        Box::new(TypedSlot::new(self.0.clone()))
+    }
+}
+
+fn lower_file<L: Language + ?Sized>(lang: &L, file: &RepoPath, bytes: &[u8]) -> ParsedFile {
     let meta = lang.meta();
     let source = String::from_utf8_lossy(bytes);
     let path = Path::new(file.as_str());
@@ -296,224 +440,104 @@ pub fn lower_file<L: Language>(lang: &L, file: &RepoPath, bytes: &[u8]) -> Parse
     }
 }
 
-impl<F> ParsedFile<F> {
-    pub fn map_data<U>(self, f: impl FnOnce(Arc<F>) -> Arc<U>) -> ParsedFile<U> {
-        ParsedFile {
-            file: self.file,
-            language: self.language,
-            flags: self.flags,
-            digest: self.digest,
-            spans: self.spans,
-            labels: self.labels,
-            issues: self.issues,
-            data: f(self.data),
+type ModelInit = Box<dyn Fn(&mut ModelStore) + Send + Sync>;
+
+/// Builder for constructing a [`Registry`] from independent language and project-model packs.
+#[derive(Default)]
+pub struct RegistryBuilder {
+    languages: BTreeMap<LanguageId, Box<dyn LangEntry>>,
+    models: Vec<ModelInit>,
+    manifests: Vec<ManifestPattern>,
+    seen_models: BTreeSet<ProjectModelId>,
+}
+
+impl RegistryBuilder {
+    #[must_use]
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub fn language<L: Language>(&mut self, lang: L) -> &mut Self {
+        let id = lang.meta().id;
+        self.languages
+            .insert(id, Box::new(TypedEntry(Arc::new(lang))));
+        self
+    }
+
+    pub fn model<M: ProjectModel>(&mut self, model: M) -> &mut Self {
+        let id = model.id();
+        if self.seen_models.insert(id) {
+            self.manifests.extend_from_slice(model.manifests());
+            self.models.push(Box::new(move |store| {
+                store.register(model.clone());
+            }));
+        }
+        self
+    }
+
+    #[must_use]
+    pub fn build(self) -> Registry {
+        let languages: Vec<&'static LanguageMeta> =
+            self.languages.values().map(|e| e.meta()).collect();
+        let language_models: BTreeMap<LanguageId, &'static [ProjectModelId]> = self
+            .languages
+            .iter()
+            .filter_map(|(&id, e)| {
+                let ms = e.models();
+                (!ms.is_empty()).then_some((id, ms))
+            })
+            .collect();
+        let fingerprint = hash_schema(&languages, &language_models, &self.manifests);
+        let schema = CatalogSchema {
+            languages,
+            language_models,
+            manifests: self.manifests,
+            fingerprint,
+        };
+        Registry {
+            entries: self.languages,
+            model_inits: self.models,
+            schema,
         }
     }
 }
 
-/// Pure metadata describing a catalog's registered languages and manifest patterns.
-#[derive(Debug, Clone)]
-pub struct CatalogSchema {
-    pub languages: Vec<&'static LanguageMeta>,
-    pub language_models: BTreeMap<LanguageId, &'static [ProjectModelId]>,
-    pub manifests: Vec<ManifestPattern>,
-    pub fingerprint: [u8; 32],
-}
-
-impl CatalogSchema {
-    pub fn language_for_path(&self, path: &Path) -> Option<&'static LanguageMeta> {
-        language_for_path_in(&self.languages, path)
-    }
-
-    pub fn recognizes_path(&self, path: &Path) -> bool {
-        self.language_for_path(path).is_some()
-    }
-
-    pub fn matches_manifest(&self, path: &str) -> bool {
-        self.manifests.iter().any(|p| p.matches(path))
-    }
-
-    pub fn meta(&self, id: LanguageId) -> Option<&'static LanguageMeta> {
-        self.languages.iter().copied().find(|m| m.id == id)
-    }
-
-    pub fn language_id(&self, raw: &str) -> Option<LanguageId> {
-        self.languages
-            .iter()
-            .map(|m| m.id)
-            .find(|id| id.as_str() == raw)
-    }
-}
-
-/// Read-only view passed to [`Catalog`] resolution hooks.
-pub struct CatalogCx<'a, C: Catalog + ?Sized> {
-    pub slots: &'a C::Slots,
-    pub models: &'a C::Models,
-    pub files: &'a dyn CoreFileView,
-    pub roots: &'a [RepoPath],
-    pub checkout_root: Option<&'a Path>,
-}
-
-impl<C: Catalog + ?Sized> Copy for CatalogCx<'_, C> {}
-impl<C: Catalog + ?Sized> Clone for CatalogCx<'_, C> {
-    fn clone(&self) -> Self {
-        *self
-    }
-}
-
-/// Closed-dispatch language and project-model catalog with zero type erasure.
-pub trait Catalog: Send + Sync + 'static {
-    type FileData: PartialEq + Send + Sync + 'static;
-    type Slots: Default + Clone + Send + Sync + 'static;
-    type Models: Default + Clone + Send + Sync + 'static;
-
-    fn schema(&self) -> CatalogSchema;
-    fn parse(&self, lang: LanguageId, file: &RepoPath, bytes: &[u8]) -> ParsedFile<Self::FileData>;
-
-    fn insert(
-        &self,
-        slots: &mut Self::Slots,
-        lang: LanguageId,
-        file: &RepoPath,
-        tier: Tier,
-        data: &Arc<Self::FileData>,
-    );
-    fn remove(&self, slots: &mut Self::Slots, lang: LanguageId, file: &RepoPath);
-    fn invalidate_models(&self, _slots: &mut Self::Slots, _changed: &BTreeSet<ProjectModelId>) {}
-    fn invalidate_all(&self, _slots: &mut Self::Slots) {}
-    fn same_slots(&self, a: &Self::Slots, b: &Self::Slots) -> bool;
-
-    fn watches_provider(&self, lang: LanguageId, provider: Option<LanguageId>) -> bool;
-    fn impact_since(
-        &self,
-        lang: LanguageId,
-        before: CatalogCx<'_, Self>,
-        after: CatalogCx<'_, Self>,
-        delta: &LanguageDelta,
-    ) -> Impact;
-    fn resolve(
-        &self,
-        cx: CatalogCx<'_, Self>,
-        span: &SymbolSpan,
-        import: &ImportRef,
-    ) -> ResolutionOutcome;
-    fn resolve_for_scan(
-        &self,
-        cx: CatalogCx<'_, Self>,
-        span: &SymbolSpan,
-        import: &ImportRef,
-    ) -> ResolutionOutcome {
-        self.resolve(cx, span, import)
-    }
-    fn probe_candidates(&self, _cx: CatalogCx<'_, Self>, _span: &SymbolSpan) -> Vec<String> {
-        Vec::new()
-    }
-    fn import_names(
-        &self,
-        _cx: CatalogCx<'_, Self>,
-        _span: &SymbolSpan,
-    ) -> Option<BTreeSet<String>> {
-        None
-    }
-    fn import_type_only_origin(
-        &self,
-        _cx: CatalogCx<'_, Self>,
-        _span: &SymbolSpan,
-    ) -> TypeOnlyOrigin {
-        TypeOnlyOrigin::Ordinary
-    }
-    fn unresolved_source_root_hint(
-        &self,
-        _cx: CatalogCx<'_, Self>,
-        _ext: &ExternalImport,
-    ) -> Option<SourceRootHint> {
-        None
-    }
-
-    fn model_matches(&self, _models: &Self::Models, _id: ProjectModelId, _path: &str) -> bool {
-        false
-    }
-    fn model_references(
-        &self,
-        _id: ProjectModelId,
-        _path: &RepoPath,
-        _bytes: &[u8],
-    ) -> Vec<RepoPath> {
-        Vec::new()
-    }
-    fn model_insert_manifest(
-        &self,
-        _models: &mut Self::Models,
-        _owners: &BTreeSet<ProjectModelId>,
-        _path: RepoPath,
-        _bytes: Arc<[u8]>,
-    ) -> BTreeSet<ProjectModelId> {
-        BTreeSet::new()
-    }
-    fn model_remove_manifest(
-        &self,
-        _models: &mut Self::Models,
-        _owners: &BTreeSet<ProjectModelId>,
-        _path: &str,
-    ) -> BTreeSet<ProjectModelId> {
-        BTreeSet::new()
-    }
-    fn model_fingerprint(&self, _models: &Self::Models, _id: ProjectModelId) -> [u8; 32] {
-        [0; 32]
-    }
-    fn model_project_name(
-        &self,
-        _models: &Self::Models,
-        _enabled: &BTreeSet<ProjectModelId>,
-    ) -> Option<String> {
-        None
-    }
-    fn model_build_units(
-        &self,
-        _models: &Self::Models,
-        _enabled: &BTreeSet<ProjectModelId>,
-    ) -> Vec<CoreBuildUnit> {
-        Vec::new()
-    }
-    fn model_conventions(
-        &self,
-        _models: &Self::Models,
-        _enabled: &BTreeSet<ProjectModelId>,
-    ) -> Vec<Conventions> {
-        Vec::new()
-    }
-    fn model_issues<'a>(
-        &self,
-        _models: &'a Self::Models,
-        _enabled: &'a BTreeSet<ProjectModelId>,
-    ) -> Vec<&'a ManifestIssue> {
-        Vec::new()
-    }
-}
-
-/// Static wrapper around a [`Catalog`] and its precomputed [`CatalogSchema`].
-pub struct Registry<C: Catalog> {
-    catalog: C,
+/// Immutable registry of language packs and project-model factories.
+pub struct Registry {
+    entries: BTreeMap<LanguageId, Box<dyn LangEntry>>,
+    model_inits: Vec<ModelInit>,
     schema: CatalogSchema,
 }
 
-impl<C: Catalog> Registry<C> {
-    pub fn new(catalog: C) -> Self {
-        let schema = catalog.schema();
-        Self { catalog, schema }
-    }
-
-    pub fn catalog(&self) -> &C {
-        &self.catalog
-    }
-
+impl Registry {
     pub fn schema(&self) -> &CatalogSchema {
         &self.schema
     }
 
+    pub(crate) fn new_slots(&self) -> BTreeMap<LanguageId, Box<dyn LangSlot>> {
+        self.entries
+            .iter()
+            .map(|(&id, entry)| (id, entry.new_slot()))
+            .collect()
+    }
+
+    pub(crate) fn new_models(&self) -> ModelStore {
+        let mut store = ModelStore::default();
+        for init in &self.model_inits {
+            init(&mut store);
+        }
+        store
+    }
+
+    pub(crate) fn watches_provider(&self, lang: LanguageId, provider: Option<LanguageId>) -> bool {
+        self.entries
+            .get(&lang)
+            .is_some_and(|e| e.watches_provider(provider))
+    }
+
     /// Construct an empty in-memory [`crate::SymbolIndex`].
     #[must_use]
-    pub fn new_index(&'static self) -> crate::SymbolIndex<C> {
+    pub fn new_index(&'static self) -> crate::SymbolIndex {
         crate::SymbolIndex::new(self)
     }
 
@@ -523,7 +547,7 @@ impl<C: Catalog> Registry<C> {
         &'static self,
         repo_root: &Path,
         ignore_paths: &[String],
-    ) -> crate::SymbolIndex<C> {
+    ) -> crate::SymbolIndex {
         let config = self.config_from_ignore_patterns(ignore_paths);
         crate::SymbolIndex::build_with_registry(repo_root, &config, self)
     }
@@ -572,7 +596,7 @@ impl<C: Catalog> Registry<C> {
     }
 
     #[must_use]
-    pub fn manifests_only(&'static self, root: &Path) -> (crate::SymbolIndex<C>, crate::RepoFiles) {
+    pub fn manifests_only(&'static self, root: &Path) -> (crate::SymbolIndex, crate::RepoFiles) {
         crate::SymbolIndex::manifests_only_in(root, self)
     }
 
@@ -623,7 +647,7 @@ impl<C: Catalog> Registry<C> {
             .unwrap_or_else(|| panic!("unknown language `{id}`"))
     }
 
-    pub fn lower(&self, path: &RepoPath, bytes: &[u8]) -> Option<ParsedFile<C::FileData>> {
+    pub fn lower(&self, path: &RepoPath, bytes: &[u8]) -> Option<ParsedFile> {
         let meta = self.language_for_path(Path::new(path.as_str()))?;
         Some(self.parse(meta.id, path, bytes))
     }
@@ -645,12 +669,12 @@ impl<C: Catalog> Registry<C> {
     }
 
     pub fn matches_manifest_for(&self, path: &str, enabled: &crate::EnabledLanguages) -> bool {
-        let models = C::Models::default();
+        let models = self.new_models();
         enabled
             .catalog
             .enabled_models()
             .iter()
-            .any(|id| self.catalog.model_matches(&models, *id, path))
+            .any(|id| models.matches(*id, path))
     }
 
     pub fn recognizes_path(&self, path: &Path) -> bool {
@@ -687,13 +711,11 @@ impl<C: Catalog> Registry<C> {
         self.schema.fingerprint
     }
 
-    pub fn parse(
-        &self,
-        lang: LanguageId,
-        path: &RepoPath,
-        bytes: &[u8],
-    ) -> ParsedFile<C::FileData> {
-        self.catalog.parse(lang, path, bytes)
+    pub fn parse(&self, lang: LanguageId, path: &RepoPath, bytes: &[u8]) -> ParsedFile {
+        self.entries
+            .get(&lang)
+            .unwrap_or_else(|| panic!("unknown language `{lang}`"))
+            .parse(path, bytes)
     }
 
     pub fn extract_file(&self, path: &Path, source: &str) -> (Vec<SymbolSpan>, Vec<LabelSpan>) {
@@ -870,370 +892,4 @@ pub fn root_filenames_of(patterns: &[ManifestPattern]) -> BTreeSet<&'static str>
             ManifestPattern::PrefixSuffix { .. } => None,
         })
         .collect()
-}
-
-/// Zero-erasure single-language catalog for standalone pack tests (no project model).
-#[derive(Clone, Default)]
-pub struct SinglePack<L>(pub L);
-
-impl<L> Catalog for SinglePack<L>
-where
-    L: Language + Send + Sync + 'static,
-    for<'a> L::Models<'a>: Default,
-{
-    type FileData = L::FileData;
-    type Slots = Slot<L::State, L::FileData>;
-    type Models = ();
-
-    fn schema(&self) -> CatalogSchema {
-        let languages = vec![self.0.meta()];
-        let language_models = BTreeMap::new();
-        let manifests = Vec::new();
-        let fingerprint = hash_schema(&languages, &language_models, &manifests);
-        CatalogSchema {
-            languages,
-            language_models,
-            manifests,
-            fingerprint,
-        }
-    }
-
-    fn parse(&self, _: LanguageId, file: &RepoPath, bytes: &[u8]) -> ParsedFile<Self::FileData> {
-        lower_file(&self.0, file, bytes)
-    }
-
-    fn insert(
-        &self,
-        slots: &mut Self::Slots,
-        _: LanguageId,
-        file: &RepoPath,
-        tier: Tier,
-        data: &Arc<Self::FileData>,
-    ) {
-        slots.insert_with(&self.0, file, tier, data.clone());
-    }
-
-    fn remove(&self, slots: &mut Self::Slots, _: LanguageId, file: &RepoPath) {
-        slots.remove_with(&self.0, file);
-    }
-
-    fn invalidate_all(&self, slots: &mut Self::Slots) {
-        self.0.invalidate(&mut slots.state);
-    }
-
-    fn same_slots(&self, a: &Self::Slots, b: &Self::Slots) -> bool {
-        a.same(b)
-    }
-
-    fn watches_provider(&self, _: LanguageId, provider: Option<LanguageId>) -> bool {
-        self.0.watches_provider(provider)
-    }
-
-    fn impact_since(
-        &self,
-        _: LanguageId,
-        before: CatalogCx<'_, Self>,
-        after: CatalogCx<'_, Self>,
-        delta: &LanguageDelta,
-    ) -> Impact {
-        let b = before.slots.cx_from(before, L::Models::default());
-        let a = after.slots.cx_from(after, L::Models::default());
-        super::language::impact_since(&self.0, &b, &a, delta)
-    }
-
-    fn resolve(
-        &self,
-        cx: CatalogCx<'_, Self>,
-        span: &SymbolSpan,
-        import: &ImportRef,
-    ) -> ResolutionOutcome {
-        self.0
-            .resolve(&cx.slots.cx_from(cx, L::Models::default()), span, import)
-    }
-
-    fn resolve_for_scan(
-        &self,
-        cx: CatalogCx<'_, Self>,
-        span: &SymbolSpan,
-        import: &ImportRef,
-    ) -> ResolutionOutcome {
-        self.0
-            .resolve_for_scan(&cx.slots.cx_from(cx, L::Models::default()), span, import)
-    }
-
-    fn probe_candidates(&self, cx: CatalogCx<'_, Self>, span: &SymbolSpan) -> Vec<String> {
-        self.0
-            .probe_candidates(&cx.slots.cx_from(cx, L::Models::default()), span)
-    }
-
-    fn import_names(&self, cx: CatalogCx<'_, Self>, span: &SymbolSpan) -> Option<BTreeSet<String>> {
-        self.0
-            .import_names(&cx.slots.cx_from(cx, L::Models::default()), span)
-    }
-
-    fn import_type_only_origin(
-        &self,
-        cx: CatalogCx<'_, Self>,
-        span: &SymbolSpan,
-    ) -> TypeOnlyOrigin {
-        self.0
-            .import_type_only_origin(&cx.slots.cx_from(cx, L::Models::default()), span)
-    }
-
-    fn unresolved_source_root_hint(
-        &self,
-        cx: CatalogCx<'_, Self>,
-        ext: &ExternalImport,
-    ) -> Option<SourceRootHint> {
-        self.0
-            .unresolved_source_root_hint(&cx.slots.cx_from(cx, L::Models::default()), ext)
-    }
-}
-
-/// Zero-erasure single-language catalog with one typed [`ProjectModel`].
-#[derive(Clone, Default)]
-pub struct SinglePackWithModel<L, M> {
-    pub lang: L,
-    pub model: M,
-}
-
-#[derive(Clone)]
-pub struct OneModelStore<M: ProjectModel> {
-    pub slot: ModelSlot<M>,
-    pub sources: ManifestSet,
-}
-
-impl<M: ProjectModel> Default for OneModelStore<M> {
-    fn default() -> Self {
-        Self {
-            slot: ModelSlot::default(),
-            sources: ManifestSet::new(),
-        }
-    }
-}
-
-impl<L, M> SinglePackWithModel<L, M>
-where
-    L: Language + Send + Sync + 'static,
-    M: ProjectModel,
-{
-    fn cx<'a>(cx: CatalogCx<'a, Self>) -> ResolveCx<'a, L, L::Models<'a>>
-    where
-        Self: Catalog<Slots = Slot<L::State, L::FileData>, Models = OneModelStore<M>>,
-        for<'b> L::Models<'b>: From<&'b crate::core::project_model::ModelLoad<M::Loaded>>,
-    {
-        cx.slots.cx_from(cx, cx.models.slot.loaded().into())
-    }
-}
-
-/// Helper to build a [`Catalog`] for one language and one model without boilerplate.
-impl<L, M> Catalog for SinglePackWithModel<L, M>
-where
-    L: Language + Send + Sync + 'static,
-    M: ProjectModel,
-    for<'b> L::Models<'b>: From<&'b crate::core::project_model::ModelLoad<M::Loaded>>,
-{
-    type FileData = L::FileData;
-    type Slots = Slot<L::State, L::FileData>;
-    type Models = OneModelStore<M>;
-
-    fn schema(&self) -> CatalogSchema {
-        let languages = vec![self.lang.meta()];
-        let mut language_models = BTreeMap::new();
-        language_models.insert(self.lang.meta().id, self.lang.models());
-        let manifests = self.model.manifests().to_vec();
-        let fingerprint = hash_schema(&languages, &language_models, &manifests);
-        CatalogSchema {
-            languages,
-            language_models,
-            manifests,
-            fingerprint,
-        }
-    }
-
-    fn parse(&self, _: LanguageId, file: &RepoPath, bytes: &[u8]) -> ParsedFile<Self::FileData> {
-        lower_file(&self.lang, file, bytes)
-    }
-
-    fn insert(
-        &self,
-        slots: &mut Self::Slots,
-        _: LanguageId,
-        file: &RepoPath,
-        tier: Tier,
-        data: &Arc<Self::FileData>,
-    ) {
-        slots.insert_with(&self.lang, file, tier, data.clone());
-    }
-
-    fn remove(&self, slots: &mut Self::Slots, _: LanguageId, file: &RepoPath) {
-        slots.remove_with(&self.lang, file);
-    }
-
-    fn invalidate_models(&self, slots: &mut Self::Slots, changed: &BTreeSet<ProjectModelId>) {
-        if changed.contains(&self.model.id()) {
-            self.lang.invalidate(&mut slots.state);
-        }
-    }
-
-    fn invalidate_all(&self, slots: &mut Self::Slots) {
-        self.lang.invalidate(&mut slots.state);
-    }
-
-    fn same_slots(&self, a: &Self::Slots, b: &Self::Slots) -> bool {
-        a.same(b)
-    }
-
-    fn watches_provider(&self, _: LanguageId, provider: Option<LanguageId>) -> bool {
-        self.lang.watches_provider(provider)
-    }
-
-    fn impact_since(
-        &self,
-        _: LanguageId,
-        before: CatalogCx<'_, Self>,
-        after: CatalogCx<'_, Self>,
-        delta: &LanguageDelta,
-    ) -> Impact {
-        super::language::impact_since(&self.lang, &Self::cx(before), &Self::cx(after), delta)
-    }
-
-    fn resolve(
-        &self,
-        cx: CatalogCx<'_, Self>,
-        span: &SymbolSpan,
-        import: &ImportRef,
-    ) -> ResolutionOutcome {
-        self.lang.resolve(&Self::cx(cx), span, import)
-    }
-
-    fn resolve_for_scan(
-        &self,
-        cx: CatalogCx<'_, Self>,
-        span: &SymbolSpan,
-        import: &ImportRef,
-    ) -> ResolutionOutcome {
-        self.lang.resolve_for_scan(&Self::cx(cx), span, import)
-    }
-
-    fn probe_candidates(&self, cx: CatalogCx<'_, Self>, span: &SymbolSpan) -> Vec<String> {
-        self.lang.probe_candidates(&Self::cx(cx), span)
-    }
-
-    fn import_names(&self, cx: CatalogCx<'_, Self>, span: &SymbolSpan) -> Option<BTreeSet<String>> {
-        self.lang.import_names(&Self::cx(cx), span)
-    }
-
-    fn import_type_only_origin(
-        &self,
-        cx: CatalogCx<'_, Self>,
-        span: &SymbolSpan,
-    ) -> TypeOnlyOrigin {
-        self.lang.import_type_only_origin(&Self::cx(cx), span)
-    }
-
-    fn unresolved_source_root_hint(
-        &self,
-        cx: CatalogCx<'_, Self>,
-        ext: &ExternalImport,
-    ) -> Option<SourceRootHint> {
-        self.lang.unresolved_source_root_hint(&Self::cx(cx), ext)
-    }
-
-    fn model_matches(&self, models: &Self::Models, id: ProjectModelId, path: &str) -> bool {
-        id == self.model.id() && models.slot.matches(path)
-    }
-
-    fn model_references(&self, id: ProjectModelId, path: &RepoPath, bytes: &[u8]) -> Vec<RepoPath> {
-        if id == self.model.id() {
-            self.model
-                .referenced_manifests(path, bytes)
-                .into_iter()
-                .filter(|p| crate::paths::in_repo_scope(p))
-                .collect()
-        } else {
-            Vec::new()
-        }
-    }
-
-    fn model_insert_manifest(
-        &self,
-        models: &mut Self::Models,
-        owners: &BTreeSet<ProjectModelId>,
-        path: RepoPath,
-        bytes: Arc<[u8]>,
-    ) -> BTreeSet<ProjectModelId> {
-        models.sources.insert(path.clone(), bytes);
-        let mut changed = BTreeSet::new();
-        if owners.contains(&self.model.id()) && models.slot.insert_manifest(&models.sources, &path)
-        {
-            changed.insert(self.model.id());
-        }
-        changed
-    }
-
-    fn model_remove_manifest(
-        &self,
-        models: &mut Self::Models,
-        owners: &BTreeSet<ProjectModelId>,
-        path: &str,
-    ) -> BTreeSet<ProjectModelId> {
-        models.sources.remove(path);
-        let mut changed = BTreeSet::new();
-        if owners.contains(&self.model.id()) && models.slot.remove_manifest(path) {
-            changed.insert(self.model.id());
-        }
-        changed
-    }
-
-    fn model_fingerprint(&self, models: &Self::Models, _: ProjectModelId) -> [u8; 32] {
-        models.slot.fingerprint()
-    }
-
-    fn model_project_name(
-        &self,
-        models: &Self::Models,
-        enabled: &BTreeSet<ProjectModelId>,
-    ) -> Option<String> {
-        enabled
-            .contains(&self.model.id())
-            .then(|| models.slot.project_name().map(|c| c.name))
-            .flatten()
-    }
-
-    fn model_build_units(
-        &self,
-        models: &Self::Models,
-        enabled: &BTreeSet<ProjectModelId>,
-    ) -> Vec<CoreBuildUnit> {
-        if enabled.contains(&self.model.id()) {
-            models.slot.build_units()
-        } else {
-            Vec::new()
-        }
-    }
-
-    fn model_conventions(
-        &self,
-        models: &Self::Models,
-        enabled: &BTreeSet<ProjectModelId>,
-    ) -> Vec<Conventions> {
-        enabled
-            .contains(&self.model.id())
-            .then(|| models.slot.conventions())
-            .into_iter()
-            .collect()
-    }
-
-    fn model_issues<'a>(
-        &self,
-        models: &'a Self::Models,
-        enabled: &'a BTreeSet<ProjectModelId>,
-    ) -> Vec<&'a ManifestIssue> {
-        if enabled.contains(&self.model.id()) {
-            models.slot.issues().iter().collect()
-        } else {
-            Vec::new()
-        }
-    }
 }

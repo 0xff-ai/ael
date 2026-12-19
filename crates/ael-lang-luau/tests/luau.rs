@@ -1,11 +1,17 @@
-use std::path::Path;
+use std::{path::Path, sync::LazyLock};
 
-use ael_ast::{SymbolIndex, SymbolKind::*};
+use ael_ast::{Registry, RegistryBuilder, SymbolIndex, SymbolKind::*};
 use rstest::rstest;
+
+static REGISTRY: LazyLock<Registry> = LazyLock::new(|| {
+    let mut b = RegistryBuilder::new();
+    ael_lang_luau::register(&mut b);
+    b.build()
+});
 
 macro_rules! index_with {
     ($($file:expr => $body:expr),+ $(,)?) => {{
-        let mut index = SymbolIndex::new(ael_lang_luau::registry());
+        let mut index = SymbolIndex::new(&REGISTRY);
         $(index.insert($file, $body);)+
         index
     }};
@@ -26,11 +32,11 @@ end
 function Utility.run() end
 function Utility:step(dt) end
 local function test_movement() end"#;
-    let labels = ael_lang_luau::registry().extract_labels(path, src);
+    let labels = REGISTRY.extract_labels(path, src);
     assert_eq!(labels.len(), 1);
     assert_eq!(labels[0].tag, "helper");
     assert!(labels[0].scope_hash.is_some());
-    let symbols = ael_lang_luau::registry().extract_symbols(path, src);
+    let symbols = REGISTRY.extract_symbols(path, src);
     let mut decls = symbols.iter().filter(|s| s.as_decl().is_some());
     for (name, kind, public) in [
         ("Utility", Static, false),
@@ -54,7 +60,7 @@ local function test_movement() end"#;
 
 #[test]
 fn luau_module_precedence() {
-    let mut index = SymbolIndex::new(ael_lang_luau::registry());
+    let mut index = SymbolIndex::new(&REGISTRY);
     let caller = "src/systems/movement.lua";
     index.insert(caller, r#"local deep = require("../shared/deep")"#);
     let candidates = [

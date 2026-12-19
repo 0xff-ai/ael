@@ -2,8 +2,9 @@
 
 use std::path::Path;
 
-use ael_ast::{DirSource, ProbeStatus, RepoPath, SourceEntry, SourceSet, normalize_repo_path};
-use ael_langs::SymbolIndex;
+use ael_ast::{
+    DirSource, ProbeStatus, RepoPath, SourceEntry, SourceSet, SymbolIndex, normalize_repo_path,
+};
 use serde::{Deserialize, Serialize};
 
 /// A build/package unit discovered from repository manifests.

@@ -1,8 +1,7 @@
 use std::collections::BTreeSet;
 
 use crate::support::TestRepo;
-use ael_ast::IndexConfig;
-use ael_langs::SymbolIndex;
+use ael_ast::{IndexConfig, SymbolIndex};
 
 #[rstest::rstest]
 fn cargo_names(#[values(true, false)] manifest_first: bool) {

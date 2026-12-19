@@ -26,8 +26,7 @@ fn core_reference(kind: &str, name: &str) -> bool {
         || name.starts_with("tree_sitter_")
         || name.starts_with("ael_lang_")
         || name == "ael_project_npm"
-        || (name.ends_with("Model") || name.ends_with("Lang"))
-            && !matches!(name, "ProjectModel" | "SinglePackWithModel")
+        || (name.ends_with("Model") || name.ends_with("Lang")) && name != "ProjectModel"
 }
 
 fn consumer_reference(node: Node<'_>, src: &str, name: &str) -> bool {
@@ -177,8 +176,8 @@ fn language_boundaries_and_pack_crate_isolation() {
     assert!(
         catalog_deps
             .iter()
-            .all(|d| d == "ael-ast" || d == "ael-project-npm" || d.starts_with("ael-lang-")),
-        "ael-langs must depend only on ael-ast, ael-project-npm, and ael-lang-*: {catalog_deps:?}"
+            .all(|d| d == "ael-ast" || d.starts_with("ael-lang-")),
+        "ael-langs must depend only on ael-ast and ael-lang-*: {catalog_deps:?}"
     );
 
     assert!(

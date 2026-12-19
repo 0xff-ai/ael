@@ -1,8 +1,7 @@
 use std::path::Path;
 
 use crate::support::TestRepo;
-use ael_ast::{FileUpdate, FileUpdateMode, IndexConfig};
-use ael_langs::SymbolIndex;
+use ael_ast::{FileUpdate, FileUpdateMode, IndexConfig, SymbolIndex};
 use rstest::rstest;
 
 pub(super) fn targets(index: &SymbolIndex, file: &str) -> Vec<Vec<String>> {

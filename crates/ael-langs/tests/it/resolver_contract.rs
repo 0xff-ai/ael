@@ -3,7 +3,6 @@ use ael_ast::{
     resolve::{FileFlags, Tier},
     *,
 };
-use ael_langs::SymbolIndex;
 use rstest::rstest;
 
 #[rstest]

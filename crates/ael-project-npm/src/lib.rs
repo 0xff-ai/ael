@@ -8,7 +8,8 @@ use serde_json::Value;
 
 use ael_ast::RepoPath;
 use ael_ast::core::{
-    CoreBuildUnit, ModelLoad, NameCandidate, ProjectModel, ProjectModelId, UnitInclusion,
+    CoreBuildUnit, ModelLoad, NameCandidate, ProjectModel, ProjectModelId, RegistryBuilder,
+    UnitInclusion,
 };
 use ael_ast::project_model::{
     LoadInput,
@@ -20,6 +21,10 @@ pub const VALUE_FIELDS: &[&str] = &["source", "module", "main", "types"];
 pub const TYPE_FIELDS: &[&str] = &["types", "typings", "source", "module", "main"];
 
 pub const NPM_MODEL_ID: ProjectModelId = ProjectModelId::new("npm");
+
+pub fn register(b: &mut RegistryBuilder) {
+    b.model(NpmModel);
+}
 
 #[derive(Clone, Default)]
 pub struct NpmModel;

@@ -6,8 +6,7 @@ use std::path::Path;
 
 use ael_ast::CoreFileView;
 use ael_ast::paths::dir_of;
-use ael_ast::{ImportMention, SymbolSpan, normalize_repo_path};
-use ael_langs::SymbolIndex;
+use ael_ast::{ImportMention, SymbolIndex, SymbolSpan, normalize_repo_path};
 use serde::{Deserialize, Serialize};
 
 use crate::bound::BoundWorkspace;

@@ -4,9 +4,8 @@ use std::collections::BTreeSet;
 use std::path::Path;
 
 use ael_ast::paths::{enclosing_dirs, escape_glob_path};
-use ael_ast::{DirSource, EffectiveConventions, IgnoreFilter, RepoPath, SourceSet};
+use ael_ast::{DirSource, EffectiveConventions, IgnoreFilter, RepoPath, SourceSet, SymbolIndex};
 use ael_kcl::{InitReport, init_workspace};
-use ael_langs::SymbolIndex;
 use ael_model::PackId;
 use anyhow::Result;
 

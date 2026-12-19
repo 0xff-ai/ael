@@ -1,5 +1,6 @@
 //! Typed project-model contract, per-file memoized manifest store, and transitive closure helpers.
 
+use std::any::{Any, TypeId};
 use std::collections::{BTreeMap, BTreeSet, VecDeque, btree_map::Entry};
 use std::sync::{Arc, OnceLock};
 
@@ -420,6 +421,184 @@ impl<M: ProjectModel> ModelSlot<M> {
             }
         }
         self.files.0.retain(|p, _| self.wanted.contains(p));
+    }
+}
+
+/// Heterogeneous container of registered [`ProjectModel`] slots, keyed by open ID and
+/// looked up with compile-time type safety via [`Self::get`].
+#[derive(Default)]
+pub struct ModelStore {
+    sources: ManifestSet,
+    slots: BTreeMap<ProjectModelId, Box<dyn ModelOps>>,
+    types: BTreeMap<TypeId, ProjectModelId>,
+}
+
+impl Clone for ModelStore {
+    fn clone(&self) -> Self {
+        Self {
+            sources: self.sources.clone(),
+            slots: self
+                .slots
+                .iter()
+                .map(|(&id, slot)| (id, slot.clone_box()))
+                .collect(),
+            types: self.types.clone(),
+        }
+    }
+}
+
+impl ModelStore {
+    pub fn register<M: ProjectModel>(&mut self, model: M) {
+        let id = model.id();
+        self.types.insert(TypeId::of::<M>(), id);
+        self.slots.insert(id, Box::new(ModelSlot::new(model)));
+    }
+
+    pub fn get<M: ProjectModel>(&self) -> &ModelLoad<M::Loaded> {
+        let id = self.types.get(&TypeId::of::<M>()).unwrap_or_else(|| {
+            panic!(
+                "project model `{}` is not registered",
+                std::any::type_name::<M>()
+            )
+        });
+        self.slots[id]
+            .as_any()
+            .downcast_ref::<ModelSlot<M>>()
+            .expect("project model slot type mismatch")
+            .loaded()
+    }
+
+    pub fn matches(&self, id: ProjectModelId, path: &str) -> bool {
+        self.slots.get(&id).is_some_and(|slot| slot.matches(path))
+    }
+
+    pub fn references(&self, id: ProjectModelId, path: &RepoPath, bytes: &[u8]) -> Vec<RepoPath> {
+        self.slots
+            .get(&id)
+            .map(|slot| slot.references(path, bytes))
+            .unwrap_or_default()
+    }
+
+    pub fn insert_manifest(
+        &mut self,
+        owners: &BTreeSet<ProjectModelId>,
+        path: RepoPath,
+        bytes: Arc<[u8]>,
+    ) -> BTreeSet<ProjectModelId> {
+        self.sources.insert(path.clone(), bytes);
+        let mut changed = BTreeSet::new();
+        for &id in owners {
+            if let Some(slot) = self.slots.get_mut(&id)
+                && slot.insert_manifest(&self.sources, &path)
+            {
+                changed.insert(id);
+            }
+        }
+        changed
+    }
+
+    pub fn remove_manifest(
+        &mut self,
+        owners: &BTreeSet<ProjectModelId>,
+        path: &str,
+    ) -> BTreeSet<ProjectModelId> {
+        self.sources.remove(path);
+        let mut changed = BTreeSet::new();
+        for &id in owners {
+            if let Some(slot) = self.slots.get_mut(&id)
+                && slot.remove_manifest(path)
+            {
+                changed.insert(id);
+            }
+        }
+        changed
+    }
+
+    pub fn fingerprint(&self, id: ProjectModelId) -> [u8; 32] {
+        self.slots
+            .get(&id)
+            .map_or([0; 32], |slot| slot.fingerprint())
+    }
+
+    pub fn project_name(&self, enabled: &BTreeSet<ProjectModelId>) -> Option<String> {
+        enabled
+            .iter()
+            .filter_map(|id| self.slots.get(id)?.project_name())
+            .min_by_key(|c| c.priority)
+            .map(|c| c.name)
+    }
+
+    pub fn build_units(&self, enabled: &BTreeSet<ProjectModelId>) -> Vec<CoreBuildUnit> {
+        enabled
+            .iter()
+            .filter_map(|id| self.slots.get(id))
+            .flat_map(|slot| slot.build_units())
+            .collect()
+    }
+
+    pub fn conventions(&self, enabled: &BTreeSet<ProjectModelId>) -> Vec<Conventions> {
+        enabled
+            .iter()
+            .filter_map(|id| self.slots.get(id).map(|slot| slot.conventions()))
+            .collect()
+    }
+
+    pub fn issues<'a>(&'a self, enabled: &'a BTreeSet<ProjectModelId>) -> Vec<&'a ManifestIssue> {
+        enabled
+            .iter()
+            .filter_map(|id| self.slots.get(id))
+            .flat_map(|slot| slot.issues())
+            .collect()
+    }
+}
+
+trait ModelOps: Send + Sync {
+    fn clone_box(&self) -> Box<dyn ModelOps>;
+    fn as_any(&self) -> &dyn Any;
+    fn matches(&self, path: &str) -> bool;
+    fn references(&self, path: &RepoPath, bytes: &[u8]) -> Vec<RepoPath>;
+    fn insert_manifest(&mut self, sources: &ManifestSet, path: &RepoPath) -> bool;
+    fn remove_manifest(&mut self, path: &str) -> bool;
+    fn fingerprint(&self) -> [u8; 32];
+    fn project_name(&self) -> Option<NameCandidate>;
+    fn build_units(&self) -> Vec<CoreBuildUnit>;
+    fn conventions(&self) -> Conventions;
+    fn issues(&self) -> &[ManifestIssue];
+}
+
+impl<M: ProjectModel> ModelOps for ModelSlot<M> {
+    fn clone_box(&self) -> Box<dyn ModelOps> {
+        Box::new(self.clone())
+    }
+    fn as_any(&self) -> &dyn Any {
+        self
+    }
+    fn matches(&self, path: &str) -> bool {
+        ModelSlot::matches(self, path)
+    }
+    fn references(&self, path: &RepoPath, bytes: &[u8]) -> Vec<RepoPath> {
+        ModelSlot::references(self, path, bytes)
+    }
+    fn insert_manifest(&mut self, sources: &ManifestSet, path: &RepoPath) -> bool {
+        ModelSlot::insert_manifest(self, sources, path)
+    }
+    fn remove_manifest(&mut self, path: &str) -> bool {
+        ModelSlot::remove_manifest(self, path)
+    }
+    fn fingerprint(&self) -> [u8; 32] {
+        ModelSlot::fingerprint(self)
+    }
+    fn project_name(&self) -> Option<NameCandidate> {
+        ModelSlot::project_name(self)
+    }
+    fn build_units(&self) -> Vec<CoreBuildUnit> {
+        ModelSlot::build_units(self)
+    }
+    fn conventions(&self) -> Conventions {
+        ModelSlot::conventions(self)
+    }
+    fn issues(&self) -> &[ManifestIssue] {
+        ModelSlot::issues(self)
     }
 }
 
