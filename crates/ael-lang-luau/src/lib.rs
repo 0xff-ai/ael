@@ -68,9 +68,8 @@ fn extract(
         source,
     );
     let test_file = path_is_test_or_bench(path);
-    let src = source.as_bytes();
     tree.root_node()
-        .for_each_match(&QUERY, src, |tag, captures| {
+        .for_each_match(&QUERY, source, |tag, captures| {
             let node = captures[0].node;
             match tag {
                 "require" => {
@@ -114,7 +113,7 @@ fn extract(
                 "type_alias" => {
                     let Some(name) = node
                         .child_by_field_name("name")
-                        .and_then(|n| n.first_descendant_text("identifier", src))
+                        .and_then(|n| n.first_descendant_text("identifier", source))
                     else {
                         return;
                     };
@@ -122,7 +121,7 @@ fn extract(
                     out.push_decl(
                         DeclSpec::new(node, DeclKind::TypeAlias, name)
                             .public(starts_with(node, "export") && !name.starts_with('_'))
-                            .signature(node.header_before(src, equals)),
+                            .signature(node.header_before(source, equals)),
                     );
                 }
                 "function" => {
@@ -181,7 +180,7 @@ fn local_signature(node: Node<'_>, ident: Node<'_>, source: &str) -> Option<Stri
         position += 1;
     }
     if position == 0 && end == list.end_byte() {
-        return node.header_before(source.as_bytes(), None);
+        return node.header_before(source, None);
     }
     let binding = source[ident.start_byte()..end].trim_end();
     let value = std::iter::successors(list.next_named_sibling(), Node::next_named_sibling)
@@ -236,7 +235,7 @@ fn function<'a>(node: Node<'a>, source: &'a str, test_file: bool) -> Option<Decl
             .qualified(parts.join("::"))
             .public(!starts_with(node, "local") && !name.starts_with('_'))
             .test(test_file || name.starts_with("test_"))
-            .signature(node.header_before(source.as_bytes(), body)),
+            .signature(node.header_before(source, body)),
     )
 }
 

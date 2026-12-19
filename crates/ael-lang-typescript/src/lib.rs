@@ -161,7 +161,7 @@ enum ImportForm {
 
 struct TsExtractor<'a> {
     ids: &'a TsKindIds,
-    src: &'a [u8],
+    src: &'a str,
     require_scopes: RequireScopes,
     functions: BTreeSet<String>,
     out: SpanBuilder<'a>,
@@ -265,7 +265,7 @@ impl<'a> TsExtractor<'a> {
                     let func_kind = func.kind_id();
                     if func_kind == ids.import_expr {
                         self.emit_import(node, first_arg, ImportForm::DynamicImport);
-                    } else if func_kind == ids.identifier && &src[func.byte_range()] == b"require" {
+                    } else if func_kind == ids.identifier && func.text(src) == "require" {
                         self.emit_import(node, first_arg, ImportForm::RequireCall);
                     }
                 }
@@ -286,9 +286,7 @@ impl<'a> TsExtractor<'a> {
         let Some(name_node) = node.field_kind("name", expected_name_kind) else {
             return;
         };
-        let Ok(name) = name_node.utf8_text(self.src) else {
-            return;
-        };
+        let name = name_node.text(self.src);
         if kind == DeclKind::Function {
             self.functions.insert(name.to_owned());
         }
@@ -330,7 +328,7 @@ fn extract_symbols(
     let mut out = SpanBuilder::new(syntax, path, ts_module(path), source);
     let path_is_test = META.is_test_path(path);
     out.test_verifiers_only = path_is_test;
-    let src = source.as_bytes();
+    let src = source;
     let mut extractor = TsExtractor {
         ids,
         src,
@@ -345,7 +343,7 @@ fn extract_symbols(
         if kind_id == ids.import_statement {
             if let Some(source_node) = stmt.field_kind("source", ids.string) {
                 extractor.emit_import(stmt, source_node, ImportForm::Statement);
-            } else if memchr::memmem::find(&src[stmt.byte_range()], b"require").is_some() {
+            } else if memchr::memmem::find(stmt.text(src).as_bytes(), b"require").is_some() {
                 extractor.scan_nested_calls(stmt, false, false);
             }
             continue;
@@ -363,7 +361,7 @@ fn extract_symbols(
             extractor.extract_top_decl(stmt, false);
         }
 
-        let slice = &src[stmt.byte_range()];
+        let slice = stmt.text(src).as_bytes();
         let has_require = memchr::memmem::find(slice, b"require").is_some();
         let has_import = memchr::memmem::find(slice, b"import").is_some();
         let scan_calls = has_require || has_import;
@@ -535,7 +533,7 @@ impl<'a> ImportResolveCtx<'a> {
     }
 }
 
-fn named_binding(node: Node<'_>, src: &[u8]) -> Option<Binding> {
+fn named_binding(node: Node<'_>, src: &str) -> Option<Binding> {
     let name = node.child_by_field_name("name")?;
     let alias = node.child_by_field_name("alias").unwrap_or(name);
     Some(Binding {
@@ -545,7 +543,7 @@ fn named_binding(node: Node<'_>, src: &[u8]) -> Option<Binding> {
     })
 }
 
-fn ts_exports(node: Node<'_>, src: &[u8]) -> Option<TypeScriptExports> {
+fn ts_exports(node: Node<'_>, src: &str) -> Option<TypeScriptExports> {
     for child in node.named_child_iter() {
         let names = match child.kind() {
             "export_clause" => child
@@ -564,7 +562,7 @@ fn ts_exports(node: Node<'_>, src: &[u8]) -> Option<TypeScriptExports> {
     None
 }
 
-fn ts_imports(node: Node<'_>, src: &[u8], mut named: Option<&mut Vec<String>>) -> Vec<Binding> {
+fn ts_imports(node: Node<'_>, src: &str, mut named: Option<&mut Vec<String>>) -> Vec<Binding> {
     let mut imports = Vec::new();
     let Some(clause) = node
         .named_child_iter()
@@ -602,7 +600,7 @@ fn ts_imports(node: Node<'_>, src: &[u8], mut named: Option<&mut Vec<String>>) -
     imports
 }
 
-fn ts_statement_is_type_only(node: Node<'_>, src: &[u8]) -> bool {
+fn ts_statement_is_type_only(node: Node<'_>, src: &str) -> bool {
     if has_keyword(node, src, "type") {
         return true;
     }
@@ -642,11 +640,11 @@ fn is_ts_import_type(mut node: Node<'_>) -> bool {
     false
 }
 
-fn ts_export_name(node: Node<'_>, src: &[u8]) -> Option<String> {
+fn ts_export_name(node: Node<'_>, src: &str) -> Option<String> {
     if node.kind() == "string" {
         ts_module_specifier(node, src)
     } else {
-        Some(node.utf8_text(src).ok()?.to_owned())
+        Some(node.text(src).to_owned())
     }
 }
 
@@ -674,7 +672,7 @@ pub struct TypeScriptModule {
 }
 
 impl TypeScriptModule {
-    fn extract(root: Node<'_>, file: &str, src: &[u8]) -> Self {
+    fn extract(root: Node<'_>, file: &str, src: &str) -> Self {
         let explicit_esm = matches!(
             Path::new(file).extension().and_then(|ext| ext.to_str()),
             Some("mjs" | "mts")
@@ -757,7 +755,7 @@ impl TypeScriptModule {
                     .child_by_field_name("value")
                     .map(unwrap_transparent_ts_expr)
                     .filter(|value| value.kind() == "identifier")
-                    .and_then(|value| value.utf8_text(src).ok())
+                    .map(|value| value.text(src))
                     .filter(|name| imports.contains_key(*name))
                     .or_else(|| ts_decl_names(node.child_by_field_name("declaration")?, src).next())
                     .map(str::to_owned);
@@ -822,11 +820,11 @@ fn unwrap_transparent_ts_expr(mut node: Node<'_>) -> Node<'_> {
     }
 }
 
-fn ts_module_source(node: Node<'_>, src: &[u8]) -> Option<String> {
+fn ts_module_source(node: Node<'_>, src: &str) -> Option<String> {
     ts_module_specifier(node.child_by_field_name("source")?, src)
 }
 
-fn ts_module_specifier(node: Node<'_>, src: &[u8]) -> Option<String> {
+fn ts_module_specifier(node: Node<'_>, src: &str) -> Option<String> {
     if node.has_error() {
         return None;
     }
@@ -837,7 +835,7 @@ fn ts_module_specifier(node: Node<'_>, src: &[u8]) -> Option<String> {
     {
         return None;
     }
-    let text = node.utf8_text(src).ok()?;
+    let text = node.text(src);
     let raw = text.get(1..text.len().checked_sub(1)?)?;
     if !raw.contains(['\\', '\r']) {
         return Some(raw.to_owned());
@@ -911,7 +909,7 @@ fn ts_relative_target(dir: &str, spec: &str) -> Option<String> {
 
 fn ts_decl_names<'src, 'tree>(
     node: Node<'tree>,
-    src: &'src [u8],
+    src: &'src str,
 ) -> impl Iterator<Item = &'src str> + use<'src, 'tree> {
     let mut pending = vec![node];
     std::iter::from_fn(move || {
@@ -928,7 +926,7 @@ fn ts_decl_names<'src, 'tree>(
                     continue;
                 }
                 "identifier" | "type_identifier" | "shorthand_property_identifier_pattern" => {
-                    return node.utf8_text(src).ok();
+                    return Some(node.text(src));
                 }
                 "pair_pattern" => node.child_by_field_name("value"),
                 "assignment_pattern" | "object_assignment_pattern" => {
@@ -954,7 +952,7 @@ struct RequireScopes {
 }
 
 impl RequireScopes {
-    fn shadows(&mut self, mut inner: Node<'_>, src: &[u8]) -> bool {
+    fn shadows(&mut self, mut inner: Node<'_>, src: &str) -> bool {
         while let Some(scope) = inner.parent() {
             let shadowed = match scope.kind() {
                 "statement_block" | "switch_body" | "program" => {
@@ -993,7 +991,7 @@ impl RequireScopes {
         false
     }
 
-    fn has_hoisted_require(&mut self, scope: Node<'_>, src: &[u8]) -> bool {
+    fn has_hoisted_require(&mut self, scope: Node<'_>, src: &str) -> bool {
         *self.hoisted.entry(scope.id()).or_insert_with(|| {
             // `var` crosses statement blocks and loops up to its enclosing variable scope.
             let mut pending = vec![scope];
@@ -1033,7 +1031,7 @@ fn ts_function_scope(node: Node<'_>) -> bool {
     )
 }
 
-fn shadows_require(node: Node<'_>, src: &[u8]) -> bool {
+fn shadows_require(node: Node<'_>, src: &str) -> bool {
     node.named_child_iter().any(|decl| {
         if !ts_binds_require(decl.child_by_field_name("name"), src) {
             return false;
@@ -1043,22 +1041,21 @@ fn shadows_require(node: Node<'_>, src: &[u8]) -> bool {
         };
         !value
             .child_by_field_name("function")
-            .and_then(|f| f.utf8_text(src).ok())
-            .is_some_and(|f| f.rsplit('.').next() == Some("createRequire"))
+            .is_some_and(|f| f.text(src).rsplit('.').next() == Some("createRequire"))
     })
 }
 
-fn ts_binds_require(node: Option<Node<'_>>, src: &[u8]) -> bool {
+fn ts_binds_require(node: Option<Node<'_>>, src: &str) -> bool {
     node.is_some_and(|node| ts_decl_names(node, src).any(|name| name == "require"))
 }
 
-fn ts_for_in_binds_require(node: Node<'_>, src: &[u8], declaration_kinds: &[&str]) -> bool {
+fn ts_for_in_binds_require(node: Node<'_>, src: &str, declaration_kinds: &[&str]) -> bool {
     node.child_by_field_name("kind")
         .is_some_and(|kind| declaration_kinds.contains(&kind.kind()))
         && ts_binds_require(node.child_by_field_name("left"), src)
 }
 
-fn ts_scope_declares_require(scope: Node<'_>, src: &[u8]) -> bool {
+fn ts_scope_declares_require(scope: Node<'_>, src: &str) -> bool {
     scope.named_child_iter().any(|stmt| {
         let declaration = match stmt.kind() {
             "export_statement" => stmt.child_by_field_name("declaration").unwrap_or(stmt),
@@ -1520,10 +1517,7 @@ fn extract_ts_var_decl(
 ) {
     let src = out.source();
     let is_const = node.kind() == "lexical_declaration"
-        && node
-            .child(0)
-            .and_then(|kw| kw.utf8_text(src).ok())
-            .is_some_and(|kw| kw == "const");
+        && node.child(0).is_some_and(|kw| kw.text(src) == "const");
 
     for child in node.named_child_iter() {
         if child.kind() != "variable_declarator" {
@@ -1535,9 +1529,7 @@ fn extract_ts_var_decl(
         else {
             continue;
         };
-        let Ok(name) = name_node.utf8_text(src) else {
-            continue;
-        };
+        let name = name_node.text(src);
         let val = child.child_by_field_name("value");
         let (kind, body) =
             if let Some(value) = val.and_then(|v| ts_callable_initializer(v, src, functions)) {
@@ -1561,10 +1553,10 @@ fn class_member<'a>(
     name_node: Option<Node<'a>>,
     class_name: &str,
     exported: bool,
-    src: &'a [u8],
+    src: &'a str,
     method: bool,
 ) -> Option<DeclSpec<'a>> {
-    let name = name_node?.utf8_text(src).ok()?;
+    let name = name_node?.text(src);
     let private = name.starts_with('#')
         || member.has_child_eq(src, "accessibility_modifier", "private")
         || member.has_child_eq(src, "accessibility_modifier", "protected");
@@ -1594,10 +1586,9 @@ fn class_member<'a>(
     )
 }
 
-fn has_keyword(node: Node<'_>, src: &[u8], kw: &str) -> bool {
-    let kw = kw.as_bytes();
+fn has_keyword(node: Node<'_>, src: &str, kw: &str) -> bool {
     node.child_iter()
-        .any(|c| !c.is_named() && &src[c.byte_range()] == kw)
+        .any(|c| !c.is_named() && c.text(src) == kw)
 }
 
 fn is_ts_fn_expr(node: Node<'_>) -> bool {
@@ -1611,7 +1602,7 @@ fn is_ts_fn_expr(node: Node<'_>) -> bool {
 // Member calls such as items.map(callback) usually produce data instead.
 fn ts_callable_initializer<'tree>(
     value: Node<'tree>,
-    src: &[u8],
+    src: &str,
     functions: &BTreeSet<String>,
 ) -> Option<Node<'tree>> {
     let mut node = unwrap_transparent_ts_expr(value);
@@ -1627,12 +1618,11 @@ fn ts_callable_initializer<'tree>(
         }
         node = unwrap_transparent_ts_expr(args.first_named()?);
     }
-    (is_ts_fn_expr(node)
-        || (node.kind() == "identifier" && functions.contains(node.utf8_text(src).ok()?)))
-    .then_some(node)
+    (is_ts_fn_expr(node) || (node.kind() == "identifier" && functions.contains(node.text(src))))
+        .then_some(node)
 }
 
-fn ts_effect_or_function<'a>(node: Node<'a>, src: &[u8]) -> Option<Node<'a>> {
+fn ts_effect_or_function<'a>(node: Node<'a>, src: &str) -> Option<Node<'a>> {
     if is_ts_fn_expr(node) {
         return Some(node);
     }
@@ -1646,15 +1636,10 @@ fn ts_effect_or_function<'a>(node: Node<'a>, src: &[u8]) -> Option<Node<'a>> {
     } else {
         callee
     };
-    if member.kind() != "member_expression"
-        || member.child_by_field_name("object")?.utf8_text(src).ok()? != "Effect"
-    {
+    if member.kind() != "member_expression" || member.field_str("object", src)? != "Effect" {
         return None;
     }
-    let property = member
-        .child_by_field_name("property")?
-        .utf8_text(src)
-        .ok()?;
+    let property = member.field_str("property", src)?;
     if property != "fn" && (curried || property != "fnUntraced") {
         return None;
     }
@@ -1677,12 +1662,12 @@ fn ts_effect_or_function<'a>(node: Node<'a>, src: &[u8]) -> Option<Node<'a>> {
     is_ts_fn_expr(body).then_some(body)
 }
 
-fn ts_member_chain<'a>(mut node: Node<'_>, src: &'a [u8]) -> Option<Vec<&'a str>> {
+fn ts_member_chain<'a>(mut node: Node<'_>, src: &'a str) -> Option<Vec<&'a str>> {
     let mut parts = Vec::new();
     loop {
         match node.kind() {
             "identifier" => {
-                parts.push(node.utf8_text(src).ok()?);
+                parts.push(node.text(src));
                 parts.reverse();
                 return Some(parts);
             }
@@ -1691,7 +1676,7 @@ fn ts_member_chain<'a>(mut node: Node<'_>, src: &'a [u8]) -> Option<Vec<&'a str>
                 if prop.kind() != "property_identifier" {
                     return None;
                 }
-                parts.push(prop.utf8_text(src).ok()?);
+                parts.push(prop.text(src));
                 node = node.child_by_field_name("object")?;
             }
             _ => return None,
@@ -1725,7 +1710,7 @@ fn is_ts_test_callee(chain: &[&str]) -> bool {
     }
 }
 
-fn is_ts_suite_callee(func: Node<'_>, src: &[u8]) -> bool {
+fn is_ts_suite_callee(func: Node<'_>, src: &str) -> bool {
     if let Some(chain) = ts_member_chain(func, src) {
         return match chain.as_slice() {
             ["describe", rest @ ..] => valid_ts_modifiers(rest, false),
@@ -1751,7 +1736,7 @@ fn extract_ts_test_call(
     if !ts_member_chain(call_fn, src).is_some_and(|chain| is_ts_test_callee(&chain)) {
         return;
     }
-    let leaf = slugify_ts_test_name(strip_quotes(test_name.utf8_text(src).unwrap()));
+    let leaf = slugify_ts_test_name(strip_quotes(test_name.text(src)));
     if leaf.is_empty() {
         return;
     }
@@ -1768,7 +1753,7 @@ fn extract_ts_test_call(
             && let Some(first_str) = args
                 .first_named()
                 .filter(|n| n.kind() == "string")
-                .and_then(|n| n.utf8_text(src).ok())
+                .map(|n| n.text(src))
         {
             let slug = slugify_ts_test_name(strip_quotes(first_str));
             if !slug.is_empty() {
@@ -2039,7 +2024,7 @@ impl core::Language for TypeScriptLang {
                 let spans = extract_symbols(path, source, tree, syntax, kinds);
                 (
                     spans,
-                    TypeScriptModule::extract(tree.root_node(), file, source.as_bytes()),
+                    TypeScriptModule::extract(tree.root_node(), file, source),
                 )
             },
         )

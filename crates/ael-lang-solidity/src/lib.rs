@@ -89,10 +89,9 @@ fn extract_symbols(
     let mut out = SpanBuilder::new(syntax, path, module, source);
 
     let path_is_test = META.is_test_path(path);
-    let src = source.as_bytes();
 
     tree.root_node()
-        .for_each_match(&QUERY, src, |tag, captures| {
+        .for_each_match(&QUERY, source, |tag, captures| {
             let node = captures[0].node;
             let operand = captures.get(1).map(|cap| cap.node);
             if tag == "import" {
@@ -113,7 +112,7 @@ fn extract_symbols(
 
             use DeclKind::*;
             use SolidityScope::{Container, File};
-            let keyword = |word| node.has_child_eq(src, word, word);
+            let keyword = |word| node.has_child_eq(source, word, word);
             let name = match tag {
                 "constructor" => "constructor",
                 "fallback_receive" if keyword("receive") => "receive",
@@ -145,7 +144,7 @@ fn extract_symbols(
                 if let Some(parent) = owner.field_str("name", source) {
                     decl = decl.qualified(format!("{parent}::{name}"));
                 }
-                let visibility = |word| node.has_child_eq(src, "visibility", word);
+                let visibility = |word| node.has_child_eq(source, "visibility", word);
                 decl = match tag {
                     "function" => {
                         let api = owner.kind() == "interface_declaration"
@@ -161,7 +160,7 @@ fn extract_symbols(
                     }
                     "constructor" => {
                         let internal = keyword("internal");
-                        let abstract_owner = owner.has_child_eq(src, "abstract", "abstract");
+                        let abstract_owner = owner.has_child_eq(source, "abstract", "abstract");
                         decl.public(!path_is_test && !internal && !abstract_owner)
                             .restricted(internal)
                     }
@@ -176,7 +175,7 @@ fn extract_symbols(
                 Const | Static | TypeAlias => None,
                 _ => node.body(),
             };
-            out.push_decl(decl.signature(node.brace_or_semi_signature(src, body)));
+            out.push_decl(decl.signature(node.brace_or_semi_signature(source, body)));
         });
 
     let mut spans = out.finish();

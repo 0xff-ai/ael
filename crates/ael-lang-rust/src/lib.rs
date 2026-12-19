@@ -185,33 +185,33 @@ struct PendingAttrs {
 }
 
 impl PendingAttrs {
-    fn record_attribute_item(&mut self, attr_item: Node<'_>, src: &[u8]) {
+    fn record_attribute_item(&mut self, attr_item: Node<'_>, source: &str) {
         let Some(attr) = attr_item.named_child(0) else {
             return;
         };
         let Some(head) = attr.named_child(0) else {
             return;
         };
-        let head_bytes = &src[head.byte_range()];
-        if head_bytes == b"cfg" {
+        let head_text = head.text(source);
+        if head_text == "cfg" {
             if attr
                 .child_by_field_name("arguments")
-                .is_some_and(|tree| cfg_test_only(tree, src))
+                .is_some_and(|tree| cfg_test_only(tree, source))
             {
                 self.cfg_test = true;
             }
             return;
         }
-        if head_bytes == b"path" {
+        if head_text == "path" {
             if let Some(val) = attr
                 .child_by_field_name("value")
-                .and_then(|v| rust_string(v, src))
+                .and_then(|v| rust_string(v, source))
             {
                 self.mod_path = Some(val);
             }
             return;
         }
-        if is_test_attr_node(head, src) {
+        if is_test_attr_node(head, source) {
             self.is_test = true;
         }
     }
@@ -221,15 +221,12 @@ impl PendingAttrs {
     }
 }
 
-fn is_test_attr_node(path: Node<'_>, src: &[u8]) -> bool {
+fn is_test_attr_node(path: Node<'_>, source: &str) -> bool {
     // Fast path for plain `#[test]` / `#[rstest]` / `#[wasm_bindgen_test]` identifiers.
     if path.child_count() == 0 {
-        return matches!(
-            &src[path.byte_range()],
-            b"test" | b"rstest" | b"wasm_bindgen_test"
-        );
+        return matches!(path.text(source), "test" | "rstest" | "wasm_bindgen_test");
     }
-    let text = use_path(path, src);
+    let text = use_path(path, source);
     let trimmed = text.trim_start_matches("::");
     matches!(
         trimmed,
@@ -251,11 +248,11 @@ struct RustVisibility {
     is_restricted: bool,
 }
 
-fn rust_visibility(node: Node<'_>, src: &[u8], vis_kind: u16) -> RustVisibility {
+fn rust_visibility(node: Node<'_>, source: &str, vis_kind: u16) -> RustVisibility {
     let Some(vis) = node.child_iter().find(|child| child.kind_id() == vis_kind) else {
         return RustVisibility::default();
     };
-    let text = vis.utf8_text(src).unwrap_or_default().trim();
+    let text = vis.text(source).trim();
     let is_any_pub = text.starts_with("pub");
     RustVisibility {
         is_any_pub,
@@ -273,7 +270,7 @@ fn extract(
     let ids = &*RUST_KINDS;
     let base_module = rust_module(path);
     let mut out = SpanBuilder::new(syntax, path, base_module.clone(), source);
-    let src = source.as_bytes();
+    let src = source;
 
     struct ContainerFrame<'tree> {
         children: ChildCursor<'tree>,
@@ -580,7 +577,7 @@ struct ExtractedRustImport<'a> {
     local_name: Option<String>,
 }
 
-fn rust_imports_detailed<'a>(node: Node<'a>, src: &[u8], out: &mut Vec<ExtractedRustImport<'a>>) {
+fn rust_imports_detailed<'a>(node: Node<'a>, src: &str, out: &mut Vec<ExtractedRustImport<'a>>) {
     let mut stack = vec![(node, String::new())];
     while let Some((node, mut prefix)) = stack.pop() {
         match node.kind() {
@@ -605,8 +602,7 @@ fn rust_imports_detailed<'a>(node: Node<'a>, src: &[u8], out: &mut Vec<Extracted
                 prefix.push_str(&use_path(path, src));
                 let raw_path = prefix.strip_suffix("::self").unwrap_or(&prefix).to_owned();
                 let local_name = node
-                    .child_by_field_name("alias")
-                    .and_then(|a| a.utf8_text(src).ok())
+                    .field_str("alias", src)
                     .or_else(|| raw_path.rsplit("::").next())
                     .filter(|s| !s.is_empty() && *s != "_")
                     .map(|s| s.trim_start_matches("r#").to_owned());
@@ -620,7 +616,7 @@ fn rust_imports_detailed<'a>(node: Node<'a>, src: &[u8], out: &mut Vec<Extracted
     }
 }
 
-fn use_path(node: Node<'_>, src: &[u8]) -> String {
+fn use_path(node: Node<'_>, src: &str) -> String {
     let mut path = String::new();
     let mut pending = vec![node];
     while let Some(token) = pending.pop() {
@@ -628,12 +624,7 @@ fn use_path(node: Node<'_>, src: &[u8]) -> String {
             continue;
         }
         if token.child_count() == 0 {
-            path.push_str(
-                token
-                    .utf8_text(src)
-                    .unwrap_or_default()
-                    .trim_start_matches("r#"),
-            );
+            path.push_str(token.text(src).trim_start_matches("r#"));
         } else {
             pending.extend(all_child_nodes(token).into_iter().rev());
         }
@@ -641,8 +632,8 @@ fn use_path(node: Node<'_>, src: &[u8]) -> String {
     path
 }
 
-fn rust_string(node: Node<'_>, src: &[u8]) -> Option<String> {
-    let text = node.utf8_text(src).ok()?;
+fn rust_string(node: Node<'_>, src: &str) -> Option<String> {
+    let text = node.text(src);
     match node.kind() {
         "string_literal" => serde_json::from_str(text).ok(),
         "raw_string_literal" => Some(text.split_once('"')?.1.rsplit_once('"')?.0.into()),
@@ -744,14 +735,10 @@ impl InlineImports<'_, '_> {
                     self.file_import(node, path);
                 }
                 if let Some(body) = node.child_by_field_name("body") {
-                    let next_mod: Rc<str> = Rc::from(
-                        node.child_by_field_name("name")
-                            .and_then(|n| n.utf8_text(src).ok())
-                            .map_or_else(
-                                || frame.module.to_string(),
-                                |name| format!("{}::{name}", frame.module),
-                            ),
-                    );
+                    let next_mod: Rc<str> = Rc::from(node.field_str("name", src).map_or_else(
+                        || frame.module.to_string(),
+                        |name| format!("{}::{name}", frame.module),
+                    ));
                     let is_decl = body.kind_id() == ids.declaration_list;
                     stack.push(WalkFrame::new(body, next_mod, is_decl));
                 }
@@ -773,8 +760,8 @@ impl InlineImports<'_, '_> {
                     continue;
                 }
                 if node
-                    .child_by_field_name("macro")
-                    .is_some_and(|n| &src[n.byte_range()] == b"include")
+                    .field_str("macro", src)
+                    .is_some_and(|name| name == "include")
                     && let Some(path) = node
                         .named_child_iter()
                         .find(|n| n.kind_id() == ids.token_tree)
@@ -830,7 +817,7 @@ impl InlineImports<'_, '_> {
                 }
                 continue;
             } else if kind_id == ids.token_tree {
-                if memchr::memmem::find(&src[node.byte_range()], b"::").is_some() {
+                if memchr::memmem::find(node.text(src).as_bytes(), b"::").is_some() {
                     let module = Rc::clone(&frame.module);
                     self.token_tree(node, &module);
                 }
@@ -857,7 +844,7 @@ impl InlineImports<'_, '_> {
         let src = self.out.source();
         // Retain a resume position for each nested tree without recursing.
         let mut stack = vec![(all_child_nodes(node), 0)];
-        let text = |n: Node<'_>| n.utf8_text(src).unwrap_or_default().trim();
+        let text = |n: Node<'_>| n.text(src).trim();
         while let Some((children, pos)) = stack.last_mut() {
             let i = *pos;
             let Some(&child) = children.get(i) else {
@@ -905,7 +892,7 @@ fn all_child_nodes(node: Node<'_>) -> Vec<Node<'_>> {
     node.child_iter().filter(|n| !n.is_extra()).collect()
 }
 
-fn extract_scoped_rust_path(mut node: Node<'_>, src: &[u8]) -> Option<String> {
+fn extract_scoped_rust_path(mut node: Node<'_>, src: &str) -> Option<String> {
     let mut parts = Vec::new();
     loop {
         let name = match node.kind() {
@@ -917,7 +904,7 @@ fn extract_scoped_rust_path(mut node: Node<'_>, src: &[u8]) -> Option<String> {
             "identifier" | "type_identifier" | "crate" | "super" | "self" | "metavariable" => node,
             _ => return None,
         };
-        let text = name.utf8_text(src).ok()?.trim();
+        let text = name.text(src).trim();
         if !text.is_empty() {
             parts.push(text);
         }
@@ -954,7 +941,7 @@ fn should_emit_inline_rust_path(path: &str) -> bool {
             && !PRIMITIVES.contains(&first))
 }
 
-fn rust_signature(node: Node<'_>, src: &[u8]) -> Option<String> {
+fn rust_signature(node: Node<'_>, src: &str) -> Option<String> {
     let mut omit_ranges = Vec::new();
     if matches!(node.kind(), "function_item" | "function_signature_item")
         && let Some(params) = node.child_by_field_name("parameters")
@@ -966,11 +953,11 @@ fn rust_signature(node: Node<'_>, src: &[u8]) -> Option<String> {
     }
     let header_end = node
         .body()
-        .filter(|b| src.get(b.start_byte()) == Some(&b'{'))
+        .filter(|b| src.as_bytes().get(b.start_byte()) == Some(&b'{'))
         .or_else(|| node.last_child().filter(|child| child.kind() == ";"))
         .map_or(node.end_byte(), |boundary| boundary.start_byte());
     let base = node.start_byte();
-    let header = std::str::from_utf8(&src[base..header_end]).ok()?;
+    let header = src.get(base..header_end)?;
     omit_ranges.sort_unstable();
     let mut spliced = String::with_capacity(header.len());
     let mut cursor = base;
@@ -1017,9 +1004,8 @@ fn collect_by_value_mut_bindings(params: Node<'_>, out: &mut Vec<(usize, usize)>
     }
 }
 
-fn is_non_code_rust_macro(node: Node<'_>, src: &[u8]) -> bool {
-    node.child_by_field_name("macro")
-        .and_then(|n| n.utf8_text(src).ok())
+fn is_non_code_rust_macro(node: Node<'_>, src: &str) -> bool {
+    node.field_str("macro", src)
         .is_some_and(|path| is_non_code_macro_name(path.rsplit("::").next().unwrap().trim()))
 }
 
@@ -1044,15 +1030,13 @@ fn is_non_code_macro_name(name: &str) -> bool {
 
 /// Extract top-level external `mod <name>;` declarations (without inline bodies) from a Rust crate
 /// root (`lib.rs` or `main.rs`) for Cargo target membership tracking.
-fn extract_rust_external_mod_decls(root: Node<'_>, src: &[u8]) -> BTreeSet<String> {
+fn extract_rust_external_mod_decls(root: Node<'_>, src: &str) -> BTreeSet<String> {
     let mut mods = BTreeSet::new();
     for child in root.named_child_iter() {
         if child.kind() == "mod_item"
             && child.child_by_field_name("body").is_none()
             && !has_cfg_test_attribute(child, src)
-            && let Some(name) = child
-                .child_by_field_name("name")
-                .and_then(|n| n.utf8_text(src).ok())
+            && let Some(name) = child.field_str("name", src)
         {
             mods.insert(name.trim().to_string());
         }
@@ -1062,7 +1046,7 @@ fn extract_rust_external_mod_decls(root: Node<'_>, src: &[u8]) -> BTreeSet<Strin
 
 /// Extract identifiers referenced in non-test production code of a Rust file (for bounding
 /// consumer wildcard `use crate::facade::*;` expansion to actually referenced symbols).
-fn extract_rust_used_idents(root: Node<'_>, src: &[u8]) -> BTreeSet<String> {
+fn extract_rust_used_idents(root: Node<'_>, src: &str) -> BTreeSet<String> {
     let mut out = BTreeSet::new();
     let mut stack = vec![root];
     while let Some(node) = stack.pop() {
@@ -1081,10 +1065,9 @@ fn extract_rust_used_idents(root: Node<'_>, src: &[u8]) -> BTreeSet<String> {
                 {
                     continue;
                 }
-                if let Ok(text) = node.utf8_text(src)
-                    && !text.trim().is_empty()
-                {
-                    out.insert(text.trim().to_owned());
+                let text = node.text(src).trim();
+                if !text.is_empty() {
+                    out.insert(text.to_owned());
                 }
             }
             _ => stack.extend(node.named_child_iter()),
@@ -1093,7 +1076,7 @@ fn extract_rust_used_idents(root: Node<'_>, src: &[u8]) -> BTreeSet<String> {
     out
 }
 
-fn skip_item(node: Node<'_>, src: &[u8]) -> bool {
+fn skip_item(node: Node<'_>, src: &str) -> bool {
     match node.kind() {
         "attribute_item"
         | "inner_attribute_item"
@@ -1108,10 +1091,9 @@ fn skip_item(node: Node<'_>, src: &[u8]) -> bool {
     }
 }
 
-fn has_cfg_test_attribute(node: Node<'_>, src: &[u8]) -> bool {
+fn has_cfg_test_attribute(node: Node<'_>, src: &str) -> bool {
     attributes(node).any(|attr| {
-        attr.named_child(0)
-            .is_some_and(|n| n.utf8_text(src) == Ok("cfg"))
+        attr.named_child(0).is_some_and(|n| n.text(src) == "cfg")
             && attr
                 .child_by_field_name("arguments")
                 .is_some_and(|tree| cfg_test_only(tree, src))
@@ -1120,7 +1102,7 @@ fn has_cfg_test_attribute(node: Node<'_>, src: &[u8]) -> bool {
 
 /// Evaluate under test=false. Unknown predicates and excessive nesting cannot
 /// prove exclusion. Only commas at the current token-tree level split operands.
-fn cfg_test_only(tree: Node<'_>, src: &[u8]) -> bool {
+fn cfg_test_only(tree: Node<'_>, src: &str) -> bool {
     let mut values: Vec<Option<bool>> = Vec::new();
     let mut work = vec![(tree, "cfg", 0, None)];
     while let Some((tree, op, depth, start)) = work.pop() {
@@ -1148,13 +1130,10 @@ fn cfg_test_only(tree: Node<'_>, src: &[u8]) -> bool {
         };
         for arg in inner.split(|n| n.kind() == ",").filter(|a| !a.is_empty()) {
             match arg {
-                [n] if n.utf8_text(src) == Ok("test") => values.push(Some(false)),
-                [name, child] if child.kind() == "token_tree" => work.push((
-                    *child,
-                    name.utf8_text(src).unwrap_or_default(),
-                    depth + 1,
-                    None,
-                )),
+                [n] if n.text(src) == "test" => values.push(Some(false)),
+                [name, child] if child.kind() == "token_tree" => {
+                    work.push((*child, name.text(src), depth + 1, None))
+                }
                 _ => values.push(None),
             }
         }
@@ -1162,24 +1141,24 @@ fn cfg_test_only(tree: Node<'_>, src: &[u8]) -> bool {
     values == [Some(false)]
 }
 
-fn has_test_attribute(node: Node<'_>, src: &[u8]) -> bool {
+fn has_test_attribute(node: Node<'_>, src: &str) -> bool {
     attributes(node).any(|attr| {
         attr.named_child(0)
             .is_some_and(|path| is_test_attr_node(path, src))
     })
 }
 
-fn extract_rust_type_ident(node: Node<'_>, src: &[u8]) -> Option<String> {
+fn extract_rust_type_ident(node: Node<'_>, src: &str) -> Option<String> {
     let mut cur = node;
     loop {
         match cur.kind() {
             "type_identifier" | "identifier" => {
-                return cur.utf8_text(src).ok().map(ToOwned::to_owned);
+                return Some(cur.text(src).to_owned());
             }
             "generic_type" => cur = cur.child_by_field_name("type")?,
             "scoped_type_identifier" => cur = cur.child_by_field_name("name")?,
             _ => {
-                let text = cur.utf8_text(src).ok()?;
+                let text = cur.text(src);
                 let base = text.split('<').next().unwrap_or(text).trim();
                 let leaf = base.rsplit("::").next().unwrap_or(base).trim();
                 return (!leaf.is_empty()).then(|| leaf.to_string());
@@ -1311,7 +1290,7 @@ impl core::Language for RustLang {
             RustFileRouting::default,
             |p, s, tree, syntax, _| {
                 let spans = extract(p, s, tree, syntax);
-                let facts = RustFileRouting::extract(path, tree.root_node(), s.as_bytes(), &spans);
+                let facts = RustFileRouting::extract(path, tree.root_node(), s, &spans);
                 (spans, facts)
             },
         )
@@ -1572,7 +1551,7 @@ impl RustFileRouting {
     fn extract(
         norm: &str,
         root: tree_sitter::Node<'_>,
-        source: &[u8],
+        source: &str,
         spans: &[SymbolSpan],
     ) -> Self {
         let mut facts = Self {

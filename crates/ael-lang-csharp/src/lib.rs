@@ -81,7 +81,6 @@ fn extract(
     tree: &Tree,
     syntax: &'static core::SyntaxRules,
 ) -> (Vec<SymbolSpan>, Vec<String>) {
-    let src = source.as_bytes();
     let mut out = SpanBuilder::new(
         syntax,
         path,
@@ -92,7 +91,7 @@ fn extract(
     let mut file_namespace = String::new();
     let test_file = path_is_test_or_bench(path);
     tree.root_node()
-        .for_each_match(&QUERY, src, |tag, captures| {
+        .for_each_match(&QUERY, source, |tag, captures| {
             let node = captures[0].node;
             let scope = Scope::of(node, source, &file_namespace);
             if tag == "using" {
@@ -138,8 +137,8 @@ fn extract(
                 "record" => DeclKind::Class,
                 "delegate" => DeclKind::TypeAlias,
                 "method" => DeclKind::Method,
-                "field" if node.has_child_eq(src, "modifier", "const") => DeclKind::Const,
-                "field" if node.has_child_eq(src, "modifier", "static") => DeclKind::Static,
+                "field" if node.has_child_eq(source, "modifier", "const") => DeclKind::Const,
+                "field" if node.has_child_eq(source, "modifier", "static") => DeclKind::Static,
                 "field" => return,
                 _ => unreachable!("bundled C# query"),
             };
@@ -159,7 +158,7 @@ fn extract(
                 let Some(name) = node.field_str("name", source) else {
                     return;
                 };
-                (name, node.header_before(src, node.body()))
+                (name, node.header_before(source, node.body()))
             };
             let name = name.trim_start_matches('@');
             let qualified = qualify(&scope.types, name);

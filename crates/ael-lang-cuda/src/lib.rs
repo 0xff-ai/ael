@@ -84,7 +84,7 @@ struct EnclosingScope {
 
 // CUDA shares C++ namespace and type scopes. A block-level prototype does
 // not introduce a file-level anchor. Anonymous namespaces have local linkage.
-fn enclosing_scope(node: Node<'_>, src: &[u8]) -> Option<EnclosingScope> {
+fn enclosing_scope(node: Node<'_>, source: &str) -> Option<EnclosingScope> {
     let mut scopes = Vec::new();
     let mut public = true;
     let mut member = false;
@@ -104,7 +104,7 @@ fn enclosing_scope(node: Node<'_>, src: &[u8]) -> Option<EnclosingScope> {
             }
             "namespace_definition" | "struct_specifier" | "class_specifier" => {
                 if let Some(name) = parent.child_by_field_name("name") {
-                    scopes.push(name.utf8_text(src).ok()?);
+                    scopes.push(name.text(source));
                 } else {
                     public = false;
                 }
@@ -113,7 +113,7 @@ fn enclosing_scope(node: Node<'_>, src: &[u8]) -> Option<EnclosingScope> {
         }
         child = parent;
     }
-    if !member && node.has_child_eq(src, "storage_class_specifier", "static") {
+    if !member && node.has_child_eq(source, "storage_class_specifier", "static") {
         public = false;
     }
     scopes.reverse();
@@ -130,7 +130,6 @@ fn extract(
     syntax: &'static core::SyntaxRules,
 ) -> Vec<SymbolSpan> {
     let is_test = path_is_test_or_bench(path);
-    let bytes = source.as_bytes();
     let mut out = SpanBuilder::new(
         syntax,
         path,
@@ -138,17 +137,17 @@ fn extract(
         source,
     );
     tree.root_node()
-        .for_each_match(&QUERY, bytes, |_, captures| {
+        .for_each_match(&QUERY, source, |_, captures| {
             let node = captures[0].node;
             // The grammar exposes these as anonymous modifiers or type qualifiers.
             if !node.child_iter().any(|c| {
                 matches!(c.kind(), "__device__" | "__global__")
                     || (c.kind() == "type_qualifier"
-                        && matches!(c.utf8_text(bytes), Ok("__device__" | "__global__")))
+                        && matches!(c.text(source), "__device__" | "__global__"))
             }) {
                 return;
             }
-            let Some(scope) = enclosing_scope(node, bytes) else {
+            let Some(scope) = enclosing_scope(node, source) else {
                 return;
             };
             for d in node.field_children("declarator") {
@@ -160,7 +159,7 @@ fn extract(
                     .filter(|n| n.kind() == "template_declaration")
                     .unwrap_or(node);
                 let signature = if node.kind() == "function_definition" {
-                    header.brace_or_semi_signature(bytes, node.body())
+                    header.brace_or_semi_signature(source, node.body())
                 } else {
                     let first = node.child_by_field_name("declarator").unwrap();
                     Some(declarator_signature(source, header, first, d))

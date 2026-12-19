@@ -219,12 +219,11 @@ fn extract(
     let mut out = SpanBuilder::new(syntax, path, python_module(path), source);
 
     let path_is_test = META.is_test_path(path);
-    let src = source.as_bytes();
     let mut variants = Vec::new();
     let mut guards = BTreeMap::new();
 
     tree.root_node()
-        .for_each_match(&QUERY, src, |tag, captures| {
+        .for_each_match(&QUERY, source, |tag, captures| {
             // Each pattern captures the item first, then at most one detail.
             let node = captures[0].node;
             let detail = captures.get(1).map(|capture| capture.node);
@@ -238,20 +237,20 @@ fn extract(
                     let Some((scope, branch)) = binding_scope(container) else {
                         return;
                     };
-                    let sig = node.header_before_trim(src, node.body(), &[':']);
-                    let Some((qualified, scope_public)) = scoped_name(scope, name, src) else {
+                    let sig = node.header_before_trim(source, node.body(), &[':']);
+                    let Some((qualified, scope_public)) = scoped_name(scope, name, source) else {
                         return;
                     };
                     if matches!(scope, Scope::Module) {
                         module.bind(node, name, None);
                     }
                     let (kind, test) = match scope {
-                        _ if tag == "class" => (class_kind(node, src), false),
+                        _ if tag == "class" => (class_kind(node, source), false),
                         Scope::Module => (DeclKind::Function, name.starts_with("test_")),
                         Scope::Class(class) => (
                             DeclKind::Method,
                             name.starts_with("test_")
-                                && (path_is_test || is_test_class(class, src)),
+                                && (path_is_test || is_test_class(class, source)),
                         ),
                     };
                     out.push_decl(
@@ -261,7 +260,9 @@ fn extract(
                             .test(test)
                             .signature(sig),
                     );
-                    variants.push(Variant::new(node, container, name, qualified, branch, src));
+                    variants.push(Variant::new(
+                        node, container, name, qualified, branch, source,
+                    ));
                 }
                 "type_alias" | "assignment"
                     if node.parent().is_some_and(|p| p.kind() == "module") =>
@@ -269,14 +270,14 @@ fn extract(
                     let alias = tag == "type_alias";
                     let name = if alias {
                         node.child_by_field_name("left")
-                            .and_then(|n| n.first_descendant_text("identifier", src))
+                            .and_then(|n| n.first_descendant_text("identifier", source))
                     } else {
                         detail.map(|n| n.text(source))
                     };
                     let Some(name) = name else { return };
                     module.bind(node, name, None);
                     if !alias && name == "__all__" {
-                        module.all = python_export_list(node, src);
+                        module.all = python_export_list(node, source);
                     }
                     let kind = if alias {
                         DeclKind::TypeAlias
@@ -298,7 +299,7 @@ fn extract(
                     );
                 }
                 "import" | "import_from" => {
-                    if is_type_checking_only(node, src, &mut guards) {
+                    if is_type_checking_only(node, source, &mut guards) {
                         module.type_only.insert(node.start_line());
                     }
                     if tag == "import" {
@@ -312,7 +313,7 @@ fn extract(
         });
 
     module.bindings.sort_by_key(|binding| binding.position);
-    module.collect_attributes(tree.root_node(), src);
+    module.collect_attributes(tree.root_node(), source);
     let mut spans = out.finish();
     merge_variants(&mut spans, variants);
     (spans, module)
@@ -378,11 +379,11 @@ fn binding_scope(container: Node<'_>) -> Option<(Scope<'_>, Option<Node<'_>>)> {
 
 /// The name a definition binds in `scope`, qualified through its enclosing classes, and whether
 /// every enclosing class is public.
-fn scoped_name(scope: Scope<'_>, name: &str, src: &[u8]) -> Option<(String, bool)> {
+fn scoped_name(scope: Scope<'_>, name: &str, source: &str) -> Option<(String, bool)> {
     match scope {
         Scope::Module => Some((name.to_owned(), true)),
         Scope::Class(class) => {
-            let classes = class_path(class, src)?;
+            let classes = class_path(class, source)?;
             let public = classes.iter().all(|class| !class.starts_with('_'));
             Some((format!("{}::{name}", classes.join("::")), public))
         }
@@ -391,15 +392,15 @@ fn scoped_name(scope: Scope<'_>, name: &str, src: &[u8]) -> Option<(String, bool
 
 /// The kind a class declares by its bases: an `Enum` subclass is an enum and a `Protocol`
 /// subclass an interface. Other classes, dataclasses included, are classes.
-fn class_kind(class: Node<'_>, src: &[u8]) -> DeclKind {
+fn class_kind(class: Node<'_>, source: &str) -> DeclKind {
     let Some(bases) = class.child_by_field_name("superclasses") else {
         return DeclKind::Class;
     };
     let names: Vec<&str> = bases
         .named_child_iter()
         .filter(|base| base.kind() != "keyword_argument")
-        .filter_map(|base| base.utf8_text(src).ok())
         .map(|base| {
+            let base = base.text(source);
             let base = base.split('[').next().unwrap_or(base);
             base.rsplit('.').next().unwrap_or(base)
         })
@@ -421,11 +422,8 @@ fn class_kind(class: Node<'_>, src: &[u8]) -> DeclKind {
 /// Whether a class holds tests by its name (`TestApp`, `AppTests`, `AppTestCase`,
 /// `AppTestSuite`) or by inheriting a `…TestCase`. Outside test files, a `test_*` method is a test
 /// only in such a class: `Flask.test_client` is API, `VectorStoreIntegrationTests.test_add` is not.
-fn is_test_class(class: Node<'_>, src: &[u8]) -> bool {
-    let Some(name) = class
-        .child_by_field_name("name")
-        .and_then(|name| name.utf8_text(src).ok())
-    else {
+fn is_test_class(class: Node<'_>, source: &str) -> bool {
+    let Some(name) = class.field_str("name", source) else {
         return false;
     };
     let named_like_tests = name.starts_with("Test")
@@ -438,18 +436,17 @@ fn is_test_class(class: Node<'_>, src: &[u8]) -> bool {
             .is_some_and(|bases| {
                 bases
                     .named_child_iter()
-                    .filter_map(|base| base.utf8_text(src).ok())
-                    .any(|base| base.ends_with("TestCase"))
+                    .any(|base| base.text(source).ends_with("TestCase"))
             })
 }
 
 /// The names of `class` and the classes enclosing it, outermost first, when every one of them
 /// binds in the module or in its enclosing class.
-fn class_path<'a>(class: Node<'_>, src: &'a [u8]) -> Option<Vec<&'a str>> {
+fn class_path<'a>(class: Node<'_>, source: &'a str) -> Option<Vec<&'a str>> {
     let mut class = class;
     let mut path = Vec::new();
     loop {
-        path.push(class.child_by_field_name("name")?.utf8_text(src).ok()?);
+        path.push(class.field_str("name", source)?);
         match binding_scope(unwrap_decorated(class))?.0 {
             Scope::Module => break,
             Scope::Class(parent) => class = parent,
@@ -480,7 +477,7 @@ impl Variant {
         name: &str,
         qualified: String,
         branch: Option<Node<'_>>,
-        src: &[u8],
+        src: &str,
     ) -> Self {
         let mut decorators = Vec::new();
         if container != node {
@@ -488,7 +485,7 @@ impl Variant {
                 container
                     .named_child_iter()
                     .filter(|child| child.kind() == "decorator")
-                    .filter_map(|child| child.named_child(0)?.utf8_text(src).ok()),
+                    .filter_map(|child| Some(child.named_child(0)?.text(src))),
             );
         }
         // `overload`, `typing.overload` and `t.overload` are all the same decorator.
@@ -598,7 +595,7 @@ pub struct PythonModule {
     type_only: BTreeSet<usize>,
 }
 
-fn is_type_checking_only(node: Node<'_>, src: &[u8], guards: &mut BTreeMap<usize, bool>) -> bool {
+fn is_type_checking_only(node: Node<'_>, src: &str, guards: &mut BTreeMap<usize, bool>) -> bool {
     let mut child = node;
     while let Some(parent) = child.parent() {
         if parent.kind() == "if_statement"
@@ -615,13 +612,10 @@ fn is_type_checking_only(node: Node<'_>, src: &[u8], guards: &mut BTreeMap<usize
     false
 }
 
-fn proven_guard(condition: Node<'_>, src: &[u8]) -> bool {
-    let text = |node: Node<'_>| node.utf8_text(src).unwrap_or_default();
+fn proven_guard(condition: Node<'_>, src: &str) -> bool {
     let receiver = match condition.kind() {
         "identifier" => condition,
-        "attribute"
-            if condition.child_by_field_name("attribute").map(text) == Some("TYPE_CHECKING") =>
-        {
+        "attribute" if condition.field_str("attribute", src) == Some("TYPE_CHECKING") => {
             let Some(object) = condition
                 .child_by_field_name("object")
                 .filter(|n| n.kind() == "identifier")
@@ -632,7 +626,7 @@ fn proven_guard(condition: Node<'_>, src: &[u8]) -> bool {
         }
         _ => return false,
     };
-    let name = text(receiver);
+    let name = receiver.text(src);
     let mut nested = false;
     let mut deferred = false;
     for scope in condition.ancestors() {
@@ -665,9 +659,8 @@ fn guard_binding(
     name: &str,
     qualified: bool,
     deferred: bool,
-    src: &[u8],
+    src: &str,
 ) -> Option<bool> {
-    let text = |node: Node<'_>| node.utf8_text(src).unwrap_or_default();
     // A later write in any enclosing loop can reach the next evaluation.
     let cutoff = condition
         .ancestors()
@@ -699,26 +692,24 @@ fn guard_binding(
                         || (matches!(child.kind(), "assignment" | "augmented_assignment")
                             && child.child_by_field_name("left").is_some_and(|n| {
                                 n.kind() == "attribute"
-                                    && n.child_by_field_name("attribute").map(text)
-                                        == Some("TYPE_CHECKING")
+                                    && n.field_str("attribute", src) == Some("TYPE_CHECKING")
                             }))
                     {
                         return Some(false);
                     }
                     nested.extend(child.named_child_iter());
                 }
-                if field("name").map(text) == Some(name) {
+                if node.field_str("name", src) == Some(name) {
                     binding = Some(false);
                 }
                 continue;
             }
             "import_statement" | "import_from_statement" => {
-                let module = field("module_name").map(text);
+                let module = node.field_str("module_name", src);
                 for item in node.field_children("name") {
-                    let source = text(import_name(item));
+                    let source = import_name(item).text(src);
                     let local = item
-                        .child_by_field_name("alias")
-                        .map(text)
+                        .field_str("alias", src)
                         .unwrap_or_else(|| source.split('.').next().unwrap());
                     if local == name {
                         // A conditional import cannot establish a binding after its block.
@@ -741,7 +732,7 @@ fn guard_binding(
                         );
                     }
                 }
-                if text(node).ends_with('*') {
+                if node.text(src).ends_with('*') {
                     binding = Some(false);
                 }
                 continue;
@@ -767,18 +758,16 @@ fn guard_binding(
     binding
 }
 
-fn binds_name(node: Node<'_>, name: &str, src: &[u8]) -> bool {
+fn binds_name(node: Node<'_>, name: &str, src: &str) -> bool {
     let mut stack = vec![node];
     while let Some(n) = stack.pop() {
         match n.kind() {
-            "identifier" if n.utf8_text(src) == Ok(name) => return true,
+            "identifier" if n.text(src) == name => return true,
             "default_parameter" | "typed_default_parameter" => {
                 stack.extend(n.child_by_field_name("name"))
             }
             "attribute" => {
-                if n.child_by_field_name("attribute")
-                    .is_some_and(|a| a.utf8_text(src) == Ok("TYPE_CHECKING"))
-                {
+                if n.field_str("attribute", src) == Some("TYPE_CHECKING") {
                     return true;
                 }
             }
@@ -837,9 +826,7 @@ impl PythonModule {
                 level: 0,
                 path: path.clone(),
             };
-            let alias = child
-                .child_by_field_name("alias")
-                .and_then(|alias| alias.utf8_text(src).ok());
+            let alias = child.field_str("alias", src);
             let mut parts = path.split('/');
             let root = parts.next().unwrap();
             let local = alias.unwrap_or(root);
@@ -874,7 +861,7 @@ impl PythonModule {
             return;
         };
         let (level, path) = if source.kind() == "relative_import" {
-            let Some(prefix) = source.named_child(0).and_then(|n| n.utf8_text(src).ok()) else {
+            let Some(prefix) = source.named_child(0).map(|n| n.text(src)) else {
                 return;
             };
             let level = prefix.matches('.').count();
@@ -901,9 +888,7 @@ impl PythonModule {
             ) {
                 continue;
             }
-            let Ok(member) = import_name(child).utf8_text(src) else {
-                continue;
-            };
+            let member = import_name(child).text(src);
             let selection = if member == "*" {
                 Selection::Star
             } else {
@@ -915,10 +900,7 @@ impl PythonModule {
                 .entry(line)
                 .or_default()
                 .insert(name.clone(), selection.clone());
-            let local = child
-                .child_by_field_name("alias")
-                .and_then(|alias| alias.utf8_text(src).ok())
-                .unwrap_or(member);
+            let local = child.field_str("alias", src).unwrap_or(member);
             if member != "*" {
                 self.locals.entry(line).or_default().insert(
                     name.clone(),
@@ -966,7 +948,7 @@ impl PythonModule {
     }
 
     /// Record every attribute path read from a name that an import binds.
-    fn collect_attributes(&mut self, root: Node<'_>, src: &[u8]) {
+    fn collect_attributes(&mut self, root: Node<'_>, src: &str) {
         let names: BTreeSet<&str> = self
             .locals
             .values()
@@ -983,9 +965,7 @@ impl PythonModule {
             if node.kind() != "identifier" {
                 continue;
             }
-            let Ok(name) = node.utf8_text(src) else {
-                continue;
-            };
+            let name = node.text(src);
             if name == "__all__"
                 && node.parent().is_some_and(|p| {
                     matches!(
@@ -1002,9 +982,7 @@ impl PythonModule {
                 while let Some(parent) = object.parent()
                     && parent.kind() == "attribute"
                     && parent.child_by_field_name("object") == Some(object)
-                    && let Some(attr) = parent
-                        .child_by_field_name("attribute")
-                        .and_then(|attr| attr.utf8_text(src).ok())
+                    && let Some(attr) = parent.field_str("attribute", src)
                 {
                     path.push(attr.to_owned());
                     object = parent;
@@ -1026,7 +1004,7 @@ struct PythonBinding {
     source: Option<(PythonImport, Selection)>,
 }
 
-fn python_export_list(node: Node<'_>, src: &[u8]) -> Option<BTreeSet<String>> {
+fn python_export_list(node: Node<'_>, src: &str) -> Option<BTreeSet<String>> {
     let list = node.named_child(0)?.child_by_field_name("right")?;
     if !matches!(list.kind(), "list" | "tuple") {
         return None;
@@ -1038,15 +1016,15 @@ fn python_export_list(node: Node<'_>, src: &[u8]) -> Option<BTreeSet<String>> {
             if child.kind() != "string" || content.kind() != "string_content" {
                 return None;
             }
-            content.utf8_text(src).ok().map(str::to_owned)
+            Some(content.text(src).to_owned())
         })
         .collect()
 }
 
-fn dotted_path(node: Node<'_>, src: &[u8]) -> String {
+fn dotted_path(node: Node<'_>, src: &str) -> String {
     node.named_child_iter()
         .filter(|child| child.kind() == "identifier")
-        .filter_map(|child| child.utf8_text(src).ok())
+        .map(|child| child.text(src))
         .collect::<Vec<_>>()
         .join("/")
 }

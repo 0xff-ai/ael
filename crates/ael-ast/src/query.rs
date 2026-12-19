@@ -253,7 +253,7 @@ pub trait NodeExt<'tree>: Sized {
     fn for_each_match(
         self,
         query: &Query,
-        src: &[u8],
+        source: &str,
         visit: impl FnMut(&str, &[QueryCapture<'tree>]),
     );
     /// Slice `source` by this node's byte range (input is already UTF-8 via `parse_tree`).
@@ -263,18 +263,18 @@ pub trait NodeExt<'tree>: Sized {
     fn field_kind(self, field: &str, kind_id: u16) -> Option<Node<'tree>>;
     fn has_child_kind(self, kind: &str) -> bool;
     /// True if any direct child has `kind` and trimmed text equal to `expected`.
-    fn has_child_eq(self, src: &[u8], kind: &str, expected: &str) -> bool;
-    fn first_descendant_text<'s>(self, target_kind: &str, src: &'s [u8]) -> Option<&'s str>;
+    fn has_child_eq(self, source: &str, kind: &str, expected: &str) -> bool;
+    fn first_descendant_text<'s>(self, target_kind: &str, source: &'s str) -> Option<&'s str>;
     /// Normalized slice from start up to `body` (or node end), trimming `trim_chars`.
     fn header_before_trim(
         self,
-        src: &[u8],
+        source: &str,
         body: Option<Node<'_>>,
         trim_chars: &[char],
     ) -> Option<String>;
-    fn header_before(self, src: &[u8], body: Option<Node<'_>>) -> Option<String>;
+    fn header_before(self, source: &str, body: Option<Node<'_>>) -> Option<String>;
     /// Normalized signature up to an opening `{` body or trailing `;`.
-    fn brace_or_semi_signature(self, src: &[u8], body: Option<Node<'_>>) -> Option<String>;
+    fn brace_or_semi_signature(self, source: &str, body: Option<Node<'_>>) -> Option<String>;
 }
 
 impl<'tree> NodeExt<'tree> for Node<'tree> {
@@ -348,12 +348,12 @@ impl<'tree> NodeExt<'tree> for Node<'tree> {
     fn for_each_match(
         self,
         query: &Query,
-        src: &[u8],
+        source: &str,
         mut visit: impl FnMut(&str, &[QueryCapture<'tree>]),
     ) {
         let mut cursor = QueryCursor::new();
         let names = query.capture_names();
-        let mut matches = cursor.matches(query, self, src);
+        let mut matches = cursor.matches(query, self, source.as_bytes());
         while let Some(m) = matches.next() {
             let captures = m.captures();
             let tag = names[captures[0].index as usize];
@@ -384,17 +384,16 @@ impl<'tree> NodeExt<'tree> for Node<'tree> {
     }
 
     #[inline]
-    fn has_child_eq(self, src: &[u8], kind: &str, expected: &str) -> bool {
-        self.child_iter().any(|child| {
-            child.kind() == kind && child.utf8_text(src).is_ok_and(|t| t.trim() == expected)
-        })
+    fn has_child_eq(self, source: &str, kind: &str, expected: &str) -> bool {
+        self.child_iter()
+            .any(|child| child.kind() == kind && child.text(source).trim() == expected)
     }
 
-    fn first_descendant_text<'s>(self, target_kind: &str, src: &'s [u8]) -> Option<&'s str> {
+    fn first_descendant_text<'s>(self, target_kind: &str, source: &'s str) -> Option<&'s str> {
         let mut stack = vec![self];
         while let Some(node) = stack.pop() {
             if node.kind() == target_kind {
-                return node.utf8_text(src).ok();
+                return Some(node.text(source));
             }
             let start = stack.len();
             stack.extend(node.named_child_iter());
@@ -405,26 +404,26 @@ impl<'tree> NodeExt<'tree> for Node<'tree> {
 
     fn header_before_trim(
         self,
-        src: &[u8],
+        source: &str,
         body: Option<Node<'_>>,
         trim_chars: &[char],
     ) -> Option<String> {
         let end = body.map_or(self.end_byte(), |b| b.start_byte());
-        let slice = std::str::from_utf8(&src[self.start_byte()..end]).ok()?;
+        let slice = source.get(self.start_byte()..end)?;
         let cleaned = normalize_whitespace(slice.trim().trim_end_matches(trim_chars).trim());
         (!cleaned.is_empty()).then_some(cleaned)
     }
 
     #[inline]
-    fn header_before(self, src: &[u8], body: Option<Node<'_>>) -> Option<String> {
-        self.header_before_trim(src, body, &[';', '{', ' '])
+    fn header_before(self, source: &str, body: Option<Node<'_>>) -> Option<String> {
+        self.header_before_trim(source, body, &[';', '{', ' '])
     }
 
-    fn brace_or_semi_signature(self, src: &[u8], body: Option<Node<'_>>) -> Option<String> {
+    fn brace_or_semi_signature(self, source: &str, body: Option<Node<'_>>) -> Option<String> {
         let boundary = body
-            .filter(|body| src.get(body.start_byte()) == Some(&b'{'))
+            .filter(|body| source.as_bytes().get(body.start_byte()) == Some(&b'{'))
             .or_else(|| self.last_child().filter(|child| child.kind() == ";"));
-        self.header_before_trim(src, boundary, &[])
+        self.header_before_trim(source, boundary, &[])
     }
 }
 
@@ -610,8 +609,8 @@ impl<'a> SpanBuilder<'a> {
         &self.file
     }
 
-    pub const fn source(&self) -> &'a [u8] {
-        self.source.as_bytes()
+    pub const fn source(&self) -> &'a str {
+        self.source
     }
 
     pub fn spans_mut(&mut self) -> &mut Vec<SymbolSpan> {

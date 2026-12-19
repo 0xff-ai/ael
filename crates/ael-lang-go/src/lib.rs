@@ -73,7 +73,7 @@ impl core::Language for GoLang {
             self.syntax(),
             Default::default,
             |path, source, tree, syntax, flags| {
-                let data = GoFile::collect(tree.root_node(), source.as_bytes());
+                let data = GoFile::collect(tree.root_node(), source);
                 if data.generated {
                     flags.insert(ael_ast::resolve::FileFlags::GENERATED);
                 }
@@ -163,19 +163,19 @@ pub struct GoFile {
 }
 
 impl GoFile {
-    fn collect(root: Node<'_>, src: &[u8]) -> Self {
+    fn collect(root: Node<'_>, source: &str) -> Self {
         let clause = root
             .named_child_iter()
             .find(|n| n.kind() == "package_clause");
-        let header_end = clause.map_or(src.len(), |clause| clause.start_byte());
+        let header_end = clause.map_or(source.len(), |clause| clause.start_byte());
         let mut file = Self {
             package: clause
-                .and_then(|clause| clause.first_descendant_text("package_identifier", src))
+                .and_then(|clause| clause.first_descendant_text("package_identifier", source))
                 .map(str::to_owned),
-            generated: is_generated_header(&src[..header_end]),
+            generated: is_generated_header(&source.as_bytes()[..header_end]),
             ..Self::default()
         };
-        let text = |node: Option<Node<'_>>| node.and_then(|node| node.utf8_text(src).ok());
+        let text = |node: Option<Node<'_>>| node.map(|node| node.text(source));
         let mut pending = vec![root];
         while let Some(node) = pending.pop() {
             pending.extend(node.named_child_iter());
@@ -288,10 +288,9 @@ fn extract(
     out.set_package_paths(package_paths);
 
     let is_test_file = path_is_test_or_bench(path);
-    let src = source.as_bytes();
 
     tree.root_node()
-        .for_each_match(&QUERY, src, |tag, captures| {
+        .for_each_match(&QUERY, source, |tag, captures| {
             // Each pattern captures the item first, then at most one detail.
             let node = captures[0].node;
             let detail = captures.get(1).map(|capture| capture.node);
@@ -317,9 +316,9 @@ fn extract(
                             .iter()
                             .any(|prefix| name.starts_with(prefix));
                     let sig = if matches!(tag, "method" | "function") {
-                        node.header_before(src, body)
+                        node.header_before(source, body)
                     } else {
-                        go_type_spec_signature(node, src)
+                        go_type_spec_signature(node, source)
                     };
                     let mut spec = DeclSpec::new(node, kind, name)
                         .public(go_is_exported(name) && !is_test_file)
@@ -327,7 +326,7 @@ fn extract(
                         .signature(sig);
                     if let Some(receiver) = node
                         .child_by_field_name("receiver")
-                        .and_then(|r| r.first_descendant_text("type_identifier", src))
+                        .and_then(|r| r.first_descendant_text("type_identifier", source))
                     {
                         spec = spec.qualified(format!("{receiver}::{name}"));
                     }
@@ -529,14 +528,12 @@ fn push_go_subtests(body: Node<'_>, parent: &str, out: &mut SpanBuilder<'_>) {
 }
 
 /// The subtest name and function of a `x.Run("name", func(...) {...})` call.
-fn go_subtest<'a>(call: Node<'a>, src: &[u8]) -> Option<(String, Node<'a>)> {
+fn go_subtest<'a>(call: Node<'a>, source: &str) -> Option<(String, Node<'a>)> {
     if call.kind() != "call_expression" {
         return None;
     }
     let function = call.child_by_field_name("function")?;
-    if function.kind() != "selector_expression"
-        || function.child_by_field_name("field")?.utf8_text(src).ok()? != "Run"
-    {
+    if function.kind() != "selector_expression" || function.field_str("field", source)? != "Run" {
         return None;
     }
     let arguments = call.child_by_field_name("arguments")?;
@@ -550,7 +547,7 @@ fn go_subtest<'a>(call: Node<'a>, src: &[u8]) -> Option<(String, Node<'a>)> {
     ) {
         return None;
     }
-    let name = unquote_go_string(literal.utf8_text(src).ok()?)?.replace(char::is_whitespace, "_");
+    let name = unquote_go_string(literal.text(source))?.replace(char::is_whitespace, "_");
     (!name.is_empty() && !name.contains("::")).then_some((name, func))
 }
 
@@ -575,7 +572,7 @@ fn go_type_spec_kind(spec: Node<'_>) -> DeclKind {
     }
 }
 
-fn go_type_spec_signature(spec: Node<'_>, src: &[u8]) -> Option<String> {
+fn go_type_spec_signature(spec: Node<'_>, source: &str) -> Option<String> {
     let end = spec
         .child_by_field_name("type")
         .and_then(|t| {
@@ -584,6 +581,8 @@ fn go_type_spec_signature(spec: Node<'_>, src: &[u8]) -> Option<String> {
                 .map(|c| c.start_byte())
         })
         .unwrap_or_else(|| spec.end_byte());
-    let header = std::str::from_utf8(&src[spec.start_byte()..end]).ok()?;
-    Some(format!("type {}", normalize_whitespace(header)))
+    Some(format!(
+        "type {}",
+        normalize_whitespace(&source[spec.start_byte()..end])
+    ))
 }

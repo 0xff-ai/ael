@@ -70,7 +70,7 @@ fn extract(
         .and_then(|n| dotted_name(n, source))
         .unwrap_or_default();
     let mut out = SpanBuilder::new(syntax, path, canonical(&package), source);
-    root.for_each_match(&QUERY, source.as_bytes(), |tag, captures| {
+    root.for_each_match(&QUERY, source, |tag, captures| {
         let node = captures[0].node;
         let kind = match tag {
             "import" => {
@@ -122,7 +122,7 @@ fn extract(
                     .signature(signature),
             );
         };
-        let header = |field| node.header_before(source.as_bytes(), node.child_by_field_name(field));
+        let header = |field| node.header_before(source, node.child_by_field_name(field));
         if kind == DeclKind::Const {
             let header = header("declarator");
             for field in node.field_children("declarator") {

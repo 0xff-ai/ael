@@ -97,7 +97,7 @@ fn extract(
         source,
     );
     let test_file = path_is_test_or_bench(path);
-    root.for_each_match(&QUERY, source.as_bytes(), |tag, captures| {
+    root.for_each_match(&QUERY, source, |tag, captures| {
         let node = captures[0].node;
         if matches!(tag, "extends" | "load") {
             let target = captures.last().unwrap();
@@ -142,7 +142,7 @@ fn extract(
         };
         names.reverse();
         names.push(name);
-        let signature = node.header_before_trim(source.as_bytes(), node.body(), &[':']);
+        let signature = node.header_before_trim(source, node.body(), &[':']);
         out.push_decl(
             DeclSpec::new(node, kind, name)
                 .qualified(names.join("::"))

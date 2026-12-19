@@ -132,10 +132,9 @@ fn extract(
 
     let is_header = path.extension().and_then(|e| e.to_str()) == Some("h");
     let path_is_test = path_is_test_or_bench(path);
-    let src = source.as_bytes();
 
     tree.root_node()
-        .for_each_match(&QUERY, src, |tag, captures| {
+        .for_each_match(&QUERY, source, |tag, captures| {
             // Each pattern captures the item first, then at most one detail.
             let node = captures[0].node;
             let detail = captures.get(1).map(|capture| capture.node);
@@ -149,14 +148,14 @@ fn extract(
                         && let Some(fn_decl) = declarator(decl, "function_declarator")
                         && let Some(name) = extract_c_ident(fn_decl, source, "identifier")
                     {
-                        let sig = node.brace_or_semi_signature(src, node.body());
+                        let sig = node.brace_or_semi_signature(source, node.body());
                         push_c_function(&mut out, node, name, path_is_test, sig, true);
                     }
                 }
                 "declaration" => {
-                    let sig = node.brace_or_semi_signature(src, None);
-                    let is_const = node.has_child_eq(src, "type_qualifier", "const");
-                    let is_extern = node.has_child_eq(src, "storage_class_specifier", "extern");
+                    let sig = node.brace_or_semi_signature(source, None);
+                    let is_const = node.has_child_eq(source, "type_qualifier", "const");
+                    let is_extern = node.has_child_eq(source, "storage_class_specifier", "extern");
                     for decl in node.field_children("declarator") {
                         if let Some(fn_decl) = declarator(decl, "function_declarator")
                             && let Some(name) = extract_c_ident(fn_decl, source, "identifier")
@@ -171,7 +170,7 @@ fn extract(
                             out.push_decl(
                                 DeclSpec::new(node, kind, name)
                                     .public(!node.has_child_eq(
-                                        src,
+                                        source,
                                         "storage_class_specifier",
                                         "static",
                                     ))
@@ -183,7 +182,7 @@ fn extract(
                 }
                 "struct" | "union" | "enum" => {
                     if let Some(name) = detail.map(|n| n.text(source)) {
-                        let sig = node.brace_or_semi_signature(src, node.body());
+                        let sig = node.brace_or_semi_signature(source, node.body());
                         let kind = if tag == "enum" {
                             DeclKind::Enum
                         } else {
