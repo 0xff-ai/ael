@@ -103,8 +103,8 @@ fn enclosing_scope(node: Node<'_>, source: &str) -> Option<EnclosingScope> {
                 };
             }
             "namespace_definition" | "struct_specifier" | "class_specifier" => {
-                if let Some(name) = parent.child_by_field_name("name") {
-                    scopes.push(name.text(source));
+                if let Some(name) = parent.field_str("name", source) {
+                    scopes.push(name);
                 } else {
                     public = false;
                 }

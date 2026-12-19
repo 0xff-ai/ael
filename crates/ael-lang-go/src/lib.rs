@@ -172,22 +172,19 @@ impl GoFile {
             package: clause
                 .and_then(|clause| clause.first_descendant_text("package_identifier", source))
                 .map(str::to_owned),
-            generated: is_generated_header(&source.as_bytes()[..header_end]),
+            generated: is_generated_header(&source[..header_end]),
             ..Self::default()
         };
-        let text = |node: Option<Node<'_>>| node.map(|node| node.text(source));
         let mut pending = vec![root];
         while let Some(node) = pending.pop() {
             pending.extend(node.named_child_iter());
             let read = match node.kind() {
                 "import_spec" => {
-                    if let Some(path) =
-                        text(node.child_by_field_name("path")).and_then(unquote_go_path)
-                    {
+                    if let Some(path) = node.field_str("path", source).and_then(unquote_go_path) {
                         file.aliases
                             .entry(path.into_owned())
                             .or_default()
-                            .insert(text(node.child_by_field_name("name")).map(str::to_owned));
+                            .insert(node.field_str("name", source).map(str::to_owned));
                     }
                     None
                 }
@@ -201,7 +198,7 @@ impl GoFile {
                 _ => None,
             };
             if let Some((package, name)) = read
-                && let (Some(package), Some(name)) = (text(Some(package)), text(Some(name)))
+                && let (package, name) = (package.text(source), name.text(source))
                 && go_is_exported(name)
             {
                 file.selectors
@@ -216,8 +213,8 @@ impl GoFile {
 
 /// Whether a line before the package clause matches Go's generated-code convention,
 /// `^// Code generated .* DO NOT EDIT\.$` (<https://go.dev/s/generatedcode>).
-fn is_generated_header(header: &[u8]) -> bool {
-    String::from_utf8_lossy(header).lines().any(|line| {
+fn is_generated_header(header: &str) -> bool {
+    header.lines().any(|line| {
         line.trim_end_matches('\r')
             .strip_prefix("// Code generated ")
             .and_then(|rest| rest.strip_suffix(" DO NOT EDIT."))
@@ -516,7 +513,7 @@ fn push_go_subtests(body: Node<'_>, parent: &str, out: &mut SpanBuilder<'_>) {
                     .qualified(qualified.clone())
                     .test(true),
             );
-            if let Some(inner) = func.child_by_field_name("body") {
+            if let Some(inner) = func.body() {
                 stack.push((inner, qualified.into()));
             }
             continue;

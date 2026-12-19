@@ -270,7 +270,6 @@ fn extract(
     let ids = &*RUST_KINDS;
     let base_module = rust_module(path);
     let mut out = SpanBuilder::new(syntax, path, base_module.clone(), source);
-    let src = source;
 
     struct ContainerFrame<'tree> {
         children: ChildCursor<'tree>,
@@ -314,7 +313,7 @@ fn extract(
         }
         let kind_id = node.kind_id();
         if kind_id == ids.attribute_item {
-            frame.attrs.record_attribute_item(node, src);
+            frame.attrs.record_attribute_item(node, source);
             continue;
         }
         if kind_id == ids.line_comment || kind_id == ids.block_comment {
@@ -325,9 +324,9 @@ fn extract(
 
         if kind_id == ids.use_declaration {
             if !item_cfg_test && let Some(arg) = node.child_by_field_name("argument") {
-                let is_reexport = rust_visibility(node, src, ids.visibility_modifier).is_any_pub;
+                let is_reexport = rust_visibility(node, source, ids.visibility_modifier).is_any_pub;
                 let mut imports = Vec::new();
-                rust_imports_detailed(arg, src, &mut imports);
+                rust_imports_detailed(arg, source, &mut imports);
                 for imp in imports {
                     out.push_import_in(
                         imp.node,
@@ -351,7 +350,7 @@ fn extract(
                     .map(|n| n.text(source))
             {
                 let nested = format!("{}::{name}", frame.module_path);
-                let vis = rust_visibility(node, src, ids.visibility_modifier);
+                let vis = rust_visibility(node, source, ids.visibility_modifier);
                 out.push_module(
                     node,
                     nested.clone(),
@@ -374,7 +373,7 @@ fn extract(
             if let Some(body) = node.field_kind("body", ids.declaration_list) {
                 let enclosing = frame.enclosing_type.clone().or_else(|| {
                     node.child_by_field_name("type")
-                        .and_then(|ty| extract_rust_type_ident(ty, src))
+                        .and_then(|ty| extract_rust_type_ident(ty, source))
                         .map(Rc::<str>::from)
                 });
                 let module_path = Rc::clone(&frame.module_path);
@@ -393,14 +392,14 @@ fn extract(
                 .field_kind("name", ids.type_identifier)
                 .map(|n| n.text(source))
             {
-                let vis = rust_visibility(node, src, ids.visibility_modifier);
+                let vis = rust_visibility(node, source, ids.visibility_modifier);
                 out.push_decl(
                     DeclSpec::new(node, DeclKind::Trait, name)
                         .qualified(name.to_owned())
                         .module_path(frame.module_path.to_string())
                         .public(!item_cfg_test && vis.is_plain_pub)
                         .restricted(vis.is_restricted)
-                        .signature(rust_signature(node, src)),
+                        .signature(rust_signature(node, source)),
                 );
                 if let Some(body) = node.field_kind("body", ids.declaration_list) {
                     let enclosing = frame
@@ -437,7 +436,7 @@ fn extract(
             _ => name.to_owned(),
         };
         let is_test = kind == DeclKind::Function && kind_id == ids.function_item && attrs.is_test;
-        let vis = rust_visibility(node, src, ids.visibility_modifier);
+        let vis = rust_visibility(node, source, ids.visibility_modifier);
 
         out.push_decl(
             DeclSpec::new(node, kind, name)
@@ -446,7 +445,7 @@ fn extract(
                 .public(!item_cfg_test && vis.is_plain_pub)
                 .restricted(vis.is_restricted)
                 .test(is_test)
-                .signature(rust_signature(node, src)),
+                .signature(rust_signature(node, source)),
         );
     }
 
@@ -734,7 +733,7 @@ impl InlineImports<'_, '_> {
                 if let Some(path) = attrs.mod_path {
                     self.file_import(node, path);
                 }
-                if let Some(body) = node.child_by_field_name("body") {
+                if let Some(body) = node.body() {
                     let next_mod: Rc<str> = Rc::from(node.field_str("name", src).map_or_else(
                         || frame.module.to_string(),
                         |name| format!("{}::{name}", frame.module),
@@ -1034,7 +1033,7 @@ fn extract_rust_external_mod_decls(root: Node<'_>, src: &str) -> BTreeSet<String
     let mut mods = BTreeSet::new();
     for child in root.named_child_iter() {
         if child.kind() == "mod_item"
-            && child.child_by_field_name("body").is_none()
+            && child.body().is_none()
             && !has_cfg_test_attribute(child, src)
             && let Some(name) = child.field_str("name", src)
         {

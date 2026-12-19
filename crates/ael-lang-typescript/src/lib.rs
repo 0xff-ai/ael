@@ -328,10 +328,9 @@ fn extract_symbols(
     let mut out = SpanBuilder::new(syntax, path, ts_module(path), source);
     let path_is_test = META.is_test_path(path);
     out.test_verifiers_only = path_is_test;
-    let src = source;
     let mut extractor = TsExtractor {
         ids,
-        src,
+        src: source,
         require_scopes: RequireScopes::default(),
         functions: BTreeSet::new(),
         out,
@@ -343,7 +342,7 @@ fn extract_symbols(
         if kind_id == ids.import_statement {
             if let Some(source_node) = stmt.field_kind("source", ids.string) {
                 extractor.emit_import(stmt, source_node, ImportForm::Statement);
-            } else if memchr::memmem::find(stmt.text(src).as_bytes(), b"require").is_some() {
+            } else if memchr::memmem::find(stmt.text(source).as_bytes(), b"require").is_some() {
                 extractor.scan_nested_calls(stmt, false, false);
             }
             continue;
@@ -361,7 +360,7 @@ fn extract_symbols(
             extractor.extract_top_decl(stmt, false);
         }
 
-        let slice = stmt.text(src).as_bytes();
+        let slice = stmt.text(source).as_bytes();
         let has_require = memchr::memmem::find(slice, b"require").is_some();
         let has_import = memchr::memmem::find(slice, b"import").is_some();
         let scan_calls = has_require || has_import;
@@ -976,7 +975,7 @@ impl RequireScopes {
                         && (ts_binds_require(name.filter(|name| name.kind() == "identifier"), src)
                             || ts_binds_require(scope.child_by_field_name("parameter"), src)
                             || ts_binds_require(scope.child_by_field_name("parameters"), src)
-                            || (scope.child_by_field_name("body") == Some(inner)
+                            || (scope.body() == Some(inner)
                                 && inner.kind() == "statement_block"
                                 && self.has_hoisted_require(inner, src)))
                 }
@@ -1534,7 +1533,7 @@ fn extract_ts_var_decl(
         let (kind, body) =
             if let Some(value) = val.and_then(|v| ts_callable_initializer(v, src, functions)) {
                 functions.insert(name.to_owned());
-                (DeclKind::Function, value.child_by_field_name("body"))
+                (DeclKind::Function, value.body())
             } else if is_const {
                 (DeclKind::Const, None)
             } else {
