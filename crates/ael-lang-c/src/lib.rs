@@ -6,9 +6,7 @@ use std::sync::LazyLock;
 
 use tree_sitter::{Node, Query, Tree};
 
-use ael_ast::core::{
-    self, CoreLanguageConventions, ImportFlags, LanguageMeta, ParsedFile, ResolveCx,
-};
+use ael_ast::core::{self, CoreLanguageConventions, ImportFlags, LanguageMeta, ResolveCx};
 use ael_ast::model::{
     DeclKind, ExternalImport, ImportDestination, ImportRef, ImportResolution, LanguageCapabilities,
     LanguageMaturity, LineSpan, MappingProvenance, RepoPath, SymbolSpan,
@@ -56,16 +54,18 @@ impl core::Language for CLang {
         &META
     }
 
-    fn parse(&self, path: &RepoPath, bytes: &[u8]) -> ParsedFile<Self::FileData> {
-        core::lower_tree(
-            path,
-            bytes,
-            &META,
-            &tree_sitter_c::LANGUAGE.into(),
-            self.syntax(),
-            Default::default,
-            |path, source, tree, syntax, _| extract(path, source, tree, syntax),
-        )
+    fn grammar(&self, _: &Path) -> tree_sitter::Language {
+        tree_sitter_c::LANGUAGE.into()
+    }
+
+    fn extract(
+        &self,
+        file: &RepoPath,
+        source: &str,
+        tree: &Tree,
+    ) -> core::Extracted<Self::FileData> {
+        let (spans, includes) = extract(Path::new(file.as_str()), source, tree);
+        core::Extracted::new(spans, includes)
     }
 
     fn resolve(
@@ -129,14 +129,14 @@ struct CExtractor<'a> {
 }
 
 impl<'a> CExtractor<'a> {
-    fn new(path: &Path, source: &'a str, syntax: &'static core::SyntaxRules) -> Self {
+    fn new(path: &Path, source: &'a str) -> Self {
         let module = path_module_parts(path, META.extensions).join("::");
         Self {
             source,
             is_header: path.extension().and_then(|e| e.to_str()) == Some("h"),
             path_is_test: path_is_test_or_bench(path),
             includes: Vec::new(),
-            out: SpanBuilder::new(syntax, path, module, source),
+            out: SpanBuilder::new(&core::SyntaxRules::DEFAULT, path, module, source),
         }
     }
 
@@ -195,13 +195,8 @@ impl<'a> CExtractor<'a> {
     }
 }
 
-fn extract(
-    path: &Path,
-    source: &str,
-    tree: &Tree,
-    syntax: &'static core::SyntaxRules,
-) -> (Vec<SymbolSpan>, Vec<Include>) {
-    let mut cx = CExtractor::new(path, source, syntax);
+fn extract(path: &Path, source: &str, tree: &Tree) -> (Vec<SymbolSpan>, Vec<Include>) {
+    let mut cx = CExtractor::new(path, source);
 
     tree.root_node()
         .for_each_match(&QUERY, source, |tag, captures| {

@@ -1,7 +1,7 @@
 //! Single-authority language and project-model [`Registry`] and bound [`EnabledCatalog`].
 
 use std::any::Any;
-
+use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 use std::sync::Arc;
@@ -12,6 +12,7 @@ use crate::core::import::ImportRef;
 use crate::core::language::Language;
 use crate::core::project_model::{ProjectModel, ProjectModels};
 use crate::model::{LanguageCapabilities, LanguageMaturity};
+use crate::query::{extract_comment_labels_from_tree, parse_tree};
 use crate::resolve::{FileFlags, LowerIssue};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -666,23 +667,53 @@ impl<L: Language> ErasedLang for LangSlot<L> {
             data: self.data.clone(),
         })
     }
-    fn parse(&self, path: &RepoPath, bytes: &[u8]) -> ErasedParse {
-        let mut p = self.lang.parse(path, bytes);
+    fn parse(&self, file: &RepoPath, bytes: &[u8]) -> ErasedParse {
         let meta = self.meta();
-        assert_eq!(p.language, meta.id);
-        for span in &mut p.spans {
+        let source = String::from_utf8_lossy(bytes);
+        let path = Path::new(file.as_str());
+        let mut flags = if meta.is_test_path(path) {
+            FileFlags::TEST
+        } else {
+            FileFlags::EMPTY
+        };
+        let mut issues = Vec::new();
+        if matches!(source, Cow::Owned(_)) {
+            issues.push(LowerIssue {
+                file: file.clone(),
+                message: "Invalid UTF-8 bytes were replaced during source analysis".into(),
+            });
+        }
+        let (mut spans, labels, data) =
+            if let Some(tree) = parse_tree(&self.lang.grammar(path), &source) {
+                let extracted = self.lang.extract(file, &source, &tree);
+                flags.insert(extracted.flags);
+                let labels = extract_comment_labels_from_tree(
+                    tree.root_node(),
+                    path,
+                    &source,
+                    self.lang.syntax(),
+                );
+                (extracted.spans, labels, extracted.data)
+            } else {
+                issues.push(LowerIssue {
+                    file: file.clone(),
+                    message: "Tree-sitter returned no syntax tree".into(),
+                });
+                (Vec::new(), Vec::new(), L::FileData::default())
+            };
+        for span in &mut spans {
             span.bind_language(meta);
         }
         ErasedParse {
-            file: p.file,
-            language: p.language,
-            flags: p.flags,
+            file: file.clone(),
+            language: meta.id,
+            flags,
             digest: blake3::hash(bytes),
-            spans: p.spans.into(),
-            labels: p.labels.into(),
-            issues: p.issues,
+            spans: spans.into(),
+            labels: labels.into(),
+            issues,
             registry_id: self.identity.clone(),
-            data: p.data,
+            data: Arc::new(data),
         }
     }
     fn insert_erased(&mut self, p: &ErasedParse, tier: Tier) {

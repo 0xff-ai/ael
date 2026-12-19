@@ -55,14 +55,9 @@ static QUERY: LazyLock<Query> =
 #[derive(Debug, Default, Clone, Copy)]
 pub struct LuauLang;
 
-fn extract(
-    path: &Path,
-    source: &str,
-    tree: &Tree,
-    syntax: &'static core::SyntaxRules,
-) -> Vec<SymbolSpan> {
+fn extract(path: &Path, source: &str, tree: &Tree) -> Vec<SymbolSpan> {
     let mut out = SpanBuilder::new(
-        syntax,
+        &core::SyntaxRules::DEFAULT,
         path,
         path_module_parts(path, META.extensions).join("::"),
         source,
@@ -318,16 +313,17 @@ impl core::Language for LuauLang {
         &META
     }
 
-    fn parse(&self, file: &RepoPath, bytes: &[u8]) -> core::ParsedFile<Self::FileData> {
-        core::lower_tree(
-            file,
-            bytes,
-            &META,
-            &tree_sitter_luau::LANGUAGE.into(),
-            self.syntax(),
-            Default::default,
-            |path, source, tree, syntax, _| (extract(path, source, tree, syntax), ()),
-        )
+    fn grammar(&self, _: &Path) -> tree_sitter::Language {
+        tree_sitter_luau::LANGUAGE.into()
+    }
+
+    fn extract(
+        &self,
+        file: &RepoPath,
+        source: &str,
+        tree: &Tree,
+    ) -> core::Extracted<Self::FileData> {
+        core::Extracted::new(extract(Path::new(file.as_str()), source, tree), ())
     }
 
     fn resolve(

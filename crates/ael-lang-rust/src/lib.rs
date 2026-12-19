@@ -1276,20 +1276,19 @@ impl core::Language for RustLang {
     fn models(&self) -> &'static [core::ProjectModelId] {
         &[CARGO_MODEL_ID]
     }
-    fn parse(&self, path: &RepoPath, bytes: &[u8]) -> core::ParsedFile<RustFileRouting> {
-        core::lower_tree(
-            path,
-            bytes,
-            &META,
-            &tree_sitter_rust::LANGUAGE.into(),
-            self.syntax(),
-            RustFileRouting::default,
-            |p, s, tree, syntax, _| {
-                let spans = extract(p, s, tree, syntax);
-                let facts = RustFileRouting::extract(path, tree.root_node(), s, &spans);
-                (spans, facts)
-            },
-        )
+    fn grammar(&self, _: &Path) -> tree_sitter::Language {
+        tree_sitter_rust::LANGUAGE.into()
+    }
+
+    fn extract(
+        &self,
+        file: &RepoPath,
+        source: &str,
+        tree: &Tree,
+    ) -> core::Extracted<RustFileRouting> {
+        let spans = extract(Path::new(file.as_str()), source, tree, self.syntax());
+        let facts = RustFileRouting::extract(file, tree.root_node(), source, &spans);
+        core::Extracted::new(spans, facts)
     }
     fn invalidate_models(&self, state: &mut RustState) {
         state.rust_crates.take();

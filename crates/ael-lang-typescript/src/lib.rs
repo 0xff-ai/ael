@@ -1996,33 +1996,32 @@ impl core::Language for TypeScriptLang {
         }
     }
 
-    fn parse(&self, file: &RepoPath, bytes: &[u8]) -> core::ParsedFile<Self::FileData> {
-        let (lang, kinds) = if is_tsx(Path::new(file.as_str())) {
-            (LANGUAGE_TSX, &*TSX_KINDS)
+    fn grammar(&self, path: &Path) -> tree_sitter::Language {
+        if is_tsx(path) {
+            LANGUAGE_TSX.into()
         } else {
-            (LANGUAGE_TYPESCRIPT, &*TS_KINDS)
-        };
-        core::lower_tree(
-            file,
-            bytes,
-            &META,
-            &lang.into(),
-            self.syntax(),
-            Default::default,
-            |path, source, tree, syntax, flags| {
-                if TS_DECLARATION_SUFFIXES
-                    .iter()
-                    .any(|suffix| file.as_str().ends_with(suffix))
-                {
-                    flags.insert(ael_ast::resolve::FileFlags::DECLARATION);
-                }
-                let spans = extract_symbols(path, source, tree, syntax, kinds);
-                (
-                    spans,
-                    TypeScriptModule::extract(tree.root_node(), file, source),
-                )
-            },
-        )
+            LANGUAGE_TYPESCRIPT.into()
+        }
+    }
+
+    fn extract(
+        &self,
+        file: &RepoPath,
+        source: &str,
+        tree: &Tree,
+    ) -> core::Extracted<Self::FileData> {
+        let path = Path::new(file.as_str());
+        let kinds = if is_tsx(path) { &*TSX_KINDS } else { &*TS_KINDS };
+        let spans = extract_symbols(path, source, tree, self.syntax(), kinds);
+        let module = TypeScriptModule::extract(tree.root_node(), file, source);
+        let mut extracted = core::Extracted::new(spans, module);
+        if TS_DECLARATION_SUFFIXES
+            .iter()
+            .any(|suffix| file.as_str().ends_with(suffix))
+        {
+            extracted.flags.insert(ael_ast::resolve::FileFlags::DECLARATION);
+        }
+        extracted
     }
 
     fn insert(&self, state: &mut TypeScriptState, _: &RepoPath, _: Tier, _: &TypeScriptModule) {

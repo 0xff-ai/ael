@@ -265,8 +265,8 @@ mod tests {
 
     use super::*;
     use crate::{
-        CoreLanguageConventions, Language, LanguageCapabilities, LanguageMaturity, LanguageMeta,
-        ParsedFile, RegistryBuilder,
+        CoreLanguageConventions, Extracted, Language, LanguageCapabilities, LanguageMaturity,
+        LanguageMeta, RegistryBuilder,
     };
 
     struct DummyLang(&'static LanguageMeta);
@@ -276,16 +276,11 @@ mod tests {
         fn meta(&self) -> &'static LanguageMeta {
             self.0
         }
-        fn parse(&self, file: &RepoPath, _: &[u8]) -> ParsedFile<()> {
-            ParsedFile {
-                file: file.clone(),
-                language: self.0.id,
-                flags: Default::default(),
-                spans: Vec::new(),
-                labels: Vec::new(),
-                data: Default::default(),
-                issues: Vec::new(),
-            }
+        fn grammar(&self, _: &std::path::Path) -> tree_sitter::Language {
+            unimplemented!("config tests never parse files")
+        }
+        fn extract(&self, _: &RepoPath, _: &str, _: &tree_sitter::Tree) -> Extracted<()> {
+            unimplemented!("config tests never parse files")
         }
     }
 

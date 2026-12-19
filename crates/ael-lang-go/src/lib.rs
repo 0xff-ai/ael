@@ -7,9 +7,7 @@ use std::sync::LazyLock;
 
 use tree_sitter::{Node, Query, Tree};
 
-use ael_ast::core::{
-    self, CoreLanguageConventions, ImportFlags, LanguageMeta, ParsedFile, ResolveCx,
-};
+use ael_ast::core::{self, CoreLanguageConventions, ImportFlags, LanguageMeta, ResolveCx};
 use ael_ast::model::{
     DeclKind, ImportResolution, LanguageCapabilities, LanguageMaturity, RepoPath, SymbolSpan,
 };
@@ -64,23 +62,23 @@ impl core::Language for GoLang {
         &[GOMOD_MODEL_ID]
     }
 
-    fn parse(&self, path: &RepoPath, bytes: &[u8]) -> ParsedFile<Self::FileData> {
-        core::lower_tree(
-            path,
-            bytes,
-            &META,
-            &tree_sitter_go::LANGUAGE.into(),
-            self.syntax(),
-            Default::default,
-            |path, source, tree, syntax, flags| {
-                let data = GoFile::collect(tree.root_node(), source);
-                if data.generated {
-                    flags.insert(ael_ast::resolve::FileFlags::GENERATED);
-                }
-                let spans = extract(path, source, tree, syntax, data.package.as_deref());
-                (spans, data)
-            },
-        )
+    fn grammar(&self, _: &Path) -> tree_sitter::Language {
+        tree_sitter_go::LANGUAGE.into()
+    }
+
+    fn extract(
+        &self,
+        file: &RepoPath,
+        source: &str,
+        tree: &Tree,
+    ) -> core::Extracted<Self::FileData> {
+        let data = GoFile::collect(tree.root_node(), source);
+        let spans = extract(Path::new(file.as_str()), source, tree, data.package.as_deref());
+        let mut extracted = core::Extracted::new(spans, data);
+        if extracted.data.generated {
+            extracted.flags.insert(ael_ast::resolve::FileFlags::GENERATED);
+        }
+        extracted
     }
 
     fn resolve(
@@ -266,12 +264,11 @@ fn extract(
     path: &Path,
     source: &str,
     tree: &Tree,
-    syntax: &'static core::SyntaxRules,
     package: Option<&str>,
 ) -> Vec<SymbolSpan> {
     let mut parts = path_module_parts(path, META.extensions);
     let module = parts.join("::");
-    let mut out = SpanBuilder::new(syntax, path, module, source);
+    let mut out = SpanBuilder::new(&core::SyntaxRules::DEFAULT, path, module, source);
     // A Go package is every file in its directory, so a declaration is also named through
     // the directory (`binding::Binding`) and the package clause (`gin::Context`).
     parts.pop();

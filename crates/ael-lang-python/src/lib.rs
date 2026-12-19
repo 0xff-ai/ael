@@ -6,9 +6,7 @@ use std::sync::{LazyLock, OnceLock};
 
 use tree_sitter::{Node, Query, Tree};
 
-use ael_ast::core::{
-    self, CoreLanguageConventions, ImportFlags, LanguageMeta, ParsedFile, ResolveCx,
-};
+use ael_ast::core::{self, CoreLanguageConventions, ImportFlags, LanguageMeta, ResolveCx};
 use ael_ast::model::{
     DeclKind, ExternalImport, ImportDestination, ImportResolution, LanguageCapabilities,
     LanguageMaturity, LineSpan, MappingProvenance, RepoPath, SymbolDetails, SymbolSpan,
@@ -73,16 +71,18 @@ impl core::Language for PythonLang {
         &[PYPROJECT_MODEL_ID]
     }
 
-    fn parse(&self, path: &RepoPath, bytes: &[u8]) -> ParsedFile<Self::FileData> {
-        core::lower_tree(
-            path,
-            bytes,
-            &META,
-            &tree_sitter_python::LANGUAGE.into(),
-            self.syntax(),
-            Default::default,
-            |path, source, tree, syntax, _| extract(path, source, tree, syntax),
-        )
+    fn grammar(&self, _: &Path) -> tree_sitter::Language {
+        tree_sitter_python::LANGUAGE.into()
+    }
+
+    fn extract(
+        &self,
+        file: &RepoPath,
+        source: &str,
+        tree: &Tree,
+    ) -> core::Extracted<Self::FileData> {
+        let (spans, module) = extract(Path::new(file.as_str()), source, tree);
+        core::Extracted::new(spans, module)
     }
 
     fn insert(&self, state: &mut Self::State, _: &RepoPath, _: Tier, _: &Self::FileData) {
@@ -209,14 +209,9 @@ static QUERY: LazyLock<Query> =
 #[derive(Debug, Default, Clone, Copy)]
 pub struct PythonLang;
 
-fn extract(
-    path: &Path,
-    source: &str,
-    tree: &Tree,
-    syntax: &'static core::SyntaxRules,
-) -> (Vec<SymbolSpan>, PythonModule) {
+fn extract(path: &Path, source: &str, tree: &Tree) -> (Vec<SymbolSpan>, PythonModule) {
     let mut module = PythonModule::default();
-    let mut out = SpanBuilder::new(syntax, path, python_module(path), source);
+    let mut out = SpanBuilder::new(&core::SyntaxRules::DEFAULT, path, python_module(path), source);
 
     let path_is_test = META.is_test_path(path);
     let mut variants = Vec::new();

@@ -748,15 +748,19 @@ impl core::Language for SolidityLang {
         }
     }
 
-    fn parse(&self, file: &RepoPath, bytes: &[u8]) -> core::ParsedFile<Self::FileData> {
-        core::lower_tree(
-            file,
-            bytes,
-            &META,
-            &tree_sitter_solidity::LANGUAGE.into(),
-            self.syntax(),
-            Default::default,
-            |path, source, tree, syntax, _| (extract_symbols(path, source, tree, syntax), ()),
+    fn grammar(&self, _: &Path) -> tree_sitter::Language {
+        tree_sitter_solidity::LANGUAGE.into()
+    }
+
+    fn extract(
+        &self,
+        file: &RepoPath,
+        source: &str,
+        tree: &Tree,
+    ) -> core::Extracted<Self::FileData> {
+        core::Extracted::new(
+            extract_symbols(Path::new(file.as_str()), source, tree, self.syntax()),
+            (),
         )
     }
 

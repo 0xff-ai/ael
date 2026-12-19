@@ -149,28 +149,6 @@ fn late_probes_do_not_invent_negative_evidence() {
     assert_eq!(index.probe("marker"), ProbeStatus::Absent);
 }
 
-pub(super) const TOY: LanguageMeta = LanguageMeta {
-    id: LanguageId::new("toy"),
-    display_name: "Toy",
-    code_fence_tag: "toy",
-    extensions: &["toy"],
-    exact_filenames: &["Toyfile"],
-    dir_entry_suffixes: &[],
-    accepts_dot_anchor_separator: false,
-    accepts_source_roots: false,
-    collapse_build_variants: false,
-    label_comment_forms: &[],
-    notes: &[],
-    capabilities: LanguageCapabilities {
-        symbol_level_imports: false,
-        has_transitive_includes: false,
-        flat_namespace: false,
-        precedent_requires_all_names: false,
-    },
-    conventions: CoreLanguageConventions::EMPTY,
-    maturity: LanguageMaturity::Stable,
-};
-
 #[test]
 fn relative_import_probes_only_record_unresolved_alternatives() {
     let repo = support::TestRepo::non_git();

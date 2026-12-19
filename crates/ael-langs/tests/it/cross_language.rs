@@ -129,7 +129,10 @@ fn extension_owners() {
         fn meta(&self) -> &'static LanguageMeta {
             self.0
         }
-        fn parse(&self, _: &RepoPath, _: &[u8]) -> ParsedFile<()> {
+        fn grammar(&self, _: &Path) -> tree_sitter::Language {
+            unreachable!("extension collision test never parses files")
+        }
+        fn extract(&self, _: &RepoPath, _: &str, _: &tree_sitter::Tree) -> Extracted<()> {
             unreachable!("extension collision test never parses files")
         }
     }

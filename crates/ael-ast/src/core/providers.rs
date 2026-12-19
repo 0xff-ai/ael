@@ -1,17 +1,8 @@
 //! Shared language-blind building blocks for [`Language`] pack implementations:
-//! reversible name-provider tables, directory ancestor lookup, prefix matchers, and single-parse Tree-sitter lowering.
+//! reversible name-provider tables, directory ancestor lookup, and prefix matchers.
 
-use std::borrow::Cow;
 use std::collections::BTreeMap;
-use std::path::Path;
-use std::sync::{Arc, OnceLock};
-
-use crate::RepoPath;
-use crate::core::language::{ParsedFile, SyntaxRules};
-use crate::core::registry::LanguageMeta;
-use crate::model::SymbolSpan;
-use crate::query::{extract_comment_labels_from_tree, parse_tree};
-use crate::resolve::{FileFlags, LowerIssue};
+use std::sync::OnceLock;
 
 /// Reversible `file -> exported keys` table with lazy deterministic `key -> files` inversion.
 #[derive(Debug, Clone)]
@@ -99,60 +90,4 @@ pub fn dot_prefix_matches(specifier: &str, declared: &str) -> bool {
     specifier
         .strip_prefix(declared)
         .is_some_and(|rest| rest.is_empty() || rest.starts_with('.'))
-}
-
-/// Parse `bytes` once with Tree-sitter, extract symbols, `@ael-label` anchors, intrinsic `FileFlags`,
-/// UTF-8/parse diagnostics, and typed per-file `FileData`.
-pub fn lower_tree<F>(
-    file: &RepoPath,
-    bytes: &[u8],
-    meta: &'static LanguageMeta,
-    ts_language: &tree_sitter::Language,
-    syntax: &'static SyntaxRules,
-    empty_data: impl FnOnce() -> F,
-    extract: impl FnOnce(
-        &Path,
-        &str,
-        &tree_sitter::Tree,
-        &'static SyntaxRules,
-        &mut FileFlags,
-    ) -> (Vec<SymbolSpan>, F),
-) -> ParsedFile<F> {
-    let source = String::from_utf8_lossy(bytes);
-    let path = Path::new(file.as_str());
-    let mut flags = if meta.is_test_path(path) {
-        FileFlags::TEST
-    } else {
-        FileFlags::EMPTY
-    };
-    let mut issues = Vec::new();
-    if matches!(source, Cow::Owned(_)) {
-        issues.push(LowerIssue {
-            file: file.clone(),
-            message: "Invalid UTF-8 bytes were replaced during source analysis".into(),
-        });
-    }
-    let (mut spans, labels, data) = if let Some(tree) = parse_tree(ts_language, &source) {
-        let (spans, data) = extract(path, &source, &tree, syntax, &mut flags);
-        let labels = extract_comment_labels_from_tree(tree.root_node(), path, &source, syntax);
-        (spans, labels, data)
-    } else {
-        issues.push(LowerIssue {
-            file: file.clone(),
-            message: "Tree-sitter returned no syntax tree".into(),
-        });
-        (Vec::new(), Vec::new(), empty_data())
-    };
-    for span in &mut spans {
-        span.bind_language(meta);
-    }
-    ParsedFile {
-        file: file.clone(),
-        language: meta.id,
-        flags,
-        spans,
-        labels,
-        data: Arc::new(data),
-        issues,
-    }
 }

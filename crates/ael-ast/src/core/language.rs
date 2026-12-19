@@ -11,10 +11,8 @@ use crate::core::id::{LanguageId, ProjectModelId};
 use crate::core::import::{ExternalImport, ImportRef};
 use crate::core::project_model::ScopedModels;
 use crate::core::registry::LanguageMeta;
-use crate::model::{
-    DeclKind, LabelSpan, SignatureMode, SourceRootHint, SymbolSpan, TypeOnlyOrigin,
-};
-use crate::resolve::{FileChange, FileFlags, LowerIssue, ProbeStatus, ResolutionOutcome, Tier};
+use crate::model::{DeclKind, SignatureMode, SourceRootHint, SymbolSpan, TypeOnlyOrigin};
+use crate::resolve::{FileChange, FileFlags, ProbeStatus, ResolutionOutcome, Tier};
 
 /// Language-owned Tree-sitter comment, label-scope, hidden-literal, and contract-signature rules.
 pub struct SyntaxRules {
@@ -35,15 +33,21 @@ impl SyntaxRules {
     };
 }
 
-/// Pure single-file lowering output cached across revisions by content hash.
-pub struct ParsedFile<F> {
-    pub file: RepoPath,
-    pub language: LanguageId,
-    pub flags: FileFlags,
+/// Single-file Tree-sitter extraction output returned by [`Language::extract`].
+pub struct Extracted<F> {
     pub spans: Vec<SymbolSpan>,
-    pub labels: Vec<LabelSpan>,
-    pub data: Arc<F>,
-    pub issues: Vec<LowerIssue>,
+    pub data: F,
+    pub flags: FileFlags,
+}
+
+impl<F> Extracted<F> {
+    pub fn new(spans: Vec<SymbolSpan>, data: F) -> Self {
+        Self {
+            spans,
+            data,
+            flags: FileFlags::EMPTY,
+        }
+    }
 }
 
 /// Conservative invalidation scope computed across two index generations.
@@ -142,7 +146,7 @@ impl<'a, L: Language + ?Sized> ResolveCx<'a, L> {
 /// Self-contained language pack contract: owns syntax metadata, pure single-file parsing,
 /// reversible per-repo lookup state, and import resolution.
 pub trait Language: Send + Sync + 'static {
-    type FileData: PartialEq + Send + Sync + 'static;
+    type FileData: Default + PartialEq + Send + Sync + 'static;
     type State: Default + Clone + Send + Sync + 'static;
 
     fn meta(&self) -> &'static LanguageMeta;
@@ -159,7 +163,16 @@ pub trait Language: Send + Sync + 'static {
         provider == Some(self.meta().id)
     }
 
-    fn parse(&self, path: &RepoPath, bytes: &[u8]) -> ParsedFile<Self::FileData>;
+    /// Tree-sitter grammar used to parse `path`.
+    fn grammar(&self, path: &Path) -> tree_sitter::Language;
+
+    /// Extract symbols, per-file routing data, and language-specific file flags from a parsed tree.
+    fn extract(
+        &self,
+        file: &RepoPath,
+        source: &str,
+        tree: &tree_sitter::Tree,
+    ) -> Extracted<Self::FileData>;
 
     fn insert(
         &self,

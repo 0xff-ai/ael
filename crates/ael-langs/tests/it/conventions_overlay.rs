@@ -1,8 +1,9 @@
 use ael_ast::{
     project_model::{LoadInput, ManifestPattern},
-    resolve::{FileFlags, Tier},
+    resolve::Tier,
     *,
 };
+use std::path::Path;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 const MODEL: ProjectModelId = ProjectModelId::new("layout");
@@ -33,43 +34,42 @@ impl ProjectModel for Layout {
     }
 }
 static PARSES: AtomicUsize = AtomicUsize::new(0);
-struct Toy;
-impl Language for Toy {
+struct CountingRust(&'static LanguageMeta);
+impl Language for CountingRust {
     type FileData = ();
     type State = ();
     fn meta(&self) -> &'static LanguageMeta {
-        &super::resolver_contract::TOY
+        self.0
     }
     fn models(&self) -> &'static [ProjectModelId] {
         &[MODEL]
     }
-    fn parse(&self, file: &RepoPath, _: &[u8]) -> ParsedFile<()> {
+    fn grammar(&self, _: &Path) -> tree_sitter::Language {
+        tree_sitter_rust::LANGUAGE.into()
+    }
+    fn extract(&self, _: &RepoPath, _: &str, _: &tree_sitter::Tree) -> Extracted<()> {
         PARSES.fetch_add(1, Ordering::Relaxed);
-        ParsedFile {
-            file: file.clone(),
-            language: self.meta().id,
-            flags: FileFlags::EMPTY,
-            spans: vec![],
-            labels: vec![],
-            data: ().into(),
-            issues: vec![],
-        }
+        Extracted::new(vec![], ())
     }
 }
 #[test]
 fn layout_replays_cached_tiers_without_parsing() {
+    let rust = ael_langs::builtins()
+        .languages()
+        .find(|m| m.id.as_str() == "rust")
+        .unwrap();
     let mut b = RegistryBuilder::new();
     b.model(Layout);
-    b.language(Toy);
+    b.language(CountingRust(rust));
     let mut index = SymbolIndex::new(Box::leak(Box::new(b.build())));
-    let file = "qa/example.toy";
+    let file = "qa/example.rs";
     index.insert(file, "");
-    index.insert_verification_only("qa/fixed.toy", "");
+    index.insert_verification_only("qa/fixed.rs", "");
     let before = index.clone();
     for dir in ["qa", "other", "qa"] {
         index.insert("layout", dir);
         assert_eq!(index.contains_file(file), dir != "qa");
-        assert_eq!(index.tier("qa/fixed.toy"), Some(Tier::VerificationOnly));
+        assert_eq!(index.tier("qa/fixed.rs"), Some(Tier::VerificationOnly));
     }
     index.remove_file("layout");
     assert!(index.contains_file(file) && before.contains_file(file));
