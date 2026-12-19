@@ -8,6 +8,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 use std::sync::OnceLock;
 
+use ael_model::views::one_line;
 use itertools::Itertools as _;
 use kcl_ast::ast::{
     Arguments, BasicType, Expr, LambdaExpr, LiteralType, Module, Node, SchemaStmt, Stmt, Type,
@@ -706,7 +707,7 @@ impl OntologyReference {
                     let _ = writeln!(out, "    # check: {summary}");
                 } else {
                     for check in &schema.checks {
-                        let _ = writeln!(out, "    # check: {}", collapse_whitespace(check));
+                        let _ = writeln!(out, "    # check: {}", one_line(check));
                     }
                 }
 
@@ -869,7 +870,7 @@ impl FieldDoc {
     fn compact_auto_field(&self) -> String {
         match self.default.as_deref() {
             Some(default) if default.len() <= 24 && !default.contains("if ") => {
-                format!("{} = {}", self.name, collapse_whitespace(default))
+                format!("{} = {}", self.name, one_line(default))
             }
             _ => self.name.clone(),
         }
@@ -881,7 +882,7 @@ impl FieldDoc {
             FieldRequirement::Optional => format!("{}?", self.name),
             FieldRequirement::Defaulted => match self.default.as_deref() {
                 Some(def) if def.len() <= 16 => {
-                    format!("{}={}", self.name, collapse_whitespace(def))
+                    format!("{}={}", self.name, one_line(def))
                 }
                 _ => self.name.clone(),
             },
@@ -896,12 +897,7 @@ impl FieldDoc {
             ""
         };
         match self.default.as_deref() {
-            Some(default) => format!(
-                "{}{opt}: {} = {}",
-                self.name,
-                self.ty,
-                collapse_whitespace(default)
-            ),
+            Some(default) => format!("{}{opt}: {} = {}", self.name, self.ty, one_line(default)),
             None => format!("{}{opt}: {}", self.name, self.ty),
         }
     }
@@ -909,7 +905,7 @@ impl FieldDoc {
     /// Compact template line for a schema's own field, followed by its doc comment.
     fn compact_with_doc(&self) -> String {
         let line = self.compact_line();
-        match self.doc.as_deref().map(collapse_whitespace) {
+        match self.doc.as_deref().map(one_line) {
             Some(doc) if !doc.is_empty() => format!("{line} # {doc}"),
             _ => line,
         }
@@ -978,7 +974,7 @@ fn format_inlined_helper_schema(module: &ModuleDoc, schema: &SchemaDoc) -> Strin
         let check_blocks = schema
             .checks
             .iter()
-            .map(|c| inline_code(&collapse_whitespace(c)))
+            .map(|c| inline_code(&one_line(c)))
             .join("; ");
         let _ = write!(rendered, " (check: {check_blocks})");
     }
@@ -1830,7 +1826,7 @@ fn format_type(ty: &Type) -> String {
 }
 
 fn inline_code(text: &str) -> String {
-    let collapsed = collapse_whitespace(text);
+    let collapsed = one_line(text);
     if collapsed.contains('`') {
         format!("`` {collapsed} ``")
     } else {
@@ -1844,18 +1840,14 @@ fn md_code_cell(text: &str) -> String {
 
 fn md_text_cell(text: Option<&str>) -> String {
     match text {
-        Some(raw) if !raw.trim().is_empty() => collapse_whitespace(raw).replace('|', "\\|"),
+        Some(raw) if !raw.trim().is_empty() => one_line(raw).replace('|', "\\|"),
         _ => "—".to_owned(),
     }
 }
 
-fn collapse_whitespace(text: &str) -> String {
-    text.split_whitespace().join(" ")
-}
-
 fn first_sentence(text: &str) -> Option<String> {
     let first_para = text.split("\n\n").next().unwrap_or(text);
-    let collapsed = collapse_whitespace(first_para);
+    let collapsed = one_line(first_para);
     if collapsed.is_empty() {
         return None;
     }

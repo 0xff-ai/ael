@@ -145,12 +145,6 @@ fn checked_prefix(repo_root: &Path, repo: &gix::Repository) -> Result<Option<Str
         .transpose()
 }
 
-fn is_prefix_ancestor_or_eq(dir: &str, prefix: &str) -> bool {
-    dir.is_empty()
-        || dir == prefix
-        || (prefix.starts_with(dir) && prefix.as_bytes().get(dir.len()) == Some(&b'/'))
-}
-
 // Filter the subtree before decoding. A sibling outside this checkout can
 // have an unrepresentable name without affecting the checkout's inventory.
 fn relative_candidate<'a>(path: &'a [u8], prefix: &str) -> Option<&'a [u8]> {
@@ -212,7 +206,11 @@ impl gix::dir::walk::Delegate for UntrackedFileCollector<'_> {
         // This is only a pruning decision. Emitted names are checked byte-for-byte.
         let rela = entry.rela_path.to_str_lossy();
         if !self.prefix.is_empty() {
-            if is_prefix_ancestor_or_eq(&rela, self.prefix) {
+            if rela.is_empty()
+                || rela.as_ref() == self.prefix
+                || (self.prefix.starts_with(rela.as_ref())
+                    && self.prefix.as_bytes().get(rela.len()) == Some(&b'/'))
+            {
                 return true;
             }
             let Some(sub_rel) = strip_repo_prefix(&rela, self.prefix) else {
@@ -1069,14 +1067,6 @@ impl<'a> GitRepo<'a> {
         Ok(None)
     }
 
-    pub(crate) fn read_revision_file(&self, rev: &GitRev, path: &str) -> Result<Option<Vec<u8>>> {
-        let repo = self.open_repo()?;
-        let prefix = self.repo_prefix(&repo);
-        let tree = resolve_commit_tree(&repo, rev.as_str())?;
-        let full = join_repo_prefix(prefix.as_deref(), &normalize_repo_path(path));
-        read_tree_blob_bytes(&tree, &full)
-    }
-
     /// List sorted `root`-relative paths of files changed between `base` and `target`.
     ///
     /// For [`DiffTarget::Revision`], diffs the two commit trees with rename detection disabled.
@@ -1414,7 +1404,10 @@ pub(crate) fn lookup_subtree<'r>(
     Ok(Some(entry.object()?.try_into_tree()?))
 }
 
-fn read_tree_blob_bytes(tree: &gix::Tree<'_>, rel_path: &str) -> Result<Option<Vec<u8>>> {
+pub(crate) fn read_tree_blob_bytes(
+    tree: &gix::Tree<'_>,
+    rel_path: &str,
+) -> Result<Option<Vec<u8>>> {
     let Some(entry) = tree.lookup_entry_by_path(rel_path)? else {
         return Ok(None);
     };

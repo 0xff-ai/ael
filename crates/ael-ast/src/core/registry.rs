@@ -416,7 +416,11 @@ fn lower_file<L: Language + ?Sized>(lang: &L, file: &RepoPath, bytes: &[u8]) -> 
         (Vec::new(), Vec::new(), L::FileData::default())
     };
     for span in &mut spans {
-        span.bind_language(meta);
+        span.lang = Some(crate::model::SpanLanguage {
+            id: meta.id,
+            dot_anchors: meta.accepts_dot_anchor_separator,
+            collapse_variants: meta.collapse_build_variants,
+        });
     }
     ParsedFile {
         file: file.clone(),

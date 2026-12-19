@@ -658,7 +658,13 @@ pub(super) fn resolve_request(
         resolution.add(ImportDestination::File(file), hop);
     }
     for package in bases.external {
-        resolution.add(ImportDestination::External(external_crate(package)), None);
+        let external = core::ExternalImport::new(ID, package, |import, declared| {
+            import
+                .specifier()
+                .split(['-', '_'])
+                .eq(declared.split(['-', '_']))
+        });
+        resolution.add(ImportDestination::External(external), None);
     }
     RustResolveOutcome {
         resolution,

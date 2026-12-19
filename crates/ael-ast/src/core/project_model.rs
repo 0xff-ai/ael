@@ -123,7 +123,12 @@ pub fn manifest_path(dir: &str, name: &str) -> String {
 impl<T> ModelLoad<T> {
     pub fn load(
         input: &LoadInput<'_>,
-        read: impl Fn(&mut T, &RepoPath, Result<&str, String>) -> Result<(), String>,
+        read: impl Fn(
+            &mut T,
+            &mut Vec<ManifestIssue>,
+            &RepoPath,
+            Result<&str, String>,
+        ) -> Result<(), String>,
     ) -> Self
     where
         T: Default,
@@ -133,10 +138,9 @@ impl<T> ModelLoad<T> {
             let result = RepoPath::parse(path)
                 .map_err(|e| e.to_string())
                 .and_then(|_| {
-                    let source =
-                        std::str::from_utf8(bytes.strip_prefix(b"\xef\xbb\xbf").unwrap_or(bytes))
-                            .map_err(|e| e.to_string());
-                    read(&mut loaded.data, path, source)
+                    let source = std::str::from_utf8(crate::paths::strip_utf8_bom(bytes))
+                        .map_err(|e| e.to_string());
+                    read(&mut loaded.data, &mut loaded.issues, path, source)
                 });
             match result {
                 Ok(()) => {

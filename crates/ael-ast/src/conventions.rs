@@ -57,12 +57,6 @@ fn unique<'a>(values: impl IntoIterator<Item = &'a str>) -> Vec<String> {
     values.into_iter().unique().map(str::to_owned).collect()
 }
 
-// Production globs intentionally span multiple dots. Inventory and test evidence
-// require a test marker immediately before the final extension.
-fn has_dot_test_stem(stem: &str) -> bool {
-    stem.ends_with(".test") || stem.ends_with(".spec")
-}
-
 impl EffectiveConventions {
     pub fn for_languages(
         languages: &EnabledLanguages,
@@ -114,9 +108,9 @@ impl EffectiveConventions {
     pub fn is_test_path(&self, path: &str) -> bool {
         let path = crate::normalize_repo_path(path);
         let name = path.rsplit('/').next().unwrap();
-        name.rsplit_once('.')
-            .is_some_and(|(stem, _)| stem.ends_with("_test") || has_dot_test_stem(stem))
-            || self.test_filter.is_ignored(&path)
+        name.rsplit_once('.').is_some_and(|(stem, _)| {
+            stem.ends_with("_test") || stem.ends_with(".test") || stem.ends_with(".spec")
+        }) || self.test_filter.is_ignored(&path)
             || self.is_manifest_test(&path)
     }
 

@@ -239,6 +239,27 @@ pub fn slash_prefix_matches(specifier: &str, declared: &str) -> bool {
         .is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
 }
 
+/// Strip a leading UTF-8 byte order mark when present.
+#[must_use]
+pub fn strip_utf8_bom(bytes: &[u8]) -> &[u8] {
+    bytes.strip_prefix(b"\xef\xbb\xbf").unwrap_or(bytes)
+}
+
+/// Build a literal-separator [`GlobSet`] from workspace member patterns.
+pub fn workspace_globs<'a>(patterns: impl IntoIterator<Item = &'a str>) -> Result<GlobSet, String> {
+    let mut builder = GlobSetBuilder::new();
+    for raw in patterns {
+        let pattern = raw.trim().trim_start_matches("./").trim_end_matches('/');
+        builder.add(
+            GlobBuilder::new(pattern)
+                .literal_separator(true)
+                .build()
+                .map_err(|e| e.to_string())?,
+        );
+    }
+    builder.build().map_err(|e| e.to_string())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

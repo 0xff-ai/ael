@@ -5,6 +5,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock};
 
+use crate::{PARALLEL_THRESHOLD, maybe_par_map};
 use anyhow::{Context, Result};
 use itertools::Itertools;
 use rayon::prelude::*;
@@ -221,17 +222,6 @@ impl std::fmt::Debug for SymbolIndex {
             .field("indexed_languages", &self.indexed_languages)
             .field("language_counts", &self.language_counts)
             .finish_non_exhaustive()
-    }
-}
-
-const PARALLEL_THRESHOLD: usize = 16;
-
-#[inline]
-fn maybe_par_map<T: Sync, U: Send>(items: &[T], f: impl Fn(&T) -> U + Sync + Send) -> Vec<U> {
-    if items.len() < PARALLEL_THRESHOLD {
-        items.iter().map(f).collect()
-    } else {
-        items.par_iter().map(f).collect()
     }
 }
 
@@ -678,17 +668,17 @@ impl SymbolIndex {
         self.models
             .build_units(self.enabled_models())
             .into_iter()
-            .filter(|u| u.inclusion == UnitInclusion::Always || self.has_production_under(&u.root))
+            .filter(|u| {
+                u.inclusion == UnitInclusion::Always || {
+                    let prefix = format!("{}/", u.root);
+                    self.spans
+                        .by_file
+                        .range(prefix.clone()..)
+                        .next()
+                        .is_some_and(|(file, _)| file.starts_with(&prefix))
+                }
+            })
             .collect()
-    }
-
-    fn has_production_under(&self, dir: &str) -> bool {
-        let prefix = format!("{dir}/");
-        self.spans
-            .by_file
-            .range(prefix.clone()..)
-            .next()
-            .is_some_and(|(file, _)| file.starts_with(&prefix))
     }
 
     pub fn file_flags(&self, file: &str) -> Option<FileFlags> {

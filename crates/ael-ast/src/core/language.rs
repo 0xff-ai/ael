@@ -333,7 +333,9 @@ fn import_routes_changed<L: Language + ?Sized>(
         let Some(old_span) = previous.next() else {
             return true;
         };
-        let relative = span.is_relative_import();
+        let relative = span
+            .import_ref()
+            .is_some_and(|c| c.flags.contains(crate::core::ImportFlags::RELATIVE));
         if delta.is_empty() && !relative {
             continue;
         }

@@ -3,21 +3,7 @@
 //! Combines [`ael_model`], [`ael_ast`], and [`ael_kcl`] behind a single [`Engine`] session API
 //! with split spec/source/git cache invalidation, shared by the CLI and worktree daemon.
 
-/// Minimum batch size before fanning out onto Rayon, keeping tiny repos serial.
-const PARALLEL_THRESHOLD: usize = 16;
-
-#[inline]
-pub(crate) fn maybe_par_map<T: Sync, U: Send>(
-    items: &[T],
-    f: impl Fn(&T) -> U + Sync + Send,
-) -> Vec<U> {
-    use rayon::prelude::*;
-    if items.len() < PARALLEL_THRESHOLD {
-        items.iter().map(f).collect()
-    } else {
-        items.par_iter().map(f).collect()
-    }
-}
+pub(crate) use ael_ast::{PARALLEL_THRESHOLD, maybe_par_map};
 
 #[inline]
 pub(crate) fn maybe_par_map_indexed<T: Sync, U: Send>(

@@ -3,7 +3,7 @@ use ael_ast::RepoPath;
 use ael_ast::core::{
     CoreBuildUnit, ModelLoad, NameCandidate, ProjectModel, ProjectModelId, UnitInclusion,
 };
-use ael_ast::project_model::{LoadInput, ManifestPattern, ManifestStatus};
+use ael_ast::project_model::{LoadInput, ManifestPattern};
 
 pub const GOMOD_MODEL_ID: ProjectModelId = ProjectModelId::new("gomod");
 
@@ -81,24 +81,9 @@ impl ProjectModel for GoModModel {
     }
 
     fn load(&self, input: &LoadInput<'_>) -> ModelLoad<Self::Loaded> {
-        let mut out = ModelLoad::<Self::Loaded>::default();
-        for (path, bytes) in input.manifests {
-            let parsed = RepoPath::parse(path)
-                .map_err(|e| e.to_string())
-                .and_then(|_| {
-                    let source =
-                        std::str::from_utf8(bytes.strip_prefix(b"\xef\xbb\xbf").unwrap_or(bytes))
-                            .map_err(|e| e.to_string());
-                    out.data.read(path, source)
-                });
-            match parsed {
-                Ok(()) => {
-                    out.statuses.insert(path.clone(), ManifestStatus::Parsed);
-                }
-                Err(reason) => out.reject(path.clone(), reason),
-            }
-        }
-        out
+        ModelLoad::load(input, |data: &mut GoData, _issues, path, source| {
+            data.read(path, source)
+        })
     }
 
     fn build_units(&self, loaded: &ModelLoad<Self::Loaded>) -> Vec<CoreBuildUnit> {

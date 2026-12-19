@@ -2,8 +2,6 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use globset::{GlobBuilder, GlobSet, GlobSetBuilder};
-
 use serde_json::Value;
 
 use ael_ast::RepoPath;
@@ -128,20 +126,6 @@ pub struct NpmData {
     pub pnpm_workspace_globs: Option<Vec<String>>,
 }
 
-fn workspace_globs<'a>(patterns: impl IntoIterator<Item = &'a str>) -> Result<GlobSet, String> {
-    let mut builder = GlobSetBuilder::new();
-    for raw in patterns {
-        let pattern = raw.trim().trim_start_matches("./").trim_end_matches('/');
-        builder.add(
-            GlobBuilder::new(pattern)
-                .literal_separator(true)
-                .build()
-                .map_err(|e| e.to_string())?,
-        );
-    }
-    builder.build().map_err(|e| e.to_string())
-}
-
 impl NpmData {
     /// Include rejected members, whose package names may be unavailable.
     pub fn workspace_dirs(&self) -> impl Iterator<Item = &str> {
@@ -165,10 +149,12 @@ impl NpmData {
                 reason,
             };
             positive.push(
-                workspace_globs(patterns.clone().filter(|s| !s.starts_with('!'))).map_err(error)?,
+                ael_ast::workspace_globs(patterns.clone().filter(|s| !s.starts_with('!')))
+                    .map_err(error)?,
             );
             negative.push(
-                workspace_globs(patterns.filter_map(|s| s.strip_prefix('!'))).map_err(error)?,
+                ael_ast::workspace_globs(patterns.filter_map(|s| s.strip_prefix('!')))
+                    .map_err(error)?,
             );
         }
         for (dir, pkg) in &self.ts_package_manifests {
@@ -212,10 +198,7 @@ impl ProjectModel for NpmModel {
         if !file.ends_with(".json") || manifest_parts(file).1 == "package.json" {
             return vec![];
         }
-        let mut json = bytes
-            .strip_prefix(b"\xef\xbb\xbf")
-            .unwrap_or(bytes)
-            .to_vec();
+        let mut json = ael_ast::strip_utf8_bom(bytes).to_vec();
         if json_strip_comments::strip_slice(&mut json).is_err() {
             return vec![];
         }
@@ -245,7 +228,7 @@ impl ProjectModel for NpmModel {
     }
 
     fn load(&self, input: &LoadInput) -> ModelLoad<NpmData> {
-        let mut loaded = ModelLoad::load(input, |data: &mut NpmData, path, source| {
+        let mut loaded = ModelLoad::load(input, |data: &mut NpmData, _issues, path, source| {
             let (dir, name) = manifest_parts(path);
             match name {
                 "package.json" => {

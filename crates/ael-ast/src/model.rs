@@ -390,16 +390,92 @@ impl SchemeHashes {
     }
 }
 
+/// Declaration signature text normalized so wrapping and cosmetic commas are ignored
+/// while single-element tuples and string literals are preserved.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub struct NormalizedSignature(String);
+
+impl NormalizedSignature {
+    #[must_use]
+    pub fn new(raw: &str) -> Self {
+        let collapsed = crate::query::normalize_whitespace(raw);
+        let mut chars = collapsed.chars().peekable();
+        let mut out = String::with_capacity(collapsed.len());
+        // Each group tracks its closing delimiter and whether a trailing comma is cosmetic.
+        let mut groups = Vec::new();
+        while let Some(ch) = chars.next() {
+            match ch {
+                '"' | '\'' | '`' => {
+                    out.push(ch);
+                    while let Some(token) = chars.next() {
+                        out.push(token);
+                        if token == ch {
+                            break;
+                        }
+                        if token == '\\'
+                            && let Some(escaped) = chars.next()
+                        {
+                            out.push(escaped);
+                        }
+                    }
+                    continue;
+                }
+                ' ' if out.ends_with(['(', '['])
+                    || matches!(chars.peek(), Some(')' | ']' | ',')) =>
+                {
+                    continue;
+                }
+                '(' => groups.push((')', false)),
+                '[' => groups.push((']', false)),
+                ')' | ']' => {
+                    if let Some((_, true)) = groups.pop_if(|(close, _)| *close == ch)
+                        && out.ends_with(',')
+                    {
+                        out.pop();
+                    }
+                }
+                ' ' | ':' | '=' | ',' => {
+                    if let Some((_, cosmetic)) = groups.last_mut() {
+                        *cosmetic |= ch != ','
+                            || !matches!(chars.clone().find(|&c| c != ' '), Some(')' | ']') | None);
+                    }
+                }
+                _ => {}
+            }
+            out.push(ch);
+        }
+        Self(out)
+    }
+
+    #[must_use]
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+impl std::ops::Deref for NormalizedSignature {
+    type Target = str;
+    fn deref(&self) -> &str {
+        &self.0
+    }
+}
+
+impl AsRef<str> for NormalizedSignature {
+    fn as_ref(&self) -> &str {
+        &self.0
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) struct Signature {
-    text: Option<String>,
+    text: Option<NormalizedSignature>,
     mode: SignatureMode,
     hashes: SchemeHashes,
 }
 
 impl Signature {
     pub(crate) fn new(
-        text: Option<String>,
+        text: Option<NormalizedSignature>,
         mode: SignatureMode,
         contract: impl FnOnce() -> String,
     ) -> Self {
@@ -409,7 +485,7 @@ impl Signature {
     }
 
     fn from_hash(
-        text: Option<String>,
+        text: Option<NormalizedSignature>,
         mode: SignatureMode,
         contract_override: Option<blake3::Hash>,
     ) -> Self {
@@ -426,7 +502,7 @@ impl Signature {
 }
 
 impl DeclDetails {
-    pub fn replace_header(&mut self, text: Option<String>) {
+    pub fn replace_header(&mut self, text: Option<NormalizedSignature>) {
         self.signature = Signature::from_hash(text, SignatureMode::Header, None);
     }
 }
@@ -844,10 +920,6 @@ impl SymbolSpan {
             .is_some_and(|c| c.flags.contains(crate::core::ImportFlags::INLINE))
     }
 
-    pub(crate) fn is_relative_import(&self) -> bool {
-        self.import_ref()
-            .is_some_and(|c| c.flags.contains(crate::core::ImportFlags::RELATIVE))
-    }
     pub fn is_verifier_eligible(&self) -> bool {
         self.as_decl().is_some_and(|decl| decl.verifier_eligible)
     }
@@ -917,14 +989,6 @@ impl SymbolSpan {
                     sym,
                 )
             })
-    }
-
-    pub(crate) fn bind_language(&mut self, meta: &'static LanguageMeta) {
-        self.lang = Some(SpanLanguage {
-            id: meta.id,
-            dot_anchors: meta.accepts_dot_anchor_separator,
-            collapse_variants: meta.collapse_build_variants,
-        });
     }
 
     pub fn language(&self) -> Option<LanguageId> {

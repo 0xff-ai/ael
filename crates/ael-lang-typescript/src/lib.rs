@@ -401,7 +401,12 @@ fn extract_symbols(
     syntax: &'static SyntaxRules,
     ids: &TsKindIds,
 ) -> Vec<SymbolSpan> {
-    let mut out = SpanBuilder::new(syntax, path, ts_module(path), source);
+    let mut parts = path_module_parts(path, META.extensions);
+    let stem = parts.pop().unwrap_or_default();
+    if parts.is_empty() || stem != "index" {
+        parts.push(stem);
+    }
+    let mut out = SpanBuilder::new(syntax, path, parts.join("::"), source);
     let path_is_test = META.is_test_path(path);
     out.test_verifiers_only = path_is_test;
     let mut extractor = TsExtractor {
@@ -597,7 +602,7 @@ impl<'a> ImportResolveCtx<'a> {
             );
         }
         let mut resolution = ImportResolution::default();
-        for (origin, edge) in resolved.into_inner() {
+        for (origin, edge) in resolved.0 {
             resolution.add(origin.dest, edge.hop);
         }
         TsResolveOutcome {
@@ -1183,10 +1188,6 @@ impl<'a> ExportSelection<'a> {
 }
 
 impl TypeScriptExports {
-    fn explicitly_exports(&self, name: &str) -> bool {
-        matches!(self, Self::Named(names) if names.iter().any(|export| export.name == name))
-    }
-
     fn sources_for<'a>(
         &'a self,
         selection: ExportSelection<'a>,
@@ -1341,10 +1342,6 @@ impl ExportTargets {
         Self(BTreeMap::from([(origin, edge)]))
     }
 
-    fn into_inner(self) -> BTreeMap<ExportOrigin, ExportEdge> {
-        self.0
-    }
-
     fn is_empty(&self) -> bool {
         self.0.is_empty()
     }
@@ -1363,14 +1360,6 @@ impl ExportTargets {
 
     fn retain(&mut self, f: impl FnMut(&ExportOrigin, &mut ExportEdge) -> bool) {
         self.0.retain(f);
-    }
-
-    fn conflicts_with(&self, other: &Self) -> bool {
-        // External star exports are candidates because their exported names aren't indexed.
-        let workspace = |origin: &&ExportOrigin| matches!(origin.dest, ImportDestination::File(_));
-        let mut left = self.keys().filter(workspace).peekable();
-        let mut right = other.keys().filter(workspace).peekable();
-        left.peek().is_some() && right.peek().is_some() && left.ne(right)
     }
 
     fn merge(&mut self, targets: Self, keep_bindings: bool) {
@@ -1469,7 +1458,10 @@ impl<'a> BarrelResolver<'a> {
         // An explicit binding wins over star exports, even if its destination is unavailable.
         let named = matches!(selection, ExportSelection::Named(_));
         let explicit = matches!(selection, ExportSelection::Named(name)
-            if local || routes.iter().any(|route| route.exports.explicitly_exports(name)));
+        if local
+            || routes.iter().any(|route| {
+                matches!(&route.exports, TypeScriptExports::Named(names) if names.iter().any(|export| export.name == name))
+            }));
         let mut resolved = ExportTargets::default();
         for route in routes {
             let star = route.exports == TypeScriptExports::Star;
@@ -1511,7 +1503,15 @@ impl<'a> BarrelResolver<'a> {
                     }
                     None => continue,
                 };
-                if named && star && resolved.conflicts_with(&targets) {
+                let conflicts = named && star && {
+                    // External star exports are candidates because their exported names aren't indexed.
+                    let workspace =
+                        |origin: &&ExportOrigin| matches!(origin.dest, ImportDestination::File(_));
+                    let mut left = resolved.keys().filter(workspace).peekable();
+                    let mut right = targets.keys().filter(workspace).peekable();
+                    left.peek().is_some() && right.peek().is_some() && left.ne(right)
+                };
+                if conflicts {
                     return None;
                 }
                 for edge in targets.values_mut() {
@@ -1578,15 +1578,6 @@ fn is_relative_ts_spec(spec: &str) -> bool {
 
 fn is_bare_ts_spec(spec: &str) -> bool {
     !spec.is_empty() && !spec.starts_with('/') && !is_relative_ts_spec(spec)
-}
-
-fn ts_module(path: &Path) -> String {
-    let mut parts = path_module_parts(path, META.extensions);
-    let stem = parts.pop().unwrap_or_default();
-    if parts.is_empty() || stem != "index" {
-        parts.push(stem);
-    }
-    parts.join("::")
 }
 
 fn class_member<'a>(

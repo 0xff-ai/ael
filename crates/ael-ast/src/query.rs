@@ -4,13 +4,14 @@
 use std::cell::RefCell;
 use std::path::{Component, Path};
 
+use itertools::Itertools;
 use tree_sitter::{
     Language, Node, Parser, Query, QueryCapture, QueryCursor, StreamingIterator, Tree,
 };
 
 use crate::model::{
-    DeclDetails, DeclKind, ImportBinding, ImportRef, LabelSpan, LineSpan, RepoPath, Signature,
-    SymbolDetails, SymbolSpan,
+    DeclDetails, DeclKind, ImportBinding, ImportRef, LabelSpan, LineSpan, NormalizedSignature,
+    RepoPath, Signature, SymbolDetails, SymbolSpan,
 };
 
 struct CachedParser {
@@ -48,56 +49,64 @@ pub fn compile_query(language: &Language, source: &str) -> Query {
 
 /// Collapse all ASCII/Unicode whitespace runs to single spaces and trim ends.
 pub fn normalize_whitespace(text: &str) -> String {
-    text.split_whitespace().collect::<Vec<_>>().join(" ")
+    text.split_whitespace().join(" ")
 }
 
-/// Ignore wrapping and cosmetic commas while preserving single-element tuples.
-fn normalize_signature(text: &str) -> String {
-    let collapsed = normalize_whitespace(text);
-    let mut chars = collapsed.chars().peekable();
-    let mut out = String::with_capacity(collapsed.len());
-    // Each group tracks its closing delimiter and whether a trailing comma is cosmetic.
-    let mut groups = Vec::new();
-    while let Some(ch) = chars.next() {
-        match ch {
-            '"' | '\'' | '`' => {
-                out.push(ch);
-                while let Some(token) = chars.next() {
-                    out.push(token);
-                    if token == ch {
-                        break;
-                    }
-                    if token == '\\'
-                        && let Some(escaped) = chars.next()
-                    {
-                        out.push(escaped);
-                    }
-                }
+/// Decode backslash escapes in a quoted UTF-8 byte string literal.
+///
+/// `extra_escape` handles language-specific escapes before standard `\x`, `\u`, and control
+/// escapes: return `Some(true)` if consumed, `Some(false)` to fall through, or `None` to reject.
+pub fn decode_byte_escapes(
+    raw: &str,
+    mut extra_escape: impl FnMut(
+        char,
+        &mut std::iter::Peekable<std::str::Chars<'_>>,
+        &mut Vec<u8>,
+    ) -> Option<bool>,
+) -> Option<String> {
+    let mut bytes = Vec::with_capacity(raw.len());
+    let mut chars = raw.chars().peekable();
+    while let Some(mut ch) = chars.next() {
+        if ch == '\\' {
+            let esc = chars.next()?;
+            if extra_escape(esc, &mut chars, &mut bytes)? {
                 continue;
             }
-            ' ' if out.ends_with(['(', '[']) || matches!(chars.peek(), Some(')' | ']' | ',')) => {
-                continue;
-            }
-            '(' => groups.push((')', false)),
-            '[' => groups.push((']', false)),
-            ')' | ']' => {
-                if let Some((_, true)) = groups.pop_if(|(close, _)| *close == ch)
-                    && out.ends_with(',')
-                {
-                    out.pop();
+            ch = match esc {
+                'x' => {
+                    let byte = chars.next()?.to_digit(16)? * 16 + chars.next()?.to_digit(16)?;
+                    bytes.push(byte as u8);
+                    continue;
                 }
-            }
-            ' ' | ':' | '=' | ',' => {
-                if let Some((_, cosmetic)) = groups.last_mut() {
-                    *cosmetic |= ch != ','
-                        || !matches!(chars.clone().find(|&c| c != ' '), Some(')' | ']') | None);
+                'u' => {
+                    let braced = chars.next_if_eq(&'{').is_some();
+                    let mut value = 0u32;
+                    for _ in 0..if braced { 8 } else { 4 } {
+                        value = value
+                            .checked_mul(16)?
+                            .checked_add(chars.next()?.to_digit(16)?)?;
+                        if braced && chars.peek() == Some(&'}') {
+                            break;
+                        }
+                    }
+                    if braced {
+                        chars.next_if_eq(&'}')?;
+                    }
+                    char::from_u32(value)?
                 }
-            }
-            _ => {}
+                'n' => '\n',
+                't' => '\t',
+                'r' => '\r',
+                'a' => '\x07',
+                'b' => '\x08',
+                'f' => '\x0c',
+                'v' => '\x0b',
+                c => c,
+            };
         }
-        out.push(ch);
+        bytes.extend_from_slice(ch.encode_utf8(&mut [0; 4]).as_bytes());
     }
-    out
+    String::from_utf8(bytes).ok()
 }
 
 pub fn strip_quotes(raw: &str) -> &str {
@@ -462,7 +471,7 @@ pub struct DeclSpec<'a> {
     pub restricted_visibility: bool,
     pub is_test: bool,
     pub is_definition: bool,
-    pub signature: Option<String>,
+    pub signature: Option<NormalizedSignature>,
 }
 
 macro_rules! declaration_flags {
@@ -510,7 +519,7 @@ impl<'a> DeclSpec<'a> {
     }
 
     pub fn signature(mut self, signature: Option<String>) -> Self {
-        self.signature = signature.map(|sig| normalize_signature(&sig));
+        self.signature = signature.map(|sig| NormalizedSignature::new(&sig));
         self
     }
 }
@@ -895,11 +904,17 @@ mod tests {
     #[test]
     fn signatures_preserve_tuples_types_and_literals() {
         let wrapped = "f(\n x:T,\n) -> (T,)";
-        assert_eq!(normalize_signature(wrapped), "f(x:T) -> (T,)");
-        assert_eq!(normalize_signature("f(\n x:T\n)"), "f(x:T)");
+        assert_eq!(NormalizedSignature::new(wrapped).as_str(), "f(x:T) -> (T,)");
+        assert_eq!(NormalizedSignature::new("f(\n x:T\n)").as_str(), "f(x:T)");
         let literal = r#"f("( a , )")"#;
-        assert_eq!(normalize_signature(literal), literal);
-        assert_ne!(normalize_signature("(T,)"), normalize_signature("(T)"));
-        assert_ne!(normalize_signature("f(x:T)"), normalize_signature("f(x:U)"));
+        assert_eq!(NormalizedSignature::new(literal).as_str(), literal);
+        assert_ne!(
+            NormalizedSignature::new("(T,)"),
+            NormalizedSignature::new("(T)")
+        );
+        assert_ne!(
+            NormalizedSignature::new("f(x:T)"),
+            NormalizedSignature::new("f(x:U)")
+        );
     }
 }

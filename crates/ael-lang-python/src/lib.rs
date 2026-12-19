@@ -12,9 +12,7 @@ use ael_ast::model::{
     LanguageMaturity, LineSpan, MappingProvenance, RepoPath, SymbolDetails, SymbolSpan,
 };
 use ael_ast::paths::{dir_of, enclosing_dirs, nearest_ancestor};
-use ael_ast::query::{
-    DeclSpec, NodeExt, SpanBuilder, compile_query, normalize_whitespace, path_module_parts,
-};
+use ael_ast::query::{DeclSpec, NodeExt, SpanBuilder, compile_query, path_module_parts};
 
 use ael_ast::resolve::{ResolutionOutcome, Tier};
 
@@ -212,12 +210,12 @@ pub struct PythonLang;
 
 fn extract(path: &Path, source: &str, tree: &Tree) -> (Vec<SymbolSpan>, PythonModule) {
     let mut module = PythonModule::default();
-    let mut out = SpanBuilder::new(
-        &core::SyntaxRules::DEFAULT,
-        path,
-        python_module(path),
-        source,
-    );
+    let mut parts = path_module_parts(path, &["py"]);
+    let stem = parts.pop().unwrap_or_default();
+    if parts.is_empty() || stem != "__init__" {
+        parts.push(stem);
+    }
+    let mut out = SpanBuilder::new(&core::SyntaxRules::DEFAULT, path, parts.join("::"), source);
 
     let path_is_test = META.is_test_path(path);
     let mut variants = Vec::new();
@@ -282,7 +280,12 @@ fn extract(path: &Path, source: &str, tree: &Tree) -> (Vec<SymbolSpan>, PythonMo
                     }
                     let kind = if alias {
                         DeclKind::TypeAlias
-                    } else if is_python_const_name(name) {
+                    } else if {
+                        let trimmed = name.trim_matches('_');
+                        !trimmed.is_empty()
+                            && trimmed.chars().any(|c| c.is_ascii_uppercase())
+                            && !trimmed.chars().any(|c| c.is_ascii_lowercase())
+                    } {
                         DeclKind::Const
                     } else {
                         DeclKind::Static
@@ -296,7 +299,7 @@ fn extract(path: &Path, source: &str, tree: &Tree) -> (Vec<SymbolSpan>, PythonMo
                     out.push_decl(
                         DeclSpec::new(node, kind, name)
                             .public(!name.starts_with('_') && !path_is_test)
-                            .signature(sig.map(normalize_whitespace)),
+                            .signature(sig.map(str::to_owned)),
                     );
                 }
                 "import" | "import_from" => {
@@ -319,15 +322,6 @@ fn extract(path: &Path, source: &str, tree: &Tree) -> (Vec<SymbolSpan>, PythonMo
     merge_variants(&mut spans, variants);
     (spans, module)
 }
-fn python_module(path: &Path) -> String {
-    let mut parts = path_module_parts(path, &["py"]);
-    let stem = parts.pop().unwrap_or_default();
-    if parts.is_empty() || stem != "__init__" {
-        parts.push(stem);
-    }
-    parts.join("::")
-}
-
 fn unwrap_decorated(node: Node<'_>) -> Node<'_> {
     node.parent()
         .filter(|p| p.kind() == "decorated_definition")
@@ -554,7 +548,7 @@ fn merge_variants(spans: &mut Vec<SymbolSpan>, variants: Vec<Variant>) {
         } else {
             members.first()
         }
-        .and_then(|span| span.signature().map(str::to_owned));
+        .and_then(|span| span.signature().map(ael_ast::NormalizedSignature::new));
         let mut hasher = blake3::Hasher::new();
         for member in &members {
             hasher.update(member.body_hash().unwrap_or_default().as_bytes());
@@ -571,13 +565,6 @@ fn merge_variants(spans: &mut Vec<SymbolSpan>, variants: Vec<Variant>) {
         spans.push(merged);
     }
     spans.sort_by_key(SymbolSpan::start_line);
-}
-
-fn is_python_const_name(name: &str) -> bool {
-    let trimmed = name.trim_matches('_');
-    !trimmed.is_empty()
-        && trimmed.chars().any(|c| c.is_ascii_uppercase())
-        && !trimmed.chars().any(|c| c.is_ascii_lowercase())
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]

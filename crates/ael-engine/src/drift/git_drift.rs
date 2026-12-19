@@ -695,9 +695,18 @@ fn target_pin(
     path: &str,
 ) -> Result<Option<PinnedFile>> {
     Ok(match target {
-        DiffTarget::Revision(rev) => git.read_revision_file(rev, path)?.map(|bytes| PinnedFile {
-            content_hash: blake3_hex(&bytes),
-        }),
+        DiffTarget::Revision(rev) => {
+            let repo = git.open_repo()?;
+            let prefix = git.repo_prefix(&repo);
+            let tree = crate::git::resolve_commit_tree(&repo, rev.as_str())?;
+            let full = crate::git::join_repo_prefix(
+                prefix.as_deref(),
+                &ael_ast::normalize_repo_path(path),
+            );
+            crate::git::read_tree_blob_bytes(&tree, &full)?.map(|bytes| PinnedFile {
+                content_hash: blake3_hex(&bytes),
+            })
+        }
         DiffTarget::Worktree => bound.pin_file_entry(path),
     })
 }

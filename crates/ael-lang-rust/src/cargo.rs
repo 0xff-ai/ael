@@ -7,7 +7,7 @@ use ael_ast::{
     project_model::{LoadInput, ManifestIssue, ManifestPattern, ManifestStatus, manifest_parts},
 };
 use cargo_toml::{Dependency, Value};
-use globset::{GlobBuilder, GlobSet, GlobSetBuilder};
+use globset::GlobSet;
 use std::{
     cell::LazyCell,
     collections::{BTreeMap, BTreeSet},
@@ -80,7 +80,7 @@ pub struct Parsed {
 }
 impl Parsed {
     fn new(path: &RepoPath, bytes: &[u8]) -> Self {
-        let bytes = bytes.strip_prefix(b"\xef\xbb\xbf").unwrap_or(bytes);
+        let bytes = ael_ast::strip_utf8_bom(bytes);
         let name = (path.as_str() == "Cargo.toml")
             .then(|| {
                 let table = std::str::from_utf8(bytes)
@@ -106,20 +106,6 @@ pub struct CargoData {
     members: BTreeSet<String>,
     pub(crate) cargo_manifests: BTreeMap<String, CargoManifest>,
     pub(crate) cargo_manifest_errors: BTreeMap<String, String>,
-}
-
-fn workspace_globs(patterns: &[String]) -> Result<GlobSet, String> {
-    let mut builder = GlobSetBuilder::new();
-    for raw in patterns {
-        let pattern = raw.trim().trim_start_matches("./").trim_end_matches('/');
-        builder.add(
-            GlobBuilder::new(pattern)
-                .literal_separator(true)
-                .build()
-                .map_err(|e| e.to_string())?,
-        );
-    }
-    builder.build().map_err(|e| e.to_string())
 }
 
 trait CargoLoadExt {
@@ -215,9 +201,9 @@ impl CargoMembers {
             include: workspace
                 .members
                 .as_deref()
-                .map(workspace_globs)
+                .map(|patterns| ael_ast::workspace_globs(patterns.iter().map(String::as_str)))
                 .transpose()?,
-            exclude: workspace_globs(&workspace.exclude)?,
+            exclude: ael_ast::workspace_globs(workspace.exclude.iter().map(String::as_str))?,
         })
     }
 }

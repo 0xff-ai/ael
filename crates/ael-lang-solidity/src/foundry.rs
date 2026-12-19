@@ -32,7 +32,7 @@ impl ProjectModel for FoundryModel {
     }
 
     fn load(&self, input: &LoadInput) -> ModelLoad<FoundryData> {
-        ModelLoad::load(input, |data: &mut FoundryData, path, source| {
+        ModelLoad::load(input, |data: &mut FoundryData, _issues, path, source| {
             let (dir, name) = manifest_parts(path);
             match name {
                 "foundry.toml" => {

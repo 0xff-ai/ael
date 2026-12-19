@@ -54,13 +54,10 @@ impl ManifestFacts {
             codeowners_file,
             codeowners,
         };
-        facts.sort_units();
         facts
-    }
-
-    fn sort_units(&mut self) {
-        self.units
+            .units
             .sort_by(|a, b| a.root.cmp(&b.root).then_with(|| a.name.cmp(&b.name)));
+        facts
     }
 
     /// Return the longest matching build unit for a repo-relative file path, if any.

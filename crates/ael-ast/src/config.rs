@@ -1,6 +1,6 @@
 use std::collections::{BTreeMap, BTreeSet};
 
-use crate::core::{CatalogSchema, EnabledCatalog};
+use crate::core::CatalogSchema;
 use crate::{EnabledLanguages, IgnoreFilter, LanguageId, RepoPath};
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -144,7 +144,7 @@ impl IndexConfig {
                 ids.insert(meta.id);
             }
         }
-        let catalog = select_catalog(schema, ids);
+        let catalog = crate::core::select_enabled(schema, ids).expect("valid catalog schema");
         Self {
             ignore: IgnoreFilter::default(),
             languages: EnabledLanguages { catalog },
@@ -228,10 +228,6 @@ impl IndexConfig {
         digest.strings(self.track_assets.iter().map(String::as_str));
         digest.finish()
     }
-}
-
-fn select_catalog(schema: &CatalogSchema, ids: BTreeSet<LanguageId>) -> EnabledCatalog {
-    crate::core::select_enabled(schema, ids).expect("valid catalog schema")
 }
 
 // Prefix both collections and individual values so adjacent fields cannot alias.

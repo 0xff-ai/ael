@@ -9,8 +9,7 @@ use std::sync::{LazyLock, OnceLock};
 use tree_sitter::{Node, Tree};
 
 use ael_ast::model::{
-    DeclKind, ExternalImport, ImportBinding, ImportDestination, ImportRef, ImportResolution,
-    SymbolSpan,
+    DeclKind, ImportBinding, ImportDestination, ImportRef, ImportResolution, SymbolSpan,
 };
 use ael_ast::query::{
     ChildCursor, DeclSpec, NodeExt, SpanBuilder, hash_token, normalize_whitespace,
@@ -64,15 +63,6 @@ pub fn register(b: &mut ael_ast::core::RegistryBuilder) {
 }
 
 type Context<'a> = ResolveCx<'a, RustLang>;
-fn external_crate(package: String) -> ExternalImport {
-    core::ExternalImport::new(ID, package, rust_crate_matches)
-}
-fn rust_crate_matches(import: &core::ExternalImport, declared: &str) -> bool {
-    import
-        .specifier()
-        .split(['-', '_'])
-        .eq(declared.split(['-', '_']))
-}
 
 const MAX_REEXPORT_HOPS: usize = 12;
 
@@ -460,14 +450,6 @@ fn extract(
 /// Derive `(crate_ident, crate_root)` for a Rust workspace member module path such as
 /// `"crates::ael-mcp::src::lib"` -> `Some(("ael_mcp", "crates::ael-mcp::src"))`.
 ///
-/// Returns `None` for single-crate (`"crate"`) or non-`src` paths.
-fn workspace_crate_ident_and_root(module: &str) -> Option<(String, &str)> {
-    let crate_root = rust_crate_root(module);
-    let prefix = crate_root.strip_suffix("::src")?;
-    let pkg = prefix.rsplit("::").next()?;
-    (!pkg.is_empty()).then(|| (pkg.replace('-', "_"), crate_root))
-}
-
 /// Normalize a Rust module path to its logical key (stripping virtual workspace `::lib`/`::main`).
 fn logical_rust_module_key(from_module: &str) -> String {
     let root = rust_crate_root(from_module);
@@ -1436,8 +1418,15 @@ impl RustRouting {
                     .or_default()
                     .extend(facts.root_mod_decls.iter().cloned());
             }
-            if let Some((name, root)) = workspace_crate_ident_and_root(module) {
-                routes.crate_roots.insert((name, root.to_owned()));
+            let crate_root = rust_crate_root(module);
+            if let Some(pkg) = crate_root
+                .strip_suffix("::src")
+                .and_then(|prefix| prefix.rsplit("::").next())
+                .filter(|pkg| !pkg.is_empty())
+            {
+                routes
+                    .crate_roots
+                    .insert((pkg.replace('-', "_"), crate_root.to_owned()));
             }
             let logical = logical_rust_module_key(module);
             for prefix in std::iter::successors(Some(logical.as_str()), |p| {

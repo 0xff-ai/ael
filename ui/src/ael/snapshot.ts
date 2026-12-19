@@ -1,24 +1,12 @@
 import { z } from 'zod';
-import { EditContractBatch, HistoryReport, RenderedContext, type SourceSlice } from './schema';
+import {
+  EditContractBatch,
+  HistoryReport,
+  RenderedContext,
+  type SourceSlice,
+  safeRecord,
+} from './schema';
 import { SOURCE_CHUNK } from './source';
-
-/**
- * A plain JSON object of `value`s. Unlike `z.record`, which assigns each key, a `__proto__` key
- * stays an own entry instead of vanishing into the prototype.
- */
-export function safeRecord<Output>(value: z.ZodType<Output>) {
-  return z.preprocess(
-    (input) => {
-      if (input === null || typeof input !== 'object' || Array.isArray(input)) return undefined;
-      const prototype = Object.getPrototypeOf(input);
-      if (prototype !== Object.prototype && prototype !== null) return undefined;
-      return Object.entries(input);
-    },
-    z
-      .array(z.tuple([z.string(), value]))
-      .transform((entries) => Object.fromEntries<Output>(entries)),
-  );
-}
 
 export const SnapshotIndex = z.strictObject({
   entities: safeRecord(z.number().int().nonnegative()),

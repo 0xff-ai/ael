@@ -306,7 +306,11 @@ fn extract(path: &Path, source: &str, tree: &Tree, package: Option<&str>) -> Vec
                     let kind = match tag {
                         "method" => DeclKind::Method,
                         "function" => DeclKind::Function,
-                        "type_spec" => go_type_spec_kind(node),
+                        "type_spec" => match node.child_by_field_name("type").map(|t| t.kind()) {
+                            Some("struct_type") => DeclKind::Struct,
+                            Some("interface_type") => DeclKind::Interface,
+                            _ => DeclKind::TypeAlias,
+                        },
                         _ => DeclKind::TypeAlias,
                     };
                     let test = tag == "function"
@@ -567,14 +571,6 @@ fn is_go_top_level(node: Node<'_>) -> bool {
         }
     }
     false
-}
-
-fn go_type_spec_kind(spec: Node<'_>) -> DeclKind {
-    match spec.child_by_field_name("type").map(|t| t.kind()) {
-        Some("struct_type") => DeclKind::Struct,
-        Some("interface_type") => DeclKind::Interface,
-        _ => DeclKind::TypeAlias,
-    }
 }
 
 fn go_type_spec_signature(spec: Node<'_>, source: &str) -> Option<String> {

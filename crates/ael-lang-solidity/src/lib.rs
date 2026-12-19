@@ -20,7 +20,10 @@ use ael_ast::model::{
 use ael_ast::paths::{
     dir_of, enclosing_dirs, nearest_ancestor, normalize_rel_path, slash_prefix_matches,
 };
-use ael_ast::query::{DeclSpec, NodeExt, SpanBuilder, compile_query, path_module_parts};
+use ael_ast::query::{
+    DeclSpec, NodeExt, SpanBuilder, compile_query, decode_byte_escapes, path_module_parts,
+    strip_quotes,
+};
 use ael_ast::resolve::{ResolutionIssue, ResolutionOutcome};
 use ael_project_npm::{self as shared_npm, NPM_MODEL_ID, NpmModel};
 
@@ -37,47 +40,7 @@ pub struct SolidityLang;
 /// Solidity encodes byte escapes in UTF-8 module paths. Interpreting
 /// each escaped byte as a character corrupts multi-byte file names.
 fn byte_string_path(token: &str) -> Option<String> {
-    let raw = ael_ast::query::strip_quotes(token);
-    let mut bytes = Vec::with_capacity(raw.len());
-    let mut chars = raw.chars().peekable();
-    while let Some(mut ch) = chars.next() {
-        if ch == '\\' {
-            ch = match chars.next()? {
-                'x' => {
-                    let byte = chars.next()?.to_digit(16)? * 16 + chars.next()?.to_digit(16)?;
-                    bytes.push(byte as u8);
-                    continue;
-                }
-                'u' => {
-                    let braced = chars.next_if_eq(&'{').is_some();
-                    let mut value = 0u32;
-                    for _ in 0..if braced { 8 } else { 4 } {
-                        value = value
-                            .checked_mul(16)?
-                            .checked_add(chars.next()?.to_digit(16)?)?;
-                        if braced && chars.peek() == Some(&'}') {
-                            break;
-                        }
-                    }
-                    if braced {
-                        chars.next_if_eq(&'}')?;
-                    }
-                    char::from_u32(value)?
-                }
-                '\n' => continue,
-                'n' => '\n',
-                't' => '\t',
-                'r' => '\r',
-                'a' => '\x07',
-                'b' => '\x08',
-                'f' => '\x0c',
-                'v' => '\x0b',
-                c => c,
-            };
-        }
-        bytes.extend_from_slice(ch.encode_utf8(&mut [0; 4]).as_bytes());
-    }
-    String::from_utf8(bytes).ok()
+    decode_byte_escapes(strip_quotes(token), |esc, _, _| Some(esc == '\n'))
 }
 
 fn extract_symbols(
@@ -231,7 +194,10 @@ fn merge_overloads(spans: &mut Vec<SymbolSpan>) {
             }
             ael_ast::query::hash_token(&mut hasher, member.body_hash().unwrap().as_bytes());
         }
-        decl.replace_header((!signatures.is_empty()).then(|| signatures.join(" | ")));
+        decl.replace_header(
+            (!signatures.is_empty())
+                .then(|| ael_ast::NormalizedSignature::new(&signatures.join(" | "))),
+        );
         decl.body_hash = Some(hasher.finalize().to_hex().to_string());
         spans[indices[0]] = merged;
         for &i in &indices[1..] {
@@ -438,7 +404,10 @@ impl SolidityResolver<'_> {
                 .min_by_key(|rest| rest.len())
                 .map(str::to_owned)
         });
-        if manifest.is_conventional_local_dir(first)
+        if matches!(
+            first,
+            "src" | "test" | "tests" | "script" | "scripts" | "contracts"
+        ) || manifest.src == first
             || (resolved.is_none() && resolver.has_prefix(&join(base, first).unwrap()))
         {
             return ResolutionOutcome::default();
@@ -566,15 +535,6 @@ impl SolidityResolver<'_> {
             return ControlFlow::Break(incomplete_manifest());
         }
         ControlFlow::Continue(())
-    }
-}
-
-impl FoundryManifest {
-    fn is_conventional_local_dir(&self, first_seg: &str) -> bool {
-        matches!(
-            first_seg,
-            "src" | "test" | "tests" | "script" | "scripts" | "contracts"
-        ) || self.src == first_seg
     }
 }
 

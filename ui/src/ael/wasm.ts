@@ -13,8 +13,9 @@ import {
   MapReport,
   RepoScan,
   ResolvedAnchor,
+  safeRecord,
 } from './schema';
-import { EntitySnapshot, FileSnapshot, SnapshotIndex, SourceLines, safeRecord } from './snapshot';
+import { EntitySnapshot, FileSnapshot, SnapshotIndex, SourceLines } from './snapshot';
 import type { CompileMeta } from './wasiRunner';
 import type { WasmWorkerRequest, WasmWorkerResponse } from './wasm.worker';
 

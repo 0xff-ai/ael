@@ -28,14 +28,14 @@ pub use crate::model::{
     AnchorTarget, DeclDetails, DeclKind, EnabledLanguages, ImportBinding, ImportDestination,
     ImportMention, ImportRef, ImportResolution, ImportRoute, InvalidRepoPath, LabelSpan,
     LanguageCapabilities, LanguageId, LanguageMaturity, LanguageMeta, LineSpan, MappingProvenance,
-    NamedImport, PinScheme, ReexportHop, RepoPath, ResolvedExternalImport, ResolvedImportTarget,
-    SchemeHashes, SignatureMode, SourceRootHint, SymbolDetails, SymbolKind, SymbolSpan,
-    TypeOnlyOrigin,
+    NamedImport, NormalizedSignature, PinScheme, ReexportHop, RepoPath, ResolvedExternalImport,
+    ResolvedImportTarget, SchemeHashes, SignatureMode, SourceRootHint, SymbolDetails, SymbolKind,
+    SymbolSpan, TypeOnlyOrigin,
 };
 pub use crate::paths::{
     CompiledGlobSet, EXCLUDED_DIRS, IgnoreFilter, dir_of, escape_glob_path, glob_matches,
     glob_specificity, in_repo_scope, normalize_rel_path, normalize_repo_path, strip_repo_prefix,
-    workdir_prefix,
+    strip_utf8_bom, workdir_prefix, workspace_globs,
 };
 pub use crate::query::parse_tree;
 pub use crate::repo_files::{RepoFileKind, RepoFiles};
@@ -43,6 +43,20 @@ pub use crate::resolve::ProbeStatus;
 pub use crate::source::{
     ContentId, DirSource, LoweringCache, RegularFileProbe, SourceEntry, SourceSet,
 };
+
+/// Minimum batch size before fanning out onto Rayon, keeping tiny repos serial.
+pub const PARALLEL_THRESHOLD: usize = 16;
+
+/// Map `f` over `items`, fanning out onto Rayon once `items.len() >= PARALLEL_THRESHOLD`.
+#[inline]
+pub fn maybe_par_map<T: Sync, U: Send>(items: &[T], f: impl Fn(&T) -> U + Sync + Send) -> Vec<U> {
+    use rayon::prelude::*;
+    if items.len() < PARALLEL_THRESHOLD {
+        items.iter().map(f).collect()
+    } else {
+        items.par_iter().map(f).collect()
+    }
+}
 
 /// Return all non-import symbols whose line span intersects any line in `changed_lines`.
 #[must_use]
