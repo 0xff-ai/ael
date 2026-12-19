@@ -83,24 +83,27 @@ impl.Bind(ref.component("ael_langs")) {
     owns = [impl.glob("crates/ael-langs/**")]
 }
 
+_lang_packs = [
+    "ael_lang_c", "ael_lang_csharp", "ael_lang_cuda", "ael_lang_gdscript"
+    "ael_lang_go", "ael_lang_java", "ael_lang_luau", "ael_lang_python"
+    "ael_lang_rust", "ael_lang_solidity", "ael_lang_typescript"
+]
+
+_forbid_others = lambda self_id: str, extras: [str] = [] -> [ael.Forbid] {
+    [
+        ael.Forbid(ref.component(other)) {per = [ref.decision("isolated_language_packs")]}
+        for other in extras + _lang_packs
+        if other != self_id
+    ]
+}
+
 ael.Component("ael_project_npm") {
     title = "Shared npm project model"
     statement = "Discovers and parses package.json, pnpm-workspace.yaml and tsconfig.json manifests for npm-ecosystem language packs."
     parent = ref.component("ael_langs")
     visibility = "internal"
     uses = [ref.component("ael_ast")]
-    forbids = [
-        ael.Forbid(ref.component("ael_lang_c")) {per = [ref.decision("isolated_language_packs")]}
-        ael.Forbid(ref.component("ael_lang_csharp")) {per = [ref.decision("isolated_language_packs")]}
-        ael.Forbid(ref.component("ael_lang_cuda")) {per = [ref.decision("isolated_language_packs")]}
-        ael.Forbid(ref.component("ael_lang_gdscript")) {per = [ref.decision("isolated_language_packs")]}
-        ael.Forbid(ref.component("ael_lang_go")) {per = [ref.decision("isolated_language_packs")]}
-        ael.Forbid(ref.component("ael_lang_java")) {per = [ref.decision("isolated_language_packs")]}
-        ael.Forbid(ref.component("ael_lang_luau")) {per = [ref.decision("isolated_language_packs")]}
-        ael.Forbid(ref.component("ael_lang_python")) {per = [ref.decision("isolated_language_packs")]}
-        ael.Forbid(ref.component("ael_lang_rust")) {per = [ref.decision("isolated_language_packs")]}
-        ael.Forbid(ref.component("ael_lang_solidity")) {per = [ref.decision("isolated_language_packs")]}
-        ael.Forbid(ref.component("ael_lang_typescript")) {per = [ref.decision("isolated_language_packs")]}
+    forbids = _forbid_others("ael_project_npm") + [
         ael.Forbid(ref.component("tree_sitter")) {per = [ref.decision("isolated_language_packs")]}
     ]
 }
@@ -115,19 +118,7 @@ ael.Component("ael_lang_c") {
     parent = ref.component("ael_langs")
     visibility = "internal"
     uses = [ref.component("ael_ast"), ref.component("tree_sitter")]
-    forbids = [
-        ael.Forbid(ref.component("ael_project_npm")) {per = [ref.decision("isolated_language_packs")]}
-        ael.Forbid(ref.component("ael_lang_csharp")) {per = [ref.decision("isolated_language_packs")]}
-        ael.Forbid(ref.component("ael_lang_cuda")) {per = [ref.decision("isolated_language_packs")]}
-        ael.Forbid(ref.component("ael_lang_gdscript")) {per = [ref.decision("isolated_language_packs")]}
-        ael.Forbid(ref.component("ael_lang_go")) {per = [ref.decision("isolated_language_packs")]}
-        ael.Forbid(ref.component("ael_lang_java")) {per = [ref.decision("isolated_language_packs")]}
-        ael.Forbid(ref.component("ael_lang_luau")) {per = [ref.decision("isolated_language_packs")]}
-        ael.Forbid(ref.component("ael_lang_python")) {per = [ref.decision("isolated_language_packs")]}
-        ael.Forbid(ref.component("ael_lang_rust")) {per = [ref.decision("isolated_language_packs")]}
-        ael.Forbid(ref.component("ael_lang_solidity")) {per = [ref.decision("isolated_language_packs")]}
-        ael.Forbid(ref.component("ael_lang_typescript")) {per = [ref.decision("isolated_language_packs")]}
-    ]
+    forbids = _forbid_others("ael_lang_c", ["ael_project_npm"])
 }
 
 impl.Bind(ref.component("ael_lang_c")) {owns = [impl.glob("crates/ael-lang-c/**")]}
@@ -138,19 +129,7 @@ ael.Component("ael_lang_csharp") {
     parent = ref.component("ael_langs")
     visibility = "internal"
     uses = [ref.component("ael_ast"), ref.component("tree_sitter")]
-    forbids = [
-        ael.Forbid(ref.component("ael_project_npm")) {per = [ref.decision("isolated_language_packs")]}
-        ael.Forbid(ref.component("ael_lang_c")) {per = [ref.decision("isolated_language_packs")]}
-        ael.Forbid(ref.component("ael_lang_cuda")) {per = [ref.decision("isolated_language_packs")]}
-        ael.Forbid(ref.component("ael_lang_gdscript")) {per = [ref.decision("isolated_language_packs")]}
-        ael.Forbid(ref.component("ael_lang_go")) {per = [ref.decision("isolated_language_packs")]}
-        ael.Forbid(ref.component("ael_lang_java")) {per = [ref.decision("isolated_language_packs")]}
-        ael.Forbid(ref.component("ael_lang_luau")) {per = [ref.decision("isolated_language_packs")]}
-        ael.Forbid(ref.component("ael_lang_python")) {per = [ref.decision("isolated_language_packs")]}
-        ael.Forbid(ref.component("ael_lang_rust")) {per = [ref.decision("isolated_language_packs")]}
-        ael.Forbid(ref.component("ael_lang_solidity")) {per = [ref.decision("isolated_language_packs")]}
-        ael.Forbid(ref.component("ael_lang_typescript")) {per = [ref.decision("isolated_language_packs")]}
-    ]
+    forbids = _forbid_others("ael_lang_csharp", ["ael_project_npm"])
 }
 
 impl.Bind(ref.component("ael_lang_csharp")) {owns = [impl.glob("crates/ael-lang-csharp/**")]}
@@ -161,19 +140,7 @@ ael.Component("ael_lang_cuda") {
     parent = ref.component("ael_langs")
     visibility = "internal"
     uses = [ref.component("ael_ast"), ref.component("tree_sitter")]
-    forbids = [
-        ael.Forbid(ref.component("ael_project_npm")) {per = [ref.decision("isolated_language_packs")]}
-        ael.Forbid(ref.component("ael_lang_c")) {per = [ref.decision("isolated_language_packs")]}
-        ael.Forbid(ref.component("ael_lang_csharp")) {per = [ref.decision("isolated_language_packs")]}
-        ael.Forbid(ref.component("ael_lang_gdscript")) {per = [ref.decision("isolated_language_packs")]}
-        ael.Forbid(ref.component("ael_lang_go")) {per = [ref.decision("isolated_language_packs")]}
-        ael.Forbid(ref.component("ael_lang_java")) {per = [ref.decision("isolated_language_packs")]}
-        ael.Forbid(ref.component("ael_lang_luau")) {per = [ref.decision("isolated_language_packs")]}
-        ael.Forbid(ref.component("ael_lang_python")) {per = [ref.decision("isolated_language_packs")]}
-        ael.Forbid(ref.component("ael_lang_rust")) {per = [ref.decision("isolated_language_packs")]}
-        ael.Forbid(ref.component("ael_lang_solidity")) {per = [ref.decision("isolated_language_packs")]}
-        ael.Forbid(ref.component("ael_lang_typescript")) {per = [ref.decision("isolated_language_packs")]}
-    ]
+    forbids = _forbid_others("ael_lang_cuda", ["ael_project_npm"])
 }
 
 impl.Bind(ref.component("ael_lang_cuda")) {owns = [impl.glob("crates/ael-lang-cuda/**")]}
@@ -184,19 +151,7 @@ ael.Component("ael_lang_gdscript") {
     parent = ref.component("ael_langs")
     visibility = "internal"
     uses = [ref.component("ael_ast"), ref.component("tree_sitter")]
-    forbids = [
-        ael.Forbid(ref.component("ael_project_npm")) {per = [ref.decision("isolated_language_packs")]}
-        ael.Forbid(ref.component("ael_lang_c")) {per = [ref.decision("isolated_language_packs")]}
-        ael.Forbid(ref.component("ael_lang_csharp")) {per = [ref.decision("isolated_language_packs")]}
-        ael.Forbid(ref.component("ael_lang_cuda")) {per = [ref.decision("isolated_language_packs")]}
-        ael.Forbid(ref.component("ael_lang_go")) {per = [ref.decision("isolated_language_packs")]}
-        ael.Forbid(ref.component("ael_lang_java")) {per = [ref.decision("isolated_language_packs")]}
-        ael.Forbid(ref.component("ael_lang_luau")) {per = [ref.decision("isolated_language_packs")]}
-        ael.Forbid(ref.component("ael_lang_python")) {per = [ref.decision("isolated_language_packs")]}
-        ael.Forbid(ref.component("ael_lang_rust")) {per = [ref.decision("isolated_language_packs")]}
-        ael.Forbid(ref.component("ael_lang_solidity")) {per = [ref.decision("isolated_language_packs")]}
-        ael.Forbid(ref.component("ael_lang_typescript")) {per = [ref.decision("isolated_language_packs")]}
-    ]
+    forbids = _forbid_others("ael_lang_gdscript", ["ael_project_npm"])
 }
 
 impl.Bind(ref.component("ael_lang_gdscript")) {owns = [impl.glob("crates/ael-lang-gdscript/**")]}
@@ -207,19 +162,7 @@ ael.Component("ael_lang_go") {
     parent = ref.component("ael_langs")
     visibility = "internal"
     uses = [ref.component("ael_ast"), ref.component("tree_sitter")]
-    forbids = [
-        ael.Forbid(ref.component("ael_project_npm")) {per = [ref.decision("isolated_language_packs")]}
-        ael.Forbid(ref.component("ael_lang_c")) {per = [ref.decision("isolated_language_packs")]}
-        ael.Forbid(ref.component("ael_lang_csharp")) {per = [ref.decision("isolated_language_packs")]}
-        ael.Forbid(ref.component("ael_lang_cuda")) {per = [ref.decision("isolated_language_packs")]}
-        ael.Forbid(ref.component("ael_lang_gdscript")) {per = [ref.decision("isolated_language_packs")]}
-        ael.Forbid(ref.component("ael_lang_java")) {per = [ref.decision("isolated_language_packs")]}
-        ael.Forbid(ref.component("ael_lang_luau")) {per = [ref.decision("isolated_language_packs")]}
-        ael.Forbid(ref.component("ael_lang_python")) {per = [ref.decision("isolated_language_packs")]}
-        ael.Forbid(ref.component("ael_lang_rust")) {per = [ref.decision("isolated_language_packs")]}
-        ael.Forbid(ref.component("ael_lang_solidity")) {per = [ref.decision("isolated_language_packs")]}
-        ael.Forbid(ref.component("ael_lang_typescript")) {per = [ref.decision("isolated_language_packs")]}
-    ]
+    forbids = _forbid_others("ael_lang_go", ["ael_project_npm"])
 }
 
 impl.Bind(ref.component("ael_lang_go")) {owns = [impl.glob("crates/ael-lang-go/**")]}
@@ -230,19 +173,7 @@ ael.Component("ael_lang_java") {
     parent = ref.component("ael_langs")
     visibility = "internal"
     uses = [ref.component("ael_ast"), ref.component("tree_sitter")]
-    forbids = [
-        ael.Forbid(ref.component("ael_project_npm")) {per = [ref.decision("isolated_language_packs")]}
-        ael.Forbid(ref.component("ael_lang_c")) {per = [ref.decision("isolated_language_packs")]}
-        ael.Forbid(ref.component("ael_lang_csharp")) {per = [ref.decision("isolated_language_packs")]}
-        ael.Forbid(ref.component("ael_lang_cuda")) {per = [ref.decision("isolated_language_packs")]}
-        ael.Forbid(ref.component("ael_lang_gdscript")) {per = [ref.decision("isolated_language_packs")]}
-        ael.Forbid(ref.component("ael_lang_go")) {per = [ref.decision("isolated_language_packs")]}
-        ael.Forbid(ref.component("ael_lang_luau")) {per = [ref.decision("isolated_language_packs")]}
-        ael.Forbid(ref.component("ael_lang_python")) {per = [ref.decision("isolated_language_packs")]}
-        ael.Forbid(ref.component("ael_lang_rust")) {per = [ref.decision("isolated_language_packs")]}
-        ael.Forbid(ref.component("ael_lang_solidity")) {per = [ref.decision("isolated_language_packs")]}
-        ael.Forbid(ref.component("ael_lang_typescript")) {per = [ref.decision("isolated_language_packs")]}
-    ]
+    forbids = _forbid_others("ael_lang_java", ["ael_project_npm"])
 }
 
 impl.Bind(ref.component("ael_lang_java")) {owns = [impl.glob("crates/ael-lang-java/**")]}
@@ -253,19 +184,7 @@ ael.Component("ael_lang_luau") {
     parent = ref.component("ael_langs")
     visibility = "internal"
     uses = [ref.component("ael_ast"), ref.component("tree_sitter")]
-    forbids = [
-        ael.Forbid(ref.component("ael_project_npm")) {per = [ref.decision("isolated_language_packs")]}
-        ael.Forbid(ref.component("ael_lang_c")) {per = [ref.decision("isolated_language_packs")]}
-        ael.Forbid(ref.component("ael_lang_csharp")) {per = [ref.decision("isolated_language_packs")]}
-        ael.Forbid(ref.component("ael_lang_cuda")) {per = [ref.decision("isolated_language_packs")]}
-        ael.Forbid(ref.component("ael_lang_gdscript")) {per = [ref.decision("isolated_language_packs")]}
-        ael.Forbid(ref.component("ael_lang_go")) {per = [ref.decision("isolated_language_packs")]}
-        ael.Forbid(ref.component("ael_lang_java")) {per = [ref.decision("isolated_language_packs")]}
-        ael.Forbid(ref.component("ael_lang_python")) {per = [ref.decision("isolated_language_packs")]}
-        ael.Forbid(ref.component("ael_lang_rust")) {per = [ref.decision("isolated_language_packs")]}
-        ael.Forbid(ref.component("ael_lang_solidity")) {per = [ref.decision("isolated_language_packs")]}
-        ael.Forbid(ref.component("ael_lang_typescript")) {per = [ref.decision("isolated_language_packs")]}
-    ]
+    forbids = _forbid_others("ael_lang_luau", ["ael_project_npm"])
 }
 
 impl.Bind(ref.component("ael_lang_luau")) {owns = [impl.glob("crates/ael-lang-luau/**")]}
@@ -276,19 +195,7 @@ ael.Component("ael_lang_python") {
     parent = ref.component("ael_langs")
     visibility = "internal"
     uses = [ref.component("ael_ast"), ref.component("tree_sitter")]
-    forbids = [
-        ael.Forbid(ref.component("ael_project_npm")) {per = [ref.decision("isolated_language_packs")]}
-        ael.Forbid(ref.component("ael_lang_c")) {per = [ref.decision("isolated_language_packs")]}
-        ael.Forbid(ref.component("ael_lang_csharp")) {per = [ref.decision("isolated_language_packs")]}
-        ael.Forbid(ref.component("ael_lang_cuda")) {per = [ref.decision("isolated_language_packs")]}
-        ael.Forbid(ref.component("ael_lang_gdscript")) {per = [ref.decision("isolated_language_packs")]}
-        ael.Forbid(ref.component("ael_lang_go")) {per = [ref.decision("isolated_language_packs")]}
-        ael.Forbid(ref.component("ael_lang_java")) {per = [ref.decision("isolated_language_packs")]}
-        ael.Forbid(ref.component("ael_lang_luau")) {per = [ref.decision("isolated_language_packs")]}
-        ael.Forbid(ref.component("ael_lang_rust")) {per = [ref.decision("isolated_language_packs")]}
-        ael.Forbid(ref.component("ael_lang_solidity")) {per = [ref.decision("isolated_language_packs")]}
-        ael.Forbid(ref.component("ael_lang_typescript")) {per = [ref.decision("isolated_language_packs")]}
-    ]
+    forbids = _forbid_others("ael_lang_python", ["ael_project_npm"])
 }
 
 impl.Bind(ref.component("ael_lang_python")) {owns = [impl.glob("crates/ael-lang-python/**")]}
@@ -299,19 +206,7 @@ ael.Component("ael_lang_rust") {
     parent = ref.component("ael_langs")
     visibility = "internal"
     uses = [ref.component("ael_ast"), ref.component("tree_sitter")]
-    forbids = [
-        ael.Forbid(ref.component("ael_project_npm")) {per = [ref.decision("isolated_language_packs")]}
-        ael.Forbid(ref.component("ael_lang_c")) {per = [ref.decision("isolated_language_packs")]}
-        ael.Forbid(ref.component("ael_lang_csharp")) {per = [ref.decision("isolated_language_packs")]}
-        ael.Forbid(ref.component("ael_lang_cuda")) {per = [ref.decision("isolated_language_packs")]}
-        ael.Forbid(ref.component("ael_lang_gdscript")) {per = [ref.decision("isolated_language_packs")]}
-        ael.Forbid(ref.component("ael_lang_go")) {per = [ref.decision("isolated_language_packs")]}
-        ael.Forbid(ref.component("ael_lang_java")) {per = [ref.decision("isolated_language_packs")]}
-        ael.Forbid(ref.component("ael_lang_luau")) {per = [ref.decision("isolated_language_packs")]}
-        ael.Forbid(ref.component("ael_lang_python")) {per = [ref.decision("isolated_language_packs")]}
-        ael.Forbid(ref.component("ael_lang_solidity")) {per = [ref.decision("isolated_language_packs")]}
-        ael.Forbid(ref.component("ael_lang_typescript")) {per = [ref.decision("isolated_language_packs")]}
-    ]
+    forbids = _forbid_others("ael_lang_rust", ["ael_project_npm"])
 }
 
 impl.Bind(ref.component("ael_lang_rust")) {owns = [impl.glob("crates/ael-lang-rust/**")]}
@@ -322,18 +217,7 @@ ael.Component("ael_lang_solidity") {
     parent = ref.component("ael_langs")
     visibility = "internal"
     uses = [ref.component("ael_ast"), ref.component("ael_project_npm"), ref.component("tree_sitter")]
-    forbids = [
-        ael.Forbid(ref.component("ael_lang_c")) {per = [ref.decision("isolated_language_packs")]}
-        ael.Forbid(ref.component("ael_lang_csharp")) {per = [ref.decision("isolated_language_packs")]}
-        ael.Forbid(ref.component("ael_lang_cuda")) {per = [ref.decision("isolated_language_packs")]}
-        ael.Forbid(ref.component("ael_lang_gdscript")) {per = [ref.decision("isolated_language_packs")]}
-        ael.Forbid(ref.component("ael_lang_go")) {per = [ref.decision("isolated_language_packs")]}
-        ael.Forbid(ref.component("ael_lang_java")) {per = [ref.decision("isolated_language_packs")]}
-        ael.Forbid(ref.component("ael_lang_luau")) {per = [ref.decision("isolated_language_packs")]}
-        ael.Forbid(ref.component("ael_lang_python")) {per = [ref.decision("isolated_language_packs")]}
-        ael.Forbid(ref.component("ael_lang_rust")) {per = [ref.decision("isolated_language_packs")]}
-        ael.Forbid(ref.component("ael_lang_typescript")) {per = [ref.decision("isolated_language_packs")]}
-    ]
+    forbids = _forbid_others("ael_lang_solidity")
 }
 
 impl.Bind(ref.component("ael_lang_solidity")) {owns = [impl.glob("crates/ael-lang-solidity/**")]}
@@ -344,18 +228,7 @@ ael.Component("ael_lang_typescript") {
     parent = ref.component("ael_langs")
     visibility = "internal"
     uses = [ref.component("ael_ast"), ref.component("ael_project_npm"), ref.component("tree_sitter")]
-    forbids = [
-        ael.Forbid(ref.component("ael_lang_c")) {per = [ref.decision("isolated_language_packs")]}
-        ael.Forbid(ref.component("ael_lang_csharp")) {per = [ref.decision("isolated_language_packs")]}
-        ael.Forbid(ref.component("ael_lang_cuda")) {per = [ref.decision("isolated_language_packs")]}
-        ael.Forbid(ref.component("ael_lang_gdscript")) {per = [ref.decision("isolated_language_packs")]}
-        ael.Forbid(ref.component("ael_lang_go")) {per = [ref.decision("isolated_language_packs")]}
-        ael.Forbid(ref.component("ael_lang_java")) {per = [ref.decision("isolated_language_packs")]}
-        ael.Forbid(ref.component("ael_lang_luau")) {per = [ref.decision("isolated_language_packs")]}
-        ael.Forbid(ref.component("ael_lang_python")) {per = [ref.decision("isolated_language_packs")]}
-        ael.Forbid(ref.component("ael_lang_rust")) {per = [ref.decision("isolated_language_packs")]}
-        ael.Forbid(ref.component("ael_lang_solidity")) {per = [ref.decision("isolated_language_packs")]}
-    ]
+    forbids = _forbid_others("ael_lang_typescript")
 }
 
 impl.Bind(ref.component("ael_lang_typescript")) {owns = [impl.glob("crates/ael-lang-typescript/**")]}
