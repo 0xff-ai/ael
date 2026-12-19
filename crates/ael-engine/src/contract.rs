@@ -84,15 +84,9 @@ impl EditContract {
 }
 
 impl EditContractBatch {
-    /// Resolve distinct paths in first-seen order, keeping errors alongside successful items.
-    #[must_use]
-    pub fn for_paths(bound: &BoundWorkspace<'_>, pin: Option<&Pinfile>, paths: &[String]) -> Self {
-        Self::for_paths_with_status(bound, pin, paths, CorpusStatus::Complete)
-    }
-
     /// Resolve distinct paths in first-seen order with the caller's spec compilation status.
     #[must_use]
-    pub fn for_paths_with_status(
+    pub fn for_paths(
         bound: &BoundWorkspace<'_>,
         pin: Option<&Pinfile>,
         paths: &[String],

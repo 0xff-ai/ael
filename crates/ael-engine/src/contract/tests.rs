@@ -20,17 +20,9 @@ ael.Component("broken") { unknown_field = true }
 "#,
         ),
     );
-    let workspace = ael_kcl::load_workspace(repo.root()).unwrap();
-    let index = ael_langs::builtins().build_index(repo.root(), &[]);
-    let bound = BoundWorkspace::new(repo.root(), &workspace.graph, &index);
     let paths = [AUTH.to_owned()];
-    assert_eq!(
-        EditContractBatch::for_paths(&bound, None, &paths).corpus_status,
-        CorpusStatus::Complete
-    );
-    assert!(!workspace.compile_error_messages().is_empty());
-    let batch =
-        EditContractBatch::for_paths_with_status(&bound, None, &paths, CorpusStatus::Partial);
+    let mut engine = crate::Engine::new(crate::EngineConfig::new(repo.root())).unwrap();
+    let batch = engine.edit_contracts(&paths).unwrap();
     assert_eq!(batch.corpus_status, CorpusStatus::Partial);
     assert_eq!(
         serde_json::to_value(&batch).unwrap()["corpus_status"],
@@ -111,7 +103,7 @@ fn contract_directory_uses_glob_ownership() {
     let index = ael_langs::builtins().build_index(repo.root(), &[]);
     let bound = BoundWorkspace::new(repo.root(), &workspace.graph, &index);
     let paths = ["src/middleware/bearer-auth/", "src/middleware/bearer-auth"].map(str::to_owned);
-    let batch = EditContractBatch::for_paths(&bound, None, &paths);
+    let batch = EditContractBatch::for_paths(&bound, None, &paths, CorpusStatus::Complete);
     let [EditContractItem::Ok { contract, .. }] = batch.items.as_slice() else {
         panic!("expected one directory contract, got {:?}", batch.items);
     };
@@ -329,7 +321,7 @@ fn contract_batch_keeps_prospective_files_and_isolates_escapes() {
     let outside = tempfile::tempdir().unwrap();
     std::os::unix::fs::symlink(outside.path(), repo.path("escape")).unwrap();
     let paths = [HMAC, "/tmp/escape.ts", HMAC, "escape/future.ts", AUTH].map(str::to_owned);
-    let batch = EditContractBatch::for_paths(&bound, None, &paths);
+    let batch = EditContractBatch::for_paths(&bound, None, &paths, CorpusStatus::Complete);
     let [
         EditContractItem::Ok { file, contract },
         EditContractItem::Error { error, .. },

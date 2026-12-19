@@ -638,7 +638,7 @@ impl Engine {
         } else {
             crate::map::CorpusStatus::Partial
         };
-        Ok(crate::contract::EditContractBatch::for_paths_with_status(
+        Ok(crate::contract::EditContractBatch::for_paths(
             &bound,
             pin.as_ref(),
             paths,

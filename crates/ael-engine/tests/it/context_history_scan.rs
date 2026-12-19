@@ -919,7 +919,8 @@ fn contract_batches_preserve_shared_owner_rules_and_refresh_between_requests() {
     for reason in ["Original rule", "Updated rule"] {
         let graph = make_graph(reason);
         let bound = BoundWorkspace::new(repo.root(), &graph, &index);
-        let batch = EditContractBatch::for_paths(&bound, None, &paths);
+        let batch =
+            EditContractBatch::for_paths(&bound, None, &paths, ael_model::CorpusStatus::Complete);
         assert_eq!(
             batch.items.len(),
             paths.len() - 1,

@@ -286,9 +286,9 @@
     },
     "operation.ael_engine::edit_contracts": {
       "signatures": {
-        "crates::ael-engine::src::contract::EditContractBatch::for_paths_with_status": {
+        "crates::ael-engine::src::contract::EditContractBatch::for_paths": {
           "file": "crates/ael-engine/src/contract.rs",
-          "signature_hash": "b62d4594ca6f3af7d89308aa3eeaaf43c7c8e0d49572911fcb7b32bab79c3c9f"
+          "signature_hash": "14c039fa8d044006cf2dcffddbfcd4ae5de3e66e2cb13f5bbac87000b3b356af"
         },
         "crates::ael-engine::src::session::Engine::edit_contracts": {
           "file": "crates/ael-engine/src/session/mod.rs",
@@ -299,7 +299,7 @@
         "crates::ael-engine::src::contract::tests::contract_batch_keeps_prospective_files_and_isolates_escapes": {
           "file": "crates/ael-engine/src/contract/tests.rs",
           "signature_hash": "eb8d60d64f3dae5da54ac560652d6642b41cebbc53373171d06b7c49130ea9aa",
-          "body_hash": "c8da61f43d2e33b8233500e2ae9f1c82e24e68e3f857e2de98f5eaed13fb6f5d"
+          "body_hash": "ff626ddb446532a0bf7a1f2e7816302904e1f16c7faf6f2135e219d7814b5e2a"
         },
         "crates::ael-engine::src::contract::tests::contract_keeps_only_file_local_operations_and_verifiers": {
           "file": "crates/ael-engine/src/contract/tests.rs",
@@ -309,7 +309,7 @@
         "crates::ael-engine::src::contract::tests::contract_partial_batch_warns_and_keeps_available_items": {
           "file": "crates/ael-engine/src/contract/tests.rs",
           "signature_hash": "59a67094ac14fae3a32a8bc27482bff3124b3bc9bb87cbaba3f2fb31302abc16",
-          "body_hash": "05bdee9b72b4ece1e698c4f109ab6bd55514e0c156d150594616c71c1387e4f6"
+          "body_hash": "64e3f005c947c74096baab36f642e3a048e9f092b3db8397c1a73df998c3b7ef"
         }
       }
     },
