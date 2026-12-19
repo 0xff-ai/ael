@@ -3371,8 +3371,30 @@
           "kind": {
             "type": "string"
           },
+          "languages": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/LanguagesReference"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The language pack metadata behind a `languages` section, as data. Absent for every other kind."
+          },
           "markdown": {
             "type": "string"
+          },
+          "packs": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/PacksReference"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The domain pack metadata behind a `packs` section, as data. Absent for every other kind."
           },
           "rules": {
             "anyOf": [
@@ -3385,11 +3407,269 @@
             ],
             "description": "The rules behind a `rules` section, as data. Absent for every other kind."
           },
+          "schema": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/OntologyReference"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The KCL ontology and pack schemas behind a `schema` section, as data. Absent for every other kind."
+          },
           "topic": {
             "type": "string"
           }
         },
         "required": ["topic", "kind", "markdown"],
+        "type": "object"
+      },
+      "FieldDoc": {
+        "additionalProperties": false,
+        "description": "Documentation for a single field declared or overridden inside a KCL schema.",
+        "properties": {
+          "default": {
+            "type": ["string", "null"]
+          },
+          "doc": {
+            "type": ["string", "null"]
+          },
+          "name": {
+            "type": "string"
+          },
+          "requirement": {
+            "$ref": "#/$defs/FieldRequirement"
+          },
+          "ty": {
+            "type": "string"
+          }
+        },
+        "required": ["name", "ty", "requirement", "default", "doc"],
+        "type": "object"
+      },
+      "FieldRequirement": {
+        "description": "Whether an author must supply a field when instantiating a KCL schema.",
+        "oneOf": [
+          {
+            "const": "required",
+            "description": "Non-optional field with no default; the author must provide it.",
+            "type": "string"
+          },
+          {
+            "const": "defaulted",
+            "description": "Non-optional field with a concrete default; the author only sets it to override.",
+            "type": "string"
+          },
+          {
+            "const": "auto",
+            "description": "Fixed discriminator, helper method, or constructor-derived field populated automatically.",
+            "type": "string"
+          },
+          {
+            "const": "optional",
+            "description": "Optional field (`?`); may be omitted.",
+            "type": "string"
+          }
+        ]
+      },
+      "FunctionDoc": {
+        "additionalProperties": false,
+        "description": "Documentation for a top-level KCL helper or constructor lambda (e.g. `ref.component`,\n`impl.symbol`).",
+        "properties": {
+          "doc": {
+            "type": ["string", "null"]
+          },
+          "name": {
+            "type": "string"
+          },
+          "signature": {
+            "type": "string"
+          }
+        },
+        "required": ["name", "signature", "doc"],
+        "type": "object"
+      },
+      "InheritedFieldDoc": {
+        "additionalProperties": false,
+        "description": "Documentation for a field inherited from an ancestor KCL schema (and not overridden here).",
+        "properties": {
+          "default": {
+            "type": ["string", "null"]
+          },
+          "doc": {
+            "type": ["string", "null"]
+          },
+          "from": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "requirement": {
+            "$ref": "#/$defs/FieldRequirement"
+          },
+          "ty": {
+            "type": "string"
+          }
+        },
+        "required": ["from", "name", "ty", "requirement", "default", "doc"],
+        "type": "object"
+      },
+      "LanguageDoc": {
+        "additionalProperties": false,
+        "description": "Live metadata for a single built-in language pack extracted from [`LanguageId`].",
+        "properties": {
+          "accepts_dot_anchor_separator": {
+            "type": "boolean"
+          },
+          "code_fence_tag": {
+            "type": "string"
+          },
+          "display_name": {
+            "type": "string"
+          },
+          "experimental": {
+            "type": "boolean"
+          },
+          "extensions": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "id": {
+            "type": "string"
+          },
+          "label_comment_forms": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "notes": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "id",
+          "display_name",
+          "code_fence_tag",
+          "extensions",
+          "label_comment_forms",
+          "accepts_dot_anchor_separator",
+          "experimental",
+          "notes"
+        ],
+        "type": "object"
+      },
+      "LanguagesReference": {
+        "additionalProperties": false,
+        "description": "Complete or single-language live language pack reference.",
+        "properties": {
+          "languages": {
+            "items": {
+              "$ref": "#/$defs/LanguageDoc"
+            },
+            "type": "array"
+          }
+        },
+        "required": ["languages"],
+        "type": "object"
+      },
+      "ModuleDoc": {
+        "additionalProperties": false,
+        "description": "Documentation extracted from a single embedded KCL ontology or pack file.",
+        "properties": {
+          "doc": {
+            "type": ["string", "null"]
+          },
+          "functions": {
+            "items": {
+              "$ref": "#/$defs/FunctionDoc"
+            },
+            "type": "array"
+          },
+          "module": {
+            "type": "string"
+          },
+          "schemas": {
+            "items": {
+              "$ref": "#/$defs/SchemaDoc"
+            },
+            "type": "array"
+          },
+          "source_path": {
+            "type": "string"
+          },
+          "type_aliases": {
+            "items": {
+              "$ref": "#/$defs/TypeAliasDoc"
+            },
+            "type": "array"
+          }
+        },
+        "required": ["module", "source_path", "doc", "type_aliases", "schemas"],
+        "type": "object"
+      },
+      "OntologyReference": {
+        "additionalProperties": false,
+        "description": "Complete extracted schema reference across all embedded AEL ontology and pack modules.",
+        "properties": {
+          "modules": {
+            "items": {
+              "$ref": "#/$defs/ModuleDoc"
+            },
+            "type": "array"
+          }
+        },
+        "required": ["modules"],
+        "type": "object"
+      },
+      "PackDoc": {
+        "additionalProperties": false,
+        "description": "Live metadata for a single opt-in domain pack extracted from [`PackId`], schemas, and rules.",
+        "properties": {
+          "experimental": {
+            "type": "boolean"
+          },
+          "id": {
+            "type": "string"
+          },
+          "module": {
+            "type": "string"
+          },
+          "rules": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "summary": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          }
+        },
+        "required": ["id", "module", "title", "summary", "rules", "experimental"],
+        "type": "object"
+      },
+      "PacksReference": {
+        "additionalProperties": false,
+        "description": "Complete or single-pack live domain pack reference.",
+        "properties": {
+          "packs": {
+            "items": {
+              "$ref": "#/$defs/PackDoc"
+            },
+            "type": "array"
+          }
+        },
+        "required": ["packs"],
         "type": "object"
       },
       "RuleCategory": {
@@ -3496,10 +3776,74 @@
         "required": ["rules", "advisories"],
         "type": "object"
       },
+      "SchemaDoc": {
+        "additionalProperties": false,
+        "description": "Documentation for a KCL `schema` declaration, including its constructor arguments, fields,\ninherited ancestor fields, `check:` invariants, and optional `Examples` section.",
+        "properties": {
+          "args": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "checks": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "doc": {
+            "type": ["string", "null"]
+          },
+          "examples": {
+            "type": ["string", "null"]
+          },
+          "fields": {
+            "items": {
+              "$ref": "#/$defs/FieldDoc"
+            },
+            "type": "array"
+          },
+          "inherited_fields": {
+            "items": {
+              "$ref": "#/$defs/InheritedFieldDoc"
+            },
+            "type": "array"
+          },
+          "module": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "parent": {
+            "type": ["string", "null"]
+          }
+        },
+        "required": ["name", "module", "parent", "args", "doc", "fields", "checks"],
+        "type": "object"
+      },
       "Severity": {
         "description": "Two-tier diagnostic severity classification (`error`, `warning`).",
         "enum": ["error", "warning"],
         "type": "string"
+      },
+      "TypeAliasDoc": {
+        "additionalProperties": false,
+        "description": "Documentation for a named KCL `type` alias.",
+        "properties": {
+          "definition": {
+            "type": "string"
+          },
+          "doc": {
+            "type": ["string", "null"]
+          },
+          "name": {
+            "type": "string"
+          }
+        },
+        "required": ["name", "definition", "doc"],
+        "type": "object"
       }
     },
     "$schema": "https://json-schema.org/draft/2020-12/schema",

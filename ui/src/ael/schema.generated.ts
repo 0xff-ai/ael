@@ -1086,6 +1086,34 @@ export const DiffReport = z.strictObject({
 });
 export type DiffReport = z.infer<typeof DiffReport>;
 
+export const LanguageDoc = z.strictObject({
+  accepts_dot_anchor_separator: z.boolean(),
+  code_fence_tag: z.string(),
+  display_name: z.string(),
+  experimental: z.boolean(),
+  extensions: z.array(z.string()),
+  id: z.string(),
+  label_comment_forms: z.array(z.string()),
+  notes: z.array(z.string()),
+});
+export type LanguageDoc = z.infer<typeof LanguageDoc>;
+
+export const LanguagesReference = z.strictObject({ languages: z.array(LanguageDoc) });
+export type LanguagesReference = z.infer<typeof LanguagesReference>;
+
+export const PackDoc = z.strictObject({
+  experimental: z.boolean(),
+  id: z.string(),
+  module: z.string(),
+  rules: z.array(z.string()),
+  summary: z.string(),
+  title: z.string(),
+});
+export type PackDoc = z.infer<typeof PackDoc>;
+
+export const PacksReference = z.strictObject({ packs: z.array(PackDoc) });
+export type PacksReference = z.infer<typeof PacksReference>;
+
 export const RuleCategory = z.enum([
   'spec',
   'arch',
@@ -1115,10 +1143,75 @@ export const RulesReference = z.strictObject({
 });
 export type RulesReference = z.infer<typeof RulesReference>;
 
+export const FunctionDoc = z.strictObject({
+  doc: z.string().nullable(),
+  name: z.string(),
+  signature: z.string(),
+});
+export type FunctionDoc = z.infer<typeof FunctionDoc>;
+
+export const FieldRequirement = z.enum(['required', 'defaulted', 'auto', 'optional']);
+export type FieldRequirement = z.infer<typeof FieldRequirement>;
+
+export const FieldDoc = z.strictObject({
+  default: z.string().nullable(),
+  doc: z.string().nullable(),
+  name: z.string(),
+  requirement: FieldRequirement,
+  ty: z.string(),
+});
+export type FieldDoc = z.infer<typeof FieldDoc>;
+
+export const InheritedFieldDoc = z.strictObject({
+  default: z.string().nullable(),
+  doc: z.string().nullable(),
+  from: z.string(),
+  name: z.string(),
+  requirement: FieldRequirement,
+  ty: z.string(),
+});
+export type InheritedFieldDoc = z.infer<typeof InheritedFieldDoc>;
+
+export const SchemaDoc = z.strictObject({
+  args: z.array(z.string()),
+  checks: z.array(z.string()),
+  doc: z.string().nullable(),
+  examples: z.string().nullable().optional(),
+  fields: z.array(FieldDoc),
+  inherited_fields: z.array(InheritedFieldDoc).optional(),
+  module: z.string(),
+  name: z.string(),
+  parent: z.string().nullable(),
+});
+export type SchemaDoc = z.infer<typeof SchemaDoc>;
+
+export const TypeAliasDoc = z.strictObject({
+  definition: z.string(),
+  doc: z.string().nullable(),
+  name: z.string(),
+});
+export type TypeAliasDoc = z.infer<typeof TypeAliasDoc>;
+
+export const ModuleDoc = z.strictObject({
+  doc: z.string().nullable(),
+  functions: z.array(FunctionDoc).optional(),
+  module: z.string(),
+  schemas: z.array(SchemaDoc),
+  source_path: z.string(),
+  type_aliases: z.array(TypeAliasDoc),
+});
+export type ModuleDoc = z.infer<typeof ModuleDoc>;
+
+export const OntologyReference = z.strictObject({ modules: z.array(ModuleDoc) });
+export type OntologyReference = z.infer<typeof OntologyReference>;
+
 export const DocSection = z.strictObject({
   kind: z.string(),
+  languages: z.union([LanguagesReference, z.null()]).optional(),
   markdown: z.string(),
+  packs: z.union([PacksReference, z.null()]).optional(),
   rules: z.union([RulesReference, z.null()]).optional(),
+  schema: z.union([OntologyReference, z.null()]).optional(),
   topic: z.string(),
 });
 export type DocSection = z.infer<typeof DocSection>;
