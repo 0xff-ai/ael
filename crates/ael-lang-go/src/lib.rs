@@ -11,7 +11,7 @@ use ael_ast::core::{self, CoreLanguageConventions, ImportFlags, LanguageMeta, Re
 use ael_ast::model::{
     DeclKind, ImportResolution, LanguageCapabilities, LanguageMaturity, RepoPath, SymbolSpan,
 };
-use ael_ast::paths::normalize_rel_path;
+use ael_ast::paths::{nearest_ancestor, normalize_rel_path};
 use ael_ast::query::{
     DeclSpec, NodeExt, SpanBuilder, compile_query, normalize_whitespace, path_is_test_or_bench,
     path_module_parts,
@@ -88,13 +88,13 @@ impl core::Language for GoLang {
         import: &core::ImportRef,
     ) -> ResolutionOutcome {
         let model = cx.models.get::<GoModModel>();
-        let module = core::nearest_in_dir(&model.data.go_modules, &span.file);
+        let module = nearest_ancestor(&model.data.go_modules, &span.file);
         let path = &import.specifier;
         let files = model.data.lookup_package(cx, &span.file, path);
         if module.is_some_and(|(_, m)| m.module.is_none())
             || (files.is_empty()
                 && !model.issues.is_empty()
-                && core::nearest_in_dir(&model.data.go_workspaces, &span.file).is_some_and(
+                && nearest_ancestor(&model.data.go_workspaces, &span.file).is_some_and(
                     |(dir, work)| {
                         model.is_rejected(dir, "go.work")
                             || module.is_some_and(|(root, _)| {
@@ -368,7 +368,7 @@ fn extract(
 
 impl GoData {
     fn lookup_package(&self, cx: &ResolveCx<'_, GoLang>, from: &str, path: &str) -> Vec<String> {
-        let module_for = |file: &str| core::nearest_in_dir(&self.go_modules, file);
+        let module_for = |file: &str| nearest_ancestor(&self.go_modules, file);
         let Some((root, manifest)) = module_for(from) else {
             return vec![];
         };
@@ -397,7 +397,7 @@ impl GoData {
                 return local;
             }
         }
-        if let Some((dir, work)) = core::nearest_in_dir(&self.go_workspaces, from) {
+        if let Some((dir, work)) = nearest_ancestor(&self.go_workspaces, from) {
             let members = work.members_for(dir, root);
             if !members.is_empty()
                 && let Some((replacement, package)) =

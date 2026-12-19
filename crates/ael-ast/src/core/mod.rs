@@ -18,9 +18,7 @@ pub use self::project_model::{
     CoreBuildUnit, ManifestFiles, ModelLoad, NameCandidate, ProjectModel, ProjectModels,
     ScopedModels, UnitInclusion,
 };
-pub use self::providers::{
-    ImportProviders, dot_prefix_matches, enclosing_dirs, nearest_in_dir, slash_prefix_matches,
-};
+pub use self::providers::ImportProviders;
 pub use self::registry::{
     CatalogBindError, CoreLanguageConventions, EnabledCatalog, ErasedParse, LanguageMeta, Registry,
     RegistryBuilder, ToolConfigIgnore,

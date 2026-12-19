@@ -202,7 +202,7 @@ impl ExternalImport {
 
     pub fn slash(language: LanguageId, specifier: impl Into<SmolStr>) -> Self {
         Self::new(language, specifier, |ext, name| {
-            crate::core::slash_prefix_matches(ext.specifier(), name)
+            crate::paths::slash_prefix_matches(ext.specifier(), name)
         })
     }
 

@@ -11,7 +11,7 @@ use tree_sitter::{Query, Tree};
 use ael_ast::model::{
     DeclKind, ImportRef, ImportResolution, LanguageCapabilities, LanguageMaturity, SymbolSpan,
 };
-use ael_ast::paths::{dir_of, normalize_rel_path};
+use ael_ast::paths::{dir_of, enclosing_dirs, normalize_rel_path};
 use ael_ast::query::{
     DeclSpec, NodeExt, SpanBuilder, compile_query, path_is_test_or_bench, path_module_parts,
     strip_quotes,
@@ -66,7 +66,7 @@ impl GdScriptCxExt for core::ResolveCx<'_, GdScriptLang> {
                 return vec![];
             };
             let files = self.files.files_with_suffix(&path);
-            for dir in core::enclosing_dirs(from).filter(|dir| !dir.is_empty()) {
+            for dir in enclosing_dirs(from).filter(|dir| !dir.is_empty()) {
                 let candidate = format!("{dir}/{path}");
                 if files.contains(&candidate) {
                     return vec![candidate];

@@ -11,7 +11,7 @@ use ael_ast::model::{
     DeclKind, ExternalImport, ImportDestination, ImportResolution, LanguageCapabilities,
     LanguageMaturity, LineSpan, MappingProvenance, RepoPath, SymbolDetails, SymbolSpan,
 };
-use ael_ast::paths::dir_of;
+use ael_ast::paths::{dir_of, enclosing_dirs, nearest_ancestor};
 use ael_ast::query::{
     DeclSpec, NodeExt, SpanBuilder, compile_query, normalize_whitespace, path_module_parts,
 };
@@ -1447,7 +1447,7 @@ impl PythonCxExt for ResolveCx<'_, PythonLang> {
     /// A different project can supply a missing package only when it is the sole provider.
     fn find_absolute(&self, from: &str, path: &str) -> Option<(String, Option<&RepoPath>)> {
         let projects = &self.models.get::<PyProjectModel>().data.0;
-        let own = core::nearest_in_dir(projects, from).map(|(dir, _)| dir);
+        let own = nearest_ancestor(projects, from).map(|(dir, _)| dir);
         let project = own.filter(|dir| !dir.is_empty());
         let src = project.map(|dir| format!("{dir}/src"));
         let defaults = project
@@ -1517,7 +1517,7 @@ impl PythonCxExt for ResolveCx<'_, PythonLang> {
             let projects = &self.models.get::<PyProjectModel>().data.0;
             let mut providers: BTreeMap<String, BTreeSet<(String, String)>> = BTreeMap::new();
             for (file, _, _) in self.slot_files() {
-                for root in core::enclosing_dirs(file).filter(|dir| !dir.is_empty()) {
+                for root in enclosing_dirs(file).filter(|dir| !dir.is_empty()) {
                     let rest = &file[root.len() + 1..];
                     let head = rest
                         .split_once('/')

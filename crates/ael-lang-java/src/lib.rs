@@ -256,7 +256,9 @@ impl core::Language for JavaLang {
             .cloned()
             .collect::<BTreeSet<_>>();
         let external = core::ExternalImport::new(ID, import.specifier.clone(), |ext, name| {
-            core::dot_prefix_matches(ext.specifier(), name)
+            ext.specifier()
+                .strip_prefix(name)
+                .is_some_and(|rest| rest.is_empty() || rest.starts_with('.'))
         });
         let mut result = ImportResolution::files_or_external(files, external);
         cx.select_names(path, &mut result);

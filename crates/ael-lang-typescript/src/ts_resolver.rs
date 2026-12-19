@@ -61,7 +61,7 @@ impl AelVirtualFs {
 
     fn insert_file(&mut self, rel: &str, content: Option<Arc<str>>) {
         self.files.insert(rel.to_owned(), content);
-        for parent in ael_ast::core::enclosing_dirs(rel) {
+        for parent in ael_ast::paths::enclosing_dirs(rel) {
             if !self.dirs.insert(parent.into()) {
                 break;
             }

@@ -21,10 +21,9 @@ mod cargo;
 mod resolve;
 use ael_ast::{
     RepoPath,
-    core::{
-        self, CoreLanguageConventions, LanguageMeta, ResolveCx, enclosing_dirs, nearest_in_dir,
-    },
+    core::{self, CoreLanguageConventions, LanguageMeta, ResolveCx},
     model::{LanguageCapabilities, LanguageMaturity, SignatureMode},
+    paths::enclosing_dirs,
     resolve::{ResolutionIssue, ResolutionOutcome, Tier},
 };
 pub use cargo::{CARGO_MODEL_ID, CargoModel};
@@ -1707,7 +1706,8 @@ impl RustCxExt for ResolveCx<'_, RustLang> {
                     }
                     None => {
                         routes.incomplete |= workspace.is_none()
-                            && nearest_in_dir(&cargo.cargo_manifest_errors, dir).is_some();
+                            && enclosing_dirs(dir)
+                                .any(|ancestor| cargo.cargo_manifest_errors.contains_key(ancestor));
                     }
                     Some(Workspace { .. }) => {}
                 }

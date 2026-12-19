@@ -1,5 +1,4 @@
-//! Shared language-blind building blocks for [`Language`] pack implementations:
-//! reversible name-provider tables, directory ancestor lookup, and prefix matchers.
+//! Reversible name-provider tables for [`Language`](crate::core::Language) pack implementations.
 
 use std::collections::BTreeMap;
 use std::sync::OnceLock;
@@ -59,35 +58,4 @@ impl<K: Ord + Clone> ImportProviders<K> {
         });
         providers.get(name).map_or(&[], Vec::as_slice)
     }
-}
-
-/// Directories enclosing `file`, nearest first, ending with repository root `""`.
-pub fn enclosing_dirs(file: &str) -> impl DoubleEndedIterator<Item = &str> {
-    std::iter::once("")
-        .chain(file.match_indices('/').map(|(i, _)| &file[..i]))
-        .rev()
-}
-
-/// Nearest entry in `by_dir` at or above `file`, returning `(dir, &value)`.
-pub fn nearest_in_dir<'a, T>(
-    by_dir: &'a BTreeMap<String, T>,
-    file: &str,
-) -> Option<(&'a str, &'a T)> {
-    enclosing_dirs(file)
-        .find_map(|dir| by_dir.get_key_value(dir))
-        .map(|(dir, value)| (dir.as_str(), value))
-}
-
-/// Segment-boundary slash prefix match (`"pkg/sub"` matches `"pkg"` and `"pkg/"`, not `"pkg2"`).
-pub fn slash_prefix_matches(specifier: &str, declared: &str) -> bool {
-    specifier
-        .strip_prefix(declared.trim_end_matches('/'))
-        .is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
-}
-
-/// Segment-boundary dot prefix match (`"com.acme.Foo"` matches `"com.acme"`, not `"com.acmex"`).
-pub fn dot_prefix_matches(specifier: &str, declared: &str) -> bool {
-    specifier
-        .strip_prefix(declared)
-        .is_some_and(|rest| rest.is_empty() || rest.starts_with('.'))
 }

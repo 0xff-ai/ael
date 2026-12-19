@@ -13,14 +13,16 @@ use tree_sitter_typescript::{LANGUAGE_TSX, LANGUAGE_TYPESCRIPT};
 
 use ael_ast::core::{
     self, CoreLanguageConventions, ImportData, ImportFlags, LanguageMeta, ProjectModelId,
-    RegistryBuilder, SyntaxRules, enclosing_dirs,
+    RegistryBuilder, SyntaxRules,
 };
 use ael_ast::model::{
     DeclKind, ExternalImport, ImportDestination, ImportMention, ImportRef, ImportResolution,
     LanguageCapabilities, LanguageMaturity, ReexportHop, RepoPath, SignatureMode, SymbolSpan,
     TypeOnlyOrigin,
 };
-use ael_ast::paths::{dir_of, normalize_rel_path, normalize_repo_path};
+use ael_ast::paths::{
+    dir_of, enclosing_dirs, nearest_ancestor, normalize_rel_path, normalize_repo_path,
+};
 use ael_ast::query::{DeclSpec, NodeExt, SpanBuilder, hash_token, path_module_parts, strip_quotes};
 use ael_ast::resolve::{LookupMode, ResolutionIssue, ResolutionOutcome, Tier};
 use ael_project_npm::{self as shared_npm, NPM_MODEL_ID, NpmModel};
@@ -1832,7 +1834,7 @@ impl TsCxExt for Cx<'_> {
     }
 
     fn file_is_esm_package(&self, file: &str) -> bool {
-        core::nearest_in_dir(
+        nearest_ancestor(
             &self.models.get::<NpmModel>().data.ts_package_manifests,
             file,
         )

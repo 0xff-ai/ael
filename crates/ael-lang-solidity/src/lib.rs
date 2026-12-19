@@ -12,13 +12,14 @@ use tree_sitter::{Node, Query, Tree};
 use ael_ast::RepoPath;
 use ael_ast::core::{
     self, CoreLanguageConventions, LanguageMeta, ProjectModelId, RegistryBuilder, SyntaxRules,
-    enclosing_dirs, slash_prefix_matches,
 };
 use ael_ast::model::{
     DeclKind, ImportDestination, ImportRef, ImportResolution, LanguageCapabilities,
     LanguageMaturity, LineSpan, SymbolDetails, SymbolSpan,
 };
-use ael_ast::paths::{dir_of, normalize_rel_path};
+use ael_ast::paths::{
+    dir_of, enclosing_dirs, nearest_ancestor, normalize_rel_path, slash_prefix_matches,
+};
 use ael_ast::query::{DeclSpec, NodeExt, SpanBuilder, compile_query, path_module_parts};
 use ael_ast::resolve::{ResolutionIssue, ResolutionOutcome};
 use ael_project_npm::{self as shared_npm, NPM_MODEL_ID, NpmModel};
@@ -401,7 +402,7 @@ impl SolidityResolver<'_> {
             return result;
         }
         let npm = &cx.models.get::<NpmModel>().data;
-        let package = core::nearest_in_dir(&npm.ts_package_manifests, file).map(|(dir, _)| dir);
+        let package = nearest_ancestor(&npm.ts_package_manifests, file).map(|(dir, _)| dir);
         let includes = root.into_iter().flat_map(|dir| {
             manifest
                 .include_paths

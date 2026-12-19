@@ -1,6 +1,7 @@
 //! Path normalization, compiled glob sets, glob matching/escaping, and source-scope helpers.
 
 use std::borrow::Cow;
+use std::collections::BTreeMap;
 use std::path::Path;
 
 use globset::{GlobBuilder, GlobSet, GlobSetBuilder};
@@ -209,6 +210,33 @@ pub fn strip_repo_prefix<'a>(path: &'a str, prefix: &str) -> Option<&'a str> {
     } else {
         path.strip_prefix(prefix)?.strip_prefix('/')
     }
+}
+
+/// Strict ancestor directories of `path`, nearest first, ending with repository root `""`.
+///
+/// For a file path (e.g. `"a/b/c.rs"`), this yields `"a/b"`, `"a"`, `""`.
+/// For a directory path (e.g. `"a/b"`), it skips `"a/b"` itself and yields `"a"`, `""`.
+pub fn enclosing_dirs(path: &str) -> impl DoubleEndedIterator<Item = &str> {
+    std::iter::once("")
+        .chain(path.match_indices('/').map(|(i, _)| &path[..i]))
+        .rev()
+}
+
+/// Nearest entry in `by_dir` at a strict ancestor directory of `path`, returning `(dir, &value)`.
+pub fn nearest_ancestor<'a, T>(
+    by_dir: &'a BTreeMap<String, T>,
+    path: &str,
+) -> Option<(&'a str, &'a T)> {
+    enclosing_dirs(path)
+        .find_map(|dir| by_dir.get_key_value(dir))
+        .map(|(dir, value)| (dir.as_str(), value))
+}
+
+/// Segment-boundary slash prefix match (`"pkg/sub"` matches `"pkg"` and `"pkg/"`, not `"pkg2"`).
+pub fn slash_prefix_matches(specifier: &str, declared: &str) -> bool {
+    specifier
+        .strip_prefix(declared.trim_end_matches('/'))
+        .is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
 }
 
 #[cfg(test)]
