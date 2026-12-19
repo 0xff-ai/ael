@@ -47,6 +47,7 @@ pub static META: LanguageMeta = LanguageMeta {
         has_transitive_includes: false,
         flat_namespace: false,
         precedent_requires_all_names: true,
+        recheck_direct_callers_on_provider_edit: false,
     },
     maturity: LanguageMaturity::Stable,
 };
@@ -73,10 +74,17 @@ impl core::Language for GoLang {
         tree: &Tree,
     ) -> core::Extracted<Self::FileData> {
         let data = GoFile::collect(tree.root_node(), source);
-        let spans = extract(Path::new(file.as_str()), source, tree, data.package.as_deref());
+        let spans = extract(
+            Path::new(file.as_str()),
+            source,
+            tree,
+            data.package.as_deref(),
+        );
         let mut extracted = core::Extracted::new(spans, data);
         if extracted.data.generated {
-            extracted.flags.insert(ael_ast::resolve::FileFlags::GENERATED);
+            extracted
+                .flags
+                .insert(ael_ast::resolve::FileFlags::GENERATED);
         }
         extracted
     }
@@ -260,12 +268,7 @@ impl GoCxExt for ResolveCx<'_, GoLang> {
     }
 }
 
-fn extract(
-    path: &Path,
-    source: &str,
-    tree: &Tree,
-    package: Option<&str>,
-) -> Vec<SymbolSpan> {
+fn extract(path: &Path, source: &str, tree: &Tree, package: Option<&str>) -> Vec<SymbolSpan> {
     let mut parts = path_module_parts(path, META.extensions);
     let module = parts.join("::");
     let mut out = SpanBuilder::new(&core::SyntaxRules::DEFAULT, path, module, source);

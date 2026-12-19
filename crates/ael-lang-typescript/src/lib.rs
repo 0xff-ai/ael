@@ -1967,6 +1967,7 @@ pub static META: LanguageMeta = LanguageMeta {
         has_transitive_includes: false,
         flat_namespace: false,
         precedent_requires_all_names: false,
+        recheck_direct_callers_on_provider_edit: false,
     },
     maturity: LanguageMaturity::Stable,
 };
@@ -2013,7 +2014,11 @@ impl core::Language for TypeScriptLang {
         tree: &Tree,
     ) -> core::Extracted<Self::FileData> {
         let path = Path::new(file.as_str());
-        let kinds = if is_tsx(path) { &*TSX_KINDS } else { &*TS_KINDS };
+        let kinds = if is_tsx(path) {
+            &*TSX_KINDS
+        } else {
+            &*TS_KINDS
+        };
         let spans = extract_symbols(path, source, tree, self.syntax(), kinds);
         let module = TypeScriptModule::extract(tree.root_node(), file, source);
         let mut extracted = core::Extracted::new(spans, module);
@@ -2021,7 +2026,9 @@ impl core::Language for TypeScriptLang {
             .iter()
             .any(|suffix| file.as_str().ends_with(suffix))
         {
-            extracted.flags.insert(ael_ast::resolve::FileFlags::DECLARATION);
+            extracted
+                .flags
+                .insert(ael_ast::resolve::FileFlags::DECLARATION);
         }
         extracted
     }
@@ -2052,11 +2059,7 @@ impl core::Language for TypeScriptLang {
         }
     }
 
-    fn production_files_changed(&self, state: &mut TypeScriptState) {
-        state.ts_resolver.take();
-    }
-
-    fn invalidate_models(&self, state: &mut TypeScriptState) {
+    fn invalidate(&self, state: &mut TypeScriptState) {
         state.ts_resolver.take();
     }
 

@@ -39,6 +39,7 @@ pub static META: LanguageMeta = LanguageMeta {
         has_transitive_includes: false,
         flat_namespace: false,
         precedent_requires_all_names: false,
+        recheck_direct_callers_on_provider_edit: true,
     },
     maturity: LanguageMaturity::Experimental,
 };
@@ -337,9 +338,5 @@ impl core::Language for LuauLang {
             core::ExternalImport::slash(ID, import.specifier.clone()),
         )
         .into()
-    }
-
-    fn recheck_direct_callers_on_provider_edit(&self) -> bool {
-        true
     }
 }

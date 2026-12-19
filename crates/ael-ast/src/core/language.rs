@@ -143,30 +143,64 @@ impl<'a, L: Language + ?Sized> ResolveCx<'a, L> {
     }
 }
 
-/// Self-contained language pack contract: owns syntax metadata, pure single-file parsing,
-/// reversible per-repo lookup state, and import resolution.
+/// Language pack contract registered into a [`Registry`](crate::core::Registry).
+///
+/// The registry owns the single-pass Tree-sitter lowering pipeline: UTF-8 lossy decoding (emitting
+/// a `LowerIssue` on invalid bytes), `FileFlags::TEST` initialization via
+/// [`LanguageMeta::is_test_path`], parsing with [`Self::grammar`], `@ael-label` extraction using
+/// [`Self::syntax`], binding each returned [`SymbolSpan`] to [`Self::meta`], hashing the source
+/// bytes, and caching the erased result across revisions.
+///
+/// Implementations supply metadata, pure AST extraction, optional incremental per-repo lookup
+/// state, and import resolution hooks.
 pub trait Language: Send + Sync + 'static {
+    /// Typed per-file output produced by [`Self::extract`] and cached across revisions by content
+    /// hash. [`Default`] is used if Tree-sitter returns no syntax tree.
     type FileData: Default + PartialEq + Send + Sync + 'static;
+
+    /// Per-repository lookup state maintained incrementally via [`Self::insert`] and
+    /// [`Self::remove`], with optional cache invalidation hooks. Use `()` when stateless.
     type State: Default + Clone + Send + Sync + 'static;
 
+    /// Static descriptor declaring the language ID, file extensions, conventions, capabilities,
+    /// and maturity.
     fn meta(&self) -> &'static LanguageMeta;
 
+    /// Tree-sitter comment, label-scope, hidden-literal, and contract-signature rules.
+    ///
+    /// Used by the registry for `@ael-label` extraction; packs with custom rules should also pass
+    /// `self.syntax()` to their `SpanBuilder`.
     fn syntax(&self) -> &'static SyntaxRules {
         &SyntaxRules::DEFAULT
     }
 
+    /// Project models whose manifests this pack reads through [`ResolveCx::models`].
+    ///
+    /// Changes to any listed model's fingerprint appear in [`LanguageDelta::models`] and trigger
+    /// [`Self::invalidate`].
     fn models(&self) -> &'static [ProjectModelId] {
         &[]
     }
 
+    /// Whether edits to files owned by `provider` (`None` for unrecognized files) should be
+    /// included in [`LanguageDelta::files`] when computing [`Self::impact_since`].
+    ///
+    /// Defaults to watching only this language's own files.
     fn watches_provider(&self, provider: Option<LanguageId>) -> bool {
         provider == Some(self.meta().id)
     }
 
     /// Tree-sitter grammar used to parse `path`.
+    ///
+    /// Receives the repository-relative path so multi-grammar packs (such as TypeScript vs. TSX)
+    /// can pick the right grammar by extension.
     fn grammar(&self, path: &Path) -> tree_sitter::Language;
 
-    /// Extract symbols, per-file routing data, and language-specific file flags from a parsed tree.
+    /// Pure single-file extraction from an already-parsed Tree-sitter tree.
+    ///
+    /// Return symbols, typed [`Self::FileData`], and any language-specific `FileFlags` (such as
+    /// `GENERATED` or `DECLARATION`). The registry ORs those flags with `FileFlags::TEST`, extracts
+    /// `@ael-label` anchors, and binds each span's language metadata automatically.
     fn extract(
         &self,
         file: &RepoPath,
@@ -174,6 +208,9 @@ pub trait Language: Send + Sync + 'static {
         tree: &tree_sitter::Tree,
     ) -> Extracted<Self::FileData>;
 
+    /// Incorporate an indexed file's [`Self::FileData`] into [`Self::State`] for `tier`.
+    ///
+    /// Updating an existing file always calls [`Self::remove`] for the previous entry first.
     fn insert(
         &self,
         _state: &mut Self::State,
@@ -183,6 +220,7 @@ pub trait Language: Send + Sync + 'static {
     ) {
     }
 
+    /// Remove a previously inserted file's [`Self::FileData`] from [`Self::State`].
     fn remove(
         &self,
         _state: &mut Self::State,
@@ -192,10 +230,11 @@ pub trait Language: Send + Sync + 'static {
     ) {
     }
 
-    fn same_state(&self, _a: &Self::State, _b: &Self::State) -> bool {
-        true
-    }
+    /// Clear or rebuild derived caches in [`Self::State`] after a model in [`Self::models`] or the
+    /// set of production files changes.
+    fn invalidate(&self, _state: &mut Self::State) {}
 
+    /// Resolve an import span against repository files, models, and configured `source_roots`.
     fn resolve(
         &self,
         _cx: &ResolveCx<'_, Self>,
@@ -205,6 +244,9 @@ pub trait Language: Send + Sync + 'static {
         ResolutionOutcome::default()
     }
 
+    /// Resolve an import span for scan reporting when it differs from semantic resolution.
+    ///
+    /// Defaults to [`Self::resolve`].
     fn resolve_for_scan(
         &self,
         cx: &ResolveCx<'_, Self>,
@@ -214,15 +256,13 @@ pub trait Language: Send + Sync + 'static {
         self.resolve(cx, span, import)
     }
 
-    /// Whether `resolve` or companion hooks dynamically query `CoreFileView::probe`.
-    fn probes_during_resolve(&self) -> bool {
-        false
-    }
-
+    /// Extra repository-relative paths to probe on disk for `span` during probe discovery.
     fn probe_candidates(&self, _cx: &ResolveCx<'_, Self>, _span: &SymbolSpan) -> Vec<String> {
         Vec::new()
     }
 
+    /// Optional set of symbol names imported by `span`, when the language tracks symbol-level
+    /// imports.
     fn import_names(
         &self,
         _cx: &ResolveCx<'_, Self>,
@@ -231,6 +271,9 @@ pub trait Language: Send + Sync + 'static {
         None
     }
 
+    /// Classify whether `span` is an ordinary or type-only import.
+    ///
+    /// Also compared by the default [`Self::impact_since`] implementation to detect routing drift.
     fn import_type_only_origin(
         &self,
         _cx: &ResolveCx<'_, Self>,
@@ -239,6 +282,7 @@ pub trait Language: Send + Sync + 'static {
         TypeOnlyOrigin::Ordinary
     }
 
+    /// Suggest a missing `[ael.source_roots]` entry for an unresolved external import.
     fn unresolved_source_root_hint(
         &self,
         _cx: &ResolveCx<'_, Self>,
@@ -246,33 +290,25 @@ pub trait Language: Send + Sync + 'static {
     ) -> Option<SourceRootHint> {
         None
     }
+}
 
-    fn recheck_direct_callers_on_provider_edit(&self) -> bool {
-        false
+pub(crate) fn impact_since<L: Language + ?Sized>(
+    lang: &L,
+    before: &ResolveCx<'_, L>,
+    after: &ResolveCx<'_, L>,
+    delta: &LanguageDelta,
+) -> Impact {
+    let id = lang.meta().id;
+    if before.roots != after.roots {
+        return Impact::Language(id);
     }
-
-    fn invalidate_models(&self, _state: &mut Self::State) {}
-
-    fn production_files_changed(&self, _state: &mut Self::State) {}
-
-    fn impact_since(
-        &self,
-        before: &ResolveCx<'_, Self>,
-        after: &ResolveCx<'_, Self>,
-        delta: &LanguageDelta,
-    ) -> Impact {
-        let id = self.meta().id;
-        if before.roots != after.roots {
-            return Impact::Language(id);
-        }
-        let callers = after
-            .files
-            .production_files_for(id)
-            .filter(|file| import_routes_changed(self, before, after, delta, file))
-            .map(RepoPath::new)
-            .collect();
-        Impact::Files(callers)
-    }
+    let callers = after
+        .files
+        .production_files_for(id)
+        .filter(|file| import_routes_changed(lang, before, after, delta, file))
+        .map(RepoPath::new)
+        .collect();
+    Impact::Files(callers)
 }
 
 fn import_routes_changed<L: Language + ?Sized>(
@@ -305,7 +341,10 @@ fn import_routes_changed<L: Language + ?Sized>(
         };
         let current = lang.resolve(after, span, import);
         let resolved = &current.resolution;
-        if lang.recheck_direct_callers_on_provider_edit()
+        if lang
+            .meta()
+            .capabilities
+            .recheck_direct_callers_on_provider_edit
             && resolved
                 .files
                 .iter()

@@ -50,6 +50,7 @@ pub static META: LanguageMeta = LanguageMeta {
         has_transitive_includes: false,
         flat_namespace: false,
         precedent_requires_all_names: false,
+        recheck_direct_callers_on_provider_edit: false,
     },
     maturity: LanguageMaturity::Stable,
 };
@@ -86,14 +87,14 @@ impl core::Language for PythonLang {
     }
 
     fn insert(&self, state: &mut Self::State, _: &RepoPath, _: Tier, _: &Self::FileData) {
-        self.invalidate_models(state);
+        self.invalidate(state);
     }
 
     fn remove(&self, state: &mut Self::State, _: &RepoPath, _: Tier, _: &Self::FileData) {
-        self.invalidate_models(state);
+        self.invalidate(state);
     }
 
-    fn invalidate_models(&self, state: &mut Self::State) {
+    fn invalidate(&self, state: &mut Self::State) {
         state.python_candidates.take();
         state.python_providers.take();
     }
@@ -211,7 +212,12 @@ pub struct PythonLang;
 
 fn extract(path: &Path, source: &str, tree: &Tree) -> (Vec<SymbolSpan>, PythonModule) {
     let mut module = PythonModule::default();
-    let mut out = SpanBuilder::new(&core::SyntaxRules::DEFAULT, path, python_module(path), source);
+    let mut out = SpanBuilder::new(
+        &core::SyntaxRules::DEFAULT,
+        path,
+        python_module(path),
+        source,
+    );
 
     let path_is_test = META.is_test_path(path);
     let mut variants = Vec::new();

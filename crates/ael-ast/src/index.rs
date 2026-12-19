@@ -516,52 +516,16 @@ impl SymbolIndex {
                 paths.extend(file_candidates(spans));
             }
         }
-        let has_dynamic_probers = self
-            .indexed_languages
-            .iter()
-            .filter_map(|id| self.slots.get(id))
-            .any(|slot| slot.probes_during_resolve());
         let previous = std::mem::take(&mut self.probes);
-        loop {
-            paths.retain(|path| !self.has_indexed(path));
-            let probe = |path: String| {
-                let status = source.probe(&RepoPath::new(&path));
-                (path, status)
-            };
-            if paths.len() >= PARALLEL_THRESHOLD {
-                self.probes.par_extend(paths.into_par_iter().map(probe));
-            } else {
-                self.probes.extend(paths.into_iter().map(probe));
-            }
-            if !has_dynamic_probers {
-                break;
-            }
-
-            self.pending_probes = Some(PendingProbes::default());
-            for span in self
-                .sources
-                .values()
-                .flat_map(|s| s.lowered.spans.iter())
-                .filter(|span| {
-                    span.is_import()
-                        && self
-                            .slot(span)
-                            .is_some_and(ErasedLang::probes_during_resolve)
-                })
-            {
-                let outcome = self.resolve_import_outcome(span);
-                let _ = self.resolve_import_for_scan(span);
-                let _ = self.import_names(span);
-                let _ = self.import_type_only_origin(span);
-                for edge in outcome.resolution.external {
-                    let _ = self.unresolved_source_root_hint(&edge.import);
-                }
-            }
-            paths = self.pending_probes.take().unwrap().0.into_inner().unwrap();
-            paths.retain(|p| !self.probes.contains_key(p));
-            if paths.is_empty() {
-                break;
-            }
+        paths.retain(|path| !self.has_indexed(path));
+        let probe = |path: String| {
+            let status = source.probe(&RepoPath::new(&path));
+            (path, status)
+        };
+        if paths.len() >= PARALLEL_THRESHOLD {
+            self.probes.par_extend(paths.into_par_iter().map(probe));
+        } else {
+            self.probes.extend(paths.into_iter().map(probe));
         }
         self.pending_probes = Some(PendingProbes::default());
         previous != self.probes
@@ -948,7 +912,7 @@ impl SymbolIndex {
         self.effective_conventions.take();
         for slot in self.slots.values_mut() {
             if slot.models().iter().any(|id| changed.contains(id)) {
-                slot.invalidate_models();
+                slot.invalidate();
             }
         }
     }
@@ -960,7 +924,7 @@ impl SymbolIndex {
         }
 
         for slot in self.slots.values_mut() {
-            slot.production_files_changed();
+            slot.invalidate();
         }
     }
 

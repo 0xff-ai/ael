@@ -53,6 +53,7 @@ pub static META: LanguageMeta = LanguageMeta {
         has_transitive_includes: false,
         flat_namespace: false,
         precedent_requires_all_names: false,
+        recheck_direct_callers_on_provider_edit: false,
     },
     maturity: LanguageMaturity::Stable,
 };
@@ -1289,7 +1290,7 @@ impl core::Language for RustLang {
         let facts = RustFileRouting::extract(file, tree.root_node(), source, &spans);
         core::Extracted::new(spans, facts)
     }
-    fn invalidate_models(&self, state: &mut RustState) {
+    fn invalidate(&self, state: &mut RustState) {
         state.rust_crates.take();
     }
 

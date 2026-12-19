@@ -626,8 +626,7 @@ pub(crate) trait ErasedLang: Any + Send + Sync {
     fn remove(&mut self, file: &RepoPath);
     fn same(&self, other: &dyn ErasedLang) -> bool;
     fn watches_provider(&self, id: Option<LanguageId>) -> bool;
-    fn invalidate_models(&mut self);
-    fn production_files_changed(&mut self);
+    fn invalidate(&mut self);
     fn impact_since(
         &self,
         old: &dyn ErasedLang,
@@ -642,7 +641,6 @@ pub(crate) trait ErasedLang: Any + Send + Sync {
         item: &SymbolSpan,
         import: &ImportRef,
     ) -> ResolutionOutcome;
-    fn probes_during_resolve(&self) -> bool;
     fn probe_candidates(&self, v: SlotView, item: &SymbolSpan) -> Vec<String>;
     fn import_names(&self, v: SlotView, item: &SymbolSpan) -> Option<BTreeSet<String>>;
     fn import_type_only_origin(&self, v: SlotView, item: &SymbolSpan) -> TypeOnlyOrigin;
@@ -743,17 +741,13 @@ impl<L: Language> ErasedLang for LangSlot<L> {
                     .all(|((pa, (ta, da)), (pb, (tb, db)))| {
                         pa == pb && ta == tb && (Arc::ptr_eq(da, db) || da == db)
                     })
-                && self.lang.same_state(&self.state, &o.state)
         })
     }
     fn watches_provider(&self, id: Option<LanguageId>) -> bool {
         self.lang.watches_provider(id)
     }
-    fn invalidate_models(&mut self) {
-        self.lang.invalidate_models(&mut self.state)
-    }
-    fn production_files_changed(&mut self) {
-        self.lang.production_files_changed(&mut self.state)
+    fn invalidate(&mut self) {
+        self.lang.invalidate(&mut self.state)
     }
     fn impact_since(
         &self,
@@ -764,8 +758,7 @@ impl<L: Language> ErasedLang for LangSlot<L> {
     ) -> Impact {
         let old = (old as &dyn Any).downcast_ref::<Self>().unwrap();
         assert!(Arc::ptr_eq(&self.lang, &old.lang));
-        self.lang
-            .impact_since(&old.cx(before), &self.cx(after), delta)
+        super::language::impact_since(self.lang.as_ref(), &old.cx(before), &self.cx(after), delta)
     }
     fn resolve(&self, v: SlotView, item: &SymbolSpan, import: &ImportRef) -> ResolutionOutcome {
         self.lang.resolve(&self.cx(v), item, import)
@@ -777,9 +770,6 @@ impl<L: Language> ErasedLang for LangSlot<L> {
         import: &ImportRef,
     ) -> ResolutionOutcome {
         self.lang.resolve_for_scan(&self.cx(v), item, import)
-    }
-    fn probes_during_resolve(&self) -> bool {
-        self.lang.probes_during_resolve()
     }
     fn probe_candidates(&self, v: SlotView, item: &SymbolSpan) -> Vec<String> {
         self.lang.probe_candidates(&self.cx(v), item)

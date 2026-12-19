@@ -38,6 +38,7 @@ pub static META: LanguageMeta = LanguageMeta {
         has_transitive_includes: false,
         flat_namespace: false,
         precedent_requires_all_names: false,
+        recheck_direct_callers_on_provider_edit: true,
     },
     maturity: LanguageMaturity::Experimental,
 };
@@ -348,10 +349,6 @@ impl core::Language for CSharpLang {
                 .all(|part| parts.next() == Some(part))
         });
         ImportResolution::files_or_external(files.iter().cloned(), external).into()
-    }
-
-    fn recheck_direct_callers_on_provider_edit(&self) -> bool {
-        true
     }
 
     fn insert(&self, state: &mut Self::State, file: &RepoPath, _: Tier, data: &Self::FileData) {

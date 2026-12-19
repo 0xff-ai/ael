@@ -306,6 +306,7 @@ mod tests {
                 has_transitive_includes: false,
                 flat_namespace: false,
                 precedent_requires_all_names: false,
+                recheck_direct_callers_on_provider_edit: false,
             },
             conventions: CoreLanguageConventions::EMPTY,
             maturity: LanguageMaturity::Stable,

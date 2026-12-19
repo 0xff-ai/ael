@@ -23,6 +23,8 @@ pub struct LanguageCapabilities {
     pub flat_namespace: bool,
     /// Whether forbidden-import precedent matching requires the candidate package to declare every symbol read.
     pub precedent_requires_all_names: bool,
+    /// Whether edits to a directly imported file force callers to be re-checked during impact diffing.
+    pub recheck_direct_callers_on_provider_edit: bool,
 }
 
 /// Lifecycle maturity of a built-in language adapter.

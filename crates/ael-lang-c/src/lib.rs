@@ -43,6 +43,7 @@ pub static META: LanguageMeta = LanguageMeta {
         has_transitive_includes: true,
         flat_namespace: true,
         precedent_requires_all_names: false,
+        recheck_direct_callers_on_provider_edit: false,
     },
     maturity: LanguageMaturity::Stable,
 };
