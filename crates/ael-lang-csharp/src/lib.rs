@@ -54,25 +54,28 @@ static QUERY: LazyLock<Query> =
 #[derive(Debug, Default, Clone, Copy)]
 pub struct CSharpLang;
 
-fn namespace_files<'a>(
-    cx: &'a core::ResolveCx<'_, CSharpLang>,
-    import: &ImportRef,
-) -> &'a [String] {
-    let path = import.specifier.as_str();
-    let mut namespace = import
-        .data::<Using>()
-        .unwrap()
-        .enclosing
-        .as_deref()
-        .unwrap_or_default();
-    while !namespace.is_empty() {
-        let files = cx.state.resolve(&qualify(namespace, path));
-        if !files.is_empty() {
-            return files;
+trait CSharpCxExt {
+    fn namespace_files(&self, import: &ImportRef) -> &[String];
+}
+
+impl CSharpCxExt for core::ResolveCx<'_, CSharpLang> {
+    fn namespace_files(&self, import: &ImportRef) -> &[String] {
+        let path = import.specifier.as_str();
+        let mut namespace = import
+            .data::<Using>()
+            .unwrap()
+            .enclosing
+            .as_deref()
+            .unwrap_or_default();
+        while !namespace.is_empty() {
+            let files = self.state.resolve(&qualify(namespace, path));
+            if !files.is_empty() {
+                return files;
+            }
+            namespace = namespace.rsplit_once("::").map_or("", |(outer, _)| outer);
         }
-        namespace = namespace.rsplit_once("::").map_or("", |(outer, _)| outer);
+        self.state.resolve(&path.to_owned())
     }
-    cx.state.resolve(&path.to_owned())
 }
 
 fn extract(
@@ -340,7 +343,7 @@ impl core::Language for CSharpLang {
         _span: &SymbolSpan,
         import: &ImportRef,
     ) -> ResolutionOutcome {
-        let files = namespace_files(cx, import);
+        let files = cx.namespace_files(import);
         let external = core::ExternalImport::new(ID, import.specifier.clone(), |ext, name| {
             let mut parts = ext.specifier.split("::");
             name.split("::")

@@ -55,28 +55,30 @@ static QUERY: LazyLock<Query> =
 #[derive(Debug, Default, Clone, Copy)]
 pub struct GdScriptLang;
 
-fn resource_files(
-    cx: &core::ResolveCx<'_, GdScriptLang>,
-    from: &str,
-    resource: &str,
-) -> Vec<String> {
-    if let Some(path) = resource.strip_prefix("res://") {
-        let Some(path) = normalize_rel_path(".", path.trim_start_matches('/')) else {
-            return vec![];
-        };
-        let files = cx.files.files_with_suffix(&path);
-        for dir in core::enclosing_dirs(from).filter(|dir| !dir.is_empty()) {
-            let candidate = format!("{dir}/{path}");
-            if files.contains(&candidate) {
-                return vec![candidate];
+trait GdScriptCxExt {
+    fn resource_files(&self, from: &str, resource: &str) -> Vec<String>;
+}
+
+impl GdScriptCxExt for core::ResolveCx<'_, GdScriptLang> {
+    fn resource_files(&self, from: &str, resource: &str) -> Vec<String> {
+        if let Some(path) = resource.strip_prefix("res://") {
+            let Some(path) = normalize_rel_path(".", path.trim_start_matches('/')) else {
+                return vec![];
+            };
+            let files = self.files.files_with_suffix(&path);
+            for dir in core::enclosing_dirs(from).filter(|dir| !dir.is_empty()) {
+                let candidate = format!("{dir}/{path}");
+                if files.contains(&candidate) {
+                    return vec![candidate];
+                }
             }
+            return files;
         }
-        return files;
+        normalize_rel_path(dir_of(from), resource)
+            .filter(|path| self.files.has_indexed(path))
+            .into_iter()
+            .collect()
     }
-    normalize_rel_path(dir_of(from), resource)
-        .filter(|path| cx.files.has_indexed(path))
-        .into_iter()
-        .collect()
 }
 
 fn extract(
@@ -184,7 +186,7 @@ impl core::Language for GdScriptLang {
         import: &core::ImportRef,
     ) -> ResolutionOutcome {
         let files = if import.flags.contains(core::ImportFlags::RELATIVE) {
-            resource_files(cx, &span.file, &import.specifier)
+            cx.resource_files(&span.file, &import.specifier)
         } else {
             cx.state.resolve(&import.specifier.to_string()).to_vec()
         };

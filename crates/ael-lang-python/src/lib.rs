@@ -105,7 +105,7 @@ impl core::Language for PythonLang {
         import: &core::ImportRef,
     ) -> ResolutionOutcome {
         let target = import.data::<PythonImport>().unwrap();
-        resolve(cx, &span.file, target, span).into()
+        cx.resolve_import(&span.file, target, span).into()
     }
 
     fn import_names(
@@ -1059,47 +1059,6 @@ impl Selection {
     }
 }
 
-fn resolve(
-    index: &ResolveCx<'_, PythonLang>,
-    from: &str,
-    import: &PythonImport,
-    span: &SymbolSpan,
-) -> ImportResolution {
-    let importer = index.file_data(from);
-    let selection = importer.map_or(Selection::Module, |m| m.selection(span).clone());
-    let uses = importer
-        .map(|module| module.uses_of(span.start_line(), &span.name))
-        .unwrap_or_default();
-    let mut resolver = PythonResolver {
-        index,
-        active: BTreeSet::new(),
-        cache: BTreeMap::new(),
-        cycle_cuts: 0,
-        names: BTreeMap::new(),
-        whole: BTreeSet::new(),
-        mappings: BTreeSet::new(),
-    };
-    let mut resolution = ImportResolution::default();
-    for (destination, hop) in resolver.follow(from, import, selection, &uses, true) {
-        if !matches!(&destination, ImportDestination::File(file) if file == from) {
-            resolution.add(destination, hop);
-        }
-    }
-    // TYPE_CHECKING suppresses external dependencies only.
-    if importer.is_some_and(|m| m.type_only.contains(&span.start_line())) {
-        resolution.external.clear();
-    }
-    resolution.mappings = resolver.mappings;
-    for target in &resolution.files {
-        if !resolver.whole.contains(&target.file)
-            && let Some(names) = resolver.names.remove(&target.file)
-        {
-            resolution.names.insert(target.file.clone(), names);
-        }
-    }
-    resolution
-}
-
 #[derive(Clone, PartialEq, Eq, PartialOrd, Ord)]
 struct PythonImportRequest {
     file: String,
@@ -1399,6 +1358,12 @@ impl PythonResolver<'_> {
 }
 
 trait PythonCxExt {
+    fn resolve_import(
+        &self,
+        from: &str,
+        import: &PythonImport,
+        span: &SymbolSpan,
+    ) -> ImportResolution;
     fn find_module(
         &self,
         from: &str,
@@ -1416,6 +1381,47 @@ trait PythonCxExt {
 }
 
 impl PythonCxExt for ResolveCx<'_, PythonLang> {
+    fn resolve_import(
+        &self,
+        from: &str,
+        import: &PythonImport,
+        span: &SymbolSpan,
+    ) -> ImportResolution {
+        let importer = self.file_data(from);
+        let selection = importer.map_or(Selection::Module, |m| m.selection(span).clone());
+        let uses = importer
+            .map(|module| module.uses_of(span.start_line(), &span.name))
+            .unwrap_or_default();
+        let mut resolver = PythonResolver {
+            index: self,
+            active: BTreeSet::new(),
+            cache: BTreeMap::new(),
+            cycle_cuts: 0,
+            names: BTreeMap::new(),
+            whole: BTreeSet::new(),
+            mappings: BTreeSet::new(),
+        };
+        let mut resolution = ImportResolution::default();
+        for (destination, hop) in resolver.follow(from, import, selection, &uses, true) {
+            if !matches!(&destination, ImportDestination::File(file) if file == from) {
+                resolution.add(destination, hop);
+            }
+        }
+        // TYPE_CHECKING suppresses external dependencies only.
+        if importer.is_some_and(|m| m.type_only.contains(&span.start_line())) {
+            resolution.external.clear();
+        }
+        resolution.mappings = resolver.mappings;
+        for target in &resolution.files {
+            if !resolver.whole.contains(&target.file)
+                && let Some(names) = resolver.names.remove(&target.file)
+            {
+                resolution.names.insert(target.file.clone(), names);
+            }
+        }
+        resolution
+    }
+
     fn find_module(
         &self,
         from: &str,

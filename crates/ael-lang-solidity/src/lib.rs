@@ -328,104 +328,6 @@ fn external(spec: &str, package: Option<String>) -> ImportDestination {
     .with_resolved_package(package.filter(|p| p != spec).map(Into::into));
     ImportDestination::External(ext)
 }
-fn resolve_import(cx: &Cx<'_>, file: &str, raw: &str) -> ResolutionOutcome {
-    let foundry = cx.models.get::<FoundryModel>();
-    let root = foundry.data.active_project(file);
-    let defaults = FoundryManifest::default();
-    let manifest = root
-        .and_then(|dir| foundry.data.projects.get(dir))
-        .unwrap_or(&defaults);
-    let prefixes = foundry.data.enclosing_lib_prefixes(file, root);
-    let rejected_profile = root.is_some_and(|dir| foundry.is_rejected(dir, "foundry.toml"));
-    let resolver = SolidityResolver {
-        cx,
-        manifest,
-        prefixes: &prefixes,
-    };
-    let spec = raw.trim();
-    if spec.is_empty() || absolute(spec) {
-        return ResolutionOutcome::default();
-    }
-    if matches!(spec.split('/').next(), Some("." | "..")) {
-        let Some(path) = normalize_rel_path(dir_of(file), spec) else {
-            return ResolutionOutcome::default();
-        };
-        if !cx.files.contains_production(&path)
-            && let Some(pkg) = dependency_path(&path, &prefixes)
-        {
-            if rejected_profile && !path.split('/').any(|part| part == "node_modules") {
-                return incomplete_manifest();
-            }
-            return destination(external(&pkg, None));
-        }
-        return resolver.indexed(path).map(destination).unwrap_or_default();
-    }
-    if rejected_profile || root.is_some_and(|dir| foundry.is_rejected(dir, "remappings.txt")) {
-        return incomplete_manifest();
-    }
-    if let Some(dir) = root
-        && let ControlFlow::Break(result) = resolver.remap(
-            dir,
-            ael_ast::paths::strip_repo_prefix(file, dir).unwrap(),
-            spec,
-        )
-    {
-        return result;
-    }
-    let Some(spec) = normalize_rel_path(".", spec).filter(|s| !s.is_empty() && !absolute(s)) else {
-        return ResolutionOutcome::default();
-    };
-    if let Some(dir) = root
-        && manifest.auto_detect_remappings
-        && let ControlFlow::Break(result) = resolver.library(dir, &spec)
-    {
-        return result;
-    }
-    let npm = &cx.models.get::<NpmModel>().data;
-    let package = core::nearest_in_dir(&npm.ts_package_manifests, file).map(|(dir, _)| dir);
-    let includes = root.into_iter().flat_map(|dir| {
-        manifest
-            .include_paths
-            .iter()
-            .filter_map(move |inc| join(dir, inc))
-    });
-    let pkg = package.filter(|pkg| root.is_none_or(|dir| is_dir_inside(pkg, dir)));
-    let base = root.or(package).unwrap_or("");
-    let roots = root
-        .or_else(|| package.is_none().then_some(""))
-        .into_iter()
-        .map(str::to_owned)
-        .chain(includes)
-        .chain(pkg.map(str::to_owned));
-    for dir in roots {
-        if let Some(path) = join(&dir, &spec)
-            && cx.files.has_indexed(&path)
-        {
-            return destination(resolver.local(path, &spec));
-        }
-    }
-    if let ControlFlow::Break(result) = resolver.workspace(package, &spec) {
-        return result;
-    }
-    let Some((first, _)) = spec.split_once('/') else {
-        return ResolutionOutcome::default();
-    };
-    let resolved = dependency_path(&spec, &prefixes).or_else(|| {
-        manifest
-            .libs
-            .iter()
-            .filter_map(|lib| spec.strip_prefix(lib.as_str())?.strip_prefix('/'))
-            .min_by_key(|rest| rest.len())
-            .map(str::to_owned)
-    });
-    if manifest.is_conventional_local_dir(first)
-        || (resolved.is_none() && resolver.has_prefix(&join(base, first).unwrap()))
-    {
-        return ResolutionOutcome::default();
-    }
-    destination(external(&spec, resolved))
-}
-
 fn absolute(path: &str) -> bool {
     path.starts_with('/') || matches!(path.as_bytes(), [b'a'..=b'z' | b'A'..=b'Z', b':', b'/', ..])
 }
@@ -444,6 +346,105 @@ struct SolidityResolver<'a> {
 }
 
 impl SolidityResolver<'_> {
+    fn resolve(cx: &Cx<'_>, file: &str, raw: &str) -> ResolutionOutcome {
+        let foundry = cx.models.get::<FoundryModel>();
+        let root = foundry.data.active_project(file);
+        let defaults = FoundryManifest::default();
+        let manifest = root
+            .and_then(|dir| foundry.data.projects.get(dir))
+            .unwrap_or(&defaults);
+        let prefixes = foundry.data.enclosing_lib_prefixes(file, root);
+        let rejected_profile = root.is_some_and(|dir| foundry.is_rejected(dir, "foundry.toml"));
+        let resolver = SolidityResolver {
+            cx,
+            manifest,
+            prefixes: &prefixes,
+        };
+        let spec = raw.trim();
+        if spec.is_empty() || absolute(spec) {
+            return ResolutionOutcome::default();
+        }
+        if matches!(spec.split('/').next(), Some("." | "..")) {
+            let Some(path) = normalize_rel_path(dir_of(file), spec) else {
+                return ResolutionOutcome::default();
+            };
+            if !cx.files.contains_production(&path)
+                && let Some(pkg) = dependency_path(&path, &prefixes)
+            {
+                if rejected_profile && !path.split('/').any(|part| part == "node_modules") {
+                    return incomplete_manifest();
+                }
+                return destination(external(&pkg, None));
+            }
+            return resolver.indexed(path).map(destination).unwrap_or_default();
+        }
+        if rejected_profile || root.is_some_and(|dir| foundry.is_rejected(dir, "remappings.txt")) {
+            return incomplete_manifest();
+        }
+        if let Some(dir) = root
+            && let ControlFlow::Break(result) = resolver.remap(
+                dir,
+                ael_ast::paths::strip_repo_prefix(file, dir).unwrap(),
+                spec,
+            )
+        {
+            return result;
+        }
+        let Some(spec) = normalize_rel_path(".", spec).filter(|s| !s.is_empty() && !absolute(s))
+        else {
+            return ResolutionOutcome::default();
+        };
+        if let Some(dir) = root
+            && manifest.auto_detect_remappings
+            && let ControlFlow::Break(result) = resolver.library(dir, &spec)
+        {
+            return result;
+        }
+        let npm = &cx.models.get::<NpmModel>().data;
+        let package = core::nearest_in_dir(&npm.ts_package_manifests, file).map(|(dir, _)| dir);
+        let includes = root.into_iter().flat_map(|dir| {
+            manifest
+                .include_paths
+                .iter()
+                .filter_map(move |inc| join(dir, inc))
+        });
+        let pkg = package.filter(|pkg| root.is_none_or(|dir| is_dir_inside(pkg, dir)));
+        let base = root.or(package).unwrap_or("");
+        let roots = root
+            .or_else(|| package.is_none().then_some(""))
+            .into_iter()
+            .map(str::to_owned)
+            .chain(includes)
+            .chain(pkg.map(str::to_owned));
+        for dir in roots {
+            if let Some(path) = join(&dir, &spec)
+                && cx.files.has_indexed(&path)
+            {
+                return destination(resolver.local(path, &spec));
+            }
+        }
+        if let ControlFlow::Break(result) = resolver.workspace(package, &spec) {
+            return result;
+        }
+        let Some((first, _)) = spec.split_once('/') else {
+            return ResolutionOutcome::default();
+        };
+        let resolved = dependency_path(&spec, &prefixes).or_else(|| {
+            manifest
+                .libs
+                .iter()
+                .filter_map(|lib| spec.strip_prefix(lib.as_str())?.strip_prefix('/'))
+                .min_by_key(|rest| rest.len())
+                .map(str::to_owned)
+        });
+        if manifest.is_conventional_local_dir(first)
+            || (resolved.is_none() && resolver.has_prefix(&join(base, first).unwrap()))
+        {
+            return ResolutionOutcome::default();
+        }
+        destination(external(&spec, resolved))
+    }
+
     fn indexed(&self, path: String) -> Option<ImportDestination> {
         self.cx
             .files
@@ -589,7 +590,10 @@ impl FoundryData {
             }
             active = Some(dir);
             let libs = manifest.map_or(&default_libs[..], |m| m.libs.as_slice());
-            if file_is_under_any_lib(file, dir, libs)
+            if libs
+                .iter()
+                .filter_map(|lib| join(dir, lib))
+                .any(|lib_dir| is_dir_inside(file, &lib_dir))
                 || (manifest.is_some()
                     && ael_ast::paths::strip_repo_prefix(file, dir)
                         .unwrap()
@@ -629,12 +633,6 @@ impl FoundryData {
         ordered.sort_by(|a, b| b.len().cmp(&a.len()).then_with(|| a.cmp(b)));
         ordered
     }
-}
-
-fn file_is_under_any_lib(file: &str, proj_dir: &str, libs: &[String]) -> bool {
-    libs.iter()
-        .filter_map(|lib| join(proj_dir, lib))
-        .any(|dir| is_dir_inside(file, &dir))
 }
 
 fn dependency_path(candidate: &str, lib_prefixes: &[String]) -> Option<String> {
@@ -768,6 +766,6 @@ impl core::Language for SolidityLang {
         span: &SymbolSpan,
         import: &core::ImportRef,
     ) -> ResolutionOutcome {
-        resolve_import(cx, &span.file, &import.specifier)
+        SolidityResolver::resolve(cx, &span.file, &import.specifier)
     }
 }

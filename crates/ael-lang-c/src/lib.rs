@@ -75,7 +75,7 @@ impl core::Language for CLang {
         import: &core::ImportRef,
     ) -> ResolutionOutcome {
         let target = import.data::<Include>().unwrap();
-        walk(cx, &span.file, target).into()
+        cx.walk_header(&span.file, target).into()
     }
 
     fn unresolved_source_root_hint(
@@ -120,18 +120,88 @@ static QUERY: LazyLock<Query> =
 #[derive(Debug, Default, Clone, Copy)]
 pub struct CLang;
 
+struct CExtractor<'a> {
+    source: &'a str,
+    is_header: bool,
+    path_is_test: bool,
+    includes: Vec<Include>,
+    out: SpanBuilder<'a>,
+}
+
+impl<'a> CExtractor<'a> {
+    fn new(path: &Path, source: &'a str, syntax: &'static core::SyntaxRules) -> Self {
+        let module = path_module_parts(path, META.extensions).join("::");
+        Self {
+            source,
+            is_header: path.extension().and_then(|e| e.to_str()) == Some("h"),
+            path_is_test: path_is_test_or_bench(path),
+            includes: Vec::new(),
+            out: SpanBuilder::new(syntax, path, module, source),
+        }
+    }
+
+    fn push_function(
+        &mut self,
+        node: Node<'_>,
+        name: &str,
+        signature: Option<String>,
+        is_definition: bool,
+    ) {
+        let is_public = !node.has_child_eq(self.source, "storage_class_specifier", "static");
+        self.out.push_decl(
+            DeclSpec::new(node, DeclKind::Function, name)
+                .public(is_public)
+                .test(name.starts_with("test_") || name.starts_with("bench_") || self.path_is_test)
+                .definition(is_definition)
+                .signature(signature),
+        );
+    }
+
+    fn push_type(&mut self, info: DeclSpec<'_>) {
+        let span = LineSpan::from_node(info.node);
+        // Deduplicate `typedef struct Foo { ... } Foo;` producing two type spans on overlapping lines.
+        if let Some(existing) = self.out.spans_mut().iter_mut().find(|s| {
+            s.as_decl().is_some_and(|d| d.kind.is_type())
+                && s.name == info.name
+                && s.span.overlaps(span)
+        }) {
+            existing.span = existing.span.union(span);
+            let replace = info.kind == DeclKind::TypeAlias || existing.signature().is_none();
+            let decl = existing.as_decl_mut().unwrap();
+            if decl.kind == DeclKind::TypeAlias {
+                decl.kind = info.kind;
+            }
+            decl.is_definition |= info.is_definition;
+            if replace && info.signature.is_some() {
+                decl.replace_header(info.signature);
+            }
+        } else {
+            self.out.push_decl(info);
+        }
+    }
+
+    fn push_include(&mut self, node: Node<'_>, path_node: Node<'_>) {
+        if let Some((display, header)) = include(path_node, self.source, node.start_line()) {
+            let mut flags = ImportFlags::TRANSITIVE_INCLUDE;
+            if header.local {
+                flags = flags.union(ImportFlags::RELATIVE);
+            }
+            let import = ImportRef::simple(ID, header.path.as_str())
+                .with_flags(flags)
+                .with_data(header.clone());
+            self.includes.push(header);
+            self.out.push_import(node, display, import);
+        }
+    }
+}
+
 fn extract(
     path: &Path,
     source: &str,
     tree: &Tree,
     syntax: &'static core::SyntaxRules,
 ) -> (Vec<SymbolSpan>, Vec<Include>) {
-    let mut includes = Vec::new();
-    let module = path_module_parts(path, META.extensions).join("::");
-    let mut out = SpanBuilder::new(syntax, path, module, source);
-
-    let is_header = path.extension().and_then(|e| e.to_str()) == Some("h");
-    let path_is_test = path_is_test_or_bench(path);
+    let mut cx = CExtractor::new(path, source, syntax);
 
     tree.root_node()
         .for_each_match(&QUERY, source, |tag, captures| {
@@ -149,7 +219,7 @@ fn extract(
                         && let Some(name) = extract_c_ident(fn_decl, source, "identifier")
                     {
                         let sig = node.brace_or_semi_signature(source, node.body());
-                        push_c_function(&mut out, node, name, path_is_test, sig, true);
+                        cx.push_function(node, name, sig, true);
                     }
                 }
                 "declaration" => {
@@ -160,14 +230,14 @@ fn extract(
                         if let Some(fn_decl) = declarator(decl, "function_declarator")
                             && let Some(name) = extract_c_ident(fn_decl, source, "identifier")
                         {
-                            push_c_function(&mut out, node, name, path_is_test, sig.clone(), false);
+                            cx.push_function(node, name, sig.clone(), false);
                         } else if let Some(name) = extract_c_ident(decl, source, "identifier") {
                             let kind = if is_const {
                                 DeclKind::Const
                             } else {
                                 DeclKind::Static
                             };
-                            out.push_decl(
+                            cx.out.push_decl(
                                 DeclSpec::new(node, kind, name)
                                     .public(!node.has_child_eq(
                                         source,
@@ -188,10 +258,9 @@ fn extract(
                         } else {
                             DeclKind::Struct
                         };
-                        push_c_type(
-                            &mut out,
+                        cx.push_type(
                             DeclSpec::new(node, kind, name)
-                                .public(is_header)
+                                .public(cx.is_header)
                                 .signature(sig),
                         );
                     }
@@ -206,10 +275,9 @@ fn extract(
                     });
                     for decl in node.field_children("declarator") {
                         if let Some(name) = extract_c_ident(decl, source, "type_identifier") {
-                            push_c_type(
-                                &mut out,
+                            cx.push_type(
                                 DeclSpec::new(node, DeclKind::TypeAlias, name)
-                                    .public(is_header)
+                                    .public(cx.is_header)
                                     .definition(!is_forward_typedef)
                                     .signature(sig.clone()),
                             );
@@ -219,111 +287,115 @@ fn extract(
                 "macro_const" => {
                     if let Some(name) = detail.map(|n| n.text(source)) {
                         let sig = Some(normalize_whitespace(node.text(source)));
-                        out.push_decl(
+                        cx.out.push_decl(
                             DeclSpec::new(node, DeclKind::Const, name)
-                                .public(is_header)
+                                .public(cx.is_header)
                                 .signature(sig),
                         );
                     }
                 }
                 "include" => {
-                    if let Some(path) = detail
-                        && let Some((display, header)) = include(path, source, node.start_line())
-                    {
-                        let mut flags = ImportFlags::TRANSITIVE_INCLUDE;
-                        if header.local {
-                            flags = flags.union(ImportFlags::RELATIVE);
-                        }
-                        let import = ImportRef::simple(ID, header.path.as_str())
-                            .with_flags(flags)
-                            .with_data(header.clone());
-                        includes.push(header);
-                        out.push_import(node, display, import);
+                    if let Some(path) = detail {
+                        cx.push_include(node, path);
                     }
                 }
                 _ => {}
             }
         });
 
-    (out.finish(), includes)
+    (cx.out.finish(), cx.includes)
 }
 
-fn walk(index: &ResolveCx<'_, CLang>, from: &str, header: &Include) -> ImportResolution {
-    let mut resolution = ImportResolution::default();
-    let first = match resolve_header(index, from, header, &mut resolution.mappings) {
-        Some(ImportDestination::File(file)) => file,
-        Some(external) => {
-            resolution.add(external, None);
-            return resolution;
-        }
-        None => return resolution,
-    };
+trait CCxExt {
+    fn walk_header(&self, from: &str, header: &Include) -> ImportResolution;
+    fn resolve_header(
+        &self,
+        from: &str,
+        header: &Include,
+        mappings: &mut BTreeSet<MappingProvenance>,
+    ) -> Option<ImportDestination>;
+}
 
-    // Breadth-first traversal retains the first source-order hop among equally short routes.
-    let mut visited = BTreeSet::from([from.to_owned(), first.clone()]);
-    let mut external = BTreeSet::new();
-    let mut pending = VecDeque::from([(first, None::<ael_ast::ReexportHop>)]);
-    while let Some((file, hop)) = pending.pop_front() {
-        let mut forwards = false;
-        for include in index.file_data(&file).unwrap() {
-            let first_hop = || {
-                hop.clone()
-                    .unwrap_or_else(|| ael_ast::ReexportHop::new(file.clone(), include.line))
-            };
-            match resolve_header(index, &file, include, &mut resolution.mappings) {
-                Some(ImportDestination::File(next)) => {
-                    forwards = true;
-                    if visited.insert(next.clone()) {
-                        pending.push_back((next, Some(first_hop())));
+impl CCxExt for ResolveCx<'_, CLang> {
+    fn walk_header(&self, from: &str, header: &Include) -> ImportResolution {
+        let mut resolution = ImportResolution::default();
+        let first = match self.resolve_header(from, header, &mut resolution.mappings) {
+            Some(ImportDestination::File(file)) => file,
+            Some(external) => {
+                resolution.add(external, None);
+                return resolution;
+            }
+            None => return resolution,
+        };
+
+        // Breadth-first traversal retains the first source-order hop among equally short routes.
+        let mut visited = BTreeSet::from([from.to_owned(), first.clone()]);
+        let mut external = BTreeSet::new();
+        let mut pending = VecDeque::from([(first, None::<ael_ast::ReexportHop>)]);
+        while let Some((file, hop)) = pending.pop_front() {
+            let mut forwards = false;
+            for include in self.file_data(&file).unwrap() {
+                let first_hop = || {
+                    hop.clone()
+                        .unwrap_or_else(|| ael_ast::ReexportHop::new(file.clone(), include.line))
+                };
+                match self.resolve_header(&file, include, &mut resolution.mappings) {
+                    Some(ImportDestination::File(next)) => {
+                        forwards = true;
+                        if visited.insert(next.clone()) {
+                            pending.push_back((next, Some(first_hop())));
+                        }
                     }
+                    Some(ImportDestination::External(import))
+                        if external.insert(import.clone()) =>
+                    {
+                        resolution.add(ImportDestination::External(import), Some(first_hop()));
+                    }
+                    _ => {}
                 }
-                Some(ImportDestination::External(import)) if external.insert(import.clone()) => {
-                    resolution.add(ImportDestination::External(import), Some(first_hop()));
-                }
-                _ => {}
+            }
+            if self.files.contains_production(&file) || !forwards {
+                resolution.add(ImportDestination::File(file), hop);
             }
         }
-        if index.files.contains_production(&file) || !forwards {
-            resolution.add(ImportDestination::File(file), hop);
-        }
+        resolution
     }
-    resolution
-}
 
-fn resolve_header(
-    index: &ResolveCx<'_, CLang>,
-    from: &str,
-    header: &Include,
-    mappings: &mut BTreeSet<MappingProvenance>,
-) -> Option<ImportDestination> {
-    let path = &header.path;
-    let first = header.local.then(|| dir_of(from));
-    let defaults = header
-        .local
-        .then_some(["include", "src", "."])
-        .into_iter()
-        .flatten();
-    if !path.is_empty() && !Path::new(path).is_absolute() {
-        for (dir, configured) in index.search_roots(first, defaults) {
-            let Some(file) = normalize_rel_path(dir, path) else {
-                // A quoted path escaping the checkout at its origin is not a local request.
-                if first == Some(dir) {
-                    return None;
+    fn resolve_header(
+        &self,
+        from: &str,
+        header: &Include,
+        mappings: &mut BTreeSet<MappingProvenance>,
+    ) -> Option<ImportDestination> {
+        let path = &header.path;
+        let first = header.local.then(|| dir_of(from));
+        let defaults = header
+            .local
+            .then_some(["include", "src", "."])
+            .into_iter()
+            .flatten();
+        if !path.is_empty() && !Path::new(path).is_absolute() {
+            for (dir, configured) in self.search_roots(first, defaults) {
+                let Some(file) = normalize_rel_path(dir, path) else {
+                    // A quoted path escaping the checkout at its origin is not a local request.
+                    if first == Some(dir) {
+                        return None;
+                    }
+                    continue;
+                };
+                if self.has_slot_file(&file) {
+                    if let Some(root) = configured {
+                        mappings.insert(MappingProvenance {
+                            root: root.clone(),
+                            import: external(path),
+                        });
+                    }
+                    return Some(ImportDestination::File(file));
                 }
-                continue;
-            };
-            if index.has_slot_file(&file) {
-                if let Some(root) = configured {
-                    mappings.insert(MappingProvenance {
-                        root: root.clone(),
-                        import: external(path),
-                    });
-                }
-                return Some(ImportDestination::File(file));
             }
         }
+        (!header.local).then(|| ImportDestination::External(external(path)))
     }
-    (!header.local).then(|| ImportDestination::External(external(path)))
 }
 
 fn is_c_top_level(node: Node<'_>) -> bool {
@@ -337,47 +409,6 @@ fn is_c_top_level(node: Node<'_>) -> bool {
                 | "for_statement"
         )
     })
-}
-
-fn push_c_function(
-    out: &mut SpanBuilder<'_>,
-    node: Node<'_>,
-    name: &str,
-    path_is_test: bool,
-    signature: Option<String>,
-    is_definition: bool,
-) {
-    let is_public = !node.has_child_eq(out.source(), "storage_class_specifier", "static");
-    out.push_decl(
-        DeclSpec::new(node, DeclKind::Function, name)
-            .public(is_public)
-            .test(name.starts_with("test_") || name.starts_with("bench_") || path_is_test)
-            .definition(is_definition)
-            .signature(signature),
-    );
-}
-
-fn push_c_type(out: &mut SpanBuilder<'_>, info: DeclSpec<'_>) {
-    let span = LineSpan::from_node(info.node);
-    // Deduplicate `typedef struct Foo { ... } Foo;` producing two type spans on overlapping lines.
-    if let Some(existing) = out.spans_mut().iter_mut().find(|s| {
-        s.as_decl().is_some_and(|d| d.kind.is_type())
-            && s.name == info.name
-            && s.span.overlaps(span)
-    }) {
-        existing.span = existing.span.union(span);
-        let replace = info.kind == DeclKind::TypeAlias || existing.signature().is_none();
-        let decl = existing.as_decl_mut().unwrap();
-        if decl.kind == DeclKind::TypeAlias {
-            decl.kind = info.kind;
-        }
-        decl.is_definition |= info.is_definition;
-        if replace && info.signature.is_some() {
-            decl.replace_header(info.signature);
-        }
-    } else {
-        out.push_decl(info);
-    }
 }
 
 // Declarator wrappers can nest arbitrarily deep. Visit the declarator before

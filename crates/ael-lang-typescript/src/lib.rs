@@ -195,8 +195,10 @@ impl<'a> TsExtractor<'a> {
         } else {
             ts_statement_is_type_only(node, self.src)
         };
-        let mut named_imports = Vec::new();
-        let imports = ts_imports(node, self.src, Some(&mut named_imports));
+        let TsImports {
+            bindings: imports,
+            named: named_imports,
+        } = ts_imports(node, self.src);
         let mut type_only_names = Vec::new();
         let bindings = if node.kind() == "export_statement" {
             Some(TypeScriptBindings::Reexport(
@@ -259,7 +261,7 @@ impl<'a> TsExtractor<'a> {
             {
                 let first_kind = first_arg.kind_id();
                 if path_is_test && first_kind == ids.string {
-                    extract_ts_test_call(node, func, first_arg, &mut self.out);
+                    self.extract_test_call(node, func, first_arg);
                 }
                 if scan_calls && (first_kind == ids.string || first_kind == ids.template_string) {
                     let func_kind = func.kind_id();
@@ -277,7 +279,7 @@ impl<'a> TsExtractor<'a> {
     fn extract_top_decl(&mut self, node: Node<'_>, exported: bool) {
         let kind_id = node.kind_id();
         if kind_id == self.ids.lexical_declaration || kind_id == self.ids.variable_declaration {
-            extract_ts_var_decl(node, exported, &mut self.functions, &mut self.out);
+            self.extract_var_decl(node, exported);
             return;
         }
         let Some((kind, expected_name_kind, body_field)) = self.ids.top_decl_shape(kind_id) else {
@@ -315,6 +317,78 @@ impl<'a> TsExtractor<'a> {
                 }
             }
         }
+    }
+
+    fn extract_var_decl(&mut self, node: Node<'_>, exported: bool) {
+        let is_const = node.kind() == "lexical_declaration"
+            && node.child(0).is_some_and(|kw| kw.text(self.src) == "const");
+
+        for child in node.named_child_iter() {
+            if child.kind() != "variable_declarator" {
+                continue;
+            }
+            let Some(name_node) = child
+                .child_by_field_name("name")
+                .filter(|n| n.kind() == "identifier")
+            else {
+                continue;
+            };
+            let name = name_node.text(self.src);
+            let val = child.child_by_field_name("value");
+            let (kind, body) = if let Some(value) =
+                val.and_then(|v| ts_callable_initializer(v, self.src, &self.functions))
+            {
+                self.functions.insert(name.to_owned());
+                (DeclKind::Function, value.body())
+            } else if is_const {
+                (DeclKind::Const, None)
+            } else {
+                (DeclKind::Static, None)
+            };
+            self.out.push_decl(
+                DeclSpec::new(child, kind, name)
+                    .public(exported)
+                    .signature(child.header_before(self.src, body)),
+            );
+        }
+    }
+
+    fn extract_test_call(&mut self, call: Node<'_>, call_fn: Node<'_>, test_name: Node<'_>) {
+        if !ts_member_chain(call_fn, self.src).is_some_and(|chain| is_ts_test_callee(&chain)) {
+            return;
+        }
+        let leaf = slugify_ts_test_name(strip_quotes(test_name.text(self.src)));
+        if leaf.is_empty() {
+            return;
+        }
+
+        // Collect enclosing `describe("...")` and `@effect/vitest` `layer(...)("...")` blocks
+        // so nested suites get unique qualified test slugs.
+        let mut suites = Vec::new();
+        for anc in call.ancestors() {
+            if anc.kind() == "call_expression"
+                && anc
+                    .child_by_field_name("function")
+                    .is_some_and(|func| is_ts_suite_callee(func, self.src))
+                && let Some(args) = anc.child_by_field_name("arguments")
+                && let Some(first_str) = args
+                    .first_named()
+                    .filter(|n| n.kind() == "string")
+                    .map(|n| n.text(self.src))
+            {
+                let slug = slugify_ts_test_name(strip_quotes(first_str));
+                if !slug.is_empty() {
+                    suites.push(slug);
+                }
+            }
+        }
+        suites.reverse();
+        let qualified = ael_ast::query::qualify(&suites.join("::"), &leaf);
+        self.out.push_decl(
+            DeclSpec::new(call, DeclKind::Function, &leaf)
+                .qualified(qualified)
+                .test(true),
+        );
     }
 }
 
@@ -561,13 +635,19 @@ fn ts_exports(node: Node<'_>, src: &str) -> Option<TypeScriptExports> {
     None
 }
 
-fn ts_imports(node: Node<'_>, src: &str, mut named: Option<&mut Vec<String>>) -> Vec<Binding> {
-    let mut imports = Vec::new();
+struct TsImports {
+    bindings: Vec<Binding>,
+    named: Vec<String>,
+}
+
+fn ts_imports(node: Node<'_>, src: &str) -> TsImports {
+    let mut bindings = Vec::new();
+    let mut named = Vec::new();
     let Some(clause) = node
         .named_child_iter()
         .find(|n| n.kind() == "import_clause")
     else {
-        return imports;
+        return TsImports { bindings, named };
     };
     let type_only = has_keyword(node, src, "type");
     for child in clause.named_child_iter() {
@@ -578,10 +658,8 @@ fn ts_imports(node: Node<'_>, src: &str, mut named: Option<&mut Vec<String>>) ->
                 for spec in child.named_child_iter() {
                     if let Some(mut binding) = named_binding(spec, src) {
                         binding.type_only |= type_only;
-                        if let Some(names) = &mut named {
-                            names.extend(binding.source.clone());
-                        }
-                        imports.push(binding);
+                        named.extend(binding.source.clone());
+                        bindings.push(binding);
                     }
                 }
                 continue;
@@ -589,14 +667,14 @@ fn ts_imports(node: Node<'_>, src: &str, mut named: Option<&mut Vec<String>>) ->
             _ => continue,
         };
         if let Some(name) = local.and_then(|n| ts_export_name(n, src)) {
-            imports.push(Binding {
+            bindings.push(Binding {
                 name,
                 source,
                 type_only,
             });
         }
     }
-    imports
+    TsImports { bindings, named }
 }
 
 fn ts_statement_is_type_only(node: Node<'_>, src: &str) -> bool {
@@ -696,7 +774,7 @@ impl TypeScriptModule {
                 "import_statement" => {
                     if let Some(spec) = ts_module_source(node, src) {
                         es_module = true;
-                        let bindings = ts_imports(node, src, None);
+                        let bindings = ts_imports(node, src).bindings;
                         for binding in &bindings {
                             let type_only = binding.type_only
                                 && !bindings.iter().any(|v| {
@@ -1069,7 +1147,8 @@ fn ts_scope_declares_require(scope: Node<'_>, src: &str) -> bool {
             | "enum_declaration"
             | "import_alias" => ts_binds_require(Some(declaration), src),
             "import_statement" => {
-                ts_imports(declaration, src, None)
+                ts_imports(declaration, src)
+                    .bindings
                     .iter()
                     .any(|binding| !binding.type_only && binding.name == "require")
                     || ts_binds_require(
@@ -1508,45 +1587,6 @@ fn ts_module(path: &Path) -> String {
     parts.join("::")
 }
 
-fn extract_ts_var_decl(
-    node: Node<'_>,
-    exported: bool,
-    functions: &mut BTreeSet<String>,
-    out: &mut SpanBuilder<'_>,
-) {
-    let src = out.source();
-    let is_const = node.kind() == "lexical_declaration"
-        && node.child(0).is_some_and(|kw| kw.text(src) == "const");
-
-    for child in node.named_child_iter() {
-        if child.kind() != "variable_declarator" {
-            continue;
-        }
-        let Some(name_node) = child
-            .child_by_field_name("name")
-            .filter(|n| n.kind() == "identifier")
-        else {
-            continue;
-        };
-        let name = name_node.text(src);
-        let val = child.child_by_field_name("value");
-        let (kind, body) =
-            if let Some(value) = val.and_then(|v| ts_callable_initializer(v, src, functions)) {
-                functions.insert(name.to_owned());
-                (DeclKind::Function, value.body())
-            } else if is_const {
-                (DeclKind::Const, None)
-            } else {
-                (DeclKind::Static, None)
-            };
-        out.push_decl(
-            DeclSpec::new(child, kind, name)
-                .public(exported)
-                .signature(child.header_before(src, body)),
-        );
-    }
-}
-
 fn class_member<'a>(
     member: Node<'a>,
     name_node: Option<Node<'a>>,
@@ -1723,50 +1763,6 @@ fn is_ts_suite_callee(func: Node<'_>, src: &str) -> bool {
         return matches!(chain.as_slice(), ["layer"] | ["it" | "test", "layer"]);
     }
     false
-}
-
-fn extract_ts_test_call(
-    call: Node<'_>,
-    call_fn: Node<'_>,
-    test_name: Node<'_>,
-    out: &mut SpanBuilder<'_>,
-) {
-    let src = out.source();
-    if !ts_member_chain(call_fn, src).is_some_and(|chain| is_ts_test_callee(&chain)) {
-        return;
-    }
-    let leaf = slugify_ts_test_name(strip_quotes(test_name.text(src)));
-    if leaf.is_empty() {
-        return;
-    }
-
-    // Collect enclosing `describe("...")` and `@effect/vitest` `layer(...)("...")` blocks
-    // so nested suites get unique qualified test slugs.
-    let mut suites = Vec::new();
-    for anc in call.ancestors() {
-        if anc.kind() == "call_expression"
-            && anc
-                .child_by_field_name("function")
-                .is_some_and(|func| is_ts_suite_callee(func, src))
-            && let Some(args) = anc.child_by_field_name("arguments")
-            && let Some(first_str) = args
-                .first_named()
-                .filter(|n| n.kind() == "string")
-                .map(|n| n.text(src))
-        {
-            let slug = slugify_ts_test_name(strip_quotes(first_str));
-            if !slug.is_empty() {
-                suites.push(slug);
-            }
-        }
-    }
-    suites.reverse();
-    let qualified = ael_ast::query::qualify(&suites.join("::"), &leaf);
-    out.push_decl(
-        DeclSpec::new(call, DeclKind::Function, &leaf)
-            .qualified(qualified)
-            .test(true),
-    );
 }
 
 fn slugify_ts_test_name(raw: &str) -> String {

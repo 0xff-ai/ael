@@ -109,7 +109,7 @@ impl core::Language for GoLang {
         {
             return ResolutionOutcome::unresolved();
         }
-        let names = names(cx, span, &files);
+        let names = cx.selected_names(span, &files);
         let mut result = ImportResolution::files_or_external(
             files,
             core::ExternalImport::slash(ID, path.as_str()),
@@ -133,7 +133,7 @@ impl core::Language for GoLang {
             .get::<GoModModel>()
             .data
             .lookup_package(cx, &span.file, path);
-        names(cx, span, &files)
+        cx.selected_names(span, &files)
     }
 }
 
@@ -222,42 +222,44 @@ fn is_generated_header(header: &str) -> bool {
     })
 }
 
-/// The exported names `from` reads through its import of `path`, or `None` when a dot import
-/// makes every exported name available unqualified. Without an alias, the import binds the
-/// package clause of the files it reaches, which can differ from the path's last element
-/// (`go.etcd.io/etcd/client/v3` is `clientv3`).
-fn names(
-    cx: &ResolveCx<'_, GoLang>,
-    span: &SymbolSpan,
-    targets: &[String],
-) -> Option<BTreeSet<String>> {
-    let file = cx.file_data(&span.file)?;
-    let path = span.import_ref().unwrap().specifier.as_str();
-    let mut names = BTreeSet::new();
-    let mut read = |local: &str| {
-        if let Some(used) = file.selectors.get(local) {
-            names.extend(used.iter().cloned());
-        }
-    };
-    for alias in file.aliases.get(path)? {
-        match alias.as_deref() {
-            Some(".") => return None,
-            Some("_") => {}
-            Some(local) => read(local),
-            None => {
-                // Build variants can declare different packages in one directory.
-                let mut packages = targets
-                    .iter()
-                    .filter_map(|f| cx.file_data(f)?.package.as_deref())
-                    .peekable();
-                if packages.peek().is_none() {
-                    read(path.rsplit('/').next().unwrap());
+trait GoCxExt {
+    /// The exported names `from` reads through its import of `path`, or `None` when a dot import
+    /// makes every exported name available unqualified. Without an alias, the import binds the
+    /// package clause of the files it reaches, which can differ from the path's last element
+    /// (`go.etcd.io/etcd/client/v3` is `clientv3`).
+    fn selected_names(&self, span: &SymbolSpan, targets: &[String]) -> Option<BTreeSet<String>>;
+}
+
+impl GoCxExt for ResolveCx<'_, GoLang> {
+    fn selected_names(&self, span: &SymbolSpan, targets: &[String]) -> Option<BTreeSet<String>> {
+        let file = self.file_data(&span.file)?;
+        let path = span.import_ref().unwrap().specifier.as_str();
+        let mut names = BTreeSet::new();
+        let mut read = |local: &str| {
+            if let Some(used) = file.selectors.get(local) {
+                names.extend(used.iter().cloned());
+            }
+        };
+        for alias in file.aliases.get(path)? {
+            match alias.as_deref() {
+                Some(".") => return None,
+                Some("_") => {}
+                Some(local) => read(local),
+                None => {
+                    // Build variants can declare different packages in one directory.
+                    let mut packages = targets
+                        .iter()
+                        .filter_map(|f| self.file_data(f)?.package.as_deref())
+                        .peekable();
+                    if packages.peek().is_none() {
+                        read(path.rsplit('/').next().unwrap());
+                    }
+                    packages.for_each(&mut read);
                 }
-                packages.for_each(&mut read);
             }
         }
+        Some(names)
     }
-    Some(names)
 }
 
 fn extract(
@@ -329,7 +331,7 @@ fn extract(
                     }
                     out.push_decl(spec);
                     if test && let Some(body) = body {
-                        push_go_subtests(body, name, &mut out);
+                        out.push_subtests(body, name);
                     }
                 }
                 "const_spec" | "var_spec" => {
@@ -499,28 +501,34 @@ fn go_is_exported(name: &str) -> bool {
     name.chars().next().is_some_and(char::is_uppercase)
 }
 
-/// Index each `t.Run("name", func(...) {...})` under `body` as a test named the way `go test -run`
-/// names it, whitespace becoming `_`: `TestContextFile::serve_existing_file`. Subtests nest.
-/// Subtests named by a variable, as in table-driven tests, have no static name and are skipped.
-fn push_go_subtests(body: Node<'_>, parent: &str, out: &mut SpanBuilder<'_>) {
-    let src = out.source();
-    let mut stack = vec![(body, std::rc::Rc::<str>::from(parent))];
-    while let Some((node, parent)) = stack.pop() {
-        if let Some((name, func)) = go_subtest(node, src) {
-            let qualified = format!("{parent}::{name}");
-            out.push_decl(
-                DeclSpec::new(node, DeclKind::Function, &name)
-                    .qualified(qualified.clone())
-                    .test(true),
-            );
-            if let Some(inner) = func.body() {
-                stack.push((inner, qualified.into()));
+trait GoSpanExt {
+    /// Index each `t.Run("name", func(...) {...})` under `body` as a test named the way `go test -run`
+    /// names it, whitespace becoming `_`: `TestContextFile::serve_existing_file`. Subtests nest.
+    /// Subtests named by a variable, as in table-driven tests, have no static name and are skipped.
+    fn push_subtests(&mut self, body: Node<'_>, parent: &str);
+}
+
+impl GoSpanExt for SpanBuilder<'_> {
+    fn push_subtests(&mut self, body: Node<'_>, parent: &str) {
+        let src = self.source();
+        let mut stack = vec![(body, std::rc::Rc::<str>::from(parent))];
+        while let Some((node, parent)) = stack.pop() {
+            if let Some((name, func)) = go_subtest(node, src) {
+                let qualified = format!("{parent}::{name}");
+                self.push_decl(
+                    DeclSpec::new(node, DeclKind::Function, &name)
+                        .qualified(qualified.clone())
+                        .test(true),
+                );
+                if let Some(inner) = func.body() {
+                    stack.push((inner, qualified.into()));
+                }
+                continue;
             }
-            continue;
+            let start = stack.len();
+            stack.extend(node.named_child_iter().map(|n| (n, parent.clone())));
+            stack[start..].reverse();
         }
-        let start = stack.len();
-        stack.extend(node.named_child_iter().map(|n| (n, parent.clone())));
-        stack[start..].reverse();
     }
 }
 

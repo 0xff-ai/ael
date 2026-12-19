@@ -135,36 +135,38 @@ fn extract(
     out.finish()
 }
 
-fn module_file(
-    cx: &core::ResolveCx<'_, LuauLang>,
-    from: &str,
-    import: &ImportRef,
-) -> Option<String> {
-    if !import.flags.contains(core::ImportFlags::RELATIVE) {
-        return None;
+trait LuauCxExt {
+    fn module_file(&self, from: &str, import: &ImportRef) -> Option<String>;
+}
+
+impl LuauCxExt for core::ResolveCx<'_, LuauLang> {
+    fn module_file(&self, from: &str, import: &ImportRef) -> Option<String> {
+        if !import.flags.contains(core::ImportFlags::RELATIVE) {
+            return None;
+        }
+        let relative = match import.specifier.strip_prefix("@self/") {
+            Some(child) if Path::new(from).file_stem()? == "init" => child,
+            Some(_) => return None,
+            None => &import.specifier,
+        };
+        let base = normalize_rel_path(dir_of(from), relative)?;
+        if base
+            .rsplit_once('.')
+            .is_some_and(|(_, ext)| META.extensions.contains(&ext))
+            && self.files.has_indexed(&base)
+        {
+            return Some(base);
+        }
+        META.extensions
+            .iter()
+            .map(|ext| format!("{base}.{ext}"))
+            .chain(
+                META.dir_entry_suffixes
+                    .iter()
+                    .map(|suffix| format!("{base}{suffix}")),
+            )
+            .find(|path| self.files.has_indexed(path))
     }
-    let relative = match import.specifier.strip_prefix("@self/") {
-        Some(child) if Path::new(from).file_stem()? == "init" => child,
-        Some(_) => return None,
-        None => &import.specifier,
-    };
-    let base = normalize_rel_path(dir_of(from), relative)?;
-    if base
-        .rsplit_once('.')
-        .is_some_and(|(_, ext)| META.extensions.contains(&ext))
-        && cx.files.has_indexed(&base)
-    {
-        return Some(base);
-    }
-    META.extensions
-        .iter()
-        .map(|ext| format!("{base}.{ext}"))
-        .chain(
-            META.dir_entry_suffixes
-                .iter()
-                .map(|suffix| format!("{base}{suffix}")),
-        )
-        .find(|path| cx.files.has_indexed(path))
 }
 
 fn local_signature(node: Node<'_>, ident: Node<'_>, source: &str) -> Option<String> {
@@ -335,7 +337,7 @@ impl core::Language for LuauLang {
         import: &core::ImportRef,
     ) -> ResolutionOutcome {
         ImportResolution::files_or_external(
-            module_file(cx, &span.file, import),
+            cx.module_file(&span.file, import),
             core::ExternalImport::slash(ID, import.specifier.clone()),
         )
         .into()

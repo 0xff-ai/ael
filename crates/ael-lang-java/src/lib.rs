@@ -260,7 +260,7 @@ impl core::Language for JavaLang {
             core::dot_prefix_matches(ext.specifier(), name)
         });
         let mut result = ImportResolution::files_or_external(files, external);
-        select_names(cx, path, &mut result);
+        cx.select_names(path, &mut result);
         result.into()
     }
 
@@ -298,19 +298,25 @@ pub(crate) fn targets(spans: &[SymbolSpan]) -> Vec<Target> {
     keys
 }
 
-fn select_names(cx: &core::ResolveCx<'_, JavaLang>, path: &str, resolution: &mut ImportResolution) {
-    if path.ends_with(".*") || !path.contains('.') {
-        return;
-    }
-    let path = path.replace('.', "::");
-    for target in &resolution.files {
-        // A package can have different lengths across providers of the same dotted path.
-        let Target::Package(package) = &cx.file_data(&target.file).unwrap()[0] else {
-            unreachable!()
-        };
-        let qualified = path.strip_prefix(package).unwrap().trim_start_matches("::");
-        resolution
-            .names
-            .insert(target.file.clone(), [qualified.to_owned()].into());
+trait JavaCxExt {
+    fn select_names(&self, path: &str, resolution: &mut ImportResolution);
+}
+
+impl JavaCxExt for core::ResolveCx<'_, JavaLang> {
+    fn select_names(&self, path: &str, resolution: &mut ImportResolution) {
+        if path.ends_with(".*") || !path.contains('.') {
+            return;
+        }
+        let path = canonical(path);
+        for target in &resolution.files {
+            // A package can have different lengths across providers of the same dotted path.
+            let Target::Package(package) = &self.file_data(&target.file).unwrap()[0] else {
+                unreachable!()
+            };
+            let qualified = path.strip_prefix(package).unwrap().trim_start_matches("::");
+            resolution
+                .names
+                .insert(target.file.clone(), [qualified.to_owned()].into());
+        }
     }
 }

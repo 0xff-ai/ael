@@ -14,7 +14,7 @@ use ael_ast::model::{
 };
 use ael_ast::query::{
     ChildCursor, DeclSpec, NodeExt, SpanBuilder, hash_token, normalize_whitespace,
-    path_module_parts,
+    path_module_parts, qualify,
 };
 
 mod cargo;
@@ -325,9 +325,7 @@ fn extract(
         if kind_id == ids.use_declaration {
             if !item_cfg_test && let Some(arg) = node.child_by_field_name("argument") {
                 let is_reexport = rust_visibility(node, source, ids.visibility_modifier).is_any_pub;
-                let mut imports = Vec::new();
-                rust_imports_detailed(arg, source, &mut imports);
-                for imp in imports {
+                for imp in rust_imports_detailed(arg, source) {
                     out.push_import_in(
                         imp.node,
                         frame.module_path.to_string(),
@@ -431,7 +429,7 @@ fn extract(
         };
         let qualified = match kind {
             DeclKind::Method | DeclKind::TypeAlias | DeclKind::Const => {
-                qualify_in_type(frame.enclosing_type.as_deref(), name)
+                qualify(frame.enclosing_type.as_deref().unwrap_or(""), name)
             }
             _ => name.to_owned(),
         };
@@ -566,17 +564,14 @@ fn append_path(base: &str, tail: &str) -> String {
     }
 }
 
-fn qualify_in_type(enclosing_type: Option<&str>, name: &str) -> String {
-    enclosing_type.map_or_else(|| name.to_string(), |ty| format!("{ty}::{name}"))
-}
-
 struct ExtractedRustImport<'a> {
     node: Node<'a>,
     raw_path: String,
     local_name: Option<String>,
 }
 
-fn rust_imports_detailed<'a>(node: Node<'a>, src: &str, out: &mut Vec<ExtractedRustImport<'a>>) {
+fn rust_imports_detailed<'a>(node: Node<'a>, src: &str) -> Vec<ExtractedRustImport<'a>> {
+    let mut out = Vec::new();
     let mut stack = vec![(node, String::new())];
     while let Some((node, mut prefix)) = stack.pop() {
         match node.kind() {
@@ -613,6 +608,7 @@ fn rust_imports_detailed<'a>(node: Node<'a>, src: &str, out: &mut Vec<ExtractedR
             }
         }
     }
+    out
 }
 
 fn use_path(node: Node<'_>, src: &str) -> String {
@@ -778,9 +774,7 @@ impl InlineImports<'_, '_> {
                 }
                 if let Some(arg) = node.child_by_field_name("argument") {
                     let module = Rc::clone(&frame.module);
-                    let mut imports = Vec::new();
-                    rust_imports_detailed(arg, src, &mut imports);
-                    for imp in imports {
+                    for imp in rust_imports_detailed(arg, src) {
                         self.emit(node, &module, imp.raw_path);
                     }
                 }
@@ -941,12 +935,13 @@ fn should_emit_inline_rust_path(path: &str) -> bool {
 }
 
 fn rust_signature(node: Node<'_>, src: &str) -> Option<String> {
-    let mut omit_ranges = Vec::new();
-    if matches!(node.kind(), "function_item" | "function_signature_item")
+    let mut omit_ranges = if matches!(node.kind(), "function_item" | "function_signature_item")
         && let Some(params) = node.child_by_field_name("parameters")
     {
-        collect_by_value_mut_bindings(params, &mut omit_ranges);
-    }
+        by_value_mut_bindings(params)
+    } else {
+        Vec::new()
+    };
     if omit_ranges.is_empty() {
         return node.brace_or_semi_signature(src, node.body());
     }
@@ -976,7 +971,8 @@ fn rust_signature(node: Node<'_>, src: &str) -> Option<String> {
 /// Collect byte spans of local by-value `mut` binding modifiers (`mut self`, `mut x: T`,
 /// `(mut a, b): (T, U)`, `ref mut x: T`) that do not affect a Rust function's public ABI/API.
 /// Preserves reference/pointer mutability (`&mut self`, `&'a mut self`, `x: &mut T`, `x: *mut T`).
-fn collect_by_value_mut_bindings(params: Node<'_>, out: &mut Vec<(usize, usize)>) {
+fn by_value_mut_bindings(params: Node<'_>) -> Vec<(usize, usize)> {
+    let mut out = Vec::new();
     let mut collect = |node: Node<'_>| {
         for token in node.child_iter() {
             if matches!(token.kind(), "mutable_specifier" | "mut") {
@@ -1001,6 +997,7 @@ fn collect_by_value_mut_bindings(params: Node<'_>, out: &mut Vec<(usize, usize)>
         }
         patterns.extend(node.named_child_iter());
     }
+    out
 }
 
 fn is_non_code_rust_macro(node: Node<'_>, src: &str) -> bool {
