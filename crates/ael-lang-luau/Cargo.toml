@@ -12,7 +12,6 @@ tree-sitter.workspace = true
 tree-sitter-luau.workspace = true
 
 [dev-dependencies]
-ael-testkit.workspace = true
 rstest.workspace = true
 
 [lints]

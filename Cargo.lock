@@ -149,8 +149,6 @@ name = "ael-lang-csharp"
 version = "0.3.0"
 dependencies = [
  "ael-ast",
- "ael-testkit",
- "rstest",
  "tree-sitter",
  "tree-sitter-c-sharp",
 ]
@@ -169,8 +167,6 @@ name = "ael-lang-gdscript"
 version = "0.3.0"
 dependencies = [
  "ael-ast",
- "ael-testkit",
- "rstest",
  "tree-sitter",
  "tree-sitter-gdscript",
 ]
@@ -202,7 +198,6 @@ name = "ael-lang-luau"
 version = "0.3.0"
 dependencies = [
  "ael-ast",
- "ael-testkit",
  "rstest",
  "tree-sitter",
  "tree-sitter-luau",

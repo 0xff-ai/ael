@@ -2292,15 +2292,10 @@ fn track_assets_only_live_changes_and_snapshot_isolation() {
     );
     fs::remove_file(fixture.repo.root().join("dirty.sql")).unwrap();
     assert!(fixture.check(&accepted_opts()).passed());
-}
-
-#[test]
-fn track_assets_vet_without_components() {
-    let (mut fixture, _) = asset_fixture();
     fs::remove_file(fixture.repo.root().join(".ael/system.k")).unwrap();
     let vet = fixture.engine.vet(&Default::default()).unwrap();
     assert!(vet.empty_spec);
-    assert_eq!(vet.unowned_files, 1);
+    assert_eq!(vet.unowned_files, 2);
 }
 
 #[test]

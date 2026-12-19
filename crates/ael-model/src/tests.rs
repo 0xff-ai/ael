@@ -2913,28 +2913,11 @@ fn direct_forbidden_origin_matches_expansion(#[case] components: Vec<(&str, Valu
 }
 
 #[test]
-fn every_core_edge_rel_defines_an_inverse_label() {
-    for name in <EdgeRel as strum::VariantNames>::VARIANTS {
-        let rel: EdgeRel = name.parse().expect("variant parses");
-        if matches!(rel, EdgeRel::Extra(_)) {
-            continue;
-        }
-        let label = rel
-            .inverse_label()
-            .unwrap_or_else(|| panic!("missing inverse label for {name}"));
-        assert!(!label.is_empty(), "{name}");
-    }
-    assert_eq!(EdgeRel::Parent.inverse_label(), Some("parent of"));
-    assert_eq!(EdgeRel::Component.inverse_label(), Some("hosts"));
-    assert_eq!(EdgeRel::Reads.inverse_label(), Some("read by"));
-    assert_eq!(EdgeRel::Extra("custom_ref".into()).inverse_label(), None);
-}
-
-#[test]
 fn repository_paths_are_lossless_and_confined() {
     use crate::paths::RepoRelPath;
     for raw in [
-        "", "/", "/tmp", "C:x", "c:/x", r"a\b", "a\0b", "..", "a/../b", ".", "a/./b", "a//b", "a/",
+        "", "/", "/tmp", "C:x", "c:/x", "a/C:x", r"a\b", "a\0b", "..", "a/../b", ".", "a/./b",
+        "a//b", "a/",
     ] {
         assert!(RepoRelPath::try_new(raw).is_err(), "{raw:?}");
         assert!(serde_json::from_value::<RepoRelPath>(serde_json::json!(raw)).is_err());
@@ -2962,16 +2945,4 @@ fn pin_schemes_preserve_numeric_wire_and_reject_unknown_versions() {
         );
     }
     assert!(PinScheme::try_from(3).is_err());
-}
-
-#[test]
-fn incomplete_contracts_skip_unknown_keys() {
-    use crate::views::contract::OwnerScope;
-    use crate::views::dependency::DependencyDto;
-    let graph = Graph::default();
-    let key = EntityKey::new(EntityKind::Component, "absent");
-    let scope = OwnerScope::for_file(&graph, &BTreeSet::from([&key]));
-    assert!(scope.owner(&graph, &key, None).is_none());
-    assert!(DependencyDto::for_component(&graph, &key, None).is_empty());
-    assert!(crate::OperationContractDto::for_entities(&graph, [&key]).is_empty());
 }

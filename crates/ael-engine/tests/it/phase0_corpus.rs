@@ -97,10 +97,29 @@ fn pin(r: &TestRepo, n: usize) {
     let mut sigs = p.entities.values().flat_map(|x| x.signatures.values());
     assert!(sigs.all(|s| s.signature_hash.is_some()));
 }
-fn exercise(
+#[derive(Clone, Copy)]
+enum FileEdit<'a> {
+    Write(&'a str, &'a str),
+    Remove(&'a str),
+}
+
+impl FileEdit<'_> {
+    fn apply(self, repo: &TestRepo) {
+        match self {
+            Self::Write(path, body) => {
+                repo.write(path, body);
+            }
+            Self::Remove(path) => {
+                repo.remove(path);
+            }
+        }
+    }
+}
+
+fn assert_edit_parity(
     r: &mut TestRepo,
     file: &str,
-    edit: (&str, &str),
+    edit: FileEdit<'_>,
     from: Routes,
     to: Routes,
     test: Option<(&str, &str)>,
@@ -114,27 +133,17 @@ fn exercise(
         assert_eq!(d.entity.as_ref(), Some(&caller));
         assert_eq!(d.loc.as_ref().unwrap().file, Path::new(file));
     };
-    let unowned = r.path(OTHER).exists();
     let routes = |ev: &Evidence, want: Routes| {
         targets(&ev.edges, file, want);
         let count = want.iter().filter(|x| x.1 == "secret").count();
         let errors = ev.check.iter().filter(|d| d.severity == Error);
-        let errors = errors.filter(|d| d.rule != BindUnownedFile || !unowned);
         assert_eq!(errors.inspect(|d| violation(d)).count(), count);
         let row = ("caller".to_owned(), "secret".to_owned(), count);
         assert_eq!(ev.vet, vec![row; usize::from(count > 0)]);
     };
     let before = parity(r, &mut e, &b);
     routes(&before, from);
-    let (path, src) = edit;
-    if path == GATE {
-        assert!(!e.cached_index().unwrap().contains_file(path));
-    }
-    if src.is_empty() {
-        r.remove(path);
-    } else {
-        r.write(path, src);
-    }
+    edit.apply(r);
     let after = parity(r, &mut e, &b);
     routes(&after, to);
     let new = to.iter().filter(|x| x.1 == "secret" && from != to);
@@ -154,43 +163,13 @@ fn exercise(
             assert_eq!(!idx.file_verification_spans(test).is_empty(), present);
         }
     }
-    if r.path(".gitignore").exists() {
-        assert!(!e.cached_index().unwrap().contains_file(path));
-        r.remove(path);
-        assert_eq!(parity(r, &mut e, &b), before);
-        return (e, b);
-    }
     let head = Revision(commit(r));
-    let revision =
-        |e: &mut Engine| assert_eq!(e.diff(&b, &head).unwrap().drift_findings, after.drift);
     for session in [&mut e, &mut open_engine(r)] {
-        revision(session);
+        assert_eq!(session.diff(&b, &head).unwrap().drift_findings, after.drift);
         if let Some(bytes) = &before.pins {
             session.pin().unwrap();
             assert_eq!(fs::read(r.path(PINS_REL_PATH)).unwrap(), *bytes);
         }
-    }
-    match path {
-        TS if test.is_none() => {
-            r.write("secret/live.ts", API).write(TS, PUBLIC_API);
-            let dirty = parity(r, &mut e, &b);
-            routes(&dirty, PUBLIC);
-            assert!(dirty.drift.is_empty());
-            revision(&mut e);
-            revision(&mut open_engine(r));
-        }
-        EXTRA => {
-            targets(&after.edges, OTHER, SECRET);
-            r.write(OTHER, "import '../secret/api';");
-            let ds = parity(r, &mut e, &b).drift;
-            let mut unowned = ds.iter().filter(|d| d.rule == BindUnownedFile);
-            assert!(unowned.any(|d| d.loc.as_ref().is_some_and(|l| l.file == Path::new(OTHER))));
-        }
-        _ if src.is_empty() => {
-            r.write(path, API);
-            assert_eq!(parity(r, &mut e, &b), before);
-        }
-        _ => (),
     }
     (e, b)
 }
@@ -246,7 +225,14 @@ fn corpus(
         pin(&r, 2);
     }
     let verifier = Some((test, body));
-    let (mut e, b) = exercise(&mut r, file, (file, edit), &[], want, verifier);
+    let (mut e, b) = assert_edit_parity(
+        &mut r,
+        file,
+        FileEdit::Write(file, edit),
+        &[],
+        want,
+        verifier,
+    );
     let idx = e.cached_index().unwrap();
     match file {
         RS => {
@@ -302,7 +288,7 @@ fn cargo_redirect(
         operation(&r, "secret", code);
         pin(&r, 1);
     }
-    exercise(&mut r, RS, (edit.0, &edit.1), from, to, None);
+    assert_edit_parity(&mut r, RS, FileEdit::Write(edit.0, &edit.1), from, to, None);
 }
 
 const BOTH: Routes = &[(1, "allowed"), (1, "secret")];
@@ -312,17 +298,11 @@ fn node(files: Files) -> TestRepo {
     r
 }
 #[rstest]
-#[case::barrel(&[(TS,"import { run } from '../gateway';"),(GATE,"export { run } from './allowed/api';")],
-    (GATE,"export { run } from './secret/api';"),PUBLIC,SECRET)]
 #[case::manifest(&[(TS,"import { run } from '@api';"),("tsconfig.json",r#"{"compilerOptions":{"paths":{"@api":["./allowed/api"]}}}"#)],
     ("tsconfig.json",r#"{"compilerOptions":{"paths":{"@api":["./secret/api"]}}}"#),PUBLIC,SECRET)]
 #[case::priority(&[(TS,"import { run } from '../allowed';"),("allowed/index.ts",API),("stable.ts",API)],("allowed.ts",API),PUBLIC,SECRET)]
-#[case::sole(&[(TS,"import { run } from '../secret/sole';"),("secret/sole.ts",API)],("secret/sole.ts",""),SECRET,&[])]
 #[case::same_component(&[(TS,"import { run } from '../allowed/gateway';"),("allowed/gateway.ts","export { run } from '../secret/api';"),
     ("secret/other.ts",API)],("allowed/gateway.ts","export { run } from '../secret/other';"),BOTH,BOTH)]
-#[case::unowned(&[(TS,IMPORT),(OTHER,IMPORT)],(EXTRA,API),&[],SECRET)]
-#[case::probe(&[(TS,IMPORT),(".gitignore","/secret/extra.ts\n")],(EXTRA,API),&[],SECRET)]
-#[case::dirty(&[(TS,PUBLIC_API)],(TS,"import '../secret/api';\nimport '../secret/live';"),PUBLIC,SECRET)]
 fn provider_mutations(
     #[case] files: Files,
     #[case] edit: (&str, &str),
@@ -334,14 +314,107 @@ fn provider_mutations(
     } else {
         node(files)
     };
-    if edit.0 == GATE {
-        configure(&r, "ignore=['gateway.ts']");
-    }
     if edit.0 == "tsconfig.json" {
         operation(&r, "allowed", "impl.symbol('run')");
         pin(&r, 1);
     }
-    exercise(&mut r, TS, edit, from, to, None);
+    assert_edit_parity(&mut r, TS, FileEdit::Write(edit.0, edit.1), from, to, None);
+}
+
+#[test]
+fn ignored_barrel_edit_preserves_unindexed_gateway() {
+    let mut r = node(&[
+        (TS, "import { run } from '../gateway';"),
+        (GATE, "export { run } from './allowed/api';"),
+    ]);
+    configure(&r, "ignore=['gateway.ts']");
+    let (e, _) = assert_edit_parity(
+        &mut r,
+        TS,
+        FileEdit::Write(GATE, "export { run } from './secret/api';"),
+        PUBLIC,
+        SECRET,
+        None,
+    );
+    assert!(!e.cached_index().unwrap().contains_file(GATE));
+}
+
+#[test]
+fn removing_and_restoring_sole_target_round_trips_parity() {
+    let mut r = node(&[
+        (TS, "import { run } from '../secret/sole';"),
+        ("secret/sole.ts", API),
+    ]);
+    let b = commit(&mut r);
+    let mut e = open_engine(&r);
+    let before = parity(&r, &mut e, &b);
+    targets(&before.edges, TS, SECRET);
+    assert_edit_parity(
+        &mut r,
+        TS,
+        FileEdit::Remove("secret/sole.ts"),
+        SECRET,
+        &[],
+        None,
+    );
+    r.write("secret/sole.ts", API);
+    assert_eq!(parity(&r, &mut e, &b), before);
+}
+
+#[test]
+fn gitignored_target_probes_and_restores_cleanly() {
+    let mut r = node(&[(TS, IMPORT), (".gitignore", "/secret/extra.ts\n")]);
+    let b = commit(&mut r);
+    let mut e = open_engine(&r);
+    let before = parity(&r, &mut e, &b);
+    targets(&before.edges, TS, &[]);
+    r.write(EXTRA, API);
+    let after = parity(&r, &mut e, &b);
+    targets(&after.edges, TS, SECRET);
+    assert!(!e.cached_index().unwrap().contains_file(EXTRA));
+    r.remove(EXTRA);
+    assert_eq!(parity(&r, &mut e, &b), before);
+}
+
+#[test]
+fn unowned_caller_tracks_secret_route_and_flags_unowned_edit() {
+    let mut r = node(&[(TS, IMPORT), (OTHER, IMPORT)]);
+    let b = commit(&mut r);
+    let mut e = open_engine(&r);
+    r.write(EXTRA, API);
+    let after = parity(&r, &mut e, &b);
+    targets(&after.edges, TS, SECRET);
+    targets(&after.edges, OTHER, SECRET);
+    r.write(OTHER, "import '../secret/api';");
+    let ds = parity(&r, &mut e, &b).drift;
+    assert!(
+        ds.iter()
+            .filter(|d| d.rule == BindUnownedFile)
+            .any(|d| d.loc.as_ref().is_some_and(|l| l.file == Path::new(OTHER)))
+    );
+}
+
+#[test]
+fn dirty_typescript_edit_clears_drift_and_matches_revision_diff() {
+    let mut r = node(&[(TS, PUBLIC_API)]);
+    let (mut e, b) = assert_edit_parity(
+        &mut r,
+        TS,
+        FileEdit::Write(TS, "import '../secret/api';\nimport '../secret/live';"),
+        PUBLIC,
+        SECRET,
+        None,
+    );
+    let head = Revision(commit(&mut r));
+    r.write("secret/live.ts", API).write(TS, PUBLIC_API);
+    let dirty = parity(&r, &mut e, &b);
+    targets(&dirty.edges, TS, PUBLIC);
+    assert!(dirty.drift.is_empty());
+    let expected = e.diff(&b, &head).unwrap().drift_findings;
+    assert_eq!(
+        open_engine(&r).diff(&b, &head).unwrap().drift_findings,
+        expected
+    );
 }
 #[test]
 fn ignore_round_trip() {
@@ -412,6 +485,7 @@ impl.Bind(ref.component("caller")) { owns=[impl.glob("caller/**")], code=[impl.s
     }
 }
 #[test]
+#[ignore = "copies and commits the entire repository twice; run explicitly with --ignored"]
 fn corpus_self_repo_deterministic_check() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let mut r = TestRepo::new();

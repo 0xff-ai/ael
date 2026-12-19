@@ -40,7 +40,7 @@ fn duplicate_package() {
 #[test]
 fn repository_paths_are_lossless() {
     for path in [
-        "", "/root", "a//b", "a/.", "../a", "a/../b", "x/", "C:file", "x\0", "a\\b",
+        "", "/root", "a//b", "a/.", "../a", "a/../b", "x/", "C:file", "a/C:file", "x\0", "a\\b",
     ] {
         assert!(ael_ast::RepoPath::parse(path).is_err(), "{path:?}");
     }
@@ -157,4 +157,5 @@ fn repository_scope_and_classification() {
         ael_langs::builtins().classify_repo_path("ci/build.yml"),
         Other
     );
+    assert_eq!(ael_langs::builtins().language_id("ts"), None);
 }

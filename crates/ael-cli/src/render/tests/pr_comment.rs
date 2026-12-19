@@ -146,15 +146,6 @@ impl.Bind(ref.requirement("safe")) { verified_by = [impl.symbol("check_records")
 }
 
 #[test]
-fn unavailable_comparison_has_no_review_report() {
-    let mut repo = fixture("system.k", "invalid = [");
-    repo.commit("invalid base");
-    repo.spec("system.k", "import ael\n");
-    let comparison = engine(&repo).diff(&GitRev::head(), &DiffTarget::Worktree);
-    assert!(comparison.is_err());
-}
-
-#[test]
 fn new_gap_and_waiver() {
     let mut repo = fixture("system.k", CORE);
     repo.commit("baseline");

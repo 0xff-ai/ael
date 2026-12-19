@@ -110,3 +110,92 @@ fn polyglot_provider_changes_match_cold_builds() {
     assert_eq!(index.spans(), fresh.spans());
     assert_eq!(targets(&index, caller), [vec![file]]);
 }
+
+#[rstest]
+#[case(
+    "csharp",
+    "App.cs",
+    "using Game.Core;\nusing static global::Game.Core.MathOps;",
+    "Types.cs",
+    "namespace Game.Core; public class MathOps {}",
+    "namespace Other; public class MathOps {}"
+)]
+#[case(
+    "gdscript",
+    "app.gd",
+    "extends Actor\nvar lib = preload(\"res://lib.gd\")\n",
+    "lib.gd",
+    "class_name Actor\n",
+    "class_name Other\n"
+)]
+#[case(
+    "luau",
+    "app.luau",
+    "local lib = require(\"./lib\")",
+    "lib/init.lua",
+    "return {}",
+    "return 1"
+)]
+fn provider_updates_match_cold_builds(
+    #[case] lang: &str,
+    #[case] caller: &str,
+    #[case] imports: &str,
+    #[case] file: &str,
+    #[case] source: &str,
+    #[case] edited: &str,
+    #[values(false, true)] ignored: bool,
+) {
+    let repo = TestRepo::non_git();
+    repo.write(caller, imports);
+    let patterns: Vec<_> = ignored.then(|| file.to_owned()).into_iter().collect();
+    let config = crate::language_config(lang, &patterns);
+
+    let cold = || SymbolIndex::build_with_config(repo.root(), &config);
+    let mut index = cold();
+    let routes = |i: &SymbolIndex| {
+        i.file_imports(caller)
+            .map(|s| i.resolve_import_outcome(s))
+            .collect::<Vec<_>>()
+    };
+    for update in [
+        Some(source),
+        Some(edited),
+        Some(source),
+        None,
+        Some(source),
+        None,
+    ] {
+        let before = index.clone();
+        if let Some(src) = update {
+            repo.write(file, src);
+            if index.verification_files().any(|f| f == file) {
+                index.replace_file(file, src);
+            } else if config.ignore.is_ignored(file) {
+                index.insert_verification_only(file, src);
+            } else {
+                index.insert(file, src);
+            }
+        } else {
+            repo.remove(file);
+            index.remove_file(file);
+        }
+        let fresh = cold();
+        assert!(
+            index
+                .routing_affected(&before, &[file.into()])
+                .contains(caller)
+        );
+        assert_eq!(index.spans(), fresh.spans());
+        assert_eq!(index.verification_spans(), fresh.verification_spans());
+        assert_eq!(routes(&index), routes(&fresh));
+        for span in index.file_imports(caller) {
+            let r = index.resolve_import(span);
+            if update.is_none() {
+                assert!(r.files.is_empty() && r.external.len() == 1);
+            }
+            if update == Some(source) {
+                assert_eq!(index.resolve_import_targets(span), [file]);
+            }
+        }
+    }
+}

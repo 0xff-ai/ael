@@ -62,6 +62,12 @@ fn assert_valid(path: &Path, source: &str) {
 
 #[hegel::test(database = Database::Disabled)]
 fn arbitrary_utf8(tc: TestCase) {
+    static SAMPLE_PATHS_CHECKED: std::sync::OnceLock<()> = std::sync::OnceLock::new();
+    SAMPLE_PATHS_CHECKED.get_or_init(|| {
+        for lang in ael_langs::builtins().languages().map(|m| m.id) {
+            assert!(PATHS.iter().any(|(_, id)| *id == lang.as_str()), "{lang}");
+        }
+    });
     let (path, lang) = PATHS[tc.draw(gs::integers::<usize>().max_value(PATHS.len() - 1))];
     let path = Path::new(path);
     assert_eq!(
@@ -132,13 +138,6 @@ fn unsupported_extensions(tc: TestCase) {
             .extract_labels(Path::new(path), &source)
             .is_empty()
     );
-}
-
-#[test]
-fn sample_paths_cover_every_language() {
-    for lang in ael_langs::builtins().languages().map(|m| m.id) {
-        assert!(PATHS.iter().any(|(_, id)| *id == lang.as_str()), "{lang}");
-    }
 }
 
 #[test]

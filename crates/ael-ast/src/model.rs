@@ -111,8 +111,10 @@ impl RepoPath {
     #[must_use]
     pub fn is_valid(path: &str) -> bool {
         !path.contains(['\0', '\\'])
-            && !path.split('/').any(|p| matches!(p, "" | "." | ".."))
-            && !matches!(path.as_bytes(), [b'a'..=b'z' | b'A'..=b'Z', b':', ..])
+            && !path.split('/').any(|p| {
+                matches!(p, "" | "." | "..")
+                    || matches!(p.as_bytes(), [b'a'..=b'z' | b'A'..=b'Z', b':', ..])
+            })
     }
 
     /// Preserve invalid spellings for manifest diagnostics, without aliasing a valid file.

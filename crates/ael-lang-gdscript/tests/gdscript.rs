@@ -1,8 +1,6 @@
 use std::sync::LazyLock;
 
-use ael_ast::{IndexConfig, Registry, RegistryBuilder, SymbolIndex, SymbolKind::*};
-use ael_testkit::TestRepo;
-use rstest::rstest;
+use ael_ast::{Registry, RegistryBuilder, SymbolIndex, SymbolKind::*};
 
 static REGISTRY: LazyLock<Registry> = LazyLock::new(|| {
     let mut b = RegistryBuilder::new();
@@ -109,73 +107,4 @@ fn local_imports_class_name_and_relative_paths() {
     );
     i.insert("game/child.gd", r#"extends "other.gd""#);
     assert_eq!(targets(&i, "game/child.gd"), [vec!["game/other.gd"]]);
-}
-
-#[rstest]
-#[case(false)]
-#[case(true)]
-fn provider_updates_match_cold_builds(#[case] ignored: bool) {
-    let caller = "app.gd";
-    let imports = "extends Actor\nvar lib = preload(\"res://lib.gd\")\n";
-    let file = "lib.gd";
-    let source = "class_name Actor\n";
-    let edited = "class_name Other\n";
-
-    let repo = TestRepo::non_git();
-    repo.write(caller, imports);
-    let patterns: Vec<_> = ignored.then(|| file.to_owned()).into_iter().collect();
-    let config = IndexConfig::from_ignore_patterns_in(&REGISTRY, &patterns).with_languages(
-        REGISTRY
-            .bind_languages(&["gdscript".into()].into())
-            .unwrap(),
-    );
-
-    let cold = || SymbolIndex::build_with_config(repo.root(), &config);
-    let mut index = cold();
-    let routes = |i: &SymbolIndex| {
-        i.file_imports(caller)
-            .map(|s| i.resolve_import_outcome(s))
-            .collect::<Vec<_>>()
-    };
-    for update in [
-        Some(source),
-        Some(edited),
-        Some(source),
-        None,
-        Some(source),
-        None,
-    ] {
-        let before = index.clone();
-        if let Some(src) = update {
-            repo.write(file, src);
-            if index.verification_files().any(|f| f == file) {
-                index.replace_file(file, src);
-            } else if config.ignore.is_ignored(file) {
-                index.insert_verification_only(file, src);
-            } else {
-                index.insert(file, src);
-            }
-        } else {
-            repo.remove(file);
-            index.remove_file(file);
-        }
-        let fresh = cold();
-        assert!(
-            index
-                .routing_affected(&before, &[file.into()])
-                .contains(caller)
-        );
-        assert_eq!(index.spans(), fresh.spans());
-        assert_eq!(index.verification_spans(), fresh.verification_spans());
-        assert_eq!(routes(&index), routes(&fresh));
-        for span in index.file_imports(caller) {
-            let r = index.resolve_import(span);
-            if update.is_none() {
-                assert!(r.files.is_empty() && r.external.len() == 1);
-            }
-            if update == Some(source) {
-                assert_eq!(index.resolve_import_targets(span), [file]);
-            }
-        }
-    }
 }

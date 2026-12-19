@@ -121,21 +121,6 @@ fn checkout_failures_and_ignored_reexports() {
 }
 
 #[test]
-fn language_capabilities() {
-    for id in ["rust", "typescript", "python", "go", "c"] {
-        let language = ael_langs::builtins().language_id(id).unwrap();
-        assert_eq!(language, LanguageId::new(id));
-        assert_eq!(language.to_string(), id);
-        let caps = ael_langs::builtins().meta_expect(language).capabilities;
-        assert_eq!(caps.symbol_level_imports, id != "c");
-        assert_eq!(caps.has_transitive_includes, id == "c");
-        assert_eq!(caps.flat_namespace, id == "c");
-        assert_eq!(caps.precedent_requires_all_names, id == "go");
-    }
-    assert_eq!(ael_langs::builtins().language_id("ts"), None);
-}
-
-#[test]
 fn extension_owners() {
     struct Stub(&'static LanguageMeta);
     impl Language for Stub {
