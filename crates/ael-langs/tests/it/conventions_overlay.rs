@@ -1,4 +1,5 @@
 use ael_ast::{
+    core::registry::SinglePackWithModel,
     project_model::{LoadInput, ManifestPattern},
     resolve::Tier,
     *,
@@ -7,9 +8,11 @@ use std::path::Path;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 const MODEL: ProjectModelId = ProjectModelId::new("layout");
+#[derive(Default, Clone)]
 struct Layout;
 impl ProjectModel for Layout {
     type Loaded = Vec<String>;
+    type FileCache = ();
     fn id(&self) -> ProjectModelId {
         MODEL
     }
@@ -34,10 +37,12 @@ impl ProjectModel for Layout {
     }
 }
 static PARSES: AtomicUsize = AtomicUsize::new(0);
+#[derive(Clone)]
 struct CountingRust(&'static LanguageMeta);
 impl Language for CountingRust {
     type FileData = ();
     type State = ();
+    type Models<'a> = &'a ModelLoad<Vec<String>>;
     fn meta(&self) -> &'static LanguageMeta {
         self.0
     }
@@ -58,10 +63,11 @@ fn layout_replays_cached_tiers_without_parsing() {
         .languages()
         .find(|m| m.id.as_str() == "rust")
         .unwrap();
-    let mut b = RegistryBuilder::new();
-    b.model(Layout);
-    b.language(CountingRust(rust));
-    let mut index = SymbolIndex::new(Box::leak(Box::new(b.build())));
+    let registry = Box::leak(Box::new(Registry::new(SinglePackWithModel {
+        lang: CountingRust(rust),
+        model: Layout,
+    })));
+    let mut index = SymbolIndex::new(registry);
     let file = "qa/example.rs";
     index.insert(file, "");
     index.insert_verification_only("qa/fixed.rs", "");

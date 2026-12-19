@@ -3,6 +3,7 @@ use ael_ast::{
     resolve::{FileFlags, Tier},
     *,
 };
+use ael_langs::SymbolIndex;
 use rstest::rstest;
 
 #[rstest]
@@ -97,7 +98,8 @@ fn package_rename_changes_go_selections_at_the_same_destination() {
 #[test]
 fn cached_lowering_respects_checkout_selection() {
     let config = ael_langs::builtins().config_from_ignore_patterns(&[]);
-    let mut index = SymbolIndex::for_checkout(std::path::Path::new("."), &config);
+    let mut index =
+        SymbolIndex::for_checkout(std::path::Path::new("."), &config, ael_langs::builtins());
     let path = RepoPath::new("A.java");
     assert!(!index.is_enabled_source(&path));
     for tier in [Tier::Production, Tier::VerificationOnly] {
@@ -118,7 +120,8 @@ fn activation_change_rechecks_all_unchanged_callers_in_both_directions() {
             .unwrap(),
     );
     let index = |config: &IndexConfig| {
-        let mut index = SymbolIndex::for_checkout(std::path::Path::new("."), config);
+        let mut index =
+            SymbolIndex::for_checkout(std::path::Path::new("."), config, ael_langs::builtins());
         index.insert("lib.rs", "pub struct X;");
         index.insert("main.rs", "fn main() {}");
         index

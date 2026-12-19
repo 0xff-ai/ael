@@ -43,8 +43,10 @@ pub static META: LanguageMeta = LanguageMeta {
     maturity: LanguageMaturity::Experimental,
 };
 
-pub fn register(b: &mut ael_ast::core::RegistryBuilder) {
-    b.language(CSharpLang);
+pub fn registry() -> &'static ael_ast::Registry<ael_ast::SinglePack<CSharpLang>> {
+    static REGISTRY: LazyLock<ael_ast::Registry<ael_ast::SinglePack<CSharpLang>>> =
+        LazyLock::new(|| ael_ast::Registry::new(ael_ast::SinglePack(CSharpLang)));
+    &REGISTRY
 }
 
 const SYMBOLS: &str = include_str!("symbols.scm");
@@ -316,6 +318,7 @@ impl core::ImportData for Using {
 impl core::Language for CSharpLang {
     type FileData = Vec<String>;
     type State = core::ImportProviders<String>;
+    type Models<'a> = ();
 
     fn meta(&self) -> &'static LanguageMeta {
         &META

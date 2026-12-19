@@ -1,7 +1,8 @@
 use std::collections::BTreeSet;
 
 use crate::support::TestRepo;
-use ael_ast::{IndexConfig, SymbolIndex};
+use ael_ast::IndexConfig;
+use ael_langs::SymbolIndex;
 
 #[rstest::rstest]
 fn cargo_names(#[values(true, false)] manifest_first: bool) {
@@ -76,8 +77,8 @@ fn parallel_index(#[case] config: IndexConfig, #[case] files: &[(&str, &str)]) {
     for &(file, body) in files {
         repo.write(file, body);
     }
-    let live = SymbolIndex::build_with_config(repo.root(), &config);
-    let mut seq = SymbolIndex::for_checkout(repo.root(), &config);
+    let live = SymbolIndex::build_with_registry(repo.root(), &config, ael_langs::builtins());
+    let mut seq = SymbolIndex::for_checkout(repo.root(), &config, ael_langs::builtins());
     for &(file, body) in files {
         seq.insert(file, body);
     }

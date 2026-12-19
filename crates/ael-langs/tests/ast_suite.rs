@@ -2,7 +2,8 @@ pub mod support;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
-use ael_ast::{AnchorTarget, RepoPath, SymbolIndex, SymbolKind as K, SymbolSpan, TypeOnlyOrigin};
+use ael_ast::{AnchorTarget, RepoPath, SymbolKind as K, SymbolSpan, TypeOnlyOrigin};
+use ael_langs::SymbolIndex;
 use rstest::rstest;
 use support::TestRepo;
 

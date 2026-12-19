@@ -1,17 +1,13 @@
-use std::sync::LazyLock;
-
-use ael_ast::{Registry, RegistryBuilder, SymbolIndex, resolve::ResolutionIssue};
+use ael_ast::resolve::ResolutionIssue;
 use rstest::rstest;
 
-static REGISTRY: LazyLock<Registry> = LazyLock::new(|| {
-    let mut b = RegistryBuilder::new();
-    ael_lang_rust::register(&mut b);
-    b.build()
-});
+type SymbolIndex = ael_ast::SymbolIndex<
+    ael_ast::SinglePackWithModel<ael_lang_rust::RustLang, ael_lang_rust::CargoModel>,
+>;
 
 macro_rules! index_with {
     ($($file:expr => $body:expr),+ $(,)?) => {{
-        let mut index = SymbolIndex::new(&REGISTRY);
+        let mut index = SymbolIndex::new(ael_lang_rust::registry());
         $(index.insert($file, $body);)+
         index
     }};
@@ -189,7 +185,7 @@ alias={workspace=true,package='secret'}");
 
 #[test]
 fn rejected_workspace_blocks_dependency_inheritance() {
-    let mut index = SymbolIndex::new(&REGISTRY);
+    let mut index = SymbolIndex::new(ael_lang_rust::registry());
     let manifest = "[package]\nname='app'\n[dependencies]\ndep.workspace = true";
     index.insert("Cargo.toml", "[workspace");
     index.insert("app/Cargo.toml", manifest);

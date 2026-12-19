@@ -94,7 +94,7 @@ ael.Invariant("language_pack_isolation") {
 
 impl.Bind(ref.invariant("language_pack_isolation")) {
     verified_by = [impl.symbol("language_boundaries_and_pack_crate_isolation")]
-    unverified = [impl.Gap {reason = "The source and Cargo manifest guard checks crate dependencies and production AST tokens, not runtime trait object downcasts across independent registries."}]
+    unverified = [impl.Gap {reason = "The source and Cargo manifest guard checks crate dependencies and production AST tokens, not ImportRef::data opaque payload downcasts."}]
 }
 
 ael.Operation(ref.component("ael_ast"), "extract_and_index") {
@@ -107,7 +107,7 @@ ael.Operation(ref.component("ael_ast"), "extract_and_index") {
 }
 
 impl.Bind(ref.component("ael_ast").operation("extract_and_index")) {
-    code = [impl.symbol("SymbolIndex::build_with_config"), impl.symbol("SymbolIndex::build_from_source"), impl.symbol("SymbolIndex::resolve_import")]
+    code = [impl.symbol("SymbolIndex::build_with_registry"), impl.symbol("SymbolIndex::build_from_source"), impl.symbol("SymbolIndex::resolve_import")]
     verified_by = [
         impl.symbol("verification_index_and_scoped_labels_work_across_ignored_paths")
         impl.symbol("language_import_resolution_precedence_and_disambiguation")

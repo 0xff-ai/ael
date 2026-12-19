@@ -44,8 +44,10 @@ pub static META: LanguageMeta = LanguageMeta {
     maturity: LanguageMaturity::Experimental,
 };
 
-pub fn register(b: &mut ael_ast::core::RegistryBuilder) {
-    b.language(LuauLang);
+pub fn registry() -> &'static ael_ast::Registry<ael_ast::SinglePack<LuauLang>> {
+    static REGISTRY: LazyLock<ael_ast::Registry<ael_ast::SinglePack<LuauLang>>> =
+        LazyLock::new(|| ael_ast::Registry::new(ael_ast::SinglePack(LuauLang)));
+    &REGISTRY
 }
 
 const SYMBOLS: &str = include_str!("symbols.scm");
@@ -309,6 +311,7 @@ fn byte_string_path(token: &str) -> Option<String> {
 impl core::Language for LuauLang {
     type FileData = ();
     type State = ();
+    type Models<'a> = ();
 
     fn meta(&self) -> &'static LanguageMeta {
         &META

@@ -5,12 +5,13 @@ use ael_ast::core::{
 };
 use ael_ast::project_model::{LoadInput, ManifestIssue, ManifestPattern, ManifestStatus};
 
-pub(crate) const PYPROJECT_MODEL_ID: ProjectModelId = ProjectModelId::new("pyproject");
+pub const PYPROJECT_MODEL_ID: ProjectModelId = ProjectModelId::new("pyproject");
 
-pub(crate) struct PyProjectModel;
+#[derive(Clone, Default)]
+pub struct PyProjectModel;
 
 #[derive(Default, Debug, PartialEq, Eq, serde::Serialize)]
-pub(crate) struct PythonProjects(pub(super) BTreeMap<String, PythonProject>);
+pub struct PythonProjects(pub(super) BTreeMap<String, PythonProject>);
 
 #[derive(Clone, Default, Debug, PartialEq, Eq, serde::Serialize)]
 pub(super) struct PythonProject {
@@ -86,6 +87,7 @@ impl PythonProjects {
 
 impl ProjectModel for PyProjectModel {
     type Loaded = PythonProjects;
+    type FileCache = ();
     fn id(&self) -> ProjectModelId {
         PYPROJECT_MODEL_ID
     }

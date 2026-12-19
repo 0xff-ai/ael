@@ -1,16 +1,8 @@
-use std::sync::LazyLock;
-
-use ael_ast::{ImportMention, Registry, RegistryBuilder, SymbolIndex, TypeOnlyOrigin};
-
-static REGISTRY: LazyLock<Registry> = LazyLock::new(|| {
-    let mut b = RegistryBuilder::new();
-    ael_lang_typescript::register(&mut b);
-    b.build()
-});
+use ael_ast::{ImportMention, SymbolIndex, TypeOnlyOrigin};
 
 macro_rules! index_with {
     ($($file:expr => $body:expr),+ $(,)?) => {{
-        let mut index = SymbolIndex::new(&REGISTRY);
+        let mut index = SymbolIndex::new(ael_lang_typescript::registry());
         $(index.insert($file, $body);)+
         index
     }};

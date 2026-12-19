@@ -39,32 +39,15 @@ pub enum LanguageMaturity {
 
 pub use crate::core::{CatalogBindError, LanguageId, LanguageMeta};
 
-/// Adapters selected for a workspace from a specific [`crate::core::Registry`].
-#[derive(Clone)]
+/// Adapters selected for a workspace.
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct EnabledLanguages {
-    pub(crate) registry: &'static crate::core::Registry,
     pub(crate) catalog: crate::core::EnabledCatalog,
 }
 
-impl std::fmt::Debug for EnabledLanguages {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_tuple("EnabledLanguages")
-            .field(&self.catalog)
-            .finish()
-    }
-}
-
-impl PartialEq for EnabledLanguages {
-    fn eq(&self, other: &Self) -> bool {
-        std::ptr::eq(self.registry, other.registry) && self.catalog == other.catalog
-    }
-}
-
-impl Eq for EnabledLanguages {}
-
 impl EnabledLanguages {
-    pub const fn registry(&self) -> &'static crate::core::Registry {
-        self.registry
+    pub fn catalog(&self) -> &crate::core::EnabledCatalog {
+        &self.catalog
     }
 
     pub fn contains(&self, lang: LanguageId) -> bool {
@@ -137,7 +120,7 @@ impl RepoPath {
     /// reversible so two inventory keys cannot select the same input.
     pub fn inventory_entry_in(
         bytes: &[u8],
-        registry: &crate::core::Registry,
+        schema: &crate::core::CatalogSchema,
     ) -> Result<Option<Self>, InvalidRepoPath> {
         if let Ok(path) = std::str::from_utf8(bytes)
             && let Ok(path) = Self::parse(path)
@@ -146,7 +129,7 @@ impl RepoPath {
         }
         let raw = String::from_utf8_lossy(bytes);
         let path = normalize_repo_path(&raw);
-        if registry.recognizes_path(Path::new(path.as_ref())) || registry.matches_manifest(&path) {
+        if schema.recognizes_path(Path::new(path.as_ref())) || schema.matches_manifest(&path) {
             return Err(InvalidRepoPath(format!("{bytes:?}")));
         }
         Ok(None)

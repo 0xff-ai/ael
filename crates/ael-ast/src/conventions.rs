@@ -4,7 +4,6 @@ use std::path::Path;
 
 use itertools::Itertools;
 
-use crate::core::Registry;
 use crate::{EnabledLanguages, IgnoreFilter};
 
 const TESTS_DIR: &str = "**/tests/**";
@@ -65,10 +64,6 @@ fn has_dot_test_stem(stem: &str) -> bool {
 }
 
 impl EffectiveConventions {
-    pub fn for_registry(registry: &'static Registry) -> Self {
-        Self::for_languages(&registry.default_languages(), [])
-    }
-
     pub fn for_languages(
         languages: &EnabledLanguages,
         model_conventions: impl IntoIterator<Item = Conventions>,
@@ -148,15 +143,15 @@ impl EffectiveConventions {
 
     fn language(&self, file: &str) -> CoreLanguageConventions {
         self.languages
-            .registry
-            .language_for_path(Path::new(file))
+            .catalog
+            .registered_for_path(Path::new(file))
             .filter(|meta| self.languages.contains(meta.id))
             .map_or(CoreLanguageConventions::EMPTY, |meta| meta.conventions)
     }
 
     pub fn is_auto_ignored_file(&self, path: &str) -> bool {
         self.languages
-            .registry
+            .catalog
             .auto_ignored(path, |id| self.languages.contains(id))
     }
 

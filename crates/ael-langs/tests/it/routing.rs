@@ -1,7 +1,8 @@
 use std::path::Path;
 
 use crate::support::TestRepo;
-use ael_ast::{FileUpdate, FileUpdateMode, IndexConfig, SymbolIndex};
+use ael_ast::{FileUpdate, FileUpdateMode, IndexConfig};
+use ael_langs::SymbolIndex;
 use rstest::rstest;
 
 pub(super) fn targets(index: &SymbolIndex, file: &str) -> Vec<Vec<String>> {
@@ -55,7 +56,7 @@ fn ambiguous_cross_language_resource() {
 fn checkout_policy() {
     use FileUpdateMode::*;
     let config = ael_langs::builtins().config_from_ignore_patterns(&[]);
-    let mut i = SymbolIndex::for_checkout(Path::new("."), &config);
+    let mut i = SymbolIndex::for_checkout(Path::new("."), &config, ael_langs::builtins());
     let java = "class A {}";
     i.insert("A.java", java);
     i.insert_verification_only("B.java", "class B {}");
@@ -96,7 +97,7 @@ fn polyglot_provider_changes_match_cold_builds() {
                 .bind_languages(&["gdscript".into(), "csharp".into()].into())
                 .unwrap(),
         );
-    let cold = || SymbolIndex::build_with_config(repo.root(), &config);
+    let cold = || SymbolIndex::build_with_registry(repo.root(), &config, ael_langs::builtins());
     let mut index = cold();
     repo.write(file, source);
     let before = index.clone();
@@ -150,7 +151,7 @@ fn provider_updates_match_cold_builds(
     let patterns: Vec<_> = ignored.then(|| file.to_owned()).into_iter().collect();
     let config = crate::language_config(lang, &patterns);
 
-    let cold = || SymbolIndex::build_with_config(repo.root(), &config);
+    let cold = || SymbolIndex::build_with_registry(repo.root(), &config, ael_langs::builtins());
     let mut index = cold();
     let routes = |i: &SymbolIndex| {
         i.file_imports(caller)

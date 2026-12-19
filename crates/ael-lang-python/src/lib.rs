@@ -19,7 +19,8 @@ use ael_ast::query::{
 use ael_ast::resolve::{ResolutionOutcome, Tier};
 
 mod pyproject;
-pub(crate) use pyproject::{PYPROJECT_MODEL_ID, PyProjectModel};
+type PyCx<'a> = ResolveCx<'a, PythonLang, &'a ael_ast::core::ModelLoad<PythonProjects>>;
+pub use pyproject::{PYPROJECT_MODEL_ID, PyProjectModel, PythonProjects};
 
 pub const ID: core::LanguageId = core::LanguageId::new("python");
 
@@ -64,6 +65,7 @@ pub struct PythonState {
 impl core::Language for PythonLang {
     type FileData = PythonModule;
     type State = PythonState;
+    type Models<'a> = &'a ael_ast::core::ModelLoad<PythonProjects>;
     fn meta(&self) -> &'static LanguageMeta {
         &META
     }
@@ -101,7 +103,7 @@ impl core::Language for PythonLang {
 
     fn resolve(
         &self,
-        cx: &ResolveCx<'_, Self>,
+        cx: &PyCx<'_>,
         span: &SymbolSpan,
         import: &core::ImportRef,
     ) -> ResolutionOutcome {
@@ -109,11 +111,7 @@ impl core::Language for PythonLang {
         cx.resolve_import(&span.file, target, span).into()
     }
 
-    fn import_names(
-        &self,
-        cx: &ResolveCx<'_, Self>,
-        span: &SymbolSpan,
-    ) -> Option<BTreeSet<String>> {
+    fn import_names(&self, cx: &PyCx<'_>, span: &SymbolSpan) -> Option<BTreeSet<String>> {
         let module = cx.file_data(&span.file)?;
         module
             .selection(span)
@@ -122,7 +120,7 @@ impl core::Language for PythonLang {
 
     fn import_type_only_origin(
         &self,
-        cx: &ResolveCx<'_, Self>,
+        cx: &PyCx<'_>,
         span: &SymbolSpan,
     ) -> ael_ast::model::TypeOnlyOrigin {
         use ael_ast::model::TypeOnlyOrigin;
@@ -138,7 +136,7 @@ impl core::Language for PythonLang {
 
     fn unresolved_source_root_hint(
         &self,
-        cx: &ResolveCx<'_, Self>,
+        cx: &PyCx<'_>,
         ext: &core::ExternalImport,
     ) -> Option<ael_ast::model::SourceRootHint> {
         use ael_ast::model::SourceRootHint;
@@ -197,9 +195,17 @@ impl PythonImport {
     }
 }
 
-pub fn register(b: &mut ael_ast::core::RegistryBuilder) {
-    b.model(PyProjectModel);
-    b.language(PythonLang);
+pub fn registry()
+-> &'static ael_ast::Registry<ael_ast::SinglePackWithModel<PythonLang, PyProjectModel>> {
+    static REGISTRY: LazyLock<
+        ael_ast::Registry<ael_ast::SinglePackWithModel<PythonLang, PyProjectModel>>,
+    > = LazyLock::new(|| {
+        ael_ast::Registry::new(ael_ast::SinglePackWithModel {
+            lang: PythonLang,
+            model: PyProjectModel,
+        })
+    });
+    &REGISTRY
 }
 
 const SYMBOLS_SCM: &str = include_str!("symbols.scm");
@@ -1110,7 +1116,7 @@ impl IntoIterator for PythonTargets {
 }
 
 struct PythonResolver<'a> {
-    index: &'a ResolveCx<'a, PythonLang>,
+    index: &'a PyCx<'a>,
     mappings: BTreeSet<MappingProvenance>,
     active: BTreeSet<PythonImportRequest>,
     cache: BTreeMap<PythonImportRequest, PythonTargets>,
@@ -1381,7 +1387,7 @@ trait PythonCxExt {
     ) -> ModuleLookup;
 }
 
-impl PythonCxExt for ResolveCx<'_, PythonLang> {
+impl PythonCxExt for PyCx<'_> {
     fn resolve_import(
         &self,
         from: &str,
@@ -1452,7 +1458,7 @@ impl PythonCxExt for ResolveCx<'_, PythonLang> {
 
     /// A different project can supply a missing package only when it is the sole provider.
     fn find_absolute(&self, from: &str, path: &str) -> Option<(String, Option<&RepoPath>)> {
-        let projects = &self.models.get::<PyProjectModel>().data.0;
+        let projects = &self.models.data.0;
         let own = nearest_ancestor(projects, from).map(|(dir, _)| dir);
         let project = own.filter(|dir| !dir.is_empty());
         let src = project.map(|dir| format!("{dir}/src"));
@@ -1520,7 +1526,7 @@ impl PythonCxExt for ResolveCx<'_, PythonLang> {
     /// here: `find_absolute` searches it first.
     fn providers(&self) -> &BTreeMap<String, BTreeSet<(String, String)>> {
         self.python_providers.get_or_init(|| {
-            let projects = &self.models.get::<PyProjectModel>().data.0;
+            let projects = &self.models.data.0;
             let mut providers: BTreeMap<String, BTreeSet<(String, String)>> = BTreeMap::new();
             for (file, _, _) in self.slot_files() {
                 for root in enclosing_dirs(file).filter(|dir| !dir.is_empty()) {

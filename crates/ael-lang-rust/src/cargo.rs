@@ -15,10 +15,12 @@ use std::{
 };
 
 pub const CARGO_MODEL_ID: ProjectModelId = ProjectModelId::new("cargo");
+#[derive(Clone, Default)]
 pub struct CargoModel;
 
 impl ProjectModel for CargoModel {
     type Loaded = CargoData;
+    type FileCache = Parsed;
     fn id(&self) -> ProjectModelId {
         CARGO_MODEL_ID
     }
@@ -33,7 +35,7 @@ impl ProjectModel for CargoModel {
         out.finish();
         out
     }
-    fn load_files(&self, files: &ManifestFiles) -> ModelLoad<CargoData> {
+    fn load_files(&self, files: &ManifestFiles<Parsed>) -> ModelLoad<CargoData> {
         let mut out = ModelLoad::default();
         for (path, parsed) in files.get_or_parse_all(Parsed::new) {
             out.add(path, parsed);
@@ -72,7 +74,7 @@ impl ProjectModel for CargoModel {
     }
 }
 
-struct Parsed {
+pub struct Parsed {
     manifest: Result<CargoManifest, String>,
     name: Option<String>,
 }

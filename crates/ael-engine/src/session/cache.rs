@@ -5,9 +5,8 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use ael_ast::{
-    IgnoreFilter, IndexConfig, LoweringCache, RepoPath, SourceEntry, SourceSet, SymbolIndex,
-};
+use ael_ast::{IgnoreFilter, IndexConfig, RepoPath, SourceEntry, SourceSet};
+use ael_langs::{LoweringCache, SymbolIndex};
 use ael_model::{Graph, Workspace};
 use anyhow::{Context, Result};
 use walkdir::WalkDir;

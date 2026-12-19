@@ -9,7 +9,6 @@ use derive_more::Deref;
 use crate::RepoPath;
 use crate::core::id::{LanguageId, ProjectModelId};
 use crate::core::import::{ExternalImport, ImportRef};
-use crate::core::project_model::ScopedModels;
 use crate::core::registry::LanguageMeta;
 use crate::model::{DeclKind, SignatureMode, SourceRootHint, SymbolSpan, TypeOnlyOrigin};
 use crate::resolve::{FileChange, FileFlags, ProbeStatus, ResolutionOutcome, Tier};
@@ -93,19 +92,19 @@ pub trait CoreFileView {
 }
 
 /// Typed resolution context giving a [`Language`] access to its cross-file `State`,
-/// per-file `FileData`, declared [`ProjectModel`]s, and configured `source_roots`.
+/// per-file `FileData`, compile-time typed `models`, and configured `source_roots`.
 #[derive(Deref)]
-pub struct ResolveCx<'a, L: Language + ?Sized> {
+pub struct ResolveCx<'a, L: Language + ?Sized, M = ()> {
     #[deref]
     pub state: &'a L::State,
-    pub(super) file_data: &'a BTreeMap<RepoPath, (Tier, Arc<L::FileData>)>,
+    pub file_data: &'a BTreeMap<RepoPath, (Tier, Arc<L::FileData>)>,
     pub files: &'a dyn CoreFileView,
-    pub models: ScopedModels<'a>,
+    pub models: M,
     pub roots: &'a [RepoPath],
     pub checkout_root: Option<&'a Path>,
 }
 
-impl<'a, L: Language + ?Sized> ResolveCx<'a, L> {
+impl<'a, L: Language + ?Sized, M> ResolveCx<'a, L, M> {
     /// Borrow the cached typed `FileData` for an indexed `file` in this language's slot.
     pub fn file_data(&self, file: &str) -> Option<&'a L::FileData> {
         self.file_data.get(file).map(|(_, data)| data.as_ref())
@@ -125,13 +124,14 @@ impl<'a, L: Language + ?Sized> ResolveCx<'a, L> {
 
     /// Search importer-relative directory first, then configured `source_roots` (recording provenance),
     /// then default fallback roots, deduplicating by first occurrence.
-    pub fn search_roots<'p>(
-        &'a self,
+    pub fn search_roots<'b, 'p>(
+        &'b self,
         first: Option<&'p str>,
         defaults: impl IntoIterator<Item = &'p str>,
     ) -> impl Iterator<Item = (&'p str, Option<&'a RepoPath>)>
     where
         'a: 'p,
+        'b: 'p,
     {
         let mut seen = BTreeSet::new();
         first
@@ -149,7 +149,7 @@ impl<'a, L: Language + ?Sized> ResolveCx<'a, L> {
 /// a `LowerIssue` on invalid bytes), `FileFlags::TEST` initialization via
 /// [`LanguageMeta::is_test_path`], parsing with [`Self::grammar`], `@ael-label` extraction using
 /// [`Self::syntax`], binding each returned [`SymbolSpan`] to [`Self::meta`], hashing the source
-/// bytes, and caching the erased result across revisions.
+/// bytes, and caching the typed result across revisions.
 ///
 /// Implementations supply metadata, pure AST extraction, optional incremental per-repo lookup
 /// state, and import resolution hooks.
@@ -161,6 +161,10 @@ pub trait Language: Send + Sync + 'static {
     /// Per-repository lookup state maintained incrementally via [`Self::insert`] and
     /// [`Self::remove`], with optional cache invalidation hooks. Use `()` when stateless.
     type State: Default + Clone + Send + Sync + 'static;
+
+    /// Compile-time typed view of the project models this language reads during resolution.
+    /// Use `()` for languages that do not read project manifests.
+    type Models<'a>;
 
     /// Static descriptor declaring the language ID, file extensions, conventions, capabilities,
     /// and maturity.
@@ -237,7 +241,7 @@ pub trait Language: Send + Sync + 'static {
     /// Resolve an import span against repository files, models, and configured `source_roots`.
     fn resolve(
         &self,
-        _cx: &ResolveCx<'_, Self>,
+        _cx: &ResolveCx<'_, Self, Self::Models<'_>>,
         _span: &SymbolSpan,
         _import: &ImportRef,
     ) -> ResolutionOutcome {
@@ -249,7 +253,7 @@ pub trait Language: Send + Sync + 'static {
     /// Defaults to [`Self::resolve`].
     fn resolve_for_scan(
         &self,
-        cx: &ResolveCx<'_, Self>,
+        cx: &ResolveCx<'_, Self, Self::Models<'_>>,
         span: &SymbolSpan,
         import: &ImportRef,
     ) -> ResolutionOutcome {
@@ -257,7 +261,11 @@ pub trait Language: Send + Sync + 'static {
     }
 
     /// Extra repository-relative paths to probe on disk for `span` during probe discovery.
-    fn probe_candidates(&self, _cx: &ResolveCx<'_, Self>, _span: &SymbolSpan) -> Vec<String> {
+    fn probe_candidates(
+        &self,
+        _cx: &ResolveCx<'_, Self, Self::Models<'_>>,
+        _span: &SymbolSpan,
+    ) -> Vec<String> {
         Vec::new()
     }
 
@@ -265,7 +273,7 @@ pub trait Language: Send + Sync + 'static {
     /// imports.
     fn import_names(
         &self,
-        _cx: &ResolveCx<'_, Self>,
+        _cx: &ResolveCx<'_, Self, Self::Models<'_>>,
         _span: &SymbolSpan,
     ) -> Option<BTreeSet<String>> {
         None
@@ -276,7 +284,7 @@ pub trait Language: Send + Sync + 'static {
     /// Also compared by the default [`Self::impact_since`] implementation to detect routing drift.
     fn import_type_only_origin(
         &self,
-        _cx: &ResolveCx<'_, Self>,
+        _cx: &ResolveCx<'_, Self, Self::Models<'_>>,
         _span: &SymbolSpan,
     ) -> TypeOnlyOrigin {
         TypeOnlyOrigin::Ordinary
@@ -285,17 +293,17 @@ pub trait Language: Send + Sync + 'static {
     /// Suggest a missing `[ael.source_roots]` entry for an unresolved external import.
     fn unresolved_source_root_hint(
         &self,
-        _cx: &ResolveCx<'_, Self>,
+        _cx: &ResolveCx<'_, Self, Self::Models<'_>>,
         _ext: &ExternalImport,
     ) -> Option<SourceRootHint> {
         None
     }
 }
 
-pub(crate) fn impact_since<L: Language + ?Sized>(
+pub fn impact_since<L: Language + ?Sized>(
     lang: &L,
-    before: &ResolveCx<'_, L>,
-    after: &ResolveCx<'_, L>,
+    before: &ResolveCx<'_, L, L::Models<'_>>,
+    after: &ResolveCx<'_, L, L::Models<'_>>,
     delta: &LanguageDelta,
 ) -> Impact {
     let id = lang.meta().id;
@@ -313,8 +321,8 @@ pub(crate) fn impact_since<L: Language + ?Sized>(
 
 fn import_routes_changed<L: Language + ?Sized>(
     lang: &L,
-    before: &ResolveCx<'_, L>,
-    after: &ResolveCx<'_, L>,
+    before: &ResolveCx<'_, L, L::Models<'_>>,
+    after: &ResolveCx<'_, L, L::Models<'_>>,
     delta: &LanguageDelta,
     file: &str,
 ) -> bool {

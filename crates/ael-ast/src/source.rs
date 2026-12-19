@@ -1,7 +1,7 @@
 //! Snapshot inputs and reusable, configuration-independent language lowerings.
 use crate::{
     LanguageId, ProbeStatus, RepoFiles, RepoPath,
-    core::{ErasedParse, Registry},
+    core::{Catalog, CatalogSchema, ParsedFile, Registry},
     paths::in_repo_scope,
 };
 use anyhow::{Result, ensure};
@@ -87,7 +87,7 @@ pub trait SourceSet: Sync {
 pub struct DirSource {
     root: PathBuf,
     directory: std::io::Result<cap_std::fs::Dir>,
-    registry: Option<&'static Registry>,
+    schema: Option<CatalogSchema>,
 }
 
 #[derive(PartialEq, Eq)]
@@ -163,13 +163,13 @@ impl DirSource {
         Self {
             directory: cap_std::fs::Dir::open_ambient_dir(&root, cap_std::ambient_authority()),
             root,
-            registry: None,
+            schema: None,
         }
     }
 
-    pub fn with_registry(root: &Path, registry: &'static Registry) -> Self {
+    pub fn with_schema(root: &Path, schema: CatalogSchema) -> Self {
         Self {
-            registry: Some(registry),
+            schema: Some(schema),
             ..Self::new(root)
         }
     }
@@ -411,8 +411,8 @@ impl SourceSet for DirSource {
                     .iter()
                     .map(|&b| if b == b'\\' { b'/' } else { b })
                     .collect::<Vec<_>>();
-                let entry_path = match self.registry {
-                    Some(reg) => RepoPath::inventory_entry_in(bytes, reg)?,
+                let entry_path = match &self.schema {
+                    Some(schema) => RepoPath::inventory_entry_in(bytes, schema)?,
                     None => std::str::from_utf8(bytes)
                         .ok()
                         .and_then(|s| RepoPath::parse(s).ok()),
@@ -470,12 +470,14 @@ struct LoweringCacheKey {
     content: ContentId,
 }
 
-pub struct LoweringCache {
-    shards: Box<[parking_lot::Mutex<clru::CLruCache<LoweringCacheKey, ErasedParse>>]>,
+type LoweringShard<F> = parking_lot::Mutex<clru::CLruCache<LoweringCacheKey, ParsedFile<F>>>;
+
+pub struct LoweringCache<C: Catalog> {
+    shards: Box<[LoweringShard<C::FileData>]>,
     lowerings: AtomicUsize,
 }
 
-impl std::fmt::Debug for LoweringCache {
+impl<C: Catalog> std::fmt::Debug for LoweringCache<C> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("LoweringCache")
             .field("lowerings", &self.lowering_count())
@@ -483,13 +485,13 @@ impl std::fmt::Debug for LoweringCache {
     }
 }
 
-impl Default for LoweringCache {
+impl<C: Catalog> Default for LoweringCache<C> {
     fn default() -> Self {
         Self::with_capacity(const { NonZeroUsize::new(8192).unwrap() })
     }
 }
 
-impl LoweringCache {
+impl<C: Catalog> LoweringCache<C> {
     /// Capacity counts keys, including both byte digests and Git aliases.
     pub fn with_capacity(capacity: NonZeroUsize) -> Self {
         let shard_count = if capacity.get() >= LOWERING_CACHE_SHARDS * 4 {
@@ -514,28 +516,28 @@ impl LoweringCache {
     fn shard_for(
         &self,
         key: &LoweringCacheKey,
-    ) -> &parking_lot::Mutex<clru::CLruCache<LoweringCacheKey, ErasedParse>> {
+    ) -> &parking_lot::Mutex<clru::CLruCache<LoweringCacheKey, ParsedFile<C::FileData>>> {
         let mut hasher = rustc_hash::FxHasher::default();
         key.hash(&mut hasher);
         &self.shards[(hasher.finish() as usize) % self.shards.len()]
     }
 
-    fn get(&self, key: &LoweringCacheKey) -> Option<ErasedParse> {
+    fn get(&self, key: &LoweringCacheKey) -> Option<ParsedFile<C::FileData>> {
         self.shard_for(key).lock().get(key).cloned()
     }
 
-    fn put(&self, key: LoweringCacheKey, value: ErasedParse) {
+    fn put(&self, key: LoweringCacheKey, value: ParsedFile<C::FileData>) {
         let mut guard = self.shard_for(&key).lock();
         guard.put(key, value);
     }
 
     pub(crate) fn lower<B: AsRef<[u8]>>(
         &self,
-        registry: &'static Registry,
+        registry: &'static Registry<C>,
         path: &RepoPath,
         id: Option<ContentId>,
         read: impl FnOnce() -> Result<B>,
-    ) -> Result<Option<ErasedParse>> {
+    ) -> Result<Option<ParsedFile<C::FileData>>> {
         let Some(meta) = registry.language_for_path(path.as_ref()) else {
             return Ok(None);
         };

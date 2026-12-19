@@ -8,8 +8,7 @@ use serde_json::Value;
 
 use ael_ast::RepoPath;
 use ael_ast::core::{
-    CoreBuildUnit, ModelLoad, NameCandidate, ProjectModel, ProjectModelId, RegistryBuilder,
-    UnitInclusion,
+    CoreBuildUnit, ModelLoad, NameCandidate, ProjectModel, ProjectModelId, UnitInclusion,
 };
 use ael_ast::project_model::{
     LoadInput,
@@ -21,10 +20,8 @@ pub const VALUE_FIELDS: &[&str] = &["source", "module", "main", "types"];
 pub const TYPE_FIELDS: &[&str] = &["types", "typings", "source", "module", "main"];
 
 pub const NPM_MODEL_ID: ProjectModelId = ProjectModelId::new("npm");
-pub fn register(b: &mut RegistryBuilder) {
-    b.shared_model(NpmModel);
-}
 
+#[derive(Clone, Default)]
 pub struct NpmModel;
 /// Parsed metadata and raw JSON from an indexed `package.json` manifest.
 #[derive(Debug, Default, Clone, PartialEq, Eq, serde::Serialize)]
@@ -189,6 +186,7 @@ impl NpmData {
 
 impl ProjectModel for NpmModel {
     type Loaded = NpmData;
+    type FileCache = ();
     fn id(&self) -> ProjectModelId {
         NPM_MODEL_ID
     }

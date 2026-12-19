@@ -4,8 +4,9 @@ use std::collections::BTreeSet;
 use std::path::Path;
 
 use ael_ast::paths::{enclosing_dirs, escape_glob_path};
-use ael_ast::{DirSource, EffectiveConventions, IgnoreFilter, RepoPath, SourceSet, SymbolIndex};
+use ael_ast::{DirSource, EffectiveConventions, IgnoreFilter, RepoPath, SourceSet};
 use ael_kcl::{InitReport, init_workspace};
+use ael_langs::SymbolIndex;
 use ael_model::PackId;
 use anyhow::Result;
 
@@ -34,7 +35,8 @@ pub fn collect_auto_ignores(repo_root: &Path, extra_ignores: &[String]) -> Resul
 fn discover(repo_root: &Path, extra_ignores: &[String]) -> Result<(Vec<String>, SymbolIndex)> {
     let config = crate::session::discovery_config(repo_root)?;
     let source = crate::GitRepo::new(repo_root).worktree_source()?;
-    let (index, files) = SymbolIndex::manifests_from_source(&source, &config)?;
+    let (index, files) =
+        SymbolIndex::manifests_from_source(&source, &config, ael_langs::builtins())?;
     let sources = files.paths().filter(|file| index.is_enabled_source(file));
     let ignores = collect_with_conventions(repo_root, sources, index.conventions(), extra_ignores);
     Ok((ignores, index))

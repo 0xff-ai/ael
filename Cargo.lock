@@ -278,6 +278,7 @@ dependencies = [
  "ael-lang-rust",
  "ael-lang-solidity",
  "ael-lang-typescript",
+ "ael-project-npm",
  "ael-testkit",
  "anyhow",
  "blake3",

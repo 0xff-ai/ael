@@ -29,7 +29,7 @@
         "crates::ael-langs::tests::architecture_guard::language_boundaries_and_pack_crate_isolation": {
           "file": "crates/ael-langs/tests/architecture_guard.rs",
           "signature_hash": "ec54127c7450ba639a381304a257ddfe8028b1815c843b9f45de29c0388ad39a",
-          "body_hash": "acd5acf6d341784b532f84682c213de2475f304792b730b639e62556bc8ad0df"
+          "body_hash": "0caabd1679d7a5fbabd4d15f5e01204ada091da15f4e69a40ff0d8f440122219"
         }
       }
     },
@@ -122,11 +122,11 @@
       "signatures": {
         "crates::ael-ast::src::index::SymbolIndex::build_from_source": {
           "file": "crates/ael-ast/src/index.rs",
-          "signature_hash": "f5eecd10ef7c5163baaa0cbbeb3ad98b95a97bf9c2c7fda9e5d184d8d5d8967d"
+          "signature_hash": "4c634c9e8f40c5fa5902f4550e12dfcac270772aa7f742eff42966cacc523c75"
         },
-        "crates::ael-ast::src::index::SymbolIndex::build_with_config": {
+        "crates::ael-ast::src::index::SymbolIndex::build_with_registry": {
           "file": "crates/ael-ast/src/index.rs",
-          "signature_hash": "96be59698f983d57ccff18e59c6115311af938c183440c213e27f9ce3711c054"
+          "signature_hash": "8adbddd2d9dfd5796da48e12582b243d6e270e092d1aa39d0ae533e0c6fe3c12"
         },
         "crates::ael-ast::src::index::SymbolIndex::resolve_import": {
           "file": "crates/ael-ast/src/index.rs",

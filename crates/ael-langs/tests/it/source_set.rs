@@ -1,6 +1,5 @@
-use ael_ast::{
-    ContentId, DirSource, LoweringCache, ProbeStatus, RepoPath, SourceEntry, SourceSet, SymbolIndex,
-};
+use ael_ast::{ContentId, DirSource, ProbeStatus, RepoPath, SourceEntry, SourceSet};
+use ael_langs::{LoweringCache, SymbolIndex};
 use anyhow::Result;
 use std::sync::atomic::{AtomicUsize, Ordering};
 

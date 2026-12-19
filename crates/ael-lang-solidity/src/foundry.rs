@@ -11,7 +11,9 @@ use ael_ast::project_model::{
 use super::join;
 
 pub const FOUNDRY_MODEL_ID: ProjectModelId = ProjectModelId::new("foundry");
-pub(crate) struct FoundryModel;
+
+#[derive(Clone, Default)]
+pub struct FoundryModel;
 #[derive(Default, Debug, PartialEq, Eq, serde::Serialize)]
 pub struct FoundryData {
     pub(crate) projects: BTreeMap<String, FoundryManifest>,
@@ -20,6 +22,7 @@ pub struct FoundryData {
 
 impl ProjectModel for FoundryModel {
     type Loaded = FoundryData;
+    type FileCache = ();
     fn id(&self) -> ProjectModelId {
         FOUNDRY_MODEL_ID
     }

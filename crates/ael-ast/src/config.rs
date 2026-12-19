@@ -1,6 +1,7 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
-use crate::{EnabledLanguages, IgnoreFilter, LanguageId, Registry, RepoPath};
+use crate::core::{CatalogSchema, EnabledCatalog};
+use crate::{EnabledLanguages, IgnoreFilter, LanguageId, RepoPath};
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum SourceRootError {
@@ -87,13 +88,12 @@ pub fn validate_source_roots(
     use SourceRootError::*;
     let mut result = SourceRootValidation::default();
     for (resolver, entries) in raw {
-        let Some(id) = enabled.registry.language_id(resolver) else {
+        let Some(meta) = enabled.catalog.registered_meta(resolver) else {
             result.errors.push(UnknownResolver {
                 resolver: resolver.clone(),
             });
             continue;
         };
-        let meta = enabled.registry.meta(id).unwrap();
         let id = meta.id;
         if !meta.accepts_source_roots || !enabled.contains(id) {
             let resolver = resolver.clone();
@@ -137,24 +137,31 @@ pub struct IndexConfig {
 }
 
 impl IndexConfig {
-    pub fn new(registry: &'static Registry) -> Self {
+    pub fn new(schema: &CatalogSchema) -> Self {
+        let mut ids = BTreeSet::new();
+        for &meta in &schema.languages {
+            if meta.is_default_enabled() {
+                ids.insert(meta.id);
+            }
+        }
+        let catalog = select_catalog(schema, ids);
         Self {
             ignore: IgnoreFilter::default(),
-            languages: registry.default_languages(),
+            languages: EnabledLanguages { catalog },
             source_roots: ValidatedSourceRoots::default(),
             track_assets: Vec::new(),
         }
     }
 
-    pub fn from_ignore_filter_in(registry: &'static Registry, ignore: IgnoreFilter) -> Self {
+    pub fn from_ignore_filter_in(schema: &CatalogSchema, ignore: IgnoreFilter) -> Self {
         Self {
             ignore,
-            ..Self::new(registry)
+            ..Self::new(schema)
         }
     }
 
-    pub fn from_ignore_patterns_in(registry: &'static Registry, patterns: &[String]) -> Self {
-        Self::from_ignore_filter_in(registry, IgnoreFilter::new(patterns.iter().cloned()))
+    pub fn from_ignore_patterns_in(schema: &CatalogSchema, patterns: &[String]) -> Self {
+        Self::from_ignore_filter_in(schema, IgnoreFilter::new(patterns.iter().cloned()))
     }
 
     /// Apply a comparison target's ignore policy while retaining this revision's other settings.
@@ -176,10 +183,6 @@ impl IndexConfig {
 
     pub fn languages(&self) -> &EnabledLanguages {
         &self.languages
-    }
-
-    pub fn registry(&self) -> &'static Registry {
-        self.languages.registry()
     }
 
     pub fn source_roots(&self) -> &ValidatedSourceRoots {
@@ -214,7 +217,7 @@ impl IndexConfig {
     /// Identify an index scope independently of its source tree or Git object ID.
     pub fn fingerprint(&self) -> [u8; 32] {
         let mut digest = StableDigest::default();
-        digest.field(&self.languages.registry.fingerprint());
+        digest.field(&self.languages.catalog.registry_fingerprint);
         digest.strings(self.ignore.patterns().iter().map(String::as_str));
         digest.strings(self.languages.languages().iter().map(|lang| lang.as_str()));
         digest.count(self.source_roots.0.len());
@@ -225,6 +228,10 @@ impl IndexConfig {
         digest.strings(self.track_assets.iter().map(String::as_str));
         digest.finish()
     }
+}
+
+fn select_catalog(schema: &CatalogSchema, ids: BTreeSet<LanguageId>) -> EnabledCatalog {
+    crate::core::select_enabled(schema, ids).expect("valid catalog schema")
 }
 
 // Prefix both collections and individual values so adjacent fields cannot alias.
@@ -261,28 +268,8 @@ impl StableDigest {
 
 #[cfg(test)]
 mod tests {
-    use std::sync::LazyLock;
-
     use super::*;
-    use crate::{
-        CoreLanguageConventions, Extracted, Language, LanguageCapabilities, LanguageMaturity,
-        LanguageMeta, RegistryBuilder,
-    };
-
-    struct DummyLang(&'static LanguageMeta);
-    impl Language for DummyLang {
-        type FileData = ();
-        type State = ();
-        fn meta(&self) -> &'static LanguageMeta {
-            self.0
-        }
-        fn grammar(&self, _: &std::path::Path) -> tree_sitter::Language {
-            unimplemented!("config tests never parse files")
-        }
-        fn extract(&self, _: &RepoPath, _: &str, _: &tree_sitter::Tree) -> Extracted<()> {
-            unimplemented!("config tests never parse files")
-        }
-    }
+    use crate::{CoreLanguageConventions, LanguageCapabilities, LanguageMaturity, LanguageMeta};
 
     const fn dummy_meta(
         id: &'static str,
@@ -316,20 +303,28 @@ mod tests {
     static RUST_META: LanguageMeta = dummy_meta("rust", &["rs"], false);
     static PY_META: LanguageMeta = dummy_meta("python", &["py"], true);
     static C_META: LanguageMeta = dummy_meta("c", &["c", "h"], true);
-    static TEST_REG: LazyLock<Registry> = LazyLock::new(|| {
-        let mut b = RegistryBuilder::new();
-        b.language(DummyLang(&RUST_META));
-        b.language(DummyLang(&PY_META));
-        b.language(DummyLang(&C_META));
-        b.build()
-    });
+
+    fn test_schema() -> CatalogSchema {
+        let languages = vec![&RUST_META, &PY_META, &C_META];
+        let language_models = BTreeMap::new();
+        let manifests = Vec::new();
+        let fingerprint = crate::core::hash_schema(&languages, &language_models, &manifests);
+        CatalogSchema {
+            languages,
+            language_models,
+            manifests,
+            fingerprint,
+        }
+    }
 
     #[test]
     fn fingerprint_tracks_scope_and_root_order() {
-        let base = IndexConfig::new(&TEST_REG);
-        let rust = TEST_REG
-            .select_languages([LanguageId::new("rust")].into())
-            .unwrap();
+        let schema = test_schema();
+        let base = IndexConfig::new(&schema);
+        let rust = EnabledLanguages {
+            catalog: crate::core::select_enabled(&schema, [LanguageId::new("rust")].into())
+                .unwrap(),
+        };
         let limited = base.clone().with_languages(rust);
         let ignored = limited.with_ignore(IgnoreFilter::new(["src/**".into()]));
         let tracked = limited.clone().with_track_assets(vec!["src/**".into()]);

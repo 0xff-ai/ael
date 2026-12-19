@@ -1,15 +1,15 @@
-//! Language-blind project-model trait, per-file memoized manifest store, and transitive reference closure.
-use itertools::Itertools;
+//! Typed project-model contract, per-file memoized manifest store, and transitive closure helpers.
 
-use std::any::{Any, TypeId};
 use std::collections::{BTreeMap, BTreeSet, VecDeque, btree_map::Entry};
 use std::sync::{Arc, OnceLock};
 
+use itertools::Itertools;
 use serde::Serialize;
 
 use crate::RepoPath;
-use crate::core::id::{LanguageId, ProjectModelId};
+use crate::core::id::ProjectModelId;
 use crate::paths::in_repo_scope;
+
 #[derive(Debug, Clone, Copy)]
 pub enum ManifestPattern {
     Exact(&'static str),
@@ -35,6 +35,7 @@ impl ManifestPattern {
 }
 
 pub type ManifestSet = BTreeMap<RepoPath, Arc<[u8]>>;
+
 pub struct LoadInput<'a> {
     pub manifests: &'a ManifestSet,
 }
@@ -179,18 +180,30 @@ impl<T> ModelLoad<T> {
             .insert(path, ManifestStatus::Rejected { reason });
     }
 }
+
 /// Per-file memoized manifest bytes + lazy typed parse cell, shared across cloned snapshots
 /// until that specific path's bytes change.
-#[derive(Clone, Default)]
-pub struct ManifestFiles(BTreeMap<RepoPath, Arc<ManifestCell>>);
+pub struct ManifestFiles<T = ()>(BTreeMap<RepoPath, Arc<ManifestCell<T>>>);
 
-struct ManifestCell {
-    bytes: Arc<[u8]>,
-    references: Vec<RepoPath>,
-    parsed: OnceLock<Box<dyn Any + Send + Sync>>,
+impl<T> Clone for ManifestFiles<T> {
+    fn clone(&self) -> Self {
+        Self(self.0.clone())
+    }
 }
 
-impl ManifestFiles {
+impl<T> Default for ManifestFiles<T> {
+    fn default() -> Self {
+        Self(BTreeMap::new())
+    }
+}
+
+struct ManifestCell<T> {
+    bytes: Arc<[u8]>,
+    references: Vec<RepoPath>,
+    parsed: OnceLock<T>,
+}
+
+impl<T> ManifestFiles<T> {
     pub fn is_empty(&self) -> bool {
         self.0.is_empty()
     }
@@ -202,22 +215,21 @@ impl ManifestFiles {
     }
 
     /// Memoize a per-file parse result `T` across clones until `path` is replaced or removed.
-    pub fn get_or_parse_all<T: Send + Sync + 'static>(
+    pub fn get_or_parse_all(
         &self,
         parse: impl Fn(&RepoPath, &[u8]) -> T,
     ) -> impl Iterator<Item = (&RepoPath, &T)> {
         self.0.iter().map(move |(path, cell)| {
-            let value = cell
-                .parsed
-                .get_or_init(|| Box::new(parse(path, &cell.bytes)));
-            (path, value.downcast_ref().unwrap())
+            let value = cell.parsed.get_or_init(|| parse(path, &cell.bytes));
+            (path, value)
         })
     }
 }
 
-/// Pure, bytes-only ecosystem manifest reader with zero knowledge of concrete languages in `core/`.
-pub trait ProjectModel: Send + Sync + 'static {
+/// Pure, bytes-only ecosystem manifest reader with zero type erasure.
+pub trait ProjectModel: Default + Clone + Send + Sync + 'static {
     type Loaded: serde::Serialize + Send + Sync + 'static;
+    type FileCache: Send + Sync + 'static;
 
     fn id(&self) -> ProjectModelId;
 
@@ -228,14 +240,14 @@ pub trait ProjectModel: Send + Sync + 'static {
 
     fn manifests(&self) -> &'static [ManifestPattern];
 
-    /// Additional relative manifest/config files transitively referenced by `path`
+    /// Additional relative manifest/config files transitively referenced by `path`.
     fn referenced_manifests(&self, _path: &RepoPath, _bytes: &[u8]) -> Vec<RepoPath> {
         Vec::new()
     }
 
     fn load(&self, input: &LoadInput<'_>) -> ModelLoad<Self::Loaded>;
 
-    fn load_files(&self, files: &ManifestFiles) -> ModelLoad<Self::Loaded> {
+    fn load_files(&self, files: &ManifestFiles<Self::FileCache>) -> ModelLoad<Self::Loaded> {
         let manifests = files
             .0
             .iter()
@@ -263,313 +275,141 @@ pub trait ProjectModel: Send + Sync + 'static {
     }
 }
 
-/// Neutral container of registered [`ProjectModel`] slots, transitive referenced-manifest
-/// tracking, and capability-scoped typed access.
-#[derive(Default, Clone)]
-pub struct ProjectModels {
-    slots: BTreeMap<ProjectModelId, ModelSlot>,
-    types: BTreeMap<TypeId, ProjectModelId>,
-    // A referenced file can arrive before the primary that owns it.
-    sources: ManifestSet,
+/// Strongly typed, zero-erasure state slot for a single [`ProjectModel`].
+pub struct ModelSlot<M: ProjectModel> {
+    model: M,
+    files: ManifestFiles<M::FileCache>,
+    wanted: BTreeSet<RepoPath>,
+    loaded: OnceLock<Arc<ModelLoad<M::Loaded>>>,
 }
 
-impl ProjectModels {
-    pub(crate) fn root_filenames(&self) -> BTreeSet<&'static str> {
-        self.slots
-            .values()
-            .flat_map(|slot| slot.reader.patterns())
-            .filter_map(|pattern| match *pattern {
-                ManifestPattern::Exact(name) | ManifestPattern::RootExact(name) => Some(name),
-                ManifestPattern::PrefixSuffix { .. } => None,
-            })
+impl<M: ProjectModel> Clone for ModelSlot<M> {
+    fn clone(&self) -> Self {
+        Self {
+            model: self.model.clone(),
+            files: self.files.clone(),
+            wanted: self.wanted.clone(),
+            loaded: self.loaded.clone(),
+        }
+    }
+}
+
+impl<M: ProjectModel> Default for ModelSlot<M> {
+    fn default() -> Self {
+        Self::new(M::default())
+    }
+}
+
+impl<M: ProjectModel> ModelSlot<M> {
+    pub fn new(model: M) -> Self {
+        Self {
+            model,
+            files: ManifestFiles::default(),
+            wanted: BTreeSet::new(),
+            loaded: OnceLock::new(),
+        }
+    }
+
+    pub fn id(&self) -> ProjectModelId {
+        self.model.id()
+    }
+
+    pub fn patterns(&self) -> &'static [ManifestPattern] {
+        self.model.manifests()
+    }
+
+    pub fn primary(&self, path: &str) -> bool {
+        self.model.manifests().iter().any(|pat| pat.matches(path))
+    }
+
+    pub fn matches(&self, path: &str) -> bool {
+        self.primary(path) || self.wanted.contains(path)
+    }
+
+    pub fn references(&self, path: &RepoPath, bytes: &[u8]) -> Vec<RepoPath> {
+        self.model
+            .referenced_manifests(path, bytes)
+            .into_iter()
+            .filter(|p| in_repo_scope(p))
             .collect()
     }
 
-    pub(super) fn hash_schema(&self, h: &mut blake3::Hasher) {
-        for (id, s) in &self.slots {
-            h.update(format!("{id:?}{:?}", s.reader.patterns()).as_bytes());
+    pub fn loaded(&self) -> &ModelLoad<M::Loaded> {
+        self.loaded
+            .get_or_init(|| Arc::new(self.model.load_files(&self.files)))
+            .as_ref()
+    }
+
+    pub fn insert_manifest(&mut self, sources: &ManifestSet, path: &RepoPath) -> bool {
+        if !self.matches(path) {
+            return false;
         }
-    }
-    pub fn register<M: ProjectModel>(&mut self, model: M) {
-        let id = model.id();
-        let ty = TypeId::of::<M>();
-        assert!(
-            !self.contains(id) && !self.types.contains_key(&ty),
-            "duplicate model {id}"
-        );
-        self.types.insert(ty, id);
-        self.slots.insert(
-            id,
-            ModelSlot {
-                reader: Arc::new(model),
-                files: ManifestFiles::default(),
-                wanted: BTreeSet::new(),
-                loaded: OnceLock::new(),
-            },
-        );
-    }
-
-    /// Repeated registrations must agree on both model type and ID.
-    pub fn register_shared<M: ProjectModel>(&mut self, model: M) {
-        if let Some(id) = self.types.get(&TypeId::of::<M>()) {
-            assert_eq!(*id, model.id());
-        } else {
-            self.register(model);
-        }
-    }
-
-    pub fn matches_manifest(&self, path: &str) -> bool {
-        self.slots.values().any(|slot| slot.primary(path))
-    }
-
-    pub fn contains(&self, id: ProjectModelId) -> bool {
-        self.slots.contains_key(&id)
-    }
-
-    pub fn matches(&self, id: ProjectModelId, path: &str) -> bool {
-        self.slots
-            .get(&id)
-            .is_some_and(|s| s.primary(path) || s.wanted.contains(path))
-    }
-
-    /// Compute the transitive closure of primary + `referenced_manifests` across `enabled` models
-    /// over an arbitrary path/byte supplier, restricted to `in_repo_scope` paths.
-    pub fn discover_closure<'a, E>(
-        &self,
-        enabled: &BTreeSet<ProjectModelId>,
-        candidates: impl IntoIterator<Item = &'a RepoPath>,
-        mut read_bytes: impl FnMut(&RepoPath) -> Result<Vec<u8>, E>,
-    ) -> Result<BTreeMap<RepoPath, BTreeSet<ProjectModelId>>, E> {
-        let paths: BTreeSet<_> = candidates.into_iter().collect();
-        let mut result = BTreeMap::<RepoPath, BTreeSet<ProjectModelId>>::new();
-        let mut cache = BTreeMap::new();
-        for &id in enabled {
-            let s = &self.slots[&id];
-            let mut queue: VecDeque<_> = paths.iter().copied().filter(|p| s.primary(p)).collect();
-            while let Some(p) = queue.pop_front() {
-                if !result.entry(p.clone()).or_default().insert(id) {
-                    continue;
-                }
-                let bytes = match cache.entry(p) {
-                    Entry::Vacant(e) => e.insert(read_bytes(p)?),
-                    Entry::Occupied(e) => e.into_mut(),
-                };
-                queue.extend(
-                    s.reader
-                        .references(p, bytes)
-                        .iter()
-                        .filter_map(|child| paths.get(child).copied()),
-                );
-            }
-        }
-        Ok(result)
-    }
-
-    pub fn insert_manifest(
-        &mut self,
-        enabled: &BTreeSet<ProjectModelId>,
-        path: RepoPath,
-        bytes: Arc<[u8]>,
-    ) -> BTreeSet<ProjectModelId> {
-        let mut changed = BTreeSet::new();
-        self.sources.insert(path.clone(), bytes);
-        for &id in enabled {
-            let s = self.slots.get_mut(&id).unwrap();
-            if !s.primary(&path) && !s.wanted.contains(&path) {
+        let replacing = self.files.0.contains_key(path);
+        let mut changed = false;
+        let mut queue = vec![path.clone()];
+        while let Some(p) = queue.pop() {
+            let Some(bytes) = sources.get(&p) else {
+                continue;
+            };
+            if self
+                .files
+                .0
+                .get(&p)
+                .is_some_and(|cell| cell.bytes == *bytes)
+            {
                 continue;
             }
-            let replacing = s.files.0.contains_key(&path);
-            let mut queue = vec![path.clone()];
-            while let Some(p) = queue.pop() {
-                let Some(bytes) = self.sources.get(&p) else {
-                    continue;
-                };
-                if s.files.0.get(&p).is_some_and(|cell| cell.bytes == *bytes) {
-                    continue;
-                }
-                let refs = s.reader.references(&p, bytes);
-                queue.extend_from_slice(&refs);
-                s.wanted.extend(refs.iter().cloned());
-                s.files.0.insert(
-                    p,
-                    Arc::new(ManifestCell {
-                        bytes: bytes.clone(),
-                        references: refs,
-                        parsed: OnceLock::new(),
-                    }),
-                );
-                changed.insert(id);
-            }
-            if changed.contains(&id) {
-                s.loaded.take();
-                if replacing {
-                    s.prune();
-                }
+            let refs = self.references(&p, bytes);
+            queue.extend_from_slice(&refs);
+            self.wanted.extend(refs.iter().cloned());
+            self.files.0.insert(
+                p,
+                Arc::new(ManifestCell {
+                    bytes: bytes.clone(),
+                    references: refs,
+                    parsed: OnceLock::new(),
+                }),
+            );
+            changed = true;
+        }
+        if changed {
+            self.loaded.take();
+            if replacing {
+                self.prune();
             }
         }
         changed
     }
 
-    pub fn remove_manifest(
-        &mut self,
-        enabled: &BTreeSet<ProjectModelId>,
-        path: &str,
-    ) -> BTreeSet<ProjectModelId> {
-        self.sources.remove(path);
-        enabled
-            .iter()
-            .filter_map(|&id| {
-                let slot = self.slots.get_mut(&id)?;
-                slot.files.0.remove(path)?;
-                slot.loaded.take();
-                slot.prune();
-                Some(id)
-            })
-            .collect()
-    }
-
-    pub fn fingerprint(&self, id: ProjectModelId) -> [u8; 32] {
-        let s = &self.slots[&id];
-        s.reader.digest(s.loaded())
-    }
-
-    fn enabled<'a>(
-        &'a self,
-        ids: &'a BTreeSet<ProjectModelId>,
-    ) -> impl Iterator<Item = &'a ModelSlot> {
-        ids.iter().map(|id| &self.slots[id])
-    }
-
-    pub fn project_name(&self, enabled: &BTreeSet<ProjectModelId>) -> Option<String> {
-        self.enabled(enabled)
-            .filter_map(|slot| slot.reader.name(slot.loaded()))
-            .min_by_key(|c| c.priority)
-            .map(|c| c.name)
-    }
-
-    pub fn build_units(
-        &self,
-        enabled: &BTreeSet<ProjectModelId>,
-        has_production_descendant: impl Fn(&str) -> bool,
-    ) -> Vec<CoreBuildUnit> {
-        self.enabled(enabled)
-            .flat_map(|slot| slot.reader.units(slot.loaded()))
-            .filter(|u| u.inclusion == UnitInclusion::Always || has_production_descendant(&u.root))
-            .collect()
-    }
-
-    pub fn scoped<'a>(
-        &'a self,
-        owner: LanguageId,
-        allowed: &'static [ProjectModelId],
-    ) -> ScopedModels<'a> {
-        ScopedModels {
-            models: self,
-            owner,
-            allowed,
+    pub fn remove_manifest(&mut self, path: &str) -> bool {
+        if self.files.0.remove(path).is_none() {
+            return false;
         }
+        self.loaded.take();
+        self.prune();
+        true
     }
 
-    pub fn conventions_for<'a>(
-        &'a self,
-        enabled: &'a BTreeSet<ProjectModelId>,
-    ) -> impl Iterator<Item = Conventions> + 'a {
-        self.enabled(enabled)
-            .map(|slot| slot.reader.conventions(slot.loaded()))
+    pub fn fingerprint(&self) -> [u8; 32] {
+        self.model.fingerprint(self.loaded())
     }
 
-    pub fn issues_for<'a>(
-        &'a self,
-        enabled: &'a BTreeSet<ProjectModelId>,
-    ) -> impl Iterator<Item = &'a ManifestIssue> + 'a {
-        self.enabled(enabled)
-            .flat_map(|slot| slot.reader.issues(slot.loaded()))
+    pub fn project_name(&self) -> Option<NameCandidate> {
+        self.model.project_name(self.loaded())
     }
 
-    pub fn same_state(&self, other: &Self, enabled: &BTreeSet<ProjectModelId>) -> bool {
-        enabled
-            .iter()
-            .all(|&id| self.fingerprint(id) == other.fingerprint(id))
+    pub fn build_units(&self) -> Vec<CoreBuildUnit> {
+        self.model.build_units(self.loaded())
     }
-}
 
-/// Capability-checked model reader enforcing that a [`Language`] only reads models declared in `Language::models()`.
-#[derive(Clone, Copy)]
-pub struct ScopedModels<'a> {
-    models: &'a ProjectModels,
-    owner: LanguageId,
-    allowed: &'static [ProjectModelId],
-}
+    pub fn conventions(&self) -> Conventions {
+        self.model.conventions(self.loaded())
+    }
 
-impl<'a> ScopedModels<'a> {
-    pub fn get<M: ProjectModel>(&self) -> &'a ModelLoad<M::Loaded> {
-        let id = self.models.types[&TypeId::of::<M>()];
-        assert!(
-            self.allowed.contains(&id),
-            "{} accessed undeclared model {id}",
-            self.owner
-        );
-        self.models.slots[&id].loaded().downcast_ref().unwrap()
+    pub fn issues(&self) -> &[ManifestIssue] {
+        &self.loaded().issues
     }
-}
 
-type Value = dyn Any + Send + Sync;
-trait Reader: Send + Sync {
-    fn patterns(&self) -> &'static [ManifestPattern];
-    fn references(&self, path: &RepoPath, bytes: &[u8]) -> Vec<RepoPath>;
-    fn read(&self, files: &ManifestFiles) -> Arc<Value>;
-    fn digest(&self, v: &Value) -> [u8; 32];
-    fn units(&self, v: &Value) -> Vec<CoreBuildUnit>;
-    fn name(&self, v: &Value) -> Option<NameCandidate>;
-    fn conventions(&self, v: &Value) -> Conventions;
-    fn issues<'a>(&self, v: &'a Value) -> &'a [ManifestIssue];
-}
-impl<M: ProjectModel> Reader for M {
-    fn patterns(&self) -> &'static [ManifestPattern] {
-        self.manifests()
-    }
-    fn references(&self, path: &RepoPath, bytes: &[u8]) -> Vec<RepoPath> {
-        self.referenced_manifests(path, bytes)
-            .into_iter()
-            .filter(|p| crate::paths::in_repo_scope(p))
-            .collect()
-    }
-    fn read(&self, files: &ManifestFiles) -> Arc<Value> {
-        Arc::new(self.load_files(files))
-    }
-    fn digest(&self, v: &Value) -> [u8; 32] {
-        self.fingerprint(v.downcast_ref().unwrap())
-    }
-    fn units(&self, v: &Value) -> Vec<CoreBuildUnit> {
-        self.build_units(v.downcast_ref().unwrap())
-    }
-    fn name(&self, v: &Value) -> Option<NameCandidate> {
-        self.project_name(v.downcast_ref().unwrap())
-    }
-    fn conventions(&self, v: &Value) -> Conventions {
-        ProjectModel::conventions(self, v.downcast_ref().unwrap())
-    }
-    fn issues<'a>(&self, v: &'a Value) -> &'a [ManifestIssue] {
-        &v.downcast_ref::<ModelLoad<M::Loaded>>().unwrap().issues
-    }
-}
-
-#[derive(Clone)]
-struct ModelSlot {
-    reader: Arc<dyn Reader>,
-    files: ManifestFiles,
-    wanted: BTreeSet<RepoPath>,
-    loaded: OnceLock<Arc<Value>>,
-}
-impl ModelSlot {
-    fn primary(&self, p: &str) -> bool {
-        self.reader.patterns().iter().any(|pat| pat.matches(p))
-    }
-    fn loaded(&self) -> &Value {
-        self.loaded
-            .get_or_init(|| self.reader.read(&self.files))
-            .as_ref()
-    }
     // Recompute reachability from roots so disconnected cycles cannot retain themselves.
     fn prune(&mut self) {
         let mut pending = self
@@ -589,4 +429,40 @@ impl ModelSlot {
         }
         self.files.0.retain(|p, _| self.wanted.contains(p));
     }
+}
+
+/// Compute the transitive closure of primary + `referenced_manifests` across `enabled` models
+/// over an arbitrary path/byte supplier, restricted to `in_repo_scope` paths.
+pub fn discover_model_closure<'a, E>(
+    enabled: &BTreeSet<ProjectModelId>,
+    candidates: impl IntoIterator<Item = &'a RepoPath>,
+    matches: impl Fn(ProjectModelId, &str) -> bool,
+    references: impl Fn(ProjectModelId, &RepoPath, &[u8]) -> Vec<RepoPath>,
+    mut read_bytes: impl FnMut(&RepoPath) -> Result<Vec<u8>, E>,
+) -> Result<BTreeMap<RepoPath, BTreeSet<ProjectModelId>>, E> {
+    let paths: BTreeSet<_> = candidates.into_iter().collect();
+    let mut result = BTreeMap::<RepoPath, BTreeSet<ProjectModelId>>::new();
+    let mut cache = BTreeMap::new();
+    for &id in enabled {
+        let mut queue: VecDeque<_> = paths
+            .iter()
+            .copied()
+            .filter(|p| matches(id, p.as_str()))
+            .collect();
+        while let Some(p) = queue.pop_front() {
+            if !result.entry(p.clone()).or_default().insert(id) {
+                continue;
+            }
+            let bytes = match cache.entry(p) {
+                Entry::Vacant(e) => e.insert(read_bytes(p)?),
+                Entry::Occupied(e) => e.into_mut(),
+            };
+            queue.extend(
+                references(id, p, bytes)
+                    .iter()
+                    .filter_map(|child| paths.get(child).copied()),
+            );
+        }
+    }
+    Ok(result)
 }

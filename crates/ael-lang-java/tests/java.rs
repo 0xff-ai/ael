@@ -1,17 +1,14 @@
-use std::{path::Path, sync::LazyLock};
+use std::path::Path;
 
-use ael_ast::{DeclKind, IndexConfig, Registry, RegistryBuilder, SymbolIndex};
+use ael_ast::{DeclKind, IndexConfig};
 use ael_testkit::TestRepo;
 
-static REGISTRY: LazyLock<Registry> = LazyLock::new(|| {
-    let mut b = RegistryBuilder::new();
-    ael_lang_java::register(&mut b);
-    b.build()
-});
+type SymbolIndex = ael_ast::SymbolIndex<ael_ast::SinglePack<ael_lang_java::JavaLang>>;
 
 fn java_config(ignore: &[String]) -> IndexConfig {
-    IndexConfig::from_ignore_patterns_in(&REGISTRY, ignore)
-        .with_languages(REGISTRY.bind_languages(&["java".into()].into()).unwrap())
+    let reg = ael_lang_java::registry();
+    reg.config_from_ignore_patterns(ignore)
+        .with_languages(reg.bind_languages(&["java".into()].into()).unwrap())
 }
 
 fn targets(index: &SymbolIndex, file: &str) -> Vec<Vec<String>> {
@@ -27,7 +24,7 @@ fn provider_changes(
     caller: &str,
     changes: &[(&str, Option<&str>)],
 ) {
-    let cold = || SymbolIndex::build_with_config(repo.root(), config);
+    let cold = || SymbolIndex::build_with_registry(repo.root(), config, ael_lang_java::registry());
     let mut index = cold();
     let routes = |i: &SymbolIndex| {
         i.file_imports(caller)
@@ -85,7 +82,8 @@ public class Service {
 }"#;
     let repo = TestRepo::non_git();
     repo.write("Other.java", source);
-    let index = SymbolIndex::build_with_config(repo.root(), &java_config(&[]));
+    let index =
+        SymbolIndex::build_with_registry(repo.root(), &java_config(&[]), ael_lang_java::registry());
     use DeclKind::*;
     let mut declarations = index
         .file("Other.java")
@@ -140,7 +138,7 @@ fn java_signatures_and_constructor_scope() {
  """;
 }"#;
     let signature = |src: &str| {
-        let syms = REGISTRY.extract_symbols(path, src);
+        let syms = ael_lang_java::registry().extract_symbols(path, src);
         let method = syms.iter().find(|s| s.qualified == "Service::get").unwrap();
         method.signature().unwrap().to_owned()
     };
@@ -158,14 +156,15 @@ fn java_signatures_and_constructor_scope() {
     ] {
         assert_ne!(original, signature(&source.replace(from, to)));
     }
-    let labels = REGISTRY.extract_labels(path, source);
+    let labels = ael_lang_java::registry().extract_labels(path, source);
     assert_eq!(labels.len(), 2);
-    let changed = REGISTRY.extract_labels(path, &body);
+    let changed = ael_lang_java::registry().extract_labels(path, &body);
     assert_eq!(labels[0].scope_hash, changed[0].scope_hash);
     assert_ne!(labels[1].scope_hash, changed[1].scope_hash);
     assert_ne!(
         labels[0].scope_hash,
-        REGISTRY.extract_labels(path, &source.replace("init()", "reset()"))[0].scope_hash
+        ael_lang_java::registry().extract_labels(path, &source.replace("init()", "reset()"))[0]
+            .scope_hash
     );
 }
 
@@ -195,7 +194,8 @@ import org.springframework.stereotype.Controller;
             "package com.acme.internal; class Helper {}",
         )
         .write("core/src/test/java/Store.java", SOURCE);
-    let index = SymbolIndex::build_with_config(repo.root(), &java_config(&[]));
+    let index =
+        SymbolIndex::build_with_registry(repo.root(), &java_config(&[]), ael_lang_java::registry());
     let files = targets(&index, APP);
     assert_eq!(files.len(), 6);
     assert!(files[..4].iter().all(|v| v == &[STORE]));
@@ -258,16 +258,22 @@ fn explicit_imports_can_target_package_local_types() {
     )
     .write("lib/Local.java", "package app; class Local {}");
     assert!(
-        !SymbolIndex::build_with_config(repo.root(), &IndexConfig::new(&REGISTRY)).has_source()
+        !SymbolIndex::build_with_registry(
+            repo.root(),
+            &ael_lang_java::registry().default_config(),
+            ael_lang_java::registry(),
+        )
+        .has_source()
     );
-    let index = SymbolIndex::build_with_config(repo.root(), &java_config(&[]));
+    let index =
+        SymbolIndex::build_with_registry(repo.root(), &java_config(&[]), ael_lang_java::registry());
     let import = index.file_imports("app/Client.java").next().unwrap();
     assert_eq!(index.resolve_import_targets(import), ["lib/Local.java"]);
 }
 
 #[test]
 fn java_providers() {
-    let mut i = SymbolIndex::new(&REGISTRY);
+    let mut i = SymbolIndex::new(ael_lang_java::registry());
     i.insert(
         "A.java",
         "package p; public class A { public A(){} public class Inner {} static void run(){} } class B {static void run(){}}",

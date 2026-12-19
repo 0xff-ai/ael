@@ -8,10 +8,11 @@ use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 
 use ael_ast::{
-    ContentId, DirSource, EXCLUDED_DIRS, IndexConfig, LoweringCache, ProbeStatus, RegularFileProbe,
-    RepoFiles, RepoPath, SourceEntry, SourceSet, SymbolIndex, normalize_repo_path,
-    paths::in_repo_scope, strip_repo_prefix, workdir_prefix,
+    ContentId, DirSource, EXCLUDED_DIRS, IndexConfig, ProbeStatus, RegularFileProbe, RepoFiles,
+    RepoPath, SourceEntry, SourceSet, normalize_repo_path, paths::in_repo_scope, strip_repo_prefix,
+    workdir_prefix,
 };
+use ael_langs::{LoweringCache, SymbolIndex};
 use ael_model::{Graph, Pinfile, VerifierRef, Workspace};
 use anyhow::{Context, Result, anyhow, bail};
 use gix::bstr::{BString, ByteSlice};

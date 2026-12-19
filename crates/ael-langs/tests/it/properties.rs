@@ -1,4 +1,4 @@
-use ael_ast::SymbolIndex;
+use ael_langs::SymbolIndex;
 use hegel::{Database, TestCase, generators as gs};
 use std::path::Path;
 
@@ -252,7 +252,7 @@ GPU void via_macro() {}
             .has_source()
     );
     let config = crate::language_config("cuda", &[]);
-    let index = SymbolIndex::build_with_config(repo.root(), &config);
+    let index = SymbolIndex::build_with_registry(repo.root(), &config, ael_langs::builtins());
     for (name, file) in [("a::step", "kernels/a.cu"), ("b::step", "kernels/b.cuh")] {
         let hits: Vec<_> = index.resolve(name).collect();
         assert_eq!(hits.len(), 1);

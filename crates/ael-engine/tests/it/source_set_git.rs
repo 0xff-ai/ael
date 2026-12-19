@@ -1,7 +1,8 @@
 use crate::{accepted_opts, open_engine, write_minimal_workspace};
 use ael_ast::CoreFileView;
-use ael_ast::{LoweringCache, RepoPath, resolve::ProbeStatus::*};
+use ael_ast::{RepoPath, resolve::ProbeStatus::*};
 use ael_engine::{DiffTarget::*, GitRepo, GitRev};
+use ael_langs::LoweringCache;
 use ael_model::{Rule::*, Severity::Warning};
 use ael_testkit::{TestRepo, kcl};
 use rstest::rstest;

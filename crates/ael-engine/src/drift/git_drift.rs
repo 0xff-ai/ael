@@ -5,9 +5,9 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 use ael_ast::{
-    IgnoreFilter, IndexConfig, LoweringCache, SourceSet, SymbolIndex, SymbolKind, SymbolSpan,
-    symbols_touching_lines,
+    IgnoreFilter, IndexConfig, SourceSet, SymbolKind, SymbolSpan, symbols_touching_lines,
 };
+use ael_langs::{LoweringCache, SymbolIndex};
 use ael_model::{
     CURRENT_PIN_SCHEME, Diagnostic, EdgeRel, EntityKey, Graph, Pinfile, PinnedFile, Rule, Severity,
     SourceLoc, SymbolRef, VerifierRef,

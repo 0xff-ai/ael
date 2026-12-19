@@ -1,17 +1,10 @@
 use std::path::Path;
-use std::sync::LazyLock;
 
-use ael_ast::{Registry, RegistryBuilder, SymbolIndex, SymbolKind};
-
-static REGISTRY: LazyLock<Registry> = LazyLock::new(|| {
-    let mut b = RegistryBuilder::new();
-    ael_lang_c::register(&mut b);
-    b.build()
-});
+use ael_ast::{SymbolIndex, SymbolKind};
 
 #[test]
 fn c_headers_includes_declarations_and_labels() {
-    let mut index = SymbolIndex::new(&REGISTRY);
+    let mut index = SymbolIndex::new(ael_lang_c::registry());
     index.insert(
         "include/ledger.h",
         "typedef struct Account { int cents; } Account;\nint ledger_post(Account *acct, int delta);\n",
@@ -55,7 +48,7 @@ int ledger_post(Account *acct, int delta) {
         .unwrap();
     assert!(!helper.is_public());
 
-    let labels = REGISTRY.extract_labels(
+    let labels = ael_lang_c::registry().extract_labels(
         Path::new("src/ledger.c"),
         "int f(void) { /* @ael-label apply_delta */ return 1; }",
     );

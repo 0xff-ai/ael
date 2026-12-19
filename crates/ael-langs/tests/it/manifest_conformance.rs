@@ -1,4 +1,5 @@
-use ael_ast::{SymbolIndex, resolve::ResolutionIssue};
+use ael_ast::resolve::ResolutionIssue;
+use ael_langs::SymbolIndex;
 use rstest::rstest;
 const IMPORT: &str = "import 'local-lib';";
 #[rstest]

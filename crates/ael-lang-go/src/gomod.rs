@@ -5,12 +5,13 @@ use ael_ast::core::{
 };
 use ael_ast::project_model::{LoadInput, ManifestPattern, ManifestStatus};
 
-pub(crate) const GOMOD_MODEL_ID: ProjectModelId = ProjectModelId::new("gomod");
+pub const GOMOD_MODEL_ID: ProjectModelId = ProjectModelId::new("gomod");
 
-pub(crate) struct GoModModel;
+#[derive(Clone, Default)]
+pub struct GoModModel;
 
 #[derive(Default, Debug, PartialEq, Eq, serde::Serialize)]
-pub(crate) struct GoData {
+pub struct GoData {
     name: Option<String>,
     pub(crate) go_modules: BTreeMap<String, GoManifest>,
     pub(crate) go_workspaces: BTreeMap<String, GoWork>,
@@ -63,6 +64,7 @@ impl GoData {
 
 impl ProjectModel for GoModModel {
     type Loaded = GoData;
+    type FileCache = ();
     fn id(&self) -> ProjectModelId {
         GOMOD_MODEL_ID
     }
@@ -382,22 +384,25 @@ fn manifest_words(mut line: &str) -> Result<(Vec<&str>, &str), String> {
 
 #[test]
 fn module_names_strip_only_numeric_version_segments() {
-    let mut models = ael_ast::core::ProjectModels::default();
-    models.register(GoModModel);
-    let enabled = [GOMOD_MODEL_ID].into();
+    let mut slot = ael_ast::core::ModelSlot::new(GoModModel);
+    let mut sources = ael_ast::project_model::ManifestSet::new();
     for (suffix, expected) in [
         ("v1", "kv"),
         ("v18446744073709551616", "kv"),
         ("v", "v"),
         ("v3beta", "v3beta"),
     ] {
-        models.insert_manifest(
-            &enabled,
-            RepoPath::new("go.mod"),
+        let path = RepoPath::new("go.mod");
+        sources.insert(
+            path.clone(),
             format!("module example.org/kv/{suffix}\n")
                 .into_bytes()
                 .into(),
         );
-        assert_eq!(models.project_name(&enabled).as_deref(), Some(expected));
+        slot.insert_manifest(&sources, &path);
+        assert_eq!(
+            slot.project_name().as_ref().map(|c| c.name.as_str()),
+            Some(expected)
+        );
     }
 }

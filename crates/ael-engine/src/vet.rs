@@ -10,7 +10,8 @@ use std::path::Path;
 
 use ael_ast::model::ImportRoute;
 use ael_ast::paths::dir_of;
-use ael_ast::{IgnoreFilter, SymbolIndex, normalize_repo_path};
+use ael_ast::{IgnoreFilter, normalize_repo_path};
+use ael_langs::SymbolIndex;
 use ael_model::{EntityKey, EntityKind, Graph, Workspace};
 use itertools::Itertools as _;
 use serde::{Deserialize, Serialize};

@@ -3,7 +3,7 @@ use std::sync::Arc;
 
 use super::*;
 use crate::RepoPath;
-use crate::project_model::{LoadInput, ManifestPattern};
+use crate::project_model::{LoadInput, ManifestPattern, ManifestSet};
 
 #[derive(Debug)]
 struct Payload(bool);
@@ -23,10 +23,13 @@ fn value_keys_exclude_payload_state_and_matcher_addresses() {
     assert!(package.matches_declared("std"));
     assert!(!package.matches_declared("other"));
 }
+
+#[derive(Clone, Default)]
 struct BuildZigModel;
 const ID: ProjectModelId = ProjectModelId::new("build_zig");
 impl ProjectModel for BuildZigModel {
     type Loaded = usize;
+    type FileCache = ();
     fn id(&self) -> ProjectModelId {
         ID
     }
@@ -51,12 +54,11 @@ impl ProjectModel for BuildZigModel {
         crate::StableDigest::serde(&loaded.data)
     }
 }
+
 #[test]
 fn shared_cycles_require_a_reachable_root() {
-    let mut builder = RegistryBuilder::new();
-    builder.model(BuildZigModel);
-    let registry = builder.build();
-    let mut models = registry.project_models();
+    let mut slot = ModelSlot::new(BuildZigModel);
+    let mut sources = ManifestSet::new();
     let enabled = BTreeSet::from([ID]);
     let files = BTreeMap::from([
         (RepoPath::new("build.zig.zon"), "a\na"),
@@ -65,36 +67,45 @@ fn shared_cycles_require_a_reachable_root() {
         (RepoPath::new("other"), "name=unused"),
     ]);
     let mut read = BTreeSet::new();
-    let closure = models
-        .discover_closure(&enabled, files.keys(), |path| {
+    let closure = discover_model_closure(
+        &enabled,
+        files.keys(),
+        |_, path| slot.matches(path),
+        |_, path, bytes| slot.references(path, bytes),
+        |path| {
             assert!(read.insert(path.clone()));
             Ok::<_, ()>(files[path].as_bytes().to_vec())
-        })
-        .unwrap();
+        },
+    )
+    .unwrap();
     assert_eq!(read.len(), 3);
     assert_eq!(closure["b"], enabled);
     assert!(!read.contains("other"));
     for (path, owners) in closure {
-        let bytes = Arc::from(files[&path].as_bytes());
-        models.insert_manifest(&owners, path, bytes);
+        assert_eq!(owners, enabled);
+        sources.insert(path.clone(), Arc::from(files[&path].as_bytes()));
+        slot.insert_manifest(&sources, &path);
     }
-    assert!(models.matches(ID, "b"));
-    assert!(!registry.project_models().matches(ID, "b"));
-    let mut shared = models.clone();
+    assert!(slot.matches("b"));
+    assert!(!ModelSlot::new(BuildZigModel).matches("b"));
+    let mut shared = slot.clone();
+    let mut shared_sources = sources.clone();
     let root = RepoPath::new("sub/build.zig.zon");
-    shared.insert_manifest(&enabled, root.clone(), Arc::from(&b"../b"[..]));
+    shared_sources.insert(root.clone(), Arc::from(&b"../b"[..]));
+    shared.insert_manifest(&shared_sources, &root);
     let snapshot = shared.clone();
-    shared.remove_manifest(&enabled, "build.zig.zon");
-    assert!(shared.matches(ID, "a"));
-    shared.insert_manifest(&enabled, root, Arc::from([]));
-    assert!(!shared.matches(ID, "b"));
-    let count = |models: &ProjectModels| models.scoped(ZIG, &[ID]).get::<BuildZigModel>().data;
-    assert_eq!(count(&snapshot), 4);
-    assert_eq!(count(&shared), 1);
+    shared_sources.remove("build.zig.zon");
+    shared.remove_manifest("build.zig.zon");
+    assert!(shared.matches("a"));
+    shared_sources.insert(root.clone(), Arc::from([]));
+    shared.insert_manifest(&shared_sources, &root);
+    assert!(!shared.matches("b"));
+    assert_eq!(snapshot.loaded().data, 4);
+    assert_eq!(shared.loaded().data, 1);
 
-    assert_eq!(models.remove_manifest(&enabled, "a"), enabled);
-    assert!(models.matches(ID, "a"));
-    assert!(!models.matches(ID, "b"));
-    assert_eq!(models.remove_manifest(&enabled, "build.zig.zon"), enabled);
-    assert!(!models.matches(ID, "a"));
+    assert!(slot.remove_manifest("a"));
+    assert!(slot.matches("a"));
+    assert!(!slot.matches("b"));
+    assert!(slot.remove_manifest("build.zig.zon"));
+    assert!(!slot.matches("a"));
 }
