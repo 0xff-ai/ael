@@ -6,6 +6,9 @@ rust-version.workspace = true
 license.workspace = true
 description = "Structured 3-pass KCL frontend compiling .ael/ workspaces into ael-model"
 
+[features]
+schema = ["dep:schemars"]
+
 [dependencies]
 ael-model.workspace = true
 anyhow.workspace = true
@@ -16,6 +19,7 @@ kcl-ast.workspace = true
 kcl-error.workspace = true
 kcl-parser.workspace = true
 kcl-runner.workspace = true
+schemars = { workspace = true, optional = true }
 serde.workspace = true
 serde_json = { workspace = true, features = ["float_roundtrip"] }
 strum.workspace = true

@@ -101,6 +101,12 @@ impl LanguageId {
         matches!(self, Self::Go | Self::Python | Self::TypeScript)
     }
 
+    /// Whether this language pack is currently marked Experimental (enabled by default).
+    #[must_use]
+    pub const fn is_experimental(self) -> bool {
+        matches!(self, Self::Go | Self::Python)
+    }
+
     /// Comment forms that mark an `@ael-label <tag>` section, as they appear in source.
     #[must_use]
     pub const fn label_comment_forms(self) -> &'static [&'static str] {

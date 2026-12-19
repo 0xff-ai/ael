@@ -29,6 +29,15 @@ pub struct DocSection {
     /// The rules behind a `rules` section, as data. Absent for every other kind.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub rules: Option<RulesReference>,
+    /// The KCL ontology and pack schemas behind a `schema` section, as data. Absent for every other kind.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub schema: Option<OntologyReference>,
+    /// The language pack metadata behind a `languages` section, as data. Absent for every other kind.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub languages: Option<LanguagesReference>,
+    /// The domain pack metadata behind a `packs` section, as data. Absent for every other kind.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub packs: Option<PacksReference>,
 }
 
 /// The `ael doc --json` report: the topics asked for, whether `--full` was set, and one section
@@ -92,30 +101,241 @@ pub fn manifest() -> ManifestReference {
     }
 }
 
+/// Live metadata for a single built-in language pack extracted from [`LanguageId`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct LanguageDoc {
+    pub id: String,
+    pub display_name: String,
+    pub code_fence_tag: String,
+    pub extensions: Vec<String>,
+    pub label_comment_forms: Vec<String>,
+    pub accepts_dot_anchor_separator: bool,
+    pub experimental: bool,
+    pub notes: Vec<String>,
+}
+
+/// Complete or single-language live language pack reference.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct LanguagesReference {
+    pub languages: Vec<LanguageDoc>,
+}
+
+impl LanguagesReference {
+    /// Render the language pack reference as deterministic GitHub-Flavored Markdown.
+    #[must_use]
+    pub fn render_markdown(&self) -> String {
+        if let [single] = self.languages.as_slice() {
+            let mut out = format!("# {}\n\n", single.display_name);
+            write_language_bullets(&mut out, single);
+            return out;
+        }
+        let mut out = String::from(
+            "# Languages\n\nAEL parses these languages with Tree-sitter. A file's extension picks its language.\n",
+        );
+        for lang in &self.languages {
+            let _ = writeln!(out, "\n## {}\n", lang.display_name);
+            write_language_bullets(&mut out, lang);
+        }
+        out
+    }
+}
+
+fn write_language_bullets(out: &mut String, lang: &LanguageDoc) {
+    let extensions = code_list(lang.extensions.iter().map(|ext| format!(".{ext}")));
+    let label_forms = code_list(&lang.label_comment_forms);
+    let separator = if lang.accepts_dot_anchor_separator {
+        "`::` or `.`"
+    } else {
+        "`::`"
+    };
+    if lang.experimental {
+        let _ = writeln!(out, "- Status: Experimental (enabled by default)");
+    }
+    let _ = writeln!(out, "- Extensions: {extensions}");
+    let _ = writeln!(out, "- Label comments: {label_forms}");
+    let _ = writeln!(out, "- Symbol separator: {separator}");
+    for note in &lang.notes {
+        let _ = writeln!(out, "- {note}");
+    }
+}
+
+fn language_doc(lang: LanguageId) -> LanguageDoc {
+    LanguageDoc {
+        id: lang.as_str().to_owned(),
+        display_name: lang.display_name().to_owned(),
+        code_fence_tag: lang.code_fence_tag().to_owned(),
+        extensions: lang
+            .extensions()
+            .iter()
+            .map(|ext| (*ext).to_owned())
+            .collect(),
+        label_comment_forms: lang
+            .label_comment_forms()
+            .iter()
+            .map(|form| (*form).to_owned())
+            .collect(),
+        accepts_dot_anchor_separator: lang.accepts_dot_anchor_separator(),
+        experimental: lang.is_experimental(),
+        notes: lang.notes().iter().map(|note| (*note).to_owned()).collect(),
+    }
+}
+
+/// Match a language identifier, display name, fence tag, or extension (case-insensitive).
+#[must_use]
+pub fn resolve_language(query: &str) -> Option<LanguageId> {
+    let q = query.trim().trim_start_matches('.').to_ascii_lowercase();
+    if q.is_empty() {
+        return None;
+    }
+    LanguageId::ALL.iter().copied().find(|lang| {
+        lang.as_str() == q
+            || lang.display_name().eq_ignore_ascii_case(&q)
+            || lang.code_fence_tag() == q
+            || (lang == &LanguageId::TypeScript && q == "javascript")
+            || lang.extensions().iter().any(|ext| *ext == q)
+    })
+}
+
+/// Load the live language pack reference, optionally filtered to one language.
+///
+/// # Errors
+/// Returns [`EngineError::UnknownTopic`] if `filter` does not match a built-in language pack.
+pub fn languages_reference(filter: Option<&str>) -> EngineResult<LanguagesReference> {
+    let Some(query) = filter.map(str::trim).filter(|q| !q.is_empty()) else {
+        return Ok(LanguagesReference {
+            languages: LanguageId::ALL.iter().copied().map(language_doc).collect(),
+        });
+    };
+    let lang = resolve_language(query)
+        .ok_or_else(|| EngineError::UnknownTopic(format!("languages/{query}")))?;
+    Ok(LanguagesReference {
+        languages: vec![language_doc(lang)],
+    })
+}
+
 /// Render `ael doc languages` from [`LanguageId`]: extensions, `@ael-label` comment forms,
 /// symbol separators and per-language notes.
 #[must_use]
 pub fn render_languages() -> String {
-    let mut out = String::from(
-        "# Languages\n\nAEL parses these languages with Tree-sitter. A file's extension picks its language.\n",
-    );
-    for &lang in LanguageId::ALL {
-        let extensions = code_list(lang.extensions().iter().map(|ext| format!(".{ext}")));
-        let label_forms = code_list(lang.label_comment_forms());
-        let separator = if lang.accepts_dot_anchor_separator() {
-            "`::` or `.`"
-        } else {
-            "`::`"
-        };
-        let _ = writeln!(out, "\n## {}\n", lang.display_name());
-        let _ = writeln!(out, "- Extensions: {extensions}");
-        let _ = writeln!(out, "- Label comments: {label_forms}");
-        let _ = writeln!(out, "- Symbol separator: {separator}");
-        for note in lang.notes() {
-            let _ = writeln!(out, "- {note}");
+    languages_reference(None)
+        .expect("unfiltered languages reference always succeeds")
+        .render_markdown()
+}
+
+/// Live metadata for a single opt-in domain pack extracted from [`PackId`], schemas, and rules.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct PackDoc {
+    pub id: String,
+    pub module: String,
+    pub title: String,
+    pub summary: String,
+    pub rules: Vec<String>,
+    pub experimental: bool,
+}
+
+/// Complete or single-pack live domain pack reference.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct PacksReference {
+    pub packs: Vec<PackDoc>,
+}
+
+impl PacksReference {
+    /// Render the domain pack reference as deterministic GitHub-Flavored Markdown.
+    #[must_use]
+    pub fn render_markdown(&self, ontology: &OntologyReference) -> String {
+        if let [single] = self.packs.as_slice() {
+            let mut out = format!(
+                "# {} pack (`{}`)\n\n{}\n\nEnable in `.ael/kcl.mod`:\n\n```toml\n[ael]\npacks = [\"{}\"]\n```\n",
+                single.title, single.module, single.summary, single.id
+            );
+            if let Some(module_ref) = ontology.filter(&single.module) {
+                let mut state = CompactTemplateState::default();
+                let schemas = module_ref.render_compact_templates(ontology, &mut state);
+                let _ = write!(out, "\n## Schemas\n\n{}\n", schemas.trim());
+            }
+            if !single.rules.is_empty()
+                && let Ok(rules) = rules_reference(Some(&single.id))
+            {
+                let _ = write!(out, "\n## Rules\n\n{}\n", rules.render_markdown().trim());
+            }
+            return out;
         }
+        let mut out = String::from(
+            "# Packs\n\nOptional domain packs extend AEL with domain-specific schemas and rules. Enable packs under `[ael]` in `.ael/kcl.mod`.\n",
+        );
+        for pack in &self.packs {
+            let _ = writeln!(out, "\n## {} (`{}`)\n", pack.title, pack.module);
+            let _ = writeln!(out, "- Enable: `[ael] packs = [\"{}\"]`", pack.id);
+            let _ = writeln!(out, "- Summary: {}", pack.summary);
+            if !pack.rules.is_empty() {
+                let _ = writeln!(out, "- Rules: {}", code_list(&pack.rules));
+            }
+            let _ = writeln!(out, "- Details: `ael doc packs/{}`", pack.id);
+        }
+        out
     }
-    out
+}
+
+fn pack_doc(pack: PackId, ontology: &OntologyReference) -> PackDoc {
+    let id = pack.as_ref().to_owned();
+    let module = format!("packs.{id}");
+    let title = match pack {
+        PackId::Security => "Security".to_owned(),
+    };
+    let summary = ontology
+        .modules
+        .iter()
+        .find(|m| m.module == module)
+        .and_then(|m| m.doc.as_deref())
+        .and_then(|doc| doc.split("\n\n").next())
+        .map(|first| first.split_whitespace().join(" "))
+        .unwrap_or_else(|| format!("Opt-in `{module}` domain pack."));
+    let rules = rules_reference(Some(&id))
+        .map(|r| r.rules.into_iter().map(|rule| rule.slug).collect())
+        .unwrap_or_default();
+    PackDoc {
+        id,
+        module,
+        title,
+        summary,
+        rules,
+        experimental: false,
+    }
+}
+
+/// Match a built-in domain pack ID or module name (`security` or `packs.security`).
+#[must_use]
+pub fn resolve_pack(query: &str) -> Option<PackId> {
+    let q = query.trim().to_ascii_lowercase();
+    let stripped = q.strip_prefix("packs.").unwrap_or(&q);
+    PackId::VARIANTS
+        .iter()
+        .copied()
+        .find(|pack| pack.as_ref() == stripped)
+}
+
+/// Load the live domain pack reference, optionally filtered to one pack.
+///
+/// # Errors
+/// Returns [`EngineError::UnknownTopic`] if `filter` does not match a built-in domain pack.
+pub fn packs_reference(
+    filter: Option<&str>,
+    ontology: &OntologyReference,
+) -> EngineResult<PacksReference> {
+    let Some(query) = filter.map(str::trim).filter(|q| !q.is_empty()) else {
+        return Ok(PacksReference {
+            packs: PackId::VARIANTS
+                .iter()
+                .copied()
+                .map(|pack| pack_doc(pack, ontology))
+                .collect(),
+        });
+    };
+    let pack =
+        resolve_pack(query).ok_or_else(|| EngineError::UnknownTopic(format!("packs/{query}")))?;
+    Ok(PacksReference {
+        packs: vec![pack_doc(pack, ontology)],
+    })
 }
 
 fn ensure_trailing_newline(text: &str) -> String {

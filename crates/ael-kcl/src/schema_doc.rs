@@ -19,12 +19,14 @@ use crate::codegen::{ONTOLOGY_FILES, PACK_FILES};
 
 /// Complete extracted schema reference across all embedded AEL ontology and pack modules.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct OntologyReference {
     pub modules: Vec<ModuleDoc>,
 }
 
 /// Documentation extracted from a single embedded KCL ontology or pack file.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct ModuleDoc {
     pub module: String,
     pub source_path: String,
@@ -37,6 +39,7 @@ pub struct ModuleDoc {
 
 /// Documentation for a named KCL `type` alias.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct TypeAliasDoc {
     pub name: String,
     pub definition: String,
@@ -46,6 +49,7 @@ pub struct TypeAliasDoc {
 /// Documentation for a top-level KCL helper or constructor lambda (e.g. `ref.component`,
 /// `impl.symbol`).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct FunctionDoc {
     pub name: String,
     pub signature: String,
@@ -55,6 +59,7 @@ pub struct FunctionDoc {
 /// Documentation for a KCL `schema` declaration, including its constructor arguments, fields,
 /// inherited ancestor fields, `check:` invariants, and optional `Examples` section.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct SchemaDoc {
     pub name: String,
     pub module: String,
@@ -71,6 +76,7 @@ pub struct SchemaDoc {
 
 /// Whether an author must supply a field when instantiating a KCL schema.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum FieldRequirement {
     /// Non-optional field with no default; the author must provide it.
@@ -97,6 +103,7 @@ impl FieldRequirement {
 
 /// Documentation for a single field declared or overridden inside a KCL schema.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct FieldDoc {
     pub name: String,
     pub ty: String,
@@ -107,6 +114,7 @@ pub struct FieldDoc {
 
 /// Documentation for a field inherited from an ancestor KCL schema (and not overridden here).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct InheritedFieldDoc {
     pub from: String,
     #[serde(flatten)]

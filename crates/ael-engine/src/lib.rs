@@ -52,8 +52,9 @@ pub use crate::ignore::{collect_auto_ignores, init_workspace_with_auto_ignores};
 pub use crate::manifests::{BuildUnit, BuildUnitKind, CodeOwnerRule, ManifestFacts};
 pub use crate::map::MapReport;
 pub use crate::reference::{
-    DocReport, DocSection, FieldDoc, FieldRequirement, FunctionDoc, InheritedFieldDoc, ModuleDoc,
-    OntologyReference, SchemaDoc, TypeAliasDoc, rules_reference,
+    DocReport, DocSection, FieldDoc, FieldRequirement, FunctionDoc, InheritedFieldDoc, LanguageDoc,
+    LanguagesReference, ModuleDoc, OntologyReference, PackDoc, PacksReference, SchemaDoc,
+    TypeAliasDoc, languages_reference, packs_reference, rules_reference,
 };
 pub use crate::scan::{
     DEFAULT_SCAN_LIMIT, RepoScan, ScanGroupBy, ScanOptions, ScanSummary, render_scan_jsonl,
