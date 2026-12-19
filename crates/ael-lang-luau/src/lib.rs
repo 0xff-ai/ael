@@ -13,8 +13,8 @@ use ael_ast::model::{
 };
 use ael_ast::paths::{dir_of, normalize_rel_path};
 use ael_ast::query::{
-    DeclSpec, NodeExt, SpanBuilder, compile_query, decode_byte_escapes, path_is_test_or_bench,
-    path_module_parts, strip_quotes,
+    DeclSpec, NodeExt, SpanBuilder, compile_query, path_is_test_or_bench, path_module_parts,
+    strip_quotes,
 };
 
 pub const ID: core::LanguageId = core::LanguageId::new("luau");
@@ -249,24 +249,61 @@ fn byte_string_path(token: &str) -> Option<String> {
         );
     }
 
-    decode_byte_escapes(strip_quotes(token), |esc, chars, bytes| match esc {
-        'z' => {
-            while chars.next_if(char::is_ascii_whitespace).is_some() {}
-            Some(true)
+    let raw = strip_quotes(token);
+    let mut bytes = Vec::with_capacity(raw.len());
+    let mut chars = raw.chars().peekable();
+    while let Some(mut ch) = chars.next() {
+        if ch == '\\' {
+            ch = match chars.next()? {
+                'x' => {
+                    let byte = chars.next()?.to_digit(16)? * 16 + chars.next()?.to_digit(16)?;
+                    bytes.push(byte as u8);
+                    continue;
+                }
+                'u' => {
+                    let braced = chars.next_if_eq(&'{').is_some();
+                    let mut value = 0u32;
+                    for _ in 0..if braced { 8 } else { 4 } {
+                        value = value
+                            .checked_mul(16)?
+                            .checked_add(chars.next()?.to_digit(16)?)?;
+                        if braced && chars.peek() == Some(&'}') {
+                            break;
+                        }
+                    }
+                    if braced {
+                        chars.next_if_eq(&'}')?;
+                    }
+                    char::from_u32(value)?
+                }
+                'z' => {
+                    while chars.next_if(char::is_ascii_whitespace).is_some() {}
+                    continue;
+                }
+                c @ '0'..='9' => {
+                    let mut value = c.to_digit(10)?;
+                    for _ in 0..2 {
+                        let Some(digit) = chars.next_if(char::is_ascii_digit) else {
+                            break;
+                        };
+                        value = value * 10 + digit.to_digit(10)?;
+                    }
+                    bytes.push(u8::try_from(value).ok()?);
+                    continue;
+                }
+                'n' => '\n',
+                't' => '\t',
+                'r' => '\r',
+                'a' => '\x07',
+                'b' => '\x08',
+                'f' => '\x0c',
+                'v' => '\x0b',
+                c => c,
+            };
         }
-        c @ '0'..='9' => {
-            let mut value = c.to_digit(10)?;
-            for _ in 0..2 {
-                let Some(digit) = chars.next_if(char::is_ascii_digit) else {
-                    break;
-                };
-                value = value * 10 + digit.to_digit(10)?;
-            }
-            bytes.push(u8::try_from(value).ok()?);
-            Some(true)
-        }
-        _ => Some(false),
-    })
+        bytes.extend_from_slice(ch.encode_utf8(&mut [0; 4]).as_bytes());
+    }
+    String::from_utf8(bytes).ok()
 }
 
 impl core::Language for LuauLang {

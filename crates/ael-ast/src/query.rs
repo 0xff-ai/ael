@@ -52,63 +52,6 @@ pub fn normalize_whitespace(text: &str) -> String {
     text.split_whitespace().join(" ")
 }
 
-/// Decode backslash escapes in a quoted UTF-8 byte string literal.
-///
-/// `extra_escape` handles language-specific escapes before standard `\x`, `\u`, and control
-/// escapes: return `Some(true)` if consumed, `Some(false)` to fall through, or `None` to reject.
-pub fn decode_byte_escapes(
-    raw: &str,
-    mut extra_escape: impl FnMut(
-        char,
-        &mut std::iter::Peekable<std::str::Chars<'_>>,
-        &mut Vec<u8>,
-    ) -> Option<bool>,
-) -> Option<String> {
-    let mut bytes = Vec::with_capacity(raw.len());
-    let mut chars = raw.chars().peekable();
-    while let Some(mut ch) = chars.next() {
-        if ch == '\\' {
-            let esc = chars.next()?;
-            if extra_escape(esc, &mut chars, &mut bytes)? {
-                continue;
-            }
-            ch = match esc {
-                'x' => {
-                    let byte = chars.next()?.to_digit(16)? * 16 + chars.next()?.to_digit(16)?;
-                    bytes.push(byte as u8);
-                    continue;
-                }
-                'u' => {
-                    let braced = chars.next_if_eq(&'{').is_some();
-                    let mut value = 0u32;
-                    for _ in 0..if braced { 8 } else { 4 } {
-                        value = value
-                            .checked_mul(16)?
-                            .checked_add(chars.next()?.to_digit(16)?)?;
-                        if braced && chars.peek() == Some(&'}') {
-                            break;
-                        }
-                    }
-                    if braced {
-                        chars.next_if_eq(&'}')?;
-                    }
-                    char::from_u32(value)?
-                }
-                'n' => '\n',
-                't' => '\t',
-                'r' => '\r',
-                'a' => '\x07',
-                'b' => '\x08',
-                'f' => '\x0c',
-                'v' => '\x0b',
-                c => c,
-            };
-        }
-        bytes.extend_from_slice(ch.encode_utf8(&mut [0; 4]).as_bytes());
-    }
-    String::from_utf8(bytes).ok()
-}
-
 pub fn strip_quotes(raw: &str) -> &str {
     let text = raw.trim();
     match text.as_bytes() {
