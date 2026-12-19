@@ -15,8 +15,7 @@ use ael_ast::RepoPath;
 use ael_ast::core::ImportProviders;
 use ael_ast::core::{
     Catalog, CatalogCx, CatalogSchema, CoreBuildUnit, ExternalImport, Impact, ImportRef,
-    LanguageDelta, LanguageId, LanguageMeta, ParsedFile, ProjectModelId, UnitInclusion,
-    hash_schema, root_filenames_of,
+    LanguageDelta, LanguageId, LanguageMeta, ParsedFile, ProjectModelId, hash_schema,
 };
 #[cfg(any(
     feature = "lang-rust",
@@ -31,7 +30,7 @@ use ael_ast::core::{
     feature = "lang-luau",
     feature = "lang-solidity"
 ))]
-use ael_ast::core::{Language, ResolveCx, Slot, lower_file};
+use ael_ast::core::{Language, Slot, lower_file};
 #[cfg(any(
     feature = "lang-rust",
     feature = "lang-go",
@@ -40,8 +39,6 @@ use ael_ast::core::{Language, ResolveCx, Slot, lower_file};
     feature = "lang-solidity"
 ))]
 use ael_ast::core::{ModelSlot, ProjectModel};
-#[cfg(any(feature = "lang-typescript", feature = "lang-solidity"))]
-use ael_ast::in_repo_scope;
 use ael_ast::model::{SourceRootHint, SymbolSpan, TypeOnlyOrigin};
 use ael_ast::project_model::{Conventions, ManifestIssue, ManifestPattern, ManifestSet};
 use ael_ast::resolve::{ResolutionOutcome, Tier};
@@ -54,21 +51,21 @@ pub type LoweringCache = ael_ast::LoweringCache<Builtins>;
 #[derive(Clone, PartialEq)]
 pub enum FileData {
     #[cfg(feature = "lang-rust")]
-    Rust(ael_lang_rust::RustFileRouting),
+    Rust(Arc<ael_lang_rust::RustFileRouting>),
     #[cfg(feature = "lang-c")]
-    C(Vec<ael_lang_c::Include>),
+    C(Arc<Vec<ael_lang_c::Include>>),
     #[cfg(feature = "lang-go")]
-    Go(ael_lang_go::GoFile),
+    Go(Arc<ael_lang_go::GoFile>),
     #[cfg(feature = "lang-python")]
-    Python(ael_lang_python::PythonModule),
+    Python(Arc<ael_lang_python::PythonModule>),
     #[cfg(feature = "lang-typescript")]
-    TypeScript(ael_lang_typescript::TypeScriptModule),
+    TypeScript(Arc<ael_lang_typescript::TypeScriptModule>),
     #[cfg(feature = "lang-csharp")]
-    CSharp(Vec<String>),
+    CSharp(Arc<Vec<String>>),
     #[cfg(feature = "lang-gdscript")]
-    GdScript(Vec<String>),
+    GdScript(Arc<Vec<String>>),
     #[cfg(feature = "lang-java")]
-    Java(Vec<ael_lang_java::Target>),
+    Java(Arc<Vec<ael_lang_java::Target>>),
     Empty,
 }
 
@@ -119,220 +116,146 @@ pub struct BuiltinModels {
 #[derive(Default, Clone, Copy)]
 pub struct Builtins;
 
-#[cfg(feature = "lang-rust")]
-fn rust_cx<'a>(
-    cx: CatalogCx<'a, Builtins>,
-) -> ResolveCx<'a, ael_lang_rust::RustLang, &'a ael_ast::core::ModelLoad<ael_lang_rust::CargoData>>
-{
-    ResolveCx {
-        state: &cx.slots.rust.state,
-        file_data: &cx.slots.rust.data,
-        files: cx.files,
-        models: cx.models.cargo.loaded(),
-        roots: cx.roots,
-        checkout_root: cx.checkout_root,
-    }
+macro_rules! for_each_lang {
+    ($cb:ident $(, $arg:tt)*) => {
+        #[cfg(feature = "lang-rust")]
+        $cb!(ael_lang_rust, RustLang, rust, Rust, cargo $(, $arg)*);
+        #[cfg(feature = "lang-c")]
+        $cb!(ael_lang_c, CLang, c, C, none $(, $arg)*);
+        #[cfg(feature = "lang-typescript")]
+        $cb!(ael_lang_typescript, TypeScriptLang, typescript, TypeScript, npm $(, $arg)*);
+        #[cfg(feature = "lang-go")]
+        $cb!(ael_lang_go, GoLang, go, Go, gomod $(, $arg)*);
+        #[cfg(feature = "lang-python")]
+        $cb!(ael_lang_python, PythonLang, python, Python, pyproject $(, $arg)*);
+        #[cfg(feature = "lang-cuda")]
+        $cb!(ael_lang_cuda, CudaLang, cuda, _, none $(, $arg)*);
+        #[cfg(feature = "lang-java")]
+        $cb!(ael_lang_java, JavaLang, java, Java, none $(, $arg)*);
+        #[cfg(feature = "lang-csharp")]
+        $cb!(ael_lang_csharp, CSharpLang, csharp, CSharp, none $(, $arg)*);
+        #[cfg(feature = "lang-gdscript")]
+        $cb!(ael_lang_gdscript, GdScriptLang, gdscript, GdScript, none $(, $arg)*);
+        #[cfg(feature = "lang-solidity")]
+        $cb!(ael_lang_solidity, SolidityLang, solidity, _, solidity $(, $arg)*);
+        #[cfg(feature = "lang-luau")]
+        $cb!(ael_lang_luau, LuauLang, luau, _, none $(, $arg)*);
+    };
 }
-#[cfg(feature = "lang-c")]
-fn c_cx<'a>(cx: CatalogCx<'a, Builtins>) -> ResolveCx<'a, ael_lang_c::CLang> {
-    ResolveCx {
-        state: &cx.slots.c.state,
-        file_data: &cx.slots.c.data,
-        files: cx.files,
-        models: (),
-        roots: cx.roots,
-        checkout_root: cx.checkout_root,
-    }
+
+#[cfg_attr(
+    not(any(
+        feature = "lang-rust",
+        feature = "lang-c",
+        feature = "lang-go",
+        feature = "lang-python",
+        feature = "lang-typescript",
+        feature = "lang-csharp",
+        feature = "lang-gdscript",
+        feature = "lang-java",
+        feature = "lang-cuda",
+        feature = "lang-luau",
+        feature = "lang-solidity"
+    )),
+    allow(unused_macros)
+)]
+macro_rules! model_view {
+    (none, $m:expr) => {
+        ()
+    };
+    (solidity, $m:expr) => {
+        ael_lang_solidity::SolidityModels {
+            foundry: $m.foundry.loaded(),
+            npm: $m.npm.loaded(),
+        }
+    };
+    ($field:ident, $m:expr) => {
+        $m.$field.loaded()
+    };
 }
-#[cfg(feature = "lang-go")]
-fn go_cx<'a>(
-    cx: CatalogCx<'a, Builtins>,
-) -> ResolveCx<'a, ael_lang_go::GoLang, &'a ael_ast::core::ModelLoad<ael_lang_go::GoData>> {
-    ResolveCx {
-        state: &cx.slots.go.state,
-        file_data: &cx.slots.go.data,
-        files: cx.files,
-        models: cx.models.gomod.loaded(),
-        roots: cx.roots,
-        checkout_root: cx.checkout_root,
-    }
+
+macro_rules! for_each_model {
+    ($cb:ident $(, $arg:tt)*) => {
+        #[cfg(feature = "lang-rust")]
+        $cb!(ael_lang_rust::CARGO_MODEL_ID, ael_lang_rust::CargoModel, cargo $(, $arg)*);
+        #[cfg(feature = "lang-go")]
+        $cb!(ael_lang_go::GOMOD_MODEL_ID, ael_lang_go::GoModModel, gomod $(, $arg)*);
+        #[cfg(feature = "lang-python")]
+        $cb!(ael_lang_python::PYPROJECT_MODEL_ID, ael_lang_python::PyProjectModel, pyproject $(, $arg)*);
+        #[cfg(any(feature = "lang-typescript", feature = "lang-solidity"))]
+        $cb!(ael_project_npm::NPM_MODEL_ID, ael_project_npm::NpmModel, npm $(, $arg)*);
+        #[cfg(feature = "lang-solidity")]
+        $cb!(ael_lang_solidity::FOUNDRY_MODEL_ID, ael_lang_solidity::FoundryModel, foundry $(, $arg)*);
+    };
 }
-#[cfg(feature = "lang-python")]
-fn python_cx<'a>(
-    cx: CatalogCx<'a, Builtins>,
-) -> ResolveCx<
-    'a,
-    ael_lang_python::PythonLang,
-    &'a ael_ast::core::ModelLoad<ael_lang_python::PythonProjects>,
-> {
-    ResolveCx {
-        state: &cx.slots.python.state,
-        file_data: &cx.slots.python.data,
-        files: cx.files,
-        models: cx.models.pyproject.loaded(),
-        roots: cx.roots,
-        checkout_root: cx.checkout_root,
-    }
+
+#[cfg_attr(
+    not(any(
+        feature = "lang-rust",
+        feature = "lang-c",
+        feature = "lang-go",
+        feature = "lang-python",
+        feature = "lang-typescript",
+        feature = "lang-csharp",
+        feature = "lang-gdscript",
+        feature = "lang-java",
+        feature = "lang-cuda",
+        feature = "lang-luau",
+        feature = "lang-solidity"
+    )),
+    allow(unused_macros)
+)]
+macro_rules! wrap_data {
+    (_, $p:expr) => {
+        $p.map_data(|_| Arc::new(FileData::Empty))
+    };
+    ($var:ident, $p:expr) => {
+        $p.map_data(|d| Arc::new(FileData::$var(d)))
+    };
 }
-#[cfg(feature = "lang-typescript")]
-fn ts_cx<'a>(
-    cx: CatalogCx<'a, Builtins>,
-) -> ResolveCx<
-    'a,
-    ael_lang_typescript::TypeScriptLang,
-    &'a ael_ast::core::ModelLoad<ael_project_npm::NpmData>,
-> {
-    ResolveCx {
-        state: &cx.slots.typescript.state,
-        file_data: &cx.slots.typescript.data,
-        files: cx.files,
-        models: cx.models.npm.loaded(),
-        roots: cx.roots,
-        checkout_root: cx.checkout_root,
-    }
-}
-#[cfg(feature = "lang-csharp")]
-fn csharp_cx<'a>(cx: CatalogCx<'a, Builtins>) -> ResolveCx<'a, ael_lang_csharp::CSharpLang> {
-    ResolveCx {
-        state: &cx.slots.csharp.state,
-        file_data: &cx.slots.csharp.data,
-        files: cx.files,
-        models: (),
-        roots: cx.roots,
-        checkout_root: cx.checkout_root,
-    }
-}
-#[cfg(feature = "lang-gdscript")]
-fn gdscript_cx<'a>(cx: CatalogCx<'a, Builtins>) -> ResolveCx<'a, ael_lang_gdscript::GdScriptLang> {
-    ResolveCx {
-        state: &cx.slots.gdscript.state,
-        file_data: &cx.slots.gdscript.data,
-        files: cx.files,
-        models: (),
-        roots: cx.roots,
-        checkout_root: cx.checkout_root,
-    }
-}
-#[cfg(feature = "lang-java")]
-fn java_cx<'a>(cx: CatalogCx<'a, Builtins>) -> ResolveCx<'a, ael_lang_java::JavaLang> {
-    ResolveCx {
-        state: &cx.slots.java.state,
-        file_data: &cx.slots.java.data,
-        files: cx.files,
-        models: (),
-        roots: cx.roots,
-        checkout_root: cx.checkout_root,
-    }
-}
-#[cfg(feature = "lang-cuda")]
-fn cuda_cx<'a>(cx: CatalogCx<'a, Builtins>) -> ResolveCx<'a, ael_lang_cuda::CudaLang> {
-    ResolveCx {
-        state: &cx.slots.cuda.state,
-        file_data: &cx.slots.cuda.data,
-        files: cx.files,
-        models: (),
-        roots: cx.roots,
-        checkout_root: cx.checkout_root,
-    }
-}
-#[cfg(feature = "lang-luau")]
-fn luau_cx<'a>(cx: CatalogCx<'a, Builtins>) -> ResolveCx<'a, ael_lang_luau::LuauLang> {
-    ResolveCx {
-        state: &cx.slots.luau.state,
-        file_data: &cx.slots.luau.data,
-        files: cx.files,
-        models: (),
-        roots: cx.roots,
-        checkout_root: cx.checkout_root,
-    }
-}
-#[cfg(feature = "lang-solidity")]
-fn solidity_cx<'a>(
-    cx: CatalogCx<'a, Builtins>,
-) -> ResolveCx<'a, ael_lang_solidity::SolidityLang, ael_lang_solidity::SolidityModels<'a>> {
-    ResolveCx {
-        state: &cx.slots.solidity.state,
-        file_data: &cx.slots.solidity.data,
-        files: cx.files,
-        models: ael_lang_solidity::SolidityModels {
-            foundry: cx.models.foundry.loaded(),
-            npm: cx.models.npm.loaded(),
-        },
-        roots: cx.roots,
-        checkout_root: cx.checkout_root,
-    }
+
+#[cfg_attr(
+    not(any(
+        feature = "lang-rust",
+        feature = "lang-c",
+        feature = "lang-go",
+        feature = "lang-python",
+        feature = "lang-typescript",
+        feature = "lang-csharp",
+        feature = "lang-gdscript",
+        feature = "lang-java",
+        feature = "lang-cuda",
+        feature = "lang-luau",
+        feature = "lang-solidity"
+    )),
+    allow(unused_macros)
+)]
+macro_rules! unwrap_data {
+    (_, $d:expr) => {
+        Arc::new(())
+    };
+    ($var:ident, $d:expr) => {{
+        let FileData::$var(inner) = $d.as_ref() else {
+            unreachable!()
+        };
+        inner.clone()
+    }};
 }
 
 macro_rules! dispatch_cx {
     ($lang:expr, $cx:expr, |$pack:ident, $rcx:ident| $body:expr, $default:expr) => {{
         let _lang = $lang;
         let _cx = $cx;
-        #[cfg(feature = "lang-rust")]
-        if _lang == ael_lang_rust::ID {
-            let $pack = ael_lang_rust::RustLang;
-            let $rcx = rust_cx(_cx);
-            return $body;
+        macro_rules! _arm {
+            ($krate:ident, $ty:ident, $slot:ident, $var:tt, $mv:ident) => {
+                if _lang == $krate::ID {
+                    let $pack = $krate::$ty;
+                    let $rcx = _cx.slots.$slot.cx_from(_cx, model_view!($mv, _cx.models));
+                    return $body;
+                }
+            };
         }
-        #[cfg(feature = "lang-c")]
-        if _lang == ael_lang_c::ID {
-            let $pack = ael_lang_c::CLang;
-            let $rcx = c_cx(_cx);
-            return $body;
-        }
-        #[cfg(feature = "lang-go")]
-        if _lang == ael_lang_go::ID {
-            let $pack = ael_lang_go::GoLang;
-            let $rcx = go_cx(_cx);
-            return $body;
-        }
-        #[cfg(feature = "lang-python")]
-        if _lang == ael_lang_python::ID {
-            let $pack = ael_lang_python::PythonLang;
-            let $rcx = python_cx(_cx);
-            return $body;
-        }
-        #[cfg(feature = "lang-typescript")]
-        if _lang == ael_lang_typescript::ID {
-            let $pack = ael_lang_typescript::TypeScriptLang;
-            let $rcx = ts_cx(_cx);
-            return $body;
-        }
-        #[cfg(feature = "lang-csharp")]
-        if _lang == ael_lang_csharp::ID {
-            let $pack = ael_lang_csharp::CSharpLang;
-            let $rcx = csharp_cx(_cx);
-            return $body;
-        }
-        #[cfg(feature = "lang-gdscript")]
-        if _lang == ael_lang_gdscript::ID {
-            let $pack = ael_lang_gdscript::GdScriptLang;
-            let $rcx = gdscript_cx(_cx);
-            return $body;
-        }
-        #[cfg(feature = "lang-java")]
-        if _lang == ael_lang_java::ID {
-            let $pack = ael_lang_java::JavaLang;
-            let $rcx = java_cx(_cx);
-            return $body;
-        }
-        #[cfg(feature = "lang-cuda")]
-        if _lang == ael_lang_cuda::ID {
-            let $pack = ael_lang_cuda::CudaLang;
-            let $rcx = cuda_cx(_cx);
-            return $body;
-        }
-        #[cfg(feature = "lang-luau")]
-        if _lang == ael_lang_luau::ID {
-            let $pack = ael_lang_luau::LuauLang;
-            let $rcx = luau_cx(_cx);
-            return $body;
-        }
-        #[cfg(feature = "lang-solidity")]
-        if _lang == ael_lang_solidity::ID {
-            let $pack = ael_lang_solidity::SolidityLang;
-            let $rcx = solidity_cx(_cx);
-            return $body;
-        }
+        for_each_lang!(_arm);
         $default
     }};
 }
@@ -345,32 +268,7 @@ macro_rules! dispatch_cx {
         feature = "lang-typescript",
         feature = "lang-solidity"
     )),
-    allow(unused_mut)
-)]
-fn all_manifest_patterns() -> Vec<ManifestPattern> {
-    let mut manifests = Vec::new();
-    #[cfg(feature = "lang-rust")]
-    manifests.extend_from_slice(ael_lang_rust::CargoModel.manifests());
-    #[cfg(feature = "lang-go")]
-    manifests.extend_from_slice(ael_lang_go::GoModModel.manifests());
-    #[cfg(feature = "lang-python")]
-    manifests.extend_from_slice(ael_lang_python::PyProjectModel.manifests());
-    #[cfg(any(feature = "lang-typescript", feature = "lang-solidity"))]
-    manifests.extend_from_slice(ael_project_npm::NpmModel.manifests());
-    #[cfg(feature = "lang-solidity")]
-    manifests.extend_from_slice(ael_lang_solidity::FoundryModel.manifests());
-    manifests
-}
-
-#[cfg_attr(
-    not(any(
-        feature = "lang-rust",
-        feature = "lang-go",
-        feature = "lang-python",
-        feature = "lang-typescript",
-        feature = "lang-solidity"
-    )),
-    allow(unused_mut, unused_variables)
+    allow(unused_macros, unused_mut, unused_variables)
 )]
 impl Catalog for Builtins {
     type FileData = FileData;
@@ -380,50 +278,25 @@ impl Catalog for Builtins {
     fn schema(&self) -> CatalogSchema {
         let mut languages: Vec<&'static LanguageMeta> = Vec::new();
         let mut language_models: BTreeMap<LanguageId, &'static [ProjectModelId]> = BTreeMap::new();
-        #[cfg(feature = "lang-rust")]
-        {
-            languages.push(&ael_lang_rust::META);
-            language_models.insert(ael_lang_rust::ID, ael_lang_rust::RustLang.models());
+        macro_rules! push_lang {
+            ($krate:ident, $ty:ident, $slot:ident, $var:tt, $models:expr) => {
+                languages.push(&$krate::META);
+                let ms = $krate::$ty.models();
+                if !ms.is_empty() {
+                    language_models.insert($krate::ID, ms);
+                }
+            };
         }
-        #[cfg(feature = "lang-c")]
-        languages.push(&ael_lang_c::META);
-        #[cfg(feature = "lang-typescript")]
-        {
-            languages.push(&ael_lang_typescript::META);
-            language_models.insert(
-                ael_lang_typescript::ID,
-                ael_lang_typescript::TypeScriptLang.models(),
-            );
+        for_each_lang!(push_lang);
+
+        let mut manifests: Vec<ManifestPattern> = Vec::new();
+        macro_rules! push_manifests {
+            ($id:path, $model:path, $field:ident) => {
+                manifests.extend_from_slice($model.manifests());
+            };
         }
-        #[cfg(feature = "lang-go")]
-        {
-            languages.push(&ael_lang_go::META);
-            language_models.insert(ael_lang_go::ID, ael_lang_go::GoLang.models());
-        }
-        #[cfg(feature = "lang-python")]
-        {
-            languages.push(&ael_lang_python::META);
-            language_models.insert(ael_lang_python::ID, ael_lang_python::PythonLang.models());
-        }
-        #[cfg(feature = "lang-cuda")]
-        languages.push(&ael_lang_cuda::META);
-        #[cfg(feature = "lang-java")]
-        languages.push(&ael_lang_java::META);
-        #[cfg(feature = "lang-csharp")]
-        languages.push(&ael_lang_csharp::META);
-        #[cfg(feature = "lang-gdscript")]
-        languages.push(&ael_lang_gdscript::META);
-        #[cfg(feature = "lang-solidity")]
-        {
-            languages.push(&ael_lang_solidity::META);
-            language_models.insert(
-                ael_lang_solidity::ID,
-                ael_lang_solidity::SolidityLang.models(),
-            );
-        }
-        #[cfg(feature = "lang-luau")]
-        languages.push(&ael_lang_luau::META);
-        let manifests = all_manifest_patterns();
+        for_each_model!(push_manifests);
+
         let fingerprint = hash_schema(&languages, &language_models, &manifests);
         CatalogSchema {
             languages,
@@ -434,61 +307,15 @@ impl Catalog for Builtins {
     }
 
     fn parse(&self, lang: LanguageId, file: &RepoPath, bytes: &[u8]) -> ParsedFile<FileData> {
-        #[cfg(feature = "lang-rust")]
-        if lang == ael_lang_rust::ID {
-            return lower_file(&ael_lang_rust::RustLang, file, bytes)
-                .map_data(|d| Arc::new(FileData::Rust((*d).clone())));
+        macro_rules! parse_arm {
+            ($krate:ident, $ty:ident, $slot:ident, $var:tt, $mv:ident) => {
+                if lang == $krate::ID {
+                    return wrap_data!($var, lower_file(&$krate::$ty, file, bytes));
+                }
+            };
         }
-        #[cfg(feature = "lang-c")]
-        if lang == ael_lang_c::ID {
-            return lower_file(&ael_lang_c::CLang, file, bytes)
-                .map_data(|d| Arc::new(FileData::C((*d).clone())));
-        }
-        #[cfg(feature = "lang-go")]
-        if lang == ael_lang_go::ID {
-            return lower_file(&ael_lang_go::GoLang, file, bytes)
-                .map_data(|d| Arc::new(FileData::Go((*d).clone())));
-        }
-        #[cfg(feature = "lang-python")]
-        if lang == ael_lang_python::ID {
-            return lower_file(&ael_lang_python::PythonLang, file, bytes)
-                .map_data(|d| Arc::new(FileData::Python((*d).clone())));
-        }
-        #[cfg(feature = "lang-typescript")]
-        if lang == ael_lang_typescript::ID {
-            return lower_file(&ael_lang_typescript::TypeScriptLang, file, bytes)
-                .map_data(|d| Arc::new(FileData::TypeScript((*d).clone())));
-        }
-        #[cfg(feature = "lang-csharp")]
-        if lang == ael_lang_csharp::ID {
-            return lower_file(&ael_lang_csharp::CSharpLang, file, bytes)
-                .map_data(|d| Arc::new(FileData::CSharp((*d).clone())));
-        }
-        #[cfg(feature = "lang-gdscript")]
-        if lang == ael_lang_gdscript::ID {
-            return lower_file(&ael_lang_gdscript::GdScriptLang, file, bytes)
-                .map_data(|d| Arc::new(FileData::GdScript((*d).clone())));
-        }
-        #[cfg(feature = "lang-java")]
-        if lang == ael_lang_java::ID {
-            return lower_file(&ael_lang_java::JavaLang, file, bytes)
-                .map_data(|d| Arc::new(FileData::Java((*d).clone())));
-        }
-        #[cfg(feature = "lang-cuda")]
-        if lang == ael_lang_cuda::ID {
-            return lower_file(&ael_lang_cuda::CudaLang, file, bytes)
-                .map_data(|_| Arc::new(FileData::Empty));
-        }
-        #[cfg(feature = "lang-luau")]
-        if lang == ael_lang_luau::ID {
-            return lower_file(&ael_lang_luau::LuauLang, file, bytes)
-                .map_data(|_| Arc::new(FileData::Empty));
-        }
-        #[cfg(feature = "lang-solidity")]
-        if lang == ael_lang_solidity::ID {
-            return lower_file(&ael_lang_solidity::SolidityLang, file, bytes)
-                .map_data(|_| Arc::new(FileData::Empty));
-        }
+        for_each_lang!(parse_arm);
+        let _ = (file, bytes);
         panic!("unknown language `{lang}`")
     }
 
@@ -500,173 +327,30 @@ impl Catalog for Builtins {
         tier: Tier,
         data: &Arc<FileData>,
     ) {
-        #[cfg(feature = "lang-rust")]
-        if lang == ael_lang_rust::ID {
-            let FileData::Rust(d) = data.as_ref() else {
-                unreachable!()
+        macro_rules! insert_arm {
+            ($krate:ident, $ty:ident, $slot:ident, $var:tt, $models:expr) => {
+                if lang == $krate::ID {
+                    slots
+                        .$slot
+                        .insert_with(&$krate::$ty, file, tier, unwrap_data!($var, data));
+                    return;
+                }
             };
-            slots
-                .rust
-                .insert_with(&ael_lang_rust::RustLang, file, tier, Arc::new(d.clone()));
-            return;
         }
-        #[cfg(feature = "lang-c")]
-        if lang == ael_lang_c::ID {
-            let FileData::C(d) = data.as_ref() else {
-                unreachable!()
-            };
-            slots
-                .c
-                .insert_with(&ael_lang_c::CLang, file, tier, Arc::new(d.clone()));
-            return;
-        }
-        #[cfg(feature = "lang-go")]
-        if lang == ael_lang_go::ID {
-            let FileData::Go(d) = data.as_ref() else {
-                unreachable!()
-            };
-            slots
-                .go
-                .insert_with(&ael_lang_go::GoLang, file, tier, Arc::new(d.clone()));
-            return;
-        }
-        #[cfg(feature = "lang-python")]
-        if lang == ael_lang_python::ID {
-            let FileData::Python(d) = data.as_ref() else {
-                unreachable!()
-            };
-            slots.python.insert_with(
-                &ael_lang_python::PythonLang,
-                file,
-                tier,
-                Arc::new(d.clone()),
-            );
-            return;
-        }
-        #[cfg(feature = "lang-typescript")]
-        if lang == ael_lang_typescript::ID {
-            let FileData::TypeScript(d) = data.as_ref() else {
-                unreachable!()
-            };
-            slots.typescript.insert_with(
-                &ael_lang_typescript::TypeScriptLang,
-                file,
-                tier,
-                Arc::new(d.clone()),
-            );
-            return;
-        }
-        #[cfg(feature = "lang-csharp")]
-        if lang == ael_lang_csharp::ID {
-            let FileData::CSharp(d) = data.as_ref() else {
-                unreachable!()
-            };
-            slots.csharp.insert_with(
-                &ael_lang_csharp::CSharpLang,
-                file,
-                tier,
-                Arc::new(d.clone()),
-            );
-            return;
-        }
-        #[cfg(feature = "lang-gdscript")]
-        if lang == ael_lang_gdscript::ID {
-            let FileData::GdScript(d) = data.as_ref() else {
-                unreachable!()
-            };
-            slots.gdscript.insert_with(
-                &ael_lang_gdscript::GdScriptLang,
-                file,
-                tier,
-                Arc::new(d.clone()),
-            );
-            return;
-        }
-        #[cfg(feature = "lang-java")]
-        if lang == ael_lang_java::ID {
-            let FileData::Java(d) = data.as_ref() else {
-                unreachable!()
-            };
-            slots
-                .java
-                .insert_with(&ael_lang_java::JavaLang, file, tier, Arc::new(d.clone()));
-            return;
-        }
-        #[cfg(feature = "lang-cuda")]
-        if lang == ael_lang_cuda::ID {
-            slots
-                .cuda
-                .insert_with(&ael_lang_cuda::CudaLang, file, tier, Arc::new(()));
-            return;
-        }
-        #[cfg(feature = "lang-luau")]
-        if lang == ael_lang_luau::ID {
-            slots
-                .luau
-                .insert_with(&ael_lang_luau::LuauLang, file, tier, Arc::new(()));
-            return;
-        }
-        #[cfg(feature = "lang-solidity")]
-        if lang == ael_lang_solidity::ID {
-            slots
-                .solidity
-                .insert_with(&ael_lang_solidity::SolidityLang, file, tier, Arc::new(()));
-            return;
-        }
+        for_each_lang!(insert_arm);
         let _ = (slots, file, tier, data);
     }
 
     fn remove(&self, slots: &mut LangSlots, lang: LanguageId, file: &RepoPath) {
-        #[cfg(feature = "lang-rust")]
-        if lang == ael_lang_rust::ID {
-            slots.rust.remove_with(&ael_lang_rust::RustLang, file);
+        macro_rules! remove_arm {
+            ($krate:ident, $ty:ident, $slot:ident, $var:tt, $models:expr) => {
+                if lang == $krate::ID {
+                    slots.$slot.remove_with(&$krate::$ty, file);
+                    return;
+                }
+            };
         }
-        #[cfg(feature = "lang-c")]
-        if lang == ael_lang_c::ID {
-            slots.c.remove_with(&ael_lang_c::CLang, file);
-        }
-        #[cfg(feature = "lang-go")]
-        if lang == ael_lang_go::ID {
-            slots.go.remove_with(&ael_lang_go::GoLang, file);
-        }
-        #[cfg(feature = "lang-python")]
-        if lang == ael_lang_python::ID {
-            slots.python.remove_with(&ael_lang_python::PythonLang, file);
-        }
-        #[cfg(feature = "lang-typescript")]
-        if lang == ael_lang_typescript::ID {
-            slots
-                .typescript
-                .remove_with(&ael_lang_typescript::TypeScriptLang, file);
-        }
-        #[cfg(feature = "lang-csharp")]
-        if lang == ael_lang_csharp::ID {
-            slots.csharp.remove_with(&ael_lang_csharp::CSharpLang, file);
-        }
-        #[cfg(feature = "lang-gdscript")]
-        if lang == ael_lang_gdscript::ID {
-            slots
-                .gdscript
-                .remove_with(&ael_lang_gdscript::GdScriptLang, file);
-        }
-        #[cfg(feature = "lang-java")]
-        if lang == ael_lang_java::ID {
-            slots.java.remove_with(&ael_lang_java::JavaLang, file);
-        }
-        #[cfg(feature = "lang-cuda")]
-        if lang == ael_lang_cuda::ID {
-            slots.cuda.remove_with(&ael_lang_cuda::CudaLang, file);
-        }
-        #[cfg(feature = "lang-luau")]
-        if lang == ael_lang_luau::ID {
-            slots.luau.remove_with(&ael_lang_luau::LuauLang, file);
-        }
-        #[cfg(feature = "lang-solidity")]
-        if lang == ael_lang_solidity::ID {
-            slots
-                .solidity
-                .remove_with(&ael_lang_solidity::SolidityLang, file);
-        }
+        for_each_lang!(remove_arm);
         let _ = (slots, lang, file);
     }
 
@@ -698,67 +382,25 @@ impl Catalog for Builtins {
 
     fn same_slots(&self, a: &LangSlots, b: &LangSlots) -> bool {
         let mut same = true;
-        #[cfg(feature = "lang-rust")]
-        {
-            same &= a.rust.same(&b.rust);
+        macro_rules! same_arm {
+            ($krate:ident, $ty:ident, $slot:ident, $var:tt, $models:expr) => {
+                same &= a.$slot.same(&b.$slot);
+            };
         }
-        #[cfg(feature = "lang-c")]
-        {
-            same &= a.c.same(&b.c);
-        }
-        #[cfg(feature = "lang-go")]
-        {
-            same &= a.go.same(&b.go);
-        }
-        #[cfg(feature = "lang-python")]
-        {
-            same &= a.python.same(&b.python);
-        }
-        #[cfg(feature = "lang-typescript")]
-        {
-            same &= a.typescript.same(&b.typescript);
-        }
-        #[cfg(feature = "lang-csharp")]
-        {
-            same &= a.csharp.same(&b.csharp);
-        }
-        #[cfg(feature = "lang-gdscript")]
-        {
-            same &= a.gdscript.same(&b.gdscript);
-        }
-        #[cfg(feature = "lang-java")]
-        {
-            same &= a.java.same(&b.java);
-        }
-        #[cfg(feature = "lang-cuda")]
-        {
-            same &= a.cuda.same(&b.cuda);
-        }
-        #[cfg(feature = "lang-luau")]
-        {
-            same &= a.luau.same(&b.luau);
-        }
-        #[cfg(feature = "lang-solidity")]
-        {
-            same &= a.solidity.same(&b.solidity);
-        }
+        for_each_lang!(same_arm);
         let _ = (a, b);
         same
     }
 
     fn watches_provider(&self, lang: LanguageId, provider: Option<LanguageId>) -> bool {
-        #[cfg(feature = "lang-gdscript")]
-        if lang == ael_lang_gdscript::ID {
-            return ael_lang_gdscript::GdScriptLang.watches_provider(provider);
+        macro_rules! watch_arm {
+            ($krate:ident, $ty:ident, $slot:ident, $var:tt, $models:expr) => {
+                if lang == $krate::ID {
+                    return $krate::$ty.watches_provider(provider);
+                }
+            };
         }
-        #[cfg(feature = "lang-solidity")]
-        if lang == ael_lang_solidity::ID {
-            return ael_lang_solidity::SolidityLang.watches_provider(provider);
-        }
-        #[cfg(feature = "lang-typescript")]
-        if lang == ael_lang_typescript::ID {
-            return ael_lang_typescript::TypeScriptLang.watches_provider(provider);
-        }
+        for_each_lang!(watch_arm);
         provider == Some(lang)
     }
 
@@ -769,105 +411,22 @@ impl Catalog for Builtins {
         after: CatalogCx<'_, Self>,
         delta: &LanguageDelta,
     ) -> Impact {
-        #[cfg(feature = "lang-rust")]
-        if lang == ael_lang_rust::ID {
-            return ael_ast::core::language::impact_since(
-                &ael_lang_rust::RustLang,
-                &rust_cx(before),
-                &rust_cx(after),
-                delta,
-            );
+        macro_rules! impact_arm {
+            ($krate:ident, $ty:ident, $slot:ident, $var:tt, $mv:ident) => {
+                if lang == $krate::ID {
+                    let b = before
+                        .slots
+                        .$slot
+                        .cx_from(before, model_view!($mv, before.models));
+                    let a = after
+                        .slots
+                        .$slot
+                        .cx_from(after, model_view!($mv, after.models));
+                    return ael_ast::core::language::impact_since(&$krate::$ty, &b, &a, delta);
+                }
+            };
         }
-        #[cfg(feature = "lang-c")]
-        if lang == ael_lang_c::ID {
-            return ael_ast::core::language::impact_since(
-                &ael_lang_c::CLang,
-                &c_cx(before),
-                &c_cx(after),
-                delta,
-            );
-        }
-        #[cfg(feature = "lang-go")]
-        if lang == ael_lang_go::ID {
-            return ael_ast::core::language::impact_since(
-                &ael_lang_go::GoLang,
-                &go_cx(before),
-                &go_cx(after),
-                delta,
-            );
-        }
-        #[cfg(feature = "lang-python")]
-        if lang == ael_lang_python::ID {
-            return ael_ast::core::language::impact_since(
-                &ael_lang_python::PythonLang,
-                &python_cx(before),
-                &python_cx(after),
-                delta,
-            );
-        }
-        #[cfg(feature = "lang-typescript")]
-        if lang == ael_lang_typescript::ID {
-            return ael_ast::core::language::impact_since(
-                &ael_lang_typescript::TypeScriptLang,
-                &ts_cx(before),
-                &ts_cx(after),
-                delta,
-            );
-        }
-        #[cfg(feature = "lang-csharp")]
-        if lang == ael_lang_csharp::ID {
-            return ael_ast::core::language::impact_since(
-                &ael_lang_csharp::CSharpLang,
-                &csharp_cx(before),
-                &csharp_cx(after),
-                delta,
-            );
-        }
-        #[cfg(feature = "lang-gdscript")]
-        if lang == ael_lang_gdscript::ID {
-            return ael_ast::core::language::impact_since(
-                &ael_lang_gdscript::GdScriptLang,
-                &gdscript_cx(before),
-                &gdscript_cx(after),
-                delta,
-            );
-        }
-        #[cfg(feature = "lang-java")]
-        if lang == ael_lang_java::ID {
-            return ael_ast::core::language::impact_since(
-                &ael_lang_java::JavaLang,
-                &java_cx(before),
-                &java_cx(after),
-                delta,
-            );
-        }
-        #[cfg(feature = "lang-cuda")]
-        if lang == ael_lang_cuda::ID {
-            return ael_ast::core::language::impact_since(
-                &ael_lang_cuda::CudaLang,
-                &cuda_cx(before),
-                &cuda_cx(after),
-                delta,
-            );
-        }
-        #[cfg(feature = "lang-luau")]
-        if lang == ael_lang_luau::ID {
-            return ael_ast::core::language::impact_since(
-                &ael_lang_luau::LuauLang,
-                &luau_cx(before),
-                &luau_cx(after),
-                delta,
-            );
-        }
-        #[cfg(feature = "lang-solidity")]
-        if lang == ael_lang_solidity::ID {
-            return ael_ast::core::language::impact_since(
-                &ael_lang_solidity::SolidityLang,
-                &solidity_cx(before),
-                &solidity_cx(after),
-                delta,
-            );
-        }
+        for_each_lang!(impact_arm);
         let _ = (before, after, delta);
         Impact::None
     }
@@ -952,84 +511,30 @@ impl Catalog for Builtins {
     }
 
     fn model_matches(&self, models: &BuiltinModels, id: ProjectModelId, path: &str) -> bool {
-        #[cfg(feature = "lang-rust")]
-        if id == ael_lang_rust::CARGO_MODEL_ID {
-            return models.cargo.matches(path);
+        macro_rules! match_arm {
+            ($id:path, $model:path, $field:ident) => {
+                if id == $id {
+                    return models.$field.matches(path);
+                }
+            };
         }
-        #[cfg(feature = "lang-go")]
-        if id == ael_lang_go::GOMOD_MODEL_ID {
-            return models.gomod.matches(path);
-        }
-        #[cfg(feature = "lang-python")]
-        if id == ael_lang_python::PYPROJECT_MODEL_ID {
-            return models.pyproject.matches(path);
-        }
-        #[cfg(any(feature = "lang-typescript", feature = "lang-solidity"))]
-        if id == ael_project_npm::NPM_MODEL_ID {
-            return models.npm.matches(path);
-        }
-        #[cfg(feature = "lang-solidity")]
-        if id == ael_lang_solidity::FOUNDRY_MODEL_ID {
-            return models.foundry.matches(path);
-        }
-        let _ = (models, id, path);
+        for_each_model!(match_arm);
         false
-    }
-
-    fn model_primary(&self, id: ProjectModelId, path: &str) -> bool {
-        #[cfg(feature = "lang-rust")]
-        if id == ael_lang_rust::CARGO_MODEL_ID {
-            return ael_lang_rust::CargoModel
-                .manifests()
-                .iter()
-                .any(|p| p.matches(path));
-        }
-        #[cfg(feature = "lang-go")]
-        if id == ael_lang_go::GOMOD_MODEL_ID {
-            return ael_lang_go::GoModModel
-                .manifests()
-                .iter()
-                .any(|p| p.matches(path));
-        }
-        #[cfg(feature = "lang-python")]
-        if id == ael_lang_python::PYPROJECT_MODEL_ID {
-            return ael_lang_python::PyProjectModel
-                .manifests()
-                .iter()
-                .any(|p| p.matches(path));
-        }
-        #[cfg(any(feature = "lang-typescript", feature = "lang-solidity"))]
-        if id == ael_project_npm::NPM_MODEL_ID {
-            return ael_project_npm::NpmModel
-                .manifests()
-                .iter()
-                .any(|p| p.matches(path));
-        }
-        #[cfg(feature = "lang-solidity")]
-        if id == ael_lang_solidity::FOUNDRY_MODEL_ID {
-            return ael_lang_solidity::FoundryModel
-                .manifests()
-                .iter()
-                .any(|p| p.matches(path));
-        }
-        let _ = (id, path);
-        false
-    }
-
-    fn model_root_filenames(&self) -> BTreeSet<&'static str> {
-        root_filenames_of(&all_manifest_patterns())
     }
 
     fn model_references(&self, id: ProjectModelId, path: &RepoPath, bytes: &[u8]) -> Vec<RepoPath> {
-        #[cfg(any(feature = "lang-typescript", feature = "lang-solidity"))]
-        if id == ael_project_npm::NPM_MODEL_ID {
-            return ael_project_npm::NpmModel
-                .referenced_manifests(path, bytes)
-                .into_iter()
-                .filter(|p| in_repo_scope(p))
-                .collect();
+        macro_rules! ref_arm {
+            ($id:path, $model:path, $field:ident) => {
+                if id == $id {
+                    return $model
+                        .referenced_manifests(path, bytes)
+                        .into_iter()
+                        .filter(|p| ael_ast::in_repo_scope(p))
+                        .collect();
+                }
+            };
         }
-        let _ = (id, path, bytes);
+        for_each_model!(ref_arm);
         Vec::new()
     }
 
@@ -1042,37 +547,14 @@ impl Catalog for Builtins {
     ) -> BTreeSet<ProjectModelId> {
         models.sources.insert(path.clone(), bytes);
         let mut changed = BTreeSet::new();
-        #[cfg(feature = "lang-rust")]
-        if owners.contains(&ael_lang_rust::CARGO_MODEL_ID)
-            && models.cargo.insert_manifest(&models.sources, &path)
-        {
-            changed.insert(ael_lang_rust::CARGO_MODEL_ID);
+        macro_rules! insert_arm {
+            ($id:path, $model:path, $field:ident) => {
+                if owners.contains(&$id) && models.$field.insert_manifest(&models.sources, &path) {
+                    changed.insert($id);
+                }
+            };
         }
-        #[cfg(feature = "lang-go")]
-        if owners.contains(&ael_lang_go::GOMOD_MODEL_ID)
-            && models.gomod.insert_manifest(&models.sources, &path)
-        {
-            changed.insert(ael_lang_go::GOMOD_MODEL_ID);
-        }
-        #[cfg(feature = "lang-python")]
-        if owners.contains(&ael_lang_python::PYPROJECT_MODEL_ID)
-            && models.pyproject.insert_manifest(&models.sources, &path)
-        {
-            changed.insert(ael_lang_python::PYPROJECT_MODEL_ID);
-        }
-        #[cfg(any(feature = "lang-typescript", feature = "lang-solidity"))]
-        if owners.contains(&ael_project_npm::NPM_MODEL_ID)
-            && models.npm.insert_manifest(&models.sources, &path)
-        {
-            changed.insert(ael_project_npm::NPM_MODEL_ID);
-        }
-        #[cfg(feature = "lang-solidity")]
-        if owners.contains(&ael_lang_solidity::FOUNDRY_MODEL_ID)
-            && models.foundry.insert_manifest(&models.sources, &path)
-        {
-            changed.insert(ael_lang_solidity::FOUNDRY_MODEL_ID);
-        }
-        let _ = (owners, path);
+        for_each_model!(insert_arm);
         changed
     }
 
@@ -1084,56 +566,26 @@ impl Catalog for Builtins {
     ) -> BTreeSet<ProjectModelId> {
         models.sources.remove(path);
         let mut changed = BTreeSet::new();
-        #[cfg(feature = "lang-rust")]
-        if owners.contains(&ael_lang_rust::CARGO_MODEL_ID) && models.cargo.remove_manifest(path) {
-            changed.insert(ael_lang_rust::CARGO_MODEL_ID);
+        macro_rules! remove_arm {
+            ($id:path, $model:path, $field:ident) => {
+                if owners.contains(&$id) && models.$field.remove_manifest(path) {
+                    changed.insert($id);
+                }
+            };
         }
-        #[cfg(feature = "lang-go")]
-        if owners.contains(&ael_lang_go::GOMOD_MODEL_ID) && models.gomod.remove_manifest(path) {
-            changed.insert(ael_lang_go::GOMOD_MODEL_ID);
-        }
-        #[cfg(feature = "lang-python")]
-        if owners.contains(&ael_lang_python::PYPROJECT_MODEL_ID)
-            && models.pyproject.remove_manifest(path)
-        {
-            changed.insert(ael_lang_python::PYPROJECT_MODEL_ID);
-        }
-        #[cfg(any(feature = "lang-typescript", feature = "lang-solidity"))]
-        if owners.contains(&ael_project_npm::NPM_MODEL_ID) && models.npm.remove_manifest(path) {
-            changed.insert(ael_project_npm::NPM_MODEL_ID);
-        }
-        #[cfg(feature = "lang-solidity")]
-        if owners.contains(&ael_lang_solidity::FOUNDRY_MODEL_ID)
-            && models.foundry.remove_manifest(path)
-        {
-            changed.insert(ael_lang_solidity::FOUNDRY_MODEL_ID);
-        }
-        let _ = (owners, path);
+        for_each_model!(remove_arm);
         changed
     }
 
     fn model_fingerprint(&self, models: &BuiltinModels, id: ProjectModelId) -> [u8; 32] {
-        #[cfg(feature = "lang-rust")]
-        if id == ael_lang_rust::CARGO_MODEL_ID {
-            return models.cargo.fingerprint();
+        macro_rules! fp_arm {
+            ($id:path, $model:path, $field:ident) => {
+                if id == $id {
+                    return models.$field.fingerprint();
+                }
+            };
         }
-        #[cfg(feature = "lang-go")]
-        if id == ael_lang_go::GOMOD_MODEL_ID {
-            return models.gomod.fingerprint();
-        }
-        #[cfg(feature = "lang-python")]
-        if id == ael_lang_python::PYPROJECT_MODEL_ID {
-            return models.pyproject.fingerprint();
-        }
-        #[cfg(any(feature = "lang-typescript", feature = "lang-solidity"))]
-        if id == ael_project_npm::NPM_MODEL_ID {
-            return models.npm.fingerprint();
-        }
-        #[cfg(feature = "lang-solidity")]
-        if id == ael_lang_solidity::FOUNDRY_MODEL_ID {
-            return models.foundry.fingerprint();
-        }
-        let _ = (models, id);
+        for_each_model!(fp_arm);
         [0; 32]
     }
 
@@ -1143,34 +595,17 @@ impl Catalog for Builtins {
         enabled: &BTreeSet<ProjectModelId>,
     ) -> Option<String> {
         let mut best: Option<ael_ast::core::NameCandidate> = None;
-        let mut consider = |cand: Option<ael_ast::core::NameCandidate>| {
-            if let Some(c) = cand
-                && best.as_ref().is_none_or(|b| c.priority < b.priority)
-            {
-                best = Some(c);
-            }
-        };
-        #[cfg(feature = "lang-rust")]
-        if enabled.contains(&ael_lang_rust::CARGO_MODEL_ID) {
-            consider(models.cargo.project_name());
+        macro_rules! name_arm {
+            ($id:path, $model:path, $field:ident) => {
+                if enabled.contains(&$id)
+                    && let Some(c) = models.$field.project_name()
+                    && best.as_ref().is_none_or(|b| c.priority < b.priority)
+                {
+                    best = Some(c);
+                }
+            };
         }
-        #[cfg(feature = "lang-go")]
-        if enabled.contains(&ael_lang_go::GOMOD_MODEL_ID) {
-            consider(models.gomod.project_name());
-        }
-        #[cfg(feature = "lang-python")]
-        if enabled.contains(&ael_lang_python::PYPROJECT_MODEL_ID) {
-            consider(models.pyproject.project_name());
-        }
-        #[cfg(any(feature = "lang-typescript", feature = "lang-solidity"))]
-        if enabled.contains(&ael_project_npm::NPM_MODEL_ID) {
-            consider(models.npm.project_name());
-        }
-        #[cfg(feature = "lang-solidity")]
-        if enabled.contains(&ael_lang_solidity::FOUNDRY_MODEL_ID) {
-            consider(models.foundry.project_name());
-        }
-        let _ = (models, enabled);
+        for_each_model!(name_arm);
         best.map(|c| c.name)
     }
 
@@ -1178,34 +613,17 @@ impl Catalog for Builtins {
         &self,
         models: &BuiltinModels,
         enabled: &BTreeSet<ProjectModelId>,
-        has_production_descendant: &dyn Fn(&str) -> bool,
     ) -> Vec<CoreBuildUnit> {
-        let mut units: Vec<CoreBuildUnit> = Vec::new();
-        #[cfg(feature = "lang-rust")]
-        if enabled.contains(&ael_lang_rust::CARGO_MODEL_ID) {
-            units.extend(models.cargo.build_units());
+        let mut units = Vec::new();
+        macro_rules! unit_arm {
+            ($id:path, $model:path, $field:ident) => {
+                if enabled.contains(&$id) {
+                    units.extend(models.$field.build_units());
+                }
+            };
         }
-        #[cfg(feature = "lang-go")]
-        if enabled.contains(&ael_lang_go::GOMOD_MODEL_ID) {
-            units.extend(models.gomod.build_units());
-        }
-        #[cfg(feature = "lang-python")]
-        if enabled.contains(&ael_lang_python::PYPROJECT_MODEL_ID) {
-            units.extend(models.pyproject.build_units());
-        }
-        #[cfg(any(feature = "lang-typescript", feature = "lang-solidity"))]
-        if enabled.contains(&ael_project_npm::NPM_MODEL_ID) {
-            units.extend(models.npm.build_units());
-        }
-        #[cfg(feature = "lang-solidity")]
-        if enabled.contains(&ael_lang_solidity::FOUNDRY_MODEL_ID) {
-            units.extend(models.foundry.build_units());
-        }
-        let _ = (models, enabled);
+        for_each_model!(unit_arm);
         units
-            .into_iter()
-            .filter(|u| u.inclusion == UnitInclusion::Always || has_production_descendant(&u.root))
-            .collect()
     }
 
     fn model_conventions(
@@ -1214,27 +632,14 @@ impl Catalog for Builtins {
         enabled: &BTreeSet<ProjectModelId>,
     ) -> Vec<Conventions> {
         let mut out = Vec::new();
-        #[cfg(feature = "lang-rust")]
-        if enabled.contains(&ael_lang_rust::CARGO_MODEL_ID) {
-            out.push(models.cargo.conventions());
+        macro_rules! conv_arm {
+            ($id:path, $model:path, $field:ident) => {
+                if enabled.contains(&$id) {
+                    out.push(models.$field.conventions());
+                }
+            };
         }
-        #[cfg(feature = "lang-go")]
-        if enabled.contains(&ael_lang_go::GOMOD_MODEL_ID) {
-            out.push(models.gomod.conventions());
-        }
-        #[cfg(feature = "lang-python")]
-        if enabled.contains(&ael_lang_python::PYPROJECT_MODEL_ID) {
-            out.push(models.pyproject.conventions());
-        }
-        #[cfg(any(feature = "lang-typescript", feature = "lang-solidity"))]
-        if enabled.contains(&ael_project_npm::NPM_MODEL_ID) {
-            out.push(models.npm.conventions());
-        }
-        #[cfg(feature = "lang-solidity")]
-        if enabled.contains(&ael_lang_solidity::FOUNDRY_MODEL_ID) {
-            out.push(models.foundry.conventions());
-        }
-        let _ = (models, enabled);
+        for_each_model!(conv_arm);
         out
     }
 
@@ -1244,27 +649,14 @@ impl Catalog for Builtins {
         enabled: &'a BTreeSet<ProjectModelId>,
     ) -> Vec<&'a ManifestIssue> {
         let mut out = Vec::new();
-        #[cfg(feature = "lang-rust")]
-        if enabled.contains(&ael_lang_rust::CARGO_MODEL_ID) {
-            out.extend(models.cargo.issues());
+        macro_rules! issue_arm {
+            ($id:path, $model:path, $field:ident) => {
+                if enabled.contains(&$id) {
+                    out.extend(models.$field.issues());
+                }
+            };
         }
-        #[cfg(feature = "lang-go")]
-        if enabled.contains(&ael_lang_go::GOMOD_MODEL_ID) {
-            out.extend(models.gomod.issues());
-        }
-        #[cfg(feature = "lang-python")]
-        if enabled.contains(&ael_lang_python::PYPROJECT_MODEL_ID) {
-            out.extend(models.pyproject.issues());
-        }
-        #[cfg(any(feature = "lang-typescript", feature = "lang-solidity"))]
-        if enabled.contains(&ael_project_npm::NPM_MODEL_ID) {
-            out.extend(models.npm.issues());
-        }
-        #[cfg(feature = "lang-solidity")]
-        if enabled.contains(&ael_lang_solidity::FOUNDRY_MODEL_ID) {
-            out.extend(models.foundry.issues());
-        }
-        let _ = (models, enabled);
+        for_each_model!(issue_arm);
         out
     }
 }

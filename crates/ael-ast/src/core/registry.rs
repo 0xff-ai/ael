@@ -200,6 +200,26 @@ impl<S: Default, F> Default for Slot<S, F> {
     }
 }
 
+impl<S, F> Slot<S, F> {
+    pub fn cx_from<'a, C: Catalog, L, M>(
+        &'a self,
+        cx: CatalogCx<'a, C>,
+        models: M,
+    ) -> ResolveCx<'a, L, M>
+    where
+        L: Language<State = S, FileData = F> + ?Sized,
+    {
+        ResolveCx {
+            state: &self.state,
+            file_data: &self.data,
+            files: cx.files,
+            models,
+            roots: cx.roots,
+            checkout_root: cx.checkout_root,
+        }
+    }
+}
+
 impl<S, F: PartialEq> Slot<S, F> {
     pub fn insert_with<L>(&mut self, lang: &L, file: &RepoPath, tier: Tier, data: Arc<F>)
     where
@@ -323,40 +343,22 @@ impl CatalogSchema {
             .map(|m| m.id)
             .find(|id| id.as_str() == raw)
     }
-
-    pub fn auto_ignored(&self, path: &str, enabled: impl Fn(LanguageId) -> bool) -> bool {
-        let Some(host) = self.language_for_path(Path::new(path)) else {
-            return false;
-        };
-        if !enabled(host.id) {
-            return false;
-        }
-        let name = path.rsplit('/').next().unwrap();
-        let Some((stem, _)) = name.rsplit_once('.') else {
-            return false;
-        };
-        host.conventions
-            .auto_ignore_file_suffixes
-            .iter()
-            .any(|suffix| name.ends_with(suffix))
-            || self.languages.iter().any(|meta| {
-                meta.conventions
-                    .auto_ignore_tool_configs
-                    .iter()
-                    .any(|rule| rule.host_language == host.id.as_str() && rule.file_stem == stem)
-                    && enabled(meta.id)
-            })
-    }
 }
 
 /// Read-only view passed to [`Catalog`] resolution hooks.
-#[derive(Clone, Copy)]
 pub struct CatalogCx<'a, C: Catalog + ?Sized> {
     pub slots: &'a C::Slots,
     pub models: &'a C::Models,
     pub files: &'a dyn CoreFileView,
     pub roots: &'a [RepoPath],
     pub checkout_root: Option<&'a Path>,
+}
+
+impl<C: Catalog + ?Sized> Copy for CatalogCx<'_, C> {}
+impl<C: Catalog + ?Sized> Clone for CatalogCx<'_, C> {
+    fn clone(&self) -> Self {
+        *self
+    }
 }
 
 /// Closed-dispatch language and project-model catalog with zero type erasure.
@@ -377,8 +379,8 @@ pub trait Catalog: Send + Sync + 'static {
         data: &Arc<Self::FileData>,
     );
     fn remove(&self, slots: &mut Self::Slots, lang: LanguageId, file: &RepoPath);
-    fn invalidate_models(&self, slots: &mut Self::Slots, changed: &BTreeSet<ProjectModelId>);
-    fn invalidate_all(&self, slots: &mut Self::Slots);
+    fn invalidate_models(&self, _slots: &mut Self::Slots, _changed: &BTreeSet<ProjectModelId>) {}
+    fn invalidate_all(&self, _slots: &mut Self::Slots) {}
     fn same_slots(&self, a: &Self::Slots, b: &Self::Slots) -> bool;
 
     fn watches_provider(&self, lang: LanguageId, provider: Option<LanguageId>) -> bool;
@@ -400,56 +402,93 @@ pub trait Catalog: Send + Sync + 'static {
         cx: CatalogCx<'_, Self>,
         span: &SymbolSpan,
         import: &ImportRef,
-    ) -> ResolutionOutcome;
-    fn probe_candidates(&self, cx: CatalogCx<'_, Self>, span: &SymbolSpan) -> Vec<String>;
-    fn import_names(&self, cx: CatalogCx<'_, Self>, span: &SymbolSpan) -> Option<BTreeSet<String>>;
-    fn import_type_only_origin(&self, cx: CatalogCx<'_, Self>, span: &SymbolSpan)
-    -> TypeOnlyOrigin;
+    ) -> ResolutionOutcome {
+        self.resolve(cx, span, import)
+    }
+    fn probe_candidates(&self, _cx: CatalogCx<'_, Self>, _span: &SymbolSpan) -> Vec<String> {
+        Vec::new()
+    }
+    fn import_names(
+        &self,
+        _cx: CatalogCx<'_, Self>,
+        _span: &SymbolSpan,
+    ) -> Option<BTreeSet<String>> {
+        None
+    }
+    fn import_type_only_origin(
+        &self,
+        _cx: CatalogCx<'_, Self>,
+        _span: &SymbolSpan,
+    ) -> TypeOnlyOrigin {
+        TypeOnlyOrigin::Ordinary
+    }
     fn unresolved_source_root_hint(
         &self,
-        cx: CatalogCx<'_, Self>,
-        ext: &ExternalImport,
-    ) -> Option<SourceRootHint>;
+        _cx: CatalogCx<'_, Self>,
+        _ext: &ExternalImport,
+    ) -> Option<SourceRootHint> {
+        None
+    }
 
-    fn model_matches(&self, models: &Self::Models, id: ProjectModelId, path: &str) -> bool;
-    fn model_primary(&self, id: ProjectModelId, path: &str) -> bool;
-    fn model_root_filenames(&self) -> BTreeSet<&'static str>;
-    fn model_references(&self, id: ProjectModelId, path: &RepoPath, bytes: &[u8]) -> Vec<RepoPath>;
+    fn model_matches(&self, _models: &Self::Models, _id: ProjectModelId, _path: &str) -> bool {
+        false
+    }
+    fn model_references(
+        &self,
+        _id: ProjectModelId,
+        _path: &RepoPath,
+        _bytes: &[u8],
+    ) -> Vec<RepoPath> {
+        Vec::new()
+    }
     fn model_insert_manifest(
         &self,
-        models: &mut Self::Models,
-        owners: &BTreeSet<ProjectModelId>,
-        path: RepoPath,
-        bytes: Arc<[u8]>,
-    ) -> BTreeSet<ProjectModelId>;
+        _models: &mut Self::Models,
+        _owners: &BTreeSet<ProjectModelId>,
+        _path: RepoPath,
+        _bytes: Arc<[u8]>,
+    ) -> BTreeSet<ProjectModelId> {
+        BTreeSet::new()
+    }
     fn model_remove_manifest(
         &self,
-        models: &mut Self::Models,
-        owners: &BTreeSet<ProjectModelId>,
-        path: &str,
-    ) -> BTreeSet<ProjectModelId>;
-    fn model_fingerprint(&self, models: &Self::Models, id: ProjectModelId) -> [u8; 32];
+        _models: &mut Self::Models,
+        _owners: &BTreeSet<ProjectModelId>,
+        _path: &str,
+    ) -> BTreeSet<ProjectModelId> {
+        BTreeSet::new()
+    }
+    fn model_fingerprint(&self, _models: &Self::Models, _id: ProjectModelId) -> [u8; 32] {
+        [0; 32]
+    }
     fn model_project_name(
         &self,
-        models: &Self::Models,
-        enabled: &BTreeSet<ProjectModelId>,
-    ) -> Option<String>;
+        _models: &Self::Models,
+        _enabled: &BTreeSet<ProjectModelId>,
+    ) -> Option<String> {
+        None
+    }
     fn model_build_units(
         &self,
-        models: &Self::Models,
-        enabled: &BTreeSet<ProjectModelId>,
-        has_production_descendant: &dyn Fn(&str) -> bool,
-    ) -> Vec<CoreBuildUnit>;
+        _models: &Self::Models,
+        _enabled: &BTreeSet<ProjectModelId>,
+    ) -> Vec<CoreBuildUnit> {
+        Vec::new()
+    }
     fn model_conventions(
         &self,
-        models: &Self::Models,
-        enabled: &BTreeSet<ProjectModelId>,
-    ) -> Vec<Conventions>;
+        _models: &Self::Models,
+        _enabled: &BTreeSet<ProjectModelId>,
+    ) -> Vec<Conventions> {
+        Vec::new()
+    }
     fn model_issues<'a>(
         &self,
-        models: &'a Self::Models,
-        enabled: &'a BTreeSet<ProjectModelId>,
-    ) -> Vec<&'a ManifestIssue>;
+        _models: &'a Self::Models,
+        _enabled: &'a BTreeSet<ProjectModelId>,
+    ) -> Vec<&'a ManifestIssue> {
+        Vec::new()
+    }
 }
 
 /// Static wrapper around a [`Catalog`] and its precomputed [`CatalogSchema`].
@@ -576,11 +615,6 @@ impl<C: Catalog> Registry<C> {
             && self
                 .language_for_path(Path::new(file))
                 .is_some_and(LanguageMeta::is_default_enabled)
-    }
-
-    #[must_use]
-    pub fn auto_ignored(&self, path: &str, enabled: impl Fn(LanguageId) -> bool) -> bool {
-        self.schema.auto_ignored(path, enabled)
     }
 
     #[must_use]
@@ -883,10 +917,6 @@ where
         slots.remove_with(&self.0, file);
     }
 
-    fn invalidate_models(&self, slots: &mut Self::Slots, _: &BTreeSet<ProjectModelId>) {
-        self.0.invalidate(&mut slots.state);
-    }
-
     fn invalidate_all(&self, slots: &mut Self::Slots) {
         self.0.invalidate(&mut slots.state);
     }
@@ -906,21 +936,9 @@ where
         after: CatalogCx<'_, Self>,
         delta: &LanguageDelta,
     ) -> Impact {
-        fn mk<'a, L>(cx: CatalogCx<'a, SinglePack<L>>) -> ResolveCx<'a, L, L::Models<'a>>
-        where
-            L: Language + Send + Sync + 'static,
-            for<'b> L::Models<'b>: Default,
-        {
-            ResolveCx {
-                state: &cx.slots.state,
-                file_data: &cx.slots.data,
-                files: cx.files,
-                models: L::Models::default(),
-                roots: cx.roots,
-                checkout_root: cx.checkout_root,
-            }
-        }
-        super::language::impact_since(&self.0, &mk(before), &mk(after), delta)
+        let b = before.slots.cx_from(before, L::Models::default());
+        let a = after.slots.cx_from(after, L::Models::default());
+        super::language::impact_since(&self.0, &b, &a, delta)
     }
 
     fn resolve(
@@ -929,18 +947,8 @@ where
         span: &SymbolSpan,
         import: &ImportRef,
     ) -> ResolutionOutcome {
-        self.0.resolve(
-            &ResolveCx {
-                state: &cx.slots.state,
-                file_data: &cx.slots.data,
-                files: cx.files,
-                models: L::Models::default(),
-                roots: cx.roots,
-                checkout_root: cx.checkout_root,
-            },
-            span,
-            import,
-        )
+        self.0
+            .resolve(&cx.slots.cx_from(cx, L::Models::default()), span, import)
     }
 
     fn resolve_for_scan(
@@ -949,46 +957,18 @@ where
         span: &SymbolSpan,
         import: &ImportRef,
     ) -> ResolutionOutcome {
-        self.0.resolve_for_scan(
-            &ResolveCx {
-                state: &cx.slots.state,
-                file_data: &cx.slots.data,
-                files: cx.files,
-                models: L::Models::default(),
-                roots: cx.roots,
-                checkout_root: cx.checkout_root,
-            },
-            span,
-            import,
-        )
+        self.0
+            .resolve_for_scan(&cx.slots.cx_from(cx, L::Models::default()), span, import)
     }
 
     fn probe_candidates(&self, cx: CatalogCx<'_, Self>, span: &SymbolSpan) -> Vec<String> {
-        self.0.probe_candidates(
-            &ResolveCx {
-                state: &cx.slots.state,
-                file_data: &cx.slots.data,
-                files: cx.files,
-                models: L::Models::default(),
-                roots: cx.roots,
-                checkout_root: cx.checkout_root,
-            },
-            span,
-        )
+        self.0
+            .probe_candidates(&cx.slots.cx_from(cx, L::Models::default()), span)
     }
 
     fn import_names(&self, cx: CatalogCx<'_, Self>, span: &SymbolSpan) -> Option<BTreeSet<String>> {
-        self.0.import_names(
-            &ResolveCx {
-                state: &cx.slots.state,
-                file_data: &cx.slots.data,
-                files: cx.files,
-                models: L::Models::default(),
-                roots: cx.roots,
-                checkout_root: cx.checkout_root,
-            },
-            span,
-        )
+        self.0
+            .import_names(&cx.slots.cx_from(cx, L::Models::default()), span)
     }
 
     fn import_type_only_origin(
@@ -996,17 +976,8 @@ where
         cx: CatalogCx<'_, Self>,
         span: &SymbolSpan,
     ) -> TypeOnlyOrigin {
-        self.0.import_type_only_origin(
-            &ResolveCx {
-                state: &cx.slots.state,
-                file_data: &cx.slots.data,
-                files: cx.files,
-                models: L::Models::default(),
-                roots: cx.roots,
-                checkout_root: cx.checkout_root,
-            },
-            span,
-        )
+        self.0
+            .import_type_only_origin(&cx.slots.cx_from(cx, L::Models::default()), span)
     }
 
     fn unresolved_source_root_hint(
@@ -1014,71 +985,8 @@ where
         cx: CatalogCx<'_, Self>,
         ext: &ExternalImport,
     ) -> Option<SourceRootHint> {
-        self.0.unresolved_source_root_hint(
-            &ResolveCx {
-                state: &cx.slots.state,
-                file_data: &cx.slots.data,
-                files: cx.files,
-                models: L::Models::default(),
-                roots: cx.roots,
-                checkout_root: cx.checkout_root,
-            },
-            ext,
-        )
-    }
-
-    fn model_matches(&self, _: &(), _: ProjectModelId, _: &str) -> bool {
-        false
-    }
-    fn model_primary(&self, _: ProjectModelId, _: &str) -> bool {
-        false
-    }
-    fn model_root_filenames(&self) -> BTreeSet<&'static str> {
-        BTreeSet::new()
-    }
-    fn model_references(&self, _: ProjectModelId, _: &RepoPath, _: &[u8]) -> Vec<RepoPath> {
-        Vec::new()
-    }
-    fn model_insert_manifest(
-        &self,
-        _: &mut (),
-        _: &BTreeSet<ProjectModelId>,
-        _: RepoPath,
-        _: Arc<[u8]>,
-    ) -> BTreeSet<ProjectModelId> {
-        BTreeSet::new()
-    }
-    fn model_remove_manifest(
-        &self,
-        _: &mut (),
-        _: &BTreeSet<ProjectModelId>,
-        _: &str,
-    ) -> BTreeSet<ProjectModelId> {
-        BTreeSet::new()
-    }
-    fn model_fingerprint(&self, _: &(), _: ProjectModelId) -> [u8; 32] {
-        [0; 32]
-    }
-    fn model_project_name(&self, _: &(), _: &BTreeSet<ProjectModelId>) -> Option<String> {
-        None
-    }
-    fn model_build_units(
-        &self,
-        _: &(),
-        _: &BTreeSet<ProjectModelId>,
-        _: &dyn Fn(&str) -> bool,
-    ) -> Vec<CoreBuildUnit> {
-        Vec::new()
-    }
-    fn model_conventions(&self, _: &(), _: &BTreeSet<ProjectModelId>) -> Vec<Conventions> {
-        Vec::new()
-    }
-    fn model_issues<'a>(
-        &self,
-        _: &'a (),
-        _: &'a BTreeSet<ProjectModelId>,
-    ) -> Vec<&'a ManifestIssue> {
-        Vec::new()
+        self.0
+            .unresolved_source_root_hint(&cx.slots.cx_from(cx, L::Models::default()), ext)
     }
 }
 
@@ -1114,14 +1022,7 @@ where
         Self: Catalog<Slots = Slot<L::State, L::FileData>, Models = OneModelStore<M>>,
         for<'b> L::Models<'b>: From<&'b crate::core::project_model::ModelLoad<M::Loaded>>,
     {
-        ResolveCx {
-            state: &cx.slots.state,
-            file_data: &cx.slots.data,
-            files: cx.files,
-            models: cx.models.slot.loaded().into(),
-            roots: cx.roots,
-            checkout_root: cx.checkout_root,
-        }
+        cx.slots.cx_from(cx, cx.models.slot.loaded().into())
     }
 }
 
@@ -1243,14 +1144,6 @@ where
         id == self.model.id() && models.slot.matches(path)
     }
 
-    fn model_primary(&self, id: ProjectModelId, path: &str) -> bool {
-        id == self.model.id() && self.model.manifests().iter().any(|p| p.matches(path))
-    }
-
-    fn model_root_filenames(&self) -> BTreeSet<&'static str> {
-        root_filenames_of(self.model.manifests())
-    }
-
     fn model_references(&self, id: ProjectModelId, path: &RepoPath, bytes: &[u8]) -> Vec<RepoPath> {
         if id == self.model.id() {
             self.model
@@ -1312,20 +1205,12 @@ where
         &self,
         models: &Self::Models,
         enabled: &BTreeSet<ProjectModelId>,
-        has_production_descendant: &dyn Fn(&str) -> bool,
     ) -> Vec<CoreBuildUnit> {
-        if !enabled.contains(&self.model.id()) {
-            return Vec::new();
+        if enabled.contains(&self.model.id()) {
+            models.slot.build_units()
+        } else {
+            Vec::new()
         }
-        models
-            .slot
-            .build_units()
-            .into_iter()
-            .filter(|u| {
-                u.inclusion == crate::core::project_model::UnitInclusion::Always
-                    || has_production_descendant(&u.root)
-            })
-            .collect()
     }
 
     fn model_conventions(

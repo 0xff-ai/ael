@@ -18,7 +18,10 @@ use crate::paths::{IgnoreFilter, in_repo_scope, normalize_repo_path};
 use crate::{CoreFileView, DirSource, LoweringCache, Registry, SourceEntry, SourceSet};
 use crate::{EffectiveConventions, EnabledLanguages, IndexConfig, RepoPath};
 use crate::{
-    core::{Catalog, CatalogCx, LanguageDelta, ParsedFile, ProjectModelId, discover_model_closure},
+    core::{
+        Catalog, CatalogCx, LanguageDelta, ParsedFile, ProjectModelId, UnitInclusion,
+        discover_model_closure, root_filenames_of,
+    },
     project_model::*,
     resolve::*,
 };
@@ -346,7 +349,7 @@ impl<C: Catalog> SymbolIndex<C> {
         registry: &'static Registry<C>,
     ) -> Option<String> {
         let mut index = Self::new(registry);
-        for name in registry.catalog().model_root_filenames() {
+        for name in root_filenames_of(&registry.schema().manifests) {
             let entry = SourceEntry {
                 path: RepoPath::new(name),
                 content: None,
@@ -697,9 +700,10 @@ impl<C: Catalog> SymbolIndex<C> {
     pub fn build_units(&self) -> Vec<CoreBuildUnit> {
         self.registry
             .catalog()
-            .model_build_units(&self.models, self.enabled_models(), &|dir| {
-                self.has_production_under(dir)
-            })
+            .model_build_units(&self.models, self.enabled_models())
+            .into_iter()
+            .filter(|u| u.inclusion == UnitInclusion::Always || self.has_production_under(&u.root))
+            .collect()
     }
 
     fn has_production_under(&self, dir: &str) -> bool {

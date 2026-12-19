@@ -310,14 +310,6 @@ impl<M: ProjectModel> ModelSlot<M> {
         }
     }
 
-    pub fn id(&self) -> ProjectModelId {
-        self.model.id()
-    }
-
-    pub fn patterns(&self) -> &'static [ManifestPattern] {
-        self.model.manifests()
-    }
-
     pub fn primary(&self, path: &str) -> bool {
         self.model.manifests().iter().any(|pat| pat.matches(path))
     }

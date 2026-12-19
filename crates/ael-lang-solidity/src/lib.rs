@@ -690,6 +690,20 @@ pub struct SolidityModelStore {
     sources: ael_ast::project_model::ManifestSet,
 }
 
+impl SolidityCatalog {
+    fn cx<'a>(
+        cx: ael_ast::core::CatalogCx<'a, Self>,
+    ) -> core::ResolveCx<'a, SolidityLang, SolidityModels<'a>> {
+        cx.slots.cx_from(
+            cx,
+            SolidityModels {
+                foundry: cx.models.foundry.loaded(),
+                npm: cx.models.npm.loaded(),
+            },
+        )
+    }
+}
+
 impl ael_ast::core::Catalog for SolidityCatalog {
     type FileData = ();
     type Slots = ael_ast::core::Slot<(), ()>;
@@ -734,19 +748,14 @@ impl ael_ast::core::Catalog for SolidityCatalog {
         slots.remove_with(&SolidityLang, file);
     }
 
-    fn invalidate_models(
-        &self,
-        _: &mut Self::Slots,
-        _: &std::collections::BTreeSet<ProjectModelId>,
-    ) {
-    }
-    fn invalidate_all(&self, _: &mut Self::Slots) {}
     fn same_slots(&self, a: &Self::Slots, b: &Self::Slots) -> bool {
         a.same(b)
     }
+
     fn watches_provider(&self, _: core::LanguageId, _: Option<core::LanguageId>) -> bool {
         true
     }
+
     fn impact_since(
         &self,
         _: core::LanguageId,
@@ -754,95 +763,23 @@ impl ael_ast::core::Catalog for SolidityCatalog {
         after: ael_ast::core::CatalogCx<'_, Self>,
         delta: &core::LanguageDelta,
     ) -> core::Impact {
-        fn mk<'a>(
-            cx: ael_ast::core::CatalogCx<'a, SolidityCatalog>,
-        ) -> core::ResolveCx<'a, SolidityLang, SolidityModels<'a>> {
-            core::ResolveCx {
-                state: &cx.slots.state,
-                file_data: &cx.slots.data,
-                files: cx.files,
-                models: SolidityModels {
-                    foundry: cx.models.foundry.loaded(),
-                    npm: cx.models.npm.loaded(),
-                },
-                roots: cx.roots,
-                checkout_root: cx.checkout_root,
-            }
-        }
-        core::language::impact_since(&SolidityLang, &mk(before), &mk(after), delta)
+        core::language::impact_since(&SolidityLang, &Self::cx(before), &Self::cx(after), delta)
     }
+
     fn resolve(
         &self,
         cx: ael_ast::core::CatalogCx<'_, Self>,
         span: &SymbolSpan,
         import: &core::ImportRef,
     ) -> ResolutionOutcome {
-        <SolidityLang as core::Language>::resolve(
-            &SolidityLang,
-            &core::ResolveCx {
-                state: &cx.slots.state,
-                file_data: &cx.slots.data,
-                files: cx.files,
-                models: SolidityModels {
-                    foundry: cx.models.foundry.loaded(),
-                    npm: cx.models.npm.loaded(),
-                },
-                roots: cx.roots,
-                checkout_root: cx.checkout_root,
-            },
-            span,
-            import,
-        )
+        <SolidityLang as core::Language>::resolve(&SolidityLang, &Self::cx(cx), span, import)
     }
-    fn resolve_for_scan(
-        &self,
-        cx: ael_ast::core::CatalogCx<'_, Self>,
-        span: &SymbolSpan,
-        import: &core::ImportRef,
-    ) -> ResolutionOutcome {
-        self.resolve(cx, span, import)
-    }
-    fn probe_candidates(
-        &self,
-        _: ael_ast::core::CatalogCx<'_, Self>,
-        _: &SymbolSpan,
-    ) -> Vec<String> {
-        Vec::new()
-    }
-    fn import_names(
-        &self,
-        _: ael_ast::core::CatalogCx<'_, Self>,
-        _: &SymbolSpan,
-    ) -> Option<std::collections::BTreeSet<String>> {
-        None
-    }
-    fn import_type_only_origin(
-        &self,
-        _: ael_ast::core::CatalogCx<'_, Self>,
-        _: &SymbolSpan,
-    ) -> ael_ast::model::TypeOnlyOrigin {
-        ael_ast::model::TypeOnlyOrigin::Ordinary
-    }
-    fn unresolved_source_root_hint(
-        &self,
-        _: ael_ast::core::CatalogCx<'_, Self>,
-        _: &core::ExternalImport,
-    ) -> Option<ael_ast::model::SourceRootHint> {
-        None
-    }
+
     fn model_matches(&self, models: &Self::Models, id: ProjectModelId, path: &str) -> bool {
         (id == FOUNDRY_MODEL_ID && models.foundry.matches(path))
             || (id == NPM_MODEL_ID && models.npm.matches(path))
     }
-    fn model_primary(&self, id: ProjectModelId, path: &str) -> bool {
-        (id == FOUNDRY_MODEL_ID && FoundryModel.manifests().iter().any(|p| p.matches(path)))
-            || (id == NPM_MODEL_ID && NpmModel.manifests().iter().any(|p| p.matches(path)))
-    }
-    fn model_root_filenames(&self) -> std::collections::BTreeSet<&'static str> {
-        let mut out = ael_ast::core::root_filenames_of(FoundryModel.manifests());
-        out.extend(ael_ast::core::root_filenames_of(NpmModel.manifests()));
-        out
-    }
+
     fn model_references(&self, id: ProjectModelId, path: &RepoPath, bytes: &[u8]) -> Vec<RepoPath> {
         if id == NPM_MODEL_ID {
             NpmModel
@@ -854,6 +791,7 @@ impl ael_ast::core::Catalog for SolidityCatalog {
             Vec::new()
         }
     }
+
     fn model_insert_manifest(
         &self,
         models: &mut Self::Models,
@@ -873,6 +811,7 @@ impl ael_ast::core::Catalog for SolidityCatalog {
         }
         changed
     }
+
     fn model_remove_manifest(
         &self,
         models: &mut Self::Models,
@@ -889,6 +828,7 @@ impl ael_ast::core::Catalog for SolidityCatalog {
         }
         changed
     }
+
     fn model_fingerprint(&self, models: &Self::Models, id: ProjectModelId) -> [u8; 32] {
         if id == FOUNDRY_MODEL_ID {
             models.foundry.fingerprint()
@@ -896,6 +836,7 @@ impl ael_ast::core::Catalog for SolidityCatalog {
             models.npm.fingerprint()
         }
     }
+
     fn model_project_name(
         &self,
         models: &Self::Models,
@@ -906,11 +847,11 @@ impl ael_ast::core::Catalog for SolidityCatalog {
             .then(|| models.npm.project_name().map(|c| c.name))
             .flatten()
     }
+
     fn model_build_units(
         &self,
         models: &Self::Models,
         enabled: &std::collections::BTreeSet<ProjectModelId>,
-        has_production_descendant: &dyn Fn(&str) -> bool,
     ) -> Vec<ael_ast::core::CoreBuildUnit> {
         let mut out = Vec::new();
         if enabled.contains(&FOUNDRY_MODEL_ID) {
@@ -919,13 +860,9 @@ impl ael_ast::core::Catalog for SolidityCatalog {
         if enabled.contains(&NPM_MODEL_ID) {
             out.extend(models.npm.build_units());
         }
-        out.into_iter()
-            .filter(|u| {
-                u.inclusion == ael_ast::core::UnitInclusion::Always
-                    || has_production_descendant(&u.root)
-            })
-            .collect()
+        out
     }
+
     fn model_conventions(
         &self,
         models: &Self::Models,
@@ -940,6 +877,7 @@ impl ael_ast::core::Catalog for SolidityCatalog {
         }
         out
     }
+
     fn model_issues<'a>(
         &self,
         models: &'a Self::Models,
