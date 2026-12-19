@@ -8,9 +8,7 @@ fn partial_reports_warn_and_keep_healthy_entities() {
     repo.with_kcl_mod("repo", &[])
         .spec(
             "system.k",
-            r#"import ael
-ael.Component("healthy") { title = "Fixture", statement = "Healthy component." }
-"#,
+            "import ael\nael.Component(\"healthy\") { title = \"Fixture\", statement = \"Healthy component.\" }\n",
         )
         .spec(
             "broken/bad.k",
@@ -27,13 +25,12 @@ ael.Component("healthy") { title = "Fixture", statement = "Healthy component." }
         ),
         render::history::item(&engine.history(target, 0).unwrap(), false),
     ] {
-        assert!(rendered.starts_with("> **Warning:**"), "{rendered}");
-        assert!(rendered.contains("`component.healthy`"), "{rendered}");
+        assert!(rendered.starts_with("> **Warning:**") && rendered.contains("`component.healthy`"));
     }
 }
 
 #[test]
-fn check_banner_doc_hints_resolved_verifiers_readonly_helper_and_barrel_file_note() {
+fn check_banner_doc_hints_resolved_verifiers_and_pin_delta_rendering() {
     let mut repo = TestRepo::new();
     repo.with_kcl_mod("demo", &[])
         .spec(
@@ -57,20 +54,19 @@ impl.Bind(ref.invariant("safe")) { verified_by = [impl.symbol("test_present"), i
         .check(&CheckOptions::default())
         .unwrap();
     assert!(!report.is_readonly_spec_violation());
-    let eval = report.evaluated().expect("evaluated check");
+    let eval = report.evaluated().unwrap();
     assert_eq!((eval.resolved_verifiers, eval.total_verifiers), (1, 2));
     let text = render::check(&report);
-    assert!(text.starts_with("ael check: "), "{text}");
-    let resolved = text.contains("verified by: 1/2 anchors resolved");
-    assert!(resolved, "missing resolved verifiers summary:\n{text}");
-    assert_eq!(
-        text.matches("Explain a rule with ael doc <rule>.").count(),
-        1
+    assert!(
+        text.starts_with("ael check: ")
+            && text.contains("verified by: 1/2 anchors resolved")
+            && text.matches("Explain a rule with ael doc <rule>.").count() == 1
+            && text.contains("fix: ")
+            && text.contains("ask: ")
+            && !text.contains("doc: ")
+            && !text.contains("%)")
     );
-    assert!(text.contains("fix: ") && text.contains("ask: "), "{text}");
-    assert!(!text.contains("doc: ") && !text.contains("%)"), "{text}");
 
-    // An explicit `HEAD` base over a clean `.ael/` is no violation and keeps the banner.
     let frozen = Engine::new(EngineConfig::new(repo.root()))
         .unwrap()
         .check(&CheckOptions {
@@ -78,13 +74,11 @@ impl.Bind(ref.invariant("safe")) { verified_by = [impl.symbol("test_present"), i
             ..Default::default()
         })
         .unwrap();
-    assert!(!frozen.is_readonly_spec_violation());
-    assert!(render::check(&frozen).starts_with("ael check: "));
-}
+    assert!(
+        !frozen.is_readonly_spec_violation() && render::check(&frozen).starts_with("ael check: ")
+    );
 
-#[test]
-fn pin_distinguishes_an_absent_delta_from_an_empty_one() {
-    let mut report = ael_engine::PinReport {
+    let mut pin = ael_engine::PinReport {
         path: ".ael/ael.pins".into(),
         entities: 1,
         signatures: 2,
@@ -94,10 +88,10 @@ fn pin_distinguishes_an_absent_delta_from_an_empty_one() {
     };
     let header =
         "ael pin: wrote .ael/ael.pins — 1 entities (2 signatures, 3 verifiers, 4 labels)\n";
-    assert_eq!(render::pin(&report), header);
-    report.delta = Some(Default::default());
+    assert_eq!(render::pin(&pin), header);
+    pin.delta = Some(Default::default());
     assert_eq!(
-        render::pin(&report),
+        render::pin(&pin),
         format!("{header}delta:     no changes\n")
     );
 }

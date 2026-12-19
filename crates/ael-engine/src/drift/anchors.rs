@@ -4,7 +4,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
-use ael_ast::{LabelSpan, LanguageId};
+use ael_ast::LabelSpan;
 use ael_model::{
     CodeRef, Diagnostic, EdgeRel, EntityKey, EntityKind, GoverningDecision, Graph,
     MergedImplBinding, Rule, SymbolRef, VerifierRef,
@@ -243,10 +243,6 @@ impl BoundWorkspace<'_> {
     /// Count `(resolved_verifiers, total_verifiers)` across all `impl.Bind.verified_by` targets in the graph.
     #[must_use]
     pub fn verifier_counts(&self) -> (usize, usize) {
-        let canon_root = self.repo_root().map(|root| {
-            root.canonicalize()
-                .map_err(|e| format!("failed to canonicalize repo root: {e}"))
-        });
         let graph = self.graph();
         let index = self.index();
         let mut resolved = 0usize;
@@ -272,9 +268,7 @@ impl BoundWorkspace<'_> {
                     VerifierRef::Label(label) => !index
                         .resolve_label(&scoped_files, label.as_str())
                         .is_empty(),
-                    VerifierRef::File(file) => self
-                        .check_local_file(canon_root.as_ref(), &file.path)
-                        .is_ok(),
+                    VerifierRef::File(file) => self.check_verifier_file(&file.path).is_ok(),
                 };
                 if ok {
                     resolved += 1;
@@ -303,6 +297,16 @@ impl BoundWorkspace<'_> {
         files
     }
 
+    fn check_verifier_file(&self, path: &str) -> Result<(), String> {
+        if self.repo_root().is_none() {
+            return self.check_local_file(None, path);
+        }
+        if self.snapshot.missing_verifiers.contains(path) {
+            return Err("local file missing".to_owned());
+        }
+        Ok(())
+    }
+
     fn check_local_file(
         &self,
         canon_root: Option<&Result<PathBuf, String>>,
@@ -317,7 +321,7 @@ impl BoundWorkspace<'_> {
             spec_dir
                 .resolve_local_file_with_canon(canon, target)
                 .map(|_| ())
-        } else if SpecDir::is_safe_relative_path(target) && Path::new(target).is_file() {
+        } else if SpecDir::is_safe_relative_path(target) && self.repo_files().contains(target) {
             Ok(())
         } else {
             Err("local file missing".to_string())
@@ -369,7 +373,7 @@ impl BoundWorkspace<'_> {
                     }
                 }
                 VerifierRef::File(file) => {
-                    if let Err(detail) = self.check_local_file(canon_root, &file.path) {
+                    if let Err(detail) = self.check_verifier_file(&file.path) {
                         let guidance = recipe_guidance(
                             &AnchorScope::Verification.near_files(self.index(), &file.path),
                         );
@@ -392,7 +396,9 @@ impl BoundWorkspace<'_> {
         canon_root: Option<&Result<PathBuf, String>>,
     ) -> String {
         if let Some(file) = &symbol.file
-            && LanguageId::from_path(Path::new(file)).is_none()
+            && ael_langs::builtins()
+                .language_for_path(Path::new(file))
+                .is_none()
             && self.check_local_file(canon_root, file).is_ok()
         {
             return format!("\n    fix: {}", file_recipe(file));

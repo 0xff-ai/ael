@@ -2,6 +2,7 @@
 // Uses one GitHub Git Trees API call to discover `.ael/` paths and fetches file contents from
 // `raw.githubusercontent.com` (CORS-enabled and outside the GitHub API rate limit).
 import { z } from 'zod';
+import { ApiError } from './errors';
 
 interface GithubRepository {
   owner: string;
@@ -57,15 +58,8 @@ export function workspaceLabel(ws: string): string {
   return commit ? `${commit.owner}/${commit.repo}` : ws;
 }
 
-export class GithubFetchError extends Error {
-  readonly status: number;
-  readonly code: string;
-  constructor(status: number, code: string, message: string) {
-    super(message);
-    this.status = status;
-    this.code = code;
-  }
-}
+/** A GitHub failure, reported like any other backend's (`ApiError`); the subclass names its origin. */
+export class GithubFetchError extends ApiError {}
 
 const GithubCommitResponse = z.object({
   sha: z.string().regex(SHA_PATTERN),

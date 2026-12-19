@@ -421,7 +421,8 @@ impl.Bind(ref.invariant("wal_before_balance")) {
     let index = engine.cached_index().unwrap();
     let graph = &engine.cached_workspace().unwrap().graph;
     assert!(
-        BoundWorkspace::new(repo.root(), graph, index)
+        BoundWorkspace::try_new(repo.root(), graph, index)
+            .unwrap()
             .entities_for_verifier_path("tests/ledger_tests.rs", index)
             .iter()
             .any(|e| e.key == inv_key)
@@ -960,7 +961,7 @@ fn scan_report_scopes_sections_and_renders_anchor_recipes() {
     assert_eq!(scoped.build_units.items[0].name, "journal");
     assert_md(
         &render::scan(&scoped),
-        &["1 unit omitted"],
+        &["2 units omitted"],
         &["crates/billing"],
     );
     let file_scan = engine

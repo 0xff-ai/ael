@@ -8,9 +8,7 @@ use serde_json::Value;
 use similar::{ChangeTag, TextDiff};
 
 use crate::render::code_list;
-use ael_engine::DiffReport;
-use ael_engine::drift::{PinnedChangeKind, PinnedChangeStatus};
-use ael_engine::git::{DiffTarget, GitRev};
+use ael_engine::{DiffReport, DiffTarget, GitRev, PinnedChangeKind, PinnedChangeStatus};
 
 /// Keep authored text inside a single Markdown item, including multiline statements.
 fn escape(value: impl Display) -> String {
@@ -56,15 +54,15 @@ fn review_names(report: &DiffReport) -> BTreeMap<&EntityKey, String> {
 }
 
 fn field_delta(field: &FieldChange) -> String {
-    fn values(value: &Option<Value>) -> &[Value] {
+    fn values(value: Option<&Value>) -> &[Value] {
         match value {
             Some(Value::Array(items)) => items,
             Some(item) => std::slice::from_ref(item),
             None => &[],
         }
     }
-    let before = values(&field.before);
-    let after = values(&field.after);
+    let before = values(field.before.as_ref());
+    let after = values(field.after.as_ref());
     let difference = |a: &[Value], b: &[Value]| {
         a.iter()
             .filter(|v| !b.contains(v))

@@ -3,70 +3,68 @@
 use std::collections::BTreeSet;
 use std::path::Path;
 
-use ael_ast::paths::{escape_glob_path, normalize_repo_path};
-use ael_ast::{IgnoreFilter, LanguageId, SymbolIndex, repo_source_files};
+use ael_ast::core::enclosing_dirs;
+use ael_ast::paths::escape_glob_path;
+use ael_ast::{DirSource, EffectiveConventions, IgnoreFilter, RepoPath, SourceSet, SymbolIndex};
 use ael_kcl::{InitReport, init_workspace};
 use ael_model::PackId;
 use anyhow::Result;
 
-use crate::drift::effective_ignore_filter;
-
-/// Directories `ael init` adds to `[ael] ignore` when they exist in the repository.
-pub(crate) const AUTO_IGNORE_DIRS: &[&str] = &[
-    "deps",
-    "fixtures",
-    "gen",
-    "generated",
-    "testdata",
-    "third_party",
-];
-
-fn directory_ancestors(path: &str) -> impl Iterator<Item = &str> {
-    std::iter::successors(Some(path), |path| path.rsplit_once('/').map(|(dir, _)| dir)).skip(1)
-}
-
 /// Suggest an `[ael] ignore` glob for a repository-relative source path when it lives under a
-/// fixture/generated/vendored directory or is a TypeScript declaration or tool config file.
+/// fixture/generated/vendored directory or matches an adapter auto-ignore rule.
 #[must_use]
-pub(crate) fn suggested_ignore_for_path(file: &str) -> Option<String> {
-    if let Some(directory) = directory_ancestors(file)
-        .filter(|dir| AUTO_IGNORE_DIRS.contains(&dir.rsplit('/').next().unwrap()))
-        .last()
+pub(crate) fn suggested_ignore_for_path(
+    file: &str,
+    rules: &EffectiveConventions,
+) -> Option<String> {
+    if let Some(directory) =
+        enclosing_dirs(file).rfind(|dir| !dir.is_empty() && rules.is_auto_ignore_dir(dir))
     {
         return Some(format!("{}/**", escape_glob_path(directory)));
     }
-    let filename = file.rsplit('/').next().unwrap();
-    let is_tool_config = filename.rsplit_once('.').is_some_and(|(stem, ext)| {
-        matches!(
-            stem,
-            "vite.config" | "vitest.config" | "eslint.config" | ".eslintrc"
-        ) && LanguageId::TypeScript.extensions().contains(&ext)
-    });
-    (filename.ends_with(".d.ts") || is_tool_config).then(|| escape_glob_path(file))
+    rules
+        .is_auto_ignored_file(file)
+        .then(|| escape_glob_path(file))
 }
 
-/// Collect `extra_ignores` merged with auto-detected fixture/generated/vendored directories,
-/// TypeScript `.d.ts` files, and Vite/Vitest/ESLint config files found under `repo_root`.
-#[must_use]
-pub fn collect_auto_ignores(repo_root: &Path, extra_ignores: &[String]) -> Vec<String> {
+/// Combine explicit ignores with directories and source files suggested by this checkout.
+pub fn collect_auto_ignores(repo_root: &Path, extra_ignores: &[String]) -> Result<Vec<String>> {
+    discover(repo_root, extra_ignores).map(|(ignores, _)| ignores)
+}
+
+fn discover(repo_root: &Path, extra_ignores: &[String]) -> Result<(Vec<String>, SymbolIndex)> {
+    let config = crate::session::discovery_config(repo_root)?;
+    let source = crate::GitRepo::new(repo_root).worktree_source()?;
+    let (index, files) = SymbolIndex::manifests_from_source(&source, &config)?;
+    let sources = files.paths().filter(|file| index.is_enabled_source(file));
+    let ignores = collect_with_conventions(repo_root, sources, index.conventions(), extra_ignores);
+    Ok((ignores, index))
+}
+
+fn collect_with_conventions<'a>(
+    repo_root: &Path,
+    sources: impl Iterator<Item = &'a str>,
+    rules: &EffectiveConventions,
+    extra_ignores: &[String],
+) -> Vec<String> {
     let mut manifest_ignores: BTreeSet<String> = extra_ignores
         .iter()
         .map(|s| s.trim())
         .filter(|s| !s.is_empty())
         .map(str::to_owned)
         .collect();
-    for dir in AUTO_IGNORE_DIRS {
-        if repo_root.join(dir).is_dir() {
-            manifest_ignores.insert(format!("{dir}/**"));
+    let source = DirSource::new(repo_root);
+    for dir in rules.auto_ignore_dirs() {
+        if RepoPath::parse(dir).is_ok_and(|path| source.dir_exists(&path).unwrap_or(false)) {
+            manifest_ignores.insert(format!("{}/**", escape_glob_path(dir)));
         }
     }
     let initial_filter =
-        effective_ignore_filter(&manifest_ignores.iter().cloned().collect::<Vec<_>>());
+        rules.effective_ignore_filter(&manifest_ignores.iter().cloned().collect::<Vec<_>>());
     manifest_ignores.extend(
-        repo_source_files(repo_root)
-            .into_iter()
+        sources
             .filter(|file| !initial_filter.is_ignored(file))
-            .filter_map(|file| suggested_ignore_for_path(&file)),
+            .filter_map(|file| suggested_ignore_for_path(file, rules)),
     );
     manifest_ignores.into_iter().collect()
 }
@@ -82,119 +80,76 @@ pub fn init_workspace_with_auto_ignores(
     packs: &[PackId],
     extra_ignores: &[String],
 ) -> Result<InitReport> {
-    let manifest_ignores = collect_auto_ignores(repo_root, extra_ignores);
-    init_workspace(repo_root, name, packs, Some(&manifest_ignores))
-}
-
-const SKIP_WALK_DIRS: &[&str] = &[
-    ".git",
-    ".ael",
-    "target",
-    "node_modules",
-    "dist",
-    "build",
-    ".next",
-    ".cache",
-    "__pycache__",
-];
-
-/// True when `path` (repo-relative, `/` separated) is a genuine test file, including non-indexed
-/// test suites (`.tcl`, `.bats`, files under `tests/`, `test/`, `__tests__/`, `spec/`).
-#[must_use]
-pub(crate) fn is_test_path(path: &str) -> bool {
-    let norm = normalize_repo_path(path);
-    let mut parts = norm.split('/').peekable();
-    while let Some(part) = parts.next() {
-        let is_dir = parts.peek().is_some();
-        if is_dir && matches!(part, "tests" | "test" | "__tests__" | "spec") {
-            return true;
-        }
-        if !is_dir {
-            if part.ends_with(".tcl") || part.ends_with(".bats") {
-                return true;
-            }
-            if part.starts_with("test_") && part.contains('.') {
-                return true;
-            }
-            if let Some((stem, _ext)) = part.rsplit_once('.')
-                && (stem.ends_with("_test") || stem.ends_with(".test") || stem.ends_with(".spec"))
-            {
-                return true;
-            }
-        }
-    }
-    false
+    let (manifest_ignores, index) = discover(repo_root, extra_ignores)?;
+    let inferred_name = name
+        .map(str::to_owned)
+        .or_else(|| index.project_name())
+        .or_else(|| ael_langs::builtins().root_project_name(&DirSource::new(repo_root)));
+    init_workspace(
+        repo_root,
+        inferred_name.as_deref(),
+        packs,
+        Some(&manifest_ignores),
+    )
 }
 
 /// True when `path` should be treated as a co-changed test partner: it is a genuine test path
 /// and is NOT excluded by the user's `[ael] ignore` patterns.
 #[must_use]
-pub(crate) fn is_cochanged_test_candidate(path: &str, custom_ignore: &IgnoreFilter) -> bool {
-    is_test_path(path) && !custom_ignore.is_ignored(path)
+pub(crate) fn is_cochanged_test_candidate(
+    path: &str,
+    custom_ignore: &IgnoreFilter,
+    rules: &EffectiveConventions,
+) -> bool {
+    rules.is_test_partner(path)
+        && !rules.is_manifest_ignored(path)
+        && !custom_ignore.is_ignored(path)
 }
 
 /// Collect the repo-relative file set passed to Git behavioral analysis: all indexed production
 /// files plus genuine test files (both AST-indexed and non-indexed test suites like `.tcl`/`.bats`)
 /// that are not excluded by user-configured `[ael] ignore` patterns.
-#[must_use]
 pub(crate) fn collect_git_behavior_files(
-    repo_root: &Path,
+    files: &ael_ast::RepoFiles,
     index: &SymbolIndex,
     custom_ignore: &IgnoreFilter,
 ) -> BTreeSet<String> {
-    let mut files: BTreeSet<String> = index.parsed_files().map(str::to_owned).collect();
-    for vf in index.verification_files() {
-        if !index.contains_file(vf) && is_cochanged_test_candidate(vf, custom_ignore) {
-            files.insert(vf.to_owned());
-        }
-    }
-    walk_test_files(repo_root, repo_root, custom_ignore, &mut files);
-    files
+    index
+        .parsed_files()
+        .chain(
+            files.paths().filter(|path| {
+                is_cochanged_test_candidate(path, custom_ignore, index.conventions())
+            }),
+        )
+        .map(str::to_owned)
+        .collect()
 }
 
-fn walk_test_files(
-    repo_root: &Path,
-    dir: &Path,
-    custom_ignore: &IgnoreFilter,
-    out: &mut BTreeSet<String>,
-) {
-    let Ok(entries) = std::fs::read_dir(dir) else {
-        return;
+#[test]
+fn init_uses_root_project_priority_then_canonical_directory() {
+    use std::fs;
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path().join("ledger-core");
+    fs::create_dir_all(root.join("sub")).unwrap();
+    let init = |expected| {
+        let report =
+            init_workspace_with_auto_ignores(&root.join("sub/.."), None, &[], &[]).unwrap();
+        assert_eq!(report.package_name, expected);
+        fs::remove_dir_all(root.join(".ael")).unwrap();
     };
-    for entry in entries.flatten() {
-        let Ok(kind) = entry.file_type() else {
-            continue;
-        };
-        if kind.is_symlink() {
-            continue;
-        }
-        let name = entry.file_name();
-        let Some(name_str) = name.to_str() else {
-            continue;
-        };
-        let path = entry.path();
-        if kind.is_dir() {
-            if SKIP_WALK_DIRS.contains(&name_str) {
-                continue;
-            }
-            if let Ok(rel) = path.strip_prefix(repo_root) {
-                let rel_lossy = rel.to_string_lossy();
-                let rel_str = normalize_repo_path(&rel_lossy);
-                if custom_ignore.is_ignored(&format!("{rel_str}/__probe__"))
-                    && !matches!(name_str, "tests" | "test" | "__tests__" | "spec")
-                {
-                    continue;
-                }
-            }
-            walk_test_files(repo_root, &path, custom_ignore, out);
-        } else if kind.is_file()
-            && let Ok(rel) = path.strip_prefix(repo_root)
-        {
-            let rel_lossy = rel.to_string_lossy();
-            let rel_str = normalize_repo_path(&rel_lossy);
-            if is_cochanged_test_candidate(rel_str.as_ref(), custom_ignore) {
-                out.insert(rel_str.into_owned());
-            }
-        }
+    init("ledger_core");
+    for (file, source, expected) in [
+        ("pyproject.toml", "[project]\nname='py'", "py"),
+        ("Cargo.toml", "[workspace]", "py"),
+        ("go.mod", "module example.org/kv/v2\n", "kv"),
+        ("package.json", r#"{"name":"@scope/web"}"#, "web"),
+        (
+            "Cargo.toml",
+            "[package]\nname='billing'\nversion='1.0.0'",
+            "billing",
+        ),
+    ] {
+        fs::write(root.join(file), source).unwrap();
+        init(expected);
     }
 }

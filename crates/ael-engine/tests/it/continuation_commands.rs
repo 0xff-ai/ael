@@ -135,7 +135,7 @@ fn vet_continuation_command_round_trips_through_a_shell() {
 
 #[test]
 fn vet_suppresses_sole_file_evidence_only_for_purposed_non_ast_verifiers() {
-    use ael_engine::vet::Question;
+    use ael_engine::Question;
 
     let repo = ael_testkit::TestRepo::non_git();
     repo.write("src/server.c", "void serve(void) {}\n")
@@ -232,4 +232,24 @@ impl.Bind(ref.invariant("purposed_c")) {
         ],
         "`ael vet --section evidence` retains all whole-file evidence claims for review"
     );
+}
+
+#[test]
+fn ignored_test_imports_use_the_loaded_snapshot() {
+    use ael_testkit::middleware::{AUTH, AUTH_TEST, middleware_repo};
+
+    let repo = middleware_repo();
+    let mut engine = Engine::new(EngineConfig::new(repo.root())).unwrap();
+    engine.edit_contracts(&[AUTH.into()]).unwrap();
+    let index = engine.cached_index().unwrap();
+    assert!(!index.contains_file(AUTH_TEST));
+    let bound = ael_engine::BoundWorkspace::new(
+        repo.root(),
+        &engine.cached_workspace().unwrap().graph,
+        index,
+    );
+    repo.write(AUTH_TEST, "export {};\n");
+
+    let contract = ael_engine::EditContract::for_path(&bound, None, AUTH_TEST).unwrap();
+    assert_eq!(contract.under_test, [AUTH]);
 }

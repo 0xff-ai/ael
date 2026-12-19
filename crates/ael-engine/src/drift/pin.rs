@@ -2,31 +2,68 @@
 //! [`BoundWorkspace`].
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
-use ael_ast::SymbolSpan;
+use ael_ast::{SignatureMode, SymbolSpan};
 use ael_model::{
-    Diagnostic, EdgeRel, Entity, EntityKey, EntityKind, GoverningDecision, Pinfile, PinnedEntity,
-    PinnedFile, PinnedLabel, PinnedSignature, PinnedSymbol, Rule, SourceLoc, SymbolRef,
-    VerifierRef,
+    CURRENT_PIN_SCHEME, Diagnostic, EdgeRel, Entity, EntityKey, EntityKind, GoverningDecision,
+    Pinfile, PinnedEntity, PinnedFile, PinnedLabel, PinnedSignature, PinnedSymbol, Rule, SourceLoc,
+    SymbolRef, VerifierRef,
 };
+use itertools::Itertools;
 
 use crate::bound::{AnchorResolution, BoundWorkspace};
+use crate::drift::PinnedChangeKind;
 use crate::drift::anchors::{diff_label_scope_hashes, governing_decision};
 use crate::drift::workspace::{append_other_bindings, primary_symbol_owner};
-pub(crate) use crate::spec_fs::PINS_FILENAME;
-pub use crate::spec_fs::PINS_REL_PATH;
-use crate::spec_fs::SpecDir;
+use crate::spec_fs::PINS_REL_PATH;
+
+pub(crate) fn ast_pin_scheme(scheme: u32) -> Option<ael_ast::PinScheme> {
+    match ael_model::PinScheme::try_from(scheme).ok()? {
+        ael_model::PinScheme::V1 => Some(ael_ast::PinScheme::Legacy),
+        ael_model::PinScheme::V2 => Some(ael_ast::PinScheme::Contract),
+    }
+}
+
+pub(crate) fn signature_hash(span: &SymbolSpan, scheme: u32) -> Option<String> {
+    ast_pin_scheme(scheme).and_then(|s| span.signature_hash_for_scheme(s))
+}
+
+/// Identity of a pinned `@ael-label` entry scoped to an entity.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub(crate) struct LabelKey {
+    pub(crate) entity: EntityKey,
+    pub(crate) label: String,
+}
+
+impl LabelKey {
+    pub(crate) fn new(entity: EntityKey, label: String) -> Self {
+        Self { entity, label }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
+struct DiagnosticKey {
+    entity: Option<EntityKey>,
+    loc: Option<SourceLoc>,
+    message: String,
+}
+
+impl DiagnosticKey {
+    fn from_diagnostic(d: &Diagnostic) -> Self {
+        Self {
+            entity: d.entity.clone(),
+            loc: d.loc.clone(),
+            message: d.message.clone(),
+        }
+    }
+}
 
 /// Coverage record returned by [`BoundWorkspace::verify_pins`] so `HEAD`-based drift checks do
-/// not duplicate diagnostics for symbols or labels already governed by `.ael/ael.pins`.
+/// not duplicate diagnostics for labels already governed by `.ael/ael.pins`.
 #[derive(Debug, Default)]
 pub(crate) struct PinnedCoverage {
-    /// `(repo_relative_file, canonical_symbol_name)` pairs checked against `.ael/ael.pins`.
-    pub symbols: BTreeSet<(String, String)>,
-    /// `(entity_key, label_tag)` pairs checked against `.ael/ael.pins`.
-    pub labels: BTreeSet<(EntityKey, String)>,
+    pub labels: BTreeSet<LabelKey>,
 }
 
 /// Full pin verification result.
@@ -34,6 +71,108 @@ pub(crate) struct PinnedCoverage {
 pub(crate) struct PinVerifyOutcome {
     pub diagnostics: Vec<Diagnostic>,
     pub coverage: PinnedCoverage,
+    pub groups: SignatureGroups,
+}
+
+/// A member can stand in for its container only while both diagnostics survive waivers.
+#[derive(Debug, Default)]
+pub(crate) struct SignatureGroups {
+    containers: Vec<(Diagnostic, Diagnostic)>,
+    names: BTreeMap<DiagnosticKey, String>,
+}
+
+impl SignatureGroups {
+    /// Each entity has its own waiver scope, even for symbols in the same file.
+    fn record_entity(&mut self, changes: &[(&SymbolSpan, bool, Diagnostic)]) {
+        let mut ordered: Vec<_> = changes.iter().collect();
+        ordered.sort_unstable_by_key(|(span, _, _)| (&span.file, span.start_line()));
+        for (i, (outer, unchanged_header, container)) in ordered.iter().enumerate() {
+            if !unchanged_header {
+                continue;
+            }
+            for (inner, _, member) in &ordered[i + 1..] {
+                if inner.file != outer.file || inner.start_line() >= outer.end_line() {
+                    break;
+                }
+                if outer.contains_member(inner) {
+                    self.containers.push((container.clone(), member.clone()));
+                }
+            }
+        }
+    }
+
+    /// Keep the canonical symbol alongside its diagnostic across waiver filtering.
+    pub(super) fn record(
+        &mut self,
+        (diag, name): (Diagnostic, String),
+        diagnostics: &mut Vec<Diagnostic>,
+    ) {
+        if self
+            .names
+            .insert(DiagnosticKey::from_diagnostic(&diag), name)
+            .is_none()
+        {
+            diagnostics.push(diag);
+        }
+    }
+
+    pub(crate) fn dedup(&self, diagnostics: &mut Vec<Diagnostic>) {
+        self.suppress_containers(diagnostics);
+        let mut signatures = BTreeMap::<_, (usize, Vec<&Diagnostic>)>::new();
+        for (idx, diag) in diagnostics.iter().enumerate() {
+            if diag.rule == Rule::DriftSignatureChanged {
+                let key = DiagnosticKey::from_diagnostic(diag);
+                let name = &self.names[&key];
+                signatures
+                    .entry((&diag.loc, name))
+                    .or_insert_with(|| (idx, Vec::new()))
+                    .1
+                    .push(diag);
+            }
+        }
+        let mut replacements = BTreeMap::new();
+        for (idx, group) in signatures.into_values() {
+            let owners: BTreeSet<_> = group.iter().filter_map(|d| d.entity.as_ref()).collect();
+            let primary = primary_symbol_owner(&owners);
+            let mut diagnostic = (*group
+                .into_iter()
+                .find(|d| d.entity.as_ref() == Some(primary))
+                .unwrap())
+            .clone();
+            append_other_bindings(&mut diagnostic, owners);
+            replacements.insert(idx, diagnostic);
+        }
+        let mut idx = 0;
+        diagnostics.retain_mut(|diag| {
+            let position = idx;
+            idx += 1;
+            if diag.rule != Rule::DriftSignatureChanged {
+                return true;
+            }
+            if let Some(merged) = replacements.remove(&position) {
+                *diag = merged;
+                return true;
+            }
+            false
+        });
+    }
+
+    fn suppress_containers(&self, diagnostics: &mut Vec<Diagnostic>) {
+        if self.containers.is_empty() {
+            return;
+        }
+        let present: BTreeSet<_> = diagnostics
+            .iter()
+            .map(DiagnosticKey::from_diagnostic)
+            .collect();
+        let covered: BTreeSet<_> = self
+            .containers
+            .iter()
+            .filter(|(_, member)| present.contains(&DiagnosticKey::from_diagnostic(member)))
+            .map(|(container, _)| DiagnosticKey::from_diagnostic(container))
+            .collect();
+        diagnostics.retain(|d| !covered.contains(&DiagnosticKey::from_diagnostic(d)));
+    }
 }
 
 pub(crate) fn blake3_hex(bytes: &[u8]) -> String {
@@ -68,50 +207,18 @@ pub(crate) fn find_pinned_symbol<'a, V: PinnedInFile>(
     if let Some(exact) = pinned_map.get_key_value(canonical) {
         return Some(exact);
     }
-    let matches: Vec<(&String, &V)> = pinned_map
+    pinned_map
         .iter()
         .filter(|(pinned_canonical, pinned_sym)| {
-            is_relocation(pinned_canonical, pinned_sym.pinned_file(), span)
+            span.is_relocated_from(pinned_canonical, pinned_sym.pinned_file())
         })
-        .collect();
-    match matches.as_slice() {
-        [single] => Some(*single),
-        _ => None,
-    }
+        .exactly_one()
+        .ok()
 }
 
-/// Whether `span` is the symbol pinned as `pinned_canonical` in `pinned_file`, moved to another
-/// file: its qualified name equals the pinned name or is a `::`-aligned suffix of it.
-pub(crate) fn is_relocation(pinned_canonical: &str, pinned_file: &str, span: &SymbolSpan) -> bool {
-    pinned_file != span.file.as_str()
-        && (pinned_canonical == span.qualified
-            || pinned_canonical
-                .strip_suffix(span.qualified.as_str())
-                .is_some_and(|prefix| prefix.ends_with("::")))
-}
-
-fn pin_file_entry(
-    spec_dir: SpecDir<'_>,
-    canon_root: Option<&Path>,
-    rel_path: &str,
-) -> Option<(String, PinnedFile)> {
-    let canon_root = canon_root?;
-    let canon = spec_dir
-        .resolve_local_file_with_canon(canon_root, rel_path)
-        .ok()?;
-    let bytes = fs::read(&canon).ok()?;
-    Some((
-        rel_path.to_string(),
-        PinnedFile {
-            content_hash: blake3_hex(&bytes),
-        },
-    ))
-}
-
-/// Pin entry for a verifier symbol: its file, signature hash, and body hash.
-pub(crate) fn pin_symbol_entry(span: &SymbolSpan) -> (String, PinnedSymbol) {
+pub(crate) fn pin_symbol(span: &SymbolSpan, scheme: u32) -> (String, PinnedSymbol) {
     let canonical = span.canonical_name().into_owned();
-    let signature_hash = span.signature().map(|sig| blake3_hex(sig.as_bytes()));
+    let signature_hash = signature_hash(span, scheme);
     let body_hash = span.body_hash().map(str::to_owned);
     (
         canonical,
@@ -123,23 +230,58 @@ pub(crate) fn pin_symbol_entry(span: &SymbolSpan) -> (String, PinnedSymbol) {
     )
 }
 
-/// Pin entry for an anchored `code` symbol: its file and signature hash, never its body.
-pub(crate) fn pin_signature_entry(span: &SymbolSpan) -> (String, PinnedSignature) {
+pub(crate) fn pin_signature(span: &SymbolSpan, scheme: u32) -> (String, PinnedSignature) {
     let canonical = span.canonical_name().into_owned();
+    let header_hash =
+        if scheme == CURRENT_PIN_SCHEME && span.signature_mode() == Some(SignatureMode::Contract) {
+            span.signature_hash_for_scheme(ael_ast::PinScheme::Legacy)
+        } else {
+            None
+        };
     (
         canonical,
         PinnedSignature {
+            header_hash,
             file: span.file.as_str().to_string(),
-            signature_hash: span.signature().map(|sig| blake3_hex(sig.as_bytes())),
+            signature_hash: signature_hash(span, scheme),
         },
     )
 }
 
-use crate::drift::PinnedChangeKind;
+pub(super) fn pin_targets(
+    pin: &Pinfile,
+) -> impl Iterator<Item = (&EntityKey, PinnedChangeKind, &str)> {
+    use PinnedChangeKind::{Label, Signature, VerifierFile, VerifierSymbol};
+    pin.entities.iter().flat_map(|(entity, entry)| {
+        entry
+            .signatures
+            .keys()
+            .map(move |k| (entity, Signature, k.as_str()))
+            .chain(
+                entry
+                    .verifier_symbols
+                    .keys()
+                    .map(move |k| (entity, VerifierSymbol, k.as_str())),
+            )
+            .chain(
+                entry
+                    .verifier_files
+                    .keys()
+                    .map(move |k| (entity, VerifierFile, k.as_str())),
+            )
+            .chain(
+                entry
+                    .labels
+                    .keys()
+                    .map(move |k| (entity, Label, k.as_str())),
+            )
+    })
+}
 
 struct PinVerifier<'a> {
+    scheme: u32,
+    changed: Vec<(&'a SymbolSpan, bool, Diagnostic)>,
     bound: &'a BoundWorkspace<'a>,
-    canon_root: Option<PathBuf>,
     coverage: PinnedCoverage,
     diagnostics: Vec<Diagnostic>,
     /// Pin entries the live bindings matched, so leftover entries can be reported.
@@ -153,11 +295,11 @@ struct PinVerifier<'a> {
 }
 
 impl<'a> PinVerifier<'a> {
-    fn new(bound: &'a BoundWorkspace<'a>) -> Self {
-        let canon_root = bound.repo_root().and_then(|r| r.canonicalize().ok());
+    fn new(bound: &'a BoundWorkspace<'a>, scheme: u32) -> Self {
         Self {
             bound,
-            canon_root,
+            scheme,
+            changed: Vec::new(),
             coverage: PinnedCoverage::default(),
             diagnostics: Vec::new(),
             matched: BTreeSet::new(),
@@ -194,6 +336,7 @@ impl<'a> PinVerifier<'a> {
     fn verify_all(mut self, pin: &Pinfile) -> PinVerifyOutcome {
         let graph = self.bound.graph();
         let has_source = self.bound.index().has_source();
+        let mut groups = SignatureGroups::default();
 
         for entity in graph.entities.values() {
             let entity_key = &entity.key;
@@ -208,6 +351,13 @@ impl<'a> PinVerifier<'a> {
                         continue;
                     };
                     self.verify_signature(entity, sym, span, pinned.map(|e| &e.signatures));
+                }
+                groups.record_entity(&self.changed);
+                for (span, _, diag) in self.changed.drain(..) {
+                    groups.record(
+                        (diag, span.canonical_name().into_owned()),
+                        &mut self.diagnostics,
+                    );
                 }
             }
 
@@ -252,6 +402,7 @@ impl<'a> PinVerifier<'a> {
         PinVerifyOutcome {
             diagnostics: self.diagnostics,
             coverage: self.coverage,
+            groups,
         }
     }
 
@@ -273,60 +424,41 @@ impl<'a> PinVerifier<'a> {
         }
     }
 
-    /// Report pin entries that no live binding matched, so a clean `ael check --strict` means
-    /// `ael pin` would not change the pin file.
+    /// Report pin entries that no live binding matched.
     fn report_leftover_entries(&mut self, pin: &Pinfile, has_source: bool) {
-        let graph = self.bound.graph();
-        for (entity_key, entry) in &pin.entities {
-            let skip_symbols = !has_source || self.unresolved.contains(entity_key);
-            let sections = [
-                (
-                    PinnedChangeKind::Signature,
-                    entry.signatures.keys().collect::<Vec<_>>(),
-                    skip_symbols,
-                ),
-                (
-                    PinnedChangeKind::VerifierSymbol,
-                    entry.verifier_symbols.keys().collect(),
-                    skip_symbols,
-                ),
-                (
-                    PinnedChangeKind::VerifierFile,
-                    entry.verifier_files.keys().collect(),
-                    false,
-                ),
-                (
-                    PinnedChangeKind::Label,
-                    entry.labels.keys().collect(),
-                    !has_source,
-                ),
-            ];
-            for (section, keys, skip) in sections {
-                if skip {
-                    continue;
+        for (entity, kind, key) in pin_targets(pin) {
+            let skip = match kind {
+                PinnedChangeKind::Signature | PinnedChangeKind::VerifierSymbol => {
+                    !has_source || self.unresolved.contains(entity)
                 }
-                for key in keys {
-                    if self
-                        .matched
-                        .contains(&(entity_key.clone(), section, key.clone()))
-                    {
-                        continue;
-                    }
-                    let target = match section {
-                        PinnedChangeKind::Label => format!("`@ael-label {key}`"),
-                        _ => format!("`{key}`"),
-                    };
-                    let loc = graph.entities.get(entity_key).and_then(|e| e.loc.clone());
-                    self.needs_pin(
-                        entity_key,
-                        format!(
-                            "`{PINS_REL_PATH}` records the {} {target} for {entity_key}, but the spec no longer binds it. Run `ael pin`.",
-                            section.noun()
-                        ),
-                        loc,
-                    );
-                }
+                PinnedChangeKind::VerifierFile => false,
+                PinnedChangeKind::Label => !has_source,
+            };
+            if skip
+                || self
+                    .matched
+                    .contains(&(entity.clone(), kind, key.to_owned()))
+            {
+                continue;
             }
+            let target = match kind {
+                PinnedChangeKind::Label => format!("`@ael-label {key}`"),
+                _ => format!("`{key}`"),
+            };
+            let loc = self
+                .bound
+                .graph()
+                .entities
+                .get(entity)
+                .and_then(|e| e.loc.clone());
+            self.needs_pin(
+                entity,
+                format!(
+                    "`{PINS_REL_PATH}` records the {} {target} for {entity}, but the spec no longer binds it. Run `ael pin`.",
+                    kind.noun()
+                ),
+                loc,
+            );
         }
     }
 
@@ -342,20 +474,22 @@ impl<'a> PinVerifier<'a> {
             PinnedChangeKind::VerifierFile,
             rel_path.to_string(),
         ));
-        let (Some(spec_dir), Some(canon_root)) =
-            (self.bound.spec_dir(), self.canon_root.as_deref())
-        else {
-            return;
-        };
-        let Ok(canon) = spec_dir.resolve_local_file_with_canon(canon_root, rel_path) else {
-            return;
-        };
-        let Ok(bytes) = fs::read(&canon) else {
+        let Some(live) = self.bound.pin_file_entry(rel_path) else {
+            if !self.bound.snapshot.missing_verifiers.contains(rel_path)
+                && pinned_files.is_some_and(|files| files.contains_key(rel_path))
+            {
+                self.mismatch(
+                    Rule::DriftVerifierModified,
+                    entity_key,
+                    format!("cannot read pinned verifier file `{rel_path}` for {entity_key}"),
+                    Self::loc_for(rel_path, 1),
+                );
+            }
             return;
         };
         match pinned_files.and_then(|files| files.get(rel_path)) {
             Some(pinned_file) => {
-                if blake3_hex(&bytes) != pinned_file.content_hash {
+                if live.content_hash != pinned_file.content_hash {
                     self.mismatch(
                         Rule::DriftVerifierModified,
                         entity_key,
@@ -380,7 +514,7 @@ impl<'a> PinVerifier<'a> {
         &mut self,
         entity: &Entity,
         sym: &SymbolRef,
-        span: &SymbolSpan,
+        span: &'a SymbolSpan,
         pinned_signatures: Option<&BTreeMap<String, PinnedSignature>>,
     ) {
         let entity_key = &entity.key;
@@ -400,22 +534,24 @@ impl<'a> PinVerifier<'a> {
             PinnedChangeKind::Signature,
             pinned_key.clone(),
         ));
-        self.coverage
-            .symbols
-            .insert((span.file.as_str().to_string(), canonical));
 
-        let (_, live) = pin_signature_entry(span);
-        if live.signature_hash != pinned.signature_hash {
-            self.mismatch(
+        let live_sig = signature_hash(span, self.scheme);
+        if live_sig != pinned.signature_hash {
+            let unchanged_header = self.scheme == CURRENT_PIN_SCHEME
+                && span.signature_mode() == Some(SignatureMode::Contract)
+                && pinned.header_hash.is_some()
+                && pinned.header_hash == span.signature_hash_for_scheme(ael_ast::PinScheme::Legacy);
+            let diagnostic = Diagnostic::new(
                 Rule::DriftSignatureChanged,
-                entity_key,
                 format!(
                     "signature of anchored symbol `{sym}` for {entity_key} changed since `{PINS_REL_PATH}` in `{}`",
                     span.file
                 ),
-                loc,
-            );
-        } else if live.file != pinned.file {
+            )
+            .with_entity(entity_key.clone())
+            .with_loc(loc);
+            self.changed.push((span, unchanged_header, diagnostic));
+        } else if span.file.as_str() != pinned.file {
             self.needs_pin(
                 entity_key,
                 format!(
@@ -453,17 +589,13 @@ impl<'a> PinVerifier<'a> {
             PinnedChangeKind::VerifierSymbol,
             pinned_key.clone(),
         ));
-        self.coverage
-            .symbols
-            .insert((span.file.as_str().to_string(), canonical));
 
-        let live_sig = span.signature().map(|sig| blake3_hex(sig.as_bytes()));
+        let live_sig = signature_hash(span, self.scheme);
         let live_body = span.body_hash();
-        let sig_changed =
-            pinned_sym.signature_hash.is_some() && live_sig != pinned_sym.signature_hash;
+        let sig_changed = live_sig != pinned_sym.signature_hash;
         let file_moved = span.file.as_str() != pinned_sym.file;
         let body_changed =
-            pinned_sym.body_hash.is_some() && live_body != pinned_sym.body_hash.as_deref();
+            pinned_sym.body_hash.is_none() || live_body != pinned_sym.body_hash.as_deref();
         if sig_changed || file_moved || body_changed {
             let detail = if file_moved {
                 format!("moved from `{}` to `{}`", pinned_sym.file, span.file)
@@ -492,33 +624,11 @@ impl<'a> PinVerifier<'a> {
                 PinnedChangeKind::Label,
                 label.tag.clone(),
             ));
-            let all_live = self
+            let live_labels = self
                 .bound
                 .index()
                 .resolve_label(&scoped_files, label.as_str());
-            let live_labels: Vec<_> = all_live
-                .iter()
-                .copied()
-                .filter(|l| l.scope_hash.is_some())
-                .collect();
             if live_labels.is_empty() {
-                if let Some(first_unscoped) = all_live.first()
-                    && let Some(pinned_label) = pinned.and_then(|e| e.labels.get(&label.tag))
-                    && !pinned_label.scope_hashes.is_empty()
-                {
-                    self.coverage
-                        .labels
-                        .insert((entity_key.clone(), label.as_str().to_string()));
-                    self.mismatch(
-                        Rule::DriftLabelModified,
-                        entity_key,
-                        format!(
-                            "labeled critical section `@ael-label {}` for {entity_key} lost its protected AST scope vs `{PINS_REL_PATH}` in `{}`",
-                            first_unscoped.tag, first_unscoped.file
-                        ),
-                        Self::loc_for(first_unscoped.file.as_str(), first_unscoped.line as u64),
-                    );
-                }
                 continue;
             }
 
@@ -534,24 +644,40 @@ impl<'a> PinVerifier<'a> {
                 continue;
             };
 
-            if pinned_label.scope_hashes.is_empty() {
+            if pinned_label.scope_hashes.is_empty()
+                && live_labels.iter().any(|l| l.scope_hash.is_some())
+            {
+                self.mismatch(
+                    Rule::PinInvalid,
+                    entity_key,
+                    format!(
+                        "missing scope hashes for label {} in {PINS_REL_PATH}",
+                        label.tag
+                    ),
+                    entity.loc.clone(),
+                );
                 continue;
             }
 
             self.coverage
                 .labels
-                .insert((entity_key.clone(), label.tag.clone()));
+                .insert(LabelKey::new(entity_key.clone(), label.tag.clone()));
 
             let diff = diff_label_scope_hashes(
                 pinned_label.scope_hashes.iter().map(String::as_str),
                 &live_labels,
             );
             for live_label in &diff.modified {
+                let change = if live_label.scope_hash.is_none() {
+                    "lost its protected AST scope"
+                } else {
+                    "modified"
+                };
                 self.mismatch(
                     Rule::DriftLabelModified,
                     entity_key,
                     format!(
-                        "labeled critical section `@ael-label {}` for {entity_key} modified since `{PINS_REL_PATH}` in `{}`",
+                        "labeled critical section `@ael-label {}` for {entity_key} {change} since `{PINS_REL_PATH}` in `{}`",
                         live_label.tag, live_label.file
                     ),
                     Self::loc_for(live_label.file.as_str(), live_label.line as u64),
@@ -573,15 +699,112 @@ impl<'a> PinVerifier<'a> {
     }
 }
 
+/// Incomplete evidence must never compare equal to a stored snapshot or be written to disk.
+pub(crate) struct PinProjection {
+    pub pin: Pinfile,
+    pub errors: Vec<String>,
+}
+
+impl PinProjection {
+    fn insert<V: PinnedInFile>(
+        &mut self,
+        entity: &EntityKey,
+        map: &mut BTreeMap<String, V>,
+        (name, value): (String, V),
+    ) {
+        use std::collections::btree_map::Entry;
+        match map.entry(name) {
+            Entry::Vacant(slot) => {
+                slot.insert(value);
+            }
+            Entry::Occupied(slot) => {
+                let prior = slot.get().pinned_file();
+                if prior != value.pinned_file() {
+                    self.errors.push(format!(
+                        "  - {entity} pin key `{}` collides across `{prior}` and `{}`",
+                        slot.key(),
+                        value.pinned_file()
+                    ));
+                }
+            }
+        }
+    }
+
+    fn label(&mut self, occurrences: &[&ael_ast::LabelSpan]) -> Option<PinnedLabel> {
+        let mut scope_hashes = Vec::with_capacity(occurrences.len());
+        for occurrence in occurrences {
+            match &occurrence.scope_hash {
+                Some(hash) => scope_hashes.push(hash.clone()),
+                None => self.errors.push(format!(
+                    "  - label `{}` has no pinnable scope at {}:{}",
+                    occurrence.tag, occurrence.file, occurrence.line
+                )),
+            }
+        }
+        if scope_hashes.is_empty() || scope_hashes.len() != occurrences.len() {
+            return None;
+        }
+        scope_hashes.sort();
+        Some(PinnedLabel { scope_hashes })
+    }
+
+    pub(crate) fn matches(&self, pin: &Pinfile) -> bool {
+        self.errors.is_empty() && self.pin == *pin
+    }
+}
+
 impl BoundWorkspace<'_> {
     /// Compute a deterministic [`Pinfile`] snapshot (BLAKE3 digests) for all currently bound
     /// local `code` symbol signatures, verifier files and symbols, and `@ael-label` anchors, reusing
-    /// memoized component ownership tables.
+    /// memoized component ownership tables. Use [`crate::Engine::pin`] to validate
+    /// that every binding has complete, unambiguous evidence before writing.
     #[must_use]
     pub fn compute_pins(&self) -> Pinfile {
-        let mut pin = Pinfile::new();
-        let spec_dir = self.spec_dir();
-        let canon_root = self.repo_root().and_then(|r| r.canonicalize().ok());
+        self.live_pins(CURRENT_PIN_SCHEME).pin
+    }
+
+    pub(super) fn pin_file_entry(&self, rel_path: &str) -> Option<PinnedFile> {
+        let path = ael_ast::RepoPath::new(rel_path);
+        self.snapshot
+            .bytes
+            .get(path.as_str())
+            .map(|bytes| PinnedFile {
+                content_hash: blake3_hex(bytes),
+            })
+    }
+
+    pub(crate) fn live_pins(&self, scheme: u32) -> PinProjection {
+        self.project_pins(scheme, |_, path| {
+            Ok::<_, std::convert::Infallible>(self.pin_file_entry(path))
+        })
+        .unwrap()
+    }
+
+    /// Change the signature projection while keeping file evidence from the
+    /// same snapshot. The binding graph and index must be unchanged.
+    pub(crate) fn reproject_pins(&self, snapshot: &Pinfile, scheme: u32) -> Pinfile {
+        self.project_pins(scheme, |key, path| {
+            Ok::<_, std::convert::Infallible>(
+                snapshot
+                    .entities
+                    .get(key)
+                    .and_then(|entry| entry.verifier_files.get(path))
+                    .cloned(),
+            )
+        })
+        .unwrap()
+        .pin
+    }
+
+    pub(super) fn project_pins<E>(
+        &self,
+        scheme: u32,
+        read_file: impl Fn(&EntityKey, &str) -> Result<Option<PinnedFile>, E>,
+    ) -> Result<PinProjection, E> {
+        let mut projection = PinProjection {
+            pin: Pinfile::with_scheme(scheme),
+            errors: Vec::new(),
+        };
         let graph = self.graph();
         let index = self.index();
 
@@ -593,8 +816,15 @@ impl BoundWorkspace<'_> {
                     if let (AnchorResolution::Unique(span), _) =
                         self.resolve_symbol_for(&entity.key, sym)
                     {
-                        let (canonical, pinned) = pin_signature_entry(span);
-                        entry.signatures.insert(canonical, pinned);
+                        projection.insert(
+                            &entity.key,
+                            &mut entry.signatures,
+                            pin_signature(span, scheme),
+                        );
+                    } else {
+                        projection
+                            .errors
+                            .push(format!("  - {} unresolved symbol {sym}", entity.key));
                     }
                 }
             }
@@ -602,52 +832,59 @@ impl BoundWorkspace<'_> {
             for check in graph.verifier_refs(&entity.key) {
                 match check {
                     VerifierRef::File(file_ref) => {
-                        if let Some(dir) = spec_dir
-                            && let Some((path, pinned_file)) =
-                                pin_file_entry(dir, canon_root.as_deref(), &file_ref.path)
-                        {
-                            entry.verifier_files.insert(path, pinned_file);
+                        if let Some(pinned_file) = read_file(&entity.key, &file_ref.path)? {
+                            entry
+                                .verifier_files
+                                .insert(file_ref.path.clone(), pinned_file);
+                        } else {
+                            projection.errors.push(format!(
+                                "  - {} missing verifier file {}",
+                                entity.key, file_ref.path
+                            ));
                         }
                     }
                     VerifierRef::Symbol(sym) => {
-                        if index.has_source()
-                            && let (AnchorResolution::Unique(span), _) =
+                        if index.has_source() {
+                            if let (AnchorResolution::Unique(span), _) =
                                 self.resolve_verification_symbol(sym)
-                        {
-                            let (canonical, pinned_sym) = pin_symbol_entry(span);
-                            entry.verifier_symbols.insert(canonical, pinned_sym);
+                            {
+                                projection.insert(
+                                    &entity.key,
+                                    &mut entry.verifier_symbols,
+                                    pin_symbol(span, scheme),
+                                );
+                            } else {
+                                projection
+                                    .errors
+                                    .push(format!("  - {} unresolved verifier {sym}", entity.key));
+                            }
                         }
                     }
                     VerifierRef::Label(_) => {}
                 }
             }
 
-            if index.has_source() {
-                let local_labels = graph.label_refs(&entity.key);
-                if !local_labels.is_empty() {
-                    let scoped_files = self.verifier_scoped_files(&entity.key);
-                    for label in local_labels {
-                        let mut scope_hashes: Vec<String> = index
-                            .resolve_label(&scoped_files, label.as_str())
-                            .into_iter()
-                            .filter_map(|l| l.scope_hash.clone())
-                            .collect();
-                        scope_hashes.sort();
-                        if !scope_hashes.is_empty() {
-                            entry
-                                .labels
-                                .insert(label.tag.clone(), PinnedLabel { scope_hashes });
-                        }
+            let labels = graph.label_refs(&entity.key);
+            if !labels.is_empty() && index.has_source() {
+                let scoped = self.verifier_scoped_files(&entity.key);
+                for label in labels {
+                    let live = index.resolve_label(&scoped, label.as_str());
+                    if live.is_empty() {
+                        projection
+                            .errors
+                            .push(format!("  - {} missing label {}", entity.key, label.tag));
+                    } else if let Some(pinned) = projection.label(&live) {
+                        entry.labels.insert(label.tag.clone(), pinned);
                     }
                 }
             }
 
             if !entry.is_empty() {
-                pin.entities.insert(entity.key.clone(), entry);
+                projection.pin.entities.insert(entity.key.clone(), entry);
             }
         }
 
-        pin
+        Ok(projection)
     }
 
     /// Verify the live workspace against a loaded [`Pinfile`] (pass an empty one when
@@ -661,7 +898,7 @@ impl BoundWorkspace<'_> {
     ///   files with an unchanged signature, or a pin entry the spec no longer binds →
     ///   [`Rule::PinNeedsUpdate`] (warning; fails `--strict`).
     pub(crate) fn verify_pins(&self, pin: &Pinfile) -> PinVerifyOutcome {
-        PinVerifier::new(self).verify_all(pin)
+        PinVerifier::new(self, pin.scheme).verify_all(pin)
     }
 
     pub(crate) fn anchor_governing_decisions(&self, entity: &EntityKey) -> Vec<GoverningDecision> {
@@ -683,5 +920,71 @@ impl BoundWorkspace<'_> {
         keys.into_iter()
             .filter_map(|key| governing_decision(graph, key))
             .collect()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use ael_testkit::{TestRepo, kcl};
+
+    fn verifier_repo() -> TestRepo {
+        let repo = TestRepo::non_git();
+        repo.with_kcl_mod("repo", &[])
+            .spec(
+                "system.k",
+                &kcl(r#"
+ael.Component("api") { title = "API", statement = "Serves requests." }
+ael.Invariant("safe") {
+    category = "safety", title = "Safe", statement = "Safe.", scope = [ref.component("api")]
+}
+impl.Bind(ref.invariant("safe")) { verified_by = [impl.file("proof.txt")] }
+"#),
+            )
+            .write("proof.txt", "original");
+        repo
+    }
+
+    #[test]
+    fn verifier_pins_use_captured_non_source_bytes() {
+        let repo = verifier_repo();
+        let graph = ael_kcl::load_workspace(repo.root()).unwrap().graph;
+        let index = ael_langs::builtins().build_index(repo.root(), &[]);
+        let bound = BoundWorkspace::new(repo.root(), &graph, &index);
+        let pin = bound.compute_pins();
+        assert!(
+            pin.entities
+                .values()
+                .any(|entry| entry.verifier_files.contains_key("proof.txt"))
+        );
+        repo.write("proof.txt", "changed");
+        assert_eq!(bound.compute_pins(), pin);
+        assert!(bound.verify_pins(&pin).diagnostics.is_empty());
+        let next = BoundWorkspace::new(repo.root(), &graph, &index);
+        assert!(!next.verify_pins(&pin).diagnostics.is_empty());
+        repo.remove("proof.txt");
+        assert_eq!(next.verifier_counts(), (1, 1));
+        let missing = BoundWorkspace::new(repo.root(), &graph, &index);
+        assert_eq!(missing.verifier_counts(), (0, 1));
+        assert!(missing.verify_pins(&pin).diagnostics.is_empty());
+        assert!(
+            missing
+                .verify_anchors()
+                .iter()
+                .any(|d| d.rule == Rule::BindMissingVerifier)
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn verifier_capture_rejects_an_escaping_file() {
+        let repo = verifier_repo();
+        let graph = ael_kcl::load_workspace(repo.root()).unwrap().graph;
+        let index = ael_langs::builtins().build_index(repo.root(), &[]);
+        let outside = TestRepo::non_git();
+        outside.write("other", "original");
+        repo.remove("proof.txt");
+        std::os::unix::fs::symlink(outside.path("other"), repo.path("proof.txt")).unwrap();
+        assert!(BoundWorkspace::try_new(repo.root(), &graph, &index).is_err());
     }
 }

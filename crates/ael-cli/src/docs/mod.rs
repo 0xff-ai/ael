@@ -8,15 +8,13 @@ mod tests;
 
 use std::cell::LazyCell;
 
-use ael_engine::reference::{
-    self, CompactTemplateState, DepthAdvisoryDoc, OntologyReference, RulesReference,
-    rules_reference,
+use ael_engine::{
+    CompactTemplateState, DepthAdvisory, DepthAdvisoryDoc, DocReport, DocSection, EngineError,
+    EngineResult, OntologyReference, RulesReference, ontology, render_languages, rules_reference,
 };
-use ael_engine::vet::DepthAdvisory;
-use ael_engine::{DocReport, DocSection, EngineError, EngineResult};
 
 pub(crate) fn doc_report(topics: &[String], full: bool) -> EngineResult<DocReport> {
-    let ontology: LazyCell<OntologyReference> = LazyCell::new(reference::ontology);
+    let ontology: LazyCell<OntologyReference> = LazyCell::new(ontology);
     let mut state = CompactTemplateState::default();
     let mut names = Vec::with_capacity(topics.len());
     let mut resolved = Vec::with_capacity(topics.len());
@@ -138,7 +136,7 @@ impl<'a> Topic<'a> {
         match self {
             Self::Index => section("index", "index", handbook::index()),
             Self::Commands => section("commands", "commands", commands::render_commands_markdown()),
-            Self::Languages => section("languages", "languages", reference::render_languages()),
+            Self::Languages => section("languages", "languages", render_languages()),
             Self::Manifest => section("kcl.mod", "guide", manifest::render()),
             Self::Chapter { slug, markdown } => section(&slug, "guide", markdown.into()),
             Self::Schema => {

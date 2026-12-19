@@ -1,7 +1,7 @@
 use std::collections::BTreeSet;
 use std::path::Path;
 
-use ael_ast::{LanguageId, SymbolIndex, SymbolSpan};
+use ael_ast::{SymbolIndex, SymbolSpan};
 use ael_model::SymbolRef;
 use serde_json::Value;
 
@@ -26,9 +26,14 @@ impl AnchorScope<'_> {
     }
 
     fn recipe(self, index: &SymbolIndex, span: &SymbolSpan) -> Option<String> {
-        let is_c = LanguageId::from_path(Path::new(span.file.as_str())) == Some(LanguageId::C);
+        let flat_namespace = span.language().is_some_and(|lang| {
+            ael_langs::builtins()
+                .meta_expect(lang)
+                .capabilities
+                .flat_namespace
+        });
         let bare = SymbolRef::new(&span.name);
-        if !is_c
+        if !flat_namespace
             && let (AnchorResolution::Unique(found), matches) = self.resolve(index, &bare)
             && matches.len() == 1
             && std::ptr::eq(found, span)
@@ -178,7 +183,10 @@ pub(crate) fn render_scan(
         owners.join(", ")
     };
     let mut out = format!("owner: {owner}\n");
-    if LanguageId::from_path(Path::new(file)).is_none() {
+    if ael_langs::builtins()
+        .language_for_path(Path::new(file))
+        .is_none()
+    {
         out.push_str(&format!("{}  # non-AST file\n", file_recipe(file)));
         return out;
     }
@@ -207,16 +215,7 @@ pub(crate) fn render_scan(
             }
             continue;
         }
-        if is_prod
-            && !include_internal
-            && !span.is_public_declaration()
-            && span.as_decl().is_some_and(|d| {
-                !d.is_public
-                    && d.signature
-                        .as_deref()
-                        .is_some_and(|s| s.contains("pub(") || s.contains("internal "))
-            })
-        {
+        if is_prod && !include_internal && span.is_restricted() {
             continue;
         }
         if name.is_none_or(|n| span.qualified.contains(n)) {

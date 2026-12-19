@@ -166,14 +166,6 @@ fn manifest_text(package_name: &str, packs: &[PackId], ignores: Option<&[String]
 }
 
 fn infer_package_name(repo_root: &Path) -> String {
-    if let Some(name) = infer_name_from_toml(repo_root, "Cargo.toml", "package")
-        .or_else(|| infer_name_from_package_json(repo_root))
-        .or_else(|| infer_name_from_go_mod(repo_root))
-        .or_else(|| infer_name_from_toml(repo_root, "pyproject.toml", "project"))
-    {
-        return name;
-    }
-
     if let Some(dir_name) = repo_root
         .canonicalize()
         .ok()
@@ -184,63 +176,6 @@ fn infer_package_name(repo_root: &Path) -> String {
     }
 
     "app".to_owned()
-}
-
-/// Read `[<table>] name` from a TOML manifest such as `Cargo.toml` or `pyproject.toml`.
-fn infer_name_from_toml(repo_root: &Path, file: &str, table: &str) -> Option<String> {
-    let text = fs::read_to_string(repo_root.join(file)).ok()?;
-    let manifest: toml::Table = toml::from_str(&text).ok()?;
-    let name = manifest.get(table)?.get("name")?.as_str()?.trim();
-    (!name.is_empty()).then(|| name.to_owned())
-}
-
-fn infer_name_from_package_json(repo_root: &Path) -> Option<String> {
-    let text = fs::read_to_string(repo_root.join("package.json")).ok()?;
-    let value: Value = serde_json::from_str(&text).ok()?;
-    let raw = value.get("name")?.as_str()?.trim();
-    let stripped = if let Some(rest) = raw.strip_prefix('@') {
-        rest.split_once('/').map_or(raw, |(_, pkg)| pkg).trim()
-    } else {
-        raw
-    };
-    (!stripped.is_empty()).then(|| stripped.to_owned())
-}
-
-fn infer_name_from_go_mod(repo_root: &Path) -> Option<String> {
-    let text = fs::read_to_string(repo_root.join("go.mod")).ok()?;
-    for line in text.lines() {
-        let trimmed = line.trim();
-        let Some(rest) = trimmed
-            .strip_prefix("module")
-            .filter(|r| r.starts_with(char::is_whitespace))
-        else {
-            continue;
-        };
-        let without_comment = rest.split("//").next().unwrap_or("").trim();
-        let unquoted = without_comment
-            .strip_prefix('"')
-            .and_then(|s| s.strip_suffix('"'))
-            .or_else(|| {
-                without_comment
-                    .strip_prefix('`')
-                    .and_then(|s| s.strip_suffix('`'))
-            })
-            .unwrap_or(without_comment)
-            .trim()
-            .trim_end_matches('/');
-        let unquoted = unquoted
-            .rsplit_once('/')
-            .filter(|(_, suffix)| {
-                suffix.strip_prefix('v').is_some_and(|digits| {
-                    !digits.is_empty() && digits.bytes().all(|b| b.is_ascii_digit())
-                })
-            })
-            .map_or(unquoted, |(path, _)| path);
-        if let Some(seg) = unquoted.rsplit('/').next().filter(|s| !s.is_empty()) {
-            return Some(seg.to_owned());
-        }
-    }
-    None
 }
 
 fn sanitize_kcl_pkg_name(raw: &str) -> String {
@@ -329,17 +264,26 @@ const CHANGES_SELECTOR: &str = "ael_changes";
 impl WorkspaceLayout {
     /// Compile this discovered workspace end-to-end through the 3-pass KCL pipeline.
     pub(crate) fn compile(self, snapshot: Option<Snapshot<'_>>) -> Result<Workspace> {
-        if self.is_empty() {
+        let mut layout = self;
+        let settings = layout.manifest.take_index_settings()?;
+        if layout.is_empty() {
             return Err(KclError::EmptyWorkspace {
-                ael_dir: self.ael_dir,
+                ael_dir: layout.ael_dir,
             }
             .into());
         }
 
-        // Validate configured packs before Pass 1 so unknown pack names fail fast without
-        // mutating `.gen/`.
-        let _ = self.manifest.enabled_packs()?;
+        // Reject unknown packs before preparing any generated packages.
+        let packs = layout.manifest.enabled_packs()?;
+        let root = layout.ael_dir.clone();
+        let mut ws = layout.compile_graph(snapshot)?;
+        ws.packs = packs;
+        ws.settings = settings;
+        relativize_workspace_locs(&mut ws, &root);
+        Ok(ws)
+    }
 
+    fn compile_graph(self, snapshot: Option<Snapshot<'_>>) -> Result<Workspace> {
         // Pass 1: Parse `.ael/ext/**/*.k` + live entity `.k` files once with `kcl-parser`,
         // and separately parse `.ael/changes/**/*.k` so import isolation covers every authored
         // file while keeping `change_files` out of Pass-1 live entity discovery.
@@ -374,9 +318,7 @@ impl WorkspaceLayout {
             .iter()
             .any(|d| d.rule == Rule::SpecImportIsolation)
         {
-            let mut ws = Workspace::from_diagnostics(diagnostics);
-            relativize_workspace_locs(&mut ws, &self.ael_dir);
-            return Ok(ws);
+            return Ok(Workspace::from_diagnostics(diagnostics));
         }
 
         let hierarchy = SchemaHierarchy::from_modules(&live_and_ext.modules);
@@ -385,9 +327,7 @@ impl WorkspaceLayout {
             .iter()
             .any(|d| d.severity == Severity::Error && d.rule != Rule::SpecSchema)
         {
-            let mut ws = Workspace::from_diagnostics(diagnostics);
-            relativize_workspace_locs(&mut ws, &self.ael_dir);
-            return Ok(ws);
+            return Ok(Workspace::from_diagnostics(diagnostics));
         }
 
         let entity_by_loc: BTreeMap<SourceLoc, EntityKey> = discovered
@@ -443,21 +383,18 @@ impl WorkspaceLayout {
             declarations.entities,
             declarations.impl_binds,
             declarations.security_binds,
-            prepared.enabled_packs.clone(),
+            prepared.enabled_packs,
             diagnostics,
         );
         if !failed_dir_keys.is_empty() {
             suppress_cascading_unresolved_refs(&mut graph.diagnostics, &failed_dir_keys);
         }
 
-        let mut ws = Workspace {
+        Ok(Workspace {
             graph,
             active_changes,
-            packs: prepared.enabled_packs,
-            ignore: prepared.layout.manifest.ael.ignore,
-        };
-        relativize_workspace_locs(&mut ws, &prepared.layout.ael_dir);
-        Ok(ws)
+            ..Workspace::default()
+        })
     }
 
     fn parse_kcl_files(
@@ -1094,7 +1031,6 @@ pub(crate) fn is_readonly_io(err: &anyhow::Error) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use std::sync::Mutex;
 
     use tempfile::TempDir;
 
@@ -1133,102 +1069,5 @@ impl.Bind(ref.component("core")) { owns = [impl.glob("src/**")] }
             };
             assert_eq!(compile(), compile());
         }
-    }
-
-    static CWD_LOCK: Mutex<()> = Mutex::new(());
-
-    struct CwdGuard {
-        original: PathBuf,
-    }
-
-    impl CwdGuard {
-        fn enter(dir: &Path) -> Self {
-            let original = std::env::current_dir().expect("read current_dir");
-            std::env::set_current_dir(dir).expect("set current_dir");
-            Self { original }
-        }
-    }
-
-    impl Drop for CwdGuard {
-        fn drop(&mut self) {
-            let _ = std::env::set_current_dir(&self.original);
-        }
-    }
-
-    /// Manifest-based package-name inference: Cargo `[package]`, scoped/plain `package.json`,
-    /// `go.mod` module paths, `pyproject.toml` `[project]`, and a relative `.` that falls back to
-    /// the canonical directory name (a virtual workspace skips to the next manifest).
-    #[test]
-    fn infer_package_name_reads_manifests_and_falls_back_to_directory_names() {
-        let _lock = CWD_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-        for (manifest, contents, expected) in [
-            (
-                "Cargo.toml",
-                "[package]\nname = \"ledger-core\"\nversion = \"0.1.0\"\n",
-                "ledger-core",
-            ),
-            (
-                "package.json",
-                r#"{"name": "@acme/web-console", "version": "1.0.0"}"#,
-                "web-console",
-            ),
-            ("package.json", r#"{"name": "plain-ui"}"#, "plain-ui"),
-            (
-                "go.mod",
-                "// comment line\nmodule github.com/acme/order-router // inline\n\ngo 1.24\n",
-                "order-router",
-            ),
-            (
-                "pyproject.toml",
-                "[build-system]\nrequires = []\n\n[project]\nname = \"feature-store\"\n",
-                "feature-store",
-            ),
-        ] {
-            let tmp = TempDir::new().unwrap();
-            fs::write(tmp.path().join(manifest), contents).unwrap();
-            assert_eq!(infer_package_name(tmp.path()), expected, "{manifest}");
-        }
-
-        // A relative `.` resolves through `current_dir()`; a suffixed path ending in `sub/..` has
-        // no `file_name()` and must still infer the canonical directory, never `"app"`.
-        let cargo_tmp = TempDir::new().unwrap();
-        fs::write(
-            cargo_tmp.path().join("Cargo.toml"),
-            "[package]\nname = \"ledger-core\"\nversion = \"0.1.0\"\n",
-        )
-        .unwrap();
-        fs::create_dir(cargo_tmp.path().join("sub")).unwrap();
-        let dotdot = cargo_tmp.path().join("sub/..");
-        {
-            let _guard = CwdGuard::enter(cargo_tmp.path());
-            assert_eq!(infer_package_name(Path::new(".")), "ledger-core");
-            let report = init_workspace_with_ignores(Path::new("."), None, &[], &[]).unwrap();
-            assert_eq!(report.package_name, "ledger_core");
-        }
-
-        let bare_parent = TempDir::new().unwrap();
-        let named_dir = bare_parent.path().join("payments-service");
-        fs::create_dir_all(&named_dir).unwrap();
-        {
-            let _guard = CwdGuard::enter(&named_dir);
-            assert_eq!(infer_package_name(Path::new(".")), "payments-service");
-            let report = init_workspace_with_ignores(Path::new("."), None, &[], &[]).unwrap();
-            assert_eq!(report.package_name, "payments_service");
-        }
-
-        // A virtual Cargo workspace (no `[package]`) falls through to the next manifest.
-        let ws_dir = TempDir::new().unwrap();
-        fs::write(
-            ws_dir.path().join("Cargo.toml"),
-            "[workspace]\nmembers = [\"crates/*\"]\n",
-        )
-        .unwrap();
-        fs::write(
-            ws_dir.path().join("pyproject.toml"),
-            "[project]\nname = \"fallback-py\"\n",
-        )
-        .unwrap();
-        assert_eq!(infer_package_name(ws_dir.path()), "fallback-py");
-        assert_eq!(infer_package_name(&dotdot), "ledger-core");
     }
 }

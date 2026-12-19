@@ -110,6 +110,9 @@ export const Rule = z.enum([
   'lint/unverified-invariant',
   'lint/unverified-measure',
   'lint/challenged-assumption',
+  'index/manifest-rejected',
+  'index/source-decoded',
+  'config/source-root-missing',
 ]);
 export type Rule = z.infer<typeof Rule>;
 
@@ -215,12 +218,9 @@ export const BreakingChange = z.discriminatedUnion('kind', [
 ]);
 export type BreakingChange = z.infer<typeof BreakingChange>;
 
-export const BuildUnitKind = z.enum(['cargo', 'npm', 'go', 'python']);
-export type BuildUnitKind = z.infer<typeof BuildUnitKind>;
-
 export const BuildUnit = z.strictObject({
   exports: z.array(z.string()).optional(),
-  kind: BuildUnitKind,
+  kind: z.string(),
   name: z.string(),
   root: z.string(),
 });
@@ -1095,6 +1095,8 @@ export const RuleCategory = z.enum([
   'pin',
   'verify',
   'lint',
+  'index',
+  'config',
 ]);
 export type RuleCategory = z.infer<typeof RuleCategory>;
 

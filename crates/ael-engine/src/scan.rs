@@ -4,20 +4,21 @@ use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
-use ael_ast::model::{ImportResolution, TypeScriptBindings, TypeScriptExports};
+use ael_ast::CoreFileView;
 use ael_ast::paths::dir_of;
-use ael_ast::{ImportRef, LanguageId, SymbolIndex, SymbolSpan, normalize_repo_path};
+use ael_ast::{ImportMention, SymbolIndex, SymbolSpan, normalize_repo_path};
 use serde::{Deserialize, Serialize};
 
 use crate::bound::BoundWorkspace;
-use crate::drift::effective_ignore_filter;
 use crate::error::{EngineError, EngineResult};
 use crate::git::{DEFAULT_GIT_WINDOW, GitBehaviorReport, GitHistoryStatus};
 use crate::ignore::suggested_ignore_for_path;
 use crate::manifests::{BuildUnit, ManifestFacts};
 use crate::render::code_list;
 use crate::shell::quote;
-use crate::vet::{EdgePrecision, PagedSection, SectionPages, instability, tarjan_sccs};
+use crate::vet::{
+    DependencyGraph, EdgePrecision, PagedSection, SectionPages, file_pair, instability,
+};
 
 const SUMMARY_DIRECTORY_LIMIT: usize = 5;
 
@@ -40,6 +41,7 @@ pub const SCAN_SECTIONS: &[&str] = &[
     Serialize,
     Deserialize,
     strum::Display,
+    strum::AsRefStr,
     schemars::JsonSchema,
 )]
 #[serde(rename_all = "snake_case")]
@@ -55,13 +57,8 @@ pub enum ScanGroupBy {
 
 impl ScanGroupBy {
     #[must_use]
-    pub const fn as_str(self) -> &'static str {
-        match self {
-            Self::Auto => "auto",
-            Self::Unit => "unit",
-            Self::Dir => "dir",
-            Self::File => "file",
-        }
+    pub fn as_str(&self) -> &str {
+        self.as_ref()
     }
 
     fn label(self, file: &str, manifests: &ManifestFacts) -> String {
@@ -155,10 +152,9 @@ pub struct ScanSummary {
 }
 
 /// Summarize the live AST index without compiling or writing a workspace.
-#[must_use]
-pub fn scan_summary(root: &Path) -> ScanSummary {
-    let filter = effective_ignore_filter(&[]);
-    let index = SymbolIndex::build(root, filter.patterns());
+pub fn scan_summary(root: &Path) -> anyhow::Result<ScanSummary> {
+    let config = crate::session::discovery_config(root)?;
+    let index = crate::GitRepo::new(root).index_worktree(&config)?;
     let mut directories = BTreeMap::<_, Vec<_>>::new();
     let mut file_count = 0;
     for file in index.parsed_files() {
@@ -193,7 +189,7 @@ pub fn scan_summary(root: &Path) -> ScanSummary {
         .map(|(dir, files)| (dir, files.len()))
         .collect();
     top.sort_unstable_by_key(|&(path, count)| (Reverse(count), path));
-    ScanSummary {
+    Ok(ScanSummary {
         file_count,
         language_count: index.indexed_languages().len(),
         symbol_count,
@@ -204,7 +200,7 @@ pub fn scan_summary(root: &Path) -> ScanSummary {
             .take(SUMMARY_DIRECTORY_LIMIT)
             .map(|(path, count)| (path.to_owned(), count))
             .collect(),
-    }
+    })
 }
 
 /// Normalize and validate `--section` for `ael scan`.
@@ -441,8 +437,9 @@ impl<'a> ScanScope<'a> {
     fn units<'m>(&self, manifests: &'m ManifestFacts) -> impl Iterator<Item = &'m BuildUnit> {
         manifests.units.iter().filter(|unit| {
             self.path_prefix.as_deref().is_none_or(|path| {
-                unit.root == "."
-                    || matches_prefix(path, Some(&unit.root))
+                manifests
+                    .unit_for_file(path)
+                    .is_some_and(|owner| owner.root == unit.root)
                     || matches_prefix(&unit.root, Some(path))
             })
         })
@@ -454,7 +451,8 @@ impl<'a> ScanScope<'a> {
             self.set.contains(file)
                 && !span.is_test()
                 && !self.index.is_generated(file)
-                && (span.is_public_declaration() || (internal && is_restricted_internal(span)))
+                && (span.is_public_declaration()
+                    || (internal && span.kind().is_coverage_symbol() && span.is_restricted()))
         })
     }
 }
@@ -473,45 +471,6 @@ fn with_generated_note(summary: Option<String>, generated: usize) -> Option<Stri
         Some(summary) => format!("{summary} | {note}"),
         None => note,
     })
-}
-
-fn is_restricted_internal(span: &SymbolSpan) -> bool {
-    span.as_decl().is_some_and(|d| {
-        !d.is_public
-            && d.kind.is_coverage_symbol()
-            && d.signature
-                .as_deref()
-                .is_some_and(|s| s.contains("pub(") || s.contains("internal "))
-    })
-}
-
-fn import_mentions(import: &SymbolSpan, name: &str) -> (bool, bool) {
-    // Returns (matches, is_symbol_level_precise)
-    match import.import_ref() {
-        Some(ImportRef::TypeScriptPath {
-            bindings: Some(bindings),
-            ..
-        }) => match bindings {
-            TypeScriptBindings::Import(names) => {
-                let is_glob = names.iter().any(|n| n == "*");
-                let matches = is_glob || names.iter().any(|n| n == name);
-                (matches, !is_glob)
-            }
-            TypeScriptBindings::Reexport(TypeScriptExports::Named(names)) => (
-                names
-                    .iter()
-                    .any(|n| n.source.as_deref().is_none_or(|source| source == name)),
-                true,
-            ),
-            TypeScriptBindings::Reexport(TypeScriptExports::Star) => (true, false),
-        },
-        Some(ImportRef::RustPath(path)) => match path.rsplit("::").next() {
-            Some("*") => (true, false),
-            Some(last) => (last == name, true),
-            None => (false, true),
-        },
-        _ => (true, false),
-    }
 }
 
 /// Discover verification-only test files that import a given production file (never self-pairing
@@ -548,94 +507,12 @@ pub(crate) fn test_to_prod_import_links(index: &SymbolIndex) -> BTreeMap<String,
 
 /// Non-self sibling test filenames matching `file` (never returning `file` itself).
 pub(crate) fn sibling_test_files(index: &SymbolIndex, file: &str) -> Vec<String> {
-    let Some((stem, ext)) = file.rsplit_once('.') else {
-        return Vec::new();
-    };
-    let (dir, basename) = stem.rsplit_once('/').unwrap_or(("", stem));
-    let prefix = if dir.is_empty() {
-        String::new()
-    } else {
-        format!("{dir}/")
-    };
-    let candidates = [
-        format!("{stem}.test.{ext}"),
-        format!("{stem}.spec.{ext}"),
-        format!("{stem}_test.{ext}"),
-        format!("{prefix}test_{basename}.{ext}"),
-    ];
-    let verif_set: BTreeSet<&str> = index.verification_files().collect();
-    candidates
+    index
+        .conventions()
+        .sibling_test_candidates(file)
         .into_iter()
-        .filter(|c| c != file && verif_set.contains(c.as_str()))
+        .filter(|c| c != file && index.has_indexed(c))
         .collect()
-}
-
-fn scan_imports<'a>(
-    index: &'a SymbolIndex,
-    file: &str,
-) -> impl Iterator<Item = (&'a SymbolSpan, ImportResolution)> {
-    index.file_imports(file).map(move |span| {
-        let mut resolution = index.resolve_import(span);
-        if !resolution.external.is_empty()
-            && let Some(ImportRef::RustPath(path)) = span.import_ref()
-            && rust_local_name(index, span, path)
-        {
-            resolution.external.clear();
-        }
-        (span, resolution)
-    })
-}
-
-/// A Rust path can start with a local name (`env::args` after `use std::env`).
-/// Only the original import identifies the package behind such a binding.
-fn rust_local_name(index: &SymbolIndex, span: &SymbolSpan, path: &str) -> bool {
-    use ael_ast::{ImportResolveCtx, LanguageSpec, RustLang};
-
-    let (root, member) = path.split_once("::").unwrap_or((path, ""));
-    if root.is_empty() {
-        return false; // Leading :: selects the extern prelude.
-    }
-    let ctx = ImportResolveCtx {
-        from_file: span.file.as_str(),
-        module_path: &span.module_path,
-        index,
-    };
-    for other in index
-        .file_imports(ctx.from_file)
-        .filter(|s| s.module_path == ctx.module_path)
-    {
-        match other.import_binding().and_then(|b| b.local_name.as_deref()) {
-            Some("*") if member.is_empty() => {
-                // Check a bare alias such as `use Mode as M` against each in-scope glob.
-                let base = other.name.trim_end_matches('*');
-                let qualified = ImportRef::RustPath(format!("{base}{root}"));
-                if !RustLang.resolve_import(&ctx, &qualified).is_empty() {
-                    return true;
-                }
-            }
-            Some(name) if name == root && other.name != path => return true,
-            _ => {}
-        }
-    }
-    !member.is_empty() && verification_module(index, span, root, member)
-}
-
-/// A module excluded from production indexing can still supply an indexed callable.
-fn verification_module(index: &SymbolIndex, span: &SymbolSpan, root: &str, member: &str) -> bool {
-    let file = Path::new(span.file.as_str());
-    let dir = match file.file_stem().and_then(|s| s.to_str()) {
-        Some("main" | "lib" | "mod") => file.parent().unwrap().to_path_buf(),
-        _ => file.with_extension(""),
-    };
-    let module = dir.join(root);
-    [module.with_extension("rs"), module.join("mod.rs")]
-        .iter()
-        .any(|path| {
-            index
-                .file_verification_spans(&path.to_string_lossy())
-                .iter()
-                .any(|s| s.name == member)
-        })
 }
 
 impl RepoScan {
@@ -695,12 +572,14 @@ impl RepoScan {
         let mut file_to_group: BTreeMap<&str, String> = BTreeMap::new();
         let mut group_files: BTreeMap<String, Vec<&str>> = BTreeMap::new();
 
+        let mut has_c_files = false;
         for &file in &scope.files {
-            if let Some(lang) = LanguageId::from_path(Path::new(file)) {
-                languages_set.insert(lang.display_name().to_owned());
+            if let Some(meta) = ael_langs::builtins().language_for_path(Path::new(file)) {
+                has_c_files |= meta.capabilities.has_transitive_includes;
+                languages_set.insert(meta.display_name.to_owned());
             }
             total_lines += line_counts.get(file).copied().unwrap_or(0);
-            if let Some(glob) = suggested_ignore_for_path(file) {
+            if let Some(glob) = suggested_ignore_for_path(file, index.conventions()) {
                 suggested_set.insert(glob);
             }
             let grp = resolved_mode.label(file, manifests);
@@ -708,10 +587,6 @@ impl RepoScan {
             group_files.entry(grp).or_default().push(file);
         }
 
-        let has_c_files = scope
-            .files
-            .iter()
-            .any(|f| LanguageId::from_path(Path::new(f)) == Some(LanguageId::C));
         let edge_precision = EdgePrecision::for_c_presence(has_c_files);
 
         // Public type & fn counts per group + overall.
@@ -737,62 +612,59 @@ impl RepoScan {
         let mut direct_file_links: BTreeSet<(String, String)> = BTreeSet::new();
         let mut group_externals: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
 
-        for &file in &scope.files {
+        let resolve_file = |file: &str| {
             let src_grp = &file_to_group[file];
-            for (span, res) in scan_imports(index, file) {
+            let mut externals = Vec::new();
+            let mut links = Vec::new();
+            let mut dst_groups = Vec::new();
+            for span in index.file_imports(file) {
+                let res = index.resolve_import_for_scan(span);
                 for ext in res.direct_external(span) {
-                    group_externals
-                        .entry(src_grp.clone())
-                        .or_default()
-                        .insert(ext.import.specifier().to_owned());
+                    externals.push(ext.import.specifier().to_owned());
                 }
                 for target in res.direct_files(span) {
                     let target_file = normalize_repo_path(&target.file);
                     if target_file == file {
                         continue;
                     }
-                    let pair = if file < target_file.as_ref() {
-                        (file.to_owned(), target_file.as_ref().to_owned())
-                    } else {
-                        (target_file.as_ref().to_owned(), file.to_owned())
-                    };
-                    direct_file_links.insert(pair);
-
+                    links.push(file_pair(file, &target_file));
                     if let Some(dst_grp) = file_to_group.get(target_file.as_ref())
                         && dst_grp != src_grp
                     {
-                        let entry = group_edges
-                            .entry((src_grp.clone(), dst_grp.clone()))
-                            .or_default();
-                        entry.0.insert(file.to_owned());
-                        if entry.1.len() < 3 && !entry.1.contains(&file.to_owned()) {
-                            entry.1.push(file.to_owned());
-                        }
+                        dst_groups.push(dst_grp.as_str());
                     }
+                }
+            }
+            (src_grp.as_str(), externals, links, dst_groups)
+        };
+        let per_file = crate::maybe_par_map(&scope.files, |&file| (file, resolve_file(file)));
+
+        for (file, (src_grp, externals, links, dst_groups)) in per_file {
+            if !externals.is_empty() {
+                group_externals
+                    .entry(src_grp.to_owned())
+                    .or_default()
+                    .extend(externals);
+            }
+            direct_file_links.extend(links);
+            for dst_grp in dst_groups {
+                let entry = group_edges
+                    .entry((src_grp.to_owned(), dst_grp.to_owned()))
+                    .or_default();
+                entry.0.insert(file.to_owned());
+                if entry.1.len() < 3 && !entry.1.iter().any(|s| s == file) {
+                    entry.1.push(file.to_owned());
                 }
             }
         }
 
         // Adjacency, fan-in, fan-out, and Tarjan SCCs.
         let all_groups: BTreeSet<String> = group_files.keys().cloned().collect();
-        let mut adj: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
-        let mut rev_adj: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
-        for (from, to) in group_edges.keys() {
-            adj.entry(from.clone()).or_default().insert(to.clone());
-            rev_adj.entry(to.clone()).or_default().insert(from.clone());
-        }
-        let raw_sccs = tarjan_sccs(&all_groups, &adj);
-        let mut cycle_members = BTreeSet::new();
+        let dependencies = DependencyGraph::new(&all_groups, group_edges.keys());
+        let mut cycle_members = BTreeSet::<String>::new();
         let mut cycles = Vec::new();
-        for scc in raw_sccs {
-            let scc_set: BTreeSet<&str> = scc.iter().map(String::as_str).collect();
-            let crossing_edges = group_edges
-                .keys()
-                .filter(|(f, t)| scc_set.contains(f.as_str()) && scc_set.contains(t.as_str()))
-                .count();
-            for g in &scc {
-                cycle_members.insert(g.clone());
-            }
+        for (scc, crossing_edges) in dependencies.cycles() {
+            cycle_members.extend(scc.iter().cloned());
             cycles.push(GroupCycle {
                 groups: scc,
                 crossing_edges,
@@ -814,8 +686,7 @@ impl RepoScan {
             } else {
                 0
             };
-            let fan_in = rev_adj.get(grp).map_or(0, BTreeSet::len);
-            let fan_out = adj.get(grp).map_or(0, BTreeSet::len);
+            let (fan_in, fan_out) = dependencies.degrees(grp);
             let instability = instability(fan_in, fan_out);
             let mut owners_set = BTreeSet::new();
             if let Some(bound) = bound {
@@ -922,11 +793,7 @@ impl RepoScan {
                 {
                     continue;
                 }
-                let key = if pair.file_a < pair.file_b {
-                    (pair.file_a.clone(), pair.file_b.clone())
-                } else {
-                    (pair.file_b.clone(), pair.file_a.clone())
-                };
+                let key = file_pair(&pair.file_a, &pair.file_b);
                 let has_import = direct_file_links.contains(&key);
                 cochanges.push(ScanCoChangeRow {
                     file_a: pair.file_a.clone(),
@@ -963,18 +830,19 @@ impl RepoScan {
                         for &decl in decls.get(target.file.as_str()).into_iter().flatten() {
                             // Go and Python imports read package-level names: `store.Get` is
                             // not `Client::Get`.
-                            let (matched, precise) = names.map_or_else(
-                                || import_mentions(imp, &decl.name),
-                                |names| (names.contains(&decl.qualified), true),
+                            let mention = names.map_or_else(
+                                || imp.import_mentions(&decl.name),
+                                |names| ImportMention {
+                                    matches: names.contains(&decl.qualified),
+                                    precise: true,
+                                },
                             );
-                            if matched {
+                            if mention.matches {
                                 let entry = importers
                                     .entry((decl.file.as_str(), decl.qualified.as_str()))
                                     .or_insert_with(|| (BTreeSet::new(), true));
                                 entry.0.insert(file);
-                                if !precise {
-                                    entry.1 = false;
-                                }
+                                entry.1 &= mention.precise;
                             }
                         }
                     }
@@ -982,16 +850,9 @@ impl RepoScan {
             }
             let mut rows = Vec::new();
             for (file, spans) in decls {
-                let lang = LanguageId::from_path(Path::new(file));
-                let supports_symbol_level = matches!(
-                    lang,
-                    Some(
-                        LanguageId::Rust
-                            | LanguageId::TypeScript
-                            | LanguageId::Go
-                            | LanguageId::Python
-                    )
-                );
+                let supports_symbol_level = ael_langs::builtins()
+                    .language_for_path(Path::new(file))
+                    .is_some_and(|meta| meta.capabilities.symbol_level_imports);
                 for span in spans {
                     let (count, all_precise) = importers
                         .get(&(file, span.qualified.as_str()))
@@ -1008,7 +869,7 @@ impl RepoScan {
                         symbol: span.qualified.clone(),
                         kind: format!("{:?}", span.kind()).to_ascii_lowercase(),
                         line: span.start_line(),
-                        internal: is_restricted_internal(span),
+                        internal: span.is_restricted(),
                         importer_count: count,
                         precision,
                     });
@@ -1118,7 +979,7 @@ impl RepoScan {
 enum ScanJsonlRecord<'a> {
     Unit {
         name: &'a str,
-        kind: crate::manifests::BuildUnitKind,
+        kind: &'a str,
         root: &'a str,
         exports: &'a [String],
     },
@@ -1192,7 +1053,7 @@ pub fn render_scan_jsonl(
     for unit in scope.units(manifests) {
         emit(ScanJsonlRecord::Unit {
             name: &unit.name,
-            kind: unit.kind,
+            kind: &unit.kind,
             root: &unit.root,
             exports: &unit.exports,
         });
@@ -1200,8 +1061,9 @@ pub fn render_scan_jsonl(
 
     // 2. file + 3. import + 4. external_import + 8. ownership
     for &file in &scope.files {
-        let lang = LanguageId::from_path(Path::new(file))
-            .map(LanguageId::display_name)
+        let lang = ael_langs::builtins()
+            .language_for_path(Path::new(file))
+            .map(|meta| meta.display_name)
             .unwrap_or("unknown");
         let loc = line_counts.get(file).copied().unwrap_or(0);
         let commits = git.file_commits.get(file).copied().unwrap_or(0);
@@ -1226,7 +1088,8 @@ pub fn render_scan_jsonl(
 
         let mut seen_imports: BTreeSet<(String, usize, bool)> = BTreeSet::new();
         let mut seen_externals: BTreeSet<(String, usize)> = BTreeSet::new();
-        for (span, res) in scan_imports(index, file) {
+        for span in index.file_imports(file) {
+            let res = index.resolve_import_for_scan(span);
             let line = span.start_line();
             for target in res.direct_files(span) {
                 let via_reexport = target.via_reexport.is_some();
@@ -1261,7 +1124,7 @@ pub fn render_scan_jsonl(
             symbol: &span.qualified,
             kind: span.kind().as_str(),
             line: span.start_line(),
-            internal: is_restricted_internal(span),
+            internal: span.is_restricted(),
         });
     }
 
@@ -1303,6 +1166,18 @@ mod tests {
     use ael_testkit::TestRepo;
 
     #[test]
+    fn sibling_discovery_uses_index_membership_even_for_empty_test_files() {
+        let mut index = ael_langs::builtins().new_index();
+        index.insert("pkg/example.ts", "");
+        index.insert_verification_only("pkg/example.test.ts", "");
+        index.insert_verification_only("other/example.spec.ts", "");
+        assert_eq!(
+            sibling_test_files(&index, "pkg/example.ts"),
+            ["pkg/example.test.ts"]
+        );
+    }
+
+    #[test]
     fn rust_imports_count_packages_without_local_or_std_aliases() {
         let repo = TestRepo::non_git();
         repo.write(
@@ -1323,7 +1198,7 @@ mod nested {
 "#,
         )
         .write("src/types.rs", "pub enum Mode { On, Off }");
-        let mut index = SymbolIndex::build(repo.root(), &[]);
+        let mut index = ael_langs::builtins().build_index(repo.root(), &[]);
         index.insert_verification_only("src/docs/mod.rs", "pub fn read() {}");
         let scan = RepoScan::from_index(&index);
         assert_eq!(
@@ -1341,7 +1216,7 @@ mod nested {
                 "#include \"../base/types.h\"\n#include <stdio.h>\n",
             )
             .write("base/types.h", "typedef int item;\n");
-        let index = SymbolIndex::build(repo.root(), &[]);
+        let index = ael_langs::builtins().build_index(repo.root(), &[]);
         let scan = RepoScan::from_index(&index);
         assert_eq!(scan.one_way_edges.items.len(), 2);
         let [external] = scan.external_imports.items.as_slice() else {

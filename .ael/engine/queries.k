@@ -48,7 +48,7 @@ ael.Operation(ref.component("ael_engine"), "edit_contracts") {
 }
 
 impl.Bind(ref.component("ael_engine").operation("edit_contracts")) {
-    code = [impl.symbol("Engine::edit_contracts"), impl.symbol("EditContractBatch::for_paths_with_status")]
+    code = [impl.symbol("Engine::edit_contracts"), impl.symbol("EditContractBatch::for_paths")]
     verified_by = [
         impl.symbol("contract_batch_keeps_prospective_files_and_isolates_escapes")
         impl.symbol("contract_keeps_only_file_local_operations_and_verifiers")

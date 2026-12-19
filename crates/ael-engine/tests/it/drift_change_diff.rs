@@ -2,7 +2,6 @@ use std::collections::BTreeSet;
 use std::fs;
 use std::path::Path;
 
-use ael_ast::SymbolIndex;
 use ael_engine::{
     AnchorResolution, BoundWorkspace, BreakingChange, CheckOptions, CheckReport, CodeDriftComparer,
     DiffReport, DiffTarget, DriftBase, Engine, EngineConfig, EntityChange, GitRepo, GitRev,
@@ -194,7 +193,7 @@ fn cites(loc: Option<&SourceLoc>, file: &str) -> bool {
 /// `verify_code` diagnostics for `repo`'s working tree at `HEAD` with the default ignores.
 fn workspace_drift(repo: &TestRepo, graph: &Graph) -> Vec<Diagnostic> {
     let ignore = effective_ignore_filter(&[]);
-    let index = SymbolIndex::build(repo.root(), ignore.patterns());
+    let index = ael_langs::builtins().build_index(repo.root(), ignore.patterns());
     let head = GitRev::head();
     BoundWorkspace::new(repo.root(), graph, &index).verify_code(&DriftBase::new(&head), &ignore)
 }
@@ -238,7 +237,7 @@ fn default_ignores_coverage_symbols_and_granularity() {
         assert!(listed, "{expected} missing");
     }
 
-    let mut index = SymbolIndex::default();
+    let mut index = ael_langs::builtins().new_index();
     for name in ["a", "b", "c", "d"] {
         let src = format!("pub const LIMIT_{name}: usize = 1;\npub fn {name}() {{}}\n");
         index.insert(&format!("src/{name}.rs"), &src);
@@ -418,7 +417,7 @@ fn symbol_bindings_language_agnostic_import_specificity() {
     repo.write("src/inner/leaf.rs", "pub fn leaf_fn() {}\n")
         .write("src/caller.rs", caller);
 
-    let index = SymbolIndex::build(repo.root(), &[]);
+    let index = ael_langs::builtins().build_index(repo.root(), &[]);
     let binds = vec![
         bind_owns("outer", &["src/**"]),
         bind_owns("inner", &["src/inner/**"]),
@@ -435,7 +434,7 @@ fn symbol_bindings_language_agnostic_import_specificity() {
 
 #[test]
 fn resolve_scoped_anchor_disambiguates_c_prototypes_from_definitions() {
-    let mut index = SymbolIndex::default();
+    let mut index = ael_langs::builtins().new_index();
     let header = "typedef struct client client;\nextern int global_counter;\n";
     let source = "struct client { int fd; };\nint global_counter = 0;\nstatic void local_step(void);\nstatic void local_step(void) {}\nvoid processCommand(void) {}\n";
     index.insert(
@@ -501,7 +500,7 @@ fn interface_file_repo(file_ref: &str) -> TestRepo {
 fn interface_file_diags(repo: &TestRepo) -> Vec<Diagnostic> {
     let graph = ael_kcl::load_workspace(repo.root()).unwrap().graph;
     let ignore = effective_ignore_filter(&[]);
-    let index = SymbolIndex::build(repo.root(), ignore.patterns());
+    let index = ael_langs::builtins().build_index(repo.root(), ignore.patterns());
     BoundWorkspace::new(repo.root(), &graph, &index).verify_anchors()
 }
 
@@ -952,7 +951,7 @@ fn workspace_drift_in_monorepo_subdirectory_uses_relative_git_paths() {
 
     let sub = repo.path("packages/service");
     let ignore = effective_ignore_filter(&[]);
-    let index = SymbolIndex::build(&sub, ignore.patterns());
+    let index = ael_langs::builtins().build_index(&sub, ignore.patterns());
     let head = GitRev::head();
     let base = DriftBase::new(&head);
     let diags = BoundWorkspace::new(&sub, &graph, &index).verify_code(&base, &ignore);
@@ -988,7 +987,7 @@ fn label_partial_and_complete_deletion_drift_and_flow_scoping() {
     let gate = EntityKey::new(EntityKind::Invariant, "gate_inv");
 
     // The Flow-scoped label resolves, so the baseline anchor check is clean.
-    let base_index = SymbolIndex::build(repo.root(), ignore.patterns());
+    let base_index = ael_langs::builtins().build_index(repo.root(), ignore.patterns());
     let bound = BoundWorkspace::new(repo.root(), &graph, &base_index);
     assert!(bound.verify_anchors().is_empty());
 
@@ -999,7 +998,7 @@ fn label_partial_and_complete_deletion_drift_and_flow_scoping() {
         (NO_GATE, Rule::BindMissingVerifier, "removed"),
     ] {
         repo.write("src/lib.rs", src);
-        let index = SymbolIndex::build(repo.root(), ignore.patterns());
+        let index = ael_langs::builtins().build_index(repo.root(), ignore.patterns());
         let head = GitRev::head();
         let check = BoundWorkspace::new(repo.root(), &graph, &index);
         let base = DriftBase::new(&head);
@@ -1245,7 +1244,7 @@ fn base_drift_reports_an_invalid_explicit_revision() {
 
     let revision = GitRev::parse("missing-base").unwrap();
     let ignore = effective_ignore_filter(&[]);
-    let index = SymbolIndex::build(repo.root(), ignore.patterns());
+    let index = ael_langs::builtins().build_index(repo.root(), ignore.patterns());
     let empty = graph(Vec::new(), Vec::new());
     let bound = BoundWorkspace::new(repo.root(), &empty, &index);
     let diags = bound.verify_code(&DriftBase::new(&revision), &ignore);
@@ -1260,7 +1259,7 @@ fn base_drift_reports_an_invalid_explicit_revision() {
 
 #[test]
 fn glob_ownership_resolves_prospective_ignored_and_directory_paths() {
-    let index = SymbolIndex::default();
+    let index = ael_langs::builtins().new_index();
     let graph = graph(
         vec![
             entity(json!({"kind": "component", "id": "adapter", "statement": "Adapter."})),
@@ -1338,7 +1337,7 @@ fn inherited_forbidden_import_reports_the_leaf_and_finds_an_allowed_precedent() 
         ],
     );
     let ignore = effective_ignore_filter(&["src/adapter/index.ts".to_string()]);
-    let index = SymbolIndex::build(repo.root(), ignore.patterns());
+    let index = ael_langs::builtins().build_index(repo.root(), ignore.patterns());
     let bound = BoundWorkspace::new(repo.root(), &graph, &index);
     let diagnostics = bound.verify_code(&DriftBase::new(&GitRev::head()), &ignore);
 
@@ -1381,7 +1380,7 @@ fn scoped_governing_decisions_include_direct_and_leaf_governance_once() {
         Vec::new(),
     );
 
-    let index = SymbolIndex::default();
+    let index = ael_langs::builtins().new_index();
     let bound = BoundWorkspace::in_memory(&graph, &index);
     let decisions = bound.scoped_governing_decisions(&op_key("auth::bearer"));
     let keys: Vec<_> = decisions.iter().map(|d| d.key.to_string()).collect();
@@ -1832,12 +1831,13 @@ fn legacy_pins_are_only_used_for_revisions_without_a_pin_file() {
     );
     assert!(fixture.engine.pin().is_err());
 
+    assert!(fixture.engine.diff(&base, &DiffTarget::Worktree).is_err());
+    fs::rename(&legacy, &current).unwrap();
     // Historical `base` revision with `.ael/ael.lock` still detects drift in `ael diff`.
     let drift = fixture.diff(&base);
     only_owned(&drift.drift_findings, Rule::DriftVerifierModified);
 
     // Renaming `.ael/ael.lock` -> `.ael/ael.pins` restores live tamper detection and lets `ael pin` proceed.
-    fs::rename(&legacy, &current).unwrap();
     let after_rename = fixture.check(&CheckOptions::default());
     assert!(
         after_rename
@@ -1855,7 +1855,17 @@ fn legacy_pins_are_only_used_for_revisions_without_a_pin_file() {
 
     fs::write(&current, "invalid").unwrap();
     let invalid = fixture.commit("invalid pins");
-    assert!(!fixture.diff(&invalid).has_breaking_changes());
+    assert!(
+        fixture
+            .engine
+            .diff(&invalid, &DiffTarget::Worktree)
+            .is_err()
+    );
+    assert!(
+        !fixture
+            .diff_to(&invalid, &DiffTarget::Revision(both))
+            .has_breaking_changes()
+    );
     let corrupt_check = fixture.check(&CheckOptions::default());
     assert!(!corrupt_check.passed());
     only(corrupt_check.diagnostics(), Rule::PinInvalid);
@@ -1978,7 +1988,7 @@ fn ambiguous_anchor_suggests_only_its_own_declarations_never_a_near_name() {
         ],
     );
     let ignore = effective_ignore_filter(&[]);
-    let index = SymbolIndex::build(repo.root(), ignore.patterns());
+    let index = ael_langs::builtins().build_index(repo.root(), ignore.patterns());
     let diags = BoundWorkspace::new(repo.root(), &graph, &index).verify_anchors();
     let diag = diags
         .iter()
@@ -2002,7 +2012,7 @@ fn go_build_variants_resolve_to_one_declaration_but_separate_packages_stay_ambig
     .write("cmd/a/main.go", "package main\n\nfunc Run() {}\n")
     .write("cmd/b/main.go", "package main\n\nfunc Run() {}\n");
     let ignore = effective_ignore_filter(&[]);
-    let index = SymbolIndex::build(repo.root(), ignore.patterns());
+    let index = ael_langs::builtins().build_index(repo.root(), ignore.patterns());
     let owned: BTreeSet<String> = BTreeSet::new();
     for anchor in ["Binding", "binding.Binding", "binding::Binding"] {
         let (resolution, _) = AnchorResolution::resolve_scoped(&index, &owned, anchor);
@@ -2036,7 +2046,7 @@ fn facade_precedent(repo: &TestRepo, file: &str) -> Option<String> {
         ],
     );
     let ignore = effective_ignore_filter(&[]);
-    let index = SymbolIndex::build(repo.root(), ignore.patterns());
+    let index = ael_langs::builtins().build_index(repo.root(), ignore.patterns());
     let bound = BoundWorkspace::new(repo.root(), &graph, &index);
     let diagnostics = bound.verify_code(&DriftBase::new(&GitRev::head()), &ignore);
     let forbidden: Vec<_> = diagnostics
@@ -2180,4 +2190,356 @@ impl.Bind(ref.component("engine")) { owns = [impl.glob("packages/engine/src/**")
         "{:?}",
         widened.diff.breaking_changes
     );
+}
+
+fn asset_fixture() -> (DriftFixture, GitRev) {
+    let mut fixture = DriftFixture::new(
+        r#"
+ael.Component("db") { title = "Database", statement = "Database." }
+impl.Bind(ref.component("db")) { owns = [impl.glob("db/**")] }
+"#,
+        &[("db/init.sql", "select 1;")],
+    );
+    let mut manifest = fs::read_to_string(fixture.repo.root().join(".ael/kcl.mod")).unwrap();
+    manifest.push_str(
+        r#"
+[ael]
+track_assets = ["**/*.sql", "**/*.svelte", "**/*.ts"]
+ignore = ["migrations/ignored.sql"]
+"#,
+    );
+    fixture.write(".ael/kcl.mod", &manifest);
+    let base = fixture.commit("track assets");
+    (fixture, base)
+}
+
+fn assert_asset_diff(report: &DiffReport, path: &str) {
+    let loc = only_owned(&report.drift_findings, Rule::BindUnownedFile)
+        .loc
+        .as_ref()
+        .unwrap();
+    assert_eq!(loc.file, Path::new(path));
+    assert_eq!(loc.line, 1);
+}
+
+#[test]
+fn track_assets_mixed_ownership_and_pattern_removal() {
+    let (mut fixture, _) = asset_fixture();
+    fixture.spec(
+        r#"
+ael.Component("db") { title = "Database", statement = "Database." }
+impl.Bind(ref.component("db")) { owns = [impl.glob("db/**")] }
+ael.Component("api") { title = "API", statement = "API." }
+impl.Bind(ref.component("api")) { owns = [impl.glob("db/shared.sql")] }
+"#,
+    );
+    fixture
+        .write("db/shared.sql", "select 2;")
+        .write("loose.ts", "export const x = 1;");
+    let base = fixture.commit("mixed");
+    fixture
+        .write("ui/Page.svelte", "<main/>")
+        .write("migrations/ignored.sql", "select 3;");
+    let report = fixture.check(&accepted_opts());
+    let mut paths: Vec<_> = hits(report.diagnostics(), Rule::BindUnownedFile)
+        .into_iter()
+        .map(|d| d.loc.as_ref().unwrap().file.as_path())
+        .collect();
+    paths.sort();
+    assert_eq!(paths, [Path::new("loose.ts"), Path::new("ui/Page.svelte")]);
+    let vet = fixture.engine.vet(&Default::default()).unwrap();
+    assert_eq!((vet.owned_files, vet.unowned_files), (2, 2));
+    assert_eq!(vet.multi_owned.items[0].file, "db/shared.sql");
+    assert_asset_diff(&fixture.diff(&base), "ui/Page.svelte");
+    let manifest = fs::read_to_string(fixture.repo.root().join(".ael/kcl.mod")).unwrap();
+    fixture.write(".ael/kcl.mod", &manifest.replace(r#""**/*.svelte", "#, ""));
+    assert!(fixture.diff(&base).diff.breaking_changes.iter().any(|change| matches!(change,
+        BreakingChange::ConfigChanged { field, detail } if field == "kcl.mod [ael].track_assets" && detail.contains("**/*.svelte"))));
+}
+
+#[test]
+fn track_assets_only_live_changes_and_snapshot_isolation() {
+    let (mut fixture, base) = asset_fixture();
+    let clean = fixture.check(&accepted_opts());
+    assert!(clean.passed(), "{clean:?}");
+    assert_eq!(
+        clean.evaluated().unwrap().phases.code_boundaries,
+        ael_model::PhaseState::Ran
+    );
+    fixture.write("new.sql", "select 2;");
+    let report = fixture.check(&accepted_opts());
+    assert_eq!(
+        only(report.diagnostics(), Rule::BindUnownedFile)
+            .loc
+            .as_ref()
+            .unwrap()
+            .file,
+        Path::new("new.sql")
+    );
+    assert!(!report.passed());
+    let vet = fixture.engine.vet(&Default::default()).unwrap();
+    assert_eq!((vet.owned_files, vet.unowned_files), (1, 1));
+    assert_asset_diff(&fixture.diff(&base), "new.sql");
+    let head = fixture.commit("new asset");
+    fixture.write("new.sql", "select 3;");
+    assert_asset_diff(&fixture.diff(&head), "new.sql");
+    let root = fixture.repo.root();
+    fs::rename(root.join("new.sql"), root.join("db/new.sql")).unwrap();
+    fixture.write("dirty.sql", "select 4;");
+    assert_asset_diff(
+        &fixture.diff_to(&base, &DiffTarget::Revision(head)),
+        "new.sql",
+    );
+    fs::remove_file(fixture.repo.root().join("dirty.sql")).unwrap();
+    assert!(fixture.check(&accepted_opts()).passed());
+    fs::remove_file(fixture.repo.root().join(".ael/system.k")).unwrap();
+    let vet = fixture.engine.vet(&Default::default()).unwrap();
+    assert!(vet.empty_spec);
+    assert_eq!(vet.unowned_files, 2);
+}
+
+#[test]
+#[cfg(unix)]
+fn readonly_distinguishes_literal_backslashes_and_handles_unborn_head() {
+    let mut repo = TestRepo::new();
+    repo.write(".ael/sub/x.k", "x = 1");
+    let base = GitRev::parse(repo.commit("base")).unwrap();
+    repo.git(&["symbolic-ref", "HEAD", "refs/heads/unborn"]);
+    repo.write(r".ael/sub\x.k", "x = 2");
+    let findings = GitRepo::new(repo.root())
+        .check_readonly_spec(&base)
+        .unwrap();
+    only_owned(&findings, Rule::SpecReadonly);
+}
+
+#[test]
+#[cfg(unix)]
+fn readonly_rejects_literal_backslashes_in_the_base_tree() {
+    let mut repo = TestRepo::new();
+    repo.write(r".ael/sub\x.k", "x = 1");
+    let base = GitRev::parse(repo.commit("literal backslash")).unwrap();
+    repo.remove(r".ael/sub\x.k").write(".ael/sub/x.k", "x = 1");
+    let findings = GitRepo::new(repo.root())
+        .check_readonly_spec(&base)
+        .unwrap();
+    assert!(findings.iter().any(|d| d.rule == Rule::SpecReadonly));
+}
+
+#[test]
+fn pin_preserves_evidence_after_source_loss() {
+    let mut fixture = pin_fixture();
+    fixture.repo.remove("src/lib.rs").remove("tests/spec.rs");
+    let pins = fs::read(fixture.repo.path(PINS_REL_PATH)).unwrap();
+    assert!(fixture.engine.pin().is_err());
+    assert_eq!(fs::read(fixture.repo.path(PINS_REL_PATH)).unwrap(), pins);
+}
+
+#[test]
+fn pin_rejects_malformed_version_envelopes() {
+    let mut fixture = pin_fixture();
+    for scheme in [json!("2"), json!(null), json!(4294967296u64)] {
+        let raw = json!({"scheme": scheme, "entities": {}}).to_string();
+        fixture.write(PINS_REL_PATH, &raw);
+        assert!(fixture.engine.pin().is_err());
+        assert_eq!(
+            fs::read_to_string(fixture.repo.path(PINS_REL_PATH)).unwrap(),
+            raw
+        );
+    }
+}
+
+#[test]
+fn moved_signature_requires_repin_and_review() {
+    let mut fixture = DriftFixture::pinned(
+        &relocation_body(r#"[impl.symbol("do_work")]"#),
+        RELOCATION_FILES,
+    );
+    fixture
+        .write("src/a.rs", "pub fn bar() {}")
+        .write("src/b.rs", "pub fn do_work(x: i64) -> i64 { x }");
+    let base = GitRev::head();
+    only_owned(
+        &fixture.diff(&base).drift_findings,
+        Rule::DriftSignatureChanged,
+    );
+    fixture.pin();
+    assert!(
+        fixture
+            .diff(&base)
+            .pinned_changes
+            .iter()
+            .any(|change| change.kind == PinnedChangeKind::Signature
+                && change.status == PinnedChangeStatus::Repinned)
+    );
+}
+
+#[test]
+fn malformed_pin_evidence_is_visible_to_queries_and_drift_checks() {
+    let mut fixture = pin_fixture();
+    fixture.write(PINS_REL_PATH, "{");
+    assert!(
+        fixture
+            .engine
+            .context(&["core".into()], &Default::default())
+            .is_err()
+    );
+    assert!(
+        fixture
+            .engine
+            .edit_contracts(&["src/lib.rs".into()])
+            .is_err()
+    );
+    fixture.pin();
+    let mut pin = SpecDir::new(fixture.repo.root())
+        .read_pins()
+        .unwrap()
+        .unwrap();
+    for entry in pin.entities.values_mut() {
+        for label in entry.labels.values_mut() {
+            label.scope_hashes.clear();
+        }
+        for verifier in entry.verifier_symbols.values_mut() {
+            verifier.body_hash = None;
+        }
+    }
+    SpecDir::new(fixture.repo.root()).write_pins(&pin).unwrap();
+    let report = fixture.check(&accepted_opts());
+    only(report.diagnostics(), Rule::PinInvalid);
+    only(report.diagnostics(), Rule::DriftVerifierModified);
+    let base = fixture.commit("partial pins");
+    only_owned(
+        &fixture.diff(&base).drift_findings,
+        Rule::DriftLabelModified,
+    );
+}
+
+#[test]
+fn changed_declaration_kind_cannot_bypass_signature_review() {
+    let body = relocation_body(r#"[impl.symbol("Item")]"#);
+    let mut fixture = DriftFixture::pinned(&body, &[("src/api.rs", "pub struct Item { a: i32 }")]);
+    fixture.write("src/api.rs", "pub enum Item { A }");
+    let base = GitRev::head();
+    only_owned(
+        &fixture.diff(&base).drift_findings,
+        Rule::DriftSignatureChanged,
+    );
+    fixture.pin();
+    assert!(fixture.diff(&base).has_review_required());
+}
+
+#[test]
+fn spec_only_ownership_change_rechecks_unchanged_imports() {
+    let spec = r#"
+ael.Component("api") { title = "Fixture", statement = "API.", forbids = [ref.component("db")] }
+ael.Component("db") { title = "Fixture", statement = "Storage." }
+impl.Bind(ref.component("api")) { owns = [impl.glob("src/api/**"),impl.glob("src/shared/**")] }
+impl.Bind(ref.component("db")) { owns = [impl.glob("src/db/**")] }
+"#;
+    let files = [
+        (
+            "src/api/mod.rs",
+            "use crate::shared::save;\npub fn handle() { save(); }\n",
+        ),
+        ("src/shared/mod.rs", "pub fn save() {}\n"),
+        ("src/db/mod.rs", "pub fn other() {}\n"),
+    ];
+    let mut fixture = DriftFixture::new(spec, &files);
+    let base = fixture.commit("base");
+    fixture.spec(&spec.replace(r#",impl.glob("src/shared/**")"#, "").replace(
+        r#"impl.glob("src/db/**")"#,
+        r#"impl.glob("src/db/**"),impl.glob("src/shared/**")"#,
+    ));
+    let head = fixture.commit("transfer shared");
+    for target in [DiffTarget::Worktree, DiffTarget::Revision(head)] {
+        only_owned(
+            &fixture.diff_to(&base, &target).drift_findings,
+            Rule::ArchForbiddenDep,
+        );
+    }
+}
+
+#[test]
+fn scoped_change_waives_index_and_config_warnings_before_strict_verdict() {
+    let mut fixture = DriftFixture::new(
+        r#"
+ael.Component("api") { title = "Fixture", statement = "API." }
+impl.Bind(ref.component("api")) { owns = [impl.glob("src/**")] }
+"#,
+        &[("src/app.py", "print(1)")],
+    );
+    fixture.write("src/package.json", "{");
+    fixture
+        .repo
+        .write_bytes("src/legacy.c", b"// \xff\nint main() {}");
+    fixture
+        .repo
+        .write_bytes("tests/legacy.c", b"// \xff\nint main() {}");
+    crate::index_config::configure(
+        &fixture.repo,
+        "[ael.source_roots]\npython = ['src/missing']",
+    );
+    let before = fixture.check(&accepted_strict_opts());
+    for rule in [
+        Rule::IndexManifestRejected,
+        Rule::IndexSourceDecoded,
+        Rule::ConfigSourceRootMissing,
+    ] {
+        only(before.diagnostics(), rule);
+    }
+    fixture.write(".ael/changes/allow.k", r#"import ael.change
+import ael.ref
+
+change.Change("fixtures") {
+    title = "Fixture", statement = "Test invalid inputs.", base = "HEAD"
+    rationale = "Exercise diagnostics."
+    waivers = [
+        change.Waiver { rule = "index/manifest-rejected", scope = [ref.component("api")], reason = "Invalid fixture." },
+        change.Waiver { rule = "index/source-decoded", scope = [ref.component("api")], reason = "Legacy fixture." },
+        change.Waiver { rule = "config/source-root-missing", scope = [ref.component("api")], reason = "Generated folder." }
+    ]
+}
+"#);
+    let after = fixture.check(&accepted_strict_opts());
+    assert!(after.passed(), "{:?}", after.diagnostics());
+}
+
+#[test]
+fn partial_projection_cannot_certify_missing_verifier() {
+    let mut fixture = pin_fixture();
+    let spec = SpecDir::new(fixture.repo.root());
+    let mut pin = spec.read_pins().unwrap().unwrap();
+    for entry in pin.entities.values_mut() {
+        entry.verifier_files.clear();
+    }
+    spec.write_pins(&pin).unwrap();
+    fixture.repo.remove("proofs/safe.tla");
+    assert!(!fixture.engine.pins_are_current().unwrap());
+}
+
+#[test]
+fn oversized_source_slice_is_invalid_input_even_above_the_index_limit() {
+    let fixture = pin_fixture();
+    fs::File::create(fixture.repo.path("huge.txt"))
+        .unwrap()
+        .set_len(128 * 1024 * 1024)
+        .unwrap();
+    assert!(matches!(
+        fixture.engine.read_source_slice("huge.txt", 1, 1),
+        Err(ael_engine::EngineError::InvalidInput(_))
+    ));
+}
+
+#[test]
+fn pin_cannot_drop_the_last_file_evidence_in_an_empty_workspace() {
+    let spec = r#"
+ael.Component("core") { title = "Fixture", statement = "Core." }
+ael.Invariant("safe") {
+    category = "safety", title = "Fixture", statement = "Safe.", scope = [ref.component("core")]
+}
+impl.Bind(ref.invariant("safe")) { verified_by = [impl.file("proofs/safe.tla")] }
+"#;
+    let mut fixture = DriftFixture::pinned(spec, &[("proofs/safe.tla", "proof")]);
+    fixture.repo.remove("proofs/safe.tla");
+    fixture.spec(r#"ael.Component("core") { title = "Fixture", statement = "Core." }"#);
+    assert!(fixture.engine.pin().is_err());
 }

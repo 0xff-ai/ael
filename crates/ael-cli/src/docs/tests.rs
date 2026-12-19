@@ -1,217 +1,155 @@
 use super::*;
-use ael_engine::vet::DepthAdvisory;
 use ael_model::Rule;
-use rstest::rstest;
+
+fn report(topics: &[&str], full: bool) -> ael_engine::DocReport {
+    let topics: Vec<_> = topics.iter().map(|topic| (*topic).to_owned()).collect();
+    doc_report(&topics, full).expect("doc topics resolve")
+}
+
+fn kinds(report: &ael_engine::DocReport) -> Vec<&str> {
+    report.sections.iter().map(|s| s.kind.as_str()).collect()
+}
+
+fn markdown(topic: &str, full: bool) -> String {
+    report(&[topic], full).render_markdown()
+}
+
+fn assert_contains_all<'a>(text: &str, needles: impl IntoIterator<Item = &'a str>) {
+    for needle in needles {
+        assert!(text.contains(needle), "missing `{needle}` in:\n{text}");
+    }
+}
+
+fn row_slug(line: &str) -> Option<&str> {
+    line.strip_prefix("| `")?
+        .split_once("` |")
+        .map(|(slug, _)| slug)
+}
+
+fn rule_slugs() -> Vec<&'static str> {
+    Rule::ALL.iter().map(|rule| rule.as_str()).collect()
+}
 
 #[test]
-fn skill_is_an_unknown_topic() {
+fn unknown_topics_are_rejected() {
     for topic in ["skill", " Skill "] {
-        assert!(matches!(
-            doc_report(&[topic.to_owned()], false),
-            Err(EngineError::UnknownTopic(ref t)) if t.eq_ignore_ascii_case("skill")
-        ));
+        let err = doc_report(&[topic.to_owned()], false).expect_err("unknown skill");
+        assert!(matches!(&err, EngineError::UnknownTopic(t) if t.eq_ignore_ascii_case("skill")));
+    }
+    for topic in
+        "map contract inspect history scan check diff init hook mcp serve".split_whitespace()
+    {
+        let err = doc_report(&[topic.to_owned()], false).expect_err("command name");
+        assert!(matches!(&err, EngineError::UnknownTopic(t) if t == topic));
+    }
+    for topic in
+        "brownfield create review kcl_mod kclmod manifest schemas ontology".split_whitespace()
+    {
+        let err = doc_report(&[topic.to_owned()], false).expect_err("removed alias");
+        assert!(matches!(err, EngineError::UnknownTopic(_)));
     }
 }
 
 #[test]
-fn doc_report_keeps_request_order_around_cli_topics() {
-    let topics = [
-        "rules".to_owned(),
-        "Commands".to_owned(),
-        "kcl.mod".to_owned(),
-    ];
-    let report = doc_report(&topics, false).expect("mixed topics resolve");
-    let kinds: Vec<&str> = report.sections.iter().map(|s| s.kind.as_str()).collect();
-    assert_eq!(kinds, ["rules", "commands", "guide"]);
-    assert_eq!(report.topics, ["rules", "commands", "kcl.mod"]);
-}
+fn doc_index_and_topic_order_are_stable() {
+    let ordered = report(&["rules", "Commands", "kcl.mod"], false);
+    assert_eq!(kinds(&ordered), ["rules", "commands", "guide"]);
+    assert_eq!(ordered.topics, ["rules", "commands", "kcl.mod"]);
 
-#[test]
-fn doc_report_empty_index_is_compact_and_complete() {
-    let report = doc_report(&[], false).expect("empty doc index");
+    let report = report(&[], false);
     assert!(report.topics.is_empty());
     assert!(!report.full);
     assert_eq!(report.sections.len(), 1);
     assert_eq!(report.sections[0].kind, "index");
-
     let md = report.render_markdown();
-    assert!(
-        md.len() < 2 * 1024,
-        "expected compact doc index < 2 KB, got {} bytes",
-        md.len()
-    );
-    for needle in [
-        "`overview`",
-        "`authoring`",
-        "`onboarding`",
-        "`workflow`",
-        "`commands`",
-        "`languages`",
-        "## Handbook",
-        "## Reference",
-        "`kcl.mod`",
-        "`schema`",
-        "`ael`",
-        "`ael.ref`",
-        "`ael.impl`",
-        "`ael.change`",
-        "`packs.security`",
-        "`rules`",
-        "`spec`",
-        "`arch`",
-        "`security`",
-        "`bind`",
-        "`drift`",
-        "`lint`",
-        "ael skill list",
-        "ael doc authoring",
-        "ael doc Component impl.Bind kcl.mod",
-        "ael doc arch/forbidden-dep",
-        "--full",
-    ] {
-        assert!(md.contains(needle), "doc index missing `{needle}`:\n{md}");
+    assert!(md.len() < 2 * 1024, "index is {} bytes", md.len());
+    let topics =
+        "overview authoring onboarding workflow commands languages kcl.mod schema ael ael.ref
+        ael.impl ael.change packs.security rules spec arch security bind drift lint";
+    for topic in topics.split_whitespace() {
+        assert!(md.contains(&format!("`{topic}`")), "{topic}");
     }
+    assert_contains_all(&md, ["## Handbook", "## Reference", "--full"]);
+    assert_contains_all(&md, ["ael skill list", "ael doc authoring"]);
+    assert!(md.contains("ael doc Component impl.Bind kcl.mod"));
+    assert!(md.contains("ael doc arch/forbidden-dep"));
 }
 
 #[test]
-fn doc_report_rejects_command_names() {
-    for topic in [
-        "map", "contract", "inspect", "history", "scan", "check", "diff", "init", "hook", "mcp",
-        "serve",
-    ] {
-        let err =
-            doc_report(&[topic.to_owned()], false).expect_err("command names are not doc topics");
-        assert!(
-            matches!(&err, EngineError::UnknownTopic(t) if t == topic),
-            "unexpected error for `{topic}`: {err}"
-        );
-    }
-}
-
-#[test]
-fn removed_doc_topic_aliases_are_unknown_topics() {
-    for alias in [
-        "index",
-        "brownfield",
-        "create",
-        "review",
-        "kcl_mod",
-        "kclmod",
-        "manifest",
-        "schemas",
-        "ontology",
-    ] {
-        let err = doc_report(&[alias.to_owned()], false).expect_err(alias);
-        assert!(
-            matches!(err, EngineError::UnknownTopic(_)),
-            "`{alias}` must be an unknown topic, got: {err}"
-        );
-    }
-}
-
-#[test]
-fn doc_report_schema_compact_vs_full() {
-    let compact_md = doc_markdown("schema", false);
-    let full_md = doc_markdown("schema", true);
-    assert!(
-        compact_md.len() < full_md.len(),
-        "compact schema ({}) should be shorter than full ({})",
-        compact_md.len(),
-        full_md.len()
-    );
-    for (method, kind) in [
-        ("operation", "Operation"),
-        ("state", "State"),
-        ("config", "Config"),
-    ] {
-        assert!(compact_md.contains(&format!(
+fn compact_and_full_schema_and_rule_docs_differ_as_documented() {
+    let (schema, schema_full) = (markdown("schema", false), markdown("schema", true));
+    assert!(schema.len() < schema_full.len());
+    for kind in ["Operation", "State", "Config"] {
+        let method = kind.to_lowercase();
+        assert!(schema.contains(&format!(
             "ref.component(slug).{method}(slug) -> ael.{kind}Ref"
         )));
     }
-    assert!(compact_md.contains("Component"));
-    assert!(!compact_md.contains("| Field | Type | Required |"));
-    assert!(full_md.contains("| Field | Type | Required |"));
+    assert_contains_all(&schema, ["Component"]);
+    assert!(!schema.contains("| Field | Type | Required |"));
+    assert!(schema_full.contains("| Field | Type | Required |"));
+
+    let (rules, rules_full) = (markdown("rules", false), markdown("rules", true));
+    assert!(rules.contains("| Rule | Category | Severity | Waivable | Statement |"));
+    assert!(rules.contains("`verify/rerun-required`"));
+    assert!(!rules.contains("- **Escalate:**"));
+    assert!(rules_full.contains("- **Escalate:**"));
+    assert!(rules.len() < rules_full.len());
 }
 
 #[test]
-fn doc_report_rules_compact_vs_full() {
-    let compact_md = doc_markdown("rules", false);
-    let full_md = doc_markdown("rules", true);
-    assert!(compact_md.contains("| Rule | Category | Severity | Waivable | Statement |"));
-    assert!(compact_md.contains("`verify/rerun-required`"));
-    assert!(!compact_md.contains("- **Escalate:**"));
-    assert!(full_md.contains("- **Escalate:**"));
-    assert!(compact_md.len() < full_md.len());
+fn variadic_guides_and_schema_topics_preserve_modes_and_order() {
+    let guide = report(&["kcl.mod"], false);
+    assert_eq!(guide.sections.len(), 1);
+    assert_eq!(guide.sections[0].kind, "guide");
+    assert_eq!(guide.sections[0].topic, "kcl.mod");
+    assert_contains_all(&guide.render_markdown(), ["[ael]", "even on Windows"]);
+
+    let topics = ["Component", "impl.Bind", "kcl.mod"];
+    let compact = report(&topics, false);
+    assert_eq!(kinds(&compact), ["schema", "schema", "guide"]);
+    let md = compact.render_markdown();
+    assert_contains_all(&md, ["Component", "src/lib.rs"]);
+    assert!(md.contains("impl.Bind") || md.contains("`Bind["));
+    assert!(!md.contains("**Examples:**"));
+    let full = report(&topics, true).render_markdown();
+    assert!(full.contains("**Examples:**"));
 }
 
 #[test]
-fn doc_report_kcl_mod_and_variadic_topics() {
-    let kcl_mod = doc_report(&["kcl.mod".to_owned()], false).expect("kcl.mod guide");
-    assert_eq!(kcl_mod.sections.len(), 1);
-    assert_eq!(kcl_mod.sections[0].kind, "guide");
-    assert_eq!(kcl_mod.sections[0].topic, "kcl.mod");
-    assert!(kcl_mod.render_markdown().contains("[ael]"));
-    assert!(kcl_mod.render_markdown().contains("even on Windows"));
-
-    let topics = ["Component", "impl.Bind", "kcl.mod"].map(str::to_owned);
-    let multi = doc_report(&topics, false).expect("variadic topics");
-    assert_eq!(multi.sections.len(), 3);
-    assert_eq!(multi.sections[0].kind, "schema");
-    assert_eq!(multi.sections[1].kind, "schema");
-    assert_eq!(multi.sections[2].kind, "guide");
-    let multi_md = multi.render_markdown();
-    assert!(multi_md.contains("Component"));
-    assert!(multi_md.contains("impl.Bind") || multi_md.contains("`Bind["));
-    assert!(multi_md.contains("src/lib.rs"));
-    assert!(
-        !multi_md.contains("**Examples:**"),
-        "multi-topic lookup without --full should omit multi-line schema examples"
+fn rule_topics_resolve_categories_slugs_and_errors() {
+    let verify = report(&["verify/rerun-required"], false);
+    assert_eq!(verify.sections.len(), 1);
+    assert_eq!(verify.sections[0].kind, "rules");
+    assert_eq!(verify.sections[0].topic, "verify/rerun-required");
+    assert!(verify.render_markdown().contains("verify/rerun-required"));
+    assert_contains_all(
+        &markdown("index", false),
+        ["index/manifest-rejected", "index/source-decoded"],
     );
-
-    let multi_full = doc_report(&topics, true).expect("variadic topics with full");
-    assert!(multi_full.render_markdown().contains("**Examples:**"));
-}
-
-#[test]
-fn doc_report_resolves_rule_slug_category_and_rejects_unknown() {
-    let verify_rule =
-        doc_report(&["verify/rerun-required".to_owned()], false).expect("verification reminder");
-    assert_eq!(verify_rule.sections.len(), 1);
-    assert_eq!(verify_rule.sections[0].kind, "rules");
-    assert_eq!(verify_rule.sections[0].topic, "verify/rerun-required");
-    assert!(
-        verify_rule
-            .render_markdown()
-            .contains("verify/rerun-required")
-    );
-
-    assert!(doc_markdown("pin", false).contains("pin/needs-update"));
-    let bind_cat = doc_report(&["bind".to_owned()], false).expect("bind rule category");
-    assert_eq!(bind_cat.sections[0].kind, "rules");
-    assert!(bind_cat.render_markdown().contains("bind/unowned-file"));
-
-    let bind_schema = doc_report(&["Bind".to_owned()], false).expect("Bind schema");
+    assert!(markdown("config", false).contains("config/source-root-missing"));
+    assert!(markdown("pin", false).contains("pin/needs-update"));
+    let bind = report(&["bind"], false);
+    assert_eq!(bind.sections[0].kind, "rules");
+    assert!(bind.render_markdown().contains("bind/unowned-file"));
+    let bind_schema = report(&["Bind"], false);
     assert_eq!(bind_schema.sections[0].kind, "schema");
     assert!(bind_schema.render_markdown().contains("`Bind["));
 
-    let err =
-        doc_report(&["does-not-exist".to_owned()], false).expect_err("unknown topic must fail");
+    let err = doc_report(&["does-not-exist".to_owned()], false).expect_err("unknown topic");
     assert!(matches!(err, EngineError::UnknownTopic(_)));
     assert_eq!(err.code(), "invalid_input");
     assert!(
         err.to_string()
-            .contains("run 'ael doc' for available topics"),
-        "unexpected error: {err}"
+            .contains("run 'ael doc' for available topics")
     );
 }
 
 #[test]
-fn rule_statements_reach_markdown_and_json() {
-    let compact = doc_report(&["rules".to_owned()], false).expect("compact rules");
-    let full = doc_report(&["rules".to_owned()], true).expect("full rules");
-    let single = doc_report(&["arch/visibility".to_owned()], false).expect("one rule");
+fn rule_statements_and_structured_reports_are_consistent() {
+    let compact = report(&["rules"], false);
     let compact_md = compact.render_markdown();
-    let full_md = full.render_markdown();
+    let full_md = report(&["rules"], true).render_markdown();
     assert!(!compact_md.contains("Fires when "));
     assert!(!compact_md.contains("cannot be waived"));
     for rule in Rule::ALL {
@@ -229,252 +167,141 @@ fn rule_statements_reach_markdown_and_json() {
         if let Some((_, end)) = rule.statement().split_once("until ") {
             assert!(row.contains(end), "{row}");
         }
-        assert!(
-            full_md.contains(rule.statement()),
-            "full reference lacks {rule}"
-        );
+        assert!(full_md.contains(rule.statement()));
     }
-    assert!(
-        single
-            .render_markdown()
-            .contains(Rule::ArchVisibility.statement())
-    );
+    assert!(markdown("arch/visibility", false).contains(Rule::ArchVisibility.statement()));
 
     let json = serde_json::to_value(&compact).expect("serialize doc report");
-    let rules = json["sections"][0]["rules"]["rules"]
-        .as_array()
-        .expect("structured rules");
+    let rules = json["sections"][0]["rules"]["rules"].as_array().unwrap();
     assert_eq!(rules.len(), Rule::ALL.len());
     for (doc, rule) in rules.iter().zip(Rule::ALL) {
         assert_eq!(doc["slug"], rule.as_str());
         assert_eq!(doc["statement"], rule.statement());
     }
-
-    let schema = doc_report(&["schema".to_owned()], false).expect("schema index");
-    let schema_json = serde_json::to_value(&schema).expect("serialize doc report");
-    assert!(schema_json["sections"][0].get("rules").is_none());
+    let schema = serde_json::to_value(report(&["schema"], false)).expect("serialize schema");
+    assert!(schema["sections"][0].get("rules").is_none());
 }
 
 #[test]
-fn vet_advisory_topics_explain_findings() {
-    for slug in [
-        "vet/no-transitions",
-        "vet/isolated-phase",
-        "vet/missing-file-purpose",
-        "vet/missing-symbol-purpose",
-        "vet/unverified-entity",
-        "vet/unconnected-state",
-        "vet/invariant-without-evidence",
-        "vet/unresolved-verifier",
-        "vet/unconditioned-config-ref",
-        "vet/sole-file-evidence",
-    ] {
-        assert!(doc_markdown(slug, false).contains(slug));
+fn advisory_topics_render_in_markdown_and_json() {
+    let names = "no-transitions isolated-phase missing-file-purpose missing-symbol-purpose
+        unverified-entity unconnected-state invariant-without-evidence unresolved-verifier
+        unconditioned-config-ref sole-file-evidence";
+    for name in names.split_whitespace() {
+        let slug = format!("vet/{name}");
+        assert!(markdown(&slug, false).contains(&slug));
     }
     for (slug, statement) in DepthAdvisory::TABLE {
-        assert!(doc_markdown(slug, false).contains(statement));
+        assert!(markdown(slug, false).contains(statement));
     }
-}
 
-#[test]
-fn depth_advisories_follow_the_rules_in_markdown_and_json() {
-    let compact = doc_report(&["rules".to_owned()], false).expect("compact rules");
-    let full = doc_report(&["rules".to_owned()], true).expect("full rules");
-    for md in [compact.render_markdown(), full.render_markdown()] {
+    let compact = report(&["rules"], false);
+    for md in [
+        compact.render_markdown(),
+        report(&["rules"], true).render_markdown(),
+    ] {
         let heading = md
             .find("\n## Modeling advisories\n")
-            .unwrap_or_else(|| panic!("missing depth advisories section:\n{md}"));
+            .expect("advisory heading");
         for (slug, statement) in DepthAdvisory::TABLE {
             let line = format!("- `{slug}`: {statement}");
-            let at = md
-                .find(&line)
-                .unwrap_or_else(|| panic!("missing `{line}`:\n{md}"));
-            assert!(at > heading, "`{slug}` printed before the section heading");
+            assert!(md.find(&line).expect("advisory line") > heading);
         }
     }
-
-    // ui/src/ael/schema.test.ts reads rule slugs from the first table column.
-    let compact_md = compact.render_markdown();
-    let row_slugs: Vec<&str> = compact_md
-        .lines()
-        .filter_map(|line| line.strip_prefix("| `")?.split_once("` |"))
-        .map(|(slug, _)| slug)
-        .collect();
-    let rule_slugs: Vec<&str> = Rule::ALL.iter().map(|rule| rule.as_str()).collect();
-    assert_eq!(row_slugs, rule_slugs);
-
+    let md = compact.render_markdown();
+    let row_slugs = md.lines().filter_map(row_slug).collect::<Vec<_>>();
+    assert_eq!(row_slugs, rule_slugs());
     let json = serde_json::to_value(&compact).expect("serialize doc report");
     let advisories = json["sections"][0]["rules"]["advisories"]
         .as_array()
-        .expect("structured advisories");
-    let slugs: Vec<&str> = advisories
-        .iter()
-        .filter_map(|advisory| advisory["slug"].as_str())
-        .collect();
-    assert_eq!(
-        slugs,
-        [
-            "depth/no-transitions",
-            "depth/isolated-phase",
-            "depth/catchall-component"
-        ]
-    );
+        .unwrap();
+    let slugs = advisories.iter().map(|a| a["slug"].as_str().unwrap());
+    assert!(slugs.eq([
+        "depth/no-transitions",
+        "depth/isolated-phase",
+        "depth/catchall-component"
+    ]));
+    assert!(!markdown("drift", false).contains("## Modeling advisories"));
+}
 
-    let category = doc_report(&["drift".to_owned()], false).expect("drift category");
+#[rstest::rstest]
+#[case(
+    "schema",
+    true,
+    "Write `.ael/` as the system is today. Git keeps the history"
+)]
+#[case("Operation", true, "dense algorithm or numeric kernel")]
+#[case("Flow", false, "A `ComponentRef` step is not looked inside")]
+#[case("impl.Bind", true, "their lists are joined and duplicates are dropped")]
+#[case("impl.Bind", false, "or by its nearest ancestor with `owns`")]
+#[case(
+    "impl.Bind",
+    false,
+    "A label is looked up only in files that are not ignored"
+)]
+#[case("impl.Symbol", false, "a bare method name never matches")]
+#[case("impl.Symbol", false, "a file another component owns")]
+#[case("impl.Label", true, "Changes to comments do not count.")]
+#[case(
+    "impl.File",
+    false,
+    "A path or symlink that leaves the repository is rejected."
+)]
+#[case("security.Label", true, "must have the same value")]
+#[case("security.Label", true, "takes in untrusted data when")]
+#[case("security.Label", false, "Unset means `\"trusted\"`")]
+#[case("security.Label", false, "Unset means `\"internal\"`")]
+#[case("security.Label", false, "is protected from untrusted writes")]
+#[case("security.Label", false, "`preserves` does not")]
+fn doc_topics_preserve_semantic_facts(#[case] topic: &str, #[case] full: bool, #[case] fact: &str) {
     assert!(
-        !category
-            .render_markdown()
-            .contains("## Modeling advisories")
+        markdown(topic, full).contains(fact),
+        "{topic} missing {fact}"
     );
 }
 
-/// Markdown printed by `ael doc <topic>` (compact) or `ael doc <topic> --full`.
-fn doc_markdown(topic: &str, full: bool) -> String {
-    doc_report(&[topic.to_owned()], full)
-        .expect(topic)
-        .render_markdown()
-}
-
-/// Semantic facts documented across agent-facing `ael doc` topics.
 #[test]
-fn doc_topics_preserve_semantic_facts() {
-    const FACTS: &[(&str, bool, &str)] = &[
-        (
-            "schema",
-            true,
-            "Write `.ael/` as the system is today. Git keeps the history",
-        ),
-        ("Operation", true, "dense algorithm or numeric kernel"),
-        ("Flow", false, "A `ComponentRef` step is not looked inside"),
-        (
-            "impl.Bind",
-            true,
-            "their lists are joined and duplicates are dropped",
-        ),
-        ("impl.Bind", false, "or by its nearest ancestor with `owns`"),
-        (
-            "impl.Bind",
-            false,
-            "A label is looked up only in files that are not ignored",
-        ),
-        ("impl.Symbol", false, "a bare method name never matches"),
-        ("impl.Symbol", false, "a file another component owns"),
-        ("impl.Label", true, "Changes to comments do not count."),
-        (
-            "impl.File",
-            false,
-            "A path or symlink that leaves the repository is rejected.",
-        ),
-        ("security.Label", true, "must have the same value"),
-        ("security.Label", true, "takes in untrusted data when"),
-        ("security.Label", false, "Unset means `\"trusted\"`"),
-        ("security.Label", false, "Unset means `\"internal\"`"),
-        (
-            "security.Label",
-            false,
-            "is protected from untrusted writes",
-        ),
-        ("security.Label", false, "`preserves` does not"),
-    ];
-
-    let mut cache = std::collections::BTreeMap::<(&str, bool), String>::new();
-    for &(topic, full, fact) in FACTS {
-        let md = cache
-            .entry((topic, full))
-            .or_insert_with(|| doc_markdown(topic, full));
-        assert!(
-            md.contains(fact),
-            "`ael doc {topic}{}` must say `{fact}`:\n{md}",
-            if full { " --full" } else { "" }
-        );
-    }
-}
-
-/// Topics whose compact templates share modules and helpers with each other.
-const DOC_TOPICS: [&str; 5] = ["Component", "State", "Operation", "Flow", "impl.Bind"];
-
-fn compact_doc() -> ael_engine::DocReport {
-    doc_report(&DOC_TOPICS.map(str::to_owned), false).expect("variadic compact templates")
-}
-
-#[rstest]
-#[case::auto_set("# auto-set:")]
-#[case::inherits("# inherits Entity:")]
-#[case::check("# check:")]
-#[case::glob_helper("impl.glob(")]
-#[case::symbol_helper("impl.symbol(")]
-fn compact_doc_templates_render_each_extension_anchor(#[case] needle: &str) {
-    let md = compact_doc().render_markdown();
-    assert!(md.contains(needle), "missing {needle:?}:\n{md}");
-}
-
-#[test]
-fn doc_compact_templates_deduplicate_modules_and_reject_unknown_topics() {
-    let report = compact_doc();
+fn compact_templates_are_deduplicated_and_include_extension_anchors() {
+    const TOPICS: [&str; 5] = ["Component", "State", "Operation", "Flow", "impl.Bind"];
+    let report = report(&TOPICS, false);
     assert!(!report.full);
-    assert_eq!(report.topics.len(), DOC_TOPICS.len());
-    assert!(
-        report
-            .sections
-            .iter()
-            .all(|section| section.kind == "schema")
-    );
+    assert_eq!(report.topics.len(), TOPICS.len());
+    assert_eq!(kinds(&report), ["schema"; TOPICS.len()]);
     let md = report.render_markdown();
     assert!(!md.contains("# AEL ontology schema reference"));
-    // Each shared module heading and helper block is inlined exactly once.
-    for deduplicated in ["## Module `ael.arch`", "- `EffectSpec`"] {
-        assert_eq!(
-            md.matches(deduplicated).count(),
-            1,
-            "{deduplicated:?}:\n{md}"
-        );
+    assert_contains_all(&md, ["# auto-set:", "# inherits Entity:", "# check:"]);
+    assert_contains_all(&md, ["impl.glob(", "impl.symbol("]);
+    for needle in ["## Module `ael.arch`", "- `EffectSpec`"] {
+        assert_eq!(md.matches(needle).count(), 1, "{needle:?}");
     }
-    let bogus = ["bogus-topic".to_owned()];
-    let err = doc_report(&bogus, false).expect_err("unknown topic");
+    let err = doc_report(&["bogus-topic".to_owned()], false).expect_err("unknown topic");
     assert!(matches!(err, EngineError::UnknownTopic(ref topic) if topic == "bogus-topic"));
     assert_eq!(err.code(), "invalid_input");
 }
 
-/// Every fact the rendered `kcl.mod` guide must state once: the manifest template, the
-/// generated ignore lists, and the failure modes prose cannot drift from.
-#[rstest]
-#[case::manifest_template("```toml\n")]
-#[case::package_table("[package]")]
-#[case::dependencies_table("[dependencies]")]
-#[case::pack_table("[ael]")]
-#[case::unknown_pack_fails("An unknown pack name fails compilation")]
-#[case::init_ignores_at_any_depth("adds each of these directories wherever it appears")]
-#[case::init_ignores_tool_files(
-    "TypeScript `.d.ts` files and Vite, Vitest and ESLint config files"
-)]
-#[case::barrel_entries("index.ts")]
-#[case::python_barrel("__init__.py")]
-#[case::rust_barrel("mod.rs")]
-fn kcl_mod_guide_states_each_semantic_fact(#[case] needle: &str) {
-    let md = doc_markdown("kcl.mod", false);
-    assert!(
-        md.contains(needle),
-        "kcl.mod guide missing `{needle}`:\n{md}"
-    );
-}
-
 #[test]
-fn kcl_mod_guide_renders_the_init_template_and_the_ignore_lists() {
-    let md = doc_markdown("kcl.mod", false);
-    let data = reference::manifest();
-    let manifest = data.example;
-    assert!(md.contains(&format!("```toml\n{manifest}```")), "{md}");
-    assert!(!md.contains("repository root:"), "{md}");
+fn kcl_mod_guide_contains_template_ignores_and_failure_modes() {
+    let md = markdown("kcl.mod", false);
+    assert_contains_all(&md, ["```toml\n", "[package]", "[dependencies]", "[ael]"]);
+    assert_contains_all(&md, ["index.ts", "__init__.py", "mod.rs"]);
+    assert_contains_all(
+        &md,
+        [
+            "An unknown pack name fails compilation",
+            "adds each of these directories wherever it appears",
+            "TypeScript `.d.ts` files and Vite, Vitest and ESLint config files",
+        ],
+    );
+    let data = ael_engine::manifest();
+    assert!(md.contains(&format!("```toml\n{}```", data.example)));
+    assert!(!md.contains("repository root:"));
     for dir in data.excluded_dirs {
-        assert!(md.contains(&format!("`{dir}/`")), "missing `{dir}/`:\n{md}");
+        assert!(md.contains(&format!("`{dir}/`")));
     }
     for glob in data.production_ignores {
-        assert!(md.contains(&format!("`{glob}`")), "missing `{glob}`:\n{md}");
+        assert!(md.contains(&format!("`{glob}`")));
     }
     for dir in data.auto_ignore_dirs {
-        assert!(
-            md.contains(&format!("`{dir}/**`")),
-            "missing `{dir}/**`:\n{md}"
-        );
+        assert!(md.contains(&format!("`{dir}/**`")));
     }
 }

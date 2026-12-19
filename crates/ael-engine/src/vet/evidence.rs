@@ -3,7 +3,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
-use ael_ast::{LanguageId, normalize_repo_path};
+use ael_ast::normalize_repo_path;
 use ael_model::views::contract::UnverifiedGap;
 use ael_model::{
     ConfigGateSpec, EdgeRel, EntityKey, EntityKind, Graph, ParsedBound, Rule, VerifierRef,
@@ -134,7 +134,11 @@ impl Review {
                 // Non-AST test files (.tcl, .sh, .sql) expose neither symbol nor @ael-label
                 // anchors, so whole-file bindings with explicit purposes are already as
                 // narrow as AEL can anchor.
-                if LanguageId::from_path(Path::new(&file)).is_some() || !all_purposed {
+                if ael_langs::builtins()
+                    .language_for_path(Path::new(&file))
+                    .is_some()
+                    || !all_purposed
+                {
                     questions.push(Question::SoleFileEvidence {
                         file: file.clone(),
                         obligations: claims.len(),

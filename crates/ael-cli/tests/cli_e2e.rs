@@ -1702,47 +1702,41 @@ fn claude_hook_no_daemon_and_missing_spec_never_spawn_daemon() {
     }
 }
 
-#[test]
-fn claude_hook_session_start_is_silent_without_a_corpus() {
+#[rstest::rstest]
+#[case::no_corpus("no_corpus", &["session-start"])]
+#[case::unborn_head("unborn_head", &["post-tool-use", "stop"])]
+#[case::no_base_spec("no_base_spec", &["session-start", "post-tool-use", "stop"])]
+fn claude_hook_is_silent_without_committed_spec(#[case] mode: &str, #[case] events: &[&str]) {
     let mut repo = TestRepo::new();
-    repo.write("README.md", "No AEL here.\n");
-    repo.commit("initial commit");
-    let state = tempfile::tempdir().unwrap();
-    let out = claude_hook(&repo, state.path(), "session-start");
-    assert!(out.stdout.is_empty() && out.stderr.is_empty(), "{out:?}");
-}
-
-#[test]
-fn claude_hook_is_silent_without_a_corpus_when_head_is_unborn() {
-    let repo = TestRepo::new();
-    let state = tempfile::tempdir().unwrap();
-    for event in ["post-tool-use", "stop"] {
-        let out = claude_hook(&repo, state.path(), event);
-        assert!(out.stdout.is_empty() && out.stderr.is_empty(), "{out:?}");
+    match mode {
+        "no_corpus" => {
+            repo.write("README.md", "No AEL here.\n");
+            repo.commit("initial commit");
+        }
+        "unborn_head" => {}
+        "no_base_spec" => {
+            repo.write("src/lib.rs", "pub fn tick() {}\n")
+                .with_kcl_mod("fixture", &[])
+                .spec("system.k", PORTABLE_SYSTEM_K);
+        }
+        _ => unreachable!(),
     }
-}
-
-#[test]
-fn claude_hook_is_silent_noop_when_base_has_no_spec_k_files() {
-    let repo = TestRepo::new();
-    repo.write("src/lib.rs", "pub fn tick() {}\n")
-        .with_kcl_mod("fixture", &[])
-        .spec("system.k", PORTABLE_SYSTEM_K);
     let state = tempfile::tempdir().unwrap();
-    for event in ["session-start", "post-tool-use", "stop"] {
+    for event in events {
         let out = claude_hook(&repo, state.path(), event);
-        assert!(out.status.success(), "{event}: {out:?}");
+        assert!(out.status.success(), "{mode}/{event}: {out:?}");
         assert!(
             out.stdout.is_empty() && out.stderr.is_empty(),
-            "{event} should be a silent no-op before spec is committed: {out:?}"
+            "{mode}/{event}: {out:?}"
         );
     }
-
-    // Even with an unowned file added, hooks stay silent until `.ael/**/*.k` is committed to base.
-    repo.write("loose/new.rs", "pub fn new() {}\n");
-    let out = claude_hook(&repo, state.path(), "post-tool-use");
-    assert!(out.status.success(), "{out:?}");
-    assert!(out.stdout.is_empty() && out.stderr.is_empty(), "{out:?}");
+    if mode == "no_base_spec" {
+        // Even with an unowned file added, hooks stay silent until `.ael/**/*.k` is committed to base.
+        repo.write("loose/new.rs", "pub fn new() {}\n");
+        let out = claude_hook(&repo, state.path(), "post-tool-use");
+        assert!(out.status.success(), "{out:?}");
+        assert!(out.stdout.is_empty() && out.stderr.is_empty(), "{out:?}");
+    }
 }
 
 #[test]
@@ -2107,7 +2101,8 @@ fn missing_ael_dir_hint_help_surface_and_quiet_broken_pipe_handling() {
         listed,
         [
             "setup", "skill", "map", "contract", "inspect", "history", "check", "diff", "watch",
-            "pin", "scan", "vet", "init", "doc", "dev", "hook", "serve", "doctor", "help",
+            "pin", "scan", "vet", "init", "doc", "dev", "hook", "serve", "features", "doctor",
+            "help",
         ],
         "{root_help}"
     );
@@ -5710,9 +5705,7 @@ impl.Bind(ref.component("fixture").operation("tick")) { verified_by = [impl.file
 }
 
 #[test]
-fn rc2_dogfood_regressions_pin_exit_codes_hints_gaps_and_setup() {
-    // F1 + F9: legacy .ael/ael.lock fails closed (exit 1, pin/invalid), refuses `ael pin`,
-    // and reports clearly in `ael doctor`.
+fn legacy_lock_fails_closed_across_check_pin_and_doctor() {
     let mut repo = portable_repo();
     repo.write("tests/proof.rs", "#[test]\nfn ok() { assert_eq!(1, 1); }\n")
         .spec(
@@ -5754,8 +5747,11 @@ fn rc2_dogfood_regressions_pin_exit_codes_hints_gaps_and_setup() {
         String::from_utf8_lossy(&legacy_doctor.stdout)
             .contains("git mv .ael/ael.lock .ael/ael.pins")
     );
+}
 
-    // F5: removed 0.2.0 commands/flags emit migration hints (without acceptance hints).
+#[test]
+fn removed_v02_flags_emit_migration_hints() {
+    let repo = portable_repo();
     for (args, expected) in [
         (&["lock"][..], "ael pin"),
         (&["schema"][..], "ael dev json-schema"),
@@ -5773,8 +5769,10 @@ fn rc2_dogfood_regressions_pin_exit_codes_hints_gaps_and_setup() {
         let stderr = String::from_utf8_lossy(&out.stderr);
         assert!(stderr.contains(expected), "{args:?}: {stderr}");
     }
+}
 
-    // F6 + F11: `ael inspect` renders declared `impl.Gap` and prints an explicit error on unknown ID.
+#[test]
+fn inspect_renders_gap_and_rejects_unknown_id() {
     let mut gap_repo = portable_repo();
     gap_repo.spec(
         "system.k",
@@ -5794,9 +5792,10 @@ fn rc2_dogfood_regressions_pin_exit_codes_hints_gaps_and_setup() {
         String::from_utf8_lossy(&inspect_missing.stderr)
             .contains("no entity matched `component.nope_xyz`")
     );
+}
 
-    // F7: `ael setup --mode` was removed. Every 0.2.0 spelling exits 2 with a migration hint
-    // and writes nothing.
+#[test]
+fn removed_setup_mode_exits_2_without_writing() {
     let mut non_empty = TestRepo::new();
     non_empty.write("src/lib.rs", "pub fn hi() {}\n");
     non_empty.commit("src");
@@ -5817,8 +5816,10 @@ fn rc2_dogfood_regressions_pin_exit_codes_hints_gaps_and_setup() {
         assert!(!non_empty.path(".ael").exists(), "{args:?}");
         assert!(!non_empty.path(".agents").exists(), "{args:?}");
     }
+}
 
-    // F3: `diff` on broken spec exits 1 (not 70); non-git `diff` exits 2 (not 70).
+#[test]
+fn broken_or_non_git_diff_and_skill_uninstall_cleanup() {
     let mut broken = TestRepo::new();
     broken
         .with_kcl_mod("broken", &[])
@@ -5833,7 +5834,6 @@ fn rc2_dogfood_regressions_pin_exit_codes_hints_gaps_and_setup() {
     let non_git_diff = run_ael(non_git.root(), &["diff"]);
     assert_eq!(non_git_diff.status.code(), Some(2), "{non_git_diff:?}");
 
-    // F16: skill uninstall removes empty `.agents/skills` and `.agents` directories.
     let skill_repo = TestRepo::non_git();
     ael_stdout(skill_repo.root(), &["skill", "install"]);
     assert!(

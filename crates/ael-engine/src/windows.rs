@@ -1,10 +1,8 @@
-//! Windows filesystem operations for the spec and configuration installers.
+//! Windows filesystem operations for the configuration installers.
 use std::fs::{self, File, OpenOptions};
-use std::io::{self, Read, Write};
+use std::io;
 use std::os::windows::fs::{MetadataExt, OpenOptionsExt};
 use std::path::{Component, Path, PathBuf};
-
-use anyhow::{Result, ensure};
 
 use windows_sys::Win32::Storage::FileSystem::{
     FILE_ATTRIBUTE_REPARSE_POINT, FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT,
@@ -65,60 +63,4 @@ pub fn open_file(path: &Path, lock: bool) -> io::Result<File> {
         ));
     }
     Ok(file)
-}
-
-pub(super) fn read_spec_file(root: &Path, name: &str) -> Result<Option<String>> {
-    let dir = root.join(".ael");
-    let read = || -> io::Result<String> {
-        let _parents = pin_directory(&dir, false)?;
-        let mut text = String::new();
-        open_file(&dir.join(name), false)?.read_to_string(&mut text)?;
-        Ok(text)
-    };
-    match read() {
-        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(None),
-        result => Ok(Some(result?)),
-    }
-}
-
-fn target(root: &Path, segments: &[String], create: bool) -> Result<(PathBuf, Vec<File>)> {
-    let mut path = root.join(".ael");
-    for name in segments {
-        ensure!(
-            !name.contains([':', '/', '\\'])
-                && !name.ends_with(['.', ' '])
-                && !name.eq_ignore_ascii_case(".gen")
-                && !name.eq_ignore_ascii_case(".git"),
-            "invalid spec path component: {name}"
-        );
-        path.push(name);
-    }
-    let parents = pin_directory(path.parent().unwrap(), create)?;
-    match fs::symlink_metadata(&path) {
-        Ok(meta) => ensure!(
-            meta.is_file() && meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT == 0,
-            "expected a regular spec file"
-        ),
-        Err(e) if create && e.kind() == io::ErrorKind::NotFound => {}
-        Err(e) => return Err(e.into()),
-    }
-    Ok((path, parents))
-}
-
-pub(super) fn write_spec_file(
-    root: &Path,
-    segments: &[String],
-    _: &str,
-    content: &str,
-) -> Result<()> {
-    let (path, _parents) = target(root, segments, true)?;
-    let mut staged = tempfile::NamedTempFile::new_in(path.parent().unwrap())?;
-    staged.write_all(content.as_bytes())?;
-    staged.persist(path)?;
-    Ok(())
-}
-
-pub(super) fn delete_spec_file(root: &Path, segments: &[String], _: &str) -> Result<()> {
-    let (path, _parents) = target(root, segments, false)?;
-    Ok(fs::remove_file(path)?)
 }

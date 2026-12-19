@@ -1,10 +1,21 @@
+macro_rules! fixture {
+    ($repo:expr, $($path:expr => $body:expr),+ $(,)?) => {
+        $( $repo.write($path, $body); )+
+    };
+}
+
 mod assertions;
 mod context_history_scan;
 mod continuation_commands;
 mod drift_change_diff;
 mod external_forbids;
+mod index_config;
+mod phase0_corpus;
+mod pin_scheme;
 mod repo_file_universe;
 mod session_and_security;
+mod solidity;
+mod source_set_git;
 
 use std::collections::BTreeSet;
 
@@ -13,6 +24,58 @@ use ael_model::{CodeRef, Entity, EntityKey, EntityKind, GlobRef, Graph, ImplBind
 use ael_testkit::TestRepo;
 
 pub use assertions::{DiagLike, assert_diag, assert_no_rule};
+
+fn open_engine(repo: &TestRepo) -> ael_engine::Engine {
+    ael_engine::Engine::new(ael_engine::EngineConfig::new(repo.root())).unwrap()
+}
+
+fn snapshots(head: GitRev) -> [ael_engine::DiffTarget; 2] {
+    use ael_engine::DiffTarget;
+    [DiffTarget::Worktree, DiffTarget::Revision(head)]
+}
+
+fn snapshot_diffs(
+    engine: &mut ael_engine::Engine,
+    base: &GitRev,
+    head: GitRev,
+) -> [ael_engine::DiffReport; 2] {
+    snapshots(head).map(|target| engine.diff(base, &target).unwrap())
+}
+
+fn assert_rejected_manifests(
+    repo: &mut TestRepo,
+    base: &GitRev,
+    files: &[&str],
+) -> ael_engine::Engine {
+    use ael_model::{Rule, Severity};
+    let mut engine = open_engine(repo);
+    let head = GitRev::parse(repo.commit("invalid manifests")).unwrap();
+    let report = engine.check(&accepted_opts()).unwrap();
+    let diffs = snapshot_diffs(&mut engine, base, head);
+    for file in files {
+        let path = std::path::Path::new(file);
+        let matches = |rule, loc: &Option<ael_model::SourceLoc>| {
+            rule == Rule::IndexManifestRejected && loc.as_ref().is_some_and(|l| l.file == path)
+        };
+        let mut warnings = report
+            .diagnostics()
+            .iter()
+            .filter(|d| matches(d.rule, &d.loc));
+        assert_eq!(warnings.next().unwrap().severity, Severity::Warning);
+        assert!(warnings.next().is_none(), "{file}");
+        for diff in &diffs {
+            assert_eq!(
+                diff.drift_findings
+                    .iter()
+                    .filter(|d| matches(d.rule, &d.loc))
+                    .count(),
+                1,
+                "{file}"
+            );
+        }
+    }
+    engine
+}
 
 pub fn entity(v: serde_json::Value) -> Entity {
     let mut fields = v.as_object().unwrap().clone();

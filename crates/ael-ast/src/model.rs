@@ -2,171 +2,79 @@
 
 use std::borrow::{Borrow, Cow};
 use std::collections::{BTreeMap, BTreeSet};
-use std::convert::Infallible;
 use std::num::NonZeroUsize;
 use std::path::Path;
 use std::str::FromStr;
 
 use derive_more::{AsRef, Deref, Display};
 use serde::Serialize;
-use serde_with::DeserializeFromStr;
 use tree_sitter::Node;
 
-use crate::paths::normalize_repo_path;
+use crate::paths::{dir_of, normalize_repo_path};
 
-/// Supported built-in source languages with canonical metadata.
-#[derive(
-    Debug,
-    Clone,
-    Copy,
-    PartialEq,
-    Eq,
-    PartialOrd,
-    Ord,
-    Hash,
-    strum::AsRefStr,
-    strum::Display,
-    strum::IntoStaticStr,
-    strum::VariantArray,
-)]
-#[strum(serialize_all = "lowercase")]
-pub enum LanguageId {
-    Rust,
-    C,
-    TypeScript,
-    Go,
-    Python,
+/// Language-level behavioral capabilities consumed by the engine without matching language variants.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct LanguageCapabilities {
+    /// Whether imports track symbol-level mentions.
+    pub symbol_level_imports: bool,
+    /// Whether transitive includes (e.g. C `#include` chains) separate direct vs. transitive edges.
+    pub has_transitive_includes: bool,
+    /// Whether declarations live in a flat global namespace (so anchor recipes qualify with `file = ...`).
+    pub flat_namespace: bool,
+    /// Whether forbidden-import precedent matching requires the candidate package to declare every symbol read.
+    pub precedent_requires_all_names: bool,
 }
 
-impl LanguageId {
-    /// All supported built-in languages.
-    pub const ALL: &'static [Self] = <Self as strum::VariantArray>::VARIANTS;
+/// Lifecycle maturity of a built-in language adapter.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[repr(u8)]
+pub enum LanguageMaturity {
+    Experimental,
+    Preview,
+    Stable,
+    Deprecated,
+}
 
-    /// Canonical lowercase language identifier (`"rust"`, `"c"`, `"typescript"`, `"go"`, `"python"`).
-    #[must_use]
-    pub fn as_str(self) -> &'static str {
-        self.into()
-    }
+pub use crate::core::{CatalogBindError, LanguageId, LanguageMeta};
 
-    /// Human-readable display name for reports (e.g. `"Rust"`, `"TypeScript"`).
-    #[must_use]
-    pub const fn display_name(self) -> &'static str {
-        match self {
-            Self::Rust => "Rust",
-            Self::C => "C",
-            Self::TypeScript => "TypeScript",
-            Self::Go => "Go",
-            Self::Python => "Python",
-        }
-    }
+/// Adapters selected for a workspace from a specific [`crate::core::Registry`].
+#[derive(Clone)]
+pub struct EnabledLanguages {
+    pub(crate) registry: &'static crate::core::Registry,
+    pub(crate) catalog: crate::core::EnabledCatalog,
+}
 
-    /// Markdown fenced-code language tag.
-    #[must_use]
-    pub const fn code_fence_tag(self) -> &'static str {
-        match self {
-            Self::Rust => "rust",
-            Self::C => "c",
-            Self::TypeScript => "ts",
-            Self::Go => "go",
-            Self::Python => "python",
-        }
-    }
-
-    /// Supported file extensions (without leading dot).
-    #[must_use]
-    pub const fn extensions(self) -> &'static [&'static str] {
-        match self {
-            Self::Rust => &["rs"],
-            Self::C => &["c", "h"],
-            Self::TypeScript => &["ts", "tsx", "mts", "cts", "js", "jsx", "mjs", "cjs"],
-            Self::Go => &["go"],
-            Self::Python => &["py"],
-        }
-    }
-
-    /// Directory entry-point file suffixes that collapse to `<dir>/**` ownership globs.
-    #[must_use]
-    pub const fn dir_entry_suffixes(self) -> &'static [&'static str] {
-        match self {
-            Self::Rust => &["/mod.rs"],
-            Self::TypeScript => &["/index.ts", "/index.tsx"],
-            Self::Python => &["/__init__.py"],
-            Self::C | Self::Go => &[],
-        }
-    }
-
-    /// Whether `.` is accepted as an anchor separator alias for `::` in symbol names.
-    #[must_use]
-    pub const fn accepts_dot_anchor_separator(self) -> bool {
-        matches!(self, Self::Go | Self::Python | Self::TypeScript)
-    }
-
-    /// Comment forms that mark an `@ael-label <tag>` section, as they appear in source.
-    #[must_use]
-    pub const fn label_comment_forms(self) -> &'static [&'static str] {
-        match self {
-            Self::Rust | Self::C | Self::TypeScript | Self::Go => {
-                &["// @ael-label <tag>", "/* @ael-label <tag> */"]
-            }
-            Self::Python => &["# @ael-label <tag>"],
-        }
-    }
-
-    /// Anchoring and import-routing notes that `ael doc languages` prints for this language.
-    #[must_use]
-    pub const fn notes(self) -> &'static [&'static str] {
-        match self {
-            Self::Rust => &[
-                "Imports follow `pub use` re-exports through `lib.rs` and `mod.rs`.",
-                "An inherent method and a trait method with the same name on one type are ambiguous. Anchor the type or a method with a unique name.",
-                "Macro-generated items and tests may need an `impl.file` anchor or an indexed helper symbol.",
-                "Imports inside `#[cfg(test)]` code do not count for `arch/forbidden-dep`.",
-            ],
-            Self::C => &[
-                "Imports follow local `#include` chains through umbrella headers.",
-                "Symbols have no namespace. Add `file = \"src/...\"` to an anchor to choose between duplicate names such as `main` or static helpers.",
-                "An anchor on a C name picks the definition over prototypes, `extern` declarations and forward declarations.",
-                "Do not list a component inside an umbrella header's include closure in `forbids`: every file that includes the header triggers `arch/forbidden-dep`. State those boundaries with a `Decision`, `effects.forbids` or `visibility = \"internal\"`, and keep `forbids` for isolated leaves, tools and external headers.",
-            ],
-            Self::TypeScript => &[
-                "Imports follow re-exports through barrels such as `index.ts`.",
-                "A setter anchors as `Class::set_prop`.",
-                "`test`, `it` and `Deno.test` blocks are test symbols that `verified_by` can bind. The name is the title in lowercase with `_` between words, after each enclosing `describe` title: `ledger::posts_entries`.",
-            ],
-            Self::Go => &[
-                "Imports resolve to production package files through `go.mod` module roots, including nested modules, `go.work` workspaces and local `replace` directives.",
-                "A declaration is also named through its package: `binding::Binding` or `gin::Context`. When build tags give one declaration a file per platform, the anchor resolves to the file with the shortest path, and the pin file tracks that file only.",
-                "`t.Run(\"name\", ...)` subtests with a literal name are test symbols under their test, with `_` for whitespace: `TestContext::serves_file`. Subtests named by a variable, as in table-driven tests, are not indexed.",
-                "Files with a `// Code generated ... DO NOT EDIT.` header are owned, checked and anchorable, but `ael scan` leaves their symbols out of its counts and lists.",
-            ],
-            Self::Python => &[
-                "Imports follow re-exports through `__init__.py`. `import pkg` reaches only the names the file reads as attributes of `pkg`, unless `pkg` is ignored or a test module, which forwards every name it binds.",
-                "An import under `if TYPE_CHECKING:` counts for `arch/forbidden-dep` when it names the repository's own modules, but not when it names an outside package.",
-                "With several `pyproject.toml` projects, an absolute import resolves in the importer's own project first, then at the repository root, then in the one other project that provides the package.",
-                "Nested classes qualify through their enclosing classes: `Outer::Inner::method`. `@overload` stubs and their implementation, a property and its setter and deleter, and a name defined in each branch of an `if` or `try` are one symbol.",
-                "Functions named `test_*` are test symbols. So are `test_*` methods of a class named `Test*`, `*Test`, `*Tests`, `*TestCase` or `*TestSuite`, of a class derived from a `TestCase`, or of any class in a test file.",
-            ],
-        }
-    }
-
-    /// Resolve a file extension (without leading dot) to a [`LanguageId`].
-    #[must_use]
-    fn from_extension(ext: &str) -> Option<Self> {
-        Self::ALL
-            .iter()
-            .copied()
-            .find(|lang| lang.extensions().contains(&ext))
-    }
-
-    /// Resolve a source file path to its [`LanguageId`].
-    #[must_use]
-    pub fn from_path(path: &Path) -> Option<Self> {
-        let ext = path.extension()?.to_str()?;
-        Self::from_extension(ext)
+impl std::fmt::Debug for EnabledLanguages {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_tuple("EnabledLanguages")
+            .field(&self.catalog)
+            .finish()
     }
 }
 
-/// Normalized repository-relative path (forward slashes, no leading `./` or `/`).
+impl PartialEq for EnabledLanguages {
+    fn eq(&self, other: &Self) -> bool {
+        std::ptr::eq(self.registry, other.registry) && self.catalog == other.catalog
+    }
+}
+
+impl Eq for EnabledLanguages {}
+
+impl EnabledLanguages {
+    pub const fn registry(&self) -> &'static crate::core::Registry {
+        self.registry
+    }
+
+    pub fn contains(&self, lang: LanguageId) -> bool {
+        self.catalog.contains(lang)
+    }
+
+    pub fn languages(&self) -> &BTreeSet<LanguageId> {
+        self.catalog.languages()
+    }
+}
+
+/// Slash-normalized path. Source boundaries must validate repository confinement.
 #[derive(
     Debug,
     Clone,
@@ -177,41 +85,97 @@ impl LanguageId {
     Ord,
     Hash,
     Serialize,
-    DeserializeFromStr,
+    serde::Deserialize,
     Deref,
     AsRef,
     Display,
 )]
 #[deref(forward)]
 #[as_ref(str, Path)]
-#[serde(transparent)]
+#[serde(try_from = "String")]
 pub struct RepoPath(String);
 
+#[derive(Debug, thiserror::Error)]
+#[error("invalid repository path {0:?}")]
+pub struct InvalidRepoPath(String);
+
+impl TryFrom<String> for RepoPath {
+    type Error = InvalidRepoPath;
+    fn try_from(raw: String) -> Result<Self, Self::Error> {
+        Self::parse(&raw)
+    }
+}
+
 impl RepoPath {
-    /// Normalize a string path into a [`RepoPath`].
+    /// Whether `path` is a lossless, normalized repository-relative file path.
     #[must_use]
+    pub fn is_valid(path: &str) -> bool {
+        !path.contains(['\0', '\\'])
+            && !path.split('/').any(|p| {
+                matches!(p, "" | "." | "..")
+                    || matches!(p.as_bytes(), [b'a'..=b'z' | b'A'..=b'Z', b':', ..])
+            })
+    }
+
+    /// Preserve invalid spellings for manifest diagnostics, without aliasing a valid file.
+    pub(crate) fn manifest_key(raw: &str) -> Self {
+        Self(raw.to_owned())
+    }
+
+    /// Parse an inventory key without changing its spelling.
+    pub fn parse(raw: &str) -> Result<Self, InvalidRepoPath> {
+        if Self::is_valid(raw) {
+            Ok(Self(raw.to_owned()))
+        } else {
+            Err(InvalidRepoPath(raw.into()))
+        }
+    }
+
+    /// Unrepresentable assets are omitted. Source and manifest names must be
+    /// reversible so two inventory keys cannot select the same input.
+    pub fn inventory_entry_in(
+        bytes: &[u8],
+        registry: &crate::core::Registry,
+    ) -> Result<Option<Self>, InvalidRepoPath> {
+        if let Ok(path) = std::str::from_utf8(bytes)
+            && let Ok(path) = Self::parse(path)
+        {
+            return Ok(Some(path));
+        }
+        let raw = String::from_utf8_lossy(bytes);
+        let path = normalize_repo_path(&raw);
+        if registry.recognizes_path(Path::new(path.as_ref())) || registry.matches_manifest(&path) {
+            return Err(InvalidRepoPath(format!("{bytes:?}")));
+        }
+        Ok(None)
+    }
+
+    pub fn parse_normalized(raw: &str) -> Result<Self, InvalidRepoPath> {
+        Self::parse(&Self::new(raw))
+    }
+
     pub fn new(raw: &str) -> Self {
+        // Preserve rooted input so a filesystem boundary can reject it.
+        if raw.starts_with(['/', '\\']) {
+            return Self(raw.replace('\\', "/"));
+        }
         Self(normalize_repo_path(raw).into_owned())
     }
 
-    /// Normalize a [`Path`] into a [`RepoPath`].
-    #[must_use]
     pub fn from_path(path: &Path) -> Self {
         Self::new(&path.to_string_lossy())
     }
 
-    /// Borrow the normalized path string.
-    #[must_use]
     pub fn as_str(&self) -> &str {
         &self.0
     }
 }
 
 impl FromStr for RepoPath {
-    type Err = Infallible;
+    type Err = InvalidRepoPath;
 
     fn from_str(s: &str) -> Result<Self, Self::Err> {
-        Ok(Self::new(s))
+        Self::parse(s)
     }
 }
 
@@ -248,36 +212,24 @@ pub struct LineSpan {
 
 impl LineSpan {
     /// Construct a validated 1-based inclusive line span, clamping `start` to `>= 1` and `end >= start`.
-    #[must_use]
     pub fn new(start: usize, end: usize) -> Self {
-        let s = start.max(1);
-        let e = end.max(s);
-        Self {
-            start: NonZeroUsize::new(s).expect("non-zero"),
-            end: NonZeroUsize::new(e).expect("non-zero"),
-        }
+        let start = NonZeroUsize::new(start).unwrap_or(NonZeroUsize::MIN);
+        let end = NonZeroUsize::new(end).unwrap_or(start).max(start);
+        Self { start, end }
     }
 
-    /// Construct a 1-based inclusive [`LineSpan`] from a Tree-sitter [`Node`].
-    #[must_use]
     pub fn from_node(node: Node<'_>) -> Self {
         Self::new(node.start_position().row + 1, node.end_position().row + 1)
     }
 
-    /// 1-based inclusive starting line number.
-    #[must_use]
     pub const fn start_line(self) -> usize {
         self.start.get()
     }
 
-    /// 1-based inclusive ending line number.
-    #[must_use]
     pub const fn end_line(self) -> usize {
         self.end.get()
     }
 
-    /// True iff any line in `lines` lies within `start..=end` (panic-free).
-    #[must_use]
     pub fn intersects(self, lines: &BTreeSet<usize>) -> bool {
         lines
             .range(self.start.get()..=self.end.get())
@@ -285,18 +237,14 @@ impl LineSpan {
             .is_some()
     }
 
-    /// True iff `self` and `other` share at least one line.
-    #[must_use]
     pub const fn overlaps(self, other: Self) -> bool {
         self.start.get() <= other.end.get() && other.start.get() <= self.end.get()
     }
 
-    /// Minimal span covering both `self` and `other`.
-    #[must_use]
     pub fn union(self, other: Self) -> Self {
         Self::new(
-            self.start.get().min(other.start.get()),
-            self.end.get().max(other.end.get()),
+            self.start.min(other.start).get(),
+            self.end.max(other.end).get(),
         )
     }
 }
@@ -309,8 +257,6 @@ pub enum AnchorTarget<'a> {
 }
 
 impl<'a> AnchorTarget<'a> {
-    /// Parse an anchor string into its scoped or unscoped representation.
-    #[must_use]
     pub fn parse(raw: &'a str) -> Self {
         if let Some((file, name)) = raw.split_once('#') {
             let file = file.trim_start_matches("./").trim_start_matches('/');
@@ -321,45 +267,57 @@ impl<'a> AnchorTarget<'a> {
     }
 }
 
-/// Enriched multilingual symbol kinds extracted across supported source languages.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub enum SymbolKind {
-    Module,
-    Function,
-    Method,
-    Struct,
-    Enum,
-    Trait,
-    Interface,
-    Class,
-    TypeAlias,
-    Const,
-    Static,
-    Import,
+pub use crate::core::{ExternalImport, ImportRef};
+
+// Keep declaration variants and wire names in the same order in both enums.
+macro_rules! symbol_kinds {
+    ($($kind:ident => $wire:literal),+ $(,)?) => {
+        #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+        pub enum SymbolKind {
+            Module,
+            $($kind,)+
+            Import,
+        }
+
+        #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+        pub enum DeclKind {
+            $($kind,)+
+        }
+
+        impl DeclKind {
+            pub(crate) const fn as_symbol_kind(self) -> SymbolKind {
+                match self {
+                    $(Self::$kind => SymbolKind::$kind,)+
+                }
+            }
+        }
+
+        impl SymbolKind {
+            pub const fn as_str(self) -> &'static str {
+                match self {
+                    Self::Module => "module",
+                    $(Self::$kind => $wire,)+
+                    Self::Import => "import",
+                }
+            }
+        }
+    };
+}
+
+symbol_kinds! {
+    Function => "function",
+    Method => "method",
+    Struct => "struct",
+    Enum => "enum",
+    Trait => "trait",
+    Interface => "interface",
+    Class => "class",
+    TypeAlias => "typealias",
+    Const => "const",
+    Static => "static",
 }
 
 impl SymbolKind {
-    /// Canonical lowercase name matching the JSON/JSONL wire representation (e.g. `"function"`, `"typealias"`).
-    #[must_use]
-    pub const fn as_str(self) -> &'static str {
-        match self {
-            Self::Module => "module",
-            Self::Function => "function",
-            Self::Method => "method",
-            Self::Struct => "struct",
-            Self::Enum => "enum",
-            Self::Trait => "trait",
-            Self::Interface => "interface",
-            Self::Class => "class",
-            Self::TypeAlias => "typealias",
-            Self::Const => "const",
-            Self::Static => "static",
-            Self::Import => "import",
-        }
-    }
-
-    /// Whether this kind represents a named type declaration.
-    #[must_use]
     pub const fn is_type(self) -> bool {
         matches!(
             self,
@@ -372,191 +330,143 @@ impl SymbolKind {
         )
     }
 
-    /// Whether this kind represents a callable function or method.
-    #[must_use]
     pub const fn is_callable(self) -> bool {
         matches!(self, Self::Function | Self::Method)
     }
 
-    /// Whether this kind participates in public declaration coverage checks.
-    ///
-    /// Covers types and callables (structs, enums, traits, interfaces, classes, type aliases,
-    /// functions, and methods) while excluding `Module`, `Import`, `Const`, and `Static` so
-    /// constants/statics remain anchorable through `impl.Bind` `code` without altering public
-    /// coverage semantics.
-    #[must_use]
+    /// Constants and statics remain anchorable but do not require coverage.
     pub const fn is_coverage_symbol(self) -> bool {
         self.is_type() || self.is_callable()
     }
 }
 
-/// Typed Python module import (absolute vs relative with explicit dot level).
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub enum PythonImport {
-    /// Absolute slash-separated module path (e.g. `"pkg/sub"`).
-    Absolute { path: String },
-    /// Relative import (`level = 1` for `.`, `2` for `..`, etc.) with optional slash-separated subpath.
-    Relative {
-        level: NonZeroUsize,
-        module: Option<String>,
-    },
-}
-
-impl PythonImport {
-    /// The module path as Python spells it: `app.web.server`, `.`, or `..web`.
-    #[must_use]
-    pub fn dotted(&self) -> String {
-        match self {
-            Self::Absolute { path } => path.replace('/', "."),
-            Self::Relative { level, module } => {
-                let module = module.as_deref().unwrap_or_default().replace('/', ".");
-                format!("{}{module}", ".".repeat(level.get()))
-            }
-        }
-    }
-}
-
-/// Typed C `#include` directive (`"local.h"` vs `<stdint.h>`).
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub enum CHeader {
-    Local { path: String },
-    System { path: String },
-}
-
-/// Names requested from a TypeScript or JavaScript module.
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub enum TypeScriptBindings {
-    Import(Vec<String>),
-    Reexport(TypeScriptExports),
-}
-
-/// Exports forwarded to an importing module by one export statement.
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub enum TypeScriptExports {
-    Named(Vec<TypeScriptExport>),
-    Star,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub struct TypeScriptExport {
-    pub name: String,
-    /// Name in the source module, or `None` for a namespace re-export.
-    pub source: Option<String>,
-    pub type_only: bool,
-}
-
-/// Typed representation of a source-level import or `#include` directive.
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub enum ImportRef {
-    /// Rust `use` path (e.g. `crate::graph::Graph`, `super::foo`, `self::bar`).
-    RustPath(String),
-    /// Relative module path (e.g. TypeScript/TSX `./foo`, `../api`, `..`).
-    RelativePath {
-        /// Raw import specifier from source (e.g. `../api`, `..`).
-        raw: String,
-        /// Repo-relative normalized path when inside the repository (`Some("")` = repo root),
-        /// or `None` when `..` escapes above the repository root.
-        normalized: Option<RepoPath>,
-    },
-    /// Relative module path with its request mode and any bindings needed to follow re-exports.
-    TypeScriptPath {
-        raw: String,
-        normalized: Option<RepoPath>,
-        bindings: Option<TypeScriptBindings>,
-        /// Original names in a TypeScript import's named clause, including aliased specifiers.
-        /// Excludes default/namespace imports, re-exports, and dynamic imports.
-        named_imports: Vec<String>,
-        /// Named imports that appear only as type specifiers in a mixed import.
-        type_only_names: Vec<String>,
-        /// Whether the request references only types.
-        type_only: bool,
-    },
-    /// Go package import path (e.g. `github.com/org/repo/pkg/store`).
-    GoPackage(String),
-    /// Python `import` / `from ... import ...` module reference.
-    PythonModule(PythonImport),
-    /// C `#include` directive (`"local.h"` vs `<stdint.h>`).
-    CHeader(CHeader),
-}
-
-impl ImportRef {
-    /// Owning [`LanguageId`] for this import reference variant.
-    #[must_use]
-    pub const fn language_id(&self) -> LanguageId {
-        match self {
-            Self::RustPath(_) => LanguageId::Rust,
-            Self::RelativePath { .. } | Self::TypeScriptPath { .. } => LanguageId::TypeScript,
-            Self::GoPackage(_) => LanguageId::Go,
-            Self::PythonModule(_) => LanguageId::Python,
-            Self::CHeader(_) => LanguageId::C,
-        }
-    }
-}
-
-/// Concrete declaration kinds carried by [`DeclDetails`] (excludes `Module` and `Import`).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub enum DeclKind {
-    Function,
-    Method,
-    Struct,
-    Enum,
-    Trait,
-    Interface,
-    Class,
-    TypeAlias,
-    Const,
-    Static,
-}
-
 impl DeclKind {
-    /// Convert this concrete declaration kind to the broader [`SymbolKind`].
-    #[must_use]
-    const fn as_symbol_kind(self) -> SymbolKind {
-        match self {
-            Self::Function => SymbolKind::Function,
-            Self::Method => SymbolKind::Method,
-            Self::Struct => SymbolKind::Struct,
-            Self::Enum => SymbolKind::Enum,
-            Self::Trait => SymbolKind::Trait,
-            Self::Interface => SymbolKind::Interface,
-            Self::Class => SymbolKind::Class,
-            Self::TypeAlias => SymbolKind::TypeAlias,
-            Self::Const => SymbolKind::Const,
-            Self::Static => SymbolKind::Static,
-        }
-    }
-
-    /// Whether this declaration kind represents a named type.
-    #[must_use]
     pub const fn is_type(self) -> bool {
         self.as_symbol_kind().is_type()
     }
 
-    /// Whether this declaration kind participates in public declaration coverage checks.
-    #[must_use]
     pub const fn is_coverage_symbol(self) -> bool {
         self.as_symbol_kind().is_coverage_symbol()
     }
 }
 
-/// Metadata specific to concrete source declarations (`SymbolDetails::Decl`).
+/// Signature projection used by the second pin scheme.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum SignatureMode {
+    Header,
+    Contract,
+    TypeExpr,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[repr(u32)]
+pub enum PinScheme {
+    Legacy = 1,
+    Contract = 2,
+}
+
+impl TryFrom<u32> for PinScheme {
+    type Error = ();
+    fn try_from(value: u32) -> Result<Self, ()> {
+        match value {
+            1 => Ok(Self::Legacy),
+            2 => Ok(Self::Contract),
+            _ => Err(()),
+        }
+    }
+}
+
+/// Digests carried together so cached declarations can serve either pin scheme.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct SchemeHashes {
+    legacy: Option<blake3::Hash>,
+    contract_override: Option<blake3::Hash>,
+}
+
+impl Ord for SchemeHashes {
+    fn cmp(&self, other: &Self) -> std::cmp::Ordering {
+        [self.legacy, self.contract_override]
+            .map(|h| h.map(|h| *h.as_bytes()))
+            .cmp(&[other.legacy, other.contract_override].map(|h| h.map(|h| *h.as_bytes())))
+    }
+}
+impl PartialOrd for SchemeHashes {
+    fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+impl SchemeHashes {
+    pub fn for_scheme(&self, scheme: PinScheme) -> Option<&blake3::Hash> {
+        match scheme {
+            PinScheme::Legacy => self.legacy.as_ref(),
+            PinScheme::Contract => self.contract_override.as_ref().or(self.legacy.as_ref()),
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) struct Signature {
+    text: Option<String>,
+    mode: SignatureMode,
+    hashes: SchemeHashes,
+}
+
+impl Signature {
+    pub(crate) fn new(
+        text: Option<String>,
+        mode: SignatureMode,
+        contract: impl FnOnce() -> String,
+    ) -> Self {
+        let contract_override =
+            (mode != SignatureMode::Header).then(|| blake3::Hash::from_hex(contract()).unwrap());
+        Self::from_hash(text, mode, contract_override)
+    }
+
+    fn from_hash(
+        text: Option<String>,
+        mode: SignatureMode,
+        contract_override: Option<blake3::Hash>,
+    ) -> Self {
+        let legacy = text.as_ref().map(|text| blake3::hash(text.as_bytes()));
+        Self {
+            text,
+            mode,
+            hashes: SchemeHashes {
+                legacy,
+                contract_override,
+            },
+        }
+    }
+}
+
+impl DeclDetails {
+    pub fn replace_header(&mut self, text: Option<String>) {
+        self.signature = Signature::from_hash(text, SignatureMode::Header, None);
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub struct DeclDetails {
     pub kind: DeclKind,
     pub is_public: bool,
-    /// Whether a free function or method is a test or benchmark entry point.
+    pub restricted_visibility: bool,
     pub is_test: bool,
     /// Whether this span is a concrete definition (`false` for C prototypes, `extern`
     /// declarations, or bodyless `struct`/`union`/`enum` forward declarations).
     pub is_definition: bool,
-    /// Declaration header with whitespace collapsed, when available.
-    pub signature: Option<String>,
+    pub(crate) signature: Signature,
     /// Deterministic 256-bit BLAKE3 hex digest of non-comment AST tokens across the declaration node.
     pub body_hash: Option<String>,
     /// Module paths that also name the declaration, used when no name matches through
     /// [`SymbolSpan::module_path`]: a Go declaration is named through its package
     /// (`binding::Binding`, `gin::Context`) as well as its file (`binding::binding::Binding`).
     pub package_paths: Vec<String>,
+    /// Source identity before any project or search-root mapping.
+    pub canonical: String,
+    pub verifier_eligible: bool,
+    /// Discontiguous declaration ranges. Empty when the enclosing span suffices.
+    pub parts: Vec<LineSpan>,
 }
 
 /// Binding metadata carried by a Rust `use` statement for re-export and local-alias routing.
@@ -565,66 +475,96 @@ pub struct ImportBinding {
     /// Local identifier bound inside the declaring module (e.g. `"b"` in `use crate::backend as b;`,
     /// or `"*"` for glob `use foo::*;`; `None` for `use Trait as _;` or inline paths).
     pub local_name: Option<String>,
-    /// Whether this binding is outwardly visible (`pub`, `pub(crate)`, `pub(super)`, `pub(in ...)`).
     pub is_reexport: bool,
 }
 
-/// Resolved import destination file plus optional first re-export hop (`(file, line)`) for
-/// diagnostic explanation when an import traversed a re-export.
+/// First re-export hop traversed when resolving an import, for diagnostic explanation.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct ReexportHop {
+    pub file: String,
+    pub line: usize,
+}
+
+impl ReexportHop {
+    #[must_use]
+    pub fn new(file: impl Into<String>, line: usize) -> Self {
+        Self {
+            file: file.into(),
+            line,
+        }
+    }
+}
+
+/// Resolved import destination file plus optional first re-export hop for diagnostic explanation
+/// when an import traversed a re-export.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub struct ResolvedImportTarget {
     pub file: String,
-    pub via_reexport: Option<(String, usize)>,
+    pub via_reexport: Option<ReexportHop>,
 }
 
-/// External import identity after language-specific workspace and forwarding resolution.
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
-pub enum ExternalImport {
-    RustCrate(String),
-    GoPackage(String),
-    TypeScriptPackage(String),
-    PythonModule {
-        path: String,
-        /// A `from` import can load a submodule of the named external module.
-        member: Option<String>,
-    },
-    CHeader(String),
+/// Origin-level type-only evidence for an import (never conflated with forwarding hops).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum TypeOnlyOrigin {
+    /// No evidence that this import is restricted to types.
+    Ordinary,
+    /// The entire declaration explicitly imports or exports types.
+    ExplicitTypeDeclaration,
+    /// The import occurs in the type-checking branch of a recognized guard.
+    ProvenTypingGuard,
 }
 
-impl ExternalImport {
-    /// Specifier naming the external module at the import site.
-    #[must_use]
-    pub fn specifier(&self) -> &str {
-        match self {
-            Self::RustCrate(path)
-            | Self::GoPackage(path)
-            | Self::TypeScriptPackage(path)
-            | Self::PythonModule { path, .. }
-            | Self::CHeader(path) => path,
-        }
-    }
+/// Whether an import mentions a specific symbol name and at what precision.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ImportMention {
+    pub matches: bool,
+    pub precise: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NamedImport<'a> {
+    pub span: &'a SymbolSpan,
+    pub specifier: String,
+    /// Name in the exporting module, before any local alias.
+    pub symbol: String,
 }
 
 /// External destination with the first forwarding hop, when reached through a workspace file.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ResolvedExternalImport {
     pub import: ExternalImport,
-    pub via_reexport: Option<(String, usize)>,
+    pub via_reexport: Option<ReexportHop>,
 }
 
-/// Workspace files and external destinations reached by a single source import.
-#[derive(Debug, Default)]
+/// A configured directory satisfied a request that could also name an external component.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub struct MappingProvenance {
+    pub root: RepoPath,
+    pub import: ExternalImport,
+}
+
+/// A possible search directory, never evidence of a resolved dependency.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SourceRootHint {
+    pub resolver: &'static str,
+    pub suggested_root: String,
+    pub candidate_file: String,
+}
+
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub struct ImportResolution {
+    /// Multiple forwarding paths can reach the same configured mapping.
+    pub mappings: BTreeSet<MappingProvenance>,
     pub files: Vec<ResolvedImportTarget>,
     pub external: Vec<ResolvedExternalImport>,
-    /// For Go and Python, the names the import reads from each file in `files`. A file missing
+    /// Qualified declarations selected by the import in each file. A file missing
     /// here can supply any name: a star import, a dot import, a module object used whole, or a
     /// language that does not track names.
     pub names: BTreeMap<String, BTreeSet<String>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
-pub(crate) enum ImportDestination {
+pub enum ImportDestination {
     File(String),
     External(ExternalImport),
 }
@@ -642,7 +582,10 @@ impl ImportRoute {
     fn classify(span: &SymbolSpan, forwarded: bool) -> Self {
         if !forwarded {
             Self::Direct
-        } else if matches!(span.import_ref(), Some(ImportRef::CHeader(_))) {
+        } else if span.import_ref().is_some_and(|c| {
+            c.flags
+                .contains(crate::core::ImportFlags::TRANSITIVE_INCLUDE)
+        }) {
             Self::TransitiveInclude
         } else {
             Self::Reexport
@@ -651,7 +594,6 @@ impl ImportRoute {
 }
 
 impl ImportResolution {
-    /// All file destinations and their routes from the originating import.
     pub fn reachable_files<'a>(
         &'a self,
         span: &'a SymbolSpan,
@@ -664,7 +606,6 @@ impl ImportResolution {
         })
     }
 
-    /// File edges for direct dependency reports, retaining re-export provenance.
     pub fn direct_files<'a>(
         &'a self,
         span: &'a SymbolSpan,
@@ -674,7 +615,6 @@ impl ImportResolution {
         })
     }
 
-    /// External edges for direct dependency reports, excluding nested system headers.
     pub fn direct_external<'a>(
         &'a self,
         span: &'a SymbolSpan,
@@ -685,11 +625,7 @@ impl ImportResolution {
         })
     }
 
-    pub(crate) fn add(
-        &mut self,
-        destination: ImportDestination,
-        via_reexport: Option<(String, usize)>,
-    ) {
+    pub fn add(&mut self, destination: ImportDestination, via_reexport: Option<ReexportHop>) {
         match destination {
             ImportDestination::File(file) => {
                 self.files.push(ResolvedImportTarget { file, via_reexport });
@@ -704,22 +640,25 @@ impl ImportResolution {
     }
 }
 
-/// Variant-specific metadata for a [`SymbolSpan`], making illegal module/import/declaration field
-/// combinations unrepresentable.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub enum SymbolDetails {
-    /// File-level or inline module scope (`SymbolKind::Module`).
-    Module { is_public: bool },
-    /// Source-level import or `#include` directive (`SymbolKind::Import`).
+    Module {
+        is_public: bool,
+    },
     Import {
         import_ref: ImportRef,
         binding: Option<ImportBinding>,
     },
-    /// Concrete type, callable, constant, or static declaration.
     Decl(DeclDetails),
 }
 
-/// Extracted symbol, module, or import with 1-based inclusive [`LineSpan`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) struct SpanLanguage {
+    pub id: LanguageId,
+    pub dot_anchors: bool,
+    pub collapse_variants: bool,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub struct SymbolSpan {
     pub file: RepoPath,
@@ -728,11 +667,53 @@ pub struct SymbolSpan {
     pub qualified: String,
     pub span: LineSpan,
     pub details: SymbolDetails,
+    pub(crate) lang: Option<SpanLanguage>,
 }
 
 impl SymbolSpan {
-    /// Broad [`SymbolKind`] derived from [`Self::details`].
-    #[must_use]
+    /// Choose the shortest path, breaking ties lexically, for build variants of one declaration.
+    /// Go permits a package to declare a name once per build, so matching declarations in
+    /// distinct files of one package can represent alternative builds.
+    pub fn collapse_build_variant<'a>(matches: &[&'a Self]) -> Option<&'a Self> {
+        let first = matches.first()?;
+        let decl = first.as_decl()?;
+        let same_package = |span: &&Self| {
+            span.lang.is_some_and(|l| l.collapse_variants)
+                && span.qualified == first.qualified
+                && span.kind() == first.kind()
+                && dir_of(span.file.as_str()) == dir_of(first.file.as_str())
+                && span
+                    .as_decl()
+                    .is_some_and(|other| other.package_paths == decl.package_paths)
+        };
+        let files: BTreeSet<&str> = matches.iter().map(|span| span.file.as_str()).collect();
+        if files.len() != matches.len() || !matches.iter().all(same_package) {
+            return None;
+        }
+        matches
+            .iter()
+            .copied()
+            .min_by_key(|span| (span.file.as_str().len(), span.file.as_str()))
+    }
+
+    /// True when `inner` lies strictly inside `self`'s lines in the same file with a distinct name.
+    pub fn contains_member(&self, inner: &Self) -> bool {
+        self.file == inner.file
+            && self.start_line() < inner.start_line()
+            && inner.end_line() < self.end_line()
+            && self.canonical_name() != inner.canonical_name()
+    }
+
+    /// Whether `self` is the symbol pinned as `pinned_canonical` in `pinned_file`, moved to
+    /// another file: its qualified name equals the pinned name or is a `::`-aligned suffix of it.
+    pub fn is_relocated_from(&self, pinned_canonical: &str, pinned_file: &str) -> bool {
+        pinned_file != self.file.as_str()
+            && (pinned_canonical == self.qualified
+                || pinned_canonical
+                    .strip_suffix(self.qualified.as_str())
+                    .is_some_and(|prefix| prefix.ends_with("::")))
+    }
+
     pub const fn kind(&self) -> SymbolKind {
         match &self.details {
             SymbolDetails::Module { .. } => SymbolKind::Module,
@@ -741,33 +722,24 @@ impl SymbolSpan {
         }
     }
 
-    /// True iff this span represents a file or inline module scope.
-    #[must_use]
     pub const fn is_module(&self) -> bool {
         matches!(self.details, SymbolDetails::Module { .. })
     }
 
-    /// True iff this span represents an import or `#include` directive.
-    #[must_use]
     pub const fn is_import(&self) -> bool {
         matches!(self.details, SymbolDetails::Import { .. })
     }
 
     /// The module an import names, as messages print it: a Python import names its dotted
     /// module path (`app.web.server`, `..web`); every other span prints [`Self::qualified`].
-    #[must_use]
     pub fn imported_module(&self) -> Cow<'_, str> {
-        match &self.details {
-            SymbolDetails::Import {
-                import_ref: ImportRef::PythonModule(import),
-                ..
-            } => Cow::Owned(import.dotted()),
-            _ => Cow::Borrowed(&self.qualified),
-        }
+        Cow::Borrowed(
+            self.import_ref()
+                .and_then(|c| c.display_module.as_deref())
+                .unwrap_or(&self.qualified),
+        )
     }
 
-    /// Borrow declaration-specific metadata if this span is a concrete declaration.
-    #[must_use]
     pub const fn as_decl(&self) -> Option<&DeclDetails> {
         match &self.details {
             SymbolDetails::Decl(decl) => Some(decl),
@@ -776,7 +748,6 @@ impl SymbolSpan {
     }
 
     /// Mutably borrow declaration-specific metadata if this span is a concrete declaration.
-    #[must_use]
     pub const fn as_decl_mut(&mut self) -> Option<&mut DeclDetails> {
         match &mut self.details {
             SymbolDetails::Decl(decl) => Some(decl),
@@ -784,8 +755,6 @@ impl SymbolSpan {
         }
     }
 
-    /// True iff this span is publicly visible (`false` for imports).
-    #[must_use]
     pub const fn is_public(&self) -> bool {
         match &self.details {
             SymbolDetails::Module { is_public } => *is_public,
@@ -794,18 +763,12 @@ impl SymbolSpan {
         }
     }
 
-    /// True iff this span is a test or benchmark entry point (`false` for modules and imports).
-    #[must_use]
     pub const fn is_test(&self) -> bool {
-        match &self.details {
-            SymbolDetails::Decl(decl) => decl.is_test,
-            SymbolDetails::Module { .. } | SymbolDetails::Import { .. } => false,
-        }
+        matches!(self.as_decl(), Some(decl) if decl.is_test)
     }
 
     /// True iff this span is a concrete definition (`false` for forward declarations/prototypes
     /// and imports).
-    #[must_use]
     pub const fn is_definition(&self) -> bool {
         match &self.details {
             SymbolDetails::Decl(decl) => decl.is_definition,
@@ -814,27 +777,29 @@ impl SymbolSpan {
         }
     }
 
-    /// Normalized declaration header signature, if present (`None` for modules and imports).
-    #[must_use]
+    pub fn signature_mode(&self) -> Option<SignatureMode> {
+        self.as_decl().map(|d| d.signature.mode)
+    }
+
+    pub fn signature_hashes(&self) -> Option<&SchemeHashes> {
+        self.as_decl().map(|d| &d.signature.hashes)
+    }
+
+    pub fn signature_hash_for_scheme(&self, scheme: PinScheme) -> Option<String> {
+        let hash = self.signature_hashes()?.for_scheme(scheme)?;
+        Some(hash.to_hex().to_string())
+    }
+
     pub fn signature(&self) -> Option<&str> {
-        match &self.details {
-            SymbolDetails::Decl(decl) => decl.signature.as_deref(),
-            SymbolDetails::Module { .. } | SymbolDetails::Import { .. } => None,
-        }
+        self.as_decl()?.signature.text.as_deref()
     }
 
     /// Deterministic 256-bit BLAKE3 hex digest of non-comment AST tokens for concrete declarations
     /// (`None` for modules and imports).
-    #[must_use]
     pub fn body_hash(&self) -> Option<&str> {
-        match &self.details {
-            SymbolDetails::Decl(decl) => decl.body_hash.as_deref(),
-            SymbolDetails::Module { .. } | SymbolDetails::Import { .. } => None,
-        }
+        self.as_decl()?.body_hash.as_deref()
     }
 
-    /// Typed [`ImportRef`] when this span is an import (`None` for modules and declarations).
-    #[must_use]
     pub const fn import_ref(&self) -> Option<&ImportRef> {
         match &self.details {
             SymbolDetails::Import { import_ref, .. } => Some(import_ref),
@@ -842,8 +807,6 @@ impl SymbolSpan {
         }
     }
 
-    /// Optional [`ImportBinding`] metadata when this span is a Rust `use` statement.
-    #[must_use]
     pub const fn import_binding(&self) -> Option<&ImportBinding> {
         match &self.details {
             SymbolDetails::Import { binding, .. } => binding.as_ref(),
@@ -851,72 +814,86 @@ impl SymbolSpan {
         }
     }
 
-    /// 1-based inclusive starting line number.
-    #[must_use]
+    /// Gaps between declarations of the same symbol belong to neither declaration.
+    pub fn intersects_lines(&self, lines: &BTreeSet<usize>) -> bool {
+        match self.as_decl() {
+            Some(decl) if !decl.parts.is_empty() => {
+                decl.parts.iter().any(|part| part.intersects(lines))
+            }
+            _ => self.span.intersects(lines),
+        }
+    }
+
+    /// Whether this declaration has limited visibility, such as Rust `pub(crate)` or Java package access.
+    pub fn is_restricted(&self) -> bool {
+        self.as_decl()
+            .is_some_and(|d| !d.is_public && d.restricted_visibility)
+    }
+
+    /// Match a source name, treating wildcard and file-level imports as possible matches.
+    pub fn import_mentions(&self, name: &str) -> ImportMention {
+        self.import_ref().map_or(
+            ImportMention {
+                matches: true,
+                precise: false,
+            },
+            |c| c.mentions(name),
+        )
+    }
+    pub fn is_inline_import(&self) -> bool {
+        self.import_ref()
+            .is_some_and(|c| c.flags.contains(crate::core::ImportFlags::INLINE))
+    }
+
+    pub(crate) fn is_relative_import(&self) -> bool {
+        self.import_ref()
+            .is_some_and(|c| c.flags.contains(crate::core::ImportFlags::RELATIVE))
+    }
+    pub fn is_verifier_eligible(&self) -> bool {
+        self.as_decl().is_some_and(|decl| decl.verifier_eligible)
+    }
+
+    /// Candidate paths in resolution order for a relative import missing from the index.
+    pub fn unindexed_import_candidates(&self) -> Vec<String> {
+        self.import_ref()
+            .map_or_else(Vec::new, ImportRef::probe_candidates)
+    }
     pub const fn start_line(&self) -> usize {
         self.span.start_line()
     }
 
-    /// 1-based inclusive ending line number.
-    #[must_use]
     pub const fn end_line(&self) -> usize {
         self.span.end_line()
     }
 
-    /// True iff this span is a public declaration participating in coverage checks.
-    #[must_use]
     pub const fn is_public_declaration(&self) -> bool {
-        match &self.details {
-            SymbolDetails::Decl(decl) => decl.is_public && decl.kind.is_coverage_symbol(),
-            SymbolDetails::Module { .. } | SymbolDetails::Import { .. } => false,
-        }
+        matches!(self.as_decl(), Some(decl) if decl.is_public && decl.kind.is_coverage_symbol())
     }
 
-    /// Repository-wide canonical name of a declaration, module, or import.
-    #[must_use]
     pub fn canonical_name(&self) -> Cow<'_, str> {
-        match &self.details {
-            SymbolDetails::Module { .. } | SymbolDetails::Import { .. } => {
-                Cow::Borrowed(&self.qualified)
-            }
-            SymbolDetails::Decl(_) => {
-                Cow::Owned(format!("{}::{}", self.module_path, self.qualified))
-            }
-        }
+        Cow::Borrowed(self.as_decl().map_or(&self.qualified, |d| &d.canonical))
     }
 
-    /// Zero-allocation equality check against [`Self::canonical_name`].
-    #[must_use]
     pub fn canonical_name_eq(&self, candidate: &str) -> bool {
-        match &self.details {
-            SymbolDetails::Module { .. } | SymbolDetails::Import { .. } => {
-                self.qualified == candidate
-            }
-            SymbolDetails::Decl(_) => candidate
-                .strip_prefix(self.module_path.as_str())
-                .and_then(|rest| rest.strip_prefix("::"))
-                .is_some_and(|rest| rest == self.qualified),
-        }
+        self.canonical_name() == candidate
     }
 
     /// All `::`-aligned suffixes of [`Self::canonical_name`] at least as specific as
     /// [`Self::qualified`], ordered shortest-to-longest.
-    #[must_use]
     pub fn anchor_suffixes(&self) -> Vec<String> {
-        let mut suffixes = name_suffixes(&self.canonical_name(), self.qualified.len());
-        for name in self.package_names() {
-            for suffix in name_suffixes(&name, self.qualified.len()) {
-                if !suffixes.contains(&suffix) {
-                    suffixes.push(suffix);
-                }
-            }
-        }
-        suffixes.sort_by_key(String::len);
-        suffixes
+        use itertools::Itertools;
+        let packages = self.package_names();
+        let canonical = self.canonical_name();
+        std::iter::once(canonical.as_ref())
+            .chain(packages.iter().map(String::as_str))
+            .flat_map(|name| suffixes(name, self.qualified.len()))
+            .unique()
+            .sorted_by_key(|name| name.len())
+            .map(str::to_owned)
+            .collect()
     }
 
     /// Full names through [`DeclDetails::package_paths`], such as `binding::Binding`.
-    #[must_use]
     pub fn package_names(&self) -> Vec<String> {
         match &self.details {
             SymbolDetails::Decl(decl) => decl
@@ -931,7 +908,6 @@ impl SymbolSpan {
     /// True iff `sym` names this declaration through one of its package paths, as a
     /// `::`-aligned suffix of a package name longer than [`Self::qualified`]. Resolution uses
     /// this only when no symbol matches by [`Self::matches_anchor`].
-    #[must_use]
     pub fn matches_package_anchor(&self, sym: &str) -> bool {
         sym != self.qualified
             && self.package_names().iter().any(|name| {
@@ -944,119 +920,59 @@ impl SymbolSpan {
             })
     }
 
-    /// Source [`LanguageId`] derived from [`Self::file`], if recognized.
-    #[must_use]
+    pub(crate) fn bind_language(&mut self, meta: &'static LanguageMeta) {
+        self.lang = Some(SpanLanguage {
+            id: meta.id,
+            dot_anchors: meta.accepts_dot_anchor_separator,
+            collapse_variants: meta.collapse_build_variants,
+        });
+    }
+
     pub fn language(&self) -> Option<LanguageId> {
-        LanguageId::from_path(Path::new(self.file.as_str()))
+        self.lang.map(|l| l.id)
     }
 
     /// Whether `.` is accepted as an anchor separator alias for `::` on this symbol.
-    #[must_use]
     pub fn accepts_dot_anchor_separator(&self) -> bool {
-        self.language()
-            .is_some_and(LanguageId::accepts_dot_anchor_separator)
+        self.lang.is_some_and(|l| l.dot_anchors)
     }
 
-    /// True iff `candidate` equals [`Self::canonical_name`] or matches a `::`-aligned suffix
-    /// at least as specific as [`Self::qualified`] (e.g. `graph::Graph::build`, `Graph::build`,
-    /// `pager::flush`, or top-level `flush`, while rejecting bare method names like `build`).
-    ///
-    /// For Go, Python, and TypeScript symbols, `.` is accepted as a separator alias for `::`.
-    #[must_use]
-    fn matches_canonical_suffix(&self, candidate: &str) -> bool {
-        matches_name_suffix(
-            &self.canonical_name(),
-            &self.qualified,
-            self.accepts_dot_anchor_separator(),
-            candidate,
-        )
-    }
-
-    /// True iff this non-import symbol matches a symbol anchor name (exact, `::`-aligned suffix
-    /// at least as specific as `qualified`, or `qualified`).
-    ///
-    /// For Go, Python, and TypeScript symbols, `.` is accepted as a separator alias for `::`.
-    #[must_use]
+    /// Match non-imports by qualified name or a canonical suffix at least as specific.
     pub fn matches_anchor(&self, sym: &str) -> bool {
-        match &self.details {
-            SymbolDetails::Import { .. } => false,
-            SymbolDetails::Module { .. } | SymbolDetails::Decl(_) => {
-                self.qualified == sym
-                    || (self.accepts_dot_anchor_separator()
-                        && sym.contains('.')
-                        && eq_with_dot_alias(&self.qualified, sym))
-                    || self.matches_canonical_suffix(sym)
-            }
-        }
+        let dots = self.accepts_dot_anchor_separator();
+        !self.is_import()
+            && (self.qualified == sym
+                || (dots && sym.contains('.') && eq_with_dot_alias(&self.qualified, sym))
+                || matches_name_suffix(&self.canonical_name(), &self.qualified, dots, sym))
     }
 }
 
-/// `name` and its `::`-aligned suffixes at least `min_len` bytes long, shortest first.
-fn name_suffixes(name: &str, min_len: usize) -> Vec<String> {
-    let mut suffixes = vec![name];
-    let mut rest = name;
-    while let Some((_, tail)) = rest.split_once("::") {
-        if tail.len() >= min_len {
-            suffixes.push(tail);
-        }
-        rest = tail;
-    }
-    suffixes.into_iter().rev().map(str::to_owned).collect()
+fn suffixes(name: &str, min_len: usize) -> impl Iterator<Item = &str> {
+    std::iter::successors(Some(name), move |rest| {
+        let (_, tail) = rest.split_once("::")?;
+        (tail.len() >= min_len).then_some(tail)
+    })
 }
 
-/// True iff `candidate` equals `name` or one of its `::`-aligned suffixes at least as long as
-/// `qualified`, with `.` accepted for `::` when `dot_alias` is set.
 fn matches_name_suffix(name: &str, qualified: &str, dot_alias: bool, candidate: &str) -> bool {
-    let dot_alias = dot_alias && candidate.contains('.');
-    if !dot_alias && candidate.len() < qualified.len() {
-        return false;
-    }
-    if candidate.len() >= qualified.len()
-        && (name == candidate
-            || name
-                .strip_suffix(candidate)
-                .is_some_and(|prefix| prefix.ends_with("::")))
-    {
-        return true;
-    }
-    if !dot_alias {
-        return false;
-    }
-    let mut suffix = name;
-    loop {
-        if eq_with_dot_alias(suffix, candidate) {
-            return true;
-        }
-        let Some((_, tail)) = suffix.split_once("::") else {
-            return false;
-        };
-        if tail.len() < qualified.len() {
-            return false;
-        }
-        suffix = tail;
-    }
+    let dots = dot_alias && candidate.contains('.');
+    suffixes(name, qualified.len()).any(|suffix| {
+        (suffix.len() >= qualified.len() && suffix == candidate)
+            || (dots && eq_with_dot_alias(suffix, candidate))
+    })
 }
 
-/// True iff `candidate` equals `canonical` when every `"::"` separator in `canonical`
-/// may be matched by either `"::"` or `"."` in `candidate`.
+// A literal dot inside a canonical component is not a separator.
 fn eq_with_dot_alias(canonical: &str, candidate: &str) -> bool {
     let mut parts = canonical.split("::");
-    let Some(first) = parts.next() else {
-        return candidate.is_empty();
-    };
-    let Some(mut rest) = candidate.strip_prefix(first) else {
+    let Some(rest) = candidate.strip_prefix(parts.next().unwrap()) else {
         return false;
     };
-    for part in parts {
-        let Some(after_sep) = rest.strip_prefix("::").or_else(|| rest.strip_prefix('.')) else {
-            return false;
-        };
-        let Some(after_part) = after_sep.strip_prefix(part) else {
-            return false;
-        };
-        rest = after_part;
-    }
-    rest.is_empty()
+    parts.try_fold(rest, |rest, part| {
+        rest.strip_prefix("::")
+            .or_else(|| rest.strip_prefix('.'))?
+            .strip_prefix(part)
+    }) == Some("")
 }
 
 /// `@ael-label <tag>` comment anchor extracted from source syntax trees.

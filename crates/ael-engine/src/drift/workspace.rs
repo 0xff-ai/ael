@@ -6,7 +6,8 @@ use std::collections::btree_map::Entry;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
-use ael_ast::{IgnoreFilter, ImportRef, SymbolIndex, SymbolSpan, language_for_path};
+use ael_ast::model::ImportResolution;
+use ael_ast::{IgnoreFilter, NamedImport, SymbolIndex, SymbolSpan};
 use ael_model::{
     Diagnostic, EdgeRel, EntityKey, EntityKind, ForbiddenOrigin, GoverningDecision, Graph, Pinfile,
     Rule, Severity, SourceLoc,
@@ -14,10 +15,12 @@ use ael_model::{
 use anyhow::Result;
 
 use crate::bound::{BoundWorkspace, CleanSources, ImportComponentHit, ImportPrecedence};
-use crate::drift::anchors::{diff_label_scope_hashes, governing_decision};
-use crate::drift::git_drift::changed_signature_spans;
-use crate::drift::pin::{PINS_REL_PATH, PinnedCoverage, find_pinned_symbol};
+use crate::drift::anchors::governing_decision;
+use crate::drift::git_drift::RevisionPins;
+use crate::drift::pin::{PinnedCoverage, SignatureGroups};
+use crate::drift::pipeline::ChangeEvidence;
 use crate::git::{DiffTarget, GitRepo, GitRev};
+use crate::spec_fs::PINS_REL_PATH;
 
 /// Comparison base for live signature and `@ael-label` critical-section drift checks.
 #[derive(Debug, Clone, Copy)]
@@ -39,11 +42,27 @@ impl<'a> DriftBase<'a> {
     }
 }
 
+#[derive(Default)]
+struct ImportAudit {
+    unavailable: BTreeSet<String>,
+    source_root_warnings: Vec<Diagnostic>,
+}
+
+pub(super) fn unavailable_probe(path: &str) -> Diagnostic {
+    Diagnostic::with_severity(
+        Severity::Warning,
+        Rule::SpecSchema,
+        format!("Cannot probe import candidate `{path}`. Boundary evidence is incomplete."),
+    )
+}
+
 /// Detailed code-verification output including the forbidden-import boundaries behind
 /// `arch/forbidden-dep` diagnostics.
 #[derive(Debug, Default)]
 pub(crate) struct CodeVerifyOutcome {
     pub source_checked: bool,
+    pub groups: SignatureGroups,
+    pub source_root_warnings: Vec<Diagnostic>,
     pub diagnostics: Vec<Diagnostic>,
     pub forbidden_imports: ForbiddenImports,
 }
@@ -57,6 +76,8 @@ pub(crate) enum DriftMode<'a> {
     },
     Revisions {
         before: &'a BoundWorkspace<'a>,
+        pins: RevisionPins,
+        trusted_index: &'a SymbolIndex,
     },
 }
 
@@ -96,12 +117,16 @@ impl<'a> CodeDriftComparer<'a> {
         base: &'a GitRev,
         before_bound: &'a BoundWorkspace<'a>,
         after_bound: &'a BoundWorkspace<'a>,
+        pins: RevisionPins,
+        trusted_index: &'a SymbolIndex,
     ) -> Self {
         Self {
             repo_root,
             base,
             mode: DriftMode::Revisions {
                 before: before_bound,
+                pins,
+                trusted_index,
             },
             after: after_bound,
         }
@@ -110,16 +135,7 @@ impl<'a> CodeDriftComparer<'a> {
     pub(crate) const fn before_index(&self) -> &'a SymbolIndex {
         match self.mode {
             DriftMode::Workspace { before, .. } => before,
-            DriftMode::Revisions { before } => before.index(),
-        }
-    }
-
-    const fn pinned_coverage(&self) -> Option<&'a PinnedCoverage> {
-        match self.mode {
-            DriftMode::Workspace {
-                pinned_coverage, ..
-            } => Some(pinned_coverage),
-            DriftMode::Revisions { .. } => None,
+            DriftMode::Revisions { before, .. } => before.index(),
         }
     }
 
@@ -127,16 +143,22 @@ impl<'a> CodeDriftComparer<'a> {
     /// to `self.base`.
     pub(crate) fn check_base_drift(
         &self,
-        changed_files: &[String],
+        changed_files: Vec<String>,
         pin: Option<&Pinfile>,
         diagnostics: &mut Vec<Diagnostic>,
+        groups: &mut SignatureGroups,
     ) {
-        for file in changed_files {
-            self.check_signature_drift_vs_base(file, pin, diagnostics);
-        }
-
-        let changed_set: BTreeSet<&str> = changed_files.iter().map(String::as_str).collect();
-        self.check_label_drift(&changed_set, false, None, diagnostics);
+        let DriftMode::Workspace {
+            before,
+            pinned_coverage,
+        } = self.mode
+        else {
+            unreachable!("workspace drift requires pin coverage")
+        };
+        let evidence = ChangeEvidence::for_workspace(self.base, before, self.after, changed_files);
+        evidence
+            .semantic_changes(&pinned_coverage.labels)
+            .apply_check_policy(evidence.base, pin, diagnostics, groups);
     }
 
     fn has_potential_base_drift(&self, ignore: &IgnoreFilter, pin: Option<&Pinfile>) -> bool {
@@ -159,220 +181,15 @@ impl<'a> CodeDriftComparer<'a> {
         }
         let files: Vec<_> = files
             .into_iter()
-            .filter(|file| ignore.is_source_in_scope(file))
+            .filter(|file| self.after.index().is_enabled_source(file) && !ignore.is_ignored(file))
             .map(str::to_owned)
             .collect();
         if files.is_empty() {
             return false;
         }
         let mut potential = Vec::new();
-        self.check_base_drift(&files, pin, &mut potential);
+        self.check_base_drift(files, pin, &mut potential, &mut SignatureGroups::default());
         !potential.is_empty()
-    }
-
-    /// Anchored symbols in `file` whose signature changed vs `self.base`, one entry per
-    /// concrete owner: `(span, canonical_name, owner)`.
-    pub(super) fn changed_signature_owners(
-        &self,
-        file: &str,
-    ) -> Vec<(&'a SymbolSpan, String, &'a EntityKey)> {
-        let mut reported = BTreeSet::new();
-        let mut out = Vec::new();
-        for (span, key) in changed_signature_spans(
-            self.before_index().file(file),
-            self.after.index().file(file),
-        ) {
-            if !self.after.has_concrete_owner(span) || !reported.insert(key.clone()) {
-                continue;
-            }
-            for owner in self.after.concrete_owners(span) {
-                out.push((span, key.1.clone(), owner));
-            }
-        }
-        out
-    }
-
-    pub(super) fn signature_changed_vs_base(
-        &self,
-        file: &str,
-        span: &SymbolSpan,
-        canonical: &str,
-        owner: &EntityKey,
-    ) -> Diagnostic {
-        Diagnostic::new(
-            Rule::DriftSignatureChanged,
-            format!(
-                "signature of concretely anchored symbol `{canonical}` changed vs {} in `{file}` ({owner})",
-                self.base
-            ),
-        )
-        .with_entity(owner.clone())
-        .with_loc(Some(SourceLoc {
-            file: PathBuf::from(file),
-            line: span.start_line() as u64,
-        }))
-    }
-
-    fn check_signature_drift_vs_base(
-        &self,
-        file: &str,
-        pin: Option<&Pinfile>,
-        diagnostics: &mut Vec<Diagnostic>,
-    ) {
-        for (span, canonical, owner) in self.changed_signature_owners(file) {
-            // Pin verification already reports owners whose signature is in the pin file.
-            if pin
-                .and_then(|pin| pin.entities.get(owner))
-                .and_then(|entry| find_pinned_symbol(&entry.signatures, &canonical, span))
-                .is_some()
-            {
-                continue;
-            }
-            diagnostics.push(self.signature_changed_vs_base(file, span, &canonical, owner));
-        }
-    }
-
-    /// Detect modifications or deletions of AST scopes marked by bound `@ael-label <tag>` anchors
-    /// between `self.before` (`self.base`) and `self.after`.
-    pub(crate) fn check_label_drift(
-        &self,
-        changed_files: &BTreeSet<&str>,
-        report_complete_deletion: bool,
-        skip_labels: Option<&BTreeSet<(EntityKey, String)>>,
-        diagnostics: &mut Vec<Diagnostic>,
-    ) {
-        let graph = self.after.graph();
-        let mut lazy_before_bound: Option<BoundWorkspace<'_>> = None;
-        let mut reported = BTreeSet::new();
-
-        for entity in graph.entities.values() {
-            let labels = graph.label_refs(&entity.key);
-            if labels.is_empty() {
-                continue;
-            }
-            let after_scoped = self.after.verifier_scoped_files(&entity.key);
-            let before_scoped = match self.mode {
-                DriftMode::Revisions { before } => before.verifier_scoped_files(&entity.key),
-                DriftMode::Workspace { before, .. } => lazy_before_bound
-                    .get_or_insert_with(|| BoundWorkspace::new(self.repo_root, graph, before))
-                    .verifier_scoped_files(&entity.key),
-            };
-
-            for label in labels {
-                let query = label.as_str();
-                if self.pinned_coverage().is_some_and(|covered| {
-                    covered
-                        .labels
-                        .contains(&(entity.key.clone(), query.to_string()))
-                }) {
-                    continue;
-                }
-                if skip_labels.is_some_and(|skipped| {
-                    skipped.contains(&(entity.key.clone(), query.to_string()))
-                }) {
-                    continue;
-                }
-                let after_labels = self.after.index().resolve_label(&after_scoped, query);
-                let before_labels = self.before_index().resolve_label(&before_scoped, query);
-                if before_labels.is_empty() {
-                    continue;
-                }
-                let any_changed = after_labels
-                    .iter()
-                    .chain(before_labels.iter())
-                    .any(|l| changed_files.contains(l.file.as_str()));
-                if !any_changed {
-                    continue;
-                }
-                if after_labels.is_empty() {
-                    if report_complete_deletion {
-                        let deleted = before_labels[0];
-                        if reported.insert((
-                            entity.key.clone(),
-                            deleted.file.as_str().to_string(),
-                            deleted.tag.clone(),
-                            deleted.line,
-                        )) {
-                            diagnostics.push(
-                                Diagnostic::new(
-                                    Rule::DriftLabelModified,
-                                    format!(
-                                        "labeled critical section `@ael-label {}` for {} removed vs {} (was in `{}`)",
-                                        deleted.tag, entity.key, self.base, deleted.file
-                                    ),
-                                )
-                                .with_entity(entity.key.clone())
-                                .with_loc(Some(SourceLoc {
-                                    file: PathBuf::from(deleted.file.as_str()),
-                                    line: deleted.line as u64,
-                                })),
-                            );
-                        }
-                    }
-                    continue;
-                }
-                let before_hashes: Vec<&str> = before_labels
-                    .iter()
-                    .filter_map(|l| l.scope_hash.as_deref())
-                    .collect();
-                if before_hashes.is_empty() {
-                    continue;
-                }
-                let live_hashed: Vec<_> = after_labels
-                    .iter()
-                    .copied()
-                    .filter(|l| l.scope_hash.is_some())
-                    .collect();
-                let diff = diff_label_scope_hashes(before_hashes, &live_hashed);
-                for live_label in &diff.modified {
-                    if reported.insert((
-                        entity.key.clone(),
-                        live_label.file.as_str().to_string(),
-                        live_label.tag.clone(),
-                        live_label.line,
-                    )) {
-                        diagnostics.push(
-                            Diagnostic::new(
-                                Rule::DriftLabelModified,
-                                format!(
-                                    "labeled critical section `@ael-label {}` for {} modified vs {} in `{}`",
-                                    live_label.tag, entity.key, self.base, live_label.file
-                                ),
-                            )
-                            .with_entity(entity.key.clone())
-                            .with_loc(Some(SourceLoc {
-                                file: PathBuf::from(live_label.file.as_str()),
-                                line: live_label.line as u64,
-                            })),
-                        );
-                    }
-                }
-                if diff.modified.is_empty() && diff.has_missing_occurrences {
-                    let loc_label = live_hashed.first().copied().unwrap_or(after_labels[0]);
-                    if reported.insert((
-                        entity.key.clone(),
-                        loc_label.file.as_str().to_string(),
-                        loc_label.tag.clone(),
-                        loc_label.line,
-                    )) {
-                        diagnostics.push(
-                            Diagnostic::new(
-                                Rule::DriftLabelModified,
-                                format!(
-                                    "labeled critical section `@ael-label {}` for {} has fewer occurrences than {}",
-                                    loc_label.tag, entity.key, self.base
-                                ),
-                            )
-                            .with_entity(entity.key.clone())
-                            .with_loc(Some(SourceLoc {
-                                file: PathBuf::from(loc_label.file.as_str()),
-                                line: loc_label.line as u64,
-                            })),
-                        );
-                    }
-                }
-            }
-        }
     }
 }
 
@@ -399,12 +216,6 @@ pub(super) fn append_other_bindings(diagnostic: &mut Diagnostic, owners: BTreeSe
             .message
             .push_str(&format!(" (also bound to {})", extra.join(", ")));
     }
-}
-
-struct NamedImport<'a> {
-    span: &'a SymbolSpan,
-    symbol: String,
-    specifier: String,
 }
 
 /// What the forbidden-import precedent search reads about each file and import, kept across
@@ -479,12 +290,33 @@ impl ForbiddenImports {
     }
 }
 
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub(crate) struct ForbiddenBoundary {
     origin: ForbiddenOrigin,
+    target: EntityKey,
 }
 
 impl ForbiddenBoundary {
+    /// The concrete target can be a descendant of the prohibited component. A different
+    /// forwarding route to that same target changes only the diagnostic explanation.
+    pub(super) fn violation_key<'a>(
+        &'a self,
+        diagnostic: &'a Diagnostic,
+    ) -> (Rule, &'a EntityKey, &'a EntityKey, &'a SourceLoc) {
+        (
+            diagnostic.rule,
+            diagnostic
+                .entity
+                .as_ref()
+                .expect("forbidden import has an owner"),
+            &self.target,
+            diagnostic
+                .loc
+                .as_ref()
+                .expect("forbidden import has a location"),
+        )
+    }
+
     pub(crate) fn governing_decisions(&self, graph: &Graph) -> Vec<GoverningDecision> {
         let per: Vec<_> = self
             .origin
@@ -570,17 +402,58 @@ impl<'a> ForbiddenHit<'a> {
     }
 }
 
+fn unowned_asset(file: &str, prefix: &str) -> Diagnostic {
+    Diagnostic::new(
+        Rule::BindUnownedFile,
+        format!("{prefix}tracked asset file `{file}` has no component ownership glob (matched `[ael] track_assets` in `.ael/kcl.mod`)"),
+    ).with_loc(Some(SourceLoc { file: PathBuf::from(file), line: 1 }))
+}
+
 impl BoundWorkspace<'_> {
+    /// Check ownership of non-AST tracked assets, returning true if any tracked assets matched.
+    pub(crate) fn check_unowned_tracked_assets(
+        &self,
+        track_assets: &[String],
+        ignore: &IgnoreFilter,
+        diagnostics: &mut Vec<Diagnostic>,
+    ) -> crate::EngineResult<bool> {
+        let assets = self.tracked_asset_files(track_assets, ignore)?;
+        for file in &assets {
+            if self.file_components(file).is_empty() {
+                diagnostics.push(unowned_asset(file, ""));
+            }
+        }
+        Ok(!assets.is_empty())
+    }
+
+    pub(crate) fn changed_unowned_assets(
+        &self,
+        before: &BoundWorkspace<'_>,
+        assets: Vec<&str>,
+        changed: &BTreeSet<&str>,
+    ) -> Vec<Diagnostic> {
+        assets
+            .into_iter()
+            .filter(|file| {
+                (changed.contains(*file) || !before.repo_files().contains(file))
+                    && self.file_components(file).is_empty()
+                    && before.file_components(file).is_empty()
+            })
+            .map(|file| unowned_asset(file, "changed "))
+            .collect()
+    }
+
     /// Verify workspace source anchors, `.ael/ael.pins`, ownership/drift rules, forbidden source
     /// imports, and signature/label drift relative to `base`.
     #[must_use]
     pub fn verify_code(&self, base: &DriftBase<'_>, ignore: &IgnoreFilter) -> Vec<Diagnostic> {
         let pins = self.spec_dir().map_or(Ok(None), |dir| dir.read_pins());
         let mut outcome = self.verify_code_detailed(base, ignore, pins, false, None);
-        self.dedup_signature_diagnostics(&mut outcome.diagnostics);
+        outcome.groups.dedup(&mut outcome.diagnostics);
         outcome
             .forbidden_imports
             .dedup(self.graph(), &mut outcome.diagnostics);
+        outcome.diagnostics.extend(outcome.source_root_warnings);
         outcome.diagnostics
     }
 
@@ -596,11 +469,7 @@ impl BoundWorkspace<'_> {
         mut clean: Option<&mut CleanSources>,
     ) -> CodeVerifyOutcome {
         let loaded_pin = pins.as_ref().ok().and_then(Option::as_ref);
-        let pin_has_source = loaded_pin.is_some_and(|pin| {
-            pin.entities.values().any(|e| {
-                !e.signatures.is_empty() || !e.verifier_symbols.is_empty() || !e.labels.is_empty()
-            })
-        });
+        let pin_has_source = loaded_pin.is_some_and(Pinfile::requires_source);
         let expect_source = self.index().has_source()
             || base.cached_index.is_some_and(SymbolIndex::has_source)
             || pin_has_source;
@@ -610,10 +479,10 @@ impl BoundWorkspace<'_> {
         } else {
             self.verify_anchors_expecting_source(expect_source)
         };
-        let pinned_coverage = if let Some(pin) = loaded_pin {
+        let (pinned_coverage, mut groups) = if let Some(pin) = loaded_pin {
             let outcome = self.verify_pins(pin);
             diagnostics.extend(outcome.diagnostics);
-            outcome.coverage
+            (outcome.coverage, outcome.groups)
         } else {
             if let Err(err) = &pins {
                 let is_legacy = crate::spec_fs::SpecDir::is_legacy_lock_error(err);
@@ -634,34 +503,35 @@ impl BoundWorkspace<'_> {
             } else if self.spec_dir().is_some() {
                 diagnostics.extend(self.missing_pin_diagnostic());
             }
-            PinnedCoverage::default()
+            (PinnedCoverage::default(), SignatureGroups::default())
         };
 
         let mut forbidden_imports = ForbiddenImports::default();
+        let mut audit = ImportAudit::default();
         if expect_source {
-            let reuse_imports = clean
-                .as_ref()
-                .and_then(|cache| cache.import_paths.as_ref())
-                .is_some_and(|paths| self.import_paths_match(paths));
-            if !reuse_imports {
+            if !clean.as_ref().is_some_and(|cache| cache.imports) {
                 let prior_count = diagnostics.len();
-                let mut paths = BTreeMap::new();
                 self.check_unowned_files(&mut diagnostics);
                 self.check_forbidden_imports(
                     &mut forbidden_imports,
                     &mut diagnostics,
-                    clean.is_some().then_some(&mut paths),
+                    Some(&mut audit),
                 );
+                diagnostics.extend(audit.unavailable.iter().map(|path| unavailable_probe(path)));
                 if let Some(clean) = clean.as_deref_mut() {
-                    clean.import_paths = (prior_count == diagnostics.len()).then_some(paths);
+                    clean.imports =
+                        prior_count == diagnostics.len() && audit.source_root_warnings.is_empty();
                 }
             }
             if self.repo_root().is_some()
+                && !pins
+                    .as_ref()
+                    .is_err_and(anyhow::Error::is::<crate::spec_fs::UnsupportedPinScheme>)
                 && let Err(err) = self.check_base_code_drift(
                     base,
                     ignore,
                     loaded_pin,
-                    &pinned_coverage,
+                    (&pinned_coverage, &mut groups),
                     clean,
                     &mut diagnostics,
                 )
@@ -679,6 +549,8 @@ impl BoundWorkspace<'_> {
 
         CodeVerifyOutcome {
             source_checked: expect_source,
+            groups,
+            source_root_warnings: audit.source_root_warnings,
             diagnostics,
             forbidden_imports,
         }
@@ -696,85 +568,6 @@ impl BoundWorkspace<'_> {
                 ),
             )
         })
-    }
-
-    pub(crate) fn dedup_signature_diagnostics(&self, diagnostics: &mut Vec<Diagnostic>) {
-        let mut signatures = BTreeMap::<_, (usize, Vec<Diagnostic>)>::new();
-        for (idx, diag) in diagnostics.iter().enumerate() {
-            if diag.rule != Rule::DriftSignatureChanged {
-                continue;
-            }
-            let loc = diag
-                .loc
-                .clone()
-                .expect("signature diagnostic has a location");
-            let name = self.signature_diagnostic_name(diag);
-            signatures
-                .entry((loc, name))
-                .or_insert_with(|| (idx, Vec::new()))
-                .1
-                .push(diag.clone());
-        }
-        if signatures.is_empty() {
-            return;
-        }
-        let mut replacements = BTreeMap::new();
-        for (first_idx, group) in signatures.into_values() {
-            let owners: BTreeSet<_> = group
-                .iter()
-                .filter_map(|diag| diag.entity.as_ref())
-                .collect();
-            let primary = primary_symbol_owner(&owners);
-            let mut diagnostic = group
-                .iter()
-                .find(|diag| diag.entity.as_ref() == Some(primary))
-                .expect("signature group contains the primary owner")
-                .clone();
-            append_other_bindings(&mut diagnostic, owners);
-            replacements.insert(first_idx, diagnostic);
-        }
-        let mut out = Vec::with_capacity(diagnostics.len());
-        for (idx, diag) in diagnostics.drain(..).enumerate() {
-            if diag.rule != Rule::DriftSignatureChanged {
-                out.push(diag);
-            } else if let Some(merged) = replacements.remove(&idx) {
-                out.push(merged);
-            }
-        }
-        *diagnostics = out;
-    }
-
-    fn signature_diagnostic_name(&self, diag: &Diagnostic) -> String {
-        if let Some((name, _)) = diag
-            .message
-            .strip_prefix("signature of concretely anchored symbol `")
-            .and_then(|message| message.split_once("` changed vs "))
-        {
-            return name.to_owned();
-        }
-
-        let entity = diag
-            .entity
-            .as_ref()
-            .expect("signature diagnostic has an entity");
-        // Resolve pin references to the same canonical name as Git signature findings.
-        let (anchor, _) = diag
-            .message
-            .strip_prefix("signature of anchored symbol `")
-            .and_then(|message| message.split_once(&format!("` for {entity} changed since ")))
-            .expect("pin signature diagnostic names its anchor");
-        let reference = self
-            .graph()
-            .symbol_refs(entity)
-            .into_iter()
-            .find(|sym| sym.to_string() == anchor)
-            .expect("pin signature diagnostic references a bound symbol");
-        let (crate::bound::AnchorResolution::Unique(span), _) =
-            self.resolve_symbol_for(entity, reference)
-        else {
-            unreachable!("pin verification reports signatures for resolved anchors");
-        };
-        span.canonical_name().into_owned()
     }
 
     pub(crate) fn check_unowned_files(&self, diagnostics: &mut Vec<Diagnostic>) {
@@ -834,48 +627,108 @@ impl BoundWorkspace<'_> {
         &self,
         imports: &mut ForbiddenImports,
         diagnostics: &mut Vec<Diagnostic>,
-        mut paths: Option<&mut BTreeMap<String, bool>>,
+        mut audit: Option<&mut ImportAudit>,
     ) {
-        if !self.graph().entities.values().any(|entity| {
-            entity
-                .as_component()
-                .is_some_and(|component| !component.forbids.is_empty())
-        }) {
-            return;
-        }
-        for file in self.index().parsed_files() {
-            for (diagnostic, boundary) in self.file_forbidden_imports(file, paths.as_deref_mut()) {
+        let files: Vec<&str> = self.index().parsed_files().collect();
+        let want_audit = audit.is_some();
+        let per_file = crate::maybe_par_map(&files, |&file| {
+            let mut unavailable = want_audit.then(BTreeSet::new);
+            let mut advice = want_audit.then(Vec::new);
+            let findings = self.file_forbidden_imports(file, unavailable.as_mut(), advice.as_mut());
+            (findings, unavailable, advice)
+        });
+        for (findings, unavailable, advice) in per_file {
+            if let Some(audit) = audit.as_deref_mut() {
+                if let Some(u) = unavailable {
+                    audit.unavailable.extend(u);
+                }
+                if let Some(a) = advice {
+                    audit.source_root_warnings.extend(a);
+                }
+            }
+            for (diagnostic, boundary) in findings {
                 imports.insert(&diagnostic, boundary);
                 diagnostics.push(diagnostic);
             }
         }
     }
 
+    fn source_root_diagnostics(
+        &self,
+        span: &SymbolSpan,
+        resolution: &ImportResolution,
+        diagnostics: &mut Vec<Diagnostic>,
+    ) {
+        let mut warn = |message| {
+            diagnostics.push(
+                Diagnostic::with_severity(Severity::Warning, Rule::SpecSchema, message).with_loc(
+                    Some(SourceLoc {
+                        file: PathBuf::from(span.file.as_str()),
+                        line: span.start_line() as u64,
+                    }),
+                ),
+            );
+        };
+        for mapping in &resolution.mappings {
+            for component in self.external_components(&mapping.import) {
+                warn(format!(
+                    "Configured source root `{}` resolves `{}` locally and shadows external `{component}`",
+                    mapping.root,
+                    mapping.import.specifier()
+                ));
+            }
+        }
+        if resolution.files.is_empty()
+            && let [target] = resolution.external.as_slice()
+            && target.via_reexport.is_none()
+            && let Some(hint) = self.index().unresolved_source_root_hint(&target.import)
+            && self.external_components(&target.import).next().is_none()
+        {
+            warn(format!(
+                "No local match for `{}`. Found `{}`. Consider adding `{}` to [ael.source_roots].{}",
+                span.imported_module(),
+                hint.candidate_file,
+                hint.suggested_root,
+                hint.resolver
+            ));
+        }
+    }
+
     pub(super) fn file_forbidden_imports(
         &self,
         file: &str,
-        mut paths: Option<&mut BTreeMap<String, bool>>,
+        mut unavailable: Option<&mut BTreeSet<String>>,
+        mut advice: Option<&mut Vec<Diagnostic>>,
     ) -> Vec<(Diagnostic, ForbiddenBoundary)> {
-        // Resolving an unindexed relative import may probe several paths on disk.
         let sources: Vec<_> = self
             .primary_file_components(file)
             .into_iter()
             .map(|owner| (owner, self.graph().component_forbids(owner)))
             .filter(|(_, forbids)| !forbids.is_empty())
             .collect();
-        if sources.is_empty() {
+        let advise = advice.is_some()
+            && ael_langs::builtins()
+                .language_for_path(Path::new(file))
+                .is_some_and(|meta| meta.accepts_source_roots);
+        if sources.is_empty() && !advise {
             return Vec::new();
         }
 
-        // Explicit imports emit per line. Inline Rust paths collapse per prohibition and are
+        // Explicit imports emit per line. Inline paths collapse per prohibition and are
         // suppressed when an explicit import already reported that prohibition.
         let mut explicit_pairs = BTreeSet::new();
         let mut explicit_hits = BTreeMap::new();
         let mut inline_hits = BTreeMap::new();
         for span in self.index().file_imports(file) {
-            let is_rust_inline = span.import_binding().is_none()
-                && matches!(span.import_ref(), Some(ImportRef::RustPath(_)));
-            for (target, hit) in self.import_components_with_paths(span, paths.as_deref_mut()) {
+            let inline = span.is_inline_import();
+            let resolution = self.index().resolve_import(span);
+            if advise && let Some(warnings) = &mut advice {
+                self.source_root_diagnostics(span, &resolution, warnings);
+            }
+            if sources.is_empty() {
+                continue;
+            }
+            for (target, hit) in self.project_import(span, resolution, unavailable.as_deref_mut()) {
                 for (source, forbids) in &sources {
                     if *source == target {
                         continue;
@@ -884,7 +737,7 @@ impl BoundWorkspace<'_> {
                         continue;
                     };
                     let pair = (*source, declared_by, entry);
-                    if is_rust_inline {
+                    if inline {
                         ForbiddenHit::record(inline_hits.entry(pair), span, target, hit.clone());
                     } else {
                         explicit_pairs.insert(pair);
@@ -934,7 +787,10 @@ impl BoundWorkspace<'_> {
                     file: PathBuf::from(file),
                     line: hit.first_line as u64,
                 }));
-            let boundary = ForbiddenBoundary { origin };
+            let boundary = ForbiddenBoundary {
+                origin,
+                target: hit.target,
+            };
             findings.push((diagnostic, boundary));
         }
         findings
@@ -980,7 +836,8 @@ impl BoundWorkspace<'_> {
         let forbids = graph.component_forbids(source);
         let forbidden = |target: &&EntityKey| *target != source && forbids.origin(target).is_some();
         let violating: Vec<_> = self
-            .named_imports(file)
+            .index()
+            .file_named_imports(file)
             .into_iter()
             .filter(|import| import.span.start_line() as u64 == loc.line)
             .filter(|import| self.import_components(import.span).keys().any(forbidden))
@@ -992,14 +849,14 @@ impl BoundWorkspace<'_> {
         if matching_names.is_empty() {
             return None;
         }
-        // A Go import reads many names from one package, and short names such as `New` or
-        // `Exemplar` recur across packages. Another package stands in for the forbidden one only
-        // when it declares every name the forbidden import reads, as a facade does.
-        let is_go =
-            ael_ast::LanguageId::from_path(Path::new(file)) == Some(ael_ast::LanguageId::Go);
+        // Short names such as `New` recur across packages. A substitute package may
+        // need to declare every name read through the forbidden import.
+        let requires_all_names = ael_langs::builtins()
+            .language_for_path(Path::new(file))
+            .is_some_and(|meta| meta.capabilities.precedent_requires_all_names);
         let facade_names: BTreeSet<&str> = violating
             .iter()
-            .filter(|_| is_go)
+            .filter(|_| requires_all_names)
             .map(|import| import.symbol.as_str())
             .collect();
 
@@ -1009,7 +866,7 @@ impl BoundWorkspace<'_> {
                 if violating_files.contains(Path::new(candidate)) {
                     continue;
                 }
-                let imports = self.named_imports(candidate);
+                let imports = self.index().file_named_imports(candidate);
                 for (position, import) in imports.iter().enumerate() {
                     by_symbol
                         .entry(import.symbol.to_lowercase())
@@ -1080,82 +937,12 @@ impl BoundWorkspace<'_> {
         names.is_subset(&declared)
     }
 
-    fn named_imports(&self, file: &str) -> Vec<NamedImport<'_>> {
-        let spans = self.index().file_imports(file);
-        let path = Path::new(file);
-        let mut imports = match language_for_path(path).map(ael_ast::LanguageSpec::language_id) {
-            Some(ael_ast::LanguageId::TypeScript) => Self::named_typescript_imports(spans),
-            Some(ael_ast::LanguageId::Rust) => spans
-                .filter_map(|span| {
-                    let ImportRef::RustPath(specifier) = span.import_ref()? else {
-                        return None;
-                    };
-                    let (module, symbol) = specifier.rsplit_once("::")?;
-                    (span.import_binding().is_some() && !matches!(symbol, "*" | "self")).then(
-                        || NamedImport {
-                            span,
-                            specifier: module.to_string(),
-                            symbol: symbol.to_string(),
-                        },
-                    )
-                })
-                .collect(),
-            // A Go import names a package and a Python one a module; the symbols are the names
-            // the file reads through it.
-            Some(ael_ast::LanguageId::Go | ael_ast::LanguageId::Python) => spans
-                .flat_map(|span| {
-                    let specifier = match span.import_ref() {
-                        Some(ImportRef::GoPackage(path)) => path.clone(),
-                        Some(ImportRef::PythonModule(module)) => module.dotted(),
-                        _ => String::new(),
-                    };
-                    let names = self.index().import_names(span).unwrap_or_default();
-                    names.into_iter().map(move |symbol| NamedImport {
-                        span,
-                        specifier: specifier.clone(),
-                        symbol,
-                    })
-                })
-                .collect(),
-            _ => Vec::new(),
-        };
-        imports.sort_by(|a, b| {
-            (a.span.start_line(), &a.specifier, &a.symbol).cmp(&(
-                b.span.start_line(),
-                &b.specifier,
-                &b.symbol,
-            ))
-        });
-        imports
-    }
-
-    fn named_typescript_imports<'s>(
-        spans: impl Iterator<Item = &'s SymbolSpan>,
-    ) -> Vec<NamedImport<'s>> {
-        spans
-            .filter_map(|span| {
-                let ImportRef::TypeScriptPath {
-                    raw, named_imports, ..
-                } = span.import_ref()?
-                else {
-                    return None;
-                };
-                Some(named_imports.iter().map(move |symbol| NamedImport {
-                    span,
-                    specifier: raw.clone(),
-                    symbol: symbol.clone(),
-                }))
-            })
-            .flatten()
-            .collect()
-    }
-
     fn check_base_code_drift(
         &self,
         base: &DriftBase<'_>,
         ignore: &IgnoreFilter,
         pin: Option<&Pinfile>,
-        pinned_coverage: &PinnedCoverage,
+        (pinned_coverage, groups): (&PinnedCoverage, &mut SignatureGroups),
         clean: Option<&mut CleanSources>,
         diagnostics: &mut Vec<Diagnostic>,
     ) -> Result<()> {
@@ -1168,8 +955,10 @@ impl BoundWorkspace<'_> {
         let before = match base.cached_index {
             Some(idx) => idx,
             None => {
-                owned_before =
-                    SymbolIndex::at_revision(repo_root, ignore.patterns(), base.rev.as_str())?;
+                owned_before = GitRepo::new(repo_root).index_revision(
+                    &ael_langs::builtins().config_from_ignore_patterns(ignore.patterns()),
+                    base.rev.as_str(),
+                )?;
                 &owned_before
             }
         };
@@ -1199,15 +988,15 @@ impl BoundWorkspace<'_> {
             }
         }
         let changed_files: Vec<String> = git
-            .changed_files(base.rev, &DiffTarget::Worktree)?
+            .changed_files_in(base.rev, &DiffTarget::Worktree, Some((before, self)))?
             .into_iter()
-            .filter(|file| ignore.is_source_in_scope(file))
+            .filter(|file| self.index().is_enabled_source(file) && !ignore.is_ignored(file))
             .collect();
         if changed_files.is_empty() {
             return Ok(());
         }
 
-        comparer.check_base_drift(&changed_files, pin, diagnostics);
+        comparer.check_base_drift(changed_files, pin, diagnostics, groups);
         Ok(())
     }
 }

@@ -3,8 +3,8 @@
 use std::collections::BTreeSet;
 
 use ael_model::{
-    Change, Diagnostic, EntityKey, Graph, Rule, SourceLoc, UnusedWaiver, WaivedDiagnostic, Waiver,
-    WaiverRule, Workspace,
+    Change, Diagnostic, EntityKey, Graph, IndexSettings, Rule, SourceLoc, UnusedWaiver,
+    WaivedDiagnostic, Waiver, WaiverRule, Workspace,
 };
 use serde::{Deserialize, Serialize};
 
@@ -152,6 +152,56 @@ pub struct DiffReport {
     pub unmatched_waivers: Vec<UnusedWaiver>,
 }
 
+fn normalize_source_root_list(roots: Option<&[String]>) -> Vec<String> {
+    roots
+        .unwrap_or_default()
+        .iter()
+        .map(|raw| {
+            ael_ast::normalize_source_root(raw)
+                .map_or_else(|_| raw.clone(), |norm| norm.to_string())
+        })
+        .collect()
+}
+
+fn source_root_changes(base: &IndexSettings, head: &IndexSettings) -> Vec<BreakingChange> {
+    let resolvers: BTreeSet<_> = base
+        .source_roots
+        .keys()
+        .chain(head.source_roots.keys())
+        .collect();
+    let mut changes = Vec::new();
+    for resolver in resolvers {
+        let before = normalize_source_root_list(base.source_roots.get(resolver).map(Vec::as_slice));
+        let after = normalize_source_root_list(head.source_roots.get(resolver).map(Vec::as_slice));
+        if before == after {
+            continue;
+        }
+
+        // Even an addition can hide a forbidden dependency by overriding a built-in root.
+        let mut edits = Vec::new();
+        if after.iter().any(|root| !before.contains(root)) {
+            edits.push("added");
+        }
+        if before.iter().any(|root| !after.contains(root)) {
+            edits.push("removed");
+        }
+        let retained = before.iter().filter(|root| after.contains(root));
+        if !retained.eq(after.iter().filter(|root| before.contains(root))) {
+            edits.push("reordered");
+        }
+        let summary = if edits.is_empty() {
+            "changed".to_owned()
+        } else {
+            edits.join(" and ")
+        };
+        changes.push(BreakingChange::ConfigChanged {
+            field: format!("kcl.mod [ael.source_roots].{resolver}"),
+            detail: format!("{summary} source roots ({before:?} to {after:?})"),
+        });
+    }
+    changes
+}
+
 impl DiffReport {
     /// Pure graph-to-graph semantic diff wrapped with revision labels and drift findings.
     #[must_use]
@@ -213,18 +263,36 @@ impl DiffReport {
         let waiver_report = ws_b.apply_waivers(&mut drift_findings);
         dedup(&mut drift_findings);
         let mut diff = ws_a.graph.diff(&ws_b.graph, &drift_findings);
-        let before_ignores: BTreeSet<&str> = ws_a.ignore.iter().map(String::as_str).collect();
-        let after_ignores: BTreeSet<&str> = ws_b.ignore.iter().map(String::as_str).collect();
+        let before = ws_a.index_settings();
+        let after = ws_b.index_settings();
+        let before_tracked: BTreeSet<_> = before.track_assets.iter().collect();
+        let after_tracked: BTreeSet<_> = after.track_assets.iter().collect();
+        for removed in before_tracked.difference(&after_tracked) {
+            diff.breaking_changes.push(BreakingChange::ConfigChanged {
+                field: "kcl.mod [ael].track_assets".to_owned(),
+                detail: format!("removed tracked asset pattern `{removed}`"),
+            });
+        }
+        let before_ignores: BTreeSet<_> = before.ignore.iter().collect();
+        let after_ignores: BTreeSet<_> = after.ignore.iter().collect();
         for added in after_ignores.difference(&before_ignores) {
             diff.breaking_changes.push(BreakingChange::ConfigChanged {
                 field: "kcl.mod [ael].ignore".to_owned(),
                 detail: format!("added ignore pattern `{added}`"),
             });
         }
+        diff.breaking_changes
+            .extend(source_root_changes(before, after));
         for removed in ws_a.packs.difference(&ws_b.packs) {
             diff.breaking_changes.push(BreakingChange::ConfigChanged {
                 field: "kcl.mod [ael].packs".to_owned(),
                 detail: format!("removed pack `{removed}`"),
+            });
+        }
+        for removed in before.experimental.difference(&after.experimental) {
+            diff.breaking_changes.push(BreakingChange::ConfigChanged {
+                field: "kcl.mod [ael].experimental".to_owned(),
+                detail: format!("removed experimental gate `{removed}`"),
             });
         }
         Self {
