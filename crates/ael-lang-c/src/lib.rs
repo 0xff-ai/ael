@@ -170,7 +170,11 @@ fn extract(
                             };
                             out.push_decl(
                                 DeclSpec::new(node, kind, name)
-                                    .public(!has_static_storage_class(node, src))
+                                    .public(!node.has_child_eq(
+                                        src,
+                                        "storage_class_specifier",
+                                        "static",
+                                    ))
                                     .definition(!is_extern)
                                     .signature(sig.clone()),
                             );
@@ -344,7 +348,7 @@ fn push_c_function(
     signature: Option<String>,
     is_definition: bool,
 ) {
-    let is_public = !has_static_storage_class(node, out.source());
+    let is_public = !node.has_child_eq(out.source(), "storage_class_specifier", "static");
     out.push_decl(
         DeclSpec::new(node, DeclKind::Function, name)
             .public(is_public)
@@ -416,10 +420,6 @@ fn declarator<'a>(node: Node<'a>, kind: &str) -> Option<Node<'a>> {
 
 fn extract_c_ident<'a>(node: Node<'_>, source: &'a str, kind: &str) -> Option<&'a str> {
     declarator(node, kind).map(|n| n.text(source))
-}
-
-fn has_static_storage_class(node: Node<'_>, src: &[u8]) -> bool {
-    node.has_child_eq(src, "storage_class_specifier", "static")
 }
 
 fn c_typedef_signature(node: Node<'_>, source: &str) -> Option<String> {

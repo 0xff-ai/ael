@@ -237,81 +237,42 @@ impl<'tree> Iterator for FieldChildCursor<'tree> {
 
 /// Stateless traversal, field, text, header, and query helpers over [`tree_sitter::Node`].
 pub trait NodeExt<'tree>: Sized {
-    /// Zero-allocation iterator over all direct children (named and anonymous).
     fn child_iter(self) -> ChildCursor<'tree>;
-
-    /// Zero-allocation iterator over all direct named children.
     fn named_child_iter(self) -> impl Iterator<Item = Node<'tree>>;
-
-    /// Zero-allocation iterator over direct children matching `field`.
     fn field_children(self, field: &str) -> FieldChildCursor<'tree>;
-
-    /// First direct non-extra named child, if any.
+    /// First direct non-extra named child.
     fn first_named(self) -> Option<Node<'tree>>;
-
-    /// Last direct child (named or anonymous), if any.
     fn last_child(self) -> Option<Node<'tree>>;
-
-    /// Direct `"body"` field child, if any.
     fn body(self) -> Option<Node<'tree>>;
-
     /// 1-indexed starting line number.
     fn start_line(self) -> usize;
-
-    /// Iterator over ancestor nodes from parent to root.
     fn ancestors(self) -> impl Iterator<Item = Node<'tree>>;
-
-    /// Iteratively walk `self` and its descendants in pre-order using one [`tree_sitter::TreeCursor`].
-    ///
-    /// `visit` returns `true` to descend into a node's children or `false` to skip its subtree.
+    /// Iterative pre-order walk; return `false` from `visit` to skip a subtree.
     fn walk_preorder(self, visit: impl FnMut(Node<'tree>) -> bool);
-
-    /// Execute `query` over `self`, calling `visit(first_capture_name, captures)` for each match.
+    /// Run `query` on `self`, passing `(first_capture_name, captures)` per match.
     fn for_each_match(
         self,
         query: &Query,
         src: &[u8],
         visit: impl FnMut(&str, &[QueryCapture<'tree>]),
     );
-
-    /// Slice `source` by this node's byte range (callers already decoded UTF-8 via `parse_tree`).
+    /// Slice `source` by this node's byte range (input is already UTF-8 via `parse_tree`).
     fn text(self, source: &str) -> &str;
-
-    /// Return the direct field child's text slice when present and not missing.
+    /// Direct field child's text slice when present and not missing.
     fn field_str<'s>(self, field: &str, source: &'s str) -> Option<&'s str>;
-
-    /// Return the direct field child only when its `kind_id` matches.
     fn field_kind(self, field: &str, kind_id: u16) -> Option<Node<'tree>>;
-
-    /// Return the UTF-8 text of the direct field child when its `kind_id` matches.
-    fn field_text<'s>(self, field: &str, kind_id: u16, src: &'s [u8]) -> Option<&'s str>;
-
-    /// True if any direct child (named or anonymous) has `kind`.
     fn has_child_kind(self, kind: &str) -> bool;
-
-    /// True if any direct child has `kind` and its trimmed UTF-8 text satisfies `pred`.
-    fn has_child_text(self, src: &[u8], kind: &str, pred: impl Fn(&str) -> bool) -> bool;
-
-    /// True if any direct child has `kind` and its trimmed UTF-8 text equals `expected`.
+    /// True if any direct child has `kind` and trimmed text equal to `expected`.
     fn has_child_eq(self, src: &[u8], kind: &str, expected: &str) -> bool;
-
-    /// True if any direct anonymous child token has exact bytes matching `keyword`.
-    fn has_keyword(self, src: &[u8], keyword: &str) -> bool;
-
-    /// Depth-first text of the first descendant whose kind equals `target_kind`.
     fn first_descendant_text<'s>(self, target_kind: &str, src: &'s [u8]) -> Option<&'s str>;
-
-    /// Normalized source slice from this node's start up to `body` (or node end), trimming trailing chars.
+    /// Normalized slice from start up to `body` (or node end), trimming `trim_chars`.
     fn header_before_trim(
         self,
         src: &[u8],
         body: Option<Node<'_>>,
         trim_chars: &[char],
     ) -> Option<String>;
-
-    /// Normalized source slice from this node's start up to `body` (or node end), trimming `;`, `{`, and spaces.
     fn header_before(self, src: &[u8], body: Option<Node<'_>>) -> Option<String>;
-
     /// Normalized signature up to an opening `{` body or trailing `;`.
     fn brace_or_semi_signature(self, src: &[u8], body: Option<Node<'_>>) -> Option<String>;
 }
@@ -418,31 +379,15 @@ impl<'tree> NodeExt<'tree> for Node<'tree> {
     }
 
     #[inline]
-    fn field_text<'s>(self, field: &str, kind_id: u16, src: &'s [u8]) -> Option<&'s str> {
-        self.field_kind(field, kind_id)?.utf8_text(src).ok()
-    }
-
-    #[inline]
     fn has_child_kind(self, kind: &str) -> bool {
         self.child_iter().any(|child| child.kind() == kind)
     }
 
     #[inline]
-    fn has_child_text(self, src: &[u8], kind: &str, pred: impl Fn(&str) -> bool) -> bool {
-        self.child_iter()
-            .any(|child| child.kind() == kind && child.utf8_text(src).is_ok_and(|t| pred(t.trim())))
-    }
-
-    #[inline]
     fn has_child_eq(self, src: &[u8], kind: &str, expected: &str) -> bool {
-        self.has_child_text(src, kind, |t| t == expected)
-    }
-
-    #[inline]
-    fn has_keyword(self, src: &[u8], keyword: &str) -> bool {
-        let kw = keyword.as_bytes();
-        self.child_iter()
-            .any(|child| !child.is_named() && &src[child.byte_range()] == kw)
+        self.child_iter().any(|child| {
+            child.kind() == kind && child.utf8_text(src).is_ok_and(|t| t.trim() == expected)
+        })
     }
 
     fn first_descendant_text<'s>(self, target_kind: &str, src: &'s [u8]) -> Option<&'s str> {
@@ -667,10 +612,6 @@ impl<'a> SpanBuilder<'a> {
 
     pub const fn source(&self) -> &'a [u8] {
         self.source.as_bytes()
-    }
-
-    pub const fn source_str(&self) -> &'a str {
-        self.source
     }
 
     pub fn spans_mut(&mut self) -> &mut Vec<SymbolSpan> {

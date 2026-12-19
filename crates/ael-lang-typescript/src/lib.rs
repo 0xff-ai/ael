@@ -219,7 +219,7 @@ impl<'a> TsExtractor<'a> {
             None
         };
         let mut flags = ImportFlags::EMPTY;
-        if !is_module_call && node.has_keyword(self.src, "type") {
+        if !is_module_call && has_keyword(node, self.src, "type") {
             flags = flags.union(ImportFlags::EXPLICIT_TYPE_DECL);
         }
         if is_relative_ts_spec(&spec) {
@@ -541,7 +541,7 @@ fn named_binding(node: Node<'_>, src: &[u8]) -> Option<Binding> {
     Some(Binding {
         name: ts_export_name(alias, src)?,
         source: Some(ts_export_name(name, src)?),
-        type_only: node.has_keyword(src, "type"),
+        type_only: has_keyword(node, src, "type"),
     })
 }
 
@@ -572,7 +572,7 @@ fn ts_imports(node: Node<'_>, src: &[u8], mut named: Option<&mut Vec<String>>) -
     else {
         return imports;
     };
-    let type_only = node.has_keyword(src, "type");
+    let type_only = has_keyword(node, src, "type");
     for child in clause.named_child_iter() {
         let (local, source) = match child.kind() {
             "identifier" => (Some(child), Some("default".into())),
@@ -603,7 +603,7 @@ fn ts_imports(node: Node<'_>, src: &[u8], mut named: Option<&mut Vec<String>>) -
 }
 
 fn ts_statement_is_type_only(node: Node<'_>, src: &[u8]) -> bool {
-    if node.has_keyword(src, "type") {
+    if has_keyword(node, src, "type") {
         return true;
     }
     let specifiers = match node.first_named() {
@@ -624,7 +624,7 @@ fn ts_statement_is_type_only(node: Node<'_>, src: &[u8]) -> bool {
         .named_child_iter()
         .filter(|child| !child.is_extra())
         .peekable();
-    bindings.peek().is_some() && bindings.all(|node| node.has_keyword(src, "type"))
+    bindings.peek().is_some() && bindings.all(|node| has_keyword(node, src, "type"))
 }
 
 fn is_ts_import_type(mut node: Node<'_>) -> bool {
@@ -752,7 +752,7 @@ impl TypeScriptModule {
                     export.type_only |= ts_statement_is_type_only(node, src);
                     module.export_binding(export, line, &imports);
                 }
-            } else if node.has_keyword(src, "default") {
+            } else if has_keyword(node, src, "default") {
                 let source = node
                     .child_by_field_name("value")
                     .map(unwrap_transparent_ts_expr)
@@ -774,7 +774,7 @@ impl TypeScriptModule {
                 module.local_exports.extend(
                     ts_decl_names(decl, src).map(|name| (name.to_owned(), name.to_owned())),
                 );
-            } else if !explicit_esm && node.has_keyword(src, "=") {
+            } else if !explicit_esm && has_keyword(node, src, "=") {
                 module.exports_known = false;
             }
         }
@@ -1566,9 +1566,8 @@ fn class_member<'a>(
 ) -> Option<DeclSpec<'a>> {
     let name = name_node?.utf8_text(src).ok()?;
     let private = name.starts_with('#')
-        || member.has_child_text(src, "accessibility_modifier", |t| {
-            matches!(t, "private" | "protected")
-        });
+        || member.has_child_eq(src, "accessibility_modifier", "private")
+        || member.has_child_eq(src, "accessibility_modifier", "protected");
     let (kind, body) = if method {
         if name == "constructor" {
             return None;
@@ -1582,7 +1581,7 @@ fn class_member<'a>(
     } else {
         (DeclKind::Static, None)
     };
-    let prefix = if method && member.has_keyword(src, "set") {
+    let prefix = if method && has_keyword(member, src, "set") {
         "set_"
     } else {
         ""
@@ -1593,6 +1592,12 @@ fn class_member<'a>(
             .public(exported && !private)
             .signature(member.header_before(src, body)),
     )
+}
+
+fn has_keyword(node: Node<'_>, src: &[u8], kw: &str) -> bool {
+    let kw = kw.as_bytes();
+    node.child_iter()
+        .any(|c| !c.is_named() && &src[c.byte_range()] == kw)
 }
 
 fn is_ts_fn_expr(node: Node<'_>) -> bool {

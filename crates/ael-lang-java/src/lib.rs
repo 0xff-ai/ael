@@ -256,10 +256,10 @@ impl core::Language for JavaLang {
             .filter(|file| include_tests || !test(file))
             .cloned()
             .collect::<BTreeSet<_>>();
-        let mut result = ImportResolution::files_or_external(
-            files,
-            core::ExternalImport::dot(ID, import.specifier.clone()),
-        );
+        let external = core::ExternalImport::new(ID, import.specifier.clone(), |ext, name| {
+            core::dot_prefix_matches(ext.specifier(), name)
+        });
+        let mut result = ImportResolution::files_or_external(files, external);
         select_names(cx, path, &mut result);
         result.into()
     }

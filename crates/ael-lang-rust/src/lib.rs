@@ -349,7 +349,9 @@ fn extract(
 
         if kind_id == ids.mod_item {
             if let Some(body) = node.field_kind("body", ids.declaration_list)
-                && let Some(name) = node.field_text("name", ids.identifier, src)
+                && let Some(name) = node
+                    .field_kind("name", ids.identifier)
+                    .map(|n| n.text(source))
             {
                 let nested = format!("{}::{name}", frame.module_path);
                 let vis = rust_visibility(node, src, ids.visibility_modifier);
@@ -390,7 +392,10 @@ fn extract(
         }
 
         if kind_id == ids.trait_item {
-            if let Some(name) = node.field_text("name", ids.type_identifier, src) {
+            if let Some(name) = node
+                .field_kind("name", ids.type_identifier)
+                .map(|n| n.text(source))
+            {
                 let vis = rust_visibility(node, src, ids.visibility_modifier);
                 out.push_decl(
                     DeclSpec::new(node, DeclKind::Trait, name)
@@ -422,7 +427,10 @@ fn extract(
         else {
             continue;
         };
-        let Some(name) = node.field_text("name", expected_name_kind, src) else {
+        let Some(name) = node
+            .field_kind("name", expected_name_kind)
+            .map(|n| n.text(source))
+        else {
             continue;
         };
         let qualified = match kind {
