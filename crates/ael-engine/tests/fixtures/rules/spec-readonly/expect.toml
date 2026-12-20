@@ -1,0 +1,2 @@
+rule = "spec/readonly"
+file = ".ael/system.k"

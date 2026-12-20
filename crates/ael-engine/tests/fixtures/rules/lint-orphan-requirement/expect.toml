@@ -1,0 +1,2 @@
+rule = "lint/orphan-requirement"
+entity = "requirement.fast"

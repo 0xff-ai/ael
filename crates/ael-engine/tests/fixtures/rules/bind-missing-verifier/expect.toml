@@ -1,0 +1,2 @@
+rule = "bind/missing-verifier"
+entity = "invariant.safe"

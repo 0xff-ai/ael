@@ -1,0 +1,2 @@
+rule = "config/source-root-missing"
+file = ".ael/kcl.mod"

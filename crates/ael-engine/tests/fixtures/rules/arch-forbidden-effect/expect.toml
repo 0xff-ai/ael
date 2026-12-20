@@ -1,0 +1,2 @@
+rule = "arch/forbidden-effect"
+entity = "operation.a::pure"
