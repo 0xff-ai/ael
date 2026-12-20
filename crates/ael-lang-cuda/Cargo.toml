@@ -13,3 +13,8 @@ tree-sitter-cuda.workspace = true
 
 [lints]
 workspace = true
+
+[dev-dependencies]
+ael-ast = { workspace = true, features = ["test-support"] }
+ael-testkit.workspace = true
+rstest.workspace = true

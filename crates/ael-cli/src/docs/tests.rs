@@ -109,7 +109,7 @@ fn variadic_guides_and_schema_topics_preserve_modes_and_order() {
     let compact = report(&topics, false);
     assert_eq!(kinds(&compact), ["schema", "schema", "guide"]);
     let md = compact.render_markdown();
-    assert_contains_all(&md, ["Component", "src/lib.rs"]);
+    assert_contains_all(&md, ["Component", "mod.rs"]);
     assert!(md.contains("impl.Bind") || md.contains("`Bind["));
     assert!(!md.contains("**Examples:**"));
     let full = report(&topics, true).render_markdown();
@@ -283,13 +283,12 @@ fn compact_templates_are_deduplicated_and_include_extension_anchors() {
 fn kcl_mod_guide_contains_template_ignores_and_failure_modes() {
     let md = markdown("kcl.mod", false);
     assert_contains_all(&md, ["```toml\n", "[package]", "[dependencies]", "[ael]"]);
-    assert_contains_all(&md, ["index.ts", "__init__.py", "mod.rs"]);
     assert_contains_all(
         &md,
         [
             "An unknown pack name fails compilation",
             "adds each of these directories wherever it appears",
-            "TypeScript `.d.ts` files and Vite, Vitest and ESLint config files",
+            "Enabled packs that contribute file or tool-config auto-ignores:",
         ],
     );
     let data = ael_engine::manifest();
@@ -303,5 +302,14 @@ fn kcl_mod_guide_contains_template_ignores_and_failure_modes() {
     }
     for dir in data.auto_ignore_dirs {
         assert!(md.contains(&format!("`{dir}/**`")));
+    }
+    for barrel in data.barrel_entries() {
+        assert!(md.contains(&format!("`{barrel}`")), "{barrel}");
+    }
+    for lang in data.source_root_languages() {
+        assert!(md.contains(lang.display_name), "{}", lang.display_name);
+    }
+    for lang in data.auto_ignore_languages() {
+        assert!(md.contains(lang.display_name), "{}", lang.display_name);
     }
 }

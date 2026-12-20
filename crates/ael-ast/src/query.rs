@@ -645,8 +645,8 @@ impl<'a> SpanBuilder<'a> {
         self.push_import_in(node, module_path, display, import_ref, None);
     }
 
-    /// Push an import span with an explicit module path (e.g. Rust inline `mod`), carrying the
-    /// local-binding / re-export metadata of a Rust `use` when present.
+    /// Push an import span with an explicit module path, carrying optional local-binding and
+    /// re-export metadata.
     pub fn push_import_in(
         &mut self,
         node: Node<'_>,

@@ -15,6 +15,7 @@ fn intrinsic_flags(#[case] file: &str, #[case] expected: FileFlags) {
         .unwrap();
     assert!(parsed.flags.contains(expected));
 }
+
 #[test]
 fn lower_once_keeps_labels_and_declaration_identity_across_tiers() {
     let path = RepoPath::new("src/lib.rs");
@@ -37,61 +38,6 @@ fn lower_once_keeps_labels_and_declaration_identity_across_tiers() {
     );
     index.insert_lowered(lowered.clone(), Tier::Production);
     assert_eq!(index.labels(), lowered.labels.as_ref());
-}
-
-#[test]
-fn node_workspace_tracks_production_paths_outside_its_slot() {
-    fn targets(index: &SymbolIndex) -> Vec<String> {
-        index.resolve_import_targets(index.file_imports("app.ts").next().unwrap())
-    }
-
-    let before = index_with![
-        "app.ts" => "import 'feature';",
-        "tsconfig.json" => r#"{"compilerOptions":{"baseUrl":".","paths":{"feature":["feature.py","fallback.ts"]}}}"#,
-        "fallback.ts" => "",
-    ];
-    assert_eq!(targets(&before), ["fallback.ts"]);
-
-    let mut after = before.clone();
-    let feature = ael_langs::builtins()
-        .lower(&RepoPath::new("feature.py"), b"")
-        .unwrap();
-    after.insert_lowered(feature.clone(), Tier::Production);
-    assert_eq!(targets(&after), ["feature.py"]);
-    assert_eq!(targets(&before), ["fallback.ts"]);
-    let affected = after.routing_affected(&before, &["feature.py".into()]);
-    assert!(affected.contains("app.ts"));
-
-    after.insert_lowered(feature, Tier::VerificationOnly);
-    assert_eq!(targets(&after), ["fallback.ts"]);
-    after.insert("feature.py", "");
-    assert_eq!(targets(&after), ["feature.py"]);
-    after.remove_file("feature.py");
-    assert_eq!(targets(&after), ["fallback.ts"]);
-
-    after.remove_file("tsconfig.json");
-    assert!(targets(&after).is_empty());
-    assert_eq!(targets(&before), ["fallback.ts"]);
-}
-
-#[test]
-fn package_rename_changes_go_selections_at_the_same_destination() {
-    let before = index_with![
-        "go.mod" => "module example.org/app",
-        "main.go" => "package main\nimport \"example.org/app/lib\"\nvar x = old.X\n",
-        "lib/lib.go" => "package old\nconst X = 1\n",
-    ];
-    let mut after = before.clone();
-    after.replace_file("lib/lib.go", "package renamed\nconst X = 1\n");
-
-    let import = before.file_imports("main.go").next().unwrap();
-    let old = before.resolve_import(import);
-    let new = after.resolve_import(import);
-    assert_eq!(old.files, new.files);
-    assert!(old.names["lib/lib.go"].contains("X"));
-    assert!(new.names["lib/lib.go"].is_empty());
-    let affected = after.routing_affected(&before, &["lib/lib.go".into()]);
-    assert!(affected.contains("main.go"));
 }
 
 #[test]
@@ -157,14 +103,4 @@ fn late_probes_do_not_invent_negative_evidence() {
     repo.remove("marker");
     assert!(index.refresh_probes(&source));
     assert_eq!(index.probe("marker"), ProbeStatus::Absent);
-}
-
-#[test]
-fn relative_import_probes_only_record_unresolved_alternatives() {
-    let repo = support::TestRepo::non_git();
-    repo.write("app.ts", "import './found'; import './missing';");
-    repo.write("found.ts", "export {};");
-    let index = ael_langs::builtins().build_index(repo.root(), &[]);
-    assert_eq!(index.probe("missing.tsx"), ProbeStatus::Absent);
-    assert_eq!(index.probe("found.tsx"), ProbeStatus::Unavailable);
 }

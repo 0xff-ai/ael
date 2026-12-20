@@ -8,7 +8,9 @@ use globset::{GlobBuilder, GlobSet, GlobSetBuilder};
 
 /// Directory names always excluded from repository walking and indexing.
 ///
-/// `.pi` holds pi agent configuration, such as the AEL pi extension from `@0xff-ai/pi-ael`.
+/// Kept global (including common ecosystem build/vendor folders) so directory walking prunes large
+/// trees even when the corresponding language pack is disabled. `.pi` holds pi agent configuration,
+/// such as the AEL pi extension from `@0xff-ai/pi-ael`.
 pub const EXCLUDED_DIRS: [&str; 6] = [".ael", ".git", ".pi", "target", "node_modules", "vendor"];
 
 /// Normalize a repo-relative path to forward slashes without leading `./` or `/`.

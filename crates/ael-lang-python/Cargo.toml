@@ -15,6 +15,8 @@ tree-sitter.workspace = true
 tree-sitter-python.workspace = true
 
 [dev-dependencies]
+ael-ast = { workspace = true, features = ["test-support"] }
+ael-testkit.workspace = true
 rstest.workspace = true
 
 [lints]

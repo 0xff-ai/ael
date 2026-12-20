@@ -1565,11 +1565,6 @@ ael.Component("core") {
 fn init_workspace_with_ignores_writes_single_ael_section_and_round_trips() {
     // 1. Ignores + packs together in a single `[ael]` table, deduplicated and sorted.
     let repo_both = TestRepo::non_git();
-    fs::write(
-        repo_both.path("Cargo.toml"),
-        "[package]\nname = \"billing-engine\"\nversion = \"0.1.0\"\n",
-    )
-    .unwrap();
     // Pass a path ending in `sub/..` where `Path::file_name()` returns `None`.
     fs::create_dir_all(repo_both.path("sub")).unwrap();
     let dotdot_root = repo_both.path("sub").join("..");
@@ -1607,11 +1602,6 @@ fn init_workspace_with_ignores_writes_single_ael_section_and_round_trips() {
 
     // 2. Ignores only (no `packs` key emitted).
     let repo_ignores_only = TestRepo::non_git();
-    fs::write(
-        repo_ignores_only.path("package.json"),
-        r#"{"name": "@acme/edge-gateway"}"#,
-    )
-    .unwrap();
     let report_only = init_workspace_with_ignores(
         repo_ignores_only.root(),
         Some("edge-gateway"),
@@ -1634,11 +1624,6 @@ fn init_workspace_with_ignores_writes_single_ael_section_and_round_trips() {
 
     // 3. Empty/whitespace-only ignores + no packs omits `[ael]` entirely.
     let repo_plain = TestRepo::non_git();
-    fs::write(
-        repo_plain.path("go.mod"),
-        "module github.com/acme/kv-store\n\ngo 1.24\n",
-    )
-    .unwrap();
     let report_plain =
         init_workspace_with_ignores(repo_plain.root(), Some("kv-store"), &[], &["".to_owned()])
             .unwrap();

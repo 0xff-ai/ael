@@ -14,6 +14,8 @@ pub mod query;
 pub mod repo_files;
 pub mod resolve;
 pub mod source;
+#[cfg(feature = "test-support")]
+pub mod test_support;
 
 pub use crate::config::{
     IndexConfig, SourceRootError, SourceRootValidation, StableDigest, ValidatedSourceRoots,

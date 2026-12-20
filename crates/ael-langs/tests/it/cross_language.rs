@@ -153,20 +153,3 @@ fn extension_owners() {
     };
     assert_eq!(extension, "H");
 }
-
-#[test]
-fn build_variants_require_distinct_files_in_one_package() {
-    let mut index = ael_langs::builtins().new_index();
-    for file in ["a/bind.go", "a/bind_linux.go", "b/bind.go"] {
-        index.insert(file, "package binding\nfunc Bind() {}\n");
-    }
-    let matches: Vec<_> = index.resolve("Bind").collect();
-    assert_eq!(matches.len(), 3);
-    assert!(SymbolSpan::collapse_build_variant(&matches).is_none());
-    let local = &matches[..2];
-    assert_eq!(
-        SymbolSpan::collapse_build_variant(local).unwrap().file,
-        "a/bind.go"
-    );
-    assert!(SymbolSpan::collapse_build_variant(&[local[0], local[0]]).is_none());
-}
