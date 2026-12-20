@@ -302,7 +302,12 @@ impl core::Language for JavaLang {
     fn syntax(&self) -> &'static core::SyntaxRules {
         &core::SyntaxRules {
             comment_kinds: &["line_comment", "block_comment"],
-            label_scope_kinds: &["constructor_declaration"],
+            label_scope_kinds: &[
+                "method_declaration",
+                "constructor_declaration",
+                "compact_constructor_declaration",
+            ],
+            anonymous_scope_kinds: &["lambda_expression"],
             ..core::SyntaxRules::DEFAULT
         }
     }

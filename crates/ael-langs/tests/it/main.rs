@@ -18,3 +18,4 @@ mod schema_guard;
 mod source_set;
 #[path = "../support/mod.rs"]
 mod support;
+mod syntax_rules;

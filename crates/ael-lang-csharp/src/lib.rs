@@ -92,9 +92,14 @@ impl CSharpCxExt for core::ResolveCx<'_, CSharpLang> {
     }
 }
 
-fn extract(path: &Path, source: &str, tree: &Tree) -> (Vec<SymbolSpan>, Vec<String>) {
+fn extract(
+    path: &Path,
+    source: &str,
+    tree: &Tree,
+    syntax: &'static core::SyntaxRules,
+) -> (Vec<SymbolSpan>, Vec<String>) {
     let mut out = SpanBuilder::new(
-        &core::SyntaxRules::DEFAULT,
+        syntax,
         path,
         path_module_parts(path, META.extensions).join("::"),
         source,
@@ -334,6 +339,21 @@ impl core::Language for CSharpLang {
         &META
     }
 
+    fn syntax(&self) -> &'static core::SyntaxRules {
+        &core::SyntaxRules {
+            label_scope_kinds: &[
+                "method_declaration",
+                "constructor_declaration",
+                "destructor_declaration",
+                "operator_declaration",
+                "conversion_operator_declaration",
+                "local_function_statement",
+            ],
+            anonymous_scope_kinds: &["lambda_expression", "anonymous_method_expression"],
+            ..core::SyntaxRules::DEFAULT
+        }
+    }
+
     fn classify_path(&self, path: &RepoPath, _models: &ModelViews<'_>) -> Tier {
         if is_csharp_test_path(path.as_str()) {
             Tier::VerificationOnly
@@ -369,7 +389,7 @@ impl core::Language for CSharpLang {
         source: &str,
         tree: &Tree,
     ) -> core::Extracted<Self::FileData> {
-        let (spans, data) = extract(Path::new(file.as_str()), source, tree);
+        let (spans, data) = extract(Path::new(file.as_str()), source, tree, self.syntax());
         core::Extracted::new(spans, data)
     }
 

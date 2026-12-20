@@ -137,10 +137,15 @@ fn enclosing_scope(node: Node<'_>, source: &str) -> Option<EnclosingScope> {
     })
 }
 
-fn extract(path: &Path, source: &str, tree: &Tree) -> Vec<SymbolSpan> {
+fn extract(
+    path: &Path,
+    source: &str,
+    tree: &Tree,
+    syntax: &'static core::SyntaxRules,
+) -> Vec<SymbolSpan> {
     let is_test = is_cuda_test_path(&path.to_string_lossy());
     let mut out = SpanBuilder::new(
-        &core::SyntaxRules::DEFAULT,
+        syntax,
         path,
         path_module_parts(path, META.extensions).join("::"),
         source,
@@ -194,6 +199,14 @@ impl core::Language for CudaLang {
         &META
     }
 
+    fn syntax(&self) -> &'static core::SyntaxRules {
+        &core::SyntaxRules {
+            label_scope_kinds: &["function_definition"],
+            anonymous_scope_kinds: &["lambda_expression"],
+            ..core::SyntaxRules::DEFAULT
+        }
+    }
+
     fn classify_path(&self, path: &RepoPath, _models: &ModelViews<'_>) -> Tier {
         if is_cuda_test_path(path.as_str()) {
             Tier::VerificationOnly
@@ -232,6 +245,9 @@ impl core::Language for CudaLang {
         source: &str,
         tree: &Tree,
     ) -> core::Extracted<Self::FileData> {
-        core::Extracted::new(extract(Path::new(file.as_str()), source, tree), ())
+        core::Extracted::new(
+            extract(Path::new(file.as_str()), source, tree, self.syntax()),
+            (),
+        )
     }
 }

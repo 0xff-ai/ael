@@ -92,14 +92,19 @@ impl GdScriptCxExt for core::ResolveCx<'_, GdScriptLang> {
     }
 }
 
-fn extract(path: &Path, source: &str, tree: &Tree) -> (Vec<SymbolSpan>, Vec<String>) {
+fn extract(
+    path: &Path,
+    source: &str,
+    tree: &Tree,
+    syntax: &'static core::SyntaxRules,
+) -> (Vec<SymbolSpan>, Vec<String>) {
     let root = tree.root_node();
     let script = root
         .named_child_iter()
         .find(|n| n.kind() == "class_name_statement")
         .and_then(|n| n.field_str("name", source));
     let mut out = SpanBuilder::new(
-        &core::SyntaxRules::DEFAULT,
+        syntax,
         path,
         path_module_parts(path, META.extensions).join("::"),
         source,
@@ -173,6 +178,14 @@ impl core::Language for GdScriptLang {
         &META
     }
 
+    fn syntax(&self) -> &'static core::SyntaxRules {
+        &core::SyntaxRules {
+            label_scope_kinds: &["function_definition", "constructor_definition"],
+            anonymous_scope_kinds: &["lambda"],
+            ..core::SyntaxRules::DEFAULT
+        }
+    }
+
     fn classify_path(&self, path: &RepoPath, _models: &ModelViews<'_>) -> Tier {
         if is_gdscript_test_path(path.as_str()) {
             Tier::VerificationOnly
@@ -208,7 +221,7 @@ impl core::Language for GdScriptLang {
         source: &str,
         tree: &Tree,
     ) -> core::Extracted<Self::FileData> {
-        let (spans, data) = extract(Path::new(file.as_str()), source, tree);
+        let (spans, data) = extract(Path::new(file.as_str()), source, tree, self.syntax());
         core::Extracted::new(spans, data)
     }
 

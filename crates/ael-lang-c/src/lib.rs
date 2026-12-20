@@ -67,6 +67,13 @@ impl core::Language for CLang {
         &META
     }
 
+    fn syntax(&self) -> &'static core::SyntaxRules {
+        &core::SyntaxRules {
+            label_scope_kinds: &["function_definition"],
+            ..core::SyntaxRules::DEFAULT
+        }
+    }
+
     fn classify_path(&self, path: &RepoPath, _models: &ModelViews<'_>) -> Tier {
         if is_c_test_path(path.as_str()) {
             Tier::VerificationOnly
@@ -105,7 +112,7 @@ impl core::Language for CLang {
         source: &str,
         tree: &Tree,
     ) -> core::Extracted<Self::FileData> {
-        let (spans, includes) = extract(Path::new(file.as_str()), source, tree);
+        let (spans, includes) = extract(Path::new(file.as_str()), source, tree, self.syntax());
         core::Extracted::new(spans, includes)
     }
 
@@ -170,14 +177,14 @@ struct CExtractor<'a> {
 }
 
 impl<'a> CExtractor<'a> {
-    fn new(path: &Path, source: &'a str) -> Self {
+    fn new(path: &Path, source: &'a str, syntax: &'static core::SyntaxRules) -> Self {
         let module = path_module_parts(path, META.extensions).join("::");
         Self {
             source,
             is_header: path.extension().and_then(|e| e.to_str()) == Some("h"),
             path_is_test: is_c_test_path(&path.to_string_lossy()),
             includes: Vec::new(),
-            out: SpanBuilder::new(&core::SyntaxRules::DEFAULT, path, module, source),
+            out: SpanBuilder::new(syntax, path, module, source),
         }
     }
 
@@ -236,8 +243,13 @@ impl<'a> CExtractor<'a> {
     }
 }
 
-fn extract(path: &Path, source: &str, tree: &Tree) -> (Vec<SymbolSpan>, Vec<Include>) {
-    let mut cx = CExtractor::new(path, source);
+fn extract(
+    path: &Path,
+    source: &str,
+    tree: &Tree,
+    syntax: &'static core::SyntaxRules,
+) -> (Vec<SymbolSpan>, Vec<Include>) {
+    let mut cx = CExtractor::new(path, source, syntax);
 
     tree.root_node()
         .for_each_match(&QUERY, source, |tag, captures| {

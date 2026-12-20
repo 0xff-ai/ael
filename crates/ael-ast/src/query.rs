@@ -400,8 +400,6 @@ pub enum Visibility {
     Public,
 }
 
-const ALL_COMMENT_KINDS: &[&str] = &["comment", "line_comment", "block_comment"];
-
 #[derive(Debug, Clone)]
 #[must_use]
 pub struct DeclSpec<'a> {
@@ -608,7 +606,7 @@ impl<'a> SpanBuilder<'a> {
         let hash_kinds = *self.hash_kinds.get_or_insert_with(|| {
             HashKindIds::new(
                 &node.language(),
-                ALL_COMMENT_KINDS,
+                self.syntax.comment_kinds,
                 self.syntax.hidden_literal_kinds,
             )
         });
@@ -736,26 +734,12 @@ pub fn extract_comment_labels_from_tree(
 fn scope_node<'a>(comment: Node<'a>, syntax: &crate::core::SyntaxRules) -> Option<Node<'a>> {
     let mut anonymous_callable = None;
     for parent in comment.ancestors() {
-        match parent.kind() {
-            "function_item"
-            | "function_definition"
-            | "function_declaration"
-            | "generator_function_declaration"
-            | "method_definition"
-            | "constructor_declaration"
-            | "compact_constructor_declaration"
-            | "method_declaration" => return Some(parent),
-            kind if syntax.label_scope_kinds.contains(&kind) => return Some(parent),
-            "arrow_function"
-            | "function_expression"
-            | "generator_function"
-            | "func_literal"
-            | "closure_expression"
-                if anonymous_callable.is_none() =>
-            {
-                anonymous_callable = Some(parent);
-            }
-            _ => {}
+        let kind = parent.kind();
+        if syntax.label_scope_kinds.contains(&kind) {
+            return Some(parent);
+        }
+        if anonymous_callable.is_none() && syntax.anonymous_scope_kinds.contains(&kind) {
+            anonymous_callable = Some(parent);
         }
     }
     let mut siblings =
