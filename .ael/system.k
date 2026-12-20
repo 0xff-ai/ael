@@ -59,6 +59,7 @@ ael.Component("ael_langs") {
         ref.component("ael_ast")
         ref.component("ael_lang_c")
         ref.component("ael_lang_csharp")
+        ref.component("ael_lang_gdscript")
         ref.component("ael_lang_go")
         ref.component("ael_lang_java")
         ref.component("ael_lang_python")
@@ -81,7 +82,7 @@ impl.Bind(ref.component("ael_langs")) {
 }
 
 _lang_packs = [
-    "ael_lang_c", "ael_lang_csharp", "ael_lang_go", "ael_lang_java", "ael_lang_python", "ael_lang_rust"
+    "ael_lang_c", "ael_lang_csharp", "ael_lang_gdscript", "ael_lang_go", "ael_lang_java", "ael_lang_python", "ael_lang_rust"
     "ael_lang_solidity"
     "ael_lang_typescript"
 ]
@@ -130,6 +131,16 @@ ael.Component("ael_lang_csharp") {
 }
 
 impl.Bind(ref.component("ael_lang_csharp")) {owns = [impl.glob("crates/ael-lang-csharp/**")]}
+ael.Component("ael_lang_gdscript") {
+    title = "GDScript language pack"
+    statement = "Extracts GDScript classes, signals, methods and resource preloads and resolves Godot paths."
+    parent = ref.component("ael_langs")
+    visibility = "internal"
+    uses = [ref.component("ael_ast"), ref.component("tree_sitter")]
+    forbids = _forbid_others("ael_lang_gdscript", ["ael_project_npm"])
+}
+
+impl.Bind(ref.component("ael_lang_gdscript")) {owns = [impl.glob("crates/ael-lang-gdscript/**")]}
 
 ael.Component("ael_lang_go") {
     title = "Go language pack"
@@ -479,7 +490,7 @@ ael.Component("tree_sitter") {
 
 impl.Bind(ref.component("tree_sitter")) {
     packages = [
-        "tree-sitter", "tree-sitter-c", "tree-sitter-c-sharp", "tree-sitter-go", "tree-sitter-java"
+        "tree-sitter", "tree-sitter-c", "tree-sitter-c-sharp", "tree-sitter-gdscript", "tree-sitter-go", "tree-sitter-java"
         "tree-sitter-python", "tree-sitter-rust", "tree-sitter-solidity", "tree-sitter-typescript"
     ]
 }

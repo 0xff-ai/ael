@@ -42,6 +42,9 @@ fn features_with_and_without_workspace() {
         let cs = rows.iter().find(|r| r["id"] == "lang:csharp").unwrap();
         assert_eq!(cs["maturity"], "experimental");
         assert_eq!(cs["default_enabled"], false);
+        let gd = rows.iter().find(|r| r["id"] == "lang:gdscript").unwrap();
+        assert_eq!(gd["maturity"], "experimental");
+        assert_eq!(gd["default_enabled"], false);
         assert_eq!(rows.last().unwrap()["id"], "pack:security");
         assert_eq!(rows.last().unwrap()["enabled"], security);
     };
