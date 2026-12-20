@@ -203,7 +203,6 @@ name = "ael-lang-luau"
 version = "0.3.0"
 dependencies = [
  "ael-ast",
- "ael-testkit",
  "blake3",
  "rstest",
  "tree-sitter",

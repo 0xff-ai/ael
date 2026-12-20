@@ -13,7 +13,6 @@ tree-sitter-luau.workspace = true
 
 [dev-dependencies]
 ael-ast = { workspace = true, features = ["test-support"] }
-ael-testkit.workspace = true
 blake3.workspace = true
 rstest.workspace = true
 

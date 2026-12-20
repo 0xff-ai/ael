@@ -25,6 +25,7 @@ fn main() {
     for meta in registry.languages() {
         let id = meta.id;
         let path = probe_path(meta);
+        let deep_path = path.clone();
 
         trials.push(Trial::test(format!("syntax_rules::{id}"), move || {
             registry.assert_valid_syntax_rules_for(id);
@@ -48,7 +49,6 @@ fn main() {
             },
         ));
 
-        let deep_path = probe_path(meta);
         trials.push(Trial::test(format!("deep_ast::{id}"), move || {
             let deep = format!("{}1{}", "(".repeat(25_000), ")".repeat(25_000));
             let result = std::thread::Builder::new()

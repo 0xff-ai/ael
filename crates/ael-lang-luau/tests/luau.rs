@@ -1,7 +1,6 @@
 use std::{path::Path, sync::LazyLock};
 
 use ael_ast::{Registry, RegistryBuilder, SymbolIndex, SymbolKind::*};
-use ael_testkit::TestRepo;
 use rstest::rstest;
 
 static REGISTRY: LazyLock<Registry> = LazyLock::new(|| {
@@ -63,9 +62,7 @@ local function test_movement() end"#;
 fn luau_module_precedence() {
     let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/movement");
     REGISTRY.assert_cold_matches_incremental(&fixture);
-    let repo = TestRepo::non_git();
-    repo.copy_dir(&fixture);
-    let mut index = REGISTRY.fixture_index(repo.root());
+    let mut index = REGISTRY.fixture_index(&fixture);
     let caller = "src/systems/movement.lua";
     let candidates = [
         "src/shared/deep.luau",
@@ -76,7 +73,6 @@ fn luau_module_precedence() {
     for path in candidates {
         let import = index.file_imports(caller).next().unwrap();
         assert_eq!(index.resolve_import_targets(import), [path]);
-        repo.remove(path);
         index.remove_file(path);
     }
 }

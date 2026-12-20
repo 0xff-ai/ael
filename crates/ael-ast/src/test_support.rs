@@ -77,7 +77,7 @@ impl Registry {
             let text = String::from_utf8(bytes).expect("fixture file must be UTF-8");
             live.insert(entry.path.as_str(), &text);
         }
-        live.refresh_probes(&DirSource::new(root));
+        live.refresh_probes(&source);
 
         let live_files: Vec<_> = live.parsed_files().collect();
         let cold_files: Vec<_> = cold.parsed_files().collect();
