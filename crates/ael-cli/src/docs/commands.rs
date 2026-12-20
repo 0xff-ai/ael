@@ -1,6 +1,6 @@
 use std::fmt::Write as _;
 
-use ael_engine::render::md_cell;
+use crate::render::md_cell;
 use clap::{Arg, Command, CommandFactory as _};
 
 use crate::{Cli, EXIT_CODES};

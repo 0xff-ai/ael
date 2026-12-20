@@ -73,9 +73,13 @@ impl DependencyDto {
         owner: &EntityKey,
         local: Option<&BTreeSet<&EntityKey>>,
     ) -> BTreeMap<EntityKey, Self> {
-        let component = graph.entities[owner]
-            .as_component()
-            .expect("component owner");
+        let Some(component) = graph
+            .entities
+            .get(owner)
+            .and_then(crate::Entity::as_component)
+        else {
+            return BTreeMap::new();
+        };
         let mut edges = BTreeMap::new();
         for entry in &component.uses {
             let mut usage = DependencyUsage {

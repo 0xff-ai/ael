@@ -318,6 +318,7 @@ fn pinfile_json_roundtrip_preserves_exact_equality(tc: TestCase) {
             pinned.signatures.insert(
                 sym,
                 PinnedSignature {
+                    header_hash: None,
                     file,
                     signature_hash,
                 },

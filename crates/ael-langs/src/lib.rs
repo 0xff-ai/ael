@@ -1,0 +1,26 @@
+//! Registration of feature-enabled language packs.
+
+use std::sync::LazyLock;
+
+pub fn register_builtins(b: &mut ael_ast::RegistryBuilder) {
+    let _ = b;
+    #[cfg(feature = "lang-rust")]
+    ael_lang_rust::register(b);
+    #[cfg(feature = "lang-c")]
+    ael_lang_c::register(b);
+    #[cfg(feature = "lang-typescript")]
+    ael_lang_typescript::register(b);
+    #[cfg(feature = "lang-go")]
+    ael_lang_go::register(b);
+    #[cfg(feature = "lang-python")]
+    ael_lang_python::register(b);
+}
+
+pub fn builtins() -> &'static ael_ast::Registry {
+    static BUILTINS: LazyLock<ael_ast::Registry> = LazyLock::new(|| {
+        let mut builder = ael_ast::RegistryBuilder::new();
+        register_builtins(&mut builder);
+        builder.build()
+    });
+    &BUILTINS
+}

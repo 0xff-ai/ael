@@ -1,29 +1,32 @@
 //! Repository-wide symbol, label, import, and decoupled verification indices.
 
-use std::borrow::{Borrow, Cow};
+use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock};
 
-use anyhow::{Context, Result, ensure};
-use fs_err as fs;
+use crate::{PARALLEL_THRESHOLD, maybe_par_map};
+use anyhow::{Context, Result};
+use itertools::Itertools;
 use rayon::prelude::*;
+use rustc_hash::FxHashMap;
 
-use crate::git::{discover_repo_and_prefix, repo_source_files};
-use crate::langs::ts_resolver::{
-    TsPackageManifest, TsWorkspaceResolver, parse_pnpm_workspace_packages,
-};
-use crate::langs::typescript::{TypeScriptLang, TypeScriptModule};
-use crate::langs::{
-    c, extract_file, extract_symbols, go, language_for_id, python, rust, typescript,
-};
 use crate::model::{
-    AnchorTarget, DeclKind, ExternalImport, ImportDestination, ImportRef, ImportResolution,
-    LabelSpan, LanguageId, ResolvedImportTarget, SymbolKind, SymbolSpan,
+    AnchorTarget, ExternalImport, ImportResolution, LabelSpan, LanguageId, NamedImport,
+    SourceRootHint, SymbolSpan, TypeOnlyOrigin,
 };
-use crate::paths::{CompiledGlobSet, in_repo_scope, normalize_repo_path, supported_source};
+use crate::paths::{IgnoreFilter, in_repo_scope, normalize_repo_path};
+use crate::{CoreFileView, DirSource, LoweringCache, Registry, SourceEntry, SourceSet};
+use crate::{EffectiveConventions, EnabledLanguages, IndexConfig, RepoPath};
+use crate::{
+    core::{
+        LanguageDelta, ModelStore, ParsedFile, ProjectModelId, SlotCx, UnitInclusion,
+        discover_model_closure, root_filenames_of,
+    },
+    project_model::*,
+    resolve::*,
+};
 
-/// Mode controlling how a [`FileUpdate`] is applied to a [`SymbolIndex`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum FileUpdateMode {
     /// Insert a newly observed production source file into both the production and verification indices.
@@ -34,7 +37,6 @@ pub enum FileUpdateMode {
     Replace,
 }
 
-/// Single file change passed into [`SymbolIndex::apply_batch`].
 #[derive(Debug, Clone)]
 pub struct FileUpdate {
     pub path: String,
@@ -42,979 +44,1096 @@ pub struct FileUpdate {
     pub mode: FileUpdateMode,
 }
 
-/// Context passed into [`crate::langs::LanguageSpec::resolve_import`] for language-agnostic
-/// import target resolution without allocating per-import file sets.
-pub struct ImportResolveCtx<'a> {
-    pub from_file: &'a str,
-    pub module_path: &'a str,
-    pub index: &'a SymbolIndex,
+/// Compact lazy inverted index from lookup key to `(file_index, item_position)` in
+/// deterministic `BTreeMap` file-path order, then item order.
+struct PostingsIndex<T> {
+    files: Vec<Arc<[T]>>,
+    by_key: FxHashMap<String, Vec<(u32, u32)>>,
 }
 
-/// Keep file slices stable and materialize the whole-index view only for callers that ask for it.
-#[derive(Debug, Clone)]
+trait IndexedItem: Clone {
+    fn keys(&self) -> impl Iterator<Item = String>;
+}
+
+impl IndexedItem for SymbolSpan {
+    fn keys(&self) -> impl Iterator<Item = String> {
+        let names = if self.is_import() {
+            Vec::new()
+        } else {
+            self.anchor_suffixes()
+        };
+        names
+            .into_iter()
+            .map(|name| canonicalize_dot_lookup_key(Cow::Owned(name)).into_owned())
+    }
+}
+
+impl IndexedItem for LabelSpan {
+    fn keys(&self) -> impl Iterator<Item = String> {
+        std::iter::once(self.tag.clone())
+    }
+}
+
+/// Keep file slices stable and materialize whole-index and inverted views on demand.
 struct FileItems<T> {
-    by_file: BTreeMap<String, Vec<T>>,
+    by_file: BTreeMap<String, Arc<[T]>>,
+    names: OnceLock<PostingsIndex<T>>,
     all: OnceLock<Vec<T>>,
+}
+
+impl<T> Clone for FileItems<T> {
+    fn clone(&self) -> Self {
+        Self {
+            by_file: self.by_file.clone(),
+            names: OnceLock::new(),
+            all: OnceLock::new(),
+        }
+    }
 }
 
 impl<T> Default for FileItems<T> {
     fn default() -> Self {
         Self {
             by_file: BTreeMap::new(),
+            names: OnceLock::new(),
             all: OnceLock::new(),
         }
     }
 }
 
-impl<T: Clone> FileItems<T> {
-    fn insert(&mut self, file: String, items: Vec<T>) {
+impl<T: IndexedItem> FileItems<T> {
+    fn insert(&mut self, file: &str, items: Arc<[T]>) {
         self.all.take();
-        self.by_file.insert(file, items);
+        self.names.take();
+        self.by_file.insert(file.to_owned(), items);
     }
 
-    fn remove(&mut self, file: &str) -> Option<Vec<T>> {
+    fn remove(&mut self, file: &str) -> Option<Arc<[T]>> {
         let items = self.by_file.remove(file)?;
         self.all.take();
+        self.names.take();
         Some(items)
     }
 
-    fn file(&self, file: &str) -> &[T] {
-        self.by_file.get(file).map_or(&[], Vec::as_slice)
+    fn file(&self, path: &str) -> &[T] {
+        self.by_file
+            .get(normalize_repo_path(path).as_ref())
+            .map_or(&[], AsRef::as_ref)
     }
 
     fn all(&self) -> &[T] {
-        self.all
-            .get_or_init(|| self.by_file.values().flatten().cloned().collect())
-    }
-}
-
-/// Positions are local to each file, so a change cannot shift any other file's postings.
-#[derive(Debug, Clone, Default)]
-struct ItemNames(BTreeMap<String, BTreeMap<String, Vec<usize>>>);
-
-impl ItemNames {
-    fn insert(&mut self, key: String, file: &str, position: usize) {
-        self.0
-            .entry(key)
-            .or_default()
-            .entry(file.to_owned())
-            .or_default()
-            .push(position);
-    }
-
-    fn remove(&mut self, key: String, file: &str) {
-        if let std::collections::btree_map::Entry::Occupied(mut entry) = self.0.entry(key) {
-            entry.get_mut().remove(file);
-            if entry.get().is_empty() {
-                entry.remove();
-            }
-        }
-    }
-
-    fn resolve<'a, T: Clone>(
-        &'a self,
-        key: &str,
-        items: &'a FileItems<T>,
-    ) -> impl Iterator<Item = &'a T> + use<'a, T> {
-        self.0
-            .get(key)
-            .into_iter()
-            .flatten()
-            .flat_map(move |(file, positions)| {
-                positions
-                    .iter()
-                    .map(move |&position| &items.file(file)[position])
-            })
-    }
-
-    fn insert_spans(&mut self, file: &str, spans: &[SymbolSpan]) {
-        for (position, span) in spans
-            .iter()
-            .enumerate()
-            .filter(|(_, span)| !span.is_import())
-        {
-            for key in span_names(span) {
-                self.insert(key, file, position);
-            }
-        }
-    }
-
-    fn remove_spans(&mut self, file: &str, spans: &[SymbolSpan]) {
-        for key in spans
-            .iter()
-            .filter(|span| !span.is_import())
-            .flat_map(span_names)
-        {
-            self.remove(key, file);
-        }
-    }
-}
-
-/// Decoupled repo-wide index of verification functions (`impl.Bind.verified_by` symbols),
-/// independent of production ignore globs so `tests/**` and `benches/**` always resolve.
-#[derive(Debug, Clone, Default)]
-pub struct VerificationIndex {
-    items: FileItems<SymbolSpan>,
-    imports: FileItems<SymbolSpan>,
-    names: ItemNames,
-}
-
-impl VerificationIndex {
-    pub(crate) fn insert_spans(&mut self, file: &str, spans: &[SymbolSpan], store_imports: bool) {
-        let norm = normalize_repo_path(file);
-        if self.items.by_file.contains_key(norm.as_ref()) {
-            return;
-        }
-        let callables: Vec<_> = spans
-            .iter()
-            .filter(|span| {
-                span.as_decl()
-                    .is_some_and(|d| matches!(d.kind, DeclKind::Function | DeclKind::Method))
-            })
-            .cloned()
-            .collect();
-        self.names.insert_spans(norm.as_ref(), &callables);
-        self.items.insert(norm.as_ref().to_owned(), callables);
-        if store_imports {
-            let imports: Vec<_> = spans
-                .iter()
-                .filter(|span| span.is_import())
+        self.all.get_or_init(|| {
+            self.by_file
+                .values()
+                .flat_map(|items| items.iter())
                 .cloned()
-                .collect();
-            if !imports.is_empty() {
-                self.imports.insert(norm.into_owned(), imports);
-            }
-        }
+                .collect()
+        })
     }
 
-    fn remove(&mut self, file: &str) {
-        if let Some(spans) = self.items.remove(file) {
-            self.names.remove_spans(file, &spans);
-        }
-        self.imports.remove(file);
-    }
-
-    /// All repo-wide indexed verification callable spans in file order.
-    #[must_use]
-    pub fn spans(&self) -> &[SymbolSpan] {
-        self.items.all()
-    }
-
-    /// Structurally resolve a verification target with an optional explicit repo-relative file path.
-    #[must_use]
-    fn resolve_in(&self, file: Option<&str>, name: &str) -> Vec<&SymbolSpan> {
-        if let Some(file) = file {
-            matching_anchor(
-                self.items.file(normalize_repo_path(file).as_ref()).iter(),
-                name,
-            )
-        } else {
-            let key = canonicalize_dot_lookup_key(name);
-            matching_anchor(self.names.resolve(key.as_ref(), &self.items), name)
-        }
-    }
-}
-
-/// Cargo target classification for a Rust source file so `lib.rs` and `main.rs` within the same
-/// package never cross-resolve `crate::` re-exports.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub(crate) enum RustTargetScope {
-    Lib,
-    Bin,
-    Shared,
-}
-
-impl RustTargetScope {
-    #[must_use]
-    pub(crate) fn for_file(file: &str) -> Self {
-        if file == "src/main.rs" || file.ends_with("/src/main.rs") {
-            Self::Bin
-        } else if file == "src/lib.rs" || file.ends_with("/src/lib.rs") {
-            Self::Lib
-        } else {
-            Self::Shared
-        }
-    }
-}
-
-/// Indexed Rust `use` binding (private alias or `pub use` re-export) stored lazily for
-/// order-independent resolution against the completed [`SymbolIndex`].
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
-pub(crate) struct RustBindingEntry {
-    pub(crate) target_scope: RustTargetScope,
-    pub(crate) source_module: String,
-    pub(crate) raw_target: String,
-    pub(crate) from_file: String,
-    pub(crate) line: usize,
-    pub(crate) is_reexport: bool,
-}
-
-/// Rust modules can receive contributions from several files (including ignored barrels).
-/// Cache each merged row independently and discard only rows touched by a mutation.
-#[derive(Debug, Clone)]
-struct RoutingRow<V> {
-    files: BTreeMap<String, V>,
-    merged: OnceLock<V>,
-}
-
-impl<V> Default for RoutingRow<V> {
-    fn default() -> Self {
-        Self {
-            files: BTreeMap::new(),
-            merged: OnceLock::new(),
-        }
-    }
-}
-
-fn routing_row<'a, K: Ord + Borrow<Q>, Q: Ord + ?Sized, V: Default>(
-    rows: &'a BTreeMap<K, RoutingRow<V>>,
-    key: &Q,
-    merge: impl Fn(&mut V, &V),
-) -> Option<&'a V> {
-    let row = rows.get(key)?;
-    Some(row.merged.get_or_init(|| {
-        let mut merged = V::default();
-        for values in row.files.values() {
-            merge(&mut merged, values);
-        }
-        merged
-    }))
-}
-
-fn union<T: Clone + Ord>(out: &mut BTreeSet<T>, values: &BTreeSet<T>) {
-    out.extend(values.iter().cloned());
-}
-
-macro_rules! rust_routing_tables {
-    ($($name:ident: $key:ty => $value:ty),* $(,)?) => {
-        #[derive(Debug, Clone, Default)]
-        struct RustFileRouting {
-            $($name: BTreeMap<$key, $value>,)*
-        }
-
-        #[derive(Debug, Clone, Default)]
-        struct RustRouting {
-            $($name: BTreeMap<$key, RoutingRow<$value>>,)*
-        }
-
-        impl RustRouting {
-            fn insert(&mut self, file: &str, facts: &RustFileRouting) {
-                $(for (key, values) in &facts.$name {
-                    let row = self.$name.entry(key.clone()).or_default();
-                    row.files.insert(file.to_owned(), values.clone());
-                    row.merged.take();
-                })*
-            }
-
-            fn remove(&mut self, file: &str, facts: RustFileRouting) {
-                $(for key in facts.$name.into_keys() {
-                    let std::collections::btree_map::Entry::Occupied(mut row) = self.$name.entry(key) else {
-                        unreachable!("indexed routing row");
-                    };
-                    row.get_mut().files.remove(file);
-                    if row.get().files.is_empty() {
-                        row.remove();
-                    } else {
-                        row.get_mut().merged.take();
+    fn postings(&self) -> &PostingsIndex<T> {
+        self.names.get_or_init(|| {
+            let mut files = Vec::with_capacity(self.by_file.len());
+            let mut by_key: FxHashMap<String, Vec<(u32, u32)>> = FxHashMap::default();
+            for (file_idx, items) in self.by_file.values().enumerate() {
+                files.push(Arc::clone(items));
+                let file_idx = u32::try_from(file_idx).expect("file index fits in u32");
+                for (position, item) in items.iter().enumerate() {
+                    let position = u32::try_from(position).expect("item position fits in u32");
+                    for key in item.keys() {
+                        by_key.entry(key).or_default().push((file_idx, position));
                     }
-                })*
+                }
             }
-        }
-    };
+            PostingsIndex { files, by_key }
+        })
+    }
+
+    fn named(&self, key: &str) -> impl Iterator<Item = &T> + use<'_, T> {
+        let postings = self.postings();
+        postings
+            .by_key
+            .get(key)
+            .map_or(&[][..], Vec::as_slice)
+            .iter()
+            .map(move |&(file_idx, position)| &postings.files[file_idx as usize][position as usize])
+    }
 }
 
-rust_routing_tables! {
-    files_by_module: String => Vec<String>,
-    routing_modules: String => (),
-    crate_roots: String => Vec<String>,
-    has_lib_root: String => (),
-    root_mod_decls: (String, RustTargetScope) => BTreeSet<String>,
-    file_idents: String => BTreeSet<String>,
-    inline_modules: String => BTreeSet<String>,
-    routing_decls: (String, String) => BTreeSet<RustTargetScope>,
-    bindings: (String, String) => Vec<RustBindingEntry>,
-    reexport_names_by_mod: String => BTreeSet<String>,
-    globs: String => Vec<RustBindingEntry>,
+impl FileItems<SymbolSpan> {
+    fn resolve(&self, name: &str) -> Vec<&SymbolSpan> {
+        matching_anchor(
+            self.named(&canonicalize_dot_lookup_key(Cow::Borrowed(name))),
+            name,
+        )
+    }
 }
 
-/// Source symbols indexed by repository-relative file and anchor name, with decoupled
-/// repo-wide verification-target indexing, `@ael-label` comment indexing, and
-/// language-agnostic import target resolution.
-#[derive(Debug, Clone, Default)]
+#[derive(Clone)]
+struct IndexedSource {
+    lowered: ParsedFile,
+    // Preserve the requested scope even when a manifest temporarily hides this file.
+    base_tier: Tier,
+}
+
+// Queries made after the source borrow ends can introduce new dependencies.
+// Each clone owns its pending requests so a query cannot mutate another snapshot.
+#[derive(Default)]
+struct PendingProbes(Mutex<BTreeSet<String>>);
+
+impl Clone for PendingProbes {
+    fn clone(&self) -> Self {
+        Self(Mutex::new(self.0.lock().unwrap().clone()))
+    }
+}
+
+/// Production symbols and labels plus verification callables across both tiers.
+#[derive(Clone)]
 pub struct SymbolIndex {
+    effective_conventions: OnceLock<EffectiveConventions>,
+    enabled_languages: EnabledLanguages,
+    raw: bool,
+    source_roots: BTreeMap<LanguageId, Vec<RepoPath>>,
+    missing_source_roots: BTreeMap<LanguageId, Vec<RepoPath>>,
     pub(crate) workspace_root: Option<PathBuf>,
     indexed_languages: BTreeSet<LanguageId>,
     language_counts: BTreeMap<LanguageId, usize>,
     spans: FileItems<SymbolSpan>,
-    by_name: ItemNames,
-    rust: RustRouting,
-    rust_files: BTreeMap<String, RustFileRouting>,
-    pub(crate) ts_modules: BTreeMap<String, TypeScriptModule>,
-    pub(crate) ts_package_manifests: BTreeMap<String, TsPackageManifest>,
-    pub(crate) ts_configs: BTreeMap<String, String>,
-    pub(crate) pnpm_workspace_globs: Option<Vec<String>>,
-    ts_resolver: OnceLock<Arc<TsWorkspaceResolver>>,
-    go_modules: BTreeMap<String, go::GoManifest>,
-    /// `go.work` files by directory.
-    go_workspaces: BTreeMap<String, go::GoWork>,
-    pub(crate) python_modules: BTreeMap<String, python::PythonModule>,
-    pub(crate) go_files: BTreeMap<String, go::GoFile>,
-    /// Directories holding a `pyproject.toml`, each the import root of one Python project.
-    python_projects: BTreeSet<String>,
-    /// The projects providing each top-level Python name, built on first use.
-    python_providers: OnceLock<BTreeMap<String, BTreeSet<(String, String)>>>,
-    pub(crate) c_includes: BTreeMap<String, Vec<c::Include>>,
-    verification: VerificationIndex,
+    registry: &'static Registry,
+    pub(crate) models: ModelStore,
+    slots: BTreeMap<LanguageId, Box<dyn crate::core::registry::LangSlot>>,
+    sources: BTreeMap<String, IndexedSource>,
+    ignore: IgnoreFilter,
+    probes: BTreeMap<String, ProbeStatus>,
+    pending_probes: Option<PendingProbes>,
+    batching: bool,
+    production_dirty: bool,
+    source_issues: Vec<LowerIssue>,
+    input_digests: BTreeMap<String, blake3::Hash>,
+    verification: FileItems<SymbolSpan>,
+    verification_imports: BTreeMap<String, Vec<SymbolSpan>>,
+    by_basename: OnceLock<std::collections::HashMap<String, Vec<String>>>,
     labels: FileItems<LabelSpan>,
-    labels_by_tag: ItemNames,
+}
+
+impl std::fmt::Debug for SymbolIndex {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("SymbolIndex")
+            .field("indexed_languages", &self.indexed_languages)
+            .field("language_counts", &self.language_counts)
+            .finish_non_exhaustive()
+    }
 }
 
 impl SymbolIndex {
-    /// Set the checkout path used to interpret absolute imports against indexed files.
-    /// The caller can supply a canonical root without consulting the filesystem here.
-    pub fn set_workspace_root(&mut self, root: impl Into<PathBuf>) {
-        self.workspace_root = Some(root.into());
+    pub const fn registry(&self) -> &'static Registry {
+        self.registry
     }
 
-    /// Index live source files and their enclosing package manifests.
-    #[must_use]
-    pub fn build(repo_root: &Path, ignore_paths: &[String]) -> Self {
-        let mut index = Self::for_checkout(repo_root);
-        let ignore_set = CompiledGlobSet::compile(ignore_paths);
-        let files = Self::source_inputs(repo_root);
-        if files.len() <= 1 {
-            for file in &files {
-                if let Ok(bytes) = fs::read(repo_root.join(file)) {
-                    index.insert_discovered_file(
-                        file,
-                        &String::from_utf8_lossy(&bytes),
-                        &ignore_set,
-                    );
+    pub fn probe(&self, path: &str) -> ProbeStatus {
+        if self.has_indexed(path) {
+            return ProbeStatus::Enumerated;
+        }
+        if let Some(pending) = &self.pending_probes {
+            pending.0.lock().unwrap().insert(path.to_owned());
+        }
+        let fallback = if self.pending_probes.is_some() {
+            ProbeStatus::Unavailable
+        } else {
+            ProbeStatus::Absent
+        };
+        self.probes.get(path).copied().unwrap_or(fallback)
+    }
+
+    pub fn new(registry: &'static Registry) -> Self {
+        let ids = registry.languages().map(|meta| meta.id).collect();
+        Self::empty(
+            registry,
+            EnabledLanguages {
+                catalog: registry.select(ids).unwrap(),
+            },
+        )
+    }
+
+    fn empty(registry: &'static Registry, enabled_languages: EnabledLanguages) -> Self {
+        Self {
+            registry,
+            models: registry.new_models(),
+            effective_conventions: OnceLock::new(),
+            slots: registry.new_slots(),
+            enabled_languages,
+            raw: true,
+            source_roots: Default::default(),
+            missing_source_roots: Default::default(),
+            workspace_root: Default::default(),
+            indexed_languages: Default::default(),
+            language_counts: Default::default(),
+            sources: Default::default(),
+            ignore: Default::default(),
+            probes: Default::default(),
+            pending_probes: None,
+            batching: false,
+            production_dirty: false,
+            source_issues: Vec::new(),
+            input_digests: Default::default(),
+            spans: Default::default(),
+            verification: Default::default(),
+            verification_imports: Default::default(),
+            by_basename: Default::default(),
+            labels: Default::default(),
+        }
+    }
+
+    /// Policy for this snapshot, independent of routing fingerprints and cached source facts.
+    pub fn conventions(&self) -> &EffectiveConventions {
+        self.effective_conventions.get_or_init(|| {
+            EffectiveConventions::for_languages(
+                &self.enabled_languages,
+                self.models.conventions(self.enabled_models()),
+            )
+        })
+    }
+
+    /// Load policy inputs for initialization without lowering any source files.
+    pub fn manifests_only_in(root: &Path, registry: &'static Registry) -> (Self, crate::RepoFiles) {
+        let config = &registry.default_config();
+        Self::manifests_from_source(
+            &DirSource::with_schema(root, registry.schema().clone()),
+            config,
+            registry,
+        )
+        .unwrap_or_else(|error| {
+            let mut index = Self::for_checkout(root, config, registry);
+            index.record_source_error(root, &error);
+            (index, crate::RepoFiles::default())
+        })
+    }
+
+    /// Discover policy inputs and assets in the same snapshot without lowering code.
+    pub fn manifests_from_source(
+        source: &dyn SourceSet,
+        config: &IndexConfig,
+        registry: &'static Registry,
+    ) -> Result<(Self, crate::RepoFiles)> {
+        let mut index = Self::checkout(source.workspace_root(), config, registry);
+        let entries = index.load_manifests(source)?;
+        let files =
+            crate::RepoFiles::from_paths(entries.into_iter().map(|entry| entry.path.to_string()));
+        Ok((index, files))
+    }
+
+    pub fn project_name(&self) -> Option<String> {
+        self.models.project_name(self.enabled_models())
+    }
+
+    /// Probe only root manifests when the worktree inventory excludes ignored files.
+    pub fn root_project_name_in(source: &DirSource, registry: &'static Registry) -> Option<String> {
+        let mut index = Self::new(registry);
+        for name in root_filenames_of(&registry.schema().manifests) {
+            let entry = SourceEntry {
+                path: RepoPath::new(name),
+                content: None,
+            };
+            if let Ok(bytes) = source.read(&entry) {
+                index.models.insert_manifest(
+                    index.enabled_languages.catalog.enabled_models(),
+                    entry.path,
+                    bytes.into(),
+                );
+            }
+        }
+        index.project_name()
+    }
+
+    /// Resolver search directories in manifest order, including missing directories.
+    pub fn source_roots(&self) -> &BTreeMap<LanguageId, Vec<RepoPath>> {
+        &self.source_roots
+    }
+
+    /// Configured directories absent from the snapshot that supplied this index.
+    pub fn missing_source_roots(&self) -> &BTreeMap<LanguageId, Vec<RepoPath>> {
+        &self.missing_source_roots
+    }
+
+    /// Install validated search paths without probing a filesystem for an in-memory index.
+    pub fn set_source_roots(&mut self, roots: &crate::ValidatedSourceRoots) {
+        if !self.raw {
+            roots.assert_enabled(&self.enabled_languages);
+        }
+        self.source_roots = roots.to_map();
+        self.missing_source_roots.clear();
+    }
+
+    fn missing_directories<E>(
+        source_roots: &BTreeMap<LanguageId, Vec<RepoPath>>,
+        mut exists: impl FnMut(&RepoPath) -> Result<bool, E>,
+    ) -> Result<BTreeMap<LanguageId, Vec<RepoPath>>, E> {
+        let mut missing = BTreeMap::<_, Vec<_>>::new();
+        for (resolver, roots) in source_roots {
+            for root in roots {
+                if root.as_str() != "." && !exists(root)? {
+                    missing.entry(*resolver).or_default().push(root.clone());
                 }
             }
-            return index;
         }
-        let prepared: Vec<_> = files
-            .par_iter()
-            .filter_map(|file| {
-                let bytes = fs::read(repo_root.join(file)).ok()?;
-                let source = String::from_utf8_lossy(&bytes);
-                prepare_discovered_file(file, &source, &ignore_set)
-            })
-            .collect();
-        for item in prepared {
-            index.insert_prepared(item, false);
+        Ok(missing)
+    }
+
+    /// Validate every directory before changing either the configured or missing roots.
+    pub fn refresh_source_roots(
+        &mut self,
+        source: &dyn SourceSet,
+        roots: &crate::ValidatedSourceRoots,
+    ) -> Result<bool> {
+        let configured = roots.to_map();
+        let missing = Self::missing_directories(&configured, |path| source.dir_exists(path))?;
+        let changed = self.missing_source_roots != missing || self.source_roots != configured;
+        if changed {
+            self.set_source_roots(roots);
+            self.missing_source_roots = missing;
+        }
+        Ok(changed)
+    }
+
+    pub fn build_with_registry(
+        repo_root: &Path,
+        config: &IndexConfig,
+        registry: &'static Registry,
+    ) -> Self {
+        let source = DirSource::with_schema(repo_root, registry.schema().clone());
+        let mut index = Self::checkout(source.workspace_root(), config, registry);
+        // Keep readable search roots even if another root cannot be inspected.
+        index.missing_source_roots = Self::missing_directories(&index.source_roots, |root| {
+            Ok::<_, std::convert::Infallible>(source.dir_exists(root).unwrap_or_else(|error| {
+                index.source_issues.push(LowerIssue {
+                    file: root.clone(),
+                    message: format!("{error:#}"),
+                });
+                false
+            }))
+        })
+        .unwrap();
+        if let Err(error) = index.load_inputs(&source, None) {
+            index.record_source_error(repo_root, &error);
         }
         index
     }
 
-    /// Parse a batch of [`FileUpdate`]s in parallel and insert them deterministically in input order.
-    pub fn apply_batch(&mut self, updates: &[FileUpdate]) {
-        if updates.len() <= 1 {
-            for update in updates {
-                let source = String::from_utf8_lossy(&update.bytes);
-                match update.mode {
-                    FileUpdateMode::Replace => self.replace_file(&update.path, &source),
-                    FileUpdateMode::InsertProduction => self.insert(&update.path, &source),
-                    FileUpdateMode::InsertVerificationOnly => {
-                        self.insert_verification_only(&update.path, &source);
-                    }
-                }
-            }
-            return;
-        }
-        let prepared: Vec<_> = updates
-            .par_iter()
-            .filter_map(|update| {
-                let source = String::from_utf8_lossy(&update.bytes);
-                let (effective_production, is_replace) = match update.mode {
-                    FileUpdateMode::Replace => (
-                        self.contains_file(&update.path)
-                            || !self.verification.items.by_file.contains_key(&update.path),
-                        true,
-                    ),
-                    FileUpdateMode::InsertProduction => (true, false),
-                    FileUpdateMode::InsertVerificationOnly => (false, false),
-                };
-                prepare_with_scope(&update.path, &source, effective_production)
-                    .map(|item| (item, is_replace))
-            })
-            .collect();
-        for (item, replace) in prepared {
-            self.insert_prepared(item, replace);
-        }
+    fn record_source_error(&mut self, root: &Path, error: &anyhow::Error) {
+        self.source_issues.push(LowerIssue {
+            file: RepoPath::new("."),
+            message: format!("cannot index {}: {error:#}", root.display()),
+        });
     }
 
-    fn for_checkout(repo_root: &Path) -> Self {
-        Self {
-            workspace_root: std::path::absolute(repo_root).ok(),
-            ..Self::default()
-        }
+    /// Publish an index only after all selected entries and directory probes succeed.
+    pub fn build_from_source(
+        source: &dyn SourceSet,
+        config: &IndexConfig,
+        registry: &'static Registry,
+        cache: Option<&LoweringCache>,
+    ) -> Result<Self> {
+        let mut index = Self::checkout(source.workspace_root(), config, registry);
+        index.missing_source_roots =
+            Self::missing_directories(&index.source_roots, |root| source.dir_exists(root))?;
+        index.load_inputs(source, cache)?;
+        Ok(index)
     }
 
-    /// Discover live source paths and the manifests that affect their import resolution.
-    #[must_use]
-    pub fn source_inputs(repo_root: &Path) -> Vec<String> {
-        let mut files = repo_source_files(repo_root);
-        let mut manifests = Vec::new();
-        let mut visited = BTreeSet::new();
-        for file in &files {
-            let path = Path::new(file);
-            match LanguageId::from_path(path) {
-                Some(LanguageId::TypeScript) => {
-                    for dir in path
-                        .ancestors()
-                        .skip(1)
-                        .take_while(|dir| visited.insert(("ts", *dir)))
-                    {
-                        let pkg_manifest = dir.join("package.json");
-                        if fs::symlink_metadata(repo_root.join(&pkg_manifest))
-                            .is_ok_and(|meta| meta.is_file())
-                        {
-                            manifests.push(
-                                pkg_manifest
-                                    .into_os_string()
-                                    .into_string()
-                                    .expect("UTF-8 source path"),
-                            );
-                        }
-                        if dir.as_os_str().is_empty()
-                            && fs::symlink_metadata(repo_root.join("pnpm-workspace.yaml"))
-                                .is_ok_and(|meta| meta.is_file())
-                        {
-                            manifests.push("pnpm-workspace.yaml".to_owned());
-                        }
-                        if let Ok(entries) = fs::read_dir(repo_root.join(dir)) {
-                            let mut tsconfigs: Vec<String> = entries
-                                .filter_map(Result::ok)
-                                .filter_map(|entry| {
-                                    let file_name = entry.file_name();
-                                    let name = file_name.to_str()?;
-                                    if !is_ts_config_filename(name) {
-                                        return None;
-                                    }
-                                    entry.file_type().ok().filter(|ft| ft.is_file())?;
-                                    dir.join(name).into_os_string().into_string().ok()
-                                })
-                                .collect();
-                            tsconfigs.sort();
-                            manifests.extend(tsconfigs);
-                        }
-                    }
-                }
-                Some(LanguageId::Go) => {
-                    for name in ["go.mod", "go.work"] {
-                        for dir in path
-                            .ancestors()
-                            .skip(1)
-                            .take_while(|dir| visited.insert((name, *dir)))
-                        {
-                            let manifest = dir.join(name);
-                            if fs::symlink_metadata(repo_root.join(&manifest))
-                                .is_ok_and(|meta| meta.is_file())
-                            {
-                                manifests.push(
-                                    manifest
-                                        .into_os_string()
-                                        .into_string()
-                                        .expect("UTF-8 source path"),
-                                );
-                            }
-                        }
-                    }
-                }
-                Some(LanguageId::Python) => {
-                    for dir in path
-                        .ancestors()
-                        .skip(1)
-                        .take_while(|dir| visited.insert(("pyproject.toml", *dir)))
-                    {
-                        let manifest = dir.join("pyproject.toml");
-                        if fs::symlink_metadata(repo_root.join(&manifest))
-                            .is_ok_and(|meta| meta.is_file())
-                        {
-                            manifests.push(
-                                manifest
-                                    .into_os_string()
-                                    .into_string()
-                                    .expect("UTF-8 source path"),
-                            );
-                        }
-                    }
-                }
-                _ => continue,
+    fn load_inputs(&mut self, source: &dyn SourceSet, cache: Option<&LoweringCache>) -> Result<()> {
+        let registry = self.registry;
+        let entries = self.load_manifests(source)?;
+        let prepare = |entry: &SourceEntry| -> Result<Option<PreparedInput>> {
+            let mode = FileUpdateMode::InsertProduction;
+            if !self.is_enabled_source(&entry.path)
+                || self.input_digests.contains_key(entry.path.as_str())
+            {
+                return Ok(None);
             }
-        }
-        files.extend(manifests);
-        files
-    }
-
-    fn insert_discovered_file(&mut self, file: &str, source: &str, ignore_set: &CompiledGlobSet) {
-        if !ignore_set.is_match(file) || manifest_name(file).is_some() {
-            self.insert(file, source);
-        } else {
-            self.insert_verification_only(file, source);
-        }
-    }
-
-    fn insert_manifest(&mut self, file: &str, source: &str) -> bool {
-        let dir = file.rsplit_once('/').map_or("", |(dir, _)| dir);
-        match manifest_name(file) {
-            Some("package.json") => self.insert_package_json(file, source),
-            Some("pnpm-workspace.yaml") => {
-                if !file.contains('/') {
-                    self.pnpm_workspace_globs = Some(parse_pnpm_workspace_packages(source));
-                    self.ts_resolver.take();
-                }
-            }
-            Some("go.mod") => {
-                self.go_modules
-                    .insert(dir.to_owned(), go::GoManifest::parse(source));
-            }
-            Some("go.work") => {
-                self.go_workspaces
-                    .insert(dir.to_owned(), go::GoWork::parse(source));
-            }
-            Some("pyproject.toml") => {
-                self.python_projects.insert(dir.to_owned());
-                self.python_providers.take();
-            }
-            Some(name) if is_ts_config_filename(name) => {
-                self.ts_configs.insert(file.to_owned(), source.to_owned());
-                self.ts_resolver.take();
-            }
-            _ => return false,
-        }
-        true
-    }
-
-    pub(crate) fn go_module_for(&self, file: &str) -> Option<(&str, &go::GoManifest)> {
-        nearest(&self.go_modules, file)
-    }
-
-    pub(crate) fn go_package_files<'a>(&'a self, dir: &'a str) -> impl Iterator<Item = &'a str> {
-        let prefix = if dir.is_empty() {
-            String::new()
-        } else {
-            format!("{dir}/")
+            let lowered = match cache {
+                Some(cache) => cache.lower(registry, &entry.path, entry.content, || {
+                    entry.read_verified(source)
+                })?,
+                None => registry.lower(&entry.path, &entry.read_verified(source)?),
+            };
+            Ok(lowered.map(|value| PreparedInput::Source(value, mode)))
         };
-        self.spans
-            .by_file
-            .range(prefix.clone()..)
-            .map(|(file, _)| file.as_str())
-            .take_while(move |file| file.starts_with(&prefix))
-            .filter(move |file| {
-                let (parent, name) = file.rsplit_once('/').unwrap_or(("", file));
-                parent == dir && name.ends_with(".go") && !name.ends_with("_test.go")
-            })
+        let prepared = maybe_par_map(&entries, |entry| {
+            prepare(entry).with_context(|| format!("loading {}", entry.path))
+        })
+        .into_iter()
+        .collect::<Result<Vec<_>>>()?;
+        self.insert_batch(prepared.into_iter().flatten().collect());
+        self.refresh_probes(source);
+        Ok(())
     }
 
-    pub(crate) fn insert_package_json(&mut self, file: &str, source: &str) {
-        let dir = file.rsplit_once('/').map_or("", |(dir, _)| dir);
-        self.ts_package_manifests
-            .insert(dir.to_owned(), TsPackageManifest::parse(source));
-        self.ts_resolver.take();
+    /// Exact file bytes consumed by this generation, including routing manifests.
+    pub fn input_digests(&self) -> &BTreeMap<String, blake3::Hash> {
+        &self.input_digests
     }
 
-    /// True if both indexes observed identical TypeScript/JavaScript package and workspace manifests.
-    #[must_use]
-    pub fn has_same_ts_package_types(&self, other: &Self) -> bool {
-        self.ts_package_manifests == other.ts_package_manifests
-            && self.pnpm_workspace_globs == other.pnpm_workspace_globs
-            && self.ts_configs == other.ts_configs
+    /// Revalidate prior observations and discover dependencies on new resolution branches.
+    pub fn refresh_probes(&mut self, source: &dyn SourceSet) -> bool {
+        let mut paths = self
+            .pending_probes
+            .take()
+            .unwrap_or_default()
+            .0
+            .into_inner()
+            .unwrap();
+        let file_candidates = |spans: &Arc<[SymbolSpan]>| {
+            let mut local = Vec::new();
+            for span in spans.iter().filter(|span| span.is_import()) {
+                if let Some(import) = span.import_ref()
+                    && let Some(slot) = self.slots.get(&import.language)
+                {
+                    local.extend(slot.probe_candidates(self.view(import.language), span));
+                }
+            }
+            local
+        };
+        if self.spans.by_file.len() >= PARALLEL_THRESHOLD {
+            let discovered: Vec<_> = self
+                .spans
+                .by_file
+                .par_iter()
+                .map(|(_, spans)| file_candidates(spans))
+                .collect();
+            for batch in discovered {
+                paths.extend(batch);
+            }
+        } else {
+            for spans in self.spans.by_file.values() {
+                paths.extend(file_candidates(spans));
+            }
+        }
+        let previous = std::mem::take(&mut self.probes);
+        paths.retain(|path| !self.has_indexed(path));
+        let probe = |path: String| {
+            let status = source.probe(&RepoPath::new(&path));
+            (path, status)
+        };
+        if paths.len() >= PARALLEL_THRESHOLD {
+            self.probes.par_extend(paths.into_par_iter().map(probe));
+        } else {
+            self.probes.extend(paths.into_iter().map(probe));
+        }
+        self.pending_probes = Some(PendingProbes::default());
+        previous != self.probes
     }
 
-    /// True if both indexes observed identical Go module and replacement routing metadata.
-    #[must_use]
-    pub fn has_same_go_modules(&self, other: &Self) -> bool {
-        self.go_modules == other.go_modules
-            && self.go_workspaces == other.go_workspaces
-            && self.workspace_root == other.workspace_root
+    /// Prepare updates in parallel, then apply manifests before sources in stable input order.
+    pub fn apply_batch(&mut self, updates: &[FileUpdate]) {
+        self.apply_batch_with_cache(updates, None);
     }
 
-    /// The `go.work` nearest above `file`, with its directory.
-    pub(crate) fn go_workspace_for(&self, file: &str) -> Option<(&str, &go::GoWork)> {
-        nearest(&self.go_workspaces, file)
-    }
-
-    /// The `go.mod` in `dir`, if any.
-    pub(crate) fn go_module_at(&self, dir: &str) -> Option<&go::GoManifest> {
-        self.go_modules.get(dir)
-    }
-
-    /// True if both indexes observed the same Python project roots.
-    #[must_use]
-    pub fn has_same_python_projects(&self, other: &Self) -> bool {
-        self.python_projects == other.python_projects
-    }
-
-    /// The Python project directory enclosing `file`, the nearest one holding a `pyproject.toml`.
-    pub(crate) fn python_project_for(&self, file: &str) -> Option<&str> {
-        enclosing_dirs(file).find_map(|dir| self.python_projects.get(dir).map(String::as_str))
-    }
-
-    /// The `(project, root)` pairs whose root holds a top-level Python module or package named
-    /// `name`, in path order.
-    pub(crate) fn python_providers(&self, name: &str) -> impl Iterator<Item = (&str, &str)> {
-        self.python_providers
-            .get_or_init(|| python::project_providers(self))
-            .get(name)
+    pub fn apply_batch_with_cache(
+        &mut self,
+        updates: &[FileUpdate],
+        cache: Option<&LoweringCache>,
+    ) {
+        let inputs: BTreeMap<_, _> = updates
+            .iter()
+            .map(|u| (RepoPath::manifest_key(&u.path), &u.bytes))
+            .collect();
+        let bases = discover_model_closure(
+            self.enabled_models(),
+            inputs.keys(),
+            |id, path| self.models.matches(id, path),
+            |id, path, bytes| self.models.references(id, path, bytes),
+            |p| Ok::<_, std::convert::Infallible>(inputs[p].clone()),
+        )
+        .unwrap();
+        let prepare = |update: &FileUpdate| {
+            if bases.contains_key(update.path.as_str()) {
+                return Some(PreparedInput::Manifest {
+                    file: RepoPath::manifest_key(&update.path),
+                    bytes: Arc::from(update.bytes.as_slice()),
+                });
+            }
+            self.prepare_update(&update.path, &update.bytes, update.mode, cache)
+        };
+        let prepared = maybe_par_map(updates, prepare)
             .into_iter()
             .flatten()
-            .map(|(project, root)| (project.as_str(), root.as_str()))
+            .collect();
+        self.insert_batch(prepared);
     }
 
-    /// Every directory holding an indexed `pyproject.toml`, in path order; `""` is the root.
-    pub fn python_projects(&self) -> impl Iterator<Item = &str> {
-        self.python_projects.iter().map(String::as_str)
+    // Stable ordering preserves repeated updates to one path while publishing each
+    // source against the complete manifest snapshot, regardless of discovery order.
+    fn insert_batch(&mut self, mut prepared: Vec<PreparedInput>) {
+        prepared.sort_by_key(|item| !matches!(item, PreparedInput::Manifest { .. }));
+        self.publish(prepared);
+    }
+
+    pub fn for_checkout(
+        repo_root: &Path,
+        config: &IndexConfig,
+        registry: &'static Registry,
+    ) -> Self {
+        Self::checkout(std::path::absolute(repo_root).ok(), config, registry)
+    }
+
+    fn checkout(
+        workspace_root: Option<PathBuf>,
+        config: &IndexConfig,
+        registry: &'static Registry,
+    ) -> Self {
+        Self {
+            ignore: config.ignore.clone(),
+            raw: false,
+            source_roots: config.source_roots().to_map(),
+            workspace_root,
+            ..Self::empty(registry, config.languages().clone())
+        }
+    }
+
+    /// Whether a path can be a source in this revision, even before the file exists.
+    pub fn is_enabled_source(&self, file: &str) -> bool {
+        in_repo_scope(file)
+            && self
+                .enabled_languages
+                .catalog
+                .for_path(Path::new(file))
+                .is_some()
+    }
+
+    fn enabled_models(&self) -> &BTreeSet<ProjectModelId> {
+        self.enabled_languages.catalog.enabled_models()
+    }
+
+    fn load_manifests(&mut self, source: &dyn SourceSet) -> Result<Vec<SourceEntry>> {
+        let entries = source.entries()?;
+        let manifests = self.discover_manifests(source, &entries)?;
+        self.publish(
+            manifests
+                .into_iter()
+                .map(|(file, bytes)| PreparedInput::Manifest { file, bytes }),
+        );
+        Ok(entries)
+    }
+
+    fn discover_manifests(
+        &self,
+        source: &dyn SourceSet,
+        entries: &[SourceEntry],
+    ) -> Result<ManifestSet> {
+        let candidates: BTreeMap<_, _> = entries.iter().map(|e| (&e.path, e)).collect();
+        let mut files = ManifestSet::new();
+        discover_model_closure(
+            self.enabled_models(),
+            candidates.keys().copied(),
+            |id, path| self.models.matches(id, path),
+            |id, path, bytes| self.models.references(id, path, bytes),
+            |path| {
+                let bytes = candidates[path].read_verified(source)?;
+                files.insert(path.clone(), Arc::from(bytes.as_slice()));
+                Ok::<_, anyhow::Error>(bytes)
+            },
+        )?;
+        Ok(files)
+    }
+
+    pub fn source_inputs_from_source(
+        source: &dyn SourceSet,
+        config: &IndexConfig,
+        registry: &'static Registry,
+    ) -> Result<Vec<String>> {
+        let index = Self::checkout(source.workspace_root(), config, registry);
+        let entries = source.entries()?;
+        let manifests = index.discover_manifests(source, &entries)?;
+        Ok(entries
+            .into_iter()
+            .filter(|e| index.is_enabled_source(&e.path) || manifests.contains_key(&e.path))
+            .map(|e| e.path.to_string())
+            .collect())
+    }
+
+    pub fn manifest_issues(&self) -> impl Iterator<Item = &ManifestIssue> {
+        self.models.issues(self.enabled_models())
+    }
+
+    pub fn same_model_state(&self, other: &Self) -> bool {
+        self.workspace_root == other.workspace_root
+            && self.enabled_models() == other.enabled_models()
+            && self
+                .enabled_models()
+                .iter()
+                .all(|&id| self.models.fingerprint(id) == other.models.fingerprint(id))
+    }
+
+    pub fn build_units(&self) -> Vec<CoreBuildUnit> {
+        self.models
+            .build_units(self.enabled_models())
+            .into_iter()
+            .filter(|u| {
+                u.inclusion == UnitInclusion::Always || {
+                    let prefix = format!("{}/", u.root);
+                    self.spans
+                        .by_file
+                        .range(prefix.clone()..)
+                        .next()
+                        .is_some_and(|(file, _)| file.starts_with(&prefix))
+                }
+            })
+            .collect()
+    }
+
+    pub fn file_flags(&self, file: &str) -> Option<FileFlags> {
+        self.sources.get(file).map(|source| source.lowered.flags)
     }
 
     /// Whether `file` declares itself generated, as Go's `// Code generated ... DO NOT EDIT.`
     /// header does. A generated file is still owned, checked and anchorable.
-    #[must_use]
     pub fn is_generated(&self, file: &str) -> bool {
-        self.go_files
-            .get(file)
-            .is_some_and(|go_file| go_file.generated)
+        self.file_flags(file)
+            .is_some_and(|f| f.contains(FileFlags::GENERATED))
     }
 
-    /// Every directory holding an indexed `go.mod` that names its module, with that module path,
-    /// in path order; `""` is the root.
-    pub fn go_modules(&self) -> impl Iterator<Item = (&str, &str)> {
-        self.go_modules
-            .iter()
-            .filter_map(|(dir, manifest)| Some((dir.as_str(), manifest.module_path()?)))
+    /// Compare routing inputs independently of lazy cache population.
+    pub fn same_state(&self, before: &Self) -> bool {
+        std::ptr::eq(self, before)
+            || (std::ptr::eq(self.registry, before.registry)
+                && self.source_issues.is_empty()
+                && before.source_issues.is_empty()
+                && self.enabled_languages == before.enabled_languages
+                && self.source_roots == before.source_roots
+                && self.missing_source_roots == before.missing_source_roots
+                && self.ignore == before.ignore
+                && self.input_digests == before.input_digests
+                && self.same_model_state(before)
+                && self.labels.by_file == before.labels.by_file
+                && self.verification_imports == before.verification_imports
+                && self.sources.iter().all(|(path, item)| {
+                    before.sources.get(path).is_some_and(|other| {
+                        item.base_tier == other.base_tier
+                            && item.lowered.flags == other.lowered.flags
+                            && item.lowered.issues == other.lowered.issues
+                    })
+                })
+                && self.probes == before.probes
+                && self.workspace_root == before.workspace_root
+                && self.spans.by_file == before.spans.by_file
+                && self.verification.by_file == before.verification.by_file
+                && self.slots.len() == before.slots.len()
+                && self.slots.iter().all(|(id, slot)| {
+                    before
+                        .slots
+                        .get(id)
+                        .is_some_and(|other| slot.same(other.as_ref()))
+                }))
     }
 
-    pub(crate) fn file_is_esm_package(&self, file: &str) -> bool {
-        nearest(&self.ts_package_manifests, file).is_some_and(|(_, manifest)| manifest.is_esm)
+    fn resolver_for(&self, file: &str) -> Option<LanguageId> {
+        self.enabled_languages.catalog.for_path(Path::new(file))
+    }
+    fn view(&self, id: LanguageId) -> SlotCx<'_> {
+        SlotCx {
+            models: &self.models,
+            files: self,
+            roots: self.source_roots.get(&id).map_or(&[], Vec::as_slice),
+            checkout_root: self.workspace_root.as_deref(),
+        }
     }
 
-    pub(crate) fn resolve_ts_workspace_specifier(
+    // Include untracked and verification-only providers, even when a byte edit leaves
+    // all public spans unchanged. A tier change takes precedence over a simultaneous edit.
+    fn file_changes(
         &self,
-        from_file: &str,
-        specifier: &str,
-        type_only: bool,
-    ) -> Option<String> {
-        if self.ts_package_manifests.is_empty()
-            && self.ts_configs.is_empty()
-            && self.pnpm_workspace_globs.is_none()
-        {
-            return None;
-        }
-        let resolver = self.ts_resolver.get_or_init(|| {
-            let files = self
-                .spans
-                .by_file
-                .keys()
-                .chain(self.ts_modules.keys())
-                .map(String::as_str);
-            Arc::new(TsWorkspaceResolver::new(
-                files,
-                &self.ts_package_manifests,
-                &self.ts_configs,
-                self.pnpm_workspace_globs.as_deref(),
-            ))
-        });
-        let resolved = resolver.resolve(from_file, specifier, type_only)?;
-        (self.contains_file(&resolved) || self.ts_modules.contains_key(&resolved))
-            .then_some(resolved)
-    }
-
-    /// Index source files and package metadata at a Git `revision` (e.g. `"HEAD"` or a commit SHA)
-    /// directly in-process via `gix`.
-    ///
-    /// # Errors
-    /// Returns an error if `revision` is invalid, `repo_root` is not inside a Git repository,
-    /// or the revision/objects cannot be resolved.
-    pub fn at_revision(repo_root: &Path, ignore_paths: &[String], revision: &str) -> Result<Self> {
-        let rev = revision.trim();
-        ensure!(
-            !rev.is_empty() && !rev.starts_with('-'),
-            "invalid Git revision `{revision}`"
-        );
-
-        let (repo, prefix) = discover_repo_and_prefix(repo_root)?;
-        let mut index = Self::for_checkout(repo_root);
-
-        let root_tree = repo
-            .rev_parse_single(rev)
-            .with_context(|| format!("resolving Git revision `{rev}`"))?
-            .object()
-            .with_context(|| format!("reading Git object for revision `{rev}`"))?
-            .peel_to_tree()
-            .with_context(|| format!("peeling Git revision `{rev}` to tree"))?;
-
-        let target_tree = match prefix.as_deref() {
-            Some(sub) if !sub.is_empty() => {
-                let Some(entry) = root_tree
-                    .lookup_entry_by_path(sub)
-                    .with_context(|| format!("looking up `{sub}` in Git tree at `{rev}`"))?
-                else {
-                    return Ok(index);
-                };
-                if !entry.mode().is_tree() {
-                    return Ok(index);
+        before: &Self,
+        changed: &BTreeSet<Cow<'_, str>>,
+    ) -> BTreeMap<RepoPath, FileChange> {
+        let mut files = BTreeMap::new();
+        // Manifests participate through model fingerprints, never as source edits.
+        for path in self.verification.by_file.keys() {
+            let digest = &self.input_digests[path];
+            let change = match before.input_digests.get(path) {
+                None => FileChange::Added,
+                Some(_) if self.tier(path) != before.tier(path) => FileChange::Retiered,
+                Some(old) if old != digest || changed.contains(path.as_str()) => {
+                    FileChange::Modified
                 }
-                entry
-                    .object()
-                    .with_context(|| format!("reading subtree `{sub}` at `{rev}`"))?
-                    .into_tree()
+                _ => continue,
+            };
+            files.insert(RepoPath::new(path), change);
+        }
+        for path in before.verification.by_file.keys() {
+            if !self.input_digests.contains_key(path) {
+                files.insert(RepoPath::new(path), FileChange::Removed);
             }
-            Some(_) | None => root_tree,
+        }
+        files
+    }
+
+    /// Unchanged production callers whose routing may differ between complete generations.
+    pub fn routing_affected<'a>(
+        &'a self,
+        before: &Self,
+        changed_paths: &[String],
+    ) -> BTreeSet<&'a str> {
+        let changed: BTreeSet<_> = changed_paths
+            .iter()
+            .map(|path| normalize_repo_path(path))
+            .collect();
+        let callers = || self.parsed_files().filter(|file| !changed.contains(*file));
+        let active = self.enabled_languages.languages();
+        if !std::ptr::eq(self.registry, before.registry)
+            || active != before.enabled_languages.languages()
+        {
+            return callers().collect();
+        }
+        let all_files = self.file_changes(before, &changed);
+        let mut delta = LanguageDelta {
+            probes: self
+                .probes
+                .keys()
+                .chain(before.probes.keys())
+                .filter(|p| self.probes.get(*p) != before.probes.get(*p))
+                .map(|p| RepoPath::new(p))
+                .collect(),
+
+            ..Default::default()
         };
-
-        let records = target_tree
-            .traverse()
-            .breadthfirst
-            .files()
-            .with_context(|| format!("traversing Git tree at `{rev}`"))?;
-
-        let mut entries: Vec<(gix::ObjectId, String)> = records
-            .into_iter()
-            .filter(|entry| entry.mode.is_blob())
-            .filter_map(|entry| {
-                let path = std::str::from_utf8(entry.filepath.as_ref()).ok()?;
-                let norm = normalize_repo_path(path);
-                (supported_source(norm.as_ref()) || manifest_name(norm.as_ref()).is_some())
-                    .then(|| (entry.oid, norm.into_owned()))
-            })
-            .collect();
-        if entries.is_empty() {
-            return Ok(index);
-        }
-        entries.sort_by(|a, b| a.1.cmp(&b.1));
-
-        let ignore_set = CompiledGlobSet::compile(ignore_paths);
-        let mut blobs = Vec::with_capacity(entries.len());
-        for (oid, file) in entries {
-            let blob = repo
-                .find_blob(oid)
-                .with_context(|| format!("reading {file} blob at {rev}"))?;
-            blobs.push((file, blob.data.clone()));
-        }
-        if blobs.len() <= 1 {
-            for (file, data) in &blobs {
-                index.insert_discovered_file(file, &String::from_utf8_lossy(data), &ignore_set);
+        let mut files = BTreeSet::new();
+        let mut families = BTreeSet::new();
+        for &id in active {
+            let lang_models = self
+                .registry
+                .schema()
+                .language_models
+                .get(&id)
+                .copied()
+                .unwrap_or(&[]);
+            // A reported manifest edit may precede the new snapshot. Recheck all
+            // callers owned by each language that consumes that manifest.
+            if lang_models.iter().any(|&model| {
+                changed.iter().any(|path| {
+                    self.models.matches(model, path) || before.models.matches(model, path)
+                })
+            }) {
+                families.insert(id);
+                continue;
             }
-            return Ok(index);
+            delta.config_changed = self.workspace_root != before.workspace_root
+                || self.source_roots.get(&id) != before.source_roots.get(&id);
+            delta.models = lang_models
+                .iter()
+                .copied()
+                .filter(|&m| self.models.fingerprint(m) != before.models.fingerprint(m))
+                .collect();
+            delta.files = all_files
+                .iter()
+                .filter(|(path, _)| self.registry.watches_provider(id, self.resolver_for(path)))
+                .map(|(p, c)| (p.clone(), *c))
+                .collect();
+            let impact = match (before.slots.get(&id), self.slots.get(&id)) {
+                (Some(prev), Some(curr)) => {
+                    curr.impact_since(prev.as_ref(), before.view(id), self.view(id), &delta)
+                }
+                _ => Impact::Language(id),
+            };
+            match impact {
+                Impact::None => {}
+                Impact::Files(paths) => files.extend(paths),
+                Impact::Language(family) if active.contains(&family) => {
+                    families.insert(family);
+                }
+                Impact::Language(_) | Impact::All => return callers().collect(),
+            }
         }
-        let prepared: Vec<_> = blobs
-            .par_iter()
-            .filter_map(|(file, data)| {
-                let source = String::from_utf8_lossy(data);
-                prepare_discovered_file(file, &source, &ignore_set)
+        callers()
+            .filter(|file| {
+                files.contains(*file)
+                    || self
+                        .resolver_for(file)
+                        .is_some_and(|id| families.contains(&id))
             })
-            .collect();
-        for item in prepared {
-            index.insert_prepared(item, false);
-        }
-        Ok(index)
+            .collect()
     }
 
-    /// Parse and insert all production symbols, imports, labels, and verification functions.
     pub fn insert(&mut self, file: &str, source: &str) {
-        let file = normalize_repo_path(file);
-        if self.insert_manifest(file.as_ref(), source) || self.contains_file(file.as_ref()) {
-            return;
-        }
-        self.remove_file(file.as_ref());
-        self.index_source(file.into_owned(), source, true);
+        self.apply_update(file, source.as_bytes(), FileUpdateMode::InsertProduction);
     }
 
-    /// Index verification targets and import routing from an ignored file.
     /// Ignored files participate in re-export resolution without entering production coverage.
     pub fn insert_verification_only(&mut self, file: &str, source: &str) {
-        let file = normalize_repo_path(file);
-        if !self.insert_manifest(file.as_ref(), source)
-            && !self.verification.items.by_file.contains_key(file.as_ref())
-            && LanguageId::from_path(Path::new(file.as_ref())).is_some()
-        {
-            self.index_source(file.into_owned(), source, false);
-        }
+        self.apply_update(
+            file,
+            source.as_bytes(),
+            FileUpdateMode::InsertVerificationOnly,
+        );
     }
 
-    /// Replace a file's symbols and routing contributions, keeping its current production scope.
-    /// A new source file is indexed in production scope. Package manifests update routing directly.
+    /// Replace a file's contributions, preserving its base tier. New sources follow the
+    /// configured filter. Manifest changes can move existing sources between tiers.
     pub fn replace_file(&mut self, file: &str, source: &str) {
-        let file = normalize_repo_path(file);
-        if self.insert_manifest(file.as_ref(), source) {
-            return;
-        }
-        let production = self.contains_file(file.as_ref())
-            || !self.verification.items.by_file.contains_key(file.as_ref());
-        self.remove_file(file.as_ref());
-        self.index_source(file.into_owned(), source, production);
+        self.apply_update(file, source.as_bytes(), FileUpdateMode::Replace);
     }
 
-    /// Remove all contributions of a source file or package manifest.
+    fn apply_update(&mut self, file: &str, bytes: &[u8], mode: FileUpdateMode) {
+        self.publish(self.prepare_update(file, bytes, mode, None));
+    }
+
+    fn prepare_update(
+        &self,
+        file: &str,
+        bytes: &[u8],
+        mode: FileUpdateMode,
+        cache: Option<&LoweringCache>,
+    ) -> Option<PreparedInput> {
+        let path = normalize_repo_path(file);
+        let production = mode != FileUpdateMode::InsertVerificationOnly;
+        if self.manifest_enabled(&path) {
+            return Some(PreparedInput::Manifest {
+                file: RepoPath::manifest_key(file),
+                bytes: Arc::from(bytes),
+            });
+        }
+        if (!self.raw || !production) && !self.is_enabled_source(&path) {
+            return None;
+        }
+        let path = RepoPath::new(&path);
+        let lowered = match cache {
+            Some(cache) => cache
+                .lower(self.registry, &path, None, || Ok(bytes))
+                .expect("in-memory update"),
+            None => self.registry.lower(&path, bytes),
+        };
+        match lowered {
+            Some(lowered) => Some(PreparedInput::Source(lowered, mode)),
+            None if self.raw
+                && production
+                && !self.registry.recognizes_path(Path::new(path.as_str())) =>
+            {
+                Some(PreparedInput::Unclassified(path, blake3::hash(bytes)))
+            }
+            None => None,
+        }
+    }
+
+    fn manifest_enabled(&self, path: &str) -> bool {
+        self.enabled_models()
+            .iter()
+            .any(|id| self.models.matches(*id, path))
+    }
+
+    fn invalidate_models(&mut self, changed: BTreeSet<ProjectModelId>) {
+        self.effective_conventions.take();
+        if !changed.is_empty() {
+            for (&lang_id, slot) in &mut self.slots {
+                let deps = self
+                    .registry
+                    .schema()
+                    .language_models
+                    .get(&lang_id)
+                    .copied()
+                    .unwrap_or(&[]);
+                if deps.iter().any(|id| changed.contains(id)) {
+                    slot.invalidate();
+                }
+            }
+        }
+    }
+
+    fn production_files_changed(&mut self) {
+        if self.batching {
+            self.production_dirty = true;
+            return;
+        }
+        for slot in self.slots.values_mut() {
+            slot.invalidate();
+        }
+    }
+
     pub fn remove_file(&mut self, file: &str) {
-        let file = normalize_repo_path(file);
-        let file = file.as_ref();
-        if let Some(name) = manifest_name(file) {
-            let dir = file.rsplit_once('/').map_or("", |(dir, _)| dir);
-            match name {
-                "package.json" => {
-                    self.ts_package_manifests.remove(dir);
-                    self.ts_resolver.take();
-                }
-                "pnpm-workspace.yaml" => {
-                    if !file.contains('/') {
-                        self.pnpm_workspace_globs = None;
-                        self.ts_resolver.take();
-                    }
-                }
-                "go.mod" => {
-                    self.go_modules.remove(dir);
-                }
-                "go.work" => {
-                    self.go_workspaces.remove(dir);
-                }
-                "pyproject.toml" => {
-                    self.python_projects.remove(dir);
-                    self.python_providers.take();
-                }
-                n if is_ts_config_filename(n) => {
-                    self.ts_configs.remove(file);
-                    self.ts_resolver.take();
-                }
-                _ => unreachable!("recognized manifest"),
-            }
+        let normalized = normalize_repo_path(file);
+        if self.manifest_enabled(&normalized) {
+            self.input_digests.remove(file);
+            let changed = self
+                .models
+                .remove_manifest(self.enabled_languages.catalog.enabled_models(), file);
+            self.invalidate_models(changed);
+            self.refresh_tiers();
             return;
         }
-        if let Some(spans) = self.spans.remove(file) {
-            self.by_name.remove_spans(file, &spans);
+        let file = normalized.as_ref();
+        if self.spans.remove(file).is_some() {
+            self.production_files_changed();
         }
-        if let Some(labels) = self.labels.remove(file) {
-            for label in labels {
-                self.labels_by_tag.remove(label.tag, file);
-            }
-        }
-        if !self.verification.items.by_file.contains_key(file) {
+        self.labels.remove(file);
+        if self.verification.remove(file).is_none() {
             return;
         }
-        self.verification.remove(file);
-        if let Some(language) = LanguageId::from_path(Path::new(file)) {
-            let count = self
-                .language_counts
-                .get_mut(&language)
-                .expect("indexed language");
+        self.verification_imports.remove(file);
+        self.by_basename.take();
+        if let Some(language) = self.resolver_for(file) {
+            if let Some(slot) = self.slots.get_mut(&language) {
+                slot.remove(&RepoPath::new(file));
+            }
+            let count = self.language_counts.get_mut(&language).unwrap();
             *count -= 1;
             if *count == 0 {
                 self.language_counts.remove(&language);
                 self.indexed_languages.remove(&language);
             }
         }
-        if let Some(facts) = self.rust_files.remove(file) {
-            self.rust.remove(file, facts);
-        }
-        if self.ts_modules.remove(file).is_some() {
-            self.ts_resolver.take();
-        }
-        if self.python_modules.remove(file).is_some() {
-            self.python_providers.take();
-        }
-        self.go_files.remove(file);
-        self.c_includes.remove(file);
+        self.input_digests.remove(file);
+        self.sources.remove(file);
     }
 
-    fn insert_prepared(&mut self, prepared: PreparedInput, replace: bool) {
-        match prepared {
-            PreparedInput::Manifest { file, source } => {
-                self.insert_manifest(&file, &source);
-            }
-            PreparedInput::Source(parsed) => {
-                if replace {
-                    self.remove_file(&parsed.file);
-                } else if parsed.production {
-                    if self.contains_file(&parsed.file) {
-                        return;
-                    }
-                    self.remove_file(&parsed.file);
-                } else if self.verification.items.by_file.contains_key(&parsed.file) {
-                    return;
+    fn publish(&mut self, inputs: impl IntoIterator<Item = PreparedInput>) {
+        let mut refresh = false;
+        self.batching = true;
+        for input in inputs {
+            match input {
+                PreparedInput::Unclassified(path, digest) => {
+                    self.input_digests.insert(path.to_string(), digest);
+                    // Raw indexes can also enumerate assets for path-based probes.
+                    self.by_basename.take();
+                    self.verification.insert(&path, Arc::default());
+                    self.spans.insert(&path, Arc::default());
+                    self.production_files_changed();
                 }
-                self.insert_parsed_source(*parsed);
+                PreparedInput::Manifest { file, bytes } => {
+                    refresh |= !self.sources.is_empty();
+
+                    self.input_digests
+                        .insert(file.to_string(), blake3::hash(&bytes));
+                    let changed = self.models.insert_manifest(
+                        self.enabled_languages.catalog.enabled_models(),
+                        file,
+                        bytes,
+                    );
+                    self.invalidate_models(changed);
+                }
+                PreparedInput::Source(lowered, mode) => {
+                    // Earlier entries in the same batch may already have changed this path's tier.
+                    let previous = self.sources.get(lowered.file.as_str()).map(|s| s.base_tier);
+                    let tier = match (mode, previous) {
+                        (FileUpdateMode::Replace, Some(previous)) => previous,
+                        (FileUpdateMode::InsertProduction, Some(Tier::Production))
+                        | (FileUpdateMode::InsertVerificationOnly, Some(_)) => continue,
+                        (FileUpdateMode::InsertVerificationOnly, None) => Tier::VerificationOnly,
+                        _ => Tier::Production,
+                    };
+                    self.insert_lowered(lowered, tier);
+                }
             }
         }
-    }
-
-    fn index_source(&mut self, file: String, source: &str, production: bool) {
-        let parsed = parse_source_file(file, source, production);
-        self.insert_parsed_source(parsed);
-    }
-
-    fn insert_parsed_source(&mut self, parsed: ParsedSource) {
-        let ParsedSource {
-            file,
-            language,
-            production,
-            spans,
-            labels,
-            ts_module,
-            python_module,
-            go_file,
-            rust_facts,
-            c_includes,
-        } = parsed;
-        if let Some(language) = language {
-            self.indexed_languages.insert(language);
-            *self.language_counts.entry(language).or_default() += 1;
+        if refresh {
+            self.refresh_tiers();
         }
-        if let Some(module) = ts_module {
-            self.ts_modules.insert(file.clone(), module);
-            self.ts_resolver.take();
-        }
-        if let Some(module) = python_module {
-            self.python_modules.insert(file.clone(), module);
-            self.python_providers.take();
-        }
-        if let Some(go_file) = go_file {
-            self.go_files.insert(file.clone(), go_file);
-        }
-        if let Some(facts) = rust_facts {
-            self.rust.insert(&file, &facts);
-            self.rust_files.insert(file.clone(), facts);
-        }
-        if let Some(includes) = c_includes {
-            self.c_includes.insert(file.clone(), includes);
-        }
-        self.verification.insert_spans(&file, &spans, !production);
-        if production {
-            self.by_name.insert_spans(&file, &spans);
-            for (position, label) in labels.iter().enumerate() {
-                self.labels_by_tag
-                    .insert(label.tag.clone(), &file, position);
-            }
-            self.spans.insert(file.clone(), spans);
-            self.labels.insert(file, labels);
+        self.batching = false;
+        if std::mem::take(&mut self.production_dirty) {
+            self.production_files_changed();
         }
     }
 
-    /// Whether any supported source file was indexed.
-    #[must_use]
+    pub fn insert_lowered(&mut self, lowered: ParsedFile, tier: Tier) {
+        if !self.raw && !self.is_enabled_source(&lowered.file) {
+            return;
+        }
+        let effective = self.effective_tier(&lowered.file, tier);
+        self.install(
+            IndexedSource {
+                lowered,
+                base_tier: tier,
+            },
+            effective,
+        );
+    }
+
+    fn effective_tier(&self, file: &str, base: Tier) -> Tier {
+        if base == Tier::VerificationOnly
+            || self.ignore.is_ignored(file)
+            || self.conventions().is_manifest_ignored(file)
+            || self.conventions().is_manifest_test(file)
+        {
+            Tier::VerificationOnly
+        } else {
+            Tier::Production
+        }
+    }
+
+    pub fn retier(&mut self, ignore: &IgnoreFilter) {
+        self.ignore = ignore.clone();
+        self.refresh_tiers();
+    }
+
+    fn refresh_tiers(&mut self) {
+        let changes: Vec<_> = self
+            .sources
+            .iter()
+            .filter_map(|(file, source)| {
+                let tier = self.effective_tier(file, source.base_tier);
+                (self.tier(file) != Some(tier)).then(|| (file.clone(), tier))
+            })
+            .collect();
+        for (file, tier) in changes {
+            let source = self.sources.remove(&file).unwrap();
+            self.install(source, tier);
+        }
+    }
+
+    fn install(&mut self, source: IndexedSource, tier: Tier) {
+        let lowered = &source.lowered;
+        let file = lowered.file.to_string();
+        let language = lowered.language;
+        let spans = &lowered.spans;
+        let labels = &lowered.labels;
+        self.remove_file(&file);
+        if let Some(slot) = self.slots.get_mut(&language) {
+            slot.insert(&lowered.file, tier, &lowered.data);
+        }
+        self.input_digests.insert(file.clone(), lowered.digest);
+        self.indexed_languages.insert(language);
+        *self.language_counts.entry(language).or_default() += 1;
+        let callables = spans
+            .iter()
+            .filter(|span| span.kind().is_callable())
+            .cloned()
+            .collect();
+        self.verification.insert(&file, callables);
+        self.by_basename.take();
+        if tier == Tier::Production {
+            self.spans.insert(&file, spans.clone());
+            self.labels.insert(&file, labels.clone());
+            self.production_files_changed();
+        } else {
+            let imports = spans
+                .iter()
+                .filter(|span| span.is_import())
+                .cloned()
+                .collect();
+            self.verification_imports.insert(file.clone(), imports);
+        }
+        self.sources.insert(file, source);
+    }
+
+    /// Checkout failure or diagnostics from both tiers, ordered by repository path.
+    pub fn lower_issues(&self) -> impl Iterator<Item = &LowerIssue> {
+        self.sources
+            .values()
+            .flat_map(|source| &source.lowered.issues)
+            .chain(&self.source_issues)
+    }
+
     pub fn has_source(&self) -> bool {
         !self.indexed_languages.is_empty()
     }
 
-    /// Distinct built-in languages indexed across the repository.
-    #[must_use]
     pub const fn indexed_languages(&self) -> &BTreeSet<LanguageId> {
         &self.indexed_languages
     }
 
-    /// Repository-relative paths of files parsed into this index (eligible, non-ignored source
-    /// files only).
-    ///
-    /// This is not the set of repository files: assets with no language adapter, and files that
-    /// are ignored for analysis, are absent. Ownership globs, directory ownership, and path
-    /// resolution need the full set, which `BoundWorkspace::repo_files` provides.
+    /// Production paths only. Use RepoFiles for assets and ignored sources.
     pub fn parsed_files(&self) -> impl Iterator<Item = &str> {
         self.spans.by_file.keys().map(String::as_str)
     }
 
     /// Maximum 1-based ending line number observed per indexed production file.
-    #[must_use]
     pub fn file_line_counts(&self) -> BTreeMap<&str, usize> {
         self.spans
             .by_file
@@ -1026,241 +1145,79 @@ impl SymbolIndex {
             .collect()
     }
 
-    /// True iff repository-relative `file` (normalized) is in the indexed production file set.
-    #[must_use]
     pub fn contains_file(&self, file: &str) -> bool {
         let norm = normalize_repo_path(file);
         self.spans.by_file.contains_key(norm.as_ref())
     }
 
-    /// Cached Rust source files mapped to `module_path`.
-    #[must_use]
-    pub(crate) fn rust_files_for_module(&self, module_path: &str) -> Option<&[String]> {
-        routing_row(&self.rust.files_by_module, module_path, |out, values| {
-            out.extend_from_slice(values)
-        })
-        .map(Vec::as_slice)
-    }
-
-    /// Cached Rust workspace crate root module paths (e.g. `"crates::ael-mcp::src"`) for
-    /// `crate_ident` (e.g. `"ael_mcp"`).
-    #[must_use]
-    pub(crate) fn rust_crate_roots_for(&self, crate_ident: &str) -> Option<&[String]> {
-        routing_row(&self.rust.crate_roots, crate_ident, |out, roots| {
-            for root in roots {
-                if !out.contains(root) {
-                    out.push(root.clone());
-                }
-            }
-        })
-        .map(Vec::as_slice)
-    }
-
-    /// True if `crate_root` (e.g. `"crate"` or `"crates::app::src"`) has a `lib.rs` target.
-    #[must_use]
-    pub(crate) fn rust_crate_has_lib(&self, crate_root: &str) -> bool {
-        self.rust.has_lib_root.contains_key(crate_root)
-    }
-
-    /// Effective Cargo target scope for a Rust source file, using `mod <name>;` declarations in
-    /// `lib.rs` / `main.rs` so a binary-only submodule (`mod worker;` in `main.rs`) resolves
-    /// `crate::` against `main.rs` rather than a sibling `lib.rs`.
-    #[must_use]
-    pub(crate) fn rust_effective_target_scope(&self, file: &str) -> RustTargetScope {
-        let base = RustTargetScope::for_file(file);
-        if base != RustTargetScope::Shared {
-            return base;
-        }
-        let file_mod = rust::rust_module(Path::new(file));
-        let crate_root = rust::rust_crate_root(&file_mod);
-        let logical = rust::logical_rust_module_key(&file_mod);
-        let Some(top_child) = logical
-            .strip_prefix(crate_root)
-            .and_then(|s| s.strip_prefix("::"))
-            .and_then(|s| s.split("::").next())
-        else {
-            return RustTargetScope::Shared;
-        };
-        let declares = |scope| {
-            routing_row(
-                &self.rust.root_mod_decls,
-                &(crate_root.to_string(), scope),
-                union,
-            )
-            .is_some_and(|decls| decls.contains(top_child))
-        };
-        let in_lib = declares(RustTargetScope::Lib);
-        let in_bin = declares(RustTargetScope::Bin);
-        match (in_lib, in_bin) {
-            (true, false) => RustTargetScope::Lib,
-            (false, true) => RustTargetScope::Bin,
-            _ => RustTargetScope::Shared,
-        }
-    }
-
-    /// Identifiers referenced in production code of `file` (populated only for files with a
-    /// wildcard `use ...::*;` import).
-    #[must_use]
-    pub(crate) fn rust_file_idents(&self, file: &str) -> Option<&BTreeSet<String>> {
-        self.rust_files.get(file)?.file_idents.get(file)
-    }
-
-    /// Outwardly re-exported item names directly bound in `logical_module`.
-    #[must_use]
-    pub(crate) fn rust_reexport_names_in(&self, logical_module: &str) -> Option<&BTreeSet<String>> {
-        routing_row(&self.rust.reexport_names_by_mod, logical_module, union)
-    }
-
-    /// True if `logical_module` exists as a known Rust module (including ignored directory barrels
-    /// such as `src/tx/mod.rs` or ancestor directories of indexed submodules).
-    #[must_use]
-    pub(crate) fn rust_has_routing_module(&self, logical_module: &str) -> bool {
-        self.rust.routing_modules.contains_key(logical_module)
-    }
-
-    /// True if `parent_logical_module` declares an inline `mod <child> { ... }` (including in
-    /// ignored barrel files).
-    #[must_use]
-    pub(crate) fn rust_has_inline_module(&self, parent_logical_module: &str, child: &str) -> bool {
-        routing_row(&self.rust.inline_modules, parent_logical_module, union)
-            .is_some_and(|children| children.contains(child))
-    }
-
-    /// Cargo target scopes that declare concrete item `name` directly in `logical_module`
-    /// (including ignored barrel files, so local items always take precedence over glob re-exports).
-    #[must_use]
-    pub(crate) fn rust_routing_decl_scopes(
-        &self,
-        logical_module: &str,
-        name: &str,
-    ) -> Option<&BTreeSet<RustTargetScope>> {
-        routing_row(
-            &self.rust.routing_decls,
-            &(logical_module.to_string(), name.to_string()),
-            union,
-        )
-    }
-
-    /// Named Rust `use` / `pub use` bindings in `logical_module` for `name`.
-    #[must_use]
-    pub(crate) fn rust_bindings_for(
-        &self,
-        logical_module: &str,
-        name: &str,
-    ) -> Option<&[RustBindingEntry]> {
-        routing_row(
-            &self.rust.bindings,
-            &(logical_module.to_string(), name.to_string()),
-            |out, values| out.extend_from_slice(values),
-        )
-        .map(Vec::as_slice)
-    }
-
-    /// Glob Rust `use foo::*;` / `pub use foo::*;` bindings in `logical_module`.
-    #[must_use]
-    pub(crate) fn rust_globs_for(&self, logical_module: &str) -> Option<&[RustBindingEntry]> {
-        routing_row(&self.rust.globs, logical_module, |out, values| {
-            out.extend_from_slice(values)
-        })
-        .map(Vec::as_slice)
-    }
-
-    /// All spans for a repository-relative file.
-    #[must_use]
     pub fn file(&self, path: &str) -> &[SymbolSpan] {
-        let norm = normalize_repo_path(path);
-        self.spans.file(norm.as_ref())
+        self.spans.file(path)
     }
 
-    /// All import spans for a repository-relative file.
     pub fn file_imports(&self, path: &str) -> impl Iterator<Item = &SymbolSpan> {
         self.file(path).iter().filter(|span| span.is_import())
     }
 
-    /// All production source spans, including imports and file module declarations.
-    #[must_use]
     pub fn spans(&self) -> &[SymbolSpan] {
         self.spans.all()
     }
 
-    /// All repo-wide verification function spans (including tests under ignored production paths).
-    #[must_use]
     pub fn verification_spans(&self) -> &[SymbolSpan] {
-        self.verification.spans()
+        self.verification.all()
     }
 
-    /// Repo-wide verification callables indexed for a particular file.
-    #[must_use]
     pub fn file_verification_spans(&self, path: &str) -> &[SymbolSpan] {
-        self.verification
-            .items
-            .file(normalize_repo_path(path).as_ref())
+        self.verification.file(path)
     }
 
     /// Import spans indexed for a verification-only (non-production) file, for discovering
     /// test-to-production import links.
-    #[must_use]
     pub fn file_verification_imports(&self, path: &str) -> &[SymbolSpan] {
-        self.verification
-            .imports
-            .file(normalize_repo_path(path).as_ref())
+        self.verification_imports
+            .get(normalize_repo_path(path).as_ref())
+            .map_or(&[], Vec::as_slice)
     }
 
-    /// Files in the verification index, including those outside production ownership.
     pub fn verification_files(&self) -> impl Iterator<Item = &str> {
-        self.verification.items.by_file.keys().map(String::as_str)
+        self.verification.by_file.keys().map(String::as_str)
     }
 
-    /// All `@ael-label <tag>` spans extracted from production in-scope files.
-    #[must_use]
     pub fn labels(&self) -> &[LabelSpan] {
         self.labels.all()
     }
 
-    /// `@ael-label <tag>` spans for a repository-relative file.
-    #[must_use]
     pub fn file_labels(&self, path: &str) -> &[LabelSpan] {
-        let norm = normalize_repo_path(path);
-        self.labels.file(norm.as_ref())
+        self.labels.file(path)
     }
 
     /// Resolve an `impl.label("<tag>")` target literally (never splitting on `#`), scoped to
     /// `scoped_files` when non-empty, else repo-wide.
-    #[must_use]
     pub fn resolve_label(&self, scoped_files: &BTreeSet<String>, tag: &str) -> Vec<&LabelSpan> {
-        if !scoped_files.is_empty() {
-            let mut matches = Vec::new();
-            for file in scoped_files {
-                for label in self.file_labels(file) {
-                    if label.tag == tag {
-                        matches.push(label);
-                    }
-                }
-            }
-            return matches;
+        if scoped_files.is_empty() {
+            return self.labels.named(tag).collect();
         }
-        self.labels_by_tag.resolve(tag, &self.labels).collect()
+        scoped_files
+            .iter()
+            .flat_map(|file| self.file_labels(file))
+            .filter(|label| label.tag == tag)
+            .collect()
     }
 
-    /// All production declarations matching a canonical or short anchor name.
-    pub fn resolve(&self, anchor: &str) -> impl Iterator<Item = &SymbolSpan> {
-        let key = canonicalize_dot_lookup_key(anchor);
-        matching_anchor(self.by_name.resolve(key.as_ref(), &self.spans), anchor).into_iter()
+    pub fn resolve<'a>(&'a self, anchor: &str) -> impl Iterator<Item = &'a SymbolSpan> + use<'a> {
+        self.spans.resolve(anchor).into_iter()
     }
 
-    /// Structurally resolve a verification target repo-wide with optional explicit file path.
-    #[must_use]
     pub fn resolve_verification_target_in(
         &self,
         file: Option<&str>,
         name: &str,
     ) -> Vec<&SymbolSpan> {
-        self.verification.resolve_in(file, name)
+        match file {
+            Some(path) => matching_anchor(self.verification.file(path), name),
+            None => self.verification.resolve(name),
+        }
     }
 
-    /// Resolve a code anchor (`file#symbol` or symbol name), scoped to `owned_files` when
-    /// non-empty (falling back to repo-wide resolution only when no component owns globs).
-    #[must_use]
     pub fn resolve_scoped(&self, owned_files: &BTreeSet<String>, anchor: &str) -> Vec<&SymbolSpan> {
         match AnchorTarget::parse(anchor) {
             AnchorTarget::FileScoped { file, name } => {
@@ -1270,12 +1227,7 @@ impl SymbolIndex {
         }
     }
 
-    /// Structurally resolve a symbol anchor with an optional explicit file path.
-    ///
-    /// When `file` is `Some(path)`, looks up `sym` directly in that file (ignoring `owned_files`).
-    /// When `file` is `None`, scopes resolution to `owned_files` when non-empty, falling back to
-    /// repo-wide resolution only when `owned_files` is empty.
-    #[must_use]
+    /// An explicit file takes precedence over ownership scope.
     pub fn resolve_scoped_in(
         &self,
         owned_files: &BTreeSet<String>,
@@ -1290,643 +1242,211 @@ impl SymbolIndex {
             .collect()
     }
 
-    /// Resolve an import `SymbolSpan` to [`ResolvedImportTarget`] entries carrying optional first
-    /// re-export hop coordinates (`(file, line)`) for diagnostic explanations.
-    #[must_use]
-    pub fn resolve_import_targets_detailed(&self, span: &SymbolSpan) -> Vec<ResolvedImportTarget> {
-        self.resolve_import(span).files
+    pub fn import_type_only_origin(&self, span: &SymbolSpan) -> TypeOnlyOrigin {
+        let Some(import) = span.import_ref() else {
+            return TypeOnlyOrigin::Ordinary;
+        };
+        self.slots
+            .get(&import.language)
+            .map_or(TypeOnlyOrigin::Ordinary, |slot| {
+                slot.import_type_only_origin(self.view(import.language), span)
+            })
     }
 
-    /// The names a Go or Python import reads from what it imports: `pkg.Name` and the type
-    /// `pkg.T` in Go; in Python the names `from m import a` binds, or the attributes read from
-    /// the module `import m` binds. `None` when the import can read any name (a dot or star
-    /// import, a module object used whole) or its language does not track names.
-    #[must_use]
+    /// Named imports in line, module specifier and symbol order. For package and module
+    /// bindings, include the individual names read through the binding.
+    pub fn file_named_imports<'a>(&'a self, file: &str) -> Vec<NamedImport<'a>> {
+        let mut imports = Vec::new();
+        for span in self.file_imports(file) {
+            let import = span.import_ref().unwrap();
+            let module = import
+                .named_module
+                .as_ref()
+                .or(import.display_module.as_ref())
+                .unwrap_or(&import.specifier);
+            let named = |symbol| NamedImport {
+                span,
+                symbol,
+                specifier: module.to_string(),
+            };
+            if import.flags.contains(crate::ImportFlags::DYNAMIC_NAMES) {
+                imports.extend(self.import_names(span).into_iter().flatten().map(named));
+            } else {
+                let symbols = import.named_symbols.iter().map(ToString::to_string);
+                imports.extend(symbols.map(named));
+            }
+        }
+        imports.sort_by(|left, right| {
+            left.span
+                .start_line()
+                .cmp(&right.span.start_line())
+                .then_with(|| left.specifier.cmp(&right.specifier))
+                .then_with(|| left.symbol.cmp(&right.symbol))
+        });
+        imports
+    }
+
+    /// None means unrestricted access or a language that does not track names.
     pub fn import_names(&self, span: &SymbolSpan) -> Option<BTreeSet<String>> {
         let import = span.import_ref()?;
-        match import {
-            ImportRef::PythonModule(_) => python::import_names(self, span),
-            ImportRef::GoPackage(path) => {
-                let ctx = ImportResolveCtx {
-                    from_file: span.file.as_str(),
-                    module_path: &span.module_path,
-                    index: self,
-                };
-                let lang = language_for_id(LanguageId::Go);
-                let targets = lang.resolve_import_detailed(&ctx, import);
-                go::import_names(self, &span.file, path, &targets)
-            }
-            _ => None,
-        }
+        self.slots
+            .get(&import.language)?
+            .import_names(self.view(import.language), span)
     }
 
-    /// Resolve workspace and external destinations, retaining the first forwarding hop.
-    #[must_use]
+    /// Suggest a search directory for an unresolved external request. The caller must
+    /// check declared external bindings before presenting this advice.
+    pub fn unresolved_source_root_hint(&self, import: &ExternalImport) -> Option<SourceRootHint> {
+        self.slots
+            .get(&import.language)?
+            .unresolved_source_root_hint(self.view(import.language), import)
+    }
+
     pub fn resolve_import(&self, span: &SymbolSpan) -> ImportResolution {
-        let Some(import_ref) = span.import_ref() else {
+        self.resolve_import_outcome(span).resolution
+    }
+
+    pub fn resolve_import_outcome(&self, span: &SymbolSpan) -> ResolutionOutcome {
+        let Some(import) = span.import_ref() else {
+            return ResolutionOutcome::default();
+        };
+        self.slots
+            .get(&import.language)
+            .map_or_else(ResolutionOutcome::default, |slot| {
+                slot.resolve(self.view(import.language), span, import)
+            })
+    }
+
+    /// Resolve a scan edge without counting uses of local bindings as external dependencies.
+    pub fn resolve_import_for_scan(&self, span: &SymbolSpan) -> ImportResolution {
+        let Some(import) = span.import_ref() else {
             return ImportResolution::default();
         };
-        let ctx = ImportResolveCtx {
-            from_file: span.file.as_str(),
-            module_path: &span.module_path,
-            index: self,
-        };
-        match import_ref {
-            ImportRef::PythonModule(import) => return python::resolve_span(&ctx, import, span),
-            ImportRef::RelativePath { .. } | ImportRef::TypeScriptPath { .. } => {
-                return typescript::resolve_request(&ctx, import_ref);
-            }
-            ImportRef::CHeader(header) => return c::resolve_includes(&ctx, header),
-            ImportRef::RustPath(_) | ImportRef::GoPackage(_) => {}
-        }
-
-        let lang = language_for_id(import_ref.language_id());
-        let mut resolution = ImportResolution {
-            files: lang.resolve_import_detailed(&ctx, import_ref),
-            ..ImportResolution::default()
-        };
-        if let ImportRef::GoPackage(path) = import_ref
-            && let Some(names) = go::import_names(self, &span.file, path, &resolution.files)
-        {
-            for target in &resolution.files {
-                resolution.names.insert(target.file.clone(), names.clone());
-            }
-        }
-        if resolution.files.is_empty() {
-            let external = match import_ref {
-                ImportRef::RustPath(raw) => self.external_rust_crate(span, raw),
-                ImportRef::GoPackage(path) => Some(ExternalImport::GoPackage(path.clone())),
-                _ => unreachable!("resolved by the owning language"),
-            };
-            if let Some(import) = external {
-                resolution.add(ImportDestination::External(import), None);
-            }
-        }
-        resolution
+        self.slots
+            .get(&import.language)
+            .map_or_else(ImportResolution::default, |slot| {
+                slot.resolve_for_scan(self.view(import.language), span, import)
+                    .resolution
+            })
     }
 
-    fn external_rust_crate(&self, span: &SymbolSpan, raw: &str) -> Option<ExternalImport> {
-        let root = raw.trim_start_matches("::").split("::").next().unwrap();
-        if matches!(
-            root,
-            "" | "crate" | "self" | "super" | "std" | "core" | "alloc"
-        ) || (!raw.starts_with("::")
-            && self.file(span.file.as_str()).iter().any(|local| {
-                local.kind() == SymbolKind::Module
-                    && local.module_path.rsplit_once("::")
-                        == Some((span.module_path.as_str(), root))
-            }))
-        {
-            return None;
-        }
-        Some(ExternalImport::RustCrate(root.to_owned()))
-    }
-
-    /// Resolve an import `SymbolSpan` to the repo-relative target file(s) it references in this
-    /// index, delegating uniformly to the owning language's [`crate::langs::LanguageSpec::resolve_import`].
-    #[must_use]
     pub fn resolve_import_targets(&self, span: &SymbolSpan) -> Vec<String> {
-        let mut seen = BTreeSet::new();
-        let mut out = Vec::new();
-        for target in self.resolve_import_targets_detailed(span) {
-            if seen.insert(target.file.clone()) {
-                out.push(target.file);
-            }
-        }
-        out
+        self.resolve_import(span)
+            .files
+            .into_iter()
+            .map(|target| target.file)
+            .unique()
+            .collect()
     }
 }
 
-impl RustFileRouting {
-    fn extract(norm: &str, source: &str, spans: &[SymbolSpan], include_module_file: bool) -> Self {
-        let mut facts = Self::default();
-        let path = Path::new(norm);
-        let file_module = rust::rust_module(path);
-        let target_scope = RustTargetScope::for_file(norm);
-        let crate_root = rust::rust_crate_root(&file_module);
-        if target_scope == RustTargetScope::Lib {
-            facts.has_lib_root.insert(crate_root.to_string(), ());
+impl CoreFileView for SymbolIndex {
+    fn tier(&self, path: &str) -> Option<Tier> {
+        if self.contains_file(path) {
+            Some(Tier::Production)
+        } else {
+            self.has_indexed(path).then_some(Tier::VerificationOnly)
         }
-        if matches!(target_scope, RustTargetScope::Lib | RustTargetScope::Bin) {
-            let mods = rust::extract_rust_external_mod_decls(source);
-            if !mods.is_empty() {
-                facts
-                    .root_mod_decls
-                    .entry((crate_root.to_string(), target_scope))
-                    .or_default()
-                    .extend(mods);
-            }
-        }
-        if spans.iter().any(|s| {
-            matches!(
-                s.import_ref(),
-                Some(ImportRef::RustPath(p)) if p.ends_with("::*")
-            )
-        }) {
-            let idents = rust::extract_rust_used_idents(source);
-            if !idents.is_empty() {
-                facts.file_idents.insert(norm.to_string(), idents);
-            }
-        }
-        if let Some((crate_ident, crate_root)) = rust::workspace_crate_ident_and_root(&file_module)
-        {
-            let roots = facts.crate_roots.entry(crate_ident).or_default();
-            if !roots.iter().any(|existing| existing == crate_root) {
-                roots.push(crate_root.to_string());
-            }
-        }
-        let logical_file_mod = rust::logical_rust_module_key(&file_module);
-        let mut cur_mod = logical_file_mod.as_str();
-        while !cur_mod.is_empty() {
-            facts.routing_modules.insert(cur_mod.to_string(), ());
-            let Some((parent, _)) = cur_mod.rsplit_once("::") else {
-                break;
-            };
-            cur_mod = parent;
-        }
-        if include_module_file {
-            let files = facts
-                .files_by_module
-                .entry(file_module.clone())
-                .or_default();
-            if !files.iter().any(|existing| existing == norm) {
-                files.push(norm.to_string());
-            }
-        }
+    }
 
-        for span in spans {
-            if span.as_decl().is_some() && !span.qualified.contains("::") {
-                let logical_owner = rust::logical_rust_module_key(&span.module_path);
-                facts
-                    .routing_decls
-                    .entry((logical_owner, span.name.clone()))
-                    .or_default()
-                    .insert(target_scope);
-            }
-            if span.is_module() && span.qualified != file_module {
-                let logical_mod = rust::logical_rust_module_key(&span.qualified);
-                if let Some((parent, child)) = logical_mod.rsplit_once("::") {
-                    facts
-                        .inline_modules
-                        .entry(parent.to_string())
-                        .or_default()
-                        .insert(child.to_string());
-                }
-            }
-            let Some(ImportRef::RustPath(raw_target)) = span.import_ref() else {
-                continue;
-            };
-            let Some(binding) = span.import_binding() else {
-                continue;
-            };
-            let Some(local_name) = binding.local_name.as_deref() else {
-                continue;
-            };
-            let logical_owner = rust::logical_rust_module_key(&span.module_path);
-            let entry = RustBindingEntry {
-                target_scope,
-                source_module: span.module_path.clone(),
-                raw_target: raw_target.clone(),
-                from_file: norm.to_string(),
-                line: span.start_line(),
-                is_reexport: binding.is_reexport,
-            };
-            if local_name == "*" {
-                facts.globs.entry(logical_owner).or_default().push(entry);
-            } else {
-                if binding.is_reexport {
-                    facts
-                        .reexport_names_by_mod
-                        .entry(logical_owner.clone())
-                        .or_default()
-                        .insert(local_name.to_string());
-                }
-                facts
-                    .bindings
-                    .entry((logical_owner, local_name.to_string()))
-                    .or_default()
-                    .push(entry);
-            }
+    fn contains_production(&self, path: &str) -> bool {
+        self.contains_file(path)
+    }
+
+    fn has_indexed(&self, path: &str) -> bool {
+        self.verification.by_file.contains_key(path)
+    }
+
+    fn probe(&self, path: &str) -> ProbeStatus {
+        self.probe(path)
+    }
+    fn dir_files<'a>(&'a self, dir: &'a str) -> Box<dyn Iterator<Item = &'a str> + 'a> {
+        let prefix = if dir.is_empty() {
+            String::new()
+        } else {
+            format!("{dir}/")
+        };
+        Box::new(
+            self.spans
+                .by_file
+                .range(prefix.clone()..)
+                .map(|(file, _)| file.as_str())
+                .take_while(move |file| file.starts_with(&prefix))
+                .filter(move |file| file.rsplit_once('/').map_or("", |(parent, _)| parent) == dir),
+        )
+    }
+
+    fn production_files_for(&self, resolver: LanguageId) -> Box<dyn Iterator<Item = &str> + '_> {
+        Box::new(
+            self.parsed_files()
+                .filter(move |file| self.resolver_for(file) == Some(resolver)),
+        )
+    }
+
+    fn production_files(&self) -> Box<dyn Iterator<Item = &str> + '_> {
+        Box::new(self.parsed_files())
+    }
+
+    /// A project may be nested below the repository root. Restrict suffix matching
+    /// to files with the requested basename, including verification-only providers.
+    fn files_with_suffix(&self, suffix: &str) -> Vec<String> {
+        fn basename(path: &str) -> &str {
+            path.rsplit('/').next().unwrap()
         }
-        facts
+        let files = self.by_basename.get_or_init(|| {
+            self.verification_files()
+                .map(str::to_owned)
+                .into_group_map_by(|path| basename(path).to_owned())
+        });
+        files
+            .get(basename(suffix))
+            .into_iter()
+            .flatten()
+            .filter(|file| Path::new(file).ends_with(suffix))
+            .cloned()
+            .collect()
+    }
+
+    fn file_spans(&self, path: &str) -> &[SymbolSpan] {
+        self.file(path)
+    }
+
+    fn file_verification_spans(&self, path: &str) -> &[SymbolSpan] {
+        self.file_verification_spans(path)
+    }
+
+    fn resolve<'a>(&'a self, name: &str) -> Box<dyn Iterator<Item = &'a SymbolSpan> + 'a> {
+        Box::new(self.resolve(name))
     }
 }
 
-/// The directories enclosing `file`, nearest first, ending with the repository root, `""`.
-fn enclosing_dirs(file: &str) -> impl Iterator<Item = &str> {
-    Path::new(file)
-        .ancestors()
-        .skip(1)
-        .map(|dir| dir.to_str().unwrap())
-}
-
-/// The entry of `by_dir` nearest above `file`, with its directory.
-fn nearest<'a, T>(by_dir: &'a BTreeMap<String, T>, file: &str) -> Option<(&'a str, &'a T)> {
-    enclosing_dirs(file)
-        .find_map(|dir| by_dir.get_key_value(dir))
-        .map(|(dir, value)| (dir.as_str(), value))
-}
-
-fn is_ts_config_filename(name: &str) -> bool {
-    name == "jsconfig.json" || (name.starts_with("tsconfig") && name.ends_with(".json"))
-}
-
-fn manifest_name(file: &str) -> Option<&str> {
-    if !in_repo_scope(file) {
-        return None;
-    }
-    let name = file.rsplit('/').next()?;
-    (matches!(
-        name,
-        "package.json" | "go.mod" | "go.work" | "pyproject.toml" | "pnpm-workspace.yaml"
-    ) || is_ts_config_filename(name))
-    .then_some(name)
-}
-
-/// The spans `anchor` names. A name through a module path wins; package names
-/// ([`SymbolSpan::matches_package_anchor`]) apply only when none matches, so adding them never
-/// changes what an existing anchor resolves to.
+/// Package aliases only participate if no module name matches.
 fn matching_anchor<'a>(
     spans: impl IntoIterator<Item = &'a SymbolSpan>,
     anchor: &str,
 ) -> Vec<&'a SymbolSpan> {
-    let candidates: Vec<&SymbolSpan> = spans.into_iter().collect();
-    let direct: Vec<&SymbolSpan> = candidates
-        .iter()
-        .copied()
-        .filter(|span| span.matches_anchor(anchor))
-        .collect();
-    if !direct.is_empty() {
-        return direct;
+    let mut direct = Vec::new();
+    let mut aliases = Vec::new();
+    for span in spans {
+        if span.matches_anchor(anchor) {
+            direct.push(span);
+        } else if direct.is_empty() && span.matches_package_anchor(anchor) {
+            aliases.push(span);
+        }
     }
-    candidates
-        .into_iter()
-        .filter(|span| span.matches_package_anchor(anchor))
-        .collect()
+    if direct.is_empty() { aliases } else { direct }
 }
 
-fn canonicalize_dot_lookup_key(key: &str) -> Cow<'_, str> {
+fn canonicalize_dot_lookup_key(key: Cow<'_, str>) -> Cow<'_, str> {
     if key.contains('.') {
         Cow::Owned(key.replace('.', "::"))
     } else {
-        Cow::Borrowed(key)
+        key
     }
-}
-
-fn span_names(span: &SymbolSpan) -> impl Iterator<Item = String> {
-    span.anchor_suffixes()
-        .into_iter()
-        .map(|key| canonicalize_dot_lookup_key(&key).into_owned())
 }
 
 enum PreparedInput {
-    Manifest { file: String, source: String },
-    Source(Box<ParsedSource>),
-}
-
-struct ParsedSource {
-    file: String,
-    language: Option<LanguageId>,
-    production: bool,
-    spans: Vec<SymbolSpan>,
-    labels: Vec<LabelSpan>,
-    ts_module: Option<TypeScriptModule>,
-    python_module: Option<python::PythonModule>,
-    go_file: Option<go::GoFile>,
-    rust_facts: Option<RustFileRouting>,
-    c_includes: Option<Vec<c::Include>>,
-}
-
-fn prepare_discovered_file(
-    file: &str,
-    source: &str,
-    ignore_set: &CompiledGlobSet,
-) -> Option<PreparedInput> {
-    prepare_with_scope(file, source, !ignore_set.is_match(file))
-}
-
-fn prepare_with_scope(file: &str, source: &str, production: bool) -> Option<PreparedInput> {
-    let norm = normalize_repo_path(file);
-    if manifest_name(norm.as_ref()).is_some() {
-        return Some(PreparedInput::Manifest {
-            file: norm.into_owned(),
-            source: source.to_owned(),
-        });
-    }
-    if !production && LanguageId::from_path(Path::new(norm.as_ref())).is_none() {
-        return None;
-    }
-    Some(PreparedInput::Source(Box::new(parse_source_file(
-        norm.into_owned(),
-        source,
-        production,
-    ))))
-}
-
-fn parse_source_file(file: String, source: &str, production: bool) -> ParsedSource {
-    let path = Path::new(&file);
-    let language = LanguageId::from_path(path);
-    let mut ts_module = None;
-    let mut python_module = None;
-    let mut go_file = None;
-    let (spans, labels) = match language {
-        Some(LanguageId::TypeScript) => {
-            let (spans, labels, module) =
-                TypeScriptLang::extract_indexed(&file, source, production);
-            ts_module = Some(module);
-            (spans, labels)
-        }
-        Some(LanguageId::Python) => {
-            let (spans, labels, module) =
-                python::PythonLang::extract_indexed(path, source, production);
-            python_module = Some(module);
-            (spans, labels)
-        }
-        Some(LanguageId::Go) => {
-            let (spans, labels, file) = go::GoLang::extract_indexed(path, source, production);
-            go_file = Some(file);
-            (spans, labels)
-        }
-        _ if production => extract_file(path, source),
-        _ => (extract_symbols(path, source), Vec::new()),
-    };
-    let rust_facts = (language == Some(LanguageId::Rust))
-        .then(|| RustFileRouting::extract(&file, source, &spans, production));
-    let c_includes = (language == Some(LanguageId::C)).then(|| c::includes(&spans));
-    ParsedSource {
-        file,
-        language,
-        production,
-        spans,
-        labels,
-        ts_module,
-        python_module,
-        go_file,
-        rust_facts,
-        c_includes,
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use std::fs;
-
-    use ael_testkit::TestRepo;
-    use gix::objs::tree::EntryKind;
-
-    use super::*;
-
-    fn commit_entries(repo: &gix::Repository, entries: &[(&str, EntryKind, &[u8])]) {
-        let mut editor = repo.empty_tree().edit().unwrap();
-        for (path, kind, content) in entries {
-            let blob = repo.write_blob(*content).unwrap().detach();
-            editor.upsert(*path, *kind, blob).unwrap();
-        }
-        let tree_id = editor.write().unwrap().detach();
-        let parents: Vec<gix::ObjectId> = repo
-            .head_commit()
-            .ok()
-            .map(|c| c.id().detach())
-            .into_iter()
-            .collect();
-        let sig = gix::actor::SignatureRef {
-            name: "test".into(),
-            email: "test@example.com".into(),
-            time: "1700000000 +0000",
-        };
-        repo.commit_as(sig, sig, "HEAD", "commit", tree_id, parents)
-            .unwrap();
-    }
-
-    #[test]
-    fn at_revision_resolves_tags_oids_subdirs_special_names_and_skips_non_blobs() {
-        let mut repo = TestRepo::new();
-        let c1 = repo.commit_blobs(
-            &[
-                ("src/lib.rs", b"pub fn v1_only() {}\n"),
-                ("tests/t.rs", b"pub fn test_v1() {}\n"),
-            ],
-            "v1",
-        );
-        repo.annotated_tag("v1.0", "release v1.0");
-
-        let gix_repo = gix::open(repo.root()).unwrap();
-        commit_entries(
-            &gix_repo,
-            &[
-                (
-                    "src/lib.rs",
-                    EntryKind::BlobExecutable,
-                    b"pub fn v2_only() {}\n",
-                ),
-                (
-                    "src/weird \"name\"\nfile.rs",
-                    EntryKind::Blob,
-                    b"pub fn weird_name_fn() {}\n",
-                ),
-                ("src/invalid_utf8.rs", EntryKind::Blob, b"\xff\xfe\xfd"),
-                (
-                    "src/link.rs",
-                    EntryKind::Link,
-                    b"pub fn symlink_should_not_index() {}",
-                ),
-                (
-                    "crates/sub/src/m.rs",
-                    EntryKind::Blob,
-                    b"pub fn sub_fn() {}\n",
-                ),
-            ],
-        );
-
-        let root = repo.root();
-
-        // Annotated tag peels cleanly and respects ignore_paths vs VerificationIndex.
-        let at_tag = SymbolIndex::at_revision(root, &["tests/**".to_string()], "v1.0").unwrap();
-        assert_eq!(at_tag.resolve("v1_only").count(), 1);
-        assert_eq!(at_tag.resolve("v2_only").count(), 0);
-        assert!(!at_tag.contains_file("tests/t.rs"));
-        assert_eq!(
-            at_tag.resolve_verification_target_in(None, "test_v1").len(),
-            1
-        );
-
-        // HEAD~1, full OID, and short OID all resolve c1.
-        for spec in ["HEAD~1", c1.as_str(), &c1[..8]] {
-            let idx = SymbolIndex::at_revision(root, &[], spec).unwrap();
-            assert_eq!(idx.resolve("v1_only").count(), 1, "spec={spec}");
-            assert_eq!(idx.resolve("v2_only").count(), 0, "spec={spec}");
-        }
-
-        // HEAD handles executable blobs, newlines/quotes/spaces in filenames, decodes non-UTF-8
-        // lossily, and skips symlinks.
-        let at_head = SymbolIndex::at_revision(root, &[], "HEAD").unwrap();
-        assert_eq!(at_head.resolve("v2_only").count(), 1);
-        assert_eq!(at_head.resolve("weird_name_fn").count(), 1);
-        assert_eq!(at_head.resolve("symlink_should_not_index").count(), 0);
-        assert!(at_head.contains_file("src/invalid_utf8.rs"));
-        assert!(!at_head.contains_file("src/link.rs"));
-
-        // Subdirectory scoping: present at HEAD, absent at HEAD~1.
-        let sub_dir = repo.path("crates/sub");
-        fs::create_dir_all(&sub_dir).unwrap();
-        let sub_head = SymbolIndex::at_revision(&sub_dir, &[], "HEAD").unwrap();
-        assert!(sub_head.contains_file("src/m.rs"));
-        assert!(!sub_head.contains_file("src/lib.rs"));
-        assert_eq!(sub_head.resolve("sub_fn").count(), 1);
-        assert!(
-            !SymbolIndex::at_revision(&sub_dir, &[], "HEAD~1")
-                .unwrap()
-                .has_source()
-        );
-
-        // Invalid revision and non-Git directory produce errors.
-        assert!(SymbolIndex::at_revision(root, &[], "does-not-exist").is_err());
-        assert!(SymbolIndex::at_revision(root, &[], "   ").is_err());
-        let err = SymbolIndex::at_revision(root, &[], "--exec=evil").unwrap_err();
-        assert!(err.to_string().contains("invalid Git revision"));
-        let non_git = TestRepo::non_git();
-        assert!(SymbolIndex::at_revision(non_git.root(), &[], "HEAD").is_err());
-    }
-
-    #[test]
-    fn at_revision_supports_bare_repo_and_errors_when_non_bare_prefix_cannot_be_derived() {
-        // Bare repository (`repo.workdir().is_none()`) indexes `root_tree`.
-        let bare_parent = TestRepo::non_git();
-        let bare_dir = bare_parent.path("bare.git");
-        let bare_repo = gix::init_bare(&bare_dir).unwrap();
-        commit_entries(
-            &bare_repo,
-            &[("src/lib.rs", EntryKind::Blob, b"pub fn from_bare() {}\n")],
-        );
-        let bare_idx = SymbolIndex::at_revision(&bare_dir, &[], "HEAD").unwrap();
-        assert_eq!(bare_idx.resolve("from_bare").count(), 1);
-
-        // Non-bare repository whose `core.worktree` points elsewhere: passing the directory
-        // holding `.git` lies outside `repo.workdir()`, so `at_revision` must error rather than
-        // silently widening scope to `root_tree`.
-        let mut host = TestRepo::new();
-        host.commit_blobs(
-            &[("src/lib.rs", b"pub fn should_not_leak() {}\n")],
-            "initial",
-        );
-        let separate_worktree = TestRepo::non_git();
-        let config_path = host.path(".git/config");
-        let mut config = fs::read_to_string(&config_path).unwrap();
-        config.push_str(&format!(
-            "\n[core]\n\tworktree = {}\n",
-            separate_worktree.root().display()
-        ));
-        fs::write(&config_path, config).unwrap();
-
-        let err = SymbolIndex::at_revision(host.root(), &[], "HEAD").unwrap_err();
-        assert!(
-            err.to_string().contains("worktree-relative prefix"),
-            "unexpected error: {err:#}"
-        );
-    }
-
-    #[test]
-    fn file_line_counts_reports_max_end_line_per_indexed_production_file() {
-        let mut index = SymbolIndex::default();
-        assert!(index.file_line_counts().is_empty());
-
-        index.insert("src/empty.rs", "");
-        index.insert(
-            "src/lib.rs",
-            "pub fn a() {}\n\npub fn b() {\n    let x = 1;\n}\n",
-        );
-        index.insert("app/main.py", "def run():\n    return 1\n");
-        index.insert_verification_only("tests/t.rs", "fn test_it() {}\n\n\n");
-
-        assert_eq!(
-            index.file_line_counts(),
-            BTreeMap::from([("app/main.py", 2), ("src/empty.rs", 1), ("src/lib.rs", 5)])
-        );
-    }
-
-    #[test]
-    fn non_utf8_source_files_are_indexed_lossily_in_worktree_and_git_revision() {
-        let content = b"/* caf\xe9 */\nint answer(void) { return 42; }\n";
-
-        let worktree = TestRepo::non_git();
-        worktree.write_bytes("src/latin1.c", content);
-        let live_idx = SymbolIndex::build(worktree.root(), &[]);
-        assert!(live_idx.contains_file("src/latin1.c"));
-        assert_eq!(live_idx.resolve("answer").count(), 1);
-        assert_eq!(
-            live_idx.indexed_languages(),
-            &BTreeSet::from([LanguageId::C])
-        );
-
-        let mut git_repo = TestRepo::new();
-        git_repo.commit_blobs(&[("src/latin1.c", content)], "latin1");
-        let rev_idx = SymbolIndex::at_revision(git_repo.root(), &[], "HEAD").unwrap();
-        assert!(rev_idx.contains_file("src/latin1.c"));
-        assert_eq!(rev_idx.resolve("answer").count(), 1);
-        assert_eq!(
-            rev_idx.indexed_languages(),
-            &BTreeSet::from([LanguageId::C])
-        );
-    }
-
-    #[test]
-    fn parallel_build_matches_sequential_insertion_across_languages() {
-        let repo = TestRepo::new();
-        let files = [
-            ("src/lib.rs", "pub mod api;\npub fn boot() -> i32 { 1 }\n"),
-            (
-                "src/api.rs",
-                "use crate::boot;\npub fn serve() -> i32 { boot() }\n",
-            ),
-            ("web/package.json", r#"{"type": "module"}"#),
-            (
-                "web/app.ts",
-                "import { helper } from './util';\nexport function run() { return helper(); }\n",
-            ),
-            ("web/util.ts", "export function helper() { return 7; }\n"),
-            (
-                "py/app.py",
-                "def compute(x: int) -> int:\n    return x + 1\n",
-            ),
-            (
-                "c/core.c",
-                "#include \"core.h\"\nint core_init(void) { return 0; }\n",
-            ),
-            ("c/core.h", "int core_init(void);\n"),
-            (
-                "tests/smoke.rs",
-                "#[test]\nfn smoke_test() { assert_eq!(1, 1); }\n",
-            ),
-        ];
-        for (path, body) in files {
-            repo.write(path, body);
-        }
-        let ignores = vec!["tests/**".to_owned()];
-
-        let parallel = SymbolIndex::build(repo.root(), &ignores);
-        let mut sequential = SymbolIndex::for_checkout(repo.root());
-        let ignore_set = CompiledGlobSet::compile(&ignores);
-        for file in SymbolIndex::source_inputs(repo.root()) {
-            if let Ok(bytes) = fs::read(repo.root().join(&file)) {
-                sequential.insert_discovered_file(
-                    &file,
-                    &String::from_utf8_lossy(&bytes),
-                    &ignore_set,
-                );
-            }
-        }
-
-        assert_eq!(
-            parallel.parsed_files().collect::<Vec<_>>(),
-            sequential.parsed_files().collect::<Vec<_>>()
-        );
-        assert_eq!(parallel.indexed_languages(), sequential.indexed_languages());
-        assert_eq!(parallel.spans(), sequential.spans());
-        assert_eq!(
-            parallel.verification.spans(),
-            sequential.verification.spans()
-        );
-        assert!(parallel.has_same_ts_package_types(&sequential));
-        assert!(parallel.has_same_go_modules(&sequential));
-    }
+    Unclassified(RepoPath, blake3::Hash),
+    Manifest { file: RepoPath, bytes: Arc<[u8]> },
+    Source(ParsedFile, FileUpdateMode),
 }

@@ -6,8 +6,7 @@ use std::path::Path;
 
 use ael_model::Workspace;
 pub use ael_model::views::{
-    ChangeRelation, DEFAULT_HISTORY_COMMIT_LIMIT, HistoryAssumption, HistoryChange,
-    HistoryGitProvenance, ProvenanceCommit, ProvenanceEvent,
+    DEFAULT_HISTORY_COMMIT_LIMIT, HistoryGitProvenance, ProvenanceCommit, ProvenanceEvent,
 };
 use serde::{Deserialize, Serialize};
 

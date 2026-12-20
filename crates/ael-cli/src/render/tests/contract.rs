@@ -1,9 +1,8 @@
 use crate::render;
 use ael_engine::{
-    Engine, EngineConfig,
-    contract::{EditContract, EditContractItem, FileKind, ItemError, ItemErrorCode},
-    history::{HistoryBatch, HistoryBatchItem},
+    EditContract, EditContractItem, Engine, EngineConfig, HistoryBatch, HistoryBatchItem,
 };
+use ael_model::views::{FileKind, ItemError, ItemErrorCode};
 use ael_testkit::{
     TestRepo, kcl,
     middleware::{AUTH, HMAC, middleware_repo, scope_repo},
@@ -16,8 +15,8 @@ fn engine(repo: &TestRepo) -> Engine {
 fn scope_contract(engine: &mut Engine, path: &str) -> (EditContract, String) {
     let batch = engine.edit_contracts(&[path.to_owned()]).unwrap();
     let markdown = render::contract(&batch, false);
-    let [EditContractItem::Ok { contract, .. }]: [EditContractItem; 1] =
-        batch.items.try_into().expect("one contract item")
+    let [EditContractItem::Ok { contract, .. }] =
+        <[EditContractItem; 1]>::try_from(batch.items).expect("one contract item")
     else {
         panic!("expected a successful contract");
     };
@@ -25,51 +24,56 @@ fn scope_contract(engine: &mut Engine, path: &str) -> (EditContract, String) {
 }
 
 #[test]
-fn contract_verify_section_covers_file_component_and_unowned_scopes() {
+fn contract_verify_section_and_also_in_scope_cover_file_component_and_unowned_scopes() {
     let repo = scope_repo();
-    let mut engine = engine(&repo);
+    let mut eng = engine(&repo);
 
-    let (contract, markdown) = scope_contract(&mut engine, "src/lib.rs");
-    assert!(!contract.verifiers.is_empty(), "{contract:?}");
-    assert_eq!(contract.component_verifiers.len(), 1);
-    let (local, component) = markdown.split_once("## Its component").unwrap();
-    assert!(local.contains("## This file") && local.contains("tests/run.rs"));
-    assert!(component.contains("tests/core_rule.rs"));
-    assert!(local.contains("[no bound verifier]"));
+    let (contract, md) = scope_contract(&mut eng, "src/lib.rs");
+    assert!(!contract.verifiers.is_empty() && contract.component_verifiers.len() == 1);
+    let (local, component) = md.split_once("## Its component").unwrap();
+    assert!(
+        local.contains("## This file")
+            && local.contains("tests/run.rs")
+            && local.contains("[no bound verifier]")
+            && component.contains("tests/core_rule.rs")
+    );
 
-    let (contract, markdown) = scope_contract(&mut engine, "src/helper.rs");
-    assert!(contract.verifiers.is_empty(), "{contract:?}");
+    let (contract, md) = scope_contract(&mut eng, "src/helper.rs");
+    assert!(contract.verifiers.is_empty());
     let targets: Vec<_> = contract
         .component_verifiers
         .iter()
-        .map(|verifier| (verifier.entity.as_str(), verifier.target.as_str()))
+        .map(|v| (v.entity.as_str(), v.target.as_str()))
         .collect();
     assert_eq!(targets, [("invariant.core_rule", "tests/core_rule.rs")]);
-    assert!(markdown.contains("`tests/core_rule.rs`"), "{markdown}");
-
-    let (contract, markdown) = scope_contract(&mut engine, "loose/free.rs");
-    assert!(contract.owners.is_empty(), "{contract:?}");
-    assert!(markdown.contains("bind/unowned-file"), "{markdown}");
-    assert!(!markdown.contains("## Also in scope"), "{markdown}");
-}
-
-#[test]
-fn contract_lists_unlisted_entities_in_scope_by_id() {
-    let repo = scope_repo();
-    let (contract, markdown) = scope_contract(&mut engine(&repo), "src/helper.rs");
+    assert!(md.contains("`tests/core_rule.rs`"));
     let scope = &contract.also_in_scope;
-    assert_eq!(scope.operations, ["operation.core::run"]);
-    assert_eq!(scope.invariants, ["invariant.run_rule"]);
-    assert_eq!(scope.constraints, ["constraint.run_limit"]);
-    assert_eq!(scope.decisions, ["decision.run_design"]);
-    for listed in [
+    assert_eq!(
+        (
+            &scope.operations[..],
+            &scope.invariants[..],
+            &scope.constraints[..],
+            &scope.decisions[..],
+        ),
+        (
+            &["operation.core::run".to_owned()][..],
+            &["invariant.run_rule".to_owned()][..],
+            &["constraint.run_limit".to_owned()][..],
+            &["decision.run_design".to_owned()][..],
+        )
+    );
+    for id in [
         "`operation.core::run`",
         "`invariant.run_rule`",
         "`constraint.run_limit`",
         "`decision.run_design`",
     ] {
-        assert!(markdown.contains(listed), "missing {listed}:\n{markdown}");
+        assert!(md.contains(id), "missing {id}");
     }
+
+    let (contract, md) = scope_contract(&mut eng, "loose/free.rs");
+    assert!(contract.owners.is_empty());
+    assert!(md.contains("bind/unowned-file") && !md.contains("## Also in scope"));
 }
 
 #[test]
@@ -85,107 +89,94 @@ ael.Component("api") { title = "Fixture", statement = "API." }
 impl.Bind(ref.component("api")) { owns = [impl.glob("src/**")] }
 ael.Operation(ref.component("api"), "serve") { title = "Fixture", statement = "Serve." }
 impl.Bind(ref.component("api").operation("serve")) {
-code = [impl.symbol("serve")]
-verified_by = [impl.file("proofs/api.tla")]
+    code = [impl.symbol("serve")]
+    verified_by = [impl.file("proofs/api.tla")]
 }
 "#),
         );
-    let (proof, markdown) = scope_contract(&mut engine(&repo), "proofs/api.tla");
+    let (proof, md) = scope_contract(&mut engine(&repo), "proofs/api.tla");
     assert_eq!(proof.kind, FileKind::Other);
-    let verifiers: Vec<_> = proof
-        .verifiers
-        .iter()
-        .map(|c| (c.entity.as_str(), c.target.as_str()))
-        .collect();
-    assert_eq!(verifiers, [("operation.api::serve", "proofs/api.tla")]);
-    assert!(
-        markdown.contains("`proofs/api.tla` — operation.api::serve"),
-        "{markdown}"
+    assert_eq!(
+        proof
+            .verifiers
+            .iter()
+            .map(|c| (c.entity.as_str(), c.target.as_str()))
+            .collect::<Vec<_>>(),
+        [("operation.api::serve", "proofs/api.tla")]
     );
+    assert!(md.contains("`proofs/api.tla` — operation.api::serve"));
 }
 
 #[test]
-fn contract_batch_markdown_separates_success_and_error_items() {
+fn middleware_contract_batches_history_prospective_files_and_partial_warnings() {
     let repo = middleware_repo();
-    let batch = engine(&repo)
+    let mut eng = engine(&repo);
+
+    let batch = eng
         .edit_contracts(&[AUTH.to_owned(), "../outside".to_owned()])
         .unwrap();
-    let markdown = render::contract(&batch, false);
+    let batch_md = render::contract(&batch, false);
     assert!(
-        markdown.contains("\n\n---\n\n# Edit contract: ../outside\n"),
-        "{markdown}"
+        batch_md.contains("\n\n---\n\n# Edit contract: ../outside\n") && batch_md.ends_with('\n')
     );
-    assert!(markdown.ends_with('\n'));
-}
 
-#[test]
-fn history_batch_renders_each_item_with_the_history_template() {
-    let repo = middleware_repo();
-    let report = engine(&repo).history("invariant.valid_token", 0).unwrap();
-    let batch = HistoryBatch {
+    let report = eng.history("invariant.valid_token", 0).unwrap();
+    let hist = HistoryBatch {
         items: vec![
             HistoryBatchItem::Ok {
-                target: "invariant.valid_token".to_owned(),
+                target: "invariant.valid_token".into(),
                 history: Box::new(report.clone()),
             },
             HistoryBatchItem::Error {
-                target: "nope".to_owned(),
+                target: "nope".into(),
                 error: ItemError::new(ItemErrorCode::UnknownTarget, "No entity matches."),
             },
         ],
     };
-    let markdown = render::history(&batch, false);
+    let hist_md = render::history(&hist, false);
     assert!(
-        markdown.starts_with(render::history::item(&report, false).trim_end()),
-        "{markdown}"
+        hist_md.starts_with(render::history::item(&report, false).trim_end())
+            && hist_md.contains("decision.auth_tokens")
+            && hist_md.ends_with("\n\n---\n\n# History: `nope`\n\n> No entity matches.\n")
     );
-    assert!(markdown.contains("decision.auth_tokens"), "{markdown}");
-    assert!(
-        markdown.ends_with("\n\n---\n\n# History: `nope`\n\n> No entity matches.\n"),
-        "{markdown}"
-    );
-    let wire = serde_json::to_value(&batch).unwrap();
-    assert_eq!(wire["items"][0]["history"]["entity"]["id"], "valid_token");
-    assert_eq!(wire["items"][1]["error"]["code"], "unknown_target");
-}
-
-#[test]
-fn contract_keeps_file_local_details_and_marks_prospective_files() {
-    let repo = middleware_repo();
-    let mut engine = engine(&repo);
-    let (_, markdown) = scope_contract(&mut engine, AUTH);
-    let (local, component) = markdown.split_once("## Its component").unwrap();
-    for sibling in ["compress", "csrf", "cache"] {
-        assert!(!local.contains(sibling), "{markdown}");
-    }
-    assert!(component.contains("src/middleware/compress/index.test.ts"));
-    assert!(component.contains("src/middleware/jwt/jwt.test.ts"));
-    assert!(
-        markdown.contains("child of `component.middleware`"),
-        "{markdown}"
-    );
-    assert!(markdown.contains("Reject invalid tokens."), "{markdown}");
-    assert!(
-        markdown.contains("Middleware honors ordering."),
-        "{markdown}"
+    let wire = serde_json::to_value(&hist).unwrap();
+    assert_eq!(
+        (
+            &wire["items"][0]["history"]["entity"]["id"],
+            &wire["items"][1]["error"]["code"]
+        ),
+        (&"valid_token".into(), &"unknown_target".into())
     );
 
-    assert_eq!(markdown.matches("`component.adapter`").count(), 1);
+    let (_, md) = scope_contract(&mut eng, AUTH);
+    let (local, component) = md.split_once("## Its component").unwrap();
+    assert!(
+        ["compress", "csrf", "cache"]
+            .iter()
+            .all(|s| !local.contains(s))
+    );
+    assert!(
+        component.contains("src/middleware/compress/index.test.ts")
+            && component.contains("src/middleware/jwt/jwt.test.ts")
+            && md.contains("child of `component.middleware`")
+            && md.contains("Reject invalid tokens.")
+            && md.contains("Middleware honors ordering.")
+            && md.matches("`component.adapter`").count() == 1
+    );
+    assert!(
+        scope_contract(&mut eng, HMAC)
+            .1
+            .contains("(does not exist yet)")
+    );
 
-    let (_, markdown) = scope_contract(&mut engine, HMAC);
-    assert!(markdown.contains("(does not exist yet)"));
-}
-
-#[test]
-fn partial_batch_warns_and_keeps_available_items() {
-    let repo = middleware_repo();
     repo.spec(
         "broken/bad.k",
         "import ael\nael.Component(\"broken\") { unknown_field = true }\n",
     );
-    let (_, markdown) = scope_contract(&mut engine(&repo), AUTH);
-    assert!(markdown.starts_with(
-        "> Warning: partial spec compilation; rules from unhealthy directories may be missing."
-    ));
-    assert!(markdown.contains("component.auth_middleware"));
+    let (_, partial) = scope_contract(&mut engine(&repo), AUTH);
+    assert!(
+        partial.starts_with(
+            "> Warning: partial spec compilation; rules from unhealthy directories may be missing."
+        ) && partial.contains("component.auth_middleware")
+    );
 }

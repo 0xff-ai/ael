@@ -1,7 +1,11 @@
 //! Pure-Rust file-local edit contract wire DTOs shared between `ael-engine` and `ael-wasm`.
 
+mod obligations;
 mod scope;
 
+pub use obligations::{
+    ContractEvidence, ContractObligations, EditContractFrame, FileObligationInputs,
+};
 pub use scope::{OwnerScope, ScopedRules};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -459,7 +463,7 @@ impl OperationContractDto {
         local
             .into_iter()
             .filter_map(|key| {
-                let entity = &graph.entities[key];
+                let entity = graph.entities.get(key)?;
                 let operation = entity.as_operation()?;
                 Some((
                     key.to_string(),
@@ -528,6 +532,51 @@ pub struct BoundVerifierDto {
     pub line: Option<usize>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub purpose: Option<String>,
+}
+
+impl BoundVerifierDto {
+    /// Source contracts list checks on local code. A test or proof can itself be
+    /// a verifier, even without any code anchors.
+    #[must_use]
+    pub fn for_file(
+        kind: FileKind,
+        direct: impl FnOnce() -> Vec<Self>,
+        at_path: impl FnOnce() -> Vec<Self>,
+    ) -> Vec<Self> {
+        let mut attached = if kind == FileKind::Test {
+            Vec::new()
+        } else {
+            direct()
+        };
+        if matches!(kind, FileKind::Test | FileKind::Other) {
+            for verifier in at_path() {
+                if !attached
+                    .iter()
+                    .any(|known| known.identity() == verifier.identity())
+                {
+                    attached.push(verifier);
+                }
+            }
+        }
+        attached
+    }
+
+    fn identity(&self) -> (&str, &str, Option<&str>, Option<usize>) {
+        (&self.entity, &self.target, self.file.as_deref(), self.line)
+    }
+
+    /// Preserve the authored target even when the index resolves a different location.
+    #[must_use]
+    pub fn declared(owner: &EntityKey, verifier: &crate::VerifierRef) -> Self {
+        Self {
+            entity: owner.to_string(),
+            kind: verifier.kind().to_string(),
+            target: verifier.display_target(),
+            file: verifier.file_path().map(str::to_owned),
+            line: None,
+            purpose: verifier.purpose().map(str::to_owned),
+        }
+    }
 }
 
 /// Governing decision reference projected onto a file's edit contract.

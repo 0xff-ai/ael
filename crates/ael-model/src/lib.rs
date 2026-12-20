@@ -4,7 +4,10 @@ pub mod change;
 pub mod diagnostics;
 pub mod diff;
 pub mod entity;
+mod features;
+pub use features::{FeatureGate, FeatureKind, FeatureSpec, Maturity};
 pub mod graph;
+pub mod paths;
 pub mod pin;
 pub mod rule;
 mod rules;
@@ -31,7 +34,10 @@ pub use graph::{
     ConfigGateSpec, Edge, EdgeRel, ForbiddenOrigin, Graph, OpTransitiveClosure, ParsedBound,
     ParsedTradeoff, ResolveEntityError,
 };
-pub use pin::{Pinfile, PinnedEntity, PinnedFile, PinnedLabel, PinnedSignature, PinnedSymbol};
+pub use pin::{
+    CURRENT_PIN_SCHEME, LEGACY_PIN_SCHEME, PinScheme, Pinfile, PinnedEntity, PinnedFile,
+    PinnedLabel, PinnedSignature, PinnedSymbol,
+};
 pub use rule::{Rule, RuleCategory};
 pub use rules::FlowTraversal;
 pub use strum::VariantArray;
@@ -48,4 +54,4 @@ pub use views::{
     ProvenanceEvent, RenderedContext, ResolvedAnchor, ScopeLevel, ScopedRuleDto, ShowEntityDetail,
     UnresolvedAnchor,
 };
-pub use workspace::{Change, Waiver, WaiverRule, Workspace};
+pub use workspace::{Change, IndexSettings, Waiver, WaiverRule, Workspace};

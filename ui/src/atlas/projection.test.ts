@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { keyOf } from '../ael/keys';
 import { GRAPH_WORKSPACES } from '../diagrams/testing';
 import { fixtureGraph } from '../testing/live';
-import { type AtlasNode, interiorOf, levelOf, project } from './projection';
+import { type AtlasNode, interiorOf, levelOf, project, systemView } from './projection';
 
 const flat = (nodes: readonly AtlasNode[]): AtlasNode[] =>
   nodes.flatMap((n) => [n, ...flat(n.members)]);
@@ -13,10 +13,11 @@ describe('atlas projection', () => {
     const system = project(graph, { kind: 'system' });
     const components = graph.byKind('component').map((c) => keyOf(c.entity.key));
 
-    it(`${ws}: drops nothing (system, rail and the interiors cover every entity)`, () => {
+    it(`${ws}: drops nothing (expanded system, rail and the interiors cover every entity)`, () => {
+      const expanded = project(graph, { kind: 'system' }, systemView(graph, 'all', true));
       const covered = new Set([
-        ...flat(system.nodes).map((n) => n.key),
-        ...system.rail.flatMap((g) => g.keys),
+        ...flat(expanded.nodes).map((n) => n.key),
+        ...expanded.rail.flatMap((g) => g.keys),
         ...components.flatMap((c) => interiorOf(graph, c)),
       ]);
       const missing = graph.all.map((d) => keyOf(d.entity.key)).filter((k) => !covered.has(k));

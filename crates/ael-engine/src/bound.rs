@@ -1,22 +1,22 @@
 //! Language-agnostic [`BoundWorkspace`] joining [`ael_model::Graph`] entities with
 //! [`ael_ast::SymbolIndex`] spans and memoized ownership bindings.
 
+use crate::error::{EngineError, EngineResult};
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
-use std::sync::OnceLock;
+use std::sync::Arc;
 
-use ael_ast::langs::typescript::ts_import_candidates;
 use ael_ast::model::{ExternalImport, ImportResolution, ResolvedExternalImport};
 use ael_ast::{
-    CompiledGlobSet, IgnoreFilter, ImportRef, RepoFiles, ResolvedImportTarget, SymbolIndex,
-    SymbolSpan, glob_specificity, normalize_repo_path,
+    CompiledGlobSet, IgnoreFilter, RepoFiles, ResolvedImportTarget, SymbolIndex, SymbolSpan,
+    glob_specificity, normalize_repo_path,
 };
 use ael_model::views::contract::{CodeLabelDto, FileBindings, SymbolBindings};
 use ael_model::{EdgeRel, Entity, EntityKey, EntityKind, Graph, SymbolRef, VerifierRef};
 
 use crate::drift::CoverageSummary;
-use crate::git::GitRepo;
+use crate::git::{GitRepo, SourceSnapshot};
 use crate::spec_fs::SpecDir;
 
 /// Outcome of resolving a single entity code anchor within its component scope.
@@ -40,7 +40,8 @@ impl<'a> AnchorResolution<'a> {
                     .collect();
                 match defs.as_slice() {
                     [single_def] => Self::Unique(single_def),
-                    _ => go_build_variant(&defs).map_or(Self::Ambiguous, Self::Unique),
+                    _ => SymbolSpan::collapse_build_variant(&defs)
+                        .map_or(Self::Ambiguous, Self::Unique),
                 }
             }
         }
@@ -87,12 +88,7 @@ impl<'a> AnchorResolution<'a> {
         let matches: Vec<&'a SymbolSpan> = index
             .resolve_verification_target_in(sym.file.as_deref(), &sym.name)
             .into_iter()
-            .filter(|span| span.kind().is_callable())
-            .filter(|span| {
-                span.is_test()
-                    || span.language() != Some(ael_ast::LanguageId::TypeScript)
-                    || !ael_ast::langs::typescript::ts_path_is_test(Path::new(span.file.as_str()))
-            })
+            .filter(|span| span.is_verifier_eligible())
             .collect();
         let resolution = Self::classify(&matches);
         (resolution, matches)
@@ -135,32 +131,6 @@ impl<'a> AnchorResolution<'a> {
             .collect();
         format!("is ambiguous across {}", locations.join(", "))
     }
-}
-
-/// The declaration an anchor means when every match declares the same name in one Go package,
-/// one per file. A package declares a name once per build, so these are build-constrained
-/// variants (`binding.go` and `binding_nomsgpack.go`); the variant with the shortest file name
-/// stands for them.
-fn go_build_variant<'a>(matches: &[&'a SymbolSpan]) -> Option<&'a SymbolSpan> {
-    let first = matches.first()?;
-    let decl = first.as_decl()?;
-    let same_package = |span: &&SymbolSpan| {
-        span.language() == Some(ael_ast::LanguageId::Go)
-            && span.qualified == first.qualified
-            && span.kind() == first.kind()
-            && ael_ast::dir_of(span.file.as_str()) == ael_ast::dir_of(first.file.as_str())
-            && span
-                .as_decl()
-                .is_some_and(|other| other.package_paths == decl.package_paths)
-    };
-    let files: BTreeSet<&str> = matches.iter().map(|span| span.file.as_str()).collect();
-    if files.len() != matches.len() || !matches.iter().all(same_package) {
-        return None;
-    }
-    matches
-        .iter()
-        .copied()
-        .min_by_key(|span| (span.file.as_str().len(), span.file.as_str()))
 }
 
 /// Precedence of an import's resolved target component owner.
@@ -317,11 +287,10 @@ impl ComponentOwnership {
     }
 }
 
-/// Positive checks for the current graph and source index. Unindexed path probes are
-/// revalidated before reusing a result, since the source index need not see those files.
+/// Positive checks for a generation, invalidated on source or probe changes.
 #[derive(Debug, Clone, Default)]
 pub(crate) struct CleanSources {
-    pub(crate) import_paths: Option<BTreeMap<String, bool>>,
+    pub(crate) imports: bool,
     pub(crate) base_drift: Option<(crate::git::GitRev, Option<ael_model::Pinfile>)>,
 }
 
@@ -329,14 +298,11 @@ pub(crate) struct CleanSources {
 /// repository root) with memoized component ownership and concrete anchor tables.
 pub struct BoundWorkspace<'a> {
     repo_root: Option<&'a Path>,
-    snapshot_files: Option<BTreeSet<String>>,
     path_ignore: Option<&'a IgnoreFilter>,
     graph: &'a Graph,
     index: &'a SymbolIndex,
     ownership: Cow<'a, ComponentOwnership>,
-    /// Lazily computed by [`Self::repo_files`]. Kept out of [`ComponentOwnership`], which is cached
-    /// across checks keyed only by parsed production paths.
-    repo_files: OnceLock<RepoFiles>,
+    pub(crate) snapshot: Arc<SourceSnapshot>,
     concrete_bindings: BTreeMap<&'a SymbolSpan, SymbolBindings<'a>>,
     file_bindings: BTreeMap<Cow<'a, str>, FileBindings<'a>>,
     concrete_file_scopes: BTreeMap<&'a str, BTreeMap<EntityKey, BindingScope>>,
@@ -344,25 +310,50 @@ pub struct BoundWorkspace<'a> {
 }
 
 impl<'a> BoundWorkspace<'a> {
-    /// Bind `graph` and `index` for live/repository-backed operations rooted at `repo_root`.
+    /// Bind a known-readable fixture. Use [Self::try_new] for fallible discovery.
+    ///
+    /// # Panics
+    /// Panics if discovery fails or indexed files no longer match the checkout.
     #[must_use]
+    #[cfg(any(test, feature = "testkit"))]
     pub fn new(repo_root: &'a Path, graph: &'a Graph, index: &'a SymbolIndex) -> Self {
+        Self::try_new(repo_root, graph, index).expect("enumerating repository files")
+    }
+
+    /// Bind a live repository only after its complete inventory is available.
+    pub fn try_new(
+        repo_root: &'a Path,
+        graph: &'a Graph,
+        index: &'a SymbolIndex,
+    ) -> EngineResult<Self> {
+        let snapshot = GitRepo::new(repo_root)
+            .snapshot_for(index, graph)
+            .map_err(EngineError::Io)?;
+        Ok(Self::for_worktree(repo_root, graph, index, snapshot))
+    }
+
+    pub(crate) fn for_worktree(
+        repo_root: &'a Path,
+        graph: &'a Graph,
+        index: &'a SymbolIndex,
+        snapshot: Arc<SourceSnapshot>,
+    ) -> Self {
         Self::build_internal(
             Some(repo_root),
             graph,
             index,
             Cow::Owned(ComponentOwnership::new(graph, index)),
+            snapshot,
         )
     }
 
-    /// Bind `graph` and `index` without a backing repository directory (e.g. in-memory tests).
+    /// Bind without a repository. Only parsed files are available.
     #[must_use]
     pub fn in_memory(graph: &'a Graph, index: &'a SymbolIndex) -> Self {
-        Self::build_internal(
-            None,
+        Self::for_revision_snapshot(
             graph,
             index,
-            Cow::Owned(ComponentOwnership::new(graph, index)),
+            RepoFiles::from_paths(index.parsed_files().map(str::to_owned)),
         )
     }
 
@@ -371,19 +362,29 @@ impl<'a> BoundWorkspace<'a> {
         graph: &'a Graph,
         index: &'a SymbolIndex,
         ownership: &'a ComponentOwnership,
+        snapshot: Arc<SourceSnapshot>,
     ) -> Self {
-        Self::build_internal(Some(repo_root), graph, index, Cow::Borrowed(ownership))
+        Self::build_internal(
+            Some(repo_root),
+            graph,
+            index,
+            Cow::Borrowed(ownership),
+            snapshot,
+        )
     }
 
     pub(crate) fn for_revision_snapshot(
         graph: &'a Graph,
         index: &'a SymbolIndex,
-        snapshot_files: BTreeSet<String>,
+        files: RepoFiles,
     ) -> Self {
-        Self {
-            snapshot_files: Some(snapshot_files),
-            ..Self::in_memory(graph, index)
-        }
+        Self::build_internal(
+            None,
+            graph,
+            index,
+            Cow::Owned(ComponentOwnership::new(graph, index)),
+            Arc::new(files.into()),
+        )
     }
 
     pub(crate) const fn with_path_ignore(mut self, ignore: &'a IgnoreFilter) -> Self {
@@ -396,6 +397,7 @@ impl<'a> BoundWorkspace<'a> {
         graph: &'a Graph,
         index: &'a SymbolIndex,
         ownership: Cow<'a, ComponentOwnership>,
+        snapshot: Arc<SourceSnapshot>,
     ) -> Self {
         let mut concrete_bindings = BTreeMap::<&SymbolSpan, SymbolBindings>::new();
         let mut file_bindings = BTreeMap::<_, FileBindings>::new();
@@ -463,12 +465,11 @@ impl<'a> BoundWorkspace<'a> {
 
         Self {
             repo_root,
-            snapshot_files: None,
             path_ignore: None,
             graph,
             index,
             ownership,
-            repo_files: OnceLock::new(),
+            snapshot,
             concrete_bindings,
             file_bindings,
             concrete_file_scopes,
@@ -504,15 +505,28 @@ impl<'a> BoundWorkspace<'a> {
     /// signatures, imports, and labels use [`SymbolIndex::parsed_files`].
     #[must_use]
     pub fn repo_files(&self) -> &RepoFiles {
-        self.repo_files.get_or_init(|| {
-            if let Some(files) = &self.snapshot_files {
-                return RepoFiles::from_paths(files.iter().cloned());
-            }
-            match self.repo_root {
-                Some(root) => ael_ast::repo_files(root),
-                None => RepoFiles::from_paths(self.index.parsed_files().map(str::to_owned)),
-            }
-        })
+        &self.snapshot.files
+    }
+
+    /// Non-AST repository files matching `[ael] track_assets` and not excluded by `ignore`.
+    pub(crate) fn tracked_asset_files<'b>(
+        &'b self,
+        track_assets: &[String],
+        ignore: &IgnoreFilter,
+    ) -> EngineResult<Vec<&'b str>> {
+        if track_assets.is_empty() {
+            return Ok(Vec::new());
+        }
+        let tracked = crate::features::asset_matcher(track_assets)?;
+        Ok(self
+            .repo_files()
+            .paths()
+            .filter(|file| {
+                !self.index.contains_file(file)
+                    && !ignore.is_ignored(file)
+                    && tracked.is_match(file)
+            })
+            .collect())
     }
 
     /// Whether every component ownership glob matches at least one repository file.
@@ -627,6 +641,9 @@ impl<'a> BoundWorkspace<'a> {
     }
 
     fn file_anchors_resolve(&self) -> bool {
+        if !self.snapshot.missing_verifiers.is_empty() {
+            return false;
+        }
         let Some(spec) = self.spec_dir() else {
             return false;
         };
@@ -782,26 +799,6 @@ pub(crate) struct ImportComponentHit {
     pub route: Option<ReexportRoute>,
 }
 
-fn external_import_matches(import: &ExternalImport, name: &str) -> bool {
-    match import {
-        ExternalImport::RustCrate(root) => root.split(['-', '_']).eq(name.split(['-', '_'])),
-        ExternalImport::TypeScriptPackage(path) | ExternalImport::GoPackage(path) => path
-            .strip_prefix(name)
-            .is_some_and(|suffix| suffix.is_empty() || suffix.starts_with('/')),
-        ExternalImport::PythonModule { path, member } => {
-            let mut module = path.split('/').chain(member.iter().map(String::as_str));
-            name.split(['.', '/'])
-                .all(|part| module.next() == Some(part))
-        }
-        ExternalImport::CHeader(path) => {
-            name.strip_prefix('<')
-                .and_then(|name| name.strip_suffix('>'))
-                .unwrap_or(name)
-                == path
-        }
-    }
-}
-
 impl<'a> BoundWorkspace<'a> {
     /// Resolve an import [`SymbolSpan`] to its target component owners and [`ImportPrecedence`].
     #[must_use]
@@ -809,29 +806,21 @@ impl<'a> BoundWorkspace<'a> {
         &self,
         span: &SymbolSpan,
     ) -> BTreeMap<&'a EntityKey, ImportPrecedence> {
-        self.import_components_with_paths(span, None)
+        self.project_import(span, self.index.resolve_import(span), None)
             .into_iter()
             .map(|(k, hit)| (k, hit.precedence))
             .collect()
     }
 
-    pub(crate) fn import_components_with_paths(
-        &self,
-        span: &SymbolSpan,
-        paths: Option<&mut BTreeMap<String, bool>>,
-    ) -> BTreeMap<&'a EntityKey, ImportComponentHit> {
-        self.project_import(span, self.index.resolve_import(span), paths)
-    }
-
-    fn project_import(
+    pub(crate) fn project_import(
         &self,
         span: &SymbolSpan,
         mut resolution: ImportResolution,
-        paths: Option<&mut BTreeMap<String, bool>>,
+        unavailable: Option<&mut BTreeSet<String>>,
     ) -> BTreeMap<&'a EntityKey, ImportComponentHit> {
         if resolution.files.is_empty()
             && resolution.external.is_empty()
-            && let Some(target) = self.unindexed_relative_import_target(span, paths)
+            && let Some(target) = self.unindexed_relative_import_target(span, unavailable)
         {
             resolution.files.push(target);
         }
@@ -839,13 +828,11 @@ impl<'a> BoundWorkspace<'a> {
         let mut components = self.project_external_imports(&resolution.external);
         for target in resolution.files {
             let norm = normalize_repo_path(&target.file);
-            let route = target
-                .via_reexport
-                .map(|(reexport_file, reexport_line)| ReexportRoute {
-                    reexport_file,
-                    reexport_line,
-                    origin_file: norm.as_ref().to_string(),
-                });
+            let route = target.via_reexport.map(|hop| ReexportRoute {
+                reexport_file: hop.file,
+                reexport_line: hop.line,
+                origin_file: norm.as_ref().to_string(),
+            });
             let scopes = self.scopes_for_path(norm.as_ref());
             let nearest = scopes
                 .values()
@@ -879,25 +866,18 @@ impl<'a> BoundWorkspace<'a> {
         components
     }
 
-    pub(crate) fn project_external_imports<'b>(
+    pub(crate) fn external_components(
         &self,
-        targets: impl IntoIterator<Item = &'b ResolvedExternalImport>,
-    ) -> BTreeMap<&'a EntityKey, ImportComponentHit> {
-        let mut components = BTreeMap::new();
-        for target in targets {
-            let route = target
-                .via_reexport
-                .as_ref()
-                .map(|(reexport_file, reexport_line)| ReexportRoute {
-                    reexport_file: reexport_file.clone(),
-                    reexport_line: *reexport_line,
-                    origin_file: target.import.specifier().to_owned(),
-                });
-            for entity in self.graph.entities.values().filter(|entity| {
+        import: &ExternalImport,
+    ) -> impl Iterator<Item = &'a EntityKey> {
+        self.graph
+            .entities
+            .values()
+            .filter(move |entity| {
                 entity
                     .as_component()
                     .is_some_and(|component| component.external)
-                    && (external_import_matches(&target.import, entity.key.id.as_str())
+                    && (import.matches_declared(entity.key.id.as_str())
                         || self
                             .graph
                             .impl_bindings
@@ -905,11 +885,26 @@ impl<'a> BoundWorkspace<'a> {
                             .is_some_and(|bind| {
                                 bind.packages
                                     .iter()
-                                    .any(|package| external_import_matches(&target.import, package))
+                                    .any(|package| import.matches_declared(package))
                             }))
-            }) {
+            })
+            .map(|entity| &entity.key)
+    }
+
+    pub(crate) fn project_external_imports<'b>(
+        &self,
+        targets: impl IntoIterator<Item = &'b ResolvedExternalImport>,
+    ) -> BTreeMap<&'a EntityKey, ImportComponentHit> {
+        let mut components = BTreeMap::new();
+        for target in targets {
+            let route = target.via_reexport.as_ref().map(|hop| ReexportRoute {
+                reexport_file: hop.file.clone(),
+                reexport_line: hop.line,
+                origin_file: target.import.specifier().to_owned(),
+            });
+            for component in self.external_components(&target.import) {
                 components
-                    .entry(&entity.key)
+                    .entry(component)
                     .or_insert_with(|| ImportComponentHit {
                         precedence: ImportPrecedence::Primary,
                         route: route.clone(),
@@ -920,65 +915,32 @@ impl<'a> BoundWorkspace<'a> {
         components
     }
 
-    pub(crate) fn import_paths_match(&self, paths: &BTreeMap<String, bool>) -> bool {
-        if paths.is_empty() {
-            return true;
-        }
-        let Some(spec) = self.spec_dir() else {
-            return false;
-        };
-        let Ok(root) = spec.repo_root().canonicalize() else {
-            return false;
-        };
-        paths
-            .iter()
-            .all(|(path, prior)| spec.resolve_local_file_with_canon(&root, path).is_ok() == *prior)
-    }
-
     fn unindexed_relative_import_target(
         &self,
         span: &SymbolSpan,
-        mut paths: Option<&mut BTreeMap<String, bool>>,
+        mut unavailable: Option<&mut BTreeSet<String>>,
     ) -> Option<ResolvedImportTarget> {
-        let path = match span.import_ref()? {
-            ImportRef::RelativePath {
-                normalized: Some(path),
-                ..
+        use ael_ast::ProbeStatus;
+        for path in span.unindexed_import_candidates() {
+            if path == span.file.as_str() {
+                continue;
             }
-            | ImportRef::TypeScriptPath {
-                normalized: Some(path),
-                ..
-            } => path,
-            _ => return None,
-        };
-        let spec = self
-            .snapshot_files
-            .is_none()
-            .then(|| self.spec_dir())
-            .flatten();
-        ts_import_candidates(path.as_str())
-            .into_iter()
-            .find(|path| {
-                path != span.file.as_str()
-                    && match &self.snapshot_files {
-                        Some(files) => files.contains(path),
-                        None => {
-                            let exists = || {
-                                spec.as_ref()
-                                    .is_some_and(|spec| spec.resolve_local_file(path).is_ok())
-                            };
-                            if let Some(paths) = paths.as_deref_mut() {
-                                *paths.entry(path.clone()).or_insert_with(exists)
-                            } else {
-                                exists()
-                            }
-                        }
+            match self.index.probe(&path) {
+                ProbeStatus::Enumerated | ProbeStatus::ProbeOnly => {
+                    return Some(ResolvedImportTarget {
+                        file: path,
+                        via_reexport: None,
+                    });
+                }
+                ProbeStatus::Unavailable => {
+                    if let Some(paths) = unavailable.as_deref_mut() {
+                        paths.insert(path);
                     }
-            })
-            .map(|file| ResolvedImportTarget {
-                file,
-                via_reexport: None,
-            })
+                }
+                ProbeStatus::Absent => {}
+            }
+        }
+        None
     }
 
     fn path_root_keys(&self, path: &str) -> BTreeSet<&'a EntityKey> {
@@ -1142,7 +1104,7 @@ impl<'a> BoundWorkspace<'a> {
         {
             format!(
                 "public {} symbols covered by component ownership or explicit anchors",
-                lang.display_name()
+                ael_langs::builtins().meta_expect(lang).display_name
             )
         } else {
             "public source symbols covered by component ownership or explicit anchors".to_string()

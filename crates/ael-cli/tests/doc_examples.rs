@@ -1,147 +1,101 @@
-//! Pins the examples in `README.md` and in the workflow guide to the binary, and the behaviour
-//! that the README and the guides promise about the spec and the pins.
-//!
-//! How an example is read:
-//! - A fenced block is a file when it names a path, either with `title="<path>"` on the fence or
-//!   in the prose line just above it, which then ends with the path in backticks and a colon.
-//! - A `console` block lists `$ ` commands. Each is followed by everything the command prints.
-//!   `$ echo $?` is followed by the exit status of the command before it.
-//! - A `text` block whose title is a command holds an excerpt of what that command prints.
-//! - An `sh` block is a script.
-//!
-//! Blocks take effect in document order, so a file shown after a command is written after it runs.
+//! Execute the command and file examples embedded in the README and handbook.
 
+use ael_testkit::TestRepo;
 use std::fs;
 use std::os::unix::fs::symlink;
 use std::path::Path;
-use std::process::{Command, Output};
-
-use ael_testkit::TestRepo;
+use std::process::Command;
 
 const README: &str = include_str!("../../../README.md");
 const WORKFLOW_GUIDE: &str = include_str!("../../../handbook/workflow.md");
 
-struct Block {
-    lang: String,
-    title: Option<String>,
-    /// The path in backticks that ends the prose line above the fence, when that line ends `:`.
-    named_above: Option<String>,
+struct Block<'a> {
+    lang: &'a str,
+    title: Option<&'a str>,
     body: String,
 }
 
-impl Block {
-    fn is_output(&self) -> bool {
-        matches!(self.lang.as_str(), "console" | "text" | "sh")
-    }
-
-    fn file_path(&self) -> Option<&str> {
-        if self.is_output() {
-            return None;
-        }
-        self.title.as_deref().or(self.named_above.as_deref())
-    }
-}
-
-/// The lines from `heading` to the next `## ` heading. A `## ` line inside a fence is output.
 fn section(markdown: &str, heading: &str) -> String {
     let mut lines = markdown.lines().skip_while(|line| *line != heading);
     assert!(lines.next().is_some(), "no `{heading}` heading");
     let mut in_fence = false;
-    let mut section = String::new();
-    for line in lines {
+    let lines = lines.take_while(|line| {
         if line.starts_with("```") {
             in_fence = !in_fence;
-        } else if !in_fence && line.starts_with("## ") {
-            break;
         }
-        section.push_str(line);
-        section.push('\n');
-    }
-    section
+        in_fence || !line.starts_with("## ")
+    });
+    lines.collect::<Vec<_>>().join("\n") + "\n"
 }
 
-/// Extract a backticked repo-relative path from the prose line above a fence,
-/// preferring a path right before `:` and otherwise matching a backticked path with `/`.
-fn path_named_above(prose: &str) -> Option<String> {
-    if let Some(path) = prose
-        .strip_suffix("`:")
-        .and_then(|rest| rest.rsplit_once('`'))
-        .map(|(_, path)| path)
-    {
-        return Some(path.to_owned());
+fn path_named_above(prose: &str) -> Option<&str> {
+    if let Some((_, path)) = prose.strip_suffix("`:").and_then(|s| s.rsplit_once('`')) {
+        return Some(path);
     }
-    let mut rest = prose;
-    while let Some((_, after_open)) = rest.split_once('`') {
-        let Some((span, after_close)) = after_open.split_once('`') else {
-            break;
-        };
-        if span.contains('/') && !span.contains(' ') {
-            return Some(span.to_owned());
-        }
-        rest = after_close;
-    }
-    None
+    prose
+        .split('`')
+        .skip(1)
+        .step_by(2)
+        .find(|s| s.contains('/') && !s.contains(' '))
 }
 
-fn fenced_blocks(markdown: &str) -> Vec<Block> {
+fn fenced_blocks(markdown: &str) -> Vec<Block<'_>> {
     let mut blocks = Vec::new();
-    let mut open: Option<Block> = None;
-    let mut last_prose = "";
-    for line in markdown.lines() {
-        match open.as_mut() {
-            Some(_) if line == "```" => blocks.extend(open.take()),
-            Some(block) => {
-                block.body.push_str(line);
-                block.body.push('\n');
+    let mut lines = markdown.lines();
+    let mut prose = "";
+    while let Some(line) = lines.next() {
+        let Some(info) = line.strip_prefix("```") else {
+            if !line.trim().is_empty() {
+                prose = line;
             }
-            None => {
-                if let Some(info) = line.strip_prefix("```") {
-                    open = Some(Block {
-                        lang: info.split(' ').next().unwrap_or_default().to_owned(),
-                        title: info
-                            .split_once("title=\"")
-                            .and_then(|(_, rest)| rest.split_once('"'))
-                            .map(|(title, _)| title.to_owned()),
-                        named_above: path_named_above(last_prose),
-                        body: String::new(),
-                    });
-                } else if !line.trim().is_empty() {
-                    last_prose = line;
-                }
+            continue;
+        };
+        let lang = info.split(' ').next().unwrap();
+        let title = info
+            .split_once("title=\"")
+            .and_then(|(_, s)| s.split_once('"'))
+            .map(|(title, _)| title);
+        let title = match lang {
+            "console" | "text" | "sh" => title,
+            _ => title.or_else(|| path_named_above(prose)),
+        };
+        let mut body = String::new();
+        loop {
+            let line = lines.next().expect("unclosed fence");
+            if line == "```" {
+                break;
             }
+            body.push_str(line);
+            body.push('\n');
         }
+        blocks.push(Block { lang, title, body });
     }
-    assert!(open.is_none(), "unclosed fence");
     blocks
 }
 
-/// Run `command` through `sh` with this build's `ael` first on `PATH`.
-fn sh(root: &Path, command: &str) -> Output {
+fn printed(root: &Path, command: &str) -> (String, i32) {
     let bin = root.join(".git/doc-example-bin");
     if !bin.join("ael").exists() {
         fs::create_dir_all(&bin).expect("create bin dir");
         symlink(env!("CARGO_BIN_EXE_ael"), bin.join("ael")).expect("link ael");
     }
     let path = std::env::var("PATH").expect("PATH");
-    Command::new("sh")
-        .args(["-ec", command])
+    let output = Command::new("sh")
+        .args(["-ec", &format!("{{ {command}\n}} 2>&1")])
         .current_dir(root)
         .env("PATH", format!("{}:{path}", bin.display()))
-        .env("AEL_NO_DAEMON", "1")
-        .env("GIT_CONFIG_GLOBAL", "/dev/null")
-        .env("GIT_CONFIG_NOSYSTEM", "1")
-        .env("GIT_AUTHOR_NAME", "Example")
-        .env("GIT_AUTHOR_EMAIL", "example@example.com")
-        .env("GIT_COMMITTER_NAME", "Example")
-        .env("GIT_COMMITTER_EMAIL", "example@example.com")
+        .envs([
+            ("AEL_NO_DAEMON", "1"),
+            ("GIT_CONFIG_GLOBAL", "/dev/null"),
+            ("GIT_CONFIG_NOSYSTEM", "1"),
+            ("GIT_AUTHOR_NAME", "Example"),
+            ("GIT_AUTHOR_EMAIL", "example@example.com"),
+            ("GIT_COMMITTER_NAME", "Example"),
+            ("GIT_COMMITTER_EMAIL", "example@example.com"),
+        ])
         .env_remove("AEL_BASE")
         .output()
-        .expect("spawn sh")
-}
-
-/// Standard output and standard error of `command`, interleaved as a terminal shows them.
-fn printed(root: &Path, command: &str) -> (String, i32) {
-    let output = sh(root, &format!("{{ {command}\n}} 2>&1"));
+        .expect("spawn sh");
     (
         String::from_utf8(output.stdout).expect("utf8 output"),
         output.status.code().expect("exit status"),
@@ -149,85 +103,61 @@ fn printed(root: &Path, command: &str) -> (String, i32) {
 }
 
 fn trimmed(text: &str) -> String {
-    text.lines()
-        .map(str::trim_end)
-        .collect::<Vec<_>>()
-        .join("\n")
-        .trim()
-        .to_owned()
+    let lines: Vec<_> = text.lines().map(str::trim_end).collect();
+    let joined = lines.join("\n");
+    joined.trim().to_owned()
 }
 
-/// Run every command of a `console` block and compare what each prints with the block.
-fn assert_console(root: &Path, block: &Block) -> usize {
-    let mut commands = Vec::new();
-    for line in block.body.lines() {
-        match line.strip_prefix("$ ") {
-            Some(command) => commands.push((command, String::new())),
-            None => {
-                let (_, shown) = commands
-                    .last_mut()
-                    .expect("a console block starts with `$ `");
-                shown.push_str(line);
-                shown.push('\n');
+fn assert_console(root: &Path, body: &str) -> usize {
+    let mut status = None;
+    let mut count = 0;
+    let transcript = body.strip_prefix("$ ").expect("console prompt");
+    for entry in transcript.split("\n$ ") {
+        let (command, shown) = entry.split_once('\n').unwrap_or((entry, ""));
+        if command == "echo $?" {
+            assert_eq!(Some(trimmed(shown)), status);
+        } else {
+            let (actual, code) = printed(root, command);
+            assert_eq!(trimmed(&actual), trimmed(shown), "{command}");
+            status = Some(code.to_string());
+        }
+        count += 1;
+    }
+    count
+}
+
+fn assert_example(repo: &TestRepo, markdown: &str) -> (usize, usize) {
+    let mut files = 0;
+    let mut commands = 0;
+    for Block { lang, title, body } in fenced_blocks(markdown) {
+        match (lang, title) {
+            ("console", _) => commands += assert_console(repo.root(), &body),
+            ("text", command) => {
+                let (actual, _) = printed(repo.root(), command.expect("text block title"));
+                assert!(trimmed(&actual).contains(&trimmed(&body)), "{actual}");
+                commands += 1;
             }
-        }
-    }
-    let mut last_status: Option<i32> = None;
-    for (command, shown) in &commands {
-        if *command == "echo $?" {
-            let status = last_status.expect("`echo $?` follows a command");
-            assert_eq!(trimmed(shown), status.to_string(), "exit status shown");
-            continue;
-        }
-        let (actual, status) = printed(root, command);
-        assert_eq!(
-            trimmed(&actual),
-            trimmed(shown),
-            "`{command}` no longer prints what the document shows"
-        );
-        last_status = Some(status);
-    }
-    commands.len()
-}
-
-/// Write an example's files and run its commands, in document order. Returns how many files and
-/// commands the example held.
-fn assert_example(root: &Path, markdown: &str) -> (usize, usize) {
-    let (mut files, mut commands) = (0, 0);
-    for block in fenced_blocks(markdown) {
-        if let Some(path) = block.file_path() {
-            let file = root.join(path);
-            fs::create_dir_all(file.parent().expect("file has a parent")).expect("create dirs");
-            fs::write(file, &block.body).expect("write example file");
-            files += 1;
-        } else if block.lang == "console" {
-            commands += assert_console(root, &block);
-        } else if let Some(command) = block.title.as_deref().filter(|_| block.lang == "text") {
-            let (actual, _) = printed(root, command);
-            assert!(
-                trimmed(&actual).contains(&trimmed(&block.body)),
-                "`{command}` no longer prints the excerpt the document shows:\n{actual}"
-            );
-            commands += 1;
+            ("sh", _) | (_, None) => {}
+            (_, Some(path)) => {
+                repo.write(path, &body);
+                files += 1;
+            }
         }
     }
     (files, commands)
 }
 
-/// A repository with an empty `.ael/`, as `ael init` leaves it, and the given source files.
 fn initialized_repo(sources: &[(&str, &str)]) -> TestRepo {
     let repo = TestRepo::new();
-    for (path, content) in sources {
+    for &(path, content) in sources {
         repo.write(path, content);
     }
-    let init = sh(repo.root(), "ael init");
-    assert!(init.status.success(), "{init:?}");
+    run(&repo, "ael init", 0);
     repo
 }
 
 #[test]
 fn readme_example_prints_what_the_readme_shows() {
-    // The Redis example edits `src/ae.c` to include `connection.h` from `component.networking`.
     let repo = initialized_repo(&[
         ("src/ae.c", "int aeProcessEvents(void) { return 0; }\n"),
         ("src/connection.h", "void connClose(void);\n"),
@@ -236,12 +166,10 @@ fn readme_example_prints_what_the_readme_shows() {
             "#include \"connection.h\"\nvoid connClose(void) {}\n",
         ),
     ]);
-    let (files, commands) = assert_example(repo.root(), &section(README, "## Example"));
-    assert_eq!(files, 2, "the spec and the edited source file");
-    assert_eq!(commands, 3, "the check, its exit status, and the contract");
+    let counts = assert_example(&repo, &section(README, "## Example"));
+    assert_eq!(counts, (2, 3));
     assert!(repo.path(".ael/system.k").is_file());
 }
-
 const QUICK_START_SOURCES: &[(&str, &str)] = &[
     (
         "src/http/routes.ts",
@@ -256,286 +184,171 @@ const QUICK_START_SOURCES: &[(&str, &str)] = &[
         "import { append } from \"./wal\";\n\ntest(\"append keeps order\", () => {\n  append(\"x\");\n});\n",
     ),
 ];
-
-fn repo_with_committed_sources() -> TestRepo {
-    let mut repo = TestRepo::new();
-    for (path, content) in QUICK_START_SOURCES {
-        repo.write(path, content);
-    }
-    repo.commit("add sources");
-    repo
-}
-
+const QUICK_START_SETUP: &str = "ael setup --non-interactive --skills all && ael hook install all";
+const QUICK_START_COMMIT: &str =
+    "ael vet && ael pin && ael check --strict && git add .ael && git commit -m 'Add AEL spec'";
 const QUICK_START_SYSTEM_K: &str = r#"import ael
 import ael.impl
 import ael.ref
-
-ael.Component("http") {
-    title = "HTTP"
-    statement = "HTTP request handling."
-    uses = [ref.component("storage")]
-}
-
-ael.Component("storage") {
-    title = "Storage"
-    statement = "Write-ahead log storage."
-    forbids = [ref.component("http")]
-}
-
-ael.Operation(ref.component("storage"), "append") {
-    title = "Append"
-    statement = "Append an entry to the WAL."
-}
-
-impl.Bind(ref.component("http")) {
-    owns = [impl.glob("src/http/**")]
-}
-
-impl.Bind(ref.component("storage")) {
-    owns = [impl.glob("src/storage/**")]
-}
-
+ael.Component("http") { title = "HTTP", statement = "HTTP request handling.", uses = [ref.component("storage")] }
+ael.Component("storage") { title = "Storage", statement = "Write-ahead log storage.", forbids = [ref.component("http")] }
+ael.Operation(ref.component("storage"), "append") { title = "Append", statement = "Append an entry to the WAL." }
+impl.Bind(ref.component("http")) { owns = [impl.glob("src/http/**")] }
+impl.Bind(ref.component("storage")) { owns = [impl.glob("src/storage/**")] }
 impl.Bind(ref.component("storage").operation("append")) {
     code = [impl.symbol("append", file="src/storage/wal.ts")]
     verified_by = [impl.file("src/storage/wal.test.ts")]
 }
 "#;
 
-fn run_quick_start(repo: &TestRepo) {
+fn repo_with_committed_sources() -> TestRepo {
+    let mut repo = TestRepo::new();
+    for &(path, content) in QUICK_START_SOURCES {
+        repo.write(path, content);
+    }
+    repo.commit("add sources");
+    repo
+}
+
+fn repo_after_quick_start() -> TestRepo {
+    let repo = repo_with_committed_sources();
     let quick_start = section(README, "## Quick start");
-    assert!(
-        !quick_start.contains("architect"),
-        "no step declares a role"
-    );
-    for expected in [
+    assert!(!quick_start.contains("architect"));
+    for command in [
         "ael setup",
         "ael hook install",
         "ael vet",
         "ael check",
         "ael serve",
     ] {
-        assert!(
-            quick_start.contains(expected),
-            "quick start should document `{expected}`"
-        );
+        assert!(quick_start.contains(command), "missing `{command}`");
     }
-    let (setup_out, setup_status) = printed(
-        repo.root(),
-        "ael setup --non-interactive --skills all && ael hook install all",
-    );
-    assert_eq!(setup_status, 0, "quick start setup failed:\n{setup_out}");
-    repo.write(".ael/system.k", QUICK_START_SYSTEM_K);
-    let (out, status) = printed(
-        repo.root(),
-        "ael vet && ael pin && ael check --strict && git add .ael && git commit -m 'Add AEL spec'",
-    );
-    assert_eq!(status, 0, "quick start vet/pin/commit failed:\n{out}");
-}
-
-#[test]
-fn readme_quick_start_runs_top_to_bottom() {
-    let repo = repo_with_committed_sources();
-    run_quick_start(&repo);
-
-    let (strict, status) = printed(repo.root(), "ael check --strict");
-    assert_eq!(status, 0, "{strict}");
-    let committed = repo.git(&["status", "--porcelain", "--", ".ael"]);
-    assert!(committed.stdout.is_empty(), "the script commits `.ael/`");
-    let (hooks, _) = printed(repo.root(), "ael hook status");
-    for installed in ["Claude Code: installed", "Git pre-commit: installed"] {
-        assert!(hooks.contains(installed), "{hooks}");
-    }
-}
-
-/// A repository where the quick start has run: a committed, pinned spec and installed hooks.
-fn repo_after_the_quick_start() -> TestRepo {
-    let repo = repo_with_committed_sources();
-    run_quick_start(&repo);
+    run(&repo, QUICK_START_SETUP, 0);
+    repo.spec("system.k", QUICK_START_SYSTEM_K);
+    run(&repo, QUICK_START_COMMIT, 0);
     repo
 }
 
-/// The exit status of `command`, run without a terminal.
-fn status_of(repo: &TestRepo, command: &str) -> i32 {
-    printed(repo.root(), &format!("{command} </dev/null")).1
+fn run(repo: &TestRepo, command: &str, expected: i32) -> String {
+    let (output, status) = printed(repo.root(), &format!("{command} </dev/null"));
+    assert_eq!(status, expected, "{command}\n{output}");
+    output
+}
+
+fn assert_pin_needed(output: &str) {
+    let findings: Vec<_> = output
+        .lines()
+        .filter(|line| line.trim_start().starts_with('['))
+        .collect();
+    assert_eq!(findings.len(), 1, "expected one finding:\n{output}");
+    assert!(findings[0].contains("pin/needs-update"), "{}", findings[0]);
 }
 
 const WEAKENED_TEST: &str =
     "import { append } from \"./wal\";\n\ntest(\"append keeps order\", () => {});\n";
-
+const CHECK: &str = "ael check";
+const ALLOW_CHECK: &str = "ael check --allow-spec-edit";
+const STRICT_CHECK: &str = "ael check --strict";
+const ALLOW_STRICT_CHECK: &str = "ael check --allow-spec-edit --strict";
+const ACCEPT_SPEC: &str = "git -c ael.allowSpecEdit=true commit -qam 'Edit the spec'";
+const ACCEPT_PIN: &str = "git -c ael.allowSpecEdit=true commit -qam 'Pin the edited test'";
 #[test]
-fn spec_change_after_the_quick_start_needs_acceptance() {
-    let repo = repo_after_the_quick_start();
-
-    let spec = repo.path(".ael/system.k");
-    let edited = fs::read_to_string(&spec).expect("read spec") + "\n# An unreviewed edit.\n";
-    fs::write(&spec, edited).expect("edit spec");
-
-    let (refused, status) = printed(repo.root(), "ael check </dev/null");
-    assert_eq!(status, 3, "{refused}");
-    let (accepted, status) = printed(repo.root(), "ael check --allow-spec-edit </dev/null");
-    assert_eq!(status, 0, "{accepted}");
-
-    let commit = "commit -qam 'Edit the spec' </dev/null";
-    let (refused, status) = printed(repo.root(), &format!("git {commit}"));
-    assert_ne!(status, 0, "{refused}");
-    let (accepted, status) = printed(
-        repo.root(),
-        &format!("git -c ael.allowSpecEdit=true {commit}"),
+fn quick_start_behaviors_remain_documented_and_pinned() {
+    let repo = repo_after_quick_start();
+    run(&repo, STRICT_CHECK, 0);
+    let status = repo.git(&["status", "--porcelain", "--", ".ael"]);
+    assert!(status.stdout.is_empty());
+    let (hooks, _) = printed(repo.root(), "ael hook status");
+    for installed in ["Claude Code: installed", "Git pre-commit: installed"] {
+        assert!(hooks.contains(installed), "{hooks}");
+    }
+    let repo = repo_after_quick_start();
+    repo.spec(
+        "system.k",
+        &format!("{QUICK_START_SYSTEM_K}\n# An unreviewed edit.\n"),
     );
-    assert_eq!(status, 0, "{accepted}");
-}
+    run(&repo, CHECK, 3);
+    run(&repo, ALLOW_CHECK, 0);
+    run(&repo, "git commit -qam 'Edit the spec'", 1);
+    run(&repo, ACCEPT_SPEC, 0);
 
-#[test]
-fn a_needs_pin_warning_fails_a_strict_check_until_the_pin_is_written() {
     let repo = repo_with_committed_sources();
-    let (output, status) = printed(repo.root(), "ael init");
-    assert_eq!(status, 0, "{output}");
-    repo.write(".ael/system.k", QUICK_START_SYSTEM_K);
+    run(&repo, "ael init", 0);
+    repo.spec("system.k", QUICK_START_SYSTEM_K);
+    run(&repo, CHECK, 0);
+    assert_pin_needed(&run(&repo, STRICT_CHECK, 1));
+    run(&repo, "ael pin && ael check --strict", 0);
 
-    // An authored spec passes a plain check, but strict fails on the missing pin.
-    let (plain, status) = printed(repo.root(), "ael check");
-    assert_eq!(status, 0, "{plain}");
-    let (strict, status) = printed(repo.root(), "ael check --strict");
-    assert_eq!(status, 1, "{strict}");
-    let findings: Vec<&str> = strict
-        .lines()
-        .filter(|line| line.trim_start().starts_with('['))
-        .collect();
-    let [finding] = findings.as_slice() else {
-        panic!("expected one finding:\n{strict}")
-    };
-    assert!(finding.contains("pin/needs-update"), "{finding}");
-    let (pinned, status) = printed(repo.root(), "ael pin && ael check --strict");
-    assert_eq!(status, 0, "{pinned}");
-
-    // A newly bound verifier is the same contract on a pinned corpus.
-    let repo = repo_after_the_quick_start();
+    let repo = repo_after_quick_start();
     repo.write(
         "src/http/routes.test.ts",
         "test(\"handles a body\", () => {});\n",
     );
-    let spec = repo.path(".ael/system.k");
-    let bound = fs::read_to_string(&spec).expect("read spec")
-        + "\nimpl.Bind(ref.component(\"http\")) {\n    verified_by = [impl.file(\"src/http/routes.test.ts\")]\n}\n";
-    fs::write(&spec, bound).expect("bind the verifier");
-    let (strict, status) = printed(
-        repo.root(),
-        "ael check --allow-spec-edit --strict </dev/null",
-    );
-    assert_eq!(status, 1, "{strict}");
-    assert!(strict.contains("pin/needs-update"), "{strict}");
-    assert_eq!(status_of(&repo, "ael pin"), 0);
-    assert_eq!(status_of(&repo, "ael check --allow-spec-edit --strict"), 0);
+    let binding = r#"impl.Bind(ref.component("http")) { verified_by = [impl.file("src/http/routes.test.ts")] }"#;
+    repo.spec("system.k", &format!("{QUICK_START_SYSTEM_K}{binding}"));
+    assert!(run(&repo, ALLOW_STRICT_CHECK, 1).contains("pin/needs-update"));
+    run(&repo, "ael pin", 0);
+    run(&repo, ALLOW_STRICT_CHECK, 0);
 }
 
 #[test]
-fn workflow_guide_shows_what_ael_pin_prints_after_a_verifier_edit() {
-    let repo = repo_after_the_quick_start();
+fn workflow_guide_and_source_changes_require_updated_pins() {
+    let repo = repo_after_quick_start();
     repo.write("src/storage/wal.test.ts", WEAKENED_TEST);
-
-    let (files, commands) = assert_example(repo.root(), WORKFLOW_GUIDE);
-    assert_eq!((files, commands), (0, 1), "the guide shows one `ael pin`");
-}
-
-#[test]
-fn weakened_pinned_test_fails_until_its_new_pin_is_accepted() {
-    let repo = repo_after_the_quick_start();
+    assert_eq!(assert_example(&repo, WORKFLOW_GUIDE), (0, 1));
+    let repo = repo_after_quick_start();
     repo.write("src/storage/wal.test.ts", WEAKENED_TEST);
-    assert_eq!(status_of(&repo, "ael check"), 1);
-    assert_eq!(
-        status_of(&repo, "ael check --allow-spec-edit"),
-        1,
-        "`--allow-spec-edit` accepts no drift"
-    );
+    for (command, code) in [
+        (CHECK, 1),
+        (ALLOW_CHECK, 1),
+        ("ael pin", 0),
+        (CHECK, 3),
+        (ALLOW_CHECK, 0),
+        (ACCEPT_PIN, 0),
+        (CHECK, 0),
+    ] {
+        run(&repo, command, code);
+    }
 
-    assert_eq!(status_of(&repo, "ael pin"), 0);
-    assert_eq!(
-        status_of(&repo, "ael check"),
-        3,
-        "the new pin is a spec change"
-    );
-    assert_eq!(status_of(&repo, "ael check --allow-spec-edit"), 0);
-
-    let commit = "git -c ael.allowSpecEdit=true commit -qam 'Pin the edited test'";
-    assert_eq!(status_of(&repo, commit), 0);
-    assert_eq!(status_of(&repo, "ael check"), 0);
+    let repo = repo_after_quick_start();
+    let changed = "export function append(entry: string, sync = false): void {}\n";
+    repo.write("src/storage/wal.ts", changed);
+    run(&repo, CHECK, 1);
+    run(&repo, ALLOW_CHECK, 1);
+    run(&repo, "ael pin && ael check --allow-spec-edit", 0);
 }
 
-#[test]
-fn changed_signature_of_an_anchored_symbol_fails_until_it_is_pinned() {
-    let repo = repo_after_the_quick_start();
-    repo.write(
-        "src/storage/wal.ts",
-        "export function append(entry: string, sync = false): void {}\n",
-    );
-    assert_eq!(status_of(&repo, "ael check"), 1);
-    assert_eq!(
-        status_of(&repo, "ael check --allow-spec-edit"),
-        1,
-        "`--allow-spec-edit` accepts no drift"
-    );
-
-    assert_eq!(status_of(&repo, "ael pin"), 0);
-    assert_eq!(status_of(&repo, "ael check --allow-spec-edit"), 0);
-}
-
-/// A repository whose `HEAD` spells a spec field in a way this `ael` does not know, as after a
-/// rename, and whose working tree spells it correctly. Returns the repository and `HEAD`.
 fn repo_upgrading_past_a_renamed_field() -> (TestRepo, String) {
     let mut repo = repo_with_committed_sources();
-    let (output, status) = printed(repo.root(), "ael init");
-    assert_eq!(status, 0, "{output}");
-    repo.write(".ael/system.k", QUICK_START_SYSTEM_K);
-    let (output, status) = printed(repo.root(), "ael pin");
-    assert_eq!(status, 0, "{output}");
-
-    let spec = repo.path(".ael/system.k");
-    let current = fs::read_to_string(&spec).expect("read spec");
-    assert!(current.contains("verified_by ="), "{current}");
-    fs::write(&spec, current.replace("verified_by =", "verified_with =")).expect("write spec");
+    run(&repo, "ael init", 0);
+    repo.spec("system.k", QUICK_START_SYSTEM_K);
+    run(&repo, "ael pin", 0);
+    let obsolete = QUICK_START_SYSTEM_K.replace("verified_by =", "verified_with =");
+    repo.spec("system.k", &obsolete);
     let old = repo.commit("add a spec in the old spelling");
-    fs::write(&spec, current).expect("restore spec");
+    repo.spec("system.k", QUICK_START_SYSTEM_K);
     (repo, old)
 }
 
 #[test]
-fn diff_refuses_a_base_whose_spec_does_not_compile_and_check_still_runs() {
+fn base_and_change_examples_require_compilable_specs() {
     let (repo, _) = repo_upgrading_past_a_renamed_field();
-
-    let (refused, status) = printed(repo.root(), "ael diff --base HEAD");
-    assert_eq!(status, 1, "{refused}");
-    assert!(
-        refused.contains("refusing to diff: base revision"),
-        "{refused}"
-    );
-    assert!(refused.contains("verified_with"), "{refused}");
-
-    let (checked, status) = printed(
-        repo.root(),
-        "ael check --allow-spec-edit --strict --base HEAD </dev/null",
-    );
-    assert_eq!(status, 0, "{checked}");
-}
-
-#[test]
-fn change_that_deprecates_needs_a_base_that_compiles() {
+    let refused = run(&repo, "ael diff --base HEAD", 1);
+    assert!(refused.contains("refusing to diff: base revision"));
+    assert!(refused.contains("verified_with"));
+    run(&repo, "ael check --allow-spec-edit --strict --base HEAD", 0);
     let (mut repo, old) = repo_upgrading_past_a_renamed_field();
     let change = |base: &str| {
         format!(
             "import ael.change\nimport ael.ref\n\nchange.Change(\"retire_append\") {{\n    title = \"Retire append\"\n    statement = \"Move callers off append.\"\n    rationale = \"A batch call replaces it.\"\n    base = \"{base}\"\n    deprecates = [ref.component(\"storage\").operation(\"append\")]\n}}\n"
         )
     };
-    let check = format!("ael check --allow-spec-edit --strict --base {old} </dev/null");
-
+    let check = format!("ael check --allow-spec-edit --strict --base {old}");
     repo.spec("changes/retire_append.k", &change(&old));
-    let (refused, status) = printed(repo.root(), &check);
-    assert_eq!(status, 1, "{refused}");
-    assert!(refused.contains("which failed to compile"), "{refused}");
-
+    assert!(run(&repo, &check, 1).contains("which failed to compile"));
     let upgraded = repo.commit("upgrade the spec");
     repo.spec("changes/retire_append.k", &change(&upgraded));
-    let (checked, status) = printed(repo.root(), &check);
-    assert_eq!(status, 0, "{checked}");
+    run(&repo, &check, 0);
 }
 
 #[test]
@@ -549,18 +362,13 @@ fn handbook_ledger_walkthrough() {
             "#[test]\nfn rejects_unbalanced_entry() {}\n",
         ),
     ]);
-    let run = |command: &str| {
-        let (output, status) = printed(repo.root(), command);
-        assert_eq!(status, 0, "{command}\n{output}");
-        output
-    };
+    let run = |command: &str| run(&repo, command, 0);
     let mut scripts = Vec::new();
     for topic in ["onboarding", "authoring"] {
-        let chapter = run(&format!("ael doc {topic}"));
-        for block in fenced_blocks(&chapter) {
-            match block.lang.as_str() {
+        for block in fenced_blocks(&run(&format!("ael doc {topic}"))) {
+            match block.lang {
                 "kcl" => {
-                    repo.write(block.file_path().expect("named KCL file"), &block.body);
+                    repo.write(block.title.expect("named KCL file"), &block.body);
                 }
                 "sh" => scripts.push(block.body),
                 lang => panic!("untested {lang} example"),
@@ -568,7 +376,7 @@ fn handbook_ledger_walkthrough() {
         }
     }
     run("ael pin && ael check --strict");
-    let output: String = scripts.iter().map(|script| run(script)).collect();
+    let output = scripts.iter().map(|script| run(script)).collect::<String>();
     for fact in [
         "# AEL vet",
         "# System map",

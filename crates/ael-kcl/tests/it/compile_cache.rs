@@ -38,7 +38,7 @@ fn workspace_value(ws: &Workspace) -> Value {
         "changes": ws.active_changes,
         "change_files": ws.active_changes.iter().map(|change| &change.source_file).collect::<Vec<_>>(),
         "packs": ws.packs,
-        "ignore": ws.ignore,
+        "ignore": ws.settings.ignore,
     })
 }
 

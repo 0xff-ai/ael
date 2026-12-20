@@ -10,6 +10,7 @@
 // Every edge between drawn nodes is kept (a hover lights them all); `route` marks the resting
 // skeleton the layout routes and draws: `uses` reduced transitively (a use another chain of uses
 // already implies is left to the hover), interfaces' edges, and never a forbids.
+import { bodyOf } from '../ael/body';
 import type { Graph } from '../ael/graph';
 import { type EntityKey, type EntityKind, keyOf, parseKey } from '../ael/keys';
 import type { ShowEntityDetail } from '../ael/schema';
@@ -197,7 +198,15 @@ function reduceUses(edges: AtlasEdge[]): AtlasEdge[] {
   return edges.map((e) => (e.rel === 'uses' && !kept.has(e.id) ? { ...e, route: false } : e));
 }
 
-/** Components holding at least this share of the system (and this many) open by default. */
+/** Internal components: external dependencies have no parent and inflate the primary-root share. */
+const isExternal = (d: ShowEntityDetail): boolean => {
+  const raw = d.entity.body as ShowEntityDetail['entity']['body'] | undefined;
+  if (raw === undefined) return false;
+  const body = bodyOf(raw);
+  return body.kind === 'component' && body.spec.external;
+};
+
+/** Components holding at least this share of internal components (and this many) open by default. */
 const PRIMARY = { share: 0.4, least: 6 } as const;
 /** Interfaces show by default while the drawing has at most this many nodes. */
 const LEGIBLE_NODES = 30;
@@ -232,7 +241,8 @@ export function systemView(
     // The whole system reads at once: nothing to close.
     opened = new Set(containers);
   } else {
-    const least = Math.max(PRIMARY.least, components.length * PRIMARY.share);
+    const internal = components.filter((d) => !isExternal(d)).length;
+    const least = Math.max(PRIMARY.least, internal * PRIMARY.share);
     opened = new Set(
       roots
         .filter((d) => graph.children(d.entity.key).length > 0)

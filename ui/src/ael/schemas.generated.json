@@ -96,7 +96,10 @@
           "lint/orphan-requirement",
           "lint/unverified-invariant",
           "lint/unverified-measure",
-          "lint/challenged-assumption"
+          "lint/challenged-assumption",
+          "index/manifest-rejected",
+          "index/source-decoded",
+          "config/source-root-missing"
         ],
         "type": "string"
       },
@@ -502,7 +505,10 @@
           "lint/orphan-requirement",
           "lint/unverified-invariant",
           "lint/unverified-measure",
-          "lint/challenged-assumption"
+          "lint/challenged-assumption",
+          "index/manifest-rejected",
+          "index/source-decoded",
+          "config/source-root-missing"
         ],
         "type": "string"
       },
@@ -3088,7 +3094,10 @@
           "lint/orphan-requirement",
           "lint/unverified-invariant",
           "lint/unverified-measure",
-          "lint/challenged-assumption"
+          "lint/challenged-assumption",
+          "index/manifest-rejected",
+          "index/source-decoded",
+          "config/source-root-missing"
         ],
         "type": "string"
       },
@@ -3433,6 +3442,16 @@
           {
             "const": "lint",
             "description": "Lint warnings (waivable warnings; fail `--strict`).",
+            "type": "string"
+          },
+          {
+            "const": "index",
+            "description": "Source indexing and import resolution warnings.",
+            "type": "string"
+          },
+          {
+            "const": "config",
+            "description": "Repository configuration warnings.",
             "type": "string"
           }
         ]
@@ -8486,7 +8505,10 @@
           "lint/orphan-requirement",
           "lint/unverified-invariant",
           "lint/unverified-measure",
-          "lint/challenged-assumption"
+          "lint/challenged-assumption",
+          "index/manifest-rejected",
+          "index/source-decoded",
+          "config/source-root-missing"
         ],
         "type": "string"
       },
@@ -8668,7 +8690,7 @@
             "type": "array"
           },
           "kind": {
-            "$ref": "#/$defs/BuildUnitKind"
+            "type": "string"
           },
           "name": {
             "type": "string"
@@ -8679,11 +8701,6 @@
         },
         "required": ["name", "kind", "root"],
         "type": "object"
-      },
-      "BuildUnitKind": {
-        "description": "Ecosystem / manifest kind for a discovered [`BuildUnit`].",
-        "enum": ["cargo", "npm", "go", "python"],
-        "type": "string"
       },
       "CodeOwnerRule": {
         "additionalProperties": false,

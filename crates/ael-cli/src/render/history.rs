@@ -1,4 +1,4 @@
-use ael_engine::history::{HistoryBatch, HistoryBatchItem, HistoryGitProvenance, HistoryReport};
+use ael_engine::{HistoryBatch, HistoryBatchItem, HistoryGitProvenance, HistoryReport};
 use ael_model::EntityKind;
 use askama::Template;
 use itertools::Itertools as _;
@@ -149,7 +149,7 @@ struct CommitView<'a> {
     short_hash: &'a str,
     date: &'a str,
     author: &'a str,
-    event: ael_engine::history::ProvenanceEvent,
+    event: ael_engine::ProvenanceEvent,
     matched_names: String,
     subject: &'a str,
     body_lines: Vec<&'a str>,

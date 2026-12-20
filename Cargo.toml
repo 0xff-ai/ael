@@ -3,6 +3,13 @@ resolver = "2"
 members = [
     "crates/ael-model",
     "crates/ael-ast",
+    "crates/ael-project-npm",
+    "crates/ael-lang-c",
+    "crates/ael-lang-go",
+    "crates/ael-lang-python",
+    "crates/ael-lang-rust",
+    "crates/ael-lang-typescript",
+    "crates/ael-langs",
     "crates/ael-kcl",
     "crates/ael-engine",
     "crates/ael-cli",
@@ -19,6 +26,13 @@ license = "Apache-2.0"
 [workspace.dependencies]
 ael-model = { path = "crates/ael-model" }
 ael-ast = { path = "crates/ael-ast" }
+ael-project-npm = { path = "crates/ael-project-npm" }
+ael-lang-c = { path = "crates/ael-lang-c" }
+ael-lang-go = { path = "crates/ael-lang-go" }
+ael-lang-python = { path = "crates/ael-lang-python" }
+ael-lang-rust = { path = "crates/ael-lang-rust" }
+ael-lang-typescript = { path = "crates/ael-lang-typescript" }
+ael-langs = { path = "crates/ael-langs" }
 ael-kcl = { path = "crates/ael-kcl" }
 ael-engine = { path = "crates/ael-engine" }
 ael-testkit = { path = "crates/ael-testkit" }
@@ -27,12 +41,17 @@ anyhow = "1"
 askama = { version = "0.16", default-features = false, features = ["derive", "std"] }
 axum = "0.8"
 blake3 = "1.8"
+cargo_toml = "=1.0.1"
+cap-fs-ext = "4"
+cap-std = "4.0.3"
 camino = { version = "1", features = ["serde1"] }
 clap = { version = "4", features = ["derive"] }
+clru = "0.6.3"
 derive_more = { version = "2", features = ["as_ref", "deref", "deref_mut", "display"] }
 fs-err = "3"
 gix = { version = "0.91", default-features = false, features = ["basic", "status", "sha1", "sha256", "max-performance"] }
 globset = "0.4"
+gomod-parser = "=0.6.1"
 hegeltest = "=0.54.5"
 http-body-util = "0.1"
 hyper = { version = "1", features = ["client", "http1"] }
@@ -40,20 +59,27 @@ hyper-util = { version = "0.1", features = ["tokio"] }
 indicatif = { version = "0.18.6", default-features = false, features = ["unicode-width"] }
 inquire = { version = "0.9.5", default-features = false, features = ["crossterm"] }
 itertools = "0.15"
+json-strip-comments = "3.1"
 kcl-ast = { git = "https://github.com/kcl-lang/kcl.git", tag = "v0.13.4" }
 kcl-error = { git = "https://github.com/kcl-lang/kcl.git", tag = "v0.13.4" }
 kcl-parser = { git = "https://github.com/kcl-lang/kcl.git", tag = "v0.13.4" }
 kcl-runner = { git = "https://github.com/kcl-lang/kcl.git", tag = "v0.13.4" }
+memchr = "2"
+mimalloc = "0.1"
+nutype = { version = "0.8", features = ["serde"] }
 owo-colors = { version = "4.4.2", features = ["supports-colors"] }
 oxc_resolver = "11.25"
+parking_lot = "0.12"
 petgraph = { version = "0.8", default-features = false, features = ["std", "graphmap"] }
 rayon = "1"
 reqwest = { version = "0.13", default-features = false, features = ["rustls"] }
 rstest = "0.29"
+rustc-hash = "2"
 rustix = { version = "1.1", features = ["fs", "process"] }
 schemars = "1"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+serde-saphyr = { version = "3.1", default-features = false, features = ["deserialize"] }
 strsim = "0.11"
 serde_with = "3"
 similar = "3"
@@ -62,18 +88,24 @@ strum = { version = "0.28", features = ["derive"] }
 tempfile = "3"
 thiserror = "2"
 tokio = { version = "1", features = ["rt-multi-thread"] }
-toml = "1.2"
+toml = "=1.2.3"
 tree-sitter = "0.27"
 tree-sitter-c = "0.24"
 tree-sitter-go = "0.25"
 tree-sitter-python = "0.25"
 tree-sitter-rust = "0.24"
 tree-sitter-typescript = "0.23"
+typed-path = { version = "0.13", features = ["serde"] }
 walkdir = "3"
 windows-sys = "0.61"
 
 [workspace.lints.clippy]
 all = { level = "warn", priority = -1 }
+inefficient_to_string = "warn"
+manual_let_else = "warn"
+redundant_closure_for_method_calls = "warn"
+ref_option = "warn"
+trivially_copy_pass_by_ref = "warn"
 
 [profile.release]
 lto = "thin"

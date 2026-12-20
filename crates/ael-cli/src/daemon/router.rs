@@ -7,13 +7,13 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use ael_engine::contract::ItemErrorCode;
 use ael_engine::schema::RenderedDiff;
 use ael_engine::{
     CheckOptions, DEFAULT_HISTORY_COMMIT_LIMIT, DiffTarget, EditContractItem, Engine, EngineConfig,
     EngineError, GitRev, ShowQuery, VetOptions,
 };
 use ael_model::ResolveEntityError;
+use ael_model::views::ItemErrorCode;
 use axum::body::Body;
 use axum::extract::{DefaultBodyLimit, Path as AxumPath, Query, Request, State};
 use axum::http::uri::Authority;

@@ -3,14 +3,13 @@
 use std::collections::BTreeMap;
 use std::fs;
 
-use ael_ast::normalize_repo_path;
 use ael_model::{Diagnostic, Rule, SourceLoc};
 use anyhow::{Context, Result, bail};
 use gix::bstr::ByteSlice as _;
 use similar::{ChangeTag, TextDiff};
 use walkdir::WalkDir;
 
-use crate::git::{GitRepo, GitRev};
+use crate::git::{GitRepo, GitRev, is_safe_relative_path};
 
 impl GitRepo<'_> {
     /// Return `true` iff the resolved Git `base` (default `HEAD`, matching `spec/readonly`)
@@ -22,17 +21,19 @@ impl GitRepo<'_> {
     /// # Errors
     /// Returns an error if an explicit `base` cannot be resolved or Git inspection fails.
     pub fn base_has_spec_k_files(&self, base: Option<&GitRev>) -> Result<bool> {
-        let rev = match base {
-            Some(rev) => rev.clone(),
+        let (repo, rev) = match base {
+            Some(rev) => (self.open_repo()?, rev.clone()),
             None => {
-                if !self.has_drift_head()? {
+                let Some(repo) = self.discover_optional()? else {
+                    return Ok(false);
+                };
+                if repo.head().context("reading Git HEAD")?.is_unborn() {
                     return Ok(false);
                 }
-                GitRev::head()
+                (repo, GitRev::head())
             }
         };
-        let oid = self.resolve_rev(&rev)?;
-        let repo = self.open_repo()?;
+        let oid = Self::resolve_rev_in(&repo, &rev)?;
         let Some(base_ael_tree) = self.ael_tree(&repo, &oid)? else {
             return Ok(false);
         };
@@ -43,8 +44,8 @@ impl GitRepo<'_> {
             .context("traversing base `.ael/` tree")?;
         for entry in entries {
             let rel_lossy = entry.filepath.to_str_lossy();
-            let rel = normalize_repo_path(&rel_lossy);
-            if entry.mode.is_blob() && !is_gen_rel(&rel) && rel.ends_with(".k") {
+            let rel = rel_lossy.as_ref();
+            if entry.mode.is_blob() && !is_gen_rel(rel) && rel.ends_with(".k") {
                 return Ok(true);
             }
         }
@@ -58,9 +59,10 @@ impl GitRepo<'_> {
     /// # Errors
     /// Returns an error if `base` is invalid or Git repository inspection fails.
     pub fn check_readonly_spec(&self, base: &GitRev) -> Result<Vec<Diagnostic>> {
-        let oid = self.resolve_rev(base)?;
+        let repo = self.open_repo()?;
+        let oid = Self::resolve_rev_in(&repo, base)?;
         let pinned = GitRev::from_resolved_oid(oid);
-        self.check_readonly_spec_at(&pinned, base)
+        self.check_readonly_spec_with_repo(&repo, &pinned, base)
     }
 
     /// Like [`Self::check_readonly_spec`], comparing against an already-resolved `pinned_rev` OID
@@ -74,8 +76,17 @@ impl GitRepo<'_> {
         pinned_rev: &GitRev,
         display_rev: &GitRev,
     ) -> Result<Vec<Diagnostic>> {
-        let repo_root = self.root();
         let repo = self.open_repo()?;
+        self.check_readonly_spec_with_repo(&repo, pinned_rev, display_rev)
+    }
+
+    fn check_readonly_spec_with_repo(
+        &self,
+        repo: &gix::Repository,
+        pinned_rev: &GitRev,
+        display_rev: &GitRev,
+    ) -> Result<Vec<Diagnostic>> {
+        let repo_root = self.root();
         if repo.workdir().is_none() {
             bail!(
                 "repository at `{}` has no working tree",
@@ -83,7 +94,7 @@ impl GitRepo<'_> {
             );
         }
 
-        let Some(base_ael_tree) = self.ael_tree(&repo, pinned_rev.as_str())? else {
+        let Some(base_ael_tree) = self.ael_tree(repo, pinned_rev.as_str())? else {
             return Ok(Vec::new());
         };
 
@@ -97,7 +108,11 @@ impl GitRepo<'_> {
             .context("traversing base `.ael/` tree")?;
         for entry in entries {
             let rel_lossy = entry.filepath.to_str_lossy();
-            let rel = normalize_repo_path(&rel_lossy).into_owned();
+            let rel = rel_lossy.into_owned();
+            if entry.filepath.to_str().is_err() || !is_safe_relative_path(rel.as_ref()) {
+                offending.insert(format!(".ael/{rel}"), None);
+                continue;
+            }
             if entry.mode.is_tree() || is_gen_rel(&rel) {
                 continue;
             }
@@ -111,7 +126,7 @@ impl GitRepo<'_> {
             expected.insert(rel, obj.detach().data);
         }
 
-        if !expected.keys().any(|rel| rel.ends_with(".k")) {
+        if offending.is_empty() && !expected.keys().any(|rel| rel.ends_with(".k")) {
             return Ok(Vec::new());
         }
 
@@ -131,13 +146,13 @@ impl GitRepo<'_> {
             }
         };
 
+        let dir = ael_ast::DirSource::new(repo_root);
         for (rel, expected_bytes) in &expected {
             if !ael_dir_ok {
                 offending.insert(format!(".ael/{rel}"), None);
                 continue;
             }
-            let disk_path = ael_dir.join(rel);
-            let current = crate::git::read_worktree_file_bytes(&disk_path);
+            let current = dir.read_regular_file(&format!(".ael/{rel}"))?;
             if current.as_ref() != Some(expected_bytes) {
                 offending.insert(format!(".ael/{rel}"), current);
             }
@@ -145,15 +160,11 @@ impl GitRepo<'_> {
 
         if ael_dir_ok {
             for entry in WalkDir::new(&ael_dir)
+                .follow_root_links(false)
                 .follow_links(false)
                 .into_iter()
                 .filter_entry(|e| {
-                    if e.depth() == 0 {
-                        return true;
-                    }
-                    let name = e.file_name();
-                    e.file_type().is_symlink()
-                        || !((name == ".gen" && e.depth() == 1) || name == ".git")
+                    e.depth() != 1 || e.file_name() != ".gen" || e.file_type().is_symlink()
                 })
             {
                 let entry = entry.with_context(|| format!("walking `{}`", ael_dir.display()))?;
@@ -161,24 +172,23 @@ impl GitRepo<'_> {
                     continue;
                 }
                 let rel_path = entry.path().strip_prefix(&ael_dir).unwrap_or(entry.path());
-                let rel_lossy = rel_path.to_string_lossy();
-                let rel_norm = normalize_repo_path(&rel_lossy).into_owned();
-                if entry.file_type().is_symlink() {
-                    offending.insert(format!(".ael/{rel_norm}"), None);
+                let rel = rel_path.to_string_lossy();
+                #[cfg(windows)]
+                let rel = rel.replace('\\', "/");
+                if entry.file_type().is_symlink()
+                    || rel_path.to_str().is_none()
+                    || !is_safe_relative_path(std::path::Path::new(&*rel))
+                {
+                    offending.insert(format!(".ael/{rel}"), None);
                     continue;
                 }
                 if entry.file_type().is_dir() {
                     continue;
                 }
-                let is_expected_utf8 = rel_path
-                    .to_str()
-                    .map(normalize_repo_path)
-                    .is_some_and(|s| expected.contains_key(s.as_ref()));
-                if !is_expected_utf8 {
-                    offending.insert(
-                        format!(".ael/{rel_norm}"),
-                        crate::git::read_worktree_file_bytes(entry.path()),
-                    );
+                if !expected.contains_key(&*rel) {
+                    let file = format!(".ael/{rel}");
+                    let current = dir.read_regular_file(&file)?;
+                    offending.insert(file, current);
                 }
             }
         }
@@ -186,7 +196,7 @@ impl GitRepo<'_> {
         if offending.is_empty() {
             return Ok(Vec::new());
         }
-        let matches_head = self.head_matcher(&repo)?;
+        let matches_head = self.head_matcher(repo)?;
         offending
             .into_iter()
             .map(|(path, current)| {

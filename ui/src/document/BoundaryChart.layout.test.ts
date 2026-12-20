@@ -42,7 +42,8 @@ const rows = (layout: ChartLayout) =>
 describe('boundaryEdges', () => {
   it('reads every boundary of AEL model, its bans with their reasons', () => {
     const edges = boundaryEdges(specOf('self', 'component.ael_model'));
-    expect(edges.forbids).toHaveLength(6);
+    expect(edges.forbids).toHaveLength(7);
+    expect(edges.forbids.map((e) => e.key)).toContain('component.ael_langs');
     expect(edges.forbids.every((e) => e.group === 'forbids')).toBe(true);
     expect(edges.forbids.some((e) => (e.notes?.per ?? []).length > 0)).toBe(true);
     expect(edges.satisfies.map((e) => e.key)).toContain('requirement.deterministic_verification');

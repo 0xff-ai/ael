@@ -189,6 +189,8 @@ async fn run_daemon(cfg: DaemonRunConfig) -> Result<()> {
         _ => (None, local_http_url.clone()),
     };
 
+    crate::configure_rayon(crate::RayonMode::Daemon);
+
     let binary_id = current_binary_id();
     let shutdown = Arc::new(Notify::new());
     let state = Arc::new(

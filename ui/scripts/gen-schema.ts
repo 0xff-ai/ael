@@ -287,7 +287,7 @@ export function generateSchemas(stdout: string): { json: string; typescript: str
   const records =
     needsJson || validators.includes('safeRecord(')
       ? `// Validate entries as tuples so every own map key can be copied as data.
-function safeRecord<Output>(value: z.ZodType<Output>) {
+export function safeRecord<Output>(value: z.ZodType<Output>) {
   return z.preprocess((input) => {
     if (input === null || typeof input !== 'object' || Array.isArray(input)) return undefined;
     const prototype = Object.getPrototypeOf(input);

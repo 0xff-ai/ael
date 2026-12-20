@@ -15,32 +15,44 @@ export type WasmWorkerResponse =
 let cachedUrl: string | undefined;
 let cachedModule: Promise<WebAssembly.Module> | undefined;
 
-async function loadModule(wasmUrl: string): Promise<WebAssembly.Module> {
-  if (cachedModule !== undefined && cachedUrl === wasmUrl) {
-    return cachedModule;
+/** Download and compile the compiler, streaming when the server labels it `application/wasm`. */
+async function compileModule(wasmUrl: string): Promise<WebAssembly.Module> {
+  const response = await fetch(wasmUrl);
+  if (!response.ok) {
+    await response.body?.cancel().catch(() => undefined);
+    throw new Error(
+      `Failed to fetch AEL WASM compiler (${response.status} ${response.statusText})`,
+    );
   }
+  if (typeof WebAssembly.compileStreaming === 'function') {
+    const streamed = response.clone();
+    try {
+      const module = await WebAssembly.compileStreaming(streamed);
+      // The clone shares one download: release the untouched original instead of buffering it.
+      await response.body?.cancel().catch(() => undefined);
+      return module;
+    } catch {
+      // Fallback when a dev/preview server serves `.wasm` without `application/wasm`.
+      await streamed.body?.cancel().catch(() => undefined);
+    }
+  }
+  return WebAssembly.compile(await response.arrayBuffer());
+}
+
+/** The compiler for `wasmUrl`, compiled once. A failed load is forgotten so a retry starts over. */
+function loadModule(wasmUrl: string): Promise<WebAssembly.Module> {
+  if (cachedModule !== undefined && cachedUrl === wasmUrl) return cachedModule;
+  const pending = compileModule(wasmUrl);
   cachedUrl = wasmUrl;
-  cachedModule = (async () => {
-    const response = await fetch(wasmUrl);
-    if (!response.ok) {
-      throw new Error(
-        `Failed to fetch AEL WASM compiler (${response.status} ${response.statusText})`,
-      );
+  cachedModule = pending;
+  // Only this load may clear itself: a newer load for another URL may have replaced it.
+  pending.catch(() => {
+    if (cachedModule === pending) {
+      cachedModule = undefined;
+      cachedUrl = undefined;
     }
-    if (typeof WebAssembly.compileStreaming === 'function') {
-      try {
-        return await WebAssembly.compileStreaming(response.clone());
-      } catch {
-        // Fallback when a dev/preview server serves `.wasm` without `application/wasm`.
-      }
-    }
-    return WebAssembly.compile(await response.arrayBuffer());
-  })().catch((error: unknown) => {
-    cachedModule = undefined;
-    cachedUrl = undefined;
-    throw error;
   });
-  return cachedModule;
+  return pending;
 }
 
 self.addEventListener('message', (event: MessageEvent<WasmWorkerRequest>) => {

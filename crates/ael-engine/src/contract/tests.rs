@@ -1,5 +1,6 @@
 use super::*;
-use ael_ast::SymbolIndex;
+
+use ael_model::views::ScopeLevel;
 use ael_testkit::middleware::{AUTH, AUTH_TEST, HMAC, middleware_repo};
 use ael_testkit::{TestRepo, kcl};
 
@@ -19,17 +20,9 @@ ael.Component("broken") { unknown_field = true }
 "#,
         ),
     );
-    let workspace = ael_kcl::load_workspace(repo.root()).unwrap();
-    let index = SymbolIndex::build(repo.root(), &[]);
-    let bound = BoundWorkspace::new(repo.root(), &workspace.graph, &index);
     let paths = [AUTH.to_owned()];
-    assert_eq!(
-        EditContractBatch::for_paths(&bound, None, &paths).corpus_status,
-        CorpusStatus::Complete
-    );
-    assert!(!workspace.compile_error_messages().is_empty());
-    let batch =
-        EditContractBatch::for_paths_with_status(&bound, None, &paths, CorpusStatus::Partial);
+    let mut engine = crate::Engine::new(crate::EngineConfig::new(repo.root())).unwrap();
+    let batch = engine.edit_contracts(&paths).unwrap();
     assert_eq!(batch.corpus_status, CorpusStatus::Partial);
     assert_eq!(
         serde_json::to_value(&batch).unwrap()["corpus_status"],
@@ -90,7 +83,8 @@ verified_by = [
         "{:?}",
         workspace.compile_error_summary()
     );
-    let index = SymbolIndex::build(repo.root(), effective_ignore_filter(&[]).patterns());
+    let index =
+        ael_langs::builtins().build_index(repo.root(), effective_ignore_filter(&[]).patterns());
     let bound = BoundWorkspace::new(repo.root(), &workspace.graph, &index);
     let contract = EditContract::for_path(&bound, None, file).unwrap();
     let [verifier] = contract.verifiers.as_slice() else {
@@ -106,10 +100,10 @@ verified_by = [
 fn contract_directory_uses_glob_ownership() {
     let repo = middleware_repo();
     let workspace = ael_kcl::load_workspace(repo.root()).unwrap();
-    let index = SymbolIndex::build(repo.root(), &[]);
+    let index = ael_langs::builtins().build_index(repo.root(), &[]);
     let bound = BoundWorkspace::new(repo.root(), &workspace.graph, &index);
     let paths = ["src/middleware/bearer-auth/", "src/middleware/bearer-auth"].map(str::to_owned);
-    let batch = EditContractBatch::for_paths(&bound, None, &paths);
+    let batch = EditContractBatch::for_paths(&bound, None, &paths, CorpusStatus::Complete);
     let [EditContractItem::Ok { contract, .. }] = batch.items.as_slice() else {
         panic!("expected one directory contract, got {:?}", batch.items);
     };
@@ -158,7 +152,7 @@ impl.Bind(ref.component("caller")) { owns = [impl.glob("src/*.ts")] }
         "{:?}",
         workspace.compile_errors()
     );
-    let index = SymbolIndex::default();
+    let index = ael_langs::builtins().new_index();
     let bound = BoundWorkspace::new(repo.root(), &workspace.graph, &index);
     let contract = EditContract::for_path(&bound, None, "src").unwrap();
 
@@ -179,7 +173,7 @@ fn contract_predicts_indexed_kind_for_a_bench_prefixed_source_file() {
     let file = "src/middleware/bearer-auth/bench_parser.ts";
     let workspace = ael_kcl::load_workspace(repo.root()).unwrap();
     let filter = effective_ignore_filter(&[]);
-    let before = SymbolIndex::build(repo.root(), filter.patterns());
+    let before = ael_langs::builtins().build_index(repo.root(), filter.patterns());
     let bound = BoundWorkspace::new(repo.root(), &workspace.graph, &before);
     let prospective = EditContract::for_path(&bound, None, file).unwrap();
     assert!(!prospective.exists);
@@ -187,7 +181,7 @@ fn contract_predicts_indexed_kind_for_a_bench_prefixed_source_file() {
     assert!(prospective.boundaries_enforced);
 
     repo.write(file, "export function parse() {}");
-    let after = SymbolIndex::build(repo.root(), filter.patterns());
+    let after = ael_langs::builtins().build_index(repo.root(), filter.patterns());
     let bound = BoundWorkspace::new(repo.root(), &workspace.graph, &after);
     let existing = EditContract::for_path(&bound, None, file).unwrap();
     assert!(after.contains_file(file));
@@ -234,7 +228,7 @@ fn contract_keeps_only_file_local_operations_and_verifiers() {
     if let Some(errors) = workspace.compile_error_summary() {
         panic!("invalid middleware fixture:\n{errors}");
     }
-    let index = SymbolIndex::build(
+    let index = ael_langs::builtins().build_index(
         repo.root(),
         crate::drift::effective_ignore_filter(&[]).patterns(),
     );
@@ -292,7 +286,7 @@ fn contract_projects_live_signature_and_pin_state() {
     let repo = middleware_repo();
     let workspace = ael_kcl::load_workspace(repo.root()).unwrap();
     let graph = &workspace.graph;
-    let index = SymbolIndex::build(repo.root(), &[]);
+    let index = ael_langs::builtins().build_index(repo.root(), &[]);
     let bound = BoundWorkspace::new(repo.root(), graph, &index);
     let pin = bound.compute_pins();
     let contract = EditContract::for_path(&bound, Some(&pin), AUTH).unwrap();
@@ -311,7 +305,7 @@ fn contract_projects_live_signature_and_pin_state() {
         ),
     ] {
         repo.write(AUTH, source);
-        let index = SymbolIndex::build(repo.root(), &[]);
+        let index = ael_langs::builtins().build_index(repo.root(), &[]);
         let bound = BoundWorkspace::new(repo.root(), graph, &index);
         let edited = EditContract::for_path(&bound, Some(&pin), AUTH).unwrap();
         assert_eq!(edited.anchors[0].pin_state, expected);
@@ -322,12 +316,12 @@ fn contract_projects_live_signature_and_pin_state() {
 fn contract_batch_keeps_prospective_files_and_isolates_escapes() {
     let repo = middleware_repo();
     let workspace = ael_kcl::load_workspace(repo.root()).unwrap();
-    let index = SymbolIndex::default();
+    let index = ael_langs::builtins().new_index();
     let bound = BoundWorkspace::new(repo.root(), &workspace.graph, &index);
     let outside = tempfile::tempdir().unwrap();
     std::os::unix::fs::symlink(outside.path(), repo.path("escape")).unwrap();
     let paths = [HMAC, "/tmp/escape.ts", HMAC, "escape/future.ts", AUTH].map(str::to_owned);
-    let batch = EditContractBatch::for_paths(&bound, None, &paths);
+    let batch = EditContractBatch::for_paths(&bound, None, &paths, CorpusStatus::Complete);
     let [
         EditContractItem::Ok { file, contract },
         EditContractItem::Error { error, .. },
@@ -364,7 +358,7 @@ fn contract_batch_keeps_prospective_files_and_isolates_escapes() {
 fn scope_contract(repo: &TestRepo, path: &str) -> EditContract {
     let workspace = ael_kcl::load_workspace(repo.root()).unwrap();
     assert_eq!(workspace.compile_error_messages(), Vec::<String>::new());
-    let index = SymbolIndex::build(repo.root(), &[]);
+    let index = ael_langs::builtins().build_index(repo.root(), &[]);
     let bound = BoundWorkspace::new(repo.root(), &workspace.graph, &index);
     EditContract::for_path(&bound, None, path).unwrap()
 }
@@ -499,7 +493,7 @@ impl.Bind(ref.component("queue").operation("confirm")) {
         );
     let workspace = ael_kcl::load_workspace(repo.root()).unwrap();
     assert!(workspace.compile_error_messages().is_empty());
-    let index = SymbolIndex::build(repo.root(), &[]);
+    let index = ael_langs::builtins().build_index(repo.root(), &[]);
     let bound = BoundWorkspace::new(repo.root(), &workspace.graph, &index);
     let entities: BTreeSet<_> = bound
         .entities_for_path("src/queue.rs")

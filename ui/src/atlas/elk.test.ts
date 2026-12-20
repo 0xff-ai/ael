@@ -192,13 +192,9 @@ describe('system view', () => {
     expect(view.open.has('component.persistence')).toBe(true);
   });
 
-  it('opens every container of self by default, and draws a flat system whole with interfaces', () => {
+  it('opens only the primary root of self by default, and draws a flat system whole with interfaces', () => {
     const selfView = systemView(fixtureGraph('self'), undefined, undefined);
-    expect([...selfView.open].sort()).toEqual([
-      'component.cli_and_dist',
-      'component.core',
-      'component.workbench',
-    ]);
+    expect([...selfView.open]).toEqual(['component.core']);
     const flat = buildGraph({
       matches: ['a', 'b'].map((id) => ({
         entity: { key: { kind: 'component', id }, title: id, statement: '' },

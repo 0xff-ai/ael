@@ -3,20 +3,21 @@ use std::fmt::Write as _;
 use std::fs;
 use std::path::Path;
 
-use ael_model::views::DependencyDto;
+use ael_model::paths::{OwnerGlobSet, RepoRelPath};
 use ael_model::views::context::{ContextNeighborhood, ForbiddenOrigins};
-use ael_model::views::contract::{FileBindings, OwnerScope, ScopedRules, SymbolBindings};
+use ael_model::views::contract::{
+    ContractEvidence, ContractObligations, EditContractFrame, FileBindings, FileObligationInputs,
+    SymbolBindings,
+};
 use ael_model::views::one_line;
 use ael_model::{
-    AgentDiagnostic, AlsoInScopeDto, BoundVerifierDto, Change, ChangeReport, CheckPhases,
-    ContextEnvelope, ContextScope, ContractNoteCode, ContractNoteDto, CorpusStatus,
-    CoverageSummary, Diagnostic, EditContract, EditContractBatch, EditContractItem,
-    EffectForbidDto, Entity, EntityKey, EntityKind, FileKind, ForbidRuleDto, GitHistoryStatus,
+    AgentDiagnostic, BoundVerifierDto, Change, ChangeReport, CheckPhases, ContextEnvelope,
+    ContextScope, ContractNoteCode, ContractNoteDto, CorpusStatus, CoverageSummary, Diagnostic,
+    EditContractBatch, EditContractItem, Entity, EntityKey, EntityKind, FileKind, GitHistoryStatus,
     GitRevisions, GitState, Graph, HistoryGitProvenance, HistoryReport, MapPinStatus, MapReport,
-    OperationContractDto, OwnershipOutcome, PhaseState, RenderedContext, ShowEntityDetail,
-    SourceLoc, VerifierRef, Workspace,
+    OwnershipOutcome, PhaseState, RenderedContext, ShowEntityDetail, SourceLoc, VerifierRef,
+    Workspace,
 };
-use globset::Glob;
 use serde::Serialize;
 use walkdir::WalkDir;
 
@@ -143,7 +144,7 @@ pub(crate) fn build_bundle(root: &Path, ws: &Workspace, git: GitMetadata) -> Wor
             .map(|msg| SnapshotProjection::relative_text(&msg, root))
             .collect(),
         forbidden_origins: ws.graph.forbidden_component_origins(),
-        globs: compile_component_globs(&ws.graph),
+        globs: OwnerGlobSet::compile(&ws.graph),
         corpus_status: map.corpus_status,
     };
 
@@ -164,7 +165,10 @@ pub(crate) fn build_bundle(root: &Path, ws: &Workspace, git: GitMetadata) -> Wor
             history,
         });
 
-        if let Some(binding) = ws.graph.impl_bindings.get(&entity.key) {
+        let Some(binding) = ws.graph.impl_bindings.get(&entity.key) else {
+            continue;
+        };
+        if entity.key.kind.is_anchorable() {
             // Without a source index, only code anchors naming their file have a location.
             for file in binding.file_refs() {
                 bindings_by_file.entry(&file.path).or_default().whole.bind(
@@ -184,14 +188,14 @@ pub(crate) fn build_bundle(root: &Path, ws: &Workspace, git: GitMetadata) -> Wor
                         .bind(&entity.key, sym.purpose.as_deref());
                 }
             }
-            for verifier in &binding.verified_by {
-                if let Some(file) = verifier.file_path() {
-                    bindings_by_file
-                        .entry(file)
-                        .or_default()
-                        .verifiers
-                        .push((&entity.key, verifier));
-                }
+        }
+        for verifier in &binding.verified_by {
+            if let Some(file) = verifier.file_path() {
+                bindings_by_file
+                    .entry(file)
+                    .or_default()
+                    .verifiers
+                    .push((&entity.key, verifier));
             }
         }
     }
@@ -203,8 +207,7 @@ pub(crate) fn build_bundle(root: &Path, ws: &Workspace, git: GitMetadata) -> Wor
 
     for file in files {
         let idx = file_bundles.len();
-        let disk_path = root.join(&file);
-        let source_lines = read_spec_source_lines(&file, &disk_path);
+        let source_lines = read_spec_source_lines(root, &file);
         let has_source = source_lines.is_some();
         if let Some(lines) = source_lines {
             sources.insert(idx, lines);
@@ -267,7 +270,7 @@ struct SnapshotProjection<'a> {
     ws: &'a Workspace,
     compile_errors: Vec<String>,
     forbidden_origins: ForbiddenOrigins,
-    globs: Vec<CompiledOwnerGlob<'a>>,
+    globs: OwnerGlobSet<'a>,
     corpus_status: CorpusStatus,
 }
 
@@ -290,10 +293,35 @@ impl SnapshotProjection<'_> {
     }
 
     fn relative_text(text: &str, root: &Path) -> String {
-        let root_str = root.to_string_lossy();
-        let with_slash = format!("{root_str}/");
-        text.replace(&with_slash, "")
-            .replace(root_str.as_ref(), ".")
+        let root = root.to_string_lossy();
+        if root.is_empty() {
+            return text.to_owned();
+        }
+        let root = root.trim_end_matches('/');
+        let needle = if root.is_empty() { "/" } else { root };
+        let mut out = String::new();
+        let mut start = 0;
+        // A diagnostic can contain several paths, or a sibling with the same prefix.
+        for (i, _) in text.match_indices(needle) {
+            if i != 0 && !text[..i].ends_with(|c: char| c.is_whitespace() || "`'\"(:=".contains(c))
+            {
+                continue;
+            }
+            let end = i + root.len();
+            let rest = &text[end..];
+            if rest.starts_with('/') {
+                out.push_str(&text[start..i]);
+                start = end + 1;
+            } else if rest.is_empty()
+                || rest.starts_with(|c: char| c.is_whitespace() || "`'\"),:".contains(c))
+            {
+                out.push_str(&text[start..i]);
+                out.push('.');
+                start = end;
+            }
+        }
+        out.push_str(&text[start..]);
+        out
     }
 
     fn graph_report(&self) -> GraphReport {
@@ -319,6 +347,7 @@ impl SnapshotProjection<'_> {
     fn check_report(&self) -> CheckReport {
         let ws = self.ws;
         let mut raw: Vec<Diagnostic> = ws.graph.diagnostics.clone();
+        raw.extend_from_slice(&self.globs.diagnostics);
         raw.extend(ws.validate_changes());
         raw.extend(ws.evaluate_challenged_assumptions());
         for diag in &mut raw {
@@ -398,66 +427,55 @@ impl SnapshotProjection<'_> {
             whole,
             verifiers,
         } = bindings;
-        let mut local = whole.entities;
-        local.extend(symbols.values().flat_map(SymbolBindings::owners));
-        let operations = OperationContractDto::for_entities(graph, local.iter().copied());
+        let mut local = whole;
+        local
+            .entities
+            .extend(symbols.values().flat_map(SymbolBindings::owners));
         let anchors = symbols
             .into_iter()
             .map(|(name, bindings)| bindings.anchor(name.to_owned()))
             .collect();
-        let normalized = file.trim_start_matches("./");
-        let mut owner_keys = BTreeSet::new();
-        let matches: Vec<_> = self
-            .globs
-            .iter()
-            .filter(|entry| {
-                entry.matcher.is_match(normalized) && owner_keys.insert(entry.component)
-            })
-            .collect();
-        let scope = OwnerScope::for_file(graph, &owner_keys);
+        let matches = self.globs.matches(file);
+        let owner_keys = matches.keys().copied().collect();
+        let primary_owners = self.globs.primary_matches(file);
+        let verified_entities: Vec<_> = verifiers.iter().map(|&(key, _)| key).collect();
+        let obligations = ContractObligations::derive(
+            graph,
+            FileObligationInputs {
+                owners: &owner_keys,
+                local,
+                verified_entities: &verified_entities,
+                forbid_owners: Some(&primary_owners),
+                forbidden_origins: Some(&self.forbidden_origins),
+                evidence: ContractEvidence::DeclaredOnly,
+            },
+        );
         let owners: Vec<_> = matches
             .into_iter()
-            .map(|entry| scope.owner(graph, entry.component, Some(entry.pattern)))
+            .filter_map(|(key, glob)| obligations.scope.owner(graph, key, Some(glob)))
             .collect();
-        let OwnerScope { primary, ancestors } = scope;
-
-        let rules = ScopedRules::for_file(graph, &local, &whole.sites, &primary, &ancestors);
-        let mut forbids = Vec::new();
-        let mut seen_forbids = BTreeSet::new();
-        let (uses, dependencies) = DependencyDto::for_file(graph, primary.iter().copied(), &local);
-        let unverified_gaps = rules.unverified_gaps(
-            graph,
-            &local,
-            &primary,
-            verifiers.iter().map(|&(key, _)| key),
-        );
-        let mut verifiers: Vec<_> = verifiers
-            .into_iter()
-            .map(|(key, verifier)| verifier_to_dto(key, verifier))
-            .collect();
-        // Explicit verifier paths are already included, even on files with no code anchors.
-        verifiers.extend(
-            declared_verifiers(graph, rules.direct_verifier_owners(graph, &local))
-                .into_iter()
-                .filter(|v| v.file.as_deref() != Some(file)),
+        let kind = if file.starts_with(".ael/") {
+            FileKind::Other
+        } else if file
+            .split('/')
+            .any(|part| matches!(part, "test" | "tests" | "bench" | "benches"))
+        {
+            FileKind::Test
+        } else {
+            FileKind::Source
+        };
+        let verifiers = BoundVerifierDto::for_file(
+            kind,
+            || declared_verifiers(graph, obligations.direct_verifier_owners()),
+            || {
+                verifiers
+                    .into_iter()
+                    .map(|(key, verifier)| BoundVerifierDto::declared(key, verifier))
+                    .collect()
+            },
         );
         let component_verifiers =
-            declared_verifiers(graph, rules.component_verifier_owners(graph, &primary));
-
-        for owner_key in owner_keys {
-            if let Some(origin_map) = self.forbidden_origins.get(owner_key) {
-                for origin in origin_map.values() {
-                    if seen_forbids.insert((origin.entry.key(), &origin.declared_by)) {
-                        forbids.push(ForbidRuleDto {
-                            target: origin.entry.target.key().to_string(),
-                            declared_by: origin.declared_by.to_string(),
-                            reason: origin.entry.reason.clone(),
-                            per: origin.entry.per.iter().map(ToString::to_string).collect(),
-                        });
-                    }
-                }
-            }
-        }
+            declared_verifiers(graph, obligations.component_verifier_owners());
 
         let mut notes = Vec::new();
         if !exists {
@@ -466,13 +484,8 @@ impl SnapshotProjection<'_> {
                 message: "This snapshot has no source for the declared path.".to_owned(),
             });
         }
-        let kind = if file.starts_with(".ael/") {
-            FileKind::Other
-        } else {
-            FileKind::Source
-        };
 
-        let mut contract = EditContract {
+        let contract = obligations.into_edit_contract(EditContractFrame {
             ownership: if exists {
                 OwnershipOutcome::NonSource
             } else {
@@ -483,26 +496,13 @@ impl SnapshotProjection<'_> {
             owners,
             // This compiler has the spec and its declared paths, but no production import index.
             boundaries_enforced: false,
-            forbids,
-            forbidden_effects: EffectForbidDto::for_file(graph, &local),
-            uses,
-            dependencies,
             anchors,
-            code_bindings: whole.sites,
-            operations,
-            decisions: rules.decisions(graph, &primary),
-            invariants: rules.invariants.into_values().collect(),
-            constraints: rules.constraints.into_values().collect(),
-            assumptions: rules.assumptions,
             verifiers,
             component_verifiers,
-            unverified_gaps,
             tests: Vec::new(),
             under_test: Vec::new(),
             notes,
-            also_in_scope: AlsoInScopeDto::default(),
-        };
-        contract.also_in_scope = contract.related_entities(graph, &primary, &ancestors, &local);
+        });
         EditContractBatch {
             corpus_status: self.corpus_status,
             items: vec![EditContractItem::Ok {
@@ -592,6 +592,7 @@ fn collect_spec_files(root: &Path) -> BTreeSet<String> {
     }
     for entry in WalkDir::new(&ael_dir)
         .follow_links(false)
+        .follow_root_links(false)
         .sort_by_file_name()
         .into_iter()
         .filter_entry(|e| {
@@ -609,55 +610,36 @@ fn collect_spec_files(root: &Path) -> BTreeSet<String> {
         if entry.path().extension().and_then(|s| s.to_str()) != Some("k") {
             continue;
         }
-        if let Ok(rel) = entry.path().strip_prefix(root) {
-            files.insert(rel.to_string_lossy().replace('\\', "/"));
+        if let Ok(rel) = entry.path().strip_prefix(root)
+            && let Some(file) = rel.to_str()
+        {
+            files.insert(file.replace(std::path::MAIN_SEPARATOR, "/"));
         }
     }
     files
 }
 
-fn read_spec_source_lines(rel_path: &str, disk_path: &Path) -> Option<Vec<String>> {
-    if !rel_path.starts_with(".ael/") {
+fn read_spec_source_lines(root: &Path, file: &str) -> Option<Vec<String>> {
+    let path = RepoRelPath::try_new(file).ok()?;
+    let relative = path.as_ref().strip_prefix(".ael/")?;
+    if relative.starts_with(".gen/") || relative == ".gen" {
+        return None;
+    }
+    // A binding can name a file that was never encountered during discovery.
+    let mut disk_path = root.to_owned();
+    let (parent, name) = path.as_ref().rsplit_once('/')?;
+    for part in parent.split('/') {
+        disk_path.push(part);
+        if !fs::symlink_metadata(&disk_path).ok()?.is_dir() {
+            return None;
+        }
+    }
+    disk_path.push(name);
+    if !fs::symlink_metadata(&disk_path).ok()?.is_file() {
         return None;
     }
     let text = fs::read_to_string(disk_path).ok()?;
-    Some(text.lines().map(ToOwned::to_owned).collect())
-}
-
-struct CompiledOwnerGlob<'a> {
-    component: &'a EntityKey,
-    pattern: &'a str,
-    matcher: globset::GlobMatcher,
-    specificity: usize,
-}
-
-fn compile_component_globs(graph: &Graph) -> Vec<CompiledOwnerGlob<'_>> {
-    let mut out = Vec::new();
-    for entity in graph.entities.values() {
-        if entity.key.kind != EntityKind::Component {
-            continue;
-        }
-        for pattern in graph.owned_globs(&entity.key) {
-            let trimmed = pattern.trim_start_matches("./");
-            if let Ok(glob) = Glob::new(trimmed) {
-                let specificity = trimmed
-                    .split('/')
-                    .filter(|seg| !seg.contains('*') && !seg.contains('?'))
-                    .count()
-                    * 100
-                    + trimmed.len();
-                out.push(CompiledOwnerGlob {
-                    component: &entity.key,
-                    pattern,
-                    matcher: glob.compile_matcher(),
-                    specificity,
-                });
-            }
-        }
-    }
-    // Rank once for all files. Stable ties keep the first declared glob per component.
-    out.sort_by_key(|entry| (std::cmp::Reverse(entry.specificity), entry.component));
-    out
+    Some(text.split('\n').map(ToOwned::to_owned).collect())
 }
 
 #[derive(Default)]
@@ -676,23 +658,9 @@ fn declared_verifiers<'a>(
             graph
                 .verifier_refs(owner)
                 .iter()
-                .map(move |v| verifier_to_dto(owner, v))
+                .map(move |v| BoundVerifierDto::declared(owner, v))
         })
         .collect()
-}
-
-fn verifier_to_dto(owner: &EntityKey, verifier: &VerifierRef) -> BoundVerifierDto {
-    BoundVerifierDto {
-        entity: owner.to_string(),
-        kind: verifier.kind().to_string(),
-        target: match verifier {
-            VerifierRef::Symbol(symbol) => symbol.name.clone(),
-            _ => verifier.display_target(),
-        },
-        file: verifier.file_path().map(str::to_owned),
-        line: None,
-        purpose: verifier.purpose().map(ToOwned::to_owned),
-    }
 }
 
 #[cfg(test)]
@@ -701,73 +669,7 @@ mod tests {
     use ael_engine::schema::schema_by_name;
     use ael_model::Effect;
     use ael_testkit::TestRepo;
-    use serde_json::Value;
-
-    fn matches_schema(document: &Value, schema: &Value, wire: &Value) -> bool {
-        if let Some(accept) = schema.as_bool() {
-            return accept;
-        }
-        if let Some(reference) = schema["$ref"].as_str() {
-            let target = document
-                .pointer(reference.strip_prefix('#').expect("local ref"))
-                .expect("resolved ref");
-            return matches_schema(document, target, wire);
-        }
-        if let Some(options) = schema["anyOf"].as_array() {
-            return options
-                .iter()
-                .any(|opt| matches_schema(document, opt, wire));
-        }
-        if let Some(options) = schema["oneOf"].as_array() {
-            return options
-                .iter()
-                .filter(|opt| matches_schema(document, opt, wire))
-                .count()
-                == 1;
-        }
-        if let Some(constant) = schema.get("const") {
-            return constant == wire;
-        }
-        if let Some(values) = schema["enum"].as_array() {
-            return values.contains(wire);
-        }
-        let type_matches = |kind: &Value| match kind.as_str().expect("type string") {
-            "object" => wire.as_object().is_some_and(|object| {
-                let required_ok = schema["required"]
-                    .as_array()
-                    .into_iter()
-                    .flatten()
-                    .all(|field| object.contains_key(field.as_str().expect("field name")));
-                if !required_ok {
-                    return false;
-                }
-                object.iter().all(|(field, value)| {
-                    if let Some(prop) = schema["properties"].get(field) {
-                        return matches_schema(document, prop, value);
-                    }
-                    if let Some(additional) = schema.get("additionalProperties") {
-                        return matches_schema(document, additional, value);
-                    }
-                    true
-                })
-            }),
-            "array" => wire.as_array().is_some_and(|items| {
-                items
-                    .iter()
-                    .all(|item| matches_schema(document, &schema["items"], item))
-            }),
-            "string" => wire.is_string(),
-            "boolean" => wire.is_boolean(),
-            "null" => wire.is_null(),
-            "integer" => wire.is_i64() || wire.is_u64(),
-            "number" => wire.is_number(),
-            other => panic!("unexpected schema type {other}"),
-        };
-        match &schema["type"] {
-            Value::Array(types) => types.iter().any(type_matches),
-            kind => type_matches(kind),
-        }
-    }
+    use ael_testkit::matches_schema;
 
     fn assert_matches_registered_schema(name: &str, value: impl Serialize) {
         let schema = schema_by_name(name).unwrap_or_else(|| panic!("missing schema {name}"));
@@ -1106,5 +1008,112 @@ impl.Bind(ref.component("queue").operation("inspect")) {
         assert_matches_registered_schema("ShowReport", &bundle.graph);
         assert_matches_registered_schema("MapReport", &bundle.map);
         assert_matches_registered_schema("CheckReport", &bundle.check);
+    }
+
+    #[test]
+    fn snapshot_preserves_source_lines() {
+        let repo = TestRepo::non_git();
+        for (text, lines) in [
+            ("", vec![""]),
+            ("a\nb", vec!["a", "b"]),
+            ("a\r\n", vec!["a\r", ""]),
+            ("a\n", vec!["a", ""]),
+        ] {
+            repo.spec("empty.k", text);
+            let bundle = build_bundle(repo.root(), &Workspace::default(), GitMetadata::default());
+            assert_eq!(
+                bundle.sources[&bundle.index.files[".ael/empty.k"].index],
+                lines
+            );
+        }
+    }
+
+    #[test]
+    fn snapshot_restricts_declared_source_paths() {
+        let repo = TestRepo::non_git();
+        repo.with_kcl_mod("demo", &[]).spec(
+            "system.k",
+            r#"import ael
+import ael.impl
+import ael.ref
+ael.Component("core") { title = "Core", statement = "Core." }
+impl.Bind(ref.component("core")) {
+    code = [impl.file(".ael/sub/../../secret"), impl.file(".ael/.gen/secret"),
+            impl.file(".ael//system.k"), impl.file(".ael/link"), impl.file(".ael/dir/secret")]
+}
+"#,
+        );
+        let ws = ael_kcl::load_workspace(repo.root()).unwrap();
+        repo.write("secret", "hidden")
+            .write(".ael/sub/marker", "")
+            .write(".ael/.gen/secret", "hidden");
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink("../secret", repo.path(".ael/link")).unwrap();
+            std::os::unix::fs::symlink("..", repo.path(".ael/dir")).unwrap();
+        }
+        let bundle = build_bundle(repo.root(), &ws, GitMetadata::default());
+        for file in [
+            ".ael/sub/../../secret",
+            ".ael/.gen/secret",
+            ".ael//system.k",
+            ".ael/link",
+            ".ael/dir/secret",
+        ] {
+            assert!(!bundle.index.files[file].has_source, "{file}");
+        }
+    }
+
+    #[test]
+    fn snapshot_relativizes_only_complete_root_paths() {
+        assert_eq!(
+            SnapshotProjection::relative_text("at /workspace", Path::new("/workspace")),
+            "at ."
+        );
+        assert_eq!(
+            SnapshotProjection::relative_text("/.ael/a.k:1", Path::new("/")),
+            ".ael/a.k:1"
+        );
+        assert_eq!(
+            SnapshotProjection::relative_text(
+                "at /workspace/a/b, /workspace_extra/c",
+                Path::new("/workspace")
+            ),
+            "at a/b, /workspace_extra/c"
+        );
+    }
+
+    #[test]
+    fn rejected_globs_leave_valid_owners_visible() {
+        let repo = TestRepo::non_git();
+        repo.with_kcl_mod("demo", &[]).spec(
+            "system.k",
+            r#"import ael
+import ael.impl
+import ael.ref
+ael.Component("core") { title = "Core", statement = "Core." }
+impl.Bind(ref.component("core")) {
+    owns = [impl.glob("src/**"), impl.glob("src/[")]
+    code = [impl.file("src/a.rs")]
+}
+"#,
+        );
+        let bundle = crate::build_workbench_bundle(repo.root(), GitMetadata::default()).unwrap();
+        let [EditContractItem::Ok { contract, .. }] = bundle.files
+            [bundle.index.files["src/a.rs"].index]
+            .contract
+            .items
+            .as_slice()
+        else {
+            panic!("missing contract")
+        };
+        assert_eq!(contract.owners[0].glob, "src/**");
+        assert!(
+            bundle
+                .check
+                .diagnostics
+                .iter()
+                .any(|d| d.rule == ael_model::Rule::SpecInvalidBind && d.message.contains("src/["))
+        );
     }
 }

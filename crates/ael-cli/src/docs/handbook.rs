@@ -1,6 +1,6 @@
 use std::fmt::Write as _;
 
-use ael_engine::render::code_list;
+use crate::render::code_list;
 use ael_model::{RuleCategory, VariantArray as _};
 
 struct Chapter {

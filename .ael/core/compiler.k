@@ -85,16 +85,29 @@ impl.Bind(ref.component("ael_model").operation("build_and_check_graph")) {
     unverified = [impl.Gap {reason = "These fixtures would miss a duplicate key replacing the first entity or taint checks running with the pack disabled."}]
 }
 
+ael.Invariant("language_pack_isolation") {
+    title = "Grammar-free AST core and isolated language packs"
+    statement = "The AST core never names concrete languages or ecosystem manifest parsers, and no language pack crate depends on a sibling language pack."
+    category = "consistency"
+    scope = [ref.component("ael_ast"), ref.component("ael_langs")]
+}
+
+impl.Bind(ref.invariant("language_pack_isolation")) {
+    verified_by = [impl.symbol("language_boundaries_and_pack_crate_isolation")]
+    unverified = [impl.Gap {reason = "The source and Cargo manifest guard checks crate dependencies and production AST tokens, not runtime Any downcasts for per-file FileData, ProjectModel slots, or ImportRef::data."}]
+}
+
 ael.Operation(ref.component("ael_ast"), "extract_and_index") {
     title = "Index source evidence"
     statement = "Extracts symbol spans, labels and imports and resolves language-specific targets against the selected repository files."
     description = "Ignored tests remain available to verifier lookup. Import resolution can follow re-exports through files outside production coverage."
     effects = ["io"]
     errors = {ambiguous = "Multiple plausible targets require disambiguation before an anchor can identify one declaration."}
+    preserves = [ref.invariant("language_pack_isolation")]
 }
 
 impl.Bind(ref.component("ael_ast").operation("extract_and_index")) {
-    code = [impl.symbol("SymbolIndex::build"), impl.symbol("SymbolIndex::resolve_import_targets_detailed")]
+    code = [impl.symbol("SymbolIndex::build_with_registry"), impl.symbol("SymbolIndex::build_from_source"), impl.symbol("SymbolIndex::resolve_import")]
     verified_by = [
         impl.symbol("verification_index_and_scoped_labels_work_across_ignored_paths")
         impl.symbol("language_import_resolution_precedence_and_disambiguation")

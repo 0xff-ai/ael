@@ -349,6 +349,7 @@ fn pin_check(root: &Path, engine: Option<&mut Engine>) -> Check {
         }
         Ok(Some(_)) => {}
     }
+    crate::configure_rayon(crate::RayonMode::Cli);
     match engine.pins_are_current() {
         Ok(true) => Check::ok(Id::Pin, "in sync"),
         Ok(false) => warn("out of date; run `ael check` to see what changed".to_owned()),

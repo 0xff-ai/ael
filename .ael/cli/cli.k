@@ -23,6 +23,18 @@ ael.Config(ref.component("ael_cli"), "no_daemon") {
     set_at = "boot"
 }
 
+ael.Config(ref.component("ael_cli"), "worker_threads") {
+    title = "Worker thread override"
+    statement = "RAYON_NUM_THREADS overrides the bounded Rayon worker pool when set to a non-empty value."
+    description = "When unset, in-process CLI indexing caps at 8 threads and the background daemon caps at half of available parallelism up to 4. Non-indexing commands and daemon-client IPC forwarding do not initialize Rayon."
+    set_at = "boot"
+}
+
+impl.Bind(ref.component("ael_cli").config("worker_threads")) {
+    code = [impl.symbol("runtime::configure_rayon", file = "crates/ael-cli/src/runtime.rs")]
+    verified_by = [impl.symbol("default_rayon_threads_caps_cli_and_daemon_parallelism")]
+}
+
 ael.Operation(ref.component("ael_cli"), "dispatch_cli") {
     title = "Dispatch CLI requests"
     statement = "Routes commands to local or daemon execution and translates reports into human or machine output and exit status."

@@ -1,0 +1,21 @@
+[package]
+name = "ael-lang-python"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "Python and pyproject.toml language pack for AEL"
+
+[dependencies]
+ael-ast.workspace = true
+blake3.workspace = true
+serde.workspace = true
+toml.workspace = true
+tree-sitter.workspace = true
+tree-sitter-python.workspace = true
+
+[dev-dependencies]
+rstest.workspace = true
+
+[lints]
+workspace = true

@@ -1,4 +1,4 @@
-use ael_engine::vet::{DepthAdvisory, Question, VetReport};
+use ael_engine::{DepthAdvisory, Question, VetReport};
 use askama::Template;
 
 /// Render the vet report as compact Markdown.
@@ -117,7 +117,7 @@ fn question(row: &Question) -> String {
     }
 }
 
-fn edge_counts(row: &ael_engine::vet::VetEdgeRow, has_c: bool, precision: bool) -> String {
+fn edge_counts(row: &ael_engine::VetEdgeRow, has_c: bool, precision: bool) -> String {
     use std::fmt::Write as _;
     let files = row.importing_files;
     let noun = if files == 1 { "file" } else { "files" };

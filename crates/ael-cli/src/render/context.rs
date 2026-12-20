@@ -15,10 +15,8 @@ use crate::render::{
     format_component_use_inline, format_config_gates, format_direct_and_transitive,
     format_measure_bound_inline, kind_label, tradeoff_details,
 };
-use ael_engine::context::{
-    AnchorPinKind, CodeSnippet, ContextEnvelope, EntityConfigGate, OperationFootprint,
-    ResolvedAnchor, UnresolvedAnchor,
-};
+use ael_engine::{AnchorPinKind, ContextEnvelope, UnresolvedAnchor};
+use ael_model::views::{CodeSnippet, EntityConfigGate, OperationFootprint, ResolvedAnchor};
 
 struct PendingGates<'a> {
     entries: &'a [EntityConfigGate],
@@ -229,7 +227,7 @@ fn render_context(env: &ContextEnvelope, neighborhood: Option<Neighborhood<'_>>)
     };
     let row = |entity: &Entity, tag: &str, mut details: Vec<DetailItem>| {
         let is_root = root_set.contains(&entity.key);
-        let normalized_title = normalize_inline(&entity.title);
+        let normalized_title = ael_model::views::one_line(&entity.title);
         let statement = entity.headline().unwrap_or("");
         if is_root {
             if !is_single_root
@@ -1128,8 +1126,4 @@ impl EntitySectionItem {
             details: self.details,
         }
     }
-}
-
-fn normalize_inline(text: &str) -> String {
-    text.split_whitespace().join(" ")
 }

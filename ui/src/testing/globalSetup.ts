@@ -19,7 +19,7 @@ const REASONED: Record<string, readonly string[]> = {
     'operation.ael_engine::run_check',
     'component.ael_engine',
     'state.ael_engine::engine_session',
-    'decision.six_crate_workspace',
+    'decision.layered_workspace',
     'tradeoff.in_memory_rebuild_vs_incremental_cache',
   ],
   redis: [

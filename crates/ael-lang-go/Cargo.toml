@@ -1,0 +1,18 @@
+[package]
+name = "ael-lang-go"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "Go and go.mod/go.work language pack for AEL"
+
+[dependencies]
+ael-ast.workspace = true
+gomod-parser.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tree-sitter.workspace = true
+tree-sitter-go.workspace = true
+
+[lints]
+workspace = true

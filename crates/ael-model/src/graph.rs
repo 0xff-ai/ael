@@ -883,7 +883,7 @@ impl Graph {
             cur = entity
                 .as_component()
                 .and_then(|c| c.parent.as_ref())
-                .map(|p| p.key());
+                .map(super::entity::TypedRef::key);
         }
         out
     }
@@ -1223,8 +1223,10 @@ impl Graph {
             return OpTransitiveClosure::default();
         };
 
-        let direct_reads: BTreeSet<EntityKey> = op.reads.iter().map(|s| s.key()).collect();
-        let direct_writes: BTreeSet<EntityKey> = op.writes.iter().map(|s| s.key()).collect();
+        let direct_reads: BTreeSet<EntityKey> =
+            op.reads.iter().map(super::entity::TypedRef::key).collect();
+        let direct_writes: BTreeSet<EntityKey> =
+            op.writes.iter().map(super::entity::TypedRef::key).collect();
         let direct_effects = op.effects.has.clone();
 
         struct CallDfs<'a> {
@@ -1273,8 +1275,8 @@ impl Graph {
 
         for callee in &dfs.called_ops {
             if let Some(callee_op) = self.entities.get(callee).and_then(Entity::as_operation) {
-                reads.extend(callee_op.reads.iter().map(|s| s.key()));
-                writes.extend(callee_op.writes.iter().map(|s| s.key()));
+                reads.extend(callee_op.reads.iter().map(super::entity::TypedRef::key));
+                writes.extend(callee_op.writes.iter().map(super::entity::TypedRef::key));
                 effects.extend(callee_op.effects.has.iter().copied());
                 config_gates.extend(self.entity_config_gates(callee));
             }
