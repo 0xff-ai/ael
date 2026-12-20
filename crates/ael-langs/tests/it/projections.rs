@@ -39,6 +39,7 @@ fn java_unnamed_package_has_no_module_anchor() {
 
 #[rstest]
 #[case("pyproject.toml", "[project]\nname='root'", "[project]\nname='member'")]
+#[case("foundry.toml", "[profile.default]", "[profile.default]")]
 fn workspace_units(#[case] file: &str, #[case] root: &str, #[case] member: &str) {
     let mut index = index_with![file => root];
     for dir in ["member", "other"] {

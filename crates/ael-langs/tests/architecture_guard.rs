@@ -18,7 +18,7 @@ fn core_reference(kind: &str, name: &str) -> bool {
             .trim_start_matches('r')
             .trim_matches('#')
             .trim_matches('"');
-        return "c go rust cargo typescript npm python pyproject gomod java"
+        return "c go rust cargo typescript npm solidity foundry python pyproject gomod java"
             .split_whitespace()
             .any(|word| word == id);
     }
@@ -216,12 +216,12 @@ fn language_boundaries_and_pack_crate_isolation() {
                 "{name} must not depend on catalog `ael-langs`"
             );
             if dep == "ael-project-npm" {
-                assert_eq!(
-                    name, "ael-lang-typescript",
+                assert!(
+                    matches!(name, "ael-lang-typescript" | "ael-lang-solidity"),
                     "{name} must not depend on ael-project-npm"
                 );
             }
         }
     }
-    assert_eq!(seen_packs, 6, "expected 6 ael-lang-* pack crates");
+    assert_eq!(seen_packs, 7, "expected 7 ael-lang-* pack crates");
 }

@@ -20,7 +20,8 @@ ael.Decision("isolated_language_packs") {
     governs = [
         ref.component("ael_ast"), ref.component("ael_langs"), ref.component("ael_project_npm")
         ref.component("ael_lang_c"), ref.component("ael_lang_go"), ref.component("ael_lang_java")
-        ref.component("ael_lang_python"), ref.component("ael_lang_rust"), ref.component("ael_lang_typescript")
+        ref.component("ael_lang_python"), ref.component("ael_lang_rust")
+        ref.component("ael_lang_solidity"), ref.component("ael_lang_typescript")
     ]
     motivated_by = [ref.requirement("author_workspace"), ref.requirement("deterministic_verification")]
 }
