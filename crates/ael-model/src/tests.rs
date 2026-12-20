@@ -352,7 +352,7 @@ fn breaking_field_set(diff: &GraphDiff) -> BTreeSet<(String, String)> {
 
 #[test]
 fn rule_registry_parsing_waivability_severity_and_guidance() {
-    assert_eq!(Rule::ALL.len(), 33);
+    assert_eq!(Rule::ALL.len(), 34);
     for slug in [
         "index/manifest-rejected",
         "index/source-decoded",
@@ -2176,6 +2176,7 @@ fn waiver_rule_is_strict_explicit_slug_only() {
         ("spec/invalid-waiver", false),
         ("arch/deprecated-caller", false),
         ("bind/unbound-file", false),
+        ("bind/unbound-symbol", false),
     ] {
         let parsed: WR = serde_json::from_value(json!(raw)).unwrap();
         if expect_unknown {

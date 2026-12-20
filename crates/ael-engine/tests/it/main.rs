@@ -10,6 +10,8 @@ mod continuation_commands;
 mod drift_change_diff;
 mod external_forbids;
 mod index_config;
+mod mixed_file_imports;
+mod ownership;
 mod phase0_corpus;
 mod pin_scheme;
 mod repo_file_universe;
@@ -31,12 +33,21 @@ fn open_engine(repo: &TestRepo) -> ael_engine::Engine {
     ael_engine::Engine::new(ael_engine::EngineConfig::new(repo.root())).unwrap()
 }
 
-pub fn fixture_repo(rel: &str) -> TestRepo {
-    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+pub fn fixture_path(rel: &str) -> std::path::PathBuf {
+    std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("tests/fixtures")
-        .join(rel);
+        .join(rel)
+}
+
+pub fn fixture_repo(rel: &str) -> TestRepo {
     let repo = TestRepo::new();
-    repo.copy_dir(&dir);
+    repo.copy_dir(fixture_path(rel));
+    repo
+}
+
+pub fn fixture_non_git_repo(rel: &str) -> TestRepo {
+    let repo = TestRepo::non_git();
+    repo.copy_dir(fixture_path(rel));
     repo
 }
 

@@ -9,7 +9,9 @@ use std::sync::Arc;
 use crate::RepoPath;
 use crate::core::id::{LanguageId, ProjectModelId};
 use crate::core::import::{ExternalImport, ImportRef};
-use crate::core::language::{CoreFileView, Impact, Language, LanguageDelta, ModelViews, ResolveCx};
+use crate::core::language::{
+    CoreFileView, Impact, Language, LanguageDelta, ModelViews, ResolveCx, SyntaxRules,
+};
 use crate::core::project_model::{ManifestPattern, ModelStore, ProjectModel};
 use crate::model::{
     LabelSpan, LanguageCapabilities, LanguageMaturity, SourceRootHint, SymbolSpan, TypeOnlyOrigin,
@@ -303,6 +305,8 @@ trait LangEntry: Send + Sync {
     fn sibling_test_paths(&self, path: &RepoPath) -> Vec<String>;
     fn suggests_ignores(&self) -> bool;
     fn parse(&self, file: &RepoPath, bytes: &[u8]) -> ParsedFile;
+    fn grammar(&self, path: &Path) -> tree_sitter::Language;
+    fn syntax(&self) -> &'static SyntaxRules;
     fn new_slot(&self) -> Box<dyn LangSlot>;
     #[cfg(feature = "test-support")]
     fn assert_valid_syntax_rules(&self);
@@ -331,6 +335,12 @@ impl<L: Language> LangEntry for TypedEntry<L> {
     }
     fn parse(&self, file: &RepoPath, bytes: &[u8]) -> ParsedFile {
         lower_file(&*self.0, file, bytes)
+    }
+    fn grammar(&self, path: &Path) -> tree_sitter::Language {
+        self.0.grammar(path)
+    }
+    fn syntax(&self) -> &'static SyntaxRules {
+        self.0.syntax()
     }
     fn new_slot(&self) -> Box<dyn LangSlot> {
         Box::new(TypedSlot::new(self.0.clone()))
@@ -718,6 +728,18 @@ impl Registry {
 
     pub fn language_for_path(&self, path: &Path) -> Option<&'static LanguageMeta> {
         self.schema.language_for_path(path)
+    }
+
+    /// Grammar selected by the language pack that owns `path`.
+    pub fn grammar_for_path(&self, path: &Path) -> Option<tree_sitter::Language> {
+        let meta = self.language_for_path(path)?;
+        self.entries.get(&meta.id).map(|entry| entry.grammar(path))
+    }
+
+    /// Syntax rules declared by the language pack that owns `path`.
+    pub fn syntax_for_path(&self, path: &Path) -> Option<&'static SyntaxRules> {
+        let meta = self.language_for_path(path)?;
+        self.entries.get(&meta.id).map(|entry| entry.syntax())
     }
 
     pub fn bind(

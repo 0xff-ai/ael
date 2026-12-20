@@ -1,0 +1,2 @@
+rule = "bind/unbound-symbol"
+file = "src/shared.rs"
