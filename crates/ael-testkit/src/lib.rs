@@ -88,6 +88,30 @@ impl TestRepo {
         self.write_bytes(rel, content.as_bytes())
     }
 
+    /// Recursively copy all files from `src` into this repository's root, creating parent dirs.
+    pub fn copy_dir(&self, src: impl AsRef<Path>) -> &Self {
+        let src = src.as_ref();
+        let mut stack = vec![src.to_path_buf()];
+        while let Some(dir) = stack.pop() {
+            for entry in fs::read_dir(&dir).expect("read fixture dir") {
+                let entry = entry.expect("read fixture dir entry");
+                let path = entry.path();
+                let kind = entry.file_type().expect("read fixture entry type");
+                if kind.is_dir() {
+                    stack.push(path);
+                } else if kind.is_file() {
+                    let rel = path.strip_prefix(src).expect("strip fixture root");
+                    let dest = self.root.join(rel);
+                    if let Some(parent) = dest.parent() {
+                        fs::create_dir_all(parent).expect("create parent dirs");
+                    }
+                    fs::copy(&path, &dest).expect("copy fixture file");
+                }
+            }
+        }
+        self
+    }
+
     /// Write a `.ael/<rel>` specification file.
     pub fn spec(&self, rel: &str, content: &str) -> &Self {
         self.write(&format!(".ael/{rel}"), content)

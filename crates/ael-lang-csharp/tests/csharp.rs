@@ -1,3 +1,4 @@
+use std::path::Path;
 use std::sync::LazyLock;
 
 use ael_ast::{Registry, RegistryBuilder, SymbolIndex, SymbolKind::*};
@@ -25,27 +26,9 @@ fn targets(index: &SymbolIndex, file: &str) -> Vec<Vec<String>> {
 
 #[test]
 fn csharp_members_and_using_targets() {
+    let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/tilemap");
+    REGISTRY.assert_cold_matches_incremental(&fixture);
     let file = "Game/TileMap.cs";
-    let src = r#"global using System;
-using CoreAlias = Game.Core;
-using static Game.MathOps;
-namespace Game.Core {
- public interface ITilePainter { void Paint(); }
- public class TileMap : ITilePainter {
-  public const int MaxTiles=64;
-  public static int SharedCount;
-  private int hidden;
-  [Fact] public void Paint_applies_tiles() {}
-  public void Paint() {}
-  public struct Cell { public const byte Empty=0; }
- }
- internal class Hidden {}
-}
-namespace Game.World {
- public record struct Tile(int X,int Y);
- public record Layer(string Name);
- public delegate void PaintHandler();
-}"#;
     let groups = &[
         (Module, "Game.Core"),
         (Interface, "Game.Core.ITilePainter"),
@@ -62,7 +45,7 @@ namespace Game.World {
         (Struct, "Game.Core.TileMap.Cell Game.World.Tile"),
         (TypeAlias, "Game.World.PaintHandler"),
     ];
-    let mut i = index_with![file => src];
+    let i = REGISTRY.fixture_index(&fixture);
     let resolve = |name| i.resolve(name).next().unwrap();
     for &(kind, names) in groups {
         for name in names.split_whitespace() {
@@ -75,10 +58,6 @@ namespace Game.World {
     assert!(resolve("Game.Core.TileMap.Paint_applies_tiles").is_test());
     assert!(!resolve("Game.Core.Hidden").is_public());
     assert!(i.resolve("Game.Core.TileMap.hidden").next().is_none());
-    i.insert(
-        "Math.cs",
-        "namespace Game; public static class MathOps {public static void Scale(){}}",
-    );
     assert_eq!(i.resolve("Game.MathOps.Scale").count(), 1);
     assert_eq!(targets(&i, file), [vec![], vec![file], vec!["Math.cs"]]);
 }

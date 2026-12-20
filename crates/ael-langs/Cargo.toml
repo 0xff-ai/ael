@@ -47,16 +47,22 @@ ael-lang-solidity = { workspace = true, optional = true }
 ael-lang-typescript = { workspace = true, optional = true }
 
 [dev-dependencies]
+ael-ast = { workspace = true, features = ["test-support"] }
 ael-testkit.workspace = true
 anyhow.workspace = true
 blake3.workspace = true
 hegeltest.workspace = true
 itertools.workspace = true
+libtest-mimic.workspace = true
 rstest.workspace = true
 tempfile.workspace = true
 toml.workspace = true
 tree-sitter.workspace = true
 tree-sitter-rust.workspace = true
+
+[[test]]
+name = "pack_invariants"
+harness = false
 
 [lints]
 workspace = true

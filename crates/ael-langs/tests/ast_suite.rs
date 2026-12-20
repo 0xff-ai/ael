@@ -1,6 +1,5 @@
 pub mod support;
 use std::collections::BTreeSet;
-use std::path::Path;
 
 use ael_ast::{AnchorTarget, SymbolIndex, SymbolSpan};
 use support::TestRepo;
@@ -398,19 +397,5 @@ fn replacing_and_removing_sources_preserves_cold_index_and_barrel_routing() {
         repo.remove(path);
         live.remove_file(path);
         assert_same_index(&live, &cold());
-    }
-}
-
-#[test]
-fn every_documented_label_comment_form_is_scanned() {
-    for meta in ael_langs::builtins().languages() {
-        let lang = meta.id;
-        let path = format!("probe.{}", meta.extensions[0]);
-        for form in meta.label_comment_forms {
-            let source = format!("{}\n", form.replace("<tag>", "probe_tag"));
-            let labels = ael_langs::builtins().extract_labels(Path::new(&path), &source);
-            let tags: Vec<_> = labels.into_iter().map(|label| label.tag).collect();
-            assert_eq!(tags, vec!["probe_tag".to_owned()], "{lang}: `{form}`");
-        }
     }
 }

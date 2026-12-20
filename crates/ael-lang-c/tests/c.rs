@@ -1,7 +1,7 @@
 use std::path::Path;
 use std::sync::LazyLock;
 
-use ael_ast::{Registry, RegistryBuilder, SymbolIndex, SymbolKind};
+use ael_ast::{Registry, RegistryBuilder, SymbolKind};
 
 static REGISTRY: LazyLock<Registry> = LazyLock::new(|| {
     let mut b = RegistryBuilder::new();
@@ -11,25 +11,9 @@ static REGISTRY: LazyLock<Registry> = LazyLock::new(|| {
 
 #[test]
 fn c_headers_includes_declarations_and_labels() {
-    let mut index = SymbolIndex::new(&REGISTRY);
-    index.insert(
-        "include/ledger.h",
-        "typedef struct Account { int cents; } Account;\nint ledger_post(Account *acct, int delta);\n",
-    );
-    index.insert(
-        "src/ledger.c",
-        r#"#include "../include/ledger.h"
-#include <stdint.h>
-
-static int clamp_zero(int v) { return v < 0 ? 0 : v; }
-
-int ledger_post(Account *acct, int delta) {
-    /* @ael-label apply_delta */
-    acct->cents = clamp_zero(acct->cents + delta);
-    return acct->cents;
-}
-"#,
-    );
+    let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/ledger");
+    REGISTRY.assert_cold_matches_incremental(&fixture);
+    let index = REGISTRY.fixture_index(&fixture);
 
     let imports: Vec<_> = index.file_imports("src/ledger.c").collect();
     assert_eq!(
@@ -65,6 +49,7 @@ int ledger_post(Account *acct, int delta) {
 
 mod suite {
     use super::REGISTRY;
+    use std::path::Path;
 
     use ael_ast::{
         ReexportHop, RepoPath, ResolvedImportTarget, SymbolKind as K, SymbolSpan,
@@ -90,25 +75,9 @@ mod suite {
 
     #[test]
     fn extracts_c_modules_functions_types_values_and_includes() {
-        let header = r#"
-    #ifndef AOF_H
-    #define AOF_H
-    #include <stdint.h>
-    #include "storage/wal.h"
-    #define AOF_MAX_BATCH 128
-    typedef struct AofEntry { uint64_t seq; } AofEntry;
-    typedef struct { int fd; } AofHandle;
-    enum AofMode { AOF_SYNC, AOF_ASYNC };
-    union AofValue { int i; double d; };
-    extern const int AOF_VERSION;
-    extern int aof_global_fd;
-    int aof_open(const char *path);
-    static inline int aof_is_open(int fd) { return fd >= 0; }
-    int *(*aof_callback(int kind))[4];
-    #endif
-    "#;
-        let index =
-            REGISTRY.test_index(&[("include/aof.h", header), ("include/storage/wal.h", "")]);
+        let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/aof");
+        REGISTRY.assert_cold_matches_incremental(&fixture);
+        let index = REGISTRY.fixture_index(&fixture);
         let h_syms = index.file("include/aof.h");
         let module = &h_syms[0];
         assert_eq!(module.kind(), K::Module);
@@ -148,18 +117,10 @@ mod suite {
         );
         assert!(imports.next().is_none());
 
-        let c_src = r#"
-    #include "include/aof.h"
-    struct InternalState { int x; };
-    static void helper(void) {}
-    int aof_append(int fd,
-        const void *buf) { int local_var = 42; return local_var; }
-    void test_aof_roundtrip(void) {}
-    "#;
-        let c_syms = REGISTRY.extract_symbols("src/aof.c".as_ref(), c_src);
+        let c_syms = index.file("src/aof.c");
         assert_eq!(c_syms[0].module_path, "src::aof");
         assert_decls(
-            &c_syms,
+            c_syms,
             &[
                 (K::Struct, "InternalState", Some(false)),
                 (K::Function, "helper", Some(false)),
@@ -168,14 +129,14 @@ mod suite {
             ],
             &["local_var"],
         );
-        let append = find_symbol(&c_syms, K::Function, "aof_append");
+        let append = find_symbol(c_syms, K::Function, "aof_append");
         assert!(!append.is_test());
         assert_eq!(
             append.signature(),
             Some("int aof_append(int fd, const void *buf)")
         );
-        assert!(find_symbol(&c_syms, K::Function, "test_aof_roundtrip").is_test());
-        let kv = REGISTRY.extract_symbols("kv.c".as_ref(), "int main(void) { return 0; }");
+        assert!(find_symbol(c_syms, K::Function, "test_aof_roundtrip").is_test());
+        let kv = index.file("kv.c");
         assert_eq!(kv[0].module_path, "kv");
     }
 

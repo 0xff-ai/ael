@@ -1,8 +1,7 @@
 use std::path::Path;
 use std::sync::LazyLock;
 
-use ael_ast::{IndexConfig, Registry, RegistryBuilder};
-use ael_testkit::TestRepo;
+use ael_ast::{Registry, RegistryBuilder};
 use rstest::rstest;
 
 static REGISTRY: LazyLock<Registry> = LazyLock::new(|| {
@@ -86,22 +85,10 @@ const char *s = "__device__ int bogus(); // @ael-label bogus";
 
 #[test]
 fn cuda_index_disambiguates_namespaces_and_excludes_host_only_functions() {
-    let repo = TestRepo::non_git();
-    repo.write("kernels/a.cu", "namespace a { __global__ void step() {} }")
-        .write(
-            "kernels/b.cuh",
-            r#"
-namespace b { __device__ inline void step() {} }
-namespace { __device__ int local() { return 0; } }
-__host__ void cpu() { __device__ void block_only(); }
-#define GPU __global__
-GPU void via_macro() {}
-"#,
-        );
-    assert!(!REGISTRY.build_index(repo.root(), &[]).has_source());
-    let config = IndexConfig::from_exclude_patterns_in(REGISTRY.schema(), &[])
-        .with_languages(REGISTRY.bind_languages(&["cuda".into()].into()).unwrap());
-    let index = ael_ast::SymbolIndex::build_with_registry(repo.root(), &config, &REGISTRY);
+    let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/kernels");
+    assert!(!REGISTRY.build_index(&fixture, &[]).has_source());
+    REGISTRY.assert_cold_matches_incremental(&fixture);
+    let index = REGISTRY.fixture_index(&fixture);
     for (name, file) in [("a::step", "kernels/a.cu"), ("b::step", "kernels/b.cuh")] {
         let hits: Vec<_> = index.resolve(name).collect();
         assert_eq!(hits.len(), 1);

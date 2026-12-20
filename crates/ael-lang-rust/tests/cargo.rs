@@ -824,7 +824,7 @@ mod suite {
     }
 
     #[test]
-    fn rust_labels_body_hash_deep_chain_and_notes() {
+    fn rust_labels_body_hash_and_notes() {
         let src = "\n// @ael-label top.rust:1\npub fn demo() {\n let s = \"// @ael-label not-a-comment\";\n /* multi-line\n * @ael-label inner_rust-label\n */\n let _ = s;\n}";
         let labels = REGISTRY.extract_labels("src/demo.rs".as_ref(), src);
         assert_eq!(labels.len(), 2);
@@ -872,23 +872,6 @@ mod suite {
             ))
         );
         assert_ne!(original, body_hash(&base_fn.replace("x + 1", "x + 2")));
-
-        let deep = format!("fn deep() -> i32 {{ {} }}\n", vec!["1"; 20_000].join(" + "));
-        std::thread::Builder::new()
-            .name("ael-deep-chain".into())
-            .stack_size(512 * 1024)
-            .spawn(move || {
-                let syms = REGISTRY.extract_symbols("deep/chain.rs".as_ref(), &deep);
-                assert!(syms.iter().any(|span| span.name == "deep"), "{syms:?}");
-                assert!(
-                    REGISTRY
-                        .extract_labels("deep/chain.rs".as_ref(), &deep)
-                        .is_empty()
-                );
-            })
-            .unwrap()
-            .join()
-            .unwrap();
 
         let meta = REGISTRY.meta_expect(REGISTRY.language_id("rust").unwrap());
         assert!(

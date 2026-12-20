@@ -304,6 +304,8 @@ trait LangEntry: Send + Sync {
     fn suggests_ignores(&self) -> bool;
     fn parse(&self, file: &RepoPath, bytes: &[u8]) -> ParsedFile;
     fn new_slot(&self) -> Box<dyn LangSlot>;
+    #[cfg(feature = "test-support")]
+    fn assert_valid_syntax_rules(&self);
 }
 
 struct TypedEntry<L: Language>(Arc<L>);
@@ -332,6 +334,41 @@ impl<L: Language> LangEntry for TypedEntry<L> {
     }
     fn new_slot(&self) -> Box<dyn LangSlot> {
         Box::new(TypedSlot::new(self.0.clone()))
+    }
+    #[cfg(feature = "test-support")]
+    fn assert_valid_syntax_rules(&self) {
+        let meta = self.0.meta();
+        let syntax = self.0.syntax();
+        let paths: Vec<String> = meta
+            .extensions
+            .iter()
+            .map(|ext| format!("probe.{ext}"))
+            .chain(meta.exact_filenames.iter().map(|name| (*name).to_owned()))
+            .collect();
+        let grammars: Vec<_> = paths
+            .iter()
+            .map(|path| self.0.grammar(Path::new(path)))
+            .collect();
+        assert!(
+            !grammars.is_empty(),
+            "language `{}` declares neither extensions nor exact_filenames",
+            meta.id
+        );
+        for (field, kinds) in [
+            ("comment_kinds", syntax.comment_kinds),
+            ("label_scope_kinds", syntax.label_scope_kinds),
+            ("hidden_literal_kinds", syntax.hidden_literal_kinds),
+        ] {
+            for &kind in kinds {
+                assert!(
+                    grammars
+                        .iter()
+                        .any(|lang| lang.id_for_node_kind(kind, true) != 0),
+                    "language `{}` SyntaxRules.{field} contains unknown named node kind `{kind}` across {paths:?}",
+                    meta.id
+                );
+            }
+        }
     }
 }
 
@@ -488,6 +525,29 @@ impl Registry {
     #[must_use]
     pub fn default_config(&self) -> crate::IndexConfig {
         crate::IndexConfig::new(&self.schema)
+    }
+
+    #[cfg(feature = "test-support")]
+    pub(crate) fn all_registered_config(&self, exclude: &[&str]) -> crate::IndexConfig {
+        let all = self.languages().map(|m| m.id).collect();
+        let enabled = self
+            .select_languages(all)
+            .expect("registered languages must form a valid catalog");
+        crate::IndexConfig::new(self.schema())
+            .with_languages(enabled)
+            .with_exclude(crate::IgnoreFilter::new(
+                exclude.iter().map(|p| (*p).to_owned()),
+            ))
+    }
+
+    /// Assert every named node kind referenced in `SyntaxRules` for `id` exists in at least one
+    /// grammar returned across its extensions and exact filenames.
+    #[cfg(feature = "test-support")]
+    pub fn assert_valid_syntax_rules_for(&self, id: LanguageId) {
+        self.entries
+            .get(&id)
+            .unwrap_or_else(|| panic!("unknown language `{id}`"))
+            .assert_valid_syntax_rules();
     }
 
     #[must_use]
