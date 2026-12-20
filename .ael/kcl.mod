@@ -9,4 +9,4 @@ packs = { path = ".gen/packs" }
 
 [ael]
 # Repository-relative globs excluded from source indexing.
-ignore = ["ui/src/ael/schema.generated.ts", "crates/ael-testkit/fixtures/**"]
+ignore = ["ui/src/ael/schema.generated.ts", "crates/ael-testkit/fixtures/**", "crates/*/tests/fixtures/**"]

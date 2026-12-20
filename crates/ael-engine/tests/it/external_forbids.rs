@@ -16,6 +16,7 @@ fn spec(repo: &TestRepo, body: &str) {
     repo.with_kcl_mod("repo", &[]).spec("system.k", &kcl(body));
 }
 
+#[derive(Clone, Copy)]
 enum Binding<'a> {
     Local(&'a str),
     External(&'a [&'a str]),
@@ -205,10 +206,22 @@ import "fmt"
     repo.write("go.mod", "module example.com/app\n");
     check(&mut engine, "secret");
 }
+fn barrel_repo(barrel: &str, caller: &[&str], targets: &[(&str, Binding)]) -> TestRepo {
+    let repo = forbidden_repo(None, caller, targets);
+    repo.spec(
+        "barrel.k",
+        &kcl(&format!(
+            r#"ael.Component("barrel") {{ title="Barrel", statement="Owned re-export barrel." }}
+impl.Bind(ref.component("barrel")) {{ owns=[impl.glob({barrel:?})] }}"#
+        )),
+    );
+    repo
+}
+
 #[test]
-fn python_forbids_follow_ignored_barrels_and_match_external_modules() {
-    let repo = forbidden_repo(
-        Some("gateway/__init__.py"),
+fn python_forbids_follow_owned_barrels_and_match_external_modules() {
+    let repo = barrel_repo(
+        "gateway/__init__.py",
         &["app/**", "requests.py"],
         &[
             ("secret", Local("internal/**")),
@@ -244,9 +257,9 @@ fn python_forbids_follow_ignored_barrels_and_match_external_modules() {
     );
 }
 #[test]
-fn c_forbids_follow_ignored_umbrella_headers_and_match_system_headers() {
-    let repo = forbidden_repo(
-        Some("public.h"),
+fn c_forbids_follow_owned_umbrella_headers_and_match_system_headers() {
+    let repo = barrel_repo(
+        "public.h",
         &["src/**", "pthread.h"],
         &[
             ("secret", Local("internal/**")),
@@ -276,12 +289,8 @@ fn c_forbids_follow_ignored_umbrella_headers_and_match_system_headers() {
         ],
     );
 }
-fn forwarding_repo(ignored: &str, package: &str) -> TestRepo {
-    forbidden_repo(
-        Some(ignored),
-        &["app/**"],
-        &[("external", External(&[package]))],
-    )
+fn forwarding_repo(barrel: &str, package: &str) -> TestRepo {
+    barrel_repo(barrel, &["app/**"], &[("external", External(&[package]))])
 }
 
 fn pair_repo(caller: &str, target: &str, caller_glob: &str, target_glob: &str) -> TestRepo {
@@ -306,7 +315,11 @@ fn assert_forwarded_forbids(engine: &mut Engine, file: &str, expected: &[(u64, &
 
 #[test]
 fn python_forbids_match_from_import_submodules() {
-    let repo = forwarding_repo("urllib/**", "urllib.request");
+    let repo = forbidden_repo(
+        None,
+        &["app/**"],
+        &[("external", External(&["urllib.request"]))],
+    );
     fixture!(repo, "app/main.py" => "import urllib.request\nfrom urllib import request\nfrom urllib import request as client\nfrom urllib import parse\n");
     let mut engine = open_engine(&repo);
     assert_forbidden_imports(
@@ -317,6 +330,13 @@ fn python_forbids_match_from_import_submodules() {
             (2, "external", ""),
             (3, "external", ""),
         ],
+    );
+    repo.spec(
+        "urllib.k",
+        &kcl(
+            r#"ael.Component("local_urllib") { title="Override", statement="Local urllib package." }
+impl.Bind(ref.component("local_urllib")) { owns=[impl.glob("urllib/**")] }"#,
+        ),
     );
     fixture!(repo,
         "urllib/__init__.py" => "request = object()\n",
@@ -788,7 +808,11 @@ impl.Bind(ref.component("serialization")) { packages=["serde"] }"#,
 
 #[test]
 fn shadowed_typing_guards_keep_external_dependencies() {
-    let repo = forwarding_repo("gateway/**", "subprocess");
+    let repo = forbidden_repo(
+        None,
+        &["app/**"],
+        &[("external", External(&["subprocess"]))],
+    );
     fixture!(repo, "app/main.py" => "from typing_extensions import TYPE_CHECKING as TC
 if TC: import subprocess
 import typing
@@ -824,11 +848,14 @@ fn forwarded_type_export_cannot_hide_a_runtime_request() {
 }
 #[test]
 fn workspace_forbids_follow_conditional_exports_and_mixed_cycles() {
-    let repo = repo_ignoring("gateway/**");
+    let repo = TestRepo::new();
+    repo.with_kcl_mod("repo", &[]);
     repo.spec("system.k", &kcl(r#"ael.Component("caller") { title="Fixture", statement="Caller.", forbids=[ref.component("runtime"),ref.component("types")] }
+ael.Component("gateway") { title="Fixture", statement="Gateway." }
 ael.Component("runtime") { title="Fixture", statement="Runtime." }
 ael.Component("types") { title="Fixture", statement="Types." }
 impl.Bind(ref.component("caller")) { owns=[impl.glob("app/**")] }
+impl.Bind(ref.component("gateway")) { owns=[impl.glob("gateway/**")] }
 impl.Bind(ref.component("runtime")) { owns=[impl.glob("packages/pkg/runtime.ts")] }
 impl.Bind(ref.component("types")) { owns=[impl.glob("packages/pkg/types.d.ts")] }"#));
     fixture!(repo,

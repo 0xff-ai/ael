@@ -245,7 +245,8 @@ fn migration_changes(#[case] status: PinnedChangeStatus) {
         assert_diag(&ds, DriftSignatureChanged, None, "", "legacy");
         e.migrate_pins().unwrap();
     } else {
-        configure(&r, "ignore=['src/**']");
+        r.write("src/keep.rs", "pub fn keep() {}");
+        configure(&r, "ignore=['src/api.rs']");
         bind(&r, "", "");
         e.pin().unwrap();
     }

@@ -3,7 +3,7 @@
 //! [`Engine`] lazily loads and caches the compiled `.ael/` [`Workspace`], the Tree-sitter
 //! [`SymbolIndex`], and Git base-revision snapshots, invalidating each layer independently:
 //! - Source edits update [`SymbolIndex`] without recompiling KCL.
-//! - Ignore edits re-tier existing sources. Language selection changes rebuild the index.
+//! - Ignore or language selection changes rebuild the index using the warm lowering cache.
 //! - Git snapshots use resolved object IDs, with a configuration fingerprint for each index.
 
 mod cache;
@@ -461,9 +461,10 @@ impl Engine {
                 cached_index: cached_base,
             };
             let pins = SpecDir::new(repo_root).read_pins();
+            let path_ignore = crate::features::path_ignore(config);
             let code_outcome = bound.verify_code_detailed(
                 &base,
-                &config.ignore,
+                &path_ignore,
                 pins,
                 resolved_verifiers == total_verifiers,
                 Some(clean_sources),
@@ -471,7 +472,7 @@ impl Engine {
             let mut code_diags = code_outcome.diagnostics;
             let assets_checked = bound.check_unowned_tracked_assets(
                 &config.track_assets,
-                &config.ignore,
+                &path_ignore,
                 &mut code_diags,
             )?;
             phases.code_boundaries = if code_outcome.source_checked || assets_checked {
@@ -710,9 +711,8 @@ impl Engine {
         self.live
             .ensure_loaded(&self.config.repo_root, &self.ael_dir)?;
         let ws = self.live.workspace().unwrap();
-        let bound = self
-            .bound_live()
-            .with_path_ignore(&self.live.workspace_config().unwrap().ignore);
+        let path_ignore = crate::features::path_ignore(self.live.workspace_config().unwrap());
+        let bound = self.bound_live().with_path_ignore(&path_ignore);
         let pin = SpecDir::new(&self.config.repo_root)
             .read_pins()
             .map_err(|e| EngineError::InvalidInput(format!("{e:#}")))?;
@@ -801,18 +801,23 @@ impl Engine {
         let pins = git
             .read_diff_pins(&pinned_base, &pinned_head)
             .map_err(|err| pin_input_error(err, EngineError::Git))?;
-        let (base_config, base_config_diags) =
-            build_base_index_config(base_workspace, head_config.ignore.clone());
+        let (base_config, base_config_diags) = build_base_index_config(
+            base_workspace,
+            head_config.ignore.clone(),
+            head_config.exclude.clone(),
+        );
         // Migration proof must reconstruct the original production tier, including
         // declarations the head intentionally moved out of scope.
         let trusted_config = (pins.migration().is_some()
             && (base_workspace.settings.ignore != target.settings.ignore
                 || base_config.languages() != head_config.languages()))
         .then(|| {
-            base_config.with_ignore(
-                ael_ast::EffectiveConventions::for_languages(base_config.languages(), [])
-                    .effective_ignore_filter(&base_workspace.settings.ignore),
-            )
+            base_config
+                .with_ignore(
+                    ael_ast::EffectiveConventions::for_languages(base_config.languages(), [])
+                        .effective_ignore_filter(&[]),
+                )
+                .with_exclude(IgnoreFilter::new(base_workspace.settings.ignore.clone()))
         });
         if let Some(config) = &trusted_config {
             self.git_cache
@@ -874,6 +879,7 @@ impl Engine {
                 .index(&base_oid, config)
                 .expect("trusted index loaded")
         });
+        let path_ignore = crate::features::path_ignore(&head_config);
         let mut drift_res = CodeDriftComparer::for_revisions(
             &self.config.repo_root,
             &pinned_base,
@@ -882,7 +888,7 @@ impl Engine {
             pins,
             trusted_index,
         )
-        .diff_revisions_detailed(&ws_a.graph, &head_config.ignore, &pinned_head)
+        .diff_revisions_detailed(&ws_a.graph, &path_ignore, &pinned_head)
         .map_err(EngineError::Git)?
         .finish(&before_bound, &after_bound, &head_config)?;
         drift_res.findings.extend(base_config_diags);
@@ -971,7 +977,7 @@ impl Engine {
     pub fn vet(&mut self, opts: &VetOptions) -> EngineResult<VetReport> {
         let has_k_files = self.ael_dir.is_dir()
             && ael_kcl::has_authored_files(&self.ael_dir).map_err(EngineError::Compile)?;
-        let (config, custom_ignore_filter) = manifest_index_config(&self.ael_dir)?;
+        let config = manifest_index_config(&self.ael_dir)?;
         if has_k_files {
             let (ws, _, _) = self
                 .live
@@ -982,23 +988,24 @@ impl Engine {
         } else {
             self.live.ensure_index(&self.config.repo_root, &config)?;
         }
-        let all_files = self.git_behavior_files(&custom_ignore_filter);
+        let all_files = self.git_behavior_files(&config.exclude);
         let git = self.cached_git_behavior(&all_files, opts.git_window);
         let index = self.live.index().expect("live index loaded");
         let ignored_files = self.live.ignored_source_count();
+        let path_ignore = crate::features::path_ignore(&config);
         if !has_k_files {
             let graph = ael_model::Graph::default();
             let bound = BoundWorkspace::try_new(&self.config.repo_root, &graph, index)?;
-            let assets = bound.tracked_asset_files(&config.track_assets, &config.ignore)?;
+            let assets = bound.tracked_asset_files(&config.track_assets, &path_ignore)?;
             return VetReport::build_empty_with_assets(index, assets, ignored_files, &git, opts);
         }
         let ws = self.live.workspace().expect("workspace loaded");
-        let bound = self.bound_live().with_path_ignore(&config.ignore);
+        let bound = self.bound_live().with_path_ignore(&path_ignore);
         VetReport::build(
             ws,
             &bound,
             index,
-            &custom_ignore_filter,
+            &config.exclude,
             ignored_files,
             &git,
             opts,
@@ -1047,7 +1054,7 @@ impl Engine {
             &IgnoreFilter,
         ) -> EngineResult<R>,
     ) -> EngineResult<R> {
-        let (config, custom_ignore) = manifest_index_config(&self.ael_dir)?;
+        let config = manifest_index_config(&self.ael_dir)?;
         let loaded = self.ael_dir.is_dir()
             && ael_kcl::has_authored_files(&self.ael_dir).unwrap_or(false)
             && self
@@ -1057,7 +1064,7 @@ impl Engine {
         if !loaded {
             self.live.ensure_index(&self.config.repo_root, &config)?;
         }
-        let all_files = self.git_behavior_files(&custom_ignore);
+        let all_files = self.git_behavior_files(&config.exclude);
         let git = self.cached_git_behavior(&all_files, git_window);
         let index = self.live.index().expect("live index loaded");
         let bound = loaded.then(|| self.bound_live());
@@ -1066,7 +1073,7 @@ impl Engine {
             index,
             &git,
             bound.as_ref(),
-            &custom_ignore,
+            &config.exclude,
         )
     }
 
@@ -1449,14 +1456,13 @@ impl Engine {
 }
 
 pub(crate) fn discovery_config(root: &Path) -> EngineResult<IndexConfig> {
-    manifest_index_config(&root.join(".ael")).map(|(config, _)| config)
+    manifest_index_config(&root.join(".ael"))
 }
 
 /// Discovery can run before the first authored KCL file exists.
-fn manifest_index_config(ael_dir: &Path) -> EngineResult<(IndexConfig, IgnoreFilter)> {
+fn manifest_index_config(ael_dir: &Path) -> EngineResult<IndexConfig> {
     let ws = crate::features::manifest_settings(ael_dir)?;
-    let config = build_head_index_config(&ws)?;
-    Ok((config, IgnoreFilter::new(ws.settings.ignore)))
+    build_head_index_config(&ws)
 }
 
 impl BoundWorkspace<'_> {

@@ -167,7 +167,6 @@ impl LiveIndex {
         config: &IndexConfig,
     ) -> Result<(bool, bool)> {
         let config_changed = &self.config != config;
-        let ignore_changed = self.config.ignore != config.ignore;
         let roots_changed = roots_differ(&self.index, &inputs.source, config.source_roots())?;
         let files_changed = !inputs.updates.is_empty() || !inputs.removed.is_empty();
         let paths_changed = !inputs.removed.is_empty()
@@ -183,9 +182,6 @@ impl LiveIndex {
         let index = Arc::make_mut(&mut self.index);
         if roots_changed {
             index.refresh_source_roots(&inputs.source, config.source_roots())?;
-        }
-        if ignore_changed {
-            index.retier(&config.ignore);
         }
         if config_changed {
             self.config = config.clone();
@@ -305,11 +301,10 @@ impl LiveState {
         let graph = self.workspace.as_ref().map(|ws| &ws.workspace.graph);
         let mut mutated = false;
         let refresh = || -> Result<(bool, bool)> {
-            let Some(current) = self
-                .index
-                .as_mut()
-                .filter(|live| live.config.languages() == config.languages())
-            else {
+            let Some(current) = self.index.as_mut().filter(|live| {
+                live.config.languages() == config.languages()
+                    && live.config.exclude == config.exclude
+            }) else {
                 self.index = Some(LiveIndex::new(root, config, lowerings, graph)?);
                 return Ok((true, true));
             };
@@ -319,7 +314,7 @@ impl LiveState {
             } else {
                 inputs
             };
-            // Discovery includes both tiers, so ignore edits can reuse the prefetch.
+            // Changes to `exclude` rebuild above using the warm lowering cache.
             let inputs = match inputs.transpose()? {
                 Some(inputs) => inputs,
                 None => current.read_source_inputs(root)?,
@@ -731,6 +726,48 @@ mod tests {
         let recovered = live.ensure_index(repo.root(), &config).unwrap();
         assert_eq!(recovered.resolve("changed").count(), 1);
         assert!(!recovered.contains_file("z.rs"));
+    }
+
+    #[test]
+    fn exclude_change_rebuilds_live_index_with_warm_lowering_cache() {
+        let mut repo = ael_testkit::TestRepo::new();
+        repo.write("src/lib.rs", "pub fn keep() {}")
+            .write("fixtures/sample.rs", "pub fn sample() {}")
+            .write("fixtures/Cargo.toml", "[package\nbroken =");
+        repo.commit("initial");
+        let base = ael_langs::builtins().config_from_ignore_patterns(&[]);
+        let excluding = base
+            .clone()
+            .with_exclude(IgnoreFilter::new(["fixtures/**".into()]));
+        let mut live = LiveCache::default();
+
+        // Populate with fixtures excluded: neither source nor malformed manifest enters the index.
+        let idx = live.ensure_index(repo.root(), &excluding).unwrap();
+        assert!(idx.contains_file("src/lib.rs"));
+        assert!(!idx.contains_file("fixtures/sample.rs"));
+        assert!(!idx.input_digests().contains_key("fixtures/Cargo.toml"));
+        assert_eq!(idx.manifest_issues().count(), 0);
+        let kept_arc = Arc::clone(&live.index.as_ref().unwrap().index);
+
+        // Removing the exclusion rebuilds LiveIndex, restoring source and discovering the manifest.
+        assert!(live.refresh_index(repo.root(), &base).unwrap());
+        let restored = live.index().unwrap();
+        assert!(restored.contains_file("src/lib.rs"));
+        assert!(restored.contains_file("fixtures/sample.rs"));
+        assert!(restored.input_digests().contains_key("fixtures/Cargo.toml"));
+        assert!(restored.manifest_issues().count() > 0);
+        let restored_arc = Arc::clone(&live.index.as_ref().unwrap().index);
+        assert!(!Arc::ptr_eq(&kept_arc, &restored_arc));
+        let warm_lowerings = Arc::clone(&live.lowerings);
+
+        // Re-applying the exclusion rebuilds cleanly while sharing the same LoweringCache.
+        assert!(live.refresh_index(repo.root(), &excluding).unwrap());
+        assert!(Arc::ptr_eq(&warm_lowerings, &live.lowerings));
+        let rebuilt = live.index().unwrap();
+        assert!(rebuilt.contains_file("src/lib.rs"));
+        assert!(!rebuilt.contains_file("fixtures/sample.rs"));
+        assert!(!rebuilt.input_digests().contains_key("fixtures/Cargo.toml"));
+        assert_eq!(rebuilt.manifest_issues().count(), 0);
     }
 
     #[test]

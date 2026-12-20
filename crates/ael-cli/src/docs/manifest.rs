@@ -32,7 +32,7 @@ pub(super) fn render() -> String {
 - `[ael] packs`: Optional packs. `"security"` enables `import packs.security as security` and `security.Label(...)`. An unknown pack name fails compilation, and the error lists the packs that exist.
 - `[ael] experimental` enables opt-in language adapters when built into the binary. Run `ael features` to see the available identifiers, maturity levels and active settings.
 - `[ael] track_assets` accepts repository-relative globs such as `["**/*.sql", "**/*.svelte", "Dockerfile"]`. Matching files participate in component ownership checks in `check`, `vet`, and `diff` without requiring a parser. `ignore` takes precedence.
-- `[ael] ignore`: Repo-relative globs skip production ownership checks (`bind/unowned-file`) and drift indexing. Matching test files stay indexed for `impl.Bind.verified_by`. Excluded directories below are never indexed.
+- `[ael] ignore`: Repo-relative globs exclude matching paths from source indexing, manifest discovery, ownership checks (`bind/unowned-file`), and drift indexing (including matching test files and manifests). Excluded directories below are never indexed.
 
 ## Ordered source roots
 
@@ -56,7 +56,7 @@ These globs are left out of production ownership but stay indexed repo-wide for 
 
 - `ignore` and `owns` globs use repo-relative paths with `/` separators, even on Windows. Omit leading `./` or `/`.
 - `*` matches within one path segment (`src/*.ext` is non-recursive); `**` matches any depth. An `owns` glob matching zero files fails `bind/broken-anchor`.
-- Put vendored, fixture, or generated directories in `[ael] ignore`. `ael init` adds each of these directories wherever it appears: {auto_ignores}. Enabled packs that contribute file or tool-config auto-ignores: {}. Keep pure re-export barrels and umbrella headers ({barrels}) owned when possible; ignored barrels and headers still route imports for verification. See `ael doc languages` for language-specific routing.
+- Put vendored, fixture, or generated directories in `[ael] ignore`. `ael init` adds each of these directories wherever it appears: {auto_ignores}. Enabled packs that contribute file or tool-config auto-ignores: {}. Keep pure re-export barrels and umbrella headers ({barrels}) owned rather than ignored, because excluded files are not indexed and cannot route imports for verification. See `ael doc languages` for language-specific routing.
 "#,
         root_names.join(", "),
         auto_ignore_langs.join(", "),

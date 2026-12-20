@@ -131,6 +131,7 @@ struct ContractWorkspace<'b, 'a> {
     pin: Option<&'b Pinfile>,
     root: Option<PathBuf>,
     ignore: IgnoreFilter,
+    exclude: IgnoreFilter,
     forbidden_origins: ForbiddenOrigins,
 }
 
@@ -206,7 +207,8 @@ impl<'b, 'a> ContractWorkspace<'b, 'a> {
             bound,
             pin,
             root,
-            ignore: bound.index().conventions().effective_ignore_filter(&custom),
+            ignore: bound.index().conventions().effective_ignore_filter(&[]),
+            exclude: IgnoreFilter::new(custom),
             forbidden_origins: ForbiddenOrigins::new(),
         })
     }
@@ -276,14 +278,15 @@ impl<'b, 'a> ContractWorkspace<'b, 'a> {
         }
     }
 
-    // A test-shaped path has test semantics only when its adapter is enabled
-    // and the production index excludes it.
+    // A test-shaped path has test semantics only when its adapter is enabled,
+    // it is not excluded by `[ael] ignore`, and the production index excludes it.
     fn file_kind(&self, file: &str) -> FileKind {
         let index = self.bound.index();
         let kind = ael_langs::builtins().classify_repo_path(file);
         if kind == RepoFileKind::Other {
             FileKind::Other
         } else if index.is_enabled_source(file)
+            && !self.exclude.is_ignored(file)
             && self.ignore.is_ignored(file)
             && (matches!(kind, RepoFileKind::Test(_)) || index.conventions().is_test_path(file))
         {
@@ -318,7 +321,8 @@ impl<'b, 'a> ContractWorkspace<'b, 'a> {
             FileKind::Other => OwnershipOutcome::NonSource,
             FileKind::Source
                 if !indexed
-                    && (self.ignore.is_ignored(file)
+                    && (self.exclude.is_ignored(file)
+                        || self.ignore.is_ignored(file)
                         || !bound.index().is_enabled_source(file)
                         || self.git_excludes(file).unwrap_or_default()) =>
             {
