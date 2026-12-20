@@ -185,6 +185,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "ael-lang-luau"
+version = "0.3.0"
+dependencies = [
+ "ael-ast",
+ "rstest",
+ "tree-sitter",
+ "tree-sitter-luau",
+]
+
+[[package]]
 name = "ael-lang-python"
 version = "0.3.0"
 dependencies = [
@@ -253,6 +263,7 @@ dependencies = [
  "ael-lang-gdscript",
  "ael-lang-go",
  "ael-lang-java",
+ "ael-lang-luau",
  "ael-lang-python",
  "ael-lang-rust",
  "ael-lang-solidity",
@@ -6214,6 +6225,16 @@ name = "tree-sitter-language"
 version = "0.1.9"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d0af592be68c579aa78a16846bd19422978c3c52e438523d45ff5d1bff1f9d4a"
+
+[[package]]
+name = "tree-sitter-luau"
+version = "1.2.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "871abeb427d719788bb38094facd7ff082908ef2b93c1d3d6a5f6025330120f4"
+dependencies = [
+ "cc",
+ "tree-sitter-language",
+]
 
 [[package]]
 name = "tree-sitter-python"

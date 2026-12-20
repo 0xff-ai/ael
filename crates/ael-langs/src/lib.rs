@@ -22,6 +22,8 @@ pub fn register_builtins(b: &mut ael_ast::RegistryBuilder) {
     ael_lang_csharp::register(b);
     #[cfg(feature = "lang-gdscript")]
     ael_lang_gdscript::register(b);
+    #[cfg(feature = "lang-luau")]
+    ael_lang_luau::register(b);
 }
 
 pub fn builtins() -> &'static ael_ast::Registry {

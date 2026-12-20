@@ -9,6 +9,7 @@ members = [
     "crates/ael-lang-gdscript",
     "crates/ael-lang-go",
     "crates/ael-lang-java",
+    "crates/ael-lang-luau",
     "crates/ael-lang-python",
     "crates/ael-lang-rust",
     "crates/ael-lang-solidity",
@@ -36,6 +37,7 @@ ael-lang-csharp = { path = "crates/ael-lang-csharp" }
 ael-lang-gdscript = { path = "crates/ael-lang-gdscript" }
 ael-lang-go = { path = "crates/ael-lang-go" }
 ael-lang-java = { path = "crates/ael-lang-java" }
+ael-lang-luau = { path = "crates/ael-lang-luau" }
 ael-lang-python = { path = "crates/ael-lang-python" }
 ael-lang-rust = { path = "crates/ael-lang-rust" }
 ael-lang-solidity = { path = "crates/ael-lang-solidity" }
@@ -103,6 +105,7 @@ tree-sitter-c-sharp = "0.24"
 tree-sitter-gdscript = "6.1"
 tree-sitter-go = "0.25"
 tree-sitter-java = "0.23.5"
+tree-sitter-luau = "1.2"
 tree-sitter-python = "0.25"
 tree-sitter-rust = "0.24"
 tree-sitter-solidity = "1.2"
