@@ -1,5 +1,6 @@
 /target
 /dist/npm
+/dist/pypi
 /.cache
 /.ael/.gen
 /crates/ael-testkit/fixtures/specs/*/.ael/.gen
