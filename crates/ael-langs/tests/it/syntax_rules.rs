@@ -47,6 +47,11 @@ fn label_hash(file: &str, tag: &str, src: &str) -> String {
     "func outer(flag):\n\tif flag:\n\t\tvar f = func():\n\t\t\t# @ael-label inner\n\t\t\twork()\n\t\tf.call()\n",
     "func outer(flag):\n\tif not flag:\n\t\tvar f = func():\n\t\t\t# @ael-label inner\n\t\t\twork()\n\t\tf.call()\n"
 )]
+#[case(
+    "sample.ex",
+    "defmodule M do\n  def outer(flag) do\n    if flag do\n      f = fn ->\n        # @ael-label inner\n        work()\n      end\n      f.()\n    end\n  end\nend\n",
+    "defmodule M do\n  def outer(flag) do\n    if not flag do\n      f = fn ->\n        # @ael-label inner\n        work()\n      end\n      f.()\n    end\n  end\nend\n"
+)]
 fn nested_anonymous_callable_label_prefers_enclosing_named_scope(
     #[case] file: &str,
     #[case] before: &str,
@@ -82,6 +87,12 @@ fn nested_anonymous_callable_label_prefers_enclosing_named_scope(
     "local other = 1\nlocal f = function()\n  -- @ael-label anon\n  work()\nend\n",
     "local other = 2\nlocal f = function()\n  -- @ael-label anon\n  work()\nend\n",
     "local other = 1\nlocal f = function()\n  -- @ael-label anon\n  other()\nend\n"
+)]
+#[case(
+    "sample.ex",
+    "other = 1\nf = fn ->\n  # @ael-label anon\n  work()\nend\n",
+    "other = 2\nf = fn ->\n  # @ael-label anon\n  work()\nend\n",
+    "other = 1\nf = fn ->\n  # @ael-label anon\n  other()\nend\n"
 )]
 fn standalone_anonymous_callable_label_scopes_to_itself(
     #[case] file: &str,

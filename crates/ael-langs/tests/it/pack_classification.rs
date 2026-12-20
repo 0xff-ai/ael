@@ -267,6 +267,8 @@ fn test_and_irrelevant_files_are_indexed_by_role() {
 #[case("src/foo.c", &["src/foo_test.c", "src/test_foo.c"])]
 #[case("src/foo.cu", &["src/foo_test.cu", "src/test_foo.cu"])]
 #[case("src/foo.gd", &["src/test_foo.gd", "src/foo_test.gd"])]
+#[case("lib/foo.ex", &["test/foo_test.exs"])]
+#[case("apps/core/lib/foo/bar.ex", &["apps/core/test/foo/bar_test.exs"])]
 fn pack_sibling_test_paths(#[case] file: &str, #[case] expected: &[&str]) {
     let got = ael_langs::builtins().sibling_test_paths(&RepoPath::new(file));
     let expected: Vec<String> = expected.iter().map(|s| (*s).to_owned()).collect();
