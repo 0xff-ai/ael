@@ -62,6 +62,7 @@ ael.Component("ael_langs") {
         ref.component("ael_lang_gdscript")
         ref.component("ael_lang_go")
         ref.component("ael_lang_java")
+        ref.component("ael_lang_luau")
         ref.component("ael_lang_python")
         ref.component("ael_lang_rust")
         ref.component("ael_lang_solidity")
@@ -82,7 +83,7 @@ impl.Bind(ref.component("ael_langs")) {
 }
 
 _lang_packs = [
-    "ael_lang_c", "ael_lang_csharp", "ael_lang_gdscript", "ael_lang_go", "ael_lang_java", "ael_lang_python", "ael_lang_rust"
+    "ael_lang_c", "ael_lang_csharp", "ael_lang_gdscript", "ael_lang_go", "ael_lang_java", "ael_lang_luau", "ael_lang_python", "ael_lang_rust"
     "ael_lang_solidity"
     "ael_lang_typescript"
 ]
@@ -163,6 +164,16 @@ ael.Component("ael_lang_java") {
 }
 
 impl.Bind(ref.component("ael_lang_java")) {owns = [impl.glob("crates/ael-lang-java/**")]}
+ael.Component("ael_lang_luau") {
+    title = "Luau language pack"
+    statement = "Extracts Luau bindings, exported types, functions and require calls and resolves module paths."
+    parent = ref.component("ael_langs")
+    visibility = "internal"
+    uses = [ref.component("ael_ast"), ref.component("tree_sitter")]
+    forbids = _forbid_others("ael_lang_luau", ["ael_project_npm"])
+}
+
+impl.Bind(ref.component("ael_lang_luau")) {owns = [impl.glob("crates/ael-lang-luau/**")]}
 
 ael.Component("ael_lang_python") {
     title = "Python language pack"
@@ -490,7 +501,7 @@ ael.Component("tree_sitter") {
 
 impl.Bind(ref.component("tree_sitter")) {
     packages = [
-        "tree-sitter", "tree-sitter-c", "tree-sitter-c-sharp", "tree-sitter-gdscript", "tree-sitter-go", "tree-sitter-java"
+        "tree-sitter", "tree-sitter-c", "tree-sitter-c-sharp", "tree-sitter-gdscript", "tree-sitter-go", "tree-sitter-java", "tree-sitter-luau"
         "tree-sitter-python", "tree-sitter-rust", "tree-sitter-solidity", "tree-sitter-typescript"
     ]
 }

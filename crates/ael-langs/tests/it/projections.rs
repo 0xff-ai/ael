@@ -6,6 +6,7 @@ const CS_ACCESS: &str =
     "internal class C {public void M(){} private void P(){}} class D {public class E{}}";
 const GD_LOCALS: &str =
     "func outer():\n    const helper = 1\n    var f = func():\n        const helper = 2\n";
+const LUAU_LOCALS: &str = "local function outer() local function helper() end end\nlocal f = function() local function helper() end end";
 
 fn digest(file: &str, source: &str, name: &str) -> String {
     ael_langs::builtins()
@@ -44,6 +45,7 @@ fn java_unnamed_package_has_no_module_anchor() {
 
 #[rstest]
 #[case("app.cs", ("class C {static int x=1,y=2;}", "class C {static int x=1,y=3;}"))]
+#[case("app.luau", ("local x,y=1,2", "local x,y=1,3"))]
 fn siblings(#[case] file: &str, #[case] pair: (&str, &str)) {
     assert_eq!(digest(file, pair.0, "x"), digest(file, pair.1, "x"));
     assert_ne!(digest(file, pair.0, "y"), digest(file, pair.1, "y"));
@@ -64,6 +66,28 @@ fn gdscript_function_locals_are_not_file_anchors() {
     let spans = ael_langs::builtins().extract_symbols(Path::new("app.gd"), GD_LOCALS);
     assert!(spans.iter().any(|s| s.name == "outer"));
     assert!(!spans.iter().any(|s| s.name == "helper"));
+}
+
+#[test]
+fn luau_function_locals_are_not_file_anchors() {
+    let spans = ael_langs::builtins().extract_symbols(Path::new("app.luau"), LUAU_LOCALS);
+    assert!(spans.iter().any(|s| s.name == "outer"));
+    assert!(!spans.iter().any(|s| s.name == "helper"));
+}
+
+#[test]
+fn single_luau_binding_retains_its_header() {
+    let source = "local count:number=1";
+    let spans = ael_langs::builtins().extract_symbols(Path::new("app.luau"), source);
+    let count = spans.iter().find(|s| s.name == "count").unwrap();
+    assert_eq!(count.signature(), Some(source));
+    let expected = blake3::hash(source.as_bytes()).to_hex();
+    for scheme in [ael_ast::PinScheme::Legacy, ael_ast::PinScheme::Contract] {
+        assert_eq!(
+            count.signature_hash_for_scheme(scheme).as_deref(),
+            Some(expected.as_str())
+        );
+    }
 }
 
 #[rstest]

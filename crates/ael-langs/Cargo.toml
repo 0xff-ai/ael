@@ -13,6 +13,7 @@ default = [
     "lang-gdscript",
     "lang-go",
     "lang-java",
+    "lang-luau",
     "lang-python",
     "lang-rust",
     "lang-solidity",
@@ -23,6 +24,7 @@ lang-csharp = ["dep:ael-lang-csharp"]
 lang-gdscript = ["dep:ael-lang-gdscript"]
 lang-go = ["dep:ael-lang-go"]
 lang-java = ["dep:ael-lang-java"]
+lang-luau = ["dep:ael-lang-luau"]
 lang-python = ["dep:ael-lang-python"]
 lang-rust = ["dep:ael-lang-rust"]
 lang-solidity = ["dep:ael-lang-solidity"]
@@ -35,6 +37,7 @@ ael-lang-csharp = { workspace = true, optional = true }
 ael-lang-gdscript = { workspace = true, optional = true }
 ael-lang-go = { workspace = true, optional = true }
 ael-lang-java = { workspace = true, optional = true }
+ael-lang-luau = { workspace = true, optional = true }
 ael-lang-python = { workspace = true, optional = true }
 ael-lang-rust = { workspace = true, optional = true }
 ael-lang-solidity = { workspace = true, optional = true }

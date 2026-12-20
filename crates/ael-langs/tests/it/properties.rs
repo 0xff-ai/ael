@@ -7,6 +7,8 @@ const PATHS: &[(&str, &str)] = &[
     ("src/Vault.sol", "solidity"),
     ("src/Service.cs", "csharp"),
     ("game/world.gd", "gdscript"),
+    ("src/module.luau", "luau"),
+    ("src/module.lua", "luau"),
     ("src/core.c", "c"),
     ("include/core.h", "c"),
     ("src/app.ts", "typescript"),
@@ -90,6 +92,7 @@ fn multilingual_syntax(tc: TestCase) {
     let tag = tc.draw(gs::from_regex("[a-z][a-z0-9_-]{0,10}"));
     let marker = match lang {
         "gdscript" | "python" => "#",
+        "luau" => "--",
         _ => "//",
     };
     let label = format!("{marker} {comment}\n{marker} @ael-label {tag}\n");
@@ -109,6 +112,7 @@ fn multilingual_syntax(tc: TestCase) {
         }
         "go" => format!("package sample\n{label}func {id}() string {{\n    return {value}\n}}\n"),
         "gdscript" => format!("{label}func {id}():\n    var value = {value}\n"),
+        "luau" => format!("{label}local function {id}()\n    local value = {value}\nend\n"),
         "python" => format!("{label}def {id}():\n    return {value}\n"),
         _ => unreachable!(),
     };
