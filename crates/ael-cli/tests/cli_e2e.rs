@@ -3670,6 +3670,131 @@ impl.Bind(ref.component("app")) { code = [impl.glob("src/**")] }
 }
 
 #[test]
+fn git_pre_commit_passes_for_crlf_verifier_file_with_autocrlf_true() {
+    let repo = TestRepo::new();
+    repo.git(&["config", "core.autocrlf", "true"]);
+    repo.write_bytes(
+        "src/a.ts",
+        b"export function add(a: number, b: number) { return a + b; }\n",
+    );
+    repo.write_bytes(
+        "tests/a.test.ts",
+        b"export function test_add() { return 1 + 1 === 2; }\r\n",
+    );
+    repo.git(&["add", "src/a.ts", "tests/a.test.ts"]);
+    let path = std::env::join_paths(
+        std::iter::once(Path::new(ael_bin()).parent().unwrap().to_path_buf()).chain(
+            std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default()),
+        ),
+    )
+    .unwrap();
+    let commit = |msg: &str| {
+        Command::new("git")
+            .current_dir(repo.root())
+            .env("PATH", &path)
+            .env("AEL_NO_DAEMON", "1")
+            .env("GIT_CONFIG_GLOBAL", "/dev/null")
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .env_remove("AEL_BASE")
+            .args([
+                "-c",
+                "user.name=CRLF Test",
+                "-c",
+                "user.email=crlf@example.test",
+                "commit",
+                "-m",
+                msg,
+            ])
+            .output()
+            .unwrap()
+    };
+    let base_commit = commit("base");
+    assert!(base_commit.status.success(), "{base_commit:?}");
+
+    // Confirm the exact issue #159 condition: CRLF in worktree, LF in index blob.
+    let worktree_bytes = std::fs::read(repo.path("tests/a.test.ts")).unwrap();
+    assert!(
+        worktree_bytes.windows(2).any(|w| w == b"\r\n"),
+        "expected CRLF in working tree verifier file"
+    );
+    let index_blob = Command::new("git")
+        .current_dir(repo.root())
+        .args(["show", ":tests/a.test.ts"])
+        .output()
+        .unwrap();
+    assert!(index_blob.status.success(), "{index_blob:?}");
+    assert!(
+        !index_blob.stdout.windows(2).any(|w| w == b"\r\n"),
+        "expected LF in git index blob"
+    );
+
+    ael_stdout(repo.root(), &["init"]);
+    repo.write(
+        ".ael/system.k",
+        r#"import ael
+import ael.impl
+import ael.ref
+
+ael.Component("app") {
+    title = "App"
+    statement = "Adds numbers for callers."
+}
+
+ael.Requirement("adds") {
+    title = "Adds"
+    statement = "Returns the sum of two numbers."
+}
+
+ael.Operation(ref.component("app"), "add") {
+    title = "Add"
+    statement = "Returns a plus b."
+    satisfies = [ref.requirement("adds")]
+}
+
+impl.Bind(ref.component("app")) {
+    code = [impl.glob("src/**")]
+}
+
+impl.Bind(ref.component("app").operation("add")) {
+    code = [impl.symbol("add", file = "src/a.ts")]
+    verifiers = [impl.file("tests/a.test.ts")]
+}
+"#,
+    );
+
+    ael_stdout(repo.root(), &["pin"]);
+    ael_stdout(repo.root(), &["check", "--strict"]);
+    ael_stdout(repo.root(), &["hook", "install", "git-pre-commit"]);
+
+    repo.git(&["add", ".ael"]);
+    let out = commit("add ael");
+    assert!(
+        out.status.success(),
+        "expected pre-commit hook to pass with CRLF verifier under core.autocrlf=true:\nstdout: {}\nstderr: {}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
+
+    // Real content edit to the CRLF verifier file must still fail drift/verifier-modified.
+    repo.write_bytes(
+        "tests/a.test.ts",
+        b"export function test_add() { return 2 + 2 === 4; }\r\n",
+    );
+    repo.git(&["add", "tests/a.test.ts"]);
+    let failed = commit("modify verifier");
+    assert!(!failed.status.success(), "{failed:?}");
+    let combined = format!(
+        "{}{}",
+        String::from_utf8_lossy(&failed.stdout),
+        String::from_utf8_lossy(&failed.stderr)
+    );
+    assert!(
+        combined.contains("drift/verifier-modified"),
+        "expected drift/verifier-modified, got:\n{combined}"
+    );
+}
+
+#[test]
 fn setup_non_interactive_uses_plain_output_through_a_pipe() {
     let repo = setup_repo_with_source();
     let output = ael(repo.root())

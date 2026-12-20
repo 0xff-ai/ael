@@ -175,8 +175,12 @@ impl SignatureGroups {
     }
 }
 
-pub(crate) fn blake3_hex(bytes: &[u8]) -> String {
-    blake3::hash(bytes).to_hex().to_string()
+pub(crate) fn pin_file(bytes: &[u8]) -> PinnedFile {
+    PinnedFile {
+        content_hash: blake3::hash(&crate::git::normalized_text_bytes(bytes))
+            .to_hex()
+            .to_string(),
+    }
 }
 
 /// A pinned symbol entry that records the file it was found in.
@@ -771,9 +775,7 @@ impl BoundWorkspace<'_> {
         self.snapshot
             .bytes
             .get(path.as_str())
-            .map(|bytes| PinnedFile {
-                content_hash: blake3_hex(bytes),
-            })
+            .map(|bytes| pin_file(bytes))
     }
 
     pub(crate) fn live_pins(&self, scheme: u32) -> PinProjection {
@@ -992,5 +994,54 @@ impl.Bind(ref.invariant("safe")) { verifiers = [impl.file("proof.txt")] }
         repo.remove("proof.txt");
         std::os::unix::fs::symlink(outside.path("other"), repo.path("proof.txt")).unwrap();
         assert!(BoundWorkspace::try_new(repo.root(), &graph, &index).is_err());
+    }
+
+    #[test]
+    fn verifier_file_pins_normalize_crlf_for_text_only() {
+        let repo = verifier_repo();
+        let graph = ael_kcl::load_workspace(repo.root()).unwrap().graph;
+        let index = ael_langs::builtins().build_index(repo.root(), &[]);
+        let write = |bytes: &[u8]| std::fs::write(repo.path("proof.txt"), bytes).unwrap();
+        let bound = || BoundWorkspace::new(repo.root(), &graph, &index);
+        let drift = |pin: &Pinfile| {
+            bound()
+                .verify_pins(pin)
+                .diagnostics
+                .into_iter()
+                .filter(|d| d.rule == Rule::DriftVerifierModified)
+                .collect::<Vec<_>>()
+        };
+
+        // A CRLF text verifier file pins identically to its LF copy.
+        write(b"line 1\r\nline 2\r\n");
+        let crlf_pin = bound().compute_pins();
+        write(b"line 1\nline 2\n");
+        assert_eq!(bound().compute_pins(), crlf_pin);
+        assert!(drift(&crlf_pin).is_empty());
+
+        // Real content edits and lone CR line endings still report drift.
+        for edited in [
+            b"line 1\r\nline 2 edited\r\n".as_slice(),
+            b"line 1\nline 2 edited\n",
+            b"line 1\rline 2\n",
+        ] {
+            write(edited);
+            let diags = drift(&crlf_pin);
+            assert!(
+                !diags.is_empty(),
+                "expected drift for {edited:?}, got {diags:?}"
+            );
+        }
+
+        // Binary verifier files (containing NUL bytes) keep exact raw-byte hashing.
+        write(b"\x00a\r\nb\r\n");
+        let bin_crlf_pin = bound().compute_pins();
+        write(b"\x00a\nb\n");
+        assert_ne!(bound().compute_pins(), bin_crlf_pin);
+        let diags = drift(&bin_crlf_pin);
+        assert!(
+            !diags.is_empty(),
+            "expected binary CRLF/LF mismatch to trigger drift, got {diags:?}"
+        );
     }
 }

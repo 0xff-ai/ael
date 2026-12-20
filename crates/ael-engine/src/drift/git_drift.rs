@@ -19,8 +19,7 @@ use serde::{Deserialize, Serialize};
 use crate::bound::{AnchorResolution, BoundWorkspace};
 use crate::drift::anchors::diff_label_scope_hashes;
 use crate::drift::pin::{
-    LabelKey, ast_pin_scheme, blake3_hex, find_pinned_symbol, pin_signature, pin_symbol,
-    pin_targets,
+    LabelKey, ast_pin_scheme, find_pinned_symbol, pin_file, pin_signature, pin_symbol, pin_targets,
 };
 use crate::drift::pipeline::{ChangeEvidence, SemanticChange, SemanticChanges, SignatureChange};
 use crate::drift::workspace::{CodeDriftComparer, DriftMode, ForbiddenImports};
@@ -705,9 +704,7 @@ fn target_pin(
                 prefix.as_deref(),
                 &ael_ast::normalize_repo_path(path),
             );
-            crate::git::read_tree_blob_bytes(&tree, &full)?.map(|bytes| PinnedFile {
-                content_hash: blake3_hex(&bytes),
-            })
+            crate::git::read_tree_blob_bytes(&tree, &full)?.map(|bytes| pin_file(&bytes))
         }
         DiffTarget::Worktree => bound.pin_file_entry(path),
     })

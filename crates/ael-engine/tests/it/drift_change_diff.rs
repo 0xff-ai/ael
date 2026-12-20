@@ -2546,3 +2546,53 @@ impl.Bind(ref.invariant("safe")) { verifiers = [impl.file("proofs/safe.tla")] }
     fixture.spec(r#"ael.Component("core") { title = "Fixture", statement = "Core." }"#);
     assert!(fixture.engine.pin().is_err());
 }
+
+#[test]
+fn verifier_file_diff_ignores_crlf_vs_lf_across_revision_and_worktree() {
+    let spec = r#"
+ael.Component("core") { title = "Fixture", statement = "Core.", preserves = [ref.invariant("safe")] }
+ael.Invariant("safe") {
+    category = "safety", title = "Fixture", statement = "Safe.", scope = [ref.component("core")]
+}
+impl.Bind(ref.invariant("safe")) { verifiers = [impl.file("proofs/safe.tla")] }
+"#;
+    let mut fixture = DriftFixture::pinned(spec, &[("proofs/safe.tla", "line 1\nline 2\n")]);
+    let base = GitRev::parse(fixture.repo.commit("base lf")).unwrap();
+
+    // Rewrite the committed LF verifier file as CRLF in the working tree.
+    std::fs::write(
+        fixture.repo.path("proofs/safe.tla"),
+        b"line 1\r\nline 2\r\n",
+    )
+    .unwrap();
+    let check = fixture.check(&accepted_strict_opts());
+    assert!(check.passed(), "{:?}", check.diagnostics());
+
+    let diff = fixture.engine.diff(&base, &DiffTarget::Worktree).unwrap();
+    assert!(diff.drift_findings.is_empty(), "{:?}", diff.drift_findings);
+    assert!(diff.pinned_changes.is_empty(), "{:?}", diff.pinned_changes);
+    assert!(fixture.engine.pins_are_current().unwrap());
+
+    // A revision-to-revision diff with a CRLF blob committed under `-text` also matches LF.
+    std::fs::write(
+        fixture.repo.path(".gitattributes"),
+        "proofs/safe.tla -text\n",
+    )
+    .unwrap();
+    fixture.repo.commit("commit crlf verifier");
+    let head = GitRev::head();
+    let rev_diff = fixture
+        .engine
+        .diff(&base, &DiffTarget::Revision(head))
+        .unwrap();
+    assert!(
+        rev_diff.drift_findings.is_empty(),
+        "{:?}",
+        rev_diff.drift_findings
+    );
+    assert!(
+        rev_diff.pinned_changes.is_empty(),
+        "{:?}",
+        rev_diff.pinned_changes
+    );
+}
