@@ -16,6 +16,7 @@ mod repo_file_universe;
 mod session_and_security;
 mod solidity;
 mod source_set_git;
+mod stateful_engine;
 
 use std::collections::BTreeSet;
 
