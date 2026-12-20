@@ -7,6 +7,14 @@ const CS_ACCESS: &str =
 const GD_LOCALS: &str =
     "func outer():\n    const helper = 1\n    var f = func():\n        const helper = 2\n";
 const LUAU_LOCALS: &str = "local function outer() local function helper() end end\nlocal f = function() local function helper() end end";
+const CUDA_MEMBERS: &str = "namespace n {
+static __device__ void local();
+class C { __device__ void hidden(); public: static __device__ void exposed();
+protected: __device__ void derived(); };
+struct S { __device__ void visible(); private: __device__ void secret(); };
+}";
+const CUDA_PUBLIC: &str = "n::C::exposed n::S::visible";
+const CUDA_HIDDEN: &str = "n::local n::C::hidden n::C::derived n::S::secret";
 
 fn digest(file: &str, source: &str, name: &str) -> String {
     ael_langs::builtins()
@@ -46,6 +54,7 @@ fn java_unnamed_package_has_no_module_anchor() {
 #[rstest]
 #[case("app.cs", ("class C {static int x=1,y=2;}", "class C {static int x=1,y=3;}"))]
 #[case("app.luau", ("local x,y=1,2", "local x,y=1,3"))]
+#[case("app.cu", ("__device__ void x(),y(int);", "__device__ void x(),y(float);"))]
 fn siblings(#[case] file: &str, #[case] pair: (&str, &str)) {
     assert_eq!(digest(file, pair.0, "x"), digest(file, pair.1, "x"));
     assert_ne!(digest(file, pair.0, "y"), digest(file, pair.1, "y"));
@@ -87,6 +96,17 @@ fn single_luau_binding_retains_its_header() {
             count.signature_hash_for_scheme(scheme).as_deref(),
             Some(expected.as_str())
         );
+    }
+}
+
+#[test]
+fn cuda_member_access() {
+    let spans = ael_langs::builtins().extract_symbols(Path::new("app.cu"), CUDA_MEMBERS);
+    for (names, visible) in [(CUDA_PUBLIC, true), (CUDA_HIDDEN, false)] {
+        for name in names.split_whitespace() {
+            let s = spans.iter().find(|s| s.qualified == name).unwrap();
+            assert_eq!(s.is_public(), visible, "{name}");
+        }
     }
 }
 
