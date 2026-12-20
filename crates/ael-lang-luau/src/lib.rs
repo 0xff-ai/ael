@@ -1,8 +1,8 @@
 //! Luau declarations and literal module requests.
 
 use ael_ast::RepoPath;
-use ael_ast::core::{self, CoreLanguageConventions, LanguageMeta};
-use ael_ast::resolve::ResolutionOutcome;
+use ael_ast::core::{self, LanguageMeta, ModelViews};
+use ael_ast::resolve::{ResolutionOutcome, Tier};
 use std::path::Path;
 use std::sync::LazyLock;
 
@@ -13,13 +13,18 @@ use ael_ast::model::{
 };
 use ael_ast::paths::{dir_of, normalize_rel_path};
 use ael_ast::query::{
-    DeclSpec, NodeExt, SpanBuilder, compile_query, path_is_test_or_bench, path_module_parts,
-    strip_quotes,
+    DeclSpec, NodeExt, SpanBuilder, compile_query, path_module_parts, strip_quotes,
 };
 
 pub const ID: core::LanguageId = core::LanguageId::new("luau");
+fn is_luau_test_path(path: &str) -> bool {
+    let norm = ael_ast::normalize_repo_path(path);
+    norm.ends_with(".spec.luau")
+        || norm.ends_with(".spec.lua")
+        || norm.rsplit('/').skip(1).any(|dir| dir == "tests")
+}
+
 pub static META: LanguageMeta = LanguageMeta {
-    conventions: CoreLanguageConventions::EMPTY,
     id: ID,
     exact_filenames: &[],
     collapse_build_variants: false,
@@ -63,7 +68,7 @@ fn extract(path: &Path, source: &str, tree: &Tree) -> Vec<SymbolSpan> {
         path_module_parts(path, META.extensions).join("::"),
         source,
     );
-    let test_file = path_is_test_or_bench(path);
+    let test_file = is_luau_test_path(&path.to_string_lossy());
     tree.root_node()
         .for_each_match(&QUERY, source, |tag, captures| {
             let node = captures[0].node;
@@ -312,6 +317,31 @@ impl core::Language for LuauLang {
 
     fn meta(&self) -> &'static LanguageMeta {
         &META
+    }
+
+    fn classify_path(&self, path: &RepoPath, _models: &ModelViews<'_>) -> Tier {
+        if is_luau_test_path(path.as_str()) {
+            Tier::VerificationOnly
+        } else {
+            Tier::Production
+        }
+    }
+
+    fn sibling_test_paths(&self, path: &RepoPath) -> Vec<String> {
+        let p = path.as_str();
+        let (dir, name) = p.rsplit_once('/').map_or(("", p), |(d, n)| (d, n));
+        let Some((stem, ext)) = name.rsplit_once('.') else {
+            return Vec::new();
+        };
+        if !matches!(ext, "luau" | "lua") {
+            return Vec::new();
+        }
+        let prefix = if dir.is_empty() {
+            String::new()
+        } else {
+            format!("{dir}/")
+        };
+        vec![format!("{prefix}{stem}.spec.{ext}")]
     }
 
     fn grammar(&self, _: &Path) -> tree_sitter::Language {

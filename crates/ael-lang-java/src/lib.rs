@@ -1,7 +1,7 @@
 //! Java declarations and explicit imports, independent of source-root layout.
 
 use ael_ast::RepoPath;
-use ael_ast::core::{self, CoreLanguageConventions, LanguageMeta};
+use ael_ast::core::{self, LanguageMeta, ModelViews};
 use ael_ast::resolve::{ResolutionOutcome, Tier};
 use std::path::Path;
 use std::sync::LazyLock;
@@ -15,11 +15,19 @@ use ael_ast::query::{DeclSpec, NodeExt, SpanBuilder, Visibility, compile_query, 
 use std::collections::BTreeSet;
 
 pub const ID: core::LanguageId = core::LanguageId::new("java");
+fn is_java_test_path(path: &str) -> bool {
+    let norm = ael_ast::normalize_repo_path(path);
+    if !norm.ends_with(".java") {
+        return false;
+    }
+    let name = norm.rsplit('/').next().unwrap_or(&norm);
+    name.ends_with("Test.java")
+        || name.ends_with("Tests.java")
+        || norm.contains("/src/test/")
+        || norm.starts_with("src/test/")
+}
+
 pub static META: LanguageMeta = LanguageMeta {
-    conventions: CoreLanguageConventions {
-        test_globs: &["**/src/test/**", "**/*Test.java", "**/*Tests.java"],
-        ..CoreLanguageConventions::EMPTY
-    },
     id: ID,
     exact_filenames: &[],
     collapse_build_variants: false,
@@ -216,6 +224,31 @@ impl core::Language for JavaLang {
         &META
     }
 
+    fn classify_path(&self, path: &RepoPath, _models: &ModelViews<'_>) -> Tier {
+        if is_java_test_path(path.as_str()) {
+            Tier::VerificationOnly
+        } else {
+            Tier::Production
+        }
+    }
+
+    fn sibling_test_paths(&self, path: &RepoPath) -> Vec<String> {
+        let p = path.as_str();
+        let (dir, name) = p.rsplit_once('/').map_or(("", p), |(d, n)| (d, n));
+        let Some(stem) = name.strip_suffix(".java") else {
+            return Vec::new();
+        };
+        let prefix = if dir.is_empty() {
+            String::new()
+        } else {
+            format!("{dir}/")
+        };
+        vec![
+            format!("{prefix}{stem}Test.java"),
+            format!("{prefix}{stem}Tests.java"),
+        ]
+    }
+
     fn grammar(&self, _: &Path) -> tree_sitter::Language {
         tree_sitter_java::LANGUAGE.into()
     }
@@ -248,7 +281,7 @@ impl core::Language for JavaLang {
             ],
             (false, _) => vec![Target::Type(canonical(path))],
         };
-        let test = |path: &str| META.is_test_path(Path::new(path));
+        let test = |path: &str| is_java_test_path(path);
         let include_tests = test(&span.file);
         let files = targets
             .iter()

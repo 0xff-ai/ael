@@ -99,7 +99,7 @@ GPU void via_macro() {}
 "#,
         );
     assert!(!REGISTRY.build_index(repo.root(), &[]).has_source());
-    let config = IndexConfig::from_ignore_patterns_in(REGISTRY.schema(), &[])
+    let config = IndexConfig::from_exclude_patterns_in(REGISTRY.schema(), &[])
         .with_languages(REGISTRY.bind_languages(&["cuda".into()].into()).unwrap());
     let index = ael_ast::SymbolIndex::build_with_registry(repo.root(), &config, &REGISTRY);
     for (name, file) in [("a::step", "kernels/a.cu"), ("b::step", "kernels/b.cuh")] {

@@ -6,7 +6,7 @@ use std::sync::{LazyLock, OnceLock};
 
 use tree_sitter::{Node, Query, Tree};
 
-use ael_ast::core::{self, CoreLanguageConventions, ImportFlags, LanguageMeta, ResolveCx};
+use ael_ast::core::{self, ImportFlags, LanguageMeta, ModelViews, ResolveCx};
 use ael_ast::model::{
     DeclKind, ExternalImport, ImportDestination, ImportResolution, LanguageCapabilities,
     LanguageMaturity, LineSpan, MappingProvenance, RepoPath, SymbolDetails, SymbolSpan,
@@ -21,11 +21,18 @@ pub(crate) use pyproject::{PYPROJECT_MODEL_ID, PyProjectModel};
 
 pub const ID: core::LanguageId = core::LanguageId::new("python");
 
+fn is_python_test_path(path: &str) -> bool {
+    let norm = ael_ast::normalize_repo_path(path);
+    if !norm.ends_with(".py") {
+        return false;
+    }
+    let name = norm.rsplit('/').next().unwrap_or(&norm);
+    name.starts_with("test_")
+        || name.ends_with("_test.py")
+        || norm.rsplit('/').skip(1).any(|dir| dir == "tests")
+}
+
 pub static META: LanguageMeta = LanguageMeta {
-    conventions: CoreLanguageConventions {
-        test_globs: &["**/test_*.py", "**/*_test.py"],
-        ..CoreLanguageConventions::EMPTY
-    },
     id: ID,
     exact_filenames: &[],
     collapse_build_variants: false,
@@ -68,6 +75,31 @@ impl core::Language for PythonLang {
 
     fn models(&self) -> &'static [core::ProjectModelId] {
         &[PYPROJECT_MODEL_ID]
+    }
+
+    fn classify_path(&self, path: &RepoPath, _models: &ModelViews<'_>) -> Tier {
+        if is_python_test_path(path.as_str()) {
+            Tier::VerificationOnly
+        } else {
+            Tier::Production
+        }
+    }
+
+    fn sibling_test_paths(&self, path: &RepoPath) -> Vec<String> {
+        let p = path.as_str();
+        let (dir, name) = p.rsplit_once('/').map_or(("", p), |(d, n)| (d, n));
+        let Some(stem) = name.strip_suffix(".py") else {
+            return Vec::new();
+        };
+        let prefix = if dir.is_empty() {
+            String::new()
+        } else {
+            format!("{dir}/")
+        };
+        vec![
+            format!("{prefix}test_{name}"),
+            format!("{prefix}{stem}_test.py"),
+        ]
     }
 
     fn grammar(&self, _: &Path) -> tree_sitter::Language {
@@ -217,7 +249,7 @@ fn extract(path: &Path, source: &str, tree: &Tree) -> (Vec<SymbolSpan>, PythonMo
     }
     let mut out = SpanBuilder::new(&core::SyntaxRules::DEFAULT, path, parts.join("::"), source);
 
-    let path_is_test = META.is_test_path(path);
+    let path_is_test = is_python_test_path(&path.to_string_lossy());
     let mut variants = Vec::new();
     let mut guards = BTreeMap::new();
 

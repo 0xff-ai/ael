@@ -70,7 +70,6 @@ mod suite {
         ReexportHop, RepoPath, ResolvedImportTarget, SymbolKind as K, SymbolSpan,
         test_support::{assert_blake3_hex, find_symbol},
     };
-    use ael_testkit::TestRepo;
 
     fn assert_decls(spans: &[SymbolSpan], expected: &[(K, &str, Option<bool>)], absent: &[&str]) {
         for &(kind, name, public) in expected {
@@ -204,20 +203,14 @@ mod suite {
 
     #[test]
     fn c_ignored_umbrella_headers_forward_with_first_hops_and_cycle_protection() {
-        let repo = TestRepo::non_git();
         let caller = "app/caller.c";
         let umbrella = "include/public.h";
-        let index = REGISTRY.repo_index(
-            repo.root(),
+        let index = REGISTRY.consumer_index(
+            (
+                caller,
+                "#include \"public.h\"\n#include <stdio.h>\n#include \"local.h\"\n",
+            ),
             &[
-                (
-                    caller,
-                    "#include \"public.h\"\n#include <stdio.h>\n#include \"local.h\"\n",
-                ),
-                (
-                    umbrella,
-                    "#include \"../internal/secret.h\"\n#include \"secondary.h\"\n",
-                ),
                 ("internal/secret.h", "#include \"public.h\"\n"),
                 ("src/secondary.h", "#include \"../internal/secret.h\"\n"),
                 ("app/local.h", "void local(void);\n"),
@@ -225,7 +218,10 @@ mod suite {
                 ("stdio.h", "void system_decoy(void);\n"),
                 ("public.h", "void root_decoy(void);\n"),
             ],
-            &[umbrella],
+            &[(
+                umbrella,
+                "#include \"../internal/secret.h\"\n#include \"secondary.h\"\n",
+            )],
         );
         assert!(index.file(umbrella).is_empty());
         let mut got = index.detailed_imports(caller);

@@ -91,9 +91,9 @@ mod suite {
     use std::sync::LazyLock;
 
     use ael_ast::{
-        CoreLanguageConventions, DirSource, Extracted, FileUpdate, FileUpdateMode, Language,
-        LanguageCapabilities, LanguageId, LanguageMaturity, LanguageMeta, ProbeStatus, ReexportHop,
-        Registry, RegistryBuilder, RepoPath, ResolvedImportTarget, SymbolKind as K, SymbolSpan,
+        DirSource, Extracted, FileUpdate, FileUpdateMode, Language, LanguageCapabilities,
+        LanguageId, LanguageMaturity, LanguageMeta, ProbeStatus, ReexportHop, Registry,
+        RegistryBuilder, RepoPath, ResolvedImportTarget, SymbolKind as K, SymbolSpan,
         TypeOnlyOrigin,
         resolve::{LookupMode, ResolutionIssue, Tier},
         test_support::{assert_blake3_hex, contract_hash, find_symbol},
@@ -851,7 +851,6 @@ mod suite {
                 precedent_requires_all_names: false,
                 recheck_direct_callers_on_provider_edit: false,
             },
-            conventions: CoreLanguageConventions::EMPTY,
             maturity: LanguageMaturity::Stable,
         };
         impl Language for StubPy {

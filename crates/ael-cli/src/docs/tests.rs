@@ -297,9 +297,6 @@ fn kcl_mod_guide_contains_template_ignores_and_failure_modes() {
     for dir in data.excluded_dirs {
         assert!(md.contains(&format!("`{dir}/`")));
     }
-    for glob in data.production_ignores {
-        assert!(md.contains(&format!("`{glob}`")));
-    }
     for dir in data.auto_ignore_dirs {
         assert!(md.contains(&format!("`{dir}/**`")));
     }

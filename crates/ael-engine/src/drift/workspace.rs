@@ -181,7 +181,11 @@ impl<'a> CodeDriftComparer<'a> {
         }
         let files: Vec<_> = files
             .into_iter()
-            .filter(|file| self.after.index().is_enabled_source(file) && !ignore.is_ignored(file))
+            .filter(|file| {
+                self.after.index().is_enabled_source(file)
+                    && !self.after.index().is_test_file(file)
+                    && !ignore.is_ignored(file)
+            })
             .map(str::to_owned)
             .collect();
         if files.is_empty() {
@@ -956,7 +960,7 @@ impl BoundWorkspace<'_> {
             Some(idx) => idx,
             None => {
                 owned_before = GitRepo::new(repo_root).index_revision(
-                    &ael_langs::builtins().config_from_ignore_patterns(ignore.patterns()),
+                    &ael_langs::builtins().config_from_exclude_patterns(ignore.patterns()),
                     base.rev.as_str(),
                 )?;
                 &owned_before
@@ -990,7 +994,11 @@ impl BoundWorkspace<'_> {
         let changed_files: Vec<String> = git
             .changed_files_in(base.rev, &DiffTarget::Worktree, Some((before, self)))?
             .into_iter()
-            .filter(|file| self.index().is_enabled_source(file) && !ignore.is_ignored(file))
+            .filter(|file| {
+                self.index().is_enabled_source(file)
+                    && !self.index().is_test_file(file)
+                    && !ignore.is_ignored(file)
+            })
             .collect();
         if changed_files.is_empty() {
             return Ok(());

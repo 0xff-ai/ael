@@ -86,8 +86,7 @@ impl ManifestLanguage {
             display_name: meta.display_name,
             accepts_source_roots: meta.accepts_source_roots,
             dir_entry_suffixes: meta.dir_entry_suffixes,
-            has_auto_ignored_files: !meta.conventions.auto_ignore_file_suffixes.is_empty()
-                || !meta.conventions.auto_ignore_tool_configs.is_empty(),
+            has_auto_ignored_files: ael_langs::builtins().suggests_ignores(meta.id),
         }
     }
 
@@ -102,7 +101,6 @@ impl ManifestLanguage {
 pub struct ManifestReference {
     pub example: String,
     pub excluded_dirs: &'static [&'static str],
-    pub production_ignores: &'static [&'static str],
     pub auto_ignore_dirs: &'static [&'static str],
     pub languages: Vec<ManifestLanguage>,
 }
@@ -136,8 +134,7 @@ pub fn manifest() -> ManifestReference {
             &["fixtures/**".to_owned(), "generated/**".to_owned()],
         ),
         excluded_dirs: &EXCLUDED_DIRS,
-        production_ignores: ael_ast::GLOBAL_PRODUCTION_IGNORES,
-        auto_ignore_dirs: ael_ast::GLOBAL_AUTO_IGNORE_DIRS,
+        auto_ignore_dirs: crate::ignore::AUTO_IGNORE_DIRS,
         languages: ael_langs::builtins()
             .languages()
             .map(ManifestLanguage::from_meta)

@@ -3,12 +3,10 @@ use std::collections::{BTreeMap, BTreeSet};
 use ael_ast::RepoPath;
 use ael_ast::core::{CoreBuildUnit, ModelLoad, ProjectModel, ProjectModelId, UnitInclusion};
 use ael_ast::project_model::{
-    Conventions, LoadInput,
+    LoadInput,
     ManifestPattern::{self, Exact},
     manifest_parts,
 };
-
-use super::join;
 
 pub const FOUNDRY_MODEL_ID: ProjectModelId = ProjectModelId::new("foundry");
 
@@ -69,39 +67,6 @@ impl ProjectModel for FoundryModel {
             })
             .collect()
     }
-
-    fn conventions(&self, loaded: &ModelLoad<FoundryData>) -> Conventions {
-        // Parents sort before their descendants. Vendored manifests still
-        // supply source paths for routing, but cannot propose ignore rules.
-        let mut dirs = BTreeSet::<String>::new();
-        for (root, project) in &loaded.data.projects {
-            if loaded.is_rejected(root, "foundry.toml")
-                || dirs.contains(root)
-                || root
-                    .match_indices('/')
-                    .any(|(i, _)| dirs.contains(&root[..i]))
-            {
-                continue;
-            }
-            for lib in project
-                .libs
-                .iter()
-                .map(String::as_str)
-                .chain(["dependencies"])
-            {
-                if !lib.split('/').any(|part| part == "..")
-                    && let Some(dir) = join(root, lib)
-                    && dir != *root
-                {
-                    dirs.insert(dir);
-                }
-            }
-        }
-        Conventions {
-            auto_ignore_dirs: dirs.into_iter().collect(),
-            ..Default::default()
-        }
-    }
 }
 
 /// Single Solidity import remapping rule (`[context:]prefix=target`).
@@ -116,6 +81,8 @@ pub(crate) struct SolidityRemapping {
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
 pub(crate) struct FoundryManifest {
     pub(super) src: String,
+    pub(super) test: String,
+    pub(super) script: String,
     pub(crate) libs: Vec<String>,
     pub(super) include_paths: Vec<String>,
     pub(super) remappings: Vec<SolidityRemapping>,
@@ -126,6 +93,8 @@ impl Default for FoundryManifest {
     fn default() -> Self {
         Self {
             src: "src".to_owned(),
+            test: "test".to_owned(),
+            script: "script".to_owned(),
             libs: vec!["lib".to_owned()],
             include_paths: Vec::new(),
             remappings: Vec::new(),
@@ -141,6 +110,12 @@ impl FoundryManifest {
         let p = input.profile.default;
         if let Some(src) = p.src.as_deref().and_then(normalize_manifest_dir) {
             manifest.src = src;
+        }
+        if let Some(test) = p.test.as_deref().and_then(normalize_manifest_dir) {
+            manifest.test = test;
+        }
+        if let Some(script) = p.script.as_deref().and_then(normalize_manifest_dir) {
+            manifest.script = script;
         }
         let dirs = |items: Vec<String>| {
             items
@@ -180,6 +155,8 @@ struct Profiles {
 #[serde(default)]
 struct FoundryProfile {
     src: Option<String>,
+    test: Option<String>,
+    script: Option<String>,
     libs: Option<Vec<String>>,
     include_paths: Vec<String>,
     remappings: Vec<String>,

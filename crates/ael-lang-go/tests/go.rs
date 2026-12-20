@@ -164,7 +164,11 @@ mod suite {
             ],
             &["_"],
         );
-        let test_cfg = find_symbol(cfg.file("pkg/cfg/cfg_test.go"), K::Function, "TestCfg");
+        let test_cfg = find_symbol(
+            cfg.file_verification_spans("pkg/cfg/cfg_test.go"),
+            K::Function,
+            "TestCfg",
+        );
         assert!(test_cfg.is_test() && !test_cfg.is_public());
     }
 

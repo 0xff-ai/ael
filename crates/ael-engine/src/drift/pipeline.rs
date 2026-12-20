@@ -72,7 +72,9 @@ impl<'a> ChangeEvidence<'a> {
             .context("listing changed files")?;
         let before = before_bound.index();
         let after = after_bound.index();
-        let in_scope = |file: &str| after.is_enabled_source(file) && !ignore.is_ignored(file);
+        let in_scope = |file: &str| {
+            after.is_enabled_source(file) && !after.is_test_file(file) && !ignore.is_ignored(file)
+        };
         let mut routing_affected = after.routing_affected(before, &raw);
 
         let scoped: Vec<_> = raw.iter().filter(|file| in_scope(file)).cloned().collect();

@@ -2,8 +2,9 @@
 
 use ael_ast::{
     RepoPath,
-    core::{self, CoreLanguageConventions, LanguageMeta},
+    core::{self, LanguageMeta, ModelViews},
     model::{LanguageCapabilities, LanguageMaturity},
+    resolve::Tier,
 };
 
 use std::path::Path;
@@ -13,13 +14,25 @@ use tree_sitter::{Node, Query, Tree};
 
 use ael_ast::model::{DeclKind, SymbolSpan};
 use ael_ast::query::{
-    DeclSpec, NodeExt, SpanBuilder, compile_query, declarator_signature, path_is_test_or_bench,
-    path_module_parts, qualify,
+    DeclSpec, NodeExt, SpanBuilder, compile_query, declarator_signature, path_module_parts, qualify,
 };
 
 pub const ID: core::LanguageId = core::LanguageId::new("cuda");
+fn is_cuda_test_path(path: &str) -> bool {
+    let norm = ael_ast::normalize_repo_path(path);
+    let name = norm.rsplit('/').next().unwrap_or(&norm);
+    let stem = name.rsplit_once('.').map_or(name, |(s, _)| s);
+    stem.starts_with("test_")
+        || stem.starts_with("bench_")
+        || stem.ends_with("_test")
+        || stem.ends_with("_bench")
+        || norm
+            .rsplit('/')
+            .skip(1)
+            .any(|dir| matches!(dir, "tests" | "test" | "benches" | "bench"))
+}
+
 pub static META: LanguageMeta = LanguageMeta {
-    conventions: CoreLanguageConventions::EMPTY,
     id: ID,
     exact_filenames: &[],
     collapse_build_variants: false,
@@ -125,7 +138,7 @@ fn enclosing_scope(node: Node<'_>, source: &str) -> Option<EnclosingScope> {
 }
 
 fn extract(path: &Path, source: &str, tree: &Tree) -> Vec<SymbolSpan> {
-    let is_test = path_is_test_or_bench(path);
+    let is_test = is_cuda_test_path(&path.to_string_lossy());
     let mut out = SpanBuilder::new(
         &core::SyntaxRules::DEFAULT,
         path,
@@ -179,6 +192,34 @@ impl core::Language for CudaLang {
 
     fn meta(&self) -> &'static LanguageMeta {
         &META
+    }
+
+    fn classify_path(&self, path: &RepoPath, _models: &ModelViews<'_>) -> Tier {
+        if is_cuda_test_path(path.as_str()) {
+            Tier::VerificationOnly
+        } else {
+            Tier::Production
+        }
+    }
+
+    fn sibling_test_paths(&self, path: &RepoPath) -> Vec<String> {
+        let p = path.as_str();
+        let (dir, name) = p.rsplit_once('/').map_or(("", p), |(d, n)| (d, n));
+        let Some((stem, ext)) = name.rsplit_once('.') else {
+            return Vec::new();
+        };
+        if !matches!(ext, "cu" | "cuh") {
+            return Vec::new();
+        }
+        let prefix = if dir.is_empty() {
+            String::new()
+        } else {
+            format!("{dir}/")
+        };
+        vec![
+            format!("{prefix}{stem}_test.{ext}"),
+            format!("{prefix}test_{name}"),
+        ]
     }
 
     fn grammar(&self, _: &Path) -> tree_sitter::Language {

@@ -5,7 +5,6 @@
 //! [`ProjectModel`] against this crate and register into a [`Registry`].
 
 pub mod config;
-pub mod conventions;
 pub mod core;
 pub mod index;
 pub mod model;
@@ -20,9 +19,6 @@ pub mod test_support;
 pub use crate::config::{
     IndexConfig, SourceRootError, SourceRootValidation, StableDigest, ValidatedSourceRoots,
     normalize_source_root, validate_source_roots,
-};
-pub use crate::conventions::{
-    Conventions, EffectiveConventions, GLOBAL_AUTO_IGNORE_DIRS, GLOBAL_PRODUCTION_IGNORES,
 };
 pub use crate::core::*;
 pub use crate::index::{FileUpdate, FileUpdateMode, SymbolIndex};

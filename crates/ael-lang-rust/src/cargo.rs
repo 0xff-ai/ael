@@ -363,6 +363,8 @@ pub(crate) struct CargoPackageDecl {
     pub lib_path: Option<String>,
     /// Normal, development and build dependencies, including target-specific declarations.
     pub dependencies: Vec<CargoDep>,
+    /// Explicit `[[test]]`, `[[bench]]`, and `[[example]]` target paths relative to the repository.
+    pub non_prod_targets: BTreeSet<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
@@ -509,6 +511,19 @@ pub(crate) fn parse_cargo_manifest(dir: &str, bytes: &[u8]) -> Result<CargoManif
                     .ok_or_else(|| format!("library path outside repository: {path}"))
             })
             .transpose()?;
+        let mut non_prod_targets = BTreeSet::new();
+        for product in manifest
+            .test
+            .iter()
+            .chain(&manifest.bench)
+            .chain(&manifest.example)
+        {
+            if let Some(path) = product.path.as_deref()
+                && let Some(norm) = cargo_path(dir, path)
+            {
+                non_prod_targets.insert(norm);
+            }
+        }
         Some(CargoPackageDecl {
             inherited_fields: if text.contains("workspace") {
                 document()?
@@ -529,6 +544,7 @@ pub(crate) fn parse_cargo_manifest(dir: &str, bytes: &[u8]) -> Result<CargoManif
             lib_ident,
             lib_path,
             dependencies: cargo_dependencies(dir, &manifest, text, document)?,
+            non_prod_targets,
         })
     } else {
         None

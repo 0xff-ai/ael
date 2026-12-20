@@ -10,9 +10,7 @@ use std::sync::LazyLock;
 use tree_sitter::{Node, Query, Tree};
 
 use ael_ast::RepoPath;
-use ael_ast::core::{
-    self, CoreLanguageConventions, LanguageMeta, ProjectModelId, RegistryBuilder, SyntaxRules,
-};
+use ael_ast::core::{self, LanguageMeta, ModelViews, ProjectModelId, RegistryBuilder, SyntaxRules};
 use ael_ast::model::{
     DeclKind, ImportDestination, ImportRef, ImportResolution, LanguageCapabilities,
     LanguageMaturity, LineSpan, SymbolDetails, SymbolSpan,
@@ -23,7 +21,7 @@ use ael_ast::paths::{
 use ael_ast::query::{
     DeclSpec, NodeExt, SpanBuilder, compile_query, path_module_parts, strip_quotes,
 };
-use ael_ast::resolve::{ResolutionIssue, ResolutionOutcome};
+use ael_ast::resolve::{ResolutionIssue, ResolutionOutcome, Tier};
 use ael_project_npm::{self as shared_npm, NPM_MODEL_ID, NpmModel};
 
 use foundry::{FOUNDRY_MODEL_ID, FoundryData, FoundryManifest, FoundryModel};
@@ -91,7 +89,7 @@ fn extract_symbols(
     let module = path_module_parts(path, META.extensions).join("::");
     let mut out = SpanBuilder::new(syntax, path, module, source);
 
-    let path_is_test = META.is_test_path(path);
+    let path_is_test = is_solidity_test_path(&path.to_string_lossy());
 
     tree.root_node()
         .for_each_match(&QUERY, source, |tag, captures| {
@@ -686,13 +684,22 @@ pub fn register(b: &mut RegistryBuilder) {
 }
 
 pub const ID: core::LanguageId = core::LanguageId::new("solidity");
+fn is_solidity_test_path(path: &str) -> bool {
+    let norm = ael_ast::normalize_repo_path(path);
+    norm.ends_with(".t.sol")
+}
+
+fn dir_matches(path: &str, root: &str, rel_dir: &str) -> bool {
+    let Some(dir) = join(root, rel_dir) else {
+        return false;
+    };
+    !dir.is_empty()
+        && dir != root
+        && ael_ast::paths::slash_prefix_matches(path, &dir)
+        && path != dir
+}
+
 pub static META: LanguageMeta = LanguageMeta {
-    conventions: CoreLanguageConventions {
-        test_globs: &["**/*.t.sol"],
-        sibling_test_suffixes: &[".t"],
-        auto_ignore_tool_configs: &[core::ToolConfigIgnore::new("typescript", "hardhat.config")],
-        ..CoreLanguageConventions::EMPTY
-    },
     id: ID,
     exact_filenames: &[],
     collapse_build_variants: false,
@@ -728,6 +735,79 @@ impl core::Language for SolidityLang {
 
     fn models(&self) -> &'static [ProjectModelId] {
         &[FOUNDRY_MODEL_ID, NPM_MODEL_ID]
+    }
+
+    fn classify_path(&self, path: &RepoPath, models: &ModelViews<'_>) -> Tier {
+        let p = path.as_str();
+        if is_solidity_test_path(p) {
+            return Tier::VerificationOnly;
+        }
+        if let Some(foundry) = models.get::<FoundryModel>()
+            && let Some((root, project)) =
+                ael_ast::paths::nearest_ancestor(&foundry.data.projects, p)
+            && !foundry.is_rejected(root, "foundry.toml")
+            && (dir_matches(p, root, &project.test) || dir_matches(p, root, &project.script))
+        {
+            return Tier::VerificationOnly;
+        }
+        Tier::Production
+    }
+
+    fn sibling_test_paths(&self, path: &RepoPath) -> Vec<String> {
+        let p = path.as_str();
+        let (dir, name) = p.rsplit_once('/').map_or(("", p), |(d, n)| (d, n));
+        let Some(stem) = name.strip_suffix(".sol") else {
+            return Vec::new();
+        };
+        let prefix = if dir.is_empty() {
+            String::new()
+        } else {
+            format!("{dir}/")
+        };
+        vec![format!("{prefix}{stem}.t.sol")]
+    }
+
+    fn suggested_ignore(&self, path: &RepoPath, models: &ModelViews<'_>) -> Option<String> {
+        let p = path.as_str();
+        let name = p.rsplit('/').next().unwrap_or(p);
+        if let Some((stem, ext)) = name.rsplit_once('.')
+            && stem == "hardhat.config"
+            && matches!(
+                ext.to_ascii_lowercase().as_str(),
+                "ts" | "tsx" | "mts" | "cts" | "js" | "jsx" | "mjs" | "cjs"
+            )
+        {
+            return Some(ael_ast::escape_glob_path(p));
+        }
+        let foundry = models.get::<FoundryModel>()?;
+        // BTreeMap orders parent roots before descendants, so the outermost matching project wins
+        // and vendored manifests under a parent's lib directory cannot propose rules.
+        for (root, project) in &foundry.data.projects {
+            if foundry.is_rejected(root, "foundry.toml")
+                || !(root.is_empty() || ael_ast::paths::slash_prefix_matches(p, root))
+            {
+                continue;
+            }
+            if let Some(dir) = project
+                .libs
+                .iter()
+                .map(String::as_str)
+                .chain(["dependencies"])
+                .filter(|lib| !lib.split('/').any(|part| part == ".."))
+                .filter_map(|lib| join(root, lib))
+                .filter(|dir| {
+                    dir != root && ael_ast::paths::slash_prefix_matches(p, dir) && p != dir
+                })
+                .min()
+            {
+                return Some(format!("{}/**", ael_ast::escape_glob_path(&dir)));
+            }
+        }
+        None
+    }
+
+    fn suggests_ignores(&self) -> bool {
+        true
     }
 
     type State = ();

@@ -7,16 +7,15 @@ use std::sync::LazyLock;
 
 use tree_sitter::{Node, Query, Tree};
 
-use ael_ast::core::{self, CoreLanguageConventions, ImportFlags, LanguageMeta, ResolveCx};
+use ael_ast::core::{self, ImportFlags, LanguageMeta, ModelViews, ResolveCx};
 use ael_ast::model::{
     DeclKind, ImportResolution, LanguageCapabilities, LanguageMaturity, RepoPath, SymbolSpan,
 };
 use ael_ast::paths::{nearest_ancestor, normalize_rel_path};
 use ael_ast::query::{
-    DeclSpec, NodeExt, SpanBuilder, compile_query, normalize_whitespace, path_is_test_or_bench,
-    path_module_parts,
+    DeclSpec, NodeExt, SpanBuilder, compile_query, normalize_whitespace, path_module_parts,
 };
-use ael_ast::resolve::ResolutionOutcome;
+use ael_ast::resolve::{ResolutionOutcome, Tier};
 
 mod gomod;
 pub(crate) use gomod::{GOMOD_MODEL_ID, GoModModel};
@@ -24,8 +23,12 @@ use gomod::{GoData, package_suffix};
 
 pub const ID: core::LanguageId = core::LanguageId::new("go");
 
+fn is_go_test_path(path: &str) -> bool {
+    let norm = ael_ast::normalize_repo_path(path);
+    norm.ends_with("_test.go")
+}
+
 pub static META: LanguageMeta = LanguageMeta {
-    conventions: CoreLanguageConventions::EMPTY,
     id: ID,
     exact_filenames: &[],
     collapse_build_variants: true,
@@ -61,6 +64,38 @@ impl core::Language for GoLang {
 
     fn models(&self) -> &'static [core::ProjectModelId] {
         &[GOMOD_MODEL_ID]
+    }
+
+    fn classify_path(&self, path: &RepoPath, _models: &ModelViews<'_>) -> Tier {
+        if is_go_test_path(path.as_str()) {
+            Tier::VerificationOnly
+        } else {
+            Tier::Production
+        }
+    }
+
+    fn sibling_test_paths(&self, path: &RepoPath) -> Vec<String> {
+        let p = path.as_str();
+        let (dir, name) = p.rsplit_once('/').map_or(("", p), |(d, n)| (d, n));
+        let Some(stem) = name.strip_suffix(".go") else {
+            return Vec::new();
+        };
+        let prefix = if dir.is_empty() {
+            String::new()
+        } else {
+            format!("{dir}/")
+        };
+        vec![format!("{prefix}{stem}_test.go")]
+    }
+
+    fn suggested_ignore(&self, path: &RepoPath, _models: &ModelViews<'_>) -> Option<String> {
+        ael_ast::paths::enclosing_dirs(path.as_str())
+            .rfind(|dir| dir.rsplit('/').next() == Some("testdata"))
+            .map(|dir| format!("{}/**", ael_ast::escape_glob_path(dir)))
+    }
+
+    fn suggests_ignores(&self) -> bool {
+        true
     }
 
     fn grammar(&self, _: &Path) -> tree_sitter::Language {
@@ -286,7 +321,7 @@ fn extract(path: &Path, source: &str, tree: &Tree, package: Option<&str>) -> Vec
     }
     out.set_package_paths(package_paths);
 
-    let is_test_file = path_is_test_or_bench(path);
+    let is_test_file = is_go_test_path(&path.to_string_lossy());
 
     tree.root_node()
         .for_each_match(&QUERY, source, |tag, captures| {

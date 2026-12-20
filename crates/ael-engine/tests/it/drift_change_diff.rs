@@ -6,7 +6,6 @@ use ael_engine::{
     AnchorResolution, BoundWorkspace, BreakingChange, CheckOptions, CheckReport, CodeDriftComparer,
     DiffReport, DiffTarget, DriftBase, Engine, EngineConfig, EntityChange, GitRepo, GitRev,
     ImportPrecedence, PINS_REL_PATH, PinReport, PinnedChangeKind, PinnedChangeStatus, SpecDir,
-    effective_ignore_filter,
 };
 use ael_model::{
     AgentDiagnostic, Diagnostic, Entity, EntityKey, EntityKind, FileRef, Graph, ImplBinding,
@@ -192,7 +191,7 @@ fn cites(loc: Option<&SourceLoc>, file: &str) -> bool {
 
 /// `verify_code` diagnostics for `repo`'s working tree at `HEAD` with the default ignores.
 fn workspace_drift(repo: &TestRepo, graph: &Graph) -> Vec<Diagnostic> {
-    let ignore = effective_ignore_filter(&[]);
+    let ignore = ael_ast::IgnoreFilter::default();
     let index = ael_langs::builtins().build_index(repo.root(), ignore.patterns());
     let head = GitRev::head();
     BoundWorkspace::new(repo.root(), graph, &index).verify_code(&DriftBase::new(&head), &ignore)
@@ -231,13 +230,12 @@ fn only_owned(diags: &[Diagnostic], rule: Rule) -> &Diagnostic {
 
 #[test]
 fn default_ignores_coverage_symbols_and_granularity() {
-    let ignores = effective_ignore_filter(&["src/core/gen.rs".into()]);
-    for expected in ["tests/**", "src/core/gen.rs"] {
-        let listed = ignores.patterns().iter().any(|p| p == expected);
-        assert!(listed, "{expected} missing");
-    }
+    let ignores = ael_ast::IgnoreFilter::new(["src/core/gen.rs".into()]);
+    assert!(ignores.is_ignored("src/core/gen.rs"));
 
     let mut index = ael_langs::builtins().new_index();
+    assert!(index.is_test_file("tests/foo.rs"));
+    assert!(!index.is_test_file("src/a.rs"));
     for name in ["a", "b", "c", "d"] {
         let src = format!("pub const LIMIT_{name}: usize = 1;\npub fn {name}() {{}}\n");
         index.insert(&format!("src/{name}.rs"), &src);
@@ -499,7 +497,7 @@ fn interface_file_repo(file_ref: &str) -> TestRepo {
 /// Anchor diagnostics for the interface body, loaded from `repo`.
 fn interface_file_diags(repo: &TestRepo) -> Vec<Diagnostic> {
     let graph = ael_kcl::load_workspace(repo.root()).unwrap().graph;
-    let ignore = effective_ignore_filter(&[]);
+    let ignore = ael_ast::IgnoreFilter::default();
     let index = ael_langs::builtins().build_index(repo.root(), ignore.patterns());
     BoundWorkspace::new(repo.root(), &graph, &index).verify_anchors()
 }
@@ -950,7 +948,7 @@ fn workspace_drift_in_monorepo_subdirectory_uses_relative_git_paths() {
     );
 
     let sub = repo.path("packages/service");
-    let ignore = effective_ignore_filter(&[]);
+    let ignore = ael_ast::IgnoreFilter::default();
     let index = ael_langs::builtins().build_index(&sub, ignore.patterns());
     let head = GitRev::head();
     let base = DriftBase::new(&head);
@@ -983,7 +981,7 @@ fn label_partial_and_complete_deletion_drift_and_flow_scoping() {
         ],
         vec![bind_owns("core", &["src/**"]), gate_bind],
     );
-    let ignore = effective_ignore_filter(&[]);
+    let ignore = ael_ast::IgnoreFilter::default();
     let gate = EntityKey::new(EntityKind::Invariant, "gate_inv");
 
     // The Flow-scoped label resolves, so the baseline anchor check is clean.
@@ -1243,7 +1241,7 @@ fn base_drift_reports_an_invalid_explicit_revision() {
     repo.commit("baseline");
 
     let revision = GitRev::parse("missing-base").unwrap();
-    let ignore = effective_ignore_filter(&[]);
+    let ignore = ael_ast::IgnoreFilter::default();
     let index = ael_langs::builtins().build_index(repo.root(), ignore.patterns());
     let empty = graph(Vec::new(), Vec::new());
     let bound = BoundWorkspace::new(repo.root(), &empty, &index);
@@ -1336,7 +1334,7 @@ fn inherited_forbidden_import_reports_the_leaf_and_finds_an_allowed_precedent() 
             bind_owns("helper", &["src/helper.ts"]),
         ],
     );
-    let ignore = effective_ignore_filter(&["src/adapter/index.ts".to_string()]);
+    let ignore = ael_ast::IgnoreFilter::new(["src/adapter/index.ts".to_string()]);
     let index = ael_langs::builtins().build_index(repo.root(), ignore.patterns());
     let bound = BoundWorkspace::new(repo.root(), &graph, &index);
     let diagnostics = bound.verify_code(&DriftBase::new(&GitRev::head()), &ignore);
@@ -1987,7 +1985,7 @@ fn ambiguous_anchor_suggests_only_its_own_declarations_never_a_near_name() {
             bind_symbols(EntityKind::Component, "core", &["render"]),
         ],
     );
-    let ignore = effective_ignore_filter(&[]);
+    let ignore = ael_ast::IgnoreFilter::default();
     let index = ael_langs::builtins().build_index(repo.root(), ignore.patterns());
     let diags = BoundWorkspace::new(repo.root(), &graph, &index).verify_anchors();
     let diag = diags
@@ -2011,7 +2009,7 @@ fn go_build_variants_resolve_to_one_declaration_but_separate_packages_stay_ambig
     )
     .write("cmd/a/main.go", "package main\n\nfunc Run() {}\n")
     .write("cmd/b/main.go", "package main\n\nfunc Run() {}\n");
-    let ignore = effective_ignore_filter(&[]);
+    let ignore = ael_ast::IgnoreFilter::default();
     let index = ael_langs::builtins().build_index(repo.root(), ignore.patterns());
     let owned: BTreeSet<String> = BTreeSet::new();
     for anchor in ["Binding", "binding.Binding", "binding::Binding"] {
@@ -2045,7 +2043,7 @@ fn facade_precedent(repo: &TestRepo, file: &str) -> Option<String> {
             bind_owns("other", &["other/**"]),
         ],
     );
-    let ignore = effective_ignore_filter(&[]);
+    let ignore = ael_ast::IgnoreFilter::default();
     let index = ael_langs::builtins().build_index(repo.root(), ignore.patterns());
     let bound = BoundWorkspace::new(repo.root(), &graph, &index);
     let diagnostics = bound.verify_code(&DriftBase::new(&GitRev::head()), &ignore);

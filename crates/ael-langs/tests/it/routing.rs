@@ -6,7 +6,7 @@ use ael_ast::{FileUpdate, FileUpdateMode, SymbolIndex};
 fn checkout_policy() {
     use FileUpdateMode::*;
     let config = ael_langs::builtins()
-        .config_from_ignore_patterns(&[])
+        .config_from_exclude_patterns(&[])
         .with_languages(
             ael_langs::builtins()
                 .select_languages([ael_langs::builtins().language_id("rust").unwrap()].into())

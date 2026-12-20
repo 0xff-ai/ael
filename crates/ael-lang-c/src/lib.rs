@@ -6,22 +6,34 @@ use std::sync::LazyLock;
 
 use tree_sitter::{Node, Query, Tree};
 
-use ael_ast::core::{self, CoreLanguageConventions, ImportFlags, LanguageMeta, ResolveCx};
+use ael_ast::core::{self, ImportFlags, LanguageMeta, ModelViews, ResolveCx};
 use ael_ast::model::{
     DeclKind, ExternalImport, ImportDestination, ImportRef, ImportResolution, LanguageCapabilities,
     LanguageMaturity, LineSpan, MappingProvenance, RepoPath, SymbolSpan,
 };
 use ael_ast::paths::{dir_of, normalize_rel_path};
 use ael_ast::query::{
-    DeclSpec, NodeExt, SpanBuilder, compile_query, normalize_whitespace, path_is_test_or_bench,
-    path_module_parts,
+    DeclSpec, NodeExt, SpanBuilder, compile_query, normalize_whitespace, path_module_parts,
 };
-use ael_ast::resolve::ResolutionOutcome;
+use ael_ast::resolve::{ResolutionOutcome, Tier};
 
 pub const ID: core::LanguageId = core::LanguageId::new("c");
 
+fn is_c_test_path(path: &str) -> bool {
+    let norm = ael_ast::normalize_repo_path(path);
+    let name = norm.rsplit('/').next().unwrap_or(&norm);
+    let stem = name.rsplit_once('.').map_or(name, |(s, _)| s);
+    stem.starts_with("test_")
+        || stem.starts_with("bench_")
+        || stem.ends_with("_test")
+        || stem.ends_with("_bench")
+        || norm
+            .rsplit('/')
+            .skip(1)
+            .any(|dir| matches!(dir, "tests" | "test" | "benches" | "bench"))
+}
+
 pub static META: LanguageMeta = LanguageMeta {
-    conventions: CoreLanguageConventions::EMPTY,
     id: ID,
     exact_filenames: &[],
     collapse_build_variants: false,
@@ -53,6 +65,34 @@ impl core::Language for CLang {
     type State = ();
     fn meta(&self) -> &'static LanguageMeta {
         &META
+    }
+
+    fn classify_path(&self, path: &RepoPath, _models: &ModelViews<'_>) -> Tier {
+        if is_c_test_path(path.as_str()) {
+            Tier::VerificationOnly
+        } else {
+            Tier::Production
+        }
+    }
+
+    fn sibling_test_paths(&self, path: &RepoPath) -> Vec<String> {
+        let p = path.as_str();
+        let (dir, name) = p.rsplit_once('/').map_or(("", p), |(d, n)| (d, n));
+        let Some((stem, ext)) = name.rsplit_once('.') else {
+            return Vec::new();
+        };
+        if !matches!(ext, "c" | "h") {
+            return Vec::new();
+        }
+        let prefix = if dir.is_empty() {
+            String::new()
+        } else {
+            format!("{dir}/")
+        };
+        vec![
+            format!("{prefix}{stem}_test.{ext}"),
+            format!("{prefix}test_{name}"),
+        ]
     }
 
     fn grammar(&self, _: &Path) -> tree_sitter::Language {
@@ -135,7 +175,7 @@ impl<'a> CExtractor<'a> {
         Self {
             source,
             is_header: path.extension().and_then(|e| e.to_str()) == Some("h"),
-            path_is_test: path_is_test_or_bench(path),
+            path_is_test: is_c_test_path(&path.to_string_lossy()),
             includes: Vec::new(),
             out: SpanBuilder::new(&core::SyntaxRules::DEFAULT, path, module, source),
         }
