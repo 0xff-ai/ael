@@ -1484,9 +1484,9 @@ pub(crate) fn diff_text_lines(old: &[u8], new: &[u8]) -> ChangedLines {
     }
 }
 
-fn normalize_text_crlf(bytes: Vec<u8>) -> Vec<u8> {
+fn strip_text_crlf(bytes: &[u8]) -> Option<Vec<u8>> {
     if bytes.contains(&0) || !bytes.windows(2).any(|w| w == b"\r\n") {
-        return bytes;
+        return None;
     }
     let mut out = Vec::with_capacity(bytes.len());
     let mut i = 0;
@@ -1499,7 +1499,18 @@ fn normalize_text_crlf(bytes: Vec<u8>) -> Vec<u8> {
             i += 1;
         }
     }
-    out
+    Some(out)
+}
+
+pub(crate) fn normalized_text_bytes(bytes: &[u8]) -> std::borrow::Cow<'_, [u8]> {
+    match strip_text_crlf(bytes) {
+        Some(out) => std::borrow::Cow::Owned(out),
+        None => std::borrow::Cow::Borrowed(bytes),
+    }
+}
+
+fn normalize_text_crlf(bytes: Vec<u8>) -> Vec<u8> {
+    strip_text_crlf(&bytes).unwrap_or(bytes)
 }
 
 fn normalized_text_bytes_equal(a: Option<&[u8]>, b: Option<&[u8]>) -> bool {
@@ -1512,7 +1523,7 @@ fn normalized_text_bytes_equal(a: Option<&[u8]>, b: Option<&[u8]>) -> bool {
             if a.contains(&0) || b.contains(&0) {
                 return false;
             }
-            normalize_text_crlf(a.to_vec()) == normalize_text_crlf(b.to_vec())
+            normalized_text_bytes(a) == normalized_text_bytes(b)
         }
         _ => false,
     }
