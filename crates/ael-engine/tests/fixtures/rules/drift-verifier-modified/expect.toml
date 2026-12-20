@@ -1,0 +1,4 @@
+rule = "drift/verifier-modified"
+pin_base = true
+file = "src/lib.rs"
+entity = "invariant.safe"

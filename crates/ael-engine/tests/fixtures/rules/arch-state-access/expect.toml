@@ -1,0 +1,2 @@
+rule = "arch/state-access"
+entity = "operation.a::read"

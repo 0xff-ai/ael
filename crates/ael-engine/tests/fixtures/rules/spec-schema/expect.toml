@@ -1,0 +1,2 @@
+rule = "spec/schema"
+file = ".ael/system.k"

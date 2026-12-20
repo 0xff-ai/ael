@@ -1,0 +1,2 @@
+rule = "lint/unverified-invariant"
+entity = "invariant.safe"

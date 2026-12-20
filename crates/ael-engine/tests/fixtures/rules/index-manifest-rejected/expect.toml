@@ -1,0 +1,2 @@
+rule = "index/manifest-rejected"
+file = "src/package.json"

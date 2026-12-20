@@ -47,7 +47,13 @@ testkit = []
 ael-engine = { path = ".", features = ["testkit"] }
 ael-testkit.workspace = true
 hegeltest.workspace = true
+libtest-mimic.workspace = true
 rstest.workspace = true
+toml.workspace = true
+
+[[test]]
+name = "rule_fixtures"
+harness = false
 
 [lints]
 workspace = true

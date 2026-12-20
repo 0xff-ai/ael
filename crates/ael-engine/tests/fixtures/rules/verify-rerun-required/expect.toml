@@ -1,0 +1,4 @@
+rule = "verify/rerun-required"
+mode = "diff"
+pin_base = true
+entity = "invariant.safe"

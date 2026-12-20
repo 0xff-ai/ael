@@ -1,0 +1,2 @@
+rule = "lint/challenged-assumption"
+entity = "assumption.single_writer"

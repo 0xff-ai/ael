@@ -1,0 +1,2 @@
+rule = "index/source-decoded"
+file = "src/legacy.c"

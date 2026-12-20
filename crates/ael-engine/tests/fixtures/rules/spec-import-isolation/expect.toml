@@ -1,0 +1,2 @@
+rule = "spec/import-isolation"
+file = ".ael/sub_a/a.k"

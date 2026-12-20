@@ -1,0 +1,2 @@
+rule = "spec/invalid-dependency"
+entity = "component.a"

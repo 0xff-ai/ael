@@ -1,0 +1,3 @@
+rule = "arch/deprecated-caller"
+allow_spec_edit = true
+entity = "component.caller"

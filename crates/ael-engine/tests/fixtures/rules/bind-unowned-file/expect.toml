@@ -1,0 +1,2 @@
+rule = "bind/unowned-file"
+file = "src/orphan.rs"

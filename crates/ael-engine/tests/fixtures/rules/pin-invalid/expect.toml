@@ -1,0 +1,2 @@
+rule = "pin/invalid"
+file = ".ael/ael.pins"

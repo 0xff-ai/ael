@@ -1,0 +1,2 @@
+rule = "spec/invalid-bind"
+entity = "component.ext"
