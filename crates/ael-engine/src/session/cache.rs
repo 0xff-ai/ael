@@ -3,7 +3,7 @@
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, PoisonError};
 
 use ael_ast::{
     IgnoreFilter, IndexConfig, LoweringCache, RepoPath, SourceEntry, SourceSet, SymbolIndex,
@@ -90,8 +90,25 @@ pub(super) struct SourceInputs {
 #[derive(Debug, Clone)]
 struct LiveIndex {
     snapshot: Arc<SourceSnapshot>,
-    index: SymbolIndex,
+    index: Arc<SymbolIndex>,
     config: IndexConfig,
+}
+
+fn roots_differ(
+    index: &SymbolIndex,
+    source: &dyn SourceSet,
+    roots: &ael_ast::ValidatedSourceRoots,
+) -> Result<bool> {
+    let configured = roots.to_map();
+    let mut missing = BTreeMap::<_, Vec<_>>::new();
+    for (resolver, dirs) in &configured {
+        for dir in dirs {
+            if dir.as_str() != "." && !source.dir_exists(dir)? {
+                missing.entry(*resolver).or_default().push(dir.clone());
+            }
+        }
+    }
+    Ok(*index.missing_source_roots() != missing || *index.source_roots() != configured)
 }
 
 impl LiveIndex {
@@ -104,7 +121,7 @@ impl LiveIndex {
         let (index, snapshot) = GitRepo::new(root).index_snapshot(config, cache, graph)?;
         Ok(Self {
             snapshot,
-            index,
+            index: Arc::new(index),
             config: config.clone(),
         })
     }
@@ -150,28 +167,39 @@ impl LiveIndex {
         config: &IndexConfig,
     ) -> Result<(bool, bool)> {
         let config_changed = &self.config != config;
-        let roots_changed = self
-            .index
-            .refresh_source_roots(&inputs.source, config.source_roots())?;
-        if self.config.ignore != config.ignore {
-            self.index.retier(&config.ignore);
-        }
-        if config_changed {
-            self.config = config.clone();
-        }
+        let ignore_changed = self.config.ignore != config.ignore;
+        let roots_changed = roots_differ(&self.index, &inputs.source, config.source_roots())?;
+        let files_changed = !inputs.updates.is_empty() || !inputs.removed.is_empty();
         let paths_changed = !inputs.removed.is_empty()
             || inputs.updates.iter().any(|u| {
                 u.mode != ael_ast::FileUpdateMode::Replace || !self.index.is_enabled_source(&u.path)
             });
-        let changed = !inputs.updates.is_empty() || !inputs.removed.is_empty();
-        self.index
-            .apply_batch_with_cache(&inputs.updates, Some(cache));
-        for path in &inputs.removed {
-            self.index.remove_file(path);
+
+        if !config_changed && !roots_changed && !files_changed {
+            let probes_changed = SymbolIndex::refresh_probes_cow(&mut self.index, &inputs.source);
+            return Ok((probes_changed, probes_changed));
         }
-        let probes_changed = self.index.refresh_probes(&inputs.source);
+
+        let index = Arc::make_mut(&mut self.index);
+        if roots_changed {
+            index.refresh_source_roots(&inputs.source, config.source_roots())?;
+        }
+        if ignore_changed {
+            index.retier(&config.ignore);
+        }
+        if config_changed {
+            self.config = config.clone();
+        }
+        index.apply_batch_with_cache(&inputs.updates, Some(cache));
+        for path in &inputs.removed {
+            index.remove_file(path);
+        }
+        let probes_changed = index.refresh_probes(&inputs.source);
         let routing_changed = config_changed || roots_changed || probes_changed;
-        Ok((changed || routing_changed, paths_changed || routing_changed))
+        Ok((
+            files_changed || routing_changed,
+            paths_changed || routing_changed,
+        ))
     }
 }
 
@@ -184,23 +212,219 @@ pub(super) struct CheckInputs<'a> {
     pub clean_sources: &'a mut CleanSources,
 }
 
-/// Live working-tree caches for the compiled `.ael/` [`Workspace`] and [`SymbolIndex`].
+/// Shared live cache handle reused across sibling [`Engine`](crate::Engine) sessions for one repo.
 #[derive(Debug, Clone, Default)]
+pub struct SharedEngineCache(Arc<SharedLive>);
+
+impl SharedEngineCache {
+    /// Create an empty shared live cache.
+    #[must_use]
+    pub fn new() -> Self {
+        Self::default()
+    }
+}
+
+#[derive(Debug, Default)]
+struct SharedLive {
+    lowerings: Arc<LoweringCache>,
+    state: Mutex<LiveState>,
+}
+
+#[derive(Debug, Default)]
+struct LiveState {
+    workspace: Option<Arc<CompiledWorkspace>>,
+    index: Option<LiveIndex>,
+    ownership: Option<Arc<ComponentOwnership>>,
+}
+
+impl LiveState {
+    fn refresh_spec(&mut self, repo_root: &Path, ael_dir: &Path) -> EngineResult<bool> {
+        let exists = ael_dir
+            .try_exists()
+            .with_context(|| format!("checking {}", ael_dir.display()))
+            .map_err(EngineError::Io)?;
+        if !exists {
+            self.workspace = None;
+            self.ownership = None;
+            return Err(EngineError::MissingSpec);
+        }
+        let latest_spec = Fingerprint::for_spec(repo_root, ael_dir).map_err(EngineError::Io)?;
+        if self
+            .workspace
+            .as_ref()
+            .is_some_and(|c| c.fingerprint == latest_spec)
+        {
+            return Ok(false);
+        }
+
+        let workspace = match ael_kcl::load_workspace_from_ael_dir(ael_dir) {
+            Ok(workspace) => workspace,
+            Err(err) if crate::error::is_empty_workspace(&err) => {
+                self.workspace = None;
+                self.ownership = None;
+                return Err(if ael_dir.join("kcl.mod").is_file() {
+                    EngineError::EmptySpec
+                } else {
+                    EngineError::UninitializedSpecDir
+                });
+            }
+            Err(err) => return Err(EngineError::Compile(err)),
+        };
+        let config = build_head_index_config(&workspace)?;
+        self.workspace = Some(Arc::new(CompiledWorkspace {
+            workspace,
+            config,
+            fingerprint: latest_spec,
+        }));
+        self.ownership = None;
+        Ok(true)
+    }
+
+    fn refresh_retry(
+        &mut self,
+        root: &Path,
+        config: &IndexConfig,
+        lowerings: &LoweringCache,
+        mut inputs: Option<Result<SourceInputs>>,
+        prefetched_for: Option<&Arc<SymbolIndex>>,
+    ) -> EngineResult<bool> {
+        retry_worktree(|| {
+            self.refresh_with_inputs(root, config, lowerings, inputs.take(), prefetched_for)
+        })
+        .map_err(EngineError::Io)
+    }
+
+    fn refresh_with_inputs(
+        &mut self,
+        root: &Path,
+        config: &IndexConfig,
+        lowerings: &LoweringCache,
+        inputs: Option<Result<SourceInputs>>,
+        prefetched_for: Option<&Arc<SymbolIndex>>,
+    ) -> Result<bool> {
+        let graph = self.workspace.as_ref().map(|ws| &ws.workspace.graph);
+        let mut mutated = false;
+        let refresh = || -> Result<(bool, bool)> {
+            let Some(current) = self
+                .index
+                .as_mut()
+                .filter(|live| live.config.languages() == config.languages())
+            else {
+                self.index = Some(LiveIndex::new(root, config, lowerings, graph)?);
+                return Ok((true, true));
+            };
+            // Discard prefetched inputs computed against an earlier shared index snapshot.
+            let inputs = if prefetched_for.is_some_and(|p| !Arc::ptr_eq(p, &current.index)) {
+                None
+            } else {
+                inputs
+            };
+            // Discovery includes both tiers, so ignore edits can reuse the prefetch.
+            let inputs = match inputs.transpose()? {
+                Some(inputs) => inputs,
+                None => current.read_source_inputs(root)?,
+            };
+            let changes = current.apply(&inputs, lowerings, config)?;
+            mutated = changes.0;
+            current.snapshot = inputs.source.finish(graph, Some(config))?;
+            Ok(changes)
+        };
+        let (changed, paths_changed) = refresh().inspect_err(|error| {
+            // Validation can leave an intact generation available. Once in-place
+            // lowering has changed it, every dependent cache must go with it.
+            if mutated || !(error.is::<WorktreeChanged>() || error.is::<ael_ast::InvalidRepoPath>())
+            {
+                self.index = None;
+                self.ownership = None;
+            }
+        })?;
+        if paths_changed {
+            self.ownership = None;
+        }
+        Ok(changed)
+    }
+
+    fn refresh_loaded(
+        &mut self,
+        repo_root: &Path,
+        ael_dir: &Path,
+        lowerings: &LoweringCache,
+        sources: Option<Result<SourceInputs>>,
+        prefetched_for: Option<&Arc<SymbolIndex>>,
+    ) -> EngineResult<()> {
+        self.refresh_spec(repo_root, ael_dir)?;
+        let config = self
+            .workspace
+            .as_ref()
+            .expect("workspace loaded")
+            .config
+            .clone();
+        self.refresh_retry(repo_root, &config, lowerings, sources, prefetched_for)?;
+        Ok(())
+    }
+}
+
+/// Live working-tree caches for the compiled `.ael/` [`Workspace`] and [`SymbolIndex`].
+#[derive(Debug, Clone)]
 pub(crate) struct LiveCache {
     pub(super) lowerings: Arc<LoweringCache>,
-    workspace: Option<CompiledWorkspace>,
+    shared: Arc<SharedLive>,
+    workspace: Option<Arc<CompiledWorkspace>>,
     index: Option<LiveIndex>,
-    ownership: Option<ComponentOwnership>,
+    ownership: Option<Arc<ComponentOwnership>>,
     clean_sources: CleanSources,
 }
 
+impl Default for LiveCache {
+    fn default() -> Self {
+        Self::with_shared(SharedEngineCache::new())
+    }
+}
+
 impl LiveCache {
+    pub(crate) fn with_shared(shared: SharedEngineCache) -> Self {
+        Self {
+            lowerings: shared.0.lowerings.clone(),
+            shared: shared.0,
+            workspace: None,
+            index: None,
+            ownership: None,
+            clean_sources: CleanSources::default(),
+        }
+    }
+
+    fn with_state<R>(&mut self, f: impl FnOnce(&mut LiveState, &LoweringCache) -> R) -> R {
+        let mut state = self
+            .shared
+            .state
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        let result = f(&mut state, &self.lowerings);
+        let ws_changed = match (&self.workspace, &state.workspace) {
+            (Some(a), Some(b)) => !Arc::ptr_eq(a, b),
+            (None, None) => false,
+            _ => true,
+        };
+        let idx_changed = match (&self.index, &state.index) {
+            (Some(a), Some(b)) => !Arc::ptr_eq(&a.index, &b.index) || a.config != b.config,
+            (None, None) => false,
+            _ => true,
+        };
+        if ws_changed || idx_changed {
+            self.clean_sources = CleanSources::default();
+        }
+        self.workspace = state.workspace.clone();
+        self.index = state.index.clone();
+        self.ownership = state.ownership.clone();
+        result
+    }
+
     pub(crate) fn workspace(&self) -> Option<&Workspace> {
         self.workspace.as_ref().map(|c| &c.workspace)
     }
 
     pub(crate) fn index(&self) -> Option<&SymbolIndex> {
-        self.index.as_ref().map(|c| &c.index)
+        self.index.as_ref().map(|c| c.index.as_ref())
     }
 
     pub(super) fn snapshot(&self) -> Arc<SourceSnapshot> {
@@ -223,51 +447,8 @@ impl LiveCache {
             .count()
     }
 
-    pub(crate) fn invalidate_workspace(&mut self) {
-        self.workspace = None;
-        self.ownership = None;
-        self.clean_sources = CleanSources::default();
-    }
-
     pub(crate) fn refresh_spec(&mut self, repo_root: &Path, ael_dir: &Path) -> EngineResult<bool> {
-        let exists = ael_dir
-            .try_exists()
-            .with_context(|| format!("checking {}", ael_dir.display()))
-            .map_err(EngineError::Io)?;
-        if !exists {
-            self.invalidate_workspace();
-            return Err(EngineError::MissingSpec);
-        }
-        let latest_spec = Fingerprint::for_spec(repo_root, ael_dir).map_err(EngineError::Io)?;
-        if self
-            .workspace
-            .as_ref()
-            .is_some_and(|c| c.fingerprint == latest_spec)
-        {
-            return Ok(false);
-        }
-
-        let workspace = match ael_kcl::load_workspace_from_ael_dir(ael_dir) {
-            Ok(workspace) => workspace,
-            Err(err) if crate::error::is_empty_workspace(&err) => {
-                self.invalidate_workspace();
-                return Err(if ael_dir.join("kcl.mod").is_file() {
-                    EngineError::EmptySpec
-                } else {
-                    EngineError::UninitializedSpecDir
-                });
-            }
-            Err(err) => return Err(EngineError::Compile(err)),
-        };
-        let config = build_head_index_config(&workspace)?;
-        self.workspace = Some(CompiledWorkspace {
-            workspace,
-            config,
-            fingerprint: latest_spec,
-        });
-        self.ownership = None;
-        self.clean_sources = CleanSources::default();
-        Ok(true)
+        self.with_state(|state, _| state.refresh_spec(repo_root, ael_dir))
     }
 
     pub(super) fn workspace_config(&self) -> Option<&IndexConfig> {
@@ -279,7 +460,7 @@ impl LiveCache {
         root: &Path,
         config: &IndexConfig,
     ) -> EngineResult<bool> {
-        self.refresh_retry(root, config, None)
+        self.with_state(|state, lowerings| state.refresh_retry(root, config, lowerings, None, None))
     }
 
     pub(super) fn read_source_inputs(&self, root: &Path) -> Result<SourceInputs> {
@@ -287,62 +468,6 @@ impl LiveCache {
             .as_ref()
             .expect("live index loaded")
             .read_source_inputs(root)
-    }
-
-    fn refresh_retry(
-        &mut self,
-        root: &Path,
-        config: &IndexConfig,
-        mut inputs: Option<Result<SourceInputs>>,
-    ) -> EngineResult<bool> {
-        retry_worktree(|| self.refresh_with_inputs(root, config, inputs.take()))
-            .map_err(EngineError::Io)
-    }
-
-    fn refresh_with_inputs(
-        &mut self,
-        root: &Path,
-        config: &IndexConfig,
-        inputs: Option<Result<SourceInputs>>,
-    ) -> Result<bool> {
-        let graph = self.workspace.as_ref().map(|ws| &ws.workspace.graph);
-        let mut mutated = false;
-        let refresh = || -> Result<(bool, bool)> {
-            let Some(current) = self
-                .index
-                .as_mut()
-                .filter(|live| live.config.languages() == config.languages())
-            else {
-                self.index = Some(LiveIndex::new(root, config, &self.lowerings, graph)?);
-                return Ok((true, true));
-            };
-            // Discovery includes both tiers, so ignore edits can reuse the prefetch.
-            let inputs = match inputs.transpose()? {
-                Some(inputs) => inputs,
-                None => current.read_source_inputs(root)?,
-            };
-            let changes = current.apply(&inputs, &self.lowerings, config)?;
-            mutated = changes.0;
-            current.snapshot = inputs.source.finish(graph, Some(config))?;
-            Ok(changes)
-        };
-        let (changed, paths_changed) = refresh().inspect_err(|error| {
-            // Validation can leave an intact generation available. Once in-place
-            // lowering has changed it, every dependent cache must go with it.
-            if mutated || !(error.is::<WorktreeChanged>() || error.is::<ael_ast::InvalidRepoPath>())
-            {
-                self.index = None;
-                self.ownership = None;
-                self.clean_sources = CleanSources::default();
-            }
-        })?;
-        if paths_changed {
-            self.ownership = None;
-        }
-        if changed {
-            self.clean_sources = CleanSources::default();
-        }
-        Ok(changed)
     }
 
     pub(crate) fn ensure_workspace(
@@ -368,7 +493,9 @@ impl LiveCache {
         repo_root: &Path,
         ael_dir: &Path,
     ) -> EngineResult<(&Workspace, &SymbolIndex, &IgnoreFilter)> {
-        self.refresh_loaded(repo_root, ael_dir, None)?;
+        self.with_state(|state, lowerings| {
+            state.refresh_loaded(repo_root, ael_dir, lowerings, None, None)
+        })?;
         let ws = self.workspace().expect("workspace loaded");
         let index = self.index.as_ref().expect("index loaded");
         Ok((ws, &index.index, &index.config.ignore))
@@ -380,12 +507,28 @@ impl LiveCache {
         ael_dir: &Path,
         sources: Option<Result<SourceInputs>>,
     ) -> EngineResult<CheckInputs<'_>> {
-        self.refresh_loaded(repo_root, ael_dir, sources)?;
+        let prefetched_for = self.index.as_ref().map(|idx| Arc::clone(&idx.index));
+        self.with_state(|state, lowerings| {
+            state.refresh_loaded(
+                repo_root,
+                ael_dir,
+                lowerings,
+                sources,
+                prefetched_for.as_ref(),
+            )?;
+            let workspace = state.workspace.as_ref().expect("workspace loaded");
+            let index = state.index.as_ref().expect("index loaded");
+            state.ownership.get_or_insert_with(|| {
+                Arc::new(ComponentOwnership::new(
+                    &workspace.workspace.graph,
+                    &index.index,
+                ))
+            });
+            EngineResult::Ok(())
+        })?;
         let workspace = &self.workspace.as_ref().expect("workspace loaded").workspace;
         let index = self.index.as_ref().expect("index loaded");
-        let ownership = self
-            .ownership
-            .get_or_insert_with(|| ComponentOwnership::new(&workspace.graph, &index.index));
+        let ownership = self.ownership.as_ref().expect("ownership loaded");
         Ok(CheckInputs {
             snapshot: index.snapshot.clone(),
             workspace,
@@ -394,18 +537,6 @@ impl LiveCache {
             ownership,
             clean_sources: &mut self.clean_sources,
         })
-    }
-
-    fn refresh_loaded(
-        &mut self,
-        repo_root: &Path,
-        ael_dir: &Path,
-        sources: Option<Result<SourceInputs>>,
-    ) -> EngineResult<()> {
-        self.refresh_spec(repo_root, ael_dir)?;
-        let config = self.workspace_config().expect("workspace loaded").clone();
-        self.refresh_retry(repo_root, &config, sources)?;
-        Ok(())
     }
 }
 
@@ -538,8 +669,14 @@ mod tests {
         let prefetched = live.read_source_inputs(repo.root()).unwrap();
         repo.write("dep.ts", "export function added() {}");
         assert!(
-            live.refresh_with_inputs(repo.root(), &config, Some(Ok(prefetched)))
-                .is_err()
+            live.with_state(|s, l| s.refresh_with_inputs(
+                repo.root(),
+                &config,
+                l,
+                Some(Ok(prefetched)),
+                None
+            ))
+            .is_err()
         );
         let next = live.ensure_index(repo.root(), &config).unwrap();
         assert!(next.contains_file("dep.ts"));
@@ -556,14 +693,26 @@ mod tests {
         repo.write("scratch.tmp", "temporary");
         assert!(
             !live
-                .refresh_with_inputs(repo.root(), &config, Some(prefetched))
+                .with_state(|s, l| s.refresh_with_inputs(
+                    repo.root(),
+                    &config,
+                    l,
+                    Some(prefetched),
+                    None
+                ))
                 .unwrap()
         );
         let prefetched = live.read_source_inputs(repo.root());
         repo.write("app.rs", "fn changed() {}");
         assert!(
-            live.refresh_retry(repo.root(), &config, Some(prefetched))
-                .unwrap()
+            live.with_state(|s, l| s.refresh_retry(
+                repo.root(),
+                &config,
+                l,
+                Some(prefetched),
+                None
+            ))
+            .unwrap()
         );
         assert_eq!(live.index().unwrap().resolve("changed").count(), 1);
     }
@@ -663,5 +812,80 @@ mod tests {
         assert!(cloned.index(&oids[0], &config).is_some());
         assert!(cloned.index(&oids[1], &config).is_none());
         assert!(cache.index(&oids[1], &config).is_some());
+    }
+
+    #[test]
+    fn shared_engine_cache_reuses_workspace_index_and_propagates_edits() {
+        let mut repo = ael_testkit::TestRepo::new();
+        repo.with_kcl_mod("shared", &[]);
+        repo.spec(
+            "system.k",
+            r#"import ael
+import ael.impl
+import ael.ref
+
+ael.Component("core") { title = "Core", statement = "Core module." }
+impl.Bind(ref.component("core")) { owns = [impl.glob("src/**")] }
+"#,
+        );
+        repo.write("src/lib.rs", "pub fn alpha() -> i32 { 1 }\n");
+        repo.commit("baseline");
+
+        let shared = SharedEngineCache::new();
+        let mut checker =
+            crate::Engine::with_shared_cache(crate::EngineConfig::new(repo.root()), shared.clone())
+                .unwrap();
+        let mut reader =
+            crate::Engine::with_shared_cache(crate::EngineConfig::new(repo.root()), shared)
+                .unwrap();
+
+        let check = checker.check(&crate::CheckOptions::default()).unwrap();
+        assert_eq!(check.diagnostics().len(), 0, "{:?}", check.diagnostics());
+        let initial_lowerings = checker.lowering_count();
+        assert!(initial_lowerings >= 1);
+
+        let ctx = reader
+            .context(
+                &["component.core".to_owned()],
+                &crate::ContextOptions::default(),
+            )
+            .unwrap();
+        assert!(
+            ctx.entities
+                .iter()
+                .any(|entity| entity.key.to_string() == "component.core")
+        );
+        assert_eq!(
+            reader
+                .edit_contracts(&["src/lib.rs".to_owned()])
+                .unwrap()
+                .items
+                .len(),
+            1
+        );
+        assert!(reader.scan().unwrap().file_count >= 1);
+        assert_eq!(reader.lowering_count(), initial_lowerings);
+        assert!(Arc::ptr_eq(
+            &checker.live.index.as_ref().unwrap().index,
+            &reader.live.index.as_ref().unwrap().index
+        ));
+
+        repo.write(
+            "src/lib.rs",
+            "pub fn alpha() -> i32 { 1 }\npub fn beta() -> i32 { 2 }\n",
+        );
+        let _ = reader.edit_contracts(&["src/lib.rs".to_owned()]).unwrap();
+        let after_edit_lowerings = reader.lowering_count();
+        assert_eq!(after_edit_lowerings, initial_lowerings + 1);
+
+        let check_after = checker.check(&crate::CheckOptions::default()).unwrap();
+        assert_eq!(
+            check_after.diagnostics().len(),
+            0,
+            "{:?}",
+            check_after.diagnostics()
+        );
+        assert_eq!(checker.lowering_count(), after_edit_lowerings);
+        assert_eq!(checker.cached_index().unwrap().resolve("beta").count(), 1);
     }
 }

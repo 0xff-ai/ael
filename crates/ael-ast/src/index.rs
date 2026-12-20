@@ -473,15 +473,16 @@ impl SymbolIndex {
         &self.input_digests
     }
 
-    /// Revalidate prior observations and discover dependencies on new resolution branches.
-    pub fn refresh_probes(&mut self, source: &dyn SourceSet) -> bool {
-        let mut paths = self
+    fn compute_probes(
+        &self,
+        source: &dyn SourceSet,
+    ) -> (BTreeMap<String, ProbeStatus>, BTreeSet<String>) {
+        let checked_pending = self
             .pending_probes
-            .take()
-            .unwrap_or_default()
-            .0
-            .into_inner()
-            .unwrap();
+            .as_ref()
+            .map(|pending| pending.0.lock().unwrap().clone())
+            .unwrap_or_default();
+        let mut paths = checked_pending.clone();
         let file_candidates = |spans: &Arc<[SymbolSpan]>| {
             let mut local = Vec::new();
             for span in spans.iter().filter(|span| span.is_import()) {
@@ -508,19 +509,49 @@ impl SymbolIndex {
                 paths.extend(file_candidates(spans));
             }
         }
-        let previous = std::mem::take(&mut self.probes);
         paths.retain(|path| !self.has_indexed(path));
         let probe = |path: String| {
             let status = source.probe(&RepoPath::new(&path));
             (path, status)
         };
+        let mut next = BTreeMap::new();
         if paths.len() >= PARALLEL_THRESHOLD {
-            self.probes.par_extend(paths.into_par_iter().map(probe));
+            next.par_extend(paths.into_par_iter().map(probe));
         } else {
-            self.probes.extend(paths.into_iter().map(probe));
+            next.extend(paths.into_iter().map(probe));
         }
+        (next, checked_pending)
+    }
+
+    /// Revalidate prior observations and discover dependencies on new resolution branches.
+    pub fn refresh_probes(&mut self, source: &dyn SourceSet) -> bool {
+        let (next, _) = self.compute_probes(source);
+        let changed = self.probes != next;
+        self.probes = next;
         self.pending_probes = Some(PendingProbes::default());
-        previous != self.probes
+        changed
+    }
+
+    /// Revalidate probes without cloning a shared `Arc<Self>` when nothing changed.
+    pub fn refresh_probes_cow(this: &mut Arc<Self>, source: &dyn SourceSet) -> bool {
+        let (next, checked) = this.compute_probes(source);
+        if this.pending_probes.is_some() && this.probes == next {
+            if let Some(pending) = &this.pending_probes
+                && !checked.is_empty()
+            {
+                pending
+                    .0
+                    .lock()
+                    .unwrap()
+                    .retain(|path| !checked.contains(path));
+            }
+            return false;
+        }
+        let index = Arc::make_mut(this);
+        let changed = index.probes != next;
+        index.probes = next;
+        index.pending_probes = Some(PendingProbes::default());
+        changed
     }
 
     /// Prepare updates in parallel, then apply manifests before sources in stable input order.

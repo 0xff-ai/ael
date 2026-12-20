@@ -46,6 +46,7 @@ use crate::manifests::ManifestFacts;
 use crate::scan::{
     RepoScan, ScanOptions, render_scan_jsonl, sibling_test_files, test_to_prod_import_links,
 };
+pub use crate::session::cache::SharedEngineCache;
 use crate::session::cache::{CheckInputs, GitRevCache, LiveCache};
 use crate::spec_fs::{SpecDir, UnsupportedPinScheme};
 use crate::vet::{VetOptions, VetReport};
@@ -136,7 +137,23 @@ impl Engine {
     ///
     /// # Errors
     /// Returns an error if `config.repo_root` cannot be canonicalized.
-    pub fn new(mut config: EngineConfig) -> EngineResult<Self> {
+    pub fn new(config: EngineConfig) -> EngineResult<Self> {
+        Self::new_with_live(config, LiveCache::default())
+    }
+
+    /// Construct a new lazily-loaded [`Engine`] sharing live workspace, symbol index, ownership,
+    /// and lowering caches across sibling sessions for the same repository.
+    ///
+    /// # Errors
+    /// Returns an error if `config.repo_root` cannot be canonicalized.
+    pub fn with_shared_cache(
+        config: EngineConfig,
+        shared: SharedEngineCache,
+    ) -> EngineResult<Self> {
+        Self::new_with_live(config, LiveCache::with_shared(shared))
+    }
+
+    fn new_with_live(mut config: EngineConfig, live: LiveCache) -> EngineResult<Self> {
         let raw_root = config.repo_root.clone();
         config.repo_root =
             config
@@ -147,7 +164,6 @@ impl Engine {
                     source,
                 })?;
         let ael_dir = config.repo_root.join(".ael");
-        let live = LiveCache::default();
         let git_cache = GitRevCache::new(live.lowerings.clone());
         Ok(Self {
             config,
