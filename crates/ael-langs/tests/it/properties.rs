@@ -11,6 +11,8 @@ const PATHS: &[(&str, &str)] = &[
     ("src/module.lua", "luau"),
     ("kernels/add.cu", "cuda"),
     ("kernels/add.cuh", "cuda"),
+    ("lib/app.ex", "elixir"),
+    ("test/app_test.exs", "elixir"),
     ("src/core.c", "c"),
     ("include/core.h", "c"),
     ("src/app.ts", "typescript"),
@@ -93,7 +95,7 @@ fn multilingual_syntax(tc: TestCase) {
         .replace(['\r', '\n'], " ");
     let tag = tc.draw(gs::from_regex("[a-z][a-z0-9_-]{0,10}"));
     let marker = match lang {
-        "gdscript" | "python" => "#",
+        "gdscript" | "python" | "elixir" => "#",
         "luau" => "--",
         _ => "//",
     };
@@ -117,6 +119,9 @@ fn multilingual_syntax(tc: TestCase) {
         "gdscript" => format!("{label}func {id}():\n    var value = {value}\n"),
         "luau" => format!("{label}local function {id}()\n    local value = {value}\nend\n"),
         "python" => format!("{label}def {id}():\n    return {value}\n"),
+        "elixir" => {
+            format!("defmodule Sample do\n  {label}  def {id} do\n    {value}\n  end\nend\n")
+        }
         _ => unreachable!(),
     };
     assert_valid(path, &source);

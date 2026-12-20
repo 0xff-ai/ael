@@ -51,6 +51,9 @@ fn features_with_and_without_workspace() {
         let cuda = rows.iter().find(|r| r["id"] == "lang:cuda").unwrap();
         assert_eq!(cuda["maturity"], "experimental");
         assert_eq!(cuda["default_enabled"], false);
+        let elixir = rows.iter().find(|r| r["id"] == "lang:elixir").unwrap();
+        assert_eq!(elixir["maturity"], "experimental");
+        assert_eq!(elixir["default_enabled"], false);
         assert_eq!(rows.last().unwrap()["id"], "pack:security");
         assert_eq!(rows.last().unwrap()["enabled"], security);
     };
