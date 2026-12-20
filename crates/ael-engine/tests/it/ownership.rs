@@ -1,11 +1,17 @@
 //! Symbol-first component ownership precedence, hierarchical unclaimed-code diagnostics, and
 //! component-level `impl.file` / `impl.symbol` validation.
 
+use std::collections::BTreeSet;
+
 use ael_ast::SymbolSpan;
 use ael_engine::*;
-use ael_model::{CodeRef, Entity, FileRef, GlobRef, ImplBinding, Rule, SymbolRef};
+use ael_model::{
+    CodeRef, ContractNoteCode, Entity, FileRef, GlobRef, ImplBinding, OwnerClaim, OwnershipOutcome,
+    Rule, SymbolRef,
+};
 use serde_json::json;
 
+use crate::index_config::contracts;
 use crate::{
     accepted_opts, empty_bind, entity, fixture_non_git_repo, fixture_path, fixture_repo, graph,
     open_engine,
@@ -385,4 +391,121 @@ fn operation_on_auth_resolves_symbol_owned_in_gateway_default_file() {
     assert!(matches!(resolution, AnchorResolution::Unique(_)));
     let diagnostics = bound.verify_anchors();
     assert!(diagnostics.is_empty(), "{diagnostics:?}");
+}
+
+#[test]
+fn contract_projects_mixed_file_symbol_owners_purposes_and_component_rules() {
+    let r = fixture_repo("ownership/contract_mixed_file");
+    let mut e = open_engine(&r);
+    let [mixed, single] = contracts(&mut e, ["src/server/middleware.ts", "src/auth/login.ts"]);
+
+    assert!(single.symbol_owners.is_empty());
+    assert!(single.owners.iter().all(|o| o.claim == OwnerClaim::Glob));
+    assert!(
+        serde_json::to_value(&*single)
+            .unwrap()
+            .get("symbol_owners")
+            .is_none()
+    );
+
+    assert_eq!(mixed.symbol_owners.len(), 2);
+    let verify = &mixed.symbol_owners[0];
+    assert_eq!(verify.symbol, "verify_jwt");
+    assert_eq!(verify.lines, [1, 1]);
+    assert_eq!(verify.owners, ["component.auth"]);
+    assert_eq!(verify.purpose.as_deref(), Some("Verifies bearer tokens."));
+    let route = &mixed.symbol_owners[1];
+    assert_eq!(route.symbol, "route");
+    assert_eq!(route.owners, ["component.gateway"]);
+    assert!(route.purpose.is_none());
+
+    let auth = mixed
+        .owners
+        .iter()
+        .find(|o| o.entity == "component.auth")
+        .unwrap();
+    assert_eq!(auth.claim, OwnerClaim::Symbol);
+    assert_eq!(auth.symbols, ["verify_jwt"]);
+    assert!(auth.primary);
+    let gateway = mixed
+        .owners
+        .iter()
+        .find(|o| o.entity == "component.gateway")
+        .unwrap();
+    assert_eq!(gateway.claim, OwnerClaim::Glob);
+    assert_eq!(gateway.glob, "src/server/**");
+    assert!(gateway.primary);
+
+    for declared_by in ["component.auth", "component.gateway"] {
+        assert!(
+            mixed
+                .forbids
+                .iter()
+                .any(|rule| rule.target == "component.secret" && rule.declared_by == declared_by),
+            "missing forbid declared by {declared_by}: {:?}",
+            mixed.forbids
+        );
+    }
+    let decisions: BTreeSet<_> = mixed.decisions.iter().map(|d| d.entity.as_str()).collect();
+    assert_eq!(
+        decisions,
+        BTreeSet::from(["decision.auth_choice", "decision.gateway_choice"])
+    );
+    assert!(mixed.notes.is_empty());
+}
+
+#[test]
+fn contract_marks_orphan_symbols_in_partially_bound_files() {
+    let r = fixture_repo("ownership/contract_partial_symbols");
+    let mut e = open_engine(&r);
+    let [contract] = contracts(&mut e, ["src/shared.ts"]);
+
+    assert_eq!(contract.ownership, OwnershipOutcome::Owned);
+    assert_eq!(contract.symbol_owners.len(), 2);
+    assert_eq!(contract.symbol_owners[0].symbol, "claimed");
+    assert_eq!(contract.symbol_owners[0].owners, ["component.auth"]);
+    assert_eq!(contract.symbol_owners[1].symbol, "orphan");
+    assert!(contract.symbol_owners[1].owners.is_empty());
+    let owner = contract
+        .owners
+        .iter()
+        .find(|o| o.entity == "component.auth")
+        .unwrap();
+    assert_eq!(owner.claim, OwnerClaim::Symbol);
+    assert_eq!(owner.symbols, ["claimed"]);
+    let note = contract
+        .notes
+        .iter()
+        .find(|note| note.code == ContractNoteCode::UnboundSymbols)
+        .expect("unbound symbols note");
+    assert!(note.message.contains("orphan"), "{}", note.message);
+    assert!(
+        note.message.contains("bind/unbound-symbol"),
+        "{}",
+        note.message
+    );
+}
+
+#[test]
+fn contract_and_scan_recognize_exact_file_ownership() {
+    let r = fixture_repo("ownership/contract_exact_file");
+    let mut e = open_engine(&r);
+    let [contract] = contracts(&mut e, ["src/exact.rs"]);
+
+    assert_eq!(contract.ownership, OwnershipOutcome::Owned);
+    assert!(contract.symbol_owners.is_empty());
+    let owner = &contract.owners[0];
+    assert_eq!(owner.entity, "component.exact");
+    assert_eq!(owner.claim, OwnerClaim::File);
+    assert_eq!(owner.file.as_deref(), Some("src/exact.rs"));
+    assert_eq!(owner.glob, "");
+    assert_eq!(owner.purpose.as_deref(), Some("Owned by exact file claim."));
+
+    let jsonl = e.scan_jsonl(&ScanOptions::default()).unwrap();
+    assert!(
+        jsonl.contains(r#"{"record_type":"ownership","file":"src/exact.rs","component":"exact"}"#),
+        "{jsonl}"
+    );
+    let anchors = e.scan_anchors("src/exact.rs", None, false, 0).unwrap();
+    assert!(anchors.contains("owner: component.exact"), "{anchors}");
 }

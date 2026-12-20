@@ -125,6 +125,9 @@ pub struct EditContract {
     pub ownership: OwnershipOutcome,
     pub exists: bool,
     pub owners: Vec<OwnerRef>,
+    /// Per-symbol ownership for files with explicit `impl.symbol(...)` claims.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub symbol_owners: Vec<SymbolOwnerDto>,
     pub boundaries_enforced: bool,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub forbids: Vec<ForbidRuleDto>,
@@ -217,13 +220,40 @@ pub enum FileKind {
     Other,
 }
 
+/// How a component claims a file in an [`EditContract`].
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+pub enum OwnerClaim {
+    #[default]
+    Glob,
+    File,
+    Symbol,
+}
+
+impl OwnerClaim {
+    #[allow(clippy::trivially_copy_pass_by_ref)]
+    fn is_glob(&self) -> bool {
+        matches!(self, Self::Glob)
+    }
+}
+
 /// Owning component metadata for a file in an [`EditContract`].
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct OwnerRef {
     pub entity: String,
-    /// The most specific matching glob. Empty for anchor-only ownership.
+    /// The most specific matching glob. Empty for exact file or symbol ownership.
     pub glob: String,
+    /// Explicit claim precedence when it is not a matching glob.
+    #[serde(default, skip_serializing_if = "OwnerClaim::is_glob")]
+    pub claim: OwnerClaim,
+    /// Exact `impl.file(...)` path when this component claims the file directly.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub file: Option<String>,
+    /// Declarations in this file explicitly claimed via `impl.symbol(...)`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub symbols: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub purpose: Option<String>,
     pub primary: bool,
@@ -231,6 +261,41 @@ pub struct OwnerRef {
     pub parent: Option<String>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub extra: BTreeMap<String, serde_json::Value>,
+}
+
+impl OwnerRef {
+    /// Compact Markdown label describing the component's ownership claim.
+    #[must_use]
+    pub fn claim_label(&self) -> String {
+        match self.claim {
+            OwnerClaim::Glob if self.glob.is_empty() => "anchor binding".to_owned(),
+            OwnerClaim::Glob => format!("`{}`", self.glob),
+            OwnerClaim::File => {
+                let path = self.file.as_deref().unwrap_or(&self.glob);
+                format!("file `{path}`")
+            }
+            OwnerClaim::Symbol => {
+                let symbols = self
+                    .symbols
+                    .iter()
+                    .map(|symbol| format!("`{symbol}`"))
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                format!("symbols {symbols}")
+            }
+        }
+    }
+}
+
+/// Ownership of one declaration in a file with explicit `impl.symbol(...)` claims.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+pub struct SymbolOwnerDto {
+    pub symbol: String,
+    pub lines: [usize; 2],
+    pub owners: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub purpose: Option<String>,
 }
 
 /// Forbidden dependency rule projected onto a file's edit contract.
@@ -359,6 +424,13 @@ impl<'a> SymbolBindings<'a> {
 
     pub fn owners(&self) -> impl Iterator<Item = &'a EntityKey> + '_ {
         self.by_owner.keys().copied()
+    }
+
+    /// Distinct declared purposes for one owner, joined for compact display.
+    #[must_use]
+    pub fn purpose_for(&self, owner: &EntityKey) -> Option<String> {
+        let texts = self.by_owner.get(owner)?;
+        (!texts.is_empty()).then(|| texts.join("; "))
     }
 
     /// Project declared bindings. A source index supplies the span, signature and pin state.
@@ -608,4 +680,5 @@ pub enum ContractNoteCode {
     IrrelevantFile,
     SiblingComponentNotMatched,
     IgnoredFile,
+    UnboundSymbols,
 }

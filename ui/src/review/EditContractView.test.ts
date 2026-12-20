@@ -443,3 +443,78 @@ it('marks irrelevant files and their ownership outcome', () => {
   expect(rendered).toContain('Irrelevant file');
   expect(rendered).toContain('Irrelevant file (outside ownership and checks)');
 });
+
+it('omits symbol ownership for a file owned by one glob', () => {
+  const rendered = text(single());
+  expect(rendered).toContain('crates/ael-engine/**');
+  expect(rendered).not.toContain('Symbol ownership');
+  expect(rendered).not.toContain('Unbound');
+});
+
+it('shows file and symbol claims and the owner of each declaration in a mixed file', () => {
+  const file = 'crates/ael-engine/src/lib.rs';
+  const rendered = text(
+    single({
+      owners: [
+        { entity: 'component.engine', glob: '', claim: 'file', file, primary: true },
+        {
+          entity: 'component.renderer',
+          glob: '',
+          claim: 'symbol',
+          symbols: ['render_contract'],
+          primary: true,
+          purpose: 'Formats the contract for the terminal.',
+        },
+      ],
+      symbol_owners: [
+        { symbol: 'check', lines: [10, 24], owners: ['component.engine'] },
+        {
+          symbol: 'render_contract',
+          lines: [30, 30],
+          owners: ['component.renderer'],
+          purpose: 'Formats the contract for the terminal.',
+        },
+      ],
+    }),
+  );
+  expect(rendered).toContain('Symbol ownership');
+  expect(rendered).toContain(file);
+  expect(rendered.split('render_contract')).toHaveLength(3);
+  expect(rendered).toContain('L10–L24');
+  expect(rendered).toContain('L30');
+  expect(rendered).not.toContain('L30–');
+  expect(rendered).toContain('component.renderer');
+  expect(rendered.split('Formats the contract for the terminal.')).toHaveLength(2);
+  expect(rendered).not.toContain('Unbound');
+});
+
+it('flags unclaimed declarations of a partially bound file', () => {
+  const rendered = text(
+    single({
+      owners: [
+        {
+          entity: 'component.renderer',
+          glob: '',
+          claim: 'symbol',
+          symbols: ['render_contract'],
+          primary: true,
+        },
+      ],
+      symbol_owners: [
+        { symbol: 'render_contract', lines: [3, 9], owners: ['component.renderer'] },
+        { symbol: 'orphan', lines: [12, 14], owners: [] },
+      ],
+      notes: [
+        {
+          code: 'unbound_symbols',
+          message:
+            'Unclaimed production symbol: `orphan`. `ael check` reports `bind/unbound-symbol`.',
+        },
+      ],
+    }),
+  );
+  expect(rendered).toContain('Unbound symbols');
+  expect(rendered).toContain('orphan');
+  expect(rendered).toContain('L12–L14');
+  expect(rendered.split('bind/unbound-symbol')).toHaveLength(2);
+});

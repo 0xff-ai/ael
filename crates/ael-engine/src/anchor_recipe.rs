@@ -175,6 +175,7 @@ pub(crate) fn render_scan(
     name: Option<&str>,
     include_internal: bool,
     owners: &[String],
+    unbound: &[String],
     test_links: &AnchorTestLinks,
 ) -> String {
     let owner = if owners.is_empty() {
@@ -183,6 +184,12 @@ pub(crate) fn render_scan(
         owners.join(", ")
     };
     let mut out = format!("owner: {owner}\n");
+    if !unbound.is_empty() {
+        out.push_str(&format!(
+            "unbound symbols (bind/unbound-symbol): {}\n",
+            unbound.join(", ")
+        ));
+    }
     if ael_langs::builtins()
         .language_for_path(Path::new(file))
         .is_none()

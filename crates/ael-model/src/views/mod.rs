@@ -20,8 +20,8 @@ pub use context::{
 pub use contract::{
     AlsoInScopeDto, AnchoredSymbolDto, BoundVerifierDto, ContractNoteCode, ContractNoteDto,
     DecisionRefDto, EditContract, EditContractBatch, EditContractItem, EffectForbidDto, FileKind,
-    ForbidRuleDto, ItemError, ItemErrorCode, OperationContractDto, OwnerRef, OwnershipOutcome,
-    PinState, ScopeLevel, ScopedRuleDto,
+    ForbidRuleDto, ItemError, ItemErrorCode, OperationContractDto, OwnerClaim, OwnerRef,
+    OwnershipOutcome, PinState, ScopeLevel, ScopedRuleDto, SymbolOwnerDto,
 };
 pub use dependency::{DependencyDto, DependencyUsage, PartOrigin};
 pub use git::{

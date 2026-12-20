@@ -5,7 +5,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use super::{
     AnchoredSymbolDto, BoundVerifierDto, ContractNoteDto, DecisionRefDto, EditContract,
     EffectForbidDto, FileBindings, FileKind, ForbidRuleDto, OperationContractDto, OwnerRef,
-    OwnerScope, OwnershipOutcome, ScopedRules, UnverifiedGap,
+    OwnerScope, OwnershipOutcome, ScopedRules, SymbolOwnerDto, UnverifiedGap,
 };
 use crate::entity::{ComponentForbid, EntityKey};
 use crate::graph::Graph;
@@ -60,6 +60,7 @@ pub struct EditContractFrame {
     pub ownership: OwnershipOutcome,
     pub exists: bool,
     pub owners: Vec<OwnerRef>,
+    pub symbol_owners: Vec<SymbolOwnerDto>,
     pub boundaries_enforced: bool,
     pub anchors: Vec<AnchoredSymbolDto>,
     pub verifiers: Vec<BoundVerifierDto>,
@@ -180,6 +181,7 @@ impl<'a> ContractObligations<'a> {
             ownership: frame.ownership,
             exists: frame.exists,
             owners: frame.owners,
+            symbol_owners: frame.symbol_owners,
             boundaries_enforced: frame.boundaries_enforced,
             anchors: frame.anchors,
             code_bindings: self.local.sites,

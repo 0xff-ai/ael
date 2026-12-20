@@ -15,7 +15,7 @@ use ael_model::views::contract::{
 };
 pub use ael_model::views::{
     AnchoredSymbolDto, BoundVerifierDto, ContractNoteCode, ContractNoteDto, FileKind, ItemError,
-    ItemErrorCode, OwnerRef, PinState,
+    ItemErrorCode, OwnerClaim, OwnerRef, PinState, SymbolOwnerDto,
 };
 use ael_model::{EdgeRel, EntityKey, EntityKind, Graph, Pinfile, VerifierRef};
 use fs_err as fs;
@@ -337,6 +337,9 @@ impl<'b, 'a> ContractWorkspace<'b, 'a> {
             PathState::Prospective => ownership == OwnershipOutcome::Owned,
         };
         let FileAnchors { anchors, local } = self.anchors(file);
+        let symbol_ownership = (state != PathState::Directory && kind != FileKind::Irrelevant)
+            .then(|| collect_symbol_ownership(bound, file))
+            .flatten();
         let verified: Vec<_> = bound
             .entities_for_verifier_path(file, bound.index())
             .into_iter()
@@ -393,7 +396,32 @@ impl<'b, 'a> ContractWorkspace<'b, 'a> {
         );
         let owners: BTreeMap<_, _> = owner_globs
             .into_iter()
-            .filter_map(|(key, glob)| Some((key, obligations.scope.owner(graph, key, glob)?)))
+            .filter_map(|(key, glob)| {
+                let mut owner = obligations.scope.owner(graph, key, glob)?;
+                let file_claim = graph
+                    .file_refs(key)
+                    .into_iter()
+                    .find(|claim| normalize_repo_path(&claim.path).as_ref() == file);
+                let symbol_claim = symbol_ownership
+                    .as_ref()
+                    .filter(|_| glob.is_none())
+                    .and_then(|ownership| ownership.by_owner.get(key));
+                if let Some(file_claim) = file_claim {
+                    owner.claim = OwnerClaim::File;
+                    owner.file = Some(file.to_owned());
+                    if let Some(purpose) = &file_claim.purpose {
+                        owner.purpose = Some(purpose.clone());
+                    }
+                } else if let Some((symbols, purposes)) = symbol_claim {
+                    owner.claim = OwnerClaim::Symbol;
+                    owner.symbols.clone_from(symbols);
+                    if owner.purpose.is_none() && !purposes.is_empty() {
+                        owner.purpose =
+                            Some(purposes.iter().cloned().collect::<Vec<_>>().join("; "));
+                    }
+                }
+                Some((key, owner))
+            })
             .collect();
         let verifiers = BoundVerifierDto::for_file(
             kind,
@@ -412,13 +440,39 @@ impl<'b, 'a> ContractWorkspace<'b, 'a> {
             Vec::new()
         };
 
+        let mut notes = contract_notes(graph, &owners, ownership);
+        if let Some(ownership) = &symbol_ownership
+            && !ownership.unbound.is_empty()
+        {
+            let noun = if ownership.unbound.len() == 1 {
+                "declaration"
+            } else {
+                "declarations"
+            };
+            let names = ownership
+                .unbound
+                .iter()
+                .map(|symbol| format!("`{symbol}`"))
+                .collect::<Vec<_>>()
+                .join(", ");
+            notes.push(ContractNoteDto {
+                code: ContractNoteCode::UnboundSymbols,
+                message: format!(
+                    "Unclaimed production {noun}: {names}. `ael check` reports `bind/unbound-symbol`."
+                ),
+            });
+        }
+        let symbol_owners = symbol_ownership
+            .map(|ownership| ownership.entries)
+            .unwrap_or_default();
         EditContract {
             inner: obligations.into_edit_contract(EditContractFrame {
                 kind,
                 ownership,
                 exists: state != PathState::Prospective,
-                notes: contract_notes(graph, &owners, ownership),
+                notes,
                 owners: owners.into_values().collect(),
+                symbol_owners,
                 boundaries_enforced,
                 anchors,
                 verifiers,
@@ -622,6 +676,80 @@ impl<'b, 'a> ContractWorkspace<'b, 'a> {
         }
         verifiers
     }
+}
+
+struct SymbolOwnership<'a> {
+    entries: Vec<SymbolOwnerDto>,
+    unbound: Vec<String>,
+    /// Each owner's declarations in this file and their distinct purposes.
+    by_owner: BTreeMap<&'a EntityKey, (Vec<String>, BTreeSet<String>)>,
+}
+
+/// Per-declaration ownership of a file with explicit `impl.symbol(...)` claims, in file order.
+fn collect_symbol_ownership<'a>(
+    bound: &BoundWorkspace<'a>,
+    file: &str,
+) -> Option<SymbolOwnership<'a>> {
+    if bound.file_all_symbol_owners(file).is_empty() {
+        return None;
+    }
+    let mut declarations: Vec<&SymbolSpan> = bound
+        .index()
+        .file(file)
+        .iter()
+        .filter(|span| span.as_decl().is_some() && span.is_production())
+        .collect();
+    declarations.sort_by_key(|span| (span.start_line(), span.end_line(), &span.qualified));
+    let mut entries = Vec::with_capacity(declarations.len());
+    let mut by_owner: BTreeMap<&'a EntityKey, (Vec<String>, BTreeSet<String>)> = BTreeMap::new();
+    let mut unbound_spans: Vec<&SymbolSpan> = Vec::new();
+    for &span in &declarations {
+        let owners = bound.symbol_owners(span);
+        let bindings = bound.concrete_bindings(span);
+        let mut purposes = Vec::new();
+        for &owner in &owners {
+            let (symbols, owner_purposes) = by_owner.entry(owner).or_default();
+            symbols.push(span.qualified.clone());
+            let purpose = bindings.and_then(|binding| binding.purpose_for(owner));
+            if let Some(purpose) = purpose {
+                if !purposes.contains(&purpose) {
+                    purposes.push(purpose.clone());
+                }
+                owner_purposes.insert(purpose);
+            }
+        }
+        if owners.is_empty() {
+            unbound_spans.push(span);
+        }
+        entries.push(SymbolOwnerDto {
+            symbol: span.qualified.clone(),
+            lines: [span.start_line(), span.end_line()],
+            owners: owners.iter().map(ToString::to_string).collect(),
+            purpose: (!purposes.is_empty()).then(|| purposes.join("; ")),
+        });
+    }
+    // Report only outermost unbound declarations; their members are unbound with them.
+    let unbound = unbound_spans
+        .iter()
+        .filter(|&&span| {
+            !unbound_spans
+                .iter()
+                .any(|&outer| !std::ptr::eq(outer, span) && outer.contains_member(span))
+        })
+        .map(|span| span.qualified.clone())
+        .collect();
+    Some(SymbolOwnership {
+        entries,
+        unbound,
+        by_owner,
+    })
+}
+
+/// Unbound top-level production declarations in files with explicit symbol claims.
+pub(crate) fn unbound_symbols(bound: &BoundWorkspace<'_>, file: &str) -> Vec<String> {
+    collect_symbol_ownership(bound, file)
+        .map(|ownership| ownership.unbound)
+        .unwrap_or_default()
 }
 
 fn pin_state<'a>(

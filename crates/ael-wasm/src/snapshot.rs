@@ -494,6 +494,7 @@ impl SnapshotProjection<'_> {
             kind,
             exists,
             owners,
+            symbol_owners: Vec::new(),
             // This compiler has the spec and its declared paths, but no production import index.
             boundaries_enforced: false,
             anchors,
