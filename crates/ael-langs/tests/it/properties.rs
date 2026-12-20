@@ -5,6 +5,7 @@ const PATHS: &[(&str, &str)] = &[
     ("src/lib.rs", "rust"),
     ("src/App.java", "java"),
     ("src/Vault.sol", "solidity"),
+    ("src/Service.cs", "csharp"),
     ("src/core.c", "c"),
     ("include/core.h", "c"),
     ("src/app.ts", "typescript"),
@@ -99,6 +100,9 @@ fn multilingual_syntax(tc: TestCase) {
             "contract Vault {{ {label}function {id}() external pure returns (string memory) {{ return unicode{value}; }} }}"
         ),
         "c" => format!("{label}const char *{id}(void) {{\n    return {value};\n}}\n"),
+        "csharp" => format!(
+            "{label}public class Sample {{\n    public void {id}() {{\n        var value = {value};\n    }}\n}}\n"
+        ),
         "typescript" => {
             format!("{label}export function {id}(): string {{\n    return {value};\n}}\n")
         }

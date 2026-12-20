@@ -2,6 +2,9 @@ use std::path::Path;
 
 use rstest::rstest;
 
+const CS_ACCESS: &str =
+    "internal class C {public void M(){} private void P(){}} class D {public class E{}}";
+
 fn digest(file: &str, source: &str, name: &str) -> String {
     ael_langs::builtins()
         .extract_symbols(Path::new(file), source)
@@ -35,6 +38,23 @@ fn java_unnamed_package_has_no_module_anchor() {
     assert_eq!(spans[0].canonical_name(), "A");
     assert!(spans[0].canonical_name_eq("A"));
     assert!(!spans[0].canonical_name_eq("::A"));
+}
+
+#[rstest]
+#[case("app.cs", ("class C {static int x=1,y=2;}", "class C {static int x=1,y=3;}"))]
+fn siblings(#[case] file: &str, #[case] pair: (&str, &str)) {
+    assert_eq!(digest(file, pair.0, "x"), digest(file, pair.1, "x"));
+    assert_ne!(digest(file, pair.0, "y"), digest(file, pair.1, "y"));
+}
+
+#[test]
+fn csharp_member_access() {
+    let spans = ael_langs::builtins().extract_symbols(Path::new("app.cs"), CS_ACCESS);
+    for name in "C C::M D D::E C::P".split_whitespace() {
+        let s = spans.iter().find(|s| s.qualified == name).unwrap();
+        assert!(!s.is_public(), "{name}");
+        assert_eq!(s.is_restricted(), name != "C::P");
+    }
 }
 
 #[rstest]

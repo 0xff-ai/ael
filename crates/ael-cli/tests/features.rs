@@ -39,6 +39,9 @@ fn features_with_and_without_workspace() {
         let sol = rows.iter().find(|r| r["id"] == "lang:solidity").unwrap();
         assert_eq!(sol["maturity"], "experimental");
         assert_eq!(sol["default_enabled"], false);
+        let cs = rows.iter().find(|r| r["id"] == "lang:csharp").unwrap();
+        assert_eq!(cs["maturity"], "experimental");
+        assert_eq!(cs["default_enabled"], false);
         assert_eq!(rows.last().unwrap()["id"], "pack:security");
         assert_eq!(rows.last().unwrap()["enabled"], security);
     };
