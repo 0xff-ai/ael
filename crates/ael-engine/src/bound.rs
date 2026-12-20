@@ -625,7 +625,7 @@ impl<'a> BoundWorkspace<'a> {
                 .index
                 .file(file)
                 .iter()
-                .filter(|span| span.is_public_declaration())
+                .filter(|span| span.is_production() && span.is_public_declaration())
             {
                 coverage.total_public_symbols += 1;
                 if module_owned || self.has_concrete_owner(span) {

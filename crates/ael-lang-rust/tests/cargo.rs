@@ -86,7 +86,7 @@ fn custom_library() {
     i.insert(root, "pub mod inner; pub struct Root;");
     i.insert(inner, "use super::Root; pub struct Token;");
     i.insert("crates/shared/src/lib.rs", "pub struct Root;");
-    for path in ["src/main.rs", "tests/check.rs", "examples/demo.rs"] {
+    for path in ["src/main.rs", "tests/check.rs"] {
         let file = format!("crates/app/{path}");
         i.insert(&file, "use shared::Root; use shared::inner::Token;");
         let got: Vec<_> = if path.starts_with("src/") {
@@ -99,6 +99,10 @@ fn custom_library() {
         };
         assert_eq!(got, [vec![root], vec![inner]]);
     }
+    let example = "crates/app/examples/demo.rs";
+    i.insert(example, "use shared::Root; use shared::inner::Token;");
+    assert!(!i.contains_file(example));
+    assert!(i.file_verification_imports(example).is_empty());
     assert_eq!(targets(&i, inner), [vec![root]]);
     let manifest = "crates/secret/Cargo.toml";
     i.insert("crates/secret/inner.rs", TOKEN);
@@ -570,7 +574,7 @@ mod suite {
             ("src/tx/secret.rs", "pub struct Secret;"),
             ("src/other/unused.rs", "pub struct Unused;"),
         ]);
-        glob.insert_verification_only(
+        glob.insert_test(
             "src/facade/mod.rs",
             "pub use crate::tx::secret::Secret; pub use crate::other::unused::Unused;",
         );
@@ -666,7 +670,11 @@ mod suite {
     #[app::test] fn helper(){call!(hidden /* a */ :: run());}"##;
         let spans = REGISTRY.extract_symbols("lib.rs".as_ref(), src);
         assert!(spans.iter().any(|s| s.name == "leak" && s.is_public()));
-        assert!(!spans.iter().any(|s| s.name == "crate::gated::run"));
+        let gated = spans
+            .iter()
+            .find(|s| s.name == "crate::gated::run")
+            .expect("cfg(test) inline path remains tagged for generic filtering");
+        assert_eq!(gated.role(), ael_ast::Role::Test);
         assert!(spans.iter().any(|s| s.name == "hidden::run"));
     }
 

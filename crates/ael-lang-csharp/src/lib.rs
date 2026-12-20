@@ -2,7 +2,7 @@
 
 use ael_ast::RepoPath;
 use ael_ast::core::{self, LanguageMeta, ModelViews};
-use ael_ast::resolve::{ResolutionOutcome, Tier};
+use ael_ast::resolve::{ResolutionOutcome, Role};
 use std::path::Path;
 use std::sync::LazyLock;
 
@@ -25,10 +25,10 @@ fn is_csharp_test_path(path: &str) -> bool {
     let name = norm.rsplit('/').next().unwrap_or(&norm);
     name.ends_with("Test.cs")
         || name.ends_with("Tests.cs")
-        || norm
-            .rsplit('/')
-            .skip(1)
-            .any(|dir| matches!(dir, "tests" | "test"))
+        || name.ends_with("Bench.cs")
+        || name.ends_with("Benchmark.cs")
+        || name.ends_with("Benchmarks.cs")
+        || ael_ast::paths::has_dir_segment(&norm, &["tests", "test", "benches", "bench"])
 }
 
 pub static META: LanguageMeta = LanguageMeta {
@@ -140,7 +140,14 @@ fn extract(
                         file_namespace.clone_from(&full);
                     }
                     let leaf = local.path.rsplit("::").next().unwrap();
-                    out.push_module(node, scope.namespace, leaf, full.clone(), true);
+                    out.push_module(
+                        node,
+                        scope.namespace,
+                        leaf,
+                        full.clone(),
+                        true,
+                        Role::Production,
+                    );
                     providers.push(full);
                 }
                 return;
@@ -354,11 +361,14 @@ impl core::Language for CSharpLang {
         }
     }
 
-    fn classify_path(&self, path: &RepoPath, _models: &ModelViews<'_>) -> Tier {
-        if is_csharp_test_path(path.as_str()) {
-            Tier::VerificationOnly
+    fn classify_path(&self, path: &RepoPath, _models: &ModelViews<'_>) -> Role {
+        let p = path.as_str();
+        if is_csharp_test_path(p) {
+            Role::Test
+        } else if ael_ast::paths::has_dir_segment(p, &["examples", "example"]) {
+            Role::Irrelevant
         } else {
-            Tier::Production
+            Role::Production
         }
     }
 
@@ -409,11 +419,11 @@ impl core::Language for CSharpLang {
         ImportResolution::files_or_external(files.iter().cloned(), external).into()
     }
 
-    fn insert(&self, state: &mut Self::State, file: &RepoPath, _: Tier, data: &Self::FileData) {
+    fn insert(&self, state: &mut Self::State, file: &RepoPath, _: Role, data: &Self::FileData) {
         state.insert(file, data.clone());
     }
 
-    fn remove(&self, state: &mut Self::State, file: &RepoPath, _: Tier, _: &Self::FileData) {
+    fn remove(&self, state: &mut Self::State, file: &RepoPath, _: Role, _: &Self::FileData) {
         state.remove(file);
     }
 }

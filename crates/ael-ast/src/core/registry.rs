@@ -15,7 +15,7 @@ use crate::model::{
     LabelSpan, LanguageCapabilities, LanguageMaturity, SourceRootHint, SymbolSpan, TypeOnlyOrigin,
 };
 use crate::query::{extract_comment_labels_from_tree, parse_tree};
-use crate::resolve::{FileFlags, LowerIssue, ResolutionOutcome, Tier};
+use crate::resolve::{FileFlags, LowerIssue, ResolutionOutcome, Role};
 
 /// Static descriptor for a language pack.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -120,12 +120,12 @@ pub struct SlotCx<'a> {
 
 pub(crate) trait LangSlot: Send + Sync {
     fn clone_box(&self) -> Box<dyn LangSlot>;
-    fn insert(&mut self, file: &RepoPath, tier: Tier, data: &Arc<dyn Any + Send + Sync>);
+    fn insert(&mut self, file: &RepoPath, role: Role, data: &Arc<dyn Any + Send + Sync>);
     fn remove(&mut self, file: &RepoPath);
     fn invalidate(&mut self);
     fn as_any(&self) -> &dyn Any;
     fn same(&self, other: &dyn LangSlot) -> bool;
-    fn classify_path(&self, path: &RepoPath, models: ModelViews<'_>) -> Tier;
+    fn classify_path(&self, path: &RepoPath, models: ModelViews<'_>) -> Role;
     fn sibling_test_paths(&self, path: &RepoPath) -> Vec<String>;
     fn suggested_ignore(&self, path: &RepoPath, models: ModelViews<'_>) -> Option<String>;
     fn impact_since(
@@ -161,7 +161,7 @@ impl Clone for Box<dyn LangSlot> {
 struct TypedSlot<L: Language> {
     lang: Arc<L>,
     state: L::State,
-    data: BTreeMap<RepoPath, (Tier, Arc<L::FileData>)>,
+    data: BTreeMap<RepoPath, (Role, Arc<L::FileData>)>,
 }
 
 impl<L: Language> TypedSlot<L> {
@@ -194,7 +194,7 @@ impl<L: Language> LangSlot for TypedSlot<L> {
         })
     }
 
-    fn insert(&mut self, file: &RepoPath, tier: Tier, data: &Arc<dyn Any + Send + Sync>) {
+    fn insert(&mut self, file: &RepoPath, role: Role, data: &Arc<dyn Any + Send + Sync>) {
         self.remove(file);
         let typed = Arc::clone(data)
             .downcast::<L::FileData>()
@@ -204,13 +204,13 @@ impl<L: Language> LangSlot for TypedSlot<L> {
                     self.lang.meta().id
                 )
             });
-        self.lang.insert(&mut self.state, file, tier, &typed);
-        self.data.insert(file.clone(), (tier, typed));
+        self.lang.insert(&mut self.state, file, role, &typed);
+        self.data.insert(file.clone(), (role, typed));
     }
 
     fn remove(&mut self, file: &RepoPath) {
-        if let Some((tier, data)) = self.data.remove(file) {
-            self.lang.remove(&mut self.state, file, tier, &data);
+        if let Some((role, data)) = self.data.remove(file) {
+            self.lang.remove(&mut self.state, file, role, &data);
         }
     }
 
@@ -236,7 +236,7 @@ impl<L: Language> LangSlot for TypedSlot<L> {
                 })
     }
 
-    fn classify_path(&self, path: &RepoPath, models: ModelViews<'_>) -> Tier {
+    fn classify_path(&self, path: &RepoPath, models: ModelViews<'_>) -> Role {
         self.lang.classify_path(path, &models)
     }
 
@@ -299,7 +299,7 @@ trait LangEntry: Send + Sync {
     fn meta(&self) -> &'static LanguageMeta;
     fn models(&self) -> &'static [ProjectModelId];
     fn watches_provider(&self, provider: Option<LanguageId>) -> bool;
-    fn classify_path(&self, path: &RepoPath, models: ModelViews<'_>) -> Tier;
+    fn classify_path(&self, path: &RepoPath, models: ModelViews<'_>) -> Role;
     fn sibling_test_paths(&self, path: &RepoPath) -> Vec<String>;
     fn suggests_ignores(&self) -> bool;
     fn parse(&self, file: &RepoPath, bytes: &[u8]) -> ParsedFile;
@@ -320,7 +320,7 @@ impl<L: Language> LangEntry for TypedEntry<L> {
     fn watches_provider(&self, provider: Option<LanguageId>) -> bool {
         self.0.watches_provider(provider)
     }
-    fn classify_path(&self, path: &RepoPath, models: ModelViews<'_>) -> Tier {
+    fn classify_path(&self, path: &RepoPath, models: ModelViews<'_>) -> Role {
         self.0.classify_path(path, &models)
     }
     fn sibling_test_paths(&self, path: &RepoPath) -> Vec<String> {
@@ -400,7 +400,7 @@ fn lower_file<L: Language + ?Sized>(lang: &L, file: &RepoPath, bytes: &[u8]) -> 
     let meta = lang.meta();
     let source = String::from_utf8_lossy(bytes);
     let path = Path::new(file.as_str());
-    let mut flags = if lang.classify_path(file, &ModelViews::empty()) == Tier::VerificationOnly {
+    let mut flags = if lang.classify_path(file, &ModelViews::empty()) == Role::Test {
         FileFlags::TEST
     } else {
         FileFlags::EMPTY
@@ -633,14 +633,14 @@ impl Registry {
         let norm = crate::normalize_repo_path(file);
         let repo_path = RepoPath::new(&norm);
         let models = ModelViews::new(&self.models);
-        if self
+        match self
             .entries
             .get(&meta.id)
-            .is_some_and(|e| e.classify_path(&repo_path, models) == Tier::VerificationOnly)
+            .map_or(Role::Production, |e| e.classify_path(&repo_path, models))
         {
-            crate::RepoFileKind::Test(meta.id)
-        } else {
-            crate::RepoFileKind::Source(meta.id)
+            Role::Production => crate::RepoFileKind::Source(meta.id),
+            Role::Test => crate::RepoFileKind::Test(meta.id),
+            Role::Irrelevant => crate::RepoFileKind::Irrelevant(meta.id),
         }
     }
 

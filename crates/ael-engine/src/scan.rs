@@ -181,7 +181,7 @@ pub fn scan_summary(root: &Path) -> anyhow::Result<ScanSummary> {
     let symbol_count = index
         .spans()
         .iter()
-        .filter(|span| !span.is_import() && !span.is_module())
+        .filter(|span| span.is_production() && !span.is_import() && !span.is_module())
         .count();
     let directory_count = directories.len();
     let mut top: Vec<_> = directories
@@ -449,6 +449,7 @@ impl<'a> ScanScope<'a> {
         self.index.spans().iter().filter(move |span| {
             let file = span.file.as_str();
             self.set.contains(file)
+                && span.is_production()
                 && !span.is_test()
                 && !self.index.is_generated(file)
                 && (span.is_public_declaration()
@@ -1168,8 +1169,8 @@ mod tests {
     fn sibling_discovery_uses_index_membership_even_for_empty_test_files() {
         let mut index = ael_langs::builtins().new_index();
         index.insert("pkg/example.ts", "");
-        index.insert_verification_only("pkg/example.test.ts", "");
-        index.insert_verification_only("other/example.spec.ts", "");
+        index.insert_test("pkg/example.test.ts", "");
+        index.insert_test("other/example.spec.ts", "");
         assert_eq!(
             sibling_test_files(&index, "pkg/example.ts"),
             ["pkg/example.test.ts"]
@@ -1198,7 +1199,7 @@ mod nested {
         )
         .write("src/types.rs", "pub enum Mode { On, Off }");
         let mut index = ael_langs::builtins().build_index(repo.root(), &[]);
-        index.insert_verification_only("src/docs/mod.rs", "pub fn read() {}");
+        index.insert_test("src/docs/mod.rs", "pub fn read() {}");
         let scan = RepoScan::from_index(&index);
         assert_eq!(
             scan.external_imports.items[0].imports,

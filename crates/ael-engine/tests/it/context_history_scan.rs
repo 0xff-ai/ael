@@ -654,6 +654,8 @@ fn init_seeds_fixture_generated_and_extra_ignores_but_keeps_barrels_owned() {
         "src/app.ts",
         "src/adapter/bun/index.ts",
         "src/adapter/types.ts",
+        // Tool configs are classified as Role::Irrelevant instead of auto-ignored.
+        "vite.config.ts",
     ] {
         assert!(!filter.is_ignored(kept), "{kept} in {ignores:?}");
     }
@@ -662,7 +664,6 @@ fn init_seeds_fixture_generated_and_extra_ignores_but_keeps_barrels_owned() {
         "src/adapter/fixtures/data.ts",
         "src/types.d.ts",
         "fixtures/sample.ts",
-        "vite.config.ts",
     ] {
         assert!(filter.is_ignored(ignored), "{ignored} in {ignores:?}");
     }

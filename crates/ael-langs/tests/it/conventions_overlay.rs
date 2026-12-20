@@ -1,6 +1,6 @@
 use ael_ast::{
     project_model::{LoadInput, ManifestPattern},
-    resolve::Tier,
+    resolve::Role,
     *,
 };
 use std::path::Path;
@@ -41,18 +41,18 @@ impl Language for CountingRust {
     fn models(&self) -> &'static [ProjectModelId] {
         &[MODEL]
     }
-    fn classify_path(&self, path: &RepoPath, models: &ModelViews<'_>) -> Tier {
+    fn classify_path(&self, path: &RepoPath, models: &ModelViews<'_>) -> Role {
         let Some(layout) = models.get::<Layout>() else {
-            return Tier::Production;
+            return Role::Production;
         };
         if layout
             .data
             .iter()
             .any(|pat| ael_ast::glob_matches(pat, path.as_str()))
         {
-            Tier::VerificationOnly
+            Role::Test
         } else {
-            Tier::Production
+            Role::Production
         }
     }
     fn grammar(&self, _: &Path) -> tree_sitter::Language {
@@ -64,7 +64,7 @@ impl Language for CountingRust {
     }
 }
 #[test]
-fn layout_replays_cached_tiers_without_parsing() {
+fn layout_replays_cached_roles_without_parsing() {
     let rust = ael_langs::builtins()
         .languages()
         .find(|m| m.id.as_str() == "rust")
@@ -75,12 +75,12 @@ fn layout_replays_cached_tiers_without_parsing() {
     let mut index = SymbolIndex::new(Box::leak(Box::new(b.build())));
     let file = "qa/example.rs";
     index.insert(file, "");
-    index.insert_verification_only("qa/fixed.rs", "");
+    index.insert_test("qa/fixed.rs", "");
     let before = index.clone();
     for dir in ["qa", "other", "qa"] {
         index.insert("layout", dir);
         assert_eq!(index.contains_file(file), dir != "qa");
-        assert_eq!(index.tier("qa/fixed.rs"), Some(Tier::VerificationOnly));
+        assert_eq!(index.role("qa/fixed.rs"), Some(Role::Test));
     }
     index.remove_file("layout");
     assert!(index.contains_file(file) && before.contains_file(file));

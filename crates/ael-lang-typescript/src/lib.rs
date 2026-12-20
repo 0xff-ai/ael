@@ -24,7 +24,7 @@ use ael_ast::paths::{
     dir_of, enclosing_dirs, nearest_ancestor, normalize_rel_path, normalize_repo_path,
 };
 use ael_ast::query::{DeclSpec, NodeExt, SpanBuilder, hash_token, path_module_parts, strip_quotes};
-use ael_ast::resolve::{LookupMode, ResolutionIssue, ResolutionOutcome, Tier};
+use ael_ast::resolve::{LookupMode, ResolutionIssue, ResolutionOutcome, Role};
 use ael_project_npm::{self as shared_npm, NPM_MODEL_ID, NpmModel};
 
 use ts_resolver::TsWorkspaceResolver;
@@ -1928,11 +1928,26 @@ const TS_TOOL_CONFIG_STEMS: &[&str] = &[
     "playwright.config",
     "eslint.config",
     ".eslintrc",
+    "hardhat.config",
 ];
 
 fn is_ts_path(path: &str) -> bool {
     path.rsplit_once('.')
         .is_some_and(|(_, ext)| META.extensions.iter().any(|e| e.eq_ignore_ascii_case(ext)))
+}
+
+fn is_ts_irrelevant_path(path: &str) -> bool {
+    let norm = ael_ast::normalize_repo_path(path);
+    if !is_ts_path(&norm) {
+        return false;
+    }
+    let name = norm.rsplit('/').next().unwrap_or(&norm);
+    let stem = name.rsplit_once('.').map_or(name, |(s, _)| s);
+    if stem.ends_with(".stories") {
+        return true;
+    }
+    name.rsplit_once('.')
+        .is_some_and(|(stem, _)| TS_TOOL_CONFIG_STEMS.contains(&stem))
 }
 
 fn is_ts_test_path(path: &str) -> bool {
@@ -1944,10 +1959,7 @@ fn is_ts_test_path(path: &str) -> bool {
     let stem = name.rsplit_once('.').map_or(name, |(s, _)| s);
     stem.ends_with(".test")
         || stem.ends_with(".spec")
-        || norm
-            .rsplit('/')
-            .skip(1)
-            .any(|dir| matches!(dir, "__tests__" | "e2e" | "tests"))
+        || ael_ast::paths::has_dir_segment(&norm, &["__tests__", "e2e", "tests"])
 }
 
 pub static META: LanguageMeta = LanguageMeta {
@@ -1989,11 +2001,14 @@ impl core::Language for TypeScriptLang {
         &[NPM_MODEL_ID]
     }
 
-    fn classify_path(&self, path: &RepoPath, _models: &ModelViews<'_>) -> Tier {
-        if is_ts_test_path(path.as_str()) {
-            Tier::VerificationOnly
+    fn classify_path(&self, path: &RepoPath, _models: &ModelViews<'_>) -> Role {
+        let path = path.as_str();
+        if is_ts_test_path(path) {
+            Role::Test
+        } else if is_ts_irrelevant_path(path) {
+            Role::Irrelevant
         } else {
-            Tier::Production
+            Role::Production
         }
     }
 
@@ -2024,11 +2039,6 @@ impl core::Language for TypeScriptLang {
         }
         let name = p.rsplit('/').next().unwrap_or(p);
         if TS_DECLARATION_SUFFIXES.iter().any(|s| name.ends_with(s)) {
-            return Some(ael_ast::escape_glob_path(p));
-        }
-        if let Some((stem, _)) = name.rsplit_once('.')
-            && TS_TOOL_CONFIG_STEMS.contains(&stem)
-        {
             return Some(ael_ast::escape_glob_path(p));
         }
         None
@@ -2096,11 +2106,11 @@ impl core::Language for TypeScriptLang {
         extracted
     }
 
-    fn insert(&self, state: &mut TypeScriptState, _: &RepoPath, _: Tier, _: &TypeScriptModule) {
+    fn insert(&self, state: &mut TypeScriptState, _: &RepoPath, _: Role, _: &TypeScriptModule) {
         state.ts_resolver.take();
     }
 
-    fn remove(&self, state: &mut TypeScriptState, _: &RepoPath, _: Tier, _: &TypeScriptModule) {
+    fn remove(&self, state: &mut TypeScriptState, _: &RepoPath, _: Role, _: &TypeScriptModule) {
         state.ts_resolver.take();
     }
 

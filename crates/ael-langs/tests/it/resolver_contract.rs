@@ -1,6 +1,6 @@
 use crate::support;
 use ael_ast::{
-    resolve::{FileFlags, Tier},
+    resolve::{FileFlags, Role},
     *,
 };
 use rstest::rstest;
@@ -17,7 +17,7 @@ fn intrinsic_flags(#[case] file: &str, #[case] expected: FileFlags) {
 }
 
 #[test]
-fn lower_once_keeps_labels_and_declaration_identity_across_tiers() {
+fn lower_once_keeps_labels_and_declaration_identity_across_roles() {
     let path = RepoPath::new("src/lib.rs");
     let source = b"// @ael-label example\npub fn run() {}";
     let lowered = ael_langs::builtins().lower(&path, source).unwrap();
@@ -28,22 +28,22 @@ fn lower_once_keeps_labels_and_declaration_identity_across_tiers() {
     assert!(decl.parts.is_empty());
     assert_eq!(lowered.labels.len(), 1);
     let mut index = ael_langs::builtins().new_index();
-    index.insert_lowered(lowered.clone(), Tier::VerificationOnly);
+    index.insert_lowered(lowered.clone(), Role::Test);
     assert!(!index.contains_file(&path));
     assert!(index.labels().is_empty());
     assert_eq!(
         index.file_verification_spans(&path),
         std::slice::from_ref(span)
     );
-    index.insert_lowered(lowered.clone(), Tier::Production);
+    index.insert_lowered(lowered.clone(), Role::Production);
     assert_eq!(index.labels(), lowered.labels.as_ref());
 
     let excluded = ael_langs::builtins().config_from_exclude_patterns(&["src/**".into()]);
     let mut excluded_index =
         SymbolIndex::for_checkout(std::path::Path::new("."), &excluded, ael_langs::builtins());
-    excluded_index.insert_lowered(lowered.clone(), Tier::Production);
-    excluded_index.insert_lowered(lowered, Tier::VerificationOnly);
-    assert_eq!(excluded_index.tier(&path), None);
+    excluded_index.insert_lowered(lowered.clone(), Role::Production);
+    excluded_index.insert_lowered(lowered, Role::Test);
+    assert_eq!(excluded_index.role(&path), None);
     assert!(excluded_index.labels().is_empty());
 }
 
@@ -60,15 +60,15 @@ fn cached_lowering_respects_checkout_selection() {
         SymbolIndex::for_checkout(std::path::Path::new("."), &config, ael_langs::builtins());
     let path = RepoPath::new("app.py");
     assert!(!index.is_enabled_source(&path));
-    for tier in [Tier::Production, Tier::VerificationOnly] {
+    for role in [Role::Production, Role::Test] {
         index.insert_lowered(
             ael_langs::builtins()
                 .lower(&path, b"def run(): pass\n")
                 .unwrap(),
-            tier,
+            role,
         );
     }
-    assert_eq!(index.tier(&path), None);
+    assert_eq!(index.role(&path), None);
 }
 
 #[test]

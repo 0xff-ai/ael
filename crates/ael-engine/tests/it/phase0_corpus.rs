@@ -51,7 +51,12 @@ fn evidence(e: &mut Engine, b: &GitRev) -> Evidence {
     let graph = &e.cached_workspace().unwrap().graph;
     let bound = BoundWorkspace::new(e.repo_root(), graph, e.cached_index().unwrap());
     let mut edges = vec![];
-    for s in bound.index().spans().iter().filter(|s| s.is_import()) {
+    for s in bound
+        .index()
+        .spans()
+        .iter()
+        .filter(|s| s.is_import() && s.is_production())
+    {
         for k in bound.import_components(s).into_keys() {
             edges.push((s.file.to_string(), s.start_line(), k.clone()));
         }

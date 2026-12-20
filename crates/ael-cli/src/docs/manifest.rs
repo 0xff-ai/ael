@@ -49,7 +49,7 @@ The first match wins. Use repository-relative directories with `/` separators an
 
 These directories are never indexed, at any depth: {excluded_dirs}.
 
-Each enabled language pack classifies its own test and non-production files (for example `*_test.go`, `*.test.ts`, `*.t.sol`, or Cargo crate-root `tests/`, `benches/`, and `examples/` targets). Those files are left out of production ownership but stay indexed for verifier symbols in `impl.Bind.verified_by`.
+Each enabled language pack classifies files into three roles: production source, tests (including benchmarks such as `*_test.go`, `*.test.ts`, `*.t.sol`, and Cargo crate-root `tests/` or `benches/` targets), and irrelevant non-production files (such as Cargo `examples/`, TypeScript `*.stories.*` and tool configs, or Foundry `script/`). Tests stay indexed for verifier symbols in `impl.Bind.verified_by` but are exempt from ownership and drift; irrelevant files are not indexed and are neither owned production code nor test/verifier candidates.
 
 ## Globs & barrel files
 

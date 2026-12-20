@@ -430,7 +430,7 @@ impl LiveCache {
             .clone()
     }
 
-    /// Count verification-only source inputs, including files with no declarations.
+    /// Count non-production source inputs (test and irrelevant files), including files with no declarations.
     pub(super) fn ignored_source_count(&self) -> usize {
         let live = self.index.as_ref().expect("live index loaded");
         live.index
@@ -438,8 +438,10 @@ impl LiveCache {
             .keys()
             .filter(|file| {
                 live.index.is_enabled_source(file)
-                    && ael_ast::CoreFileView::tier(live.index.as_ref(), file)
-                        == Some(ael_ast::resolve::Tier::VerificationOnly)
+                    && matches!(
+                        ael_ast::CoreFileView::role(live.index.as_ref(), file),
+                        Some(ael_ast::resolve::Role::Test | ael_ast::resolve::Role::Irrelevant)
+                    )
             })
             .count()
     }

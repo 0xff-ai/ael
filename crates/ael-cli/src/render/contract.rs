@@ -135,7 +135,9 @@ impl ContractTemplate<'_> {
         match self.contract.ownership {
             OwnershipOutcome::UnownedWillFail => "unowned",
             OwnershipOutcome::Ignored => "ignored",
-            OwnershipOutcome::Test | OwnershipOutcome::NonSource => "ownership not required",
+            OwnershipOutcome::Test | OwnershipOutcome::Irrelevant | OwnershipOutcome::NonSource => {
+                "ownership not required"
+            }
             OwnershipOutcome::Directory => "no matching owner",
             OwnershipOutcome::SourceUnavailable => "source unavailable",
             OwnershipOutcome::Owned => unreachable!("owned paths have a primary owner"),

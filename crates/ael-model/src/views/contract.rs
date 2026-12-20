@@ -111,6 +111,7 @@ pub enum OwnershipOutcome {
     UnownedWillFail,
     Ignored,
     Test,
+    Irrelevant,
     NonSource,
     Directory,
     SourceUnavailable,
@@ -212,6 +213,7 @@ pub enum FileKind {
     Directory,
     Source,
     Test,
+    Irrelevant,
     Other,
 }
 
@@ -543,7 +545,7 @@ impl BoundVerifierDto {
         direct: impl FnOnce() -> Vec<Self>,
         at_path: impl FnOnce() -> Vec<Self>,
     ) -> Vec<Self> {
-        let mut attached = if kind == FileKind::Test {
+        let mut attached = if matches!(kind, FileKind::Test | FileKind::Irrelevant) {
             Vec::new()
         } else {
             direct()
@@ -603,6 +605,7 @@ pub enum ContractNoteCode {
     Unowned,
     SourceUnavailable,
     TestsNotBoundaryChecked,
+    IrrelevantFile,
     SiblingComponentNotMatched,
     IgnoredFile,
 }

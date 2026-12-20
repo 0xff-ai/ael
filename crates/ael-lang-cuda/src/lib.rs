@@ -4,7 +4,7 @@ use ael_ast::{
     RepoPath,
     core::{self, LanguageMeta, ModelViews},
     model::{LanguageCapabilities, LanguageMaturity},
-    resolve::Tier,
+    resolve::Role,
 };
 
 use std::path::Path;
@@ -26,10 +26,7 @@ fn is_cuda_test_path(path: &str) -> bool {
         || stem.starts_with("bench_")
         || stem.ends_with("_test")
         || stem.ends_with("_bench")
-        || norm
-            .rsplit('/')
-            .skip(1)
-            .any(|dir| matches!(dir, "tests" | "test" | "benches" | "bench"))
+        || ael_ast::paths::has_dir_segment(&norm, &["tests", "test", "benches", "bench"])
 }
 
 pub static META: LanguageMeta = LanguageMeta {
@@ -182,7 +179,7 @@ fn extract(
                     DeclSpec::new(node, DeclKind::Function, name)
                         .qualified(qualify(&scope.prefix, name))
                         .public(scope.public)
-                        .test(is_test)
+                        .test(is_test || name.starts_with("test_") || name.starts_with("bench_"))
                         .definition(node.kind() == "function_definition")
                         .signature(signature),
                 );
@@ -207,11 +204,14 @@ impl core::Language for CudaLang {
         }
     }
 
-    fn classify_path(&self, path: &RepoPath, _models: &ModelViews<'_>) -> Tier {
-        if is_cuda_test_path(path.as_str()) {
-            Tier::VerificationOnly
+    fn classify_path(&self, path: &RepoPath, _models: &ModelViews<'_>) -> Role {
+        let p = path.as_str();
+        if is_cuda_test_path(p) {
+            Role::Test
+        } else if ael_ast::paths::has_dir_segment(p, &["examples", "example"]) {
+            Role::Irrelevant
         } else {
-            Tier::Production
+            Role::Production
         }
     }
 

@@ -441,6 +441,6 @@ fn auto_ignores() {
         repo.write(file, "");
     }
     let actual = collect_auto_ignores(repo.root(), &[" extra/** ".into()]).unwrap();
-    let expected = "api.d.mts extra/** src/generated/** ui/vite.config.js";
+    let expected = "api.d.mts extra/** src/generated/**";
     assert!(actual.iter().eq(expected.split_whitespace()), "{actual:?}");
 }

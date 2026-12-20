@@ -288,17 +288,17 @@ fn verification_target_anchor_matrix() {
     let rust = "tests/test_mod.rs";
     let wal = "tests/wal.rs";
     let mut i = ael_langs::builtins().new_index();
-    i.insert_verification_only(
+    i.insert_test(
         py,
         "def test_login(): pass\nclass AuthTestCase:\n def test_token_expiry(self): pass",
     );
-    i.insert_verification_only(
+    i.insert_test(
         ts,
         "export class AuthSuite { test_rejects_expired(): void {} }",
     );
-    i.insert_verification_only(go, "package pkg\nfunc TestServerHandle() {}");
-    i.insert_verification_only(rust, "#[test]\nfn test_rs() {}");
-    i.insert_verification_only(wal, "#[test]\nfn test_wal() {}");
+    i.insert_test(go, "package pkg\nfunc TestServerHandle() {}");
+    i.insert_test(rust, "#[test]\nfn test_rs() {}");
+    i.insert_test(wal, "#[test]\nfn test_wal() {}");
     let hits = pairs![
         (py,"tests::test_auth::test_login") => ("test_login","test_auth.test_login test_auth::test_login"),
         (py,"tests::test_auth::AuthTestCase::test_token_expiry") =>

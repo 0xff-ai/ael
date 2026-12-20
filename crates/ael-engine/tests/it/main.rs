@@ -17,6 +17,7 @@ mod session_and_security;
 mod solidity;
 mod source_set_git;
 mod stateful_engine;
+mod symbol_roles;
 
 use std::collections::BTreeSet;
 
@@ -28,6 +29,15 @@ pub use assertions::{DiagLike, assert_diag, assert_no_rule};
 
 fn open_engine(repo: &TestRepo) -> ael_engine::Engine {
     ael_engine::Engine::new(ael_engine::EngineConfig::new(repo.root())).unwrap()
+}
+
+pub fn fixture_repo(rel: &str) -> TestRepo {
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures")
+        .join(rel);
+    let repo = TestRepo::new();
+    repo.copy_dir(&dir);
+    repo
 }
 
 fn snapshots(head: GitRev) -> [ael_engine::DiffTarget; 2] {

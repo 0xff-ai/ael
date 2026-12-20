@@ -2,7 +2,7 @@
 
 use ael_ast::RepoPath;
 use ael_ast::core::{self, LanguageMeta, ModelViews};
-use ael_ast::resolve::{ResolutionOutcome, Tier};
+use ael_ast::resolve::{ResolutionOutcome, Role};
 use std::path::Path;
 use std::sync::LazyLock;
 
@@ -22,11 +22,10 @@ fn is_gdscript_test_path(path: &str) -> bool {
     let name = norm.rsplit('/').next().unwrap_or(&norm);
     let stem = name.rsplit_once('.').map_or(name, |(s, _)| s);
     stem.starts_with("test_")
+        || stem.starts_with("bench_")
         || stem.ends_with("_test")
-        || norm
-            .rsplit('/')
-            .skip(1)
-            .any(|dir| matches!(dir, "tests" | "test"))
+        || stem.ends_with("_bench")
+        || ael_ast::paths::has_dir_segment(&norm, &["tests", "test", "benches", "bench"])
 }
 
 pub static META: LanguageMeta = LanguageMeta {
@@ -160,7 +159,10 @@ fn extract(
             DeclSpec::new(node, kind, name)
                 .qualified(names.join("::"))
                 .public(!name.starts_with('_'))
-                .test(tag == "function" && (test_file || name.starts_with("test_")))
+                .test(
+                    tag == "function"
+                        && (test_file || name.starts_with("test_") || name.starts_with("bench_")),
+                )
                 .signature(signature),
         );
     });
@@ -186,11 +188,14 @@ impl core::Language for GdScriptLang {
         }
     }
 
-    fn classify_path(&self, path: &RepoPath, _models: &ModelViews<'_>) -> Tier {
-        if is_gdscript_test_path(path.as_str()) {
-            Tier::VerificationOnly
+    fn classify_path(&self, path: &RepoPath, _models: &ModelViews<'_>) -> Role {
+        let p = path.as_str();
+        if is_gdscript_test_path(p) {
+            Role::Test
+        } else if ael_ast::paths::has_dir_segment(p, &["examples", "example"]) {
+            Role::Irrelevant
         } else {
-            Tier::Production
+            Role::Production
         }
     }
 
@@ -250,11 +255,11 @@ impl core::Language for GdScriptLang {
         true
     }
 
-    fn insert(&self, state: &mut Self::State, file: &RepoPath, _: Tier, data: &Self::FileData) {
+    fn insert(&self, state: &mut Self::State, file: &RepoPath, _: Role, data: &Self::FileData) {
         state.insert(file, data.clone());
     }
 
-    fn remove(&self, state: &mut Self::State, file: &RepoPath, _: Tier, _: &Self::FileData) {
+    fn remove(&self, state: &mut Self::State, file: &RepoPath, _: Role, _: &Self::FileData) {
         state.remove(file);
     }
 }

@@ -778,11 +778,11 @@ fn working_tree_dirty_lines_reports_modified_and_ignores_untracked_and_deleted()
 #[test]
 fn verification_symbol_ref_resolves_callable_methods() {
     let mut index = ael_langs::builtins().new_index();
-    index.insert_verification_only(
+    index.insert_test(
         "tests/test_core.py",
         "\nimport unittest\n\nclass CoreTestCase(unittest.TestCase):\n    def test_alpha(self):\n        pass\n",
     );
-    index.insert_verification_only("tests/consts.rs", "pub const THRESHOLD: usize = 42;\n");
+    index.insert_test("tests/consts.rs", "pub const THRESHOLD: usize = 42;\n");
 
     let method = SymbolRef::in_file("CoreTestCase::test_alpha", "tests/test_core.py");
     let (res, matches) = AnchorResolution::resolve_verification(&index, &method);

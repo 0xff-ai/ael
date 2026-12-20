@@ -3,7 +3,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 
-use ael_ast::{IgnoreFilter, LabelSpan, SymbolIndex, SymbolSpan};
+use ael_ast::{IgnoreFilter, LabelSpan, Role, SymbolIndex, SymbolSpan};
 use ael_model::{
     CURRENT_PIN_SCHEME, Diagnostic, EdgeRel, EntityKey, Graph, Pinfile, PinnedSignature, Rule,
     Severity, SourceLoc,
@@ -73,7 +73,9 @@ impl<'a> ChangeEvidence<'a> {
         let before = before_bound.index();
         let after = after_bound.index();
         let in_scope = |file: &str| {
-            after.is_enabled_source(file) && !after.is_test_file(file) && !ignore.is_ignored(file)
+            after.is_enabled_source(file)
+                && after.classify_path(file) == Role::Production
+                && !ignore.is_ignored(file)
         };
         let mut routing_affected = after.routing_affected(before, &raw);
 
@@ -401,10 +403,9 @@ impl<'a> BoundWorkspace<'a> {
             }
             let forbids = graph.component_forbids(source);
             let mut reported = BTreeSet::new();
-            for span in spans
-                .iter()
-                .filter(|span| span.is_import() && span.span.intersects(lines))
-            {
+            for span in spans.iter().filter(|span| {
+                span.is_import() && span.is_production() && span.span.intersects(lines)
+            }) {
                 for (target, precedence) in self.import_components(span) {
                     if target == source
                         || forbids.origin(target).is_some()

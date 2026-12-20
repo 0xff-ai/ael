@@ -241,6 +241,11 @@ pub fn slash_prefix_matches(specifier: &str, declared: &str) -> bool {
         .is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
 }
 
+/// True when any parent directory segment of normalized `path` matches an entry in `dirs`.
+pub fn has_dir_segment(path: &str, dirs: &[&str]) -> bool {
+    path.rsplit('/').skip(1).any(|dir| dirs.contains(&dir))
+}
+
 /// Strip a leading UTF-8 byte order mark when present.
 #[must_use]
 pub fn strip_utf8_bom(bytes: &[u8]) -> &[u8] {

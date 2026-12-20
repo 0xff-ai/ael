@@ -890,6 +890,7 @@ export const ContractNoteCode = z.enum([
   'unowned',
   'source_unavailable',
   'tests_not_boundary_checked',
+  'irrelevant_file',
   'sibling_component_not_matched',
   'ignored_file',
 ]);
@@ -1219,7 +1220,7 @@ export const ForbidRuleDto = z.strictObject({
 });
 export type ForbidRuleDto = z.infer<typeof ForbidRuleDto>;
 
-export const FileKind = z.enum(['directory', 'source', 'test', 'other']);
+export const FileKind = z.enum(['directory', 'source', 'test', 'irrelevant', 'other']);
 export type FileKind = z.infer<typeof FileKind>;
 
 export const OperationContractDto = z.strictObject({
@@ -1253,6 +1254,7 @@ export const OwnershipOutcome = z.enum([
   'unowned_will_fail',
   'ignored',
   'test',
+  'irrelevant',
   'non_source',
   'directory',
   'source_unavailable',

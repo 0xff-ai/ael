@@ -24,7 +24,7 @@ impl Registry {
     }
 
     /// Build a [`TestIndex`] for one consumer plus production `files`, keeping `ignored` files
-    /// in the verification-only tier (for barrels, facades, and umbrella headers).
+    /// in the test verification index (for barrels, facades, umbrella headers, and tests).
     #[must_use]
     pub fn consumer_index(
         &'static self,
@@ -37,7 +37,7 @@ impl Registry {
         all.extend_from_slice(files);
         let mut index = self.test_index(&all);
         for &(file, source) in ignored {
-            index.insert_verification_only(file, source);
+            index.insert_test(file, source);
         }
         index
     }

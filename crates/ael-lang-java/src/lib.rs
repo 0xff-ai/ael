@@ -2,7 +2,7 @@
 
 use ael_ast::RepoPath;
 use ael_ast::core::{self, LanguageMeta, ModelViews};
-use ael_ast::resolve::{ResolutionOutcome, Tier};
+use ael_ast::resolve::{ResolutionOutcome, Role};
 use std::path::Path;
 use std::sync::LazyLock;
 
@@ -23,8 +23,11 @@ fn is_java_test_path(path: &str) -> bool {
     let name = norm.rsplit('/').next().unwrap_or(&norm);
     name.ends_with("Test.java")
         || name.ends_with("Tests.java")
+        || name.ends_with("Bench.java")
+        || name.ends_with("Benchmark.java")
         || norm.contains("/src/test/")
         || norm.starts_with("src/test/")
+        || ael_ast::paths::has_dir_segment(&norm, &["tests", "test", "benches", "bench"])
 }
 
 pub static META: LanguageMeta = LanguageMeta {
@@ -224,11 +227,14 @@ impl core::Language for JavaLang {
         &META
     }
 
-    fn classify_path(&self, path: &RepoPath, _models: &ModelViews<'_>) -> Tier {
-        if is_java_test_path(path.as_str()) {
-            Tier::VerificationOnly
+    fn classify_path(&self, path: &RepoPath, _models: &ModelViews<'_>) -> Role {
+        let p = path.as_str();
+        if is_java_test_path(p) {
+            Role::Test
+        } else if ael_ast::paths::has_dir_segment(p, &["examples", "example"]) {
+            Role::Irrelevant
         } else {
-            Tier::Production
+            Role::Production
         }
     }
 
@@ -312,11 +318,11 @@ impl core::Language for JavaLang {
         }
     }
 
-    fn insert(&self, state: &mut Self::State, file: &RepoPath, _: Tier, data: &Self::FileData) {
+    fn insert(&self, state: &mut Self::State, file: &RepoPath, _: Role, data: &Self::FileData) {
         state.insert(file, data.clone());
     }
 
-    fn remove(&self, state: &mut Self::State, file: &RepoPath, _: Tier, _: &Self::FileData) {
+    fn remove(&self, state: &mut Self::State, file: &RepoPath, _: Role, _: &Self::FileData) {
         state.remove(file);
     }
 }

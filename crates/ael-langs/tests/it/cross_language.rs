@@ -9,7 +9,7 @@ fn production_line_counts_and_changed_symbols() {
     index.insert("a.rs", "");
     index.insert("b.rs", "use crate::b;\nfn alpha() {}\nfn beta(){\n\n}");
     index.insert("c.py", "def f():\n return 1\n");
-    index.insert_verification_only("tests/t.rs", "fn t(){}");
+    index.insert_test("tests/t.rs", "fn t(){}");
     let counts = [("a.rs", 1), ("b.rs", 5), ("c.py", 2)];
     assert_eq!(index.file_line_counts(), counts.into());
     let touched = symbols_touching_lines(index.file("b.rs"), &BTreeSet::from([1, 2]));

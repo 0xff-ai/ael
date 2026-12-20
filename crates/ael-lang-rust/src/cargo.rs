@@ -363,8 +363,10 @@ pub(crate) struct CargoPackageDecl {
     pub lib_path: Option<String>,
     /// Normal, development and build dependencies, including target-specific declarations.
     pub dependencies: Vec<CargoDep>,
-    /// Explicit `[[test]]`, `[[bench]]`, and `[[example]]` target paths relative to the repository.
-    pub non_prod_targets: BTreeSet<String>,
+    /// Explicit `[[test]]` and `[[bench]]` target paths relative to the repository.
+    pub test_targets: BTreeSet<String>,
+    /// Explicit `[[example]]` target paths relative to the repository.
+    pub example_targets: BTreeSet<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
@@ -511,17 +513,20 @@ pub(crate) fn parse_cargo_manifest(dir: &str, bytes: &[u8]) -> Result<CargoManif
                     .ok_or_else(|| format!("library path outside repository: {path}"))
             })
             .transpose()?;
-        let mut non_prod_targets = BTreeSet::new();
-        for product in manifest
-            .test
-            .iter()
-            .chain(&manifest.bench)
-            .chain(&manifest.example)
-        {
+        let mut test_targets = BTreeSet::new();
+        let mut example_targets = BTreeSet::new();
+        for product in manifest.test.iter().chain(&manifest.bench) {
             if let Some(path) = product.path.as_deref()
                 && let Some(norm) = cargo_path(dir, path)
             {
-                non_prod_targets.insert(norm);
+                test_targets.insert(norm);
+            }
+        }
+        for product in &manifest.example {
+            if let Some(path) = product.path.as_deref()
+                && let Some(norm) = cargo_path(dir, path)
+            {
+                example_targets.insert(norm);
             }
         }
         Some(CargoPackageDecl {
@@ -544,7 +549,8 @@ pub(crate) fn parse_cargo_manifest(dir: &str, bytes: &[u8]) -> Result<CargoManif
             lib_ident,
             lib_path,
             dependencies: cargo_dependencies(dir, &manifest, text, document)?,
-            non_prod_targets,
+            test_targets,
+            example_targets,
         })
     } else {
         None

@@ -21,7 +21,7 @@ use ael_ast::paths::{
 use ael_ast::query::{
     DeclSpec, NodeExt, SpanBuilder, compile_query, path_module_parts, strip_quotes,
 };
-use ael_ast::resolve::{ResolutionIssue, ResolutionOutcome, Tier};
+use ael_ast::resolve::{ResolutionIssue, ResolutionOutcome, Role};
 use ael_project_npm::{self as shared_npm, NPM_MODEL_ID, NpmModel};
 
 use foundry::{FOUNDRY_MODEL_ID, FoundryData, FoundryManifest, FoundryModel};
@@ -141,6 +141,9 @@ fn extract_symbols(
                 _ => return,
             };
             let mut decl = DeclSpec::new(node, kind, name).public(!path_is_test);
+            if tag == "contract" && (path_is_test || is_foundry_test_contract(node, source)) {
+                decl = decl.test(true);
+            }
             if let Container(owner) = scope {
                 if let Some(parent) = owner.field_str("name", source) {
                     decl = decl.qualified(format!("{parent}::{name}"));
@@ -215,7 +218,11 @@ fn merge_overloads(spans: &mut Vec<SymbolSpan>) {
         };
         decl.parts = members.clone().map(|span| span.span).collect();
         decl.is_public = members.clone().any(SymbolSpan::is_public);
-        decl.is_test = members.clone().any(SymbolSpan::is_test);
+        decl.role = if members.clone().any(SymbolSpan::is_test) {
+            Role::Test
+        } else {
+            Role::Production
+        };
         decl.is_definition = members.clone().any(SymbolSpan::is_definition);
         decl.restricted_visibility = members.clone().any(SymbolSpan::is_restricted);
 
@@ -737,20 +744,24 @@ impl core::Language for SolidityLang {
         &[FOUNDRY_MODEL_ID, NPM_MODEL_ID]
     }
 
-    fn classify_path(&self, path: &RepoPath, models: &ModelViews<'_>) -> Tier {
+    fn classify_path(&self, path: &RepoPath, models: &ModelViews<'_>) -> Role {
         let p = path.as_str();
         if is_solidity_test_path(p) {
-            return Tier::VerificationOnly;
+            return Role::Test;
         }
         if let Some(foundry) = models.get::<FoundryModel>()
             && let Some((root, project)) =
                 ael_ast::paths::nearest_ancestor(&foundry.data.projects, p)
             && !foundry.is_rejected(root, "foundry.toml")
-            && (dir_matches(p, root, &project.test) || dir_matches(p, root, &project.script))
         {
-            return Tier::VerificationOnly;
+            if dir_matches(p, root, &project.test) {
+                return Role::Test;
+            }
+            if dir_matches(p, root, &project.script) {
+                return Role::Irrelevant;
+            }
         }
-        Tier::Production
+        Role::Production
     }
 
     fn sibling_test_paths(&self, path: &RepoPath) -> Vec<String> {
@@ -769,16 +780,6 @@ impl core::Language for SolidityLang {
 
     fn suggested_ignore(&self, path: &RepoPath, models: &ModelViews<'_>) -> Option<String> {
         let p = path.as_str();
-        let name = p.rsplit('/').next().unwrap_or(p);
-        if let Some((stem, ext)) = name.rsplit_once('.')
-            && stem == "hardhat.config"
-            && matches!(
-                ext.to_ascii_lowercase().as_str(),
-                "ts" | "tsx" | "mts" | "cts" | "js" | "jsx" | "mjs" | "cjs"
-            )
-        {
-            return Some(ael_ast::escape_glob_path(p));
-        }
         let foundry = models.get::<FoundryModel>()?;
         // BTreeMap orders parent roots before descendants, so the outermost matching project wins
         // and vendored manifests under a parent's lib directory cannot propose rules.

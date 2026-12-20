@@ -11,6 +11,7 @@ use serde::Serialize;
 use tree_sitter::Node;
 
 use crate::paths::{dir_of, normalize_repo_path};
+use crate::resolve::Role;
 
 /// Language-level behavioral capabilities consumed by the engine without matching language variants.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -512,7 +513,7 @@ pub struct DeclDetails {
     pub kind: DeclKind,
     pub is_public: bool,
     pub restricted_visibility: bool,
-    pub is_test: bool,
+    pub role: Role,
     /// Whether this span is a concrete definition (`false` for C prototypes, `extern`
     /// declarations, or bodyless `struct`/`union`/`enum` forward declarations).
     pub is_definition: bool,
@@ -715,15 +716,18 @@ impl ImportResolution {
     }
 }
 
+/// Import metadata attached to an import span, including its per-symbol role.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub struct ImportDetails {
+    pub import_ref: ImportRef,
+    pub binding: Option<ImportBinding>,
+    pub role: Role,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub enum SymbolDetails {
-    Module {
-        is_public: bool,
-    },
-    Import {
-        import_ref: ImportRef,
-        binding: Option<ImportBinding>,
-    },
+    Module { is_public: bool, role: Role },
+    Import(ImportDetails),
     Decl(DeclDetails),
 }
 
@@ -830,14 +834,27 @@ impl SymbolSpan {
 
     pub const fn is_public(&self) -> bool {
         match &self.details {
-            SymbolDetails::Module { is_public } => *is_public,
+            SymbolDetails::Module { is_public, .. } => *is_public,
             SymbolDetails::Decl(decl) => decl.is_public,
-            SymbolDetails::Import { .. } => false,
+            SymbolDetails::Import(_) => false,
         }
     }
 
+    /// Role of this symbol, independent of the enclosing file's default role.
+    pub const fn role(&self) -> Role {
+        match &self.details {
+            SymbolDetails::Module { role, .. } => *role,
+            SymbolDetails::Import(details) => details.role,
+            SymbolDetails::Decl(decl) => decl.role,
+        }
+    }
+
+    pub const fn is_production(&self) -> bool {
+        matches!(self.role(), Role::Production)
+    }
+
     pub const fn is_test(&self) -> bool {
-        matches!(self.as_decl(), Some(decl) if decl.is_test)
+        matches!(self.role(), Role::Test)
     }
 
     /// True iff this span is a concrete definition (`false` for forward declarations/prototypes
@@ -846,7 +863,7 @@ impl SymbolSpan {
         match &self.details {
             SymbolDetails::Decl(decl) => decl.is_definition,
             SymbolDetails::Module { .. } => true,
-            SymbolDetails::Import { .. } => false,
+            SymbolDetails::Import(_) => false,
         }
     }
 
@@ -875,14 +892,14 @@ impl SymbolSpan {
 
     pub const fn import_ref(&self) -> Option<&ImportRef> {
         match &self.details {
-            SymbolDetails::Import { import_ref, .. } => Some(import_ref),
+            SymbolDetails::Import(details) => Some(&details.import_ref),
             SymbolDetails::Module { .. } | SymbolDetails::Decl(_) => None,
         }
     }
 
     pub const fn import_binding(&self) -> Option<&ImportBinding> {
         match &self.details {
-            SymbolDetails::Import { binding, .. } => binding.as_ref(),
+            SymbolDetails::Import(details) => details.binding.as_ref(),
             SymbolDetails::Module { .. } | SymbolDetails::Decl(_) => None,
         }
     }
@@ -970,7 +987,7 @@ impl SymbolSpan {
                 .iter()
                 .map(|path| format!("{path}::{}", self.qualified))
                 .collect(),
-            SymbolDetails::Module { .. } | SymbolDetails::Import { .. } => Vec::new(),
+            SymbolDetails::Module { .. } | SymbolDetails::Import(_) => Vec::new(),
         }
     }
 

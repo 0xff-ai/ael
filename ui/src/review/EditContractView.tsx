@@ -33,6 +33,7 @@ const FILE_KIND: Record<FileKind, string> = {
   directory: 'Directory',
   source: 'Source file',
   test: 'Test file',
+  irrelevant: 'Irrelevant file',
   other: 'Other file',
 };
 
@@ -118,7 +119,9 @@ function FileContract({ file, contract }: { file: string; contract: EditContract
               ? 'Unowned production file (bind/unowned-file)'
               : contract.ownership === 'ignored'
                 ? 'Excluded from production indexing'
-                : 'No matching owner'}
+                : contract.ownership === 'irrelevant'
+                  ? 'Irrelevant file (outside ownership and checks)'
+                  : 'No matching owner'}
           </p>
         ) : (
           <ul className="flex flex-col gap-1.5">

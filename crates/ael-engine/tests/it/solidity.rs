@@ -227,7 +227,10 @@ impl.Bind(ref.component("app")) { owns=[impl.glob("packages/app/contracts/**"),i
             .write("packages/core/contracts/V.sol", "contract V {}");
         if maps.is_empty() {
             r.write("hardhat.config.ts", "export default {}");
-            assert!(collect_auto_ignores(r.root(), &[])?.contains(&"hardhat.config.ts".into()));
+            assert!(
+                !collect_auto_ignores(r.root(), &[])?.contains(&"hardhat.config.ts".into()),
+                "hardhat.config.ts is classified as irrelevant rather than auto-ignored"
+            );
         } else {
             r.write("packages/app/foundry.toml", PROFILE)
                 .write("packages/app/remappings.txt", &maps.replace(' ', "\n"));

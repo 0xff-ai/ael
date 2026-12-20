@@ -124,6 +124,9 @@ type SignatureCounts<'a> = BTreeMap<&'a [u8; 32], usize>;
 type Signatures<'a> = BTreeMap<SymbolKey, SignatureCounts<'a>>;
 
 fn signature_key(span: &SymbolSpan) -> Option<(SymbolKey, &[u8; 32])> {
+    if !span.is_production() {
+        return None;
+    }
     let scheme = ast_pin_scheme(CURRENT_PIN_SCHEME)?;
     let sig = span
         .signature_hashes()
@@ -819,7 +822,7 @@ impl CodeDriftComparer<'_> {
         Ok(result.findings)
     }
 
-    /// Reconstruct the trusted tree with its original production tier.
+    /// Reconstruct the trusted tree with its original production role.
     fn migration_projection(
         &self,
         before_graph: &Graph,

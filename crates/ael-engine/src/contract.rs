@@ -5,7 +5,7 @@ use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 
 use ael_ast::{
-    IgnoreFilter, SymbolSpan, dir_of, glob_matches, glob_specificity, normalize_rel_path,
+    IgnoreFilter, Role, SymbolSpan, dir_of, glob_matches, glob_specificity, normalize_rel_path,
     normalize_repo_path,
 };
 use ael_model::views::context::ForbiddenOrigins;
@@ -274,20 +274,21 @@ impl<'b, 'a> ContractWorkspace<'b, 'a> {
         }
     }
 
-    // A test-shaped path has test semantics only when its enabled adapter
-    // classifies it as verification-only and it is not excluded by `[ael] ignore`.
+    // A language-recognized path carries its adapter role unless `[ael] ignore` excludes it.
     fn file_kind(&self, file: &str) -> FileKind {
         let index = self.bound.index();
         if ael_langs::builtins()
             .language_for_path(Path::new(file))
             .is_none()
         {
-            FileKind::Other
-        } else if index.is_enabled_source(file)
-            && !self.ignore.is_ignored(file)
-            && index.is_test_file(file)
-        {
-            FileKind::Test
+            return FileKind::Other;
+        }
+        if index.is_enabled_source(file) && !self.ignore.is_ignored(file) {
+            match index.classify_path(file) {
+                Role::Test => FileKind::Test,
+                Role::Irrelevant => FileKind::Irrelevant,
+                Role::Production => FileKind::Source,
+            }
         } else {
             FileKind::Source
         }
@@ -296,7 +297,15 @@ impl<'b, 'a> ContractWorkspace<'b, 'a> {
     fn project(&mut self, file: &str, state: PathState) -> EditContract {
         let bound = self.bound;
         let graph = bound.graph();
-        let owner_globs = if state == PathState::Directory {
+        let indexed = bound.index().contains_file(file);
+        let kind = match state {
+            PathState::Directory => FileKind::Directory,
+            PathState::File if indexed => FileKind::Source,
+            _ => self.file_kind(file),
+        };
+        let owner_globs = if kind == FileKind::Irrelevant {
+            BTreeMap::new()
+        } else if state == PathState::Directory {
             self.directory_owner_globs(file)
         } else {
             bound
@@ -306,15 +315,10 @@ impl<'b, 'a> ContractWorkspace<'b, 'a> {
                 .collect()
         };
         let file_owners: BTreeSet<_> = owner_globs.keys().copied().collect();
-        let indexed = bound.index().contains_file(file);
-        let kind = match state {
-            PathState::Directory => FileKind::Directory,
-            PathState::File if indexed => FileKind::Source,
-            _ => self.file_kind(file),
-        };
         let ownership = match kind {
             FileKind::Directory => OwnershipOutcome::Directory,
             FileKind::Test => OwnershipOutcome::Test,
+            FileKind::Irrelevant => OwnershipOutcome::Irrelevant,
             FileKind::Other => OwnershipOutcome::NonSource,
             FileKind::Source
                 if !indexed
@@ -397,7 +401,7 @@ impl<'b, 'a> ContractWorkspace<'b, 'a> {
             || self.verifiers(verified.iter().copied(), Some(file)),
         );
         let component_verifiers = self.verifiers(obligations.component_verifier_owners(), None);
-        let tests = if state == PathState::Directory {
+        let tests = if state == PathState::Directory || kind == FileKind::Irrelevant {
             Vec::new()
         } else {
             self.colocated_tests(file)
@@ -490,7 +494,7 @@ impl<'b, 'a> ContractWorkspace<'b, 'a> {
             .index()
             .file(file)
             .iter()
-            .filter(|span| !span.is_import())
+            .filter(|span| !span.is_import() && span.is_production())
             .filter_map(|span| {
                 let bindings = self.bound.concrete_bindings(span)?;
                 local.entities.extend(bindings.owners());
@@ -666,6 +670,10 @@ fn contract_notes(
         OwnershipOutcome::Test => Some((
             ContractNoteCode::TestsNotBoundaryChecked,
             "Tests are exempt from import boundary checks.",
+        )),
+        OwnershipOutcome::Irrelevant => Some((
+            ContractNoteCode::IrrelevantFile,
+            "Classified as irrelevant (non-production, non-test); excluded from ownership, boundaries, labels, and drift.",
         )),
         OwnershipOutcome::Ignored => Some((
             ContractNoteCode::IgnoredFile,

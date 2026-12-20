@@ -429,3 +429,17 @@ it('keeps component tests alongside direct evidence', () => {
   expect(rendered).toContain('tests/direct.rs');
   expect(rendered).toContain('tests/inherited.rs');
 });
+
+it('marks irrelevant files and their ownership outcome', () => {
+  const rendered = text(
+    single({
+      kind: 'irrelevant',
+      ownership: 'irrelevant',
+      boundaries_enforced: false,
+      owners: [],
+      notes: [{ code: 'irrelevant_file', message: 'Classified as irrelevant.' }],
+    }),
+  );
+  expect(rendered).toContain('Irrelevant file');
+  expect(rendered).toContain('Irrelevant file (outside ownership and checks)');
+});

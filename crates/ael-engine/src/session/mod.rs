@@ -805,7 +805,7 @@ impl Engine {
             .map_err(|err| pin_input_error(err, EngineError::Git))?;
         let (base_config, base_config_diags) =
             build_base_index_config(base_workspace, head_config.exclude.clone());
-        // Migration proof must reconstruct the original production tier, including
+        // Migration proof must reconstruct the original production role, including
         // declarations the head intentionally moved out of scope.
         let trusted_config = (pins.migration().is_some()
             && (base_workspace.settings.ignore != target.settings.ignore
