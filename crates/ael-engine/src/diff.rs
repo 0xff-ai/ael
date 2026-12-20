@@ -328,7 +328,7 @@ impl DiffReport {
                     .impl_bindings
                     .get(key)
                     .into_iter()
-                    .flat_map(|b| &b.unverified)
+                    .flat_map(|b| &b.gaps)
                     .map(|g| g.reason.clone())
                     .collect()
             };

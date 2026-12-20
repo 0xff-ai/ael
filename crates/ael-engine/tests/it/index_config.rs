@@ -42,7 +42,7 @@ pub(super) fn boundary(caller: &str, binding: &str, extra: &str) -> TestRepo {
     let spec = format!(
         r#"ael.Component("caller") {{ title="Caller", statement="Use public APIs.", forbids=[ref.component("secret")] }}
 ael.Component("secret") {{ title="Secret", statement="Private API." }}
-impl.Bind(ref.component("caller")) {{ owns=[impl.glob("{caller}")] }}
+impl.Bind(ref.component("caller")) {{ code = [impl.glob("{caller}")] }}
 impl.Bind(ref.component("secret")) {{ {binding} }}
 {extra}"#
     );
@@ -50,7 +50,7 @@ impl.Bind(ref.component("secret")) {{ {binding} }}
     r
 }
 fn app() -> TestRepo {
-    let r = boundary("app/**", "owns=[impl.glob('private/**')]", "");
+    let r = boundary("app/**", "code = [impl.glob('private/**')]", "");
     r.write("app/main.py", "import shared\n");
     r.write("private/marker.py", "");
     r
@@ -189,11 +189,12 @@ fn config_compile_and_ignore() {
 #[test]
 fn config_provider_and_manifests() {
     let caller = "caller.ts";
-    let provider = "code=[impl.symbol('save',file='store.ts')]";
+    let provider = "code=[impl.glob('store.ts'), impl.symbol('save',file='store.ts')]";
     let mut r = boundary(caller, provider, "");
     fixture!(r, caller => "import './store';", "store.ts" => "export function read() {}");
     let base = commit(&mut r);
     r.write("store.ts", "export function save() {}");
+    r.write(caller, "import './store';\n// touched\n");
     let paths = ["Cargo.toml", "sub/Cargo.toml"];
     r.write(paths[0], "[package").write(paths[1], "name = [");
     r.write("sub/src/lib.rs", "pub fn sub() {}");
@@ -229,7 +230,7 @@ fn asset_scope() {
     let mut e = open_engine(&r);
     for t in snapshots(GitRev::head()) {
         let ds = e.diff(&base, &t).unwrap().drift_findings;
-        let hits = ds.iter().filter(|d| d.rule == BindUnownedFile);
+        let hits = ds.iter().filter(|d| d.rule == BindUnboundFile);
         let hit = hits.exactly_one().unwrap();
         assert_eq!(hit.loc.as_ref().unwrap().file.to_str(), Some(file));
     }
@@ -245,8 +246,8 @@ pub(super) fn operation(r: &TestRepo, owner: &str, code: &str) {
 #[case::c("c", "app/main.c", "#include <shared.h>", "shared.h")]
 fn root_edits(#[case] lang: &str, #[case] caller: &str, #[case] import: &str, #[case] file: &str) {
     let safe = r#"ael.Component("safe") {title="Safe", statement="Public API."}
-impl.Bind(ref.component("safe")) {owns=[impl.glob("a/**")]}"#;
-    let mut r = boundary("app/**", "owns=[impl.glob('b/**')]", safe);
+impl.Bind(ref.component("safe")) {code = [impl.glob("a/**")]}"#;
+    let mut r = boundary("app/**", "code = [impl.glob('b/**')]", safe);
     r.write(caller, import)
         .write(&format!("a/{file}"), "")
         .write(&format!("b/{file}"), "");
@@ -309,7 +310,7 @@ fn root_presence() {
 #[test]
 fn root_hints() {
     let caller = "src_root/pkg/core/rules.py";
-    let models = "owns=[impl.glob('src_root/pkg/models/**')]";
+    let models = "code = [impl.glob('src_root/pkg/models/**')]";
     let r = boundary("src_root/pkg/core/**", models, "");
     operation(&r, "caller", &format!("impl.symbol('run',file='{caller}')"));
     fixture!(r,
@@ -339,9 +340,9 @@ fn root_hints() {
 fn root_shadow() {
     let r = boundary(
         "app/**",
-        "owns=[impl.glob('local/**')]",
+        "code = [impl.glob('local/**')]",
         r#"ael.Component("outside") {title="Outside",statement="External package.",external=True}
-impl.Bind(ref.component("outside")) {packages=["pkg"]}
+impl.Bind(ref.component("outside")) {code = [impl.package("pkg")]}
 ael.Component("vendor.h") {title="Header",statement="External header.",external=True}"#,
     );
     fixture!(r,

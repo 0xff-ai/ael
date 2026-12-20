@@ -57,7 +57,7 @@ const neighbours = (graph: Graph, key: string): string[] => [
  * and the rail entries related to it. A
  * flow: its steps in order and the drawn edges between consecutive ones. Anything else (an
  * invariant, a decision, an operation rolled into its component): itself and everything it is
- * related to (what it scopes, governs, preserves, or is preserved by), rolled up.
+ * related to (what it scopes, affects, preserves, or is preserved by), rolled up.
  */
 export function highlightOf(graph: Graph, p: Projection, key: string): Highlight {
   const at = p.standsFor.get(key);
@@ -65,7 +65,7 @@ export function highlightOf(graph: Graph, p: Projection, key: string): Highlight
   const drawnHere = at === key && !isRail(p, key);
   if (drawnHere) {
     const edges = p.edges.filter((e) => e.src === key || e.dst === key);
-    // The rail entries bearing on it: what scopes, governs or is preserved by it.
+    // The rail entries bearing on it: what scopes, affects or is preserved by it.
     const rail = rollUp(p, neighbours(graph, key)).filter((k) => isRail(p, k));
     return {
       keys: new Set([key, ...edges.flatMap((e) => [e.src, e.dst]), ...rail]),

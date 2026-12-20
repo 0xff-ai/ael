@@ -17,9 +17,19 @@ const SYMBOL: &str = "impl.symbol('Service')";
 const MEMBER: &str = "impl.symbol('Service'),impl.symbol('Service::handle')";
 const SPLIT: &str = "ael.Operation(ref.component('api'),'call') { title='Call', statement='Handle a request.' }\nimpl.Bind(ref.component('api').operation('call')) { code=[impl.symbol('Service::handle')] }";
 fn bind(r: &TestRepo, code: &str, extra: &str) {
+    let anchor = if code.trim().is_empty() {
+        String::new()
+    } else {
+        format!(
+            r#"ael.Operation(ref.component("api"), "bind_target") {{ title="Bind Target", statement="Anchored code." }}
+impl.Bind(ref.component("api").operation("bind_target")) {{ code = [{code}] }}
+"#
+        )
+    };
     let spec = format!(
         r#"ael.Component("api") {{ title="API", statement="Service API." }}
-impl.Bind(ref.component("api")) {{ owns=[impl.glob("src/**")], code=[{code}] }}
+impl.Bind(ref.component("api")) {{ code = [impl.glob("src/**")] }}
+{anchor}
 {extra}"#
     );
     r.spec("system.k", &kcl(&spec));
@@ -39,8 +49,18 @@ fn pins(r: &TestRepo) -> String {
 fn legacy(r: &mut TestRepo, digest: bool) -> GitRev {
     let mut data: Value = serde_json::from_str(&pins(r)).unwrap();
     data.as_object_mut().unwrap().remove("scheme");
-    let map = &mut data["entities"]["component.api"]["signatures"];
-    let sig = map.as_object_mut().unwrap().values_mut().next().unwrap();
+    let map = data["entities"]
+        .as_object_mut()
+        .unwrap()
+        .values_mut()
+        .find_map(|entry| {
+            entry
+                .get_mut("signatures")
+                .and_then(Value::as_object_mut)
+                .filter(|map| !map.is_empty())
+        })
+        .unwrap();
+    let sig = map.values_mut().next().unwrap();
     let hash = digest.then(|| blake3::hash(b"pub trait Service").to_string());
     sig["signature_hash"] = json!(hash);
     sig.as_object_mut().unwrap().remove("header_hash");
@@ -165,7 +185,7 @@ fn historical_scheme(#[case] scheme: u32, #[case] payload: &str) {
 fn migration_refusal(#[case] edits: Vec<(&str, String)>, #[case] keys: &[&str]) {
     let (mut r, mut e) = fixture();
     r.spec("proof.k",&kcl(r#"ael.Invariant("safe") { category="safety", title="Safe", statement="Safe.", scope=[ref.component("api")] }
-impl.Bind(ref.invariant("safe")) { verified_by=[impl.symbol("tests::spec::safe"),impl.file("proof.txt"),impl.label("guard")] }"#));
+impl.Bind(ref.invariant("safe")) { verifiers=[impl.symbol("tests::spec::safe"),impl.file("proof.txt"),impl.label("guard")] }"#));
     r.write("tests/spec.rs", "#[test] fn safe() { assert!(true); }");
     r.write("proof.txt", "proof");
     let guard = "// @ael-label guard\nfn guard() { work(); }";

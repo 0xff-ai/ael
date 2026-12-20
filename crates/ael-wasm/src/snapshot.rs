@@ -189,7 +189,7 @@ pub(crate) fn build_bundle(root: &Path, ws: &Workspace, git: GitMetadata) -> Wor
                 }
             }
         }
-        for verifier in &binding.verified_by {
+        for verifier in &binding.verifiers {
             if let Some(file) = verifier.file_path() {
                 bindings_by_file
                     .entry(file)
@@ -360,7 +360,7 @@ impl SnapshotProjection<'_> {
             .graph
             .impl_bindings
             .values()
-            .map(|b| b.verified_by.len())
+            .map(|b| b.verifiers.len())
             .sum();
 
         CheckReport {
@@ -763,13 +763,12 @@ ael.Decision("dec_split") {
     title = "Split core and web"
     statement = "Keep core independent of HTTP."
     rationale = "Enables browser WASM compilation."
-    governs = [ref.component("core")]
+    affects = [ref.component("core")]
     rejected_alternatives = {"monolith": "Pulls HTTP into WASM."}
 }
 
 impl.Bind(ref.component("core")) {
-    owns = [impl.glob("src/core/**")]
-    code = [impl.file("src/core/lib.rs")]
+    code = [impl.glob("src/core/**"), impl.file("src/core/lib.rs")]
 }
 "#,
         );
@@ -833,8 +832,8 @@ ael.Operation(ref.component("store"), "put") {
     title = "Put", statement = "Save a job.", effects = ["io"]
 }
 ael.Requirement("receipt") { title = "Receipt", statement = "Every submission gets a ticket." }
-impl.Bind(ref.requirement("receipt")) { unverified = [impl.Gap { reason = "Duplicate submissions" }] }
-impl.Bind(ref.component("queue")) { owns = [impl.glob("src/**")] }
+impl.Bind(ref.requirement("receipt")) { gaps = [impl.Gap { reason = "Duplicate submissions" }] }
+impl.Bind(ref.component("queue")) { code = [impl.glob("src/**")] }
 ael.Config(ref.component("queue"), "mode") {
     title = "Mode", statement = "Select the confirmation policy."
 }
@@ -849,18 +848,18 @@ ael.Invariant("durable") {
     when = [ael.ConfigGate { config = ref.component("queue").config("mode"), any_of = ["stable"] }]
 }
 impl.Bind(ref.invariant("durable")) {
-    verified_by = [impl.file("tests/sync.rs", purpose = "A receipt survives a restart.")]
+    verifiers = [impl.file("tests/sync.rs", purpose = "A receipt survives a restart.")]
 }
 ael.Decision("confirm_after_sync") {
     title = "Confirmation order", statement = "Sync before sending the receipt."
     rationale = "Clients rely on the receipt after a crash."
-    governs = [ref.component("store")]
+    affects = [ref.component("store")]
     motivated_by = [ref.invariant("durable")]
 }
 ael.Decision("memory_only") {
     title = "Counters", statement = "Read counters from memory."
     rationale = "Polling must work when the disk is unavailable."
-    governs = [ref.component("queue").operation("unrelated")]
+    affects = [ref.component("queue").operation("unrelated")]
 }
 ael.Operation(ref.component("queue"), "enqueue") {
     title = "Enqueue", statement = "Queue a job."
@@ -880,7 +879,7 @@ ael.Operation(ref.component("queue"), "unrelated") {
 }
 impl.Bind(ref.component("queue").operation("unrelated")) {
     code = [impl.file("src/poll.rs", purpose = "Reads job counters."), impl.label("counter")]
-    verified_by = [impl.file("tests/poll.rs")]
+    verifiers = [impl.file("tests/poll.rs")]
 }
 ael.Operation(ref.component("queue"), "inspect") { title = "Inspect", statement = "Look up a job." }
 impl.Bind(ref.component("queue").operation("enqueue")) {
@@ -1093,8 +1092,7 @@ import ael.impl
 import ael.ref
 ael.Component("core") { title = "Core", statement = "Core." }
 impl.Bind(ref.component("core")) {
-    owns = [impl.glob("src/**"), impl.glob("src/[")]
-    code = [impl.file("src/a.rs")]
+    code = [impl.glob("src/**"), impl.glob("src/["), impl.file("src/a.rs")]
 }
 "#,
         );

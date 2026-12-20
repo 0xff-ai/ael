@@ -125,7 +125,7 @@ impl Change {
                     edge.rel,
                     EdgeRel::Forbids
                         | EdgeRel::ForbidsPer
-                        | EdgeRel::Governs
+                        | EdgeRel::Affects
                         | EdgeRel::Scope
                         | EdgeRel::Sides
                         | EdgeRel::MotivatedBy

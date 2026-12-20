@@ -10,9 +10,9 @@ use serde_with::{DeserializeFromStr, DisplayFromStr, SerializeDisplay, serde_as}
 use crate::diagnostics::{AgentDiagnostic, Diagnostic, GoverningDecision, Severity};
 use crate::entity::{
     Bound, CodeRef, ComponentForbid, Confidentiality, ConfigGate, ConfigTiming, DataIntegrity,
-    Effect, Entity, EntityBody, EntityKey, EntityKind, FileRef, ImplBinding, InvariantCategory,
-    InvariantRef, LabelRef, MergedImplBinding, MergedSecurityBinding, PackId, Privilege,
-    SecurityBinding, SymbolRef, TradeoffSpec, VerifierAnchor, VerifierRef,
+    Effect, Entity, EntityBody, EntityKey, EntityKind, FileRef, GlobRef, ImplBinding,
+    InvariantCategory, InvariantRef, LabelRef, MergedImplBinding, MergedSecurityBinding, PackId,
+    PackageRef, Privilege, SecurityBinding, SymbolRef, TradeoffSpec, VerifierAnchor, VerifierRef,
 };
 use crate::rule::Rule;
 use crate::rules::RuleRunner;
@@ -63,7 +63,7 @@ pub enum EdgeRel {
     Recovers,
     Steps,
     MotivatedBy,
-    Governs,
+    Affects,
     Via,
     Sides,
     /// Repo-local `.ael/ext/*.k` extension relation field.
@@ -111,11 +111,54 @@ impl EdgeRel {
             Self::Recovers => Some("recovered by"),
             Self::Steps => Some("step of"),
             Self::MotivatedBy => Some("motivates"),
-            Self::Governs => Some("governed by"),
+            Self::Affects => Some("affected by"),
             Self::Via => Some("mediates"),
             Self::Sides => Some("traded off in"),
             Self::Extra(_) => None,
         }
+    }
+}
+
+/// True iff a `code` entry variant is legal for the target kind and external status.
+fn code_entry_allowed(kind: EntityKind, external_component: bool, item: &CodeRef) -> bool {
+    match kind {
+        EntityKind::Component if external_component => matches!(item, CodeRef::Package(_)),
+        EntityKind::Component => matches!(
+            item,
+            CodeRef::Glob(_) | CodeRef::File(_) | CodeRef::Symbol(_)
+        ),
+        EntityKind::Operation
+        | EntityKind::Interface
+        | EntityKind::State
+        | EntityKind::Flow
+        | EntityKind::Config => matches!(
+            item,
+            CodeRef::Symbol(_) | CodeRef::File(_) | CodeRef::Label(_)
+        ),
+        _ => false,
+    }
+}
+
+fn code_entry_kind(item: &CodeRef) -> &'static str {
+    match item {
+        CodeRef::Symbol(_) => "symbol",
+        CodeRef::Label(_) => "label",
+        CodeRef::File(_) => "file",
+        CodeRef::Glob(_) => "glob",
+        CodeRef::Package(_) => "package",
+    }
+}
+
+fn describe_bind_target(kind: EntityKind, external_component: bool) -> &'static str {
+    match kind {
+        EntityKind::Component if external_component => "an external component",
+        EntityKind::Component => "an internal component",
+        EntityKind::Operation => "an operation",
+        EntityKind::Interface => "an interface",
+        EntityKind::State => "a state",
+        EntityKind::Flow => "a flow",
+        EntityKind::Config => "a config",
+        _ => "this target",
     }
 }
 
@@ -451,93 +494,73 @@ impl Graph {
                 continue;
             };
 
-            // Per-instance target-kind constraints (`owns` on Component, `code` on anchorable
-            // kinds) are enforced by KCL `impl.Bind` checks under `spec/schema`; here we check
-            // the cross-entity constraint that external components cannot own repo files.
-            let mut owns_valid = bind.target.kind == EntityKind::Component;
-            if !bind.owns.is_empty()
-                && target_entity
-                    .as_component()
-                    .is_some_and(crate::entity::ComponentSpec::is_external)
-            {
-                owns_valid = false;
-                diagnostics.push(
-                    Diagnostic::new(
-                        Rule::SpecInvalidBind,
-                        format!(
-                            "external component {} cannot claim repo file ownership via `impl.Bind.owns`",
-                            bind.target
-                        ),
-                    )
-                    .with_entity(bind.target.clone())
-                    .with_loc(bind.loc.clone()),
-                );
+            // Per-instance variant constraints (`code` variants by target kind and external
+            // status) are validated here so direct model construction and KCL lowering agree.
+            let is_external_component = target_entity
+                .as_component()
+                .is_some_and(crate::entity::ComponentSpec::is_external);
+            let mut valid_code = Vec::new();
+            for item in bind.code {
+                if code_entry_allowed(bind.target.kind, is_external_component, &item) {
+                    valid_code.push(item);
+                } else {
+                    diagnostics.push(
+                        Diagnostic::new(
+                            Rule::SpecInvalidBind,
+                            format!(
+                                "`impl.Bind.code` entry `{}` is not valid for {}",
+                                code_entry_kind(&item),
+                                describe_bind_target(bind.target.kind, is_external_component)
+                            ),
+                        )
+                        .with_entity(bind.target.clone())
+                        .with_loc(bind.loc.clone()),
+                    );
+                }
             }
 
-            let apply_owns = owns_valid && !bind.owns.is_empty();
-            let packages = bind.packages.filter(|_| {
-                if target_entity
-                    .as_component()
-                    .is_some_and(crate::entity::ComponentSpec::is_external)
-                {
-                    return true;
-                }
-                diagnostics.push(
-                    Diagnostic::new(
-                        Rule::SpecInvalidBind,
-                        format!(
-                            "`impl.Bind.packages` requires an external component, found {}",
-                            bind.target
-                        ),
-                    )
-                    .with_entity(bind.target.clone())
-                    .with_loc(bind.loc.clone()),
-                );
-                false
-            });
-            let apply_code = bind.target.kind.is_anchorable() && !bind.code.is_empty();
-            if apply_owns
-                || packages.as_ref().is_some_and(|p| !p.is_empty())
-                || apply_code
-                || !bind.verified_by.is_empty()
-                || !bind.unverified.is_empty()
-            {
+            if !valid_code.is_empty() || !bind.verifiers.is_empty() || !bind.gaps.is_empty() {
                 let merged = impl_bindings.entry(bind.target).or_default();
-                if apply_owns {
-                    for glob in bind.owns {
-                        if let Some(purpose) = glob.purpose {
-                            merged
-                                .own_purposes
-                                .entry(glob.pattern.clone())
-                                .or_insert(purpose);
-                        }
-                        merged.owns.push(glob.pattern);
-                    }
-                }
-                merged.packages.extend(packages.into_iter().flatten());
-                if apply_code {
-                    merged.code.extend(bind.code);
-                }
-                merged
-                    .unverified
-                    .extend(bind.unverified.into_iter().map(|mut gap| {
-                        gap.reason = gap.reason.trim().to_owned();
-                        gap
-                    }));
-                merged.verified_by.extend(bind.verified_by);
+                merged.code.extend(valid_code);
+                merged.verifiers.extend(bind.verifiers);
+                merged.gaps.extend(bind.gaps.into_iter().map(|mut gap| {
+                    gap.reason = gap.reason.trim().to_owned();
+                    gap
+                }));
             }
         }
         for merged in impl_bindings.values_mut() {
-            merged.owns.sort();
-            merged.owns.dedup();
-            merged.packages.sort();
-            merged.packages.dedup();
+            // Collapse duplicate territory globs by pattern, keeping the first declared purpose.
+            let mut glob_purposes: BTreeMap<String, Option<String>> = BTreeMap::new();
+            let mut code = Vec::with_capacity(merged.code.len());
+            for item in merged.code.drain(..) {
+                match item {
+                    CodeRef::Glob(glob) => match glob_purposes.entry(glob.pattern) {
+                        std::collections::btree_map::Entry::Vacant(slot) => {
+                            slot.insert(glob.purpose);
+                        }
+                        std::collections::btree_map::Entry::Occupied(mut slot)
+                            if slot.get().is_none() =>
+                        {
+                            slot.insert(glob.purpose);
+                        }
+                        std::collections::btree_map::Entry::Occupied(_) => {}
+                    },
+                    other => code.push(other),
+                }
+            }
+            code.extend(
+                glob_purposes
+                    .into_iter()
+                    .map(|(pattern, purpose)| CodeRef::Glob(GlobRef { pattern, purpose })),
+            );
+            merged.code = code;
             merged.code.sort();
             merged.code.dedup();
-            merged.unverified.sort();
-            merged.unverified.dedup();
-            merged.verified_by.sort();
-            merged.verified_by.dedup();
+            merged.verifiers.sort();
+            merged.verifiers.dedup();
+            merged.gaps.sort();
+            merged.gaps.dedup();
         }
 
         // Merge and validate `security.Label` overlays deterministically, and index `sanitizes` edges.
@@ -673,29 +696,57 @@ impl Graph {
         graph
     }
 
-    /// Repo-relative ownership globs attached to `key` via `impl.Bind.owns`.
+    /// Repo-relative territory glob patterns attached to `key` via `impl.Bind.code`.
     #[must_use]
-    pub fn owned_globs(&self, key: &EntityKey) -> &[String] {
+    pub fn owned_globs(&self, key: &EntityKey) -> Vec<&str> {
         self.impl_bindings
             .get(key)
-            .map_or(&[], |b| b.owns.as_slice())
+            .map(|binding| {
+                binding
+                    .glob_refs()
+                    .map(|glob| glob.pattern.as_str())
+                    .collect()
+            })
+            .unwrap_or_default()
     }
 
-    /// Optional purpose attached to a specific ownership glob on `key`.
+    /// Optional purpose attached to a specific territory glob on `key`.
     #[must_use]
-    pub fn owned_glob_purpose(&self, key: &EntityKey, glob: &str) -> Option<&str> {
+    pub fn owned_glob_purpose(&self, key: &EntityKey, pattern: &str) -> Option<&str> {
+        self.impl_bindings.get(key).and_then(|binding| {
+            binding
+                .glob_refs()
+                .find(|glob| glob.pattern == pattern)
+                .and_then(|glob| glob.purpose.as_deref())
+        })
+    }
+
+    /// External package references attached to `key` via `impl.Bind.code`.
+    #[must_use]
+    pub fn packages(&self, key: &EntityKey) -> Vec<&PackageRef> {
         self.impl_bindings
             .get(key)
-            .and_then(|b| b.own_purposes.get(glob))
-            .map(String::as_str)
+            .map(|binding| binding.package_refs().collect())
+            .unwrap_or_default()
     }
 
-    /// Typed code anchors attached to `key` via `impl.Bind.code`.
+    /// Optional purpose attached to a specific external package on `key`.
+    #[must_use]
+    pub fn package_purpose(&self, key: &EntityKey, name: &str) -> Option<&str> {
+        self.impl_bindings.get(key).and_then(|binding| {
+            binding
+                .package_refs()
+                .find(|package| package.name == name)
+                .and_then(|package| package.purpose.as_deref())
+        })
+    }
+
+    /// Typed code entries attached to `key` via `impl.Bind.code`.
     #[must_use]
     pub fn code_refs(&self, key: &EntityKey) -> &[CodeRef] {
         self.impl_bindings
             .get(key)
-            .map_or(&[], |b| b.code.as_slice())
+            .map_or(&[], |binding| binding.code.as_slice())
     }
 
     /// Repo-relative file references attached to `key` via `impl.Bind.code`.
@@ -703,7 +754,7 @@ impl Graph {
     pub fn file_refs(&self, key: &EntityKey) -> Vec<&FileRef> {
         self.impl_bindings
             .get(key)
-            .map(|b| b.file_refs().collect())
+            .map(|binding| binding.file_refs().collect())
             .unwrap_or_default()
     }
 
@@ -712,11 +763,20 @@ impl Graph {
     pub fn symbol_refs(&self, key: &EntityKey) -> Vec<&SymbolRef> {
         self.impl_bindings
             .get(key)
-            .map(|b| b.symbol_refs().collect())
+            .map(|binding| binding.symbol_refs().collect())
             .unwrap_or_default()
     }
 
-    /// All `@ael-label` references attached to `key` via `impl.Bind.code` or `impl.Bind.verified_by`.
+    /// `@ael-label` references attached to `key` via `impl.Bind.code`.
+    #[must_use]
+    pub fn code_label_refs(&self, key: &EntityKey) -> Vec<&LabelRef> {
+        self.impl_bindings
+            .get(key)
+            .map(|binding| binding.code_label_refs().collect())
+            .unwrap_or_default()
+    }
+
+    /// All `@ael-label` references attached to `key` via `impl.Bind.code` or `impl.Bind.verifiers`.
     #[must_use]
     pub fn label_refs(&self, key: &EntityKey) -> Vec<&LabelRef> {
         self.impl_bindings
@@ -725,12 +785,12 @@ impl Graph {
             .unwrap_or_default()
     }
 
-    /// Typed verification targets attached to `key` via `impl.Bind.verified_by`.
+    /// Typed verification targets attached to `key` via `impl.Bind.verifiers`.
     #[must_use]
     pub fn verifier_refs(&self, key: &EntityKey) -> &[VerifierRef] {
         self.impl_bindings
             .get(key)
-            .map_or(&[], |b| b.verified_by.as_slice())
+            .map_or(&[], |binding| binding.verifiers.as_slice())
     }
 
     /// Follow obligations from local subjects, including inherited rules and requirements
@@ -772,10 +832,10 @@ impl Graph {
     pub fn has_declared_gaps_for(&self, key: &EntityKey) -> bool {
         self.impl_bindings
             .get(key)
-            .is_some_and(|b| !b.unverified.is_empty())
+            .is_some_and(|b| !b.gaps.is_empty())
     }
 
-    /// True if any verifier is populated for `key` via `impl.Bind.verified_by`.
+    /// True if any verifier is populated for `key` via `impl.Bind.verifiers`.
     #[must_use]
     pub fn has_verifiers_for(&self, key: &EntityKey) -> bool {
         self.impl_bindings
@@ -783,7 +843,7 @@ impl Graph {
             .is_some_and(MergedImplBinding::has_verifiers)
     }
 
-    /// Normalized verifier descriptors flattened from `impl.Bind.verified_by`.
+    /// Normalized verifier descriptors flattened from `impl.Bind.verifiers`.
     #[must_use]
     pub fn verifiers_for(&self, key: &EntityKey) -> Vec<VerifierAnchor> {
         self.impl_bindings
@@ -1309,7 +1369,7 @@ impl Graph {
         let mut decision_keys = BTreeSet::new();
         for target in scope_targets {
             for edge in self.incoming(&target) {
-                if edge.rel == EdgeRel::Governs && edge.src.kind == EntityKind::Decision {
+                if edge.rel == EdgeRel::Affects && edge.src.kind == EntityKind::Decision {
                     decision_keys.insert(edge.src.clone());
                 }
             }

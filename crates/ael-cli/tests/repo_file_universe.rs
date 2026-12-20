@@ -10,7 +10,7 @@ use rstest::rstest;
 use serde_json::Value;
 
 const BROKEN_ANCHOR: &str = "bind/broken-anchor";
-const UNOWNED_FILE: &str = "bind/unowned-file";
+const UNBOUND_FILE: &str = "bind/unbound-file";
 
 #[derive(Debug, Clone, Copy)]
 enum Layout {
@@ -26,7 +26,7 @@ fn spec_with_glob(layout: Layout, spec_glob: &str) -> String {
     title = "Formal specification core"
     statement = "The specification core defines the contracts that guide changes to the runtime."
 }}
-impl.Bind(ref.component("spec_core")) {{ owns = [impl.glob("{spec_glob}")] }}
+impl.Bind(ref.component("spec_core")) {{ code = [impl.glob("{spec_glob}")] }}
 "#
     );
     let app_component = match layout {
@@ -36,7 +36,7 @@ ael.Component("app") {
     title = "Application code"
     statement = "The application component contains the Go entry point for the runtime."
 }
-impl.Bind(ref.component("app")) { owns = [impl.glob("cmd/**")] }
+impl.Bind(ref.component("app")) { code = [impl.glob("cmd/**")] }
 "#
         }
         Layout::LeanOnly => "",
@@ -144,7 +144,7 @@ fn non_source_assets_are_not_reported_as_unowned_files() {
     );
 
     assert!(
-        !rules(&check).contains(&UNOWNED_FILE),
-        "assets without a language adapter are outside the unowned-file rule: {check}"
+        !rules(&check).contains(&UNBOUND_FILE),
+        "assets without a language adapter are outside the bind/unbound-file rule: {check}"
     );
 }

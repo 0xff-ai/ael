@@ -153,7 +153,7 @@ ael.Decision("fork_cow_snapshots") {
         mvcc_keyspace = "Adds memory and pointer indirection overhead to every single-key hot-path operation."
         stop_the_world_dump = "Freezes command processing for seconds on multi-GB datasets, violating requirement.sub_ms_hot_path."
     }
-    governs = [ref.component("rdb"), ref.component("aof"), ref.component("rdb").operation("bgsave_cmd")]
+    affects = [ref.component("rdb"), ref.component("aof"), ref.component("rdb").operation("bgsave_cmd")]
     assumes = [ref.assumption("os_cow_fork"), ref.assumption("cow_memory_headroom")]
 }
 

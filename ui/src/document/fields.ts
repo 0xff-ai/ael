@@ -126,7 +126,7 @@ export const PLACEMENT: Placements = {
   decision: {
     rejected_alternatives: 'section',
     motivated_by: 'table',
-    governs: 'table',
+    affects: 'table',
     assumes: 'section',
   },
   // The tradeoff beam draws the sides and via.
@@ -217,7 +217,7 @@ export const DENSITY: DensityTable = {
   decision: {
     rejected_alternatives: 'prose',
     motivated_by: 'full',
-    governs: 'full',
+    affects: 'full',
     assumes: 'full',
   },
   tradeoff: { via: 'full', sides: 'full', assumes: 'full' },

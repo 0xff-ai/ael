@@ -14,8 +14,8 @@ ael.Operation(ref.component("ael_engine"), "survey_repository") {
 
 impl.Bind(ref.component("ael_engine").operation("survey_repository")) {
     code = [impl.symbol("Engine::scan_report"), impl.symbol("Engine::scan_anchors")]
-    verified_by = [impl.symbol("scan_escapes_globs_and_emits_file_anchors")]
-    unverified = [impl.Gap {reason = "Escaped paths and suggested anchors do not establish completeness of commit history or build unit discovery."}]
+    verifiers = [impl.symbol("scan_escapes_globs_and_emits_file_anchors")]
+    gaps = [impl.Gap {reason = "Escaped paths and suggested anchors do not establish completeness of commit history or build unit discovery."}]
 }
 
 ael.Operation(ref.component("ael_engine"), "vet_boundaries") {
@@ -31,8 +31,8 @@ ael.Operation(ref.component("ael_engine"), "vet_boundaries") {
 
 impl.Bind(ref.component("ael_engine").operation("vet_boundaries")) {
     code = [impl.symbol("Engine::vet")]
-    verified_by = [impl.symbol("vet_flags_sibling_catchall_overlap_and_uses_per_edge_precision")]
-    unverified = [impl.Gap {reason = "Overlap and static edge precision leave the attribution of co-changed files untested."}]
+    verifiers = [impl.symbol("vet_flags_sibling_catchall_overlap_and_uses_per_edge_precision")]
+    gaps = [impl.Gap {reason = "Overlap and static edge precision leave the attribution of co-changed files untested."}]
 }
 
 ael.Operation(ref.component("ael_engine"), "edit_contracts") {
@@ -49,12 +49,12 @@ ael.Operation(ref.component("ael_engine"), "edit_contracts") {
 
 impl.Bind(ref.component("ael_engine").operation("edit_contracts")) {
     code = [impl.symbol("Engine::edit_contracts"), impl.symbol("EditContractBatch::for_paths")]
-    verified_by = [
+    verifiers = [
         impl.symbol("contract_batch_keeps_prospective_files_and_isolates_escapes")
         impl.symbol("contract_keeps_only_file_local_operations_and_verifiers")
         impl.symbol("contract_partial_batch_warns_and_keeps_available_items")
     ]
-    unverified = [impl.Gap {reason = "These projections could pass with a stale signature after a warm session sees a source edit."}]
+    gaps = [impl.Gap {reason = "These projections could pass with a stale signature after a warm session sees a source edit."}]
 }
 
 ael.Invariant("context_projection_preserves_roots_and_invariants") {
@@ -65,8 +65,8 @@ ael.Invariant("context_projection_preserves_roots_and_invariants") {
 }
 
 impl.Bind(ref.invariant("context_projection_preserves_roots_and_invariants")) {
-    verified_by = [impl.symbol("context_projection_preserves_roots_and_invariants")]
-    unverified = [impl.Gap {reason = "A component and state fixture does not establish retention for every root kind."}]
+    verifiers = [impl.symbol("context_projection_preserves_roots_and_invariants")]
+    gaps = [impl.Gap {reason = "A component and state fixture does not establish retention for every root kind."}]
 }
 
 ael.Operation(ref.component("ael_engine"), "project_context") {
@@ -82,8 +82,8 @@ ael.Operation(ref.component("ael_engine"), "project_context") {
 
 impl.Bind(ref.component("ael_engine").operation("project_context")) {
     code = [impl.symbol("Engine::context"), impl.symbol("ContextBuilder::build")]
-    verified_by = [impl.symbol("context_builds_transitive_footprints_snippets")]
-    unverified = [impl.Gap {reason = "Transitive effects and snippet deduplication do not establish correct pin status for stale anchors."}]
+    verifiers = [impl.symbol("context_builds_transitive_footprints_snippets")]
+    gaps = [impl.Gap {reason = "Transitive effects and snippet deduplication do not establish correct pin status for stale anchors."}]
 }
 
 ael.Operation(ref.component("ael_engine"), "explain_history") {
@@ -99,12 +99,12 @@ ael.Operation(ref.component("ael_engine"), "explain_history") {
 
 impl.Bind(ref.component("ael_engine").operation("explain_history")) {
     code = [impl.symbol("Engine::history_batch"), impl.symbol("HistoryReport::build"), impl.symbol("EntityProvenanceTracer::collect")]
-    verified_by = [
+    verifiers = [
         impl.symbol("history_walks_renames_decisions_assumptions_and_spec_filenames")
         impl.symbol("history_leaves_ambiguous_replacements_unmatched")
         impl.symbol("history_batch_reports_partial_failure")
     ]
-    unverified = [impl.Gap {reason = "A truncated clone can omit an introduction that these complete local histories always contain."}]
+    gaps = [impl.Gap {reason = "A truncated clone can omit an introduction that these complete local histories always contain."}]
 }
 
 ael.Operation(ref.component("ael_engine"), "compare_revisions") {
@@ -120,11 +120,11 @@ ael.Operation(ref.component("ael_engine"), "compare_revisions") {
 
 impl.Bind(ref.component("ael_engine").operation("compare_revisions")) {
     code = [impl.symbol("Engine::diff"), impl.symbol("CodeDriftComparer::diff_revisions_detailed")]
-    verified_by = [
+    verifiers = [
         impl.symbol("diff_lists_a_repinned_signature_as_review_required_and_an_unpinned_one_as_a_blocker")
         impl.symbol("base_protected_pin_handles_test_only_edits_fake_repin_stale_restore_and_removed_verifiers")
     ]
-    unverified = [impl.Gap {reason = "Signature and verifier fixtures could miss incorrect handling of renames between two historical graphs."}]
+    gaps = [impl.Gap {reason = "Signature and verifier fixtures could miss incorrect handling of renames between two historical graphs."}]
 }
 
 ael.Flow("evidence_review") {

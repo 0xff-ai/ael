@@ -119,11 +119,12 @@ export function useCodeAnchors(entity: EntityKey, code: readonly CodeRef[]): Cod
 function Code({ entity, binding }: { entity: EntityKey; binding: MergedImplBinding }) {
   const code = binding.code ?? [];
   const files = code.flatMap((ref) => (ref.kind === 'file' ? [ref.path] : []));
+  const globs = code.flatMap((ref) => (ref.kind === 'glob' ? [ref.pattern] : []));
   const labels = code.flatMap((ref) => (ref.kind === 'label' ? [ref.tag] : []));
+  const packages = code.flatMap((ref) => (ref.kind === 'package' ? [ref.name] : []));
   const anchors = useCodeAnchors(entity, code);
-  const owns = binding.owns ?? [];
-  const verifiers = binding.verified_by ?? [];
-  const gaps = binding.unverified ?? [];
+  const verifiers = binding.verifiers ?? [];
+  const gaps = binding.gaps ?? [];
   return (
     <Runs>
       {anchors.length > 0 && (
@@ -147,10 +148,17 @@ function Code({ entity, binding }: { entity: EntityKey; binding: MergedImplBindi
           ))}
         </Labelled>
       )}
-      {owns.length > 0 && (
-        <Labelled label="owns">
-          {owns.map((glob) => (
+      {globs.length > 0 && (
+        <Labelled label="globs">
+          {globs.map((glob) => (
             <FileLink key={glob} path={glob} />
+          ))}
+        </Labelled>
+      )}
+      {packages.length > 0 && (
+        <Labelled label="packages">
+          {packages.map((pkg) => (
+            <Mono key={pkg}>{pkg}</Mono>
           ))}
         </Labelled>
       )}
@@ -248,9 +256,8 @@ function groundingOf(detail: ShowEntityDetail): Grounding[] {
     impl_binding === undefined
       ? 0
       : (impl_binding.code?.length ?? 0) +
-        (impl_binding.owns?.length ?? 0) +
-        (impl_binding.verified_by?.length ?? 0) +
-        (impl_binding.unverified?.length ?? 0);
+        (impl_binding.verifiers?.length ?? 0) +
+        (impl_binding.gaps?.length ?? 0);
   if (impl_binding !== undefined && codeCount > 0) {
     out.push({
       id: 'code',

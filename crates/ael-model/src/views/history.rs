@@ -270,7 +270,7 @@ impl HistoryScope<'_> {
                 if edge.src.kind != EntityKind::Decision {
                     continue;
                 }
-                let matches_direct = edge.rel == EdgeRel::Governs
+                let matches_direct = edge.rel == EdgeRel::Affects
                     || (edge.rel == EdgeRel::MotivatedBy
                         && matches!(
                             target.kind,
@@ -286,7 +286,7 @@ impl HistoryScope<'_> {
         for inv in preserved_invariants {
             for edge in graph.incoming(inv) {
                 if edge.src.kind == EntityKind::Decision
-                    && matches!(edge.rel, EdgeRel::Governs | EdgeRel::MotivatedBy)
+                    && matches!(edge.rel, EdgeRel::Affects | EdgeRel::MotivatedBy)
                 {
                     decision_keys.insert(&edge.src);
                 }

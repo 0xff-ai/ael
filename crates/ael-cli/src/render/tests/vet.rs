@@ -53,9 +53,9 @@ ael.Component("core_sub") {
     parent = ref.component("core"), uses = [ref.component("axios")]
 }
 ael.Component("axios") { title = "Axios", statement = "External HTTP client.", external = True }
-impl.Bind(ref.component("core")) { owns = [impl.glob("src/core/**")] }
-impl.Bind(ref.component("core_sub")) { owns = [impl.glob("src/core/sub/**")] }
-impl.Bind(ref.component("axios")) { packages = ["axios"] }
+impl.Bind(ref.component("core")) { code = [impl.glob("src/core/**")] }
+impl.Bind(ref.component("core_sub")) { code = [impl.glob("src/core/sub/**")] }
+impl.Bind(ref.component("axios")) { code = [impl.package("axios")] }
 "#),
     );
 
@@ -128,9 +128,9 @@ ael.Component("comp_a") {
 }
 ael.Component("comp_b") { title = "B", statement = "B header." }
 ael.Component("umbrella") { title = "Umbrella", statement = "Shared header." }
-impl.Bind(ref.component("comp_a")) { owns = [impl.glob("src/a.c")] }
-impl.Bind(ref.component("comp_b")) { owns = [impl.glob("src/b.h")] }
-impl.Bind(ref.component("umbrella")) { owns = [impl.glob("src/server.h")] }
+impl.Bind(ref.component("comp_a")) { code = [impl.glob("src/a.c")] }
+impl.Bind(ref.component("comp_b")) { code = [impl.glob("src/b.h")] }
+impl.Bind(ref.component("umbrella")) { code = [impl.glob("src/server.h")] }
 "#),
         );
 
@@ -159,8 +159,8 @@ fn vet_cohesion_section_separates_heading_table_and_pagination() {
             &kcl(r#"
 ael.Component("a") { title = "A", statement = "Component A." }
 ael.Component("b") { title = "B", statement = "Component B." }
-impl.Bind(ref.component("a")) { owns = [impl.glob("src/a/**")] }
-impl.Bind(ref.component("b")) { owns = [impl.glob("src/b/**")] }
+impl.Bind(ref.component("a")) { code = [impl.glob("src/a/**")] }
+impl.Bind(ref.component("b")) { code = [impl.glob("src/b/**")] }
 "#),
         );
 

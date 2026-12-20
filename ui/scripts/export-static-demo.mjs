@@ -151,8 +151,8 @@ async function exportWorkspace(base, id, root) {
       anchors.set(JSON.stringify(anchor), anchor);
       files.add(anchor.file);
     }
-    for (const ref of [...(impl_binding?.code ?? []), ...(impl_binding?.verified_by ?? [])]) {
-      const file = ref.kind === 'file' ? ref.path : ref.file;
+    for (const ref of [...(impl_binding?.code ?? []), ...(impl_binding?.verifiers ?? [])]) {
+      const file = ref.kind === 'file' ? ref.path : ref.kind === 'symbol' ? ref.file : undefined;
       if (file) files.add(file);
     }
   }

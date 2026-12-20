@@ -10,7 +10,7 @@ const SPEC = [
   '    forbids = [ael.Forbid(ref.component("wal")) { reason = "No direct WAL." }]',
   '}',
   'impl.Bind(ref.component("vdbe")) {',
-  '    owns = [impl.glob("src/vdbe.c", purpose = "Interpreter")]',
+  '    code = [impl.glob("src/vdbe.c", purpose = "Interpreter")]',
   '}',
 ].join('\n');
 
@@ -36,7 +36,7 @@ describe('analyzeAelLines', () => {
       '    forbids = [ael.Forbid(ref.component("wal"))]',
       '}',
       'impl.Bind(ref.component("vdbe")) {',
-      '    owns = [impl.glob("src/vdbe.c"), impl.glob("src/vdbe*.c")]',
+      '    code = [impl.glob("src/vdbe.c"), impl.glob("src/vdbe*.c")]',
       '}',
     ];
     const meta = analyzeAelLines(lines);

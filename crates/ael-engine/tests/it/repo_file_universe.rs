@@ -10,7 +10,7 @@ use ael_testkit::TestRepo;
 use hegel::{Database, TestCase, generators as gs};
 use serde_json::json;
 
-use crate::{bind_owns, entity, graph};
+use crate::{bind_code, entity, graph};
 
 const DIRS: [&str; 5] = ["spec", "cmd", "kernels", "ci", "src"];
 const EXTS: [&str; 5] = [".go", ".rs", ".lean", ".cu", ".yml"];
@@ -108,7 +108,7 @@ fn ownership_check_and_contract_agree_on_every_repository_file(tc: TestCase) {
     let binds = globs
         .iter()
         .enumerate()
-        .map(|(i, glob)| bind_owns(&format!("c{i}"), &[glob.as_str()]))
+        .map(|(i, glob)| bind_code(&format!("c{i}"), &[glob.as_str()]))
         .collect();
     let graph = graph(entities, binds);
     let index = ael_langs::builtins().build_index(repo.root(), &[]);
@@ -169,7 +169,7 @@ ael.Component("spec_core") {
     title = "Formal specification core"
     statement = "The specification core defines the contracts that guide changes to the runtime."
 }
-impl.Bind(ref.component("spec_core")) { owns = [impl.glob("spec/**")] }
+impl.Bind(ref.component("spec_core")) { code = [impl.glob("spec/**")] }
 "#,
     );
     repo.write("cmd/main.go", "package main\n\nfunc main() {}\n");

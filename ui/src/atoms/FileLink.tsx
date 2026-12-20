@@ -7,7 +7,7 @@ import { useOptionalScope } from './scope';
 const GLOB = /[*?[\]{}]/;
 
 /**
- * A workspace file as a link to its edit contract (`/w/$ws/file/<path>`). A glob (an `owns` pattern)
+ * A workspace file as a link to its edit contract (`/w/$ws/file/<path>`). A glob (a `code` pattern)
  * opens Jump on it instead, where the files it names can be picked. Plain text outside the
  * shell (inert links, or no workspace at all).
  */

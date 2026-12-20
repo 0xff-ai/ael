@@ -417,7 +417,7 @@ impl WorktreeSource {
         for verifier in graph
             .impl_bindings
             .values()
-            .flat_map(|bind| &bind.verified_by)
+            .flat_map(|bind| &bind.verifiers)
         {
             let VerifierRef::File(file) = verifier else {
                 continue;

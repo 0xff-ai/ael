@@ -106,28 +106,26 @@ pub fn sym_ref(s: &str) -> SymbolRef {
 pub fn empty_bind(kind: EntityKind, id: &str) -> ImplBinding {
     ImplBinding {
         target: EntityKey::new(kind, id),
-        owns: Vec::new(),
-        packages: None,
         code: Vec::new(),
-        verified_by: Vec::new(),
-        unverified: Vec::new(),
+        verifiers: Vec::new(),
+        gaps: Vec::new(),
         loc: None,
     }
 }
 
-pub fn impl_bind(kind: EntityKind, id: &str, owns: &[&str], symbols: &[&str]) -> ImplBinding {
+pub fn impl_bind(kind: EntityKind, id: &str, globs: &[&str], symbols: &[&str]) -> ImplBinding {
     ImplBinding {
-        owns: owns.iter().map(|s| GlobRef::new(*s)).collect(),
-        code: symbols
+        code: globs
             .iter()
-            .map(|s| CodeRef::Symbol(sym_ref(s)))
+            .map(|s| CodeRef::Glob(GlobRef::new(*s)))
+            .chain(symbols.iter().map(|s| CodeRef::Symbol(sym_ref(s))))
             .collect(),
         ..empty_bind(kind, id)
     }
 }
 
-pub fn bind_owns(id: &str, owns: &[&str]) -> ImplBinding {
-    impl_bind(EntityKind::Component, id, owns, &[])
+pub fn bind_code(id: &str, globs: &[&str]) -> ImplBinding {
+    impl_bind(EntityKind::Component, id, globs, &[])
 }
 
 pub fn bind_symbols(kind: EntityKind, id: &str, symbols: &[&str]) -> ImplBinding {
@@ -156,7 +154,7 @@ ael.Operation(ref.component("core"), "run") {
 }
 
 impl.Bind(ref.component("core")) {
-    owns = [impl.glob("src/**")]
+    code = [impl.glob("src/**")]
 }
 
 impl.Bind(ref.component("core").operation("run")) {

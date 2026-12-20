@@ -319,7 +319,7 @@ ael.Decision("atomic_phases_with_recovery_points") {
         ref.requirement("exactly_once_charge")
         ref.tradeoff("recovery_point_durability_vs_confirm_latency")
     ]
-    governs = [ref.component("payment_intents").operation("confirm_payment_intent"), ref.component("api_gateway").state("idempotency_store")]
+    affects = [ref.component("payment_intents").operation("confirm_payment_intent"), ref.component("api_gateway").state("idempotency_store")]
     assumes = [ref.assumption("acquirer_supports_reversal"), ref.assumption("settlement_files_authoritative")]
 }
 
@@ -367,23 +367,23 @@ ael.Assumption("merchants_handle_unordered_webhooks") {
 # --- Implementation Bindings ---
 
 impl.Bind(ref.invariant("zero_sum_double_entry")) {
-    verified_by = [impl.symbol("ledger_tests::double_entry_conservation")]
+    verifiers = [impl.symbol("ledger_tests::double_entry_conservation")]
 }
 
 impl.Bind(ref.invariant("idempotent_retry_safety")) {
-    verified_by = [impl.symbol("idempotency_tests::idempotency_race")]
+    verifiers = [impl.symbol("idempotency_tests::idempotency_race")]
 }
 
 impl.Bind(ref.invariant("pan_never_leaves_pci_zone")) {
-    verified_by = [impl.symbol("pci_audit_tests::pci_boundary_audit")]
+    verifiers = [impl.symbol("pci_audit_tests::pci_boundary_audit")]
 }
 
 impl.Bind(ref.invariant("authenticated_payment_request")) {
-    verified_by = [impl.symbol("auth_tests::rejects_unauthenticated_payment")]
+    verifiers = [impl.symbol("auth_tests::rejects_unauthenticated_payment")]
 }
 
 impl.Bind(ref.measure("confirm_p99_ms")) {
-    verified_by = [impl.symbol("latency_benches::bench_confirm_p99_peak")]
+    verifiers = [impl.symbol("latency_benches::bench_confirm_p99_peak")]
 }
 
 impl.Bind(ref.component("payment_intents").operation("confirm_payment_intent")) {

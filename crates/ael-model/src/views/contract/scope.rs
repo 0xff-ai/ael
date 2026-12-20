@@ -148,17 +148,17 @@ impl<'a> ScopedRules<'a> {
     /// Show each governing decision once. Prefer its direct owner over a motivating invariant.
     #[must_use]
     pub fn decisions(&self, graph: &Graph, primary: &BTreeSet<&EntityKey>) -> Vec<DecisionRefDto> {
-        let governs = primary
+        let affects = primary
             .iter()
             .flat_map(|key| graph.incoming(key))
-            .filter(|edge| edge.rel == EdgeRel::Governs);
+            .filter(|edge| edge.rel == EdgeRel::Affects);
         let motivated = self
             .invariants
             .keys()
             .flat_map(|key| graph.incoming(key))
             .filter(|edge| edge.rel == EdgeRel::MotivatedBy);
         let mut decisions = BTreeMap::new();
-        for edge in governs
+        for edge in affects
             .chain(motivated)
             .filter(|edge| edge.src.kind == EntityKind::Decision)
         {
@@ -327,7 +327,7 @@ impl EditContract {
             .chain(&rules)
             .flat_map(|key| graph.incoming(key))
             .filter(|edge| {
-                matches!(edge.rel, EdgeRel::Governs | EdgeRel::MotivatedBy)
+                matches!(edge.rel, EdgeRel::Affects | EdgeRel::MotivatedBy)
                     && edge.src.kind == EntityKind::Decision
             })
             .map(|edge| &edge.src)

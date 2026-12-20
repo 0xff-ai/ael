@@ -68,7 +68,7 @@ fn contract_distinguishes_production_test_and_irrelevant_files() {
     let unowned_files: Vec<_> = report
         .diagnostics()
         .iter()
-        .filter(|d| d.rule == Rule::BindUnownedFile)
+        .filter(|d| d.rule == Rule::BindUnboundFile)
         .filter_map(|d| d.loc.as_ref().map(|loc| loc.file.display().to_string()))
         .collect();
     assert_eq!(unowned_files, [UNOWNED]);

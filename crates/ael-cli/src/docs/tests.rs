@@ -131,7 +131,7 @@ fn rule_topics_resolve_categories_slugs_and_errors() {
     assert!(markdown("pin", false).contains("pin/needs-update"));
     let bind = report(&["bind"], false);
     assert_eq!(bind.sections[0].kind, "rules");
-    assert!(bind.render_markdown().contains("bind/unowned-file"));
+    assert!(bind.render_markdown().contains("bind/unbound-file"));
     let bind_schema = report(&["Bind"], false);
     assert_eq!(bind_schema.sections[0].kind, "schema");
     assert!(bind_schema.render_markdown().contains("`Bind["));
@@ -233,14 +233,18 @@ fn advisory_topics_render_in_markdown_and_json() {
 #[case("Operation", true, "dense algorithm or numeric kernel")]
 #[case("Flow", false, "A `ComponentRef` step is not looked inside")]
 #[case("impl.Bind", true, "their lists are joined and duplicates are dropped")]
-#[case("impl.Bind", false, "or by its nearest ancestor with `owns`")]
+#[case(
+    "impl.Bind",
+    false,
+    "Component code globs claim repo files; unclaimed files fail `bind/unbound-file`"
+)]
 #[case(
     "impl.Bind",
     false,
     "A label is looked up only in files that are not ignored"
 )]
 #[case("impl.Symbol", false, "a bare method name never matches")]
-#[case("impl.Symbol", false, "a file another component owns")]
+#[case("impl.Symbol", false, "a file another component claims")]
 #[case("impl.Label", true, "Changes to comments do not count.")]
 #[case(
     "impl.File",

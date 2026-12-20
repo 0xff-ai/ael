@@ -301,7 +301,7 @@ ael.Decision("wal_uses_shared_memory_index") {
         background_coordinator = "Violates constraint.no_daemon_process and requirement.zero_config_embedded."
         linear_wal_scan = "Degrades read latency proportionally to uncheckpointed WAL size."
     }
-    governs = [ref.component("wal"), ref.component("wal").state("wal_file")]
+    affects = [ref.component("wal"), ref.component("wal").state("wal_file")]
     assumes = [ref.assumption("posix_locks_honored")]
 }
 
@@ -320,7 +320,7 @@ ael.Assumption("posix_locks_honored") {
 # --- Implementation Bindings ---
 
 impl.Bind(ref.invariant("atomic_commit_on_power_loss")) {
-    verified_by = [
+    verifiers = [
         impl.symbol("crash::test_crash_recovery")
         impl.symbol("crash8::test_crash_8k_pages")
         impl.symbol("crash::test_power_loss_atomic_commit")
@@ -328,14 +328,14 @@ impl.Bind(ref.invariant("atomic_commit_on_power_loss")) {
 }
 
 impl.Bind(ref.invariant("single_writer_serialization")) {
-    verified_by = [
+    verifiers = [
         impl.symbol("lock::test_single_writer_lock")
         impl.symbol("wal::test_wal_writer_serialization")
     ]
 }
 
 impl.Bind(ref.invariant("wal_snapshot_isolation")) {
-    verified_by = [
+    verifiers = [
         impl.symbol("wal2::test_wal_snapshot_isolation")
         impl.symbol("walcksum::test_wal_frame_checksums")
     ]

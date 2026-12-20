@@ -310,7 +310,7 @@ ael.Decision("watch_cache_in_apiserver") {
     rejected_alternatives = {
         direct_etcd_watches = "Exhausts etcd memory and gRPC streams at >1,000 nodes."
     }
-    governs = [ref.component("apiserver"), ref.component("apiserver").operation("list_watch"), ref.component("controller_manager").state("informer_cache")]
+    affects = [ref.component("apiserver"), ref.component("apiserver").operation("list_watch"), ref.component("controller_manager").state("informer_cache")]
     assumes = [ref.assumption("etcd_quorum_available"), ref.assumption("controllers_are_idempotent")]
 }
 
@@ -329,15 +329,15 @@ ael.Assumption("controllers_are_idempotent") {
 # --- Implementation Bindings ---
 
 impl.Bind(ref.invariant("optimistic_concurrency_rv")) {
-    verified_by = [impl.symbol("apply_test::TestOptimisticConcurrencyRV")]
+    verifiers = [impl.symbol("apply_test::TestOptimisticConcurrencyRV")]
 }
 
 impl.Bind(ref.invariant("watch_monotonic_rv")) {
-    verified_by = [impl.symbol("cacher_test::TestWatchMonotonicRV")]
+    verifiers = [impl.symbol("cacher_test::TestWatchMonotonicRV")]
 }
 
 impl.Bind(ref.invariant("pod_sandbox_isolation")) {
-    verified_by = [impl.symbol("security_context_test::TestPodSandboxIsolation")]
+    verifiers = [impl.symbol("security_context_test::TestPodSandboxIsolation")]
 }
 
 impl.Bind(ref.component("apiserver").operation("resource_crud")) {

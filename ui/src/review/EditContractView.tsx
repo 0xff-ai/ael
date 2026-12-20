@@ -116,7 +116,7 @@ function FileContract({ file, contract }: { file: string; contract: EditContract
         {owners.length === 0 ? (
           <p className="t-label">
             {contract.ownership === 'unowned_will_fail'
-              ? 'Unowned production file (bind/unowned-file)'
+              ? 'Unbound production file (bind/unbound-file)'
               : contract.ownership === 'ignored'
                 ? 'Excluded from production indexing'
                 : contract.ownership === 'irrelevant'

@@ -7,7 +7,7 @@ Keep intent free of code paths. Attach tests and proofs via `impl.Bind`.
 # Classification of an external or policy `Constraint`.
 type ConstraintCategory = "platform" | "resource" | "security" | "compatibility" | "policy"
 
-# Classification of an `Invariant` (`safety` and `security` require `verified_by`).
+# Classification of an `Invariant` (`safety` and `security` require `verifiers` or `gaps`).
 type InvariantCategory = "safety" | "security" | "consistency" | "liveness" | "budget"
 
 schema Requirement[slug: str](Entity):
@@ -32,7 +32,7 @@ schema Invariant[slug: str](Entity):
     """Property that must always hold. Must be preserved by an in-scope entity (`arch/invariant-coverage`)."""
     id = slug
     kind = "invariant"
-    category: InvariantCategory = "safety" # Guarantee class (`safety` and `security` trigger `lint/unverified-invariant` without `verified_by` or `unverified`).
+    category: InvariantCategory = "safety" # Guarantee class (`safety` and `security` trigger `lint/unverified-invariant` without `verifiers` or `gaps`).
     scope: [Ref] # Non-empty list of entities over which this invariant holds.
     when?: [ConfigGate] # Config gates restricting when this invariant is enforced.
     bounds?: [Bound] # Quantitative thresholds backing this invariant.

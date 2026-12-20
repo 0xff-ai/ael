@@ -35,7 +35,7 @@ pub enum RuleCategory {
     Arch,
     /// Opt-in Security Pack trust-boundary, taint, and secret-isolation rules.
     Security,
-    /// Static code-to-spec binding rules (`owns`, `code`, `verified_by`; errors, with `bind/unowned-file` non-waivable).
+    /// Static code-to-spec binding rules (`code`, `verifiers`, `gaps`; errors, with `bind/unbound-file` non-waivable).
     Bind,
     /// Blocking differences against the pins or base revision.
     Drift,
@@ -53,7 +53,7 @@ pub enum RuleCategory {
 
 impl RuleCategory {
     /// True if rules in this category may be waived via scoped `Change.waivers`
-    /// (individual non-waivable rules such as `arch/deprecated-caller` and `bind/unowned-file` remain non-waivable).
+    /// (individual non-waivable rules such as `arch/deprecated-caller` and `bind/unbound-file` remain non-waivable).
     #[must_use]
     pub const fn is_waivable(self) -> bool {
         match self {
@@ -176,15 +176,15 @@ define_rules! {
     SpecInvalidBind => {
         slug: "spec/invalid-bind",
         category: Spec,
-        statement: "Fires when a binding does not fit its target: `owns` on an external component, `packages` on an internal one, `sanitizes` on an invariant that is not `security` or `safety`, or two `security.Label`s giving one entity different `privilege`, `integrity` or `confidentiality`.",
-        fix: "Use `owns` on internal components and `packages` on external components. Use `sanitizes` with security or safety invariants and resolve conflicting scalar security bindings.",
+        statement: "Fires when a binding does not fit its target: `code` entries incompatible with the target kind or external status, `sanitizes` on an invariant that is not `security` or `safety`, or two `security.Label`s giving one entity different `privilege`, `integrity` or `confidentiality`.",
+        fix: "Use `impl.glob`/`impl.file`/`impl.symbol` in `impl.Bind.code` for internal components, `impl.package` for external components, and `impl.symbol`/`impl.file`/`impl.label` for behavior targets. Use `sanitizes` with security or safety invariants and resolve conflicting scalar security bindings.",
         escalate: "Escalate if the target entity's external status, invariant category, or security privilege/classification needs a design decision.",
     },
     SpecInvalidWaiver => {
         slug: "spec/invalid-waiver",
         category: Spec,
         statement: "Fires when a `Change` waiver does not name exactly one waivable rule slug, or its `scope` is empty.",
-        fix: "Name one waivable rule slug per waiver (`ael doc rules` lists them). Not waivable: `spec/*`, `arch/deprecated-caller`, `bind/unowned-file`, `drift/verifier-modified`, `drift/label-modified`, `pin/needs-update`.",
+        fix: "Name one waivable rule slug per waiver (`ael doc rules` lists them). Not waivable: `spec/*`, `arch/deprecated-caller`, `bind/unbound-file`, `drift/verifier-modified`, `drift/label-modified`, `pin/needs-update`.",
         escalate: "Ask a maintainer to fix the underlying violation in the design instead of waiving it.",
     },
     SpecConfigGate => {
@@ -271,26 +271,26 @@ define_rules! {
         fix: "Remove the newly introduced inbound reference to the deprecated entity while the active `Change.deprecates` ratchet is in effect.",
         escalate: "Escalate if the deprecated entity must be undeprecated or the active `Change` revised.",
     },
-    BindUnownedFile => {
-        slug: "bind/unowned-file",
+    BindUnboundFile => {
+        slug: "bind/unbound-file",
         category: Bind,
-        statement: "Fires when a source file that `[ael] ignore` does not exclude matches no component's `owns` glob.",
-        fix: "Move the file into the appropriate component’s existing source paths.",
-        escalate: "On an uncommitted first spec, update `.ael/` directly. On a protected spec, ask the user to review the component’s `owns` globs, a new component, or an ignore pattern for generated files.",
+        statement: "Fires when a source file that `[ael] ignore` does not exclude matches no component's `code` glob.",
+        fix: "Bind the file to the appropriate component via `impl.Bind.code`.",
+        escalate: "On an uncommitted first spec, update `.ael/` directly. On a protected spec, ask the user to review the component’s `impl.Bind.code` globs, a new component, or an ignore pattern for generated files.",
     },
     BindBrokenAnchor => {
         slug: "bind/broken-anchor",
         category: Bind,
-        statement: "Fires when an `owns` glob matches no source file, or a `code` anchor (`impl.symbol`, `impl.file` or `impl.label`) matches nothing in the owning component's files or, for a symbol, more than one declaration.",
+        statement: "Fires when a `code` glob matches no source file, or a `code` anchor (`impl.symbol`, `impl.file` or `impl.label`) matches nothing in the owning component's files or, for a symbol, more than one declaration.",
         fix: "Restore the expected file, symbol or label and make its name unambiguous.",
-        escalate: "On an uncommitted first spec, update `.ael/` directly. On a protected spec, ask the user to review the ownership glob or `code = [...]` binding if the target intentionally moved.",
+        escalate: "On an uncommitted first spec, update `.ael/` directly. On a protected spec, ask the user to review the `code = [...]` binding if the target intentionally moved.",
     },
     BindMissingVerifier => {
         slug: "bind/missing-verifier",
         category: Bind,
-        statement: "Fires when a `verified_by` entry (`impl.symbol`, `impl.label` or `impl.file`) matches no test, label or file, or a symbol matches more than one declaration.",
+        statement: "Fires when a `verifiers` entry (`impl.symbol`, `impl.label` or `impl.file`) matches no test, label or file, or a symbol matches more than one declaration.",
         fix: "Restore the missing test, label or proof file. Give duplicate tests distinct names.",
-        escalate: "On an uncommitted first spec, update `.ael/` directly. On a protected spec, ask the user to review the `verified_by` binding if the verification strategy changed.",
+        escalate: "On an uncommitted first spec, update `.ael/` directly. On a protected spec, ask the user to review the `verifiers` binding if the verification strategy changed.",
     },
     DriftSignatureChanged => {
         slug: "drift/signature-changed",
@@ -309,7 +309,7 @@ define_rules! {
     DriftVerifierModified => {
         slug: "drift/verifier-modified",
         category: Drift,
-        statement: "Fires when a verifier (a test or file bound in `verified_by`) was edited, moved or removed since `.ael/ael.pins` or the base revision without a matching `ael pin`; it is an error and cannot be waived.",
+        statement: "Fires when a verifier (a test or file bound in `verifiers`) was edited, moved or removed since `.ael/ael.pins` or the base revision without a matching `ael pin`; it is an error and cannot be waived.",
         fix: "Restore the bound test or proof file. To test new behavior, add a new test instead.",
         escalate: "If the verifier must change, ask the user to review it and update the pins. This rule cannot be waived.",
     },
@@ -344,15 +344,15 @@ define_rules! {
     LintUnverifiedInvariant => {
         slug: "lint/unverified-invariant",
         category: Lint,
-        statement: "Fires when a `safety` or `security` invariant has neither `verified_by` nor `unverified` in any `impl.Bind`.",
-        fix: "Attach at least one verifier via `impl.Bind(ref.invariant(\"<id>\")) { verified_by = [impl.symbol(\"...\")] }` (or `impl.label`/`impl.file`) to the safety/security `Invariant`, or document the missing coverage with `unverified = [impl.Gap { reason = \"...\" }]`.",
+        statement: "Fires when a `safety` or `security` invariant has neither `verifiers` nor `gaps` in any `impl.Bind`.",
+        fix: "Attach at least one verifier via `impl.Bind(ref.invariant(\"<id>\")) { verifiers = [impl.symbol(\"...\")] }` (or `impl.label`/`impl.file`) to the safety/security `Invariant`, or document the missing coverage with `gaps = [impl.Gap { reason = \"...\" }]`.",
         escalate: "Escalate if the invariant category or verification strategy should be reconsidered.",
     },
     LintUnverifiedMeasure => {
         slug: "lint/unverified-measure",
         category: Lint,
-        statement: "Fires when a `Measure` that a quantitative bound refers to has no `verified_by` entry in any `impl.Bind`.",
-        fix: "Attach at least one benchmark or other verifier via `impl.Bind(ref.measure(\"<id>\")) { verified_by = [impl.symbol(\"...\")] }` (or `impl.label`/`impl.file`) to the bounded `Measure`.",
+        statement: "Fires when a `Measure` that a quantitative bound refers to has no `verifiers` entry in any `impl.Bind`.",
+        fix: "Attach at least one benchmark or other verifier via `impl.Bind(ref.measure(\"<id>\")) { verifiers = [impl.symbol(\"...\")] }` (or `impl.label`/`impl.file`) to the bounded `Measure`.",
         escalate: "Escalate if the quantitative bound or measurement strategy should be reconsidered.",
     },
     LintChallengedAssumption => {
@@ -391,7 +391,7 @@ impl Rule {
     pub const fn is_waivable(self) -> bool {
         match self {
             Self::ArchDeprecatedCaller
-            | Self::BindUnownedFile
+            | Self::BindUnboundFile
             | Self::DriftVerifierModified
             | Self::DriftLabelModified => false,
             _ => self.category().is_waivable(),

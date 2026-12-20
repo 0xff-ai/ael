@@ -126,7 +126,7 @@ pub struct UnownedPrefixRow {
     pub samples: Vec<String>,
 }
 
-/// Production file matched by more than one component's `owns` globs.
+/// Production file matched by more than one component's `code` globs.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct MultiOwnedFile {
     pub file: String,
@@ -345,7 +345,7 @@ impl DepthAdvisory {
                     if has_narrower_other {
                         advisories.push(Self::CatchallComponent {
                             entity: entity.key.clone(),
-                            glob: glob.clone(),
+                            glob: glob.to_owned(),
                         });
                     }
                 }
@@ -1181,9 +1181,9 @@ ael.Component("base") {
     statement = "Low-level base."
 }
 
-impl.Bind(ref.component("app")) { owns = [impl.glob("src/app/**")] }
-impl.Bind(ref.component("umbrella")) { owns = [impl.glob("src/umbrella/**")] }
-impl.Bind(ref.component("base")) { owns = [impl.glob("src/base/**")] }
+impl.Bind(ref.component("app")) { code = [impl.glob("src/app/**")] }
+impl.Bind(ref.component("umbrella")) { code = [impl.glob("src/umbrella/**")] }
+impl.Bind(ref.component("base")) { code = [impl.glob("src/base/**")] }
 "#),
         );
 
@@ -1229,9 +1229,9 @@ ael.Component("base") {
     statement = "Low-level base."
 }
 
-impl.Bind(ref.component("app")) { owns = [impl.glob("src/app/**")] }
-impl.Bind(ref.component("umbrella")) { owns = [impl.glob("src/umbrella/**")] }
-impl.Bind(ref.component("base")) { owns = [impl.glob("src/base/**")] }
+impl.Bind(ref.component("app")) { code = [impl.glob("src/app/**")] }
+impl.Bind(ref.component("umbrella")) { code = [impl.glob("src/umbrella/**")] }
+impl.Bind(ref.component("base")) { code = [impl.glob("src/base/**")] }
 "#),
         );
         let second = engine.vet(&VetOptions::default()).unwrap();
@@ -1259,9 +1259,9 @@ ael.Component("a") {
 ael.Component("b") { title = "B", statement = "B module." }
 ael.Component("c") { title = "C", statement = "C module." }
 
-impl.Bind(ref.component("a")) { owns = [impl.glob("src/a/**")] }
-impl.Bind(ref.component("b")) { owns = [impl.glob("src/b/**")] }
-impl.Bind(ref.component("c")) { owns = [impl.glob("src/c/**")] }
+impl.Bind(ref.component("a")) { code = [impl.glob("src/a/**")] }
+impl.Bind(ref.component("b")) { code = [impl.glob("src/b/**")] }
+impl.Bind(ref.component("c")) { code = [impl.glob("src/c/**")] }
 "#),
         );
 
@@ -1322,9 +1322,9 @@ ael.Component("api") { title = "API", statement = "HTTP layer." }
 ael.Component("core") { title = "Core", statement = "Core domain." }
 ael.Component("util") { title = "Util", statement = "Helpers." }
 
-impl.Bind(ref.component("api")) { owns = [impl.glob("src/api/**")] }
-impl.Bind(ref.component("core")) { owns = [impl.glob("src/core/**")] }
-impl.Bind(ref.component("util")) { owns = [impl.glob("src/util/**")] }
+impl.Bind(ref.component("api")) { code = [impl.glob("src/api/**")] }
+impl.Bind(ref.component("core")) { code = [impl.glob("src/core/**")] }
+impl.Bind(ref.component("util")) { code = [impl.glob("src/util/**")] }
 "#),
         );
 
@@ -1381,8 +1381,8 @@ ael.Component("db") {
     statement = "Database layer."
 }
 
-impl.Bind(ref.component("app")) { owns = [impl.glob("src/app/**")] }
-impl.Bind(ref.component("db")) { owns = [impl.glob("src/db/**")] }
+impl.Bind(ref.component("app")) { code = [impl.glob("src/app/**")] }
+impl.Bind(ref.component("db")) { code = [impl.glob("src/db/**")] }
 "#),
         );
         repo.commit("initial");
@@ -1444,11 +1444,11 @@ ael.Component("catchall") { title = "Catchall", statement = "Sibling catchall." 
 ael.Component("native_a") { title = "Native A", statement = "C caller." }
 ael.Component("native_b") { title = "Native B", statement = "C callee." }
 
-impl.Bind(ref.component("core")) { owns = [impl.glob("src/core/**")] }
-impl.Bind(ref.component("api")) { owns = [impl.glob("src/api/**")] }
-impl.Bind(ref.component("catchall")) { owns = [impl.glob("src/**")] }
-impl.Bind(ref.component("native_a")) { owns = [impl.glob("native/a.c")] }
-impl.Bind(ref.component("native_b")) { owns = [impl.glob("native/b.h")] }
+impl.Bind(ref.component("core")) { code = [impl.glob("src/core/**")] }
+impl.Bind(ref.component("api")) { code = [impl.glob("src/api/**")] }
+impl.Bind(ref.component("catchall")) { code = [impl.glob("src/**")] }
+impl.Bind(ref.component("native_a")) { code = [impl.glob("native/a.c")] }
+impl.Bind(ref.component("native_b")) { code = [impl.glob("native/b.h")] }
 "#),
         );
 
@@ -1511,7 +1511,7 @@ impl.Bind(ref.component("native_b")) { owns = [impl.glob("native/b.h")] }
             "system.k",
             &kcl(r#"
 ael.Component("comp_a") { title = "A", statement = "A component." }
-impl.Bind(ref.component("comp_a")) { owns = [impl.glob("src/a.c")] }
+impl.Bind(ref.component("comp_a")) { code = [impl.glob("src/a.c")] }
 "#),
         );
         for i in 0..6 {

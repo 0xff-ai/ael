@@ -67,12 +67,12 @@ schema Forbid[comp: ComponentRef]:
 schema Component[slug: str](Entity):
     """Bounded subsystem, crate, package, service, or external dependency.
 
-    Bind repo files to internal components via `impl.Bind.owns`; set `external = True` for third-party deps outside this repo.
+    Bind repo files to internal components via `impl.Bind.code` globs; set `external = True` for third-party deps outside this repo and bind their packages via `impl.Bind.code`.
     """
     id = slug
     kind = "component"
-    parent?: ComponentRef # Enclosing parent `Component` (parent needs no `impl.Bind.owns`); children inherit `forbids` and `internal` visibility shields this subtree from outside `parent`.
-    external: bool = False # True for third-party deps/services outside this repo (must not have `impl.Bind.owns`).
+    parent?: ComponentRef # Enclosing parent `Component` (a parent need not claim code itself); children inherit `forbids` and `internal` visibility shields this subtree from outside `parent`.
+    external: bool = False # True for third-party deps/services outside this repo (external components accept `impl.package` entries in `impl.Bind.code`, not repo globs).
     visibility: Visibility = "public" # `"public"` or `"internal"` (private to `parent`'s subtree, enforced by `arch/visibility`).
     runtime?: str # Execution environment or integration form (e.g. `"in_process_rust_crate"`, `"subprocess_cli"`).
     uses?: [ComponentRef | Use] # Permitted direct dependencies (bare `ComponentRef` or `ael.Use(...)`).

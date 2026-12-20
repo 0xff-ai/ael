@@ -107,10 +107,10 @@ describe('sourceAnchors', () => {
     ]);
   });
 
-  it('a label is a label, and a verifier pin or a binding under verified_by makes a verifier', () => {
+  it('a label is a label, and a verifier pin or a binding under verifiers makes a verifier', () => {
     const detail: Pick<ShowEntityDetail, 'impl_binding'> = {
       impl_binding: {
-        verified_by: [{ kind: 'symbol', name: 'writeListSync', file: 'src/test6.c' }],
+        verifiers: [{ kind: 'symbol', name: 'writeListSync', file: 'src/test6.c' }],
       },
     };
     const out = sourceAnchors(

@@ -257,7 +257,11 @@ impl<'a> ChangeEvidence<'a> {
             if !self.after.has_concrete_owner(span) || !reported.insert(key.clone()) {
                 continue;
             }
-            for owner in self.after.concrete_owners(span) {
+            for owner in self
+                .after
+                .concrete_owners(span)
+                .filter(|owner| owner.kind != ael_model::EntityKind::Component)
+            {
                 changes.push(SemanticChange::Signature(SignatureChange::new(span, owner)));
             }
         }
@@ -597,7 +601,7 @@ impl<'a> SemanticChanges<'a> {
                     } else {
                         format!("changed source file `{file}` has no component ownership glob")
                     };
-                    findings.push(Diagnostic::new(Rule::BindUnownedFile, msg).with_loc(Some(
+                    findings.push(Diagnostic::new(Rule::BindUnboundFile, msg).with_loc(Some(
                         SourceLoc {
                             file: PathBuf::from(file),
                             line: 1,

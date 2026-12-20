@@ -402,8 +402,7 @@ ael.Component("store") {
 }
 
 impl.Bind(ref.component("store")) {
-    owns = [impl.glob("src/lib.rs")]
-    code = [impl.symbol("store", file = "src/lib.rs")]
+    code = [impl.glob("src/lib.rs"), impl.symbol("store", file = "src/lib.rs")]
 }
 "#,
             )
@@ -434,7 +433,7 @@ impl.Bind(ref.component("store")) {
         let context = engine
             .context(&[target.to_owned()], &ContextOptions::default())
             .unwrap();
-        assert_eq!(context.impl_bindings.values().next().unwrap().code.len(), 1);
+        assert_eq!(context.impl_bindings.values().next().unwrap().code.len(), 2);
         assert_report_schema("ContextEnvelope", context);
         assert_report_schema(
             "DiffReport",

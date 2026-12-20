@@ -9,6 +9,7 @@ use super::vocab::VerifierKind;
 /// Repository-relative ownership glob pattern (`impl.glob("src/storage/**")`).
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[cfg_attr(feature = "schema", schemars(deny_unknown_fields))]
 pub struct GlobRef {
     pub pattern: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -137,7 +138,35 @@ impl FileRef {
     }
 }
 
-/// Typed source-code or verification anchor inside `impl.Bind.code` and `impl.Bind.verified_by`
+/// Reference to an external package, crate, or module specifier
+/// (`impl.package("@tanstack/react-query")`).
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[cfg_attr(feature = "schema", schemars(deny_unknown_fields))]
+pub struct PackageRef {
+    pub name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub purpose: Option<String>,
+}
+
+impl fmt::Display for PackageRef {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.name)
+    }
+}
+
+impl PackageRef {
+    /// Construct an external package reference.
+    #[must_use]
+    pub fn new(name: impl Into<String>) -> Self {
+        Self {
+            name: name.into(),
+            purpose: None,
+        }
+    }
+}
+
+/// Typed verification anchor inside `impl.Bind.verifiers`
 /// (`impl.symbol(...) | impl.file(...) | impl.label(...)`).
 #[derive(
     Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, derive_more::Display,
@@ -204,10 +233,51 @@ impl SourceAnchor {
     }
 }
 
-/// Typed implementation anchor inside `impl.Bind.code` (`impl.symbol(...) | impl.file(...) | impl.label(...)`).
-pub type CodeRef = SourceAnchor;
+/// Typed implementation entry inside `impl.Bind.code`
+/// (`impl.symbol(...) | impl.label(...) | impl.file(...) | impl.glob(...) | impl.package(...)`).
+#[derive(
+    Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, derive_more::Display,
+)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+pub enum CodeRef {
+    #[display("symbol:{_0}")]
+    Symbol(SymbolRef),
+    #[display("label:{_0}")]
+    Label(LabelRef),
+    #[display("file:{_0}")]
+    File(FileRef),
+    #[display("glob:{_0}")]
+    Glob(GlobRef),
+    #[display("package:{_0}")]
+    Package(PackageRef),
+}
 
-/// Typed verification target inside `impl.Bind.verified_by`
+impl CodeRef {
+    /// Optional structured purpose attached to this code entry.
+    #[must_use]
+    pub fn purpose(&self) -> Option<&str> {
+        match self {
+            Self::Symbol(sym) => sym.purpose.as_deref(),
+            Self::Label(label) => label.purpose.as_deref(),
+            Self::File(file) => file.purpose.as_deref(),
+            Self::Glob(glob) => glob.purpose.as_deref(),
+            Self::Package(package) => package.purpose.as_deref(),
+        }
+    }
+
+    /// Repository-relative file path referenced by this entry, if any.
+    #[must_use]
+    pub fn file_path(&self) -> Option<&str> {
+        match self {
+            Self::File(file) => Some(&file.path),
+            Self::Symbol(sym) => sym.file.as_deref(),
+            Self::Label(_) | Self::Glob(_) | Self::Package(_) => None,
+        }
+    }
+}
+
+/// Typed verification target inside `impl.Bind.verifiers`
 /// (`impl.symbol(...) | impl.label(...) | impl.file(...)`).
 pub type VerifierRef = SourceAnchor;
 

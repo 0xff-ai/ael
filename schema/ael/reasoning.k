@@ -1,7 +1,7 @@
 """Reasoning Facet — Active architectural rationale (`Decision`, `Tradeoff`, `Assumption`).
 
 Explains why today's architecture looks the way it does, what competing commitments are in tension,
-and which unverified premises the design relies on. Edit or delete when reversed; Git owns history.
+and which unproven premises the design relies on. Edit or delete when reversed; Git keeps history.
 """
 
 # Whether a `TradeoffSide` improves or degrades a commitment.
@@ -11,17 +11,17 @@ type TradeoffDirection = "improves" | "degrades"
 type AssumptionStatus = "active" | "challenged"
 
 schema Decision[slug: str](Entity):
-    """Active architectural choice in force today. Surfaced automatically for every entity in `governs`."""
+    """Active architectural choice in force today. Surfaced automatically for every entity in `affects`."""
     id = slug
     kind = "decision"
     rejected_alternatives?: {str: str} # Options a future engineer might propose again, keyed by slug. Each value names the concrete cost or failure that ruled the option out.
     motivated_by?: [Ref] # `Requirement`, `Constraint`, `Invariant`, or `Tradeoff` refs driving this choice.
-    governs: [Ref] # Non-empty list of entities shaped or constrained by this decision.
+    affects: [Ref] # Non-empty list of entities shaped or constrained by this decision.
     assumes?: [AssumptionRef] # Unverified `Assumption`s this decision depends on.
 
     check:
         rationale and len(rationale) > 0, "Decision rationale must be non-empty"
-        len(governs) > 0, "Decisions must declare governed entities"
+        len(affects) > 0, "Decisions must declare affected entities"
 
 schema TradeoffSide:
     """One commitment improved or degraded along a `Tradeoff`. Put `MeasureRef`s in `measures`, never `item`."""
@@ -62,7 +62,7 @@ schema Tradeoff[slug: str](Entity):
         any s in sides { s.direction == "improves" } and any s in sides { s.direction == "degrades" }, "Tradeoff must have at least one improving side and one degrading side"
 
 schema Assumption[slug: str](Entity):
-    """Load-bearing unverified premise relied on by `Invariant`, `Decision`, or `Tradeoff` entities."""
+    """Load-bearing unproven premise relied on by `Invariant`, `Decision`, or `Tradeoff` entities."""
     id = slug
     kind = "assumption"
     if_broken: str # What concretely fails or degrades if this premise is false, such as "acknowledged writes vanish after power loss".

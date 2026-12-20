@@ -1,5 +1,5 @@
 // What the grounding derives from an entity's engine data: incoming references grouped by the
-// relation they arrive through, the decisions that govern it, and its code anchors.
+// relation they arrive through, the decisions that affect it, and its code anchors.
 import { byKey, type EntityKey, keyOf } from '../ael/keys';
 import {
   type AnchorPinKind,
@@ -39,7 +39,7 @@ const PHRASE: Record<CoreEdgeRel, string> = {
   recovers: 'recovered by',
   steps: 'step of',
   motivated_by: 'motivates',
-  governs: 'governed by',
+  affects: 'affected by',
   via: 'mediates',
   sides: 'traded off in',
 };
@@ -67,11 +67,11 @@ const distinctSources = (edges: Edge[]): EntityKey[] => {
 
 /**
  * REFERENCED BY: incoming edges grouped per relation, core relations in ontology order, then
- * extension relations by name. `governs` is left out: those are the entity's decisions.
+ * extension relations by name. `affects` is left out: those are the entity's decisions.
  */
 export function referencedBy(incoming: Edge[]): RelationGroup[] {
   const byRel = Map.groupBy(
-    incoming.filter((e) => e.rel !== 'governs'),
+    incoming.filter((e) => e.rel !== 'affects'),
     (e) => e.rel,
   );
   return [...byRel]
@@ -79,9 +79,9 @@ export function referencedBy(incoming: Edge[]): RelationGroup[] {
     .map(([rel, edges]) => ({ rel, phrase: relationPhrase(rel), refs: distinctSources(edges) }));
 }
 
-/** The entity's decisions: those whose `governs` names it. */
-export const governedBy = (incoming: Edge[]): EntityKey[] =>
-  distinctSources(incoming.filter((e) => e.rel === 'governs'));
+/** The entity's decisions: those whose `affects` names it. */
+export const affectedBy = (incoming: Edge[]): EntityKey[] =>
+  distinctSources(incoming.filter((e) => e.rel === 'affects'));
 
 /** A binding target as the engine prints it: `file#name` or `name`, the path, the tag. */
 export function refText(ref: CodeRef | VerifierRef): string {
@@ -92,6 +92,10 @@ export function refText(ref: CodeRef | VerifierRef): string {
       return ref.path;
     case 'label':
       return ref.tag;
+    case 'glob':
+      return ref.pattern;
+    case 'package':
+      return ref.name;
   }
 }
 

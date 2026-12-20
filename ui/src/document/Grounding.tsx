@@ -124,13 +124,22 @@ function Code({ detail, binding }: { detail: ShowEntityDetail; binding: MergedIm
             <Mono>{ref.tag}</Mono>
           </div>
         ))}
-      {(binding.owns ?? []).length > 0 && (
-        <div className="flex flex-col gap-0.5">
-          {(binding.owns ?? []).map((glob) => (
-            <FileLink key={glob} path={glob} />
-          ))}
-        </div>
-      )}
+      {code
+        .filter((ref) => ref.kind === 'glob')
+        .map((ref) => (
+          <div key={ref.pattern} className="flex flex-col gap-1">
+            <Purpose text={purposeOf(ref)} />
+            <FileLink path={ref.pattern} />
+          </div>
+        ))}
+      {code
+        .filter((ref) => ref.kind === 'package')
+        .map((ref) => (
+          <div key={ref.name} className="flex flex-col gap-1">
+            <Purpose text={purposeOf(ref)} />
+            <Mono>{ref.name}</Mono>
+          </div>
+        ))}
     </div>
   );
 }
@@ -170,10 +179,9 @@ export function GroundingCard({
   );
   const extra = classifyFields(entity, section?.owns).extra;
   const incoming = referencedBy(detail.incoming ?? []);
-  const hasCode =
-    binding !== undefined && (binding.code?.length ?? 0) + (binding.owns?.length ?? 0) > 0;
-  const verifiers = binding?.verified_by ?? [];
-  const gaps = binding?.unverified ?? [];
+  const hasCode = binding !== undefined && (binding.code?.length ?? 0) > 0;
+  const verifiers = binding?.verifiers ?? [];
+  const gaps = binding?.gaps ?? [];
   return (
     <article
       aria-label={`Grounding of ${title.text}`}

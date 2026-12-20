@@ -1976,7 +1976,7 @@ pub static META: LanguageMeta = LanguageMeta {
     notes: &[
         "Imports follow re-exports through barrels such as `index.ts`.",
         "A setter anchors as `Class::set_prop`.",
-        "`test`, `it` and `Deno.test` blocks are test symbols that `verified_by` can bind. The name is the title in lowercase with `_` between words, after each enclosing `describe` title: `ledger::posts_entries`.",
+        "`test`, `it` and `Deno.test` blocks are test symbols that `verifiers` can bind. The name is the title in lowercase with `_` between words, after each enclosing `describe` title: `ledger::posts_entries`.",
     ],
     capabilities: LanguageCapabilities {
         symbol_level_imports: true,

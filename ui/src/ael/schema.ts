@@ -16,7 +16,6 @@ export {
   Step as FlowStep,
 } from './schema.generated';
 export type EntityRef = EntityKey;
-export type CodeRef = SourceAnchor;
 export type VerifierRef = SourceAnchor;
 export type AnchorPinKind = NonNullable<ResolvedAnchor['pinned']>;
 

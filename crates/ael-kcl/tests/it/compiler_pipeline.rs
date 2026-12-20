@@ -355,7 +355,7 @@ fn planted_files_in_gen_dir_are_pruned_and_never_compiled() {
             ".ael/.gen/ael/impl/evil.k",
             "import ael\nimport ael.ref\n\n\
              ael.Component(\"planted_evil\") { title = \"Fixture\", statement = \"Planted component.\" }\n\
-             Bind(ref.component(\"core\")) { owns = [glob(\"src/evil/**\")] }\n",
+             Bind(ref.component(\"core\")) { code = [glob(\"src/evil/**\")] }\n",
         ),
         (
             ".ael/.gen/ael/rogue_sub/extra.k",
@@ -507,12 +507,12 @@ fn ontology_kcl_checks_reject_invalid_declarations() {
             "Cache state must declare an invalidation policy",
         ),
         (
-            "impl_bind_owns_on_non_component",
+            "impl_bind_code_on_unanchorable_target",
             "import ael\nimport ael.impl\nimport ael.ref\n\
              ael.Component(\"c\") { title = \"Fixture\", statement = \"C.\" }\n\
-             ael.Operation(ref.component(\"c\"), \"op1\") { title = \"Fixture\", statement = \"Op1.\" }\n\
-             impl.Bind(ref.component(\"c\").operation(\"op1\")) { owns = [impl.glob(\"src/**\")] }\n",
-            "impl.Bind.owns is only valid on component targets",
+             ael.Requirement(\"req\") { title = \"Fixture\", statement = \"Req.\" }\n\
+             impl.Bind(ref.requirement(\"req\")) { code = [impl.symbol(\"x\")] }\n",
+            "impl.Bind.code is only valid on architecture or behavior targets",
         ),
         (
             "effect_spec_overlap",
@@ -852,7 +852,7 @@ fn three_pass_compiler_isolates_changes_ext_dir_and_manifest_ignores() {
                  retries = 3\n\
              }\n\n\
              impl.Bind(ref.component(\"worker\")) {\n    \
-                 owns = [impl.glob(\"src/core/**\")]\n\
+                 code = [impl.glob(\"src/core/**\")]\n\
              }\n",
         ),
         (
@@ -890,7 +890,7 @@ fn three_pass_compiler_isolates_changes_ext_dir_and_manifest_ignores() {
     assert_eq!(
         ws.graph
             .owned_globs(&EntityKey::new(EntityKind::Component, "worker")),
-        &["src/core/**"]
+        vec!["src/core/**"]
     );
     let dispatch = ws
         .graph
@@ -1120,6 +1120,7 @@ fn ref_constructors_and_impl_bind_slots() {
          ael.Requirement(\"req_1\") { title = \"Fixture\", statement = \"Req 1.\" }\n\
          ael.Invariant(\"inv_1\") {\n    title = \"Fixture\", statement = \"Inv 1.\"\n    scope = [ref.component(\"auth\")]\n}\n\
          ael.Component(\"auth\") {\n    title = \"Fixture\", statement = \"Auth service.\"\n    satisfies = [ref.requirement(\"req_1\")]\n    preserves = [ref.invariant(\"inv_1\")]\n}\n\
+         ael.Component(\"tanstack\") {\n    title = \"Fixture\", statement = \"Client data cache.\"\n    external = True\n}\n\
          ael.State(ref.component(\"auth\"), \"tokens\") {\n    form = \"store\"\n    title = \"Fixture\", statement = \"Token store.\"\n}\n\
          ael.Config(ref.component(\"auth\"), \"ttl\") {\n    values = [\"60\", \"300\"]\n    default = \"60\"\n    title = \"Fixture\", statement = \"Token TTL seconds.\"\n}\n\
          ael.Operation(ref.component(\"auth\"), \"issue\") {\n    title = \"Fixture\", statement = \"Issue token.\"\n    writes = [ref.component(\"auth\").state(\"tokens\")]\n    when = [ael.ConfigGate { config = ref.component(\"auth\").config(\"ttl\"), any_of = [\"60\"] }]\n}\n\n\
@@ -1132,8 +1133,11 @@ fn ref_constructors_and_impl_bind_slots() {
                  impl.label(\"issue-entry\"),\n    \
              ]\n\
          }\n\n\
+         impl.Bind(ref.component(\"tanstack\")) {\n    \
+             code = [impl.package(\"@tanstack/react-query\", purpose = \"Client data cache\")]\n\
+         }\n\n\
          impl.Bind(ref.invariant(\"inv_1\")) {\n    \
-             verified_by = [\n        \
+             verifiers = [\n        \
                  impl.label(\"token-expiry\"),\n        \
                  impl.label(\"jwt-alg\"),\n        \
                  impl.symbol(\"test_issue_token\"),\n        \
@@ -1154,6 +1158,7 @@ fn ref_constructors_and_impl_bind_slots() {
     let cfg_key = EntityKey::new(EntityKind::Config, "auth::ttl");
     let op_key = EntityKey::new(EntityKind::Operation, "auth::issue");
     let inv_key = EntityKey::new(EntityKind::Invariant, "inv_1");
+    let pkg_key = EntityKey::new(EntityKind::Component, "tanstack");
     assert!(ws.graph.entities.contains_key(&state_key));
     assert!(ws.graph.entities.contains_key(&cfg_key));
     assert!(ws.graph.entities.contains_key(&op_key));
@@ -1166,6 +1171,13 @@ fn ref_constructors_and_impl_bind_slots() {
     assert_eq!(ws.graph.symbol_refs(&op_key), vec![&s_issue, &s_jwt]);
     let l_entry = LabelRef::new("issue-entry");
     assert_eq!(ws.graph.label_refs(&op_key), vec![&l_entry]);
+    let packages = ws.graph.packages(&pkg_key);
+    assert_eq!(packages.len(), 1);
+    assert_eq!(packages[0].name, "@tanstack/react-query");
+    assert_eq!(
+        ws.graph.package_purpose(&pkg_key, "@tanstack/react-query"),
+        Some("Client data cache")
+    );
     assert!(ws.graph.has_verifiers_for(&inv_key));
     let anchor = |kind, target: &str| VerifierAnchor {
         kind,
@@ -1209,14 +1221,14 @@ fn multi_bind_security_pack_effects_and_init_workspace_e2e() {
          ael.Operation(ref.component(\"edge\"), \"ingest\") {\n    title = \"Fixture\", statement = \"Ingest HTTP request.\"\n    interface = ref.interface(\"http\")\n    calls = [ref.component(\"edge\").operation(\"sanitize\")]\n    effects = [\"io\"]\n}\n\
          ael.Operation(ref.component(\"edge\"), \"sanitize\") {\n    title = \"Fixture\", statement = \"Validate and sanitize payload.\"\n    calls = [ref.component(\"core\").operation(\"exec\")]\n    effects = { forbids = [\"blocking\"] }\n}\n\
          ael.Operation(ref.component(\"core\"), \"exec\") {\n    title = \"Fixture\", statement = \"Execute privileged operation.\"\n}\n\n\
-         impl.Bind(ref.component(\"edge\")) { owns = [impl.glob(\"src/edge/**\")] }\n\
+         impl.Bind(ref.component(\"edge\")) { code = [impl.glob(\"src/edge/**\")] }\n\
          security.Label(ref.interface(\"http\")) { integrity = \"untrusted\", confidentiality = \"public\" }\n",
     )
     .spec(
         "bindings.k",
         "import ael.impl\nimport ael.ref\nimport packs.security as security\n\n\
-         impl.Bind(ref.component(\"edge\")) {\n    owns = [impl.glob(\"src/http/**\")]\n    code = [impl.symbol(\"EdgeServer\")]\n}\n\
-         impl.Bind(ref.invariant(\"valid_input\")) {\n    verified_by = [impl.symbol(\"test_valid\")]\n}\n\
+         impl.Bind(ref.component(\"edge\")) {\n    code = [impl.glob(\"src/http/**\"), impl.symbol(\"EdgeServer\")]\n}\n\
+         impl.Bind(ref.invariant(\"valid_input\")) {\n    verifiers = [impl.symbol(\"test_valid\")]\n}\n\
          security.Label(ref.component(\"core\")) { privilege = \"privileged\" }\n\
          security.Label(ref.component(\"edge\").operation(\"sanitize\")) { sanitizes = [ref.invariant(\"valid_input\")] }\n",
     );
@@ -1231,7 +1243,7 @@ fn multi_bind_security_pack_effects_and_init_workspace_e2e() {
     let edge_key = EntityKey::new(EntityKind::Component, "edge");
     assert_eq!(
         ws.graph.owned_globs(&edge_key),
-        &["src/edge/**", "src/http/**"]
+        vec!["src/edge/**", "src/http/**"]
     );
     let edge_server = SymbolRef::new("EdgeServer");
     assert_eq!(ws.graph.symbol_refs(&edge_key), vec![&edge_server]);
@@ -1680,7 +1692,7 @@ fn gap_rejects_blank_reasons_and_non_obligation_targets() {
             r#"import ael
 import ael.impl
 import ael.ref
-impl.Bind(ref.{target}("example")) {{ unverified = [impl.Gap {{ reason = "{reason}" }}] }}
+impl.Bind(ref.{target}("example")) {{ gaps = [impl.Gap {{ reason = "{reason}" }}] }}
 "#
         );
         let repo = workspace(&[(".ael/system.k", &spec)]);

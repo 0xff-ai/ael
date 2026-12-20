@@ -40,7 +40,7 @@ Cite entity IDs and paths. Separate four kinds of evidence.
 - What `.ael/` declares.
 - What the code currently does.
 - What bound tests actually assert.
-- What remains unverified or uncertain, including declared `unverified` gaps.
+- What remains unverified or uncertain, including declared `gaps` entries.
 
 Show both sides of any disagreement. Silence in a partial spec proves nothing.
 
