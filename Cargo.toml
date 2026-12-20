@@ -5,6 +5,7 @@ members = [
     "crates/ael-ast",
     "crates/ael-project-npm",
     "crates/ael-lang-c",
+    "crates/ael-lang-csharp",
     "crates/ael-lang-go",
     "crates/ael-lang-java",
     "crates/ael-lang-python",
@@ -30,6 +31,7 @@ ael-model = { path = "crates/ael-model" }
 ael-ast = { path = "crates/ael-ast" }
 ael-project-npm = { path = "crates/ael-project-npm" }
 ael-lang-c = { path = "crates/ael-lang-c" }
+ael-lang-csharp = { path = "crates/ael-lang-csharp" }
 ael-lang-go = { path = "crates/ael-lang-go" }
 ael-lang-java = { path = "crates/ael-lang-java" }
 ael-lang-python = { path = "crates/ael-lang-python" }
@@ -95,6 +97,7 @@ tokio = { version = "1", features = ["rt-multi-thread"] }
 toml = "=1.2.3"
 tree-sitter = "0.27"
 tree-sitter-c = "0.24"
+tree-sitter-c-sharp = "0.24"
 tree-sitter-go = "0.25"
 tree-sitter-java = "0.23.5"
 tree-sitter-python = "0.25"

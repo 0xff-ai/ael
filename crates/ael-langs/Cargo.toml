@@ -9,6 +9,7 @@ description = "Built-in language pack registration"
 [features]
 default = [
     "lang-c",
+    "lang-csharp",
     "lang-go",
     "lang-java",
     "lang-python",
@@ -17,6 +18,7 @@ default = [
     "lang-typescript",
 ]
 lang-c = ["dep:ael-lang-c"]
+lang-csharp = ["dep:ael-lang-csharp"]
 lang-go = ["dep:ael-lang-go"]
 lang-java = ["dep:ael-lang-java"]
 lang-python = ["dep:ael-lang-python"]
@@ -27,6 +29,7 @@ lang-typescript = ["dep:ael-lang-typescript"]
 [dependencies]
 ael-ast.workspace = true
 ael-lang-c = { workspace = true, optional = true }
+ael-lang-csharp = { workspace = true, optional = true }
 ael-lang-go = { workspace = true, optional = true }
 ael-lang-java = { workspace = true, optional = true }
 ael-lang-python = { workspace = true, optional = true }

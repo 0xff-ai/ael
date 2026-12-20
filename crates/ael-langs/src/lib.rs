@@ -18,6 +18,8 @@ pub fn register_builtins(b: &mut ael_ast::RegistryBuilder) {
     ael_lang_java::register(b);
     #[cfg(feature = "lang-solidity")]
     ael_lang_solidity::register(b);
+    #[cfg(feature = "lang-csharp")]
+    ael_lang_csharp::register(b);
 }
 
 pub fn builtins() -> &'static ael_ast::Registry {
