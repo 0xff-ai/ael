@@ -1269,12 +1269,11 @@ impl<'a> GitRepo<'a> {
                 let new_bytes = read_tree_blob_bytes(tree, &repo_path)?;
                 diff_optional_bytes(old_bytes.as_deref(), new_bytes.as_deref())
             } else {
-                let old_norm = old_bytes.map(normalize_text_crlf);
+                let old_norm = old_bytes.as_deref().map(normalized_text_bytes);
                 let new_norm = snapshot
                     .bytes
                     .get(norm.as_ref())
-                    .cloned()
-                    .map(normalize_text_crlf);
+                    .map(|bytes| normalized_text_bytes(bytes));
                 diff_optional_bytes(old_norm.as_deref(), new_norm.as_deref())
             };
             out.insert(rel_path.clone(), pair);
@@ -1328,8 +1327,8 @@ impl<'a> GitRepo<'a> {
                 }
             }
 
-            let old_norm = old_bytes.map(normalize_text_crlf);
-            let new_norm = normalize_text_crlf(new_bytes);
+            let old_norm = old_bytes.as_deref().map(normalized_text_bytes);
+            let new_norm = normalized_text_bytes(&new_bytes);
             let after_lines = diff_optional_bytes(old_norm.as_deref(), Some(&new_norm)).new;
             if !after_lines.is_empty() {
                 out.insert(file.to_owned(), after_lines);
@@ -1484,9 +1483,9 @@ pub(crate) fn diff_text_lines(old: &[u8], new: &[u8]) -> ChangedLines {
     }
 }
 
-fn strip_text_crlf(bytes: &[u8]) -> Option<Vec<u8>> {
+pub(crate) fn normalized_text_bytes(bytes: &[u8]) -> std::borrow::Cow<'_, [u8]> {
     if bytes.contains(&0) || !bytes.windows(2).any(|w| w == b"\r\n") {
-        return None;
+        return std::borrow::Cow::Borrowed(bytes);
     }
     let mut out = Vec::with_capacity(bytes.len());
     let mut i = 0;
@@ -1499,32 +1498,13 @@ fn strip_text_crlf(bytes: &[u8]) -> Option<Vec<u8>> {
             i += 1;
         }
     }
-    Some(out)
-}
-
-pub(crate) fn normalized_text_bytes(bytes: &[u8]) -> std::borrow::Cow<'_, [u8]> {
-    match strip_text_crlf(bytes) {
-        Some(out) => std::borrow::Cow::Owned(out),
-        None => std::borrow::Cow::Borrowed(bytes),
-    }
-}
-
-fn normalize_text_crlf(bytes: Vec<u8>) -> Vec<u8> {
-    strip_text_crlf(&bytes).unwrap_or(bytes)
+    std::borrow::Cow::Owned(out)
 }
 
 fn normalized_text_bytes_equal(a: Option<&[u8]>, b: Option<&[u8]>) -> bool {
     match (a, b) {
         (None, None) => true,
-        (Some(a), Some(b)) => {
-            if a == b {
-                return true;
-            }
-            if a.contains(&0) || b.contains(&0) {
-                return false;
-            }
-            normalized_text_bytes(a) == normalized_text_bytes(b)
-        }
+        (Some(a), Some(b)) => normalized_text_bytes(a) == normalized_text_bytes(b),
         _ => false,
     }
 }

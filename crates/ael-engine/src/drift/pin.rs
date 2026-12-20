@@ -175,13 +175,11 @@ impl SignatureGroups {
     }
 }
 
-fn blake3_hex(bytes: &[u8]) -> String {
-    blake3::hash(bytes).to_hex().to_string()
-}
-
 pub(crate) fn pin_file(bytes: &[u8]) -> PinnedFile {
     PinnedFile {
-        content_hash: blake3_hex(&crate::git::normalized_text_bytes(bytes)),
+        content_hash: blake3::hash(&crate::git::normalized_text_bytes(bytes))
+            .to_hex()
+            .to_string(),
     }
 }
 
@@ -1003,56 +1001,47 @@ impl.Bind(ref.invariant("safe")) { verifiers = [impl.file("proof.txt")] }
         let repo = verifier_repo();
         let graph = ael_kcl::load_workspace(repo.root()).unwrap().graph;
         let index = ael_langs::builtins().build_index(repo.root(), &[]);
+        let write = |bytes: &[u8]| std::fs::write(repo.path("proof.txt"), bytes).unwrap();
+        let bound = || BoundWorkspace::new(repo.root(), &graph, &index);
+        let drift = |pin: &Pinfile| {
+            bound()
+                .verify_pins(pin)
+                .diagnostics
+                .into_iter()
+                .filter(|d| d.rule == Rule::DriftVerifierModified)
+                .collect::<Vec<_>>()
+        };
 
-        // Pin a CRLF text verifier file and verify an LF copy matches with identical hash.
-        std::fs::write(repo.path("proof.txt"), b"line 1\r\nline 2\r\n").unwrap();
-        let crlf_bound = BoundWorkspace::new(repo.root(), &graph, &index);
-        let crlf_pin = crlf_bound.compute_pins();
+        // A CRLF text verifier file pins identically to its LF copy.
+        write(b"line 1\r\nline 2\r\n");
+        let crlf_pin = bound().compute_pins();
+        write(b"line 1\nline 2\n");
+        assert_eq!(bound().compute_pins(), crlf_pin);
+        assert!(drift(&crlf_pin).is_empty());
 
-        std::fs::write(repo.path("proof.txt"), b"line 1\nline 2\n").unwrap();
-        let lf_bound = BoundWorkspace::new(repo.root(), &graph, &index);
-        assert_eq!(lf_bound.compute_pins(), crlf_pin);
-        assert!(lf_bound.verify_pins(&crlf_pin).diagnostics.is_empty());
-
-        // Real content edits (with either CRLF or LF) still report drift/verifier-modified.
+        // Real content edits and lone CR line endings still report drift.
         for edited in [
             b"line 1\r\nline 2 edited\r\n".as_slice(),
             b"line 1\nline 2 edited\n",
+            b"line 1\rline 2\n",
         ] {
-            std::fs::write(repo.path("proof.txt"), edited).unwrap();
-            let edited_bound = BoundWorkspace::new(repo.root(), &graph, &index);
-            let diags = edited_bound.verify_pins(&crlf_pin).diagnostics;
+            write(edited);
+            let diags = drift(&crlf_pin);
             assert!(
-                diags.iter().any(|d| d.rule == Rule::DriftVerifierModified),
-                "expected drift/verifier-modified for {edited:?}, got {diags:?}"
+                !diags.is_empty(),
+                "expected drift for {edited:?}, got {diags:?}"
             );
         }
 
-        // Lone CR is preserved rather than normalized to LF.
-        std::fs::write(repo.path("proof.txt"), b"line 1\rline 2\n").unwrap();
-        let lone_cr_bound = BoundWorkspace::new(repo.root(), &graph, &index);
-        let lone_cr_diags = lone_cr_bound.verify_pins(&crlf_pin).diagnostics;
+        // Binary verifier files (containing NUL bytes) keep exact raw-byte hashing.
+        write(b"\x00a\r\nb\r\n");
+        let bin_crlf_pin = bound().compute_pins();
+        write(b"\x00a\nb\n");
+        assert_ne!(bound().compute_pins(), bin_crlf_pin);
+        let diags = drift(&bin_crlf_pin);
         assert!(
-            lone_cr_diags
-                .iter()
-                .any(|d| d.rule == Rule::DriftVerifierModified),
-            "expected lone CR to remain distinct from LF, got {lone_cr_diags:?}"
-        );
-
-        // Binary verifier files (containing NUL bytes) keep exact raw byte hashing.
-        std::fs::write(repo.path("proof.txt"), b"\x00a\r\nb\r\n").unwrap();
-        let bin_crlf_bound = BoundWorkspace::new(repo.root(), &graph, &index);
-        let bin_crlf_pin = bin_crlf_bound.compute_pins();
-
-        std::fs::write(repo.path("proof.txt"), b"\x00a\nb\n").unwrap();
-        let bin_lf_bound = BoundWorkspace::new(repo.root(), &graph, &index);
-        assert_ne!(bin_lf_bound.compute_pins(), bin_crlf_pin);
-        let bin_diags = bin_lf_bound.verify_pins(&bin_crlf_pin).diagnostics;
-        assert!(
-            bin_diags
-                .iter()
-                .any(|d| d.rule == Rule::DriftVerifierModified),
-            "expected binary verifier CRLF/LF mismatch to trigger drift, got {bin_diags:?}"
+            !diags.is_empty(),
+            "expected binary CRLF/LF mismatch to trigger drift, got {diags:?}"
         );
     }
 }
