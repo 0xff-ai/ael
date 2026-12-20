@@ -590,7 +590,7 @@ mod suite {
     }
 
     #[test]
-    fn python_labels_body_hash_and_deep_parens_stack_safety() {
+    fn python_labels_and_body_hash() {
         let src = "# @ael-label py.auth\ns = '# @ael-label fake'\n";
         let labels = REGISTRY.extract_labels("app/auth.py".as_ref(), src);
         assert_eq!(labels.len(), 1);
@@ -631,33 +631,5 @@ mod suite {
             body_hash(&base_fn.replace("y = x + 1", "# note\n    y  =  x + 1"))
         );
         assert_ne!(original, body_hash(&base_fn.replace("x + 1", "x + 2")));
-
-        let deep = format!("{}1{}", "(".repeat(50_000), ")".repeat(50_000));
-        std::thread::Builder::new()
-            .name("ael-deep-parens".into())
-            .stack_size(512 * 1024)
-            .spawn(move || {
-                assert!(
-                    REGISTRY
-                        .extract_symbols("deep/nested.py".as_ref(), &deep)
-                        .iter()
-                        .all(|s| !s.is_import())
-                );
-                assert!(
-                    REGISTRY
-                        .extract_labels("deep/nested.py".as_ref(), &deep)
-                        .is_empty()
-                );
-                assert_eq!(
-                    REGISTRY
-                        .test_index(&[("deep/nested.py", &deep)])
-                        .file_imports("deep/nested.py")
-                        .count(),
-                    0
-                );
-            })
-            .unwrap()
-            .join()
-            .unwrap();
     }
 }

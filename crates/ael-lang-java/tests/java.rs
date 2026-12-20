@@ -63,27 +63,8 @@ fn provider_changes(
 
 #[test]
 fn java_declared_package_visibility_and_overloads() {
-    let source = r#"package com.example.billing;
-public sealed interface Bill permits Invoice {
-    int total();
-    @SuppressWarnings("internal use") private void helper() {}
-    @interface Rate { int value(); }
-    enum Status { READY }
-    record Price(int cents) { public Price { check(); } }
-}
-final class Invoice implements Bill { public int total() { return 0; } }
-public class Service {
-    public Service() {}
-    public static final int LOW = 1, HIGH = 2;
-    static int mutable;
-    protected void hook() {}
-    public void calculate(int i) { class Local {} }
-    public void calculate(String s) {}
-    Runnable task = new Runnable() { public void run() {} };
-}"#;
-    let repo = TestRepo::non_git();
-    repo.write("Other.java", source);
-    let index = SymbolIndex::build_with_registry(repo.root(), &java_config(&[]), &REGISTRY);
+    let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/billing");
+    let index = REGISTRY.fixture_index(&fixture);
     use DeclKind::*;
     let mut declarations = index
         .file("Other.java")
@@ -171,29 +152,9 @@ fn java_signatures_and_constructor_scope() {
 fn java_imports_follow_declared_types_across_modules() {
     const APP: &str = "web/src/main/java/Controller.java";
     const STORE: &str = "core/src/main/java/Storage.java";
-    const SOURCE: &str = "package com.acme; public class Store { public static class Item {} public static void open() {} }";
-    let repo = TestRepo::non_git();
-    repo.write("core/pom.xml", "<project/>")
-        .write("web/build.gradle.kts", "")
-        .write(
-            APP,
-            r#"package web;
-import com.acme.Store;
-import com.acme.Store.Item;
-import static com.acme.Store.open;
-import static com.acme.Store.*;
-import com.acme.*;
-import org.springframework.stereotype.Controller;
-@Controller class Orders {}"#,
-        )
-        .write(STORE, SOURCE)
-        .write("extra.java", "package com.acme; class Extra {}")
-        .write(
-            "internal.java",
-            "package com.acme.internal; class Helper {}",
-        )
-        .write("core/src/test/java/Store.java", SOURCE);
-    let index = SymbolIndex::build_with_registry(repo.root(), &java_config(&[]), &REGISTRY);
+    let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/modules");
+    REGISTRY.assert_cold_matches_incremental(&fixture);
+    let index = REGISTRY.fixture_index(&fixture);
     let files = targets(&index, APP);
     assert_eq!(files.len(), 6);
     assert!(files[..4].iter().all(|v| v == &[STORE]));
@@ -219,12 +180,9 @@ fn java_provider_changes_match_a_cold_index_and_affect_unchanged_callers() {
     const IGNORED: &str = "ignored/Store.java";
     const SOURCE: &str = "package data; public class Store { public static class Item {} }";
     const MOVED: &str = "package moved; class Store {}";
+    let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/provider_changes");
     let repo = TestRepo::non_git();
-    repo.write(
-        APP,
-        "import data.Store; import data.Store.Item; import data.*; class App {}",
-    )
-    .write(STORE, SOURCE);
+    repo.copy_dir(&fixture);
     let config = java_config(&["ignored/**".into()]);
     provider_changes(
         &repo,
@@ -249,21 +207,16 @@ fn java_provider_changes_match_a_cold_index_and_affect_unchanged_callers() {
 
 #[test]
 fn explicit_imports_can_target_package_local_types() {
-    let repo = TestRepo::non_git();
-    repo.write(
-        "app/Client.java",
-        "package app; import app.Local; class Client {}",
-    )
-    .write("lib/Local.java", "package app; class Local {}");
+    let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/package_local");
     assert!(
         !SymbolIndex::build_with_registry(
-            repo.root(),
+            &fixture,
             &IndexConfig::new(REGISTRY.schema()),
             &REGISTRY,
         )
         .has_source()
     );
-    let index = SymbolIndex::build_with_registry(repo.root(), &java_config(&[]), &REGISTRY);
+    let index = REGISTRY.fixture_index(&fixture);
     let import = index.file_imports("app/Client.java").next().unwrap();
     assert_eq!(index.resolve_import_targets(import), ["lib/Local.java"]);
 }

@@ -7,7 +7,10 @@ use std::fs;
 use std::ops::{Deref, DerefMut};
 use std::path::Path;
 
-use crate::{PinScheme, Registry, ResolvedImportTarget, SymbolIndex, SymbolKind, SymbolSpan};
+use crate::{
+    DirSource, PinScheme, Registry, ResolvedImportTarget, SourceSet as _, SymbolIndex, SymbolKind,
+    SymbolSpan,
+};
 
 impl Registry {
     /// Build an in-memory [`TestIndex`] containing `files`.
@@ -39,17 +42,84 @@ impl Registry {
         index
     }
 
-    /// Materialize `files` into `root` and build a disk-backed [`TestIndex`].
+    /// Build a disk-backed [`TestIndex`] directly from an on-disk fixture directory with all
+    /// registered languages enabled (zero temporary copy).
+    #[must_use]
+    pub fn fixture_index(&'static self, root: &Path) -> TestIndex {
+        let config = self.all_registered_config(&[]);
+        TestIndex(SymbolIndex::build_with_registry(root, &config, self))
+    }
+
+    /// Materialize `files` into `root` and build a disk-backed [`TestIndex`] with all registered
+    /// languages enabled and `exclude` patterns omitted from indexing and manifest discovery.
     #[must_use]
     pub fn repo_index(
         &'static self,
         root: &Path,
         files: &[(&str, &str)],
-        ignored: &[&str],
+        exclude: &[&str],
     ) -> TestIndex {
         write_files(root, files);
-        let ignored: Vec<String> = ignored.iter().map(|path| (*path).to_string()).collect();
-        TestIndex(self.build_index(root, &ignored))
+        let config = self.all_registered_config(exclude);
+        TestIndex(SymbolIndex::build_with_registry(root, &config, self))
+    }
+
+    /// Assert that building `root` cold matches sequentially inserting every non-excluded file
+    /// into [`SymbolIndex::for_checkout`] followed by [`SymbolIndex::refresh_probes`].
+    #[track_caller]
+    pub fn assert_cold_matches_incremental(&'static self, root: &Path) {
+        let config = self.all_registered_config(&[]);
+        let cold = SymbolIndex::build_with_registry(root, &config, self);
+        let source = DirSource::with_schema(root, self.schema().clone());
+        let mut live = SymbolIndex::for_checkout(root, &config, self);
+        for entry in source.entries().expect("enumerate fixture dir") {
+            let bytes = source.read(&entry).expect("read fixture file");
+            let text = String::from_utf8(bytes).expect("fixture file must be UTF-8");
+            live.insert(entry.path.as_str(), &text);
+        }
+        live.refresh_probes(&source);
+
+        let live_files: Vec<_> = live.parsed_files().collect();
+        let cold_files: Vec<_> = cold.parsed_files().collect();
+        assert_eq!(
+            live_files,
+            cold_files,
+            "parsed files mismatch for {}",
+            root.display()
+        );
+        assert_eq!(
+            live.spans(),
+            cold.spans(),
+            "spans mismatch for {}",
+            root.display()
+        );
+        assert_eq!(
+            live.labels(),
+            cold.labels(),
+            "labels mismatch for {}",
+            root.display()
+        );
+        for file in cold_files {
+            let live_outcomes: Vec<_> = live
+                .file_imports(file)
+                .map(|imp| live.resolve_import_outcome(imp))
+                .collect();
+            let cold_outcomes: Vec<_> = cold
+                .file_imports(file)
+                .map(|imp| cold.resolve_import_outcome(imp))
+                .collect();
+            assert_eq!(
+                live_outcomes,
+                cold_outcomes,
+                "import resolution outcomes mismatch in {file} for {}",
+                root.display()
+            );
+        }
+        assert!(
+            live.same_state(&cold),
+            "incremental index state diverged from cold build for {}",
+            root.display()
+        );
     }
 }
 

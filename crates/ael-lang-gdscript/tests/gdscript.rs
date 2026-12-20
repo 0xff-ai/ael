@@ -1,3 +1,4 @@
+use std::path::Path;
 use std::sync::LazyLock;
 
 use ael_ast::{Registry, RegistryBuilder, SymbolIndex, SymbolKind::*};
@@ -25,22 +26,9 @@ fn targets(index: &SymbolIndex, file: &str) -> Vec<Vec<String>> {
 
 #[test]
 fn gdscript_members_and_preload_targets() {
+    let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/night_audio");
+    REGISTRY.assert_cold_matches_incremental(&fixture);
     let file = "game/audio/night_audio.gd";
-    let src = r#"extends "res://game/core/base.gd"
-class_name NightAudio
-signal heartbeat
-const MAX_CHANNELS := 8
-static var shared_count := 0
-enum State { OFF, ON }
-func test_audio_boot():
-    pass
-func _ready():
-    var scene = load("./other.gd")
-class Inner:
-    const INNER_LIMIT := 2
-    func run():
-        pass
-var library = preload("res://game/audio/library.gd")"#;
     let groups = &[
         (Class, "NightAudio NightAudio.Inner"),
         (
@@ -51,7 +39,7 @@ var library = preload("res://game/audio/library.gd")"#;
         (Enum, "NightAudio.State"),
         (Method, "NightAudio.Inner.run"),
     ];
-    let mut i = index_with![file => src];
+    let i = REGISTRY.fixture_index(&fixture);
     let resolve = |name| i.resolve(name).next().unwrap();
     for &(kind, names) in groups {
         for name in names.split_whitespace() {
@@ -71,13 +59,6 @@ var library = preload("res://game/audio/library.gd")"#;
         "game/audio/other.gd",
         "game/audio/library.gd",
     ];
-    for (p, body) in paths.into_iter().zip([
-        "class_name Base",
-        "func run():\n    pass",
-        "const SOUNDS := {}",
-    ]) {
-        i.insert(p, body);
-    }
     assert_eq!(targets(&i, file), paths.map(|p| vec![p]));
 }
 

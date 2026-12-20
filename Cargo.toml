@@ -1,5 +1,6 @@
 [workspace]
 resolver = "2"
+exclude = ["crates/*/tests/fixtures/**"]
 members = [
     "crates/ael-model",
     "crates/ael-ast",
@@ -72,6 +73,7 @@ indicatif = { version = "0.18.6", default-features = false, features = ["unicode
 inquire = { version = "0.9.5", default-features = false, features = ["crossterm"] }
 itertools = "0.15"
 json-strip-comments = "3.1"
+libtest-mimic = "0.8"
 kcl-ast = { git = "https://github.com/kcl-lang/kcl.git", tag = "v0.13.4" }
 kcl-error = { git = "https://github.com/kcl-lang/kcl.git", tag = "v0.13.4" }
 kcl-parser = { git = "https://github.com/kcl-lang/kcl.git", tag = "v0.13.4" }

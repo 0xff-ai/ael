@@ -60,18 +60,16 @@ local function test_movement() end"#;
 
 #[test]
 fn luau_module_precedence() {
-    let mut index = SymbolIndex::new(&REGISTRY);
+    let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/movement");
+    REGISTRY.assert_cold_matches_incremental(&fixture);
+    let mut index = REGISTRY.fixture_index(&fixture);
     let caller = "src/systems/movement.lua";
-    index.insert(caller, r#"local deep = require("../shared/deep")"#);
     let candidates = [
         "src/shared/deep.luau",
         "src/shared/deep.lua",
         "src/shared/deep/init.luau",
         "src/shared/deep/init.lua",
     ];
-    for path in candidates {
-        index.insert(path, "return {}");
-    }
     for path in candidates {
         let import = index.file_imports(caller).next().unwrap();
         assert_eq!(index.resolve_import_targets(import), [path]);
