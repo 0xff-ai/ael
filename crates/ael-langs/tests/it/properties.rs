@@ -1,3 +1,4 @@
+use ael_ast::SymbolIndex;
 use hegel::{Database, TestCase, generators as gs};
 use std::path::Path;
 
@@ -9,6 +10,8 @@ const PATHS: &[(&str, &str)] = &[
     ("game/world.gd", "gdscript"),
     ("src/module.luau", "luau"),
     ("src/module.lua", "luau"),
+    ("kernels/add.cu", "cuda"),
+    ("kernels/add.cuh", "cuda"),
     ("src/core.c", "c"),
     ("include/core.h", "c"),
     ("src/app.ts", "typescript"),
@@ -103,6 +106,7 @@ fn multilingual_syntax(tc: TestCase) {
         "solidity" => format!(
             "contract Vault {{ {label}function {id}() external pure returns (string memory) {{ return unicode{value}; }} }}"
         ),
+        "cuda" => format!("{label}__global__ void {id}() {{}}\n"),
         "c" => format!("{label}const char *{id}(void) {{\n    return {value};\n}}\n"),
         "csharp" => format!(
             "{label}public class Sample {{\n    public void {id}() {{\n        var value = {value};\n    }}\n}}\n"
@@ -183,4 +187,79 @@ export const plain = () => 0;
         functions,
         ["cast", "checked", "grouped", "wrapped", "inline", "plain"]
     );
+}
+
+#[rstest::rstest]
+fn cuda_symbols_and_labels(#[values("example.cu", "example.cuh")] file: &str) {
+    let source = r#"// @ael-label entry
+namespace ops {
+template<class T> __global__ void add(T* x) { x[0]++; }
+static __host__ __device__ __forceinline__ float score(float x) { return x; }
+__device__ int *ptr(int n);
+__device__ int data;
+__device__ void (*callback)(int);
+}
+extern "C" __global__ void __launch_bounds__(128) run() {}
+struct V { __device__ float operator[](int k) const { return k; } };
+void launch() { ops::add<<<1,32>>>(nullptr); }
+// __global__ void fake() {}
+const char *s = "__device__ int bogus(); // @ael-label bogus";
+"#;
+    let path = Path::new(file);
+    assert_eq!(
+        ael_langs::builtins()
+            .language_for_path(path)
+            .unwrap()
+            .id
+            .as_str(),
+        "cuda"
+    );
+    let symbols = ael_langs::builtins().extract_symbols(path, source);
+    let labels = ael_langs::builtins().extract_labels(path, source);
+    let declarations: Vec<_> = symbols.iter().filter(|s| s.as_decl().is_some()).collect();
+    assert!(declarations.iter().map(|s| s.qualified.as_str()).eq([
+        "ops::add",
+        "ops::score",
+        "ops::ptr",
+        "run",
+        "V::operator[]"
+    ]));
+    assert_eq!(declarations[0].span.start_line(), 3);
+    assert!(!declarations[1].is_public());
+    assert!(!declarations[2].is_definition());
+    assert_eq!(labels.len(), 1);
+    assert_eq!(labels[0].tag, "entry");
+    assert_eq!(labels[0].line, 1);
+}
+
+#[test]
+fn cuda_index_disambiguates_namespaces_and_excludes_host_only_functions() {
+    let repo = crate::support::TestRepo::non_git();
+    repo.write("kernels/a.cu", "namespace a { __global__ void step() {} }")
+        .write(
+            "kernels/b.cuh",
+            r#"
+namespace b { __device__ inline void step() {} }
+namespace { __device__ int local() { return 0; } }
+__host__ void cpu() { __device__ void block_only(); }
+#define GPU __global__
+GPU void via_macro() {}
+"#,
+        );
+    assert!(
+        !ael_langs::builtins()
+            .build_index(repo.root(), &[])
+            .has_source()
+    );
+    let config = crate::language_config("cuda", &[]);
+    let index = SymbolIndex::build_with_registry(repo.root(), &config, ael_langs::builtins());
+    for (name, file) in [("a::step", "kernels/a.cu"), ("b::step", "kernels/b.cuh")] {
+        let hits: Vec<_> = index.resolve(name).collect();
+        assert_eq!(hits.len(), 1);
+        assert_eq!(hits[0].file.as_str(), file);
+    }
+    assert!(!index.resolve("local").next().unwrap().is_public());
+    for name in ["cpu", "block_only", "via_macro"] {
+        assert_eq!(index.resolve(name).count(), 0, "{name}");
+    }
 }

@@ -154,6 +154,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "ael-lang-cuda"
+version = "0.3.0"
+dependencies = [
+ "ael-ast",
+ "tree-sitter",
+ "tree-sitter-cuda",
+]
+
+[[package]]
 name = "ael-lang-gdscript"
 version = "0.3.0"
 dependencies = [
@@ -260,6 +269,7 @@ dependencies = [
  "ael-ast",
  "ael-lang-c",
  "ael-lang-csharp",
+ "ael-lang-cuda",
  "ael-lang-gdscript",
  "ael-lang-go",
  "ael-lang-java",
@@ -6185,6 +6195,16 @@ name = "tree-sitter-c-sharp"
 version = "0.24.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "54b3cdb7aeae9018e60908aa18937708de29338c83ecf3701de534b23d365c30"
+dependencies = [
+ "cc",
+ "tree-sitter-language",
+]
+
+[[package]]
+name = "tree-sitter-cuda"
+version = "0.21.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "e88ed4ad300c2fb7ed7dde1d9c1b0926bd93fc8ae1c8766898191bd85f2220f5"
 dependencies = [
  "cc",
  "tree-sitter-language",

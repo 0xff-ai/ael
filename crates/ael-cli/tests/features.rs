@@ -48,6 +48,9 @@ fn features_with_and_without_workspace() {
         let luau = rows.iter().find(|r| r["id"] == "lang:luau").unwrap();
         assert_eq!(luau["maturity"], "experimental");
         assert_eq!(luau["default_enabled"], false);
+        let cuda = rows.iter().find(|r| r["id"] == "lang:cuda").unwrap();
+        assert_eq!(cuda["maturity"], "experimental");
+        assert_eq!(cuda["default_enabled"], false);
         assert_eq!(rows.last().unwrap()["id"], "pack:security");
         assert_eq!(rows.last().unwrap()["enabled"], security);
     };
