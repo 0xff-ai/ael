@@ -17,10 +17,10 @@ use crate::model::{
 };
 use crate::paths::{IgnoreFilter, in_repo_scope, normalize_repo_path};
 use crate::{CoreFileView, DirSource, LoweringCache, Registry, SourceEntry, SourceSet};
-use crate::{EffectiveConventions, EnabledLanguages, IndexConfig, RepoPath};
+use crate::{EnabledLanguages, IndexConfig, RepoPath};
 use crate::{
     core::{
-        LanguageDelta, ModelStore, ParsedFile, ProjectModelId, SlotCx, UnitInclusion,
+        LanguageDelta, ModelStore, ModelViews, ParsedFile, ProjectModelId, SlotCx, UnitInclusion,
         discover_model_closure, root_filenames_of,
     },
     project_model::*,
@@ -190,7 +190,6 @@ impl Clone for PendingProbes {
 /// Production symbols and labels plus verification callables across both tiers.
 #[derive(Clone)]
 pub struct SymbolIndex {
-    effective_conventions: OnceLock<EffectiveConventions>,
     enabled_languages: EnabledLanguages,
     raw: bool,
     source_roots: BTreeMap<LanguageId, Vec<RepoPath>>,
@@ -203,7 +202,6 @@ pub struct SymbolIndex {
     pub(crate) models: ModelStore,
     slots: BTreeMap<LanguageId, Box<dyn crate::core::registry::LangSlot>>,
     sources: BTreeMap<String, IndexedSource>,
-    ignore: IgnoreFilter,
     exclude: IgnoreFilter,
     probes: BTreeMap<String, ProbeStatus>,
     pending_probes: Option<PendingProbes>,
@@ -260,7 +258,6 @@ impl SymbolIndex {
         Self {
             registry,
             models: registry.new_models(),
-            effective_conventions: OnceLock::new(),
             slots: registry.new_slots(),
             enabled_languages,
             raw: true,
@@ -270,7 +267,6 @@ impl SymbolIndex {
             indexed_languages: Default::default(),
             language_counts: Default::default(),
             sources: Default::default(),
-            ignore: Default::default(),
             exclude: Default::default(),
             probes: Default::default(),
             pending_probes: None,
@@ -286,14 +282,57 @@ impl SymbolIndex {
         }
     }
 
-    /// Policy for this snapshot, independent of routing fingerprints and cached source facts.
-    pub fn conventions(&self) -> &EffectiveConventions {
-        self.effective_conventions.get_or_init(|| {
-            EffectiveConventions::for_languages(
-                &self.enabled_languages,
-                self.models.conventions(self.enabled_models()),
-            )
-        })
+    /// Classify a repo-relative path using its enabled language pack and loaded project models.
+    pub fn classify_path(&self, file: &str) -> Tier {
+        let norm = normalize_repo_path(file);
+        let Some(lang_id) = self.resolver_for(&norm) else {
+            return Tier::Production;
+        };
+        let Some(slot) = self.slots.get(&lang_id) else {
+            return Tier::Production;
+        };
+        let models = ModelViews::new(&self.models);
+        slot.classify_path(&RepoPath::new(&norm), models)
+    }
+
+    /// True when `file` belongs to an enabled language pack classified as `Tier::VerificationOnly`.
+    pub fn is_test_file(&self, file: &str) -> bool {
+        self.classify_path(file) == Tier::VerificationOnly
+    }
+
+    /// Candidate sibling test paths returned by `file`'s enabled language pack.
+    pub fn sibling_test_paths(&self, file: &str) -> Vec<String> {
+        let norm = normalize_repo_path(file);
+        let Some(lang_id) = self.resolver_for(&norm) else {
+            return Vec::new();
+        };
+        let Some(slot) = self.slots.get(&lang_id) else {
+            return Vec::new();
+        };
+        slot.sibling_test_paths(&RepoPath::new(&norm))
+    }
+
+    /// Optional `[ael] ignore` suggestion from `file`'s owning pack or another enabled ecosystem pack.
+    pub fn suggested_ignore(&self, file: &str) -> Option<String> {
+        let norm = normalize_repo_path(file);
+        let repo_path = RepoPath::new(&norm);
+        let models = ModelViews::new(&self.models);
+        let owner = self.resolver_for(&norm);
+        if let Some(id) = owner
+            && let Some(slot) = self.slots.get(&id)
+            && let Some(glob) = slot.suggested_ignore(&repo_path, models)
+        {
+            return Some(glob);
+        }
+        for (&id, slot) in &self.slots {
+            if Some(id) == owner || !self.enabled_languages.contains(id) {
+                continue;
+            }
+            if let Some(glob) = slot.suggested_ignore(&repo_path, models) {
+                return Some(glob);
+            }
+        }
+        None
     }
 
     /// Load policy inputs for initialization without lowering any source files.
@@ -620,7 +659,6 @@ impl SymbolIndex {
         registry: &'static Registry,
     ) -> Self {
         Self {
-            ignore: config.ignore.clone(),
             exclude: config.exclude.clone(),
             raw: false,
             source_roots: config.source_roots().to_map(),
@@ -728,7 +766,13 @@ impl SymbolIndex {
     }
 
     pub fn file_flags(&self, file: &str) -> Option<FileFlags> {
-        self.sources.get(file).map(|source| source.lowered.flags)
+        self.sources.get(file).map(|source| {
+            let mut flags = source.lowered.flags;
+            if self.classify_path(file) == Tier::VerificationOnly {
+                flags.insert(FileFlags::TEST);
+            }
+            flags
+        })
     }
 
     /// Whether `file` declares itself generated, as Go's `// Code generated ... DO NOT EDIT.`
@@ -747,7 +791,6 @@ impl SymbolIndex {
                 && self.enabled_languages == before.enabled_languages
                 && self.source_roots == before.source_roots
                 && self.missing_source_roots == before.missing_source_roots
-                && self.ignore == before.ignore
                 && self.exclude == before.exclude
                 && self.input_digests == before.input_digests
                 && self.same_model_state(before)
@@ -941,7 +984,9 @@ impl SymbolIndex {
                 bytes: Arc::from(bytes),
             });
         }
-        if (!self.raw || !production) && !self.is_enabled_source(&path) {
+        if (!self.raw || !production)
+            && (!self.is_enabled_source(&path) || self.exclude.is_ignored(&path))
+        {
             return None;
         }
         let path = RepoPath::new(&path);
@@ -970,7 +1015,6 @@ impl SymbolIndex {
     }
 
     fn invalidate_models(&mut self, changed: BTreeSet<ProjectModelId>) {
-        self.effective_conventions.take();
         if !changed.is_empty() {
             for (&lang_id, slot) in &mut self.slots {
                 let deps = self
@@ -1098,11 +1142,7 @@ impl SymbolIndex {
     }
 
     fn effective_tier(&self, file: &str, base: Tier) -> Tier {
-        if base == Tier::VerificationOnly
-            || self.ignore.is_ignored(file)
-            || self.conventions().is_manifest_ignored(file)
-            || self.conventions().is_manifest_test(file)
-        {
+        if base == Tier::VerificationOnly || self.classify_path(file) == Tier::VerificationOnly {
             Tier::VerificationOnly
         } else {
             Tier::Production

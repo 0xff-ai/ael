@@ -142,7 +142,7 @@
         "crates::ael-langs::tests::ast_suite::verification_index_and_scoped_labels_work_across_ignored_paths": {
           "file": "crates/ael-langs/tests/ast_suite.rs",
           "signature_hash": "6e0fbb078f41b89ae22d644d4b9f9811884bef3e6c52cf02ad0a3c72887c5c4b",
-          "body_hash": "b02a7fc2ffbc83f44543d4502f491a8a047ecf6a59eea0783f95bb841586ced9"
+          "body_hash": "ac019aacc926a9eae8e9330cee1bca3493ba9ae552942cd780e48b7525fee3c1"
         }
       }
     },
@@ -304,7 +304,7 @@
         "crates::ael-engine::src::contract::tests::contract_keeps_only_file_local_operations_and_verifiers": {
           "file": "crates/ael-engine/src/contract/tests.rs",
           "signature_hash": "b4d0b73b4315cc4e6ae7775db27197aa42c36c03c0ef8d30b24d4808d208bd9d",
-          "body_hash": "53a283fca16307be9596176cdc1be6ea2a2d360cb84a98302e28944bd35b5a39"
+          "body_hash": "2cddd419d5b6455a219ae5cd3951a8ba6548f6b912ea51aa0d35646a1305bd46"
         },
         "crates::ael-engine::src::contract::tests::contract_partial_batch_warns_and_keeps_available_items": {
           "file": "crates/ael-engine/src/contract/tests.rs",

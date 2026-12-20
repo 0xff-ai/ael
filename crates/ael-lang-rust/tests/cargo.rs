@@ -97,7 +97,15 @@ fn custom_library() {
     for path in ["src/main.rs", "tests/check.rs", "examples/demo.rs"] {
         let file = format!("crates/app/{path}");
         i.insert(&file, "use shared::Root; use shared::inner::Token;");
-        assert_eq!(targets(&i, &file), [vec![root], vec![inner]]);
+        let got: Vec<_> = if path.starts_with("src/") {
+            targets(&i, &file)
+        } else {
+            i.file_verification_imports(&file)
+                .iter()
+                .map(|s| i.resolve_import_targets(s))
+                .collect()
+        };
+        assert_eq!(got, [vec![root], vec![inner]]);
     }
     assert_eq!(targets(&i, inner), [vec![root]]);
     let manifest = "crates/secret/Cargo.toml";
@@ -242,12 +250,18 @@ mod suite {
             ("tests/integration.rs", "tests::integration"),
         ] {
             let index = REGISTRY.test_index(&[(file, "mod nested { fn local() {} }\n")]);
+            let nested = format!("{module}::nested::local");
+            if file.starts_with("tests/") {
+                let found = index.resolve_verification_target_in(Some(file), &nested);
+                assert_eq!(found.len(), 1);
+                assert_eq!(found[0].canonical_name(), nested);
+                continue;
+            }
             let root = index.resolve(module).next().unwrap();
             assert_eq!(
                 (root.kind(), root.start_line(), root.end_line()),
                 (K::Module, 1, 1)
             );
-            let nested = format!("{module}::nested::local");
             assert_eq!(
                 index.resolve(&nested).next().unwrap().canonical_name(),
                 nested

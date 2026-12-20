@@ -674,24 +674,6 @@ impl<'a> SpanBuilder<'a> {
     }
 }
 
-pub fn path_is_test_or_bench(path: &Path) -> bool {
-    let mut parts = path.components().filter_map(|component| match component {
-        Component::Normal(part) => part.to_str(),
-        _ => None,
-    });
-    let Some(file) = parts.next_back() else {
-        return false;
-    };
-    let stem = file.rsplit_once('.').map_or(file, |(stem, _)| stem);
-    parts.any(|part| matches!(part, "test" | "tests" | "bench" | "benches"))
-        || ["test_", "bench_"]
-            .iter()
-            .any(|prefix| stem.starts_with(prefix))
-        || ["_test", "_bench"]
-            .iter()
-            .any(|suffix| stem.ends_with(suffix))
-}
-
 /// Extract `@ael-label <tag>` anchors from an already-parsed Tree-sitter root node.
 pub fn extract_comment_labels_from_tree(
     root: Node<'_>,

@@ -3,7 +3,7 @@ use std::fmt::Write as _;
 
 use ael_engine::{
     BoundWorkspace, ContextBuilder, ContextEnvelope, ContextOptions, ContextScope, RepoScan,
-    SnippetOptions, UnresolvedAnchor, effective_ignore_filter, init_workspace_with_auto_ignores,
+    SnippetOptions, UnresolvedAnchor, init_workspace_with_auto_ignores,
 };
 use ael_model::{
     CodeRef, Effect, EntityKey, EntityKind, FileRef, GlobRef, Graph, ImplBinding, Privilege,
@@ -649,7 +649,7 @@ fn init_seeds_fixture_generated_and_extra_ignores_but_keeps_barrels_owned() {
     assert!(!report.created_files.iter().any(|p| p.ends_with("system.k")));
 
     let ignores = ael_kcl::load_ignore_patterns(&repo.path(".ael")).unwrap();
-    let filter = effective_ignore_filter(&ignores);
+    let filter = ael_ast::IgnoreFilter::new(ignores.clone());
     for kept in [
         "src/app.ts",
         "src/adapter/bun/index.ts",
@@ -712,11 +712,12 @@ fn scan_makes_each_nested_go_module_and_python_project_a_build_unit() {
         units,
         [
             ("go", ".", "example.com/root"),
+            ("go", "examples/demo", "example.com/demo"),
             ("python", "libs/core", "acme-core"),
             ("python", "libs/tools", "tools"),
             ("go", "server", "example.com/root/server"),
         ],
-        "ignored modules are excluded and unnamed projects use their directory name"
+        "nested Go modules and Python projects become build units, and unnamed projects use their directory name"
     );
     assert_eq!(scan.group_by, "unit");
     let groups: Vec<(&str, usize)> = scan

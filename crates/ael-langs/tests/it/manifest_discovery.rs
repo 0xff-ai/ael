@@ -4,7 +4,7 @@ use crate::support::TestRepo;
 use ael_ast::{IndexConfig, SymbolIndex};
 
 #[rstest::rstest]
-#[case(ael_langs::builtins().config_from_ignore_patterns(&["tests/**".into()]), &[
+#[case(ael_langs::builtins().config_from_exclude_patterns(&["tests/**".into()]), &[
     ("src/lib.rs","pub mod api; pub fn boot()->i32{1}"),
     ("src/api.rs","use crate::boot; pub fn serve()->i32{boot()}"),
     ("web/package.json",r#"{"type":"module"}"#),
@@ -76,9 +76,7 @@ fn discovery_ignores_production_exclusions() {
     repo.write("tests/tsconfig.json", "{}");
     repo.write("fixtures/Cargo.toml", "[package\nbroken =");
     repo.write("fixtures/bad.rs", "fn broken(");
-    let config = ael_langs::builtins()
-        .config_from_ignore_patterns(&["cfg/**".into(), "tests/**".into()])
-        .with_exclude(ael_ast::IgnoreFilter::new(["fixtures/**".into()]));
+    let config = ael_langs::builtins().config_from_exclude_patterns(&["fixtures/**".into()]);
     let index = SymbolIndex::build_with_registry(repo.root(), &config, ael_langs::builtins());
     for (file, src) in manifests {
         assert_eq!(

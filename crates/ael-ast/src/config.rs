@@ -128,9 +128,7 @@ pub fn validate_source_roots(
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct IndexConfig {
-    /// Effective patterns that move sources to the verification-only tier.
-    pub ignore: IgnoreFilter,
-    /// User `[ael] ignore` patterns excluded from source indexing and manifest discovery.
+    /// Effective patterns that exclude matching sources and manifests from indexing in both tiers.
     pub exclude: IgnoreFilter,
     languages: EnabledLanguages,
     /// Search roots in resolution order, keyed by resolver.
@@ -148,7 +146,6 @@ impl IndexConfig {
         }
         let catalog = crate::core::select_enabled(schema, ids).expect("valid catalog schema");
         Self {
-            ignore: IgnoreFilter::default(),
             exclude: IgnoreFilter::default(),
             languages: EnabledLanguages { catalog },
             source_roots: ValidatedSourceRoots::default(),
@@ -156,31 +153,24 @@ impl IndexConfig {
         }
     }
 
-    pub fn from_ignore_filter_in(schema: &CatalogSchema, ignore: IgnoreFilter) -> Self {
+    pub fn from_exclude_filter_in(schema: &CatalogSchema, exclude: IgnoreFilter) -> Self {
         Self {
-            ignore,
+            exclude,
             ..Self::new(schema)
         }
     }
 
-    pub fn from_ignore_patterns_in(schema: &CatalogSchema, patterns: &[String]) -> Self {
-        Self::from_ignore_filter_in(schema, IgnoreFilter::new(patterns.iter().cloned()))
-    }
-
-    /// Apply a comparison target's ignore policy while retaining this revision's other settings.
-    #[must_use]
-    pub fn with_ignore(&self, ignore: IgnoreFilter) -> Self {
-        Self {
-            ignore,
-            ..self.clone()
-        }
+    pub fn from_exclude_patterns_in(schema: &CatalogSchema, patterns: &[String]) -> Self {
+        Self::from_exclude_filter_in(schema, IgnoreFilter::new(patterns.iter().cloned()))
     }
 
     /// Apply user `[ael] ignore` patterns excluded from source indexing and manifest discovery.
     #[must_use]
-    pub fn with_exclude(mut self, exclude: IgnoreFilter) -> Self {
-        self.exclude = exclude;
-        self
+    pub fn with_exclude(&self, exclude: IgnoreFilter) -> Self {
+        Self {
+            exclude,
+            ..self.clone()
+        }
     }
 
     /// Select adapters and discard roots for resolvers no longer enabled.
@@ -228,7 +218,6 @@ impl IndexConfig {
     pub fn fingerprint(&self) -> [u8; 32] {
         let mut digest = StableDigest::default();
         digest.field(&self.languages.catalog.registry_fingerprint);
-        digest.strings(self.ignore.patterns().iter().map(String::as_str));
         digest.strings(self.exclude.patterns().iter().map(String::as_str));
         digest.strings(self.languages.languages().iter().map(|lang| lang.as_str()));
         digest.count(self.source_roots.0.len());
@@ -276,7 +265,7 @@ impl StableDigest {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{CoreLanguageConventions, LanguageCapabilities, LanguageMaturity, LanguageMeta};
+    use crate::{LanguageCapabilities, LanguageMaturity, LanguageMeta};
 
     const fn dummy_meta(
         id: &'static str,
@@ -302,7 +291,6 @@ mod tests {
                 precedent_requires_all_names: false,
                 recheck_direct_callers_on_provider_edit: false,
             },
-            conventions: CoreLanguageConventions::EMPTY,
             maturity: LanguageMaturity::Stable,
         }
     }
@@ -333,10 +321,7 @@ mod tests {
                 .unwrap(),
         };
         let limited = base.clone().with_languages(rust);
-        let ignored = limited.with_ignore(IgnoreFilter::new(["src/**".into()]));
-        let excluded = limited
-            .clone()
-            .with_exclude(IgnoreFilter::new(["fixtures/**".into()]));
+        let excluded = limited.with_exclude(IgnoreFilter::new(["fixtures/**".into()]));
         let tracked = limited.clone().with_track_assets(vec!["src/**".into()]);
         let roots = |paths: [&str; 2]| {
             let raw = [("python".into(), paths.map(String::from).to_vec())].into();
@@ -344,9 +329,7 @@ mod tests {
         };
         let ordered = roots(["src", "lib"]);
         let reversed = roots(["lib", "src"]);
-        let configs = [
-            &base, &limited, &ignored, &excluded, &tracked, &ordered, &reversed,
-        ];
+        let configs = [&base, &limited, &excluded, &tracked, &ordered, &reversed];
         let hashes = std::collections::BTreeSet::from(configs.map(IndexConfig::fingerprint));
         assert_eq!(hashes.len(), configs.len());
         let cleared = ordered.try_with_source_roots(&BTreeMap::new()).unwrap();

@@ -1,7 +1,7 @@
 //! C# namespace, type and member declarations and explicit using directives.
 
 use ael_ast::RepoPath;
-use ael_ast::core::{self, CoreLanguageConventions, LanguageMeta};
+use ael_ast::core::{self, LanguageMeta, ModelViews};
 use ael_ast::resolve::{ResolutionOutcome, Tier};
 use std::path::Path;
 use std::sync::LazyLock;
@@ -13,12 +13,25 @@ use ael_ast::model::{
 };
 use ael_ast::query::{
     DeclSpec, NodeExt, SpanBuilder, Visibility, compile_query, declarator_signature,
-    path_is_test_or_bench, path_module_parts, qualify,
+    path_module_parts, qualify,
 };
 
 pub const ID: core::LanguageId = core::LanguageId::new("csharp");
+fn is_csharp_test_path(path: &str) -> bool {
+    let norm = ael_ast::normalize_repo_path(path);
+    if !norm.ends_with(".cs") {
+        return false;
+    }
+    let name = norm.rsplit('/').next().unwrap_or(&norm);
+    name.ends_with("Test.cs")
+        || name.ends_with("Tests.cs")
+        || norm
+            .rsplit('/')
+            .skip(1)
+            .any(|dir| matches!(dir, "tests" | "test"))
+}
+
 pub static META: LanguageMeta = LanguageMeta {
-    conventions: CoreLanguageConventions::EMPTY,
     id: ID,
     exact_filenames: &[],
     collapse_build_variants: false,
@@ -88,7 +101,7 @@ fn extract(path: &Path, source: &str, tree: &Tree) -> (Vec<SymbolSpan>, Vec<Stri
     );
     let mut providers = Vec::new();
     let mut file_namespace = String::new();
-    let test_file = path_is_test_or_bench(path);
+    let test_file = is_csharp_test_path(&path.to_string_lossy());
     tree.root_node()
         .for_each_match(&QUERY, source, |tag, captures| {
             let node = captures[0].node;
@@ -319,6 +332,31 @@ impl core::Language for CSharpLang {
 
     fn meta(&self) -> &'static LanguageMeta {
         &META
+    }
+
+    fn classify_path(&self, path: &RepoPath, _models: &ModelViews<'_>) -> Tier {
+        if is_csharp_test_path(path.as_str()) {
+            Tier::VerificationOnly
+        } else {
+            Tier::Production
+        }
+    }
+
+    fn sibling_test_paths(&self, path: &RepoPath) -> Vec<String> {
+        let p = path.as_str();
+        let (dir, name) = p.rsplit_once('/').map_or(("", p), |(d, n)| (d, n));
+        let Some(stem) = name.strip_suffix(".cs") else {
+            return Vec::new();
+        };
+        let prefix = if dir.is_empty() {
+            String::new()
+        } else {
+            format!("{dir}/")
+        };
+        vec![
+            format!("{prefix}{stem}Test.cs"),
+            format!("{prefix}{stem}Tests.cs"),
+        ]
     }
 
     fn grammar(&self, _: &Path) -> tree_sitter::Language {

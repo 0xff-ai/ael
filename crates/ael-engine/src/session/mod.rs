@@ -36,7 +36,7 @@ use crate::bound::BoundWorkspace;
 use crate::change;
 use crate::context::{ContextBuilder, ContextEnvelope, ContextOptions};
 use crate::diff::DiffReport;
-use crate::drift::{CodeDriftComparer, DriftBase, PrecedentCache, effective_ignore_filter};
+use crate::drift::{CodeDriftComparer, DriftBase, PrecedentCache};
 use crate::error::{EngineError, EngineResult};
 use crate::features::{build_base_index_config, build_head_index_config};
 use crate::git::{DiffTarget, GitBehaviorReport, GitRepo, GitRev, resolve_commit_tree};
@@ -226,9 +226,11 @@ impl Engine {
             Err(err) if err.code() == crate::error::ErrorCode::MissingSpec => false,
             Err(err) => return Err(err),
         };
-        let config = self.live.workspace_config().cloned().unwrap_or_else(|| {
-            ael_langs::builtins().config_from_ignore_filter(effective_ignore_filter(&[]))
-        });
+        let config = self
+            .live
+            .workspace_config()
+            .cloned()
+            .unwrap_or_else(|| ael_langs::builtins().default_config());
         let source_reloaded = self.live.refresh_index(&self.config.repo_root, &config)?;
         Ok(RefreshStatus {
             spec_reloaded,
@@ -461,10 +463,9 @@ impl Engine {
                 cached_index: cached_base,
             };
             let pins = SpecDir::new(repo_root).read_pins();
-            let path_ignore = crate::features::path_ignore(config);
             let code_outcome = bound.verify_code_detailed(
                 &base,
-                &path_ignore,
+                &config.exclude,
                 pins,
                 resolved_verifiers == total_verifiers,
                 Some(clean_sources),
@@ -472,7 +473,7 @@ impl Engine {
             let mut code_diags = code_outcome.diagnostics;
             let assets_checked = bound.check_unowned_tracked_assets(
                 &config.track_assets,
-                &path_ignore,
+                &config.exclude,
                 &mut code_diags,
             )?;
             phases.code_boundaries = if code_outcome.source_checked || assets_checked {
@@ -711,8 +712,9 @@ impl Engine {
         self.live
             .ensure_loaded(&self.config.repo_root, &self.ael_dir)?;
         let ws = self.live.workspace().unwrap();
-        let path_ignore = crate::features::path_ignore(self.live.workspace_config().unwrap());
-        let bound = self.bound_live().with_path_ignore(&path_ignore);
+        let bound = self
+            .bound_live()
+            .with_path_ignore(&self.live.workspace_config().unwrap().exclude);
         let pin = SpecDir::new(&self.config.repo_root)
             .read_pins()
             .map_err(|e| EngineError::InvalidInput(format!("{e:#}")))?;
@@ -801,23 +803,15 @@ impl Engine {
         let pins = git
             .read_diff_pins(&pinned_base, &pinned_head)
             .map_err(|err| pin_input_error(err, EngineError::Git))?;
-        let (base_config, base_config_diags) = build_base_index_config(
-            base_workspace,
-            head_config.ignore.clone(),
-            head_config.exclude.clone(),
-        );
+        let (base_config, base_config_diags) =
+            build_base_index_config(base_workspace, head_config.exclude.clone());
         // Migration proof must reconstruct the original production tier, including
         // declarations the head intentionally moved out of scope.
         let trusted_config = (pins.migration().is_some()
             && (base_workspace.settings.ignore != target.settings.ignore
                 || base_config.languages() != head_config.languages()))
         .then(|| {
-            base_config
-                .with_ignore(
-                    ael_ast::EffectiveConventions::for_languages(base_config.languages(), [])
-                        .effective_ignore_filter(&[]),
-                )
-                .with_exclude(IgnoreFilter::new(base_workspace.settings.ignore.clone()))
+            base_config.with_exclude(IgnoreFilter::new(base_workspace.settings.ignore.clone()))
         });
         if let Some(config) = &trusted_config {
             self.git_cache
@@ -879,7 +873,6 @@ impl Engine {
                 .index(&base_oid, config)
                 .expect("trusted index loaded")
         });
-        let path_ignore = crate::features::path_ignore(&head_config);
         let mut drift_res = CodeDriftComparer::for_revisions(
             &self.config.repo_root,
             &pinned_base,
@@ -888,7 +881,7 @@ impl Engine {
             pins,
             trusted_index,
         )
-        .diff_revisions_detailed(&ws_a.graph, &path_ignore, &pinned_head)
+        .diff_revisions_detailed(&ws_a.graph, &head_config.exclude, &pinned_head)
         .map_err(EngineError::Git)?
         .finish(&before_bound, &after_bound, &head_config)?;
         drift_res.findings.extend(base_config_diags);
@@ -992,15 +985,14 @@ impl Engine {
         let git = self.cached_git_behavior(&all_files, opts.git_window);
         let index = self.live.index().expect("live index loaded");
         let ignored_files = self.live.ignored_source_count();
-        let path_ignore = crate::features::path_ignore(&config);
         if !has_k_files {
             let graph = ael_model::Graph::default();
             let bound = BoundWorkspace::try_new(&self.config.repo_root, &graph, index)?;
-            let assets = bound.tracked_asset_files(&config.track_assets, &path_ignore)?;
+            let assets = bound.tracked_asset_files(&config.track_assets, &config.exclude)?;
             return VetReport::build_empty_with_assets(index, assets, ignored_files, &git, opts);
         }
         let ws = self.live.workspace().expect("workspace loaded");
-        let bound = self.bound_live().with_path_ignore(&path_ignore);
+        let bound = self.bound_live().with_path_ignore(&config.exclude);
         VetReport::build(
             ws,
             &bound,
@@ -1164,7 +1156,7 @@ impl Engine {
                             && is_cochanged_test_candidate(
                                 &pair.file_b,
                                 custom_ignore_filter,
-                                index.conventions(),
+                                index,
                             )
                         {
                             cochanged_tests.push(pair.file_b.clone());
@@ -1173,7 +1165,7 @@ impl Engine {
                             && is_cochanged_test_candidate(
                                 &pair.file_a,
                                 custom_ignore_filter,
-                                index.conventions(),
+                                index,
                             )
                         {
                             cochanged_tests.push(pair.file_a.clone());

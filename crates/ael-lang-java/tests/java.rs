@@ -9,8 +9,8 @@ static REGISTRY: LazyLock<Registry> = LazyLock::new(|| {
     b.build()
 });
 
-fn java_config(ignore: &[String]) -> IndexConfig {
-    IndexConfig::from_ignore_patterns_in(REGISTRY.schema(), ignore)
+fn java_config(exclude: &[String]) -> IndexConfig {
+    IndexConfig::from_exclude_patterns_in(REGISTRY.schema(), exclude)
         .with_languages(REGISTRY.bind_languages(&["java".into()].into()).unwrap())
 }
 
@@ -40,8 +40,8 @@ fn provider_changes(
             repo.write(file, src);
             if index.verification_files().any(|f| f == file) {
                 index.replace_file(file, src);
-            } else if config.ignore.is_ignored(file) {
-                index.insert_verification_only(file, src);
+            } else if config.exclude.is_ignored(file) {
+                continue;
             } else {
                 index.insert(file, src);
             }
@@ -51,12 +51,10 @@ fn provider_changes(
         }
 
         let fresh = cold();
-        assert!(
-            index
-                .routing_affected(&before, &[file.into()])
-                .contains(caller),
-            "{file}"
-        );
+        let affected = index
+            .routing_affected(&before, &[file.into()])
+            .contains(caller);
+        assert_eq!(affected, !config.exclude.is_ignored(file), "{file}");
         assert_eq!(index.spans(), fresh.spans());
         assert_eq!(index.verification_spans(), fresh.verification_spans());
         assert_eq!(routes(&index), routes(&fresh));

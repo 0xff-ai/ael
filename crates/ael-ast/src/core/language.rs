@@ -9,10 +9,28 @@ use derive_more::Deref;
 use crate::RepoPath;
 use crate::core::id::{LanguageId, ProjectModelId};
 use crate::core::import::{ExternalImport, ImportRef};
-use crate::core::project_model::ModelStore;
+use crate::core::project_model::{ModelLoad, ModelStore, ProjectModel};
 use crate::core::registry::LanguageMeta;
 use crate::model::{DeclKind, SignatureMode, SourceRootHint, SymbolSpan, TypeOnlyOrigin};
 use crate::resolve::{FileChange, FileFlags, ProbeStatus, ResolutionOutcome, Tier};
+
+/// Read-only view of loaded project models exposed to path classification and advisory hooks.
+#[derive(Clone, Copy)]
+pub struct ModelViews<'a>(Option<&'a ModelStore>);
+
+impl<'a> ModelViews<'a> {
+    pub const fn empty() -> Self {
+        Self(None)
+    }
+
+    pub const fn new(models: &'a ModelStore) -> Self {
+        Self(Some(models))
+    }
+
+    pub fn get<M: ProjectModel>(&self) -> Option<&ModelLoad<M::Loaded>> {
+        self.0?.try_get::<M>()
+    }
+}
 
 /// Language-owned Tree-sitter comment, label-scope, hidden-literal, and contract-signature rules.
 pub struct SyntaxRules {
@@ -148,7 +166,7 @@ impl<'a, L: Language + ?Sized> ResolveCx<'a, L> {
 ///
 /// The registry owns the single-pass Tree-sitter lowering pipeline: UTF-8 lossy decoding (emitting
 /// a `LowerIssue` on invalid bytes), `FileFlags::TEST` initialization via
-/// [`LanguageMeta::is_test_path`], parsing with [`Self::grammar`], `@ael-label` extraction using
+/// [`Self::classify_path`], parsing with [`Self::grammar`], `@ael-label` extraction using
 /// [`Self::syntax`], binding each returned [`SymbolSpan`] to [`Self::meta`], hashing the source
 /// bytes, and caching the typed result across revisions.
 ///
@@ -163,9 +181,31 @@ pub trait Language: Send + Sync + 'static {
     /// [`Self::remove`], with optional cache invalidation hooks. Use `()` when stateless.
     type State: Default + Clone + Send + Sync + 'static;
 
-    /// Static descriptor declaring the language ID, file extensions, conventions, capabilities,
-    /// and maturity.
+    /// Static descriptor declaring the language ID, file extensions, capabilities, and maturity.
     fn meta(&self) -> &'static LanguageMeta;
+
+    /// Classify a repo-relative path for this language using loaded project models (e.g. Cargo,
+    /// Foundry) and language-idiomatic path rules. Works for both indexed and prospective paths,
+    /// keeping `extract()` and `LoweringCache` pure and model-independent.
+    fn classify_path(&self, _path: &RepoPath, _models: &ModelViews<'_>) -> Tier {
+        Tier::Production
+    }
+
+    /// Optional advisory hook for `ael scan`: candidate sibling test paths for a production file.
+    fn sibling_test_paths(&self, _path: &RepoPath) -> Vec<String> {
+        Vec::new()
+    }
+
+    /// Optional advisory hook for `ael init` / `ael scan`: suggest an explicit `[ael] ignore`
+    /// glob for generated, tool-config, or vendored files owned by this ecosystem.
+    fn suggested_ignore(&self, _path: &RepoPath, _models: &ModelViews<'_>) -> Option<String> {
+        None
+    }
+
+    /// Whether this pack implements [`Self::suggested_ignore`]. Used by `ael doc manifest`.
+    fn suggests_ignores(&self) -> bool {
+        false
+    }
 
     /// Tree-sitter comment, label-scope, hidden-literal, and contract-signature rules.
     ///

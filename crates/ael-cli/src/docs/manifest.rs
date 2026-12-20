@@ -4,7 +4,6 @@ pub(super) fn render() -> String {
     let data = ael_engine::manifest();
     let manifest = data.example.as_str();
     let excluded_dirs = code_list(data.excluded_dirs.iter().map(|dir| format!("{dir}/")));
-    let production_ignores = code_list(data.production_ignores);
     let auto_ignores = code_list(data.auto_ignore_dirs.iter().map(|dir| format!("{dir}/**")));
     let root_names: Vec<_> = data
         .source_root_languages()
@@ -50,7 +49,7 @@ The first match wins. Use repository-relative directories with `/` separators an
 
 These directories are never indexed, at any depth: {excluded_dirs}.
 
-These globs are left out of production ownership but stay indexed repo-wide for verifier symbols in `impl.Bind.verified_by`: {production_ignores}.
+Each enabled language pack classifies its own test and non-production files (for example `*_test.go`, `*.test.ts`, `*.t.sol`, or Cargo crate-root `tests/`, `benches/`, and `examples/` targets). Those files are left out of production ownership but stay indexed for verifier symbols in `impl.Bind.verified_by`.
 
 ## Globs & barrel files
 

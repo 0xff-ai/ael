@@ -18,7 +18,6 @@ use serde::{Deserialize, Serialize};
 
 use crate::bound::{AnchorResolution, BoundWorkspace};
 use crate::drift::anchors::diff_label_scope_hashes;
-use crate::drift::effective_ignore_filter;
 use crate::drift::pin::{
     LabelKey, ast_pin_scheme, blake3_hex, find_pinned_symbol, pin_signature, pin_symbol,
     pin_targets,
@@ -91,8 +90,7 @@ impl DiffDriftResult {
         after: &BoundWorkspace<'_>,
         config: &IndexConfig,
     ) -> crate::EngineResult<Self> {
-        let path_ignore = crate::features::path_ignore(config);
-        let assets = after.tracked_asset_files(&config.track_assets, &path_ignore)?;
+        let assets = after.tracked_asset_files(&config.track_assets, &config.exclude)?;
         if !assets.is_empty() {
             let changed = self.changed_files.iter().map(String::as_str).collect();
             self.findings
@@ -763,8 +761,7 @@ impl CodeDriftComparer<'_> {
         requested_head: &DiffTarget,
     ) -> Result<Vec<Diagnostic>> {
         let config = ael_langs::builtins()
-            .config_from_ignore_filter(effective_ignore_filter(&[]))
-            .with_exclude(IgnoreFilter::new(custom_ignore.iter().cloned()));
+            .config_from_exclude_filter(IgnoreFilter::new(custom_ignore.iter().cloned()));
         Self::check_drift_with_config(repo_root, graph, &config, requested_base, requested_head)
     }
 
@@ -808,7 +805,6 @@ impl CodeDriftComparer<'_> {
                 BoundWorkspace::for_worktree(repo_root, graph, &after, snapshot)
             }
         };
-        let path_ignore = crate::features::path_ignore(config);
         let mut result = CodeDriftComparer::for_revisions(
             repo_root,
             &base,
@@ -817,7 +813,7 @@ impl CodeDriftComparer<'_> {
             git.read_diff_pins(&base, &head)?,
             &before,
         )
-        .diff_revisions_detailed(graph, &path_ignore, &head)?
+        .diff_revisions_detailed(graph, &config.exclude, &head)?
         .finish(&before_bound, &after_bound, config)?;
         result.groups.dedup(graph, &mut result.findings);
         Ok(result.findings)

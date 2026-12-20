@@ -437,7 +437,9 @@ impl LiveCache {
             .input_digests()
             .keys()
             .filter(|file| {
-                live.index.is_enabled_source(file) && live.config.ignore.is_ignored(file)
+                live.index.is_enabled_source(file)
+                    && ael_ast::CoreFileView::tier(live.index.as_ref(), file)
+                        == Some(ael_ast::resolve::Tier::VerificationOnly)
             })
             .count()
     }
@@ -493,7 +495,7 @@ impl LiveCache {
         })?;
         let ws = self.workspace().expect("workspace loaded");
         let index = self.index.as_ref().expect("index loaded");
-        Ok((ws, &index.index, &index.config.ignore))
+        Ok((ws, &index.index, &index.config.exclude))
     }
 
     pub(crate) fn ensure_check_inputs(
@@ -646,7 +648,7 @@ mod tests {
 
     fn rust_only() -> IndexConfig {
         ael_langs::builtins()
-            .config_from_ignore_patterns(&[])
+            .config_from_exclude_patterns(&[])
             .with_languages(
                 ael_langs::builtins()
                     .select_languages([ael_langs::builtins().language_id("rust").unwrap()].into())
@@ -659,7 +661,7 @@ mod tests {
         let repo = ael_testkit::TestRepo::non_git();
         repo.write("app.ts", "import './dep';");
         let mut live = LiveCache::default();
-        let config = ael_langs::builtins().config_from_ignore_patterns(&[]);
+        let config = ael_langs::builtins().config_from_exclude_patterns(&[]);
         live.refresh_index(repo.root(), &config).unwrap();
         let prefetched = live.read_source_inputs(repo.root()).unwrap();
         repo.write("dep.ts", "export function added() {}");
@@ -735,7 +737,7 @@ mod tests {
             .write("fixtures/sample.rs", "pub fn sample() {}")
             .write("fixtures/Cargo.toml", "[package\nbroken =");
         repo.commit("initial");
-        let base = ael_langs::builtins().config_from_ignore_patterns(&[]);
+        let base = ael_langs::builtins().config_from_exclude_patterns(&[]);
         let excluding = base
             .clone()
             .with_exclude(IgnoreFilter::new(["fixtures/**".into()]));
@@ -777,7 +779,7 @@ mod tests {
             .write("app.py", "def run(): pass");
         let oid = repo.commit("mixed languages");
         let mut cache = GitRevCache::default();
-        let all = ael_langs::builtins().config_from_ignore_patterns(&[]);
+        let all = ael_langs::builtins().config_from_exclude_patterns(&[]);
         let rust = rust_only();
         let mut live = LiveCache::default();
         for (config, python) in [(&all, true), (&rust, false), (&all, true)] {

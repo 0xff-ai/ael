@@ -98,14 +98,14 @@ fn revisions() -> anyhow::Result<()> {
         r.git(&["update-index", "--add", "--cacheinfo", &entry]);
     }
     r.git(&["commit", "-m", "new"]);
-    let cfg = ael_langs::builtins().config_from_ignore_patterns(&["t.rs".into()]);
+    let cfg = ael_langs::builtins().config_from_exclude_patterns(&["t.rs".into()]);
     let rev = |p: &Path, name: &str| GitRepo::new(p).index_revision(&cfg, name);
     let root = r.root();
     for name in ["v1", "HEAD~1", &oid, &oid[..8]] {
         let i = rev(root, name)?;
         assert_eq!((i.resolve("old").count(), i.resolve("new").count()), (1, 0));
         assert!(!i.contains_file("t.rs"));
-        assert_eq!(i.resolve_verification_target_in(None, "v").len(), 1);
+        assert_eq!(i.resolve_verification_target_in(None, "v").len(), 0);
     }
     let i = rev(root, "HEAD")?;
     let names = ["new", "odd", "hidden"];
@@ -149,7 +149,7 @@ fn unusual_paths(#[case] name: &[u8], #[case] valid: bool) -> anyhow::Result<()>
     let root = r.root();
     fs::write(root.join(OsStr::from_bytes(name)), "fn hidden(){}")?;
     let git = GitRepo::new(root);
-    let cfg = ael_langs::builtins().config_from_ignore_patterns(&[]);
+    let cfg = ael_langs::builtins().config_from_exclude_patterns(&[]);
     assert_eq!(git.index_worktree(&cfg).is_ok(), valid);
     if !valid {
         assert!(git.repo_files().is_err());
@@ -190,7 +190,7 @@ fn snapshot(#[case] history: usize, #[case] missing: &str) -> anyhow::Result<()>
     fs::rename(r.path("old"), r.path("new"))?;
     let git = GitRepo::new(r.root());
     let index = |c| [git.index_worktree(c), git.index_revision(c, "HEAD")];
-    let config = || ael_langs::builtins().config_from_ignore_patterns(&["gen/**".into()]);
+    let config = || ael_langs::builtins().config_from_exclude_patterns(&["gen/**".into()]);
     let paths = [".", "old", "new", "plain"].map(String::from);
     let roots = [("python".into(), paths.into())].into();
     let c = config().try_with_source_roots(&roots).unwrap();
@@ -199,11 +199,11 @@ fn snapshot(#[case] history: usize, #[case] missing: &str) -> anyhow::Result<()>
     assert_eq!(absent, &[missing, "plain"].map(RepoPath::new));
     assert_eq!(idx.resolve("answer").count(), 1);
     assert!(idx.contains_file("a.c"));
-    assert_eq!(idx.manifest_issues().count(), 2);
+    assert_eq!(idx.manifest_issues().count(), 1);
     let rust = ael_langs::builtins().language_id("rust").unwrap();
     let c = config().with_languages(ael_langs::builtins().select_languages([rust].into())?);
     let i = index(&c).into_iter().nth(history).unwrap()?;
-    assert_eq!(i.manifest_issues().count(), 1);
+    assert_eq!(i.manifest_issues().count(), 0);
     assert!(i.contains_file("a.rs") && !i.contains_file("b.ts") && !i.contains_file("c.py"));
     r.remove("vendor/x.ts").write("extra.rs", "fn extra(){}");
     r.commit("remove probe");

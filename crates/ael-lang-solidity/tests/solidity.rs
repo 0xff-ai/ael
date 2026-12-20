@@ -32,7 +32,7 @@ fn classify_repo_path(file: &str) -> RepoFileKind {
 
 fn build(repo: &TestRepo) -> SymbolIndex {
     let source = DirSource::new(repo.root());
-    let config = IndexConfig::from_ignore_patterns_in(REGISTRY.schema(), &[]).with_languages(
+    let config = IndexConfig::from_exclude_patterns_in(REGISTRY.schema(), &[]).with_languages(
         REGISTRY
             .bind_languages(&["solidity".into()].into())
             .unwrap(),

@@ -78,7 +78,7 @@ fn verification_index_and_scoped_labels_work_across_ignored_paths() {
     .write("tests/test_engine.c", "void test_smoke(void) {}\n")
     .write("tests/spec.rs", "#[test]\nfn rust_smoke() {}\n");
 
-    let index = ael_langs::builtins().build_index(dir.root(), &["tests/**".to_string()]);
+    let index = ael_langs::builtins().build_index(dir.root(), &[]);
     for (file, name) in [
         (Some("tests/test_engine.c"), "test_smoke"),
         (None, "tests::spec::rust_smoke"),
@@ -233,7 +233,6 @@ fn anchor_suffix_and_dot_alias_matrix() {
         "pkg.Handle pkg::Handle" => "internal::pkg::Handle",
         "Server.Handle internal/pkg.go#Server.Handle" => "internal::pkg::Server::Handle",
         "auth.Service.verify auth::Service::verify app/auth.py#Service.verify" => "app::auth::Service::verify",
-        "tests.test_auth" => "tests::test_auth",
         "api.Router.dispatch api::Router::dispatch ./src/api.ts#Router.dispatch" => dispatch,
         "crate_mod::foo" => "crate::crate_mod::foo",
         "c_mod::c_func" => "src::c_mod::c_func",
@@ -263,6 +262,10 @@ fn anchor_suffix_and_dot_alias_matrix() {
             words(want)
         );
     }
+    assert_eq!(
+        canonicals(&i.resolve_verification_target_in(None, "tests.test_auth.test_helper")),
+        words("tests::test_auth::test_helper")
+    );
     // Methods never expose the bare method name as a suffix.
     for (alias, canonical, shortest) in [
         ("pager::flush", pager, "flush"),

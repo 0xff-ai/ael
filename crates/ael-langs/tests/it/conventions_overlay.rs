@@ -28,12 +28,6 @@ impl ProjectModel for Layout {
     fn fingerprint(&self, _: &ModelLoad<Self::Loaded>) -> [u8; 32] {
         [0; 32]
     }
-    fn conventions(&self, m: &ModelLoad<Self::Loaded>) -> Conventions {
-        Conventions {
-            test_globs: m.data.clone(),
-            ..Default::default()
-        }
-    }
 }
 static PARSES: AtomicUsize = AtomicUsize::new(0);
 #[derive(Clone)]
@@ -46,6 +40,20 @@ impl Language for CountingRust {
     }
     fn models(&self) -> &'static [ProjectModelId] {
         &[MODEL]
+    }
+    fn classify_path(&self, path: &RepoPath, models: &ModelViews<'_>) -> Tier {
+        let Some(layout) = models.get::<Layout>() else {
+            return Tier::Production;
+        };
+        if layout
+            .data
+            .iter()
+            .any(|pat| ael_ast::glob_matches(pat, path.as_str()))
+        {
+            Tier::VerificationOnly
+        } else {
+            Tier::Production
+        }
     }
     fn grammar(&self, _: &Path) -> tree_sitter::Language {
         tree_sitter_rust::LANGUAGE.into()

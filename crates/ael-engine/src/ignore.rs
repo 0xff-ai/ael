@@ -4,26 +4,35 @@ use std::collections::BTreeSet;
 use std::path::Path;
 
 use ael_ast::paths::{enclosing_dirs, escape_glob_path};
-use ael_ast::{DirSource, EffectiveConventions, IgnoreFilter, RepoPath, SourceSet, SymbolIndex};
+use ael_ast::{DirSource, IgnoreFilter, RepoPath, SourceSet, SymbolIndex};
 use ael_kcl::{InitReport, init_workspace};
 use ael_model::PackId;
 use anyhow::Result;
 
+/// Onboarding directory hints suggested as explicit `[ael] ignore` entries by `ael init` / `ael scan`.
+pub const AUTO_IGNORE_DIRS: &[&str] = &[
+    "deps",
+    "fixtures",
+    "gen",
+    "generated",
+    "testdata",
+    "third_party",
+];
+
+fn is_auto_ignore_dir(dir: &str) -> bool {
+    AUTO_IGNORE_DIRS.contains(&dir.rsplit('/').next().unwrap_or(dir))
+}
+
 /// Suggest an `[ael] ignore` glob for a repository-relative source path when it lives under a
-/// fixture/generated/vendored directory or matches an adapter auto-ignore rule.
+/// fixture/generated/vendored directory or matches a language pack's `suggested_ignore` hook.
 #[must_use]
-pub(crate) fn suggested_ignore_for_path(
-    file: &str,
-    rules: &EffectiveConventions,
-) -> Option<String> {
+pub(crate) fn suggested_ignore_for_path(file: &str, index: &SymbolIndex) -> Option<String> {
     if let Some(directory) =
-        enclosing_dirs(file).rfind(|dir| !dir.is_empty() && rules.is_auto_ignore_dir(dir))
+        enclosing_dirs(file).rfind(|dir| !dir.is_empty() && is_auto_ignore_dir(dir))
     {
         return Some(format!("{}/**", escape_glob_path(directory)));
     }
-    rules
-        .is_auto_ignored_file(file)
-        .then(|| escape_glob_path(file))
+    index.suggested_ignore(file)
 }
 
 /// Combine explicit ignores with directories and source files suggested by this checkout.
@@ -37,14 +46,14 @@ fn discover(repo_root: &Path, extra_ignores: &[String]) -> Result<(Vec<String>, 
     let (index, files) =
         SymbolIndex::manifests_from_source(&source, &config, ael_langs::builtins())?;
     let sources = files.paths().filter(|file| index.is_enabled_source(file));
-    let ignores = collect_with_conventions(repo_root, sources, index.conventions(), extra_ignores);
+    let ignores = collect_with_index(repo_root, sources, &index, extra_ignores);
     Ok((ignores, index))
 }
 
-fn collect_with_conventions<'a>(
+fn collect_with_index<'a>(
     repo_root: &Path,
     sources: impl Iterator<Item = &'a str>,
-    rules: &EffectiveConventions,
+    index: &SymbolIndex,
     extra_ignores: &[String],
 ) -> Vec<String> {
     let mut manifest_ignores: BTreeSet<String> = extra_ignores
@@ -54,17 +63,16 @@ fn collect_with_conventions<'a>(
         .map(str::to_owned)
         .collect();
     let source = DirSource::new(repo_root);
-    for dir in rules.auto_ignore_dirs() {
+    for dir in AUTO_IGNORE_DIRS {
         if RepoPath::parse(dir).is_ok_and(|path| source.dir_exists(&path).unwrap_or(false)) {
             manifest_ignores.insert(format!("{}/**", escape_glob_path(dir)));
         }
     }
-    let initial_filter =
-        rules.effective_ignore_filter(&manifest_ignores.iter().cloned().collect::<Vec<_>>());
+    let initial_filter = IgnoreFilter::new(manifest_ignores.iter().cloned());
     manifest_ignores.extend(
         sources
-            .filter(|file| !initial_filter.is_ignored(file))
-            .filter_map(|file| suggested_ignore_for_path(file, rules)),
+            .filter(|file| !initial_filter.is_ignored(file) && !index.is_test_file(file))
+            .filter_map(|file| suggested_ignore_for_path(file, index)),
     );
     manifest_ignores.into_iter().collect()
 }
@@ -93,17 +101,26 @@ pub fn init_workspace_with_auto_ignores(
     )
 }
 
+fn is_unadapted_test_path(path: &str) -> bool {
+    path.ends_with(".tcl")
+        || path.ends_with(".bats")
+        || path.rsplit('/').skip(1).any(|dir| dir == "spec")
+}
+
 /// True when `path` should be treated as a co-changed test partner: it is a genuine test path
-/// and is NOT excluded by the user's `[ael] ignore` patterns.
+/// (or an unadapted non-source test suite such as `.tcl`, `.bats`, or `spec/`) and is NOT excluded
+/// by the user's `[ael] ignore` patterns.
 #[must_use]
 pub(crate) fn is_cochanged_test_candidate(
     path: &str,
     custom_ignore: &IgnoreFilter,
-    rules: &EffectiveConventions,
+    index: &SymbolIndex,
 ) -> bool {
-    rules.is_test_partner(path)
-        && !rules.is_manifest_ignored(path)
-        && !custom_ignore.is_ignored(path)
+    if custom_ignore.is_ignored(path) {
+        return false;
+    }
+    let norm = ael_ast::normalize_repo_path(path);
+    index.is_test_file(&norm) || (!index.is_enabled_source(&norm) && is_unadapted_test_path(&norm))
 }
 
 /// Collect the repo-relative file set passed to Git behavioral analysis: all indexed production
@@ -117,9 +134,9 @@ pub(crate) fn collect_git_behavior_files(
     index
         .parsed_files()
         .chain(
-            files.paths().filter(|path| {
-                is_cochanged_test_candidate(path, custom_ignore, index.conventions())
-            }),
+            files
+                .paths()
+                .filter(|path| is_cochanged_test_candidate(path, custom_ignore, index)),
         )
         .map(str::to_owned)
         .collect()

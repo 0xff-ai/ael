@@ -20,7 +20,7 @@ mod cargo;
 mod resolve;
 use ael_ast::{
     RepoPath,
-    core::{self, CoreLanguageConventions, LanguageMeta, ResolveCx},
+    core::{self, LanguageMeta, ResolveCx},
     model::{LanguageCapabilities, LanguageMaturity, SignatureMode},
     paths::enclosing_dirs,
     resolve::{ResolutionIssue, ResolutionOutcome, Tier},
@@ -30,7 +30,6 @@ pub(crate) use cargo::{CargoDepKind, CargoDepTarget, CargoPackageDecl};
 
 pub const ID: core::LanguageId = core::LanguageId::new("rust");
 pub static META: LanguageMeta = LanguageMeta {
-    conventions: CoreLanguageConventions::EMPTY,
     id: ID,
     exact_filenames: &[],
     collapse_build_variants: false,
@@ -1257,6 +1256,51 @@ impl core::Language for RustLang {
     }
     fn models(&self) -> &'static [core::ProjectModelId] {
         &[CARGO_MODEL_ID]
+    }
+    fn classify_path(&self, path: &RepoPath, models: &core::ModelViews<'_>) -> Tier {
+        let p = path.as_str();
+        let name = p.rsplit('/').next().unwrap_or(p);
+        if name.ends_with("_test.rs") {
+            return Tier::VerificationOnly;
+        }
+        let rel = if let Some(cargo) = models.get::<CargoModel>()
+            && !cargo.data.cargo_manifests.is_empty()
+        {
+            let Some((crate_dir, manifest)) =
+                ael_ast::paths::nearest_ancestor(&cargo.data.cargo_manifests, p)
+            else {
+                return Tier::Production;
+            };
+            if manifest
+                .package
+                .as_ref()
+                .is_some_and(|pkg| pkg.non_prod_targets.contains(p))
+            {
+                return Tier::VerificationOnly;
+            }
+            ael_ast::paths::strip_repo_prefix(p, crate_dir).unwrap_or(p)
+        } else {
+            p
+        };
+        if rel.starts_with("tests/") || rel.starts_with("benches/") || rel.starts_with("examples/")
+        {
+            Tier::VerificationOnly
+        } else {
+            Tier::Production
+        }
+    }
+    fn sibling_test_paths(&self, path: &RepoPath) -> Vec<String> {
+        let p = path.as_str();
+        let (dir, name) = p.rsplit_once('/').map_or(("", p), |(d, n)| (d, n));
+        let Some(stem) = name.strip_suffix(".rs") else {
+            return Vec::new();
+        };
+        let prefix = if dir.is_empty() {
+            String::new()
+        } else {
+            format!("{dir}/")
+        };
+        vec![format!("{prefix}{stem}_test.rs")]
     }
     fn grammar(&self, _: &Path) -> tree_sitter::Language {
         tree_sitter_rust::LANGUAGE.into()

@@ -38,9 +38,7 @@ fn lower_once_keeps_labels_and_declaration_identity_across_tiers() {
     index.insert_lowered(lowered.clone(), Tier::Production);
     assert_eq!(index.labels(), lowered.labels.as_ref());
 
-    let excluded = ael_langs::builtins()
-        .config_from_ignore_patterns(&[])
-        .with_exclude(IgnoreFilter::new(["src/**".into()]));
+    let excluded = ael_langs::builtins().config_from_exclude_patterns(&["src/**".into()]);
     let mut excluded_index =
         SymbolIndex::for_checkout(std::path::Path::new("."), &excluded, ael_langs::builtins());
     excluded_index.insert_lowered(lowered.clone(), Tier::Production);
@@ -52,7 +50,7 @@ fn lower_once_keeps_labels_and_declaration_identity_across_tiers() {
 #[test]
 fn cached_lowering_respects_checkout_selection() {
     let config = ael_langs::builtins()
-        .config_from_ignore_patterns(&[])
+        .config_from_exclude_patterns(&[])
         .with_languages(
             ael_langs::builtins()
                 .select_languages([ael_langs::builtins().language_id("rust").unwrap()].into())
@@ -75,7 +73,7 @@ fn cached_lowering_respects_checkout_selection() {
 
 #[test]
 fn activation_change_rechecks_all_unchanged_callers_in_both_directions() {
-    let config = ael_langs::builtins().config_from_ignore_patterns(&[]);
+    let config = ael_langs::builtins().config_from_exclude_patterns(&[]);
     let limited = config.clone().with_languages(
         ael_langs::builtins()
             .select_languages([ael_langs::builtins().language_id("rust").unwrap()].into())

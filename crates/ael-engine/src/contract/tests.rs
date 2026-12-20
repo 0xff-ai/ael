@@ -83,8 +83,7 @@ verified_by = [
         "{:?}",
         workspace.compile_error_summary()
     );
-    let index =
-        ael_langs::builtins().build_index(repo.root(), effective_ignore_filter(&[]).patterns());
+    let index = ael_langs::builtins().build_index(repo.root(), &[]);
     let bound = BoundWorkspace::new(repo.root(), &workspace.graph, &index);
     let contract = EditContract::for_path(&bound, None, file).unwrap();
     let [verifier] = contract.verifiers.as_slice() else {
@@ -172,8 +171,7 @@ fn contract_predicts_indexed_kind_for_a_bench_prefixed_source_file() {
     let repo = middleware_repo();
     let file = "src/middleware/bearer-auth/bench_parser.ts";
     let workspace = ael_kcl::load_workspace(repo.root()).unwrap();
-    let filter = effective_ignore_filter(&[]);
-    let before = ael_langs::builtins().build_index(repo.root(), filter.patterns());
+    let before = ael_langs::builtins().build_index(repo.root(), &[]);
     let bound = BoundWorkspace::new(repo.root(), &workspace.graph, &before);
     let prospective = EditContract::for_path(&bound, None, file).unwrap();
     assert!(!prospective.exists);
@@ -181,7 +179,7 @@ fn contract_predicts_indexed_kind_for_a_bench_prefixed_source_file() {
     assert!(prospective.boundaries_enforced);
 
     repo.write(file, "export function parse() {}");
-    let after = ael_langs::builtins().build_index(repo.root(), filter.patterns());
+    let after = ael_langs::builtins().build_index(repo.root(), &[]);
     let bound = BoundWorkspace::new(repo.root(), &workspace.graph, &after);
     let existing = EditContract::for_path(&bound, None, file).unwrap();
     assert!(after.contains_file(file));
@@ -228,10 +226,7 @@ fn contract_keeps_only_file_local_operations_and_verifiers() {
     if let Some(errors) = workspace.compile_error_summary() {
         panic!("invalid middleware fixture:\n{errors}");
     }
-    let index = ael_langs::builtins().build_index(
-        repo.root(),
-        crate::drift::effective_ignore_filter(&[]).patterns(),
-    );
+    let index = ael_langs::builtins().build_index(repo.root(), &[]);
     let bound = BoundWorkspace::new(repo.root(), &workspace.graph, &index);
     let contract = EditContract::for_path(&bound, None, AUTH).unwrap();
     assert_eq!(contract.uses, ["component.crypto"]);

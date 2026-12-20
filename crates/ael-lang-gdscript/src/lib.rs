@@ -1,7 +1,7 @@
 //! GDScript script classes, nested declarations and literal resource dependencies.
 
 use ael_ast::RepoPath;
-use ael_ast::core::{self, CoreLanguageConventions, LanguageMeta};
+use ael_ast::core::{self, LanguageMeta, ModelViews};
 use ael_ast::resolve::{ResolutionOutcome, Tier};
 use std::path::Path;
 use std::sync::LazyLock;
@@ -13,13 +13,23 @@ use ael_ast::model::{
 };
 use ael_ast::paths::{dir_of, enclosing_dirs, normalize_rel_path};
 use ael_ast::query::{
-    DeclSpec, NodeExt, SpanBuilder, compile_query, path_is_test_or_bench, path_module_parts,
-    strip_quotes,
+    DeclSpec, NodeExt, SpanBuilder, compile_query, path_module_parts, strip_quotes,
 };
 
 pub const ID: core::LanguageId = core::LanguageId::new("gdscript");
+fn is_gdscript_test_path(path: &str) -> bool {
+    let norm = ael_ast::normalize_repo_path(path);
+    let name = norm.rsplit('/').next().unwrap_or(&norm);
+    let stem = name.rsplit_once('.').map_or(name, |(s, _)| s);
+    stem.starts_with("test_")
+        || stem.ends_with("_test")
+        || norm
+            .rsplit('/')
+            .skip(1)
+            .any(|dir| matches!(dir, "tests" | "test"))
+}
+
 pub static META: LanguageMeta = LanguageMeta {
-    conventions: CoreLanguageConventions::EMPTY,
     id: ID,
     exact_filenames: &[],
     collapse_build_variants: false,
@@ -94,7 +104,7 @@ fn extract(path: &Path, source: &str, tree: &Tree) -> (Vec<SymbolSpan>, Vec<Stri
         path_module_parts(path, META.extensions).join("::"),
         source,
     );
-    let test_file = path_is_test_or_bench(path);
+    let test_file = is_gdscript_test_path(&path.to_string_lossy());
     root.for_each_match(&QUERY, source, |tag, captures| {
         let node = captures[0].node;
         if matches!(tag, "extends" | "load") {
@@ -161,6 +171,31 @@ impl core::Language for GdScriptLang {
 
     fn meta(&self) -> &'static LanguageMeta {
         &META
+    }
+
+    fn classify_path(&self, path: &RepoPath, _models: &ModelViews<'_>) -> Tier {
+        if is_gdscript_test_path(path.as_str()) {
+            Tier::VerificationOnly
+        } else {
+            Tier::Production
+        }
+    }
+
+    fn sibling_test_paths(&self, path: &RepoPath) -> Vec<String> {
+        let p = path.as_str();
+        let (dir, name) = p.rsplit_once('/').map_or(("", p), |(d, n)| (d, n));
+        let Some(stem) = name.strip_suffix(".gd") else {
+            return Vec::new();
+        };
+        let prefix = if dir.is_empty() {
+            String::new()
+        } else {
+            format!("{dir}/")
+        };
+        vec![
+            format!("{prefix}test_{name}"),
+            format!("{prefix}{stem}_test.gd"),
+        ]
     }
 
     fn grammar(&self, _: &Path) -> tree_sitter::Language {

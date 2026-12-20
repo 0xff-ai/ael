@@ -12,8 +12,8 @@ use tree_sitter::{Node, Tree};
 use tree_sitter_typescript::{LANGUAGE_TSX, LANGUAGE_TYPESCRIPT};
 
 use ael_ast::core::{
-    self, CoreLanguageConventions, ImportData, ImportFlags, LanguageMeta, ProjectModelId,
-    RegistryBuilder, SyntaxRules,
+    self, ImportData, ImportFlags, LanguageMeta, ModelViews, ProjectModelId, RegistryBuilder,
+    SyntaxRules,
 };
 use ael_ast::model::{
     DeclKind, ExternalImport, ImportDestination, ImportMention, ImportRef, ImportResolution,
@@ -407,7 +407,7 @@ fn extract_symbols(
         parts.push(stem);
     }
     let mut out = SpanBuilder::new(syntax, path, parts.join("::"), source);
-    let path_is_test = META.is_test_path(path);
+    let path_is_test = is_ts_test_path(&path.to_string_lossy());
     out.test_verifiers_only = path_is_test;
     let mut extractor = TsExtractor {
         ids,
@@ -1922,22 +1922,35 @@ pub fn register(b: &mut RegistryBuilder) {
 }
 
 pub const ID: core::LanguageId = core::LanguageId::new("typescript");
+const TS_TOOL_CONFIG_STEMS: &[&str] = &[
+    "vite.config",
+    "vitest.config",
+    "playwright.config",
+    "eslint.config",
+    ".eslintrc",
+];
+
+fn is_ts_path(path: &str) -> bool {
+    path.rsplit_once('.')
+        .is_some_and(|(_, ext)| META.extensions.iter().any(|e| e.eq_ignore_ascii_case(ext)))
+}
+
+fn is_ts_test_path(path: &str) -> bool {
+    let norm = ael_ast::normalize_repo_path(path);
+    if !is_ts_path(&norm) {
+        return false;
+    }
+    let name = norm.rsplit('/').next().unwrap_or(&norm);
+    let stem = name.rsplit_once('.').map_or(name, |(s, _)| s);
+    stem.ends_with(".test")
+        || stem.ends_with(".spec")
+        || norm
+            .rsplit('/')
+            .skip(1)
+            .any(|dir| matches!(dir, "__tests__" | "e2e" | "tests"))
+}
+
 pub static META: LanguageMeta = LanguageMeta {
-    conventions: CoreLanguageConventions {
-        test_globs: &[
-            "**/*.test.{ts,tsx,mts,cts,js,jsx,mjs,cjs}",
-            "**/*.spec.{ts,tsx,mts,cts,js,jsx,mjs,cjs}",
-            "**/__tests__/**",
-        ],
-        auto_ignore_file_suffixes: TS_DECLARATION_SUFFIXES,
-        auto_ignore_tool_configs: &[
-            core::ToolConfigIgnore::new("typescript", "vite.config"),
-            core::ToolConfigIgnore::new("typescript", "vitest.config"),
-            core::ToolConfigIgnore::new("typescript", "eslint.config"),
-            core::ToolConfigIgnore::new("typescript", ".eslintrc"),
-        ],
-        ..CoreLanguageConventions::EMPTY
-    },
     id: ID,
     exact_filenames: &[],
     collapse_build_variants: false,
@@ -1974,6 +1987,55 @@ impl core::Language for TypeScriptLang {
 
     fn models(&self) -> &'static [ProjectModelId] {
         &[NPM_MODEL_ID]
+    }
+
+    fn classify_path(&self, path: &RepoPath, _models: &ModelViews<'_>) -> Tier {
+        if is_ts_test_path(path.as_str()) {
+            Tier::VerificationOnly
+        } else {
+            Tier::Production
+        }
+    }
+
+    fn sibling_test_paths(&self, path: &RepoPath) -> Vec<String> {
+        let p = path.as_str();
+        let (dir, name) = p.rsplit_once('/').map_or(("", p), |(d, n)| (d, n));
+        let Some((stem, ext)) = name.rsplit_once('.') else {
+            return Vec::new();
+        };
+        if !META.extensions.iter().any(|e| e.eq_ignore_ascii_case(ext)) {
+            return Vec::new();
+        }
+        let prefix = if dir.is_empty() {
+            String::new()
+        } else {
+            format!("{dir}/")
+        };
+        vec![
+            format!("{prefix}{stem}.test.{ext}"),
+            format!("{prefix}{stem}.spec.{ext}"),
+        ]
+    }
+
+    fn suggested_ignore(&self, path: &RepoPath, _models: &ModelViews<'_>) -> Option<String> {
+        let p = path.as_str();
+        if !is_ts_path(p) {
+            return None;
+        }
+        let name = p.rsplit('/').next().unwrap_or(p);
+        if TS_DECLARATION_SUFFIXES.iter().any(|s| name.ends_with(s)) {
+            return Some(ael_ast::escape_glob_path(p));
+        }
+        if let Some((stem, _)) = name.rsplit_once('.')
+            && TS_TOOL_CONFIG_STEMS.contains(&stem)
+        {
+            return Some(ael_ast::escape_glob_path(p));
+        }
+        None
+    }
+
+    fn suggests_ignores(&self) -> bool {
+        true
     }
 
     type State = TypeScriptState;

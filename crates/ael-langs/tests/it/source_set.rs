@@ -30,7 +30,7 @@ impl SourceSet for MemorySource {
     }
 }
 fn build(source: &dyn SourceSet, cache: Option<&LoweringCache>) -> Result<SymbolIndex> {
-    let config = ael_langs::builtins().config_from_ignore_patterns(&[]);
+    let config = ael_langs::builtins().config_from_exclude_patterns(&[]);
     SymbolIndex::build_from_source(source, &config, ael_langs::builtins(), cache)
 }
 

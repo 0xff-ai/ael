@@ -9,47 +9,13 @@ use std::sync::Arc;
 use crate::RepoPath;
 use crate::core::id::{LanguageId, ProjectModelId};
 use crate::core::import::{ExternalImport, ImportRef};
-use crate::core::language::{CoreFileView, Impact, Language, LanguageDelta, ResolveCx};
+use crate::core::language::{CoreFileView, Impact, Language, LanguageDelta, ModelViews, ResolveCx};
 use crate::core::project_model::{ManifestPattern, ModelStore, ProjectModel};
 use crate::model::{
     LabelSpan, LanguageCapabilities, LanguageMaturity, SourceRootHint, SymbolSpan, TypeOnlyOrigin,
 };
 use crate::query::{extract_comment_labels_from_tree, parse_tree};
 use crate::resolve::{FileFlags, LowerIssue, ResolutionOutcome, Tier};
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct ToolConfigIgnore {
-    pub host_language: &'static str,
-    pub file_stem: &'static str,
-}
-
-impl ToolConfigIgnore {
-    pub const fn new(host_language: &'static str, file_stem: &'static str) -> Self {
-        Self {
-            host_language,
-            file_stem,
-        }
-    }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct CoreLanguageConventions {
-    pub sibling_test_suffixes: &'static [&'static str],
-    pub test_globs: &'static [&'static str],
-    pub auto_ignore_dirs: &'static [&'static str],
-    pub auto_ignore_file_suffixes: &'static [&'static str],
-    pub auto_ignore_tool_configs: &'static [ToolConfigIgnore],
-}
-
-impl CoreLanguageConventions {
-    pub const EMPTY: Self = Self {
-        sibling_test_suffixes: &[],
-        test_globs: &[],
-        auto_ignore_dirs: &[],
-        auto_ignore_file_suffixes: &[],
-        auto_ignore_tool_configs: &[],
-    };
-}
 
 /// Static descriptor for a language pack.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -66,56 +32,12 @@ pub struct LanguageMeta {
     pub label_comment_forms: &'static [&'static str],
     pub notes: &'static [&'static str],
     pub capabilities: LanguageCapabilities,
-    pub conventions: CoreLanguageConventions,
     pub maturity: LanguageMaturity,
 }
 
 impl LanguageMeta {
     pub const fn is_default_enabled(&self) -> bool {
         matches!(self.maturity, LanguageMaturity::Stable)
-    }
-
-    /// Intrinsic single-file test classification using universal path rules and this language's `test_globs`.
-    pub fn is_test_path(&'static self, path: &Path) -> bool {
-        use std::sync::{LazyLock, RwLock};
-        type FilterKey = (&'static str, usize, usize);
-        static FILTERS: LazyLock<RwLock<BTreeMap<FilterKey, Arc<crate::IgnoreFilter>>>> =
-            LazyLock::new(|| RwLock::new(BTreeMap::new()));
-
-        if crate::query::path_is_test_or_bench(path) {
-            return true;
-        }
-        if path
-            .file_stem()
-            .and_then(|s| s.to_str())
-            .is_some_and(|stem| stem.ends_with(".test") || stem.ends_with(".spec"))
-        {
-            return true;
-        }
-        if self.conventions.test_globs.is_empty() {
-            return false;
-        }
-        let key = (
-            self.id.as_str(),
-            self.conventions.test_globs.as_ptr() as usize,
-            self.conventions.test_globs.len(),
-        );
-        let filter = if let Some(found) = FILTERS.read().unwrap().get(&key).cloned() {
-            found
-        } else {
-            let mut patterns = Vec::new();
-            for &pat in self.conventions.test_globs {
-                if !patterns.iter().any(|p| p == pat) {
-                    patterns.push(pat.to_owned());
-                }
-            }
-            let built = Arc::new(crate::IgnoreFilter::new(patterns));
-            FILTERS.write().unwrap().insert(key, built.clone());
-            built
-        };
-        let lossy = path.to_string_lossy();
-        let norm = crate::normalize_repo_path(&lossy);
-        filter.is_ignored(&norm)
     }
 }
 
@@ -203,6 +125,9 @@ pub(crate) trait LangSlot: Send + Sync {
     fn invalidate(&mut self);
     fn as_any(&self) -> &dyn Any;
     fn same(&self, other: &dyn LangSlot) -> bool;
+    fn classify_path(&self, path: &RepoPath, models: ModelViews<'_>) -> Tier;
+    fn sibling_test_paths(&self, path: &RepoPath) -> Vec<String>;
+    fn suggested_ignore(&self, path: &RepoPath, models: ModelViews<'_>) -> Option<String>;
     fn impact_since(
         &self,
         before: &dyn LangSlot,
@@ -311,6 +236,18 @@ impl<L: Language> LangSlot for TypedSlot<L> {
                 })
     }
 
+    fn classify_path(&self, path: &RepoPath, models: ModelViews<'_>) -> Tier {
+        self.lang.classify_path(path, &models)
+    }
+
+    fn sibling_test_paths(&self, path: &RepoPath) -> Vec<String> {
+        self.lang.sibling_test_paths(path)
+    }
+
+    fn suggested_ignore(&self, path: &RepoPath, models: ModelViews<'_>) -> Option<String> {
+        self.lang.suggested_ignore(path, &models)
+    }
+
     fn impact_since(
         &self,
         before: &dyn LangSlot,
@@ -362,6 +299,9 @@ trait LangEntry: Send + Sync {
     fn meta(&self) -> &'static LanguageMeta;
     fn models(&self) -> &'static [ProjectModelId];
     fn watches_provider(&self, provider: Option<LanguageId>) -> bool;
+    fn classify_path(&self, path: &RepoPath, models: ModelViews<'_>) -> Tier;
+    fn sibling_test_paths(&self, path: &RepoPath) -> Vec<String>;
+    fn suggests_ignores(&self) -> bool;
     fn parse(&self, file: &RepoPath, bytes: &[u8]) -> ParsedFile;
     fn new_slot(&self) -> Box<dyn LangSlot>;
 }
@@ -378,6 +318,15 @@ impl<L: Language> LangEntry for TypedEntry<L> {
     fn watches_provider(&self, provider: Option<LanguageId>) -> bool {
         self.0.watches_provider(provider)
     }
+    fn classify_path(&self, path: &RepoPath, models: ModelViews<'_>) -> Tier {
+        self.0.classify_path(path, &models)
+    }
+    fn sibling_test_paths(&self, path: &RepoPath) -> Vec<String> {
+        self.0.sibling_test_paths(path)
+    }
+    fn suggests_ignores(&self) -> bool {
+        self.0.suggests_ignores()
+    }
     fn parse(&self, file: &RepoPath, bytes: &[u8]) -> ParsedFile {
         lower_file(&*self.0, file, bytes)
     }
@@ -390,7 +339,7 @@ fn lower_file<L: Language + ?Sized>(lang: &L, file: &RepoPath, bytes: &[u8]) -> 
     let meta = lang.meta();
     let source = String::from_utf8_lossy(bytes);
     let path = Path::new(file.as_str());
-    let mut flags = if meta.is_test_path(path) {
+    let mut flags = if lang.classify_path(file, &ModelViews::empty()) == Tier::VerificationOnly {
         FileFlags::TEST
     } else {
         FileFlags::EMPTY
@@ -525,14 +474,14 @@ impl Registry {
         crate::SymbolIndex::new(self)
     }
 
-    /// Build a [`crate::SymbolIndex`] from `repo_root` with `ignore_paths`.
+    /// Build a [`crate::SymbolIndex`] from `repo_root` with `exclude_paths`.
     #[must_use]
     pub fn build_index(
         &'static self,
         repo_root: &Path,
-        ignore_paths: &[String],
+        exclude_paths: &[String],
     ) -> crate::SymbolIndex {
-        let config = self.config_from_ignore_patterns(ignore_paths);
+        let config = self.config_from_exclude_patterns(exclude_paths);
         crate::SymbolIndex::build_with_registry(repo_root, &config, self)
     }
 
@@ -542,13 +491,13 @@ impl Registry {
     }
 
     #[must_use]
-    pub fn config_from_ignore_filter(&self, ignore: crate::IgnoreFilter) -> crate::IndexConfig {
-        crate::IndexConfig::from_ignore_filter_in(&self.schema, ignore)
+    pub fn config_from_exclude_filter(&self, exclude: crate::IgnoreFilter) -> crate::IndexConfig {
+        crate::IndexConfig::from_exclude_filter_in(&self.schema, exclude)
     }
 
     #[must_use]
-    pub fn config_from_ignore_patterns(&self, patterns: &[String]) -> crate::IndexConfig {
-        crate::IndexConfig::from_ignore_patterns_in(&self.schema, patterns)
+    pub fn config_from_exclude_patterns(&self, patterns: &[String]) -> crate::IndexConfig {
+        crate::IndexConfig::from_exclude_patterns_in(&self.schema, patterns)
     }
 
     #[must_use]
@@ -575,11 +524,6 @@ impl Registry {
     }
 
     #[must_use]
-    pub fn default_conventions(&self) -> crate::EffectiveConventions {
-        crate::EffectiveConventions::for_languages(&self.default_languages(), [])
-    }
-
-    #[must_use]
     pub fn manifests_only(&'static self, root: &Path) -> (crate::SymbolIndex, crate::RepoFiles) {
         crate::SymbolIndex::manifests_only_in(root, self)
     }
@@ -602,11 +546,35 @@ impl Registry {
         let Some(meta) = self.language_for_path(path) else {
             return crate::RepoFileKind::Other;
         };
-        if meta.is_test_path(path) {
+        let norm = crate::normalize_repo_path(file);
+        let repo_path = RepoPath::new(&norm);
+        let models = ModelViews::new(&self.models);
+        if self
+            .entries
+            .get(&meta.id)
+            .is_some_and(|e| e.classify_path(&repo_path, models) == Tier::VerificationOnly)
+        {
             crate::RepoFileKind::Test(meta.id)
         } else {
             crate::RepoFileKind::Source(meta.id)
         }
+    }
+
+    #[must_use]
+    pub fn suggests_ignores(&self, id: LanguageId) -> bool {
+        self.entries
+            .get(&id)
+            .is_some_and(|entry| entry.suggests_ignores())
+    }
+
+    #[must_use]
+    pub fn sibling_test_paths(&self, path: &RepoPath) -> Vec<String> {
+        let Some(meta) = self.language_for_path(Path::new(path.as_str())) else {
+            return Vec::new();
+        };
+        self.entries
+            .get(&meta.id)
+            .map_or_else(Vec::new, |entry| entry.sibling_test_paths(path))
     }
 
     #[must_use]
@@ -804,30 +772,6 @@ impl EnabledCatalog {
 
     pub fn enabled_models(&self) -> &BTreeSet<ProjectModelId> {
         &self.models
-    }
-
-    pub fn auto_ignored(&self, path: &str, enabled: impl Fn(LanguageId) -> bool) -> bool {
-        let Some(host) = self.registered_for_path(Path::new(path)) else {
-            return false;
-        };
-        if !enabled(host.id) {
-            return false;
-        }
-        let name = path.rsplit('/').next().unwrap();
-        let Some((stem, _)) = name.rsplit_once('.') else {
-            return false;
-        };
-        host.conventions
-            .auto_ignore_file_suffixes
-            .iter()
-            .any(|suffix| name.ends_with(suffix))
-            || self.all_languages.iter().any(|meta| {
-                meta.conventions
-                    .auto_ignore_tool_configs
-                    .iter()
-                    .any(|rule| rule.host_language == host.id.as_str() && rule.file_stem == stem)
-                    && enabled(meta.id)
-            })
     }
 }
 

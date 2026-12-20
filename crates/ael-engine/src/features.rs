@@ -60,31 +60,14 @@ pub(crate) fn asset_matcher(patterns: &[String]) -> EngineResult<AssetMatcher> {
     AssetMatcher::compile(patterns)
 }
 
-/// Combined non-production filter (`ignore` conventions plus `[ael] ignore` exclusions).
-pub(crate) fn path_ignore(config: &IndexConfig) -> IgnoreFilter {
-    if config.exclude.patterns().is_empty() {
-        return config.ignore.clone();
-    }
-    IgnoreFilter::new(
-        config
-            .ignore
-            .patterns()
-            .iter()
-            .chain(config.exclude.patterns())
-            .cloned(),
-    )
-}
-
 fn index_config(
     ws: &Workspace,
-    ignore: IgnoreFilter,
     exclude: IgnoreFilter,
     languages: EnabledLanguages,
 ) -> (IndexConfig, Vec<SourceRootError>) {
     let validation = validate_source_roots(&ws.settings.source_roots, &languages);
     let config = ael_langs::builtins()
-        .config_from_ignore_filter(ignore)
-        .with_exclude(exclude)
+        .config_from_exclude_filter(exclude)
         .with_languages(languages)
         .with_validated_source_roots(validation.valid)
         .with_track_assets(ws.settings.track_assets.clone());
@@ -95,10 +78,8 @@ fn index_config(
 pub(crate) fn build_head_index_config(ws: &Workspace) -> EngineResult<IndexConfig> {
     let languages = validate_experimental_languages(ws)?;
     asset_matcher(&ws.settings.track_assets)?;
-    let ignore =
-        ael_ast::EffectiveConventions::for_languages(&languages, []).effective_ignore_filter(&[]);
     let exclude = IgnoreFilter::new(ws.settings.ignore.clone());
-    let (config, errors) = index_config(ws, ignore, exclude, languages);
+    let (config, errors) = index_config(ws, exclude, languages);
     if !errors.is_empty() {
         return Err(EngineError::InvalidInput(
             errors
@@ -114,8 +95,7 @@ pub(crate) fn build_head_index_config(ws: &Workspace) -> EngineResult<IndexConfi
 /// Keep historical coverage where possible, diagnosing each unavailable adapter.
 pub(crate) fn build_base_index_config(
     ws: &Workspace,
-    effective_ignore: IgnoreFilter,
-    exclude: IgnoreFilter,
+    effective_exclude: IgnoreFilter,
 ) -> (IndexConfig, Vec<Diagnostic>) {
     let mut accepted = BTreeSet::new();
     let mut languages = ael_langs::builtins().default_languages();
@@ -135,7 +115,7 @@ pub(crate) fn build_base_index_config(
             }
         }
     }
-    let (mut config, errors) = index_config(ws, effective_ignore, exclude, languages);
+    let (mut config, errors) = index_config(ws, effective_exclude, languages);
     config
         .track_assets
         .retain(|pattern| match asset_glob(pattern) {

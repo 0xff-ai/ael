@@ -54,14 +54,6 @@ pub struct ManifestIssue {
     pub message: String,
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct Conventions {
-    pub test_globs: Vec<String>,
-    pub ignored_globs: Vec<String>,
-    /// Exact repository-relative directories, resolved against the declaring project.
-    pub auto_ignore_dirs: Vec<String>,
-}
-
 /// Whether a discovered [`CoreBuildUnit`] always appears in scan output or requires indexed
 /// production descendants under its directory root.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -274,10 +266,6 @@ pub trait ProjectModel: Default + Clone + Send + Sync + 'static {
     fn project_name(&self, _loaded: &ModelLoad<Self::Loaded>) -> Option<NameCandidate> {
         None
     }
-
-    fn conventions(&self, _loaded: &ModelLoad<Self::Loaded>) -> Conventions {
-        Conventions::default()
-    }
 }
 
 /// Strongly typed state slot for a single [`ProjectModel`].
@@ -399,10 +387,6 @@ impl<M: ProjectModel> ModelSlot<M> {
         self.model.build_units(self.loaded())
     }
 
-    pub fn conventions(&self) -> Conventions {
-        self.model.conventions(self.loaded())
-    }
-
     pub fn issues(&self) -> &[ManifestIssue] {
         &self.loaded().issues
     }
@@ -449,17 +433,23 @@ impl ModelStore {
     }
 
     pub fn get<M: ProjectModel>(&self) -> &ModelLoad<M::Loaded> {
-        let id = self.types.get(&TypeId::of::<M>()).unwrap_or_else(|| {
+        self.try_get::<M>().unwrap_or_else(|| {
             panic!(
                 "project model `{}` is not registered",
                 std::any::type_name::<M>()
             )
-        });
-        self.slots[id]
-            .as_any()
-            .downcast_ref::<ModelSlot<M>>()
-            .expect("project model slot type mismatch")
-            .loaded()
+        })
+    }
+
+    pub fn try_get<M: ProjectModel>(&self) -> Option<&ModelLoad<M::Loaded>> {
+        let id = self.types.get(&TypeId::of::<M>())?;
+        Some(
+            self.slots[id]
+                .as_any()
+                .downcast_ref::<ModelSlot<M>>()
+                .expect("project model slot type mismatch")
+                .loaded(),
+        )
     }
 
     pub fn matches(&self, id: ProjectModelId, path: &str) -> bool {
@@ -530,13 +520,6 @@ impl ModelStore {
             .collect()
     }
 
-    pub fn conventions(&self, enabled: &BTreeSet<ProjectModelId>) -> Vec<Conventions> {
-        enabled
-            .iter()
-            .filter_map(|id| self.slots.get(id).map(|slot| slot.conventions()))
-            .collect()
-    }
-
     pub fn issues<'a>(
         &'a self,
         enabled: &'a BTreeSet<ProjectModelId>,
@@ -558,7 +541,6 @@ trait ModelOps: Send + Sync {
     fn fingerprint(&self) -> [u8; 32];
     fn project_name(&self) -> Option<NameCandidate>;
     fn build_units(&self) -> Vec<CoreBuildUnit>;
-    fn conventions(&self) -> Conventions;
     fn issues(&self) -> &[ManifestIssue];
 }
 
@@ -595,9 +577,6 @@ impl<M: ProjectModel> ModelOps for ModelSlot<M> {
     }
     fn build_units(&self) -> Vec<CoreBuildUnit> {
         ModelSlot::build_units(self)
-    }
-    fn conventions(&self) -> Conventions {
-        ModelSlot::conventions(self)
     }
     fn issues(&self) -> &[ManifestIssue] {
         ModelSlot::issues(self)

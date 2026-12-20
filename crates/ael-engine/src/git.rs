@@ -1981,7 +1981,7 @@ mod tests {
         );
         let snapshot = || {
             git.index_snapshot(
-                &ael_langs::builtins().config_from_ignore_patterns(&[]),
+                &ael_langs::builtins().config_from_exclude_patterns(&[]),
                 &LoweringCache::default(),
                 None,
             )

@@ -697,9 +697,7 @@ impl VetReport {
 
         let assets = bound.tracked_asset_files(
             &ws.settings.track_assets,
-            &index
-                .conventions()
-                .effective_ignore_filter(&ws.settings.ignore),
+            &IgnoreFilter::new(ws.settings.ignore.clone()),
         )?;
         if graph.entities.is_empty() {
             return Self::build_empty_with_assets(index, assets, ignored_files, git, opts);
@@ -1027,7 +1025,7 @@ impl VetReport {
                     } else {
                         (&pair.file_b, &pair.file_a)
                     };
-                    if is_cochanged_test_candidate(test, custom_ignore, index.conventions())
+                    if is_cochanged_test_candidate(test, custom_ignore, index)
                         && let Some(owners) = file_owners.get(prod)
                         && (focus_set.is_empty() || focus_set.contains(&owners[0]))
                     {

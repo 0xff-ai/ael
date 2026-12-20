@@ -508,8 +508,7 @@ pub(crate) fn test_to_prod_import_links(index: &SymbolIndex) -> BTreeMap<String,
 /// Non-self sibling test filenames matching `file` (never returning `file` itself).
 pub(crate) fn sibling_test_files(index: &SymbolIndex, file: &str) -> Vec<String> {
     index
-        .conventions()
-        .sibling_test_candidates(file)
+        .sibling_test_paths(file)
         .into_iter()
         .filter(|c| c != file && index.has_indexed(c))
         .collect()
@@ -579,7 +578,7 @@ impl RepoScan {
                 languages_set.insert(meta.display_name.to_owned());
             }
             total_lines += line_counts.get(file).copied().unwrap_or(0);
-            if let Some(glob) = suggested_ignore_for_path(file, index.conventions()) {
+            if let Some(glob) = suggested_ignore_for_path(file, index) {
                 suggested_set.insert(glob);
             }
             let grp = resolved_mode.label(file, manifests);

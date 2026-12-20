@@ -22,7 +22,7 @@ fn targets(index: &SymbolIndex, file: &str) -> Vec<Vec<String>> {
 #[case("a/pkg.py")]
 fn concrete_python_prefix_blocks_later_children(#[case] parent: &str) {
     let mut index = SymbolIndex::new(&REGISTRY);
-    let config = IndexConfig::from_ignore_patterns_in(REGISTRY.schema(), &[])
+    let config = IndexConfig::from_exclude_patterns_in(REGISTRY.schema(), &[])
         .try_with_source_roots(&[("python".into(), vec!["a".into(), "b".into()])].into())
         .unwrap();
     index.set_source_roots(config.source_roots());
@@ -202,22 +202,21 @@ mod suite {
 
     #[test]
     fn python_named_imports_route_through_ignored_src_package_barrels() {
-        let repo = TestRepo::non_git();
         let caller = "app.py";
         let barrel = "src/pkg/__init__.py";
         let nested = "src/pkg/inner/__init__.py";
-        let index = REGISTRY.repo_index(
-            repo.root(),
+        let index = REGISTRY.consumer_index(
+            (caller, "from pkg import secret as chosen\nfrom pkg import inner\nfrom pkg.sub import secret\nimport pkg as api\napi.secret()\nfrom pathlib import Path\n"),
             &[
-                (caller, "from pkg import secret as chosen\nfrom pkg import inner\nfrom pkg.sub import secret\nimport pkg as api\napi.secret()\nfrom pathlib import Path\n"),
-                (barrel, "from .sub import secret\nfrom . import inner\nfrom .noise import unused\n__all__ = ['secret', 'inner']\n"),
-                (nested, "from ..other.mod import walk\nfrom .. import inner\n"),
                 ("src/pkg/sub.py", "def secret(): pass\n"),
                 ("src/pkg/other/mod.py", "def walk(): pass\n"),
                 ("src/pkg/noise.py", "def unused(): pass\n"),
                 ("src/pkg/pathlib.py", "class Path: pass\n"),
             ],
-            &[barrel, nested],
+            &[
+                (barrel, "from .sub import secret\nfrom . import inner\nfrom .noise import unused\n__all__ = ['secret', 'inner']\n"),
+                (nested, "from ..other.mod import walk\nfrom .. import inner\n"),
+            ],
         );
         assert!(index.file(barrel).is_empty() && index.file(nested).is_empty());
         assert_detailed(

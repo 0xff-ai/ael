@@ -71,7 +71,6 @@ pub use crate::diff::{
 };
 pub use crate::drift::{
     CodeDriftComparer, DriftBase, PinnedChange, PinnedChangeKind, PinnedChangeStatus,
-    effective_ignore_filter,
 };
 pub use crate::error::{EngineError, EngineResult, ErrorCode};
 pub use crate::git::{
