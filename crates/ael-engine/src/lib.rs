@@ -96,8 +96,8 @@ pub use crate::scan::{
 };
 pub use crate::session::{
     CheckOptions, CheckOutcome, CheckReport, Engine, EngineConfig, EvaluatedCheck, FindingId,
-    KnownFindings, PinReport, ShowEntityDetail, ShowQuery, ShowReport, SourceSlice,
-    binding_guidance, split_reexport_location,
+    KnownFindings, PinReport, SharedEngineCache, ShowEntityDetail, ShowQuery, ShowReport,
+    SourceSlice, binding_guidance, split_reexport_location,
 };
 pub use crate::spec_fs::{PINS_REL_PATH, SpecDir, SpecPath};
 pub use crate::vet::{

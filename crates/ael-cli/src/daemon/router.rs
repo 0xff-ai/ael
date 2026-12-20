@@ -10,7 +10,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use ael_engine::schema::RenderedDiff;
 use ael_engine::{
     CheckOptions, DEFAULT_HISTORY_COMMIT_LIMIT, DiffTarget, EditContractItem, Engine, EngineConfig,
-    EngineError, GitRev, ShowQuery, VetOptions,
+    EngineError, GitRev, SharedEngineCache, ShowQuery, VetOptions,
 };
 use ael_model::ResolveEntityError;
 use ael_model::views::ItemErrorCode;
@@ -36,9 +36,10 @@ type EngineSlot = Arc<Mutex<Option<Engine>>>;
 
 struct Workspace {
     root: PathBuf,
+    shared: SharedEngineCache,
     general: EngineSlot,
-    // Checks mutate their own incremental source index. Spec reads and Git queries
-    // can keep observing the worktree while that index is being built or refreshed.
+    // Checks keep their own incremental check baselines and clean-source caches while sharing
+    // the compiled workspace, source index, ownership, and lowering cache with read endpoints.
     check: EngineSlot,
 }
 
@@ -46,6 +47,7 @@ impl Workspace {
     fn new(root: PathBuf) -> Self {
         Self {
             root,
+            shared: SharedEngineCache::new(),
             general: EngineSlot::default(),
             check: EngineSlot::default(),
         }
@@ -113,6 +115,62 @@ impl DaemonState {
         self.shutdown.notify_waiters();
     }
 
+    fn workspace(&self, ws: &str) -> Result<&Workspace, ApiRejection> {
+        self.workspaces.get(ws).ok_or_else(|| {
+            ApiRejection::new(
+                StatusCode::NOT_FOUND,
+                super::protocol::ApiErrorCode::UnknownWorkspace,
+                format!("no workspace `{ws}`"),
+            )
+        })
+    }
+
+    async fn spawn_engine<T, F>(&self, root: PathBuf, f: F) -> Result<(PathBuf, T), ApiRejection>
+    where
+        T: Send + 'static,
+        F: FnOnce() -> ael_engine::EngineResult<T> + Send + 'static,
+    {
+        let result = tokio::task::spawn_blocking(f).await.map_err(|err| {
+            ApiRejection::new(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                super::protocol::ApiErrorCode::EngineError,
+                format!("engine task failed: {err}"),
+            )
+        })?;
+        result
+            .map(|val| (root.clone(), val))
+            .map_err(|err| ApiRejection::from_engine(err, &root))
+    }
+
+    async fn run_stateless<T, F>(&self, ws: &str, f: F) -> Result<(PathBuf, T), ApiRejection>
+    where
+        T: Send + 'static,
+        F: FnOnce(&Engine) -> ael_engine::EngineResult<T> + Send + 'static,
+    {
+        self.touch();
+        let root = self.workspace(ws)?.root.clone();
+        let work_root = root.clone();
+        self.spawn_engine(root, move || f(&Engine::new(EngineConfig::new(work_root))?))
+            .await
+    }
+
+    async fn run_shared_read<T, F>(&self, ws: &str, f: F) -> Result<(PathBuf, T), ApiRejection>
+    where
+        T: Send + 'static,
+        F: FnOnce(&mut Engine) -> ael_engine::EngineResult<T> + Send + 'static,
+    {
+        self.touch();
+        let workspace = self.workspace(ws)?;
+        let root = workspace.root.clone();
+        let shared = workspace.shared.clone();
+        let work_root = root.clone();
+        self.spawn_engine(root, move || {
+            let mut engine = Engine::with_shared_cache(EngineConfig::new(work_root), shared)?;
+            f(&mut engine)
+        })
+        .await
+    }
+
     async fn run_engine<T, F>(&self, ws: &str, f: F) -> Result<(PathBuf, T), ApiRejection>
     where
         T: Send + 'static,
@@ -140,33 +198,22 @@ impl DaemonState {
         F: FnOnce(&mut Engine) -> ael_engine::EngineResult<T> + Send + 'static,
     {
         self.touch();
-        let workspace = self.workspaces.get(ws).ok_or_else(|| {
-            ApiRejection::new(
-                StatusCode::NOT_FOUND,
-                super::protocol::ApiErrorCode::UnknownWorkspace,
-                format!("no workspace `{ws}`"),
-            )
-        })?;
+        let workspace = self.workspace(ws)?;
         let mut guard = Arc::clone(slot(workspace)).lock_owned().await;
         let root = workspace.root.clone();
-        let result = tokio::task::spawn_blocking(move || {
+        let shared = workspace.shared.clone();
+        let work_root = root.clone();
+        self.spawn_engine(root, move || {
             let engine = match guard.as_mut() {
                 Some(engine) => engine,
-                None => guard.insert(Engine::new(EngineConfig::new(root))?),
+                None => guard.insert(Engine::with_shared_cache(
+                    EngineConfig::new(work_root),
+                    shared,
+                )?),
             };
             f(engine)
         })
         .await
-        .map_err(|err| {
-            ApiRejection::new(
-                StatusCode::INTERNAL_SERVER_ERROR,
-                super::protocol::ApiErrorCode::EngineError,
-                format!("engine task failed: {err}"),
-            )
-        })?;
-        result
-            .map(|val| (workspace.root.clone(), val))
-            .map_err(|err| ApiRejection::from_engine(err, &workspace.root))
     }
 }
 
@@ -370,7 +417,7 @@ async fn api_graph(
     AxumPath(ws): AxumPath<String>,
 ) -> Result<Response, ApiRejection> {
     let (root, report) = state
-        .run_engine(&ws, |engine| engine.show(&ShowQuery::All))
+        .run_shared_read(&ws, |engine| engine.show(&ShowQuery::All))
         .await?;
     Ok(relativized_json_response(&report, &root))
 }
@@ -379,7 +426,7 @@ async fn api_map(
     State(state): State<Arc<DaemonState>>,
     AxumPath(ws): AxumPath<String>,
 ) -> Result<Response, ApiRejection> {
-    let (root, map) = state.run_engine(&ws, Engine::map).await?;
+    let (root, map) = state.run_shared_read(&ws, Engine::map).await?;
     Ok(relativized_json_response(&map, &root))
 }
 
@@ -393,7 +440,7 @@ async fn api_contract(
         .filter(|file| !file.trim().is_empty() && !file.starts_with(['/', '\\']))
         .ok_or_else(|| ApiRejection::bad_request("expected a repository-relative file path"))?;
     let (root, batch) = state
-        .run_engine(&ws, move |engine| engine.edit_contracts(&[file]))
+        .run_shared_read(&ws, move |engine| engine.edit_contracts(&[file]))
         .await?;
     if let [EditContractItem::Error { error, .. }] = batch.items.as_slice()
         && matches!(
@@ -541,7 +588,7 @@ async fn context_response(
         scope,
     };
     let (root, rendered) = state
-        .run_engine(ws, move |engine| request.evaluate(engine))
+        .run_shared_read(ws, move |engine| request.evaluate(engine))
         .await?;
     if markdown {
         Ok(relativized_json_response(&rendered, &root))
@@ -591,7 +638,7 @@ async fn api_source(
         return Err(ApiRejection::bad_request("end precedes start"));
     }
     let (_, slice) = state
-        .run_engine(&ws, move |engine| {
+        .run_stateless(&ws, move |engine| {
             engine.read_source_slice(&file, start, end)
         })
         .await?;
@@ -603,7 +650,7 @@ async fn api_git(
     AxumPath(ws): AxumPath<String>,
 ) -> Result<Response, ApiRejection> {
     let (_, git) = state
-        .run_engine(&ws, |engine| Ok(engine.git_state()))
+        .run_stateless(&ws, |engine| Ok(engine.git_state()))
         .await?;
     Ok(json_response(StatusCode::OK, git))
 }
@@ -619,7 +666,7 @@ async fn api_revisions(
     AxumPath(ws): AxumPath<String>,
 ) -> Result<Response, ApiRejection> {
     let (_, revisions) = state
-        .run_engine(&ws, |engine| {
+        .run_stateless(&ws, |engine| {
             Ok(engine.git_revisions(REVISION_REF_LIMIT, REVISION_COMMIT_LIMIT))
         })
         .await?;
@@ -1241,34 +1288,86 @@ mod tests {
         let state = Arc::new(test_state(&repo, Path::new(UNUSED_SOCKET), None, false));
         let (addr, server) = serve_http(&state).await;
 
-        let (entered, working) = tokio::sync::oneshot::channel();
-        let (resume, paused) = tokio::sync::oneshot::channel();
+        let (check_entered, check_working) = tokio::sync::oneshot::channel();
+        let (check_resume, check_paused) = tokio::sync::oneshot::channel();
+        let check_state = Arc::clone(&state);
         let check = tokio::spawn(async move {
-            state
+            check_state
                 .run_check("self", move |engine| {
-                    entered.send(()).unwrap();
-                    paused.blocking_recv().ok();
+                    check_entered.send(()).unwrap();
+                    check_paused.blocking_recv().ok();
                     engine.check(&CheckOptions::default())
                 })
                 .await
                 .unwrap_or_else(|err| panic!("check failed: {}", err.message))
         });
-        working.await.unwrap();
+
+        let (general_entered, general_working) = tokio::sync::oneshot::channel();
+        let (general_resume, general_paused) = tokio::sync::oneshot::channel();
+        let general_state = Arc::clone(&state);
+        let general = tokio::spawn(async move {
+            general_state
+                .run_engine("self", move |engine| {
+                    general_entered.send(()).unwrap();
+                    general_paused.blocking_recv().ok();
+                    engine.scan()
+                })
+                .await
+                .unwrap_or_else(|err| panic!("scan failed: {}", err.message))
+        });
+
+        check_working.await.unwrap();
+        general_working.await.unwrap();
         let reads = tokio::time::timeout(std::time::Duration::from_secs(5), async {
             tokio::join!(
                 http_get(addr, "/api/w/self/map"),
                 http_get(addr, "/api/w/self/graph"),
+                http_get(addr, "/api/w/self/context/component.fixture"),
+                http_get(addr, "/api/w/self/contract?file=src/lib.rs"),
                 http_get(addr, "/api/w/self/revisions"),
                 http_get(addr, "/api/w/self/git"),
             )
         })
         .await;
-        resume.send(()).unwrap();
+        check_resume.send(()).unwrap();
+        general_resume.send(()).unwrap();
         check.await.unwrap();
-        let (map, graph, revisions, git) = reads.expect("workspace reads queued behind check");
-        for response in [map, graph, revisions, git] {
+        general.await.unwrap();
+        let (map, graph, context, contract, revisions, git) =
+            reads.expect("workspace reads queued behind check or general");
+        for response in [map, graph, context, contract, revisions, git] {
             assert!(response.starts_with("HTTP/1.1 200"), "{response}");
         }
+        server.abort();
+    }
+
+    #[tokio::test]
+    async fn check_warms_shared_index_for_context_and_scan_without_relowering() {
+        let repo = fixture_repo();
+        let state = Arc::new(test_state(&repo, Path::new(UNUSED_SOCKET), None, false));
+        let (addr, server) = serve_http(&state).await;
+
+        let check = http_get(addr, "/api/w/self/check").await;
+        assert!(check.starts_with("HTTP/1.1 200"), "{check}");
+        let (_, lowerings_after_check) = state
+            .run_check("self", |engine| Ok(engine.lowering_count()))
+            .await
+            .unwrap_or_else(|err| panic!("check slot failed: {}", err.message));
+        assert!(lowerings_after_check >= 1);
+
+        let (context, contract, scan) = tokio::join!(
+            http_get(addr, "/api/w/self/context/component.fixture"),
+            http_get(addr, "/api/w/self/contract?file=src/lib.rs"),
+            http_get(addr, "/api/w/self/scan"),
+        );
+        for response in [context, contract, scan] {
+            assert!(response.starts_with("HTTP/1.1 200"), "{response}");
+        }
+        let (_, lowerings_after_reads) = state
+            .run_engine("self", |engine| Ok(engine.lowering_count()))
+            .await
+            .unwrap_or_else(|err| panic!("general slot failed: {}", err.message));
+        assert_eq!(lowerings_after_reads, lowerings_after_check);
         server.abort();
     }
 
