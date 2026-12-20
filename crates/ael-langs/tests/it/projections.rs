@@ -4,6 +4,8 @@ use rstest::rstest;
 
 const CS_ACCESS: &str =
     "internal class C {public void M(){} private void P(){}} class D {public class E{}}";
+const GD_LOCALS: &str =
+    "func outer():\n    const helper = 1\n    var f = func():\n        const helper = 2\n";
 
 fn digest(file: &str, source: &str, name: &str) -> String {
     ael_langs::builtins()
@@ -55,6 +57,13 @@ fn csharp_member_access() {
         assert!(!s.is_public(), "{name}");
         assert_eq!(s.is_restricted(), name != "C::P");
     }
+}
+
+#[test]
+fn gdscript_function_locals_are_not_file_anchors() {
+    let spans = ael_langs::builtins().extract_symbols(Path::new("app.gd"), GD_LOCALS);
+    assert!(spans.iter().any(|s| s.name == "outer"));
+    assert!(!spans.iter().any(|s| s.name == "helper"));
 }
 
 #[rstest]
