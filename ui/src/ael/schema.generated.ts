@@ -921,6 +921,7 @@ export const ContractNoteCode = z.enum([
   'irrelevant_file',
   'sibling_component_not_matched',
   'ignored_file',
+  'unbound_symbols',
 ]);
 export type ContractNoteCode = z.infer<typeof ContractNoteCode>;
 
@@ -1267,13 +1268,19 @@ export const OperationContractDto = z.strictObject({
 });
 export type OperationContractDto = z.infer<typeof OperationContractDto>;
 
+export const OwnerClaim = z.enum(['glob', 'file', 'symbol']);
+export type OwnerClaim = z.infer<typeof OwnerClaim>;
+
 export const OwnerRef = z.strictObject({
+  claim: OwnerClaim.optional(),
   entity: z.string(),
   extra: safeRecord(jsonValue).optional(),
+  file: z.string().nullable().optional(),
   glob: z.string(),
   parent: z.string().nullable().optional(),
   primary: z.boolean(),
   purpose: z.string().nullable().optional(),
+  symbols: z.array(z.string()).optional(),
 });
 export type OwnerRef = z.infer<typeof OwnerRef>;
 
@@ -1288,6 +1295,19 @@ export const OwnershipOutcome = z.enum([
   'source_unavailable',
 ]);
 export type OwnershipOutcome = z.infer<typeof OwnershipOutcome>;
+
+export const SymbolOwnerDto = z.strictObject({
+  lines: z
+    .array(
+      z.number().min(0).max(18446744073709552000).refine(Number.isInteger, 'Expected an integer'),
+    )
+    .min(2)
+    .max(2),
+  owners: z.array(z.string()),
+  purpose: z.string().nullable().optional(),
+  symbol: z.string(),
+});
+export type SymbolOwnerDto = z.infer<typeof SymbolOwnerDto>;
 
 export const UnverifiedGap = z.strictObject({
   entity: z.string(),
@@ -1315,6 +1335,7 @@ export const EditContract = z.strictObject({
   operations: safeRecord(OperationContractDto).optional(),
   owners: z.array(OwnerRef),
   ownership: OwnershipOutcome,
+  symbol_owners: z.array(SymbolOwnerDto).optional(),
   tests: z.array(z.string()).optional(),
   under_test: z.array(z.string()).optional(),
   unverified_gaps: z.array(UnverifiedGap).optional(),

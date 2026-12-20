@@ -3,7 +3,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::{
-    AlsoInScopeDto, CodeBindingDto, DecisionRefDto, EditContract, OwnerRef, ScopeLevel,
+    AlsoInScopeDto, CodeBindingDto, DecisionRefDto, EditContract, OwnerClaim, OwnerRef, ScopeLevel,
     ScopedRuleDto, UnverifiedGap, reference_ids,
 };
 use crate::entity::{EntityBody, EntityKey, EntityKind};
@@ -56,6 +56,9 @@ impl<'a> OwnerScope<'a> {
         Some(OwnerRef {
             entity: key.to_string(),
             glob: glob.unwrap_or_default().to_owned(),
+            claim: OwnerClaim::Glob,
+            file: None,
+            symbols: Vec::new(),
             purpose: glob
                 .and_then(|pattern| graph.owned_glob_purpose(key, pattern))
                 .map(str::to_owned),

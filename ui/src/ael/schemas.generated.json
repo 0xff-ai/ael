@@ -3830,7 +3830,8 @@
           "tests_not_boundary_checked",
           "irrelevant_file",
           "sibling_component_not_matched",
-          "ignored_file"
+          "ignored_file",
+          "unbound_symbols"
         ],
         "type": "string"
       },
@@ -4009,6 +4010,13 @@
           },
           "ownership": {
             "$ref": "#/$defs/OwnershipOutcome"
+          },
+          "symbol_owners": {
+            "description": "Per-symbol ownership for files with explicit `impl.symbol(...)` claims.",
+            "items": {
+              "$ref": "#/$defs/SymbolOwnerDto"
+            },
+            "type": "array"
           },
           "tests": {
             "items": {
@@ -4302,10 +4310,19 @@
         "required": ["title", "statement", "pre", "post", "errors"],
         "type": "object"
       },
+      "OwnerClaim": {
+        "description": "How a component claims a file in an [`EditContract`].",
+        "enum": ["glob", "file", "symbol"],
+        "type": "string"
+      },
       "OwnerRef": {
         "additionalProperties": false,
         "description": "Owning component metadata for a file in an [`EditContract`].",
         "properties": {
+          "claim": {
+            "$ref": "#/$defs/OwnerClaim",
+            "description": "Explicit claim precedence when it is not a matching glob."
+          },
           "entity": {
             "type": "string"
           },
@@ -4313,8 +4330,12 @@
             "additionalProperties": true,
             "type": "object"
           },
+          "file": {
+            "description": "Exact `impl.file(...)` path when this component claims the file directly.",
+            "type": ["string", "null"]
+          },
           "glob": {
-            "description": "The most specific matching glob. Empty for anchor-only ownership.",
+            "description": "The most specific matching glob. Empty for exact file or symbol ownership.",
             "type": "string"
           },
           "parent": {
@@ -4325,6 +4346,13 @@
           },
           "purpose": {
             "type": ["string", "null"]
+          },
+          "symbols": {
+            "description": "Declarations in this file explicitly claimed via `impl.symbol(...)`.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
           }
         },
         "required": ["entity", "glob", "primary"],
@@ -4458,6 +4486,37 @@
           }
         },
         "required": ["entity", "title", "category", "statement", "scope", "via"],
+        "type": "object"
+      },
+      "SymbolOwnerDto": {
+        "additionalProperties": false,
+        "description": "Ownership of one declaration in a file with explicit `impl.symbol(...)` claims.",
+        "properties": {
+          "lines": {
+            "items": {
+              "format": "uint",
+              "maximum": 18446744073709551615,
+              "minimum": 0,
+              "type": "integer"
+            },
+            "maxItems": 2,
+            "minItems": 2,
+            "type": "array"
+          },
+          "owners": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "purpose": {
+            "type": ["string", "null"]
+          },
+          "symbol": {
+            "type": "string"
+          }
+        },
+        "required": ["symbol", "lines", "owners"],
         "type": "object"
       },
       "UnverifiedGap": {

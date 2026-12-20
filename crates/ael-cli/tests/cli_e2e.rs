@@ -2717,6 +2717,235 @@ impl.Bind(ref.invariant("tick_sound")) {
     );
 }
 
+fn contract_symbol_fixture_repo(name: &str) -> TestRepo {
+    let repo = TestRepo::new();
+    repo.copy_dir(
+        Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/fixtures/contract_symbol_ownership")
+            .join(name),
+    );
+    repo
+}
+
+#[test]
+fn contract_surfaces_mixed_file_symbol_ownership_and_omits_it_for_single_owners() {
+    let repo = contract_symbol_fixture_repo("mixed_file");
+
+    let json: Value = serde_json::from_str(&ael_stdout(
+        repo.root(),
+        &["contract", "src/server/middleware.ts", "--json"],
+    ))
+    .unwrap();
+    let contract = &json["items"][0]["contract"];
+    let symbol_owners = contract["symbol_owners"].as_array().unwrap();
+    assert_eq!(symbol_owners.len(), 2, "{contract}");
+    assert_eq!(symbol_owners[0]["symbol"], "verify_jwt");
+    assert_eq!(symbol_owners[0]["owners"], json!(["component.auth"]));
+    assert_eq!(symbol_owners[0]["purpose"], "Verifies bearer tokens.");
+    assert_eq!(symbol_owners[1]["symbol"], "route");
+    assert_eq!(symbol_owners[1]["owners"], json!(["component.gateway"]));
+    assert!(symbol_owners[1].get("purpose").is_none(), "{contract}");
+
+    let owners = contract["owners"].as_array().unwrap();
+    let auth = owners
+        .iter()
+        .find(|owner| owner["entity"] == "component.auth")
+        .unwrap();
+    assert_eq!(auth["claim"], "symbol");
+    assert_eq!(auth["symbols"], json!(["verify_jwt"]));
+    assert_eq!(auth["primary"], true);
+    let gateway = owners
+        .iter()
+        .find(|owner| owner["entity"] == "component.gateway")
+        .unwrap();
+    assert_eq!(gateway["glob"], "src/server/**");
+    assert!(gateway.get("claim").is_none(), "{gateway}");
+    assert!(gateway.get("symbols").is_none(), "{gateway}");
+    assert_eq!(gateway["primary"], true);
+
+    let forbids = contract["forbids"].as_array().unwrap();
+    assert!(forbids.iter().any(|rule| {
+        rule["target"] == "component.secret" && rule["declared_by"] == "component.auth"
+    }));
+    assert!(forbids.iter().any(|rule| {
+        rule["target"] == "component.secret" && rule["declared_by"] == "component.gateway"
+    }));
+    let decisions: Vec<_> = contract["decisions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|d| d["entity"].as_str())
+        .collect();
+    assert!(decisions.contains(&"decision.auth_choice"), "{decisions:?}");
+    assert!(
+        decisions.contains(&"decision.gateway_choice"),
+        "{decisions:?}"
+    );
+
+    let text = ael_stdout(repo.root(), &["contract", "src/server/middleware.ts"]);
+    assert!(text.contains("**Symbol ownership**"), "{text}");
+    assert!(
+        text.contains("`verify_jwt` (L1-1) | `component.auth` — Verifies bearer tokens."),
+        "{text}"
+    );
+    assert!(
+        text.contains("`route` (L2-2) | `component.gateway`"),
+        "{text}"
+    );
+    assert!(
+        text.contains("owner `component.auth` (symbols `verify_jwt`)"),
+        "{text}"
+    );
+    assert!(
+        text.contains("owner `component.gateway` (`src/server/**`)"),
+        "{text}"
+    );
+    assert!(text.contains("by component.auth"), "{text}");
+    assert!(text.contains("by component.gateway"), "{text}");
+    assert!(text.contains("decision.auth_choice"), "{text}");
+    assert!(text.contains("decision.gateway_choice"), "{text}");
+
+    let single_json: Value = serde_json::from_str(&ael_stdout(
+        repo.root(),
+        &["contract", "src/auth/login.ts", "--json"],
+    ))
+    .unwrap();
+    assert!(
+        single_json["items"][0]["contract"]
+            .get("symbol_owners")
+            .is_none(),
+        "{single_json}"
+    );
+    let single_text = ael_stdout(repo.root(), &["contract", "src/auth/login.ts"]);
+    assert!(
+        !single_text.contains("**Symbol ownership**"),
+        "{single_text}"
+    );
+}
+
+#[test]
+fn contract_and_scan_surface_partial_symbols_and_exact_file_owners() {
+    let repo = contract_symbol_fixture_repo("partial_symbols");
+    let exact_repo = contract_symbol_fixture_repo("exact_file");
+
+    let partial: Value = serde_json::from_str(&ael_stdout(
+        repo.root(),
+        &["contract", "src/shared.ts", "--json"],
+    ))
+    .unwrap();
+    let contract = &partial["items"][0]["contract"];
+    let symbols = contract["symbol_owners"].as_array().unwrap();
+    assert_eq!(symbols.len(), 2, "{contract}");
+    assert_eq!(symbols[0]["symbol"], "claimed");
+    assert_eq!(symbols[0]["owners"], json!(["component.auth"]));
+    assert_eq!(symbols[1]["symbol"], "orphan");
+    assert_eq!(symbols[1]["owners"], json!([]));
+    assert!(contract["notes"].as_array().unwrap().iter().any(|note| {
+        note["code"] == "unbound_symbols"
+            && note["message"]
+                .as_str()
+                .is_some_and(|m| m.contains("orphan") && m.contains("bind/unbound-symbol"))
+    }));
+
+    let partial_text = ael_stdout(repo.root(), &["contract", "src/shared.ts"]);
+    assert!(
+        partial_text.contains("**Symbol ownership**"),
+        "{partial_text}"
+    );
+    assert!(
+        partial_text.contains("`orphan` (L2-2) | unbound (`bind/unbound-symbol`)"),
+        "{partial_text}"
+    );
+    assert!(
+        partial_text.contains("bind/unbound-symbol") && partial_text.contains("`orphan`"),
+        "{partial_text}"
+    );
+
+    let exact: Value = serde_json::from_str(&ael_stdout(
+        exact_repo.root(),
+        &["contract", "src/exact.rs", "--json"],
+    ))
+    .unwrap();
+    let exact_contract = &exact["items"][0]["contract"];
+    assert!(exact_contract.get("symbol_owners").is_none());
+    assert_eq!(exact_contract["owners"][0]["entity"], "component.auth");
+    assert_eq!(exact_contract["owners"][0]["claim"], "file");
+    assert_eq!(exact_contract["owners"][0]["file"], "src/exact.rs");
+    assert_eq!(
+        exact_contract["owners"][0]["purpose"],
+        "Owned by exact file claim."
+    );
+    assert!(
+        exact_contract["forbids"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|rule| rule["target"] == "component.secret")
+    );
+
+    let exact_text = ael_stdout(exact_repo.root(), &["contract", "src/exact.rs"]);
+    assert!(
+        exact_text.contains("owner `component.auth` (file `src/exact.rs`)"),
+        "{exact_text}"
+    );
+
+    let full: Value = serde_json::from_str(&ael_stdout(
+        repo.root(),
+        &["contract", "src/full.ts", "--json"],
+    ))
+    .unwrap();
+    let full_contract = &full["items"][0]["contract"];
+    assert_eq!(
+        full_contract["symbol_owners"][0]["owners"],
+        json!(["component.auth"])
+    );
+    assert!(
+        !full_contract["notes"]
+            .as_array()
+            .is_some_and(|notes| notes.iter().any(|note| note["code"] == "unbound_symbols"))
+    );
+
+    let jsonl = ael_stdout(repo.root(), &["scan", "--jsonl"]);
+    assert!(
+        jsonl.contains(r#"{"record_type":"ownership","file":"src/exact.rs","component":"auth"}"#),
+        "{jsonl}"
+    );
+    assert!(
+        jsonl.contains(r#"{"record_type":"ownership","file":"src/shared.ts","component":"auth"}"#),
+        "{jsonl}"
+    );
+    assert!(
+        jsonl.contains(r#"{"record_type":"ownership","file":"src/full.ts","component":"auth"}"#),
+        "{jsonl}"
+    );
+    let exact_anchors = ael_stdout(
+        repo.root(),
+        &["scan", "--anchors", "--path", "src/exact.rs"],
+    );
+    assert!(
+        exact_anchors.contains("owner: component.auth"),
+        "{exact_anchors}"
+    );
+    let partial_anchors = ael_stdout(
+        repo.root(),
+        &["scan", "--anchors", "--path", "src/shared.ts"],
+    );
+    assert!(
+        partial_anchors.contains("owner: component.auth"),
+        "{partial_anchors}"
+    );
+    assert!(
+        partial_anchors.contains("unbound symbols (bind/unbound-symbol): orphan"),
+        "{partial_anchors}"
+    );
+    let full_anchors = ael_stdout(repo.root(), &["scan", "--anchors", "--path", "src/full.ts"]);
+    assert!(
+        full_anchors.contains("owner: component.auth"),
+        "{full_anchors}"
+    );
+    assert!(!full_anchors.contains("unbound symbols"), "{full_anchors}");
+}
+
 #[test]
 fn check_spec_change_exit_codes_and_acceptance() {
     let repo = portable_repo();

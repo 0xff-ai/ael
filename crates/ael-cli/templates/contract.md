@@ -24,7 +24,7 @@
 
 {% for owner in owners -%}
   {% if !loop.first %} | {% endif -%}
-  owner `{{ owner.entity }}` ({% if owner.glob.is_empty() %}anchor binding{% else %}`{{ owner.glob }}`{% endif %})
+  owner `{{ owner.entity }}` ({{ owner.claim_label() }})
   {%- if let Some(parent) = owner.parent %}, child of `{{ parent }}`{% endif %}
 {%- else -%}
   {{ self.owner_label() }}
@@ -42,8 +42,15 @@
 {%- endfor %}
 
 ## This file
-{%- if contract.anchors.is_empty() && contract.code_bindings.is_empty() && contract.operations.is_empty() && local.rules.is_empty() && local.tests.is_empty() %}
+{%- if contract.anchors.is_empty() && contract.code_bindings.is_empty() && contract.symbol_owners.is_empty() && contract.operations.is_empty() && local.rules.is_empty() && local.tests.is_empty() %}
 No file-local bindings.
+{%- endif %}
+{%- if !contract.symbol_owners.is_empty() %}
+
+**Symbol ownership**
+{%- for entry in contract.symbol_owners %}
+- `{{ entry.symbol }}` ({{ self::anchor_range(entry.lines) }}) | {% if entry.owners.is_empty() %}unbound (`bind/unbound-symbol`){% else %}{% for owner in entry.owners %}{% if !loop.first %}, {% endif %}`{{ owner }}`{% endfor %}{% endif %}{% if let Some(purpose) = entry.purpose %} — {{ purpose }}{% endif %}
+{%- endfor %}
 {%- endif %}
 {%- if !contract.anchors.is_empty() %}
 

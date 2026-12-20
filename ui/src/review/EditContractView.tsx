@@ -6,9 +6,11 @@ import type {
   EditContractBatch,
   FileKind,
   OperationContractDto,
+  OwnerRef,
   PinState,
+  SymbolOwnerDto,
 } from '../ael/schema';
-import { Anchor, Prose, Stamp } from '../atoms';
+import { Anchor, Prose, RuleMark, Stamp } from '../atoms';
 import { AssumptionRow } from './AssumptionRow';
 import {
   Conditions,
@@ -77,6 +79,10 @@ export function EditContractView({ batch }: { batch: EditContractBatch }) {
 
 function FileContract({ file, contract }: { file: string; contract: EditContract }) {
   const owners = contract.owners.filter((owner) => owner.primary);
+  // An owner's purpose is shown once: where its whole-file binding or claimed declaration is.
+  const shownElsewhere = (purpose: string) =>
+    contract.code_bindings?.some((site) => !site.label && site.purpose === purpose) ||
+    contract.symbol_owners?.some((entry) => entry.purpose === purpose);
   const operations = Object.entries(contract.operations ?? {});
   const codePurpose = (entity: string, purpose?: string | null) =>
     purpose && purpose !== contract.operations?.[entity]?.statement ? (
@@ -106,6 +112,11 @@ function FileContract({ file, contract }: { file: string; contract: EditContract
         Unenforced boundaries
       </Stamp>
     ),
+    contract.notes?.some(({ code }) => code === 'unbound_symbols') && (
+      <Stamp key="unbound" tone="direct">
+        Unbound symbols
+      </Stamp>
+    ),
   ].filter(Boolean);
   return (
     <>
@@ -125,19 +136,16 @@ function FileContract({ file, contract }: { file: string; contract: EditContract
           </p>
         ) : (
           <ul className="flex flex-col gap-1.5">
-            {owners.map(({ entity, glob, extra, purpose }) => (
-              <li key={entity} className="flex flex-col gap-1.5">
+            {owners.map((owner) => (
+              <li key={owner.entity} className="flex flex-col gap-1.5">
                 <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1.5">
-                  <ContractRefs keys={[entity]} />
-                  <ContractText>{glob}</ContractText>
+                  <ContractRefs keys={[owner.entity]} />
+                  <OwnerClaim owner={owner} />
                 </div>
-                {purpose &&
-                  !contract.code_bindings?.some(
-                    (site) => !site.label && site.purpose === purpose,
-                  ) && <Prose text={purpose} />}
-                {extra && (
+                {owner.purpose && !shownElsewhere(owner.purpose) && <Prose text={owner.purpose} />}
+                {owner.extra && (
                   <dl>
-                    <ExtensionFields extra={extra} />
+                    <ExtensionFields extra={owner.extra} />
                   </dl>
                 )}
               </li>
@@ -145,6 +153,7 @@ function FileContract({ file, contract }: { file: string; contract: EditContract
           </ul>
         )}
       </Section>
+      {contract.symbol_owners && <SymbolOwnership entries={contract.symbol_owners} />}
       {contract.decisions && (
         <Section label="Governing decisions">
           <ByOwner items={contract.decisions} owner={(d) => d.via}>
@@ -295,6 +304,44 @@ function FileContract({ file, contract }: { file: string; contract: EditContract
       <TestPaths label="Under test" files={contract.under_test} />
       {contract.also_in_scope && <RelatedEntities scope={contract.also_in_scope} />}
     </>
+  );
+}
+
+/** What a leaf owner claims: a glob, the exact file, or named declarations in it. */
+function OwnerClaim({ owner }: { owner: OwnerRef }) {
+  if (owner.claim === 'symbol' && owner.symbols?.length) {
+    return owner.symbols.map((symbol) => <ContractText key={symbol}>{symbol}</ContractText>);
+  }
+  const path = owner.claim === 'file' ? (owner.file ?? owner.glob) : owner.glob;
+  return path ? <ContractText>{path}</ContractText> : null;
+}
+
+/** Each declaration of a file with symbol claims, in file order, with the components owning it. */
+function SymbolOwnership({ entries }: { entries: SymbolOwnerDto[] }) {
+  return (
+    <Section label="Symbol ownership">
+      <ul className="flex flex-col gap-3">
+        {entries.map(({ symbol, lines: [start, end], owners, purpose }) => (
+          <li key={`${symbol}:${start}`} className="flex min-w-0 flex-col gap-1.5">
+            <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
+              <ContractText>{symbol}</ContractText>
+              <span className="t-mono-s text-secondary tabular-nums">
+                {start === end ? `L${start}` : `L${start}–L${end}`}
+              </span>
+              {owners.length > 0 ? (
+                <ContractRefs keys={owners} />
+              ) : (
+                <span className="flex flex-wrap items-center gap-x-2 gap-y-1">
+                  <span className="t-label">Unbound</span>
+                  <RuleMark rule="bind/unbound-symbol" severity="error" />
+                </span>
+              )}
+            </div>
+            {purpose && <Prose text={purpose} />}
+          </li>
+        ))}
+      </ul>
+    </Section>
   );
 }
 

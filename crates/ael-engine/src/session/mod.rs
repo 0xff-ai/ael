@@ -1143,6 +1143,10 @@ impl Engine {
                     .flat_map(|bound| bound.file_components(file))
                     .map(ToString::to_string)
                     .collect();
+                let unbound: Vec<String> = bound
+                    .filter(|_| !is_dir && index.contains_file(file))
+                    .map(|bound| crate::contract::unbound_symbols(bound, file))
+                    .unwrap_or_default();
                 let importing_tests = prod_to_importing_tests
                     .get(file)
                     .cloned()
@@ -1183,6 +1187,7 @@ impl Engine {
                     name,
                     include_internal,
                     &owners,
+                    &unbound,
                     &links,
                 ));
             }
