@@ -4,7 +4,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
-use ael_ast::LabelSpan;
+use ael_ast::{LabelSpan, normalize_repo_path};
 use ael_model::{
     CodeRef, Diagnostic, EdgeRel, EntityKey, EntityKind, GoverningDecision, Graph,
     MergedImplBinding, Rule, SymbolRef, VerifierRef,
@@ -109,15 +109,35 @@ impl BoundWorkspace<'_> {
 
         let mut findings = Vec::new();
         for entity in graph.entities.values() {
-            if expect_source && entity.key.kind == EntityKind::Component {
-                for pat in graph.owned_globs(&entity.key) {
-                    if !self.repo_files().any_match(pat) {
+            if entity.key.kind == EntityKind::Component {
+                if expect_source {
+                    for pat in graph.owned_globs(&entity.key) {
+                        if !self.repo_files().any_match(pat) {
+                            findings.push(
+                                Diagnostic::new(
+                                    Rule::BindBrokenAnchor,
+                                    format!(
+                                        "{} ownership glob `{pat}` matches no repository file",
+                                        entity.key
+                                    ),
+                                )
+                                .with_entity(entity.key.clone())
+                                .with_loc(entity.loc.clone()),
+                            );
+                        }
+                    }
+                }
+                for file_ref in graph.file_refs(&entity.key) {
+                    let norm = normalize_repo_path(&file_ref.path);
+                    if !SpecDir::is_safe_relative_path(norm.as_ref())
+                        || !self.repo_files().contains(norm.as_ref())
+                    {
                         findings.push(
                             Diagnostic::new(
                                 Rule::BindBrokenAnchor,
                                 format!(
-                                    "{} ownership glob `{pat}` matches no repository file",
-                                    entity.key
+                                    "{} file anchor `{}` matches no repository file",
+                                    entity.key, file_ref.path
                                 ),
                             )
                             .with_entity(entity.key.clone())
@@ -125,8 +145,35 @@ impl BoundWorkspace<'_> {
                         );
                     }
                 }
-            }
-            if entity.key.kind.is_anchorable() {
+                if expect_source {
+                    let owned_files = self.owned_files_for_entity(&entity.key);
+                    for sym in graph.symbol_refs(&entity.key) {
+                        let (resolution, matches) = self.resolve_component_symbol(sym);
+                        let detail = match resolution {
+                            AnchorResolution::Unique(_) => continue,
+                            AnchorResolution::Missing => {
+                                "matches no production declaration".to_string()
+                            }
+                            AnchorResolution::Ambiguous => {
+                                AnchorResolution::format_ambiguity(&matches)
+                            }
+                        };
+                        let guidance = self.symbol_guidance(
+                            AnchorScope::Code(owned_files),
+                            sym,
+                            canon_root.as_ref(),
+                        );
+                        findings.push(
+                            Diagnostic::new(
+                                Rule::BindBrokenAnchor,
+                                format!("{} symbol anchor `{sym}` {detail}{guidance}", entity.key),
+                            )
+                            .with_entity(entity.key.clone())
+                            .with_loc(entity.loc.clone()),
+                        );
+                    }
+                }
+            } else if entity.key.kind.is_anchorable() {
                 let code_refs = graph.code_refs(&entity.key);
                 if !code_refs.is_empty() {
                     let owned_files = self.owned_files_for_entity(&entity.key);

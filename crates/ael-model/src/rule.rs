@@ -35,7 +35,7 @@ pub enum RuleCategory {
     Arch,
     /// Opt-in Security Pack trust-boundary, taint, and secret-isolation rules.
     Security,
-    /// Static code-to-spec binding rules (`code`, `verifiers`, `gaps`; errors, with `bind/unbound-file` non-waivable).
+    /// Static code-to-spec binding rules (`code`, `verifiers`, `gaps`; errors, with `bind/unbound-file` and `bind/unbound-symbol` non-waivable).
     Bind,
     /// Blocking differences against the pins or base revision.
     Drift,
@@ -53,7 +53,7 @@ pub enum RuleCategory {
 
 impl RuleCategory {
     /// True if rules in this category may be waived via scoped `Change.waivers`
-    /// (individual non-waivable rules such as `arch/deprecated-caller` and `bind/unbound-file` remain non-waivable).
+    /// (individual non-waivable rules such as `arch/deprecated-caller`, `bind/unbound-file`, and `bind/unbound-symbol` remain non-waivable).
     #[must_use]
     pub const fn is_waivable(self) -> bool {
         match self {
@@ -94,7 +94,7 @@ macro_rules! define_rules {
 
         impl Rule {
             /// All canonical AEL rules in category order.
-            pub const ALL: [Self; 33] = [$(Self::$variant),+];
+            pub const ALL: [Self; 34] = [$(Self::$variant),+];
 
             /// Canonical human-readable rule slug (e.g. `"arch/visibility"`).
             #[must_use]
@@ -184,7 +184,7 @@ define_rules! {
         slug: "spec/invalid-waiver",
         category: Spec,
         statement: "Fires when a `Change` waiver does not name exactly one waivable rule slug, or its `scope` is empty.",
-        fix: "Name one waivable rule slug per waiver (`ael doc rules` lists them). Not waivable: `spec/*`, `arch/deprecated-caller`, `bind/unbound-file`, `drift/verifier-modified`, `drift/label-modified`, `pin/needs-update`.",
+        fix: "Name one waivable rule slug per waiver (`ael doc rules` lists them). Not waivable: `spec/*`, `arch/deprecated-caller`, `bind/unbound-file`, `bind/unbound-symbol`, `drift/verifier-modified`, `drift/label-modified`, `pin/needs-update`.",
         escalate: "Ask a maintainer to fix the underlying violation in the design instead of waiving it.",
     },
     SpecConfigGate => {
@@ -274,9 +274,16 @@ define_rules! {
     BindUnboundFile => {
         slug: "bind/unbound-file",
         category: Bind,
-        statement: "Fires when a source file that `[ael] ignore` does not exclude matches no component's `code` glob.",
-        fix: "Bind the file to the appropriate component via `impl.Bind.code`.",
-        escalate: "On an uncommitted first spec, update `.ael/` directly. On a protected spec, ask the user to review the component’s `impl.Bind.code` globs, a new component, or an ignore pattern for generated files.",
+        statement: "Fires when a source file that `[ael] ignore` does not exclude has no bound declaration and matches no component's `impl.Bind.code` glob or file, or when every production declaration in it is unclaimed.",
+        fix: "Bind the file or its declarations to the appropriate component via `impl.Bind.code`.",
+        escalate: "On an uncommitted first spec, update `.ael/` directly. On a protected spec, ask the user to review the component’s `impl.Bind.code` globs or file bindings, a new component, or an ignore pattern for generated files.",
+    },
+    BindUnboundSymbol => {
+        slug: "bind/unbound-symbol",
+        category: Bind,
+        statement: "Fires for a production declaration in a file that already has a bound declaration when no component's `impl.Bind.code` glob, file, or symbol claim owns it.",
+        fix: "Claim the declaration by binding its symbol, file, or directory to the appropriate component via `impl.Bind.code`.",
+        escalate: "On an uncommitted first spec, update `.ael/` directly. On a protected spec, ask the user to review the owning component’s `impl.Bind.code` symbol, file, or glob bindings.",
     },
     BindBrokenAnchor => {
         slug: "bind/broken-anchor",
@@ -392,6 +399,7 @@ impl Rule {
         match self {
             Self::ArchDeprecatedCaller
             | Self::BindUnboundFile
+            | Self::BindUnboundSymbol
             | Self::DriftVerifierModified
             | Self::DriftLabelModified => false,
             _ => self.category().is_waivable(),

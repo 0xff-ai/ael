@@ -904,6 +904,12 @@ impl SymbolSpan {
         }
     }
 
+    /// True for a top-level `pub use`-style re-export import binding.
+    pub fn is_reexport(&self) -> bool {
+        self.import_binding()
+            .is_some_and(|binding| binding.is_reexport)
+    }
+
     /// Gaps between declarations of the same symbol belong to neither declaration.
     pub fn intersects_lines(&self, lines: &BTreeSet<usize>) -> bool {
         match self.as_decl() {

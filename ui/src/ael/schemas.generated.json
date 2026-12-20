@@ -85,6 +85,7 @@
           "arch/invariant-coverage",
           "arch/deprecated-caller",
           "bind/unbound-file",
+          "bind/unbound-symbol",
           "bind/broken-anchor",
           "bind/missing-verifier",
           "drift/signature-changed",
@@ -494,6 +495,7 @@
           "arch/invariant-coverage",
           "arch/deprecated-caller",
           "bind/unbound-file",
+          "bind/unbound-symbol",
           "bind/broken-anchor",
           "bind/missing-verifier",
           "drift/signature-changed",
@@ -3163,6 +3165,7 @@
           "arch/invariant-coverage",
           "arch/deprecated-caller",
           "bind/unbound-file",
+          "bind/unbound-symbol",
           "bind/broken-anchor",
           "bind/missing-verifier",
           "drift/signature-changed",
@@ -3501,7 +3504,7 @@
           },
           {
             "const": "bind",
-            "description": "Static code-to-spec binding rules (`code`, `verifiers`, `gaps`; errors, with `bind/unbound-file` non-waivable).",
+            "description": "Static code-to-spec binding rules (`code`, `verifiers`, `gaps`; errors, with `bind/unbound-file` and `bind/unbound-symbol` non-waivable).",
             "type": "string"
           },
           {
@@ -8656,6 +8659,7 @@
           "arch/invariant-coverage",
           "arch/deprecated-caller",
           "bind/unbound-file",
+          "bind/unbound-symbol",
           "bind/broken-anchor",
           "bind/missing-verifier",
           "drift/signature-changed",

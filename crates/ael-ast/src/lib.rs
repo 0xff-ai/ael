@@ -6,6 +6,7 @@
 
 pub mod config;
 pub mod core;
+pub mod identifiers;
 pub mod index;
 pub mod model;
 pub mod paths;
@@ -21,6 +22,7 @@ pub use crate::config::{
     normalize_source_root, validate_source_roots,
 };
 pub use crate::core::*;
+pub use crate::identifiers::declaration_identifiers;
 pub use crate::index::{FileUpdate, FileUpdateMode, SymbolIndex};
 pub use crate::model::{
     AnchorTarget, DeclDetails, DeclKind, EnabledLanguages, ImportBinding, ImportDestination,

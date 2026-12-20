@@ -98,6 +98,7 @@ export const Rule = z.enum([
   'arch/invariant-coverage',
   'arch/deprecated-caller',
   'bind/unbound-file',
+  'bind/unbound-symbol',
   'bind/broken-anchor',
   'bind/missing-verifier',
   'drift/signature-changed',
