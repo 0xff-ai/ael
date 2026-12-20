@@ -3,6 +3,7 @@ use std::path::Path;
 
 const PATHS: &[(&str, &str)] = &[
     ("src/lib.rs", "rust"),
+    ("src/App.java", "java"),
     ("src/core.c", "c"),
     ("include/core.h", "c"),
     ("src/app.ts", "typescript"),
@@ -92,6 +93,7 @@ fn multilingual_syntax(tc: TestCase) {
     let value = format!("\"{literal}\"");
     let source = match lang {
         "rust" => format!("{label}pub fn {id}() -> &'static str {{\n    {value}\n}}\n"),
+        "java" => format!("class App {{ {label}String {id}() {{ return {value}; }} }}"),
         "c" => format!("{label}const char *{id}(void) {{\n    return {value};\n}}\n"),
         "typescript" => {
             format!("{label}export function {id}(): string {{\n    return {value};\n}}\n")

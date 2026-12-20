@@ -18,7 +18,7 @@ fn core_reference(kind: &str, name: &str) -> bool {
             .trim_start_matches('r')
             .trim_matches('#')
             .trim_matches('"');
-        return "c go rust cargo typescript npm python pyproject gomod"
+        return "c go rust cargo typescript npm python pyproject gomod java"
             .split_whitespace()
             .any(|word| word == id);
     }
@@ -223,5 +223,5 @@ fn language_boundaries_and_pack_crate_isolation() {
             }
         }
     }
-    assert_eq!(seen_packs, 5, "expected 5 ael-lang-* pack crates");
+    assert_eq!(seen_packs, 6, "expected 6 ael-lang-* pack crates");
 }

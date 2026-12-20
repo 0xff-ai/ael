@@ -28,6 +28,15 @@ fn api_surface(#[case] file: &str, #[case] pair: (&str, &str), #[case] same: boo
     );
 }
 
+#[test]
+fn java_unnamed_package_has_no_module_anchor() {
+    let spans = ael_langs::builtins().extract_symbols(Path::new("A.java"), "class A {}");
+    assert_eq!(spans.len(), 1);
+    assert_eq!(spans[0].canonical_name(), "A");
+    assert!(spans[0].canonical_name_eq("A"));
+    assert!(!spans[0].canonical_name_eq("::A"));
+}
+
 #[rstest]
 #[case("pyproject.toml", "[project]\nname='root'", "[project]\nname='member'")]
 fn workspace_units(#[case] file: &str, #[case] root: &str, #[case] member: &str) {

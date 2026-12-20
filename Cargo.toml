@@ -6,6 +6,7 @@ members = [
     "crates/ael-project-npm",
     "crates/ael-lang-c",
     "crates/ael-lang-go",
+    "crates/ael-lang-java",
     "crates/ael-lang-python",
     "crates/ael-lang-rust",
     "crates/ael-lang-typescript",
@@ -29,6 +30,7 @@ ael-ast = { path = "crates/ael-ast" }
 ael-project-npm = { path = "crates/ael-project-npm" }
 ael-lang-c = { path = "crates/ael-lang-c" }
 ael-lang-go = { path = "crates/ael-lang-go" }
+ael-lang-java = { path = "crates/ael-lang-java" }
 ael-lang-python = { path = "crates/ael-lang-python" }
 ael-lang-rust = { path = "crates/ael-lang-rust" }
 ael-lang-typescript = { path = "crates/ael-lang-typescript" }
@@ -92,6 +94,7 @@ toml = "=1.2.3"
 tree-sitter = "0.27"
 tree-sitter-c = "0.24"
 tree-sitter-go = "0.25"
+tree-sitter-java = "0.23.5"
 tree-sitter-python = "0.25"
 tree-sitter-rust = "0.24"
 tree-sitter-typescript = "0.23"
