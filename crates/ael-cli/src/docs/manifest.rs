@@ -31,7 +31,7 @@ pub(super) fn render() -> String {
 - `[ael] packs`: Optional packs. `"security"` enables `import packs.security as security` and `security.Label(...)`. An unknown pack name fails compilation, and the error lists the packs that exist.
 - `[ael] experimental` enables opt-in language adapters when built into the binary. Run `ael features` to see the available identifiers, maturity levels and active settings.
 - `[ael] track_assets` accepts repository-relative globs such as `["**/*.sql", "**/*.svelte", "Dockerfile"]`. Matching files participate in component ownership checks in `check`, `vet`, and `diff` without requiring a parser. `ignore` takes precedence.
-- `[ael] ignore`: Repo-relative globs exclude matching paths from source indexing, manifest discovery, ownership checks (`bind/unowned-file`), and drift indexing (including matching test files and manifests). Excluded directories below are never indexed.
+- `[ael] ignore`: Repo-relative globs exclude matching paths from source indexing, manifest discovery, ownership checks (`bind/unbound-file`), and drift indexing (including matching test files and manifests). Excluded directories below are never indexed.
 
 ## Ordered source roots
 
@@ -49,12 +49,12 @@ The first match wins. Use repository-relative directories with `/` separators an
 
 These directories are never indexed, at any depth: {excluded_dirs}.
 
-Each enabled language pack classifies files into three roles: production source, tests (including benchmarks such as `*_test.go`, `*.test.ts`, `*.t.sol`, and Cargo crate-root `tests/` or `benches/` targets), and irrelevant non-production files (such as Cargo `examples/`, TypeScript `*.stories.*` and tool configs, or Foundry `script/`). Tests stay indexed for verifier symbols in `impl.Bind.verified_by` but are exempt from ownership and drift; irrelevant files are not indexed and are neither owned production code nor test/verifier candidates.
+Each enabled language pack classifies files into three roles: production source, tests (including benchmarks such as `*_test.go`, `*.test.ts`, `*.t.sol`, and Cargo crate-root `tests/` or `benches/` targets), and irrelevant non-production files (such as Cargo `examples/`, TypeScript `*.stories.*` and tool configs, or Foundry `script/`). Tests stay indexed for verifier symbols in `impl.Bind.verifiers` but are exempt from ownership and drift; irrelevant files are not indexed and are neither owned production code nor test/verifier candidates.
 
 ## Globs & barrel files
 
-- `ignore` and `owns` globs use repo-relative paths with `/` separators, even on Windows. Omit leading `./` or `/`.
-- `*` matches within one path segment (`src/*.ext` is non-recursive); `**` matches any depth. An `owns` glob matching zero files fails `bind/broken-anchor`.
+- `ignore` and `code` globs use repo-relative paths with `/` separators, even on Windows. Omit leading `./` or `/`.
+- `*` matches within one path segment (`src/*.ext` is non-recursive); `**` matches any depth. A `code` glob matching zero files fails `bind/broken-anchor`.
 - Put vendored, fixture, or generated directories in `[ael] ignore`. `ael init` adds each of these directories wherever it appears: {auto_ignores}. Enabled packs that contribute file or tool-config auto-ignores: {}. Keep pure re-export barrels and umbrella headers ({barrels}) owned rather than ignored, because excluded files are not indexed and cannot route imports for verification. See `ael doc languages` for language-specific routing.
 "#,
         root_names.join(", "),

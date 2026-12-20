@@ -19,8 +19,8 @@ const detail: ShowEntityDetail = {
     },
   },
   impl_binding: {
-    verified_by: [{ kind: 'symbol', name: 'spec_changes_need_acceptance', file: 'tests/sec.rs' }],
-    unverified: [{ reason: 'Branch move between protection and drift stages' }],
+    verifiers: [{ kind: 'symbol', name: 'spec_changes_need_acceptance', file: 'tests/sec.rs' }],
+    gaps: [{ reason: 'Branch move between protection and drift stages' }],
   },
 };
 
@@ -49,7 +49,7 @@ it('renders declared unverified gaps alongside verifiers on entity grounding', (
 
   const gapOnly = renderCard({
     ...detail,
-    impl_binding: { unverified: [{ reason: 'No automated proof yet' }] },
+    impl_binding: { gaps: [{ reason: 'No automated proof yet' }] },
   });
   expect(gapOnly).toContain('Unverified gaps');
   expect(gapOnly).not.toContain('Unverified gaps (partial)');

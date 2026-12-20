@@ -32,7 +32,7 @@ ael.Config(ref.component("ael_cli"), "worker_threads") {
 
 impl.Bind(ref.component("ael_cli").config("worker_threads")) {
     code = [impl.symbol("runtime::configure_rayon", file = "crates/ael-cli/src/runtime.rs")]
-    verified_by = [impl.symbol("default_rayon_threads_caps_cli_and_daemon_parallelism")]
+    verifiers = [impl.symbol("default_rayon_threads_caps_cli_and_daemon_parallelism")]
 }
 
 ael.Operation(ref.component("ael_cli"), "dispatch_cli") {
@@ -59,8 +59,8 @@ impl.Bind(ref.component("ael_cli").operation("dispatch_cli")) {
         impl.symbol("main", file = "crates/ael-cli/src/main.rs")
         impl.symbol("dispatch", file = "crates/ael-cli/src/main.rs")
     ]
-    verified_by = [impl.symbol("cli_and_daemon_verdict_parity_with_and_without_acceptance")]
-    unverified = [impl.Gap {reason = "Equal verdicts and counts could mask different diagnostics or an incorrect partial batch status."}]
+    verifiers = [impl.symbol("cli_and_daemon_verdict_parity_with_and_without_acceptance")]
+    gaps = [impl.Gap {reason = "Equal verdicts and counts could mask different diagnostics or an incorrect partial batch status."}]
 }
 
 ael.Operation(ref.component("ael_cli"), "setup_workspace") {
@@ -75,12 +75,12 @@ ael.Operation(ref.component("ael_cli"), "setup_workspace") {
 
 impl.Bind(ref.component("ael_cli").operation("setup_workspace")) {
     code = [impl.symbol("with_setup_workspace"), impl.symbol("initialize_setup")]
-    verified_by = [
+    verifiers = [
         impl.symbol("setup_non_interactive_defaults_to_authoring_with_an_agent")
         impl.symbol("setup_rolls_back_init_writes_in_a_preexisting_directory")
         impl.symbol("setup_removes_a_workspace_it_created_when_initialization_fails")
     ]
-    unverified = [impl.Gap {reason = "Initialization rollback does not establish atomicity for later skill and hook installation."}]
+    gaps = [impl.Gap {reason = "Initialization rollback does not establish atomicity for later skill and hook installation."}]
 }
 
 ael.Invariant("local_hooks") {
@@ -92,8 +92,8 @@ ael.Invariant("local_hooks") {
 }
 
 impl.Bind(ref.invariant("local_hooks")) {
-    verified_by = [impl.symbol("claude_hook_no_daemon_and_missing_spec_never_spawn_daemon")]
-    unverified = [impl.Gap {reason = "Claude session, edit and stop events do not prove that the other agent adapters honor the same override."}]
+    verifiers = [impl.symbol("claude_hook_no_daemon_and_missing_spec_never_spawn_daemon")]
+    gaps = [impl.Gap {reason = "Claude session, edit and stop events do not prove that the other agent adapters honor the same override."}]
 }
 
 ael.Operation(ref.component("ael_cli"), "enforce_agent_and_git_hooks") {
@@ -109,11 +109,11 @@ ael.Operation(ref.component("ael_cli"), "enforce_agent_and_git_hooks") {
 
 impl.Bind(ref.component("ael_cli").operation("enforce_agent_and_git_hooks")) {
     code = [impl.symbol("run_agent_hook"), impl.symbol("GIT_SCRIPT")]
-    verified_by = [
+    verifiers = [
         impl.symbol("installed_claude_hook_commands_deliver_map_and_block_forbidden_import")
         impl.symbol("commit_rejects_staged_violation_with_clean_worktree")
     ]
-    unverified = [impl.Gap {reason = "A Claude invocation and a rejected commit do not establish repeated stop behavior or Pi feedback delivery."}]
+    gaps = [impl.Gap {reason = "A Claude invocation and a rejected commit do not establish repeated stop behavior or Pi feedback delivery."}]
 }
 
 ael.Operation(ref.component("ael_cli"), "serve_uds_daemon") {
@@ -135,8 +135,8 @@ ael.Operation(ref.component("ael_cli"), "serve_uds_daemon") {
 
 impl.Bind(ref.component("ael_cli").operation("serve_uds_daemon")) {
     code = [impl.symbol("acquire_daemon"), impl.symbol("run_daemon"), impl.symbol("build_uds_router")]
-    verified_by = [impl.symbol("per_worktree_daemon_auto_starts_serves_cli_and_stops_cleanly")]
-    unverified = [impl.Gap {reason = "One worktree cannot expose accidental sharing between two linked worktrees."}]
+    verifiers = [impl.symbol("per_worktree_daemon_auto_starts_serves_cli_and_stops_cleanly")]
+    gaps = [impl.Gap {reason = "One worktree cannot expose accidental sharing between two linked worktrees."}]
 }
 
 ael.Invariant("read_only_http") {
@@ -147,8 +147,8 @@ ael.Invariant("read_only_http") {
 }
 
 impl.Bind(ref.invariant("read_only_http")) {
-    verified_by = [impl.symbol("ael_ui_http_api_serves_reports_relativizes_paths_and_enforces_boundaries")]
-    unverified = [impl.Gap {reason = "Self-workspace requests leave cross-workspace isolation and accidental exposure of new control routes incompletely checked."}]
+    verifiers = [impl.symbol("ael_ui_http_api_serves_reports_relativizes_paths_and_enforces_boundaries")]
+    gaps = [impl.Gap {reason = "Self-workspace requests leave cross-workspace isolation and accidental exposure of new control routes incompletely checked."}]
 }
 
 ael.Operation(ref.component("ael_cli"), "serve_workbench_http") {
@@ -171,6 +171,6 @@ ael.Operation(ref.component("ael_cli"), "serve_workbench_http") {
 
 impl.Bind(ref.component("ael_cli").operation("serve_workbench_http")) {
     code = [impl.symbol("build_http_router"), impl.symbol("api_router")]
-    verified_by = [impl.symbol("http_serve_rejects_untrusted_hosts")]
-    unverified = [impl.Gap {reason = "Host validation alone cannot detect incompatible report schemas or broken static asset delivery."}]
+    verifiers = [impl.symbol("http_serve_rejects_untrusted_hosts")]
+    gaps = [impl.Gap {reason = "Host validation alone cannot detect incompatible report schemas or broken static asset delivery."}]
 }

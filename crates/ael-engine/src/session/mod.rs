@@ -962,7 +962,7 @@ impl Engine {
     /// Vet the live `.ael/` draft against live AST imports and Git co-change.
     ///
     /// Works on any compiling `.ael/` draft, including empty workspaces (zero `.k` files) or
-    /// partial ownership-only drafts. Never aborts on `bind/unowned-file` or `arch/forbidden-dep`.
+    /// partial ownership-only drafts. Never aborts on `bind/unbound-file` or `arch/forbidden-dep`.
     ///
     /// # Errors
     /// Returns [`EngineError::Compile`] for invalid specs or [`EngineError::InvalidInput`]

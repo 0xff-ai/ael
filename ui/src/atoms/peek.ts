@@ -69,7 +69,7 @@ export function peekFacts(detail: ShowEntityDetail, graph: Graph): PeekFact[] {
           ...fact('default', body.spec.default, true),
         ];
       case 'decision':
-        return [...fact('governs', body.spec.governs), ...fact('assumes', body.spec.assumes)];
+        return [...fact('affects', body.spec.affects), ...fact('assumes', body.spec.assumes)];
       case 'tradeoff':
         return [...fact('via', body.spec.via), ...fact('assumes', body.spec.assumes)];
       case 'assumption':

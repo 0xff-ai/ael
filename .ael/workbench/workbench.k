@@ -18,11 +18,11 @@ ael.Invariant("honest_snapshot") {
 }
 
 impl.Bind(ref.invariant("honest_snapshot")) {
-    verified_by = [
+    verifiers = [
         impl.symbol("wasm_bundle_matches_every_registered_workbench_schema")
         impl.symbol("file_contract_keeps_explicit_symbol_bindings_without_claiming_source_resolution")
     ]
-    unverified = [impl.Gap {reason = "The schema fixture checks the drift phase explicitly but could miss an incorrect code-boundary phase value."}]
+    gaps = [impl.Gap {reason = "The schema fixture checks the drift phase explicitly but could miss an incorrect code-boundary phase value."}]
 }
 
 ael.Operation(ref.component("ael_wasm"), "compile_bundle") {
@@ -37,12 +37,12 @@ ael.Operation(ref.component("ael_wasm"), "compile_bundle") {
 
 impl.Bind(ref.component("ael_wasm").operation("compile_bundle")) {
     code = [impl.symbol("build_workbench_bundle"), impl.symbol("build_bundle")]
-    verified_by = [
+    verifiers = [
         impl.symbol("parity_unrelated_owners_contribute_both_dependencies")
         impl.symbol("context_matches_native_inclusive_footprints_and_gates")
         impl.symbol("wasm_bundle_compiles_repo_self_model_cleanly")
     ]
-    unverified = [impl.Gap {reason = "Native comparisons exercise selected reports and do not exercise transfer through the browser worker."}]
+    gaps = [impl.Gap {reason = "Native comparisons exercise selected reports and do not exercise transfer through the browser worker."}]
 }
 
 ael.State(ref.component("workspace_data"), "bundle_cache") {
@@ -67,8 +67,8 @@ ael.Operation(ref.component("workspace_data"), "load_github_workspace") {
 
 impl.Bind(ref.component("workspace_data").operation("load_github_workspace")) {
     code = [impl.symbol("fetchGithubSpecFiles"), impl.symbol("loadGithubWasmBundle")]
-    verified_by = [impl.symbol("github_spec_tree::refuses_a_truncated_tree_even_when_it_lists_ael_kcl_mod")]
-    unverified = [impl.Gap {reason = "The fetch fixture cannot detect duplicate compilations, stale rejected promises or a failed worker reused on retry."}]
+    verifiers = [impl.symbol("github_spec_tree::refuses_a_truncated_tree_even_when_it_lists_ael_kcl_mod")]
+    gaps = [impl.Gap {reason = "The fetch fixture cannot detect duplicate compilations, stale rejected promises or a failed worker reused on retry."}]
 }
 
 ael.Operation(ref.component("workbench"), "navigate") {
@@ -80,10 +80,10 @@ ael.Operation(ref.component("workbench"), "navigate") {
 
 impl.Bind(ref.component("workbench").operation("navigate")) {
     code = [impl.symbol("createWorkbenchRouter")]
-    verified_by = [
+    verifiers = [
         impl.symbol("workspace_switcher::derives_the_active_workspace_from_the_route_not_the_served_pathname")
     ]
-    unverified = [impl.Gap {reason = "Retaining the selection in the URL does not establish that the selected entity scrolls into view."}]
+    gaps = [impl.Gap {reason = "Retaining the selection in the URL does not establish that the selected entity scrolls into view."}]
 }
 
 ael.Flow("browser_compilation") {
@@ -108,14 +108,14 @@ ael.Invariant("selection_survives_navigation") {
 }
 
 impl.Bind(ref.invariant("selection_survives_navigation")) {
-    verified_by = [impl.symbol("at_selection_survives_switching_between_system_views")]
-    unverified = [impl.Gap {reason = "The engine component journey does not cover nested operation keys or navigation through browser history."}]
+    verifiers = [impl.symbol("at_selection_survives_switching_between_system_views")]
+    gaps = [impl.Gap {reason = "The engine component journey does not cover nested operation keys or navigation through browser history."}]
 }
 
 ael.Decision("browser_report_boundary") {
     title = "Use reports in browser views"
     statement = "Workbench views consume validated reports and delegate repository access and compilation to the server or browser worker."
     rationale = "The same views run from a static site where no native repository, Node filesystem or subprocess API is available."
-    governs = [ref.component("workbench"), ref.component("workspace_data")]
+    affects = [ref.component("workbench"), ref.component("workspace_data")]
     motivated_by = [ref.requirement("explore_workspace"), ref.constraint("portable_compilation")]
 }

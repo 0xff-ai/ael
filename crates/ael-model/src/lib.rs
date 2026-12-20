@@ -26,8 +26,8 @@ pub use entity::{
     DataIntegrity, Effect, EffectSpec, Entity, EntityBody, EntityId, EntityKey, EntityKind,
     FileRef, FlowMode, FlowRef, ForbidRule, GlobRef, ImplBinding, InvariantCategory, InvariantRef,
     LabelRef, Mechanism, MergedImplBinding, MergedSecurityBinding, OperationRef, PackId,
-    Persistence, Privilege, SecurityBinding, SourceAnchor, StateAccess, StateForm, Step,
-    StepTarget, SymbolRef, TradeoffDirection, TradeoffSide, Transition, VerifierAnchor,
+    PackageRef, Persistence, Privilege, SecurityBinding, SourceAnchor, StateAccess, StateForm,
+    Step, StepTarget, SymbolRef, TradeoffDirection, TradeoffSide, Transition, VerifierAnchor,
     VerifierKind, VerifierRef, Visibility, entity_key_map,
 };
 pub use graph::{

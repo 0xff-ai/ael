@@ -29,7 +29,7 @@ struct MapTemplate<'a> {
 mod tests {
     use ael_model::Workspace;
     use ael_model::views::MapPinStatus;
-    use ael_model::{Diagnostic, Entity, GlobRef, Graph, ImplBinding, Rule};
+    use ael_model::{CodeRef, Diagnostic, Entity, GlobRef, Graph, ImplBinding, Rule};
     use serde_json::{Value, json};
 
     use super::*;
@@ -108,11 +108,9 @@ mod tests {
             }));
             bindings.push(ImplBinding {
                 target: component.key.clone(),
-                owns: vec![GlobRef::new(glob)],
-                packages: None,
-                code: vec![],
-                verified_by: vec![],
-                unverified: Vec::new(),
+                code: vec![CodeRef::Glob(GlobRef::new(glob))],
+                verifiers: Vec::new(),
+                gaps: Vec::new(),
                 loc: None,
             });
             entities.push(component);

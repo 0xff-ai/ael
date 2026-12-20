@@ -80,7 +80,7 @@ Clean: {{ clean.join(", ") }}
 {{- brief_continuation(report.evidence) }}
 {%- endif %}
 {%- if report.empty_spec %}
-_Workspace has no declared components yet. Add components and `owns` globs in `.ael/system.k`, then re-run `ael vet`._
+_Workspace has no declared components yet. Add components and `code` globs in `.ael/system.k`, then re-run `ael vet`._
 {% endif %}
 
 {%- if self.show_coverage() && (report.unowned_prefixes.total > 0 || report.multi_owned.total > 0) %}

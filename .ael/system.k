@@ -24,7 +24,7 @@ ael.Component("ael_model") {
 }
 
 impl.Bind(ref.component("ael_model")) {
-    owns = [impl.glob("crates/ael-model/**")]
+    code = [impl.glob("crates/ael-model/**")]
 }
 
 ael.Component("ael_ast") {
@@ -47,7 +47,7 @@ ael.Component("ael_ast") {
 }
 
 impl.Bind(ref.component("ael_ast")) {
-    owns = [impl.glob("crates/ael-ast/**")]
+    code = [impl.glob("crates/ael-ast/**")]
 }
 
 ael.Component("ael_langs") {
@@ -80,7 +80,7 @@ ael.Component("ael_langs") {
 }
 
 impl.Bind(ref.component("ael_langs")) {
-    owns = [impl.glob("crates/ael-langs/**")]
+    code = [impl.glob("crates/ael-langs/**")]
 }
 
 _lang_packs = [
@@ -109,7 +109,7 @@ ael.Component("ael_project_npm") {
 }
 
 impl.Bind(ref.component("ael_project_npm")) {
-    owns = [impl.glob("crates/ael-project-npm/**")]
+    code = [impl.glob("crates/ael-project-npm/**")]
 }
 
 ael.Component("ael_lang_c") {
@@ -121,7 +121,7 @@ ael.Component("ael_lang_c") {
     forbids = _forbid_others("ael_lang_c", ["ael_project_npm"])
 }
 
-impl.Bind(ref.component("ael_lang_c")) {owns = [impl.glob("crates/ael-lang-c/**")]}
+impl.Bind(ref.component("ael_lang_c")) {code = [impl.glob("crates/ael-lang-c/**")]}
 
 ael.Component("ael_lang_csharp") {
     title = "C# language pack"
@@ -132,7 +132,7 @@ ael.Component("ael_lang_csharp") {
     forbids = _forbid_others("ael_lang_csharp", ["ael_project_npm"])
 }
 
-impl.Bind(ref.component("ael_lang_csharp")) {owns = [impl.glob("crates/ael-lang-csharp/**")]}
+impl.Bind(ref.component("ael_lang_csharp")) {code = [impl.glob("crates/ael-lang-csharp/**")]}
 ael.Component("ael_lang_gdscript") {
     title = "GDScript language pack"
     statement = "Extracts GDScript classes, signals, methods and resource preloads and resolves Godot paths."
@@ -142,7 +142,7 @@ ael.Component("ael_lang_gdscript") {
     forbids = _forbid_others("ael_lang_gdscript", ["ael_project_npm"])
 }
 
-impl.Bind(ref.component("ael_lang_gdscript")) {owns = [impl.glob("crates/ael-lang-gdscript/**")]}
+impl.Bind(ref.component("ael_lang_gdscript")) {code = [impl.glob("crates/ael-lang-gdscript/**")]}
 ael.Component("ael_lang_cuda") {
     title = "CUDA language pack"
     statement = "Extracts explicit device and global CUDA functions and comment labels."
@@ -152,7 +152,7 @@ ael.Component("ael_lang_cuda") {
     forbids = _forbid_others("ael_lang_cuda", ["ael_project_npm"])
 }
 
-impl.Bind(ref.component("ael_lang_cuda")) {owns = [impl.glob("crates/ael-lang-cuda/**")]}
+impl.Bind(ref.component("ael_lang_cuda")) {code = [impl.glob("crates/ael-lang-cuda/**")]}
 
 ael.Component("ael_lang_go") {
     title = "Go language pack"
@@ -163,7 +163,7 @@ ael.Component("ael_lang_go") {
     forbids = _forbid_others("ael_lang_go", ["ael_project_npm"])
 }
 
-impl.Bind(ref.component("ael_lang_go")) {owns = [impl.glob("crates/ael-lang-go/**")]}
+impl.Bind(ref.component("ael_lang_go")) {code = [impl.glob("crates/ael-lang-go/**")]}
 
 ael.Component("ael_lang_java") {
     title = "Java language pack"
@@ -174,7 +174,7 @@ ael.Component("ael_lang_java") {
     forbids = _forbid_others("ael_lang_java", ["ael_project_npm"])
 }
 
-impl.Bind(ref.component("ael_lang_java")) {owns = [impl.glob("crates/ael-lang-java/**")]}
+impl.Bind(ref.component("ael_lang_java")) {code = [impl.glob("crates/ael-lang-java/**")]}
 ael.Component("ael_lang_luau") {
     title = "Luau language pack"
     statement = "Extracts Luau bindings, exported types, functions and require calls and resolves module paths."
@@ -184,7 +184,7 @@ ael.Component("ael_lang_luau") {
     forbids = _forbid_others("ael_lang_luau", ["ael_project_npm"])
 }
 
-impl.Bind(ref.component("ael_lang_luau")) {owns = [impl.glob("crates/ael-lang-luau/**")]}
+impl.Bind(ref.component("ael_lang_luau")) {code = [impl.glob("crates/ael-lang-luau/**")]}
 
 ael.Component("ael_lang_python") {
     title = "Python language pack"
@@ -195,7 +195,7 @@ ael.Component("ael_lang_python") {
     forbids = _forbid_others("ael_lang_python", ["ael_project_npm"])
 }
 
-impl.Bind(ref.component("ael_lang_python")) {owns = [impl.glob("crates/ael-lang-python/**")]}
+impl.Bind(ref.component("ael_lang_python")) {code = [impl.glob("crates/ael-lang-python/**")]}
 
 ael.Component("ael_lang_rust") {
     title = "Rust language pack"
@@ -206,7 +206,7 @@ ael.Component("ael_lang_rust") {
     forbids = _forbid_others("ael_lang_rust", ["ael_project_npm"])
 }
 
-impl.Bind(ref.component("ael_lang_rust")) {owns = [impl.glob("crates/ael-lang-rust/**")]}
+impl.Bind(ref.component("ael_lang_rust")) {code = [impl.glob("crates/ael-lang-rust/**")]}
 
 ael.Component("ael_lang_solidity") {
     title = "Solidity language pack"
@@ -217,7 +217,7 @@ ael.Component("ael_lang_solidity") {
     forbids = _forbid_others("ael_lang_solidity")
 }
 
-impl.Bind(ref.component("ael_lang_solidity")) {owns = [impl.glob("crates/ael-lang-solidity/**")]}
+impl.Bind(ref.component("ael_lang_solidity")) {code = [impl.glob("crates/ael-lang-solidity/**")]}
 
 ael.Component("ael_lang_typescript") {
     title = "TypeScript language pack"
@@ -228,7 +228,7 @@ ael.Component("ael_lang_typescript") {
     forbids = _forbid_others("ael_lang_typescript")
 }
 
-impl.Bind(ref.component("ael_lang_typescript")) {owns = [impl.glob("crates/ael-lang-typescript/**")]}
+impl.Bind(ref.component("ael_lang_typescript")) {code = [impl.glob("crates/ael-lang-typescript/**")]}
 
 ael.Component("ael_kcl") {
     title = "Workspace compiler"
@@ -249,7 +249,7 @@ ael.Component("ael_kcl") {
 }
 
 impl.Bind(ref.component("ael_kcl")) {
-    owns = [impl.glob("crates/ael-kcl/**")]
+    code = [impl.glob("crates/ael-kcl/**")]
 }
 
 ael.Component("ael_engine") {
@@ -271,7 +271,7 @@ ael.Component("ael_engine") {
 }
 
 impl.Bind(ref.component("ael_engine")) {
-    owns = [impl.glob("crates/ael-engine/**")]
+    code = [impl.glob("crates/ael-engine/**")]
 }
 
 ael.Component("cli_and_dist") {
@@ -301,7 +301,7 @@ ael.Component("ael_cli") {
 }
 
 impl.Bind(ref.component("ael_cli")) {
-    owns = [impl.glob("crates/ael-cli/**")]
+    code = [impl.glob("crates/ael-cli/**")]
 }
 
 ael.Component("ael_wasm") {
@@ -323,7 +323,7 @@ ael.Component("ael_wasm") {
 }
 
 impl.Bind(ref.component("ael_wasm")) {
-    owns = [impl.glob("crates/ael-wasm/**")]
+    code = [impl.glob("crates/ael-wasm/**")]
 }
 
 ael.Component("ael_testkit") {
@@ -333,7 +333,7 @@ ael.Component("ael_testkit") {
 }
 
 impl.Bind(ref.component("ael_testkit")) {
-    owns = [impl.glob("crates/ael-testkit/src/**")]
+    code = [impl.glob("crates/ael-testkit/src/**")]
 }
 
 ael.Component("workbench") {
@@ -361,7 +361,7 @@ ael.Component("workbench") {
 }
 
 impl.Bind(ref.component("workbench")) {
-    owns = [impl.glob("ui/src/*.ts"), impl.glob("ui/src/*.tsx"), impl.glob("ui/src/app/**"), impl.glob("ui/src/chrome/**")]
+    code = [impl.glob("ui/src/*.ts"), impl.glob("ui/src/*.tsx"), impl.glob("ui/src/app/**"), impl.glob("ui/src/chrome/**")]
 }
 
 ael.Component("workspace_data") {
@@ -375,7 +375,7 @@ ael.Component("workspace_data") {
 }
 
 impl.Bind(ref.component("workspace_data")) {
-    owns = [impl.glob("ui/src/ael/**")]
+    code = [impl.glob("ui/src/ael/**")]
 }
 
 ael.Component("reader") {
@@ -391,7 +391,7 @@ ael.Component("reader") {
 }
 
 impl.Bind(ref.component("reader")) {
-    owns = [impl.glob("ui/src/document/**"), impl.glob("ui/src/reading/**"), impl.glob("ui/src/review/**")]
+    code = [impl.glob("ui/src/document/**"), impl.glob("ui/src/reading/**"), impl.glob("ui/src/review/**")]
 }
 
 ael.Component("atlas") {
@@ -406,7 +406,7 @@ ael.Component("atlas") {
 }
 
 impl.Bind(ref.component("atlas")) {
-    owns = [impl.glob("ui/src/atlas/**")]
+    code = [impl.glob("ui/src/atlas/**")]
 }
 
 ael.Component("diagrams") {
@@ -421,7 +421,7 @@ ael.Component("diagrams") {
 }
 
 impl.Bind(ref.component("diagrams")) {
-    owns = [impl.glob("ui/src/diagrams/**")]
+    code = [impl.glob("ui/src/diagrams/**")]
 }
 
 ael.Component("presentation") {
@@ -435,7 +435,7 @@ ael.Component("presentation") {
 }
 
 impl.Bind(ref.component("presentation")) {
-    owns = [impl.glob("ui/src/atoms/**")]
+    code = [impl.glob("ui/src/atoms/**")]
 }
 
 ael.Component("ui_tooling") {
@@ -449,7 +449,7 @@ ael.Component("ui_tooling") {
 }
 
 impl.Bind(ref.component("ui_tooling")) {
-    owns = [impl.glob("ui/*.ts"), impl.glob("ui/scripts/**"), impl.glob("ui/src/testing/**")]
+    code = [impl.glob("ui/*.ts"), impl.glob("ui/scripts/**"), impl.glob("ui/src/testing/**")]
 }
 
 ael.Component("delivery") {
@@ -460,7 +460,7 @@ ael.Component("delivery") {
 }
 
 impl.Bind(ref.component("delivery")) {
-    owns = [impl.glob("scripts/**"), impl.glob("npm/scripts/**")]
+    code = [impl.glob("scripts/**"), impl.glob("npm/scripts/**")]
 }
 
 ael.Component("npm_launcher") {
@@ -472,7 +472,7 @@ ael.Component("npm_launcher") {
 }
 
 impl.Bind(ref.component("npm_launcher")) {
-    owns = [impl.glob("npm/ael/**")]
+    code = [impl.glob("npm/ael/**")]
 }
 
 ael.Component("pi_extension") {
@@ -483,7 +483,7 @@ ael.Component("pi_extension") {
 }
 
 impl.Bind(ref.component("pi_extension")) {
-    owns = [impl.glob("npm/pi-ael/**")]
+    code = [impl.glob("npm/pi-ael/**")]
 }
 
 ael.Component("theme") {
@@ -493,7 +493,7 @@ ael.Component("theme") {
 }
 
 impl.Bind(ref.component("theme")) {
-    owns = [impl.glob("ui/src/theme/**")]
+    code = [impl.glob("ui/src/theme/**")]
 }
 
 ael.Component("gix") {
@@ -502,7 +502,7 @@ ael.Component("gix") {
     external = True
 }
 
-impl.Bind(ref.component("gix")) {packages = ["gix"]}
+impl.Bind(ref.component("gix")) {code = [impl.package("gix")]}
 
 ael.Component("tree_sitter") {
     title = "Tree-sitter parsers"
@@ -511,10 +511,7 @@ ael.Component("tree_sitter") {
 }
 
 impl.Bind(ref.component("tree_sitter")) {
-    packages = [
-        "tree-sitter", "tree-sitter-c", "tree-sitter-cuda", "tree-sitter-c-sharp", "tree-sitter-gdscript", "tree-sitter-go", "tree-sitter-java", "tree-sitter-luau"
-        "tree-sitter-python", "tree-sitter-rust", "tree-sitter-solidity", "tree-sitter-typescript"
-    ]
+    code = [impl.package("tree-sitter"), impl.package("tree-sitter-c"), impl.package("tree-sitter-cuda"), impl.package("tree-sitter-c-sharp"), impl.package("tree-sitter-gdscript"), impl.package("tree-sitter-go"), impl.package("tree-sitter-java"), impl.package("tree-sitter-luau"), impl.package("tree-sitter-python"), impl.package("tree-sitter-rust"), impl.package("tree-sitter-solidity"), impl.package("tree-sitter-typescript")]
 }
 
 ael.Component("kcl_runner") {
@@ -523,7 +520,7 @@ ael.Component("kcl_runner") {
     external = True
 }
 
-impl.Bind(ref.component("kcl_runner")) {packages = ["kcl-runner", "kcl-parser", "kcl-ast", "kcl-error"]}
+impl.Bind(ref.component("kcl_runner")) {code = [impl.package("kcl-runner"), impl.package("kcl-parser"), impl.package("kcl-ast"), impl.package("kcl-error")]}
 
 ael.Component("node_fs") {
     title = "Node filesystem"
@@ -531,7 +528,7 @@ ael.Component("node_fs") {
     external = True
 }
 
-impl.Bind(ref.component("node_fs")) {packages = ["node:fs"]}
+impl.Bind(ref.component("node_fs")) {code = [impl.package("node:fs")]}
 
 ael.Component("node_processes") {
     title = "Node subprocesses"
@@ -539,4 +536,4 @@ ael.Component("node_processes") {
     external = True
 }
 
-impl.Bind(ref.component("node_processes")) {packages = ["node:child_process", "child_process"]}
+impl.Bind(ref.component("node_processes")) {code = [impl.package("node:child_process"), impl.package("child_process")]}

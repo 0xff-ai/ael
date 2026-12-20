@@ -281,8 +281,8 @@ fn unavailable_probe() -> anyhow::Result<()> {
     let spec = kcl(r#"
 ael.Component("caller") { title="Caller", statement="Caller", forbids=[ref.component("private")] }
 ael.Component("private") { title="Private", statement="Private" }
-impl.Bind(ref.component("caller")) { owns=[impl.glob("src/**")] }
-impl.Bind(ref.component("private")) { owns=[impl.glob("private/**")] }
+impl.Bind(ref.component("caller")) { code = [impl.glob("src/**")] }
+impl.Bind(ref.component("private")) { code = [impl.glob("private/**")] }
 "#);
     r.with_kcl_mod("repo", &[]).spec("system.k", &spec);
     fixture!(r,

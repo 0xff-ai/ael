@@ -96,7 +96,7 @@ fn extracts_all_modules_schemas_fields_checks_and_type_aliases_with_non_empty_do
         ),
         (
             "ael.impl",
-            "glob symbol file label",
+            "glob symbol file label package",
             "symbol",
             r#"(name: str, file: str = "", purpose: str = "") -> Symbol"#,
         ),

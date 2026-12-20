@@ -154,25 +154,27 @@ jobs:
             echo "::notice::No AEL diff was recorded"
             exit 0
           fi
-          case "$(jq -r '.exitCode // empty' "$review")" in
-            0)
-              conclusion=success
-              summary="No breaking changes detected"
-              ;;
-            70)
+          status="$(jq -r '.status // empty' "$review")"
+          exit_code="$(jq -r '.exitCode // empty' "$review")"
+          diagnostics="$(jq -r '.diagnostics // empty' "$review")"
+          if [[ "$status" == "clean" ]] || [[ "$status" == "review" && "$exit_code" == "0" ]]; then
+            conclusion=success
+            summary="No breaking changes detected"
+          elif [[ "$status" == "unavailable" && "$diagnostics" == *"refusing to diff: base revision"* ]]; then
+            conclusion=neutral
+            summary="Base specification could not be compiled — comparison unavailable (e.g. schema migration)"
+          elif [[ "$status" == "unavailable" ]]; then
+            conclusion=failure
+            summary="AEL semantic diff could not run (exit ${exit_code:-unknown})"
+          else
+            if [[ "$EVENT_NAME" == "push" ]]; then
               conclusion=neutral
-              summary="Base specification could not be compiled — comparison unavailable (e.g. schema migration)"
-              ;;
-            *)
-              if [[ "$EVENT_NAME" == "push" ]]; then
-                conclusion=neutral
-                summary="Breaking semantic or pin drift change merged onto main (reviewed on PR)"
-              else
-                conclusion=failure
-                summary="Breaking semantic or pin drift change detected"
-              fi
-              ;;
-          esac
+              summary="Breaking semantic or pin drift change merged onto main (reviewed on PR)"
+            else
+              conclusion=failure
+              summary="Breaking semantic or pin drift change detected"
+            fi
+          fi
           if ! gh api "repos/$GITHUB_REPOSITORY/check-runs" --silent \
             -f name="AEL Semantic Diff" -f head_sha="$HEAD_SHA" \
             -f status=completed -f conclusion="$conclusion" \

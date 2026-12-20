@@ -84,7 +84,7 @@ fn field_delta(field: &FieldChange) -> String {
         "bounds" => "Bound loosened or removed".into(),
         "preserves" => "Invariant no longer preserved".into(),
         "satisfies" => "Requirement no longer satisfied".into(),
-        "scope" | "impl.owns" => "Scope narrowed".into(),
+        "scope" | "impl.code" => "Scope narrowed".into(),
         f if f.starts_with("forbids[") || f == "forbids" => {
             "Previously forbidden dependency allowed".into()
         }
@@ -122,7 +122,7 @@ fn breaking_item(
 ) -> String {
     match change {
         BreakingChange::EntityRemoved { key } => format!("{} — **Removed**", name(key)),
-        BreakingChange::FieldChanged { key, field } if field == "impl.verified_by" => {
+        BreakingChange::FieldChanged { key, field } if field == "impl.verifiers" => {
             let mut line = format!("{} — **Last verification evidence removed**", name(key));
             if let Some(reason) = gaps.get(key) {
                 let _ = write!(line, "<br>Verification gap declared — {reason}");
@@ -219,7 +219,7 @@ pub fn pr_comment(report: &DiffReport) -> String {
         .collect();
     for change in &report.diff.breaking_changes {
         if let BreakingChange::FieldChanged { key, field } = change
-            && field == "impl.verified_by"
+            && field == "impl.verifiers"
         {
             last.insert(key);
         }

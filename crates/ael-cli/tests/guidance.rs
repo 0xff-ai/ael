@@ -31,7 +31,7 @@ import ael.impl
 import ael.ref
 ael.Component("fixture") { title = "Fixture", statement = "Runs ticks." }
 ael.Operation(ref.component("fixture"), "tick") { title = "Tick", statement = "Run a tick." }
-impl.Bind(ref.component("fixture")) { owns = [impl.glob("src/**")] }
+impl.Bind(ref.component("fixture")) { code = [impl.glob("src/**")] }
 impl.Bind(ref.component("fixture").operation("tick")) {
     code = [impl.file("src/lib.rs")]
 }
@@ -92,8 +92,11 @@ fn typescript_verifier_requires_registration_in_test_files() {
         "export function replacer() {}\nit('works', () => {});",
     );
     for (name, resolved) in [("replacer", 0), ("works", 1)] {
-        let proof = format!(r#"verified_by = [impl.symbol("{name}", "{file}")]"#);
-        let spec = PORTABLE_SYSTEM_K.replace("code =", &format!("{proof}\n    code ="));
+        let proof = format!(r#"verifiers = [impl.symbol("{name}", "{file}")]"#);
+        let spec = PORTABLE_SYSTEM_K.replace(
+            "    code = [impl.file(\"src/lib.rs\")]",
+            &format!("    {proof}\n    code = [impl.file(\"src/lib.rs\")]"),
+        );
         repo.spec("system.k", &spec);
         repo.commit(name);
         let report = check(&repo);
@@ -135,9 +138,9 @@ fn readonly_review_distinguishes_committed_changes() {
 fn code_remedies_leave_binding_changes_for_review() {
     use ael_model::Rule;
     for (rule, remedy) in [
-        (Rule::BindUnownedFile, "owns"),
+        (Rule::BindUnboundFile, "globs"),
         (Rule::BindBrokenAnchor, "code ="),
-        (Rule::BindMissingVerifier, "verified_by"),
+        (Rule::BindMissingVerifier, "verifiers"),
         (Rule::ArchInvariantCoverage, "preserves"),
     ] {
         let (fix, review) = rule.guidance();
@@ -172,10 +175,10 @@ ael.Constraint("standalone") {
 ael.Decision("isolation") {
     title = "Isolation", statement = "Keep services separate."
     rationale = "Avoid coupling."
-    governs = [ref.constraint("standalone")]
+    affects = [ref.constraint("standalone")]
 }
-impl.Bind(ref.component("caller")) { owns = [impl.glob("caller/**")] }
-impl.Bind(ref.component("legacy")) { owns = [impl.glob("legacy/**")] }
+impl.Bind(ref.component("caller")) { code = [impl.glob("caller/**")] }
+impl.Bind(ref.component("legacy")) { code = [impl.glob("legacy/**")] }
 "#,
     );
     repo.with_kcl_mod("fixture", &[])
@@ -290,7 +293,7 @@ fn contracts_warn_only_for_unowned_production_files() {
         if matches!(expected, "ignored" | "test") {
             assert!(!markdown.contains("unowned"));
         }
-        let warns = markdown.contains("bind/unowned-file");
+        let warns = markdown.contains("bind/unbound-file");
         assert_eq!(warns, expected == "unowned_will_fail", "{path}");
     }
 }
@@ -320,10 +323,10 @@ fn inspect_retains_whole_file_purposes_and_shared_test_claims() {
     scope = [ref.component("fixture")]
 }
 impl.Bind(ref.component("fixture").operation("tick")) {
-    verified_by = [impl.file("tests/tick.rs", purpose = "Exercises tick.")]
+    verifiers = [impl.file("tests/tick.rs", purpose = "Exercises tick.")]
 }
 impl.Bind(ref.invariant("once")) {
-    verified_by = [impl.file("tests/tick.rs", purpose = "Checks timing.")]
+    verifiers = [impl.file("tests/tick.rs", purpose = "Checks timing.")]
 }"#;
     repo.write("tests/tick.rs", "#[test] fn tick_test() {}")
         .spec("system.k", &format!("{spec}\n{proof}"));

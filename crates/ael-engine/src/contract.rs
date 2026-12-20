@@ -453,10 +453,9 @@ impl<'b, 'a> ContractWorkspace<'b, 'a> {
         self.bound
             .graph()
             .owned_globs(owner)
-            .iter()
+            .into_iter()
             .filter(|glob| glob_matches(glob, file))
             .max_by_key(|glob| glob_specificity(glob))
-            .map(String::as_str)
     }
 
     fn directory_owner_globs(&self, directory: &str) -> BTreeMap<&'a EntityKey, Option<&'a str>> {
@@ -636,6 +635,7 @@ fn pin_state<'a>(
     };
     let signature = crate::drift::signature_hash(span, pin.scheme);
     owners
+        .filter(|key| key.kind != EntityKind::Component)
         .map(|key| {
             let Some(entry) = pin
                 .entities
@@ -653,7 +653,7 @@ fn pin_state<'a>(
             }
         })
         .max()
-        .expect("anchored symbol has owners")
+        .unwrap_or(PinState::Unpinned)
 }
 
 fn contract_notes(
@@ -665,7 +665,7 @@ fn contract_notes(
     let note = match ownership {
         OwnershipOutcome::UnownedWillFail => Some((
             ContractNoteCode::Unowned,
-            "No component owns this production source. It fails `ael check` with `bind/unowned-file`.",
+            "No component owns this production source. It fails `ael check` with `bind/unbound-file`.",
         )),
         OwnershipOutcome::Test => Some((
             ContractNoteCode::TestsNotBoundaryChecked,

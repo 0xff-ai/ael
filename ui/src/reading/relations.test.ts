@@ -21,7 +21,7 @@ describe('relationGroups', () => {
     expect(verbs).toContain('out:reads:2');
     expect(verbs).toContain('out:writes:1');
     expect(verbs).toContain('out:satisfies:1');
-    expect(verbs).toContain('in:governed by:1');
+    expect(verbs).toContain('in:affected by:1');
   });
 
   it('reads the component edge by kind: operations run in it, states and configs are owned', () => {
@@ -51,7 +51,7 @@ describe('summarizeFindings', () => {
     entity: null,
     loc: null,
     message: '',
-    rule: 'bind/unowned-file',
+    rule: 'bind/unbound-file',
     severity: 'warning',
   } as const;
   const error = { ...warning, rule: 'bind/broken-anchor', severity: 'error' } as const;
@@ -61,7 +61,7 @@ describe('summarizeFindings', () => {
   });
 
   it.each([
-    [warning, 'unowned file'],
+    [warning, 'unbound file'],
     [error, 'broken anchor'],
   ] as const)('names a single $severity by rule', (finding, text) => {
     expect(summarizeFindings([finding])).toEqual({
@@ -72,13 +72,13 @@ describe('summarizeFindings', () => {
   });
 
   it('keeps a repeated rule singular', () => {
-    expect(summarizeFindings([warning, warning])?.text).toBe('unowned file');
+    expect(summarizeFindings([warning, warning])?.text).toBe('unbound file');
   });
 
   it('prioritizes errors and lists distinct rules in encounter order', () => {
     expect(summarizeFindings([warning, error, warning])).toEqual({
       tone: 'error',
-      label: 'errors: unowned file, broken anchor',
+      label: 'errors: unbound file, broken anchor',
       text: 'rules',
     });
   });

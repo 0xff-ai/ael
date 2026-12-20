@@ -15,7 +15,7 @@ const MANIFEST: &str = "crates/secret/Cargo.toml";
 const CARGO: &str = "crates/caller/Cargo.toml";
 const API: &str = "export const run = 1;";
 const ALLOWED: &str = r#"ael.Component("allowed") {title="Allowed",statement="Public API."}
-impl.Bind(ref.component("allowed")) {owns=[impl.glob("**/allowed/**")]}"#;
+impl.Bind(ref.component("allowed")) {code = [impl.glob("**/allowed/**")]}"#;
 type Files<'a> = &'a [(&'a str, &'a str)];
 type Routes<'a> = &'a [(usize, &'a str)];
 type Edges = Vec<(String, usize, EntityKey)>;
@@ -179,7 +179,7 @@ fn assert_edit_parity(
     (e, b)
 }
 fn setup(glob: &str, extra: &str, files: Files) -> TestRepo {
-    let binding = format!("owns=[impl.glob('{glob}')]");
+    let binding = format!("code = [impl.glob('{glob}')]");
     let r = boundary("**/caller/**", &binding, extra);
     for &(path, data) in files {
         r.write(path, data);
@@ -336,7 +336,7 @@ fn owned_barrel_edit_reroutes_gateway_and_ignore_excludes_sources_and_manifests(
         "barrel.k",
         &kcl(
             r#"ael.Component("gateway") { title = "Gateway", statement = "Public barrel." }
-impl.Bind(ref.component("gateway")) { owns = [impl.glob("gateway.ts")] }"#,
+impl.Bind(ref.component("gateway")) { code = [impl.glob("gateway.ts")] }"#,
         ),
     );
     configure(&r, "ignore=['fixtures/**']");
@@ -408,7 +408,7 @@ fn unowned_caller_tracks_secret_route_and_flags_unowned_edit() {
     let ds = parity(&r, &mut e, &b).drift;
     assert!(
         ds.iter()
-            .filter(|d| d.rule == BindUnownedFile)
+            .filter(|d| d.rule == BindUnboundFile)
             .any(|d| d.loc.as_ref().is_some_and(|l| l.file == Path::new(OTHER)))
     );
 }
@@ -443,7 +443,7 @@ fn ignore_round_trip() {
         "barrel.k",
         &kcl(
             r#"ael.Component("gateway") { title = "Gateway", statement = "Public barrel." }
-impl.Bind(ref.component("gateway")) { owns = [impl.glob("gateway.ts")] }"#,
+impl.Bind(ref.component("gateway")) { code = [impl.glob("gateway.ts")] }"#,
         ),
     );
     let mut b = commit(&mut r);
@@ -479,7 +479,9 @@ fn contract_signatures(#[case] changes: Files) {
     let mut r = TestRepo::new();
     let spec = kcl(
         r#"ael.Component("caller") { title="Caller",statement="Task contracts." }
-impl.Bind(ref.component("caller")) { owns=[impl.glob("caller/**")], code=[impl.symbol("Task"),impl.symbol("Job"),impl.symbol("Code")] }"#,
+ael.Operation(ref.component("caller"), "contracts") { title="Contracts", statement="Type contracts." }
+impl.Bind(ref.component("caller")) { code = [impl.glob("caller/**")] }
+impl.Bind(ref.component("caller").operation("contracts")) { code = [impl.symbol("Task"), impl.symbol("Job"), impl.symbol("Code")] }"#,
     );
     r.with_kcl_mod("corpus", &[]).spec("system.k", &spec);
     r.write("caller/api.rs", "pub trait Task { fn id(&self) -> u32; }");

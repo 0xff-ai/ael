@@ -22,7 +22,7 @@ Set `scope = [ref.component("<id>")]` on subsystem-local invariants so `ael map`
 
 1. Sketch boundaries from entry points, build manifests, deployment units and owners. Identify what can change behind each interface.
 2. Run `ael scan --path src --limit 20`. Compare imports and file groups with your sketch. Follow the continuation commands for truncated sections.
-3. Run `ael init` if needed. Draft components and `owns` globs in `.ael/system.k`. Use `[ael] ignore` to exempt generated, vendored and test files from production ownership. Ignored tests stay indexed for symbol verifiers.
+3. Run `ael init` if needed. Draft components and `code` globs in `.ael/system.k`. Use `[ael] ignore` to exempt generated, vendored and test files from production ownership. Ignored tests stay indexed for symbol verifiers.
 4. Run `ael vet` after each revision. Resolve unowned files and overlapping owners first. Trace a sample import to its use before declaring a dependency. A declared edge missing from the index could be stale, indirect or resolved at runtime.
 5. Check `ael vet --section cochange` and `ael vet --section cohesion` for files that move together or belong elsewhere. Recheck your sample after moving a boundary.
 6. Explain each intended prohibition with a `reason` or a governing rule in `Forbid.per`. A one-way dependency alone tells you little about the cost of the reverse edge, while leaf foundation components (allocators, containers, codecs) often warrant upward `forbids` so umbrella headers or flat packages never pull runtime state into reusable primitives. Run `ael check` to exercise the rule.
@@ -73,8 +73,8 @@ import ael.ref
 
 ael.Component("accounts") { title = "Accounts", statement = "The accounts component maintains balances for every committed ledger entry." }
 ael.Component("api") { title = "HTTP server", statement = "The HTTP server accepts posting requests from external ledger clients." }
-impl.Bind(ref.component("accounts")) { owns = [impl.glob("src/accounts/**")] }
-impl.Bind(ref.component("api")) { owns = [impl.glob("src/api/**")] }
+impl.Bind(ref.component("accounts")) { code = [impl.glob("src/accounts/**")] }
+impl.Bind(ref.component("api")) { code = [impl.glob("src/api/**")] }
 ```
 
 Add the three files from `ael doc authoring`. Trace the write through the ledger and compare its declared call with the imports the index found.

@@ -1,4 +1,4 @@
-//! Component ownership glob, scoped code anchor, and `impl.Bind.verified_by` verification on
+//! Component ownership glob, scoped code anchor, and `impl.Bind.verifiers` verification on
 //! [`BoundWorkspace`].
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -70,7 +70,7 @@ impl BoundWorkspace<'_> {
         let keys: BTreeSet<_> = [entity, owner]
             .into_iter()
             .flat_map(|key| graph.incoming(key))
-            .filter(|edge| edge.rel == EdgeRel::Governs && edge.src.kind == EntityKind::Decision)
+            .filter(|edge| edge.rel == EdgeRel::Affects && edge.src.kind == EntityKind::Decision)
             .map(|edge| &edge.src)
             .collect();
         keys.into_iter()
@@ -78,7 +78,7 @@ impl BoundWorkspace<'_> {
             .collect()
     }
 
-    /// Verify component ownership globs, scoped code anchors, and typed `impl.Bind.verified_by`
+    /// Verify component ownership globs, scoped code anchors, and typed `impl.Bind.verifiers`
     /// anchors against this bound workspace (including source-free `impl.file(...)` verifiers when
     /// constructed with a `repo_root`).
     #[must_use]
@@ -211,6 +211,7 @@ impl BoundWorkspace<'_> {
                                     );
                                 }
                             }
+                            CodeRef::Glob(_) | CodeRef::Package(_) => {}
                         }
                     }
                 }
@@ -240,7 +241,7 @@ impl BoundWorkspace<'_> {
         findings
     }
 
-    /// Count `(resolved_verifiers, total_verifiers)` across all `impl.Bind.verified_by` targets in the graph.
+    /// Count `(resolved_verifiers, total_verifiers)` across all `impl.Bind.verifiers` targets in the graph.
     #[must_use]
     pub fn verifier_counts(&self) -> (usize, usize) {
         let graph = self.graph();
@@ -256,7 +257,7 @@ impl BoundWorkspace<'_> {
                 continue;
             }
             let scoped_files = self.verifier_scoped_files(&entity.key);
-            for item in &bind.verified_by {
+            for item in &bind.verifiers {
                 total += 1;
                 let ok = match item {
                     VerifierRef::Symbol(sym) => {
@@ -337,7 +338,7 @@ impl BoundWorkspace<'_> {
     ) -> Vec<String> {
         let mut missing = Vec::new();
 
-        for item in &bind.verified_by {
+        for item in &bind.verifiers {
             match item {
                 VerifierRef::Symbol(sym) => {
                     if !expect_source {
@@ -347,10 +348,10 @@ impl BoundWorkspace<'_> {
                     let detail = match resolution {
                         AnchorResolution::Unique(_) => continue,
                         AnchorResolution::Missing => {
-                            format!("missing `verified_by` symbol `{sym}`")
+                            format!("missing `verifiers` symbol `{sym}`")
                         }
                         AnchorResolution::Ambiguous => format!(
-                            "ambiguous `verified_by` symbol `{sym}` ({})",
+                            "ambiguous `verifiers` symbol `{sym}` ({})",
                             AnchorResolution::format_ambiguity(&matches)
                         ),
                     };
@@ -369,7 +370,7 @@ impl BoundWorkspace<'_> {
                             scoped_files,
                             label.as_str(),
                         ));
-                        missing.push(format!("missing `verified_by` label `{label}`{guidance}"));
+                        missing.push(format!("missing `verifiers` label `{label}`{guidance}"));
                     }
                 }
                 VerifierRef::File(file) => {
@@ -378,7 +379,7 @@ impl BoundWorkspace<'_> {
                             &AnchorScope::Verification.near_files(self.index(), &file.path),
                         );
                         missing.push(format!(
-                            "`verified_by` file `{}`: {detail}{guidance}",
+                            "`verifiers` file `{}`: {detail}{guidance}",
                             file.path
                         ));
                     }
@@ -463,7 +464,7 @@ impl<'a> VerifierScope<'a> {
                         self.check(&edge.src);
                     }
                 }
-                EdgeRel::Governs if edge.src.kind == EntityKind::Decision => {
+                EdgeRel::Affects if edge.src.kind == EntityKind::Decision => {
                     self.decision(&edge.src);
                 }
                 _ => {}
@@ -476,7 +477,7 @@ impl<'a> VerifierScope<'a> {
             return;
         }
         for edge in self.graph.outgoing(dec_key) {
-            if edge.rel != EdgeRel::Governs {
+            if edge.rel != EdgeRel::Affects {
                 continue;
             }
             if matches!(

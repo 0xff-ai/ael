@@ -84,7 +84,7 @@
           "arch/forbidden-effect",
           "arch/invariant-coverage",
           "arch/deprecated-caller",
-          "bind/unowned-file",
+          "bind/unbound-file",
           "bind/broken-anchor",
           "bind/missing-verifier",
           "drift/signature-changed",
@@ -493,7 +493,7 @@
           "arch/forbidden-effect",
           "arch/invariant-coverage",
           "arch/deprecated-caller",
-          "bind/unowned-file",
+          "bind/unbound-file",
           "bind/broken-anchor",
           "bind/missing-verifier",
           "drift/signature-changed",
@@ -781,6 +781,104 @@
         "description": "Comparison operator for a quantitative [`Bound`] matching `schema/ael/base.k`.",
         "enum": ["<=", "<", ">=", ">", "=="],
         "type": "string"
+      },
+      "CodeRef": {
+        "description": "Typed implementation entry inside `impl.Bind.code`\n(`impl.symbol(...) | impl.label(...) | impl.file(...) | impl.glob(...) | impl.package(...)`).",
+        "oneOf": [
+          {
+            "additionalProperties": false,
+            "description": "Reference to an AST symbol, optionally disambiguated by repository-relative file path\n(`impl.symbol(\"wal::Wal::append\")` or `impl.symbol(\"append\", file = \"src/wal.rs\")`).",
+            "properties": {
+              "file": {
+                "type": "string"
+              },
+              "kind": {
+                "const": "symbol",
+                "type": "string"
+              },
+              "name": {
+                "type": "string"
+              },
+              "purpose": {
+                "type": ["string", "null"]
+              }
+            },
+            "required": ["kind", "name"],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "Reference to an inline `@ael-label <tag>` source marker (`impl.label(\"wal-fsync\")`).",
+            "properties": {
+              "kind": {
+                "const": "label",
+                "type": "string"
+              },
+              "purpose": {
+                "type": ["string", "null"]
+              },
+              "tag": {
+                "type": "string"
+              }
+            },
+            "required": ["kind", "tag"],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "Reference to an exact repository-relative file (`impl.file(\"migrations/001.sql\")`).",
+            "properties": {
+              "kind": {
+                "const": "file",
+                "type": "string"
+              },
+              "path": {
+                "type": "string"
+              },
+              "purpose": {
+                "type": ["string", "null"]
+              }
+            },
+            "required": ["kind", "path"],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "Repository-relative ownership glob pattern (`impl.glob(\"src/storage/**\")`).",
+            "properties": {
+              "kind": {
+                "const": "glob",
+                "type": "string"
+              },
+              "pattern": {
+                "type": "string"
+              },
+              "purpose": {
+                "type": ["string", "null"]
+              }
+            },
+            "required": ["kind", "pattern"],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "Reference to an external package, crate, or module specifier\n(`impl.package(\"@tanstack/react-query\")`).",
+            "properties": {
+              "kind": {
+                "const": "package",
+                "type": "string"
+              },
+              "name": {
+                "type": "string"
+              },
+              "purpose": {
+                "type": ["string", "null"]
+              }
+            },
+            "required": ["kind", "name"],
+            "type": "object"
+          }
+        ]
       },
       "CodeSnippet": {
         "additionalProperties": false,
@@ -1152,15 +1250,15 @@
         "additionalProperties": false,
         "description": "Typed body of a `Decision` entity (`schema/ael/reasoning.k`).",
         "properties": {
-          "assumes": {
+          "affects": {
             "items": {
-              "$ref": "#/$defs/AssumptionRef"
+              "$ref": "#/$defs/EntityKey"
             },
             "type": "array"
           },
-          "governs": {
+          "assumes": {
             "items": {
-              "$ref": "#/$defs/EntityKey"
+              "$ref": "#/$defs/AssumptionRef"
             },
             "type": "array"
           },
@@ -1721,35 +1819,17 @@
         "properties": {
           "code": {
             "items": {
-              "$ref": "#/$defs/SourceAnchor"
+              "$ref": "#/$defs/CodeRef"
             },
             "type": "array"
           },
-          "own_purposes": {
-            "additionalProperties": {
-              "type": "string"
-            },
-            "type": "object"
-          },
-          "owns": {
-            "items": {
-              "type": "string"
-            },
-            "type": "array"
-          },
-          "packages": {
-            "items": {
-              "type": "string"
-            },
-            "type": "array"
-          },
-          "unverified": {
+          "gaps": {
             "items": {
               "$ref": "#/$defs/Gap"
             },
             "type": "array"
           },
-          "verified_by": {
+          "verifiers": {
             "items": {
               "$ref": "#/$defs/SourceAnchor"
             },
@@ -2105,7 +2185,7 @@
         "type": "object"
       },
       "SourceAnchor": {
-        "description": "Typed source-code or verification anchor inside `impl.Bind.code` and `impl.Bind.verified_by`\n(`impl.symbol(...) | impl.file(...) | impl.label(...)`).",
+        "description": "Typed verification anchor inside `impl.Bind.verifiers`\n(`impl.symbol(...) | impl.file(...) | impl.label(...)`).",
         "oneOf": [
           {
             "additionalProperties": false,
@@ -3082,7 +3162,7 @@
           "arch/forbidden-effect",
           "arch/invariant-coverage",
           "arch/deprecated-caller",
-          "bind/unowned-file",
+          "bind/unbound-file",
           "bind/broken-anchor",
           "bind/missing-verifier",
           "drift/signature-changed",
@@ -3421,7 +3501,7 @@
           },
           {
             "const": "bind",
-            "description": "Static code-to-spec binding rules (`owns`, `code`, `verified_by`; errors, with `bind/unowned-file` non-waivable).",
+            "description": "Static code-to-spec binding rules (`code`, `verifiers`, `gaps`; errors, with `bind/unbound-file` non-waivable).",
             "type": "string"
           },
           {
@@ -6076,6 +6156,104 @@
         "enum": ["<=", "<", ">=", ">", "=="],
         "type": "string"
       },
+      "CodeRef": {
+        "description": "Typed implementation entry inside `impl.Bind.code`\n(`impl.symbol(...) | impl.label(...) | impl.file(...) | impl.glob(...) | impl.package(...)`).",
+        "oneOf": [
+          {
+            "additionalProperties": false,
+            "description": "Reference to an AST symbol, optionally disambiguated by repository-relative file path\n(`impl.symbol(\"wal::Wal::append\")` or `impl.symbol(\"append\", file = \"src/wal.rs\")`).",
+            "properties": {
+              "file": {
+                "type": "string"
+              },
+              "kind": {
+                "const": "symbol",
+                "type": "string"
+              },
+              "name": {
+                "type": "string"
+              },
+              "purpose": {
+                "type": ["string", "null"]
+              }
+            },
+            "required": ["kind", "name"],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "Reference to an inline `@ael-label <tag>` source marker (`impl.label(\"wal-fsync\")`).",
+            "properties": {
+              "kind": {
+                "const": "label",
+                "type": "string"
+              },
+              "purpose": {
+                "type": ["string", "null"]
+              },
+              "tag": {
+                "type": "string"
+              }
+            },
+            "required": ["kind", "tag"],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "Reference to an exact repository-relative file (`impl.file(\"migrations/001.sql\")`).",
+            "properties": {
+              "kind": {
+                "const": "file",
+                "type": "string"
+              },
+              "path": {
+                "type": "string"
+              },
+              "purpose": {
+                "type": ["string", "null"]
+              }
+            },
+            "required": ["kind", "path"],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "Repository-relative ownership glob pattern (`impl.glob(\"src/storage/**\")`).",
+            "properties": {
+              "kind": {
+                "const": "glob",
+                "type": "string"
+              },
+              "pattern": {
+                "type": "string"
+              },
+              "purpose": {
+                "type": ["string", "null"]
+              }
+            },
+            "required": ["kind", "pattern"],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "Reference to an external package, crate, or module specifier\n(`impl.package(\"@tanstack/react-query\")`).",
+            "properties": {
+              "kind": {
+                "const": "package",
+                "type": "string"
+              },
+              "name": {
+                "type": "string"
+              },
+              "purpose": {
+                "type": ["string", "null"]
+              }
+            },
+            "required": ["kind", "name"],
+            "type": "object"
+          }
+        ]
+      },
       "CodeSnippet": {
         "additionalProperties": false,
         "description": "Bounded source code excerpt resolved for an anchor in a [`ContextEnvelope`].",
@@ -6556,15 +6734,15 @@
         "additionalProperties": false,
         "description": "Typed body of a `Decision` entity (`schema/ael/reasoning.k`).",
         "properties": {
-          "assumes": {
+          "affects": {
             "items": {
-              "$ref": "#/$defs/AssumptionRef"
+              "$ref": "#/$defs/EntityKey"
             },
             "type": "array"
           },
-          "governs": {
+          "assumes": {
             "items": {
-              "$ref": "#/$defs/EntityKey"
+              "$ref": "#/$defs/AssumptionRef"
             },
             "type": "array"
           },
@@ -7125,35 +7303,17 @@
         "properties": {
           "code": {
             "items": {
-              "$ref": "#/$defs/SourceAnchor"
+              "$ref": "#/$defs/CodeRef"
             },
             "type": "array"
           },
-          "own_purposes": {
-            "additionalProperties": {
-              "type": "string"
-            },
-            "type": "object"
-          },
-          "owns": {
-            "items": {
-              "type": "string"
-            },
-            "type": "array"
-          },
-          "packages": {
-            "items": {
-              "type": "string"
-            },
-            "type": "array"
-          },
-          "unverified": {
+          "gaps": {
             "items": {
               "$ref": "#/$defs/Gap"
             },
             "type": "array"
           },
-          "verified_by": {
+          "verifiers": {
             "items": {
               "$ref": "#/$defs/SourceAnchor"
             },
@@ -7509,7 +7669,7 @@
         "type": "object"
       },
       "SourceAnchor": {
-        "description": "Typed source-code or verification anchor inside `impl.Bind.code` and `impl.Bind.verified_by`\n(`impl.symbol(...) | impl.file(...) | impl.label(...)`).",
+        "description": "Typed verification anchor inside `impl.Bind.verifiers`\n(`impl.symbol(...) | impl.file(...) | impl.label(...)`).",
         "oneOf": [
           {
             "additionalProperties": false,
@@ -8495,7 +8655,7 @@
           "arch/forbidden-effect",
           "arch/invariant-coverage",
           "arch/deprecated-caller",
-          "bind/unowned-file",
+          "bind/unbound-file",
           "bind/broken-anchor",
           "bind/missing-verifier",
           "drift/signature-changed",
@@ -9571,6 +9731,104 @@
         "enum": ["<=", "<", ">=", ">", "=="],
         "type": "string"
       },
+      "CodeRef": {
+        "description": "Typed implementation entry inside `impl.Bind.code`\n(`impl.symbol(...) | impl.label(...) | impl.file(...) | impl.glob(...) | impl.package(...)`).",
+        "oneOf": [
+          {
+            "additionalProperties": false,
+            "description": "Reference to an AST symbol, optionally disambiguated by repository-relative file path\n(`impl.symbol(\"wal::Wal::append\")` or `impl.symbol(\"append\", file = \"src/wal.rs\")`).",
+            "properties": {
+              "file": {
+                "type": "string"
+              },
+              "kind": {
+                "const": "symbol",
+                "type": "string"
+              },
+              "name": {
+                "type": "string"
+              },
+              "purpose": {
+                "type": ["string", "null"]
+              }
+            },
+            "required": ["kind", "name"],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "Reference to an inline `@ael-label <tag>` source marker (`impl.label(\"wal-fsync\")`).",
+            "properties": {
+              "kind": {
+                "const": "label",
+                "type": "string"
+              },
+              "purpose": {
+                "type": ["string", "null"]
+              },
+              "tag": {
+                "type": "string"
+              }
+            },
+            "required": ["kind", "tag"],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "Reference to an exact repository-relative file (`impl.file(\"migrations/001.sql\")`).",
+            "properties": {
+              "kind": {
+                "const": "file",
+                "type": "string"
+              },
+              "path": {
+                "type": "string"
+              },
+              "purpose": {
+                "type": ["string", "null"]
+              }
+            },
+            "required": ["kind", "path"],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "Repository-relative ownership glob pattern (`impl.glob(\"src/storage/**\")`).",
+            "properties": {
+              "kind": {
+                "const": "glob",
+                "type": "string"
+              },
+              "pattern": {
+                "type": "string"
+              },
+              "purpose": {
+                "type": ["string", "null"]
+              }
+            },
+            "required": ["kind", "pattern"],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "Reference to an external package, crate, or module specifier\n(`impl.package(\"@tanstack/react-query\")`).",
+            "properties": {
+              "kind": {
+                "const": "package",
+                "type": "string"
+              },
+              "name": {
+                "type": "string"
+              },
+              "purpose": {
+                "type": ["string", "null"]
+              }
+            },
+            "required": ["kind", "name"],
+            "type": "object"
+          }
+        ]
+      },
       "ComponentForbid": {
         "anyOf": [
           {
@@ -9846,15 +10104,15 @@
         "additionalProperties": false,
         "description": "Typed body of a `Decision` entity (`schema/ael/reasoning.k`).",
         "properties": {
-          "assumes": {
+          "affects": {
             "items": {
-              "$ref": "#/$defs/AssumptionRef"
+              "$ref": "#/$defs/EntityKey"
             },
             "type": "array"
           },
-          "governs": {
+          "assumes": {
             "items": {
-              "$ref": "#/$defs/EntityKey"
+              "$ref": "#/$defs/AssumptionRef"
             },
             "type": "array"
           },
@@ -9920,7 +10178,7 @@
               "recovers",
               "steps",
               "motivated_by",
-              "governs",
+              "affects",
               "via",
               "sides"
             ],
@@ -10644,35 +10902,17 @@
             "properties": {
               "code": {
                 "items": {
-                  "$ref": "#/$defs/SourceAnchor"
+                  "$ref": "#/$defs/CodeRef"
                 },
                 "type": "array"
               },
-              "own_purposes": {
-                "additionalProperties": {
-                  "type": "string"
-                },
-                "type": "object"
-              },
-              "owns": {
-                "items": {
-                  "type": "string"
-                },
-                "type": "array"
-              },
-              "packages": {
-                "items": {
-                  "type": "string"
-                },
-                "type": "array"
-              },
-              "unverified": {
+              "gaps": {
                 "items": {
                   "$ref": "#/$defs/Gap"
                 },
                 "type": "array"
               },
-              "verified_by": {
+              "verifiers": {
                 "items": {
                   "$ref": "#/$defs/SourceAnchor"
                 },
@@ -10732,7 +10972,7 @@
         "type": "object"
       },
       "SourceAnchor": {
-        "description": "Typed source-code or verification anchor inside `impl.Bind.code` and `impl.Bind.verified_by`\n(`impl.symbol(...) | impl.file(...) | impl.label(...)`).",
+        "description": "Typed verification anchor inside `impl.Bind.verifiers`\n(`impl.symbol(...) | impl.file(...) | impl.label(...)`).",
         "oneOf": [
           {
             "additionalProperties": false,
@@ -11600,7 +11840,7 @@
       },
       "MultiOwnedFile": {
         "additionalProperties": false,
-        "description": "Production file matched by more than one component's `owns` globs.",
+        "description": "Production file matched by more than one component's `code` globs.",
         "properties": {
           "components": {
             "items": {

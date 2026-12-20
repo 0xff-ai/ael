@@ -866,7 +866,7 @@ import ael.impl
 import ael.ref
 
 ael.Component("core") { title = "Core", statement = "Core module." }
-impl.Bind(ref.component("core")) { owns = [impl.glob("src/**")] }
+impl.Bind(ref.component("core")) { code = [impl.glob("src/**")] }
 "#,
         );
         repo.write("src/lib.rs", "pub fn alpha() -> i32 { 1 }\n");

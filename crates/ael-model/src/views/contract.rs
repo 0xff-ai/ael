@@ -91,7 +91,7 @@ impl UnverifiedGap {
         let mut gaps = Vec::new();
         for key in subjects {
             if let Some(binding) = graph.impl_bindings.get(key) {
-                gaps.extend(binding.unverified.iter().map(|gap| Self {
+                gaps.extend(binding.gaps.iter().map(|gap| Self {
                     entity: key.to_string(),
                     reason: gap.reason.clone(),
                     partial: binding.has_verifiers(),

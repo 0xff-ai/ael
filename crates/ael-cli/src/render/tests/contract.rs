@@ -73,7 +73,7 @@ fn contract_verify_section_and_also_in_scope_cover_file_component_and_unowned_sc
 
     let (contract, md) = scope_contract(&mut eng, "loose/free.rs");
     assert!(contract.owners.is_empty());
-    assert!(md.contains("bind/unowned-file") && !md.contains("## Also in scope"));
+    assert!(md.contains("bind/unbound-file") && !md.contains("## Also in scope"));
 }
 
 #[test]
@@ -86,11 +86,11 @@ fn contract_of_a_non_code_check_file_lists_its_own_check() {
             "system.k",
             &kcl(r#"
 ael.Component("api") { title = "Fixture", statement = "API." }
-impl.Bind(ref.component("api")) { owns = [impl.glob("src/**")] }
+impl.Bind(ref.component("api")) { code = [impl.glob("src/**")] }
 ael.Operation(ref.component("api"), "serve") { title = "Fixture", statement = "Serve." }
 impl.Bind(ref.component("api").operation("serve")) {
     code = [impl.symbol("serve")]
-    verified_by = [impl.file("proofs/api.tla")]
+    verifiers = [impl.file("proofs/api.tla")]
 }
 "#),
         );

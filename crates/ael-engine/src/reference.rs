@@ -363,7 +363,7 @@ const fn category_summary(category: RuleCategory) -> &'static str {
             "Opt-in Security Pack trust-boundary, taint, and secret-isolation rules."
         }
         RuleCategory::Bind => {
-            "Static code-to-spec binding rules (`owns`, `code`, `verified_by`; `bind/unowned-file` is non-waivable)."
+            "Static code-to-spec binding rules (`code`, `verifiers`, `gaps`; `bind/unbound-file` is non-waivable)."
         }
         RuleCategory::Drift => {
             "Blocking changes to signatures, labels or verifiers. Only signature changes allow scoped waivers."

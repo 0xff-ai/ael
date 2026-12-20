@@ -32,7 +32,7 @@ const ACTIVE: Record<CoreEdgeRel, string> = {
   recovers: 'recovers',
   steps: 'steps through',
   motivated_by: 'motivated by',
-  governs: 'governs',
+  affects: 'affects',
   via: 'via',
   sides: 'weighs',
 };
@@ -54,7 +54,7 @@ const REL_ORDER: readonly string[] = [
   'preserves',
   'motivated_by',
   'assumes',
-  'governs',
+  'affects',
   'reads',
   'writes',
   'calls',
@@ -86,7 +86,7 @@ export interface RelGroup {
   id: string;
   dir: 'out' | 'in';
   rel: string;
-  /** Read from this entity: "reads", "governed by". */
+  /** Read from this entity: "reads", "affected by". */
   verb: string;
   /** Distinct entities on the other end, in kind order then id. */
   refs: EntityKey[];

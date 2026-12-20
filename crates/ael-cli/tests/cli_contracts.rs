@@ -18,10 +18,10 @@ ael.Component("api") { title = "API", statement = "Handles incoming requests.", 
 ael.Component("storage") { title = "Storage", statement = "Persists durable records." }
 ael.Invariant("isolated_storage") { title = "Isolated storage", statement = "API never imports storage directly.", scope = [ref.component("api")] }
 ael.Operation(ref.component("api"), "handle") { title = "Handle", statement = "Serve one API request.", preserves = [ref.invariant("isolated_storage")] }
-impl.Bind(ref.component("api")) { owns = [impl.glob("src/api*.rs"), impl.glob("src/lib.rs")] }
-impl.Bind(ref.component("storage")) { owns = [impl.glob("src/storage*.rs")] }
+impl.Bind(ref.component("api")) { code = [impl.glob("src/api*.rs"), impl.glob("src/lib.rs")] }
+impl.Bind(ref.component("storage")) { code = [impl.glob("src/storage*.rs")] }
 impl.Bind(ref.component("api").operation("handle")) { code = [impl.symbol("handle", file = "src/api.rs", purpose = "Request handler.")] }
-impl.Bind(ref.invariant("isolated_storage")) { verified_by = [impl.file("src/api.rs")] }
+impl.Bind(ref.invariant("isolated_storage")) { verifiers = [impl.file("src/api.rs")] }
 "#;
 
 const VIEWS_SPEC: &str = r#"ael.Interface("store") { title = "Store", statement = "Write records.", mechanism = "api" }
@@ -30,8 +30,8 @@ ael.Component("api") {
     title = "API", statement = "Handle requests."
     uses = [ael.Use(ref.component("storage")) { via = [ref.interface("store")], parts = [ref.component("storage").operation("list")] }]
 }
-impl.Bind(ref.component("storage")) { owns = [impl.glob("src/storage.rs")] }
-impl.Bind(ref.component("api")) { owns = [impl.glob("src/api.rs")] }
+impl.Bind(ref.component("storage")) { code = [impl.glob("src/storage.rs")] }
+impl.Bind(ref.component("api")) { code = [impl.glob("src/api.rs")] }
 ael.Operation(ref.component("storage"), "persist") { title = "Persist", statement = "Write." }
 ael.Operation(ref.component("storage"), "list") { title = "List", statement = "Read." }
 ael.Operation(ref.component("api"), "handle") {
@@ -141,7 +141,7 @@ fn check_json_contract() {
     let spec = Some((".ael/system.k", edited.as_str()));
     for (edit, args, exit, rule) in [
         (None, check, 0, None),
-        (orphan, check, 1, Some(Rule::BindUnownedFile)),
+        (orphan, check, 1, Some(Rule::BindUnboundFile)),
         (import, check, 1, Some(Rule::ArchForbiddenDep)),
         (spec, check, 3, Some(Rule::SpecReadonly)),
         (spec, allow, 0, None),

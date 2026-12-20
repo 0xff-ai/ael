@@ -495,7 +495,7 @@ define_entities! {
         spec: DecisionSpec,
         accessor: as_decision,
         layer: Reasoning,
-        fields: ["rejected_alternatives", "motivated_by", "governs", "assumes"],
+        fields: ["rejected_alternatives", "motivated_by", "affects", "assumes"],
     },
     Tradeoff {
         name: "tradeoff",
@@ -1729,7 +1729,7 @@ pub struct DecisionSpec {
     pub motivated_by: Vec<EntityKey>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     #[serde_as(deserialize_as = "DefaultOnNull")]
-    pub governs: Vec<EntityKey>,
+    pub affects: Vec<EntityKey>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     #[serde_as(deserialize_as = "DefaultOnNull")]
     pub assumes: Vec<AssumptionRef>,
@@ -1779,17 +1779,13 @@ pub struct ImplBinding {
     pub target: EntityKey,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     #[serde_as(deserialize_as = "DefaultOnNull")]
-    pub owns: Vec<GlobRef>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub packages: Option<Vec<String>>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    #[serde_as(deserialize_as = "DefaultOnNull")]
     pub code: Vec<CodeRef>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     #[serde_as(deserialize_as = "DefaultOnNull")]
-    pub verified_by: Vec<VerifierRef>,
+    pub verifiers: Vec<VerifierRef>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub unverified: Vec<Gap>,
+    #[serde_as(deserialize_as = "DefaultOnNull")]
+    pub gaps: Vec<Gap>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub loc: Option<SourceLoc>,
 }
@@ -1799,31 +1795,41 @@ pub struct ImplBinding {
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct MergedImplBinding {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub owns: Vec<String>,
-    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
-    pub own_purposes: BTreeMap<String, String>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub packages: Vec<String>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub code: Vec<CodeRef>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub verified_by: Vec<VerifierRef>,
+    pub verifiers: Vec<VerifierRef>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub unverified: Vec<Gap>,
+    pub gaps: Vec<Gap>,
 }
 
 impl MergedImplBinding {
-    /// True if at least one verifier (local or external) is attached via `impl.Bind.verified_by`.
+    /// True if at least one verifier (local or external) is attached via `impl.Bind.verifiers`.
     #[must_use]
     pub fn has_verifiers(&self) -> bool {
-        !self.verified_by.is_empty()
+        !self.verifiers.is_empty()
+    }
+
+    /// All territory glob references inside `impl.Bind.code`.
+    pub fn glob_refs(&self) -> impl Iterator<Item = &GlobRef> {
+        self.code.iter().filter_map(|item| match item {
+            CodeRef::Glob(glob) => Some(glob),
+            _ => None,
+        })
+    }
+
+    /// All external package references inside `impl.Bind.code`.
+    pub fn package_refs(&self) -> impl Iterator<Item = &PackageRef> {
+        self.code.iter().filter_map(|item| match item {
+            CodeRef::Package(package) => Some(package),
+            _ => None,
+        })
     }
 
     /// All symbol references inside `impl.Bind.code`.
     pub fn symbol_refs(&self) -> impl Iterator<Item = &SymbolRef> {
         self.code.iter().filter_map(|item| match item {
             CodeRef::Symbol(sym) => Some(sym),
-            CodeRef::File(_) | CodeRef::Label(_) => None,
+            _ => None,
         })
     }
 
@@ -1831,7 +1837,7 @@ impl MergedImplBinding {
     pub fn file_refs(&self) -> impl Iterator<Item = &FileRef> {
         self.code.iter().filter_map(|item| match item {
             CodeRef::File(file) => Some(file),
-            CodeRef::Symbol(_) | CodeRef::Label(_) => None,
+            _ => None,
         })
     }
 
@@ -1839,16 +1845,16 @@ impl MergedImplBinding {
     pub fn code_label_refs(&self) -> impl Iterator<Item = &LabelRef> {
         self.code.iter().filter_map(|item| match item {
             CodeRef::Label(label) => Some(label),
-            CodeRef::Symbol(_) | CodeRef::File(_) => None,
+            _ => None,
         })
     }
 
-    /// All `@ael-label` references across both `impl.Bind.code` and `impl.Bind.verified_by` (deduplicated).
+    /// All `@ael-label` references across both `impl.Bind.code` and `impl.Bind.verifiers` (deduplicated).
     #[must_use]
     pub fn all_label_refs(&self) -> Vec<&LabelRef> {
         let mut labels: Vec<&LabelRef> = self
             .code_label_refs()
-            .chain(self.verified_by.iter().filter_map(|item| match item {
+            .chain(self.verifiers.iter().filter_map(|item| match item {
                 VerifierRef::Label(label) => Some(label),
                 VerifierRef::Symbol(_) | VerifierRef::File(_) => None,
             }))
@@ -1858,11 +1864,11 @@ impl MergedImplBinding {
         labels
     }
 
-    /// Flatten `impl.Bind.verified_by` into normalized [`VerifierAnchor`] descriptors for reporting,
+    /// Flatten `impl.Bind.verifiers` into normalized [`VerifierAnchor`] descriptors for reporting,
     /// rendering, and verifier listings.
     #[must_use]
     pub fn verifier_anchors(&self) -> Vec<VerifierAnchor> {
-        self.verified_by
+        self.verifiers
             .iter()
             .map(VerifierRef::to_verifier_anchor)
             .collect()
@@ -2261,7 +2267,7 @@ impl Entity {
             }
             EntityBody::Decision(d) => {
                 push_keys(&mut refs, EdgeRel::MotivatedBy, &d.motivated_by);
-                push_keys(&mut refs, EdgeRel::Governs, &d.governs);
+                push_keys(&mut refs, EdgeRel::Affects, &d.affects);
                 push_typed(&mut refs, EdgeRel::Assumes, &d.assumes);
             }
             EntityBody::Tradeoff(t) => {

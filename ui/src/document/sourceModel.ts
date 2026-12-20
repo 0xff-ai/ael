@@ -79,13 +79,13 @@ const LABEL = '@ael-label ';
 /** The symbol name an anchor string ends with: `src/pager.c#Pager` names `Pager`. */
 const anchorName = (anchor: string): string => anchor.slice(anchor.lastIndexOf('#') + 1);
 
-/** Whether `entity` binds `name` in `file` as a verifier (`impl.Bind.verified_by`), not as code. */
+/** Whether `entity` binds `name` in `file` as a verifier (`impl.Bind.verifiers`), not as code. */
 function bindsVerifier(
   detail: Pick<ShowEntityDetail, 'impl_binding'> | undefined,
   file: string,
   name: string,
 ): boolean {
-  return (detail?.impl_binding?.verified_by ?? []).some(
+  return (detail?.impl_binding?.verifiers ?? []).some(
     (c) =>
       (c.kind === 'symbol' &&
         (c.name === name || c.name.endsWith(`::${name}`)) &&
@@ -100,7 +100,7 @@ const byPlace = (a: SourceAnchor, b: SourceAnchor) =>
 /**
  * The anchors bound into `file`: the engine's resolved anchors there, then any symbol the edit
  * contract anchors that they leave out (one per entity). A label anchor is a `label`; a pin, or
- * a binding under `verified_by`, makes a `verifier`; everything else is `code`.
+ * a binding under `verifiers`, makes a `verifier`; everything else is `code`.
  */
 export function sourceAnchors(
   file: string,

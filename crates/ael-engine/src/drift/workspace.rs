@@ -165,7 +165,7 @@ impl<'a> CodeDriftComparer<'a> {
         let has_labels = self.after.graph().impl_bindings.values().any(|binding| {
             binding.code_label_refs().next().is_some()
                 || binding
-                    .verified_by
+                    .verifiers
                     .iter()
                     .any(|check| matches!(check, ael_model::VerifierRef::Label(_)))
         });
@@ -333,7 +333,7 @@ impl ForbiddenBoundary {
             .iter()
             .flat_map(|target| graph.incoming(target))
             .filter(|edge| {
-                matches!(edge.rel, EdgeRel::Governs | EdgeRel::MotivatedBy)
+                matches!(edge.rel, EdgeRel::Affects | EdgeRel::MotivatedBy)
                     && edge.src.kind == EntityKind::Decision
             })
             .map(|edge| &edge.src)
@@ -347,7 +347,7 @@ impl ForbiddenBoundary {
                     .incoming(&self.origin.entry.key())
                     .iter()
                     .filter(|edge| {
-                        edge.rel == EdgeRel::Governs && edge.src.kind == EntityKind::Decision
+                        edge.rel == EdgeRel::Affects && edge.src.kind == EntityKind::Decision
                     })
                     .filter(|edge| {
                         graph.outgoing(&edge.src).iter().any(|motivation| {
@@ -408,7 +408,7 @@ impl<'a> ForbiddenHit<'a> {
 
 fn unowned_asset(file: &str, prefix: &str) -> Diagnostic {
     Diagnostic::new(
-        Rule::BindUnownedFile,
+        Rule::BindUnboundFile,
         format!("{prefix}tracked asset file `{file}` has no component ownership glob (matched `[ael] track_assets` in `.ael/kcl.mod`)"),
     ).with_loc(Some(SourceLoc { file: PathBuf::from(file), line: 1 }))
 }
@@ -590,7 +590,7 @@ impl BoundWorkspace<'_> {
                     )
                 };
                 diagnostics.push(
-                    Diagnostic::new(Rule::BindUnownedFile, message).with_loc(Some(SourceLoc {
+                    Diagnostic::new(Rule::BindUnboundFile, message).with_loc(Some(SourceLoc {
                         file: PathBuf::from(file),
                         line: 1,
                     })),

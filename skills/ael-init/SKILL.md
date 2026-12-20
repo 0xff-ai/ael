@@ -22,20 +22,20 @@ For questions, audits, PR reviews and proposals, leave all files untouched acros
 
    Files form one graph via `ref.*` IDs and may import `ael*` and `ext.*`, never sibling subsystems.
 
-**Without source files**, model the agreed brief. Skip `owns` globs, import analysis and `ael vet`. Create no placeholder code or tests.
+**Without source files**, model the agreed brief. Skip ownership globs, import analysis and `ael vet`. Create no placeholder code or tests.
 
-4. **Architecture.** Write a `Component` per responsibility. In `.ael/kcl.mod`, use `[ael] ignore` for vendored, generated and fixture paths. Matching tests stay indexed for `verified_by`. Use repo-relative globs with `/` even on Windows. Give each indexed production file one meaningful owner via `impl.Bind` and `owns` globs. Logical parents need no globs.
+4. **Architecture.** Write a `Component` per responsibility. In `.ael/kcl.mod`, use `[ael] ignore` for vendored, generated and fixture paths. Matching tests stay indexed for `verifiers`. Use repo-relative globs with `/` even on Windows. Give each indexed production file one meaningful owner via `impl.Bind` and `code` globs. Logical parents need no globs.
 5. **Challenge the split.** Run `ael vet` immediately. Compare ownership with live imports and Git co-change. Redraw mistaken splits before declaring `uses` so accidental coupling stays visible. A one-way import alone cannot justify `forbids`. Supply a `reason` or a `per` decision, and check whether leaf foundation components intentionally forbid upward imports into application or runtime layers (especially where umbrella headers or flat packages make reverse edges easy). Add an `Interface` or `State` where a contract or lifecycle matters.
 
    On large repos, vet `.ael/system.k` ownership first, then coordinate authoring and IDs while available subagents conduct parallel read-only subsystem research.
 
 6. **Intent.** Use `Requirement` for external capabilities, `Constraint` for hard boundaries and `Invariant` for properties that must always hold. Give each invariant a `scope` and an entity in scope that `preserves` it.
 7. **Behavior.** Model boundary entry points as `Operation`s and paths where order or failure matters as `Flow`s. Who may write? When is success safe to report? What survives failure? Can callers retry? Use typed fields such as `reads`, `writes`, `calls`, `errors` and `when`, and declare `effects = { forbids = ["blocking", "io"] }` on event-loop, async or latency-critical hot paths where those effects would regress callers.
-8. **Reasoning.** Record each consequential `Decision` with `governs`, rationale and documented alternatives. State unverified premises as `Assumption`s. Leave unsourced reasons open.
+8. **Reasoning.** Record each consequential `Decision` with `affects`, rationale and documented alternatives. State unverified premises as `Assumption`s. Leave unsourced reasons open.
 
 **Without source files**, run `ael check --strict </dev/null` without bindings or a pin file. Resolve graph errors and warnings, leaving `spec/readonly` for human acceptance. Report deferred bindings and unavailable tests, then skip to step 11.
 
-9. **Bind.** Find anchors with `ael scan --path <file> --anchors`. Read each test's assertions. What broken implementation would still pass? Keep `verified_by` for partial proof and name the missed regression in `unverified`. Omit the verifier only if it proves none of the claim.
+9. **Bind.** Find anchors with `ael scan --path <file> --anchors`. Read each test's assertions. What broken implementation would still pass? Keep `verifiers` for partial proof and name the missed regression in `gaps`. Omit the verifier only if it proves none of the claim.
 
 ## Verify and read back
 
@@ -62,7 +62,7 @@ ael.Decision("validate_in_ledger") {
     title = "Validate in the ledger"
     statement = "Balance validation lives in the ledger, so every transport passes through it."
     rationale = "The next entry point would bypass a check in the API layer."
-    governs = [ref.component("ledger")]
+    affects = [ref.component("ledger")]
     rejected_alternatives = {validate_in_api = "Each transport would repeat the check."}
 }
 
@@ -85,12 +85,12 @@ ael.Operation(ref.component("ledger"), "post_entry") {
     satisfies = [ref.requirement("balanced_postings")]
 }
 
-impl.Bind(ref.component("api")) {owns = [impl.glob("src/api/**")]}
-impl.Bind(ref.component("ledger")) {owns = [impl.glob("src/ledger/**")]}
+impl.Bind(ref.component("api")) {code = [impl.glob("src/api/**")]}
+impl.Bind(ref.component("ledger")) {code = [impl.glob("src/ledger/**")]}
 impl.Bind(ref.component("ledger").operation("post_entry")) {
     code = [impl.symbol("post_entry")]
-    verified_by = [impl.symbol("rejects_unbalanced_entry")]
-    unverified = [impl.Gap {reason = "No test reads the log after a rejection, so a partial write would pass."}]
+    verifiers = [impl.symbol("rejects_unbalanced_entry")]
+    gaps = [impl.Gap {reason = "No test reads the log after a rejection, so a partial write would pass."}]
 }
 ```
 

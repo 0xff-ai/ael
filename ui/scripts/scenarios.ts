@@ -111,7 +111,7 @@ const serverSources: Step[] = [
   {
     op: 'write',
     file: '.ael/ownership.k',
-    text: 'import ael.impl\nimport ael.ref\n\nimpl.Bind(ref.component("command_table")) {\n    owns = [impl.glob("src/server.c")]\n}\n',
+    text: 'import ael.impl\nimport ael.ref\n\nimpl.Bind(ref.component("command_table")) {\n    code = [impl.glob("src/server.c")]\n}\n',
   },
 ];
 
@@ -409,7 +409,7 @@ security.Label(ref.component("keyspace").state("keyspace")) {
     expect: (o) => {
       const anchors = o[`context-${fixtureName(KEY_WRITE_CMD)}`].resolved_anchors ?? [];
       return [
-        ...wantRules(o, ['bind/unowned-file', 'bind/broken-anchor', 'drift/signature-changed']),
+        ...wantRules(o, ['bind/unbound-file', 'bind/broken-anchor', 'drift/signature-changed']),
         ...(anchors.some((a: Json) => a.dirty) ? [] : ['context has no dirty resolved anchor']),
         ...(anchors.some((a: Json) => !a.dirty) ? [] : ['context has no clean resolved anchor']),
       ];
@@ -570,8 +570,8 @@ ael.Flow("bgsave_snapshot") {
       {
         op: 'replace',
         file: '.ael/intent.k',
-        from: 'verified_by = [impl.symbol("aof::test_aof_always_durable")]',
-        to: 'verified_by = [impl.file("tests/integration/aof.tcl")]',
+        from: 'verifiers = [impl.symbol("aof::test_aof_always_durable")]',
+        to: 'verifiers = [impl.file("tests/integration/aof.tcl")]',
       },
       pin,
       { op: 'commit', message: 'bind the aof durability verifier and pin it' },
@@ -634,7 +634,7 @@ ael.Measure("command_latency_p99") {
       {
         op: 'write',
         file: '.ael/ownership.k',
-        text: 'import ael.impl\nimport ael.ref\n\nimpl.Bind(ref.component("os_kernel")) {\n    owns = [impl.glob("src/kernel/**")]\n}\n',
+        text: 'import ael.impl\nimport ael.ref\n\nimpl.Bind(ref.component("os_kernel")) {\n    code = [impl.glob("src/kernel/**")]\n}\n',
       },
       check,
     ],

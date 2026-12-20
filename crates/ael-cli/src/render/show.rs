@@ -48,30 +48,20 @@ pub fn show(report: &ShowReport) -> String {
                     }
                 }
                 if let Some(bind) = &detail.impl_binding {
-                    if !bind.owns.is_empty()
-                        && let Ok(encoded) = serde_json::to_string(&bind.owns)
-                    {
-                        let _ = writeln!(out, "impl.owns: {encoded}");
-                    }
-                    if !bind.packages.is_empty()
-                        && let Ok(encoded) = serde_json::to_string(&bind.packages)
-                    {
-                        let _ = writeln!(out, "impl.packages: {encoded}");
-                    }
                     if !bind.code.is_empty()
                         && let Ok(encoded) = serde_json::to_string(&bind.code)
                     {
                         let _ = writeln!(out, "impl.code: {encoded}");
                     }
-                    if !bind.verified_by.is_empty()
-                        && let Ok(encoded) = serde_json::to_string(&bind.verified_by)
+                    if !bind.verifiers.is_empty()
+                        && let Ok(encoded) = serde_json::to_string(&bind.verifiers)
                     {
-                        let _ = writeln!(out, "impl.verified_by: {encoded}");
+                        let _ = writeln!(out, "impl.verifiers: {encoded}");
                     }
-                    if !bind.unverified.is_empty()
-                        && let Ok(encoded) = serde_json::to_string(&bind.unverified)
+                    if !bind.gaps.is_empty()
+                        && let Ok(encoded) = serde_json::to_string(&bind.gaps)
                     {
-                        let _ = writeln!(out, "impl.unverified: {encoded}");
+                        let _ = writeln!(out, "impl.gaps: {encoded}");
                     }
                 }
                 if let Some(sec) = &detail.security_binding {

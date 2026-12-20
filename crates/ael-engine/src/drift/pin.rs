@@ -342,7 +342,10 @@ impl<'a> PinVerifier<'a> {
             let entity_key = &entity.key;
             let pinned = pin.entities.get(entity_key);
 
-            if entity_key.kind.is_anchorable() && has_source {
+            if entity_key.kind.is_anchorable()
+                && entity_key.kind != EntityKind::Component
+                && has_source
+            {
                 for sym in graph.symbol_refs(entity_key) {
                     let (AnchorResolution::Unique(span), _) =
                         self.bound.resolve_symbol_for(entity_key, sym)
@@ -811,7 +814,10 @@ impl BoundWorkspace<'_> {
         for entity in graph.entities.values() {
             let mut entry = PinnedEntity::default();
 
-            if entity.key.kind.is_anchorable() && index.has_source() {
+            if entity.key.kind.is_anchorable()
+                && entity.key.kind != EntityKind::Component
+                && index.has_source()
+            {
                 for sym in graph.symbol_refs(&entity.key) {
                     if let (AnchorResolution::Unique(span), _) =
                         self.resolve_symbol_for(&entity.key, sym)
@@ -911,7 +917,7 @@ impl BoundWorkspace<'_> {
             .chain(invariants)
             .flat_map(|key| graph.incoming(key))
             .filter(|edge| {
-                (edge.rel == EdgeRel::Governs
+                (edge.rel == EdgeRel::Affects
                     || (edge.rel == EdgeRel::MotivatedBy && edge.dst.kind == EntityKind::Invariant))
                     && edge.src.kind == EntityKind::Decision
             })
@@ -938,7 +944,7 @@ ael.Component("api") { title = "API", statement = "Serves requests." }
 ael.Invariant("safe") {
     category = "safety", title = "Safe", statement = "Safe.", scope = [ref.component("api")]
 }
-impl.Bind(ref.invariant("safe")) { verified_by = [impl.file("proof.txt")] }
+impl.Bind(ref.invariant("safe")) { verifiers = [impl.file("proof.txt")] }
 "#),
             )
             .write("proof.txt", "original");

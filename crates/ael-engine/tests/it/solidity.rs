@@ -29,14 +29,14 @@ ael.Component("oz") { title="Oz", statement="Contracts", external=True }
 ael.Component("forge") { title="Forge", statement="Test", external=True }
 ael.Operation(ref.component("core"),"deposit") { title="Deposit", statement="Deposit", preserves=[ref.invariant("owner")] }
 ael.Invariant("owner") { title="Owner", category="safety", statement="Owner only", scope=[ref.component("core").operation("deposit")] }
-impl.Bind(ref.component("core")) { owns=[impl.glob("src/core/**")] }
-impl.Bind(ref.component("app")) { owns=[impl.glob("src/app/**")] }
-impl.Bind(ref.component("oz")) { packages=["@openzeppelin/contracts"] }
-impl.Bind(ref.component("forge")) { packages=["forge-std"] }
+impl.Bind(ref.component("core")) { code = [impl.glob("src/core/**")] }
+impl.Bind(ref.component("app")) { code = [impl.glob("src/app/**")] }
+impl.Bind(ref.component("oz")) { code = [impl.package("@openzeppelin/contracts")] }
+impl.Bind(ref.component("forge")) { code = [impl.package("forge-std")] }
 impl.Bind(ref.component("core").operation("deposit")) {
     code=[impl.symbol(name,file="src/core/Vault.sol") for name in ["Vault::deposit","Vault.deposit","Vault::onlyOwner","Vault::Deposit"]]
 }
-impl.Bind(ref.invariant("owner")) { verified_by=[impl.symbol("VaultTest::test_Deposit",file="test/Vault.t.sol")] }
+impl.Bind(ref.invariant("owner")) { verifiers=[impl.symbol("VaultTest::test_Deposit",file="test/Vault.t.sol")] }
 "#);
     let vault = r#"interface IVault { function deposit(uint256 n) external; }
 contract Vault is IVault {
@@ -64,7 +64,7 @@ contract Vault is IVault {
     let mut e = open_engine(&r);
     let clean = e.check(&Default::default())?;
     assert_eq!(clean.error_count(), 0, "{clean:?}");
-    for rule in [BindUnownedFile, BindBrokenAnchor, BindMissingVerifier] {
+    for rule in [BindUnboundFile, BindBrokenAnchor, BindMissingVerifier] {
         assert_no_rule(clean.diagnostics(), rule, test);
     }
     let ev = clean.evaluated().unwrap();
@@ -191,19 +191,22 @@ fn boundaries(
     let mut spec = kcl(r#"
 ael.Component("core") { title="Core", statement="Core" }
 ael.Component("app") { title="App", statement="App", forbids=[ref.component(n) for n in ["core","hardhat","npm","sub","alias","forge","solmate","uni"]] }
-impl.Bind(ref.component("core")) { owns=[impl.glob("packages/core/**")] }
-impl.Bind(ref.component("app")) { owns=[impl.glob("packages/app/contracts/**"),impl.glob("src/core/**")] }
+impl.Bind(ref.component("core")) { code = [impl.glob("packages/core/**")] }
+impl.Bind(ref.component("app")) { code = [impl.glob("packages/app/contracts/**"),impl.glob("src/core/**")] }
 "#);
     let deps = "hardhat:hardhat npm:@openzeppelin/contracts sub:openzeppelin-contracts alias:@oz-alias forge:forge-std solmate:solmate-6.0 uni:v3-core";
     for dep in deps.split_whitespace() {
         let (id, pkg) = dep.split_once(':').unwrap();
         let names = match (installed, id) {
-            (true, "sub") => "'@openzeppelin/contracts','openzeppelin-contracts'".into(),
-            (true, "npm") => "'unused'".into(),
-            _ => format!("'{pkg}'"),
+            (true, "sub") => {
+                "impl.package('@openzeppelin/contracts'), impl.package('openzeppelin-contracts')"
+                    .into()
+            }
+            (true, "npm") => "impl.package('unused')".into(),
+            _ => format!("impl.package('{pkg}')"),
         };
         spec += &format!(
-            "\nael.Component('{id}') {{ title='{id}', statement='External', external=True }}\nimpl.Bind(ref.component('{id}')) {{ packages=[{names}] }}\n"
+            "\nael.Component('{id}') {{ title='{id}', statement='External', external=True }}\nimpl.Bind(ref.component('{id}')) {{ code=[{names}] }}\n"
         );
     }
 
@@ -238,7 +241,7 @@ impl.Bind(ref.component("app")) { owns=[impl.glob("packages/app/contracts/**"),i
     }
     let mut e = open_engine(&r);
     let check = e.check(&Default::default())?;
-    assert_no_rule(check.diagnostics(), BindUnownedFile, caller);
+    assert_no_rule(check.diagnostics(), BindUnboundFile, caller);
     let targets = expected.split_whitespace().map(|id| (caller, id));
     edges(&check, &targets.collect::<Vec<_>>());
     if maps.is_empty() {

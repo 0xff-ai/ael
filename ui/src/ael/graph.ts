@@ -52,7 +52,7 @@ export const buildGraph = (r: GraphReport): Graph => {
 /** Entities with code or verifiers to anchor: the only ones with resolved anchors. */
 export const anchoredKeys = (graph: Graph): string[] =>
   graph.all.flatMap((d) =>
-    (d.impl_binding?.code?.length ?? 0) + (d.impl_binding?.verified_by?.length ?? 0) > 0
+    (d.impl_binding?.code?.length ?? 0) + (d.impl_binding?.verifiers?.length ?? 0) > 0
       ? [keyOf(d.entity.key)]
       : [],
   );

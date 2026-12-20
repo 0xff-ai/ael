@@ -49,7 +49,7 @@ ael.Operation(ref.component("ael_engine"), "refresh_inputs") {
 
 impl.Bind(ref.component("ael_engine").operation("refresh_inputs")) {
     code = [impl.symbol("Engine::refresh_if_stale")]
-    verified_by = [impl.symbol("split_invalidation_reloads_only_stale_layers")]
+    verifiers = [impl.symbol("split_invalidation_reloads_only_stale_layers")]
 }
 
 ael.Invariant("protected_spec") {
@@ -61,13 +61,13 @@ ael.Invariant("protected_spec") {
 }
 
 impl.Bind(ref.invariant("protected_spec")) {
-    verified_by = [
+    verifiers = [
         impl.symbol("spec_changes_against_a_base_with_ael_need_acceptance")
         impl.symbol("accepting_a_spec_change_downgrades_nothing_else")
         impl.symbol("spec_is_writable_when_the_base_has_no_ael")
         impl.symbol("readonly_spec_cannot_be_bypassed_by_git_index_flags_or_untracked_config")
     ]
-    unverified = [impl.Gap {reason = "A branch moving between the protection and drift stages is outside these single-revision cases."}]
+    gaps = [impl.Gap {reason = "A branch moving between the protection and drift stages is outside these single-revision cases."}]
 }
 
 ael.State(ref.component("ael_engine"), "pins") {
@@ -109,13 +109,13 @@ impl.Bind(ref.component("ael_engine").operation("run_check")) {
         impl.symbol("BoundWorkspace::verify_code_detailed")
         impl.symbol("BoundWorkspace::verify_pins")
     ]
-    verified_by = [
+    verifiers = [
         impl.symbol("readonly_spec_base_catches_committed_signature_drift_as_error")
         impl.symbol("incremental_check_counts_known_findings_without_failing")
         impl.symbol("warm_baseline_check_invalidates_when_a_change_base_ref_moves")
         impl.symbol("cross_crate_rust_workspace_imports_trigger_arch_forbidden_dep_with_forbid_detail")
     ]
-    unverified = [impl.Gap {reason = "These fixtures do not compare all diagnostics for a cold and a reused session after concurrent source and spec edits."}]
+    gaps = [impl.Gap {reason = "These fixtures do not compare all diagnostics for a cold and a reused session after concurrent source and spec edits."}]
 }
 
 ael.Operation(ref.component("ael_engine"), "evaluate_changes") {
@@ -127,8 +127,8 @@ ael.Operation(ref.component("ael_engine"), "evaluate_changes") {
 
 impl.Bind(ref.component("ael_engine").operation("evaluate_changes")) {
     code = [impl.symbol("evaluate_changes_with_base_loader")]
-    verified_by = [impl.symbol("engine_check_evaluates_active_change_freeze_and_waivers_end_to_end")]
-    unverified = [impl.Gap {reason = "Waiving one rule while retaining another does not exercise overlapping waivers on several migrations."}]
+    verifiers = [impl.symbol("engine_check_evaluates_active_change_freeze_and_waivers_end_to_end")]
+    gaps = [impl.Gap {reason = "Waiving one rule while retaining another does not exercise overlapping waivers on several migrations."}]
 }
 
 ael.Flow("check_pipeline") {
@@ -153,8 +153,8 @@ ael.Invariant("pin_preflight") {
 }
 
 impl.Bind(ref.invariant("pin_preflight")) {
-    verified_by = [impl.symbol("refused_pin_exits_1_and_leaves_the_pin_alone")]
-    unverified = [impl.Gap {reason = "The fixture compares bytes after compiler and anchor failures but omits a missing verifier."}]
+    verifiers = [impl.symbol("refused_pin_exits_1_and_leaves_the_pin_alone")]
+    gaps = [impl.Gap {reason = "The fixture compares bytes after compiler and anchor failures but omits a missing verifier."}]
 }
 
 ael.Operation(ref.component("ael_engine"), "record_pins") {
@@ -181,9 +181,9 @@ impl.Bind(ref.component("ael_engine").operation("record_pins")) {
         impl.symbol("BoundWorkspace::compute_pins")
         impl.symbol("SpecDir::write_pins")
     ]
-    verified_by = [
+    verifiers = [
         impl.symbol("shared_symbol_body_edit_passes_signature_drift_dedups_and_pin_preflight")
         impl.symbol("pin_records_signatures_verifiers_and_labels_but_no_code_bodies_or_files")
     ]
-    unverified = [impl.Gap {reason = "An interrupted replacement or two simultaneous writers could escape these sequential tests."}]
+    gaps = [impl.Gap {reason = "An interrupted replacement or two simultaneous writers could escape these sequential tests."}]
 }

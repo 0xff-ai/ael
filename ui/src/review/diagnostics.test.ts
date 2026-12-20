@@ -58,7 +58,7 @@ describe('ruleGroup', () => {
   it('keeps differing fixes on each finding', () => {
     const drift = findings('scenarios/drift/check.json');
     const two = drift.filter(
-      (d) => d.rule === 'bind/unowned-file' || d.rule === 'drift/signature-changed',
+      (d) => d.rule === 'bind/unbound-file' || d.rule === 'drift/signature-changed',
     );
     const group = ruleGroup(two);
     expect(group.fix).toBeUndefined();

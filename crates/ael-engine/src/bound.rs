@@ -77,7 +77,7 @@ impl<'a> AnchorResolution<'a> {
         (resolution, matches)
     }
 
-    /// Structurally resolve a verification [`SymbolRef`] (`impl.Bind.verified_by`) repo-wide to a
+    /// Structurally resolve a verification [`SymbolRef`] (`impl.Bind.verifiers`) repo-wide to a
     /// unique callable declaration (`Function` or `Method`), classifying `Missing`, `Unique`,
     /// or `Ambiguous`.
     #[must_use]
@@ -151,57 +151,10 @@ impl ImportPrecedence {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum BindingScope {
-    Module(usize),
-    Concrete,
-    Both { module_specificity: usize },
-}
-
-impl BindingScope {
-    fn insert_module(map: &mut BTreeMap<EntityKey, Self>, key: EntityKey, spec: usize) {
-        map.entry(key)
-            .and_modify(|scope| {
-                *scope = match *scope {
-                    Self::Module(prev) => Self::Module(prev.max(spec)),
-                    Self::Concrete => Self::Both {
-                        module_specificity: spec,
-                    },
-                    Self::Both { module_specificity } => Self::Both {
-                        module_specificity: module_specificity.max(spec),
-                    },
-                };
-            })
-            .or_insert(Self::Module(spec));
-    }
-
-    fn insert_concrete(map: &mut BTreeMap<EntityKey, Self>, key: EntityKey) {
-        map.entry(key)
-            .and_modify(|scope| {
-                *scope = match *scope {
-                    Self::Concrete => Self::Concrete,
-                    Self::Module(spec) => Self::Both {
-                        module_specificity: spec,
-                    },
-                    Self::Both { module_specificity } => Self::Both { module_specificity },
-                };
-            })
-            .or_insert(Self::Concrete);
-    }
-
-    const fn is_concrete(self) -> bool {
-        matches!(self, Self::Concrete | Self::Both { .. })
-    }
-
-    const fn module_specificity(self) -> Option<usize> {
-        match self {
-            Self::Module(s)
-            | Self::Both {
-                module_specificity: s,
-            } => Some(s),
-            Self::Concrete => None,
-        }
-    }
+fn insert_scope(map: &mut BTreeMap<EntityKey, usize>, key: EntityKey, spec: usize) {
+    map.entry(key)
+        .and_modify(|existing| *existing = (*existing).max(spec))
+        .or_insert(spec);
 }
 
 /// Ownership tables depend on the graph and production paths. Source edits that preserve
@@ -209,7 +162,7 @@ impl BindingScope {
 #[derive(Debug, Clone)]
 pub(crate) struct ComponentOwnership {
     globs: Vec<(EntityKey, usize, CompiledGlobSet)>,
-    scopes: BTreeMap<String, BTreeMap<EntityKey, BindingScope>>,
+    scopes: BTreeMap<String, BTreeMap<EntityKey, usize>>,
     component_files: BTreeMap<EntityKey, BTreeSet<String>>,
     all_globs_match: bool,
 }
@@ -224,11 +177,11 @@ impl ComponentOwnership {
         let globs: Vec<_> = components
             .iter()
             .flat_map(|&key| {
-                graph.owned_globs(key).iter().map(|pattern| {
+                graph.owned_globs(key).into_iter().map(move |pattern| {
                     (
                         key.clone(),
                         glob_specificity(pattern),
-                        CompiledGlobSet::compile(std::slice::from_ref(pattern)),
+                        CompiledGlobSet::compile(&[pattern.to_owned()]),
                     )
                 })
             })
@@ -243,7 +196,7 @@ impl ComponentOwnership {
                 if glob.is_match(file) {
                     matched[position] = true;
                     direct_files.entry(key).or_default().insert(file.to_owned());
-                    BindingScope::insert_module(&mut owners, key.clone(), *specificity);
+                    insert_scope(&mut owners, key.clone(), *specificity);
                 }
             }
             scopes.insert(file.to_owned(), owners);
@@ -271,11 +224,11 @@ impl ComponentOwnership {
         }
     }
 
-    fn glob_scopes(&self, path: &str) -> BTreeMap<EntityKey, BindingScope> {
+    fn glob_scopes(&self, path: &str) -> BTreeMap<EntityKey, usize> {
         let mut scopes = BTreeMap::new();
         for (key, specificity, glob) in &self.globs {
             if glob.is_match(path) {
-                BindingScope::insert_module(&mut scopes, key.clone(), *specificity);
+                insert_scope(&mut scopes, key.clone(), *specificity);
             }
         }
         scopes
@@ -305,7 +258,6 @@ pub struct BoundWorkspace<'a> {
     pub(crate) snapshot: Arc<SourceSnapshot>,
     concrete_bindings: BTreeMap<&'a SymbolSpan, SymbolBindings<'a>>,
     file_bindings: BTreeMap<Cow<'a, str>, FileBindings<'a>>,
-    concrete_file_scopes: BTreeMap<&'a str, BTreeMap<EntityKey, BindingScope>>,
     symbol_anchors_resolve: bool,
 }
 
@@ -401,7 +353,6 @@ impl<'a> BoundWorkspace<'a> {
     ) -> Self {
         let mut concrete_bindings = BTreeMap::<&SymbolSpan, SymbolBindings>::new();
         let mut file_bindings = BTreeMap::<_, FileBindings>::new();
-        let mut concrete_file_scopes = BTreeMap::<&str, BTreeMap<EntityKey, BindingScope>>::new();
         let mut symbol_anchors_resolve = true;
         let empty_files = BTreeSet::new();
         for entity in graph
@@ -448,18 +399,6 @@ impl<'a> BoundWorkspace<'a> {
                     .entry(span)
                     .or_default()
                     .bind(&entity.key, sym.purpose.as_deref());
-                if let Some(cmp_key) = owning_cmp {
-                    let file = span.file.as_str();
-                    let scopes = ownership.scopes.get(file);
-                    // A cross-file anchor cannot reassign ownership established by a glob.
-                    if scopes.is_none_or(|scopes| scopes.is_empty() || scopes.contains_key(cmp_key))
-                    {
-                        let scopes = concrete_file_scopes
-                            .entry(file)
-                            .or_insert_with(|| scopes.cloned().unwrap_or_default());
-                        BindingScope::insert_concrete(scopes, cmp_key.clone());
-                    }
-                }
             }
         }
 
@@ -472,7 +411,6 @@ impl<'a> BoundWorkspace<'a> {
             snapshot,
             concrete_bindings,
             file_bindings,
-            concrete_file_scopes,
             symbol_anchors_resolve,
         }
     }
@@ -556,7 +494,7 @@ impl<'a> BoundWorkspace<'a> {
         self.repo_root.map(SpecDir::new)
     }
 
-    /// Memoized owned files for `cmp_key` (inheriting from `parent` when `owns` is empty).
+    /// Memoized owned files for `cmp_key` (inheriting from `parent` when `code` globs are empty).
     #[must_use]
     pub fn owned_files_for_component(&self, cmp_key: &EntityKey) -> &BTreeSet<String> {
         self.ownership.component_files(cmp_key)
@@ -593,7 +531,7 @@ impl<'a> BoundWorkspace<'a> {
         AnchorResolution::resolve_scoped_ref(self.index, owned_files, sym)
     }
 
-    /// Resolve a verification [`SymbolRef`] (`impl.Bind.verified_by`) repo-wide.
+    /// Resolve a verification [`SymbolRef`] (`impl.Bind.verifiers`) repo-wide.
     #[must_use]
     pub fn resolve_verification_symbol(
         &self,
@@ -656,7 +594,7 @@ impl<'a> BoundWorkspace<'a> {
             .flat_map(|binding| {
                 binding
                     .file_refs()
-                    .chain(binding.verified_by.iter().filter_map(|check| {
+                    .chain(binding.verifiers.iter().filter_map(|check| {
                         if let VerifierRef::File(file) = check {
                             Some(file)
                         } else {
@@ -736,15 +674,12 @@ impl<'a> BoundWorkspace<'a> {
             .collect()
     }
 
-    fn scopes_for_path(&self, path: &str) -> Cow<'_, BTreeMap<EntityKey, BindingScope>> {
+    fn scopes_for_path(&self, path: &str) -> Cow<'_, BTreeMap<EntityKey, usize>> {
         let norm = normalize_repo_path(path);
-        self.concrete_file_scopes
-            .get(norm.as_ref())
-            .or_else(|| self.ownership.scopes.get(norm.as_ref()))
-            .map_or_else(
-                || Cow::Owned(self.ownership.glob_scopes(norm.as_ref())),
-                Cow::Borrowed,
-            )
+        self.ownership.scopes.get(norm.as_ref()).map_or_else(
+            || Cow::Owned(self.ownership.glob_scopes(norm.as_ref())),
+            Cow::Borrowed,
+        )
     }
 
     /// All components owning a repository-relative source file.
@@ -767,18 +702,10 @@ impl<'a> BoundWorkspace<'a> {
     #[must_use]
     pub fn primary_file_components(&self, path: &str) -> BTreeSet<&'a EntityKey> {
         let scopes = self.scopes_for_path(path);
-        let nearest = scopes
-            .values()
-            .filter_map(|scope| scope.module_specificity())
-            .max();
+        let nearest = scopes.values().copied().max();
         scopes
             .iter()
-            .filter(|(_, scope)| {
-                scope.is_concrete()
-                    || scope
-                        .module_specificity()
-                        .is_some_and(|module| Some(module) == nearest)
-            })
+            .filter(|(_, specificity)| Some(**specificity) == nearest)
             .map(|(key, _)| self.graph_key(key))
             .collect()
     }
@@ -834,17 +761,10 @@ impl<'a> BoundWorkspace<'a> {
                 origin_file: norm.as_ref().to_string(),
             });
             let scopes = self.scopes_for_path(norm.as_ref());
-            let nearest = scopes
-                .values()
-                .filter_map(|scope| scope.module_specificity())
-                .max();
-            for (key, scope) in scopes.iter() {
+            let nearest = scopes.values().copied().max();
+            for (key, specificity) in scopes.iter() {
                 let cmp_key = self.graph_key(key);
-                let precedence = if scope.is_concrete()
-                    || scope
-                        .module_specificity()
-                        .is_some_and(|module| Some(module) == nearest)
-                {
+                let precedence = if Some(*specificity) == nearest {
                     ImportPrecedence::Primary
                 } else {
                     ImportPrecedence::Secondary
@@ -880,13 +800,9 @@ impl<'a> BoundWorkspace<'a> {
                     && (import.matches_declared(entity.key.id.as_str())
                         || self
                             .graph
-                            .impl_bindings
-                            .get(&entity.key)
-                            .is_some_and(|bind| {
-                                bind.packages
-                                    .iter()
-                                    .any(|package| import.matches_declared(package))
-                            }))
+                            .packages(&entity.key)
+                            .iter()
+                            .any(|package| import.matches_declared(package.name.as_str())))
             })
             .map(|entity| &entity.key)
     }
@@ -1029,7 +945,7 @@ impl<'a> BoundWorkspace<'a> {
             .collect()
     }
 
-    /// Find entities whose `impl.Bind.verified_by` reference `path` via an exact `File` path, a
+    /// Find entities whose `impl.Bind.verifiers` reference `path` via an exact `File` path, a
     /// `Symbol` resolved in `verification_index`, or an `@ael-label` found in `path`.
     #[must_use]
     pub fn entities_for_verifier_path(
@@ -1046,7 +962,7 @@ impl<'a> BoundWorkspace<'a> {
                 continue;
             }
             let mut matched = false;
-            for check in &bind.verified_by {
+            for check in &bind.verifiers {
                 match check {
                     VerifierRef::File(file_ref) => {
                         if normalize_repo_path(&file_ref.path).as_ref() == norm_str {

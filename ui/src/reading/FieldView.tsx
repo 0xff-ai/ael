@@ -310,9 +310,9 @@ function Relations({ d, field }: { d: ShowEntityDetail; field: FieldId }) {
   );
 }
 
-function Governed({ d }: { d: ShowEntityDetail }) {
+function Affected({ d }: { d: ShowEntityDetail }) {
   const { graph } = useScope();
-  const decisions = (d.incoming ?? []).filter((e) => e.rel === 'governs').map((e) => e.src);
+  const decisions = (d.incoming ?? []).filter((e) => e.rel === 'affects').map((e) => e.src);
   return (
     <div className="flex flex-col gap-1">
       {decisions.map((k) => {
@@ -362,12 +362,7 @@ function Code({ d }: { d: ShowEntityDetail }) {
             {t.kind} {refText(t)}
           </span>
         ))}
-        {(binding.owns ?? []).map((g) => (
-          <span key={g} className="t-mono-s break-all">
-            owns {g}
-          </span>
-        ))}
-        {(binding.verified_by ?? []).map((c) => (
+        {(binding.verifiers ?? []).map((c) => (
           <span key={`${c.kind}:${refText(c)}`} className="t-mono-s break-all">
             verified by {refText(c)}
           </span>
@@ -438,8 +433,8 @@ export function FieldView({ d, field }: { d: ShowEntityDetail; field: FieldId })
     case 'relations.out':
     case 'relations.in':
       return <Relations d={d} field={field} />;
-    case 'governed':
-      return <Governed d={d} />;
+    case 'affected':
+      return <Affected d={d} />;
     case 'code':
       return <Code d={d} />;
     case 'security': {

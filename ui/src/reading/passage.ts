@@ -24,7 +24,7 @@ const FIELD_ORDER = [
   'extra',
   'relations.out',
   'relations.in',
-  'governed',
+  'affected',
   'code',
   'security',
   'provenance',
@@ -60,7 +60,7 @@ const GENERIC_DENSITY: Record<(typeof FIELD_ORDER)[number], Density> = {
   extra: 'full',
   'relations.out': 'full',
   'relations.in': 'full',
-  governed: 'full',
+  affected: 'full',
   code: 'full',
   security: 'full',
   provenance: 'full',
@@ -86,7 +86,7 @@ const GENERIC_LABEL: Record<(typeof FIELD_ORDER)[number], string> = {
   extra: 'extension fields',
   'relations.out': 'other relations',
   'relations.in': 'referenced by',
-  governed: 'decisions',
+  affected: 'decisions',
   code: 'code',
   security: 'trust',
   provenance: 'history',
@@ -135,7 +135,7 @@ const bodyDef = (f: string, density: Density): FieldDef => ({
 
 /** The passage field an entity's relation group belongs to. */
 export function fieldOfGroup(d: ShowEntityDetail, g: RelGroup): FieldId {
-  if (g.dir === 'in') return g.rel === 'governs' ? 'governed' : 'relations.in';
+  if (g.dir === 'in') return g.rel === 'affects' ? 'affected' : 'relations.in';
   const { kind, spec } = bodyOf(d.entity.body);
   const body: Readonly<Record<string, unknown>> = spec;
   if (!isEmptyValue(body[g.rel])) return bodyFieldId(kind, g.rel);
@@ -169,13 +169,10 @@ function presentDefinitions(d: ShowEntityDetail, groups: RelGroup[]): FieldDef[]
   if (sheet.extra.length > 0) present.add('extra');
   for (const g of groups) {
     const f = fieldOfGroup(d, g);
-    if (f === 'relations.out' || f === 'relations.in' || f === 'governed') present.add(f);
+    if (f === 'relations.out' || f === 'relations.in' || f === 'affected') present.add(f);
   }
   const code = d.impl_binding;
-  if (
-    code !== undefined &&
-    [code.code, code.owns, code.verified_by].some((v) => !isEmptyValue(v))
-  ) {
+  if (code !== undefined && [code.code, code.verifiers, code.gaps].some((v) => !isEmptyValue(v))) {
     present.add('code');
   }
   const trust = d.security_binding;

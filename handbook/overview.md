@@ -10,9 +10,9 @@ Suppose an offline importer needs to post entries without linking an HTTP server
 
 `impl.Bind` connects these claims to the repository.
 
-- `owns` assigns files to components. If a ledger file imports the server, AEL can identify both owners and report the forbidden dependency.
+- `code` globs assign files to components. If a ledger file imports the server, AEL can identify both owners and report the forbidden dependency.
 - `code` anchors an entity to its implementation. If the posting symbol disappears, its anchor fails to resolve.
-- `verified_by` identifies evidence such as a test that submits an unbalanced entry. AEL checks that the verifier resolves. Read its assertions and run the test separately.
+- `verifiers` identify evidence such as a test that submits an unbalanced entry. AEL checks that the verifier resolves. Read its assertions and run the test separately.
 
 Run `ael contract <file>` before editing to see the file's owner, restrictions and verifiers. Follow an ID with `ael inspect <id>` or read the reasons behind a choice with `ael history <id>`.
 

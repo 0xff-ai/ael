@@ -34,8 +34,8 @@ ael.Constraint("standalone") {
     title = "Fixture", statement = "Use standalone services."
     scope = [ref.component("caller")]
 }
-impl.Bind(ref.component("caller")) { owns = [impl.glob("src/caller/**")] }
-impl.Bind(ref.component("legacy")) { owns = [impl.glob("src/legacy/**")] }
+impl.Bind(ref.component("caller")) { code = [impl.glob("src/caller/**")] }
+impl.Bind(ref.component("legacy")) { code = [impl.glob("src/legacy/**")] }
 `;
 
 const scratch = mkdtempSync(join(tmpdir(), 'pi-ael-extension-'));

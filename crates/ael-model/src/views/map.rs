@@ -188,11 +188,7 @@ impl MapReport {
             },
             total_entities: graph.entities.len(),
             facets: MapFacets::default(),
-            unverified_gaps: graph
-                .impl_bindings
-                .values()
-                .map(|b| b.unverified.len())
-                .sum(),
+            unverified_gaps: graph.impl_bindings.values().map(|b| b.gaps.len()).sum(),
             pin_status,
             components: Vec::new(),
             external_components: Vec::new(),
@@ -263,7 +259,11 @@ impl MapComponent {
                 .parent
                 .as_ref()
                 .map(|parent| parent.key().id.to_string()),
-            owns: graph.owned_globs(&entity.key).to_vec(),
+            owns: graph
+                .owned_globs(&entity.key)
+                .into_iter()
+                .map(str::to_owned)
+                .collect(),
             forbids: spec
                 .forbids
                 .iter()

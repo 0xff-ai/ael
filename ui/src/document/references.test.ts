@@ -2,21 +2,21 @@ import { describe, expect, it } from 'vitest';
 import { keyOf } from '../ael/keys';
 import { type CodeRef, ContextEnvelope } from '../ael/schema';
 import { fixture, fixtureGraph, WORKSPACES } from '../testing/live';
-import { codeAnchors, governedBy, referencedBy, refText, relationPhrase } from './references';
+import { affectedBy, codeAnchors, referencedBy, refText, relationPhrase } from './references';
 
 const GRAPHS = [...WORKSPACES, 'scenarios/security-taint'];
 
 describe('referencedBy', () => {
-  it('accounts for every incoming edge once, governs edges going to GOVERNED BY', () => {
+  it('accounts for every incoming edge once, affects edges going to DECISIONS', () => {
     let edges = 0;
     for (const ws of GRAPHS) {
       for (const d of fixtureGraph(ws).all) {
         const incoming = d.incoming ?? [];
         const grouped = referencedBy(incoming).reduce((n, g) => n + g.refs.length, 0);
-        const governs = governedBy(incoming).length;
+        const affects = affectedBy(incoming).length;
         const distinct = new Set(incoming.map((e) => `${e.rel} ${keyOf(e.src)}`)).size;
-        expect(grouped + governs, `${ws} ${keyOf(d.entity.key)}`).toBe(distinct);
-        expect(governs).toBe(incoming.filter((e) => e.rel === 'governs').length);
+        expect(grouped + affects, `${ws} ${keyOf(d.entity.key)}`).toBe(distinct);
+        expect(affects).toBe(incoming.filter((e) => e.rel === 'affects').length);
         edges += incoming.length;
       }
     }
@@ -38,7 +38,7 @@ describe('referencedBy', () => {
   it('phrases core relations from the target side and keeps extension names', () => {
     expect(relationPhrase('satisfies')).toBe('satisfied by');
     expect(relationPhrase('preserves')).toBe('preserved by');
-    expect(relationPhrase('governs')).toBe('governed by');
+    expect(relationPhrase('affects')).toBe('affected by');
     expect(relationPhrase('owns_resources')).toBe('owns resources');
   });
 
@@ -58,13 +58,17 @@ describe('refText', () => {
       'src/graph.rs#Graph',
     );
     expect(refText({ kind: 'label', tag: 'zero_deps' })).toBe('zero_deps');
+    expect(refText({ kind: 'glob', pattern: 'crates/core/**' })).toBe('crates/core/**');
+    expect(refText({ kind: 'package', name: '@tanstack/react-query' })).toBe(
+      '@tanstack/react-query',
+    );
   });
 });
 
 describe('codeAnchors', () => {
   const runCheck = { kind: 'operation', id: 'ael_engine::run_check' } as const;
   const code = fixtureGraph('self').get(keyOf(runCheck))?.impl_binding?.code ?? [];
-  const symbols = code.map(refText);
+  const symbols = code.filter((ref) => ref.kind === 'symbol').map(refText);
 
   it('shows the declared symbols before the envelope arrives, and anchors symbols only', () => {
     expect(symbols.length).toBeGreaterThan(0);

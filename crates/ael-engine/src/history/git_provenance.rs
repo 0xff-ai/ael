@@ -111,7 +111,7 @@ impl Snapshot {
         let Some(name) = binding_target(args, kind) else {
             return;
         };
-        for field in ["code", "verified_by"] {
+        for field in ["code", "verifiers", "gaps"] {
             let Some((list, _)) = field_value(body, field)
                 .and_then(|value| value.strip_prefix('['))
                 .and_then(|value| value.split_once(']'))

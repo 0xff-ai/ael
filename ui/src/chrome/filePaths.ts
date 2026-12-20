@@ -1,5 +1,5 @@
 // The File explorer's rows and their marks, pure: every file the architecture knows (where its
-// entities are declared, what `impl.Bind` anchors, owns or names as verifiers, what the scan read), each
+// entities are declared, what `impl.Bind` anchors and names as verifiers, what the scan read), each
 // path once and sorted; which of them Git or the diff has changed; how many findings each has.
 import type { GitStatusEntry } from '@pierre/trees';
 import { keyOf } from '../ael/keys';
@@ -19,23 +19,21 @@ export function filePath(raw: string): string | null {
   return path;
 }
 
-/** The files the graph names: declarations, and the bindings' code, verifiers and owned files. */
+/** A file named by a binding target, or none when the target names symbols, labels or packages. */
+function refFiles(r: { kind: string; file?: string; path?: string; pattern?: string }): string[] {
+  if (r.kind === 'symbol') return r.file === undefined ? [] : [r.file];
+  if (r.kind === 'file') return r.path === undefined ? [] : [r.path];
+  if (r.kind === 'glob') return r.pattern === undefined ? [] : [r.pattern];
+  return [];
+}
+
+/** The files the graph names: declarations, and the bindings' code and verifiers. */
 function graphFiles(details: readonly ShowEntityDetail[]): string[] {
   return details.flatMap((d) => {
     const b = d.impl_binding;
     return [
       ...(d.entity.loc === undefined ? [] : [d.entity.loc.file]),
-      ...[...(b?.code ?? []), ...(b?.verified_by ?? [])].flatMap((r) =>
-        r.kind === 'symbol'
-          ? r.file === undefined
-            ? []
-            : [r.file]
-          : r.kind === 'file'
-            ? [r.path]
-            : [],
-      ),
-      ...(b?.owns ?? []),
-      ...Object.keys(b?.own_purposes ?? {}),
+      ...[...(b?.code ?? []), ...(b?.verifiers ?? [])].flatMap(refFiles),
     ];
   });
 }

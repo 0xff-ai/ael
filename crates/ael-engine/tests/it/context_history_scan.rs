@@ -12,7 +12,7 @@ use ael_model::{
 use ael_testkit::TestRepo;
 use serde_json::json;
 
-use crate::{bind_owns, empty_bind, entity, graph as build_graph, impl_bind};
+use crate::{bind_code, empty_bind, entity, graph as build_graph, impl_bind};
 
 /// Shorthand [`EntityKey`] construction inside assertions.
 fn key(kind: EntityKind, id: &str) -> EntityKey {
@@ -200,7 +200,7 @@ fn context_builds_transitive_footprints_snippets() {
 
 #[test]
 fn scan_escapes_globs_and_emits_file_anchors() {
-    let make_cmp = |id: &str, owns: &[String]| {
+    let make_cmp = |id: &str, code: &[String]| {
         (
             entity(json!({
                 "kind": "component",
@@ -208,7 +208,10 @@ fn scan_escapes_globs_and_emits_file_anchors() {
                 "statement": format!("Component {id}.")
             })),
             ImplBinding {
-                owns: owns.iter().map(GlobRef::new).collect(),
+                code: code
+                    .iter()
+                    .map(|s| CodeRef::Glob(GlobRef::new(s.clone())))
+                    .collect(),
                 ..empty_bind(EntityKind::Component, id)
             },
         )
@@ -340,7 +343,7 @@ fn hub_context_skips_uses_peer_internals_and_protects_root_owned_states() {
         entity(json!({
             "kind": "decision",
             "id": "dispatch_dec",
-            "governs": [{ "kind": "component", "id": "dispatch" }],
+            "affects": [{ "kind": "component", "id": "dispatch" }],
             "statement": "Single-threaded dispatch loop",
             "rationale": "Avoids lock contention on the command hot path."
         })),
@@ -350,7 +353,7 @@ fn hub_context_skips_uses_peer_internals_and_protects_root_owned_states() {
         entity(json!({
             "kind": "decision",
             "id": "peer_a_internal_dec",
-            "governs": [{ "kind": "component", "id": "peer_a" }],
+            "affects": [{ "kind": "component", "id": "peer_a" }],
             "statement": "Dedicated IO threads for socket reads",
             "rationale": "Peer-internal design decision."
         })),
@@ -460,7 +463,7 @@ fn context_projects_bounds_without_dangling_bindings() {
         Privilege::Privileged,
     )];
     let measured = |metric: &str, bench: String| ImplBinding {
-        verified_by: vec![VerifierRef::File(FileRef::new(bench))],
+        verifiers: vec![VerifierRef::File(FileRef::new(bench))],
         ..empty_bind(EntityKind::Measure, metric)
     };
 
@@ -493,7 +496,7 @@ fn context_projects_bounds_without_dangling_bindings() {
             })),
         ]);
         impl_bindings.push(measured(&metric, format!("benches/m_{i:02}.rs")));
-        impl_bindings.push(bind_owns(&peer, &[&format!("src/{peer}.rs")]));
+        impl_bindings.push(bind_code(&peer, &[&format!("src/{peer}.rs")]));
         security_bindings.push(security_bind(
             key(EntityKind::Component, &peer),
             Privilege::Untrusted,
@@ -910,10 +913,10 @@ fn contract_batches_preserve_shared_owner_rules_and_refresh_between_requests() {
                 ),
             ],
             vec![
-                bind_owns("caller", &["app/**"]),
-                bind_owns("other", &["other/**"]),
-                bind_owns("sparse", &["sparse/**"]),
-                bind_owns("self_only", &["self-only/**"]),
+                bind_code("caller", &["app/**"]),
+                bind_code("other", &["other/**"]),
+                bind_code("sparse", &["sparse/**"]),
+                bind_code("self_only", &["self-only/**"]),
             ],
         )
     };

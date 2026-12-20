@@ -70,10 +70,10 @@ ael.Component("adapter") { title="Adapter", statement="Host." }
 ael.Decision("adapter_boundary") {
     title="Boundary", statement="Host types stay in adapters."
     rationale="Middleware should run on every host."
-    motivated_by=[ref.constraint("portable_core")], governs=[ref.component("adapter")]
+    motivated_by=[ref.constraint("portable_core")], affects = [ref.component("adapter")]
 }
-impl.Bind(ref.component("middleware")) { owns=[impl.glob("src/middleware.ts")] }
-impl.Bind(ref.component("adapter")) { owns=[impl.glob("src/adapter.ts")] }
+impl.Bind(ref.component("middleware")) { code = [impl.glob("src/middleware.ts")] }
+impl.Bind(ref.component("adapter")) { code = [impl.glob("src/adapter.ts")] }
 "#);
     repo.with_kcl_mod("repo", &[])
         .spec("system.k", &spec)

@@ -1049,7 +1049,7 @@ mod tests {
             spec.push_str(
                 r#"
 ael.Component("core") { title = "Core", statement = "Runs jobs." }
-impl.Bind(ref.component("core")) { owns = [impl.glob("src/**")] }
+impl.Bind(ref.component("core")) { code = [impl.glob("src/**")] }
 "#,
             );
             if !packs.is_empty() {

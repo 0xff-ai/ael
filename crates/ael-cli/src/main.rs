@@ -446,7 +446,7 @@ enum Commands {
     /// Vet the spec against live imports, git co-change, and modeling quality.
     ///
     /// Works without `.ael/`, on empty workspaces (zero `.k` files) and partial, ownership-only drafts without
-    /// aborting on `bind/unowned-file` or `arch/forbidden-dep`.
+    /// aborting on `bind/unbound-file` or `arch/forbidden-dep`.
     Vet {
         /// Focus edges, cohesion, and co-change on the named component(s) and immediate neighbors (repeatable).
         #[arg(long = "component", value_name = "ID")]
@@ -474,7 +474,7 @@ enum Commands {
         /// Enable a built-in pack such as `security` (repeatable).
         #[arg(long = "pack")]
         packs: Vec<PackId>,
-        /// Skip ownership checks for this repo-relative glob. Tests stay indexed for `verified_by` (repeatable).
+        /// Skip ownership checks for this repo-relative glob. Tests stay indexed for `verifiers` (repeatable).
         #[arg(long = "ignore", value_name = "GLOB")]
         ignores: Vec<String>,
     },

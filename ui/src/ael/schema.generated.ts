@@ -97,7 +97,7 @@ export const Rule = z.enum([
   'arch/forbidden-effect',
   'arch/invariant-coverage',
   'arch/deprecated-caller',
-  'bind/unowned-file',
+  'bind/unbound-file',
   'bind/broken-anchor',
   'bind/missing-verifier',
   'drift/signature-changed',
@@ -373,6 +373,36 @@ export type CodeBindingDto = z.infer<typeof CodeBindingDto>;
 
 export const CodeOwnerRule = z.strictObject({ owners: z.array(z.string()), pattern: z.string() });
 export type CodeOwnerRule = z.infer<typeof CodeOwnerRule>;
+
+export const CodeRef = z.discriminatedUnion('kind', [
+  z.strictObject({
+    file: z.string().optional(),
+    kind: z.literal('symbol'),
+    name: z.string(),
+    purpose: z.string().nullable().optional(),
+  }),
+  z.strictObject({
+    kind: z.literal('label'),
+    purpose: z.string().nullable().optional(),
+    tag: z.string(),
+  }),
+  z.strictObject({
+    kind: z.literal('file'),
+    path: z.string(),
+    purpose: z.string().nullable().optional(),
+  }),
+  z.strictObject({
+    kind: z.literal('glob'),
+    pattern: z.string(),
+    purpose: z.string().nullable().optional(),
+  }),
+  z.strictObject({
+    kind: z.literal('package'),
+    name: z.string(),
+    purpose: z.string().nullable().optional(),
+  }),
+]);
+export type CodeRef = z.infer<typeof CodeRef>;
 
 export const CodeSnippet = z.strictObject({
   anchor: z.string(),
@@ -695,8 +725,8 @@ export const FlowSpec = z.strictObject({
 export type FlowSpec = z.infer<typeof FlowSpec>;
 
 export const DecisionSpec = z.strictObject({
+  affects: z.array(EntityKey).optional(),
   assumes: z.array(AssumptionRef).optional(),
-  governs: z.array(EntityKey).optional(),
   motivated_by: z.array(EntityKey).optional(),
   rejected_alternatives: safeRecord(z.string()).optional(),
 });
@@ -772,6 +802,9 @@ export const ParsedBound = z.strictObject({
 });
 export type ParsedBound = z.infer<typeof ParsedBound>;
 
+export const Gap = z.strictObject({ reason: z.string() });
+export type Gap = z.infer<typeof Gap>;
+
 export const SourceAnchor = z.discriminatedUnion('kind', [
   z.strictObject({
     file: z.string().optional(),
@@ -792,16 +825,10 @@ export const SourceAnchor = z.discriminatedUnion('kind', [
 ]);
 export type SourceAnchor = z.infer<typeof SourceAnchor>;
 
-export const Gap = z.strictObject({ reason: z.string() });
-export type Gap = z.infer<typeof Gap>;
-
 export const MergedImplBinding = z.strictObject({
-  code: z.array(SourceAnchor).optional(),
-  own_purposes: safeRecord(z.string()).optional(),
-  owns: z.array(z.string()).optional(),
-  packages: z.array(z.string()).optional(),
-  unverified: z.array(Gap).optional(),
-  verified_by: z.array(SourceAnchor).optional(),
+  code: z.array(CodeRef).optional(),
+  gaps: z.array(Gap).optional(),
+  verifiers: z.array(SourceAnchor).optional(),
 });
 export type MergedImplBinding = z.infer<typeof MergedImplBinding>;
 
@@ -1161,7 +1188,7 @@ export const EdgeRel = z.union([
     'recovers',
     'steps',
     'motivated_by',
-    'governs',
+    'affects',
     'via',
     'sides',
   ]),
@@ -2196,12 +2223,9 @@ export const ShowEntityDetail = z.strictObject({
   entity: Entity,
   impl_binding: z
     .strictObject({
-      code: z.array(SourceAnchor).optional(),
-      own_purposes: safeRecord(z.string()).optional(),
-      owns: z.array(z.string()).optional(),
-      packages: z.array(z.string()).optional(),
-      unverified: z.array(Gap).optional(),
-      verified_by: z.array(SourceAnchor).optional(),
+      code: z.array(CodeRef).optional(),
+      gaps: z.array(Gap).optional(),
+      verifiers: z.array(SourceAnchor).optional(),
     })
     .optional(),
   incoming: z.array(Edge).optional(),

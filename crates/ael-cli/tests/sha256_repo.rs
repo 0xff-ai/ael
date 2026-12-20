@@ -16,7 +16,7 @@ ael.Operation(ref.component("fixture"), "tick") {
 }
 
 impl.Bind(ref.component("fixture")) {
-    owns = [impl.glob("src/**")]
+    code = [impl.glob("src/**")]
 }
 
 impl.Bind(ref.component("fixture").operation("tick")) {
@@ -80,7 +80,7 @@ fn sha256_repository_supports_check_pin_incremental_and_history() {
     let incremental_json: Value = serde_json::from_slice(&incremental.stdout).unwrap();
     assert_eq!(
         incremental_json["diagnostics"][0]["rule"],
-        "bind/unowned-file"
+        "bind/unbound-file"
     );
     assert_eq!(
         incremental_json["diagnostics"][0]["loc"]["file"],

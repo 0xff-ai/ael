@@ -55,7 +55,7 @@ describe('filePath', () => {
 });
 
 describe('workspaceFiles', () => {
-  it('gathers declarations, bound code, verifiers and owned files once, sorted, without globs', () => {
+  it('gathers declarations, bound code and verifiers once, sorted, without globs or packages', () => {
     const files = workspaceFiles(
       [
         detail('pager', {
@@ -63,10 +63,11 @@ describe('workspaceFiles', () => {
             code: [
               { kind: 'symbol', name: 'Pager', file: 'src/pager.c' },
               { kind: 'label', tag: 'x' },
+              { kind: 'glob', pattern: 'src/pager*.h' },
+              { kind: 'package', name: '@scope/pager' },
+              { kind: 'file', path: 'src/bitvec.c' },
             ],
-            verified_by: [{ kind: 'file', path: 'test/pager1.test' }],
-            owns: ['src/pager.c', 'src/pager*.h'],
-            own_purposes: { 'src/bitvec.c': 'Tracks journaled pages.' },
+            verifiers: [{ kind: 'file', path: 'test/pager1.test' }],
           },
         }),
       ],
