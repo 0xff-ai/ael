@@ -2,7 +2,7 @@
 
 use ael_ast::RepoPath;
 use ael_ast::core::{self, LanguageMeta, ModelViews};
-use ael_ast::resolve::{ResolutionOutcome, Tier};
+use ael_ast::resolve::{ResolutionOutcome, Role};
 use std::path::Path;
 use std::sync::LazyLock;
 
@@ -21,7 +21,13 @@ fn is_luau_test_path(path: &str) -> bool {
     let norm = ael_ast::normalize_repo_path(path);
     norm.ends_with(".spec.luau")
         || norm.ends_with(".spec.lua")
-        || norm.rsplit('/').skip(1).any(|dir| dir == "tests")
+        || norm.ends_with(".test.luau")
+        || norm.ends_with(".test.lua")
+        || norm.ends_with("_test.luau")
+        || norm.ends_with("_test.lua")
+        || norm.ends_with("_bench.luau")
+        || norm.ends_with("_bench.lua")
+        || ael_ast::paths::has_dir_segment(&norm, &["tests", "test", "benches", "bench"])
 }
 
 pub static META: LanguageMeta = LanguageMeta {
@@ -242,7 +248,7 @@ fn function<'a>(node: Node<'a>, source: &'a str, test_file: bool) -> Option<Decl
         DeclSpec::new(node, kind, name)
             .qualified(parts.join("::"))
             .public(!starts_with(node, "local") && !name.starts_with('_'))
-            .test(test_file || name.starts_with("test_"))
+            .test(test_file || name.starts_with("test_") || name.starts_with("bench_"))
             .signature(node.header_before(source, body)),
     )
 }
@@ -332,11 +338,14 @@ impl core::Language for LuauLang {
         }
     }
 
-    fn classify_path(&self, path: &RepoPath, _models: &ModelViews<'_>) -> Tier {
-        if is_luau_test_path(path.as_str()) {
-            Tier::VerificationOnly
+    fn classify_path(&self, path: &RepoPath, _models: &ModelViews<'_>) -> Role {
+        let p = path.as_str();
+        if is_luau_test_path(p) {
+            Role::Test
+        } else if ael_ast::paths::has_dir_segment(p, &["examples", "example"]) {
+            Role::Irrelevant
         } else {
-            Tier::Production
+            Role::Production
         }
     }
 

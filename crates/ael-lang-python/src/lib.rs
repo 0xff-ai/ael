@@ -14,7 +14,7 @@ use ael_ast::model::{
 use ael_ast::paths::{dir_of, enclosing_dirs, nearest_ancestor};
 use ael_ast::query::{DeclSpec, NodeExt, SpanBuilder, compile_query, path_module_parts};
 
-use ael_ast::resolve::{ResolutionOutcome, Tier};
+use ael_ast::resolve::{ResolutionOutcome, Role};
 
 mod pyproject;
 pub(crate) use pyproject::{PYPROJECT_MODEL_ID, PyProjectModel};
@@ -28,8 +28,10 @@ fn is_python_test_path(path: &str) -> bool {
     }
     let name = norm.rsplit('/').next().unwrap_or(&norm);
     name.starts_with("test_")
+        || name.starts_with("bench_")
         || name.ends_with("_test.py")
-        || norm.rsplit('/').skip(1).any(|dir| dir == "tests")
+        || name.ends_with("_bench.py")
+        || ael_ast::paths::has_dir_segment(&norm, &["tests", "test", "benches", "bench"])
 }
 
 pub static META: LanguageMeta = LanguageMeta {
@@ -85,11 +87,14 @@ impl core::Language for PythonLang {
         &[PYPROJECT_MODEL_ID]
     }
 
-    fn classify_path(&self, path: &RepoPath, _models: &ModelViews<'_>) -> Tier {
-        if is_python_test_path(path.as_str()) {
-            Tier::VerificationOnly
+    fn classify_path(&self, path: &RepoPath, _models: &ModelViews<'_>) -> Role {
+        let p = path.as_str();
+        if is_python_test_path(p) {
+            Role::Test
+        } else if ael_ast::paths::has_dir_segment(p, &["examples", "example"]) {
+            Role::Irrelevant
         } else {
-            Tier::Production
+            Role::Production
         }
     }
 
@@ -124,11 +129,11 @@ impl core::Language for PythonLang {
         core::Extracted::new(spans, module)
     }
 
-    fn insert(&self, state: &mut Self::State, _: &RepoPath, _: Tier, _: &Self::FileData) {
+    fn insert(&self, state: &mut Self::State, _: &RepoPath, _: Role, _: &Self::FileData) {
         self.invalidate(state);
     }
 
-    fn remove(&self, state: &mut Self::State, _: &RepoPath, _: Tier, _: &Self::FileData) {
+    fn remove(&self, state: &mut Self::State, _: &RepoPath, _: Role, _: &Self::FileData) {
         self.invalidate(state);
     }
 
@@ -289,7 +294,9 @@ fn extract(
                         module.bind(node, name, None);
                     }
                     let (kind, test) = match scope {
-                        _ if tag == "class" => (class_kind(node, source), false),
+                        _ if tag == "class" => {
+                            (class_kind(node, source), is_test_class(node, source))
+                        }
                         Scope::Module => (DeclKind::Function, name.starts_with("test_")),
                         Scope::Class(class) => (
                             DeclKind::Method,

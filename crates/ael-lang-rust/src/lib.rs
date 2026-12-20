@@ -23,7 +23,7 @@ use ael_ast::{
     core::{self, LanguageMeta, ResolveCx},
     model::{LanguageCapabilities, LanguageMaturity, SignatureMode},
     paths::enclosing_dirs,
-    resolve::{ResolutionIssue, ResolutionOutcome, Tier},
+    resolve::{ResolutionIssue, ResolutionOutcome, Role},
 };
 pub use cargo::{CARGO_MODEL_ID, CargoModel};
 pub(crate) use cargo::{CargoDepKind, CargoDepTarget, CargoPackageDecl};
@@ -88,9 +88,6 @@ ael_ast::define_kind_ids! {
         use_declaration,
         extern_crate_declaration,
         macro_invocation,
-        expression_statement,
-        block,
-        let_declaration,
         scoped_identifier,
         scoped_type_identifier,
         generic_type,
@@ -125,19 +122,6 @@ impl RustKindIds {
         } else {
             None
         }
-    }
-
-    fn is_cfg_test_host(&self, kind_id: u16) -> bool {
-        kind_id == self.impl_item
-            || kind_id == self.struct_item
-            || kind_id == self.enum_item
-            || kind_id == self.trait_item
-            || kind_id == self.type_item
-            || kind_id == self.const_item
-            || kind_id == self.static_item
-            || kind_id == self.expression_statement
-            || kind_id == self.block
-            || kind_id == self.let_declaration
     }
 }
 
@@ -310,9 +294,14 @@ fn extract(
         }
         let attrs = frame.attrs.take();
         let item_cfg_test = frame.in_cfg_test || attrs.cfg_test;
+        let item_role = if item_cfg_test {
+            Role::Test
+        } else {
+            Role::Production
+        };
 
         if kind_id == ids.use_declaration {
-            if !item_cfg_test && let Some(arg) = node.child_by_field_name("argument") {
+            if let Some(arg) = node.child_by_field_name("argument") {
                 let is_reexport = rust_visibility(node, source, ids.visibility_modifier).is_any_pub;
                 for imp in rust_imports_detailed(arg, source) {
                     out.push_import_in(
@@ -324,6 +313,7 @@ fn extract(
                             local_name: imp.local_name,
                             is_reexport,
                         }),
+                        item_role,
                     );
                 }
             }
@@ -344,6 +334,7 @@ fn extract(
                     name,
                     nested.clone(),
                     !item_cfg_test && vis.is_plain_pub,
+                    item_role,
                 );
                 let next_enclosing = frame.enclosing_type.clone();
                 stack.push(ContainerFrame::new(
@@ -386,6 +377,7 @@ fn extract(
                         .module_path(frame.module_path.to_string())
                         .public(!item_cfg_test && vis.is_plain_pub)
                         .restricted(vis.is_restricted)
+                        .role(item_role)
                         .signature(rust_signature(node, source)),
                 );
                 if let Some(body) = node.field_kind("body", ids.declaration_list) {
@@ -423,6 +415,7 @@ fn extract(
             _ => name.to_owned(),
         };
         let is_test = kind == DeclKind::Function && kind_id == ids.function_item && attrs.is_test;
+        let role = if is_test { Role::Test } else { item_role };
         let vis = rust_visibility(node, source, ids.visibility_modifier);
 
         out.push_decl(
@@ -431,7 +424,7 @@ fn extract(
                 .module_path(frame.module_path.to_string())
                 .public(!item_cfg_test && vis.is_plain_pub)
                 .restricted(vis.is_restricted)
-                .test(is_test)
+                .role(role)
                 .signature(rust_signature(node, source)),
         );
     }
@@ -629,20 +622,24 @@ fn attributes(node: Node<'_>) -> impl Iterator<Item = Node<'_>> {
 
 struct InlineImports<'a, 'src> {
     out: &'a mut SpanBuilder<'src>,
-    seen: BTreeSet<(String, String, usize)>,
+    seen: BTreeSet<(String, String, usize, Role)>,
     ids: &'static RustKindIds,
 }
 
 impl InlineImports<'_, '_> {
-    fn emit(&mut self, node: Node<'_>, module: &str, path: String) {
+    fn emit(&mut self, node: Node<'_>, module: &str, path: String, role: Role) {
         let line = node.start_line();
-        if self.seen.insert((module.to_string(), path.clone(), line)) {
+        if self
+            .seen
+            .insert((module.to_string(), path.clone(), line, role))
+        {
             self.out.push_import_in(
                 node,
                 module.to_string(),
                 path.clone(),
                 core_import(&path, true),
                 None,
+                role,
             );
         }
     }
@@ -655,15 +652,22 @@ impl InlineImports<'_, '_> {
             children: ChildCursor<'tree>,
             module: Rc<str>,
             parent_is_decl_container: bool,
+            in_cfg_test: bool,
             attrs: PendingAttrs,
         }
 
         impl<'tree> WalkFrame<'tree> {
-            fn new(node: Node<'tree>, module: Rc<str>, parent_is_decl_container: bool) -> Self {
+            fn new(
+                node: Node<'tree>,
+                module: Rc<str>,
+                parent_is_decl_container: bool,
+                in_cfg_test: bool,
+            ) -> Self {
                 Self {
                     children: ChildCursor::new(node),
                     module,
                     parent_is_decl_container,
+                    in_cfg_test,
                     attrs: PendingAttrs::default(),
                 }
             }
@@ -673,6 +677,7 @@ impl InlineImports<'_, '_> {
             root,
             Rc::from(module_path),
             root.kind_id() == ids.source_file || root.kind_id() == ids.declaration_list,
+            false,
         )];
 
         while let Some(frame) = stack.last_mut() {
@@ -698,17 +703,16 @@ impl InlineImports<'_, '_> {
             {
                 continue;
             }
+            let in_test = frame.in_cfg_test || attrs.cfg_test || attrs.is_test;
+            let role = if in_test {
+                Role::Test
+            } else {
+                Role::Production
+            };
 
-            if kind_id == ids.function_item {
-                if attrs.cfg_test || attrs.is_test {
-                    continue;
-                }
-            } else if kind_id == ids.mod_item {
-                if attrs.cfg_test {
-                    continue;
-                }
+            if kind_id == ids.mod_item {
                 if let Some(path) = attrs.mod_path {
-                    self.file_import(node, path);
+                    self.file_import(node, path, role);
                 }
                 if let Some(body) = node.body() {
                     let next_mod: Rc<str> = Rc::from(node.field_str("name", src).map_or_else(
@@ -716,25 +720,16 @@ impl InlineImports<'_, '_> {
                         |name| format!("{}::{name}", frame.module),
                     ));
                     let is_decl = body.kind_id() == ids.declaration_list;
-                    stack.push(WalkFrame::new(body, next_mod, is_decl));
+                    stack.push(WalkFrame::new(body, next_mod, is_decl, in_test));
                 }
                 continue;
-            } else if ids.is_cfg_test_host(kind_id) {
-                if attrs.cfg_test {
-                    continue;
-                }
             } else if kind_id == ids.extern_crate_declaration {
-                if !attrs.cfg_test
-                    && let Some(name) = node.child_by_field_name("name")
-                {
+                if let Some(name) = node.child_by_field_name("name") {
                     let module = Rc::clone(&frame.module);
-                    self.emit(node, &module, use_path(name, src));
+                    self.emit(node, &module, use_path(name, src), role);
                 }
                 continue;
             } else if kind_id == ids.macro_invocation {
-                if attrs.cfg_test {
-                    continue;
-                }
                 if node
                     .field_str("macro", src)
                     .is_some_and(|name| name == "include")
@@ -744,19 +739,19 @@ impl InlineImports<'_, '_> {
                         .and_then(NodeExt::first_named)
                         .and_then(|n| rust_string(n, src))
                 {
-                    self.file_import(node, path);
+                    self.file_import(node, path, role);
                 }
                 if is_non_code_rust_macro(node, src) {
                     continue;
                 }
             } else if kind_id == ids.use_declaration {
-                if frame.parent_is_decl_container || attrs.cfg_test {
+                if frame.parent_is_decl_container {
                     continue;
                 }
                 if let Some(arg) = node.child_by_field_name("argument") {
                     let module = Rc::clone(&frame.module);
                     for imp in rust_imports_detailed(arg, src) {
-                        self.emit(node, &module, imp.raw_path);
+                        self.emit(node, &module, imp.raw_path, role);
                     }
                 }
                 continue;
@@ -765,7 +760,7 @@ impl InlineImports<'_, '_> {
                 if let Some(path) = extract_scoped_rust_path(node, src)
                     && should_emit_inline_rust_path(&path)
                 {
-                    self.emit(node, &module, path);
+                    self.emit(node, &module, path, role);
                 }
                 // Still descend into generic type arguments and `<T as Trait>` bracketed types so
                 // `Allowed::<crate::tx::Secret>::new()` and `<T as crate::tx::Trait>::f` are caught
@@ -787,13 +782,13 @@ impl InlineImports<'_, '_> {
                     }
                 }
                 for child in to_push.into_iter().rev() {
-                    stack.push(WalkFrame::new(child, Rc::clone(&module), false));
+                    stack.push(WalkFrame::new(child, Rc::clone(&module), false, in_test));
                 }
                 continue;
             } else if kind_id == ids.token_tree {
                 if memchr::memmem::find(node.text(src).as_bytes(), b"::").is_some() {
                     let module = Rc::clone(&frame.module);
-                    self.token_tree(node, &module);
+                    self.token_tree(node, &module, role);
                 }
                 continue;
             }
@@ -801,20 +796,21 @@ impl InlineImports<'_, '_> {
             if node.named_child_count() > 0 {
                 let module = Rc::clone(&frame.module);
                 let is_decl = kind_id == ids.declaration_list;
-                stack.push(WalkFrame::new(node, module, is_decl));
+                stack.push(WalkFrame::new(node, module, is_decl, in_test));
             }
         }
     }
 
-    fn file_import(&mut self, node: Node<'_>, path: String) {
-        self.out.push_import(
+    fn file_import(&mut self, node: Node<'_>, path: String, role: Role) {
+        self.out.push_import_with_role(
             node,
             path.clone(),
             ImportRef::simple(ID, path.as_str()).with_data(RustImportData::File),
+            role,
         );
     }
 
-    fn token_tree(&mut self, node: Node<'_>, module_path: &str) {
+    fn token_tree(&mut self, node: Node<'_>, module_path: &str, role: Role) {
         let src = self.out.source();
         // Retain a resume position for each nested tree without recursing.
         let mut stack = vec![(all_child_nodes(node), 0)];
@@ -856,7 +852,7 @@ impl InlineImports<'_, '_> {
                 *pos += 2;
             }
             if *pos > i + 1 {
-                self.emit(child, module_path, path);
+                self.emit(child, module_path, path, role);
             }
         }
     }
@@ -1259,11 +1255,11 @@ impl core::Language for RustLang {
     fn models(&self) -> &'static [core::ProjectModelId] {
         &[CARGO_MODEL_ID]
     }
-    fn classify_path(&self, path: &RepoPath, models: &core::ModelViews<'_>) -> Tier {
+    fn classify_path(&self, path: &RepoPath, models: &core::ModelViews<'_>) -> Role {
         let p = path.as_str();
         let name = p.rsplit('/').next().unwrap_or(p);
-        if name.ends_with("_test.rs") {
-            return Tier::VerificationOnly;
+        if name.ends_with("_test.rs") || name.ends_with("_bench.rs") {
+            return Role::Test;
         }
         let rel = if let Some(cargo) = models.get::<CargoModel>()
             && !cargo.data.cargo_manifests.is_empty()
@@ -1271,24 +1267,26 @@ impl core::Language for RustLang {
             let Some((crate_dir, manifest)) =
                 ael_ast::paths::nearest_ancestor(&cargo.data.cargo_manifests, p)
             else {
-                return Tier::Production;
+                return Role::Production;
             };
-            if manifest
-                .package
-                .as_ref()
-                .is_some_and(|pkg| pkg.non_prod_targets.contains(p))
-            {
-                return Tier::VerificationOnly;
+            if let Some(pkg) = manifest.package.as_ref() {
+                if pkg.test_targets.contains(p) {
+                    return Role::Test;
+                }
+                if pkg.example_targets.contains(p) {
+                    return Role::Irrelevant;
+                }
             }
             ael_ast::paths::strip_repo_prefix(p, crate_dir).unwrap_or(p)
         } else {
             p
         };
-        if rel.starts_with("tests/") || rel.starts_with("benches/") || rel.starts_with("examples/")
-        {
-            Tier::VerificationOnly
+        if rel.starts_with("tests/") || rel.starts_with("benches/") {
+            Role::Test
+        } else if rel.starts_with("examples/") {
+            Role::Irrelevant
         } else {
-            Tier::Production
+            Role::Production
         }
     }
     fn sibling_test_paths(&self, path: &RepoPath) -> Vec<String> {
@@ -1322,10 +1320,10 @@ impl core::Language for RustLang {
         state.rust_crates.take();
     }
 
-    fn insert(&self, state: &mut RustState, _: &RepoPath, _: Tier, _: &RustFileRouting) {
+    fn insert(&self, state: &mut RustState, _: &RepoPath, _: Role, _: &RustFileRouting) {
         *state = RustState::default();
     }
-    fn remove(&self, state: &mut RustState, _: &RepoPath, _: Tier, _: &RustFileRouting) {
+    fn remove(&self, state: &mut RustState, _: &RepoPath, _: Role, _: &RustFileRouting) {
         *state = RustState::default();
     }
     fn resolve(
@@ -1440,9 +1438,9 @@ impl RustRouting {
     // Slot path order keeps cfg alternatives and ignored barrels deterministic.
     fn build(index: &Context<'_>) -> Self {
         let mut routes = Self::default();
-        for (file, tier, facts) in index.slot_files() {
+        for (file, role, facts) in index.slot_files() {
             let module = &facts.file_module;
-            if tier == Tier::Production {
+            if role == Role::Production {
                 routes
                     .files_by_module
                     .entry(module.clone())
@@ -1611,6 +1609,9 @@ impl RustFileRouting {
                         .inline_modules
                         .push((parent.to_owned(), child.to_owned()));
                 }
+            }
+            if !span.is_production() {
+                continue;
             }
             let Some(binding) = span.import_binding() else {
                 continue;

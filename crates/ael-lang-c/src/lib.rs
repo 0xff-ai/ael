@@ -15,7 +15,7 @@ use ael_ast::paths::{dir_of, normalize_rel_path};
 use ael_ast::query::{
     DeclSpec, NodeExt, SpanBuilder, compile_query, normalize_whitespace, path_module_parts,
 };
-use ael_ast::resolve::{ResolutionOutcome, Tier};
+use ael_ast::resolve::{ResolutionOutcome, Role};
 
 pub const ID: core::LanguageId = core::LanguageId::new("c");
 
@@ -27,10 +27,7 @@ fn is_c_test_path(path: &str) -> bool {
         || stem.starts_with("bench_")
         || stem.ends_with("_test")
         || stem.ends_with("_bench")
-        || norm
-            .rsplit('/')
-            .skip(1)
-            .any(|dir| matches!(dir, "tests" | "test" | "benches" | "bench"))
+        || ael_ast::paths::has_dir_segment(&norm, &["tests", "test", "benches", "bench"])
 }
 
 pub static META: LanguageMeta = LanguageMeta {
@@ -74,11 +71,14 @@ impl core::Language for CLang {
         }
     }
 
-    fn classify_path(&self, path: &RepoPath, _models: &ModelViews<'_>) -> Tier {
-        if is_c_test_path(path.as_str()) {
-            Tier::VerificationOnly
+    fn classify_path(&self, path: &RepoPath, _models: &ModelViews<'_>) -> Role {
+        let p = path.as_str();
+        if is_c_test_path(p) {
+            Role::Test
+        } else if ael_ast::paths::has_dir_segment(p, &["examples", "example"]) {
+            Role::Irrelevant
         } else {
-            Tier::Production
+            Role::Production
         }
     }
 

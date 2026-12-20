@@ -24,11 +24,11 @@ pub use crate::core::*;
 pub use crate::index::{FileUpdate, FileUpdateMode, SymbolIndex};
 pub use crate::model::{
     AnchorTarget, DeclDetails, DeclKind, EnabledLanguages, ImportBinding, ImportDestination,
-    ImportMention, ImportRef, ImportResolution, ImportRoute, InvalidRepoPath, LabelSpan,
-    LanguageCapabilities, LanguageId, LanguageMaturity, LanguageMeta, LineSpan, MappingProvenance,
-    NamedImport, NormalizedSignature, PinScheme, ReexportHop, RepoPath, ResolvedExternalImport,
-    ResolvedImportTarget, SchemeHashes, SignatureMode, SourceRootHint, SymbolDetails, SymbolKind,
-    SymbolSpan, TypeOnlyOrigin,
+    ImportDetails, ImportMention, ImportRef, ImportResolution, ImportRoute, InvalidRepoPath,
+    LabelSpan, LanguageCapabilities, LanguageId, LanguageMaturity, LanguageMeta, LineSpan,
+    MappingProvenance, NamedImport, NormalizedSignature, PinScheme, ReexportHop, RepoPath,
+    ResolvedExternalImport, ResolvedImportTarget, SchemeHashes, SignatureMode, SourceRootHint,
+    SymbolDetails, SymbolKind, SymbolSpan, TypeOnlyOrigin,
 };
 pub use crate::paths::{
     CompiledGlobSet, EXCLUDED_DIRS, IgnoreFilter, dir_of, escape_glob_path, glob_matches,
@@ -37,7 +37,7 @@ pub use crate::paths::{
 };
 pub use crate::query::parse_tree;
 pub use crate::repo_files::{RepoFileKind, RepoFiles};
-pub use crate::resolve::ProbeStatus;
+pub use crate::resolve::{ProbeStatus, Role};
 pub use crate::source::{
     ContentId, DirSource, LoweringCache, RegularFileProbe, SourceEntry, SourceSet,
 };
@@ -64,6 +64,8 @@ pub fn symbols_touching_lines<'a>(
 ) -> Vec<&'a SymbolSpan> {
     symbols
         .iter()
-        .filter(|sym| !sym.is_import() && sym.intersects_lines(changed_lines))
+        .filter(|sym| {
+            !sym.is_import() && sym.is_production() && sym.intersects_lines(changed_lines)
+        })
         .collect()
 }

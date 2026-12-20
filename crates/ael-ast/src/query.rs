@@ -10,9 +10,10 @@ use tree_sitter::{
 };
 
 use crate::model::{
-    DeclDetails, DeclKind, ImportBinding, ImportRef, LabelSpan, LineSpan, NormalizedSignature,
-    RepoPath, Signature, SymbolDetails, SymbolSpan,
+    DeclDetails, DeclKind, ImportBinding, ImportDetails, ImportRef, LabelSpan, LineSpan,
+    NormalizedSignature, RepoPath, Signature, SymbolDetails, SymbolSpan,
 };
+use crate::resolve::Role;
 
 struct CachedParser {
     parser: Parser,
@@ -410,7 +411,7 @@ pub struct DeclSpec<'a> {
     pub module_path: Option<String>,
     pub is_public: bool,
     pub restricted_visibility: bool,
-    pub is_test: bool,
+    pub role: Role,
     pub is_definition: bool,
     pub signature: Option<NormalizedSignature>,
 }
@@ -435,7 +436,7 @@ impl<'a> DeclSpec<'a> {
             module_path: None,
             is_public: false,
             restricted_visibility: false,
-            is_test: false,
+            role: Role::Production,
             is_definition: true,
             signature: None,
         }
@@ -452,10 +453,20 @@ impl<'a> DeclSpec<'a> {
         self
     }
 
+    /// Set the symbol role explicitly.
+    pub const fn role(mut self, role: Role) -> Self {
+        self.role = role;
+        self
+    }
+
+    /// Convenience marker for test symbols.
+    pub const fn test(self, test: bool) -> Self {
+        self.role(if test { Role::Test } else { Role::Production })
+    }
+
     declaration_flags! {
         public => is_public,
         restricted => restricted_visibility,
-        test => is_test,
         definition => is_definition,
     }
 
@@ -545,7 +556,10 @@ impl<'a> SpanBuilder<'a> {
                     .to_string(),
                 qualified: module_path.clone(),
                 span: LineSpan::new(1, source.lines().count().max(1)),
-                details: SymbolDetails::Module { is_public: false },
+                details: SymbolDetails::Module {
+                    is_public: false,
+                    role: Role::Production,
+                },
                 lang: None,
             });
         }
@@ -580,6 +594,7 @@ impl<'a> SpanBuilder<'a> {
         name: &str,
         qualified: String,
         is_public: bool,
+        role: Role,
     ) {
         self.out.push(SymbolSpan {
             file: self.file.clone(),
@@ -587,7 +602,7 @@ impl<'a> SpanBuilder<'a> {
             name: name.to_string(),
             qualified,
             span: LineSpan::from_node(node),
-            details: SymbolDetails::Module { is_public },
+            details: SymbolDetails::Module { is_public, role },
             lang: None,
         });
     }
@@ -620,12 +635,12 @@ impl<'a> SpanBuilder<'a> {
             details: SymbolDetails::Decl(DeclDetails {
                 canonical,
                 verifier_eligible: kind.as_symbol_kind().is_callable()
-                    && (spec.is_test || !self.test_verifiers_only),
+                    && (spec.role == Role::Test || !self.test_verifiers_only),
                 parts: Vec::new(),
                 kind,
                 is_public: spec.is_public,
                 restricted_visibility: spec.restricted_visibility,
-                is_test: spec.is_test,
+                role: spec.role,
                 is_definition: spec.is_definition,
                 signature: Signature::new(spec.signature, signature_mode, || {
                     self.syntax.hash_contract.expect("contract hashing rule")(node, src_bytes)
@@ -640,11 +655,30 @@ impl<'a> SpanBuilder<'a> {
     /// Push an import span in the file's default module path.
     pub fn push_import(&mut self, node: Node<'_>, display: String, import_ref: ImportRef) {
         let module_path = self.module_path.clone();
-        self.push_import_in(node, module_path, display, import_ref, None);
+        self.push_import_in(
+            node,
+            module_path,
+            display,
+            import_ref,
+            None,
+            Role::Production,
+        );
     }
 
-    /// Push an import span with an explicit module path, carrying optional local-binding and
-    /// re-export metadata.
+    /// Push an import span in the file's default module path with an explicit role.
+    pub fn push_import_with_role(
+        &mut self,
+        node: Node<'_>,
+        display: String,
+        import_ref: ImportRef,
+        role: Role,
+    ) {
+        let module_path = self.module_path.clone();
+        self.push_import_in(node, module_path, display, import_ref, None, role);
+    }
+
+    /// Push an import span with an explicit module path, carrying optional local-binding,
+    /// re-export, and role metadata.
     pub fn push_import_in(
         &mut self,
         node: Node<'_>,
@@ -652,6 +686,7 @@ impl<'a> SpanBuilder<'a> {
         display: String,
         import_ref: ImportRef,
         binding: Option<ImportBinding>,
+        role: Role,
     ) {
         self.out.push(SymbolSpan {
             file: self.file.clone(),
@@ -659,10 +694,11 @@ impl<'a> SpanBuilder<'a> {
             name: display.clone(),
             qualified: display,
             span: LineSpan::from_node(node),
-            details: SymbolDetails::Import {
+            details: SymbolDetails::Import(ImportDetails {
                 import_ref,
                 binding,
-            },
+                role,
+            }),
             lang: None,
         });
     }

@@ -3745,6 +3745,7 @@
           "unowned",
           "source_unavailable",
           "tests_not_boundary_checked",
+          "irrelevant_file",
           "sibling_component_not_matched",
           "ignored_file"
         ],
@@ -4062,7 +4063,7 @@
       },
       "FileKind": {
         "description": "Classification of a file or directory target in an [`EditContract`].",
-        "enum": ["directory", "source", "test", "other"],
+        "enum": ["directory", "source", "test", "irrelevant", "other"],
         "type": "string"
       },
       "FiniteF64": {
@@ -4253,6 +4254,7 @@
           "unowned_will_fail",
           "ignored",
           "test",
+          "irrelevant",
           "non_source",
           "directory",
           "source_unavailable"

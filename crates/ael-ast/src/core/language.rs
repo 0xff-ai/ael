@@ -12,7 +12,7 @@ use crate::core::import::{ExternalImport, ImportRef};
 use crate::core::project_model::{ModelLoad, ModelStore, ProjectModel};
 use crate::core::registry::LanguageMeta;
 use crate::model::{DeclKind, SignatureMode, SourceRootHint, SymbolSpan, TypeOnlyOrigin};
-use crate::resolve::{FileChange, FileFlags, ProbeStatus, ResolutionOutcome, Tier};
+use crate::resolve::{FileChange, FileFlags, ProbeStatus, ResolutionOutcome, Role};
 
 /// Read-only view of loaded project models exposed to path classification and advisory hooks.
 #[derive(Clone, Copy)]
@@ -99,7 +99,7 @@ impl LanguageDelta {
 
 /// Read-only repository file view exposed to [`Language::resolve`].
 pub trait CoreFileView {
-    fn tier(&self, path: &str) -> Option<Tier>;
+    fn role(&self, path: &str) -> Option<Role>;
     fn contains_production(&self, path: &str) -> bool;
     fn has_indexed(&self, path: &str) -> bool;
     fn probe(&self, path: &str) -> ProbeStatus;
@@ -118,7 +118,7 @@ pub trait CoreFileView {
 pub struct ResolveCx<'a, L: Language + ?Sized> {
     #[deref]
     pub state: &'a L::State,
-    pub file_data: &'a BTreeMap<RepoPath, (Tier, Arc<L::FileData>)>,
+    pub file_data: &'a BTreeMap<RepoPath, (Role, Arc<L::FileData>)>,
     pub files: &'a dyn CoreFileView,
     pub models: &'a ModelStore,
     pub roots: &'a [RepoPath],
@@ -131,16 +131,16 @@ impl<'a, L: Language + ?Sized> ResolveCx<'a, L> {
         self.file_data.get(file).map(|(_, data)| data.as_ref())
     }
 
-    /// True if `file` is indexed in this language's slot (either tier).
+    /// True if `file` is indexed in this language's slot (production or test).
     pub fn has_slot_file(&self, file: &str) -> bool {
         self.file_data.contains_key(file)
     }
 
-    /// Iterate all indexed files in this language's slot with their tier and cached `FileData`.
-    pub fn slot_files(&self) -> impl Iterator<Item = (&'a str, Tier, &'a L::FileData)> {
+    /// Iterate all indexed files in this language's slot with their role and cached `FileData`.
+    pub fn slot_files(&self) -> impl Iterator<Item = (&'a str, Role, &'a L::FileData)> {
         self.file_data
             .iter()
-            .map(|(path, (tier, data))| (path.as_str(), *tier, data.as_ref()))
+            .map(|(path, (role, data))| (path.as_str(), *role, data.as_ref()))
     }
 
     /// Search importer-relative directory first, then configured `source_roots` (recording provenance),
@@ -189,8 +189,8 @@ pub trait Language: Send + Sync + 'static {
     /// Classify a repo-relative path for this language using loaded project models (e.g. Cargo,
     /// Foundry) and language-idiomatic path rules. Works for both indexed and prospective paths,
     /// keeping `extract()` and `LoweringCache` pure and model-independent.
-    fn classify_path(&self, _path: &RepoPath, _models: &ModelViews<'_>) -> Tier {
-        Tier::Production
+    fn classify_path(&self, _path: &RepoPath, _models: &ModelViews<'_>) -> Role {
+        Role::Production
     }
 
     /// Optional advisory hook for `ael scan`: candidate sibling test paths for a production file.
@@ -251,14 +251,14 @@ pub trait Language: Send + Sync + 'static {
         tree: &tree_sitter::Tree,
     ) -> Extracted<Self::FileData>;
 
-    /// Incorporate an indexed file's [`Self::FileData`] into [`Self::State`] for `tier`.
+    /// Incorporate an indexed file's [`Self::FileData`] into [`Self::State`] for `role`.
     ///
     /// Updating an existing file always calls [`Self::remove`] for the previous entry first.
     fn insert(
         &self,
         _state: &mut Self::State,
         _file: &RepoPath,
-        _tier: Tier,
+        _role: Role,
         _data: &Self::FileData,
     ) {
     }
@@ -268,7 +268,7 @@ pub trait Language: Send + Sync + 'static {
         &self,
         _state: &mut Self::State,
         _file: &RepoPath,
-        _tier: Tier,
+        _role: Role,
         _data: &Self::FileData,
     ) {
     }
@@ -368,7 +368,7 @@ fn import_routes_changed<L: Language + ?Sized>(
         files
             .file_spans(file)
             .iter()
-            .filter(|span| span.is_import())
+            .filter(|span| span.is_import() && span.is_production())
     }
     let mut previous = imports(before.files, file);
     for span in imports(after.files, file) {

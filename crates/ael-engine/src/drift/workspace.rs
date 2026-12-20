@@ -7,7 +7,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 use ael_ast::model::ImportResolution;
-use ael_ast::{IgnoreFilter, NamedImport, SymbolIndex, SymbolSpan};
+use ael_ast::{IgnoreFilter, NamedImport, Role, SymbolIndex, SymbolSpan};
 use ael_model::{
     Diagnostic, EdgeRel, EntityKey, EntityKind, ForbiddenOrigin, GoverningDecision, Graph, Pinfile,
     Rule, Severity, SourceLoc,
@@ -183,7 +183,7 @@ impl<'a> CodeDriftComparer<'a> {
             .into_iter()
             .filter(|file| {
                 self.after.index().is_enabled_source(file)
-                    && !self.after.index().is_test_file(file)
+                    && self.after.index().classify_path(file) == Role::Production
                     && !ignore.is_ignored(file)
             })
             .map(str::to_owned)
@@ -996,7 +996,7 @@ impl BoundWorkspace<'_> {
             .into_iter()
             .filter(|file| {
                 self.index().is_enabled_source(file)
-                    && !self.index().is_test_file(file)
+                    && self.index().classify_path(file) == Role::Production
                     && !ignore.is_ignored(file)
             })
             .collect();

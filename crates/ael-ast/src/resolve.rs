@@ -1,9 +1,17 @@
 pub use crate::core::Impact;
 use crate::model::*;
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Tier {
+/// Classification of a source path or symbol within the repository.
+///
+/// `Production` code participates in ownership, dependency boundaries, drift, labels,
+/// and public-symbol coverage. `Test` code (including benchmarks) is indexed for
+/// verifier anchors but exempt from production obligations. `Irrelevant` files are
+/// language-recognized non-production, non-test files whose classification is metadata
+/// only: they are neither owned production code nor test/verifier candidates.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum Role {
     Production,
-    VerificationOnly,
+    Test,
+    Irrelevant,
 }
 
 #[derive(Default, Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -34,7 +42,7 @@ pub enum FileChange {
     Added,
     Removed,
     Modified,
-    Retiered,
+    Reclassified,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

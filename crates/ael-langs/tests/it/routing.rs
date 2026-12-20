@@ -15,7 +15,7 @@ fn checkout_policy() {
     let mut i = SymbolIndex::for_checkout(Path::new("."), &config, ael_langs::builtins());
     let py = "def run(): pass\n";
     i.insert("app.py", py);
-    i.insert_verification_only("test_app.py", "def test_run(): pass\n");
+    i.insert_test("test_app.py", "def test_run(): pass\n");
     i.replace_file("other.py", "def other(): pass\n");
     assert!(!i.has_source());
     assert_eq!(i.verification_files().count(), 0);

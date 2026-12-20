@@ -15,7 +15,7 @@ use ael_ast::paths::{nearest_ancestor, normalize_rel_path};
 use ael_ast::query::{
     DeclSpec, NodeExt, SpanBuilder, compile_query, normalize_whitespace, path_module_parts,
 };
-use ael_ast::resolve::{ResolutionOutcome, Tier};
+use ael_ast::resolve::{ResolutionOutcome, Role};
 
 mod gomod;
 pub(crate) use gomod::{GOMOD_MODEL_ID, GoModModel};
@@ -74,11 +74,11 @@ impl core::Language for GoLang {
         &[GOMOD_MODEL_ID]
     }
 
-    fn classify_path(&self, path: &RepoPath, _models: &ModelViews<'_>) -> Tier {
+    fn classify_path(&self, path: &RepoPath, _models: &ModelViews<'_>) -> Role {
         if is_go_test_path(path.as_str()) {
-            Tier::VerificationOnly
+            Role::Test
         } else {
-            Tier::Production
+            Role::Production
         }
     }
 

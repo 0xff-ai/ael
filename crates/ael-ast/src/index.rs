@@ -29,11 +29,11 @@ use crate::{
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum FileUpdateMode {
-    /// Insert a newly observed production source file into both the production and verification indices.
+    /// Insert a newly observed source file using pack classification (production, test, or irrelevant).
     InsertProduction,
-    /// Insert a newly observed ignored/test file into the verification index only.
-    InsertVerificationOnly,
-    /// Replace an existing indexed file, preserving its production vs verification-only membership.
+    /// Insert a newly observed file into the verification index only as a test provider.
+    InsertTest,
+    /// Replace an existing indexed file, preserving its insertion mode.
     Replace,
 }
 
@@ -172,8 +172,10 @@ impl FileItems<SymbolSpan> {
 #[derive(Clone)]
 struct IndexedSource {
     lowered: ParsedFile,
-    // Preserve the requested scope even when a manifest temporarily hides this file.
-    base_tier: Tier,
+    // Preserve the requested insertion mode even when a manifest temporarily reclassifies this file.
+    base_role: Role,
+    // Effective role under the current manifest snapshot.
+    role: Role,
 }
 
 // Queries made after the source borrow ends can introduce new dependencies.
@@ -187,7 +189,7 @@ impl Clone for PendingProbes {
     }
 }
 
-/// Production symbols and labels plus verification callables across both tiers.
+/// Production symbols and labels plus test/verifier symbols across both roles.
 #[derive(Clone)]
 pub struct SymbolIndex {
     enabled_languages: EnabledLanguages,
@@ -283,21 +285,42 @@ impl SymbolIndex {
     }
 
     /// Classify a repo-relative path using its enabled language pack and loaded project models.
-    pub fn classify_path(&self, file: &str) -> Tier {
+    pub fn classify_path(&self, file: &str) -> Role {
         let norm = normalize_repo_path(file);
         let Some(lang_id) = self.resolver_for(&norm) else {
-            return Tier::Production;
+            return Role::Production;
         };
         let Some(slot) = self.slots.get(&lang_id) else {
-            return Tier::Production;
+            return Role::Production;
         };
         let models = ModelViews::new(&self.models);
         slot.classify_path(&RepoPath::new(&norm), models)
     }
 
-    /// True when `file` belongs to an enabled language pack classified as `Tier::VerificationOnly`.
+    /// True when `file` belongs to an enabled language pack classified as `Role::Test`.
     pub fn is_test_file(&self, file: &str) -> bool {
-        self.classify_path(file) == Tier::VerificationOnly
+        self.classify_path(file) == Role::Test
+    }
+
+    /// True when `file` belongs to an enabled language pack classified as `Role::Irrelevant`.
+    pub fn is_irrelevant_file(&self, file: &str) -> bool {
+        self.classify_path(file) == Role::Irrelevant
+    }
+
+    /// Effective stored role of `file` when it has been lowered by this index.
+    pub fn role(&self, file: &str) -> Option<Role> {
+        self.stored_role(normalize_repo_path(file).as_ref())
+    }
+
+    fn stored_role(&self, path: &str) -> Option<Role> {
+        if let Some(source) = self.sources.get(path) {
+            return Some(source.role);
+        }
+        if self.contains_file(path) {
+            Some(Role::Production)
+        } else {
+            self.has_indexed(path).then_some(Role::Test)
+        }
     }
 
     /// Candidate sibling test paths returned by `file`'s enabled language pack.
@@ -527,7 +550,10 @@ impl SymbolIndex {
         let mut paths = checked_pending.clone();
         let file_candidates = |spans: &Arc<[SymbolSpan]>| {
             let mut local = Vec::new();
-            for span in spans.iter().filter(|span| span.is_import()) {
+            for span in spans
+                .iter()
+                .filter(|span| span.is_import() && span.is_production())
+            {
                 if let Some(import) = span.import_ref()
                     && let Some(slot) = self.slots.get(&import.language)
                 {
@@ -768,7 +794,7 @@ impl SymbolIndex {
     pub fn file_flags(&self, file: &str) -> Option<FileFlags> {
         self.sources.get(file).map(|source| {
             let mut flags = source.lowered.flags;
-            if self.classify_path(file) == Tier::VerificationOnly {
+            if self.classify_path(file) == Role::Test {
                 flags.insert(FileFlags::TEST);
             }
             flags
@@ -798,7 +824,8 @@ impl SymbolIndex {
                 && self.verification_imports == before.verification_imports
                 && self.sources.iter().all(|(path, item)| {
                     before.sources.get(path).is_some_and(|other| {
-                        item.base_tier == other.base_tier
+                        item.base_role == other.base_role
+                            && item.role == other.role
                             && item.lowered.flags == other.lowered.flags
                             && item.lowered.issues == other.lowered.issues
                     })
@@ -828,31 +855,49 @@ impl SymbolIndex {
         }
     }
 
-    // Include untracked and verification-only providers, even when a byte edit leaves
-    // all public spans unchanged. A tier change takes precedence over a simultaneous edit.
+    // Include untracked and test providers, even when a byte edit leaves all public spans
+    // unchanged. A role change takes precedence over a simultaneous edit.
     fn file_changes(
         &self,
         before: &Self,
         changed: &BTreeSet<Cow<'_, str>>,
     ) -> BTreeMap<RepoPath, FileChange> {
+        let mut paths: BTreeSet<&str> = self
+            .sources
+            .keys()
+            .chain(self.verification.by_file.keys())
+            .map(String::as_str)
+            .collect();
+        paths.extend(
+            before
+                .sources
+                .keys()
+                .chain(before.verification.by_file.keys())
+                .map(String::as_str),
+        );
         let mut files = BTreeMap::new();
         // Manifests participate through model fingerprints, never as source edits.
-        for path in self.verification.by_file.keys() {
-            let digest = &self.input_digests[path];
-            let change = match before.input_digests.get(path) {
-                None => FileChange::Added,
-                Some(_) if self.tier(path) != before.tier(path) => FileChange::Retiered,
-                Some(old) if old != digest || changed.contains(path.as_str()) => {
-                    FileChange::Modified
+        for path in paths {
+            let after_role = self.stored_role(path);
+            let before_role = before.stored_role(path);
+            let change = match (before_role, after_role) {
+                (None, None) | (Some(Role::Irrelevant), Some(Role::Irrelevant)) => continue,
+                (None, Some(_)) => FileChange::Added,
+                (Some(_), None) => FileChange::Removed,
+                (Some(old), Some(new)) if old != new => FileChange::Reclassified,
+                (Some(role), Some(_)) => {
+                    let digest = &self.input_digests[path];
+                    let old_digest = before.input_digests.get(path);
+                    if role != Role::Irrelevant
+                        && (old_digest != Some(digest) || changed.contains(path))
+                    {
+                        FileChange::Modified
+                    } else {
+                        continue;
+                    }
                 }
-                _ => continue,
             };
             files.insert(RepoPath::new(path), change);
-        }
-        for path in before.verification.by_file.keys() {
-            if !self.input_digests.contains_key(path) {
-                files.insert(RepoPath::new(path), FileChange::Removed);
-            }
         }
         files
     }
@@ -947,17 +992,13 @@ impl SymbolIndex {
         self.apply_update(file, source.as_bytes(), FileUpdateMode::InsertProduction);
     }
 
-    /// Ignored files participate in re-export resolution without entering production coverage.
-    pub fn insert_verification_only(&mut self, file: &str, source: &str) {
-        self.apply_update(
-            file,
-            source.as_bytes(),
-            FileUpdateMode::InsertVerificationOnly,
-        );
+    /// Insert a non-production test/verification provider.
+    pub fn insert_test(&mut self, file: &str, source: &str) {
+        self.apply_update(file, source.as_bytes(), FileUpdateMode::InsertTest);
     }
 
-    /// Replace a file's contributions, preserving its base tier. New sources follow the
-    /// configured filter. Manifest changes can move existing sources between tiers.
+    /// Replace a file's contributions, preserving its base role. New sources follow the
+    /// configured filter. Manifest changes can move existing sources between roles.
     pub fn replace_file(&mut self, file: &str, source: &str) {
         self.apply_update(file, source.as_bytes(), FileUpdateMode::Replace);
     }
@@ -977,16 +1018,14 @@ impl SymbolIndex {
         if self.exclude.is_ignored(&path) {
             return None;
         }
-        let production = mode != FileUpdateMode::InsertVerificationOnly;
+        let insert_production = mode != FileUpdateMode::InsertTest;
         if self.manifest_enabled(&path) {
             return Some(PreparedInput::Manifest {
                 file: RepoPath::manifest_key(file),
                 bytes: Arc::from(bytes),
             });
         }
-        if (!self.raw || !production)
-            && (!self.is_enabled_source(&path) || self.exclude.is_ignored(&path))
-        {
+        if (!self.raw || !insert_production) && !self.is_enabled_source(&path) {
             return None;
         }
         let path = RepoPath::new(&path);
@@ -999,7 +1038,7 @@ impl SymbolIndex {
         match lowered {
             Some(lowered) => Some(PreparedInput::Source(lowered, mode)),
             None if self.raw
-                && production
+                && insert_production
                 && !self.registry.recognizes_path(Path::new(path.as_str())) =>
             {
                 Some(PreparedInput::Unclassified(path, blake3::hash(bytes)))
@@ -1049,28 +1088,40 @@ impl SymbolIndex {
                 .models
                 .remove_manifest(self.enabled_languages.catalog.enabled_models(), file);
             self.invalidate_models(changed);
-            self.refresh_tiers();
+            self.refresh_roles();
             return;
         }
         let file = normalized.as_ref();
+        if self
+            .sources
+            .get(file)
+            .is_some_and(|source| source.role == Role::Irrelevant)
+        {
+            self.input_digests.remove(file);
+            self.sources.remove(file);
+            return;
+        }
+        let indexed = self.sources.contains_key(file)
+            || self.verification.by_file.contains_key(file)
+            || self.spans.by_file.contains_key(file);
         if self.spans.remove(file).is_some() {
             self.production_files_changed();
         }
         self.labels.remove(file);
-        if self.verification.remove(file).is_none() {
-            return;
+        if self.verification.remove(file).is_some() {
+            self.by_basename.take();
         }
         self.verification_imports.remove(file);
-        self.by_basename.take();
         if let Some(language) = self.resolver_for(file) {
             if let Some(slot) = self.slots.get_mut(&language) {
                 slot.remove(&RepoPath::new(file));
             }
-            let count = self.language_counts.get_mut(&language).unwrap();
-            *count -= 1;
-            if *count == 0 {
-                self.language_counts.remove(&language);
-                self.indexed_languages.remove(&language);
+            if indexed && let Some(count) = self.language_counts.get_mut(&language) {
+                *count = count.saturating_sub(1);
+                if *count == 0 {
+                    self.language_counts.remove(&language);
+                    self.indexed_languages.remove(&language);
+                }
             }
         }
         self.input_digests.remove(file);
@@ -1103,21 +1154,21 @@ impl SymbolIndex {
                     self.invalidate_models(changed);
                 }
                 PreparedInput::Source(lowered, mode) => {
-                    // Earlier entries in the same batch may already have changed this path's tier.
-                    let previous = self.sources.get(lowered.file.as_str()).map(|s| s.base_tier);
-                    let tier = match (mode, previous) {
+                    // Earlier entries in the same batch may already have changed this path's role.
+                    let previous = self.sources.get(lowered.file.as_str()).map(|s| s.base_role);
+                    let role = match (mode, previous) {
                         (FileUpdateMode::Replace, Some(previous)) => previous,
-                        (FileUpdateMode::InsertProduction, Some(Tier::Production))
-                        | (FileUpdateMode::InsertVerificationOnly, Some(_)) => continue,
-                        (FileUpdateMode::InsertVerificationOnly, None) => Tier::VerificationOnly,
-                        _ => Tier::Production,
+                        (FileUpdateMode::InsertProduction, Some(Role::Production))
+                        | (FileUpdateMode::InsertTest, Some(_)) => continue,
+                        (FileUpdateMode::InsertTest, None) => Role::Test,
+                        _ => Role::Production,
                     };
-                    self.insert_lowered(lowered, tier);
+                    self.insert_lowered(lowered, role);
                 }
             }
         }
         if refresh {
-            self.refresh_tiers();
+            self.refresh_roles();
         }
         self.batching = false;
         if std::mem::take(&mut self.production_dirty) {
@@ -1125,56 +1176,61 @@ impl SymbolIndex {
         }
     }
 
-    pub fn insert_lowered(&mut self, lowered: ParsedFile, tier: Tier) {
+    pub fn insert_lowered(&mut self, lowered: ParsedFile, base_role: Role) {
         if self.exclude.is_ignored(&lowered.file)
             || (!self.raw && !self.is_enabled_source(&lowered.file))
         {
             return;
         }
-        let effective = self.effective_tier(&lowered.file, tier);
+        let role = self.effective_role(&lowered.file, base_role);
         self.install(
             IndexedSource {
                 lowered,
-                base_tier: tier,
+                base_role,
+                role,
             },
-            effective,
+            role,
         );
     }
 
-    fn effective_tier(&self, file: &str, base: Tier) -> Tier {
-        if base == Tier::VerificationOnly || self.classify_path(file) == Tier::VerificationOnly {
-            Tier::VerificationOnly
+    fn effective_role(&self, file: &str, base: Role) -> Role {
+        if base == Role::Test {
+            Role::Test
         } else {
-            Tier::Production
+            self.classify_path(file)
         }
     }
 
-    fn refresh_tiers(&mut self) {
+    fn refresh_roles(&mut self) {
         let changes: Vec<_> = self
             .sources
             .iter()
             .filter_map(|(file, source)| {
-                let tier = self.effective_tier(file, source.base_tier);
-                (self.tier(file) != Some(tier)).then(|| (file.clone(), tier))
+                let role = self.effective_role(file, source.base_role);
+                (source.role != role).then(|| (file.clone(), role))
             })
             .collect();
-        for (file, tier) in changes {
+        for (file, role) in changes {
             let source = self.sources.remove(&file).unwrap();
-            self.install(source, tier);
+            self.install(source, role);
         }
     }
 
-    fn install(&mut self, source: IndexedSource, tier: Tier) {
+    fn install(&mut self, mut source: IndexedSource, role: Role) {
+        source.role = role;
         let lowered = &source.lowered;
         let file = lowered.file.to_string();
         let language = lowered.language;
         let spans = &lowered.spans;
-        let labels = &lowered.labels;
         self.remove_file(&file);
-        if let Some(slot) = self.slots.get_mut(&language) {
-            slot.insert(&lowered.file, tier, &lowered.data);
-        }
         self.input_digests.insert(file.clone(), lowered.digest);
+        if role == Role::Irrelevant {
+            self.sources.insert(file, source);
+            return;
+        }
+        if let Some(slot) = self.slots.get_mut(&language) {
+            slot.insert(&lowered.file, role, &lowered.data);
+        }
         self.indexed_languages.insert(language);
         *self.language_counts.entry(language).or_default() += 1;
         let callables = spans
@@ -1184,22 +1240,42 @@ impl SymbolIndex {
             .collect();
         self.verification.insert(&file, callables);
         self.by_basename.take();
-        if tier == Tier::Production {
-            self.spans.insert(&file, spans.clone());
-            self.labels.insert(&file, labels.clone());
-            self.production_files_changed();
-        } else {
+        if role == Role::Test {
             let imports = spans
                 .iter()
                 .filter(|span| span.is_import())
                 .cloned()
                 .collect();
             self.verification_imports.insert(file.clone(), imports);
+        } else {
+            self.spans.insert(&file, spans.clone());
+            let test_ranges: Vec<_> = spans
+                .iter()
+                .filter(|span| span.role() == Role::Test)
+                .map(|span| (span.start_line(), span.end_line()))
+                .collect();
+            let labels = if test_ranges.is_empty() {
+                lowered.labels.clone()
+            } else {
+                lowered
+                    .labels
+                    .iter()
+                    .filter(|label| {
+                        !test_ranges
+                            .iter()
+                            .any(|&(start, end)| label.line >= start && label.line <= end)
+                    })
+                    .cloned()
+                    .collect::<Vec<_>>()
+                    .into()
+            };
+            self.labels.insert(&file, labels);
+            self.production_files_changed();
         }
         self.sources.insert(file, source);
     }
 
-    /// Checkout failure or diagnostics from both tiers, ordered by repository path.
+    /// Checkout failure or diagnostics from all lowered files, ordered by repository path.
     pub fn lower_issues(&self) -> impl Iterator<Item = &LowerIssue> {
         self.sources
             .values()
@@ -1241,8 +1317,13 @@ impl SymbolIndex {
         self.spans.file(path)
     }
 
+    /// Production imports declared in a production file. Per-symbol `Role::Test` imports
+    /// (for example Rust `#[cfg(test)]` imports) remain visible in [`Self::file`] but are
+    /// excluded from production dependency checks.
     pub fn file_imports(&self, path: &str) -> impl Iterator<Item = &SymbolSpan> {
-        self.file(path).iter().filter(|span| span.is_import())
+        self.file(path)
+            .iter()
+            .filter(|span| span.is_import() && span.is_production())
     }
 
     pub fn spans(&self) -> &[SymbolSpan] {
@@ -1257,7 +1338,7 @@ impl SymbolIndex {
         self.verification.file(path)
     }
 
-    /// Import spans indexed for a verification-only (non-production) file, for discovering
+    /// Import spans indexed for a test (non-production) file, for discovering
     /// test-to-production import links.
     pub fn file_verification_imports(&self, path: &str) -> &[SymbolSpan] {
         self.verification_imports
@@ -1428,12 +1509,8 @@ impl SymbolIndex {
 }
 
 impl CoreFileView for SymbolIndex {
-    fn tier(&self, path: &str) -> Option<Tier> {
-        if self.contains_file(path) {
-            Some(Tier::Production)
-        } else {
-            self.has_indexed(path).then_some(Tier::VerificationOnly)
-        }
+    fn role(&self, path: &str) -> Option<Role> {
+        self.role(path)
     }
 
     fn contains_production(&self, path: &str) -> bool {

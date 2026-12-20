@@ -35,7 +35,7 @@ fn unresolved_probes() {
         i.routing_affected(&before, &["README.md".into()]),
         ["caller.ts"].into()
     );
-    i.insert_verification_only("untracked.ts", "export const x=1;");
+    i.insert_test("untracked.ts", "export const x=1;");
     assert_eq!(i.routing_affected(&before, &[]), ["caller.ts"].into());
     i.replace_file("caller.ts", "import './present';");
     assert!(
@@ -93,7 +93,7 @@ mod suite {
         DirSource, Extracted, Language, LanguageCapabilities, LanguageId, LanguageMaturity,
         LanguageMeta, ProbeStatus, ReexportHop, Registry, RegistryBuilder, RepoPath,
         ResolvedImportTarget, SymbolKind as K, SymbolSpan, TypeOnlyOrigin,
-        resolve::{LookupMode, ResolutionIssue, Tier},
+        resolve::{LookupMode, ResolutionIssue, Role},
         test_support::{assert_blake3_hex, contract_hash, find_symbol},
     };
     use ael_testkit::TestRepo;
@@ -379,7 +379,7 @@ mod suite {
         let mut expected = Vec::new();
         for (binding, (module, expr)) in ('a'..).zip(cases) {
             let src = format!("import {{ h }} from './private/handler';\nexport default({expr})");
-            index.insert_verification_only(&format!("{module}.ts"), &src);
+            index.insert_test(&format!("{module}.ts"), &src);
             imports.push_str(&format!("import {binding} from './{module}';\n"));
             expected.push(vec![hop("private/handler.ts", &format!("{module}.ts"), 2)]);
         }
@@ -424,7 +424,7 @@ mod suite {
             &[("gateway.ts", &gateway)],
         );
         for (file, export) in [("left.ts", branches.0), ("right.ts", branches.1)] {
-            i.insert_verification_only(file, &format!("export {export};"));
+            i.insert_test(file, &format!("export {export};"));
         }
         assert_eq!(i.imports("app.ts"), expected);
     }
@@ -717,7 +717,7 @@ mod suite {
 
         let mut barrel =
             REGISTRY.test_index(&[("app.ts", "import { local, remote } from './gateway';")]);
-        barrel.insert_verification_only(
+        barrel.insert_test(
             "gateway.ts",
             "export { local } from './secret'; export { remote } from 'pkg';",
         );
@@ -750,8 +750,8 @@ mod suite {
             "leaf.ts",
             "export interface I {} export type A=string; export const V=1;",
         );
-        i.insert_verification_only("a.ts", "export * from './b';");
-        i.insert_verification_only(
+        i.insert_test("a.ts", "export * from './b';");
+        i.insert_test(
             "b.ts",
             "export * from './a'; export type { V as X, I, A } from './leaf';",
         );
@@ -853,7 +853,7 @@ mod suite {
 
         let mut after = before.clone();
         let feature = MIXED.lower(&RepoPath::new("feature.py"), b"").unwrap();
-        after.insert_lowered(feature.clone(), Tier::Production);
+        after.insert_lowered(feature.clone(), Role::Production);
         assert_eq!(after.imports("app.ts"), vec![vec!["feature.py"]]);
         assert_eq!(before.imports("app.ts"), vec![vec!["fallback.ts"]]);
         assert!(
@@ -862,7 +862,7 @@ mod suite {
                 .contains("app.ts")
         );
 
-        after.insert_lowered(feature, Tier::VerificationOnly);
+        after.insert_lowered(feature, Role::Test);
         assert_eq!(after.imports("app.ts"), vec![vec!["fallback.ts"]]);
         after.insert("feature.py", "");
         assert_eq!(after.imports("app.ts"), vec![vec!["feature.py"]]);

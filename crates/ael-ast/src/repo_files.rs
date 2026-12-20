@@ -9,6 +9,7 @@ use crate::paths::{CompiledGlobSet, normalize_repo_path};
 pub enum RepoFileKind {
     Source(LanguageId),
     Test(LanguageId),
+    Irrelevant(LanguageId),
     Other,
 }
 
