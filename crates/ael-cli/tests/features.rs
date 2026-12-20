@@ -33,6 +33,9 @@ fn features_with_and_without_workspace() {
             assert_eq!(language["default_enabled"], true);
             assert_eq!(language["enabled"], true);
         }
+        let java = rows.iter().find(|r| r["id"] == "lang:java").unwrap();
+        assert_eq!(java["maturity"], "experimental");
+        assert_eq!(java["default_enabled"], false);
         assert_eq!(rows.last().unwrap()["id"], "pack:security");
         assert_eq!(rows.last().unwrap()["enabled"], security);
     };

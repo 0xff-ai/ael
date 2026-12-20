@@ -59,6 +59,7 @@ ael.Component("ael_langs") {
         ref.component("ael_ast")
         ref.component("ael_lang_c")
         ref.component("ael_lang_go")
+        ref.component("ael_lang_java")
         ref.component("ael_lang_python")
         ref.component("ael_lang_rust")
         ref.component("ael_lang_typescript")
@@ -78,7 +79,8 @@ impl.Bind(ref.component("ael_langs")) {
 }
 
 _lang_packs = [
-    "ael_lang_c", "ael_lang_go", "ael_lang_python", "ael_lang_rust", "ael_lang_typescript"
+    "ael_lang_c", "ael_lang_go", "ael_lang_java", "ael_lang_python", "ael_lang_rust"
+    "ael_lang_typescript"
 ]
 
 _forbid_others = lambda self_id: str, extras: [str] = [] -> [ael.Forbid] {
@@ -125,6 +127,17 @@ ael.Component("ael_lang_go") {
 }
 
 impl.Bind(ref.component("ael_lang_go")) {owns = [impl.glob("crates/ael-lang-go/**")]}
+
+ael.Component("ael_lang_java") {
+    title = "Java language pack"
+    statement = "Extracts Java packages, types, members and imports and resolves declared package providers across modules."
+    parent = ref.component("ael_langs")
+    visibility = "internal"
+    uses = [ref.component("ael_ast"), ref.component("tree_sitter")]
+    forbids = _forbid_others("ael_lang_java", ["ael_project_npm"])
+}
+
+impl.Bind(ref.component("ael_lang_java")) {owns = [impl.glob("crates/ael-lang-java/**")]}
 
 ael.Component("ael_lang_python") {
     title = "Python language pack"
@@ -441,7 +454,7 @@ ael.Component("tree_sitter") {
 
 impl.Bind(ref.component("tree_sitter")) {
     packages = [
-        "tree-sitter", "tree-sitter-c", "tree-sitter-go"
+        "tree-sitter", "tree-sitter-c", "tree-sitter-go", "tree-sitter-java"
         "tree-sitter-python", "tree-sitter-rust", "tree-sitter-typescript"
     ]
 }
