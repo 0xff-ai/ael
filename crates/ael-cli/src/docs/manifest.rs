@@ -17,7 +17,7 @@ pub(super) fn render() -> String {
 - `[package]`: KCL package metadata. `ael init` infers `name` from `Cargo.toml`, `package.json`, `go.mod`, `pyproject.toml`, or the directory name.
 - `[dependencies]`: Generated ontology in `.ael/.gen/` (gitignored; materialized by `ael init` and `ael check`).
 - `[ael] packs`: Optional packs. `"security"` enables `import packs.security as security` and `security.Label(...)`. An unknown pack name fails compilation, and the error lists the packs that exist.
-- `[ael] experimental` enables opt-in language adapters. For example, set `experimental = ["lang:solidity"]` under `[ael]` to index Solidity and Foundry projects. Run `ael features` to see the available identifiers, maturity levels and active settings.
+- `[ael] experimental` enables opt-in language adapters when built into the binary. Run `ael features` to see the available identifiers, maturity levels and active settings.
 - `[ael] track_assets` accepts repository-relative globs such as `["**/*.sql", "**/*.svelte", "Dockerfile"]`. Matching files participate in component ownership checks in `check`, `vet`, and `diff` without requiring a parser. `ignore` takes precedence.
 - `[ael] ignore`: Repo-relative globs skip production ownership checks (`bind/unowned-file`) and drift indexing. Matching test files stay indexed for `impl.Bind.verified_by`. Excluded directories below are never indexed.
 

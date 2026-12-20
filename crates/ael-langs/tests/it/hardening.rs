@@ -6,8 +6,6 @@ use std::path::Path;
 fn malformed_manifests() {
     for (file, body) in [
         ("pnpm-workspace.yaml", "packages: ["),
-        ("foundry.toml", "[profile.default]\nlibs=5"),
-        ("remappings.txt", "not a mapping"),
         ("Cargo.toml", "[workspace]\nexclude=['[']"),
         ("package.json", r#"{"workspaces":["*","!["]}"#),
     ] {

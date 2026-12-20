@@ -1,5 +1,4 @@
 use crate::{accepted_opts, open_engine, write_minimal_workspace};
-use ael_ast::CoreFileView;
 use ael_ast::{LoweringCache, RepoPath, resolve::ProbeStatus::*};
 use ael_engine::{DiffTarget::*, GitRepo, GitRev};
 use ael_model::{Rule::*, Severity::Warning};
@@ -222,7 +221,6 @@ fn snapshot(#[case] history: usize, #[case] missing: &str) -> anyhow::Result<()>
 fn rejected_manifests_and_lossy_sources() -> anyhow::Result<()> {
     let mut r = TestRepo::new();
     write_minimal_workspace(&r);
-    crate::index_config::configure(&r, "experimental=['lang:solidity']");
     let base = GitRev::parse(r.commit("base"))?;
     let invalid = "[project]\nversion='invalid'\ndependencies=[1]";
     let bad = [
@@ -234,13 +232,10 @@ fn rejected_manifests_and_lossy_sources() -> anyhow::Result<()> {
         ("app/go.work", "use \"unterminated"),
         ("lib/go.work", "use ./one ./two"),
         ("pkg/pyproject.toml", invalid),
-        ("foundry.toml", "[profile.default"),
-        ("remappings.txt", ""),
     ];
     for (p, s) in bad {
         r.write(p, s);
     }
-    r.write_bytes("remappings.txt", &[0xff]);
     let paths = bad.map(|(p, _)| p);
     let mut e = crate::assert_rejected_manifests(&mut r, &base, &paths);
     let idx = e.cached_index().unwrap();
@@ -275,37 +270,6 @@ fn rejected_manifests_and_lossy_sources() -> anyhow::Result<()> {
     assert!(!check.diagnostics().iter().any(|d| warning(d)));
     let diff = e.diff(&head, &Worktree)?;
     assert!(!diff.drift_findings.iter().any(warning));
-    Ok(())
-}
-#[test]
-fn language_toggle() -> anyhow::Result<()> {
-    let mut r = TestRepo::new();
-    write_minimal_workspace(&r);
-    let base = GitRev::parse(r.commit("base"))?;
-    r.write("Main.java", "import lib.Store; class Main {}")
-        .write("Store.java", "package lib; public class Store {}")
-        .write("tests/Check.java", "class Check {}");
-    let mut e = open_engine(&r);
-    e.refresh_if_stale()?;
-    assert_eq!(e.lowering_count(), 1);
-    let java = "experimental=['lang:java']";
-    for (setting, enabled) in [(java, true), ("", false), (java, true)] {
-        crate::index_config::configure(&r, setting);
-        e.refresh_if_stale()?;
-        let mut cold = open_engine(&r);
-        cold.refresh_if_stale()?;
-        let i = e.cached_index().unwrap();
-        assert!(i.same_state(cold.cached_index().unwrap()));
-        assert!(i.contains_file("src/lib.rs") && !i.contains_file("tests/Check.java"));
-        assert_eq!(i.contains_file("Main.java"), enabled);
-        assert_eq!(i.has_indexed("tests/Check.java"), enabled);
-        let imports = i.file_imports("Main.java");
-        let files = imports.map(|s| i.resolve_import_targets(s));
-        assert!(files.eq(enabled.then_some(vec!["Store.java"])));
-        assert_eq!(e.lowering_count(), 4);
-    }
-    e.diff(&base, &Revision(GitRev::parse(r.commit("head"))?))?;
-    assert_eq!(e.lowering_count(), 4);
     Ok(())
 }
 

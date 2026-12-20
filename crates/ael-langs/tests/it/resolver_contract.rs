@@ -96,14 +96,22 @@ fn package_rename_changes_go_selections_at_the_same_destination() {
 
 #[test]
 fn cached_lowering_respects_checkout_selection() {
-    let config = ael_langs::builtins().config_from_ignore_patterns(&[]);
+    let config = ael_langs::builtins()
+        .config_from_ignore_patterns(&[])
+        .with_languages(
+            ael_langs::builtins()
+                .select_languages([ael_langs::builtins().language_id("rust").unwrap()].into())
+                .unwrap(),
+        );
     let mut index =
         SymbolIndex::for_checkout(std::path::Path::new("."), &config, ael_langs::builtins());
-    let path = RepoPath::new("A.java");
+    let path = RepoPath::new("app.py");
     assert!(!index.is_enabled_source(&path));
     for tier in [Tier::Production, Tier::VerificationOnly] {
         index.insert_lowered(
-            ael_langs::builtins().lower(&path, b"class A {}").unwrap(),
+            ael_langs::builtins()
+                .lower(&path, b"def run(): pass\n")
+                .unwrap(),
             tier,
         );
     }

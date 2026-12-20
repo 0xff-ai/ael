@@ -63,14 +63,6 @@ fn cargo_names(#[values(true, false)] manifest_first: bool) {
     ("c/core.h","int core_init(void);"),
     ("tests/smoke.rs","#[test] fn smoke_test(){assert_eq!(1,1);}")
 ])]
-#[case(crate::language_config("solidity", &[]), &[
-    ("foundry.toml","[profile.default]\nlibs=['lib']\nremappings=['@core/=src/core/']"),
-    ("remappings.txt","@math/=src/math/"),
-    ("lib/solmate/src/ERC20.sol","contract ERC20 {}"),
-    ("src/math/FixedPoint.sol","library FixedPoint {function mul(uint a,uint b) internal pure returns(uint){return a*b;}}"),
-    ("src/core/Vault.sol","import '@math/FixedPoint.sol'; import 'solmate/ERC20.sol'; contract Vault {function deposit(uint x) external {}}"),
-    ("src/periphery/Router.sol","import '@core/Vault.sol'; contract Router {function route() external {}}")
-])]
 fn parallel_index(#[case] config: IndexConfig, #[case] files: &[(&str, &str)]) {
     let repo = TestRepo::non_git();
     for &(file, body) in files {

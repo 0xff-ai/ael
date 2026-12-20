@@ -1,4 +1,4 @@
-//! npm package metadata and workspace discovery shared by Node and Solidity.
+//! npm package metadata and workspace discovery shared by npm-ecosystem language packs.
 
 use std::collections::{BTreeMap, BTreeSet};
 

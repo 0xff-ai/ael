@@ -1,6 +1,6 @@
 use crate::{
     index_config::{boundary, commit, configure},
-    open_engine, snapshot_diffs,
+    open_engine,
 };
 use ael_engine::{CheckOptions, Engine, EngineConfig};
 use ael_model::Rule;
@@ -784,89 +784,6 @@ impl.Bind(ref.component("serialization")) { packages=["serde"] }"#,
             &[(1, "http", ""), (2, "serialization", "")],
         );
     }
-}
-#[test]
-fn java_diff_rechecks_unchanged_static_imports_as_providers_appear_and_disappear() {
-    let caller = "web/Service.java";
-    let provider = "db/Store.java";
-    for adding in [true, false] {
-        let mut repo = TestRepo::new();
-        crate::index_config::configure(&repo, r#"experimental = ["lang:java"]"#);
-        let forbidden = if adding { "db" } else { "external_store" };
-        repo.spec("system.k", &kcl(&format!(r#"ael.Component("web") {{ title="Web", statement="Serve invoices.", forbids=[ref.component("{forbidden}")] }}
-ael.Component("db") {{ title="Database", statement="Store invoices." }}
-ael.Component("external_store") {{ title="External", statement="External store.", external=True }}
-impl.Bind(ref.component("external_store")) {{ packages=["com.data"] }}
-impl.Bind(ref.component("web")) {{ owns=[impl.glob("web/**")] }}
-impl.Bind(ref.component("db")) {{ owns=[impl.glob("db/**")] }}"#)));
-        fixture!(repo,
-            caller => "package app;\nimport static com.data.Store.open;\nimport com.database.Other;\nclass Service {}",
-            "db/Other.java" => "package com.database.local; class Other {}",
-        );
-        let store = "package com.data; public class Store { public static void open() {} }";
-        if !adding {
-            repo.write(provider, store);
-        }
-        let edits = [(adding.then_some(store), forbidden)];
-        provider_changes(&mut repo, caller, 2, provider, None, &edits);
-    }
-}
-
-fn provider_changes(
-    repo: &mut TestRepo,
-    caller: &str,
-    line: u64,
-    provider: &str,
-    initial: Option<&str>,
-    edits: &[(Option<&str>, &str)],
-) {
-    let mut base = commit(repo);
-    let mut engine = open_engine(repo);
-    let expected = initial.map(|target| (line, target, ""));
-    assert_forbidden_imports(&mut engine, caller, expected.as_slice());
-    for &(body, target) in edits {
-        match body {
-            Some(src) => repo.write(provider, src),
-            None => repo.remove(provider),
-        };
-        assert_forbidden_imports(&mut engine, caller, &[(line, target, "")]);
-        let head = commit(repo);
-        let message = format!("(component.{target})");
-        for diff in snapshot_diffs(&mut engine, &base, head.clone()) {
-            assert_drift(&diff.drift_findings, caller, line, &message);
-        }
-        base = head;
-    }
-}
-
-#[rstest]
-#[case("csharp", ("app/Game.cs", "using Game.Core;\nusing Game.CoreExtra;"),
-    ("lib/World.cs", "namespace Game.Core; public class World {}"), "Game.Core")]
-#[case("gdscript", ("app/game.gd", "extends World\n"),
-    ("lib/world.gd", "class_name World\n"), "World")]
-#[case("gdscript", ("app/game.gd", "var world = preload(\"res://lib/world.gd\")\n"),
-    ("lib/world.gd", "class_name World\n"), "res://lib")]
-#[case("luau", ("app/game.lua", "local world = require(\"../lib/world\")"),
-    ("lib/world/init.luau", "return {}"), "../lib")]
-fn game_provider_changes(
-    #[case] gate: &str,
-    #[case] consumer: (&str, &str),
-    #[case] library: (&str, &str),
-    #[case] package: &str,
-) {
-    let (caller, imports) = consumer;
-    let (provider, source) = library;
-    let mut repo = TestRepo::new();
-    crate::index_config::configure(&repo, &format!(r#"experimental = ["lang:{gate}"]"#));
-    repo.spec("system.k", &kcl(&format!(r#"ael.Component("app") {{ title="Game", statement="Runs the game.", forbids=[ref.component("world"),ref.component("vendor")] }}
-ael.Component("world") {{ title="World", statement="World state." }}
-ael.Component("vendor") {{ title="Vendor", statement="External state.", external=True }}
-impl.Bind(ref.component("vendor")) {{ packages=["{package}"] }}
-impl.Bind(ref.component("app")) {{ owns=[impl.glob("app/**")] }}
-impl.Bind(ref.component("world")) {{ owns=[impl.glob("lib/**")] }}"#)));
-    fixture!(repo, caller => imports, "lib/readme.md" => "World");
-    let edits = [(Some(source), "world"), (None, "vendor")];
-    provider_changes(&mut repo, caller, 1, provider, Some("vendor"), &edits);
 }
 
 #[test]

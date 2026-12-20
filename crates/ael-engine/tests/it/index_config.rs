@@ -1,11 +1,9 @@
-use crate::{
-    accepted_opts, assert_diag, assert_no_rule, open_engine, snapshot_diffs, snapshots, strict_opts,
-};
+use crate::{accepted_opts, assert_diag, assert_no_rule, open_engine, snapshot_diffs, snapshots};
 use BreakingChange::ConfigChanged;
 use DiffTarget::{Revision, Worktree};
 use EngineError::{Compile, InvalidInput};
 use ael_engine::*;
-use ael_model::{Rule::*, Severity::Warning, views::FileKind};
+use ael_model::{Rule::*, Severity::Warning};
 use ael_testkit::{TestRepo, kcl};
 use itertools::Itertools;
 use rstest::rstest;
@@ -57,17 +55,14 @@ fn app() -> TestRepo {
     r.write("private/marker.py", "");
     r
 }
-const JAVA: &str = "experimental=['lang:java']";
 const ROOTS: &str = "[ael.source_roots]\nunknown=[]\nrust=['lib']\npython=['','/etc','../outside','src/*','private','./private/']";
 #[rstest]
 #[case::gate("experimental=['lang:unknown','lang:rust']",1,"lang:unknown",&["unknown","rust"])]
-#[case::java(JAVA,0,"",&["java"])]
 #[case::assets("track_assets=['[bad','*.sql','{bad']",2,"",&[])]
 #[case::roots(ROOTS,7,"base",&[])]
 fn config_history(#[case] s: &str, #[case] n: usize, #[case] msg: &str, #[case] gates: &[&str]) {
     let mut r = app();
     r.write("private/shared.py", "");
-    r.write("src/App.java", "class App {}");
     configure(&r, s);
     let b = commit(&mut r);
     let mut e = open_engine(&r);
@@ -94,20 +89,11 @@ fn config_history(#[case] s: &str, #[case] n: usize, #[case] msg: &str, #[case] 
             assert!(edits.contains(&ConfigChanged { field, detail }));
         }
     }
-    if s == JAVA {
-        configure(&r, &format!("{JAVA}\n[ael.source_roots]\njava=['src']"));
-        use ael_ast::SourceRootError::UnsupportedResolver;
-        let error = UnsupportedResolver {
-            resolver: "java".into(),
-        };
-        assert!(matches!(e.diff(&b,&Worktree),Err(InvalidInput(s)) if s==error.to_string()));
-    } else {
-        configure(&r, s);
-        for t in snapshots(b) {
-            let err = e.diff(&head, &t);
-            let needle = if gates.is_empty() { "" } else { "unknown" };
-            assert!(matches!(err,Err(InvalidInput(s)) if s.contains(needle)));
-        }
+    configure(&r, s);
+    for t in snapshots(b) {
+        let err = e.diff(&head, &t);
+        let needle = if gates.is_empty() { "" } else { "unknown" };
+        assert!(matches!(err,Err(InvalidInput(s)) if s.contains(needle)));
     }
 }
 #[rstest]
@@ -148,10 +134,10 @@ fn config_discovery() {
     roots(&r, "python=['../lib']");
     assert!(matches!(e.scan_report(&opts), Err(InvalidInput(_))));
     assert!(matches!(e.vet(&Default::default()), Err(InvalidInput(_))));
-    configure(&r, "experimental=['lang:solidity']");
+    configure(&r, "experimental=['lang:rust']");
     r.spec("bad.k", "import ael\nael.Component(");
     let mut features = workspace_features(r.root()).unwrap().into_iter();
-    assert!(features.any(|f| f.id == "lang:solidity" && f.enabled));
+    assert!(features.any(|f| f.id == "lang:rust" && f.enabled));
 }
 #[test]
 fn config_live_cache() {
@@ -248,144 +234,11 @@ fn asset_scope() {
         assert_eq!(hit.loc.as_ref().unwrap().file.to_str(), Some(file));
     }
 }
-#[test]
-fn gate_ownership() {
-    let mut r = minimal();
-    let kernel = "kernels/add.cu";
-    fixture!(r,
-        kernel => "__global__ void add() {}",
-        "tests/add.cuh" => "__device__ void helper() {}",
-        "tests/empty.cu" => "// empty",
-        "Game.cs" => "class Game {}",
-        "game.gd" => "class_name Game\n",
-        "game.luau" => "return {}",
-        "module.lua" => "return {}",
-    );
-    let mut e = open_engine(&r);
-    for (gate, expected) in [
-        ("", &[][..]),
-        ("csharp", &["Game.cs"]),
-        ("gdscript", &["game.gd"]),
-        ("luau", &["game.luau", "module.lua"]),
-        ("cuda", &["add.cu"]),
-    ] {
-        if !gate.is_empty() {
-            configure(&r, &format!("experimental=['lang:{gate}']"));
-        }
-        r.commit("gate");
-        let c = e.check(&strict_opts()).unwrap();
-        let unowned = c.diagnostics().iter().filter(|d| d.rule == BindUnownedFile);
-        let files = unowned.map(|d| d.loc.as_ref().unwrap().file.file_name().unwrap());
-        assert_eq!(files.sorted().collect_vec(), expected);
-        if gate.is_empty() {
-            assert_eq!(e.vet(&Default::default()).unwrap().ignored_files, 0);
-        }
-    }
-    let c = e.check(&strict_opts()).unwrap();
-    assert_diag(c.diagnostics(), BindUnownedFile, None, kernel, "cuda");
-    assert_eq!(e.vet(&Default::default()).unwrap().ignored_files, 2);
-    r.remove("src/lib.rs");
-    api(&r, "kernels/**", "add");
-    assert_eq!(e.pin().unwrap().signatures, 1);
-    r.commit("owned");
-    let c = e.check(&strict_opts()).unwrap();
-    assert_eq!(c.error_count(), 0);
-    assert_no_rule(c.diagnostics(), BindUnownedFile, "owned");
-    assert!(contracts(&mut e, ["kernels/next.cu"])[0].boundaries_enforced);
-}
 pub(super) fn operation(r: &TestRepo, owner: &str, code: &str) {
     let spec = format!(
         "ael.Operation(ref.component('{owner}'),'run') {{title='Run',statement='Run task.'}}\nimpl.Bind(ref.component('{owner}').operation('run')) {{code=[{code}]}}"
     );
     r.spec("op.k", &kcl(&spec));
-}
-fn api(r: &TestRepo, glob: &str, symbol: &str) {
-    let body = format!(
-        "ael.Component('api') {{title='API', statement='Service API.'}}\nimpl.Bind(ref.component('api')) {{owns=[impl.glob('{glob}')]}}"
-    );
-    r.spec("system.k", &kcl(&body));
-    operation(r, "api", &format!("impl.symbol('{symbol}')"));
-}
-#[test]
-fn java_gate() {
-    let mut r = TestRepo::new();
-    r.write("README", "project");
-    let base = commit(&mut r);
-    let file = "App.java";
-    r.write(file, "class App {}");
-    let langs = ael_langs::builtins()
-        .bind_languages(&["java".to_owned()].into())
-        .unwrap();
-    let config = ael_langs::builtins()
-        .config_from_ignore_patterns(&[])
-        .with_languages(langs);
-    let graph = Default::default();
-    use CodeDriftComparer as Drift;
-    let root = r.root();
-    let ds = Drift::check_drift(root, &graph, &[], &base, &Worktree).unwrap();
-    assert_no_rule(&ds, BindUnownedFile, "stable");
-    let ds = Drift::check_drift_with_config(root, &graph, &config, &base, &Worktree).unwrap();
-    assert_diag(&ds, BindUnownedFile, None, file, "configured");
-    r.remove(file);
-    crate::write_minimal_workspace(&r);
-    let java = "tests/Example.java";
-    let rust = "tests/check.rs";
-    fixture!(r, java => "class Example {}", rust => "fn check() {}");
-    let mut e = open_engine(&r);
-    for enabled in [false, true] {
-        if enabled {
-            configure(&r, JAVA);
-        }
-        let [example, neighbor] = contracts(&mut e, [java, rust]);
-        assert_eq!(example.kind == FileKind::Test, enabled);
-        assert_eq!(neighbor.tests.iter().any(|p| p == java), enabled);
-    }
-}
-#[test]
-fn java_gate_methods() {
-    let mut r = TestRepo::new();
-    configure(&r, JAVA);
-    let mut e = open_engine(&r);
-    let file = "web/src/main/java/Service.java";
-    let src = "package app; public class Service { public int calculate() { return 1; } }";
-    api(&r, "web/**", "app.Service.calculate");
-    r.write(file, src);
-    assert_eq!(e.pin().unwrap().signatures, 1);
-    r.commit("pin");
-    r.write(file, &src.replace("return 1", "return 2"));
-    assert_eq!(e.check(&Default::default()).unwrap().error_count(), 0);
-    let overload = "int calculate(int x) { return x; } public int calculate";
-    for (method, rule) in [
-        ("long calculate", DriftSignatureChanged),
-        (overload, BindBrokenAnchor),
-    ] {
-        r.write(file, &src.replace("int calculate", method));
-        let c = e.check(&Default::default()).unwrap();
-        assert_diag(c.diagnostics(), rule, None, "", method);
-    }
-    r.remove(".ael/op.k");
-    let prior = r#"{"scheme":2}"#;
-    r.write(PINS_REL_PATH, prior);
-    let paths = ["one/Service.java", "two/Service.java"];
-    let src = "package p; public class Service { public void run() {} }";
-    let symbols = paths.map(|file| {
-        r.write(file, src);
-        format!("impl.symbol('p.Service.run',file='{file}')")
-    });
-    let symbols = symbols.join(",");
-    for field in ["code", "verified_by"] {
-        let spec = format!(
-            "ael.Component('api') {{title='API', statement='Service API.'}}\nimpl.Bind(ref.component('api')) {{owns=[impl.glob('**/*.java')], {field}=[{symbols}]}}"
-        );
-        r.spec("system.k", &kcl(&spec));
-        for result in [e.pin(), e.migrate_pins()] {
-            let err = result.unwrap_err().to_string();
-            for s in ["component.api", "p::Service::run", paths[0], paths[1]] {
-                assert!(err.contains(s));
-            }
-            assert_eq!(fs::read_to_string(r.path(PINS_REL_PATH)).unwrap(), prior);
-        }
-    }
 }
 #[rstest]
 #[case::python("python", "app/main.py", "import shared", "shared.py")]
@@ -590,16 +443,4 @@ fn auto_ignores() {
     let actual = collect_auto_ignores(repo.root(), &[" extra/** ".into()]).unwrap();
     let expected = "api.d.mts extra/** src/generated/** ui/vite.config.js";
     assert!(actual.iter().eq(expected.split_whitespace()), "{actual:?}");
-}
-
-#[test]
-fn generated_java_requires_gate() {
-    let repo = TestRepo::non_git();
-    repo.write("pkg/generated/Main.java", "class Main {}");
-    assert!(collect_auto_ignores(repo.root(), &[]).unwrap().is_empty());
-    repo.spec("kcl.mod", "[ael]\nexperimental = ['lang:java']\n");
-    assert_eq!(
-        collect_auto_ignores(repo.root(), &[]).unwrap(),
-        ["pkg/generated/**"]
-    );
 }

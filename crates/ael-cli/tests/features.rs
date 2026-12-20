@@ -13,15 +13,7 @@ fn features_with_and_without_workspace() {
             .output()
             .unwrap()
     };
-    let languages = [
-        "lang:cuda",
-        "lang:java",
-        "lang:csharp",
-        "lang:gdscript",
-        "lang:luau",
-        "lang:solidity",
-    ];
-    let check_catalog = |security: bool, experimental: bool| {
+    let check_catalog = |security: bool| {
         let md = run(&["features"]);
         assert!(md.status.success(), "{md:?}");
         assert!(String::from_utf8(md.stdout).unwrap().contains(&format!(
@@ -30,20 +22,21 @@ fn features_with_and_without_workspace() {
         let json = run(&["features", "--json"]);
         assert!(json.status.success(), "{json:?}");
         let rows: Vec<serde_json::Value> = serde_json::from_slice(&json.stdout).unwrap();
-        assert_eq!(
-            rows.iter().find(|r| r["id"] == "lang:rust").unwrap()["enabled"],
-            true
-        );
-        for id in languages {
+        for id in [
+            "lang:c",
+            "lang:go",
+            "lang:python",
+            "lang:rust",
+            "lang:typescript",
+        ] {
             let language = rows.iter().find(|r| r["id"] == id).unwrap();
-            assert_eq!(language["maturity"], "experimental");
-            assert_eq!(language["default_enabled"], false);
-            assert_eq!(language["enabled"], experimental);
+            assert_eq!(language["default_enabled"], true);
+            assert_eq!(language["enabled"], true);
         }
         assert_eq!(rows.last().unwrap()["id"], "pack:security");
         assert_eq!(rows.last().unwrap()["enabled"], security);
     };
-    check_catalog(false, false);
+    check_catalog(false);
     repo.with_kcl_mod("demo", &["security"]);
     let manifest = root.join(".ael/kcl.mod");
     let config = std::fs::read_to_string(&manifest).unwrap();
@@ -51,11 +44,9 @@ fn features_with_and_without_workspace() {
         std::fs::write(&manifest, format!("{config}experimental = {gates:?}\n")).unwrap()
     };
     set_gates(&["lang:rust"]);
-    check_catalog(true, false);
+    check_catalog(true);
     repo.write(".ael/main.k", "x = 1\n");
-    check_catalog(true, false);
-    set_gates(&languages);
-    check_catalog(true, true);
+    check_catalog(true);
     for gate in ["lang:unknown", "pack:unknown"] {
         set_gates(&[gate]);
         for command in ["features", "map", "check"] {

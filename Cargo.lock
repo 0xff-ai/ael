@@ -145,33 +145,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "ael-lang-csharp"
-version = "0.3.0"
-dependencies = [
- "ael-ast",
- "tree-sitter",
- "tree-sitter-c-sharp",
-]
-
-[[package]]
-name = "ael-lang-cuda"
-version = "0.3.0"
-dependencies = [
- "ael-ast",
- "tree-sitter",
- "tree-sitter-cuda",
-]
-
-[[package]]
-name = "ael-lang-gdscript"
-version = "0.3.0"
-dependencies = [
- "ael-ast",
- "tree-sitter",
- "tree-sitter-gdscript",
-]
-
-[[package]]
 name = "ael-lang-go"
 version = "0.3.0"
 dependencies = [
@@ -181,26 +154,6 @@ dependencies = [
  "serde_json",
  "tree-sitter",
  "tree-sitter-go",
-]
-
-[[package]]
-name = "ael-lang-java"
-version = "0.3.0"
-dependencies = [
- "ael-ast",
- "ael-testkit",
- "tree-sitter",
- "tree-sitter-java",
-]
-
-[[package]]
-name = "ael-lang-luau"
-version = "0.3.0"
-dependencies = [
- "ael-ast",
- "rstest",
- "tree-sitter",
- "tree-sitter-luau",
 ]
 
 [[package]]
@@ -235,21 +188,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "ael-lang-solidity"
-version = "0.3.0"
-dependencies = [
- "ael-ast",
- "ael-project-npm",
- "ael-testkit",
- "blake3",
- "rstest",
- "serde",
- "toml 1.2.3+spec-1.1.0",
- "tree-sitter",
- "tree-sitter-solidity",
-]
-
-[[package]]
 name = "ael-lang-typescript"
 version = "0.3.0"
 dependencies = [
@@ -268,15 +206,9 @@ version = "0.3.0"
 dependencies = [
  "ael-ast",
  "ael-lang-c",
- "ael-lang-csharp",
- "ael-lang-cuda",
- "ael-lang-gdscript",
  "ael-lang-go",
- "ael-lang-java",
- "ael-lang-luau",
  "ael-lang-python",
  "ael-lang-rust",
- "ael-lang-solidity",
  "ael-lang-typescript",
  "ael-testkit",
  "anyhow",
@@ -6191,36 +6123,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "tree-sitter-c-sharp"
-version = "0.24.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "54b3cdb7aeae9018e60908aa18937708de29338c83ecf3701de534b23d365c30"
-dependencies = [
- "cc",
- "tree-sitter-language",
-]
-
-[[package]]
-name = "tree-sitter-cuda"
-version = "0.21.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e88ed4ad300c2fb7ed7dde1d9c1b0926bd93fc8ae1c8766898191bd85f2220f5"
-dependencies = [
- "cc",
- "tree-sitter-language",
-]
-
-[[package]]
-name = "tree-sitter-gdscript"
-version = "6.1.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "b7a37fe8c0a10c0c39ecd5b2f7db53933f691488f5572409a4d3c0dfeb3f6108"
-dependencies = [
- "cc",
- "tree-sitter-language",
-]
-
-[[package]]
 name = "tree-sitter-go"
 version = "0.25.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -6231,30 +6133,10 @@ dependencies = [
 ]
 
 [[package]]
-name = "tree-sitter-java"
-version = "0.23.5"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "0aa6cbcdc8c679b214e616fd3300da67da0e492e066df01bcf5a5921a71e90d6"
-dependencies = [
- "cc",
- "tree-sitter-language",
-]
-
-[[package]]
 name = "tree-sitter-language"
 version = "0.1.9"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d0af592be68c579aa78a16846bd19422978c3c52e438523d45ff5d1bff1f9d4a"
-
-[[package]]
-name = "tree-sitter-luau"
-version = "1.2.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "871abeb427d719788bb38094facd7ff082908ef2b93c1d3d6a5f6025330120f4"
-dependencies = [
- "cc",
- "tree-sitter-language",
-]
 
 [[package]]
 name = "tree-sitter-python"
@@ -6271,16 +6153,6 @@ name = "tree-sitter-rust"
 version = "0.24.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "439e577dbe07423ec2582ac62c7531120dbfccfa6e5f92406f93dd271a120e45"
-dependencies = [
- "cc",
- "tree-sitter-language",
-]
-
-[[package]]
-name = "tree-sitter-solidity"
-version = "1.2.13"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "4eacf8875b70879f0cb670c60b233ad0b68752d9e1474e6c3ef168eea8a90b25"
 dependencies = [
  "cc",
  "tree-sitter-language",

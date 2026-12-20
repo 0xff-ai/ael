@@ -5,15 +5,9 @@ members = [
     "crates/ael-ast",
     "crates/ael-project-npm",
     "crates/ael-lang-c",
-    "crates/ael-lang-csharp",
-    "crates/ael-lang-cuda",
-    "crates/ael-lang-gdscript",
     "crates/ael-lang-go",
-    "crates/ael-lang-java",
-    "crates/ael-lang-luau",
     "crates/ael-lang-python",
     "crates/ael-lang-rust",
-    "crates/ael-lang-solidity",
     "crates/ael-lang-typescript",
     "crates/ael-langs",
     "crates/ael-kcl",
@@ -34,15 +28,9 @@ ael-model = { path = "crates/ael-model" }
 ael-ast = { path = "crates/ael-ast" }
 ael-project-npm = { path = "crates/ael-project-npm" }
 ael-lang-c = { path = "crates/ael-lang-c" }
-ael-lang-csharp = { path = "crates/ael-lang-csharp" }
-ael-lang-cuda = { path = "crates/ael-lang-cuda" }
-ael-lang-gdscript = { path = "crates/ael-lang-gdscript" }
 ael-lang-go = { path = "crates/ael-lang-go" }
-ael-lang-java = { path = "crates/ael-lang-java" }
-ael-lang-luau = { path = "crates/ael-lang-luau" }
 ael-lang-python = { path = "crates/ael-lang-python" }
 ael-lang-rust = { path = "crates/ael-lang-rust" }
-ael-lang-solidity = { path = "crates/ael-lang-solidity" }
 ael-lang-typescript = { path = "crates/ael-lang-typescript" }
 ael-langs = { path = "crates/ael-langs" }
 ael-kcl = { path = "crates/ael-kcl" }
@@ -103,15 +91,9 @@ tokio = { version = "1", features = ["rt-multi-thread"] }
 toml = "=1.2.3"
 tree-sitter = "0.27"
 tree-sitter-c = "0.24"
-tree-sitter-c-sharp = "0.24"
-tree-sitter-cuda = "0.21.2"
-tree-sitter-gdscript = "6.1"
 tree-sitter-go = "0.25"
-tree-sitter-java = "0.23.5"
-tree-sitter-luau = "1.2"
 tree-sitter-python = "0.25"
 tree-sitter-rust = "0.24"
-tree-sitter-solidity = "1.2"
 tree-sitter-typescript = "0.23"
 typed-path = { version = "0.13", features = ["serde"] }
 walkdir = "3"

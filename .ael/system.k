@@ -58,15 +58,9 @@ ael.Component("ael_langs") {
     uses = [
         ref.component("ael_ast")
         ref.component("ael_lang_c")
-        ref.component("ael_lang_csharp")
-        ref.component("ael_lang_cuda")
-        ref.component("ael_lang_gdscript")
         ref.component("ael_lang_go")
-        ref.component("ael_lang_java")
-        ref.component("ael_lang_luau")
         ref.component("ael_lang_python")
         ref.component("ael_lang_rust")
-        ref.component("ael_lang_solidity")
         ref.component("ael_lang_typescript")
     ]
     forbids = [
@@ -84,9 +78,7 @@ impl.Bind(ref.component("ael_langs")) {
 }
 
 _lang_packs = [
-    "ael_lang_c", "ael_lang_csharp", "ael_lang_cuda", "ael_lang_gdscript"
-    "ael_lang_go", "ael_lang_java", "ael_lang_luau", "ael_lang_python"
-    "ael_lang_rust", "ael_lang_solidity", "ael_lang_typescript"
+    "ael_lang_c", "ael_lang_go", "ael_lang_python", "ael_lang_rust", "ael_lang_typescript"
 ]
 
 _forbid_others = lambda self_id: str, extras: [str] = [] -> [ael.Forbid] {
@@ -123,39 +115,6 @@ ael.Component("ael_lang_c") {
 
 impl.Bind(ref.component("ael_lang_c")) {owns = [impl.glob("crates/ael-lang-c/**")]}
 
-ael.Component("ael_lang_csharp") {
-    title = "C# language pack"
-    statement = "Extracts C# namespaces, types, members and using directives and resolves namespace targets."
-    parent = ref.component("ael_langs")
-    visibility = "internal"
-    uses = [ref.component("ael_ast"), ref.component("tree_sitter")]
-    forbids = _forbid_others("ael_lang_csharp", ["ael_project_npm"])
-}
-
-impl.Bind(ref.component("ael_lang_csharp")) {owns = [impl.glob("crates/ael-lang-csharp/**")]}
-
-ael.Component("ael_lang_cuda") {
-    title = "CUDA language pack"
-    statement = "Extracts explicit device and global CUDA functions and comment labels."
-    parent = ref.component("ael_langs")
-    visibility = "internal"
-    uses = [ref.component("ael_ast"), ref.component("tree_sitter")]
-    forbids = _forbid_others("ael_lang_cuda", ["ael_project_npm"])
-}
-
-impl.Bind(ref.component("ael_lang_cuda")) {owns = [impl.glob("crates/ael-lang-cuda/**")]}
-
-ael.Component("ael_lang_gdscript") {
-    title = "GDScript language pack"
-    statement = "Extracts GDScript classes, signals, methods and resource preloads and resolves Godot paths."
-    parent = ref.component("ael_langs")
-    visibility = "internal"
-    uses = [ref.component("ael_ast"), ref.component("tree_sitter")]
-    forbids = _forbid_others("ael_lang_gdscript", ["ael_project_npm"])
-}
-
-impl.Bind(ref.component("ael_lang_gdscript")) {owns = [impl.glob("crates/ael-lang-gdscript/**")]}
-
 ael.Component("ael_lang_go") {
     title = "Go language pack"
     statement = "Extracts Go packages, types, methods and imports and resolves go.mod and go.work modules."
@@ -166,28 +125,6 @@ ael.Component("ael_lang_go") {
 }
 
 impl.Bind(ref.component("ael_lang_go")) {owns = [impl.glob("crates/ael-lang-go/**")]}
-
-ael.Component("ael_lang_java") {
-    title = "Java language pack"
-    statement = "Extracts Java packages, types, members and imports and resolves declared package providers across modules."
-    parent = ref.component("ael_langs")
-    visibility = "internal"
-    uses = [ref.component("ael_ast"), ref.component("tree_sitter")]
-    forbids = _forbid_others("ael_lang_java", ["ael_project_npm"])
-}
-
-impl.Bind(ref.component("ael_lang_java")) {owns = [impl.glob("crates/ael-lang-java/**")]}
-
-ael.Component("ael_lang_luau") {
-    title = "Luau language pack"
-    statement = "Extracts Luau bindings, exported types, functions and require calls and resolves module paths."
-    parent = ref.component("ael_langs")
-    visibility = "internal"
-    uses = [ref.component("ael_ast"), ref.component("tree_sitter")]
-    forbids = _forbid_others("ael_lang_luau", ["ael_project_npm"])
-}
-
-impl.Bind(ref.component("ael_lang_luau")) {owns = [impl.glob("crates/ael-lang-luau/**")]}
 
 ael.Component("ael_lang_python") {
     title = "Python language pack"
@@ -210,17 +147,6 @@ ael.Component("ael_lang_rust") {
 }
 
 impl.Bind(ref.component("ael_lang_rust")) {owns = [impl.glob("crates/ael-lang-rust/**")]}
-
-ael.Component("ael_lang_solidity") {
-    title = "Solidity language pack"
-    statement = "Extracts Solidity contracts, interfaces, libraries and imports and resolves Foundry remappings and npm packages."
-    parent = ref.component("ael_langs")
-    visibility = "internal"
-    uses = [ref.component("ael_ast"), ref.component("ael_project_npm"), ref.component("tree_sitter")]
-    forbids = _forbid_others("ael_lang_solidity")
-}
-
-impl.Bind(ref.component("ael_lang_solidity")) {owns = [impl.glob("crates/ael-lang-solidity/**")]}
 
 ael.Component("ael_lang_typescript") {
     title = "TypeScript language pack"
@@ -515,9 +441,8 @@ ael.Component("tree_sitter") {
 
 impl.Bind(ref.component("tree_sitter")) {
     packages = [
-        "tree-sitter", "tree-sitter-c", "tree-sitter-c-sharp", "tree-sitter-cuda"
-        "tree-sitter-gdscript", "tree-sitter-go", "tree-sitter-java", "tree-sitter-luau"
-        "tree-sitter-python", "tree-sitter-rust", "tree-sitter-solidity", "tree-sitter-typescript"
+        "tree-sitter", "tree-sitter-c", "tree-sitter-go"
+        "tree-sitter-python", "tree-sitter-rust", "tree-sitter-typescript"
     ]
 }
 

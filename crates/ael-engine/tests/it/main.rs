@@ -14,7 +14,6 @@ mod phase0_corpus;
 mod pin_scheme;
 mod repo_file_universe;
 mod session_and_security;
-mod solidity;
 mod source_set_git;
 
 use std::collections::BTreeSet;

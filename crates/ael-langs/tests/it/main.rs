@@ -19,15 +19,3 @@ mod source_set;
 #[path = "../support/mod.rs"]
 mod support;
 mod type_proof;
-
-use ael_ast::IndexConfig;
-
-fn language_config(language: &str, ignore: &[String]) -> IndexConfig {
-    ael_langs::builtins()
-        .config_from_ignore_patterns(ignore)
-        .with_languages(
-            ael_langs::builtins()
-                .bind_languages(&[language.into()].into())
-                .unwrap(),
-        )
-}

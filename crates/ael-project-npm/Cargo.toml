@@ -4,7 +4,7 @@ version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
-description = "Shared npm, pnpm-workspace, and tsconfig ProjectModel for TypeScript and Solidity packs"
+description = "Shared npm, pnpm-workspace, and tsconfig ProjectModel for npm-ecosystem language packs"
 
 [dependencies]
 ael-ast.workspace = true
