@@ -2,7 +2,7 @@
 //! label scoping, test classification, and import resolution.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
 
 use ael_ast::{
@@ -38,6 +38,12 @@ fn build(repo: &TestRepo) -> SymbolIndex {
             .unwrap(),
     );
     SymbolIndex::build_from_source(&source, &config, &REGISTRY, None).unwrap()
+}
+
+fn fixture(name: &str) -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures")
+        .join(name)
 }
 
 fn core_workspace() -> TestRepo {
@@ -307,30 +313,10 @@ import {Delta as Epsilon} from './H.sol';
     assert!(imports.next().is_none());
 }
 
-const ACME_CORE: (&str, &str) = ("packages/core/package.json", r#"{"name": "@acme/core"}"#);
-const ACME_APP: (&str, &str) = ("packages/app/package.json", r#"{"name": "@acme/app"}"#);
 type Rows<'a> = &'a [(&'a str, &'a str)];
 
-fn sol_index(files: Rows, callers: &[(&str, Rows)]) -> SymbolIndex {
-    let repo = TestRepo::non_git();
-    for &(path, src) in files {
-        repo.write(path, src);
-    }
-    for &(path, rows) in callers {
-        let imports = rows
-            .iter()
-            .map(|(name, _)| format!("import '{name}';"))
-            .collect::<String>();
-        repo.write(path, &imports);
-    }
-    build(&repo)
-}
-
 #[rstest::rstest]
-#[case::relative(&[
-    ("src/core/Math.sol", "library Math {}"),
-    ("src/shared/Types.sol", "struct Pair { uint a; }"),
-], &[
+#[case::relative("relative", &[
     ("src/core/Vault.sol", &[
         ("./Math.sol", "src/core/Math.sol"),
         ("../shared/Types.sol", "src/shared/Types.sol"),
@@ -340,12 +326,7 @@ fn sol_index(files: Rows, callers: &[(&str, Rows)]) -> SymbolIndex {
         ("C:/pkg/X.sol", ""),
     ] as Rows),
 ])]
-#[case::normalization(&[
-    ("package.json", r#"{"name": "mono", "workspaces": ["packages/*"]}"#),
-    ACME_CORE,
-    ("packages/core/contracts/Vault.sol", "contract Vault {}"),
-    ACME_APP,
-], &[
+#[case::normalization("normalization", &[
     ("packages/app/contracts/Router.sol", &[
         ("@openzeppelin/contracts/../../hardhat/console.sol", "external hardhat/console.sol"),
         ("@openzeppelin/./contracts/token/ERC20/ERC20.sol", "external @openzeppelin/contracts/token/ERC20/ERC20.sol"),
@@ -353,31 +334,7 @@ fn sol_index(files: Rows, callers: &[(&str, Rows)]) -> SymbolIndex {
         ("@acme//core/contracts/Vault.sol", "packages/core/contracts/Vault.sol"),
     ] as Rows),
 ])]
-#[case::precedence(&[
-    ("foundry.toml", r#"[profile.default]
-libs = ["lib"]
-include_paths = ["extra"]
-remappings = [
-    "@dep/=lib/from-toml/src/",
-    "@dep/sub/=lib/sub-toml/src/",
-    "@escape/=../outside/",
-    "@sm/=lib/solmate/src",
-    "@oz/=lib/openzeppelin-contracts/contracts/",
-    "@oz-npm/=node_modules/@openzeppelin/contracts/",
-    "@core/=src/core/",
-    "solmate/=lib/solmate-fork/src/",
-]"#),
-    ("remappings.txt", r#"# Comment line should be ignored
-@dep/=lib/from-txt/src/
-lib/sub/:@dep/=lib/alt/src/"#),
-    ("lib/from-toml/src/A.sol", "contract FromToml {}"),
-    ("lib/from-txt/src/A.sol", "contract FromTxt {}"),
-    ("lib/sub-toml/src/B.sol", "contract SubToml {}"),
-    ("lib/alt/src/A.sol", "contract Alt {}"),
-    ("lib/solmate/src/ERC20.sol", "contract ERC20 {}"),
-    ("src/Vault.sol", "contract RootVault {}"),
-    ("extra/src/Vault.sol", "contract ExtraVault {}"),
-], &[
+#[case::precedence("precedence", &[
     ("src/App.sol", &[
         ("@dep/A.sol", "lib/from-txt/src/A.sol"),
         ("@dep/sub/B.sol", "lib/sub-toml/src/B.sol"),
@@ -395,43 +352,19 @@ lib/sub/:@dep/=lib/alt/src/"#),
         ("@dep/A.sol", "lib/alt/src/A.sol"),
     ] as Rows),
 ])]
-#[case::vendored(&[
-    ("foundry.toml", r#"[profile.default]
-libs = ["lib"]"#),
-    ("remappings.txt", "lib/v4-periphery/:@uniswap/v4-core/=lib/v4-core/"),
-    ("lib/v4-periphery/foundry.toml", r#"[profile.default]
-src = "src""#),
-    ("lib/v4-core/src/IPoolManager.sol", "interface IPoolManager {}"),
-], &[
+#[case::vendored("vendored", &[
     ("lib/v4-periphery/src/Router.sol", &[
         ("@uniswap/v4-core/src/IPoolManager.sol", "lib/v4-core/src/IPoolManager.sol"),
     ] as Rows),
 ])]
-#[case::remappings_only(&[
-    ("remappings.txt", "@local/=src/"),
-    ("lib/solmate/src/ERC20.sol", "contract ERC20 {}"),
-    ("lib/openzeppelin-contracts/contracts/ERC20.sol", "contract OzERC20 {}"),
-    ("lib/custom-dep/foundry.toml", r#"[profile.default]
-src = "sources""#),
-    ("lib/custom-dep/sources/Foo.sol", "contract Foo {}"),
-], &[
+#[case::remappings_only("remappings_only", &[
     ("src/Vault.sol", &[
         ("solmate/ERC20.sol", "lib/solmate/src/ERC20.sol"),
         ("openzeppelin-contracts/ERC20.sol", "lib/openzeppelin-contracts/contracts/ERC20.sol"),
         ("custom-dep/Foo.sol", "lib/custom-dep/sources/Foo.sol"),
     ] as Rows),
 ])]
-#[case::nested(&[
-    ("foundry.toml", r#"[profile.default]
-remappings = ["@core/=src/root_core/"]"#),
-    ("src/root_core/Token.sol", "contract RootToken {}"),
-    ("src/OnlyAtRoot.sol", "contract OnlyAtRoot {}"),
-    ("packages/protocol/foundry.toml", r#"[profile.default]
-libs = ["lib"]"#),
-    ("packages/protocol/remappings.txt", "@core/=src/proto_core/"),
-    ("packages/protocol/src/proto_core/Token.sol", "contract ProtoToken {}"),
-    ("packages/protocol/lib/solmate/src/Auth.sol", "contract Auth {}"),
-], &[
+#[case::nested("nested", &[
     ("src/RootApp.sol", &[
         ("@core/Token.sol", "src/root_core/Token.sol"),
     ] as Rows),
@@ -441,17 +374,7 @@ libs = ["lib"]"#),
         ("src/OnlyAtRoot.sol", ""),
     ] as Rows),
 ])]
-#[case::npm(&[
-    ("package.json", r#"{"name": "monorepo", "workspaces": ["packages/*"]}"#),
-    ACME_CORE,
-    ("packages/core/contracts/Vault.sol", "contract Vault {}"),
-    ("packages/dup-a/package.json", r#"{"name": "@acme/dup"}"#),
-    ("packages/dup-a/contracts/X.sol", "contract XA {}"),
-    ("packages/dup-b/package.json", r#"{"name": "@acme/dup"}"#),
-    ("packages/dup-b/contracts/X.sol", "contract XB {}"),
-    ("packages/contracts/package.json", r#"{"name": "@acme/contracts"}"#),
-    ("packages/contracts/contracts/Token.sol", "contract Token {}"),
-], &[
+#[case::npm("npm", &[
     ("packages/contracts/contracts/Router.sol", &[
         ("contracts/Token.sol", "packages/contracts/contracts/Token.sol"),
         ("@acme/core/contracts/Vault.sol", "packages/core/contracts/Vault.sol"),
@@ -462,39 +385,18 @@ libs = ["lib"]"#),
         ("hardhat/console.sol", "external hardhat/console.sol"),
     ] as Rows),
 ])]
-#[case::pnpm(&[
-    ("pnpm-workspace.yaml", r#"packages:
-  - 'packages/*'
-  - '!packages/ignored'"#),
-    ACME_CORE,
-    ("packages/core/contracts/Vault.sol", "contract Vault {}"),
-    ("packages/ignored/package.json", r#"{"name": "@openzeppelin/contracts"}"#),
-    ("packages/ignored/token/ERC20/ERC20.sol", "contract MockERC20 {}"),
-    ACME_APP,
-], &[
+#[case::pnpm("pnpm", &[
     ("packages/app/contracts/App.sol", &[
         ("@acme/core/contracts/Vault.sol", "packages/core/contracts/Vault.sol"),
         ("@openzeppelin/contracts/token/ERC20/ERC20.sol", "external @openzeppelin/contracts/token/ERC20/ERC20.sol"),
     ] as Rows),
 ])]
-#[case::non_workspace(&[
-    ("package.json", r#"{"name": "plain-hardhat-app"}"#),
-    ("examples/oz-mock/package.json", r#"{"name": "@openzeppelin/contracts"}"#),
-    ("examples/oz-mock/token/ERC20/ERC20.sol", "contract MockERC20 {}"),
-], &[
+#[case::non_workspace("non_workspace", &[
     ("contracts/App.sol", &[
         ("@openzeppelin/contracts/token/ERC20/ERC20.sol", "external @openzeppelin/contracts/token/ERC20/ERC20.sol"),
     ] as Rows),
 ])]
-#[case::hoisted(&[
-    ("packages/protocol/foundry.toml", r#"[profile.default]
-libs = ["./lib"]"#),
-    ("packages/protocol/remappings.txt", r#"// C-style comment should be ignored
-# Hash comment should also be ignored
-.:forge-std/=../../lib/forge-std/src/
-@uni/=modules/v3-core/contracts/
-@oz/=lib/openzeppelin-contracts/contracts/"#),
-], &[
+#[case::hoisted("hoisted", &[
     ("packages/protocol/src/Pool.sol", &[
         ("forge-std/Test.sol", "external forge-std/Test.sol forge-std/src/Test.sol"),
         ("@uni/Pool.sol", "external @uni/Pool.sol v3-core/contracts/Pool.sol"),
@@ -503,25 +405,22 @@ libs = ["./lib"]"#),
         ("node_modules/@openzeppelin/contracts/token/ERC20/ERC20.sol", "external node_modules/@openzeppelin/contracts/token/ERC20/ERC20.sol @openzeppelin/contracts/token/ERC20/ERC20.sol"),
     ] as Rows),
 ])]
-#[case::dot_library(&[
-    ("foundry.toml", r#"[profile.default]
-libs = ["./lib"]"#),
-    ("lib/solmate/src/ERC20.sol", "contract ERC20 {}"),
-], &[
+#[case::dot_library("dot_library", &[
     ("src/Vault.sol", &[
         ("solmate/ERC20.sol", "lib/solmate/src/ERC20.sol"),
     ] as Rows),
 ])]
-#[case::hardhat(&[
-    ("package.json", r#"{"name": "hardhat-only"}"#),
-    ("lib/foo/Bar.sol", "contract Bar {}"),
-], &[
+#[case::hardhat("hardhat", &[
     ("contracts/App.sol", &[
         ("foo/Bar.sol", "external foo/Bar.sol"),
     ] as Rows),
 ])]
-fn project_imports(#[case] files: Rows<'_>, #[case] callers: &[(&str, Rows<'_>)]) {
-    let index = sol_index(files, callers);
+fn project_imports(#[case] name: &str, #[case] callers: &[(&str, Rows<'_>)]) {
+    let dir = fixture(name);
+    if matches!(name, "precedence" | "nested" | "npm" | "pnpm") {
+        REGISTRY.assert_cold_matches_incremental(&dir);
+    }
+    let index = REGISTRY.fixture_index(&dir);
     for &(path, rows) in callers {
         routes(&index, path, rows);
     }
@@ -554,19 +453,12 @@ fn autodetection(#[case] profile: &str, #[case] expected: [&str; 3]) {
 #[test]
 fn manifest_snapshots() {
     let repo = TestRepo::non_git();
+    repo.copy_dir(fixture("manifest_snapshots"));
     let app = "src/App.sol";
     let toml = "foundry.toml";
     let txt = "remappings.txt";
-    let profile = "[profile.default]\nremappings=['@core/=src/v1/']";
-    let mapping = "@extra/=src/extra_v1/";
-    repo.write(toml, profile)
-        .write(txt, mapping)
-        .write("docs/package.json", r#"{"name":"docs"}"#);
-    repo.write(app, "import '@core/Vault.sol'; import '@extra/Fee.sol';");
-    for v in [1, 2] {
-        repo.write(&format!("src/v{v}/Vault.sol"), "contract Vault {}");
-        repo.write(&format!("src/extra_v{v}/Fee.sol"), "contract Fee {}");
-    }
+    let profile = std::fs::read_to_string(repo.path(toml)).unwrap();
+    let mapping = std::fs::read_to_string(repo.path(txt)).unwrap();
     let original = build(&repo);
     let mut live = original.clone();
     let check = |i: &SymbolIndex, core, fee| {
@@ -577,7 +469,7 @@ fn manifest_snapshots() {
         )
     };
     check(&original, "src/v1/Vault.sol", "src/extra_v1/Fee.sol");
-    for (file, src) in [(toml, profile), (txt, mapping)] {
+    for (file, src) in [(toml, &profile), (txt, &mapping)] {
         let next = src.replace("v1", "v2");
         repo.write(file, &next);
         live.replace_file(file, &next);
@@ -831,21 +723,7 @@ fn body_and_label_hashes_include_literal_contents() {
 
 #[test]
 fn vendored_manifests_do_not_change_context_precedence() {
-    let repo = TestRepo::non_git();
-    repo.write(
-        "foundry.toml",
-        r#"[profile.default]
-remappings = ["dependencies/d/:lib/=src/", "lib/sub/=wrong/"]
-"#,
-    )
-    .write("remappings.txt", "lib/sub/=also-wrong/")
-    .write(
-        "dependencies/d/foundry.toml",
-        "[profile.default]\nremappings = ['lib/=wrong/']",
-    )
-    .write("dependencies/d/A.sol", r#"import "lib/sub/X.sol";"#)
-    .write("src/sub/X.sol", "contract X {}");
-    let index = build(&repo);
+    let index = REGISTRY.fixture_index(&fixture("vendored_precedence"));
     assert_eq!(targets(&index, "dependencies/d/A.sol"), ["src/sub/X.sol"]);
 }
 
@@ -857,11 +735,7 @@ fn malformed_foundry_manifest_reports_issue() {
 
 #[test]
 fn foundry_workspace_units_track_nested_projects_with_sources() {
-    let mut index = REGISTRY.test_index(&[("foundry.toml", "[profile.default]")]);
-    for dir in ["member", "other"] {
-        index.insert(&format!("{dir}/foundry.toml"), "[profile.default]");
-    }
-    index.insert("member/Token.sol", "contract Token {}");
+    let index = REGISTRY.fixture_index(&fixture("workspace_units"));
     let mut roots: Vec<_> = index
         .build_units()
         .into_iter()

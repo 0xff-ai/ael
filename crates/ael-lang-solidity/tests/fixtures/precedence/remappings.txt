@@ -1,0 +1,3 @@
+# Comment line should be ignored
+@dep/=lib/from-txt/src/
+lib/sub/:@dep/=lib/alt/src/

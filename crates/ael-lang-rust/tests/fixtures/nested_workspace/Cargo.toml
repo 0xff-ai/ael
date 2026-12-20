@@ -1,0 +1,4 @@
+[package]
+name='repo'
+[workspace.dependencies]
+api='1'

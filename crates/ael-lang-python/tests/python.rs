@@ -1,4 +1,4 @@
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
 
 use ael_ast::{IndexConfig, Registry, RegistryBuilder, SymbolIndex, SymbolKind};
@@ -9,6 +9,12 @@ static REGISTRY: LazyLock<Registry> = LazyLock::new(|| {
     ael_lang_python::register(&mut b);
     b.build()
 });
+
+fn fixture(name: &str) -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures")
+        .join(name)
+}
 
 fn targets(index: &SymbolIndex, file: &str) -> Vec<Vec<String>> {
     index
@@ -38,27 +44,9 @@ fn concrete_python_prefix_blocks_later_children(#[case] parent: &str) {
 
 #[test]
 fn python_declarations_labels_and_pyproject_roots() {
-    let mut index = SymbolIndex::new(&REGISTRY);
-    index.insert(
-        "pyproject.toml",
-        r#"[project]
-name = "billing"
-[tool.setuptools.packages.find]
-where = ["src"]
-"#,
-    );
-    index.insert(
-        "src/billing/ledger.py",
-        r#"class Ledger:
-    def post(self, cents: int) -> int:
-        # @ael-label audit
-        return cents
-"#,
-    );
-    index.insert(
-        "src/billing/api.py",
-        "from billing.ledger import Ledger\nimport requests\n",
-    );
+    let fixture = fixture("pyproject_billing");
+    REGISTRY.assert_cold_matches_incremental(&fixture);
+    let index = REGISTRY.fixture_index(&fixture);
     assert_eq!(
         targets(&index, "src/billing/api.py"),
         [vec!["src/billing/ledger.py"], vec![]]
@@ -76,7 +64,7 @@ where = ["src"]
 }
 
 mod suite {
-    use super::REGISTRY;
+    use super::{REGISTRY, fixture};
 
     use std::collections::{BTreeMap, BTreeSet};
 
@@ -84,7 +72,6 @@ mod suite {
         ReexportHop, RepoPath, ResolvedImportTarget, SymbolKind as K, SymbolSpan,
         TypeOnlyOrigin::*, test_support::assert_blake3_hex,
     };
-    use ael_testkit::TestRepo;
     use rstest::rstest;
 
     fn assert_decls(spans: &[SymbolSpan], expected: &[(K, &str, Option<bool>)], absent: &[&str]) {
@@ -278,19 +265,10 @@ mod suite {
 
     #[test]
     fn python_module_imports_reach_only_the_attributes_read_from_indexed_modules() {
-        let repo = TestRepo::non_git();
+        let fixture = fixture("module_imports");
+        REGISTRY.assert_cold_matches_incremental(&fixture);
         let caller = "pkg/app.py";
-        let index = REGISTRY.repo_index(
-            repo.root(),
-            &[
-                ("pkg/__init__.py", ""),
-                ("pkg/cli.py", "import platform\nfrom .helpers import shout\nfrom .noise import unused\ndef run(): pass\n"),
-                ("pkg/helpers.py", "def shout(): pass\n"),
-                ("pkg/noise.py", "def unused(): pass\n"),
-                (caller, "from . import cli\nimport pkg.cli as tool\nimport pkg.cli\ncli.run()\ntool.shout()\npkg.cli.platform.system()\n"),
-            ],
-            &[],
-        );
+        let index = REGISTRY.fixture_index(&fixture);
         let local = vec![
             vec![
                 ResolvedImportTarget {
@@ -464,19 +442,9 @@ mod suite {
 
     #[test]
     fn python_imports_read_the_names_they_reach_through_reexports_and_submodules() {
-        let repo = TestRepo::non_git();
-        let index = REGISTRY.repo_index(
-            repo.root(),
-            &[
-                ("pkg/__init__.py", "from ._impl import Widget as Gadget\n"),
-                ("pkg/_impl.py", "class Widget:\n    pass\n"),
-                ("pkg/sub.py", "class Foo:\n    pass\n\ndef helper():\n    pass\n"),
-                ("pkg/conf.py", "class Config:\n    def load(self):\n        pass\n\ndef load():\n    pass\n"),
-                ("pkg/whole.py", "def anything():\n    pass\n"),
-                ("app.py", "from pkg import Gadget\nfrom pkg import sub\nfrom pkg.conf import Config\nimport pkg.whole as whole\n\ndef run():\n    sub.Foo()\n    Config.load()\n    print(whole)\n    return Gadget()\n"),
-            ],
-            &[],
-        );
+        let fixture = fixture("reexport_names");
+        REGISTRY.assert_cold_matches_incremental(&fixture);
+        let index = REGISTRY.fixture_index(&fixture);
         let routes = index.import_names("app.py");
         assert_eq!(routes[0].get("pkg/_impl.py"), Some(&names(&["Widget"])));
         assert_eq!(routes[0].get("pkg/__init__.py"), Some(&names(&["Gadget"])));
@@ -575,11 +543,8 @@ mod suite {
 
     #[test]
     fn python_workspace_units_track_nested_projects_with_sources() {
-        let mut index = REGISTRY.test_index(&[("pyproject.toml", "[project]\nname='root'")]);
-        for dir in ["member", "other"] {
-            index.insert(&format!("{dir}/pyproject.toml"), "[project]\nname='member'");
-        }
-        index.insert("member/app.py", "class Token: pass");
+        let fixture = fixture("workspace_units");
+        let index = REGISTRY.fixture_index(&fixture);
         let mut roots: Vec<_> = index
             .build_units()
             .into_iter()

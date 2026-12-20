@@ -1,0 +1,1 @@
+import 'solmate/ERC20.sol';import 'openzeppelin-contracts/ERC20.sol';import 'custom-dep/Foo.sol';

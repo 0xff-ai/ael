@@ -1,6 +1,7 @@
+use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
 
-use ael_ast::{Registry, RegistryBuilder, SymbolIndex, SymbolKind};
+use ael_ast::{Registry, RegistryBuilder, SymbolKind};
 
 static REGISTRY: LazyLock<Registry> = LazyLock::new(|| {
     let mut b = RegistryBuilder::new();
@@ -8,49 +9,17 @@ static REGISTRY: LazyLock<Registry> = LazyLock::new(|| {
     b.build()
 });
 
+fn fixture(name: &str) -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures")
+        .join(name)
+}
+
 #[test]
 fn go_workspace_imports_methods_and_tests() {
-    let mut index = SymbolIndex::new(&REGISTRY);
-    index.insert(
-        "go.work",
-        "go 1.22\nuse (\n\t./cmd/api\n\t./pkg/ledger\n)\n",
-    );
-    index.insert("pkg/ledger/go.mod", "module example.com/ledger\ngo 1.22\n");
-    index.insert(
-        "pkg/ledger/ledger.go",
-        r#"package ledger
-
-type Account struct {
-	Balance int
-}
-
-func (a *Account) Credit(amount int) int {
-	// @ael-label credit
-	a.Balance += amount
-	return a.Balance
-}
-"#,
-    );
-    index.insert(
-        "cmd/api/go.mod",
-        "module example.com/api\ngo 1.22\nrequire example.com/ledger v0.0.0\n",
-    );
-    index.insert(
-        "cmd/api/main.go",
-        r#"package main
-
-import (
-	"example.com/ledger"
-	"github.com/google/uuid"
-)
-
-func main() {}
-"#,
-    );
-    index.insert_verification_only(
-        "pkg/ledger/ledger_test.go",
-        "package ledger\nimport \"testing\"\nfunc TestCredit(t *testing.T) {}\n",
-    );
+    let fixture = fixture("workspace");
+    REGISTRY.assert_cold_matches_incremental(&fixture);
+    let index = REGISTRY.fixture_index(&fixture);
 
     let imports: Vec<_> = index.file_imports("cmd/api/main.go").collect();
     assert_eq!(
@@ -76,7 +45,7 @@ func main() {}
 }
 
 mod suite {
-    use super::REGISTRY;
+    use super::{REGISTRY, fixture};
 
     use std::collections::BTreeMap;
 
@@ -249,28 +218,12 @@ mod suite {
 
     #[test]
     fn go_workspace_modules_resolve_each_others_packages() {
+        let fixture = fixture("workspace_modules");
+        REGISTRY.assert_cold_matches_incremental(&fixture);
         let repo = TestRepo::non_git();
+        repo.copy_dir(&fixture);
         let caller = "app/main.go";
-        let caller_source = "package main\nimport \"example.com/lib/util\"\n";
-        let index = REGISTRY.repo_index(
-            repo.root(),
-            &[
-                (
-                    "go.work",
-                    "go 1.22\n\nuse (\n\t./app\n\t\"./lib\" // shared code\n)\n",
-                ),
-                (
-                    "app/go.mod",
-                    "module example.com/app\n\nrequire example.com/lib v1.0.0\n",
-                ),
-                (caller, caller_source),
-                ("lib/go.mod", "module example.com/lib\n"),
-                ("lib/util/util.go", "package util\n"),
-                ("tool/go.mod", "module example.com/tool\n"),
-                ("tool/main.go", caller_source),
-            ],
-            &[],
-        );
+        let index = REGISTRY.fixture_index(repo.root());
         assert_eq!(index.imports(caller), vec![vec!["lib/util/util.go"]]);
         assert_eq!(index.imports("tool/main.go"), vec![Vec::<String>::new()]);
 
@@ -287,33 +240,17 @@ mod suite {
 
     #[test]
     fn go_module_replacements_resolve_only_inside_the_workspace() {
-        let repo = TestRepo::non_git();
+        let fixture = fixture("module_replacements");
         let caller = "nested/cmd/main.go";
         let manifest = "nested/go.mod";
-        let source = r#"module example.com/old
-
-require example.com/new v1.2.3
-replace example.com/new v1.2.4 => ../incorrect
-replace example.com/new v1.2.3 => "../provider" // workspace replacement
-"#;
-        let mut index = REGISTRY.repo_index(
-            repo.root(),
-            &[
-                (caller, "package main\nimport \"example.com/new/private\"\nimport \"example.com/new-extra/private\""),
-                (manifest, source),
-                ("provider/go.mod", "module example.com/new\n"),
-                ("provider/private/main.go", "package private"),
-                ("provider/private/main_test.go", "package private"),
-                ("incorrect/private/main.go", "package private"),
-            ],
-            &[],
-        );
+        let source = std::fs::read_to_string(fixture.join(manifest)).unwrap();
+        let mut index = REGISTRY.fixture_index(&fixture);
         let local = vec![vec!["provider/private/main.go".to_owned()], vec![]];
         let external = vec![Vec::<String>::new(), vec![]];
         assert_eq!(index.imports(caller), local);
         index.replace_file(manifest, &source.replace("../provider", "../../outside"));
         assert_eq!(index.imports(caller), external);
-        index.replace_file(manifest, source);
+        index.replace_file(manifest, &source);
         assert_eq!(index.imports(caller), local);
         index.remove_file(manifest);
         assert_eq!(index.imports(caller), external);
@@ -369,21 +306,9 @@ replace example.com/new v1.2.3 => "../provider" // workspace replacement
 
     #[test]
     fn go_imports_read_the_exported_names_selected_through_their_package_name() {
-        let repo = TestRepo::non_git();
-        let index = REGISTRY.repo_index(
-            repo.root(),
-            &[
-                ("go.mod", "module example.com/app\n"),
-                ("store/store.go", "package store\n\nfunc Get() {}\n\ntype Client struct{}\n\nfunc (c *Client) Get() {}\n\nfunc unexported() {}\n"),
-                ("client/v3/client.go", "package clientv3\n\nfunc New() {}\n"),
-                ("client/v3/build.go", "//go:build ignore\n\npackage main\n\nfunc main() {}\n"),
-                ("api/api.go", "package api\n\nimport (\n\t\"example.com/app/client/v3\"\n\t\"example.com/app/store\"\n)\n\nvar shared store.Client\n\nfunc Serve(c *store.Client) {\n\tstore.Get()\n\tclientv3.New()\n\t_ = store.Client{}\n}\n"),
-                ("api/alias.go", "package api\n\nimport s \"example.com/app/store\"\n\nfunc Alias() { s.Get() }\n"),
-                ("api/dot.go", "package api\n\nimport . \"example.com/app/store\"\n\nfunc Dot() { Get() }\n"),
-                ("api/blank.go", "package api\n\nimport _ \"example.com/app/store\"\n"),
-            ],
-            &[],
-        );
+        let fixture = fixture("import_names");
+        REGISTRY.assert_cold_matches_incremental(&fixture);
+        let index = REGISTRY.fixture_index(&fixture);
         let client = ["client/v3/build.go", "client/v3/client.go"];
         let new = client.map(|file| (file.to_owned(), names(&["New"]))).into();
         let store = |reads| BTreeMap::from([("store/store.go".to_owned(), reads)]);

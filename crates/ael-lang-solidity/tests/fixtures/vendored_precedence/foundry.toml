@@ -1,0 +1,2 @@
+[profile.default]
+remappings = ["dependencies/d/:lib/=src/", "lib/sub/=wrong/"]
