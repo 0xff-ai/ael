@@ -1,0 +1,1 @@
+struct Pair { uint a; }

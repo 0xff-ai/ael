@@ -1,0 +1,1 @@
+contract MockERC20 {}

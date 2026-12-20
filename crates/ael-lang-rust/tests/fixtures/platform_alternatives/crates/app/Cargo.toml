@@ -1,0 +1,8 @@
+[package]
+name='app'
+[target.'cfg(unix)'.dependencies]
+wire={package='secret',path='../secret'}
+[target.'cfg(windows)'.dependencies]
+wire={package='other',path='../other'}
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+wire={package='remote-wire',version='1'}

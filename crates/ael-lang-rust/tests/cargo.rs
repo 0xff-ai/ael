@@ -1,3 +1,4 @@
+use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
 
 use ael_ast::{Registry, RegistryBuilder, SymbolIndex, resolve::ResolutionIssue};
@@ -8,6 +9,12 @@ static REGISTRY: LazyLock<Registry> = LazyLock::new(|| {
     ael_lang_rust::register(&mut b);
     b.build()
 });
+
+fn fixture(name: &str) -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures")
+        .join(name)
+}
 
 macro_rules! index_with {
     ($($file:expr => $body:expr),+ $(,)?) => {{
@@ -47,22 +54,7 @@ fn app(toml: &str) -> SymbolIndex {
 #[case(APP, "remote", "remote-lib")]
 #[case(APP, "local", "local")]
 fn dependencies(#[case] file: &str, #[case] alias: &str, #[case] package: &str) {
-    let mut i = app("[dependencies]
-wire={package='runtime-wire',version='1'}
-[build-dependencies]
-wire={package='build-wire',version='1'}
-my-serde={package='serde',version='1'}
-[dev-dependencies]
-escape={path='../../../escape'}
-[target.'cfg(unix)'.dependencies]
-http_util='1'
-[target.'cfg(unix)'.dev-dependencies]
-remote={package='remote-lib',git='https://example.org/repo'}
-[target.'cfg(unix)'.build-dependencies]
-local={path='../secret'}");
-    for name in ["escape", "http_util"] {
-        i.insert(&format!("crates/{name}/src/lib.rs"), TOKEN);
-    }
+    let mut i = REGISTRY.fixture_index(&fixture("dependencies"));
     i.insert(file, &format!("use {alias}::Token;"));
     let r = i.resolve_import(i.file_imports(file).next().unwrap());
     assert!(r.files.is_empty());
@@ -124,18 +116,10 @@ fn custom_library() {
 
 #[test]
 fn nested_workspace() {
-    let mut i = app("[target.'cfg(unix)'.dev-dependencies]\nclient={package='api',workspace=true}");
+    let fixture = fixture("nested_workspace");
+    REGISTRY.assert_cold_matches_incremental(&fixture);
+    let mut i = REGISTRY.fixture_index(&fixture);
     let workspace = "crates/Cargo.toml";
-    i.insert(
-        "Cargo.toml",
-        "[package]\nname='repo'\n[workspace.dependencies]\napi='1'",
-    );
-    i.insert("src/lib.rs", TOKEN);
-    i.insert(
-        workspace,
-        "[workspace.dependencies]\napi={path='..',package='repo'}",
-    );
-    i.insert(APP, "use client::Token;");
     assert_eq!(targets(&i, APP), [vec!["src/lib.rs"]]);
     let before = i.clone();
     i.replace_file(workspace, "[workspace.dependencies]\napi='1'");
@@ -145,13 +129,9 @@ fn nested_workspace() {
 
 #[test]
 fn platform_alternatives() {
-    let mut i = app(r#"[target.'cfg(unix)'.dependencies]
-wire={package='secret',path='../secret'}
-[target.'cfg(windows)'.dependencies]
-wire={package='other',path='../other'}
-[target.'cfg(target_arch = "wasm32")'.dependencies]
-wire={package='remote-wire',version='1'}"#);
-    i.insert(APP, "use wire::Token;");
+    let fixture = fixture("platform_alternatives");
+    REGISTRY.assert_cold_matches_incremental(&fixture);
+    let i = REGISTRY.fixture_index(&fixture);
     let r = i.resolve_import(i.file_imports(APP).next().unwrap());
     let mut files = targets(&i, APP).remove(0);
     files.sort();
@@ -211,7 +191,7 @@ fn rejected_workspace_blocks_dependency_inheritance() {
 }
 
 mod suite {
-    use super::REGISTRY;
+    use super::{REGISTRY, fixture};
 
     use std::collections::BTreeSet;
 
@@ -416,16 +396,9 @@ mod suite {
             );
         }
 
-        let cross = REGISTRY.test_index(&[
-            ("crates/ael-mcp/src/lib.rs", "pub mod server;\npub use server::McpServer;\npub struct Config;\n"),
-            ("crates/ael-mcp/src/server.rs", "pub struct McpServer;\n"),
-            ("crates/ael-model/src/lib.rs", "pub mod graph;\npub use graph::Graph;\n"),
-            ("crates/ael-model/src/graph.rs", "pub struct Graph;\n"),
-            ("crates/ael_engine/src/lib.rs", "pub struct Engine;\n"),
-            ("packages/foo-bar/src/lib.rs", "pub mod util;\n"),
-            ("packages/foo-bar/src/util.rs", "pub fn helper() {}\n"),
-            ("crates/ael-cli/src/main.rs", "use ael_mcp::server::McpServer;\nuse ael_mcp::McpServer as ReexportedServer;\nuse ael_mcp;\nuse ::ael_model::Graph;\nuse ::ael_model::graph::Graph as DirectGraph;\nuse ::ael_engine::Engine;\nuse ::ael_mcp::{server::McpServer as GroupedServer, Config};\nuse foo_bar::util::helper;\nuse serde::Serialize;\nuse std::collections::BTreeMap;\nfn main() {}\n"),
-        ]);
+        let cross_dir = fixture("cross_crate");
+        REGISTRY.assert_cold_matches_incremental(&cross_dir);
+        let cross = REGISTRY.fixture_index(&cross_dir);
         assert_eq!(
             cross.imports("crates/ael-cli/src/main.rs"),
             vec![
@@ -613,15 +586,9 @@ mod suite {
 
     #[test]
     fn rust_target_scope_and_inline_paths() {
-        let index = REGISTRY.test_index(&[
-            ("crates/app/src/a.rs", "pub struct Api;\n"),
-            ("crates/app/src/b.rs", "pub struct Api;\n"),
-            ("crates/app/src/lib.rs", "pub mod a;\npub use a::Api;\n"),
-            ("crates/app/src/main.rs", "mod b;\nmod worker;\npub use b::Api;\nfn main() { let _ = crate::Api; worker::run(); }\n"),
-            ("crates/app/src/worker.rs", "use crate::Api;\npub fn run() { let _ = std::mem::size_of::<Api>(); }\n"),
-            ("crates/other/src/app.rs", "pub struct LocalApp;\n"),
-            ("crates/other/src/lib.rs", "mod app;\nuse ::app::Api;\nuse app::LocalApp;\n"),
-        ]);
+        let fixture = fixture("target_scope");
+        REGISTRY.assert_cold_matches_incremental(&fixture);
+        let index = REGISTRY.fixture_index(&fixture);
         let main_targets = index.imports("crates/app/src/main.rs");
         assert!(
             main_targets

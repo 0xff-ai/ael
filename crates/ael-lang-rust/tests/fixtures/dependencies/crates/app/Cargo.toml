@@ -1,0 +1,15 @@
+[package]
+name='app'
+[dependencies]
+wire={package='runtime-wire',version='1'}
+[build-dependencies]
+wire={package='build-wire',version='1'}
+my-serde={package='serde',version='1'}
+[dev-dependencies]
+escape={path='../../../escape'}
+[target.'cfg(unix)'.dependencies]
+http_util='1'
+[target.'cfg(unix)'.dev-dependencies]
+remote={package='remote-lib',git='https://example.org/repo'}
+[target.'cfg(unix)'.build-dependencies]
+local={path='../secret'}

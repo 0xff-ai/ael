@@ -1,3 +1,4 @@
+use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
 
 use ael_ast::{ImportMention, Registry, RegistryBuilder, SymbolIndex, TypeOnlyOrigin};
@@ -7,6 +8,12 @@ static REGISTRY: LazyLock<Registry> = LazyLock::new(|| {
     ael_lang_typescript::register(&mut b);
     b.build()
 });
+
+fn fixture(name: &str) -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures")
+        .join(name)
+}
 
 macro_rules! index_with {
     ($($file:expr => $body:expr),+ $(,)?) => {{
@@ -39,17 +46,9 @@ fn unresolved_probes() {
 
 #[test]
 fn typescript_workspace_barrels_type_only_and_vitest_blocks() {
-    let mut index = index_with![
-        "package.json" => r#"{"workspaces":["packages/*"]}"#,
-        "packages/core/package.json" => r#"{"name":"@acme/core","exports":{".":"./src/index.ts"}}"#,
-        "packages/core/src/ledger.ts" => "export interface Entry { cents: number }\nexport function post(e: Entry): number { return e.cents; }",
-        "packages/core/src/index.ts" => "export { post, type Entry } from './ledger';",
-        "packages/app/src/main.ts" => "import { post, type Entry } from '@acme/core';\nimport type { Entry as PureEntry } from '@acme/core';\nimport { missing } from 'react';",
-    ];
-    index.insert_verification_only(
-        "packages/core/src/ledger.test.ts",
-        "describe('ledger', () => { it('posts entries', () => {}); });",
-    );
+    let fixture = fixture("workspace_barrels");
+    REGISTRY.assert_cold_matches_incremental(&fixture);
+    let index = REGISTRY.fixture_index(&fixture);
 
     let imports: Vec<_> = index.file_imports("packages/app/src/main.ts").collect();
     assert_eq!(imports.len(), 3);
@@ -84,17 +83,16 @@ fn typescript_workspace_barrels_type_only_and_vitest_blocks() {
 }
 
 mod suite {
-    use super::REGISTRY;
+    use super::{REGISTRY, fixture};
 
     use std::collections::BTreeSet;
     use std::path::Path;
     use std::sync::LazyLock;
 
     use ael_ast::{
-        DirSource, Extracted, FileUpdate, FileUpdateMode, Language, LanguageCapabilities,
-        LanguageId, LanguageMaturity, LanguageMeta, ProbeStatus, ReexportHop, Registry,
-        RegistryBuilder, RepoPath, ResolvedImportTarget, SymbolKind as K, SymbolSpan,
-        TypeOnlyOrigin,
+        DirSource, Extracted, Language, LanguageCapabilities, LanguageId, LanguageMaturity,
+        LanguageMeta, ProbeStatus, ReexportHop, Registry, RegistryBuilder, RepoPath,
+        ResolvedImportTarget, SymbolKind as K, SymbolSpan, TypeOnlyOrigin,
         resolve::{LookupMode, ResolutionIssue, Tier},
         test_support::{assert_blake3_hex, contract_hash, find_symbol},
     };
@@ -641,22 +639,10 @@ mod suite {
 
     #[test]
     fn npm_workspaces_tsconfig_chains_duplicates_and_rejection() {
-        let repo = TestRepo::non_git();
+        let npm_dir = fixture("npm_workspace");
+        REGISTRY.assert_cold_matches_incremental(&npm_dir);
         let app = "apps/web/main.ts";
-        let index = REGISTRY.repo_index(
-            repo.root(),
-            &[
-                ("package.json", r#"{"private":true,"workspaces":["packages/*","!packages/legacy"]}"#),
-                ("tsconfig.json", r#"{"compilerOptions":{"baseUrl":".","paths":{"@shared/*":["packages/shared/src/*"]}}}"#),
-                ("packages/shared/package.json", r#"{"name":"@acme/shared","main":"./src/index.ts"}"#),
-                ("packages/shared/src/index.ts", "export const shared = 1;"),
-                ("packages/shared/src/util.ts", "export const util = 2;"),
-                ("packages/legacy/package.json", r#"{"name":"lodash","main":"./index.ts"}"#),
-                ("packages/legacy/index.ts", "export const fake = true;"),
-                (app, "import { shared } from '@acme/shared';\nimport { util } from '@shared/util';\nimport _ from 'lodash';"),
-            ],
-            &[],
-        );
+        let index = REGISTRY.fixture_index(&npm_dir);
         let mut imports = index.file_imports(app);
         for file in [
             "packages/shared/src/index.ts",
@@ -684,24 +670,9 @@ mod suite {
             matches!(dup.resolve_import_outcome(span).issues.as_slice(), [ResolutionIssue::Ambiguous { candidates }] if candidates == &["packages/a", "packages/b"])
         );
 
-        let mut chain = REGISTRY.test_index(&[]);
-        chain.apply_batch(
-            &[
-                (
-                    "config/base.json",
-                    r#"{"compilerOptions":{"baseUrl":"..","paths":{"alias":["./impl.ts"]}}}"#,
-                ),
-                ("tsconfig.json", r#"{"extends":"./config/options"}"#),
-                ("config/options.json", r#"{"extends":"./base.json"}"#),
-                ("app.ts", "import 'alias';"),
-                ("impl.ts", "export const x=1;"),
-            ]
-            .map(|(path, src)| FileUpdate {
-                path: path.into(),
-                bytes: src.as_bytes().into(),
-                mode: FileUpdateMode::InsertProduction,
-            }),
-        );
+        // `config/*.json` are discovered via `referenced_manifests` in cold/`apply_batch` builds,
+        // so single-file `insert()` order cannot classify them before `tsconfig.json` arrives.
+        let chain = REGISTRY.fixture_index(&fixture("tsconfig_chain"));
         assert_eq!(chain.imports("app.ts"), vec![vec!["impl.ts"]]);
 
         for (file, body) in [

@@ -1,0 +1,13 @@
+[profile.default]
+libs = ["lib"]
+include_paths = ["extra"]
+remappings = [
+    "@dep/=lib/from-toml/src/",
+    "@dep/sub/=lib/sub-toml/src/",
+    "@escape/=../outside/",
+    "@sm/=lib/solmate/src",
+    "@oz/=lib/openzeppelin-contracts/contracts/",
+    "@oz-npm/=node_modules/@openzeppelin/contracts/",
+    "@core/=src/core/",
+    "solmate/=lib/solmate-fork/src/",
+]

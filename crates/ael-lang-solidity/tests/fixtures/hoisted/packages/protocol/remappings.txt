@@ -1,0 +1,5 @@
+// C-style comment should be ignored
+# Hash comment should also be ignored
+.:forge-std/=../../lib/forge-std/src/
+@uni/=modules/v3-core/contracts/
+@oz/=lib/openzeppelin-contracts/contracts/

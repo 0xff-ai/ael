@@ -1,0 +1,1 @@
+@core/=src/proto_core/
