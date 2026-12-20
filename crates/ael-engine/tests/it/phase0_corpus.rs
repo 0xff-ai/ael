@@ -322,21 +322,35 @@ fn provider_mutations(
 }
 
 #[test]
-fn ignored_barrel_edit_preserves_unindexed_gateway() {
+fn owned_barrel_edit_reroutes_gateway_and_ignore_excludes_sources_and_manifests() {
     let mut r = node(&[
         (TS, "import { run } from '../gateway';"),
         (GATE, "export { run } from './allowed/api';"),
     ]);
-    configure(&r, "ignore=['gateway.ts']");
+    r.spec(
+        "barrel.k",
+        &kcl(
+            r#"ael.Component("gateway") { title = "Gateway", statement = "Public barrel." }
+impl.Bind(ref.component("gateway")) { owns = [impl.glob("gateway.ts")] }"#,
+        ),
+    );
+    configure(&r, "ignore=['fixtures/**']");
+    r.write("fixtures/bad.rs", "fn broken(")
+        .write("fixtures/Cargo.toml", "[package\nbroken =");
     let (e, _) = assert_edit_parity(
         &mut r,
         TS,
         FileEdit::Write(GATE, "export { run } from './secret/api';"),
-        PUBLIC,
-        SECRET,
+        &[(1, "allowed"), (1, "gateway")],
+        &[(1, "gateway"), (1, "secret")],
         None,
     );
-    assert!(!e.cached_index().unwrap().contains_file(GATE));
+    let idx = e.cached_index().unwrap();
+    assert!(idx.contains_file(GATE));
+    assert!(!idx.contains_file("fixtures/bad.rs"));
+    assert!(!idx.input_digests().contains_key("fixtures/bad.rs"));
+    assert!(!idx.input_digests().contains_key("fixtures/Cargo.toml"));
+    assert_eq!(idx.manifest_issues().count(), 0);
 }
 
 #[test]
@@ -420,11 +434,17 @@ fn dirty_typescript_edit_clears_drift_and_matches_revision_diff() {
 fn ignore_round_trip() {
     let mut r = node(&[(TS, "import { run } from '../gateway';")]);
     r.write(GATE, "export { run } from './secret/api';");
+    r.spec(
+        "barrel.k",
+        &kcl(
+            r#"ael.Component("gateway") { title = "Gateway", statement = "Public barrel." }
+impl.Bind(ref.component("gateway")) { owns = [impl.glob("gateway.ts")] }"#,
+        ),
+    );
     let mut b = commit(&mut r);
     let mut e = open_engine(&r);
     for hidden in [false, true, false] {
-        let extra = if hidden { ",'caller/**'" } else { "" };
-        configure(&r, &format!("ignore=['gateway.ts'{extra}]"));
+        configure(&r, if hidden { "ignore=['caller/**']" } else { "" });
         let package = if hidden { r#"{"type":"module"}"# } else { "{}" };
         r.write("package.json", package);
         let head = commit(&mut r);

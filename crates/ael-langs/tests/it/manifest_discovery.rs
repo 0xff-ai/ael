@@ -73,7 +73,13 @@ fn discovery_ignores_production_exclusions() {
     for (file, src) in manifests {
         repo.write(file, src);
     }
-    let index = ael_langs::builtins().build_index(repo.root(), &["cfg/**".into()]);
+    repo.write("tests/tsconfig.json", "{}");
+    repo.write("fixtures/Cargo.toml", "[package\nbroken =");
+    repo.write("fixtures/bad.rs", "fn broken(");
+    let config = ael_langs::builtins()
+        .config_from_ignore_patterns(&["cfg/**".into(), "tests/**".into()])
+        .with_exclude(ael_ast::IgnoreFilter::new(["fixtures/**".into()]));
+    let index = SymbolIndex::build_with_registry(repo.root(), &config, ael_langs::builtins());
     for (file, src) in manifests {
         assert_eq!(
             index.input_digests()[file],
@@ -81,4 +87,8 @@ fn discovery_ignores_production_exclusions() {
             "{file}"
         );
     }
+    assert!(index.input_digests().contains_key("tests/tsconfig.json"));
+    assert!(!index.input_digests().contains_key("fixtures/Cargo.toml"));
+    assert!(!index.input_digests().contains_key("fixtures/bad.rs"));
+    assert_eq!(index.manifest_issues().count(), 0);
 }

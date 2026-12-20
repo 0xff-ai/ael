@@ -130,6 +130,8 @@ pub fn validate_source_roots(
 pub struct IndexConfig {
     /// Effective patterns that move sources to the verification-only tier.
     pub ignore: IgnoreFilter,
+    /// User `[ael] ignore` patterns excluded from source indexing and manifest discovery.
+    pub exclude: IgnoreFilter,
     languages: EnabledLanguages,
     /// Search roots in resolution order, keyed by resolver.
     source_roots: ValidatedSourceRoots,
@@ -147,6 +149,7 @@ impl IndexConfig {
         let catalog = crate::core::select_enabled(schema, ids).expect("valid catalog schema");
         Self {
             ignore: IgnoreFilter::default(),
+            exclude: IgnoreFilter::default(),
             languages: EnabledLanguages { catalog },
             source_roots: ValidatedSourceRoots::default(),
             track_assets: Vec::new(),
@@ -171,6 +174,13 @@ impl IndexConfig {
             ignore,
             ..self.clone()
         }
+    }
+
+    /// Apply user `[ael] ignore` patterns excluded from source indexing and manifest discovery.
+    #[must_use]
+    pub fn with_exclude(mut self, exclude: IgnoreFilter) -> Self {
+        self.exclude = exclude;
+        self
     }
 
     /// Select adapters and discard roots for resolvers no longer enabled.
@@ -219,6 +229,7 @@ impl IndexConfig {
         let mut digest = StableDigest::default();
         digest.field(&self.languages.catalog.registry_fingerprint);
         digest.strings(self.ignore.patterns().iter().map(String::as_str));
+        digest.strings(self.exclude.patterns().iter().map(String::as_str));
         digest.strings(self.languages.languages().iter().map(|lang| lang.as_str()));
         digest.count(self.source_roots.0.len());
         for (resolver, roots) in &self.source_roots.0 {
@@ -323,6 +334,9 @@ mod tests {
         };
         let limited = base.clone().with_languages(rust);
         let ignored = limited.with_ignore(IgnoreFilter::new(["src/**".into()]));
+        let excluded = limited
+            .clone()
+            .with_exclude(IgnoreFilter::new(["fixtures/**".into()]));
         let tracked = limited.clone().with_track_assets(vec!["src/**".into()]);
         let roots = |paths: [&str; 2]| {
             let raw = [("python".into(), paths.map(String::from).to_vec())].into();
@@ -330,7 +344,9 @@ mod tests {
         };
         let ordered = roots(["src", "lib"]);
         let reversed = roots(["lib", "src"]);
-        let configs = [&base, &limited, &ignored, &tracked, &ordered, &reversed];
+        let configs = [
+            &base, &limited, &ignored, &excluded, &tracked, &ordered, &reversed,
+        ];
         let hashes = std::collections::BTreeSet::from(configs.map(IndexConfig::fingerprint));
         assert_eq!(hashes.len(), configs.len());
         let cleared = ordered.try_with_source_roots(&BTreeMap::new()).unwrap();

@@ -204,6 +204,7 @@ pub struct SymbolIndex {
     slots: BTreeMap<LanguageId, Box<dyn crate::core::registry::LangSlot>>,
     sources: BTreeMap<String, IndexedSource>,
     ignore: IgnoreFilter,
+    exclude: IgnoreFilter,
     probes: BTreeMap<String, ProbeStatus>,
     pending_probes: Option<PendingProbes>,
     batching: bool,
@@ -270,6 +271,7 @@ impl SymbolIndex {
             language_counts: Default::default(),
             sources: Default::default(),
             ignore: Default::default(),
+            exclude: Default::default(),
             probes: Default::default(),
             pending_probes: None,
             batching: false,
@@ -445,7 +447,8 @@ impl SymbolIndex {
         let entries = self.load_manifests(source)?;
         let prepare = |entry: &SourceEntry| -> Result<Option<PreparedInput>> {
             let mode = FileUpdateMode::InsertProduction;
-            if !self.is_enabled_source(&entry.path)
+            if self.exclude.is_ignored(&entry.path)
+                || !self.is_enabled_source(&entry.path)
                 || self.input_digests.contains_key(entry.path.as_str())
             {
                 return Ok(None);
@@ -566,6 +569,7 @@ impl SymbolIndex {
     ) {
         let inputs: BTreeMap<_, _> = updates
             .iter()
+            .filter(|u| !self.exclude.is_ignored(&u.path))
             .map(|u| (RepoPath::manifest_key(&u.path), &u.bytes))
             .collect();
         let bases = discover_model_closure(
@@ -577,6 +581,9 @@ impl SymbolIndex {
         )
         .unwrap();
         let prepare = |update: &FileUpdate| {
+            if self.exclude.is_ignored(&update.path) {
+                return None;
+            }
             if bases.contains_key(update.path.as_str()) {
                 return Some(PreparedInput::Manifest {
                     file: RepoPath::manifest_key(&update.path),
@@ -614,6 +621,7 @@ impl SymbolIndex {
     ) -> Self {
         Self {
             ignore: config.ignore.clone(),
+            exclude: config.exclude.clone(),
             raw: false,
             source_roots: config.source_roots().to_map(),
             workspace_root,
@@ -651,7 +659,11 @@ impl SymbolIndex {
         source: &dyn SourceSet,
         entries: &[SourceEntry],
     ) -> Result<ManifestSet> {
-        let candidates: BTreeMap<_, _> = entries.iter().map(|e| (&e.path, e)).collect();
+        let candidates: BTreeMap<_, _> = entries
+            .iter()
+            .filter(|e| !self.exclude.is_ignored(&e.path))
+            .map(|e| (&e.path, e))
+            .collect();
         let mut files = ManifestSet::new();
         discover_model_closure(
             self.enabled_models(),
@@ -677,7 +689,10 @@ impl SymbolIndex {
         let manifests = index.discover_manifests(source, &entries)?;
         Ok(entries
             .into_iter()
-            .filter(|e| index.is_enabled_source(&e.path) || manifests.contains_key(&e.path))
+            .filter(|e| {
+                !index.exclude.is_ignored(&e.path)
+                    && (index.is_enabled_source(&e.path) || manifests.contains_key(&e.path))
+            })
             .map(|e| e.path.to_string())
             .collect())
     }
@@ -733,6 +748,7 @@ impl SymbolIndex {
                 && self.source_roots == before.source_roots
                 && self.missing_source_roots == before.missing_source_roots
                 && self.ignore == before.ignore
+                && self.exclude == before.exclude
                 && self.input_digests == before.input_digests
                 && self.same_model_state(before)
                 && self.labels.by_file == before.labels.by_file
@@ -915,6 +931,9 @@ impl SymbolIndex {
         cache: Option<&LoweringCache>,
     ) -> Option<PreparedInput> {
         let path = normalize_repo_path(file);
+        if self.exclude.is_ignored(&path) {
+            return None;
+        }
         let production = mode != FileUpdateMode::InsertVerificationOnly;
         if self.manifest_enabled(&path) {
             return Some(PreparedInput::Manifest {
@@ -1063,7 +1082,9 @@ impl SymbolIndex {
     }
 
     pub fn insert_lowered(&mut self, lowered: ParsedFile, tier: Tier) {
-        if !self.raw && !self.is_enabled_source(&lowered.file) {
+        if self.exclude.is_ignored(&lowered.file)
+            || (!self.raw && !self.is_enabled_source(&lowered.file))
+        {
             return;
         }
         let effective = self.effective_tier(&lowered.file, tier);
@@ -1086,11 +1107,6 @@ impl SymbolIndex {
         } else {
             Tier::Production
         }
-    }
-
-    pub fn retier(&mut self, ignore: &IgnoreFilter) {
-        self.ignore = ignore.clone();
-        self.refresh_tiers();
     }
 
     fn refresh_tiers(&mut self) {
