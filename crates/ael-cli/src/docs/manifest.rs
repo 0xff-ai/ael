@@ -2,10 +2,23 @@ use crate::render::code_list;
 
 pub(super) fn render() -> String {
     let data = ael_engine::manifest();
-    let manifest = data.example;
+    let manifest = data.example.as_str();
     let excluded_dirs = code_list(data.excluded_dirs.iter().map(|dir| format!("{dir}/")));
     let production_ignores = code_list(data.production_ignores);
     let auto_ignores = code_list(data.auto_ignore_dirs.iter().map(|dir| format!("{dir}/**")));
+    let root_names: Vec<_> = data
+        .source_root_languages()
+        .map(|lang| lang.display_name)
+        .collect();
+    let root_example: String = data
+        .source_root_languages()
+        .map(|lang| format!("{} = [\"include\"]\n", lang.id))
+        .collect();
+    let auto_ignore_langs: Vec<_> = data
+        .auto_ignore_languages()
+        .map(|lang| lang.display_name)
+        .collect();
+    let barrels = code_list(data.barrel_entries());
     format!(
         r#"# AEL manifest (`.ael/kcl.mod`)
 
@@ -14,7 +27,7 @@ pub(super) fn render() -> String {
 ```toml
 {manifest}```
 
-- `[package]`: KCL package metadata. `ael init` infers `name` from `Cargo.toml`, `package.json`, `go.mod`, `pyproject.toml`, or the directory name.
+- `[package]`: KCL package metadata. `ael init` infers `name` from the root project manifest discovered by an enabled language pack, or from the directory name.
 - `[dependencies]`: Generated ontology in `.ael/.gen/` (gitignored; materialized by `ael init` and `ael check`).
 - `[ael] packs`: Optional packs. `"security"` enables `import packs.security as security` and `security.Label(...)`. An unknown pack name fails compilation, and the error lists the packs that exist.
 - `[ael] experimental` enables opt-in language adapters when built into the binary. Run `ael features` to see the available identifiers, maturity levels and active settings.
@@ -23,20 +36,15 @@ pub(super) fn render() -> String {
 
 ## Ordered source roots
 
-Use `[ael.source_roots]` to tell AEL where to look for Python modules and C headers across the repository.
+Use `[ael.source_roots]` to configure import search directories for packs that accept them ({}).
 
 ```toml
 [ael.source_roots]
-python = ["src_root"]
-c = ["include", "third_party/foo/include"]
-```
+{root_example}```
 
-The first match wins. Use repository-relative directories with `/` separators and `.` for the repository root. Empty lists keep the defaults. Empty paths, absolute paths, `..` segments, globs and duplicate directories after normalization are errors. Only enabled Python and C resolvers accept roots. A missing directory produces a warning.
+The first match wins. Use repository-relative directories with `/` separators and `.` for the repository root. Empty lists keep the defaults. Empty paths, absolute paths, `..` segments, globs and duplicate directories after normalization are errors. A missing directory produces a warning.
 
-- Python relative imports stay relative to the importing file. Absolute imports search the configured roots, the importer's own project and its `src`, the repository root and its `src`, then a unique other project providing the package. Packages take precedence over modules. A suffix match can suggest a root without creating a dependency.
-- C quoted includes search the including directory, configured roots, then `include`, `src` and `.`. Angle brackets search only configured roots before classifying a header as external. AEL never searches host headers.
-
-`ael check` warns when a configured root shadows a declared external package or header. Adding, removing or reordering roots can redirect unchanged imports, so `ael diff` reports these edits as breaking configuration changes. Source roots leave symbol names and pins unchanged.
+`ael check` warns when a configured root shadows a declared external dependency. Adding, removing or reordering roots can redirect unchanged imports, so `ael diff` reports these edits as breaking configuration changes. Source roots leave symbol names and pins unchanged. See `ael doc languages` for each language's search order.
 
 ## Ignored by default
 
@@ -47,8 +55,10 @@ These globs are left out of production ownership but stay indexed repo-wide for 
 ## Globs & barrel files
 
 - `ignore` and `owns` globs use repo-relative paths with `/` separators, even on Windows. Omit leading `./` or `/`.
-- `*` matches within one path segment (`src/*.rs` is non-recursive); `**` matches any depth. An `owns` glob matching zero files fails `bind/broken-anchor`.
-- Put vendored, fixture, or generated directories in `[ael] ignore`. `ael init` adds each of these directories wherever it appears: {auto_ignores}. It also adds TypeScript `.d.ts` files and Vite, Vitest and ESLint config files. Keep pure re-export barrels (`src/lib.rs`, `mod.rs`, `index.ts`, `__init__.py`) and C umbrella headers owned when possible. Ignored pure barrels and headers still route imports for verification. See `ael doc languages` for language-specific routing.
-"#
+- `*` matches within one path segment (`src/*.ext` is non-recursive); `**` matches any depth. An `owns` glob matching zero files fails `bind/broken-anchor`.
+- Put vendored, fixture, or generated directories in `[ael] ignore`. `ael init` adds each of these directories wherever it appears: {auto_ignores}. Enabled packs that contribute file or tool-config auto-ignores: {}. Keep pure re-export barrels and umbrella headers ({barrels}) owned when possible; ignored barrels and headers still route imports for verification. See `ael doc languages` for language-specific routing.
+"#,
+        root_names.join(", "),
+        auto_ignore_langs.join(", "),
     )
 }

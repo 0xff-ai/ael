@@ -13,3 +13,6 @@ tree-sitter-gdscript.workspace = true
 
 [lints]
 workspace = true
+
+[dev-dependencies]
+ael-ast = { workspace = true, features = ["test-support"] }

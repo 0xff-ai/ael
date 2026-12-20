@@ -13,3 +13,7 @@ tree-sitter-c.workspace = true
 
 [lints]
 workspace = true
+
+[dev-dependencies]
+ael-ast = { workspace = true, features = ["test-support"] }
+ael-testkit.workspace = true

@@ -108,3 +108,12 @@ fn local_imports_class_name_and_relative_paths() {
     i.insert("game/child.gd", r#"extends "other.gd""#);
     assert_eq!(targets(&i, "game/child.gd"), [vec!["game/other.gd"]]);
 }
+
+#[test]
+fn gdscript_function_locals_are_not_file_anchors() {
+    let source =
+        "func outer():\n    const helper = 1\n    var f = func():\n        const helper = 2\n";
+    let spans = REGISTRY.extract_symbols("app.gd".as_ref(), source);
+    assert!(spans.iter().any(|s| s.name == "outer"));
+    assert!(!spans.iter().any(|s| s.name == "helper"));
+}

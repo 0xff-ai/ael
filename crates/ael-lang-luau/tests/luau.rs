@@ -104,3 +104,41 @@ fn require_literals(#[case] literal: &str) {
     let span = index.file_imports("src/init.luau").next().unwrap();
     assert_eq!(index.resolve_import_targets(span), ["src/lib.luau"]);
 }
+
+#[rstest]
+#[case("app.luau", ("local x,y=1,2", "local x,y=1,3"))]
+fn luau_sibling_signatures_isolate_changes(#[case] file: &str, #[case] pair: (&str, &str)) {
+    let a = REGISTRY.extract_symbols(file.as_ref(), pair.0);
+    let b = REGISTRY.extract_symbols(file.as_ref(), pair.1);
+    assert_eq!(
+        ael_ast::test_support::contract_hash(&a, "x"),
+        ael_ast::test_support::contract_hash(&b, "x"),
+    );
+    assert_ne!(
+        ael_ast::test_support::contract_hash(&a, "y"),
+        ael_ast::test_support::contract_hash(&b, "y"),
+    );
+}
+
+#[test]
+fn luau_function_locals_are_not_file_anchors() {
+    let source = "local function outer() local function helper() end end\nlocal f = function() local function helper() end end";
+    let spans = REGISTRY.extract_symbols("app.luau".as_ref(), source);
+    assert!(spans.iter().any(|s| s.name == "outer"));
+    assert!(!spans.iter().any(|s| s.name == "helper"));
+}
+
+#[test]
+fn single_luau_binding_retains_its_header() {
+    let source = "local count:number=1";
+    let spans = REGISTRY.extract_symbols("app.luau".as_ref(), source);
+    let count = spans.iter().find(|s| s.name == "count").unwrap();
+    assert_eq!(count.signature(), Some(source));
+    let expected = blake3::hash(source.as_bytes()).to_hex();
+    for scheme in [ael_ast::PinScheme::Legacy, ael_ast::PinScheme::Contract] {
+        assert_eq!(
+            count.signature_hash_for_scheme(scheme).as_deref(),
+            Some(expected.as_str())
+        );
+    }
+}

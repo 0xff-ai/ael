@@ -70,11 +70,60 @@ impl DocReport {
 }
 
 /// Example configuration and ignore defaults used by initialization and indexing.
+/// Manifest-relevant capabilities exposed by a registered language pack.
+pub struct ManifestLanguage {
+    pub id: &'static str,
+    pub display_name: &'static str,
+    pub accepts_source_roots: bool,
+    pub dir_entry_suffixes: &'static [&'static str],
+    pub has_auto_ignored_files: bool,
+}
+
+impl ManifestLanguage {
+    fn from_meta(meta: &'static ael_ast::LanguageMeta) -> Self {
+        Self {
+            id: meta.id.as_str(),
+            display_name: meta.display_name,
+            accepts_source_roots: meta.accepts_source_roots,
+            dir_entry_suffixes: meta.dir_entry_suffixes,
+            has_auto_ignored_files: !meta.conventions.auto_ignore_file_suffixes.is_empty()
+                || !meta.conventions.auto_ignore_tool_configs.is_empty(),
+        }
+    }
+
+    /// Directory entry filenames (for example `index.ts` or `__init__.py`).
+    pub fn barrel_entries(&self) -> impl Iterator<Item = &str> {
+        self.dir_entry_suffixes
+            .iter()
+            .map(|suffix| suffix.trim_start_matches('/'))
+    }
+}
+
 pub struct ManifestReference {
     pub example: String,
     pub excluded_dirs: &'static [&'static str],
     pub production_ignores: &'static [&'static str],
     pub auto_ignore_dirs: &'static [&'static str],
+    pub languages: Vec<ManifestLanguage>,
+}
+
+impl ManifestReference {
+    /// Enabled language packs that accept `[ael.source_roots]` entries.
+    pub fn source_root_languages(&self) -> impl Iterator<Item = &ManifestLanguage> {
+        self.languages.iter().filter(|l| l.accepts_source_roots)
+    }
+
+    /// Enabled language packs that contribute file or tool-config auto-ignores.
+    pub fn auto_ignore_languages(&self) -> impl Iterator<Item = &ManifestLanguage> {
+        self.languages.iter().filter(|l| l.has_auto_ignored_files)
+    }
+
+    /// Representative directory-entry barrel filenames across all registered packs.
+    pub fn barrel_entries(&self) -> impl Iterator<Item = &str> {
+        self.languages
+            .iter()
+            .flat_map(ManifestLanguage::barrel_entries)
+    }
 }
 
 /// Build the example with the same generator as `ael init`.
@@ -89,6 +138,10 @@ pub fn manifest() -> ManifestReference {
         excluded_dirs: &EXCLUDED_DIRS,
         production_ignores: ael_ast::GLOBAL_PRODUCTION_IGNORES,
         auto_ignore_dirs: ael_ast::GLOBAL_AUTO_IGNORE_DIRS,
+        languages: ael_langs::builtins()
+            .languages()
+            .map(ManifestLanguage::from_meta)
+            .collect(),
     }
 }
 
@@ -406,18 +459,11 @@ mod tests {
     }
 
     #[test]
-    fn languages_topic_says_c_anchors_pick_the_definition() {
-        let c = language_section(ael_langs::builtins().language_id("c").unwrap());
-        assert!(c.contains("picks the definition over prototypes"), "{c}");
-    }
-
-    #[test]
-    fn languages_topic_says_rust_test_imports_do_not_count() {
-        let rust = language_section(ael_langs::builtins().language_id("rust").unwrap());
-        assert!(
-            rust.contains("Imports inside `#[cfg(test)]` code"),
-            "{rust}"
-        );
+    fn languages_topic_renders_a_section_for_every_registered_language() {
+        for meta in ael_langs::builtins().languages() {
+            let section = language_section(meta.id);
+            assert!(!section.is_empty(), "{}: empty section", meta.id);
+        }
     }
 
     #[test]

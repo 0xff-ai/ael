@@ -13,3 +13,7 @@ tree-sitter-c-sharp.workspace = true
 
 [lints]
 workspace = true
+
+[dev-dependencies]
+ael-ast = { workspace = true, features = ["test-support"] }
+rstest.workspace = true

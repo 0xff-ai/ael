@@ -120,10 +120,7 @@ impl EffectiveConventions {
         self.is_test_path(&path)
             || path.ends_with(".tcl")
             || path.ends_with(".bats")
-            || path
-                .rsplit('/')
-                .skip(1)
-                .any(|dir| matches!(dir, "__tests__" | "spec"))
+            || path.rsplit('/').skip(1).any(|dir| dir == "spec")
     }
 
     /// Only model-supplied tests affect tiers beyond the caller's configured filter.

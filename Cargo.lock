@@ -106,7 +106,6 @@ dependencies = [
  "strum",
  "tempfile",
  "thiserror 2.0.21",
- "tree-sitter-rust",
  "walkdir 3.1.0",
  "windows-sys 0.61.2",
 ]
@@ -140,6 +139,7 @@ name = "ael-lang-c"
 version = "0.3.0"
 dependencies = [
  "ael-ast",
+ "ael-testkit",
  "tree-sitter",
  "tree-sitter-c",
 ]
@@ -149,6 +149,7 @@ name = "ael-lang-csharp"
 version = "0.3.0"
 dependencies = [
  "ael-ast",
+ "rstest",
  "tree-sitter",
  "tree-sitter-c-sharp",
 ]
@@ -158,6 +159,8 @@ name = "ael-lang-cuda"
 version = "0.3.0"
 dependencies = [
  "ael-ast",
+ "ael-testkit",
+ "rstest",
  "tree-sitter",
  "tree-sitter-cuda",
 ]
@@ -176,7 +179,9 @@ name = "ael-lang-go"
 version = "0.3.0"
 dependencies = [
  "ael-ast",
+ "ael-testkit",
  "gomod-parser",
+ "rstest",
  "serde",
  "serde_json",
  "tree-sitter",
@@ -198,6 +203,7 @@ name = "ael-lang-luau"
 version = "0.3.0"
 dependencies = [
  "ael-ast",
+ "blake3",
  "rstest",
  "tree-sitter",
  "tree-sitter-luau",
@@ -208,6 +214,7 @@ name = "ael-lang-python"
 version = "0.3.0"
 dependencies = [
  "ael-ast",
+ "ael-testkit",
  "blake3",
  "rstest",
  "serde",
@@ -221,6 +228,7 @@ name = "ael-lang-rust"
 version = "0.3.0"
 dependencies = [
  "ael-ast",
+ "ael-testkit",
  "blake3",
  "cargo_toml",
  "globset",
@@ -255,9 +263,11 @@ version = "0.3.0"
 dependencies = [
  "ael-ast",
  "ael-project-npm",
+ "ael-testkit",
  "blake3",
  "memchr",
  "oxc_resolver",
+ "rstest",
  "tree-sitter",
  "tree-sitter-typescript",
 ]

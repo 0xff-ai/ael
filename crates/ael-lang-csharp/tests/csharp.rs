@@ -121,3 +121,30 @@ fn namespace_search() {
         assert_eq!(targets(&i, "Client.cs"), [vec![file], vec!["Root.cs"]]);
     }
 }
+
+#[rstest::rstest]
+#[case("app.cs", ("class C {static int x=1,y=2;}", "class C {static int x=1,y=3;}"))]
+fn csharp_sibling_signatures_isolate_changes(#[case] file: &str, #[case] pair: (&str, &str)) {
+    let a = REGISTRY.extract_symbols(file.as_ref(), pair.0);
+    let b = REGISTRY.extract_symbols(file.as_ref(), pair.1);
+    assert_eq!(
+        ael_ast::test_support::contract_hash(&a, "x"),
+        ael_ast::test_support::contract_hash(&b, "x"),
+    );
+    assert_ne!(
+        ael_ast::test_support::contract_hash(&a, "y"),
+        ael_ast::test_support::contract_hash(&b, "y"),
+    );
+}
+
+#[test]
+fn csharp_member_access() {
+    let source =
+        "internal class C {public void M(){} private void P(){}} class D {public class E{}}";
+    let spans = REGISTRY.extract_symbols("app.cs".as_ref(), source);
+    for name in "C C::M D D::E C::P".split_whitespace() {
+        let s = spans.iter().find(|s| s.qualified == name).unwrap();
+        assert!(!s.is_public(), "{name}");
+        assert_eq!(s.is_restricted(), name != "C::P");
+    }
+}

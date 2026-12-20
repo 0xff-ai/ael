@@ -295,3 +295,12 @@ fn java_providers() {
     i.replace_file("A.java", "package p; class Other {}");
     assert_eq!(targets(&i, app)[3], ["B.java"]);
 }
+
+#[test]
+fn java_unnamed_package_has_no_module_anchor() {
+    let spans = REGISTRY.extract_symbols("A.java".as_ref(), "class A {}");
+    assert_eq!(spans.len(), 1);
+    assert_eq!(spans[0].canonical_name(), "A");
+    assert!(spans[0].canonical_name_eq("A"));
+    assert!(!spans[0].canonical_name_eq("::A"));
+}

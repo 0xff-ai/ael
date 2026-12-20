@@ -530,11 +530,11 @@ pub struct DeclDetails {
     pub parts: Vec<LineSpan>,
 }
 
-/// Binding metadata carried by a Rust `use` statement for re-export and local-alias routing.
+/// Local-alias and re-export binding metadata attached to an import statement.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub struct ImportBinding {
-    /// Local identifier bound inside the declaring module (e.g. `"b"` in `use crate::backend as b;`,
-    /// or `"*"` for glob `use foo::*;`; `None` for `use Trait as _;` or inline paths).
+    /// Local identifier bound inside the declaring module (e.g. an alias name, or `"*"` for a
+    /// wildcard import; `None` for discarded or inline paths).
     pub local_name: Option<String>,
     pub is_reexport: bool,
 }
@@ -630,7 +630,7 @@ pub enum ImportDestination {
     External(ExternalImport),
 }
 
-/// Re-exports contribute direct architectural edges. Nested C includes only
+/// Re-exports contribute direct architectural edges. Transitive textual includes only
 /// contribute to reachability, even though both retain a forwarding hop.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ImportRoute {
@@ -746,9 +746,8 @@ pub struct SymbolSpan {
 }
 
 impl SymbolSpan {
-    /// Choose the shortest path, breaking ties lexically, for build variants of one declaration.
-    /// Go permits a package to declare a name once per build, so matching declarations in
-    /// distinct files of one package can represent alternative builds.
+    /// Choose the shortest path, breaking ties lexically, for build variants of one declaration
+    /// in packs whose [`LanguageMeta::collapse_build_variants`] flag is enabled.
     pub fn collapse_build_variant<'a>(matches: &[&'a Self]) -> Option<&'a Self> {
         let first = matches.first()?;
         let decl = first.as_decl()?;
@@ -805,8 +804,7 @@ impl SymbolSpan {
         matches!(self.details, SymbolDetails::Import { .. })
     }
 
-    /// The module an import names, as messages print it: a Python import names its dotted
-    /// module path (`app.web.server`, `..web`); every other span prints [`Self::qualified`].
+    /// The module an import names as diagnostics print it, falling back to [`Self::qualified`].
     pub fn imported_module(&self) -> Cow<'_, str> {
         Cow::Borrowed(
             self.import_ref()
@@ -899,7 +897,7 @@ impl SymbolSpan {
         }
     }
 
-    /// Whether this declaration has limited visibility, such as Rust `pub(crate)` or Java package access.
+    /// Whether this declaration has limited visibility (neither fully public nor strictly private).
     pub fn is_restricted(&self) -> bool {
         self.as_decl()
             .is_some_and(|d| !d.is_public && d.restricted_visibility)

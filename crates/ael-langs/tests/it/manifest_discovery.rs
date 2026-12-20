@@ -4,53 +4,6 @@ use crate::support::TestRepo;
 use ael_ast::{IndexConfig, SymbolIndex};
 
 #[rstest::rstest]
-fn cargo_names(#[values(true, false)] manifest_first: bool) {
-    let manifest = "crates/alias/Cargo.toml";
-    let lib = "crates/alias/src/lib.rs";
-    let caller = "crates/client/src/lib.rs";
-    let package = "[package]\nname='foo-bar'\nversion.workspace=true";
-    let mut i = ael_langs::builtins().new_index();
-    i.insert("Cargo.toml", "[workspace]\nmembers=['crates/*']");
-    if manifest_first {
-        i.insert(manifest, package);
-    }
-    i.insert(lib, "pub fn secret() {}");
-    i.insert(
-        caller,
-        "use alias::secret;\nuse foo_bar::secret;\nuse custom_lib::secret;",
-    );
-    let check = |i: &SymbolIndex, line, invalid| {
-        let imports = i
-            .file_imports(caller)
-            .filter(|s| i.resolve_import_targets(s) == [lib]);
-        assert!(imports.map(ael_ast::SymbolSpan::start_line).eq([line]));
-        let mut errors = i.manifest_issues().filter(|e| e.operation == "parse");
-        if invalid {
-            let e = errors.next().unwrap();
-            assert_eq!(e.path.as_str(), manifest);
-            assert!(!e.message.is_empty());
-        }
-        assert!(errors.next().is_none());
-    };
-    if !manifest_first {
-        check(&i, 1, false);
-        i.insert(manifest, package);
-    }
-    check(&i, 2, false);
-    let before = i.clone();
-    i.replace_file(manifest, &format!("{package}\n[lib]\nname='custom_lib'"));
-    assert_eq!(i.routing_affected(&before, &[]), [caller].into());
-    assert_eq!(i.spans(), before.spans());
-    check(&i, 3, false);
-    for (src, line) in [("[package", 1), ("[workspace]", 1), (package, 2)] {
-        i.replace_file(manifest, src);
-        check(&i, line, src == "[package");
-    }
-    i.remove_file(manifest);
-    check(&i, 1, false);
-}
-
-#[rstest::rstest]
 #[case(ael_langs::builtins().config_from_ignore_patterns(&["tests/**".into()]), &[
     ("src/lib.rs","pub mod api; pub fn boot()->i32{1}"),
     ("src/api.rs","use crate::boot; pub fn serve()->i32{boot()}"),

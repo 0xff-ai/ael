@@ -848,3 +848,25 @@ remappings = ["dependencies/d/:lib/=src/", "lib/sub/=wrong/"]
     let index = build(&repo);
     assert_eq!(targets(&index, "dependencies/d/A.sol"), ["src/sub/X.sol"]);
 }
+
+#[test]
+fn malformed_foundry_manifest_reports_issue() {
+    let index = REGISTRY.test_index(&[("foundry.toml", "[profile.default]\nlibs=5")]);
+    assert!(index.manifest_issues().any(|i| i.path == "foundry.toml"));
+}
+
+#[test]
+fn foundry_workspace_units_track_nested_projects_with_sources() {
+    let mut index = REGISTRY.test_index(&[("foundry.toml", "[profile.default]")]);
+    for dir in ["member", "other"] {
+        index.insert(&format!("{dir}/foundry.toml"), "[profile.default]");
+    }
+    index.insert("member/Token.sol", "contract Token {}");
+    let mut roots: Vec<_> = index
+        .build_units()
+        .into_iter()
+        .map(|u| u.root.to_string())
+        .collect();
+    roots.sort();
+    assert_eq!(roots, ["", "member"]);
+}
