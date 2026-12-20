@@ -1243,6 +1243,8 @@ impl core::Language for RustLang {
     fn syntax(&self) -> &'static core::SyntaxRules {
         &core::SyntaxRules {
             comment_kinds: &["line_comment", "block_comment"],
+            label_scope_kinds: &["function_item"],
+            anonymous_scope_kinds: &["closure_expression"],
             signature_mode: |k| {
                 if k == DeclKind::Trait {
                     SignatureMode::Contract

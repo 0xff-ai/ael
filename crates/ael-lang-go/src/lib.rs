@@ -62,6 +62,14 @@ impl core::Language for GoLang {
         &META
     }
 
+    fn syntax(&self) -> &'static core::SyntaxRules {
+        &core::SyntaxRules {
+            label_scope_kinds: &["function_declaration", "method_declaration"],
+            anonymous_scope_kinds: &["func_literal"],
+            ..core::SyntaxRules::DEFAULT
+        }
+    }
+
     fn models(&self) -> &'static [core::ProjectModelId] {
         &[GOMOD_MODEL_ID]
     }
@@ -114,6 +122,7 @@ impl core::Language for GoLang {
             source,
             tree,
             data.package.as_deref(),
+            self.syntax(),
         );
         let mut extracted = core::Extracted::new(spans, data);
         if extracted.data.generated {
@@ -303,10 +312,16 @@ impl GoCxExt for ResolveCx<'_, GoLang> {
     }
 }
 
-fn extract(path: &Path, source: &str, tree: &Tree, package: Option<&str>) -> Vec<SymbolSpan> {
+fn extract(
+    path: &Path,
+    source: &str,
+    tree: &Tree,
+    package: Option<&str>,
+    syntax: &'static core::SyntaxRules,
+) -> Vec<SymbolSpan> {
     let mut parts = path_module_parts(path, META.extensions);
     let module = parts.join("::");
-    let mut out = SpanBuilder::new(&core::SyntaxRules::DEFAULT, path, module, source);
+    let mut out = SpanBuilder::new(syntax, path, module, source);
     // A Go package is every file in its directory, so a declaration is also named through
     // the directory (`binding::Binding`) and the package clause (`gin::Context`).
     parts.pop();

@@ -36,6 +36,7 @@ impl<'a> ModelViews<'a> {
 pub struct SyntaxRules {
     pub comment_kinds: &'static [&'static str],
     pub label_scope_kinds: &'static [&'static str],
+    pub anonymous_scope_kinds: &'static [&'static str],
     pub hidden_literal_kinds: &'static [&'static str],
     pub signature_mode: fn(DeclKind) -> SignatureMode,
     pub hash_contract: Option<fn(tree_sitter::Node<'_>, &[u8]) -> String>,
@@ -45,6 +46,7 @@ impl SyntaxRules {
     pub const DEFAULT: Self = Self {
         comment_kinds: &["comment"],
         label_scope_kinds: &[],
+        anonymous_scope_kinds: &[],
         hidden_literal_kinds: &[],
         signature_mode: |_| SignatureMode::Header,
         hash_contract: None,

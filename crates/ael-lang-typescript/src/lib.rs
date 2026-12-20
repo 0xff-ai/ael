@@ -2042,6 +2042,16 @@ impl core::Language for TypeScriptLang {
     type FileData = TypeScriptModule;
     fn syntax(&self) -> &'static SyntaxRules {
         &SyntaxRules {
+            label_scope_kinds: &[
+                "function_declaration",
+                "generator_function_declaration",
+                "method_definition",
+            ],
+            anonymous_scope_kinds: &[
+                "arrow_function",
+                "function_expression",
+                "generator_function",
+            ],
             signature_mode: |kind| match kind {
                 DeclKind::Interface => SignatureMode::Contract,
                 DeclKind::TypeAlias => SignatureMode::TypeExpr,

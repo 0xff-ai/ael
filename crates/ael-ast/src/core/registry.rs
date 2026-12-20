@@ -354,12 +354,36 @@ impl<L: Language> LangEntry for TypedEntry<L> {
             "language `{}` declares neither extensions nor exact_filenames",
             meta.id
         );
+        assert!(
+            !syntax.comment_kinds.is_empty(),
+            "language `{}` SyntaxRules.comment_kinds must not be empty",
+            meta.id
+        );
+        assert!(
+            !syntax.label_scope_kinds.is_empty(),
+            "language `{}` SyntaxRules.label_scope_kinds must not be empty",
+            meta.id
+        );
+        let named_scopes: BTreeSet<&str> = syntax.label_scope_kinds.iter().copied().collect();
+        let anon_scopes: BTreeSet<&str> = syntax.anonymous_scope_kinds.iter().copied().collect();
+        assert!(
+            named_scopes.is_disjoint(&anon_scopes),
+            "language `{}` SyntaxRules.label_scope_kinds and anonymous_scope_kinds overlap",
+            meta.id
+        );
         for (field, kinds) in [
             ("comment_kinds", syntax.comment_kinds),
             ("label_scope_kinds", syntax.label_scope_kinds),
+            ("anonymous_scope_kinds", syntax.anonymous_scope_kinds),
             ("hidden_literal_kinds", syntax.hidden_literal_kinds),
         ] {
+            let mut seen = BTreeSet::new();
             for &kind in kinds {
+                assert!(
+                    seen.insert(kind),
+                    "language `{}` SyntaxRules.{field} contains duplicate `{kind}`",
+                    meta.id
+                );
                 assert!(
                     grammars
                         .iter()

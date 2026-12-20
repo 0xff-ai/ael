@@ -821,6 +821,7 @@ impl core::Language for SolidityLang {
                 "unicode_string_literal",
             ],
             label_scope_kinds: &[
+                "function_definition",
                 "constructor_definition",
                 "modifier_definition",
                 "fallback_receive_definition",

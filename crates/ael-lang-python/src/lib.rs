@@ -73,6 +73,14 @@ impl core::Language for PythonLang {
         &META
     }
 
+    fn syntax(&self) -> &'static core::SyntaxRules {
+        &core::SyntaxRules {
+            label_scope_kinds: &["function_definition"],
+            anonymous_scope_kinds: &["lambda"],
+            ..core::SyntaxRules::DEFAULT
+        }
+    }
+
     fn models(&self) -> &'static [core::ProjectModelId] {
         &[PYPROJECT_MODEL_ID]
     }
@@ -112,7 +120,7 @@ impl core::Language for PythonLang {
         source: &str,
         tree: &Tree,
     ) -> core::Extracted<Self::FileData> {
-        let (spans, module) = extract(Path::new(file.as_str()), source, tree);
+        let (spans, module) = extract(Path::new(file.as_str()), source, tree, self.syntax());
         core::Extracted::new(spans, module)
     }
 
@@ -240,14 +248,19 @@ static QUERY: LazyLock<Query> =
 #[derive(Debug, Default, Clone, Copy)]
 pub struct PythonLang;
 
-fn extract(path: &Path, source: &str, tree: &Tree) -> (Vec<SymbolSpan>, PythonModule) {
+fn extract(
+    path: &Path,
+    source: &str,
+    tree: &Tree,
+    syntax: &'static core::SyntaxRules,
+) -> (Vec<SymbolSpan>, PythonModule) {
     let mut module = PythonModule::default();
     let mut parts = path_module_parts(path, &["py"]);
     let stem = parts.pop().unwrap_or_default();
     if parts.is_empty() || stem != "__init__" {
         parts.push(stem);
     }
-    let mut out = SpanBuilder::new(&core::SyntaxRules::DEFAULT, path, parts.join("::"), source);
+    let mut out = SpanBuilder::new(syntax, path, parts.join("::"), source);
 
     let path_is_test = is_python_test_path(&path.to_string_lossy());
     let mut variants = Vec::new();
