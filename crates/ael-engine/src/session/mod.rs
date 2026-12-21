@@ -1567,6 +1567,11 @@ impl Engine {
             .flatten();
         let (config, loaded) = self.load_scan_index()?;
         let index = self.live.index_arc();
+        let fidelity = crate::fidelity::IndexFidelity::compute(
+            &index,
+            Some(&self.live.snapshot().files),
+            &config.exclude,
+        );
         if !opts.targets.is_empty() {
             use crate::anchor_recipe::{Target, batch_report, symbol_bound_by_map};
             let snapshot = self.live.snapshot();
@@ -1579,7 +1584,9 @@ impl Engine {
             let links = self.anchor_links(&index, &sources, &config.exclude, true, opts.git_window);
             let bound = loaded.then(|| self.bound_live());
             let bindings = symbol_bound_by_map(bound.as_ref(), pin.as_ref());
-            return Ok(batch_report(&index, opts, &queries, &links, &bindings));
+            return Ok(batch_report(
+                &index, opts, &queries, &links, &bindings, fidelity,
+            ));
         }
         let (scope_files, scope_label, is_single_file): (Vec<String>, _, _) = match scoped_path {
             Some((file, false)) => (vec![file.clone()], file, true),
@@ -1655,11 +1662,6 @@ impl Engine {
                 unbound_set.extend(crate::contract::unbound_symbols(bound, file));
             }
         }
-        let fidelity = crate::fidelity::IndexFidelity::compute(
-            &index,
-            Some(&self.live.snapshot().files),
-            &config.exclude,
-        );
         Ok(crate::anchor_recipe::build_anchor_scan_report(
             &index,
             bound,

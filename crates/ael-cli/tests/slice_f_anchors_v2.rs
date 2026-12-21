@@ -554,3 +554,94 @@ fn sibling_evidence_survives_direct_imports_and_suppresses_history_fallback() {
     assert_eq!(rows[0]["link_kind"], "direct_import");
     assert_eq!(rows[1]["link_kind"], "sibling");
 }
+
+#[test]
+fn private_targets_preserve_hashes_and_rebase_only_the_file() {
+    let repo = TestRepo::new();
+    repo.with_kcl_mod("demo", &[]);
+    repo.write("src/hono.ts", "export class Hono { #dispatch() {} }\n");
+    let absolute = format!(
+        "{}#Hono::#dispatch",
+        repo.root().join("src/hono.ts").display()
+    );
+    for (cwd, relative) in [
+        (repo.root().to_path_buf(), "src/hono.ts#Hono::#dispatch"),
+        (repo.root().join("src"), "hono.ts#Hono::#dispatch"),
+    ] {
+        let out = Command::new(env!("CARGO_BIN_EXE_ael"))
+            .current_dir(cwd)
+            .env("AEL_NO_DAEMON", "1")
+            .args([
+                "scan",
+                "--anchors",
+                "--json",
+                "--target",
+                "#dispatch",
+                "--target",
+                "Hono::#dispatch",
+                "--target",
+                relative,
+                "--target",
+                &absolute,
+            ])
+            .output()
+            .unwrap();
+        assert!(out.status.success());
+        let report: Value = serde_json::from_slice(&out.stdout).unwrap();
+        let rows = report["targets"].as_array().unwrap();
+        assert_eq!(rows.len(), 4);
+        for row in rows {
+            assert_eq!(row["status"], "resolved", "{row}");
+            assert_eq!(row["declarations"][0]["qualified"], "Hono::#dispatch");
+        }
+        assert_eq!(rows[0]["target"], "#dispatch");
+        assert_eq!(rows[1]["target"], "Hono::#dispatch");
+        assert_eq!(rows[3]["target"], "src/hono.ts#Hono::#dispatch");
+    }
+}
+
+#[test]
+fn file_only_targets_and_macro_suites_emit_distinct_recipes() {
+    let repo = fixture();
+    repo.write("notes.txt", "a document\n");
+    repo.write("src/lib.rs", "pub fn api() {}\n");
+    repo.write("tests/check.rs", "use demo::api;\nsuite!(api);\n");
+    let page = scan(&repo, &["--target", "notes.txt", "--target", "api"]);
+    let file = &page["targets"][0];
+    assert_eq!(file["status"], "resolved");
+    assert_eq!(file["file_recipe"], "impl.file(\"notes.txt\")");
+    assert_eq!(
+        page["targets"][1]["verifiers"][0]["recipe"],
+        "impl.file(\"tests/check.rs\", purpose = \"<name the assertion>\")"
+    );
+    assert!(
+        piped(&repo, &["--target", "notes.txt", "--compact"], "")
+            .contains("impl.file(\"notes.txt\")")
+    );
+}
+
+#[test]
+fn unlimited_lookup_and_batch_return_every_verifier_and_fidelity() {
+    let repo = fixture();
+    repo.write("src/lib.rs", "pub fn api() {}\n");
+    let mut tests = String::from("use demo::api;\n");
+    for i in 0..8 {
+        tests.push_str(&format!("#[test] fn check_{i}() {{ api(); }}\n"));
+    }
+    repo.write("tests/check.rs", &tests);
+    let lookup = scan(&repo, &["--exact", "api", "--limit", "0"]);
+    let batch = scan(&repo, &["--target", "api", "--limit", "0"]);
+    assert_eq!(
+        lookup["test_candidates"]["verifiers"]
+            .as_array()
+            .unwrap()
+            .len(),
+        8
+    );
+    assert_eq!(
+        batch["targets"][0]["verifiers"],
+        lookup["test_candidates"]["verifiers"]
+    );
+    assert!(batch["next_command"].is_null() && lookup["next_command"].is_null());
+    assert_eq!(batch["fidelity"], lookup["fidelity"]);
+}

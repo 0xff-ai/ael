@@ -641,6 +641,39 @@ enum Commands {
 }
 
 fn workspace_root(cli: &mut Cli) -> Result<PathBuf> {
+    let explicit = cli.root.is_some();
+    let root = discover_workspace_root(cli)?;
+    if let Commands::Scan { path, .. } = &mut cli.command
+        && !path.targets.is_empty()
+    {
+        let base = std::path::absolute(&root)?;
+        let cwd = if explicit {
+            base.clone()
+        } else {
+            std::env::current_dir()?
+        };
+        for target in &mut path.targets {
+            let (file, symbol) = split_existing_target(Some(&cwd), target);
+            if file.is_empty() || file.contains("::") {
+                continue;
+            }
+            let candidate = cwd.join(&file);
+            if (symbol.is_some() || file.contains('/') || candidate.is_file())
+                && let Some(key) = candidate
+                    .to_str()
+                    .and_then(|p| ael_engine::lexical_path_key(Some(&base), p))
+            {
+                *target = match symbol {
+                    Some(name) => format!("{key}#{name}"),
+                    None => key,
+                };
+            }
+        }
+    }
+    Ok(root)
+}
+
+fn discover_workspace_root(cli: &mut Cli) -> Result<PathBuf> {
     if let Some(root) = cli.root.take() {
         return Ok(root);
     }
@@ -705,16 +738,6 @@ fn workspace_root(cli: &mut Cli) -> Result<PathBuf> {
                     }
                 }
                 Commands::Scan { path, .. } => {
-                    for target in &mut path.targets {
-                        let (mut file, symbol) = split_existing_target(None, target);
-                        if symbol.is_some() || file.contains('/') || Path::new(&file).is_file() {
-                            rebase(&mut file)?;
-                            if let Some(key) = ael_engine::lexical_path_key(Some(dir), &file) {
-                                *target = symbol
-                                    .map_or_else(|| key.clone(), |name| format!("{key}#{name}"));
-                            }
-                        }
-                    }
                     if let Some(file) = &mut path.path {
                         rebase(file)?;
                         *file = ael_engine::lexical_path_key(Some(dir), file)

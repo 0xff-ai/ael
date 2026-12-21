@@ -382,6 +382,8 @@ pub enum AnchorTargetStatus {
 pub struct AnchorTargetResult {
     pub target: String,
     pub status: AnchorTargetStatus,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub file_recipe: Option<String>,
     pub declarations: Vec<AnchorDeclRow>,
     pub verifiers: Vec<AnchorVerifierRow>,
     pub verifiers_remaining: usize,
@@ -627,6 +629,7 @@ struct Window {
     remaining: usize,
     total: usize,
     shown: usize,
+    preview: usize,
 }
 
 impl Window {
@@ -640,6 +643,11 @@ impl Window {
             },
             total: 0,
             shown: 0,
+            preview: if opts.limit == 0 {
+                usize::MAX
+            } else {
+                VERIFIER_PREVIEW
+            },
         }
     }
 
@@ -656,7 +664,7 @@ impl Window {
         let mut active: VecDeque<_> = (0..counts.len()).filter(|&i| counts[i] != 0).collect();
         while let Some(i) = active.pop_front() {
             let range = &mut ranges[i];
-            if self.remaining == 0 || range.len() == VERIFIER_PREVIEW {
+            if self.remaining == 0 || range.len() == self.preview {
                 break;
             }
             if self.skip > 0 {
@@ -676,8 +684,8 @@ impl Window {
 
     fn verifiers<'a, T>(&mut self, all: &'a [T], preview: bool) -> (&'a [T], usize) {
         let available = all.len().saturating_sub(self.skip);
-        if preview && available > VERIFIER_PREVIEW {
-            self.remaining = self.remaining.min(VERIFIER_PREVIEW);
+        if preview && available > self.preview {
+            self.remaining = self.remaining.min(self.preview);
         }
         let visible = self.take(all);
         (visible, available - visible.len())
@@ -749,7 +757,13 @@ impl Verifier<'_> {
             line_start: self.span.map_or(1, SymbolSpan::start_line),
             is_test_entry: self.span.is_some_and(SymbolSpan::is_test_entry),
             recipe: self.span.map_or_else(
-                || Some(file_recipe(self.file)),
+                || {
+                    Some(if index.role(self.file) == Some(ael_ast::Role::Test) {
+                        suite_recipe(self.file)
+                    } else {
+                        file_recipe(self.file)
+                    })
+                },
                 |s| AnchorScope::Verification.recipe(index, s),
             ),
             bound_by: self.span.map_or_else(Vec::new, |s| {
@@ -848,9 +862,24 @@ fn recovery(
 
 pub(crate) struct Target<'a> {
     spec: &'a str,
+    non_ast: Option<String>,
     status: AnchorTargetStatus,
     decls: Vec<&'a SymbolSpan>,
     miss: Option<(String, &'a str)>,
+}
+
+// A hash can be part of a filename or a private method. Prefer an
+// existing file boundary over a path-like prefix on a scoped miss.
+fn target_file_prefix<'a>(files: &ael_ast::RepoFiles, spec: &'a str) -> Option<&'a str> {
+    let prefixes = spec
+        .rmatch_indices('#')
+        .map(|(i, _)| &spec[..i])
+        .filter(|p| !p.is_empty() && !p.contains("::"));
+    prefixes
+        .clone()
+        .find(|p| files.contains(p))
+        .or_else(|| prefixes.clone().find(|p| p.contains(['/', '.'])))
+        .or_else(|| prefixes.last())
 }
 
 impl<'a> Target<'a> {
@@ -863,6 +892,7 @@ impl<'a> Target<'a> {
         let invalid = Self {
             spec,
             status: InvalidTarget,
+            non_ast: None,
             decls: Vec::new(),
             miss: None,
         };
@@ -871,8 +901,9 @@ impl<'a> Target<'a> {
         }
         let (file, name) = if files.contains(spec) {
             (Some(spec), None)
-        } else if let Some((file, name)) = spec.split_once('#') {
-            if name.trim().is_empty() || name.contains('#') {
+        } else if let Some(file) = target_file_prefix(files, spec) {
+            let name = &spec[file.len() + 1..];
+            if name.trim().is_empty() {
                 return invalid;
             }
             (Some(file), Some(name))
@@ -884,6 +915,19 @@ impl<'a> Target<'a> {
         let Ok(file) = file.map(ael_ast::RepoPath::parse_normalized).transpose() else {
             return invalid;
         };
+        if let Some(path) = &file
+            && name.is_none()
+            && files.contains(path.as_str())
+            && ael_langs::builtins()
+                .language_for_path(Path::new(path.as_str()))
+                .is_none()
+        {
+            return Self {
+                status: Resolved,
+                non_ast: Some(path.to_string()),
+                ..invalid
+            };
+        }
         let decls = match (&file, name) {
             (Some(path), name) => {
                 let production = index.contains_file(path.as_str());
@@ -914,6 +958,7 @@ impl<'a> Target<'a> {
         };
         Self {
             spec,
+            non_ast: None,
             status,
             decls,
             miss,
@@ -937,6 +982,7 @@ pub(crate) fn batch_report(
     queries: &[Target<'_>],
     links: &AnchorTestLinks,
     bindings: &SymbolBindings,
+    fidelity: IndexFidelity,
 ) -> AnchorScanReport {
     let mut page = Window::new(opts);
     let mut evidence = BTreeMap::new();
@@ -944,29 +990,31 @@ pub(crate) fn batch_report(
     let mut results = Vec::new();
     let mut counts = Vec::new();
     for query in queries {
+        files.extend(query.non_ast.as_deref());
         files.extend(query.decls.iter().map(|s| s.file.as_str()));
         let sources: BTreeSet<_> = query.sources(index).collect();
         let tests = evidence.entry(sources).or_insert_with_key(|sources| {
             std::rc::Rc::new(linked_verifiers(index, links, sources, &[], opts, true))
         });
-        // A miss consumes one result slot so a stream of bad inputs is bounded too.
-        let error_row = query.decls.is_empty() && !page.take(&[()]).is_empty();
+        // Each miss or whole-file recipe consumes one slot.
+        let standalone = query.decls.is_empty() && !page.take(&[()]).is_empty();
         let decls = page.take(&query.decls);
-        results.push((query, error_row, decls, tests.clone()));
+        results.push((query, standalone, decls, tests.clone()));
         counts.push(tests.len());
     }
     let mut targets = Vec::new();
-    for ((query, error_row, decls, tests), range) in
+    for ((query, standalone, decls, tests), range) in
         results.into_iter().zip(page.batch_verifiers(&counts))
     {
         let verifiers_remaining = tests.len() - range.end;
         let visible = &tests[range];
-        if !error_row && decls.is_empty() && visible.is_empty() {
+        if !standalone && decls.is_empty() && visible.is_empty() {
             continue;
         }
         targets.push(AnchorTargetResult {
             target: query.spec.to_owned(),
             status: query.status,
+            file_recipe: query.non_ast.as_deref().map(file_recipe),
             declarations: decls
                 .iter()
                 .map(|s| declaration(index, s, bindings, false))
@@ -993,6 +1041,7 @@ pub(crate) fn batch_report(
         targets,
         files_scanned: files.len(),
         scope: "batch".to_owned(),
+        fidelity: Some(fidelity),
         ..AnchorScanReport::default()
     }
 }
@@ -1287,7 +1336,7 @@ pub(crate) fn build_anchor_scan_report(
         macro_suites: page.take(&suites).iter().map(|file| MacroTestSuiteRow {
             file: (*file).to_owned(),
             note: "0 indexed test entries (macro-generated or unindexed suite); bind in `verifiers` with `impl.file` (never `@ael-label` in test-role files)".to_owned(),
-            recipe: format!("impl.file({}, purpose = \"<name the assertion>\")", quoted(file)),
+            recipe: suite_recipe(file),
         }).collect(),
     };
     AnchorScanReport {
@@ -1352,6 +1401,9 @@ impl AnchorScanReport {
         }
         for result in &self.targets {
             let _ = writeln!(out, "# {} ({:?})", result.target, result.status);
+            if let Some(recipe) = &result.file_recipe {
+                let _ = writeln!(out, "{recipe}");
+            }
             for row in &result.declarations {
                 write_recipe(&mut out, row.recipe.as_deref(), &row.qualified);
             }
@@ -1390,6 +1442,9 @@ pub fn render_anchor_scan_markdown(report: &AnchorScanReport) -> String {
             let _ = writeln!(out, "# {} ({:?})", result.target, result.status);
             if let Some(error) = &result.error {
                 let _ = writeln!(out, "{error}");
+            }
+            if let Some(recipe) = &result.file_recipe {
+                let _ = writeln!(out, "{recipe}");
             }
             for row in &result.declarations {
                 let _ = writeln!(
@@ -1573,6 +1628,13 @@ pub fn render_anchor_scan_markdown(report: &AnchorScanReport) -> String {
         let _ = writeln!(out, "\nNext page: `{next}`");
     }
     out
+}
+
+fn suite_recipe(file: &str) -> String {
+    format!(
+        "impl.file({}, purpose = \"<name the assertion>\")",
+        quoted(file)
+    )
 }
 
 pub(crate) fn file_recipe(path: &str) -> String {
