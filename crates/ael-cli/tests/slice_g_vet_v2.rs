@@ -490,3 +490,58 @@ fn empty_obligation_pages_have_no_blank_row() {
         assert!(md.contains("**Omitted**") && !md.contains("\n\n\n"), "{md}");
     }
 }
+
+#[test]
+fn compact_surface_omissions_and_expansion_start_at_the_requested_group() {
+    let repo = crowded_api(1, 35);
+    let args = ["--section", "surfaces", "--offset", "1", "--limit", "8"];
+    let md = vet(&repo, &args);
+    assert!(md.contains("34 omitted"), "{md}");
+    let continuation = md.lines().find(|line| line.contains("34 omitted")).unwrap();
+    let command = continuation.split('`').nth(1).unwrap();
+    let expanded = vet(
+        &repo,
+        &command.split_whitespace().skip(2).collect::<Vec<_>>(),
+    );
+    assert_eq!(expanded.matches("`Peer::other_").count(), 35);
+    assert!(!expanded.contains("- `Api0::"));
+    let last = vet(&repo, &["--section", "surfaces", "--offset", "2"]);
+    assert!(
+        last.contains("`serve_client`") && !last.contains("omitted"),
+        "{last}"
+    );
+    let json = json(&repo, &args);
+    assert_eq!(json["surfaces_candidate_count"], 46);
+    assert_eq!(json["surfaces"]["total"], 3);
+    assert_eq!(json["surfaces"]["offset"], 1);
+}
+
+#[test]
+fn expanded_surfaces_continue_by_group_range() {
+    let repo = crowded_api(1, 35);
+    let md = vet(
+        &repo,
+        &[
+            "--section",
+            "surfaces",
+            "--offset",
+            "1",
+            "--limit",
+            "1",
+            "--full",
+        ],
+    );
+    let next = md.lines().find(|line| line.contains("--offset 2")).unwrap();
+    assert!(
+        next.contains("Showing 2–2 of 3 groups") && next.contains("--full"),
+        "{md}"
+    );
+    assert!(!md.contains("omitted"));
+    let command = next.split('`').nth(1).unwrap();
+    let last = vet(
+        &repo,
+        &command.split_whitespace().skip(2).collect::<Vec<_>>(),
+    );
+    assert!(last.contains("`serve_client`") && last.contains("impl.symbol("));
+    assert!(!last.contains("--offset") && !last.contains("Peer::"));
+}

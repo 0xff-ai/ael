@@ -108,7 +108,7 @@ _Continue: `{{ command }}{% if full %} --full{% endif %}`_
 {%- endif %}
 {%- if self.show("surfaces") && (report.surfaces.total > 0 || report.surfaces_unbindable_count > 0) %}
 
-## Public surfaces for review ({{ report.surfaces.total }} {% if report.surfaces.total == 1 %}group{% else %}groups{% endif %}, {{ report.surfaces_candidate_count }} {% if report.surfaces_candidate_count == 1 %}candidate{% else %}candidates{% endif %})
+## Public surfaces for review ({{ report.surfaces.total }} {% if report.surfaces.total == 1 %}group{% else %}groups{% endif %}, {{ report.surfaces_candidate_count }} {% if !full && report.surfaces.offset > 0 %}remaining {% endif %}{% if report.surfaces_candidate_count == 1 %}candidate{% else %}candidates{% endif %})
 {%- if report.selected_section.is_some() %}
 {{- self.surface_details() }}
 {%- else %}

@@ -442,7 +442,6 @@ pub(crate) fn collect_surfaces<'a>(
     }
 
     let mut anchored_files: BTreeSet<String> = BTreeSet::new();
-    let mut modeled_receivers: BTreeSet<ReceiverIdentity> = BTreeSet::new();
     let mut seeds_by_file: BTreeMap<String, Vec<&Seed<'a>>> = BTreeMap::new();
     let mut seeds_by_receiver: BTreeMap<ReceiverIdentity, Vec<&Seed<'a>>> = BTreeMap::new();
     for seed in &seeds {
@@ -450,7 +449,6 @@ pub(crate) fn collect_surfaces<'a>(
         anchored_files.insert(file.clone());
         seeds_by_file.entry(file).or_default().push(seed);
         if let Some(identity) = &seed.receiver_identity {
-            modeled_receivers.insert(identity.clone());
             seeds_by_receiver
                 .entry(identity.clone())
                 .or_default()
@@ -697,6 +695,16 @@ pub(super) fn build_surfaces_page<'a>(
     };
     let limit = pages.limit;
     let preview = compact && dedicated && limit != 0;
+    // A compact preview starts at the requested group. JSON and full Markdown
+    // retain repository-wide totals for ordinary group pagination.
+    let candidate_count = if compact && start > 0 {
+        collection.groups[start..]
+            .iter()
+            .map(|g| g.candidates.len())
+            .sum()
+    } else {
+        collection.candidate_count
+    };
     let counts = if preview {
         preview_counts(&collection.groups[start..], limit)
     } else {
@@ -774,8 +782,14 @@ pub(super) fn build_surfaces_page<'a>(
     let next_offset = start + items.len();
     let extra_flags = &pages.extra_flags;
     let next_command = if preview {
-        (shown < collection.candidate_count)
-            .then(|| format!("ael vet --section surfaces --limit 0{extra_flags}"))
+        (shown < candidate_count).then(|| {
+            let mut command = String::from("ael vet --section surfaces --limit 0");
+            if start > 0 {
+                command.push_str(&format!(" --offset {start}"));
+            }
+            command.push_str(extra_flags);
+            command
+        })
     } else {
         (next_offset < total).then(|| {
             format!(
@@ -790,9 +804,5 @@ pub(super) fn build_surfaces_page<'a>(
         items,
         next_command,
     };
-    (
-        page,
-        collection.unbindable_count,
-        collection.candidate_count,
-    )
+    (page, collection.unbindable_count, candidate_count)
 }

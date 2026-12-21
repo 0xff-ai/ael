@@ -146,11 +146,21 @@ impl VetTemplate<'_> {
             }
         }
         if let Some(command) = &page.next_command {
-            let omitted = self.report.surfaces_candidate_count - shown;
-            let _ = write!(
-                out,
-                "\n\n{omitted} omitted. Continue with `{command} --full`."
-            );
+            if self.full {
+                let _ = write!(
+                    out,
+                    "\n\nShowing {}–{} of {} groups. Next: `{command} --full`.",
+                    page.offset + 1,
+                    page.offset + page.items.len(),
+                    page.total
+                );
+            } else {
+                let omitted = self.report.surfaces_candidate_count - shown;
+                let _ = write!(
+                    out,
+                    "\n\n{omitted} omitted. Continue with `{command} --full`."
+                );
+            }
         } else if !self.full && shown > 0 {
             out.push_str("\n\n_Add `--full` for paste-ready recipes._");
         }
