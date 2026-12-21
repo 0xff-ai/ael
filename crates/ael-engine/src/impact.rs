@@ -480,7 +480,9 @@ pub(crate) fn raw_file_changes(
                 let repo_path = join_repo_prefix(prefix.as_deref(), &norm);
                 let old =
                     read_tree_blob_bytes(&base_root_tree, &repo_path).map_err(EngineError::Git)?;
-                let new_exists = after_bound.repo_files().contains(norm.as_str());
+                let new_exists = after_bound.repo_files().contains(norm.as_str())
+                    || (is_excluded_dir_path(&norm)
+                        && excluded_worktree_file_exists(after_bound.repo_root(), &norm));
                 let new_bytes = after_bound.snapshot.bytes.get(&norm).cloned();
                 match (old, new_exists) {
                     (Some(_), true) => modified.push(RawFileChange {
@@ -670,8 +672,29 @@ fn signature_changed(before: &SymbolSpan, after: &SymbolSpan) -> bool {
     }
 }
 
-fn normalize_ws(text: &str) -> String {
-    text.split_whitespace().collect::<Vec<_>>().join(" ")
+fn is_excluded_dir_path(rel: &str) -> bool {
+    rel.split('/')
+        .any(|seg| ael_ast::EXCLUDED_DIRS.contains(&seg))
+}
+
+fn excluded_worktree_file_exists(repo_root: Option<&Path>, rel: &str) -> bool {
+    let Some(root) = repo_root else {
+        return false;
+    };
+    let Ok(canon_root) = root.canonicalize() else {
+        return false;
+    };
+    let candidate = canon_root.join(rel);
+    let Ok(meta) = std::fs::symlink_metadata(&candidate) else {
+        return false;
+    };
+    if !meta.file_type().is_file() {
+        return false;
+    }
+    candidate
+        .parent()
+        .and_then(|parent| parent.canonicalize().ok())
+        .is_some_and(|parent| parent.starts_with(&canon_root))
 }
 
 fn body_after_header(text: &str) -> &str {
@@ -687,21 +710,27 @@ fn body_after_header(text: &str) -> &str {
     text
 }
 
-fn declaration_body_text(span: &SymbolSpan, bytes: &[u8]) -> Option<String> {
+fn declaration_body_bytes<'a>(span: &SymbolSpan, bytes: &'a [u8]) -> Option<&'a [u8]> {
     let start = span.bytes.start;
     let end = span.bytes.end.min(bytes.len());
     if start >= end || end > bytes.len() {
         return None;
     }
-    let text = std::str::from_utf8(&bytes[start..end]).ok()?;
-    let remainder = match span.signature() {
-        Some(signature) => text.find(signature).map_or_else(
-            || body_after_header(text),
-            |idx| &text[idx + signature.len()..],
-        ),
-        None => body_after_header(text),
-    };
-    Some(normalize_ws(remainder))
+    let slice = &bytes[start..end];
+    if let Ok(text) = std::str::from_utf8(slice) {
+        let remainder = match span.signature() {
+            Some(signature) => text.find(signature).map_or_else(
+                || body_after_header(text),
+                |idx| &text[idx + signature.len()..],
+            ),
+            None => body_after_header(text),
+        };
+        // Preserve internal literal and significant (e.g. Python indentation) whitespace;
+        // only trim outer leading/trailing line breaks around the body block.
+        Some(remainder.trim_matches(['\r', '\n']).as_bytes())
+    } else {
+        Some(slice)
+    }
 }
 
 fn compare_declaration_bodies(
@@ -711,8 +740,8 @@ fn compare_declaration_bodies(
     after_bytes: Option<&[u8]>,
     sig_changed: bool,
 ) -> bool {
-    let before_body = before_bytes.and_then(|bytes| declaration_body_text(before, bytes));
-    let after_body = after_bytes.and_then(|bytes| declaration_body_text(after, bytes));
+    let before_body = before_bytes.and_then(|bytes| declaration_body_bytes(before, bytes));
+    let after_body = after_bytes.and_then(|bytes| declaration_body_bytes(after, bytes));
     if let (Some(before_body), Some(after_body)) = (before_body, after_body) {
         return before_body != after_body;
     }
@@ -1553,58 +1582,40 @@ impl EdgeSamples {
     }
 }
 
-fn import_source_owners<'a>(
-    side: &ImpactSide<'a, '_, '_>,
-    file: &str,
-    imp: &SymbolSpan,
-) -> BTreeSet<&'a EntityKey> {
-    let bound = side.bound;
-    let all = bound.primary_file_components(file);
-    if all.len() <= 1 || bound.file_all_symbol_owners(file).is_empty() {
-        return all;
-    }
-    let mut enclosing: Option<(usize, &SymbolSpan)> = None;
-    for decl in side.index.file(file) {
-        if !decl.is_production() || decl.is_import() {
-            continue;
-        }
-        if decl.is_module() && decl.start_line() == 1 {
-            continue;
-        }
-        if decl.start_line() < imp.start_line() && imp.end_line() < decl.end_line() {
-            let width = decl.end_line().saturating_sub(decl.start_line());
-            if enclosing.is_none_or(|(best, _)| width < best) {
-                enclosing = Some((width, decl));
-            }
-        }
-    }
-    if let Some((_, decl)) = enclosing {
-        let owners = bound.symbol_owners(decl);
-        if !owners.is_empty() {
-            return owners;
-        }
-    }
-    if imp.is_reexport() {
-        let defaults = bound.file_default_owners(file);
-        if !defaults.is_empty() {
-            return defaults;
-        }
-    }
-    all
-}
-
 fn bound_import_edges(
     side: &ImpactSide<'_, '_, '_>,
     file: &str,
+    source_bytes: Option<&[u8]>,
 ) -> BTreeMap<(String, String), EdgeSamples> {
     let mut edges: BTreeMap<(String, String), EdgeSamples> = BTreeMap::new();
     if !side.index.contains_file(file) {
         return edges;
     }
+    let all_owners = if side.has_spec {
+        side.bound.primary_file_components(file)
+    } else {
+        BTreeSet::new()
+    };
+    let is_mixed_file = side.has_spec
+        && all_owners.len() > 1
+        && !side.bound.file_all_symbol_owners(file).is_empty();
+    let mut mixed_cache = crate::drift::MixedFileCache::default();
     for imp in side.index.file_imports(file) {
         let sample = format!("{file}:{}", imp.start_line());
         if side.has_spec {
-            let sources = import_source_owners(side, file, imp);
+            let sources = if is_mixed_file {
+                side.bound
+                    .attribute_mixed_import_with_bytes(
+                        file,
+                        imp,
+                        &all_owners,
+                        source_bytes,
+                        &mut mixed_cache,
+                    )
+                    .0
+            } else {
+                all_owners.clone()
+            };
             let targets = side.bound.import_components(imp);
             for source in sources {
                 for target in targets.keys() {
@@ -1787,14 +1798,25 @@ fn analyze_import_edges(
     edge_pairs.sort();
     edge_pairs.dedup();
 
+    let before_paths: BTreeSet<String> = edge_pairs
+        .iter()
+        .filter_map(|(old_path, _)| old_path.clone())
+        .collect();
+    let after_paths: BTreeSet<String> = edge_pairs
+        .iter()
+        .filter_map(|(_, new_path)| new_path.clone())
+        .collect();
+    let before_bytes = preload_side_bytes(before, &before_paths);
+    let after_bytes = preload_side_bytes(after, &after_paths);
+
     for (old_path, new_path) in edge_pairs {
         let before_edges = old_path
             .as_deref()
-            .map(|file| bound_import_edges(before, file))
+            .map(|file| bound_import_edges(before, file, before_bytes.get(file).map(Vec::as_slice)))
             .unwrap_or_default();
         let after_edges = new_path
             .as_deref()
-            .map(|file| bound_import_edges(after, file))
+            .map(|file| bound_import_edges(after, file, after_bytes.get(file).map(Vec::as_slice)))
             .unwrap_or_default();
         for ((from, to), samples) in &after_edges {
             if before_edges.contains_key(&(from.clone(), to.clone())) {

@@ -1304,3 +1304,232 @@ fn slice_d_falsifier_empty_ael_manifest_only_is_not_both_compiled_and_keeps_sett
         .unwrap_or_else(|| panic!("missing committed generated row: {committed:#}"));
     assert_eq!(gen_row["class"], "ignored", "{committed:#}");
 }
+
+#[test]
+fn slice_d_falsifier_worktree_spec_add_and_modify_survive_impact_and_vet_changed() {
+    let mut repo = TestRepo::new();
+    repo.write(
+        "Cargo.toml",
+        "[package]\nname = \"spec_wt\"\nversion = \"0.1.0\"\nedition = \"2021\"\n",
+    )
+    .write("src/lib.rs", "pub fn run() -> i32 { 1 }\n")
+    .with_kcl_mod("spec_wt", &[])
+    .spec(
+        "system.k",
+        r#"import ael
+import ael.impl
+import ael.ref
+
+ael.Component("core") {
+    title = "Core"
+    statement = "Core component."
+}
+
+ael.Operation(ref.component("core"), "run") {
+    title = "Run"
+    statement = "Runs once."
+}
+
+impl.Bind(ref.component("core")) {
+    code = [impl.glob("src/**")]
+}
+
+impl.Bind(ref.component("core").operation("run")) {
+    code = [impl.symbol("run", "src/lib.rs")]
+    gaps = [impl.Gap { reason = "initial" }]
+}
+"#,
+    );
+    repo.commit("base");
+
+    // Modify existing `.ael/system.k` AND add a brand-new untracked `.ael/extra.k` in worktree.
+    repo.spec(
+        "system.k",
+        r#"import ael
+import ael.impl
+import ael.ref
+
+ael.Component("core") {
+    title = "Core"
+    statement = "Core component updated."
+}
+
+ael.Operation(ref.component("core"), "run") {
+    title = "Run"
+    statement = "Runs twice."
+}
+
+impl.Bind(ref.component("core")) {
+    code = [impl.glob("src/**")]
+}
+
+impl.Bind(ref.component("core").operation("run")) {
+    code = [impl.symbol("run", "src/lib.rs")]
+    gaps = [impl.Gap { reason = "initial" }]
+}
+"#,
+    );
+    repo.spec(
+        "extra.k",
+        r#"import ael
+import ael.impl
+import ael.ref
+
+ael.Requirement("new_req") {
+    title = "New requirement"
+    statement = "Added in a brand-new untracked spec file."
+}
+
+impl.Bind(ref.requirement("new_req")) {
+    gaps = [impl.Gap { reason = "pending" }]
+}
+"#,
+    );
+
+    let impact = run_json(repo.root(), &["diff", "--impact", "--json"], false);
+    let files = impact["files"].as_array().unwrap();
+    let sys = files
+        .iter()
+        .find(|row| row["path"] == ".ael/system.k")
+        .unwrap_or_else(|| panic!("missing .ael/system.k in {impact:#}"));
+    assert_eq!(sys["status"], "modified", "{impact:#}");
+    let extra = files
+        .iter()
+        .find(|row| row["path"] == ".ael/extra.k")
+        .unwrap_or_else(|| panic!("missing untracked .ael/extra.k in {impact:#}"));
+    assert_eq!(extra["status"], "added", "{impact:#}");
+
+    let vet = run_json(
+        repo.root(),
+        &["vet", "--section", "obligations", "--changed", "--json"],
+        false,
+    );
+    let ids: Vec<&str> = vet["obligations"]["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|row| row["entity"]["id"].as_str().unwrap())
+        .collect();
+    assert!(
+        ids.contains(&"new_req") && ids.contains(&"core::run"),
+        "worktree spec addition and modification must both surface in vet --changed: {ids:?}"
+    );
+}
+
+#[test]
+fn slice_d_falsifier_semantic_string_whitespace_body_edit_is_detected() {
+    let mut repo = TestRepo::new();
+    repo.write(
+        "Cargo.toml",
+        "[package]\nname = \"ws_demo\"\nversion = \"0.1.0\"\nedition = \"2021\"\n",
+    )
+    .write("src/lib.rs", "pub fn label() -> &'static str { \"a b\" }\n");
+    repo.commit("base");
+
+    repo.write(
+        "src/lib.rs",
+        "pub fn label() -> &'static str { \"a  b\" }\n",
+    );
+    let impact = run_json(repo.root(), &["diff", "--impact", "--json"], false);
+    let sym = impact["symbols"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["symbol"].as_str().is_some_and(|s| s.ends_with("label")))
+        .unwrap_or_else(|| panic!("whitespace literal edit must not vanish: {impact:#}"));
+    assert_eq!(sym["change"], "body_changed", "{sym:#}");
+    assert_eq!(sym["body_changed"], true, "{sym:#}");
+}
+
+#[test]
+fn slice_d_falsifier_mixed_file_import_move_catches_new_forbidden_edge() {
+    let mut repo = TestRepo::new();
+    repo.write(
+        "Cargo.toml",
+        "[package]\nname = \"mixed_imp\"\nversion = \"0.1.0\"\nedition = \"2021\"\n",
+    )
+    .write("src/secret.rs", "pub fn secret_token() -> i32 { 7 }\n")
+    .write(
+        "src/lib.rs",
+        r#"mod secret;
+use secret::secret_token;
+
+pub fn allowed_fn() -> i32 {
+    secret_token()
+}
+
+pub fn restricted_fn() -> i32 {
+    1
+}
+"#,
+    )
+    .with_kcl_mod("mixed_imp", &[])
+    .spec(
+        "system.k",
+        r#"import ael
+import ael.impl
+import ael.ref
+
+ael.Component("secret") {
+    title = "Secret"
+    statement = "Secret module."
+}
+
+ael.Component("allowed") {
+    title = "Allowed"
+    statement = "May use secret."
+    uses = [ref.component("secret")]
+}
+
+ael.Component("restricted") {
+    title = "Restricted"
+    statement = "Must not use secret."
+    forbids = [ref.component("secret")]
+}
+
+impl.Bind(ref.component("secret")) {
+    code = [impl.file("src/secret.rs")]
+}
+
+impl.Bind(ref.component("allowed")) {
+    code = [impl.symbol("allowed_fn", "src/lib.rs")]
+}
+
+impl.Bind(ref.component("restricted")) {
+    code = [impl.symbol("restricted_fn", "src/lib.rs")]
+}
+"#,
+    );
+    repo.commit("base");
+
+    // Move the `secret_token()` call from `allowed_fn` into `restricted_fn` without changing the top-level `use`.
+    repo.write(
+        "src/lib.rs",
+        r#"mod secret;
+use secret::secret_token;
+
+pub fn allowed_fn() -> i32 {
+    1
+}
+
+pub fn restricted_fn() -> i32 {
+    secret_token()
+}
+"#,
+    );
+
+    let impact = run_json(repo.root(), &["diff", "--impact", "--json"], false);
+    assert!(
+        impact["added_import_edges"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|edge| {
+                edge["from"] == "component.restricted"
+                    && edge["to"] == "component.secret"
+                    && edge["declared_status"] == "forbidden"
+            }),
+        "moving call into restricted symbol must add forbidden edge: {impact:#}"
+    );
+    assert_eq!(impact["has_breaking_changes"], true, "{impact:#}");
+}

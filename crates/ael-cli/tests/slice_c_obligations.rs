@@ -651,3 +651,127 @@ impl.Bind(ref.invariant("gap_two")) {
         );
     }
 }
+
+#[test]
+fn obligations_repeated_code_labels_resolve_linked_and_detect_pin_drift() {
+    let mut repo = TestRepo::new();
+    repo.with_kcl_mod("code_labels", &[]);
+    repo.write(
+        "Cargo.toml",
+        "[package]\nname = \"code_labels\"\nversion = \"0.1.0\"\nedition = \"2021\"\n",
+    );
+    repo.write(
+        "src/lib.rs",
+        r#"pub fn check_a(x: i32) -> bool {
+    // @ael-label guard
+    x > 0
+}
+
+pub fn check_b(y: i32) -> bool {
+    // @ael-label guard
+    y > 0
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn guard_works() {
+        assert!(check_a(1) && check_b(1));
+    }
+}
+"#,
+    );
+    repo.spec(
+        "system.k",
+        r#"import ael
+import ael.impl
+import ael.ref
+
+ael.Component("core") {
+    title = "Core"
+    statement = "Core guard logic."
+}
+
+ael.Operation(ref.component("core"), "guard") {
+    title = "Guard"
+    statement = "Validates positive inputs across entry points."
+}
+
+impl.Bind(ref.component("core")) {
+    code = [impl.glob("src/**")]
+}
+
+impl.Bind(ref.component("core").operation("guard")) {
+    code = [impl.label("guard")]
+    verifiers = [impl.symbol("guard_works")]
+}
+"#,
+    );
+    repo.commit("init");
+
+    let pin = run(repo.root(), &["pin"], false);
+    assert!(
+        pin.status.success(),
+        "pin failed: {}",
+        String::from_utf8_lossy(&pin.stderr)
+    );
+
+    let linked = run_json(
+        repo.root(),
+        &["vet", "--section", "obligations", "--json"],
+        false,
+    );
+    let row = linked["obligations"]["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|r| r["entity"]["id"] == "core::guard")
+        .expect("core::guard row");
+    assert_eq!(
+        row["status"], "linked",
+        "repeated code labels must resolve as linked: {row:#}"
+    );
+    assert_eq!(row["code_anchors"][0]["resolved"], true);
+    assert_eq!(row["code_anchors"][0]["pin_state"], "match");
+
+    // Mutate one of the two labeled scopes -> pin drifts -> status flips to broken.
+    repo.write(
+        "src/lib.rs",
+        r#"pub fn check_a(x: i32) -> bool {
+    // @ael-label guard
+    x > 0
+}
+
+pub fn check_b(y: i32) -> bool {
+    // @ael-label guard
+    y >= 10
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn guard_works() {
+        assert!(check_a(1) && check_b(10));
+    }
+}
+"#,
+    );
+    let drifted = run_json(
+        repo.root(),
+        &["vet", "--section", "obligations", "--json"],
+        false,
+    );
+    let row = drifted["obligations"]["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|r| r["entity"]["id"] == "core::guard")
+        .expect("core::guard row");
+    assert_eq!(
+        row["status"], "broken",
+        "mutating one repeated code label must drift pin to broken: {row:#}"
+    );
+    assert_eq!(row["code_anchors"][0]["pin_state"], "drifted");
+}

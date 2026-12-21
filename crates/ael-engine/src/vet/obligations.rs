@@ -209,7 +209,7 @@ fn code_anchor_pin(
     owner: &EntityKey,
     code: &CodeRef,
     span: Option<&ael_ast::SymbolSpan>,
-    label_span: Option<&ael_ast::LabelSpan>,
+    label_spans: &[&ael_ast::LabelSpan],
 ) -> Option<AnchorPinStatus> {
     if owner.kind == EntityKind::Component {
         return None;
@@ -220,8 +220,10 @@ fn code_anchor_pin(
             crate::drift::pin::compare_code_symbol_pin(pin, owner, span)
         }
         CodeRef::Label(lbl) => {
-            let span = label_span?;
-            crate::drift::pin::compare_label_pin(pin, owner, &lbl.tag, &[span])
+            if label_spans.is_empty() {
+                return None;
+            }
+            crate::drift::pin::compare_label_pin(pin, owner, &lbl.tag, label_spans)
         }
         CodeRef::File(_) | CodeRef::Glob(_) | CodeRef::Package(_) => None,
     }
@@ -248,7 +250,7 @@ fn collect_code_anchors(
                     match res {
                         AnchorResolution::Unique(span) => {
                             let non_callable = !span.kind().is_callable();
-                            let pin_state = code_anchor_pin(pin, owner, code, Some(span), None);
+                            let pin_state = code_anchor_pin(pin, owner, code, Some(span), &[]);
                             rows.push(ObligationCodeAnchor {
                                 owner_entity: owner.clone(),
                                 anchor: format_code_ref(code),
@@ -272,8 +274,8 @@ fn collect_code_anchors(
                 }
                 CodeRef::Label(lbl) => {
                     let matches = index.resolve_label(scoped_files, &lbl.tag);
-                    if let Some(span) = matches.first().filter(|_| matches.len() == 1) {
-                        let pin_state = code_anchor_pin(pin, owner, code, None, Some(span));
+                    if let Some(span) = matches.first() {
+                        let pin_state = code_anchor_pin(pin, owner, code, None, &matches);
                         rows.push(ObligationCodeAnchor {
                             owner_entity: owner.clone(),
                             anchor: format_code_ref(code),

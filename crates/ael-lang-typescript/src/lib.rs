@@ -2189,7 +2189,8 @@ impl core::Language for TypeScriptLang {
     }
 }
 
-/// Bundler asset imports (`.css`, `.svg`, `.json`, `?raw`, etc.) are not missing TS/JS modules.
+/// Known bundler asset imports (`.css`, `.svg`, `.json`, `.wasm`, etc.) are not missing TS/JS
+/// modules. Arbitrary unknown suffixes like `./user.service` are NOT treated as assets.
 fn is_non_source_asset_specifier(spec: &str) -> bool {
     let base = spec.split(['?', '#']).next().unwrap_or(spec);
     let Some((_, ext)) = base.rsplit_once('.') else {
@@ -2198,8 +2199,40 @@ fn is_non_source_asset_specifier(spec: &str) -> bool {
     if ext.contains('/') {
         return false;
     }
-    !matches!(
+    matches!(
         ext.to_ascii_lowercase().as_str(),
-        "ts" | "tsx" | "mts" | "cts" | "js" | "jsx" | "mjs" | "cjs" | "d"
+        "css"
+            | "scss"
+            | "sass"
+            | "less"
+            | "styl"
+            | "svg"
+            | "png"
+            | "jpg"
+            | "jpeg"
+            | "gif"
+            | "webp"
+            | "avif"
+            | "ico"
+            | "bmp"
+            | "json"
+            | "wasm"
+            | "woff"
+            | "woff2"
+            | "ttf"
+            | "otf"
+            | "eot"
+            | "txt"
+            | "md"
+            | "html"
+            | "glsl"
+            | "vert"
+            | "frag"
+            | "mp3"
+            | "mp4"
+            | "webm"
+            | "ogg"
+            | "wav"
+            | "pdf"
     )
 }

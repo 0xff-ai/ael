@@ -689,3 +689,49 @@ fn java_test_attribute_methods_are_runnable_entries() {
         .expect("helper method");
     assert_eq!(helper["is_test_entry"], false);
 }
+
+#[test]
+fn ts_fidelity_uses_positive_asset_allowlist_and_verifies_ignored_target_exists() {
+    // 1. Unknown non-asset suffix (`./user.service`) MUST still be flagged as unresolved.
+    let repo = TestRepo::new();
+    repo.write("package.json", "{ \"name\": \"ts-strict\" }\n");
+    repo.write(
+        "src/app.ts",
+        "import './styles.css';\nimport { UserService } from './user.service';\nexport const x = UserService;\n",
+    );
+    let report = run_json(
+        repo.root(),
+        &["scan", "--section", "fidelity", "--json"],
+        false,
+    );
+    assert_eq!(report["fidelity"]["partial"], true, "{report:#}");
+    assert_eq!(
+        report["fidelity"]["import_resolution"]["unresolved_internal"], 1,
+        "only `./user.service` should be flagged while `./styles.css` is allowed: {report:#}"
+    );
+
+    // 2. Ignoring `**/*.js` must NOT suppress a genuinely non-existent `./missing`,
+    //    while an actually existing ignored `./gen` file IS cleanly suppressed.
+    let repo2 = TestRepo::new();
+    repo2.with_kcl_mod("ts_ignore", &[]);
+    repo2.write(
+        ".ael/kcl.mod",
+        "[package]\nname = \"ts_ignore\"\nversion = \"0.1.0\"\n\n[ael]\nignore = [\"**/*.js\", \"src/gen.ts\"]\n",
+    );
+    repo2.write("package.json", "{ \"name\": \"ts-ignore\" }\n");
+    repo2.write("src/gen.ts", "export const generated = 1;\n");
+    repo2.write(
+        "src/index.ts",
+        "import { generated } from './gen';\nimport { nope } from './missing';\nexport const v = [generated, nope];\n",
+    );
+    let report2 = run_json(
+        repo2.root(),
+        &["scan", "--section", "fidelity", "--json"],
+        false,
+    );
+    assert_eq!(report2["fidelity"]["partial"], true, "{report2:#}");
+    assert_eq!(
+        report2["fidelity"]["import_resolution"]["unresolved_internal"], 1,
+        "`./missing` must remain unresolved even when `**/*.js` is ignored, while existing ignored `./gen` stays clean: {report2:#}"
+    );
+}

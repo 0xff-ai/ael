@@ -171,10 +171,9 @@ impl IndexFidelity {
                         issue,
                         ResolutionIssue::ClaimedLocalMiss { .. }
                             | ResolutionIssue::Unresolved { .. }
-                    ) && span
-                        .import_ref()
-                        .is_some_and(|r| is_ignored_relative_target(file, &r.specifier, ignore))
-                    {
+                    ) && span.import_ref().is_some_and(|r| {
+                        is_ignored_relative_target(file, &r.specifier, ignore, repo_files)
+                    }) {
                         continue;
                     }
                     let label = match issue {
@@ -308,9 +307,18 @@ impl IndexFidelity {
     }
 }
 
-/// Returns true when a relative import specifier (e.g. `./schema.generated`) resolves to a path
-/// explicitly excluded by `[ael] ignore`, so configured ignores never trigger false `partial` noise.
-fn is_ignored_relative_target(from_file: &str, spec: &str, ignore: &IgnoreFilter) -> bool {
+/// Returns true when a relative import specifier (e.g. `./schema.generated`) resolves to an
+/// existing repository file explicitly excluded by `[ael] ignore`, so configured ignores never
+/// trigger false `partial` noise while genuinely missing targets still report `ClaimedLocalMiss`.
+fn is_ignored_relative_target(
+    from_file: &str,
+    spec: &str,
+    ignore: &IgnoreFilter,
+    repo_files: Option<&RepoFiles>,
+) -> bool {
+    let Some(files) = repo_files else {
+        return false;
+    };
     if !spec.starts_with("./") && !spec.starts_with("../") {
         return false;
     }
@@ -319,7 +327,8 @@ fn is_ignored_relative_target(from_file: &str, spec: &str, ignore: &IgnoreFilter
     let Some(resolved) = ael_ast::normalize_rel_path(base_dir, clean) else {
         return false;
     };
-    if ignore.is_ignored(&resolved) {
+    let exists_and_ignored = |path: &str| files.contains(path) && ignore.is_ignored(path);
+    if exists_and_ignored(&resolved) {
         return true;
     }
     const EXTS: &[&str] = &[
@@ -337,5 +346,5 @@ fn is_ignored_relative_target(from_file: &str, spec: &str, ignore: &IgnoreFilter
         "/index.jsx",
     ];
     EXTS.iter()
-        .any(|ext| ignore.is_ignored(&format!("{resolved}{ext}")))
+        .any(|ext| exists_and_ignored(&format!("{resolved}{ext}")))
 }
