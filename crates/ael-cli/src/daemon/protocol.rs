@@ -320,19 +320,16 @@ impl CliRpc for CliScanJsonlRequest {
     }
 }
 
-#[derive(Debug, Clone, Default, Args, Serialize, Deserialize)]
-#[serde(transparent)]
+#[derive(Debug, Clone, Default, Args)]
 pub(crate) struct ScanPath {
     /// Scope to files under this path, relative to the current directory or explicit --root.
     #[arg(long, value_name = "PREFIX")]
     pub(crate) path: Option<String>,
     /// Print structured paste-ready bindings and linked test candidates (for `--path`, `--match`, or repo-wide).
     #[arg(long, conflicts_with_all = ["symbols", "tests", "jsonl", "section"])]
-    #[serde(skip)]
     pub(crate) anchors: bool,
     /// Rank declarations containing NAME. Linked tests retain their own names.
     #[arg(long = "match", requires = "anchors", value_name = "NAME")]
-    #[serde(skip)]
     anchor_match: Option<String>,
     /// Find a qualified or leaf name exactly, including internal declarations.
     #[arg(
@@ -341,19 +338,15 @@ pub(crate) struct ScanPath {
         conflicts_with = "anchor_match",
         value_name = "NAME"
     )]
-    #[serde(skip)]
     anchor_exact: Option<String>,
     /// Resolve a file, file#symbol or exact symbol. Repeat for a batch.
     #[arg(long = "target", requires = "anchors", conflicts_with_all = ["path", "anchor_match", "anchor_exact"], value_name = "SPEC")]
-    #[serde(skip)]
     pub(crate) targets: Vec<String>,
     /// Append one target per non-empty stdin line (paths relative to the workspace).
     #[arg(long, requires = "anchors", conflicts_with_all = ["path", "anchor_match", "anchor_exact"])]
-    #[serde(skip)]
     pub(crate) stdin: bool,
     /// Print just anchor recipes and continuation hints in Markdown.
-    #[arg(long, requires = "anchors")]
-    #[serde(skip)]
+    #[arg(long, requires = "anchors", conflicts_with = "json")]
     pub(crate) compact: bool,
 }
 

@@ -129,7 +129,9 @@ impl ReverseTestIndex {
 
 #[derive(Debug, Clone)]
 struct LiveIndex {
-    reverse_tests: OnceLock<Arc<ReverseTestIndex>>,
+    // Readers clone LiveIndex while holding the state lock. Share the lazy
+    // cell itself so even readers of a retired snapshot build just once.
+    reverse_tests: Arc<OnceLock<Arc<ReverseTestIndex>>>,
     snapshot: Arc<SourceSnapshot>,
     index: Arc<SymbolIndex>,
     config: IndexConfig,
@@ -163,7 +165,7 @@ impl LiveIndex {
         Ok(Self {
             snapshot,
             index: Arc::new(index),
-            reverse_tests: OnceLock::new(),
+            reverse_tests: Arc::default(),
             config: config.clone(),
         })
     }
@@ -365,7 +367,7 @@ impl LiveState {
             let changes = current.apply(&inputs, lowerings, config)?;
             mutated = changes.0;
             if mutated || previous != Arc::as_ptr(&current.index) {
-                current.reverse_tests.take();
+                current.reverse_tests = Arc::default();
             }
             current.snapshot = inputs.source.finish(graph, Some(config))?;
             Ok(changes)
@@ -480,24 +482,7 @@ impl LiveCache {
         let local = self.index.as_ref().expect("live index loaded");
         local
             .reverse_tests
-            .get_or_init(|| {
-                // A sibling may have published another generation since this reader
-                // took its snapshot. Only publish into the identical index.
-                let shared = self
-                    .shared
-                    .state
-                    .lock()
-                    .unwrap_or_else(PoisonError::into_inner);
-                let build = || Arc::new(ReverseTestIndex::build(&local.index));
-                if let Some(current) = &shared.index
-                    && Arc::ptr_eq(&current.index, &local.index)
-                {
-                    current.reverse_tests.get_or_init(build).clone()
-                } else {
-                    drop(shared);
-                    build()
-                }
-            })
+            .get_or_init(|| Arc::new(ReverseTestIndex::build(&local.index)))
             .clone()
     }
 
@@ -735,6 +720,22 @@ mod tests {
                     .select_languages([ael_langs::builtins().language_id("rust").unwrap()].into())
                     .unwrap(),
             )
+    }
+
+    #[test]
+    fn readers_of_a_retired_snapshot_share_its_lazy_reverse_index() {
+        let repo = ael_testkit::TestRepo::non_git();
+        repo.write("src/lib.rs", "pub fn api() {}");
+        let mut current = LiveCache::default();
+        let config = rust_only();
+        current.ensure_index(repo.root(), &config).unwrap();
+        let first = current.clone();
+        let second = current.clone();
+        repo.write("src/lib.rs", "pub fn changed() {}");
+        current.ensure_index(repo.root(), &config).unwrap();
+        let links = first.reverse_test_index();
+        assert!(Arc::ptr_eq(&links, &second.reverse_test_index()));
+        assert!(!Arc::ptr_eq(&links, &current.reverse_test_index()));
     }
 
     #[test]

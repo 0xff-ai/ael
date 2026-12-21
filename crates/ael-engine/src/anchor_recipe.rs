@@ -339,6 +339,7 @@ pub struct AnchorVerifierRow {
     pub is_test_entry: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub recipe: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub bound_by: Vec<EntityKey>,
 }
 
@@ -369,7 +370,10 @@ pub struct AnchorRecovery {
     pub nearby_names: Vec<String>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema, strum::Display,
+)]
+#[strum(serialize_all = "snake_case")]
 #[serde(rename_all = "snake_case")]
 pub enum AnchorTargetStatus {
     Resolved,
@@ -718,16 +722,19 @@ impl AnchorScanOptions {
 
     fn continuation(&self, next_offset: usize) -> String {
         let mut cmd = String::from("ael scan --anchors");
+        let mut option = |flag: &str, value: &str| {
+            let separator = if value.starts_with('-') { '=' } else { ' ' };
+            let _ = write!(cmd, " {flag}{separator}{}", quote(value));
+        };
         if let Some(p) = self.path.as_deref().filter(|s| !s.is_empty()) {
-            let _ = write!(cmd, " --path {}", quote(p));
+            option("--path", p);
         }
         if let Some(m) = self.match_name.as_deref().filter(|s| !s.is_empty()) {
             let flag = if self.exact { "--exact" } else { "--match" };
-            let _ = write!(cmd, " {flag} {}", quote(m));
+            option(flag, m);
         }
         for target in &self.targets {
-            let separator = if target.starts_with('-') { '=' } else { ' ' };
-            let _ = write!(cmd, " --target{separator}{}", quote(target));
+            option("--target", target);
         }
         if self.internal {
             cmd.push_str(" --internal");
@@ -838,6 +845,7 @@ fn recovery(
     file: &str,
     name: &str,
     bindings: &SymbolBindings,
+    include_internal: bool,
 ) -> AnchorRecovery {
     let elsewhere_exact = exact_matches(index, name)
         .into_iter()
@@ -850,7 +858,9 @@ fn recovery(
         leaf,
         file_spans(index, file)
             .iter()
-            .filter(|s| s.as_decl().is_some() && s.name != leaf)
+            .filter(|s| {
+                s.as_decl().is_some() && s.name != leaf && (include_internal || !s.is_restricted())
+            })
             .map(|s| (s.name.as_str(), &s.qualified)),
         |qualified| Some((false, qualified.clone())),
     );
@@ -871,7 +881,7 @@ pub(crate) struct Target<'a> {
 // A hash can be part of a filename or a private method. Prefer an
 // existing file boundary over a path-like prefix on a scoped miss.
 fn target_file_prefix<'a>(files: &ael_ast::RepoFiles, spec: &'a str) -> Option<&'a str> {
-    let prefixes = spec
+    let mut prefixes = spec
         .rmatch_indices('#')
         .map(|(i, _)| &spec[..i])
         .filter(|p| !p.is_empty() && !p.contains("::"));
@@ -879,7 +889,7 @@ fn target_file_prefix<'a>(files: &ael_ast::RepoFiles, spec: &'a str) -> Option<&
         .clone()
         .find(|p| files.contains(p))
         .or_else(|| prefixes.clone().find(|p| p.contains(['/', '.'])))
-        .or_else(|| prefixes.last())
+        .or_else(|| prefixes.next_back())
 }
 
 impl<'a> Target<'a> {
@@ -1024,7 +1034,7 @@ pub(crate) fn batch_report(
             recovery: query
                 .miss
                 .as_ref()
-                .map(|(file, name)| recovery(index, file, name, bindings)),
+                .map(|(file, name)| recovery(index, file, name, bindings, true)),
             error: match query.status {
                 AnchorTargetStatus::InvalidTarget => {
                     Some("expected a repository file, file#symbol or symbol".to_owned())
@@ -1288,12 +1298,19 @@ pub(crate) fn build_anchor_scan_report(
     let recovery = match (name, target_files) {
         (Some(n), [file])
             if decls.is_empty()
+                && hidden_internal_declarations == 0
                 && verifiers.is_empty()
                 && labels.is_empty()
                 && opts.path.is_some()
                 && scope_label == *file =>
         {
-            Some(recovery(index, file, n, &bound_symbols))
+            Some(recovery(
+                index,
+                file,
+                n,
+                &bound_symbols,
+                opts.internal || opts.exact,
+            ))
         }
         _ => None,
     };
@@ -1361,11 +1378,11 @@ pub(crate) fn build_anchor_scan_report(
 
 fn render_recovery(out: &mut String, recovery: &AnchorRecovery) {
     if !recovery.elsewhere_exact.is_empty() {
-        out.push_str("\n# exact matches elsewhere:\n");
+        out.push_str("# exact matches elsewhere:\n");
         for row in &recovery.elsewhere_exact {
             let _ = writeln!(
                 out,
-                "{}:{} ({}) {}",
+                "# {}:{} ({}) {}",
                 row.file,
                 row.line_start,
                 row.visibility,
@@ -1374,16 +1391,90 @@ fn render_recovery(out: &mut String, recovery: &AnchorRecovery) {
         }
     }
     if !recovery.nearby_names.is_empty() {
-        let _ = writeln!(out, "nearby names: {}", recovery.nearby_names.join(", "));
+        let _ = writeln!(out, "# nearby names: {}", recovery.nearby_names.join(", "));
     }
 }
 
 impl AnchorScanReport {
+    fn render_banner(&self, out: &mut String) {
+        if let Some(banner) = self
+            .fidelity
+            .as_ref()
+            .and_then(IndexFidelity::warning_banner)
+        {
+            let _ = writeln!(out, "{banner}");
+        }
+    }
+
+    fn past_end(&self) -> bool {
+        self.total > 0 && self.offset == self.total
+    }
+
+    fn render_targets(&self, out: &mut String, compact: bool) {
+        for result in &self.targets {
+            let _ = writeln!(out, "# {} ({})", result.target, result.status);
+            if let Some(error) = &result.error {
+                let _ = writeln!(out, "# {error}");
+            }
+            if let Some(recipe) = &result.file_recipe {
+                let _ = writeln!(out, "{recipe}");
+            }
+            for row in &result.declarations {
+                if compact {
+                    write_recipe(out, row.recipe.as_deref(), &row.qualified);
+                } else {
+                    let _ = writeln!(
+                        out,
+                        "{}  # {}:{} {} ({})",
+                        row.recipe.as_deref().unwrap_or("(unbindable)"),
+                        row.file,
+                        row.line_start,
+                        row.qualified,
+                        row.visibility
+                    );
+                }
+            }
+            for row in &result.verifiers {
+                if compact {
+                    write_recipe(out, row.recipe.as_deref(), &row.qualified);
+                } else {
+                    let _ = writeln!(
+                        out,
+                        "{}  # {}",
+                        row.recipe.as_deref().unwrap_or("(ambiguous)"),
+                        row.link_kind.title()
+                    );
+                }
+            }
+            if result.verifiers_remaining > 0 {
+                let _ = writeln!(out, "# +{} more verifiers", result.verifiers_remaining);
+            }
+            if let Some(recovery) = &result.recovery {
+                render_recovery(out, recovery);
+            }
+        }
+    }
+
     /// Render each visible recipe on its own line. Keep misses distinct from
     /// paste-ready results and preserve the projection on the next page.
     #[must_use]
     pub fn render_compact(&self) -> String {
         let mut out = String::new();
+        self.render_banner(&mut out);
+        if self.past_end() {
+            out.push_str("# No more anchor results.\n");
+        } else if self.hidden_internal_declarations > 0 {
+            let _ = writeln!(
+                out,
+                "# {} hidden, use `--internal` to include them.",
+                self.hidden_internal_declarations
+            );
+        } else if self.total == 0 {
+            out.push_str("# no matching indexed declaration\n");
+        }
+        if let Some(recovery) = &self.recovery {
+            render_recovery(&mut out, recovery);
+        }
         for recipe in &self.non_ast_recipes {
             let _ = writeln!(out, "{recipe}");
         }
@@ -1399,18 +1490,7 @@ impl AnchorScanReport {
         for suite in &self.test_candidates.macro_suites {
             let _ = writeln!(out, "{}", suite.recipe);
         }
-        for result in &self.targets {
-            let _ = writeln!(out, "# {} ({:?})", result.target, result.status);
-            if let Some(recipe) = &result.file_recipe {
-                let _ = writeln!(out, "{recipe}");
-            }
-            for row in &result.declarations {
-                write_recipe(&mut out, row.recipe.as_deref(), &row.qualified);
-            }
-            for row in &result.verifiers {
-                write_recipe(&mut out, row.recipe.as_deref(), &row.qualified);
-            }
-        }
+        self.render_targets(&mut out, true);
         if let Some(next) = &self.next_command {
             let _ = writeln!(out, "# Next page: `{next} --compact`");
         }
@@ -1430,48 +1510,13 @@ fn write_recipe(out: &mut String, recipe: Option<&str>, name: &str) {
 #[must_use]
 pub fn render_anchor_scan_markdown(report: &AnchorScanReport) -> String {
     let mut out = String::new();
-    if let Some(banner) = report
-        .fidelity
-        .as_ref()
-        .and_then(IndexFidelity::warning_banner)
-    {
-        let _ = writeln!(out, "{banner}\n");
+    report.render_banner(&mut out);
+    if report.past_end() {
+        out.push_str("# No more anchor results.\n");
+        return out;
     }
     if !report.targets.is_empty() {
-        for result in &report.targets {
-            let _ = writeln!(out, "# {} ({:?})", result.target, result.status);
-            if let Some(error) = &result.error {
-                let _ = writeln!(out, "{error}");
-            }
-            if let Some(recipe) = &result.file_recipe {
-                let _ = writeln!(out, "{recipe}");
-            }
-            for row in &result.declarations {
-                let _ = writeln!(
-                    out,
-                    "{}  # {}:{} {} ({})",
-                    row.recipe.as_deref().unwrap_or("(unbindable)"),
-                    row.file,
-                    row.line_start,
-                    row.qualified,
-                    row.visibility
-                );
-            }
-            for row in &result.verifiers {
-                let _ = writeln!(
-                    out,
-                    "{}  # {}",
-                    row.recipe.as_deref().unwrap_or("(ambiguous)"),
-                    row.link_kind.title()
-                );
-            }
-            if result.verifiers_remaining > 0 {
-                let _ = writeln!(out, "+{} more verifiers", result.verifiers_remaining);
-            }
-            if let Some(recovery) = &result.recovery {
-                render_recovery(&mut out, recovery);
-            }
-        }
+        report.render_targets(&mut out, false);
         if let Some(next) = &report.next_command {
             let _ = writeln!(out, "\nNext page: `{next}`");
         }
@@ -1482,19 +1527,19 @@ pub fn render_anchor_scan_markdown(report: &AnchorScanReport) -> String {
     } else {
         report.owners.join(", ")
     };
+    let decls = &report.declarations;
+    let (first, last) = if decls.items.is_empty() {
+        (0, 0)
+    } else {
+        (decls.offset + 1, decls.offset + decls.items.len())
+    };
     let _ = writeln!(
         out,
-        "Scope: {} ({} file{} scanned, showing {}-{} of {} declarations)",
+        "Scope: {} ({} file{} scanned, showing {first}-{last} of {} declarations)",
         report.scope,
         report.files_scanned,
         if report.files_scanned == 1 { "" } else { "s" },
-        if report.declarations.items.is_empty() {
-            0
-        } else {
-            report.declarations.offset + 1
-        },
-        report.declarations.offset + report.declarations.items.len(),
-        report.declarations.total
+        decls.total
     );
     let _ = writeln!(out, "owner: {owner}");
     if report.hidden_internal_declarations > 0 {
@@ -1521,7 +1566,10 @@ pub fn render_anchor_scan_markdown(report: &AnchorScanReport) -> String {
     }
 
     if report.declarations.items.is_empty() {
-        if report.declarations.total == 0 && report.non_ast_recipes.is_empty() {
+        if report.declarations.total == 0
+            && report.hidden_internal_declarations == 0
+            && report.non_ast_recipes.is_empty()
+        {
             out.push_str("# no matching indexed declaration\n");
         }
     } else {

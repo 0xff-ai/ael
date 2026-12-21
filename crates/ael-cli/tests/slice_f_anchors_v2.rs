@@ -645,3 +645,106 @@ fn unlimited_lookup_and_batch_return_every_verifier_and_fidelity() {
     assert!(batch["next_command"].is_null() && lookup["next_command"].is_null());
     assert_eq!(batch["fidelity"], lookup["fidelity"]);
 }
+
+#[test]
+fn hidden_matches_and_nearby_names_respect_browsing_visibility() {
+    let repo = fixture();
+    repo.write("src/lib.rs", "pub(crate) fn hidden() {}\n");
+    let args = ["--path", "src/lib.rs", "--match", "hidden"];
+    let result = scan(&repo, &args);
+    assert_eq!(result["hidden_internal_declarations"], 1);
+    assert!(result.get("recovery").is_none());
+    let text = piped(&repo, &args, "");
+    assert!(text.contains("--internal") && !text.contains("no matching indexed declaration"));
+    let typo = ["--path", "src/lib.rs", "--match", "hiden"];
+    let near = scan(&repo, &typo);
+    assert_eq!(near["recovery"]["nearby_names"], serde_json::json!([]));
+    let internal = scan(&repo, &[&typo[..], &["--internal"]].concat());
+    assert_eq!(internal["recovery"]["nearby_names"][0], "hidden");
+}
+
+#[test]
+fn verifier_only_pages_and_empty_batches_render_their_own_context() {
+    let repo = fixture();
+    repo.write("src/lib.rs", "pub fn api() {}\n");
+    repo.write(
+        "tests/check.rs",
+        "use demo::api;\n#[test] fn works() { api(); }\n",
+    );
+    let page = ["--path", "src/lib.rs", "--offset", "1"];
+    let md = piped(&repo, &page, "");
+    assert!(
+        md.contains("showing 0-0 of 1 declarations") && md.contains("works"),
+        "{md}"
+    );
+    let out = scan(&repo, &page);
+    assert!(
+        out["test_candidates"]["verifiers"][0]
+            .get("bound_by")
+            .is_none()
+    );
+    let past = piped(&repo, &["--target", "api", "--offset", "100"], "");
+    assert!(
+        !past.is_empty()
+            && !past.contains("owner:")
+            && !past.contains("no matching indexed declaration"),
+        "{past}"
+    );
+    let miss = piped(&repo, &["--target", "missing"], "");
+    assert!(miss.contains("not_found"), "{miss}");
+}
+
+#[test]
+fn compact_misses_keep_fidelity_and_commented_recovery() {
+    let repo = fixture();
+    repo.write("src/lib.rs", "pub fn other() {}\n");
+    repo.write("src/alt.rs", "pub fn api() {}\n");
+    let miss = piped(
+        &repo,
+        &["--path", "src/lib.rs", "--exact", "api", "--compact"],
+        "",
+    );
+    assert!(
+        miss.contains("no matching") && miss.contains("src/alt.rs"),
+        "{miss}"
+    );
+    assert!(miss.lines().all(|l| l.starts_with('#')));
+    repo.write("src/broken.rs", "pub fn broken( {\n");
+    let batch = piped(&repo, &["--target", "src/lib.rs#api", "--compact"], "");
+    assert!(
+        batch.contains("Partial index")
+            && batch.contains("not_found")
+            && batch.contains("src/alt.rs"),
+        "{batch}"
+    );
+    let invalid = Command::new(env!("CARGO_BIN_EXE_ael"))
+        .current_dir(repo.root())
+        .env("AEL_NO_DAEMON", "1")
+        .args(["scan", "--anchors", "--compact", "--json"])
+        .output()
+        .unwrap();
+    assert_eq!(invalid.status.code(), Some(2));
+}
+
+#[test]
+fn leading_dash_values_replay_as_option_assignments() {
+    let repo = fixture();
+    repo.write(
+        "-jobs.rs",
+        "// @ael-label first-key\npub fn first() {}\n// @ael-label second-key\npub fn second() {}\n",
+    );
+    let page = scan(&repo, &["--path=-jobs.rs", "--limit", "1"]);
+    assert!(
+        page["next_command"]
+            .as_str()
+            .unwrap()
+            .contains("--path=-jobs.rs")
+    );
+    let names = scan(&repo, &["--path=-jobs.rs", "--match=-key", "--limit", "1"]);
+    assert!(
+        names["next_command"]
+            .as_str()
+            .unwrap()
+            .contains("--match=-key")
+    );
+}

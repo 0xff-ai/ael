@@ -401,6 +401,7 @@ mod tests {
     }
 
     #[test]
+<<<<<<< HEAD
     fn vet_schema_accepts_full_and_selected_reports() {
         use crate::{Engine, EngineConfig, VetOptions};
         use ael_testkit::{TestRepo, kcl};
@@ -427,6 +428,33 @@ impl.Bind(ref.component("store").operation("write")) {
                 ..Default::default()
             };
             assert_report_schema("VetReport", engine.vet(&opts).unwrap());
+        }
+    }
+
+    #[test]
+    fn anchor_schema_covers_path_and_batch_reports() {
+        use crate::{AnchorScanOptions, Engine, EngineConfig};
+        let repo = ael_testkit::TestRepo::new();
+        repo.write(
+            "src/lib.rs",
+            "pub fn api() {}\n#[test] fn works() { api(); }\n",
+        );
+        repo.write("notes.txt", "notes");
+        let mut engine = Engine::new(EngineConfig::new(repo.root())).unwrap();
+        for options in [
+            AnchorScanOptions {
+                path: Some("src/lib.rs".into()),
+                ..Default::default()
+            },
+            AnchorScanOptions {
+                targets: vec!["api".into(), "notes.txt".into(), "missing.rs#api".into()],
+                ..Default::default()
+            },
+        ] {
+            assert_report_schema(
+                "AnchorScanReport",
+                engine.scan_anchors_report(&options).unwrap(),
+            );
         }
     }
 
