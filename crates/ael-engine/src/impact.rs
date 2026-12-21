@@ -456,19 +456,91 @@ fn change_is_pure_tree(change: &gix::object::tree::diff::ChangeDetached) -> bool
     }
 }
 
-fn bytes_binary(bytes: &[u8]) -> bool {
-    bytes.contains(&0)
-}
-
-fn bounded_fuzzy_similarity(old: &[u8], new: &[u8]) -> f32 {
-    if old.is_empty() || new.is_empty() {
-        return 0.0;
+impl RawFileChange {
+    fn new(path: String, status: ImpactChangeStatus) -> Self {
+        Self {
+            path,
+            old_path: None,
+            status,
+        }
     }
-    TextDiff::from_lines(old, new).ratio()
-}
 
-const MAX_FUZZY_FILES: usize = 64;
-const MAX_FUZZY_BYTES: usize = 256 * 1024;
+    /// Match exact moves first. For equal scores, pair paths in lexical order.
+    fn pair_renames(
+        added: &mut [Self],
+        deleted: &mut BTreeMap<String, Vec<u8>>,
+        snapshot: &SourceSnapshot,
+    ) {
+        const MAX_FUZZY_FILES: usize = 64;
+        const MAX_FUZZY_BYTES: usize = 256 * 1024;
+        let text = |file: &Self| {
+            snapshot
+                .bytes
+                .get(&file.path)
+                .map(Vec::as_slice)
+                .filter(|bytes| !bytes.contains(&0))
+        };
+
+        added.sort_by(|a, b| a.path.cmp(&b.path));
+        let mut exact: BTreeMap<_, Vec<usize>> = BTreeMap::new();
+        for (idx, file) in added.iter().enumerate().rev() {
+            if let Some(bytes) = text(file) {
+                exact
+                    .entry(*blake3::hash(bytes).as_bytes())
+                    .or_default()
+                    .push(idx);
+            }
+        }
+        deleted.retain(|path, bytes| {
+            if !bytes.contains(&0)
+                && let Some(idx) = exact
+                    .get_mut(blake3::hash(bytes).as_bytes())
+                    .and_then(Vec::pop)
+            {
+                added[idx].rename_from(path);
+                return false;
+            }
+            true
+        });
+
+        let mut candidates: Vec<_> = added
+            .iter_mut()
+            .filter(|file| file.old_path.is_none())
+            .filter_map(|file| {
+                let bytes = text(file)?;
+                (bytes.len() <= MAX_FUZZY_BYTES).then_some((file, bytes))
+            })
+            .take(MAX_FUZZY_FILES)
+            .collect();
+        let mut remaining = MAX_FUZZY_FILES;
+        deleted.retain(|path, bytes| {
+            if remaining == 0 || bytes.len() > MAX_FUZZY_BYTES || bytes.contains(&0) {
+                return true;
+            }
+            remaining -= 1;
+            // Empty files can only match exactly. They still count toward the search bound.
+            if bytes.is_empty() {
+                return true;
+            }
+            let best = candidates
+                .iter()
+                .enumerate()
+                .map(|(i, (_, new))| (i, TextDiff::from_lines(bytes.as_slice(), *new).ratio()))
+                .filter(|(_, score)| *score >= 0.5)
+                .max_by(|a, b| a.1.total_cmp(&b.1).then_with(|| b.0.cmp(&a.0)));
+            if let Some((idx, _)) = best {
+                candidates.remove(idx).0.rename_from(path);
+                return false;
+            }
+            true
+        });
+    }
+
+    fn rename_from(&mut self, path: &str) {
+        self.old_path = Some(path.to_owned());
+        self.status = ImpactChangeStatus::Renamed;
+    }
+}
 
 /// Enumerate raw Git changes between `base` and `head`, with rename detection and
 /// captured-snapshot working-tree reads (never raw `std::fs::read`).
@@ -572,8 +644,8 @@ pub(crate) fn raw_file_changes(
                 ));
             };
             let mut modified = Vec::new();
-            let mut deleted: Vec<(String, Vec<u8>)> = Vec::new();
-            let mut added: Vec<(String, Option<Vec<u8>>)> = Vec::new();
+            let mut deleted = BTreeMap::new();
+            let mut added = Vec::new();
             for path in changed {
                 let norm = normalize_repo_path(&path).into_owned();
                 let repo_path = join_repo_prefix(prefix.as_deref(), &norm);
@@ -582,126 +654,25 @@ pub(crate) fn raw_file_changes(
                 let new_exists = after_bound.repo_files().contains(norm.as_str())
                     || (is_excluded_dir_path(&norm)
                         && excluded_worktree_file_exists(after_bound.repo_root(), &norm));
-                let new_bytes = after_bound.snapshot.bytes.get(&norm).cloned();
                 match (old, new_exists) {
-                    (Some(_), true) => modified.push(RawFileChange {
-                        path: norm,
-                        old_path: None,
-                        status: ImpactChangeStatus::Modified,
-                    }),
-                    (Some(old), false) => deleted.push((norm, old)),
-                    (None, true) => added.push((norm, new_bytes)),
+                    (Some(_), true) => {
+                        modified.push(RawFileChange::new(norm, ImpactChangeStatus::Modified))
+                    }
+                    (Some(old), false) => {
+                        deleted.insert(norm, old);
+                    }
+                    (None, true) => added.push(RawFileChange::new(norm, ImpactChangeStatus::Added)),
                     (None, false) => {}
                 }
             }
-            deleted.sort_by(|a, b| a.0.cmp(&b.0));
-            added.sort_by(|a, b| a.0.cmp(&b.0));
-            let mut paired = Vec::new();
-            let mut added_used = vec![false; added.len()];
-
-            // O(N) exact-content rename matching via BLAKE3, skipping binary files.
-            let mut hash_map: BTreeMap<[u8; 32], Vec<usize>> = BTreeMap::new();
-            for (idx, (_, bytes)) in added.iter().enumerate() {
-                if let Some(bytes) = bytes
-                    && !bytes_binary(bytes)
-                {
-                    hash_map
-                        .entry(*blake3::hash(bytes).as_bytes())
-                        .or_default()
-                        .push(idx);
-                }
-            }
-            let mut remaining_deleted = Vec::new();
-            for (old_path, old_bytes) in deleted {
-                let mut matched = false;
-                if !bytes_binary(&old_bytes) {
-                    let hash = *blake3::hash(&old_bytes).as_bytes();
-                    if let Some(candidates) = hash_map.get_mut(&hash)
-                        && let Some(idx) = candidates.iter().copied().find(|&idx| !added_used[idx])
-                    {
-                        added_used[idx] = true;
-                        paired.push(RawFileChange {
-                            path: added[idx].0.clone(),
-                            old_path: Some(old_path.clone()),
-                            status: ImpactChangeStatus::Renamed,
-                        });
-                        matched = true;
-                    }
-                }
-                if !matched {
-                    remaining_deleted.push((old_path, old_bytes));
-                }
-            }
-
-            // Bounded fuzzy rename pairing for lightly edited moves.
-            let unpaired_added: Vec<usize> = added
-                .iter()
-                .enumerate()
-                .filter_map(|(idx, _)| (!added_used[idx]).then_some(idx))
-                .collect();
-            let fuzzy_deleted: Vec<usize> = remaining_deleted
-                .iter()
-                .enumerate()
-                .filter(|(_, (_, bytes))| !bytes_binary(bytes) && bytes.len() <= MAX_FUZZY_BYTES)
-                .map(|(idx, _)| idx)
-                .take(MAX_FUZZY_FILES)
-                .collect();
-            let fuzzy_added: Vec<usize> = unpaired_added
-                .iter()
-                .copied()
-                .filter(|&idx| {
-                    added[idx]
-                        .1
-                        .as_deref()
-                        .is_some_and(|bytes| !bytes_binary(bytes) && bytes.len() <= MAX_FUZZY_BYTES)
-                })
-                .take(MAX_FUZZY_FILES)
-                .collect();
-            let mut deleted_used = vec![false; remaining_deleted.len()];
-            let mut fuzzy_added_used = BTreeSet::new();
-            for &del_idx in &fuzzy_deleted {
-                let old_bytes = &remaining_deleted[del_idx].1;
-                let best = fuzzy_added
-                    .iter()
-                    .copied()
-                    .filter(|idx| !fuzzy_added_used.contains(idx))
-                    .filter_map(|idx| {
-                        let new_bytes = added[idx].1.as_deref()?;
-                        let score = bounded_fuzzy_similarity(old_bytes, new_bytes);
-                        (score >= 0.5).then_some((idx, score))
-                    })
-                    .max_by(|a, b| a.1.total_cmp(&b.1).then_with(|| b.0.cmp(&a.0)));
-                if let Some((idx, _)) = best {
-                    deleted_used[del_idx] = true;
-                    fuzzy_added_used.insert(idx);
-                    added_used[idx] = true;
-                    paired.push(RawFileChange {
-                        path: added[idx].0.clone(),
-                        old_path: Some(remaining_deleted[del_idx].0.clone()),
-                        status: ImpactChangeStatus::Renamed,
-                    });
-                }
-            }
-            for (idx, (old_path, _)) in remaining_deleted.into_iter().enumerate() {
-                if !deleted_used[idx] {
-                    paired.push(RawFileChange {
-                        path: old_path,
-                        old_path: None,
-                        status: ImpactChangeStatus::Deleted,
-                    });
-                }
-            }
-            for (idx, (new_path, _)) in added.into_iter().enumerate() {
-                if !added_used[idx] {
-                    paired.push(RawFileChange {
-                        path: new_path,
-                        old_path: None,
-                        status: ImpactChangeStatus::Added,
-                    });
-                }
-            }
-            paired.extend(modified);
-            paired
+            RawFileChange::pair_renames(&mut added, &mut deleted, &after_bound.snapshot);
+            modified.extend(added);
+            modified.extend(
+                deleted
+                    .into_keys()
+                    .map(|path| RawFileChange::new(path, ImpactChangeStatus::Deleted)),
+            );
+            modified
         }
     };
     out.sort_by(|a, b| (&a.path, &a.old_path, a.status).cmp(&(&b.path, &b.old_path, b.status)));
