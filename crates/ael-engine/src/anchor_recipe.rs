@@ -695,6 +695,13 @@ impl Window {
 }
 
 impl AnchorScanOptions {
+    fn matches(&self, span: &SymbolSpan) -> bool {
+        self.match_name
+            .as_deref()
+            .filter(|n| !n.is_empty())
+            .is_none_or(|name| name_rank(span, name).is_some_and(|rank| !self.exact || rank <= 1))
+    }
+
     fn continuation(&self, next_offset: usize) -> String {
         let mut cmd = String::from("ael scan --anchors");
         if let Some(p) = self.path.as_deref().filter(|s| !s.is_empty()) {
@@ -774,7 +781,7 @@ fn is_exact(span: &SymbolSpan, name: &str) -> bool {
     name_rank(span, name).is_some_and(|rank| rank <= 1)
 }
 
-fn exact_matches<'a>(index: &'a SymbolIndex, name: &str) -> Vec<&'a SymbolSpan> {
+pub(crate) fn exact_matches<'a>(index: &'a SymbolIndex, name: &str) -> Vec<&'a SymbolSpan> {
     let mut hits: Vec<_> = index
         .resolve(name)
         .chain(index.resolve_verification_target_in(None, name))
@@ -987,10 +994,8 @@ pub(crate) fn select_anchors<'a>(
     let mut non_ast = Vec::new();
     let mut suites = BTreeSet::new();
     let name = opts.match_name.as_deref().filter(|s| !s.is_empty());
-    let matches = |s: &SymbolSpan| {
-        name.is_none_or(|n| name_rank(s, n).is_some_and(|r| !opts.exact || r <= 1))
-    };
     let mut selected = BTreeSet::new();
+    let mut inline_matches = BTreeSet::new();
 
     for file in target_files {
         if ael_langs::builtins()
@@ -1012,8 +1017,16 @@ pub(crate) fn select_anchors<'a>(
         {
             suites.insert(file.as_str());
         }
-        for span in spans.iter().filter(|s| s.as_decl().is_some() && matches(s)) {
+        for span in spans
+            .iter()
+            .filter(|s| s.as_decl().is_some() && opts.matches(s))
+        {
             if prod && span.is_test() {
+                if opts.exact {
+                    decls.push(span);
+                } else if name.is_some() {
+                    inline_matches.insert(file.as_str());
+                }
                 continue;
             }
             if prod && !opts.internal && !opts.exact && span.is_restricted() {
@@ -1037,7 +1050,10 @@ pub(crate) fn select_anchors<'a>(
     }
 
     let linked = name.is_some() && !selected.is_empty();
-    if !linked && (name.is_none() || target_files.len() == 1) {
+    if !linked {
+        selected.extend(inline_matches);
+    }
+    if name.is_none() || (!opts.exact && !linked && target_files.len() == 1) {
         selected.extend(
             target_files
                 .iter()
@@ -1067,9 +1083,6 @@ fn linked_verifiers<'a>(
     let mut verifiers = Vec::new();
     let mut linked_files = BTreeMap::new();
     let name = opts.match_name.as_deref().filter(|s| !s.is_empty());
-    let matches = |s: &SymbolSpan| {
-        name.is_none_or(|n| name_rank(s, n).is_some_and(|r| !opts.exact || r <= 1))
-    };
     // Links are file-level evidence. A matched production declaration selects
     // the file's tests regardless of their names. With no production hit a
     // scoped query can still look up a test by its own name.
@@ -1079,7 +1092,14 @@ fn linked_verifiers<'a>(
                 index
                     .file(file)
                     .iter()
-                    .filter(|s| s.is_test() && s.as_decl().is_some() && (linked || matches(s)))
+                    .filter(|s| s.is_test() && s.as_decl().is_some())
+                    .filter(|s| {
+                        if opts.exact {
+                            !opts.matches(s)
+                        } else {
+                            linked || opts.matches(s)
+                        }
+                    })
                     .map(|span| Verifier {
                         link_kind: LinkKind::Inline,
                         file,
@@ -1127,12 +1147,12 @@ fn linked_verifiers<'a>(
         verifiers.extend(
             spans
                 .into_iter()
-                .filter(|s| linked || matches(s))
+                .filter(|s| linked || opts.matches(s))
                 .filter(|s| {
                     target_files
                         .binary_search_by(|f| f.as_str().cmp(file))
                         .is_err()
-                        || !matches(s)
+                        || !opts.matches(s)
                 })
                 .map(|span| Verifier {
                     link_kind,
@@ -1206,7 +1226,13 @@ pub(crate) fn build_anchor_scan_report(
     let suites: Vec<_> = suites.into_iter().collect();
     let bound_symbols = symbol_bound_by_map(bound, pin);
     let recovery = match (name, target_files) {
-        (Some(n), [file]) if decls.is_empty() && opts.path.is_some() && scope_label == *file => {
+        (Some(n), [file])
+            if decls.is_empty()
+                && verifiers.is_empty()
+                && labels.is_empty()
+                && opts.path.is_some()
+                && scope_label == *file =>
+        {
             Some(recovery(index, file, n, &bound_symbols))
         }
         _ => None,

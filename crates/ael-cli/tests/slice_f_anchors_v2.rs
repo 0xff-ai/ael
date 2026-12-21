@@ -379,3 +379,60 @@ fn compact_markdown_spends_the_budget_on_recipes_and_keeps_the_cursor() {
     assert!(batch.lines().any(|line| line == "impl.symbol(\"second\")"));
     assert!(!batch.contains("pub fn"));
 }
+
+#[test]
+fn exact_lookup_finds_inline_test_declarations_without_duplicate_evidence() {
+    let repo = fixture();
+    repo.write(
+        "src/lib.rs",
+        "pub fn api() {}\n#[cfg(test)] mod tests { #[test] fn outcome() { super::api(); } }\n",
+    );
+    let exact = scan(&repo, &["--exact", "outcome"]);
+    assert_eq!(exact["declarations"]["items"][0]["visibility"], "test");
+    assert_eq!(exact["total"], 1);
+    let matched = scan(&repo, &["--match", "outcome"]);
+    assert_eq!(matched["total"], 1);
+    let batch = scan(
+        &repo,
+        &["--target", "src/lib.rs#outcome", "--target", "outcome"],
+    );
+    for target in batch["targets"].as_array().unwrap() {
+        assert_eq!(target["status"], "resolved");
+        assert_eq!(
+            target["declarations"][0]["recipe"],
+            "impl.symbol(\"outcome\")"
+        );
+    }
+}
+
+#[test]
+fn overlapping_import_and_history_keep_one_bound_verifier() {
+    let mut repo = fixture();
+    repo.with_kcl_mod("demo", &[]).spec(
+        "system.k",
+        &ael_testkit::kcl(
+            r#"
+ael.Component("core") { title = "Core", statement = "Runs core work." }
+ael.Operation(ref.component("core"), "work") { title = "Work", statement = "Returns a number." }
+impl.Bind(ref.component("core")) { code = [impl.glob("src/**")] }
+impl.Bind(ref.component("core").operation("work")) {
+    code = [impl.symbol("work")]
+    verifiers = [impl.symbol("outcome")]
+}
+"#,
+        ),
+    );
+    for i in 0..6 {
+        repo.write("src/lib.rs", &format!("pub fn work() -> i32 {{ {i} }}\n"));
+        repo.write(
+            "tests/check.rs",
+            &format!("use demo::work;\n#[test] fn outcome() {{ assert_eq!(work(), {i}); }}\n"),
+        );
+        repo.commit(&format!("revision {i}"));
+    }
+    let report = scan(&repo, &["--target", "work", "--git-window", "300"]);
+    let rows = report["targets"][0]["verifiers"].as_array().unwrap();
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0]["link_kind"], "direct_import");
+    assert_eq!(rows[0]["bound_by"][0]["id"], "core::work");
+}

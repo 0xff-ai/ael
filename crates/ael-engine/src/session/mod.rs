@@ -1491,7 +1491,11 @@ impl Engine {
                     .importing(&paths, file)
                     .map(|test| (test.to_owned(), LinkKind::DirectImport)),
             );
-            let has_ast = !tests.is_empty() || index.file(file).iter().any(|s| s.is_test_entry());
+            let has_ast = !tests.is_empty()
+                || index
+                    .file(file)
+                    .iter()
+                    .any(ael_ast::SymbolSpan::is_test_entry);
             if !narrow || !has_ast {
                 for test in sibling_test_files(index, file) {
                     tests.entry(test).or_insert(LinkKind::Sibling);
@@ -1583,17 +1587,32 @@ impl Engine {
             Some((file, false)) => (vec![file.clone()], file, true),
             scope => {
                 let prefix = scope.map(|(path, _)| path);
-                let files = index
-                    .all_indexed_files()
-                    .map(|(f, _)| f)
-                    .filter(|file| {
-                        prefix.as_ref().is_none_or(|p| {
-                            file.strip_prefix(p)
-                                .is_some_and(|rest| rest.starts_with('/'))
-                        })
+                let in_scope = |file: &&str| {
+                    prefix.as_ref().is_none_or(|p| {
+                        file.strip_prefix(p)
+                            .is_some_and(|rest| rest.starts_with('/'))
                     })
-                    .map(str::to_owned)
-                    .collect();
+                };
+                let files = if let Some(name) = opts.match_name.as_deref().filter(|_| opts.exact) {
+                    let symbols = crate::anchor_recipe::exact_matches(&index, name);
+                    let labels = index.resolve_label(&BTreeSet::new(), name);
+                    symbols
+                        .iter()
+                        .map(|s| s.file.as_str())
+                        .chain(labels.iter().map(|l| l.file.as_str()))
+                        .filter(in_scope)
+                        .collect::<BTreeSet<_>>()
+                        .into_iter()
+                        .map(str::to_owned)
+                        .collect()
+                } else {
+                    index
+                        .all_indexed_files()
+                        .map(|(f, _)| f)
+                        .filter(in_scope)
+                        .map(str::to_owned)
+                        .collect()
+                };
                 (
                     files,
                     prefix.unwrap_or_else(|| "repo-wide".to_owned()),
