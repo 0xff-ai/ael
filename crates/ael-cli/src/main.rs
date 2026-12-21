@@ -705,6 +705,16 @@ fn workspace_root(cli: &mut Cli) -> Result<PathBuf> {
                     }
                 }
                 Commands::Scan { path, .. } => {
+                    for target in &mut path.targets {
+                        let (mut file, symbol) = split_existing_target(None, target);
+                        if symbol.is_some() || file.contains('/') || Path::new(&file).is_file() {
+                            rebase(&mut file)?;
+                            if let Some(key) = ael_engine::lexical_path_key(Some(dir), &file) {
+                                *target = symbol
+                                    .map_or_else(|| key.clone(), |name| format!("{key}#{name}"));
+                            }
+                        }
+                    }
                     if let Some(file) = &mut path.path {
                         rebase(file)?;
                         *file = ael_engine::lexical_path_key(Some(dir), file)
@@ -1213,7 +1223,21 @@ fn dispatch(
                 })?;
                 return Ok(ExitCode::SUCCESS);
             }
-            if let Some(request) = path.anchor_request(internal, offset, limit, git_window) {
+            if let Some(mut request) = path.anchor_request(internal, offset, limit, git_window) {
+                if path.stdin {
+                    for line in io::stdin().lines() {
+                        let line = line.context("reading anchor targets")?;
+                        if !line.trim().is_empty() {
+                            request.options.targets.push(line.trim().to_owned());
+                        }
+                    }
+                    if request.options.targets.is_empty() {
+                        return Err(EngineError::InvalidInput(
+                            "expected an anchor target on stdin".to_owned(),
+                        )
+                        .into());
+                    }
+                }
                 let report = call_or_local(root, use_daemon, &request)?;
                 write_report(out, json, false, &report, || {
                     ael_engine::render_anchor_scan_markdown(&report)

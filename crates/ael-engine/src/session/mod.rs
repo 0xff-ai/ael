@@ -1565,6 +1565,20 @@ impl Engine {
             .flatten();
         let (config, loaded) = self.load_scan_index()?;
         let index = self.live.index_arc();
+        if !opts.targets.is_empty() {
+            use crate::anchor_recipe::{Target, batch_report, symbol_bound_by_map};
+            let snapshot = self.live.snapshot();
+            let queries: Vec<_> = opts
+                .targets
+                .iter()
+                .map(|spec| Target::resolve(&index, &snapshot.files, spec))
+                .collect();
+            let sources = queries.iter().flat_map(Target::sources).collect();
+            let links = self.anchor_links(&index, &sources, &config.exclude, true, opts.git_window);
+            let bound = loaded.then(|| self.bound_live());
+            let bindings = symbol_bound_by_map(bound.as_ref(), pin.as_ref());
+            return Ok(batch_report(&index, opts, &queries, &links, &bindings));
+        }
         let (target_files, scope_label, is_single_file) = match scoped_path {
             Some((file, false)) => (vec![file.clone()], file, true),
             scope => {
@@ -1652,6 +1666,7 @@ impl Engine {
             path: Some(path.to_owned()),
             match_name: name.map(str::to_owned),
             exact: false,
+            targets: Vec::new(),
             internal: include_internal,
             offset: 0,
             limit: 0,

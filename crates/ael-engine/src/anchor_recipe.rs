@@ -1,4 +1,4 @@
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::fmt::Write as _;
 use std::path::Path;
 
@@ -215,6 +215,8 @@ pub(crate) type AnchorTestLinks = BTreeMap<String, BTreeMap<String, LinkKind>>;
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AnchorScanOptions {
     #[serde(default)]
+    pub targets: Vec<String>,
+    #[serde(default)]
     pub path: Option<String>,
     #[serde(default)]
     pub match_name: Option<String>,
@@ -238,6 +240,7 @@ impl Default for AnchorScanOptions {
     fn default() -> Self {
         Self {
             path: None,
+            targets: Vec::new(),
             match_name: None,
             exact: false,
             internal: false,
@@ -366,9 +369,33 @@ pub struct AnchorRecovery {
     pub nearby_names: Vec<String>,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum AnchorTargetStatus {
+    Resolved,
+    Ambiguous,
+    NotFound,
+    InvalidTarget,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+pub struct AnchorTargetResult {
+    pub target: String,
+    pub status: AnchorTargetStatus,
+    pub declarations: Vec<AnchorDeclRow>,
+    pub verifiers: Vec<AnchorVerifierRow>,
+    pub verifiers_remaining: usize,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub recovery: Option<AnchorRecovery>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
+}
+
 /// Structured, paginated report returned by `ael scan --anchors`.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct AnchorScanReport {
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub targets: Vec<AnchorTargetResult>,
     pub offset: usize,
     pub total: usize,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -598,14 +625,71 @@ fn declaration(
 struct Window {
     skip: usize,
     remaining: usize,
+    total: usize,
+    shown: usize,
 }
 
 impl Window {
+    fn new(opts: &AnchorScanOptions) -> Self {
+        Self {
+            skip: opts.offset,
+            remaining: if opts.limit == 0 {
+                usize::MAX
+            } else {
+                opts.limit
+            },
+            total: 0,
+            shown: 0,
+        }
+    }
+
+    fn continuation(&self, opts: &AnchorScanOptions) -> Option<String> {
+        let next = opts.offset + self.shown;
+        (next < self.total).then(|| opts.continuation(next))
+    }
+
+    // Batch declarations and errors come first. Interleave the verifier lists
+    // in input order so the cursor is independent of page size.
+    fn batch_verifiers(&mut self, counts: &[usize]) -> Vec<std::ops::Range<usize>> {
+        self.total += counts.iter().sum::<usize>();
+        let mut ranges = vec![0..0; counts.len()];
+        let mut active: VecDeque<_> = (0..counts.len()).filter(|&i| counts[i] != 0).collect();
+        while let Some(i) = active.pop_front() {
+            let range = &mut ranges[i];
+            if self.remaining == 0 || range.len() == VERIFIER_PREVIEW {
+                break;
+            }
+            if self.skip > 0 {
+                self.skip -= 1;
+                range.start += 1;
+            } else {
+                self.remaining -= 1;
+                self.shown += 1;
+            }
+            range.end += 1;
+            if range.end < counts[i] {
+                active.push_back(i);
+            }
+        }
+        ranges
+    }
+
+    fn verifiers<'a, T>(&mut self, all: &'a [T], preview: bool) -> (&'a [T], usize) {
+        let available = all.len().saturating_sub(self.skip);
+        if preview && available > VERIFIER_PREVIEW {
+            self.remaining = self.remaining.min(VERIFIER_PREVIEW);
+        }
+        let visible = self.take(all);
+        (visible, available - visible.len())
+    }
+
     fn take<'a, T>(&mut self, rows: &'a [T]) -> &'a [T] {
         let start = self.skip.min(rows.len());
         self.skip -= start;
         let count = self.remaining.min(rows.len() - start);
         self.remaining -= count;
+        self.total += rows.len();
+        self.shown += count;
         &rows[start..start + count]
     }
 }
@@ -619,6 +703,10 @@ impl AnchorScanOptions {
         if let Some(m) = self.match_name.as_deref().filter(|s| !s.is_empty()) {
             let flag = if self.exact { "--exact" } else { "--match" };
             let _ = write!(cmd, " {flag} {}", quote(m));
+        }
+        for target in &self.targets {
+            let separator = if target.starts_with('-') { '=' } else { ' ' };
+            let _ = write!(cmd, " --target{separator}{}", quote(target));
         }
         if self.internal {
             cmd.push_str(" --internal");
@@ -682,11 +770,15 @@ fn name_rank(span: &SymbolSpan, name: &str) -> Option<u8> {
     }
 }
 
+fn is_exact(span: &SymbolSpan, name: &str) -> bool {
+    name_rank(span, name).is_some_and(|rank| rank <= 1)
+}
+
 fn exact_matches<'a>(index: &'a SymbolIndex, name: &str) -> Vec<&'a SymbolSpan> {
     let mut hits: Vec<_> = index
         .resolve(name)
         .chain(index.resolve_verification_target_in(None, name))
-        .filter(|s| s.as_decl().is_some() && name_rank(s, name).is_some_and(|rank| rank <= 1))
+        .filter(|s| s.as_decl().is_some() && is_exact(s, name))
         .collect();
     hits.sort_by_key(|s| {
         (
@@ -725,6 +817,152 @@ fn recovery(
     AnchorRecovery {
         elsewhere_exact,
         nearby_names: nearby,
+    }
+}
+
+pub(crate) struct Target<'a> {
+    spec: &'a str,
+    status: AnchorTargetStatus,
+    decls: Vec<&'a SymbolSpan>,
+    miss: Option<(String, &'a str)>,
+}
+
+impl<'a> Target<'a> {
+    pub(crate) fn resolve(
+        index: &'a SymbolIndex,
+        files: &ael_ast::RepoFiles,
+        spec: &'a str,
+    ) -> Self {
+        use AnchorTargetStatus::{Ambiguous, InvalidTarget, NotFound, Resolved};
+        let invalid = Self {
+            spec,
+            status: InvalidTarget,
+            decls: Vec::new(),
+            miss: None,
+        };
+        if spec.trim().is_empty() {
+            return invalid;
+        }
+        let (file, name) = if files.contains(spec) {
+            (Some(spec), None)
+        } else if let Some((file, name)) = spec.split_once('#') {
+            if name.trim().is_empty() || name.contains('#') {
+                return invalid;
+            }
+            (Some(file), Some(name))
+        } else if spec.contains(['/', '\\']) {
+            (Some(spec), None)
+        } else {
+            (None, Some(spec))
+        };
+        let Ok(file) = file.map(ael_ast::RepoPath::parse_normalized).transpose() else {
+            return invalid;
+        };
+        let decls = match (&file, name) {
+            (Some(path), name) => index
+                .file_all_spans(path.as_str())
+                .iter()
+                .filter(|s| {
+                    s.as_decl().is_some()
+                        && match name {
+                            Some(n) => is_exact(s, n),
+                            None => !s.is_test() || !index.contains_file(path.as_str()),
+                        }
+                })
+                .collect(),
+            (None, Some(name)) => exact_matches(index, name),
+            (None, None) => unreachable!(),
+        };
+        let status = match decls.len() {
+            0 => NotFound,
+            1 => Resolved,
+            _ if name.is_none() => Resolved,
+            _ => Ambiguous,
+        };
+        let miss = if status == NotFound {
+            file.zip(name).map(|(f, n)| (f.to_string(), n))
+        } else {
+            None
+        };
+        Self {
+            spec,
+            status,
+            decls,
+            miss,
+        }
+    }
+
+    pub(crate) fn sources(&self) -> impl Iterator<Item = &'a str> + '_ {
+        self.decls
+            .iter()
+            .filter(|s| !s.is_test())
+            .map(|s| s.file.as_str())
+    }
+}
+
+pub(crate) fn batch_report(
+    index: &SymbolIndex,
+    opts: &AnchorScanOptions,
+    queries: &[Target<'_>],
+    links: &AnchorTestLinks,
+    bindings: &SymbolBindings,
+) -> AnchorScanReport {
+    let mut page = Window::new(opts);
+    let mut evidence = BTreeMap::new();
+    let mut files = BTreeSet::new();
+    let mut results = Vec::new();
+    let mut counts = Vec::new();
+    for query in queries {
+        files.extend(query.decls.iter().map(|s| s.file.as_str()));
+        let sources: BTreeSet<_> = query.sources().collect();
+        let tests = evidence.entry(sources).or_insert_with_key(|sources| {
+            std::rc::Rc::new(linked_verifiers(index, links, sources, &[], opts, true))
+        });
+        // A miss consumes one result slot so a stream of bad inputs is bounded too.
+        let error_row = query.decls.is_empty() && !page.take(&[()]).is_empty();
+        let decls = page.take(&query.decls);
+        results.push((query, error_row, decls, tests.clone()));
+        counts.push(tests.len());
+    }
+    let mut targets = Vec::new();
+    for ((query, error_row, decls, tests), range) in
+        results.into_iter().zip(page.batch_verifiers(&counts))
+    {
+        let verifiers_remaining = tests.len() - range.end;
+        let visible = &tests[range];
+        if !error_row && decls.is_empty() && visible.is_empty() {
+            continue;
+        }
+        targets.push(AnchorTargetResult {
+            target: query.spec.to_owned(),
+            status: query.status,
+            declarations: decls
+                .iter()
+                .map(|s| declaration(index, s, bindings, false))
+                .collect(),
+            verifiers: visible.iter().map(|v| v.row(index, bindings)).collect(),
+            verifiers_remaining,
+            recovery: query
+                .miss
+                .as_ref()
+                .map(|(file, name)| recovery(index, file, name, bindings)),
+            error: match query.status {
+                AnchorTargetStatus::InvalidTarget => {
+                    Some("expected a repository file, file#symbol or symbol".to_owned())
+                }
+                AnchorTargetStatus::NotFound => Some("no indexed declaration found".to_owned()),
+                _ => None,
+            },
+        });
+    }
+    AnchorScanReport {
+        offset: opts.offset.min(page.total),
+        total: page.total,
+        next_command: page.continuation(opts),
+        targets,
+        files_scanned: files.len(),
+        scope: "batch".to_owned(),
+        ..AnchorScanReport::default()
     }
 }
 
@@ -818,29 +1056,14 @@ pub(crate) fn select_anchors<'a>(
     }
 }
 
-#[allow(clippy::too_many_arguments)]
-pub(crate) fn build_anchor_scan_report(
-    index: &SymbolIndex,
-    bound: Option<&BoundWorkspace<'_>>,
-    pin: Option<&Pinfile>,
+fn linked_verifiers<'a>(
+    index: &'a SymbolIndex,
+    test_links_by_file: &'a AnchorTestLinks,
+    sources: &BTreeSet<&'a str>,
     target_files: &[String],
-    scope_label: String,
-    owners: Vec<String>,
-    unbound_symbols: Vec<String>,
-    selection: AnchorSelection<'_>,
-    test_links_by_file: &AnchorTestLinks,
     opts: &AnchorScanOptions,
-    fidelity: Option<IndexFidelity>,
-) -> AnchorScanReport {
-    let AnchorSelection {
-        mut decls,
-        mut labels,
-        non_ast,
-        mut suites,
-        hidden_internal_declarations,
-        sources,
-        linked,
-    } = selection;
+    linked: bool,
+) -> Vec<Verifier<'a>> {
     let mut verifiers = Vec::new();
     let mut linked_files = BTreeMap::new();
     let name = opts.match_name.as_deref().filter(|s| !s.is_empty());
@@ -850,7 +1073,7 @@ pub(crate) fn build_anchor_scan_report(
     // Links are file-level evidence. A matched production declaration selects
     // the file's tests regardless of their names. With no production hit a
     // scoped query can still look up a test by its own name.
-    for file in sources {
+    for &file in sources {
         if index.contains_file(file) {
             verifiers.extend(
                 index
@@ -894,7 +1117,11 @@ pub(crate) fn build_anchor_scan_report(
                     .filter(|s| s.as_decl().is_some() && s.is_test()),
             );
             if spans.is_empty() {
-                suites.insert(file);
+                verifiers.push(Verifier {
+                    link_kind,
+                    file,
+                    span: None,
+                });
             }
         }
         verifiers.extend(
@@ -914,6 +1141,57 @@ pub(crate) fn build_anchor_scan_report(
                 }),
         );
     }
+    verifiers.sort_by_key(|v| {
+        (
+            v.link_kind,
+            !v.span.is_some_and(SymbolSpan::is_test_entry),
+            v.file,
+            v.span.map(|s| s.bytes.start),
+        )
+    });
+    verifiers
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn build_anchor_scan_report(
+    index: &SymbolIndex,
+    bound: Option<&BoundWorkspace<'_>>,
+    pin: Option<&Pinfile>,
+    target_files: &[String],
+    scope_label: String,
+    owners: Vec<String>,
+    unbound_symbols: Vec<String>,
+    selection: AnchorSelection<'_>,
+    test_links_by_file: &AnchorTestLinks,
+    opts: &AnchorScanOptions,
+    fidelity: Option<IndexFidelity>,
+) -> AnchorScanReport {
+    let AnchorSelection {
+        mut decls,
+        mut labels,
+        non_ast,
+        mut suites,
+        hidden_internal_declarations,
+        sources,
+        linked,
+    } = selection;
+    let name = opts.match_name.as_deref().filter(|s| !s.is_empty());
+    let mut verifiers = linked_verifiers(
+        index,
+        test_links_by_file,
+        &sources,
+        target_files,
+        opts,
+        linked,
+    );
+    verifiers.retain(|v| {
+        if v.span.is_none() && index.role(v.file) == Some(ael_ast::Role::Test) {
+            suites.insert(v.file);
+            false
+        } else {
+            true
+        }
+    });
     decls.sort_by_key(|s| {
         (
             name.and_then(|n| name_rank(s, n)),
@@ -925,27 +1203,7 @@ pub(crate) fn build_anchor_scan_report(
         )
     });
     labels.sort_by_key(|l| (l.file.as_str(), l.line, &l.tag));
-    verifiers.sort_by_key(|v| {
-        (
-            v.link_kind,
-            !v.span.is_some_and(SymbolSpan::is_test_entry),
-            v.file,
-            v.span.map(|s| s.bytes.start),
-        )
-    });
     let suites: Vec<_> = suites.into_iter().collect();
-    let total = non_ast.len() + decls.len() + labels.len() + verifiers.len() + suites.len();
-    let offset = opts.offset.min(total);
-    let limit = if opts.limit == 0 { total } else { opts.limit };
-    let verifier_start = non_ast.len() + decls.len() + labels.len();
-    let verifier_end = verifier_start + verifiers.len();
-    let mut next = offset.saturating_add(limit).min(total);
-    if linked && offset < verifier_end {
-        let cap = offset.max(verifier_start).saturating_add(VERIFIER_PREVIEW);
-        if cap < verifier_end {
-            next = next.min(cap);
-        }
-    }
     let bound_symbols = symbol_bound_by_map(bound, pin);
     let recovery = match (name, target_files) {
         (Some(n), [file]) if decls.is_empty() && opts.path.is_some() && scope_label == *file => {
@@ -953,10 +1211,7 @@ pub(crate) fn build_anchor_scan_report(
         }
         _ => None,
     };
-    let mut page = Window {
-        skip: offset,
-        remaining: next - offset,
-    };
+    let mut page = Window::new(opts);
     let non_ast_recipes = page.take(&non_ast).iter().map(|f| file_recipe(f)).collect();
     let declarations = PagedSection {
         total: decls.len(),
@@ -986,10 +1241,11 @@ pub(crate) fn build_anchor_scan_report(
                 .unwrap_or_default(),
         })
         .collect();
+    let (visible, verifiers_remaining) = page.verifiers(&verifiers, linked);
     let test_candidates = AnchorTestCandidates {
         verifiers_total: verifiers.len(),
-        verifiers_remaining: verifier_end.saturating_sub(next.max(verifier_start)),
-        verifiers: page.take(&verifiers).iter().map(|v| v.row(index, &bound_symbols)).collect(),
+        verifiers_remaining,
+        verifiers: visible.iter().map(|v| v.row(index, &bound_symbols)).collect(),
         macro_suites_total: suites.len(),
         macro_suites: page.take(&suites).iter().map(|file| MacroTestSuiteRow {
             file: (*file).to_owned(),
@@ -998,9 +1254,10 @@ pub(crate) fn build_anchor_scan_report(
         }).collect(),
     };
     AnchorScanReport {
-        offset,
-        total,
-        next_command: (next < total).then(|| opts.continuation(next)),
+        targets: Vec::new(),
+        offset: opts.offset.min(page.total),
+        total: page.total,
+        next_command: page.continuation(opts),
         scope: scope_label,
         files_scanned: target_files.len(),
         owners,
@@ -1045,6 +1302,43 @@ pub fn render_anchor_scan_markdown(report: &AnchorScanReport) -> String {
         .and_then(IndexFidelity::warning_banner)
     {
         let _ = writeln!(out, "{banner}\n");
+    }
+    if !report.targets.is_empty() {
+        for result in &report.targets {
+            let _ = writeln!(out, "# {} ({:?})", result.target, result.status);
+            if let Some(error) = &result.error {
+                let _ = writeln!(out, "{error}");
+            }
+            for row in &result.declarations {
+                let _ = writeln!(
+                    out,
+                    "{}  # {}:{} {} ({})",
+                    row.recipe.as_deref().unwrap_or("(unbindable)"),
+                    row.file,
+                    row.line_start,
+                    row.qualified,
+                    row.visibility
+                );
+            }
+            for row in &result.verifiers {
+                let _ = writeln!(
+                    out,
+                    "{}  # {}",
+                    row.recipe.as_deref().unwrap_or("(ambiguous)"),
+                    row.link_kind.title()
+                );
+            }
+            if result.verifiers_remaining > 0 {
+                let _ = writeln!(out, "+{} more verifiers", result.verifiers_remaining);
+            }
+            if let Some(recovery) = &result.recovery {
+                render_recovery(&mut out, recovery);
+            }
+        }
+        if let Some(next) = &report.next_command {
+            let _ = writeln!(out, "\nNext page: `{next}`");
+        }
+        return out;
     }
     let owner = if report.owners.is_empty() {
         "unavailable".to_owned()

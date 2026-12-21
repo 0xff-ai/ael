@@ -234,3 +234,134 @@ fn warm_daemon_replaces_links_when_an_import_moves() {
     }
     daemon(&["serve", "--stop"]);
 }
+
+fn piped(repo: &TestRepo, args: &[&str], input: &str) -> String {
+    use std::io::Write;
+    use std::process::Stdio;
+    let mut child = Command::new(env!("CARGO_BIN_EXE_ael"))
+        .current_dir(repo.root())
+        .env("AEL_NO_DAEMON", "1")
+        .args(["scan", "--anchors"])
+        .args(args)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    child
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(input.as_bytes())
+        .unwrap();
+    let output = child.wait_with_output().unwrap();
+    assert!(output.status.success());
+    String::from_utf8(output.stdout).unwrap()
+}
+
+#[test]
+fn batch_keeps_input_order_and_scoped_errors_without_implicit_stdin() {
+    let repo = fixture();
+    repo.write(
+        "src/lib.rs",
+        "pub mod alt;\npub(crate) fn hidden() {}\npub fn run() {}\n",
+    );
+    repo.write(
+        "src/alt.rs",
+        "pub fn run() {}\npub struct Job;\nimpl Job { pub fn start(&self) {} }\n",
+    );
+    let args = ["--json", "--target", "src/lib.rs#hidden", "--target", "run"];
+    let input =
+        "\n Job::start \nsrc/alt.rs#hidden\n../bad.rs#run\nsrc/lib.rs\nsrc/lib.rs#\nmissing\n";
+    let explicit: Value = serde_json::from_str(&piped(&repo, &args, input)).unwrap();
+    assert_eq!(explicit["targets"].as_array().unwrap().len(), 2);
+    let batch: Value =
+        serde_json::from_str(&piped(&repo, &[&args[..], &["--stdin"]].concat(), input)).unwrap();
+    let targets = batch["targets"].as_array().unwrap();
+    assert_eq!(targets.len(), 8);
+    assert_eq!(targets[0]["status"], "resolved");
+    assert_eq!(targets[0]["declarations"][0]["visibility"], "internal");
+    assert_eq!(targets[1]["status"], "ambiguous");
+    assert_eq!(targets[1]["declarations"].as_array().unwrap().len(), 2);
+    assert_eq!(targets[2]["target"], "Job::start");
+    assert_eq!(targets[2]["status"], "resolved");
+    assert_eq!(targets[3]["status"], "not_found");
+    assert!(targets[3]["declarations"].as_array().unwrap().is_empty());
+    assert_eq!(
+        targets[3]["recovery"]["elsewhere_exact"][0]["recipe"],
+        "impl.symbol(\"hidden\", file=\"src/lib.rs\")"
+    );
+    assert_eq!(targets[4]["status"], "invalid_target");
+    assert!(targets[4]["error"].is_string());
+    assert_eq!(targets[5]["status"], "resolved");
+    assert_eq!(targets[5]["declarations"].as_array().unwrap().len(), 2);
+    assert_eq!(targets[6]["status"], "invalid_target");
+    assert_eq!(targets[7]["status"], "not_found");
+}
+
+#[test]
+fn batch_cursor_pages_through_linked_tests_and_replays_flags() {
+    let repo = fixture();
+    repo.write("src/lib.rs", "pub fn connect() {}\n");
+    let mut tests = String::from("use demo::connect;\n");
+    for i in 0..8 {
+        tests.push_str(&format!("#[test] fn outcome_{i}() {{ connect(); }}\n"));
+    }
+    repo.write("tests/check.rs", &tests);
+    let args = ["--target", "src/lib.rs#connect", "--git-window", "0"];
+    let page = scan(&repo, &args);
+    let target = &page["targets"][0];
+    assert_eq!(target["verifiers"].as_array().unwrap().len(), 5);
+    assert_eq!(target["verifiers_remaining"], 3);
+    let next = page["next_command"].as_str().unwrap();
+    assert!(next.contains("--target 'src/lib.rs#connect'"));
+    assert!(next.contains("--offset 6 "));
+    let rest = scan(&repo, &[&args[..], &["--offset", "6"]].concat());
+    assert_eq!(rest["targets"][0]["verifiers"][0]["qualified"], "outcome_5");
+    assert_eq!(rest["targets"][0]["verifiers_remaining"], 0);
+    assert!(rest["next_command"].is_null());
+}
+
+#[test]
+fn popular_targets_do_not_starve_later_queries() {
+    let repo = fixture();
+    repo.write("src/lib.rs", "pub fn api() {}\npub fn other() {}\n");
+    let mut tests = String::from("use demo::api;\n");
+    for i in 0..10 {
+        tests.push_str(&format!("#[test] fn outcome_{i}() {{ api(); }}\n"));
+    }
+    repo.write("tests/check.rs", &tests);
+    let args = [
+        "--target", "api", "--target", "unknown", "--target", "other", "--limit", "7",
+    ];
+    let mut offset = 0;
+    let mut seen = BTreeSet::new();
+    loop {
+        let page = scan(
+            &repo,
+            &[&args[..], &["--offset", &offset.to_string()]].concat(),
+        );
+        let targets = page["targets"].as_array().unwrap();
+        if offset == 0 {
+            assert_eq!(targets[1]["status"], "not_found");
+            assert_eq!(targets[2]["declarations"][0]["name"], "other");
+            assert_eq!(targets[0]["verifiers"].as_array().unwrap().len(), 2);
+            offset += 3;
+        }
+        let mut count = 0;
+        for result in targets {
+            for verifier in result["verifiers"].as_array().unwrap() {
+                assert!(seen.insert((
+                    result["target"].to_string(),
+                    verifier["qualified"].to_string()
+                )));
+                count += 1;
+            }
+        }
+        assert!((1..=7).contains(&count));
+        offset += count;
+        if page["next_command"].is_null() {
+            break;
+        }
+    }
+    assert_eq!(seen.len(), 20);
+}

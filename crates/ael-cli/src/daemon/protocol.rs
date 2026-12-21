@@ -343,6 +343,14 @@ pub(crate) struct ScanPath {
     )]
     #[serde(skip)]
     anchor_exact: Option<String>,
+    /// Resolve a file, file#symbol or exact symbol. Repeat for a batch.
+    #[arg(long = "target", requires = "anchors", conflicts_with_all = ["path", "anchor_match", "anchor_exact"], value_name = "SPEC")]
+    #[serde(skip)]
+    pub(crate) targets: Vec<String>,
+    /// Append one target per non-empty stdin line (paths relative to the workspace).
+    #[arg(long, requires = "anchors", conflicts_with_all = ["path", "anchor_match", "anchor_exact"])]
+    #[serde(skip)]
+    pub(crate) stdin: bool,
 }
 
 impl ScanPath {
@@ -365,6 +373,7 @@ impl ScanPath {
                     .clone()
                     .or_else(|| self.anchor_match.clone()),
                 exact: self.anchor_exact.is_some(),
+                targets: self.targets.clone(),
                 internal,
                 offset,
                 limit,
