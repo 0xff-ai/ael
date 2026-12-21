@@ -232,33 +232,29 @@ impl EditContractBatch {
             if trimmed.is_empty() {
                 continue;
             }
-            let literal = workspace
-                .as_ref()
-                .ok()
-                .is_some_and(|ws| ws.literal_path_exists(trimmed));
-            if literal || !trimmed.contains('#') {
-                resolve_and_push(
+            let (file_part, symbol_part) = match workspace.as_ref() {
+                Ok(ws) => ws.split_target_query(trimmed),
+                Err(_) => split_first_hash(trimmed),
+            };
+            match symbol_part {
+                Some(symbol) => resolve_and_push(
                     &mut workspace,
                     &mut seen,
                     &mut seen_errors,
                     &mut items,
-                    trimmed,
+                    &file_part,
+                    Some(&symbol),
+                    raw,
+                ),
+                None => resolve_and_push(
+                    &mut workspace,
+                    &mut seen,
+                    &mut seen_errors,
+                    &mut items,
+                    &file_part,
                     None,
                     raw,
-                );
-            } else {
-                let (file_part, symbol_part) = trimmed
-                    .split_once('#')
-                    .expect("contains # after literal check");
-                resolve_and_push(
-                    &mut workspace,
-                    &mut seen,
-                    &mut seen_errors,
-                    &mut items,
-                    file_part,
-                    Some(symbol_part),
-                    raw,
-                );
+                ),
             }
         }
         for raw in symbols {
@@ -403,6 +399,13 @@ fn lexical_path<'a>(
     normalize_rel_path(".", relative).ok_or_else(outside)
 }
 
+fn split_first_hash(input: &str) -> (String, Option<String>) {
+    input.split_once('#').map_or_else(
+        || (input.to_owned(), None),
+        |(file, symbol)| (file.to_owned(), Some(symbol.to_owned())),
+    )
+}
+
 impl<'b, 'a> ContractWorkspace<'b, 'a> {
     fn new(bound: &'b BoundWorkspace<'a>, pin: Option<&'b Pinfile>) -> Result<Self, ItemError> {
         let root = bound
@@ -436,6 +439,24 @@ impl<'b, 'a> ContractWorkspace<'b, 'a> {
             return candidate.symlink_metadata().is_ok();
         }
         path.symlink_metadata().is_ok()
+    }
+
+    /// Split `FILE#SYMBOL` at the longest existing path prefix so literal filenames
+    /// containing `#` remain addressable.
+    fn split_target_query(&self, input: &str) -> (String, Option<String>) {
+        if self.literal_path_exists(input) {
+            return (input.to_owned(), None);
+        }
+        let mut hash_positions: Vec<usize> = input.match_indices('#').map(|(idx, _)| idx).collect();
+        hash_positions.reverse();
+        for idx in hash_positions {
+            let prefix = &input[..idx];
+            let suffix = &input[idx + 1..];
+            if !prefix.is_empty() && !suffix.is_empty() && self.literal_path_exists(prefix) {
+                return (prefix.to_owned(), Some(suffix.to_owned()));
+            }
+        }
+        split_first_hash(input)
     }
 
     fn project_symbol_focus(&self, file: &str, span: &SymbolSpan) -> SymbolContractFocusDto {
@@ -522,30 +543,12 @@ impl<'b, 'a> ContractWorkspace<'b, 'a> {
             for verifier in &binding.verifiers {
                 match verifier {
                     VerifierRef::Symbol(sym) => {
-                        let (resolution, matches) =
-                            AnchorResolution::resolve_verification(index, sym);
-                        match resolution {
-                            AnchorResolution::Unique(found) => {
-                                if found.file == span.file && found.bytes == span.bytes {
-                                    matched = true;
-                                }
-                            }
-                            AnchorResolution::Ambiguous => {
-                                if matches.iter().any(|found| {
-                                    found.file == span.file && found.bytes == span.bytes
-                                }) {
-                                    matched = true;
-                                }
-                            }
-                            AnchorResolution::Missing => {
-                                if is_test
-                                    && sym.file.as_deref().is_some_and(|path| {
-                                        normalize_repo_path(path).as_ref() == file
-                                    })
-                                {
-                                    matched = true;
-                                }
-                            }
+                        let (resolution, _) = AnchorResolution::resolve_verification(index, sym);
+                        if let AnchorResolution::Unique(found) = resolution
+                            && found.file == span.file
+                            && found.bytes == span.bytes
+                        {
+                            matched = true;
                         }
                     }
                     VerifierRef::File(file_ref) => {
@@ -1144,13 +1147,16 @@ fn verifier_pin_state(
             };
             let signature = crate::drift::signature_hash(span, pin.scheme);
             let body = span.body_hash().map(str::to_owned);
-            Some(if entry.file != span.file.as_str() {
-                PinState::Unpinned
-            } else if entry.signature_hash != signature || entry.body_hash != body {
-                PinState::SignatureChanged
-            } else {
-                PinState::Match
-            })
+            Some(
+                if entry.file != span.file.as_str()
+                    || entry.signature_hash != signature
+                    || entry.body_hash != body
+                {
+                    PinState::SignatureChanged
+                } else {
+                    PinState::Match
+                },
+            )
         }
         VerifierRef::File(file_ref) => {
             let path = normalize_repo_path(&file_ref.path);

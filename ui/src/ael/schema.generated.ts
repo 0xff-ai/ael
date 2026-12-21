@@ -1259,6 +1259,7 @@ export type ImportEdgeChangeKind = z.infer<typeof ImportEdgeChangeKind>;
 export const ImportEdgeDeclaredStatus = z.enum([
   'allowed_uses',
   'forbidden',
+  'waived',
   'undeclared',
   'no_spec',
 ]);
@@ -1294,6 +1295,7 @@ export const ImpactFileRow = z.strictObject({
   old_path: z.string().nullable().optional(),
   owners: z.array(z.string()).optional(),
   path: z.string(),
+  previous_owners: z.array(z.string()).optional(),
   status: ImpactChangeStatus,
 });
 export type ImpactFileRow = z.infer<typeof ImpactFileRow>;
@@ -1331,6 +1333,7 @@ export const ImpactSymbolChangeKind = z.enum([
   'deleted',
   'signature_changed',
   'body_changed',
+  'ambiguous',
 ]);
 export type ImpactSymbolChangeKind = z.infer<typeof ImpactSymbolChangeKind>;
 
@@ -1363,6 +1366,7 @@ export const ImpactEvidenceChain = z.strictObject({
 export type ImpactEvidenceChain = z.infer<typeof ImpactEvidenceChain>;
 
 export const ObservedImportersSummaryDto = z.strictObject({
+  availability: z.string().nullable().optional(),
   note: z.string(),
   production_count: z
     .number()
@@ -1407,7 +1411,12 @@ export const ImpactSymbolChange = z.strictObject({
 });
 export type ImpactSymbolChange = z.infer<typeof ImpactSymbolChange>;
 
-export const UnmodeledChangeKind = z.enum(['unowned_file', 'unanchored_symbol', 'no_spec']);
+export const UnmodeledChangeKind = z.enum([
+  'unowned_file',
+  'unanchored_symbol',
+  'no_spec',
+  'model_unavailable',
+]);
 export type UnmodeledChangeKind = z.infer<typeof UnmodeledChangeKind>;
 
 export const UnmodeledChangeRow = z.strictObject({

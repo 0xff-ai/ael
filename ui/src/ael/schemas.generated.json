@@ -3646,6 +3646,12 @@
           "path": {
             "type": "string"
           },
+          "previous_owners": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
           "status": {
             "$ref": "#/$defs/ImpactChangeStatus"
           }
@@ -3847,7 +3853,7 @@
       },
       "ImpactSymbolChangeKind": {
         "description": "Classification of a changed symbol declaration.",
-        "enum": ["added", "deleted", "signature_changed", "body_changed"],
+        "enum": ["added", "deleted", "signature_changed", "body_changed", "ambiguous"],
         "type": "string"
       },
       "ImportEdgeChangeKind": {
@@ -3857,7 +3863,7 @@
       },
       "ImportEdgeDeclaredStatus": {
         "description": "How an observed import edge relates to declared `uses`/`forbids`.",
-        "enum": ["allowed_uses", "forbidden", "undeclared", "no_spec"],
+        "enum": ["allowed_uses", "forbidden", "waived", "undeclared", "no_spec"],
         "type": "string"
       },
       "ImportEdgeDelta": {
@@ -3997,6 +4003,10 @@
         "additionalProperties": false,
         "description": "Observed import-level consumers of a queried symbol or file.",
         "properties": {
+          "availability": {
+            "description": "Import-resolution availability for the target language: `available`, `partial`, or `unsupported`.",
+            "type": ["string", "null"]
+          },
           "note": {
             "type": "string"
           },
@@ -4075,7 +4085,7 @@
       },
       "UnmodeledChangeKind": {
         "description": "Reason a changed file or symbol has no spec ownership or direct anchor.",
-        "enum": ["unowned_file", "unanchored_symbol", "no_spec"],
+        "enum": ["unowned_file", "unanchored_symbol", "no_spec", "model_unavailable"],
         "type": "string"
       },
       "UnmodeledChangeRow": {
@@ -5819,6 +5829,10 @@
         "additionalProperties": false,
         "description": "Observed import-level consumers of a queried symbol or file.",
         "properties": {
+          "availability": {
+            "description": "Import-resolution availability for the target language: `available`, `partial`, or `unsupported`.",
+            "type": ["string", "null"]
+          },
           "note": {
             "type": "string"
           },

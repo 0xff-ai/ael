@@ -4,7 +4,7 @@
 //! an LSP call graph. Surfaces resolution precision, first forwarding hops, and honest
 //! language-level blind spots on every query — including empty results.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 use std::path::Path;
 
@@ -387,16 +387,38 @@ pub(crate) fn resolve_contract_symbol<'a>(
     if name.is_empty() {
         return Vec::new();
     }
-    let mut spans: Vec<&SymbolSpan> = Vec::new();
-    let mut push = |span: &'a SymbolSpan| {
+    let exact_pred =
+        |span: &SymbolSpan| span.qualified == name || span.canonical_name().as_ref() == name;
+    let suffix_pred = |span: &SymbolSpan| {
+        let qualified = span.qualified.as_str();
+        let canonical = span.canonical_name();
+        let suffix = |text: &str| {
+            text == name
+                || text
+                    .strip_suffix(name)
+                    .is_some_and(|prefix| prefix.ends_with("::") || prefix.ends_with('.'))
+        };
+        span.name == name || suffix(qualified) || suffix(canonical.as_ref())
+    };
+    let mut exact: Vec<&SymbolSpan> = Vec::new();
+    let mut suffix: Vec<&SymbolSpan> = Vec::new();
+    let mut seen_exact: BTreeSet<(String, usize, usize)> = BTreeSet::new();
+    let mut seen_suffix: BTreeSet<(String, usize, usize)> = BTreeSet::new();
+    let mut visit = |span: &'a SymbolSpan| {
         if span.as_decl().is_none() {
             return;
         }
-        if !spans
-            .iter()
-            .any(|known| known.file == span.file && known.bytes == span.bytes)
-        {
-            spans.push(span);
+        let key = (
+            span.file.as_str().to_owned(),
+            span.bytes.start,
+            span.bytes.end,
+        );
+        if exact_pred(span) {
+            if seen_exact.insert(key.clone()) {
+                exact.push(span);
+            }
+        } else if suffix_pred(span) && seen_suffix.insert(key) {
+            suffix.push(span);
         }
     };
     if let Some(file) = file {
@@ -405,7 +427,7 @@ pub(crate) fn resolve_contract_symbol<'a>(
             .iter()
             .chain(index.file_verification_spans(file))
         {
-            push(span);
+            visit(span);
         }
     } else {
         let mut files: Vec<&str> = index.parsed_files().collect();
@@ -418,34 +440,11 @@ pub(crate) fn resolve_contract_symbol<'a>(
                 .iter()
                 .chain(index.file_verification_spans(file))
             {
-                push(span);
+                visit(span);
             }
         }
     }
-    let exact: Vec<&SymbolSpan> = spans
-        .iter()
-        .copied()
-        .filter(|span| span.qualified == name || span.canonical_name().as_ref() == name)
-        .collect();
-    let matches = if !exact.is_empty() {
-        exact
-    } else {
-        spans
-            .into_iter()
-            .filter(|span| {
-                let qualified = span.qualified.as_str();
-                let canonical = span.canonical_name();
-                let suffix = |text: &str| {
-                    text == name
-                        || text
-                            .strip_suffix(name)
-                            .is_some_and(|prefix| prefix.ends_with("::") || prefix.ends_with('.'))
-                };
-                span.name == name || suffix(qualified) || suffix(canonical.as_ref())
-            })
-            .collect()
-    };
-    let mut matches = matches;
+    let mut matches = if !exact.is_empty() { exact } else { suffix };
     matches.sort_by(|a, b| {
         (a.file.as_str(), a.qualified.as_str(), a.start_line()).cmp(&(
             b.file.as_str(),
@@ -456,51 +455,236 @@ pub(crate) fn resolve_contract_symbol<'a>(
     matches
 }
 
+#[derive(Clone)]
+struct ImporterSite {
+    source_file: String,
+    line: usize,
+    is_test: bool,
+    imp: SymbolSpan,
+    resolution: ael_ast::ImportResolution,
+    route: ImportRoute,
+    file_supports_symbol: bool,
+}
+
+/// Reverse import-site map built once per snapshot for bounded importer summaries.
+pub(crate) struct ImporterIndex {
+    sites: BTreeMap<String, Vec<ImporterSite>>,
+    same_file_tests: BTreeMap<String, (usize, usize)>,
+    issues: ResolutionIssueCounts,
+}
+
+impl ResolutionIssueCounts {
+    fn any_issues(&self) -> bool {
+        self.unresolved_internal > 0
+            || self.ambiguous > 0
+            || self.truncated > 0
+            || self.unsupported > 0
+    }
+}
+
+impl ImporterIndex {
+    /// Scan every indexed import once, keyed by resolved destination file.
+    #[must_use]
+    pub(crate) fn build(index: &SymbolIndex) -> Self {
+        let mut sites: BTreeMap<String, Vec<ImporterSite>> = BTreeMap::new();
+        let mut same_file_tests: BTreeMap<String, (usize, usize)> = BTreeMap::new();
+        let mut issues = ResolutionIssueCounts::default();
+        let mut prod_files: Vec<&str> = index.parsed_files().collect();
+        prod_files.sort_unstable();
+        for file in &prod_files {
+            let file_meta = index
+                .language_for_file(file)
+                .map(|id| ael_langs::builtins().meta_expect(id));
+            let file_supports_symbol =
+                file_meta.is_some_and(|m| m.capabilities.symbol_level_imports);
+            let prod_imps: Vec<&SymbolSpan> = index.file_imports(file).collect();
+            let inline_test_imps: Vec<&SymbolSpan> = index.file_inline_test_imports(file).collect();
+            for (imps, is_test_import) in [(prod_imps, false), (inline_test_imps, true)] {
+                for imp in imps {
+                    let outcome = index.resolve_import_for_scan_outcome(imp);
+                    record_issues(
+                        &mut issues,
+                        &outcome.issues,
+                        !outcome.resolution.files.is_empty(),
+                        file_supports_symbol,
+                    );
+                    let resolution = outcome.resolution.clone();
+                    for (dest, route) in resolution.reachable_files(imp) {
+                        sites
+                            .entry(normalize_repo_path(&dest.file).into_owned())
+                            .or_default()
+                            .push(ImporterSite {
+                                source_file: (*file).to_owned(),
+                                line: imp.start_line(),
+                                is_test: is_test_import,
+                                imp: imp.clone(),
+                                resolution: resolution.clone(),
+                                route,
+                                file_supports_symbol,
+                            });
+                    }
+                }
+            }
+            let inline_entries = index.file_test_entries(file);
+            if let Some(first_test) = inline_entries.first() {
+                same_file_tests.insert(
+                    (*file).to_owned(),
+                    (inline_entries.len(), first_test.start_line()),
+                );
+            }
+        }
+        let test_files: BTreeSet<&str> = index
+            .verification_files()
+            .chain(index.test_role_files())
+            .filter(|f| !index.contains_file(f))
+            .collect();
+        for test_file in test_files {
+            let file_meta = index
+                .language_for_file(test_file)
+                .map(|id| ael_langs::builtins().meta_expect(id));
+            let file_supports_symbol =
+                file_meta.is_some_and(|m| m.capabilities.symbol_level_imports);
+            for imp in index.file_verification_imports(test_file) {
+                let outcome = index.resolve_import_for_scan_outcome(imp);
+                record_issues(
+                    &mut issues,
+                    &outcome.issues,
+                    !outcome.resolution.files.is_empty(),
+                    file_supports_symbol,
+                );
+                let resolution = outcome.resolution.clone();
+                for (dest, route) in resolution.reachable_files(imp) {
+                    sites
+                        .entry(normalize_repo_path(&dest.file).into_owned())
+                        .or_default()
+                        .push(ImporterSite {
+                            source_file: test_file.to_owned(),
+                            line: imp.start_line(),
+                            is_test: true,
+                            imp: imp.clone(),
+                            resolution: resolution.clone(),
+                            route,
+                            file_supports_symbol,
+                        });
+                }
+            }
+        }
+        Self {
+            sites,
+            same_file_tests,
+            issues,
+        }
+    }
+
+    /// Bounded summary of import-level consumers for one symbol or file.
+    #[must_use]
+    pub(crate) fn summary(
+        &self,
+        index: &SymbolIndex,
+        target_file: &str,
+        target_decl: Option<&SymbolSpan>,
+    ) -> ObservedImportersSummaryDto {
+        let lang_meta = index
+            .language_for_file(target_file)
+            .map(|id| ael_langs::builtins().meta_expect(id))
+            .or_else(|| ael_langs::builtins().language_for_path(Path::new(target_file)));
+        let caps = lang_meta.map(|m| language_capabilities(m.id.as_str(), m.capabilities));
+        let unsupported = caps
+            .as_ref()
+            .is_some_and(|c| c.import_precision == ImportPrecisionKind::None);
+        let known_limits = caps
+            .as_ref()
+            .map(|c| c.known_limits.clone())
+            .unwrap_or_default();
+        let limits_note = if known_limits.is_empty() {
+            String::new()
+        } else {
+            format!(" Known limits: {}.", known_limits.join("; "))
+        };
+        if unsupported {
+            return ObservedImportersSummaryDto {
+                production_count: 0,
+                test_count: 0,
+                samples: Vec::new(),
+                note: format!(
+                    "Import resolution is unsupported for this language pack; results are empty because imports are not resolved, not because no references exist.{limits_note}"
+                ),
+                availability: Some("unsupported".to_owned()),
+            };
+        }
+        let target_supports_symbol = lang_meta.is_some_and(|m| m.capabilities.symbol_level_imports);
+        let mut production_count = 0usize;
+        let mut test_count = 0usize;
+        let mut samples = Vec::new();
+        let mut seen = BTreeSet::new();
+        if let Some(sites) = self.sites.get(target_file) {
+            for site in sites {
+                if site.source_file == target_file && !site.is_test {
+                    continue;
+                }
+                if let Some(decl) = target_decl
+                    && match_symbol_precision(
+                        &site.imp,
+                        &site.resolution,
+                        target_file,
+                        decl,
+                        target_supports_symbol && site.file_supports_symbol,
+                        site.route,
+                    )
+                    .is_none()
+                {
+                    continue;
+                }
+                let key = (site.source_file.clone(), site.line, site.is_test);
+                if !seen.insert(key) {
+                    continue;
+                }
+                if site.is_test {
+                    test_count += 1;
+                } else {
+                    production_count += 1;
+                }
+                if samples.len() < 5 {
+                    samples.push(format!("{}:{}", site.source_file, site.line));
+                }
+            }
+        }
+        if let Some((_count, first_line)) = self.same_file_tests.get(target_file) {
+            test_count += 1;
+            if samples.len() < 5 {
+                samples.push(format!("{target_file}:{first_line}"));
+            }
+        }
+        let partial = self.issues.any_issues();
+        let availability = if partial {
+            Some("partial".to_owned())
+        } else {
+            Some("available".to_owned())
+        };
+        let mut note = "Import-level only — does not prove runtime invocation, trait/dynamic dispatch, macros, or out-of-repo consumers.".to_owned();
+        if partial {
+            note.push_str(" Resolution issues were observed; counts are a lower bound.");
+        }
+        note.push_str(&limits_note);
+        ObservedImportersSummaryDto {
+            production_count,
+            test_count,
+            samples,
+            note,
+            availability,
+        }
+    }
+}
+
 /// Import-level consumer summary for one resolved symbol (or file when `span` is `None`).
 pub(crate) fn observed_importers_summary(
     index: &SymbolIndex,
-    bound: Option<&BoundWorkspace<'_>>,
-    ignore: &IgnoreFilter,
+    _bound: Option<&BoundWorkspace<'_>>,
+    _ignore: &IgnoreFilter,
     file: &str,
     span: Option<&SymbolSpan>,
 ) -> ObservedImportersSummaryDto {
-    let opts = RefsScanOptions {
-        target: match span {
-            Some(span) => format!("{file}#{}", span.qualified),
-            None => file.to_owned(),
-        },
-        direction: RefsDirection::In,
-        offset: 0,
-        limit: 0,
-    };
-    let resolved = match span {
-        Some(span) => ResolvedTarget::Symbol(span),
-        None => ResolvedTarget::File(file.to_owned()),
-    };
-    let report = build_refs_report_resolved(index, bound, ignore, &opts, resolved).ok();
-    let mut samples = Vec::new();
-    let (production_count, test_count) = report.as_ref().map_or((0, 0), |report| {
-        for row in report
-            .incoming_production
-            .items
-            .iter()
-            .chain(&report.incoming_tests.items)
-        {
-            if samples.len() < 5 {
-                samples.push(format!("{}:{}", row.file, row.line));
-            }
-        }
-        (
-            report.incoming_production.total,
-            report.incoming_tests.total,
-        )
-    });
-    ObservedImportersSummaryDto {
-        production_count,
-        test_count,
-        samples,
-        note: "Import-level only; does not prove runtime invocation.".to_owned(),
-    }
+    ImporterIndex::build(index).summary(index, file, span)
 }
 
 /// Build an honest import-level reference report for `opts.target`.

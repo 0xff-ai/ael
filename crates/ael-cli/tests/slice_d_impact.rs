@@ -759,3 +759,548 @@ fn slice_d_uds_daemon_parity_matches_local_mode() {
         assert_eq!(local, daemon, "daemon parity mismatch for {args:?}");
     }
 }
+
+fn run_with_env(cwd: &Path, args: &[&str], envs: &[(&str, &str)]) -> Output {
+    let mut cmd = Command::new(env!("CARGO_BIN_EXE_ael"));
+    cmd.env("AEL_NO_DAEMON", "1")
+        .current_dir(cwd)
+        .env_remove("AEL_BASE")
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .env(
+            "GIT_CONFIG_GLOBAL",
+            if cfg!(windows) { "NUL" } else { "/dev/null" },
+        );
+    for (key, value) in envs {
+        cmd.env(key, value);
+    }
+    cmd.args(args).output().unwrap()
+}
+
+fn run_json_with_env(cwd: &Path, args: &[&str], envs: &[(&str, &str)]) -> Value {
+    let out = run_with_env(cwd, args, envs);
+    assert!(
+        out.status.success(),
+        "command {args:?} failed ({:?}):\nstdout: {}\nstderr: {}",
+        out.status.code(),
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
+    serde_json::from_slice(&out.stdout).expect("valid JSON stdout")
+}
+
+fn run_required_daemon(cwd: &Path, args: &[&str]) -> Output {
+    let mut cmd = Command::new(env!("CARGO_BIN_EXE_ael"));
+    cmd.env_remove("AEL_NO_DAEMON")
+        .env("AEL_REQUIRE_DAEMON", "1")
+        .current_dir(cwd)
+        .env_remove("AEL_BASE")
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .env(
+            "GIT_CONFIG_GLOBAL",
+            if cfg!(windows) { "NUL" } else { "/dev/null" },
+        )
+        .args(args)
+        .output()
+        .unwrap()
+}
+
+fn run_json_required_daemon(cwd: &Path, args: &[&str]) -> Value {
+    let out = run_required_daemon(cwd, args);
+    assert!(
+        out.status.success(),
+        "daemon command {args:?} failed ({:?}):\nstdout: {}\nstderr: {}",
+        out.status.code(),
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
+    serde_json::from_slice(&out.stdout).expect("valid JSON stdout")
+}
+
+#[test]
+fn slice_d_falsifier_moved_declaration_with_updated_binding_is_not_breaking() {
+    let repo = impact_repo();
+    repo.write("src/app.rs", "");
+    repo.write("src/app/moved.rs", "pub fn handle() -> i32 { 2 }\n");
+    let spec = fs::read_to_string(repo.path(".ael/system.k")).unwrap();
+    let updated = spec.replace(
+        "code = [impl.symbol(\"handle\", file = \"src/app.rs\")]",
+        "code = [impl.symbol(\"handle\", file = \"src/app/moved.rs\")]",
+    );
+    assert_ne!(spec, updated);
+    repo.write(".ael/system.k", &updated);
+    let out = run(
+        repo.root(),
+        &["diff", "--impact", "--fail-on-breaking"],
+        false,
+    );
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "moved declaration with updated binding must pass: {}",
+        String::from_utf8_lossy(&out.stdout)
+    );
+    let report = run_json(repo.root(), &["diff", "--impact", "--json"], false);
+    assert_eq!(report["has_broken_anchors"], false, "{report:#}");
+    assert_eq!(report["has_breaking_changes"], false, "{report:#}");
+}
+
+#[test]
+fn slice_d_falsifier_deleted_verifier_file_is_breaking() {
+    let mut repo = TestRepo::new();
+    repo.write(
+        "Cargo.toml",
+        "[package]\nname = \"proof_demo\"\nversion = \"0.1.0\"\nedition = \"2021\"\n",
+    )
+    .write("src/lib.rs", "pub fn alpha() -> i32 { 1 }\n")
+    .write("proofs/check.txt", "proof\n")
+    .with_kcl_mod("proof_demo", &[])
+    .spec(
+        "system.k",
+        &kcl(r#"
+ael.Component("core") {
+    title = "Core"
+    statement = "Core module."
+}
+ael.Requirement("req_alpha") {
+    title = "Alpha"
+    statement = "Alpha holds."
+}
+impl.Bind(ref.component("core")) { code = [impl.glob("src/**")] }
+impl.Bind(ref.requirement("req_alpha")) {
+    verifiers = [impl.file("proofs/check.txt")]
+}
+"#),
+    );
+    repo.commit("baseline");
+    repo.remove("proofs/check.txt");
+    let out = run(
+        repo.root(),
+        &["diff", "--impact", "--fail-on-breaking"],
+        false,
+    );
+    assert_eq!(out.status.code(), Some(1), "{out:?}");
+    let report = run_json(repo.root(), &["diff", "--impact", "--json"], false);
+    assert_eq!(report["has_broken_anchors"], true, "{report:#}");
+    assert_eq!(report["has_breaking_changes"], true, "{report:#}");
+}
+
+#[test]
+fn slice_d_falsifier_rename_outside_component_glob_is_unmodeled() {
+    let repo = impact_repo();
+    let content = fs::read_to_string(repo.path("src/app/extra.rs")).unwrap();
+    fs::create_dir_all(repo.path("src/elsewhere")).unwrap();
+    repo.write("src/elsewhere/extra.rs", &content);
+    repo.remove("src/app/extra.rs");
+    let report = run_json(repo.root(), &["diff", "--impact", "--json"], false);
+    let row = report["files"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["path"] == "src/elsewhere/extra.rs")
+        .unwrap_or_else(|| panic!("missing renamed row: {report:#}"));
+    assert_eq!(row["status"], "renamed", "{row:#}");
+    assert_eq!(row["class"], "unmodeled", "{row:#}");
+    assert!(
+        row.get("owners")
+            .is_none_or(|owners| owners.as_array().is_none_or(Vec::is_empty)),
+        "renamed file outside glob must have no head owners: {row:#}"
+    );
+    assert!(
+        report["unmodeled_changes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|r| r["file"] == "src/elsewhere/extra.rs" && r["kind"] == "unowned_file"),
+        "{report:#}"
+    );
+}
+
+#[test]
+fn slice_d_falsifier_inline_test_edit_surfaces_in_vet_changed_and_impact() {
+    let repo = contract_repo();
+    repo.write(
+        "src/lib.rs",
+        "pub mod consumer;\n\npub fn alpha() -> i32 { 1 }\npub fn beta() -> i32 { 2 }\npub fn unanchored() -> i32 { 3 }\n\n#[cfg(test)]\nmod tests {\n    #[test]\n    fn test_alpha() { assert_eq!(super::alpha(), 1); assert!(true); }\n}\n",
+    );
+    let impact = run_json(repo.root(), &["diff", "--impact", "--json"], false);
+    let row = symbol_row(&impact, "::test_alpha");
+    let targets: Vec<&str> = row["direct_obligations"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|chain| chain["target"].as_str())
+        .collect();
+    assert!(targets.contains(&"requirement.req_alpha"), "{row:#}");
+    assert!(targets.contains(&"operation.core::alpha"), "{row:#}");
+
+    let vet = run_json(
+        repo.root(),
+        &[
+            "vet",
+            "--section",
+            "obligations",
+            "--changed",
+            "--base",
+            "HEAD",
+            "--json",
+        ],
+        false,
+    );
+    let ids: Vec<&str> = vet["obligations"]["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|row| row["entity"]["id"].as_str().unwrap())
+        .collect();
+    assert!(ids.contains(&"req_alpha"), "{ids:?}");
+    assert!(ids.contains(&"core::alpha"), "{ids:?}");
+}
+
+#[test]
+fn slice_d_falsifier_signature_only_edit_is_not_body_changed() {
+    let repo = impact_repo();
+    repo.write("src/app.rs", "pub fn handle(_x: i32) -> i32 { 2 }\n");
+    let report = run_json(repo.root(), &["diff", "--impact", "--json"], false);
+    let row = symbol_row(&report, "::handle");
+    assert_eq!(row["change"], "signature_changed", "{row:#}");
+    assert_eq!(row["signature_changed"], true, "{row:#}");
+    assert_eq!(row["body_changed"], false, "{row:#}");
+}
+
+#[test]
+fn slice_d_falsifier_java_overload_edit_preserves_multiplicity() {
+    let mut repo = TestRepo::new();
+    repo.with_kcl_mod("overload_demo", &[]);
+    repo.write(
+        ".ael/kcl.mod",
+        "[package]\nname = \"overload_demo\"\nversion = \"0.1.0\"\n\n[ael]\nexperimental = [\"lang:java\"]\n",
+    );
+    repo.write(
+        "src/Overloads.java",
+        "package app;\npublic class Overloads {\n    public static int pick(int x) { return x; }\n    public static String pick(String s) { return s; }\n}\n",
+    );
+    repo.spec(
+        "system.k",
+        &kcl(r#"
+ael.Component("app") {
+    title = "App"
+    statement = "Java app."
+}
+impl.Bind(ref.component("app")) { code = [impl.glob("src/**")] }
+"#),
+    );
+    repo.commit("baseline");
+    repo.write(
+        "src/Overloads.java",
+        "package app;\npublic class Overloads {\n    public static int pick(int x) { return x + 1; }\n    public static String pick(String s) { return s; }\n}\n",
+    );
+    let report = run_json(repo.root(), &["diff", "--impact", "--json"], false);
+    let picks: Vec<&Value> = report["symbols"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|row| row["symbol"].as_str().unwrap().contains("pick"))
+        .collect();
+    assert_eq!(
+        picks.len(),
+        1,
+        "overload edit must produce one row: {report:#}"
+    );
+    assert_eq!(picks[0]["change"], "body_changed", "{report:#}");
+    assert_eq!(picks[0]["lines"], serde_json::json!([3, 3]), "{report:#}");
+}
+
+#[test]
+fn slice_d_falsifier_waived_forbidden_edge_and_redirected_consumer_surface() {
+    let mut repo = TestRepo::new();
+    repo.with_kcl_mod("barrel_demo", &[]);
+    repo.write(
+        "src/helper.ts",
+        "export function value(): number { return 1; }\n",
+    );
+    repo.write(
+        "src/storage/one.ts",
+        "export function value(): number { return 2; }\n",
+    );
+    repo.write("src/barrel.ts", "export { value } from './helper';\n");
+    repo.write(
+        "src/app.ts",
+        "import { value } from './barrel';\nexport function run(): number { return value(); }\n",
+    );
+    repo.spec(
+        "system.k",
+        &kcl(r#"
+ael.Component("app") {
+    title = "App"
+    statement = "App."
+    uses = [ref.component("util")]
+    forbids = [ref.component("storage")]
+}
+ael.Component("util") { title = "Util", statement = "Util." }
+ael.Component("storage") { title = "Storage", statement = "Storage." }
+impl.Bind(ref.component("app")) { code = [impl.file("src/app.ts")] }
+impl.Bind(ref.component("util")) {
+    code = [impl.file("src/barrel.ts"), impl.file("src/helper.ts")]
+}
+impl.Bind(ref.component("storage")) { code = [impl.file("src/storage/one.ts")] }
+"#),
+    );
+    repo.commit("baseline");
+    repo.write("src/barrel.ts", "export { value } from './storage/one';\n");
+    repo.spec(
+        "changes/waive_arch.k",
+        "import ael.change\nimport ael.ref\n\nchange.Change(\"waive_arch\") {\n    title = \"Waive arch\"\n    statement = \"Temporary waiver.\"\n    rationale = \"Test waiver.\"\n    base = \"HEAD\"\n    waivers = [\n        change.Waiver {\n            rule = \"arch/forbidden-dep\"\n            scope = [ref.component(\"app\")]\n            reason = \"Test waiver\"\n        }\n    ]\n}\n",
+    );
+    let report = run_json(repo.root(), &["diff", "--impact", "--json"], false);
+    let added = report["added_import_edges"].as_array().unwrap();
+    let waived = added
+        .iter()
+        .find(|edge| {
+            edge["from"] == "component.app"
+                && edge["to"] == "component.storage"
+                && edge["declared_status"] == "waived"
+        })
+        .unwrap_or_else(|| panic!("expected waived app -> storage edge: {report:#}"));
+    assert!(
+        waived["samples"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|sample| sample.as_str().unwrap().starts_with("src/app.ts:")),
+        "unchanged redirected consumer must surface: {waived:#}"
+    );
+    assert_eq!(report["has_forbidden_edge_additions"], false, "{report:#}");
+    assert_eq!(report["has_breaking_changes"], false, "{report:#}");
+    assert!(
+        !report["files"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|row| row["path"] == "src/app.ts"),
+        "consumer file itself is unchanged: {report:#}"
+    );
+    let gate = run(
+        repo.root(),
+        &["diff", "--impact", "--fail-on-breaking"],
+        false,
+    );
+    assert_eq!(gate.status.code(), Some(0), "{gate:?}");
+}
+
+#[test]
+fn slice_d_falsifier_binding_only_edit_touches_only_its_entity() {
+    let mut repo = TestRepo::new();
+    repo.write(
+        "Cargo.toml",
+        "[package]\nname = \"binding_demo\"\nversion = \"0.1.0\"\nedition = \"2021\"\n",
+    )
+    .write("src/lib.rs", "pub mod alpha;\npub mod other;\n")
+    .write("src/alpha.rs", "pub fn alpha() -> i32 { 1 }\n")
+    .write("src/other.rs", "pub fn beta() -> i32 { 2 }\n")
+    .write(
+        "tests/alpha.rs",
+        "use binding_demo::alpha::alpha;\n#[test]\nfn test_alpha() { assert_eq!(alpha(), 1); }\n",
+    )
+    .write(
+        "tests/beta.rs",
+        "use binding_demo::other::beta;\n#[test]\nfn test_beta() { assert_eq!(beta(), 2); }\n",
+    )
+    .with_kcl_mod("binding_demo", &[])
+    .spec(
+        "system.k",
+        &kcl(r#"
+ael.Component("core") { title = "Core", statement = "Core." }
+ael.Component("other") { title = "Other", statement = "Other." }
+ael.Requirement("req_alpha") { title = "Alpha", statement = "Alpha works." }
+ael.Requirement("req_beta") { title = "Beta", statement = "Beta works." }
+ael.Operation(ref.component("core"), "alpha") {
+    title = "Alpha"
+    statement = "Alpha op."
+    satisfies = [ref.requirement("req_alpha")]
+}
+ael.Operation(ref.component("other"), "beta") {
+    title = "Beta"
+    statement = "Beta op."
+    satisfies = [ref.requirement("req_beta")]
+}
+"#),
+    )
+    .spec(
+        "bindings.k",
+        &kcl(r#"
+impl.Bind(ref.component("core")) { code = [impl.file("src/alpha.rs")] }
+impl.Bind(ref.component("other")) { code = [impl.file("src/other.rs")] }
+impl.Bind(ref.requirement("req_alpha")) {
+    verifiers = [impl.symbol("test_alpha")]
+}
+impl.Bind(ref.requirement("req_beta")) {
+    verifiers = [impl.symbol("test_beta")]
+}
+"#),
+    );
+    repo.commit("baseline");
+    let bindings = fs::read_to_string(repo.path(".ael/bindings.k")).unwrap();
+    let updated = bindings.replace(
+        "verifiers = [impl.symbol(\"test_alpha\")]",
+        "verifiers = [impl.symbol(\"test_alpha\"), impl.file(\"tests/alpha.rs\")]",
+    );
+    assert_ne!(bindings, updated);
+    repo.write(".ael/bindings.k", &updated);
+    let report = run_json(
+        repo.root(),
+        &[
+            "vet",
+            "--section",
+            "obligations",
+            "--changed",
+            "--base",
+            "HEAD",
+            "--json",
+        ],
+        false,
+    );
+    let ids: Vec<&str> = report["obligations"]["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|row| row["entity"]["id"].as_str().unwrap())
+        .collect();
+    assert!(ids.contains(&"req_alpha"), "{ids:?}");
+    assert!(
+        !ids.contains(&"req_beta"),
+        "untouched sibling binding leaked: {ids:?}"
+    );
+    assert!(
+        !ids.contains(&"other::beta"),
+        "untouched sibling operation leaked: {ids:?}"
+    );
+}
+
+#[test]
+fn slice_d_falsifier_ael_base_env_does_not_break_plain_vet() {
+    let repo = contract_repo();
+    let report = run_json_with_env(repo.root(), &["vet", "--json"], &[("AEL_BASE", "HEAD")]);
+    assert!(
+        report.is_object(),
+        "vet JSON must succeed with AEL_BASE set: {report:#}"
+    );
+}
+
+#[test]
+fn slice_d_falsifier_committed_revision_matches_worktree_and_daemon_parity() {
+    let mut repo = impact_repo();
+    let rev1 = repo.commit("baseline copy");
+    repo.write("src/app.rs", "pub fn handle() -> i32 { 22 }\n");
+    let rev2 = repo.commit("edit handle");
+    let committed = run_json(
+        repo.root(),
+        &["diff", "--base", &rev1, &rev2, "--impact", "--json"],
+        false,
+    );
+    repo.git(&["reset", "--soft", &rev1]);
+    let worktree = run_json(
+        repo.root(),
+        &["diff", "--base", &rev1, "--impact", "--json"],
+        false,
+    );
+    let mut committed_cmp = committed.clone();
+    let mut worktree_cmp = worktree.clone();
+    committed_cmp.as_object_mut().unwrap().remove("head");
+    worktree_cmp.as_object_mut().unwrap().remove("head");
+    assert_eq!(
+        committed_cmp, worktree_cmp,
+        "committed revision impact must match equivalent worktree edit"
+    );
+
+    let guard = DaemonGuard(repo.root());
+    let local = run_json(repo.root(), &["diff", "--impact", "--json"], false);
+    let daemon = run_json_required_daemon(repo.root(), &["diff", "--impact", "--json"]);
+    assert_eq!(local, daemon, "AEL_REQUIRE_DAEMON=1 parity mismatch");
+    let status = run_json(repo.root(), &["serve", "--status", "--json"], true);
+    assert_eq!(
+        status["running"], true,
+        "required daemon must be live: {status}"
+    );
+    let local_vet = run_json(
+        repo.root(),
+        &[
+            "vet",
+            "--section",
+            "obligations",
+            "--changed",
+            "--base",
+            "HEAD",
+            "--json",
+        ],
+        false,
+    );
+    let daemon_vet = run_json_required_daemon(
+        repo.root(),
+        &[
+            "vet",
+            "--section",
+            "obligations",
+            "--changed",
+            "--base",
+            "HEAD",
+            "--json",
+        ],
+    );
+    assert_eq!(local_vet, daemon_vet, "required daemon vet parity mismatch");
+    drop(guard);
+    let stopped = run(repo.root(), &["serve", "--status", "--json"], true);
+    let stopped_json: Value = serde_json::from_slice(&stopped.stdout).unwrap();
+    assert_eq!(
+        stopped_json["running"], false,
+        "daemon must be stopped: {stopped_json}"
+    );
+}
+
+#[test]
+fn slice_d_falsifier_empty_ael_manifest_only_is_not_both_compiled_and_keeps_settings() {
+    let mut repo = TestRepo::new();
+    repo.write(
+        "Cargo.toml",
+        "[package]\nname = \"empty_demo\"\nversion = \"0.1.0\"\nedition = \"2021\"\n",
+    )
+    .write("src/lib.rs", "pub fn alpha() -> i32 { 1 }\n")
+    .write("src/generated/gen.rs", "pub fn gen() -> i32 { 1 }\n")
+    .with_kcl_mod("empty_demo", &[])
+    .spec(
+        "kcl.mod",
+        "[package]\nname = \"empty_demo\"\nedition = \"v0.13.3\"\nversion = \"0.1.0\"\n\n[dependencies]\nael = { path = \".gen/ael\" }\npacks = { path = \".gen/packs\" }\n\n[ael]\nignore = [\"src/generated/**\"]\n",
+    );
+    let rev1 = repo.commit("baseline");
+    repo.write("src/lib.rs", "pub fn alpha() -> i32 { 2 }\n");
+    repo.write("src/generated/gen.rs", "pub fn gen() -> i32 { 2 }\n");
+    let worktree = run_json(repo.root(), &["diff", "--impact", "--json"], false);
+    assert_eq!(
+        worktree["honesty"]["spec_state"]["state"], "none",
+        "empty .ael must not be both_compiled: {worktree:#}"
+    );
+    let gen_row = worktree["files"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["path"] == "src/generated/gen.rs")
+        .unwrap_or_else(|| panic!("missing generated row: {worktree:#}"));
+    assert_eq!(gen_row["class"], "ignored", "{worktree:#}");
+
+    let rev2 = repo.commit("edit");
+    let committed = run_json(
+        repo.root(),
+        &["diff", "--base", &rev1, &rev2, "--impact", "--json"],
+        false,
+    );
+    assert_eq!(
+        committed["honesty"]["spec_state"]["state"], "none",
+        "committed empty .ael must not be both_compiled: {committed:#}"
+    );
+    let gen_row = committed["files"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["path"] == "src/generated/gen.rs")
+        .unwrap_or_else(|| panic!("missing committed generated row: {committed:#}"));
+    assert_eq!(gen_row["class"], "ignored", "{committed:#}");
+}

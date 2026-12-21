@@ -185,6 +185,9 @@ pub struct ObservedImportersSummaryDto {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub samples: Vec<String>,
     pub note: String,
+    /// Import-resolution availability for the target language: `available`, `partial`, or `unsupported`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub availability: Option<String>,
 }
 
 /// Focused details for a single symbol queried through `ael contract`.

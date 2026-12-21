@@ -952,32 +952,25 @@ impl Engine {
     ) -> EngineResult<crate::impact::DiffImpactReport> {
         let repo_root = self.config.repo_root.clone();
         let git = GitRepo::new(&repo_root);
-        let repo = git.open_repo().map_err(revision_lookup_error)?;
         let base_oid = git.resolve_rev(base).map_err(revision_lookup_error)?;
         let head_oid = match head {
             DiffTarget::Revision(rev) => Some(git.resolve_rev(rev).map_err(revision_lookup_error)?),
             DiffTarget::Worktree => None,
         };
+        let pinned_base = GitRev::from_resolved_oid(base_oid.clone());
         let mut degraded_notes = Vec::new();
-        let base_has_spec = git
-            .ael_tree(&repo, base.as_str())
-            .map_err(EngineError::Git)?
-            .is_some();
 
         let mut base_load_errors = Vec::new();
-        let base_ws = match self.git_cache.ensure_workspace(&repo_root, &base_oid) {
-            Ok(()) => self
-                .git_cache
-                .workspace(&base_oid)
-                .cloned()
-                .unwrap_or_default(),
-            Err(err) => {
-                let message = format!("{err:#}");
-                degraded_notes.push(format!("base workspace load failed: {message}"));
-                base_load_errors.push(message);
-                Workspace::default()
-            }
-        };
+        let (base_ws, base_has_spec) = load_revision_impact_workspace(
+            &git,
+            &mut self.git_cache,
+            &repo_root,
+            &base_oid,
+            &pinned_base,
+            "base",
+            &mut degraded_notes,
+            &mut base_load_errors,
+        )?;
         let (base_config, _) =
             build_base_index_config(&base_ws, IgnoreFilter::new(base_ws.settings.ignore.clone()));
         let lowerings = Arc::clone(&self.git_cache.lowerings);
@@ -995,7 +988,6 @@ impl Engine {
                 .map_err(EngineError::Git)?
             }
         };
-        let pinned_base = GitRev::from_resolved_oid(base_oid.clone());
         let base_pin = git
             .read_revision_pins(&pinned_base)
             .map_err(|err| {
@@ -1009,36 +1001,34 @@ impl Engine {
 
         let mut head_load_errors = Vec::new();
         let (head_ws, head_has_spec, head_index_owned, head_pin) = match head {
-            DiffTarget::Revision(rev) => {
+            DiffTarget::Revision(_) => {
                 let oid = head_oid.as_deref().expect("revision head resolved");
-                let has_spec = git
-                    .ael_tree(&repo, rev.as_str())
-                    .map_err(EngineError::Git)?
-                    .is_some();
-                let ws = match self.git_cache.ensure_workspace(&repo_root, oid) {
-                    Ok(()) => self.git_cache.workspace(oid).cloned().unwrap_or_default(),
+                let pinned_head = GitRev::from_resolved_oid(oid.to_owned());
+                let (ws, has_spec) = load_revision_impact_workspace(
+                    &git,
+                    &mut self.git_cache,
+                    &repo_root,
+                    oid,
+                    &pinned_head,
+                    "head",
+                    &mut degraded_notes,
+                    &mut head_load_errors,
+                )?;
+                let config = match build_head_index_config(&ws) {
+                    Ok(config) => config,
                     Err(err) => {
-                        let message = format!("{err:#}");
-                        degraded_notes.push(format!("head workspace load failed: {message}"));
-                        head_load_errors.push(message);
-                        Workspace::default()
-                    }
-                };
-                let config = if has_spec {
-                    match build_head_index_config(&ws) {
-                        Ok(config) => config,
-                        Err(err) => {
-                            degraded_notes
-                                .push(format!("head index config fell back after error: {err}"));
+                        degraded_notes
+                            .push(format!("head index config fell back after error: {err}"));
+                        if has_spec {
                             build_base_index_config(
                                 &ws,
                                 IgnoreFilter::new(ws.settings.ignore.clone()),
                             )
                             .0
+                        } else {
+                            ael_langs::builtins().default_config()
                         }
                     }
-                } else {
-                    ael_langs::builtins().default_config()
                 };
                 let index = match git.index_revision_with_cache(&config, oid, &lowerings) {
                     Ok(index) => index,
@@ -1054,7 +1044,6 @@ impl Engine {
                         .map_err(EngineError::Git)?
                     }
                 };
-                let pinned_head = GitRev::from_resolved_oid(oid.to_owned());
                 let pin = git
                     .read_revision_pins(&pinned_head)
                     .map_err(|err| {
@@ -1067,7 +1056,7 @@ impl Engine {
             DiffTarget::Worktree => {
                 let has_k_files = self.ael_dir.is_dir()
                     && ael_kcl::has_authored_files(&self.ael_dir).map_err(EngineError::Compile)?;
-                let has_spec = self.ael_dir.is_dir();
+                let has_spec = has_k_files;
                 let ws = if has_k_files {
                     match self.live.refresh_spec(&repo_root, &self.ael_dir) {
                         Ok(_) => self.live.workspace().cloned().unwrap_or_default(),
@@ -1085,6 +1074,15 @@ impl Engine {
                         }
                         Err(err) => return Err(err),
                     }
+                } else if self.ael_dir.join("kcl.mod").is_file() {
+                    match crate::features::manifest_settings(&self.ael_dir) {
+                        Ok(ws) => ws,
+                        Err(err) => {
+                            degraded_notes
+                                .push(format!("head manifest settings unreadable: {err:#}"));
+                            Workspace::default()
+                        }
+                    }
                 } else {
                     Workspace::default()
                 };
@@ -1094,24 +1092,21 @@ impl Engine {
         };
         let head_config = match &head_index_owned {
             Some((config, _)) => config.clone(),
-            None => {
-                if head_has_spec {
-                    match build_head_index_config(&head_ws) {
-                        Ok(config) => config,
-                        Err(err) => {
-                            degraded_notes
-                                .push(format!("head index config fell back after error: {err}"));
-                            build_base_index_config(
-                                &head_ws,
-                                IgnoreFilter::new(head_ws.settings.ignore.clone()),
-                            )
-                            .0
-                        }
+            None => match build_head_index_config(&head_ws) {
+                Ok(config) => config,
+                Err(err) => {
+                    degraded_notes.push(format!("head index config fell back after error: {err}"));
+                    if head_has_spec {
+                        build_base_index_config(
+                            &head_ws,
+                            IgnoreFilter::new(head_ws.settings.ignore.clone()),
+                        )
+                        .0
+                    } else {
+                        ael_langs::builtins().default_config()
                     }
-                } else {
-                    ael_langs::builtins().default_config()
                 }
-            }
+            },
         };
         if head_oid.is_none()
             && let Err(err) = self.live.ensure_index(&repo_root, &head_config)
@@ -1122,7 +1117,6 @@ impl Engine {
             self.live
                 .ensure_index(&repo_root, &ael_langs::builtins().default_config())?;
         }
-        let raw_changes = crate::impact::raw_file_changes(&git, base, head)?;
         let base_errors = {
             let mut errors = base_ws.compile_error_messages();
             errors.extend(base_load_errors);
@@ -1142,6 +1136,8 @@ impl Engine {
             config: &base_config,
             has_spec: base_has_spec,
             compile_errors: base_errors,
+            revision_oid: Some(base_oid),
+            repo_root: &repo_root,
         };
 
         match head_oid.as_deref() {
@@ -1153,6 +1149,13 @@ impl Engine {
                 let head_bound = git
                     .bind_revision(&head_ws.graph, head_index, &pinned_head)
                     .map_err(EngineError::Git)?;
+                let raw_changes = crate::impact::raw_file_changes(
+                    &git,
+                    &pinned_base,
+                    &DiffTarget::Revision(pinned_head),
+                    Some(&base_index),
+                    Some(&head_bound),
+                )?;
                 let fidelity = Some(crate::fidelity::IndexFidelity::compute(
                     head_index,
                     Some(head_bound.repo_files()),
@@ -1166,6 +1169,8 @@ impl Engine {
                     config: head_config,
                     has_spec: head_has_spec,
                     compile_errors: head_errors,
+                    revision_oid: Some(oid.to_owned()),
+                    repo_root: &repo_root,
                 };
                 Ok(crate::impact::build_diff_impact_report(
                     base,
@@ -1183,6 +1188,13 @@ impl Engine {
                 let snapshot = self.live.snapshot();
                 let head_bound =
                     BoundWorkspace::for_worktree(&repo_root, &head_ws.graph, head_index, snapshot);
+                let raw_changes = crate::impact::raw_file_changes(
+                    &git,
+                    &pinned_base,
+                    &DiffTarget::Worktree,
+                    Some(&base_index),
+                    Some(&head_bound),
+                )?;
                 let fidelity = Some(crate::fidelity::IndexFidelity::compute(
                     head_index,
                     Some(head_bound.repo_files()),
@@ -1196,6 +1208,8 @@ impl Engine {
                     config: &head_config,
                     has_spec: head_has_spec,
                     compile_errors: head_errors,
+                    revision_oid: None,
+                    repo_root: &repo_root,
                 };
                 Ok(crate::impact::build_diff_impact_report(
                     base,
@@ -1878,6 +1892,34 @@ impl Engine {
             lines,
         })
     }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn load_revision_impact_workspace(
+    git: &GitRepo<'_>,
+    git_cache: &mut GitRevCache,
+    repo_root: &Path,
+    oid: &str,
+    pinned: &GitRev,
+    label: &str,
+    degraded_notes: &mut Vec<String>,
+    load_errors: &mut Vec<String>,
+) -> EngineResult<(Workspace, bool)> {
+    let has_spec = crate::impact::revision_has_authored_spec(git, pinned)?;
+    let ws = match git_cache.ensure_workspace(repo_root, oid) {
+        Ok(()) => git_cache.workspace(oid).cloned().unwrap_or_default(),
+        Err(err) => {
+            let message = format!("{err:#}");
+            degraded_notes.push(format!("{label} workspace load failed: {message}"));
+            load_errors.push(message);
+            Workspace::default()
+        }
+    };
+    if !has_spec && let Some(manifest_ws) = crate::impact::revision_manifest_workspace(git, pinned)
+    {
+        return Ok((manifest_ws, false));
+    }
+    Ok((ws, has_spec))
 }
 
 pub(crate) fn discovery_config(root: &Path) -> EngineResult<IndexConfig> {

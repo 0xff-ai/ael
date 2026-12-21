@@ -532,7 +532,7 @@ enum Commands {
         #[arg(long)]
         changed: bool,
         /// Base revision for `--changed` [default: HEAD].
-        #[arg(long, env = "AEL_BASE", value_name = "REV", requires = "changed")]
+        #[arg(long, env = "AEL_BASE", value_name = "REV")]
         base: Option<GitRev>,
         #[command(flatten)]
         output: OutputArgs,
@@ -684,15 +684,13 @@ fn workspace_root(cli: &mut Cli) -> Result<PathBuf> {
                         if file == "-" {
                             continue;
                         }
-                        if Path::new(file).exists() {
-                            rebase(file)?;
-                        } else if let Some((path, symbol)) = file.split_once('#') {
-                            let mut path = path.to_owned();
-                            rebase(&mut path)?;
-                            *file = format!("{path}#{symbol}");
-                        } else {
-                            rebase(file)?;
-                        }
+                        let (path, symbol) = split_existing_target(None, file);
+                        let mut path = path;
+                        rebase(&mut path)?;
+                        *file = match symbol {
+                            Some(symbol) => format!("{path}#{symbol}"),
+                            None => path,
+                        };
                     }
                 }
                 Commands::Scan { path, .. } => {
@@ -1302,21 +1300,39 @@ fn contract(
 }
 
 fn contract_target_key(root: Option<&Path>, raw: &str) -> String {
-    let literal = {
-        let path = Path::new(raw);
+    let (path, symbol) = split_existing_target(root, raw);
+    let path = ael_engine::lexical_path_key(root, &path).unwrap_or(path);
+    match symbol {
+        Some(symbol) => format!("S:{path}#{}", symbol.trim()),
+        None => format!("P:{path}"),
+    }
+}
+
+fn split_existing_target(root: Option<&Path>, raw: &str) -> (String, Option<String>) {
+    let exists = |candidate: &str| {
+        let path = Path::new(candidate);
         let candidate = match root {
             Some(root) if !path.is_absolute() => root.join(path),
             _ => path.to_path_buf(),
         };
         candidate.symlink_metadata().is_ok()
     };
-    if literal || !raw.contains('#') {
-        let path = ael_engine::lexical_path_key(root, raw).unwrap_or_else(|| raw.to_owned());
-        return format!("P:{path}");
+    if exists(raw) || !raw.contains('#') {
+        return (raw.to_owned(), None);
     }
-    let (path, symbol) = raw.split_once('#').expect("contains #");
-    let path = ael_engine::lexical_path_key(root, path).unwrap_or_else(|| path.to_owned());
-    format!("S:{path}#{}", symbol.trim())
+    let mut hashes: Vec<usize> = raw.match_indices('#').map(|(idx, _)| idx).collect();
+    hashes.reverse();
+    for idx in hashes {
+        let prefix = &raw[..idx];
+        let suffix = &raw[idx + 1..];
+        if !prefix.is_empty() && !suffix.is_empty() && exists(prefix) {
+            return (prefix.to_owned(), Some(suffix.to_owned()));
+        }
+    }
+    raw.split_once('#').map_or_else(
+        || (raw.to_owned(), None),
+        |(path, symbol)| (path.to_owned(), Some(symbol.to_owned())),
+    )
 }
 
 fn inspect(
@@ -1785,18 +1801,41 @@ fn env_flag(name: &str) -> bool {
 /// socket when enabled and `.ael/` exists. Fall back to in-process execution if the daemon is
 /// unavailable or transport fails, and propagate structured server errors directly.
 fn call_or_local<R: CliRpc>(root: &Path, use_daemon: bool, request: &R) -> Result<R::Response> {
-    if use_daemon
-        && let Ok(canon) = root.canonicalize()
-        && canon.join(".ael").is_dir()
-    {
-        let res = block_on(async {
-            let client = ensure_daemon(&canon).await.ok()?;
-            Some(client.post_json_rpc(R::PATH, request).await)
-        });
-        match res {
-            Some(Ok(value)) => return Ok(value),
-            Some(Err(ClientError::Server(err))) => return Err(err),
-            Some(Err(ClientError::Transport(_))) | None => {}
+    let require_daemon = use_daemon && env_flag("AEL_REQUIRE_DAEMON");
+    if use_daemon {
+        let canon = root
+            .canonicalize()
+            .with_context(|| format!("resolving root {}", root.display()))?;
+        if canon.join(".ael").is_dir() {
+            let res = block_on(async {
+                let client = ensure_daemon(&canon).await.ok()?;
+                Some(client.post_json_rpc(R::PATH, request).await)
+            });
+            match res {
+                Some(Ok(value)) => return Ok(value),
+                Some(Err(ClientError::Server(err))) => return Err(err),
+                Some(Err(ClientError::Transport(err))) => {
+                    if require_daemon {
+                        return Err(anyhow::anyhow!(
+                            "AEL_REQUIRE_DAEMON=1: daemon transport to {} failed: {err}",
+                            R::PATH
+                        ));
+                    }
+                }
+                None => {
+                    if require_daemon {
+                        return Err(anyhow::anyhow!(
+                            "AEL_REQUIRE_DAEMON=1: could not connect to daemon for {}",
+                            R::PATH
+                        ));
+                    }
+                }
+            }
+        } else if require_daemon {
+            return Err(anyhow::anyhow!(
+                "AEL_REQUIRE_DAEMON=1: daemon dispatch requires `.ael/` at {}",
+                canon.display()
+            ));
         }
     }
     if R::INDEXES_CODE {
