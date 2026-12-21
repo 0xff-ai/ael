@@ -28,23 +28,6 @@ fn same_declaration(a: &SymbolSpan, b: &SymbolSpan) -> bool {
         && a.bytes == b.bytes
 }
 
-fn same_row_declaration(other: &SymbolSpan, row: &AnchorDeclRow, canonical: &str) -> bool {
-    other.file.as_str() == row.file.as_str()
-        && other.canonical_name().as_ref() == canonical
-        && other.start_line() == row.line_start
-        && other.end_line() == row.line_end
-        && other.bytes.start == row.byte_start
-        && other.bytes.end == row.byte_end
-}
-
-fn bounded_page<T>(items: Vec<T>, offset: usize, limit: usize) -> (Vec<T>, usize) {
-    let total = items.len();
-    let start = offset.min(total);
-    let count = if limit == 0 { total } else { limit };
-    let page = items.into_iter().skip(start).take(count).collect();
-    (page, total)
-}
-
 impl AnchorScope<'_> {
     fn resolve<'a>(
         self,
@@ -350,6 +333,7 @@ pub struct AnchorLabelRow {
 /// One individual test verifier candidate linked to the scoped target(s).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct TestCandidateEntry {
+    pub link_kind: LinkKind,
     pub file: String,
     pub qualified: String,
     pub line_start: usize,
@@ -368,29 +352,11 @@ pub struct MacroTestSuiteRow {
     pub recipe: String,
 }
 
-/// Candidate test verifiers grouped by the evidence linking them to the queried target(s).
+/// Candidate test verifiers ranked by the strongest evidence linking them to the queried target(s).
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct AnchorTestCandidates {
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub inline_tests: Vec<TestCandidateEntry>,
-    #[serde(default)]
-    pub inline_tests_total: usize,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub importing_tests: Vec<TestCandidateEntry>,
-    #[serde(default)]
-    pub importing_tests_total: usize,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub cochanged_tests: Vec<TestCandidateEntry>,
-    #[serde(default)]
-    pub cochanged_tests_total: usize,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub sibling_tests: Vec<TestCandidateEntry>,
-    #[serde(default)]
-    pub sibling_tests_total: usize,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub bound_verifiers: Vec<TestCandidateEntry>,
-    #[serde(default)]
-    pub bound_verifiers_total: usize,
+    pub verifiers: Vec<TestCandidateEntry>,
+    pub verifiers_total: usize,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub macro_suites: Vec<MacroTestSuiteRow>,
     #[serde(default)]
@@ -400,6 +366,10 @@ pub struct AnchorTestCandidates {
 /// Structured, paginated report returned by `ael scan --anchors`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct AnchorScanReport {
+    pub offset: usize,
+    pub total: usize,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub next_command: Option<String>,
     pub scope: String,
     pub files_scanned: usize,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -524,15 +494,152 @@ pub(crate) fn label_bound_by_map(
         .collect()
 }
 
-/// Callable-first declaration ordering tier for `ael scan --anchors`.
-fn anchor_decl_sort_tier(row: &AnchorDeclRow) -> u8 {
-    let callable = matches!(row.kind.as_str(), "function" | "method");
-    let public = row.visibility == "pub";
-    match (callable, public) {
-        (true, true) => 0,
-        (true, false) => 1,
-        (false, true) => 2,
-        (false, false) => 3,
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, schemars::JsonSchema,
+)]
+#[serde(rename_all = "snake_case")]
+pub enum LinkKind {
+    Inline,
+    Import,
+    Sibling,
+    Cochange,
+}
+
+impl LinkKind {
+    fn title(self) -> &'static str {
+        match self {
+            Self::Inline => "inline test symbols",
+            Self::Import => "importing tests",
+            Self::Sibling => "sibling tests",
+            Self::Cochange => "co-changed tests",
+        }
+    }
+}
+
+type SymbolBindings = BTreeMap<(String, usize, usize), Vec<BoundByEntry>>;
+
+fn bindings_for(bindings: &SymbolBindings, span: &SymbolSpan) -> Vec<BoundByEntry> {
+    bindings
+        .get(&(span.file.to_string(), span.bytes.start, span.bytes.end))
+        .cloned()
+        .unwrap_or_default()
+}
+
+fn declaration(index: &SymbolIndex, span: &SymbolSpan, bindings: &SymbolBindings) -> AnchorDeclRow {
+    let all_files = BTreeSet::new();
+    let (scope, matches) = if span.is_test() || !index.contains_file(span.file.as_str()) {
+        (
+            AnchorScope::Verification,
+            index.resolve_verification_target_in(None, &span.name),
+        )
+    } else {
+        (
+            AnchorScope::Code(&all_files),
+            index.resolve(&span.name).collect(),
+        )
+    };
+    let recipe = scope.recipe(index, span);
+    let colliding_files: Vec<_> = matches
+        .into_iter()
+        .filter(|other| !same_declaration(other, span))
+        .map(|other| format!("{}:{}", other.file, other.start_line()))
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .collect();
+    let resolution_status = match (&recipe, colliding_files.is_empty()) {
+        (Some(_), true) => AnchorResolutionStatus::Unique,
+        (Some(_), false) => AnchorResolutionStatus::Ambiguous,
+        (None, _) => AnchorResolutionStatus::Unbindable,
+    };
+    let visibility = if span.is_test() {
+        "test"
+    } else if span.is_public() {
+        "pub"
+    } else if span.is_restricted() {
+        "internal"
+    } else {
+        "private"
+    };
+    AnchorDeclRow {
+        file: span.file.to_string(),
+        qualified: span.qualified.clone(),
+        name: span.name.clone(),
+        kind: format!("{:?}", span.kind()).to_ascii_lowercase(),
+        line_start: span.start_line(),
+        line_end: span.end_line(),
+        byte_start: span.bytes.start,
+        byte_end: span.bytes.end,
+        visibility: visibility.to_owned(),
+        signature: span.signature().map(str::to_owned),
+        is_test_entry: span.is_test_entry(),
+        resolution_status,
+        colliding_files,
+        recipe,
+        bound_by: bindings_for(bindings, span),
+    }
+}
+
+/// The offset counts rows across sections in render order. Only materialize the
+/// intersection of each section with this page, including on verifier-only pages.
+struct Window {
+    skip: usize,
+    remaining: usize,
+}
+
+impl Window {
+    fn take<'a, T>(&mut self, rows: &'a [T]) -> &'a [T] {
+        let start = self.skip.min(rows.len());
+        self.skip -= start;
+        let count = self.remaining.min(rows.len() - start);
+        self.remaining -= count;
+        &rows[start..start + count]
+    }
+}
+
+impl AnchorScanOptions {
+    fn continuation(&self, next_offset: usize) -> String {
+        let mut cmd = String::from("ael scan --anchors");
+        if let Some(p) = self.path.as_deref().filter(|s| !s.is_empty()) {
+            let _ = write!(cmd, " --path {}", quote(p));
+        }
+        if let Some(m) = self.match_name.as_deref().filter(|s| !s.is_empty()) {
+            let _ = write!(cmd, " --match {}", quote(m));
+        }
+        if self.internal {
+            cmd.push_str(" --internal");
+        }
+        if self.git_window != DEFAULT_GIT_WINDOW {
+            let _ = write!(cmd, " --git-window {}", self.git_window);
+        }
+        let _ = write!(cmd, " --offset {next_offset} --limit {}", self.limit);
+        cmd
+    }
+}
+
+struct Verifier<'a> {
+    link_kind: LinkKind,
+    file: &'a str,
+    span: Option<&'a SymbolSpan>,
+}
+
+impl Verifier<'_> {
+    fn row(&self, index: &SymbolIndex, bindings: &SymbolBindings) -> TestCandidateEntry {
+        TestCandidateEntry {
+            link_kind: self.link_kind,
+            file: self.file.to_owned(),
+            qualified: self
+                .span
+                .map_or_else(|| self.file.to_owned(), |s| s.qualified.clone()),
+            line_start: self.span.map_or(1, SymbolSpan::start_line),
+            is_test_entry: self.span.is_some_and(SymbolSpan::is_test_entry),
+            recipe: self.span.map_or_else(
+                || Some(file_recipe(self.file)),
+                |s| AnchorScope::Verification.recipe(index, s),
+            ),
+            bound_by: self
+                .span
+                .map_or_else(Vec::new, |s| bindings_for(bindings, s)),
+        }
     }
 }
 
@@ -549,401 +656,177 @@ pub(crate) fn build_anchor_scan_report(
     opts: &AnchorScanOptions,
     fidelity: Option<IndexFidelity>,
 ) -> AnchorScanReport {
-    let bound_symbols = symbol_bound_by_map(bound, pin);
-    let bound_labels = label_bound_by_map(bound, pin);
-    let all_files = BTreeSet::new();
-
-    struct PendingDecl {
-        row: AnchorDeclRow,
-        canonical: String,
-        is_prod: bool,
-    }
-
-    let mut pending_decls = Vec::new();
-    let mut hidden_internal_declarations = 0usize;
-    let mut label_rows = Vec::new();
-    let mut non_ast_recipes = Vec::new();
-    let mut inline_tests = Vec::new();
-    let mut importing_test_files = BTreeSet::new();
-    let mut cochanged_test_files = BTreeSet::new();
-    let mut sibling_test_files = BTreeSet::new();
-    let mut seen_inline = BTreeSet::new();
-    let mut seen_bound_verifiers = BTreeSet::new();
-    let mut bound_verifiers = Vec::new();
-
-    let match_name = opts.match_name.as_deref().filter(|s| !s.is_empty());
+    let mut decls = Vec::new();
+    let mut hidden_internal_declarations = 0;
+    let mut labels = Vec::new();
+    let mut non_ast = Vec::new();
+    let mut verifiers = Vec::new();
+    let mut suites = BTreeSet::new();
+    let mut linked_files = BTreeMap::new();
+    let name = opts.match_name.as_deref().filter(|s| !s.is_empty());
+    let matches =
+        |s: &SymbolSpan| name.is_none_or(|n| s.qualified.contains(n) || s.name.contains(n));
 
     for file in target_files {
         if ael_langs::builtins()
             .language_for_path(Path::new(file))
             .is_none()
         {
-            non_ast_recipes.push(file_recipe(file));
+            non_ast.push(file);
             continue;
         }
-        let is_prod = index.contains_file(file);
-        let (scope, spans) = if is_prod {
-            (AnchorScope::Code(&all_files), index.file(file))
+        let prod = index.contains_file(file);
+        let spans = if prod {
+            index.file(file)
         } else {
-            (
-                AnchorScope::Verification,
-                index.file_verification_spans(file),
-            )
+            index.file_verification_spans(file)
         };
-
-        for span in spans.iter().filter(|span| span.as_decl().is_some()) {
-            if is_prod && span.is_test() {
-                if match_name.is_none_or(|n| span.qualified.contains(n) || span.name.contains(n))
-                    && seen_inline.insert((file.clone(), span.bytes.start, span.bytes.end))
-                {
-                    let key = (span.file.to_string(), span.bytes.start, span.bytes.end);
-                    let bound_by = bound_symbols.get(&key).cloned().unwrap_or_default();
-                    let entry = TestCandidateEntry {
-                        file: file.clone(),
-                        qualified: span.qualified.clone(),
-                        line_start: span.start_line(),
-                        is_test_entry: span.is_test_entry(),
-                        recipe: AnchorScope::Verification.recipe(index, span),
-                        bound_by: bound_by.clone(),
-                    };
-                    if bound_by
-                        .iter()
-                        .any(|b| b.kind == AnchorBindingKind::Verifier)
-                        && seen_bound_verifiers.insert(key)
-                    {
-                        bound_verifiers.push(entry.clone());
-                    }
-                    inline_tests.push(entry);
-                }
-                continue;
-            }
-            if is_prod && !opts.internal && span.is_restricted() {
-                if match_name.is_none_or(|n| span.qualified.contains(n) || span.name.contains(n)) {
-                    hidden_internal_declarations += 1;
-                }
-                continue;
-            }
-            if match_name.is_some_and(|n| !span.qualified.contains(n) && !span.name.contains(n)) {
-                continue;
-            }
-
-            let recipe = scope.recipe(index, span);
-            let resolution_status = if recipe.is_some() {
-                AnchorResolutionStatus::Unique
-            } else {
-                AnchorResolutionStatus::Unbindable
-            };
-            let visibility = if span.is_test() {
-                "test"
-            } else if span.is_public() {
-                "pub"
-            } else if span.is_restricted() {
-                "internal"
-            } else {
-                "private"
-            }
-            .to_owned();
-
-            let key = (span.file.to_string(), span.bytes.start, span.bytes.end);
-            let bound_by = bound_symbols.get(&key).cloned().unwrap_or_default();
-
-            pending_decls.push(PendingDecl {
-                canonical: span.canonical_name().into_owned(),
-                is_prod,
-                row: AnchorDeclRow {
-                    file: file.clone(),
-                    qualified: span.qualified.clone(),
-                    name: span.name.clone(),
-                    kind: format!("{:?}", span.kind()).to_ascii_lowercase(),
-                    line_start: span.start_line(),
-                    line_end: span.end_line(),
-                    byte_start: span.bytes.start,
-                    byte_end: span.bytes.end,
-                    visibility,
-                    signature: span.signature().map(str::to_owned),
-                    is_test_entry: span.is_test_entry(),
-                    resolution_status,
-                    colliding_files: Vec::new(),
-                    recipe,
-                    bound_by,
-                },
-            });
+        if index.role(file) == Some(ael_ast::Role::Test)
+            && !spans.iter().any(|s| s.as_decl().is_some() && s.is_test())
+        {
+            suites.insert(file.as_str());
         }
-
-        for label in index.file_labels(file) {
-            if match_name.is_none_or(|n| label.tag.contains(n)) {
-                let bound_by = bound_labels
-                    .get(&(file.clone(), label.tag.clone()))
-                    .cloned()
-                    .unwrap_or_default();
-                label_rows.push(AnchorLabelRow {
-                    file: file.clone(),
-                    tag: label.tag.clone(),
-                    line_start: label.line,
-                    line_end: label.line,
-                    recipe: format!("impl.label({})", quoted(&label.tag)),
-                    bound_by,
+        for span in spans.iter().filter(|s| s.as_decl().is_some() && matches(s)) {
+            if prod && span.is_test() {
+                verifiers.push(Verifier {
+                    link_kind: LinkKind::Inline,
+                    file,
+                    span: Some(span),
                 });
+            } else if prod && !opts.internal && span.is_restricted() {
+                hidden_internal_declarations += 1;
+            } else {
+                decls.push(span);
             }
         }
-
+        labels.extend(
+            index
+                .file_labels(file)
+                .iter()
+                .filter(|l| name.is_none_or(|n| l.tag.contains(n))),
+        );
         if let Some(links) = test_links_by_file.get(file) {
-            for tf in &links.importing_tests {
-                if tf != file {
-                    importing_test_files.insert(tf.clone());
-                }
-            }
-            for tf in &links.cochanged_tests {
-                if tf != file {
-                    cochanged_test_files.insert(tf.clone());
-                }
-            }
-            for tf in &links.sibling_tests {
-                if tf != file {
-                    sibling_test_files.insert(tf.clone());
+            for (kind, files) in [
+                (LinkKind::Import, &links.importing_tests),
+                (LinkKind::Sibling, &links.sibling_tests),
+                (LinkKind::Cochange, &links.cochanged_tests),
+            ] {
+                for test in files {
+                    // In-scope test files already contribute their declarations directly.
+                    if target_files.binary_search(test).is_err() {
+                        let best = linked_files.entry(test.as_str()).or_insert(kind);
+                        *best = (*best).min(kind);
+                    }
                 }
             }
         }
     }
 
-    pending_decls.sort_by(|a, b| {
-        (
-            &a.row.file,
-            anchor_decl_sort_tier(&a.row),
-            a.row.line_start,
-            a.row.byte_start,
-            &a.row.qualified,
-        )
-            .cmp(&(
-                &b.row.file,
-                anchor_decl_sort_tier(&b.row),
-                b.row.line_start,
-                b.row.byte_start,
-                &b.row.qualified,
-            ))
-    });
-    label_rows
-        .sort_by(|a, b| (&a.file, a.line_start, &a.tag).cmp(&(&b.file, b.line_start, &b.tag)));
-
-    // Compute collision evidence lazily only for the paginated declaration slice.
-    let total_decls = pending_decls.len();
-    let start = opts.offset.min(total_decls);
-    let count = if opts.limit == 0 {
-        total_decls
-    } else {
-        opts.limit
-    };
-    let end = (start + count).min(total_decls);
-    for pending in &mut pending_decls[start..end] {
-        let bare_matches: Vec<&SymbolSpan> = if pending.is_prod {
-            index.resolve(&pending.row.name).collect()
-        } else {
-            index.resolve_verification_target_in(None, &pending.row.name)
-        };
-        pending.row.colliding_files = bare_matches
-            .iter()
-            .filter(|&&other| !same_row_declaration(other, &pending.row, &pending.canonical))
-            .map(|other| format!("{}:{}", other.file, other.start_line()))
-            .collect::<BTreeSet<_>>()
-            .into_iter()
-            .collect();
-        pending.row.resolution_status =
-            match (&pending.row.recipe, pending.row.colliding_files.is_empty()) {
-                (Some(_), true) => AnchorResolutionStatus::Unique,
-                (Some(_), false) => AnchorResolutionStatus::Ambiguous,
-                (None, _) => AnchorResolutionStatus::Unbindable,
-            };
-    }
-    let decl_rows: Vec<AnchorDeclRow> = pending_decls.into_iter().map(|p| p.row).collect();
-
-    let mut macro_suites_map: BTreeMap<String, MacroTestSuiteRow> = BTreeMap::new();
-    let expand_test_files = |files: &BTreeSet<String>,
-                             macro_suites: &mut BTreeMap<String, MacroTestSuiteRow>,
-                             bound_verifiers: &mut Vec<TestCandidateEntry>,
-                             seen_bound: &mut BTreeSet<(String, usize, usize)>|
-     -> Vec<TestCandidateEntry> {
-        let mut out = Vec::new();
-        for tf in files {
-            let entries = index.file_test_entries(tf);
-            if entries.is_empty() {
-                if index.role(tf) == Some(ael_ast::Role::Test) {
-                    let helpers: Vec<&SymbolSpan> = index
-                        .file_verification_spans(tf)
-                        .iter()
-                        .filter(|span| span.as_decl().is_some() && span.is_test())
-                        .collect();
-                    if helpers.is_empty() {
-                        macro_suites
-                            .entry(tf.clone())
-                            .or_insert_with(|| MacroTestSuiteRow {
-                                file: tf.clone(),
-                                note: "0 indexed test entries (macro-generated or unindexed suite); bind in `verifiers` with `impl.file` (never `@ael-label` in test-role files)".to_owned(),
-                                recipe: format!(
-                                    "impl.file({}, purpose = \"<name the assertion>\")",
-                                    quoted(tf)
-                                ),
-                            });
-                    } else {
-                        for span in helpers {
-                            if match_name.is_some_and(|n| {
-                                !span.qualified.contains(n) && !span.name.contains(n)
-                            }) {
-                                continue;
-                            }
-                            let key = (span.file.to_string(), span.bytes.start, span.bytes.end);
-                            let bound_by = bound_symbols.get(&key).cloned().unwrap_or_default();
-                            let entry = TestCandidateEntry {
-                                file: tf.clone(),
-                                qualified: span.qualified.clone(),
-                                line_start: span.start_line(),
-                                is_test_entry: span.is_test_entry(),
-                                recipe: AnchorScope::Verification.recipe(index, span),
-                                bound_by: bound_by.clone(),
-                            };
-                            if bound_by
-                                .iter()
-                                .any(|b| b.kind == AnchorBindingKind::Verifier)
-                                && seen_bound.insert(key)
-                            {
-                                bound_verifiers.push(entry.clone());
-                            }
-                            out.push(entry);
-                        }
-                    }
-                } else {
-                    if match_name.is_some_and(|n| !tf.contains(n)) {
-                        continue;
-                    }
-                    // Non-AST test files (e.g. `.tcl`, `.sh`) have no indexed symbols; surface
-                    // their exact `impl.file(...)` recipe directly in the linked test group.
-                    out.push(TestCandidateEntry {
-                        file: tf.clone(),
-                        qualified: tf.clone(),
-                        line_start: 1,
-                        is_test_entry: false,
-                        recipe: Some(file_recipe(tf)),
-                        bound_by: Vec::new(),
+    for (file, link_kind) in linked_files {
+        let mut spans = index.file_test_entries(file);
+        if spans.is_empty() {
+            if index.role(file) != Some(ael_ast::Role::Test) {
+                if name.is_none_or(|n| file.contains(n)) {
+                    verifiers.push(Verifier {
+                        link_kind,
+                        file,
+                        span: None,
                     });
                 }
                 continue;
             }
-            for span in entries {
-                if match_name.is_some_and(|n| !span.qualified.contains(n) && !span.name.contains(n))
-                {
-                    continue;
-                }
-                let key = (span.file.to_string(), span.bytes.start, span.bytes.end);
-                let bound_by = bound_symbols.get(&key).cloned().unwrap_or_default();
-                let entry = TestCandidateEntry {
-                    file: tf.clone(),
-                    qualified: span.qualified.clone(),
-                    line_start: span.start_line(),
-                    is_test_entry: true,
-                    recipe: AnchorScope::Verification.recipe(index, span),
-                    bound_by: bound_by.clone(),
-                };
-                if bound_by
+            spans.extend(
+                index
+                    .file_verification_spans(file)
                     .iter()
-                    .any(|b| b.kind == AnchorBindingKind::Verifier)
-                    && seen_bound.insert(key)
-                {
-                    bound_verifiers.push(entry.clone());
-                }
-                out.push(entry);
+                    .filter(|s| s.as_decl().is_some() && s.is_test()),
+            );
+            if spans.is_empty() {
+                suites.insert(file);
             }
         }
-        out.sort_by(|a, b| {
-            (&a.file, a.line_start, &a.qualified).cmp(&(&b.file, b.line_start, &b.qualified))
-        });
-        out
-    };
-
-    // Also inspect any directly queried Role::Test files with zero indexed test entries.
-    for file in target_files {
-        if index.role(file) == Some(ael_ast::Role::Test)
-            && index.file_test_entries(file).is_empty()
-            && !index
-                .file_verification_spans(file)
-                .iter()
-                .any(|span| span.as_decl().is_some() && span.is_test())
-        {
-            macro_suites_map
-                .entry(file.clone())
-                .or_insert_with(|| MacroTestSuiteRow {
-                    file: file.clone(),
-                    note: "0 indexed test entries (macro-generated or unindexed suite); bind in `verifiers` with `impl.file` (never `@ael-label` in test-role files)".to_owned(),
-                    recipe: format!(
-                        "impl.file({}, purpose = \"<name the assertion>\")",
-                        quoted(file)
-                    ),
-                });
-        }
+        verifiers.extend(
+            spans
+                .into_iter()
+                .filter(|s| matches(s))
+                .map(|span| Verifier {
+                    link_kind,
+                    file,
+                    span: Some(span),
+                }),
+        );
     }
-
-    let importing_tests = expand_test_files(
-        &importing_test_files,
-        &mut macro_suites_map,
-        &mut bound_verifiers,
-        &mut seen_bound_verifiers,
-    );
-    let cochanged_tests = expand_test_files(
-        &cochanged_test_files,
-        &mut macro_suites_map,
-        &mut bound_verifiers,
-        &mut seen_bound_verifiers,
-    );
-    let sibling_tests = expand_test_files(
-        &sibling_test_files,
-        &mut macro_suites_map,
-        &mut bound_verifiers,
-        &mut seen_bound_verifiers,
-    );
-    inline_tests.sort_by(|a, b| {
-        (&a.file, a.line_start, &a.qualified).cmp(&(&b.file, b.line_start, &b.qualified))
+    decls.sort_by_key(|s| {
+        (
+            s.file.as_str(),
+            !s.kind().is_callable(),
+            !s.is_public(),
+            s.bytes.start,
+            &s.qualified,
+        )
     });
-    bound_verifiers.sort_by(|a, b| {
-        (&a.file, a.line_start, &a.qualified).cmp(&(&b.file, b.line_start, &b.qualified))
+    labels.sort_by_key(|l| (l.file.as_str(), l.line, &l.tag));
+    verifiers.sort_by_key(|v| {
+        (
+            v.link_kind,
+            !v.span.is_some_and(SymbolSpan::is_test_entry),
+            v.file,
+            v.span.map(|s| s.bytes.start),
+        )
     });
-
-    let (labels, labels_total) = bounded_page(label_rows, opts.offset, opts.limit);
-    let (inline_tests, inline_tests_total) = bounded_page(inline_tests, opts.offset, opts.limit);
-    let (importing_tests, importing_tests_total) =
-        bounded_page(importing_tests, opts.offset, opts.limit);
-    let (cochanged_tests, cochanged_tests_total) =
-        bounded_page(cochanged_tests, opts.offset, opts.limit);
-    let (sibling_tests, sibling_tests_total) = bounded_page(sibling_tests, opts.offset, opts.limit);
-    let (bound_verifiers, bound_verifiers_total) =
-        bounded_page(bound_verifiers, opts.offset, opts.limit);
-    let (macro_suites, macro_suites_total) = bounded_page(
-        macro_suites_map.into_values().collect(),
-        opts.offset,
-        opts.limit,
-    );
-
-    let declarations = PagedSection::paginate_with_command(
-        decl_rows,
-        opts.offset,
-        opts.limit,
-        |next_offset, limit| {
-            let mut cmd = String::from("ael scan --anchors");
-            if let Some(p) = opts.path.as_deref().filter(|s| !s.is_empty()) {
-                let _ = write!(cmd, " --path {}", quote(p));
-            }
-            if let Some(m) = opts.match_name.as_deref().filter(|s| !s.is_empty()) {
-                let _ = write!(cmd, " --match {}", quote(m));
-            }
-            if opts.internal {
-                cmd.push_str(" --internal");
-            }
-            if opts.git_window != DEFAULT_GIT_WINDOW {
-                let _ = write!(cmd, " --git-window {}", opts.git_window);
-            }
-            let _ = write!(cmd, " --offset {next_offset} --limit {limit}");
-            cmd
-        },
-    );
-
+    let suites: Vec<_> = suites.into_iter().collect();
+    let total = non_ast.len() + decls.len() + labels.len() + verifiers.len() + suites.len();
+    let offset = opts.offset.min(total);
+    let limit = if opts.limit == 0 { total } else { opts.limit };
+    let next = offset.saturating_add(limit);
+    let mut page = Window {
+        skip: offset,
+        remaining: limit,
+    };
+    let bound_symbols = symbol_bound_by_map(bound, pin);
+    let non_ast_recipes = page.take(&non_ast).iter().map(|f| file_recipe(f)).collect();
+    let declarations = PagedSection {
+        total: decls.len(),
+        offset: page.skip.min(decls.len()),
+        limit: opts.limit,
+        items: page
+            .take(&decls)
+            .iter()
+            .map(|s| declaration(index, s, &bound_symbols))
+            .collect(),
+        next_command: (next < non_ast.len() + decls.len()).then(|| opts.continuation(next)),
+    };
+    let labels_total = labels.len();
+    let bound_labels = label_bound_by_map(bound, pin);
+    let labels = page
+        .take(&labels)
+        .iter()
+        .map(|l| AnchorLabelRow {
+            file: l.file.to_string(),
+            tag: l.tag.clone(),
+            line_start: l.line,
+            line_end: l.line,
+            recipe: format!("impl.label({})", quoted(&l.tag)),
+            bound_by: bound_labels
+                .get(&(l.file.to_string(), l.tag.clone()))
+                .cloned()
+                .unwrap_or_default(),
+        })
+        .collect();
+    let test_candidates = AnchorTestCandidates {
+        verifiers_total: verifiers.len(),
+        verifiers: page.take(&verifiers).iter().map(|v| v.row(index, &bound_symbols)).collect(),
+        macro_suites_total: suites.len(),
+        macro_suites: page.take(&suites).iter().map(|file| MacroTestSuiteRow {
+            file: (*file).to_owned(),
+            note: "0 indexed test entries (macro-generated or unindexed suite); bind in `verifiers` with `impl.file` (never `@ael-label` in test-role files)".to_owned(),
+            recipe: format!("impl.file({}, purpose = \"<name the assertion>\")", quoted(file)),
+        }).collect(),
+    };
     AnchorScanReport {
+        offset,
+        total,
+        next_command: (next < total).then(|| opts.continuation(next)),
         scope: scope_label,
         files_scanned: target_files.len(),
         owners,
@@ -953,20 +836,7 @@ pub(crate) fn build_anchor_scan_report(
         hidden_internal_declarations,
         labels,
         labels_total,
-        test_candidates: AnchorTestCandidates {
-            inline_tests,
-            inline_tests_total,
-            importing_tests,
-            importing_tests_total,
-            cochanged_tests,
-            cochanged_tests_total,
-            sibling_tests,
-            sibling_tests_total,
-            bound_verifiers,
-            bound_verifiers_total,
-            macro_suites,
-            macro_suites_total,
-        },
+        test_candidates,
         fidelity,
     }
 }
@@ -1026,7 +896,7 @@ pub fn render_anchor_scan_markdown(report: &AnchorScanReport) -> String {
     }
 
     if report.declarations.items.is_empty() {
-        if report.non_ast_recipes.is_empty() {
+        if report.declarations.total == 0 && report.non_ast_recipes.is_empty() {
             out.push_str("# no matching indexed declaration\n");
         }
     } else {
@@ -1078,9 +948,6 @@ pub fn render_anchor_scan_markdown(report: &AnchorScanReport) -> String {
                 let _ = writeln!(out, "  {recipe}");
             }
         }
-        if let Some(next) = &report.declarations.next_command {
-            let _ = writeln!(out, "\nNext page: `{next}`");
-        }
     }
 
     if !report.labels.is_empty() {
@@ -1090,62 +957,43 @@ pub fn render_anchor_scan_markdown(report: &AnchorScanReport) -> String {
         }
     }
 
-    let write_test_group = |out: &mut String,
-                            title: &str,
-                            entries: &[TestCandidateEntry],
-                            show_file_fallback: bool| {
-        if entries.is_empty() {
-            return;
+    let mut seen_files = BTreeSet::new();
+    let mut group = None;
+    for entry in &report.test_candidates.verifiers {
+        if group != Some(entry.link_kind) {
+            group = Some(entry.link_kind);
+            let _ = writeln!(out, "\n# {}:", entry.link_kind.title());
         }
-        let _ = writeln!(out, "\n# {title}:");
-        let mut seen_files = BTreeSet::new();
-        for entry in entries {
-            if show_file_fallback && seen_files.insert(entry.file.as_str()) {
-                let _ = writeln!(out, "{}  # linked test file", file_recipe(&entry.file));
-            }
-            let kind_note = if entry.is_test_entry {
-                "candidate test"
-            } else {
-                "test-role helper / file"
-            };
-            let recipe = entry.recipe.as_deref().unwrap_or("(ambiguous)");
-            let _ = writeln!(
-                out,
-                "- {}:{} `{}` [{kind_note}] -> {recipe}",
-                entry.file, entry.line_start, entry.qualified
-            );
+        if entry.link_kind != LinkKind::Inline
+            && entry
+                .recipe
+                .as_ref()
+                .is_none_or(|r| r != &file_recipe(&entry.file))
+            && seen_files.insert(entry.file.as_str())
+        {
+            let _ = writeln!(out, "{}  # linked test file", file_recipe(&entry.file));
         }
-    };
-    write_test_group(
-        &mut out,
-        "inline test symbols",
-        &report.test_candidates.inline_tests,
-        false,
-    );
-    write_test_group(
-        &mut out,
-        "importing tests",
-        &report.test_candidates.importing_tests,
-        true,
-    );
-    write_test_group(
-        &mut out,
-        "co-changed tests",
-        &report.test_candidates.cochanged_tests,
-        true,
-    );
-    write_test_group(
-        &mut out,
-        "sibling tests",
-        &report.test_candidates.sibling_tests,
-        true,
-    );
+        let kind_note = if entry.is_test_entry {
+            "candidate test"
+        } else {
+            "test-role helper / file"
+        };
+        let recipe = entry.recipe.as_deref().unwrap_or("(ambiguous)");
+        let _ = writeln!(
+            out,
+            "- {}:{} `{}` [{kind_note}] -> {recipe}",
+            entry.file, entry.line_start, entry.qualified
+        );
+    }
     if !report.test_candidates.macro_suites.is_empty() {
         out.push_str("\n# macro / unindexed test suites:\n");
         for suite in &report.test_candidates.macro_suites {
             let _ = writeln!(out, "- {} — {}", suite.file, suite.note);
             let _ = writeln!(out, "  {}", suite.recipe);
         }
+    }
+    if let Some(next) = &report.next_command {
+        let _ = writeln!(out, "\nNext page: `{next}`");
     }
     out
 }

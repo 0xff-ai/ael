@@ -134,16 +134,15 @@ rgtest!(checks_needle, { assert_eq!(z25_needle(), 25); });
     assert!(decls[0]["byte_end"].as_u64().unwrap() > decls[0]["byte_start"].as_u64().unwrap());
 
     // Inline test candidates distinguish runnable entry vs helper.
-    let inline_tests = needle["test_candidates"]["inline_tests"]
-        .as_array()
-        .unwrap();
+    let inline_tests = needle["test_candidates"]["verifiers"].as_array().unwrap();
     let runnable = inline_tests
         .iter()
         .find(|t| {
-            t["qualified"]
-                .as_str()
-                .unwrap()
-                .contains("z25_needle_works")
+            t["link_kind"] == "inline"
+                && t["qualified"]
+                    .as_str()
+                    .unwrap()
+                    .contains("z25_needle_works")
                 && t["is_test_entry"] == true
         })
         .unwrap_or_else(|| panic!("expected runnable inline test entry in {inline_tests:?}"));
@@ -474,11 +473,17 @@ fn anchors_bound_test_candidates_and_honor_match_filtering() {
     );
     let candidates = &paged["test_candidates"];
     assert!(
-        candidates["importing_tests"].as_array().unwrap().len() <= 2,
+        candidates["verifiers"].as_array().unwrap().len() <= 2,
         "linked tests must be bounded per page: {candidates:#}"
     );
-    assert_eq!(candidates["importing_tests_total"], 9);
-    assert_eq!(candidates["inline_tests_total"], 0);
+    assert_eq!(candidates["verifiers_total"], 9);
+    assert!(
+        candidates["verifiers"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|v| v["link_kind"] == "import")
+    );
     assert_eq!(paged["declarations"]["items"].as_array().unwrap().len(), 1);
 
     let filtered = run_json(
@@ -494,9 +499,7 @@ fn anchors_bound_test_candidates_and_honor_match_filtering() {
         ],
         false,
     );
-    let entries = filtered["test_candidates"]["importing_tests"]
-        .as_array()
-        .unwrap();
+    let entries = filtered["test_candidates"]["verifiers"].as_array().unwrap();
     assert_eq!(entries.len(), 1, "expected only alpha_03 in {entries:?}");
     assert!(
         entries[0]["qualified"]
@@ -588,20 +591,14 @@ fn anchors_helper_only_test_file_has_no_fake_runnable_entries() {
         .expect("helper declaration");
     assert_eq!(helper["is_test_entry"], false);
     let candidates = &report["test_candidates"];
-    for group in [
-        "inline_tests",
-        "importing_tests",
-        "cochanged_tests",
-        "sibling_tests",
-        "bound_verifiers",
-    ] {
-        assert!(
-            candidates[group]
-                .as_array()
-                .is_none_or(|rows| rows.iter().all(|row| row["is_test_entry"] == false)),
-            "helper-only file must not fabricate runnable entries in {group}: {candidates:#}"
-        );
-    }
+    assert!(
+        candidates["verifiers"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|row| row["is_test_entry"] == false),
+        "helper-only file must not fabricate runnable entries: {candidates:#}"
+    );
 
     let tests_report = run_json(repo.root(), &["scan", "--tests", "--json"], false);
     let rows = tests_report["tests"]["items"].as_array().unwrap();
